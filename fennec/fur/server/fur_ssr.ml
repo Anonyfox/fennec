@@ -42,7 +42,7 @@ let warm_data () =
           (try ignore (Fur.to_html ((m.Fur.root ()) ())) with _ -> ())))
     !_recorded_mounts
 
-let render ?(head_extra = "") ~env ~(mounts : Fur.mount list) ~source ~request ~client_js ~styles () : string option =
+let render ?(head_extra = "") ~env ~(mounts : Fur.mount list) ~source ~request ~client_js ~styles () : (string * int) option =
   record_mounts mounts;   (* idempotent; lets boot-time {!warm_data} register co-located sources *)
   match dispatch mounts request with
   | None -> None
@@ -76,10 +76,13 @@ let render ?(head_extra = "") ~env ~(mounts : Fur.mount list) ~source ~request ~
     in
     let body = passes 0 in
     let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head_extra; data = Fur.Data.to_script (); body; styles; client_js } in
-    Some (Fur.document (m.document ctx))
+    let status = if Fur.Router.rendered_not_found router then 404 else 200 in
+    Some (Fur.document (m.document ctx), status)
 
 (* Synchronous render — no Eio I/O (the [?source] fetcher is in-process). This is the shape
-   [Endpoint.app] consumes directly (path -> html option). It STILL wraps in [Fur.Data.with_context]:
+   [Endpoint.app] consumes directly (path -> (html, status) option): [Some (html, 200)] for a matched
+   page, [Some (html, 404)] when the path fell to the app's not_found page (rest__.mlx), [None] when no
+   mount claims the host (fall through to the endpoint's own 404). It STILL wraps in [Fur.Data.with_context]:
    a pure render does not yield, but it DOES run in parallel across domains on the real server, so the
    per-request globals it touches (Data seed + Head registry) must be fiber-local or two concurrent
    renders would race on — and leak — them. (Router active/current is set fresh below each call.)
@@ -93,7 +96,7 @@ let render ?(head_extra = "") ~env ~(mounts : Fur.mount list) ~source ~request ~
    [?styles] is inlined into the document <style> (the extracted, scoped [%%style] of the
    app's components). Asset URLs (js/css <link>/<script>) stay the document template's
    concern; ctx.client_js is left empty (external bundle, served by the framework). *)
-let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list) : string -> string option =
+let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list) : string -> (string * int) option =
   record_mounts mounts;   (* eager (runs at this labeled-args application): enables boot-time {!warm_data} *)
   fun (request : string) ->
   match dispatch mounts request with
@@ -145,4 +148,7 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list)
       { Fur.Doc.head = Fur.Head.to_ssr () ^ head_extra; data = Fur.Data.to_script ();
         body; styles; client_js = "" }
     in
-    Some (Fur.document (m.document ctx))
+    (* an unmatched path renders the app's not_found page (rest__.mlx) — return it with a 404 status so
+       crawlers and clients see a real not-found, not a soft-404 (200). A matched page is 200. *)
+    let status = if Fur.Router.rendered_not_found router then 404 else 200 in
+    Some (Fur.document (m.document ctx), status)

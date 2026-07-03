@@ -58,8 +58,11 @@ val patch : string -> Pipeline.t -> t -> t
     ([serve] dispatches on the method internally). Pair with Session + Csrf paws. *)
 val form : string -> Pipeline.t -> t -> t
 
-(** Mount an SSR app. *)
-val app : ?at:string -> (string -> string option) -> t -> t
+(** Mount an SSR app: [render path] returns [Some (html, status)] — the page and the HTTP status it
+    carries (200 for a matched page, 404 when the app's router fell to its not_found page) — or [None] to
+    decline so the request falls through (to a deeper paw, or the endpoint's own 404). The status channel
+    is what turns an unmatched SSR route into a real 404 rather than a soft-404 (200). *)
+val app : ?at:string -> (string -> (string * int) option) -> t -> t
 
 (** {1 Matched-phase — runs only after a route in the always-phase answered} *)
 

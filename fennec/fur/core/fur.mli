@@ -532,6 +532,11 @@ module Router : sig
   (** [set_path t path] — update the router's current path signal without a browser history push. *)
   val set_path : t -> string -> unit
 
+  (** [rendered_not_found t] — did the last {!outlet} render fall through to the not_found route (no
+      registered pattern matched the current path)? The SSR driver reads this after rendering to return a
+      404 status for an unmatched page instead of a soft-404 (200). Per-request on the server. *)
+  val rendered_not_found : t -> bool
+
   (** [build t path params] — build a URL with query params. *)
   val build : t -> string -> (string * string) list -> string
 

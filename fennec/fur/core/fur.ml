@@ -650,7 +650,11 @@ module Router = struct
   type page = unit -> (unit -> vnode)
   type route = { pattern : string; name : string; page : page }
   type t = { base : string; mutable routes : route list; not_found : page option;
-             current : string signal; mutable cur_params : params }
+             current : string signal; mutable cur_params : params;
+             (* set by [outlet] on every render: true when the current path matched no route (so the
+                not_found fallback — or an empty outlet — rendered). The SSR driver reads it after
+                rendering to return a 404 status for an unmatched page. *)
+             mutable last_not_found : bool }
 
   (* IMPORTANT: per-request state — `current`/`cur_params` (the active path + its
      params) and `active` below are per-render. A module-global router instance is
@@ -658,7 +662,7 @@ module Router = struct
      would fight over them; make them fiber-local (resolve the router from the
      request context) before going live. *)
   let make ?(base = "") ?not_found () =
-    { base; routes = []; not_found; current = signal "/"; cur_params = [] }
+    { base; routes = []; not_found; current = signal "/"; cur_params = []; last_not_found = false }
 
   (* the ACTIVE app for THIS render — lets pages/components reach the router (for p, param, href) without
      importing it, so there's no instance/registration cycle. PER-REQUEST: stored in the fiber-local
@@ -674,7 +678,13 @@ module Router = struct
 
   (* a per-request copy of the app router for a SERVER render: same routes, but its OWN path signal +
      params, so two concurrent requests to the same app never share (and corrupt) the current path. *)
-  let clone_for_render (t : t) : t = { t with current = signal "/"; cur_params = [] }
+  let clone_for_render (t : t) : t = { t with current = signal "/"; cur_params = []; last_not_found = false }
+
+  (* did the LAST outlet render fall through to the not_found route (no pattern matched the current
+     path)? The SSR driver reads this after rendering to choose the HTTP status (404 vs 200). Per-request
+     on the server (each render uses a [clone_for_render] with its own flag), so concurrent requests
+     never share it; the browser keeps the single global, one document. *)
+  let rendered_not_found (t : t) : bool = t.last_not_found
   let page ?name pattern p t =
     t.routes <- t.routes @ [ { pattern; name = (match name with Some n -> n | None -> pattern); page = p } ];
     t
@@ -739,8 +749,8 @@ module Router = struct
     comp ~cid:"__router_outlet" (fun () -> fun () ->
       let rel = get t.current in
       match Matcher.find (List.map (fun r -> (r.pattern, r)) t.routes) rel with
-      | Some (r, params) -> t.cur_params <- params; comp ~cid:rel r.page
-      | None -> t.cur_params <- [ ("*", rel) ];
+      | Some (r, params) -> t.last_not_found <- false; t.cur_params <- params; comp ~cid:rel r.page
+      | None -> t.last_not_found <- true; t.cur_params <- [ ("*", rel) ];
         (match t.not_found with
          | Some pg -> comp ~cid:("__nf:" ^ rel) pg
          | None -> text ""))

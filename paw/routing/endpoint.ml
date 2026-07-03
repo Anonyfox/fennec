@@ -51,9 +51,13 @@ let patch path h t = route H.PATCH path h t
    verbs. Pair with Session + Csrf paws for flash + token. *)
 let form path h t = t |> get path h |> post path h
 
-let app ?(at = "/") (render : string -> string option) (t : t) : t =
+(* [render] maps a request path to [Some (html, status)] — the rendered page and the HTTP status it
+   should carry (200 for a matched page, 404 when an SSR router fell to its not_found page, etc.) — or
+   [None] to decline the request so it falls through (to a deeper paw or the endpoint's own 404). The
+   status channel is what lets an SSR app return a REAL 404 for an unmatched URL instead of a soft-404. *)
+let app ?(at = "/") (render : string -> (string * int) option) (t : t) : t =
   let prefix_ok path = at = "/" || path = at || (String.length path > String.length at && String.sub path 0 (String.length at) = at) in
-  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match render (Conn.path c) with Some html -> Conn.html c html | None -> c) else c) t
+  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match render (Conn.path c) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
 
 (* ---- matched-phase (runs only after a route matched) ---- *)
 
@@ -122,6 +126,24 @@ let%test "unmatched 404" =
           |> get "/api/health" (fun c -> Conn.json c {|{"ok":true}|})
           |> get "/" (fun c -> Conn.html c "<h1>home</h1>") in
   (Pipeline.run (handler e) (req_ "/nope")).H.status = 404
+
+(* [app] carries the render's HTTP status: a matched SSR page is 200; an unmatched one returns its own
+   not_found body WITH a real 404 (not a soft-404); [None] declines so the request falls through to the
+   endpoint's own 404. This status channel is what lets an SSR app avoid soft-404s. *)
+let%test "app render carries a 200 status" =
+  let e = make ~name:"ssr" ~hosts:[ "*" ] ()
+          |> app (fun path -> if path = "/" then Some ("<h1>home</h1>", 200) else None) in
+  let r = Pipeline.run (handler e) (req_ "/") in
+  r.H.status = 200 && r.H.body = "<h1>home</h1>"
+
+let%test "app render carries a custom-body 404 (no soft-404)" =
+  let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun _ -> Some ("<h1>lost</h1>", 404)) in
+  let r = Pipeline.run (handler e) (req_ "/anything") in
+  r.H.status = 404 && r.H.body = "<h1>lost</h1>"
+
+let%test "app None declines to the endpoint's own 404" =
+  let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun _ -> None) in
+  (Pipeline.run (handler e) (req_ "/anything")).H.status = 404
 
 let%test "name is carried" =
   let e = make ~name:"app" ~hosts:[ "app.example.com" ] () in
