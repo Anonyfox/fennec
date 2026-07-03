@@ -1,8 +1,24 @@
 (* The homepage — "/". [Head.title]/[Head.description] set the per-page SEO metadata the document shell
-   renders (the SSR driver resolves the deepest values). The page is a stack of components; the Blend
-   Builder is the one interactive island — it works because this app hydrates. *)
+   renders (the SSR driver resolves the deepest values). These module-level [Head.*] calls PRECEDE [view],
+   so the fur ppx folds them into the render — they run per request, into that request's isolated Head.
+   The page is a stack of components; the Blend Builder is the one interactive island — it works because
+   this app hydrates. *)
 let () = Head.title "Sandpaw Coffee — roasted in the dunes"
 let () = Head.description "A desert roastery: small-batch beans roasted in the dunes and shipped to your den. Build your blend, then come visit."
+
+(* Open Graph — how the homepage looks when shared (Slack, iMessage, socials). Add an og:image once you
+   have a 1200x630 social card (drop it in public/ and `Head.og "og:image"`). [og:] prefix is explicit. *)
+let () = Head.og "og:type" "website"
+let () = Head.og "og:site_name" "Sandpaw Coffee"
+let () = Head.og "og:title" "Sandpaw Coffee — roasted in the dunes"
+let () = Head.og "og:description" "A desert roastery: small-batch beans roasted in the dunes and shipped to your den."
+let () = Head.og "og:url" "https://sandpaw.example/"
+
+(* JSON-LD structured data — tells search engines this is a coffee shop with hours + a location, so it
+   can render a rich result. One raw JSON string into a <script type="application/ld+json">. *)
+let () =
+  Head.json_ld
+    {json|{"@context":"https://schema.org","@type":"CafeOrCoffeeShop","name":"Sandpaw Coffee","description":"A desert roastery: small-batch beans roasted in the dunes and shipped to your den.","url":"https://sandpaw.example/","servesCuisine":"Coffee","priceRange":"$$","address":{"@type":"PostalAddress","streetAddress":"The Last Dune, Mile 40","addressLocality":"Sandpaw"},"openingHoursSpecification":[{"@type":"OpeningHoursSpecification","dayOfWeek":["Monday","Tuesday","Wednesday","Thursday","Friday"],"opens":"06:00","closes":"16:00"},{"@type":"OpeningHoursSpecification","dayOfWeek":"Saturday","opens":"07:00","closes":"15:00"}]}|json}
 
 let view =
   <main className="page">

@@ -2,13 +2,17 @@
    head metadata (title/description set by each page), (Doc.styles) the inlined, scoped component
    [%%style] blocks, (Doc.outlet) the server-rendered body, (Doc.data) the hydration seed the app
    bundle reads on boot. One external sheet carries theme + app-level CSS; component styles ride
-   inline alongside their markup. No vendor.js line — this brochure drops no hand-written JS. *)
+   inline alongside their markup. No vendor.js line — this brochure drops no hand-written JS.
+
+   The favicon is a single SVG (crisp at every size, no build step). For the full raster set
+   (ico + apple-touch + PWA 192/512 + manifest) run `fennec image favicon logo.png -o public`. *)
 let make ctx =
   <html lang="en">
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="theme-color" content="#c25b34" />
+      <link rel="icon" type_="image/svg+xml" href="/favicon.svg" />
       {Doc.head ctx}
       <link rel="stylesheet" href="/_apps/sandpaw/main.css" />
       <style>{Doc.styles ctx}</style>
