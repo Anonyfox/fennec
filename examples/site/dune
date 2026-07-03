@@ -10,7 +10,7 @@
 ; few rules here; pages/components inside an app need no dune change.
 
 ; The per-app client bundle IS the js_of_ocaml output (_client/<app>.bc.js, built from
-; a route_gen-generated boot): a self-contained browser script, no further bundling
+; a route-gen-generated boot): a self-contained browser script, no further bundling
 ; needed (esbuild can't bundle the jsoo runtime's node-guarded requires, and there are
 ; no npm deps to resolve). It is --included into the web root below, at its served path.
 
@@ -21,7 +21,7 @@
 
 ; ---- assemble the SERVED web root: just merge the staged trees. Apps and handlers each generate
 ; their own isolated bundles (+ app css) into served/_apps|_handlers/<name>/main.{js,css} via
-; route_gen + dynamic_include (_client/apps, _client/handlers); here we only --public them next to the
+; route-gen + dynamic_include (_client/apps, _client/handlers); here we only --public them next to the
 ; shared public/ tree. Adding an app OR a handler needs NO change in this file. ----
 
 (rule

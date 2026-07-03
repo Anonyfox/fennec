@@ -71,7 +71,7 @@ deliberate future extension of the `set_source` contract.
 | `fennec.fur.form` | typed client forms bound to a Sift codec (per-field reactive validation, HTML5 attrs emitted from the codec) |
 | `fennec.fur.handler` | server handlers componentized (the form-post story) |
 | `prepass/` | the `.mlx` pre-pass + vendored mlx parser (see `prepass/vendor/VENDOR.md`) + the merlin reader |
-| `tools/` | `route_gen` (app wiring + client mirrors), `style_extract`, `stage` — build-time executables |
+| `tools/` | `fennec_fur_tools` — the build-time codegen logic (`Route_gen_lib`: app wiring + client mirrors; `Style_extract_lib`: scoped `[%%style]`), exposed by the CLI as `fennec route-gen` / `style-extract` and run by dune rules via `%{bin:fennec}` (bundle staging is `fennec build --stage`) |
 
 The whole package builds under the standard warning set (no `-w -a` anywhere), and the engine's 90
 inline tests (signals, matcher, head merge, SSR, data, router, reconcile + hydration over a fake

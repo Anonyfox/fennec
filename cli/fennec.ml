@@ -1066,24 +1066,53 @@ let mlx_pp_cmd =
   in
   Cmd.v (Cmd.info "mlx-pp" ~doc ~man ~docs:"INTERNAL COMMANDS") Term.(const go $ input_arg)
 
-(* The .mlx build-codegen tools, exposed as subcommands so a STANDALONE `fennec new` project's dune rules
-   can invoke them via %{bin:fennec} — a generated project has no %{project_root}/fennec/fur/tools/*.exe
-   (the in-repo examples still call those exes directly). Each forwards to the shared fennec_fur_tools lib;
-   the leading name the tool matches as its argv[0] ([_]). They exit non-zero themselves on a usage error,
-   so a clean return is 0. *)
+(* The .mlx build-codegen tools, exposed as subcommands — the ONE way every Fennec project (the in-repo
+   examples AND a standalone `fennec new` app) reaches the codegen, via %{bin:fennec} in a dune rule. Each
+   mode calls a typed entry in the shared fennec_fur_tools lib directly; cmdliner owns the parsing (no argv
+   dispatch, no `--` escape), so a rule reads `%{bin:fennec} route-gen glue . .`. Listed under INTERNAL
+   COMMANDS: machine-facing, never run by hand. A clean return is 0. *)
 let route_gen_cmd =
-  let args = Arg.(value & pos_all string [] & info [] ~docv:"ARG"
-                    ~doc:"route_gen args: $(b,--glue) / $(b,--app-bundles) / $(b,--mirror) / $(b,--handler-bundles) / $(b,<dir> <out>).") in
-  let go args = Fennec_fur_tools.Route_gen_lib.main ("route-gen" :: args); 0 in
+  let module RG = Fennec_fur_tools.Route_gen_lib in
+  let pos n docv = Arg.(required & pos n (some string) None & info [] ~docv) in
+  let glue =
+    let go app_dir out_dir = RG.emit_glue app_dir out_dir; 0 in
+    Cmd.v (Cmd.info "glue" ~doc:"Emit routes.ml + paths.ml + the client router mount for one app dir.")
+      Term.(const go $ pos 0 "APP_DIR" $ pos 1 "OUT_DIR")
+  in
+  let routes =
+    let go apps_dir out_dir = RG.emit_routes apps_dir out_dir; 0 in
+    Cmd.v (Cmd.info "routes" ~doc:"Emit routes.ml + paths.ml for a file-routed app dir.")
+      Term.(const go $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR")
+  in
+  let mirror =
+    let go src_dir out_dir rel_src = RG.emit_mirror src_dir out_dir rel_src; 0 in
+    Cmd.v (Cmd.info "mirror" ~doc:"Emit the client-mirror dune.inc for a source tree.")
+      Term.(const go $ pos 0 "SRC_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC")
+  in
+  let app_bundles =
+    let go apps_dir out_dir rel_src = RG.emit_app_bundles apps_dir out_dir rel_src; 0 in
+    Cmd.v (Cmd.info "app-bundles" ~doc:"Emit the per-app jsoo bundle stanzas dune.inc.")
+      Term.(const go $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC")
+  in
+  let handler_bundles =
+    let go dir out_dir client_lib = RG.emit_handler_bundles dir out_dir client_lib; 0 in
+    Cmd.v (Cmd.info "handler-bundles" ~doc:"Emit the per-handler jsoo bundle stanzas dune.inc.")
+      Term.(const go $ pos 0 "DIR" $ pos 1 "OUT_DIR" $ pos 2 "CLIENT_LIB")
+  in
   let doc = "(internal) file-tree route + client-mirror + bundle codegen (run by dune)" in
-  Cmd.v (Cmd.info "route-gen" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ args)
+  Cmd.group (Cmd.info "route-gen" ~doc ~docs:"INTERNAL COMMANDS")
+    [ glue; routes; mirror; app_bundles; handler_bundles ]
 
 let style_extract_cmd =
-  let args = Arg.(value & pos_all string [] & info [] ~docv:"ARG"
-                    ~doc:"style_extract args: $(b,<out.ml> [--tokens <sheet>] <dir>...).") in
-  let go args = Fennec_fur_tools.Style_extract_lib.main ("style-extract" :: args); 0 in
+  let out = Arg.(required & pos 0 (some string) None & info [] ~docv:"OUT.ML"
+                   ~doc:"Output OCaml module (the concatenated scoped CSS + the inline table).") in
+  let tokens = Arg.(value & opt (some string) None & info [ "tokens" ] ~docv:"SHEET"
+                      ~doc:"The app :root token sheet; $(b,var(--brand)) is resolved against it at build time.") in
+  let dirs = Arg.(value & pos_right 0 string [] & info [] ~docv:"DIR"
+                    ~doc:"Component source directories to scan for $(b,[%%style]).") in
+  let go out tokens_sheet dirs = Fennec_fur_tools.Style_extract_lib.run ~out ~tokens_sheet ~dirs; 0 in
   let doc = "(internal) extract + scope component [%%style] into one module (run by dune)" in
-  Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ args)
+  Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ out $ tokens $ dirs)
 
 (* Run + verify the app across five cuts. The default (no SUITE) is the fast unit gate;
    $(b,http) and $(b,browser) each boot a dedicated, isolated app instance per suite (its own
@@ -1175,7 +1204,7 @@ let test_cmd =
     Term.(const go $ pos_arg $ grep_arg $ max_failures_arg $ no_fail_fast_arg $ reporter_arg $ jobs_arg $ headed_arg $ screenshots_arg $ port_arg $ strict_arg $ private_arg $ promote_arg $ discover_arg $ mongo_arg)
 
 (* Generate (to stdout) a module running the executable {@ocaml[ ]} doc examples from the .mli
-   interfaces in a directory. Not run by hand — wired by a one-time dune (rule), the route_gen
+   interfaces in a directory. Not run by hand — wired by a one-time dune (rule), the route-gen
    pattern, so an example in a public interface both renders in odoc AND runs as a test. *)
 let gen_doctests_cmd =
   let dir_arg = Arg.(value & pos 0 string "." & info [] ~docv:"DIR" ~doc:"Directory whose .mli interfaces to scan (default: the current directory).") in
@@ -1186,7 +1215,7 @@ let gen_doctests_cmd =
       `P
         "Emit, to stdout, an OCaml module that runs every executable $(b,{@ocaml[ ... ]}) example \
          in the $(b,.mli) interfaces under $(docv) as a test. Intended for a one-time dune rule \
-         (like $(b,route_gen)) so interface examples render in odoc AND execute:";
+         (like $(b,route-gen)) so interface examples render in odoc AND execute:";
       `Pre "  (rule (deps (glob_files *.mli))";
       `Pre "        (action (with-stdout-to fennec_doctests.ml (run %{bin:fennec} gen-doctests .))))";
       `P "The generated module joins the library via $(b,\\(modules :standard\\)) and runs under $(b,fennec test)." ]

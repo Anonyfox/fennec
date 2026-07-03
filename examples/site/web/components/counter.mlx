@@ -2,7 +2,7 @@
    setup, so each mounted <Counter/> is independent; live after hydration.
 
    Single-file component: styles are colocated right here in a [%%style] block. The Fur
-   ppx stamps every element in this file with a data-fur scope hash; style_extract pulls
+   ppx stamps every element in this file with a data-fur scope hash; style-extract pulls
    this block out, scopes its selectors to that same hash, and the server inlines it —
    no external .scss, no className collisions. Flat selectors only. Tokens come from the
    global stylesheet as CSS custom properties (var(--brand)). *)

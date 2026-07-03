@@ -16,8 +16,7 @@
 
 (rule
  (deps
-  (glob_files *.mlx)
-  %{project_root}/fennec/fur/tools/route_gen.exe)
+  (glob_files *.mlx))
  (targets routes.ml paths.ml)
  (action
-  (run %{project_root}/fennec/fur/tools/route_gen.exe --glue . .)))
+  (run %{bin:fennec} route-gen glue . .)))

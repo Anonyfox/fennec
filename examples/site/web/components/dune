@@ -1,8 +1,8 @@
 ; Shared single-file components. Each .mlx colocates its [%%style] block + inline let%test; group them
 ; into subfolders freely — (include_subdirs unqualified) folds the whole nested tree into ONE library
 ; with a FLAT module namespace (a file's name is its module, wherever it sits), so you NEVER add a dune
-; inside a subfolder. style_extract (../styles) already scans recursively; the client mirror is generated
-; into ../../_client/components (route_gen --mirror) — you only ever touch THIS tree.
+; inside a subfolder. style-extract (../styles) already scans recursively; the client mirror is generated
+; into ../../_client/components (route-gen mirror) — you only ever touch THIS tree.
 (include_subdirs unqualified)
 
 (library

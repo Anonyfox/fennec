@@ -1,7 +1,7 @@
 (** Email CSS inlining — flatten precompiled component styles into [style=] attributes.
 
     Email clients (Outlook especially) ignore [<style>]/external sheets and [var()] custom properties, so
-    component CSS must be inlined and resolved. ALL of that happens at BUILD time: [style_extract] reads
+    component CSS must be inlined and resolved. ALL of that happens at BUILD time: [style-extract] reads
     the [%%style] blocks, resolves [var(--brand)] against the app's [:root], and emits a flat
     [(scope, selector-key, decls)] list — AND a line that {!install}s it as the ambient stylesheet. So this
     module is the pure-OCaml RUNTIME apply: no CSS parser, no Rust, no tokens. A [%%style] component, minus

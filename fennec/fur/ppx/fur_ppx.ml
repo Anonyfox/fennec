@@ -551,7 +551,7 @@ let desugar_handler str =
    `submit : conn -> t -> Form.outcome`. We generate get/post/serve. Re-rendering HTML is first-class:
    the author returns `again`/`redirect`/`page`, and codec-invalid input auto re-renders the form with
    the per-field errors AND the submitted values preserved (Form.ctx carries the conn). The client build
-   (-conn-client) strips it to `type t` (no Form/Handler/Conn client-side; route_gen never bundles it). *)
+   (-conn-client) strips it to `type t` (no Form/Handler/Conn client-side; route-gen never bundles it). *)
 let desugar_form_handler str =
   let loc = Location.none in
   if !conn_client then
@@ -795,7 +795,7 @@ let impl str =
      files take a SEPARATE path and SKIP componentize/inject_params (a handler's `view` is a plain
      function, not a component). We dispatch by SHAPE: a `load` is an SPA handler (fuse load/view ->
      serve+boot); a `submit` is a server-rendered FORM handler (view/submit -> get/post/serve). Sibling
-     modules in the same lib (e.g. the route_gen-generated routes.ml) define neither -> the normal path. *)
+     modules in the same lib (e.g. the route-gen-generated routes.ml) define neither -> the normal path. *)
   if !method_mode then
     (* methods: derive the contract + lower the filename-named fn to Rpc.method_, then (client build only)
        strip the generated ~server arg so the handler body never ships. SKIPS componentize. *)

@@ -1,7 +1,7 @@
 (* A server-rendered FORM handler — the middle layer between an inline Paw handler and a full SPA app,
    authored as ONE .mlx (JSX, no `h`/`text`/`attr` builders). `view : Form.ctx -> vnode` renders the
    form; `submit : conn -> t -> Form.outcome` runs the POST. The fur ppx derives get/post/serve and
-   route_gen skips the bundle (server-only, no JS). Mounted in server.ml at any path with `Endpoint.form`.
+   route-gen skips the bundle (server-only, no JS). Mounted in server.ml at any path with `Endpoint.form`.
 
    Re-rendering HTML is first-class: `submit` returns `again` (re-show the form with an error — the input
    is PRESERVED, awaiting correction) or `redirect` (post-redirect-get). Sift-invalid input (empty / too

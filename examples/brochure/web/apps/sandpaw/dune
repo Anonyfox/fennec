@@ -1,9 +1,9 @@
 ; The app as a real Dune library — its .mlx (pages, layout, main config) are REAL modules, so Merlin/LSP
 ; works and editing a page recompiles only that module. (include_subdirs qualified) maps folders to module
-; paths. route_gen --glue emits the wiring (routes.ml: the router + mount; paths.ml: typed in-app paths)
+; paths. route-gen glue emits the wiring (routes.ml: the router + mount; paths.ml: typed in-app paths)
 ; that REFERENCES these modules — regenerated when you add/rename a page.
 ;
-; The app FOLDER name (sandpaw) is the namespace root: route_gen derives the client-mirror lib from it, so
+; The app FOLDER name (sandpaw) is the namespace root: route-gen derives the client-mirror lib from it, so
 ; it must be unique across the workspace. In this monorepo every example theme-names its app folder for
 ; that reason; a standalone `fennec new` app uses `web/apps/main` (no sibling to collide with). A codegen
 ; scaffolds this folder + the dune + the _client tree with the right names — you never hand-wire it.
@@ -18,7 +18,6 @@
  (flags (:standard -open Fur)))
 (rule
  (deps
-  (glob_files_rec *.mlx)
-  %{project_root}/fennec/fur/tools/route_gen.exe)
+  (glob_files_rec *.mlx))
  (targets routes.ml paths.ml)
- (action (run %{project_root}/fennec/fur/tools/route_gen.exe --glue . .)))
+ (action (run %{bin:fennec} route-gen glue . .)))

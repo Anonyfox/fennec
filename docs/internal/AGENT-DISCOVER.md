@@ -208,7 +208,7 @@ Local substrate already exists:
 - `examples/site` is a canonical pattern corpus for SSR, Fur components,
   hydration, host routing, basic auth, realtime DDP, static assets, streaming,
   browser tests, and system tests.
-- `fennec/fur/tools/route_gen.ml` already turns app file trees into route
+- `fennec/fur/tools/route_gen_lib.ml` already turns app file trees into route
   patterns, generated `Routes`, generated `Paths`, and mount values. Discover
   should index this same route convention rather than inventing route logic.
 - `dune describe --format csexp` can provide authoritative graph facts, but
@@ -243,7 +243,7 @@ Modules:
   later/runtime authority when available.
 - `Example_extract`: framework examples/tests as evidence nodes, including
   source refs, names, labels, and public API mentions.
-- `Route_facts`: shared convention logic from `fennec/fur/tools/route_gen.ml`
+- `Route_facts`: shared convention logic from `fennec/fur/tools/route_gen_lib.ml`
   for `.mlx` routes and typed path builders.
 - `Snapshot`: versioned, package-scoped graph format with interned strings,
   nodes, edges, postings, and public-interface digest.
@@ -383,7 +383,7 @@ returning a human-readable plan.
 ### URL And Typed Route Paths
 
 Fur route paths are already dynamically derivable from app files. Discover
-should reuse the same convention as `route_gen`:
+should reuse the same convention as `route-gen`:
 
 - `index.mlx` maps to `/`
 - `about.mlx` maps to `/about`
@@ -391,7 +391,7 @@ should reuse the same convention as `route_gen`:
 - `products/id_.mlx` maps to `/products/:id`
 - `rest__.mlx` maps to a catch-all
 
-`route_gen --glue` emits:
+`route-gen glue` emits:
 
 - `routes.ml`: `Router.page` calls and the app `mount`
 - `paths.ml`: typed path builders using `Router.absolutize Main.base`

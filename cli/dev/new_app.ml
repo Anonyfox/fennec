@@ -6,8 +6,9 @@
    hydrates the island — the thing you'd otherwise hand-wire (as Sandpaw was), now zero-touch.
 
    The framework build tools are invoked through the ONE binary a user has: `%{bin:fennec} route-gen` /
-   `style-extract` / `stage` (a standalone project has no in-repo tool exes). Files are produced as pure
-   (path, contents) pairs so the whole shape is unit-tested with no disk IO; [run] writes them.
+   `style-extract` for codegen, `build --stage` for bundle layout (a standalone project has no in-repo tool
+   exes). Files are produced as pure (path, contents) pairs so the whole shape is unit-tested with no disk
+   IO; [run] writes them.
 
    Lib names are FIXED (main_app / main_app_client / app_components / app_documents / app_styles): a
    standalone project is one project, so there is nothing to collide with, and constant names keep the
@@ -111,7 +112,7 @@ let root_dune =
 
 let app_dune =
   {tmpl|; The app as a real Dune library — its .mlx (pages, main config) are REAL modules, so Merlin/LSP works
-; and editing a page recompiles only that module. route_gen --glue emits the wiring (routes.ml: the
+; and editing a page recompiles only that module. route-gen glue emits the wiring (routes.ml: the
 ; router + mount; paths.ml: typed in-app paths) that REFERENCES these modules — regenerated on add/rename.
 (include_subdirs qualified)
 (library
@@ -121,22 +122,21 @@ let app_dune =
  (flags (:standard -open Fur)))
 (rule
  (deps
-  (glob_files_rec *.mlx)
-  %{bin:fennec})
+  (glob_files_rec *.mlx))
  (targets routes.ml paths.ml)
- (action (run %{bin:fennec} route-gen -- --glue . .)))
+ (action (run %{bin:fennec} route-gen glue . .)))
 |tmpl}
 
 let app_main_mlx =
   {tmpl|(* Per-app config: where the app mounts ("" = the whole host) and which document shell wraps its pages.
-   route_gen reads this to generate the app's router + typed paths. *)
+   route-gen reads this to generate the app's router + typed paths. *)
 let base = ""
 let template = Default.make
 |tmpl}
 
 let app_layout_mlx =
   {tmpl|(* The app SHELL — wraps every routed page. [outlet ()] is where the matched page renders; put any
-   chrome you want on every page (a nav, a footer) around it here. route_gen mounts the router with
+   chrome you want on every page (a nav, a footer) around it here. route-gen mounts the router with
    [root = Layout.make], so this file is required. *)
 let view =
   <div id="app-root">
@@ -230,8 +230,8 @@ a {
 let components_dune =
   {tmpl|; Shared single-file components. Each .mlx colocates its [%%style] block + inline let%test; group them
 ; into subfolders freely — (include_subdirs unqualified) folds the tree into ONE library with a FLAT
-; module namespace. style_extract (../../_client/styles) scans them; the client mirror is generated into
-; _client/components (route_gen --mirror). fennec-hunt.unit is a TEST-ONLY dep (Fur.to_html_of + asserts).
+; module namespace. style-extract (../../_client/styles) scans them; the client mirror is generated into
+; _client/components (route-gen mirror). fennec-hunt.unit is a TEST-ONLY dep (Fur.to_html_of + asserts).
 (include_subdirs unqualified)
 (library
  (name app_components)
@@ -334,15 +334,14 @@ transient, not source (like `_build/`, `.fennec/`, `dist/`).
 |tmpl}
 
 let client_apps_gen_dune =
-  {tmpl|; GENERATOR: route_gen reads the EXTERNAL web/apps/* and emits dune.inc — per app, the boot rule + a
+  {tmpl|; GENERATOR: route-gen reads the EXTERNAL web/apps/* and emits dune.inc — per app, the boot rule + a
 ; private jsoo (executable) + the CSS rule. (Generated plumbing — do not edit.)
 (rule
  (deps
-  (source_tree %{project_root}/web/apps)
-  %{bin:fennec})
+  (source_tree %{project_root}/web/apps))
  (target dune.inc)
  (action
-  (run %{bin:fennec} route-gen -- --app-bundles %{project_root}/web/apps . web)))
+  (run %{bin:fennec} route-gen app-bundles %{project_root}/web/apps . web)))
 |tmpl}
 
 let client_apps_run_dune =
@@ -361,7 +360,7 @@ let client_apps_run_dune =
 let client_apps_main_dune =
   {tmpl|; The app's CLIENT mirror — the SAME page/main .mlx tree (copied in by copy_files#), compiled with
 ; -data-client so the whole client closure strips every server-only Data fetcher. The jsoo bundle links
-; THIS lib (Main_app_client.Routes.mount) instead of the server's main_app; route_gen --glue regenerates
+; THIS lib (Main_app_client.Routes.mount) instead of the server's main_app; route-gen glue regenerates
 ; the router + mount. Depends on the -data-client leaves. You never touch this.
 (include_subdirs qualified)
 
@@ -376,22 +375,20 @@ let client_apps_main_dune =
 
 (rule
  (deps
-  (glob_files_rec *.mlx)
-  %{bin:fennec})
+  (glob_files_rec *.mlx))
  (targets routes.ml paths.ml)
- (action (run %{bin:fennec} route-gen -- --glue . .)))
+ (action (run %{bin:fennec} route-gen glue . .)))
 |tmpl}
 
 let client_components_gen_dune =
-  {tmpl|; GENERATOR: route_gen --mirror reads the EXTERNAL web/components/ tree and emits dune.inc — one
+  {tmpl|; GENERATOR: route-gen mirror reads the EXTERNAL web/components/ tree and emits dune.inc — one
 ; copy_files# per authored subdir, flattening the tree into the client mirror in ../run. (Generated.)
 (rule
  (deps
-  (source_tree %{project_root}/web/components)
-  %{bin:fennec})
+  (source_tree %{project_root}/web/components))
  (target dune.inc)
  (action
-  (run %{bin:fennec} route-gen -- --mirror %{project_root}/web/components . web/components)))
+  (run %{bin:fennec} route-gen mirror %{project_root}/web/components . web/components)))
 |tmpl}
 
 let client_components_run_dune =
@@ -408,14 +405,13 @@ let client_components_run_dune =
 |tmpl}
 
 let client_documents_gen_dune =
-  {tmpl|; GENERATOR: route_gen --mirror reads the EXTERNAL web/documents/ tree and emits dune.inc. (Generated.)
+  {tmpl|; GENERATOR: route-gen mirror reads the EXTERNAL web/documents/ tree and emits dune.inc. (Generated.)
 (rule
  (deps
-  (source_tree %{project_root}/web/documents)
-  %{bin:fennec})
+  (source_tree %{project_root}/web/documents))
  (target dune.inc)
  (action
-  (run %{bin:fennec} route-gen -- --mirror %{project_root}/web/documents . web/documents)))
+  (run %{bin:fennec} route-gen mirror %{project_root}/web/documents . web/documents)))
 |tmpl}
 
 let client_documents_run_dune =
@@ -431,7 +427,7 @@ let client_documents_run_dune =
 |tmpl}
 
 let client_styles_dune =
-  {tmpl|; Inlined component styles. style_extract scans the components' [%%style] blocks + the app theme tokens
+  {tmpl|; Inlined component styles. style-extract scans the components' [%%style] blocks + the app theme tokens
 ; and emits App_styles.css (every block scoped to the data-fur hash the ppx stamps) — the server inlines
 ; it into the document <style>. Pure data; regenerates when a component style or the theme changes.
 (library
@@ -441,10 +437,9 @@ let client_styles_dune =
  (target app_styles.ml)
  (deps
   (glob_files_rec %{project_root}/web/components/*.mlx)
-  %{project_root}/web/apps/main/styles/theme.css
-  %{bin:fennec})
+  %{project_root}/web/apps/main/styles/theme.css)
  (action
-  (run %{bin:fennec} style-extract -- app_styles.ml
+  (run %{bin:fennec} style-extract app_styles.ml
    --tokens %{project_root}/web/apps/main/styles/theme.css
    %{project_root}/web/components)))
 |tmpl}
@@ -493,7 +488,7 @@ __STANZA__
   ; the runtime framework (Fennec.serve, Fur, Paw) — one package, all the fennec.* libs
   fennec
   ; the CLI + the .mlx dialect toolchain: the `fennec` binary IS `fennec mlx-pp` / `route-gen` /
-  ; `style-extract` / `stage` (the codegen the dune rules call) + the ocamlmerlin-fennec-mlx reader.
+  ; `style-extract` / `build` (the codegen + bundling the dune rules call) + the ocamlmerlin-fennec-mlx reader.
   fennec-cli))
 |tmpl}
   |> subst ~find:"__STANZA__" ~repl:Doctor.stanza
@@ -665,7 +660,7 @@ let%test "the app has file-routed pages: index + a rest__ 404" =
   contains (find_file "demo" "web/apps/main/index.mlx") "<Counter />"
   && contains (find_file "demo" "web/apps/main/rest__.mlx") "Not found"
 
-(* route_gen --glue mounts the router with [root = Layout.make], so a layout.mlx with an outlet is required *)
+(* route-gen glue mounts the router with [root = Layout.make], so a layout.mlx with an outlet is required *)
 let%test "the app has a layout shell with the routed outlet" =
   contains (find_file "demo" "web/apps/main/layout.mlx") "outlet ()"
 
@@ -679,14 +674,14 @@ let%test "components use literal HTML attribute names (class, not className)" =
 (* the codegen tools are reached through the ONE binary a standalone project has — never an in-repo exe *)
 let%test "the build rules invoke the tools via %{bin:fennec}, not %{project_root}/fennec/... exes" =
   let all = String.concat "\n" (List.map snd (files ~name:"demo")) in
-  contains all "%{bin:fennec} route-gen -- --glue"
-  && contains all "%{bin:fennec} route-gen -- --app-bundles"
-  && contains all "%{bin:fennec} route-gen -- --mirror"
+  contains all "%{bin:fennec} route-gen glue"
+  && contains all "%{bin:fennec} route-gen app-bundles"
+  && contains all "%{bin:fennec} route-gen mirror"
   && contains all "%{bin:fennec} style-extract"
   && contains all "%{bin:fennec} build --stage _apps"
   && not (contains all "fennec/fur/tools/")
 
-let%test "the _client mirror lib names match route_gen's derivation (main_app_client, *_client leaves)" =
+let%test "the _client mirror lib names match route-gen's derivation (main_app_client, *_client leaves)" =
   contains (find_file "demo" "_client/apps/main_client/dune") "(name main_app_client)"
   && contains (find_file "demo" "_client/components/run/dune") "(name app_components_client)"
 

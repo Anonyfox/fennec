@@ -59,7 +59,7 @@ module Fur : sig
   include module type of struct include Fur end
 
   (* Standalone HANDLERS (web/handlers/*.mlx — view + load + own bundle) are authored as files and
-     wired by the fur ppx + route_gen; the generated server [serve] uses {!Fennec_fur_handler.Handler}
+     wired by the fur ppx + route-gen; the generated server [serve] uses {!Fennec_fur_handler.Handler}
      + {!Paw.Conn} directly, so there is no handler facade module here. *)
   module Handler : module type of Fennec_web.Handler
   module Form : module type of Fennec_web.Form

@@ -2,7 +2,7 @@
 ; whole client closure (pages → components → documents) strips every inline [Data.local] server fetcher.
 ; The jsoo bundle links THIS lib (Main_app_client.Routes.mount) instead of the server-side main_app, so no
 ; component fetcher body reaches the browser. copy_files# brings the tree in (the nested products/ folder
-; is mirrored by its own subdir copy below); route_gen --glue regenerates the router + mount against the
+; is mirrored by its own subdir copy below); route-gen glue regenerates the router + mount against the
 ; copied modules. It depends on the -data-client leaves (site_components_client / site_documents_client).
 ; This is the app-level analog of site_handlers_client (the -conn-client mirror of a flat handler).
 
@@ -26,8 +26,7 @@
 
 (rule
  (deps
-  (glob_files_rec *.mlx)
-  %{project_root}/fennec/fur/tools/route_gen.exe)
+  (glob_files_rec *.mlx))
  (targets routes.ml paths.ml)
  (action
-  (run %{project_root}/fennec/fur/tools/route_gen.exe --glue . .)))
+  (run %{bin:fennec} route-gen glue . .)))

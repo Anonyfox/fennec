@@ -1,5 +1,5 @@
 (* Email CSS inlining — the pure-OCaml RUNTIME apply (see fur_email.mli). The CSS was parsed, scoped AND
-   var()-resolved at BUILD time by [style_extract]; here we only look declarations up by (scope, key) and
+   var()-resolved at BUILD time by [style-extract]; here we only look declarations up by (scope, key) and
    merge them into each element's style attr via [Fur.to_html_styled]. No CSS parser, no Rust, no tokens. *)
 
 type t = (string * string, string) Hashtbl.t (* (scope, selector-key) -> declarations *)

@@ -1,22 +1,14 @@
 ; Build tools: file-tree route codegen + scoped-style extractor.
 ;
-; The LOGIC lives in one library (fennec_fur_tools: Route_gen_lib / Style_extract_lib) so the fennec CLI can
-; invoke each as an internal subcommand — `fennec route-gen` / `fennec style-extract` — which is how a
-; STANDALONE `fennec new` project reaches them (no %{project_root}/fennec/… exes there). A thin exe per tool
-; keeps route_gen.exe / style_extract.exe the in-repo example dunes still call. Bundle staging is NOT a tool
-; here: it is the `fennec build --stage` assembly flag (webroot layout is build's job, per
-; docs/internal/CLI-INTEROP.md).
+; The LOGIC lives in one library (fennec_fur_tools: Route_gen_lib's emit_* + Style_extract_lib.run); the
+; fennec CLI is the ONLY entry point — `fennec route-gen <mode>` / `fennec style-extract` (cli/fennec.ml),
+; invoked by dune rules via %{bin:fennec}. That is how EVERY Fennec project reaches the codegen: the
+; in-repo examples AND a standalone `fennec new` app build identically (a generated project has no
+; in-repo tool exes, and neither do the examples anymore — one path, dogfooded). The CLI is already a
+; build dep of every app (webroot assembly is `%{bin:fennec} build`), so there is no separate tiny exe to
+; keep warm. Bundle staging is NOT a tool here: it is the `fennec build --stage` assembly flag (webroot
+; layout is build's job, per docs/internal/CLI-INTEROP.md).
 (library
  (name fennec_fur_tools)
  (modules route_gen_lib style_extract_lib)
  (libraries unix))
-
-(executable
- (name route_gen)
- (modules route_gen)
- (libraries fennec_fur_tools))
-
-(executable
- (name style_extract)
- (modules style_extract)
- (libraries fennec_fur_tools))

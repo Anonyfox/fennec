@@ -53,7 +53,7 @@ stanza it evaluates in the same pass** (every `dynamic_include` of a rule-genera
 dir* is a dependency cycle — verified four ways). The escape (from the official *Using Rule Generation*
 howto) is **two sibling subdirs where the generator depends only on the EXTERNAL source dir**:
 
-- `client/handlers/gen/` runs `route_gen --handler-bundles <web/handlers> . site_handlers_client`,
+- `client/handlers/gen/` runs `route-gen handler-bundles <web/handlers> . site_handlers_client`,
   globbing `web/handlers/*.mlx` (never `../run`), emitting `dune.inc` with, **per handler, a boot
   rule + a private jsoo `(executable)`**;
 - `client/handlers/run/` is just `(dynamic_include ../gen/dune.inc)` + one fixed staging rule that
@@ -66,7 +66,7 @@ N bundles share artifacts and stay incremental — touch one handler, only its b
 Net userland footprint to add a handler: **drop a `.mlx` in `web/handlers/` + one
 `Endpoint.get` line.** No per-handler dune, no boots, no webroot edits, no external CLI step.
 
-**Apps use the same mechanism.** `route_gen --app-bundles` emits, per `web/apps/<app>/`, its boot
+**Apps use the same mechanism.** `route-gen app-bundles` emits, per `web/apps/<app>/`, its boot
 rule + private jsoo `(executable)` + CSS rule into `client/apps/gen/dune.inc`; `client/apps/run`
 consumes it and stages `served/_apps/<app>/{main.js,main.css}`. `client/dune` is gone. The webroot is
 just three `--public`s (public + apps + handlers). Adding an app OR a handler is drop-a-folder with
@@ -112,7 +112,7 @@ let submit _conn (t : t) =                         (* on VALID input -> a form o
   submitted values. (`fennec/web/form.ml` — `ctx`/`flash`/`csrf`/`value`/`error`/`outcome`.)
 - **ppx (`-handler`, by shape):** `submit`+no-`load` → generate `get` (render the form), `post`
   (`Form.read` → `submit` or auto-rerender), `serve` (dispatch on `Conn.meth`). `-conn-client` strips it
-  to `type t` (no client). **route_gen skips the bundle** for any handler without a top-level `let load`.
+  to `type t` (no client). **route-gen skips the bundle** for any handler without a top-level `let load`.
 - **Mount** one line: `|> Endpoint.form "/hello" Site_handlers.Hello.serve` (registers GET+POST to the
   one `serve`). Pair with `Paw.Session` + `Paw.Csrf` for flash + token.
 

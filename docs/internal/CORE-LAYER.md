@@ -216,7 +216,7 @@ Callbacks rot when behavior fires *invisibly* (the Rails lesson). We avoid that 
   the "what fires around this" view, through the find-references your editor already has.
 - **Rename** the target → its hooks update; **delete** it → its orphaned hooks are **compile errors** (no
   silent orphans, unlike Rails). There are **no stringly event names** to typo.
-- The workflow wiring is **materialized as a generated manifest** (route_gen-style: `wiring_gen` scans
+- The workflow wiring is **materialized as a generated manifest** (route-gen-style: `wiring_gen` scans
   `workflows/` → `wiring.ml`, in the tree — not a hidden runtime registry), force-linking every module so a
   pure `@cron`/`@every` can't silently fail to register — *one openable file*. Find-references (above) gives
   the per-target graph today; a fuller rendered edge-graph overview can build on the same file.
@@ -430,7 +430,7 @@ calling the function against ambient in-memory data.
   the example; server-only, `(include_subdirs unqualified)`, no client mirror.
 - **`@before` reach** — built as an in-transaction guard that may `raise` to veto; use it for
   cross-cutting domain pre-conditions, a visible call at the top of the body for the rest.
-- **The wiring manifest (force-link).** A generated `wiring.ml` (route_gen-style: `wiring_gen` scans
+- **The wiring manifest (force-link).** A generated `wiring.ml` (route-gen-style: `wiring_gen` scans
   `workflows/` and references every module) so a pure `@cron`/`@every` that nothing else calls still links
   and registers at boot. The server force-links them all with ONE `Wiring.link ()` — no naming each by
   hand, no discipline to forget. Proven by the example's `maintenance.ml` (an unreferenced hourly sweep

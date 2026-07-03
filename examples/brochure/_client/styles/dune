@@ -1,4 +1,4 @@
-; Inlined component styles. style_extract scans the components' [%%style] blocks + the app theme tokens
+; Inlined component styles. style-extract scans the components' [%%style] blocks + the app theme tokens
 ; and emits Sandpaw_styles.css (every block scoped to the data-fur hash the ppx stamps) — the server
 ; inlines it into the document <style>. Pure data; regenerates when a component style or the theme changes.
 (library
@@ -8,9 +8,8 @@
  (target sandpaw_styles.ml)
  (deps
   (glob_files_rec %{project_root}/examples/brochure/web/components/*.mlx)
-  %{project_root}/examples/brochure/web/apps/sandpaw/styles/theme.css
-  %{project_root}/fennec/fur/tools/style_extract.exe)
+  %{project_root}/examples/brochure/web/apps/sandpaw/styles/theme.css)
  (action
-  (run %{project_root}/fennec/fur/tools/style_extract.exe sandpaw_styles.ml
+  (run %{bin:fennec} style-extract sandpaw_styles.ml
    --tokens %{project_root}/examples/brochure/web/apps/sandpaw/styles/theme.css
    %{project_root}/examples/brochure/web/components)))

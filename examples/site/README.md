@@ -48,7 +48,7 @@ examples/site/
 ## How it fits together
 - **`web/apps/<name>/`** is its own Dune library (`main_app`, `admin_app`). The
   pages/layout/main are real modules, so editor tooling (Merlin/LSP) works and editing
-  a page recompiles just that module. `route_gen --glue` reads the file tree and emits
+  a page recompiles just that module. `route-gen glue` reads the file tree and emits
   the wiring — `routes.ml` (router + mount) and `paths.ml` (typed path builders) — without
   ever inlining your source.
 - **Escape hatches for non-inline assets.** When you need a vendor sheet/lib or a swappable theme
@@ -63,17 +63,17 @@ examples/site/
   namespace — a file's name is its module wherever it sits (`<Hero/>` whether `hero.mlx` is at the
   root or in `marketing/`). The only rule: no two files share a basename across subfolders (dune
   says so plainly if you slip). The `-data-client`/`-conn-client` browser mirror of the nested tree
-  regenerates itself (`route_gen --mirror`) into `_client/` — you never touch it.
+  regenerates itself (`route-gen mirror`) into `_client/` — you never touch it.
 - **Strict per-app bundle isolation.** Separate app libs mean the main client bundle never
   links the admin app's code (asserted by the browser suite). Each app's client boot is generated
-  (`route_gen --boots`), so there are no hand-written entry files.
+  (`route-gen app-bundles`), so there are no hand-written entry files.
 - **`server.ml`** is pipelines + endpoints only — no HTML strings. Each endpoint mounts one
   app: `Endpoint.app (Fur_ssr.handler ~styles:Site_styles.css ~source:api_source ~mounts:…)`.
   `~source` is an in-process `path -> string option` the SSR driver runs between render
   passes (fast-render); the same values are also served over `/api/*` for the client to fetch.
 - **CSS — single-file components.** Each component colocates its styles in a `[%%style]`
   block in the `.mlx`. The ppx stamps a `data-fur` scope hash on that component's elements;
-  `style_extract` pulls every block out, scopes its selectors to the same hash, and emits
+  `style-extract` pulls every block out, scopes its selectors to the same hash, and emits
   `Site_styles.css`, which the server **inlines** into the document `<style>`. Global/base
   rules + design tokens (as CSS custom properties, so components use `var(--brand)`) live in
   the app's ONE external `main.scss` → `fennec build` (grass + Lightning CSS). Admin recolors

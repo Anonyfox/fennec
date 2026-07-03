@@ -1,9 +1,9 @@
 ; The app's CLIENT mirror — the SAME page/layout/main .mlx tree (copied in by copy_files#), compiled with
 ; -data-client so the whole client closure (pages → components → documents) strips every server-only
 ; Data fetcher. The jsoo bundle links THIS lib (Sandpaw_app_client.Routes.mount) instead of the server's
-; sandpaw_app, so no fetcher body reaches the browser; route_gen --glue regenerates the router + mount
+; sandpaw_app, so no fetcher body reaches the browser; route-gen glue regenerates the router + mount
 ; against the copied modules. Depends on the -data-client leaves (sandpaw_components_client / _documents_client).
-; The lib name MUST be sandpaw_app_client — that's what route_gen --app-bundles emits from the app folder
+; The lib name MUST be sandpaw_app_client — that's what route-gen app-bundles emits from the app folder
 ; name (web/apps/sandpaw). You never touch this; nesting/adding a page under web/apps regenerates it.
 
 (include_subdirs qualified)
@@ -19,7 +19,6 @@
 
 (rule
  (deps
-  (glob_files_rec *.mlx)
-  %{project_root}/fennec/fur/tools/route_gen.exe)
+  (glob_files_rec *.mlx))
  (targets routes.ml paths.ml)
- (action (run %{project_root}/fennec/fur/tools/route_gen.exe --glue . .)))
+ (action (run %{bin:fennec} route-gen glue . .)))

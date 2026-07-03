@@ -288,16 +288,6 @@ let emit_mirror src_dir out_dir rel_src =
     rels;
   write (Filename.concat out_dir "dune.inc") (Buffer.contents b)
 
-(* the tool entry — [argv] is the full argument list (a leading element, the program/subcommand name, is
-   matched as [_]). Called by the standalone [route_gen.exe] wrapper AND by [fennec route-gen]. *)
-let main (argv : string list) =
-  match argv with
-  | _ :: "--glue" :: app_dir :: out_dir :: _ -> emit_glue app_dir out_dir
-  | _ :: "--app-bundles" :: apps_dir :: out_dir :: rel_src :: _ -> emit_app_bundles apps_dir out_dir rel_src
-  | _ :: "--handler-bundles" :: dir :: out_dir :: client_lib :: _ -> emit_handler_bundles dir out_dir client_lib
-  | _ :: "--mirror" :: src_dir :: out_dir :: rel_src :: _ -> emit_mirror src_dir out_dir rel_src
-  | _ :: apps_dir :: out_dir :: _ -> emit_routes apps_dir out_dir
-  | _ ->
-    prerr_endline
-      "usage: route_gen --glue <dir> <out> | --app-bundles <apps_dir> <out> <rel_src> | --handler-bundles <dir> <out> <client_lib> | --mirror <src_dir> <out> <rel_src> | <dir> <out>";
-    exit 2
+(* The five modes above (emit_glue / emit_mirror / emit_app_bundles / emit_handler_bundles / emit_routes)
+   are the tool's whole surface — each is a `fennec route-gen <mode>` sub-subcommand (see cli/fennec.ml),
+   invoked by dune rules with typed positionals. No argv dispatcher here: cmdliner owns the parsing. *)

@@ -1,15 +1,17 @@
-(** [fennec new NAME] — scaffold a minimal, WORKING Fennec web app.
+(** [fennec new NAME] — scaffold a full, working, ISOMORPHIC Fennec web app.
 
     Emits a self-contained dune project (its own [dune-project] carrying the [(dialect (name mlx) …)]
-    stanza + the [fennec-cli]/[mlx] deps, a [server.ml] that renders a [.mlx] component to HTML via
-    [Fennec.Fur.Handler], and a starter [web/hello.mlx]) so that immediately after:
+    stanza + the [fennec]/[fennec-cli] deps) with the complete default layout: file-routed SSR pages
+    ([web/apps/main]), a shared components library with one client island (the Counter — proving
+    hydration), a document shell, the app stylesheet, and the generated [_client/] dual-compile
+    plumbing that mirrors [web/] for the browser bundle. So immediately after:
 
     {[ cd NAME && dune build && fennec dev ]}
 
-    the app builds, serves server-rendered HTML, and the editor lights up on the [.mlx]. The scaffold
-    is SSR-only (a plain Paw route renders the component) — no client bundle / route_gen wiring, which
-    keeps the generated project tiny and dependency-light; the [examples/site] tree shows the full
-    isomorphic SPA setup when one is wanted.
+    the app builds, serves real SSR HTML, hydrates the island, and the editor lights up on the [.mlx].
+    The dune rules reach the framework codegen through the ONE binary a user has — [%{bin:fennec}
+    route-gen] / [style-extract] (and [build] for bundling + [--stage] layout); a standalone project
+    has no in-repo tool exes.
 
     The file SET is pure (so it is unit-tested without touching disk); {!run} writes it. *)
 

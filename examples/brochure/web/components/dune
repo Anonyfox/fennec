@@ -1,6 +1,6 @@
 ; Shared single-file components. Each .mlx colocates its [%%style] block + inline let%test; group them
 ; into subfolders freely — (include_subdirs unqualified) folds the whole tree into ONE library with a
-; FLAT module namespace (a file's name is its module wherever it sits). style_extract (../../_client/
+; FLAT module namespace (a file's name is its module wherever it sits). style-extract (../../_client/
 ; styles) scans them recursively; the -data-client client mirror is generated into _client/components.
 (include_subdirs unqualified)
 (library

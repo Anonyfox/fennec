@@ -1,5 +1,5 @@
 (* The contact form — a server-rendered FORM handler (no client JS). Authored as ONE .mlx: [view] renders
-   the form, [submit] runs the POST. The fur ppx (-handler) derives get/post/serve; route_gen skips the
+   the form, [submit] runs the POST. The fur ppx (-handler) derives get/post/serve; route-gen skips the
    bundle because [submit] makes it server-only. Mounted in server.ml with [Paw.form "/contact" …].
 
    Re-rendering HTML is first-class: [submit] returns [redirect] (post-redirect-get) or [again] (re-show

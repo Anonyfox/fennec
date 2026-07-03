@@ -1,4 +1,4 @@
 (* Per-app config: where the app mounts (the domain root — "" = the whole host) and which document
-   shell wraps its pages. route_gen reads this to generate the app's router + typed paths. *)
+   shell wraps its pages. route-gen reads this to generate the app's router + typed paths. *)
 let base = ""
 let template = Default.make

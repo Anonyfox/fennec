@@ -121,10 +121,10 @@ as a first-class testing pattern.
 reverse routing, Axum `TypedPath`
 
 Broken routes become compile errors, not 500s in production. Phoenix's `~p"/users/#{user}"`
-verifies against the router at compile time. Fennec's `route_gen` already generates
+verifies against the router at compile time. Fennec's `route-gen` already generates
 `Paths.products_id` — this is the same idea, already shipped.
 
-**For Fennec:** already done via `route_gen --glue`. Ensure every generated path is
+**For Fennec:** already done via `route-gen glue`. Ensure every generated path is
 compile-checked and that a renamed/deleted route is a compile error (it should be, since the
 generated module disappears). Document this as a feature.
 
@@ -177,7 +177,7 @@ worth documenting.
 |---|---|
 | OpenAPI generation from schemas | Fennec is SSR/isomorphic, not API-first; the Fur component IS the contract |
 | tRPC-style procedure definitions | Fennec's data model is `source : path -> string option`, not RPC |
-| File-based routing for the server | Fennec already has file-based routing via `route_gen` for the web layer; the server's `server.ml` is explicit by design |
+| File-based routing for the server | Fennec already has file-based routing via `route-gen` for the web layer; the server's `server.ml` is explicit by design |
 | FrankenPHP-style boot-once/reset-per-request | OCaml processes are already long-lived; no cold-start problem |
 | io_uring / zero-allocation extreme | Eio already uses the best available backend per platform; the framework shouldn't special-case this |
 

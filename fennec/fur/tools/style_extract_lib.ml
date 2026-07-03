@@ -144,18 +144,11 @@ let rec mlx_files dir =
    app's brand :root for build-time var() resolution in the email [inline] rules. *)
 (* the tool entry — [argv] is the full argument list (program/subcommand name matched as [_]). Called by
    the standalone [style_extract.exe] wrapper AND by [fennec style-extract]. *)
-let main (argv : string list) =
-  let out, rest =
-    match argv with
-    | _ :: out :: rest -> (out, rest)
-    | _ -> prerr_endline "usage: style_extract <out.ml> [--tokens <sheet>] <dir>..."; exit 2
-  in
-  let rec parse toks dirs = function
-    | "--tokens" :: f :: tl -> parse (root_tokens (read f)) dirs tl
-    | d :: tl -> parse toks (d :: dirs) tl
-    | [] -> (toks, List.rev dirs)
-  in
-  let tokens, dirs = parse [] [] rest in
+(* Extract every component's [%%style] under [dirs] into ONE module [out]: the concatenated scoped
+   CSS plus a [(scope, key, decls)] inline table with var(--brand) resolved at build time against
+   [tokens_sheet] (the app's :root sheet, if any). Called by `fennec style-extract`. *)
+let run ~out ~tokens_sheet ~dirs =
+  let tokens = match tokens_sheet with Some f -> root_tokens (read f) | None -> [] in
   let extracted = List.concat_map mlx_files dirs |> List.filter_map extract in
   let css = List.map fst extracted |> String.concat "\n" in
   (* var(--brand) is resolved to a literal HERE (build time) against the app's :root, so the runtime apply

@@ -9,7 +9,7 @@ component, handler, or whole app needs zero changes in here** (or anywhere). dun
 
 - compiles the `-data-client` / `-conn-client` *mirrors* of your `web/` (`components/`,
   `documents/`, `handlers/mirror/`) — these strip every server-only fetcher body and `Conn` usage, so
-  secrets and server code never reach the browser bundle. Each `<cat>/gen` runs `route_gen --mirror`,
+  secrets and server code never reach the browser bundle. Each `<cat>/gen` runs `route-gen mirror`,
   which walks the authored tree and emits a `copy_files#` per subfolder (flattening the nested tree to
   match the server lib's `(include_subdirs unqualified)`); `<cat>/run` is the mirror library +
   `dynamic_include`. Nest a file under `web/<cat>/` and its mirror appears automatically.

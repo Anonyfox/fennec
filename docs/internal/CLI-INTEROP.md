@@ -9,7 +9,7 @@ the rule wins — change the design, not the rule (or change this doc deliberate
 | Actor | Package / location | Owns |
 | --- | --- | --- |
 | **dune** | (the build tool) | The build graph. The **only** source-tree watcher. Builds everything — the native OCaml server, the js_of_ocaml client bundle (Fennec.Fur), and assets (CSS/JS) — because assets are dune rules that call the CLI. |
-| **CLI** (`fennec`) | `cli/`, package `fennec-cli` | Two things dune doesn't do (see § The CLI's command surface): **bundle assets** (`fennec build`, invoked *by* dune rules) and **orchestrate the lifecycle** (`fennec dev` watches via dune + supervises the server; `fennec test` builds via dune + runs the suites, incl. the `docs` doc-coverage cut). Never watches source or owns the build graph. Internal plumbing (`__esbuild-worker`, `gen-doctests`) is machine-facing only. Distributed as a prebuilt binary. |
+| **CLI** (`fennec`) | `cli/`, package `fennec-cli` | Two things dune doesn't do (see § The CLI's command surface): **bundle assets** (`fennec build`, invoked *by* dune rules) and **orchestrate the lifecycle** (`fennec dev` watches via dune + supervises the server; `fennec test` builds via dune + runs the suites, incl. the `docs` doc-coverage cut). Never watches source or owns the build graph. Internal plumbing (`__esbuild-worker`, `gen-doctests`, and the `.mlx`→client codegen `route-gen` / `style-extract`) is machine-facing only. Distributed as a prebuilt binary. |
 | **`.mlx` dialect tools** | `fennec mlx-pp` (the `fennec` binary itself) + `ocamlmerlin-fennec-mlx`, package `fennec-cli` | The third CLI role, and the one exception to "delete the CLI and it still builds": the **build-time preprocessor** is `fennec mlx-pp` — the `fennec` binary itself, run by dune on every `.mlx` via `%{bin:fennec}` (declared in `dune-project`'s `(dialect …)`) — and `ocamlmerlin-fennec-mlx` is the **editor's merlin reader** for `.mlx`. The mlx parser is **vendored into `fennec-cli`** (no external `mlx` opam package); both parse `.mlx` in-process. Unlike `build`/`dev`/`test` (pure convenience), this is a **hard build/editor dependency** for any project containing a `.mlx` — `dune build` invokes `%{bin:fennec} mlx-pp`. (`fennec doctor` verifies it reached the machine.) |
 | **Framework** (`fennec`) | `fennec/`, package `fennec` | The runtime: HTTP core, Eio server, and the livereload **relay** (holds the browser sockets; the CLI drives it). Watches nothing itself. Shipped to opam. |
 | **User app** | e.g. `examples/site/` | A **plain dune project**. Depends on the framework lib; uses dune rules that call the CLI for assets. Knows nothing about the CLI's existence at the code level. |
@@ -51,8 +51,13 @@ like a test, so it's the `docs` cut of `fennec test` (warn by default; `--strict
 analysis, not a watcher — so it stays within the load-bearing principle.
 
 **Internal plumbing**, listed under INTERNAL COMMANDS in `--help`, never run by hand:
-`__esbuild-worker` (the warm worker `fennec dev` spawns) and `gen-doctests` (codegen a dune *rule*
-calls so `.mli` examples run under `fennec test`). Machine-facing, like `build`-via-rule.
+`__esbuild-worker` (the warm worker `fennec dev` spawns); `gen-doctests` (codegen a dune *rule*
+calls so `.mli` examples run under `fennec test`); and the `.mlx`→client build codegen `route-gen`
+(a group: `glue` / `routes` / `mirror` / `app-bundles` / `handler-bundles`) + `style-extract`
+(component `[%%style]` → one module) — each invoked by a dune *rule* via `%{bin:fennec}`, the one
+path both the in-repo examples and a standalone `fennec new` app take (no in-repo tool exes exist).
+Machine-facing, like `build`-via-rule. Bundle *staging* is NOT among them — it is the `fennec build
+--stage` assembly flag (assembly is `build`'s job; § The web root).
 
 The test for any command: it either (a) does what dune can't — bundle, or analyze source one-shot —
 or (b) orchestrates dune + reacts to its outputs. None watches source or re-implements the build
