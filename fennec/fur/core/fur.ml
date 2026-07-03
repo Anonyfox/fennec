@@ -218,22 +218,28 @@ let attr k v = Attr (k, v)
 let class_ v = Attr ("class", v)
 
 (* ---- THE sanctioned unsafe primitive ----
-   JSX child/key slots accept int | float | string | vnode in the same position —
+   JSX child/key slots accept int | float | string | vnode | vnode list in the same position —
    ad-hoc polymorphism OCaml can't express in the type system. This is the ONE place
    we use Obj, and it is TOTAL over that contract:
-     - is_int  -> a literal int     -> Text (string_of_int …)
-     - string  -> a string          -> Text …
-     - double  -> a float           -> Text (string_of_float …)
-     - else    -> ALREADY a vnode   -> returned as-is
-   The ppx only emits [node]/[skey] in child/key position and never wraps a value it
-   knows is already a vnode (an Html element, a component .make, or an Iso builder),
-   so the else branch is reached only for genuine vnodes. Any other type in a child
-   slot is a usage error. *)
+     - is_int      -> a literal int   -> Text (string_of_int …)
+     - string      -> a string        -> Text …
+     - double      -> a float         -> Text (string_of_float …)
+     - a cons cell -> a vnode list    -> ONE Fragment (a helper returning several siblings,
+                       e.g. [{shared_head ctx}]; flattened at serialize time)
+     - else        -> ALREADY a vnode -> returned as-is
+   The [vnode list] case is what makes a `{expr}` child that evaluates to a list of nodes
+   render as a fragment instead of silently corrupting: a non-empty list is a `::` block —
+   tag 0, size 2 — which no vnode constructor is (Text alone is tag 0, but size 1). The ppx
+   emits [node]/[skey] only in child/key position, never wrapping a value it already knows is
+   a vnode; the [%test]s below LOCK the tag/size assumption so a future [vnode] reshape can't
+   silently break the list branch. (An empty [[]] is the int 0 — indistinguishable from a bare
+   0 — so it renders as text "0"; splice a real fragment, or a non-empty list, if you mean one.) *)
 let node (x : 'a) : vnode =
   let r = Obj.repr x in
   if Obj.is_int r then Text (string_of_int (Obj.magic x))
   else if Obj.tag r = Obj.string_tag then Text (Obj.magic x)
   else if Obj.tag r = Obj.double_tag then Text (string_of_float (Obj.magic x))
+  else if Obj.tag r = 0 && Obj.size r = 2 then Fragment (Obj.magic x : vnode list)
   else (Obj.magic x : vnode)
 (* key coercion (same contract, int|string) so key=t.id works as well as key="x" *)
 let skey (x : 'a) : string =
@@ -1227,6 +1233,24 @@ let%test_unit "handlers omitted in ssr" =
 let%test_unit "fragment concats" =
   Fennec_hunt_unit.check_eq "fragment concats"
     ~expected:"ab" ~got:(to_html (frag [text "a"; text "b"]))
+
+(* LOCK the runtime-layout assumption `node`'s vnode-list branch relies on: a non-empty `::` is
+   tag 0 / size 2, and NO vnode constructor shares that shape (Text is tag 0 but size 1; Raw/Elem/
+   Fragment/Comp are tags 1–4). If a future reshape of [vnode] breaks this, THIS test fails loudly
+   rather than `node` silently misreading a list as a Text. *)
+let%test "node's vnode-list layout assumption holds" =
+  Obj.tag (Obj.repr (Text "")) = 0 && Obj.size (Obj.repr (Text "")) = 1
+  && Obj.tag (Obj.repr [ text "a" ]) = 0 && Obj.size (Obj.repr [ text "a" ]) = 2
+  && Obj.size (Obj.repr (Raw "")) = 1 && Obj.size (Obj.repr (frag [])) = 1
+
+let%test_unit "node coerces a vnode list to one fragment (the head-share footgun, closed)" =
+  Fennec_hunt_unit.check_eq "node list -> fragment"
+    ~expected:"ab" ~got:(to_html (node [ text "a"; text "b" ]))
+
+let%test_unit "node passes a single vnode through, still coerces scalars to text" =
+  Fennec_hunt_unit.check_eq "node vnode passthrough" ~expected:"<x>" ~got:(to_html (node (raw "<x>")));
+  Fennec_hunt_unit.check_eq "node int" ~expected:"7" ~got:(to_html (node 7));
+  Fennec_hunt_unit.check_eq "node string" ~expected:"hi" ~got:(to_html (node "hi"))
 
 let%test_unit "adjacent text coalesces" =
   Fennec_hunt_unit.check_eq "adjacent text coalesces"
