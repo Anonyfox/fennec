@@ -9,13 +9,19 @@ module Conn = Paw.Conn
 module Session = Paw.Session
 module Csrf = Paw.Csrf
 
-(* a minimal STATIC document shell — head + scoped styles + body, NO seed, NO client bundle (so the
-   page is server-rendered HTML with zero JS). A handler that wants the app's look passes its own
+(* a minimal STATIC document shell — head (charset + responsive viewport + resolved metadata) + scoped
+   styles + body, NO seed, NO client bundle (so the page is server-rendered HTML with zero JS). charset +
+   viewport are baseline-correct for ANY page (without a viewport a page renders desktop-width, zoomed out,
+   on a phone), so they belong in the default. A handler that wants the app's fuller look passes its own
    template (an .mlx [Doc.ctx -> vnode]) that simply omits [Doc.data]/[Doc.scripts]. *)
 let default_template (ctx : Fur.Doc.ctx) : Fur.vnode =
   Fur.h "html"
     [ Fur.attr "lang" "en" ]
-    [ Fur.h "head" [] [ Fur.Doc.head ctx; Fur.Doc.styles ctx ]; Fur.h "body" [] [ Fur.Doc.outlet ctx ] ]
+    [ Fur.h "head" []
+        [ Fur.h "meta" [ Fur.attr "charset" "utf-8" ] [];
+          Fur.h "meta" [ Fur.attr "name" "viewport"; Fur.attr "content" "width=device-width, initial-scale=1" ] [];
+          Fur.Doc.head ctx; Fur.Doc.styles ctx ];
+      Fur.h "body" [] [ Fur.Doc.outlet ctx ] ]
 
 (* render a component tree to a full HTML response via the SSR engine, STATIC (no JS/hydration).
    [~head] appends to the resolved Head metadata; [~styles] is inlined scoped CSS; [~template] is the
@@ -64,6 +70,11 @@ let%test "html renders a static document: body present, NO seed/bundle script" =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
   let out = resp_body (html c (Fur.h "main" [] [ Fur.h "h1" [] [ Fur.text "Hello" ] ])) in
   contains out "<!doctype html>" && contains out "<h1>Hello</h1>" && (not (contains out "<script")) && not (contains out "__FUR")
+
+let%test "default shell carries charset + a responsive viewport (mobile-correct by default)" =
+  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
+  let out = resp_body (html c (Fur.h "main" [] [])) in
+  contains out {|charset="utf-8"|} && contains out {|name="viewport"|} && contains out "width=device-width"
 
 let%test "html escapes interpolated text (no markup injection)" =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in

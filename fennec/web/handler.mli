@@ -12,7 +12,8 @@
 
 module Conn = Paw.Conn
 
-(** A minimal static document shell (head + scoped styles + body; no seed, no bundle). *)
+(** A minimal static document shell (head with charset + responsive viewport + resolved metadata, scoped
+    styles, body; no seed, no bundle). *)
 val default_template : Fur.Doc.ctx -> Fur.vnode
 
 (** Render a component tree to a full HTML response, STATIC (no JS/hydration). [~head] appends to the
