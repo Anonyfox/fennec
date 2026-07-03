@@ -85,6 +85,22 @@
       codec-driven HTML5 constraints ([required]/[maxlength]/[type=email]) straight onto the input.
       Repeatable; the spread merges after the element's own labeled attrs. (On a {!comp} it stays a
       normal [attrs] prop.) Attribute values accept [{expr}] too: [<input value={draft} />].
+    - {b Attribute NAMES} are mostly their literal HTML spelling ([href], [name], [placeholder],
+      [value], [rel], [id], …). The exceptions are the handful of HTML attributes whose name is an OCaml
+      keyword — the vendored mlx parser lexes those as keywords, so [.mlx] can't spell the bare name and
+      uses a fixed alias instead:
+      {v
+        class  → className     for   → htmlFor      (the React spelling)
+        type   → type_         method→ method_      (a trailing underscore for the keyword)
+        onclick→ onClick, oninput → onInput, …      (React camelCase event names)
+        data-* → data_x        aria-*→ aria_x       (underscore for the dash; ppx lowers it back)
+      v}
+      So the four you'll actually hit are [className], [htmlFor], [type_], [method_]; events are
+      camelCase; [data_]/[aria_] become [data-]/[aria-]. {b Anything not in an element's typed attr set
+      goes through [attrs=]} — [attrs=[Fur.attr "hx-post" "/x"]] for an [hx-post], say. Passing an
+      unknown labeled attribute is a compile error that names the element, your cue to reach for [attrs=].
+    - {b Comments} are ordinary OCaml [(* … *)] and work anywhere in the markup — between children,
+      between elements, inside a [{…}]. There is no separate JSX comment syntax.
 
     The component above desugars to the runtime API below ([h]/{!node}/{!comp}/{!get}) — the ppx
     emits the [fun () ->] render thunk that wraps the trailing JSX:
