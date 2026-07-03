@@ -43,7 +43,7 @@ let make () =
   let acidity = signal 3 in
   let roast = signal 3 in
   let dial label s =
-    <div className="dial">
+    <div className="dial" data_dial=(String.lowercase_ascii label)>
       <span className="dial-label">{label}</span>
       <button className="dial-btn" onClick={set s (clamp (get s - 1))}>−</button>
       <span className="dial-value">{string_of_int (get s)}</span>
