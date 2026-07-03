@@ -297,6 +297,7 @@ let html_with (style : tag:string -> attrs:(string * string) list -> string opti
   go v
 
 let to_html v = html_with (fun ~tag:_ ~attrs:_ -> None) v
+let to_html_of make = to_html (make () ())   (* a component's setup () then render () → HTML, in one call *)
 let to_html_styled ~style v = html_with style v
 
 (* A full HTML document: the only thing to_html can't express is the doctype. A

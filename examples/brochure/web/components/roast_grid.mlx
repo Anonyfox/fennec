@@ -37,5 +37,5 @@ let make () =
   </section>
 
 let%test "roast grid renders all three signature roasts" =
-  let html = Fur.to_html (make () ()) in
+  let html = Fur.to_html_of make in
   List.for_all (fun (n, _, _) -> Fennec_hunt_unit.str_contains html n) roasts

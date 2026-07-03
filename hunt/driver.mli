@@ -70,7 +70,11 @@ module Make (B : Backend.S) : sig
   val within : string -> (page -> 'a) -> page -> page
 
   (** {2 Waits / web-first assertions} — block until the condition holds or the step times
-      out (then the step fails). [expect_*] and [wait_*] are the same primitive. *)
+      out (then the step fails). [expect_*] and [wait_*] are the same primitive. Because they auto-wait,
+      a [click] that triggers a signal write followed by [expect_text] always sees the SETTLED DOM: Fur
+      flushes reactive re-renders on a microtask and the web-first assertion polls right past it, so a
+      browser test never sleeps or manually flushes. (Only a RAW [expect_js] / eval read taken in the
+      very same tick as a write can catch pre-flush state — use an [expect_*] there, not a bare read.) *)
 
   val wait_visible : string -> page -> page
   val wait_hidden : string -> page -> page

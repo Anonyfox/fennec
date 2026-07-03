@@ -296,6 +296,13 @@ val with_key : string -> vnode -> vnode
 (** Serialize a vnode tree to HTML markup (SSR). Does NOT prepend a doctype. *)
 val to_html : vnode -> string
 
+(** [to_html_of make] — SSR-render a COMPONENT to HTML: run its setup ([make ()]), then its render
+    thunk ([… ()]) once, and serialize the result. This is the component-shape double-apply
+    ([make () ()]) folded into one call, so an inline component test reads
+    [str_contains (to_html_of make) "…"] instead of spelling the two units. Props come first:
+    [to_html_of (make ~label:"Body")]. *)
+val to_html_of : (unit -> unit -> vnode) -> string
+
 (** Like {!to_html}, but for each element it merges the declarations returned by [style] into that
     element's inline [style] attribute (the stylesheet decls go first, so an explicit inline [style=]
     still wins). [style] sees the element's tag and its plain string attributes. This is the generic
