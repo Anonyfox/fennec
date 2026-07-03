@@ -346,17 +346,16 @@ let client_apps_gen_dune =
 |tmpl}
 
 let client_apps_run_dune =
-  {tmpl|; CONSUMER: evaluate the generated per-app bundle stanzas in-pass, then stage each app as
-; served/_apps/<app>/{main.js,main.css} for the webroot to --public. (Generated plumbing — do not edit.)
+  {tmpl|; CONSUMER: evaluate the generated per-app bundle stanzas in-pass, then `fennec build --stage` lays
+; each app out as served/_apps/<app>/{main.js,main.css} for the webroot to --public. (Generated — do not edit.)
 (dynamic_include ../gen/dune.inc)
 (rule
  (deps
   (glob_files_rec *.bc.js)
   (glob_files_rec *.css)
-  (glob_files_rec *.vendor.js)
-  %{bin:fennec})
+  (glob_files_rec *.vendor.js))
  (targets (dir served))
- (action (run %{bin:fennec} stage _apps)))
+ (action (run %{bin:fennec} build --stage _apps -o served)))
 |tmpl}
 
 let client_apps_main_dune =
@@ -684,7 +683,7 @@ let%test "the build rules invoke the tools via %{bin:fennec}, not %{project_root
   && contains all "%{bin:fennec} route-gen -- --app-bundles"
   && contains all "%{bin:fennec} route-gen -- --mirror"
   && contains all "%{bin:fennec} style-extract"
-  && contains all "%{bin:fennec} stage"
+  && contains all "%{bin:fennec} build --stage _apps"
   && not (contains all "fennec/fur/tools/")
 
 let%test "the _client mirror lib names match route_gen's derivation (main_app_client, *_client leaves)" =

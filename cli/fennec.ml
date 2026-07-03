@@ -110,9 +110,9 @@ let build_one ~outdir ~minify ~format ~global_name ~external_ ~sourcemap ~banner
   (out_path, String.length output)
 
 let run inputs outdir minify format global_name external_ sourcemap banner banner_file out_name
-    public embed includes =
+    public embed includes stage =
   match inputs with
-  | [] when public = [] && embed = None && includes = [] ->
+  | [] when public = [] && embed = None && includes = [] && stage = [] ->
     prerr_endline "fennec build: no input files given (try `fennec build --help`)";
     1
   | _ :: _ :: _ when out_name <> None ->
@@ -147,6 +147,13 @@ let run inputs outdir minify format global_name external_ sourcemap banner banne
            | Ok () -> Printf.printf "  include %-24s -> %s/\n" spec outdir
            | Error msg -> failwith msg)
          includes;
+       (* 2a′. stage the js_of_ocaml bundles in the CWD into <outdir>/<prefix>/<name>/main.{js,css}
+          — the data-driven glob form of --include, for a dune (dir) target over a tree-derived set *)
+       List.iter
+         (fun prefix ->
+           Webroot.stage_bundles ~outdir ~prefix;
+           Printf.printf "  staged bundles           -> %s/%s/\n" outdir prefix)
+         stage;
        (* 2b. stage public/ INTO the web root (after bundles, so clashes with a
           bundle output are caught and are hard errors) *)
        List.iter
@@ -253,16 +260,26 @@ let include_arg =
   in
   Arg.(value & opt_all string [] & info [ "include" ] ~docv:"FILE" ~doc)
 
+let stage_arg =
+  let doc =
+    "Stage the js_of_ocaml bundles in the CWD into the web root under $(i,PREFIX), each at its \
+     canonical served layout ($(b,NAME.bc.js) → $(i,PREFIX)$(b,/NAME/main.js), $(b,NAME.css) → \
+     $(b,main.css), $(b,NAME.vendor.js) → $(b,vendor.js)). The data-driven form of $(b,--include \
+     src:dest): one native pass fans a whole, tree-derived bundle family out to its served paths, \
+     for a dune $(b,(dir …)) target. Repeatable."
+  in
+  Arg.(value & opt_all string [] & info [ "stage" ] ~docv:"PREFIX" ~doc)
+
 let build_term =
   let go inputs outdir no_minify format global_name external_ sourcemap banner banner_file out_name
-      public embed includes =
+      public embed includes stage =
     run inputs outdir (not no_minify) format global_name external_ sourcemap banner banner_file
-      out_name public embed includes
+      out_name public embed includes stage
   in
   Term.(
     const go $ inputs_arg $ outdir_arg $ no_minify_arg $ format_arg $ global_name_arg
     $ external_arg $ sourcemap_arg $ banner_arg $ banner_file_arg $ out_name_arg $ public_arg
-    $ embed_arg $ include_arg)
+    $ embed_arg $ include_arg $ stage_arg)
 
 (* ONE discover slot, spliced into every task-facing subcommand's --help below. Whichever command you
    reach for first, the help tells you the discover tool exists and how to drive it — the tool is found
@@ -301,11 +318,15 @@ let build_cmd =
          $(b,--public) tree live there together and are served at their paths. Each bundle is its \
          own $(b,build) invocation (a dune rule) with its own flags and $(b,--out-name) subpath — \
          dune is the bundle manifest. $(b,--public) stages a static tree in afterward (a clash \
-         with a bundle output is fatal); $(b,--embed) bakes the assembled root into an OCaml \
-         module for a single self-contained prod binary.";
+         with a bundle output is fatal); $(b,--stage) fans the js_of_ocaml bundles in the CWD out \
+         to their canonical served layout (the data-driven form of $(b,--include src:dest)); \
+         $(b,--embed) bakes the assembled root into an OCaml module for a single self-contained \
+         prod binary.";
       `P "Stage a static tree into the web root (dev):";
       `Pre "  fennec build src/main.ts --out-name app.js -o webroot";
       `Pre "  fennec build --public public -o webroot";
+      `P "Fan a directory of jsoo app bundles out to /_apps/<name>/main.{js,css}:";
+      `Pre "  fennec build --stage _apps -o served";
       `P "Same, plus embed the assembled root for prod:";
       `Pre "  fennec build --public public --embed webroot_assets.ml -o webroot" ]
   in
@@ -1064,12 +1085,6 @@ let style_extract_cmd =
   let doc = "(internal) extract + scope component [%%style] into one module (run by dune)" in
   Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ args)
 
-let stage_cmd =
-  let args = Arg.(value & pos_all string [] & info [] ~docv:"ARG" ~doc:"stage args: $(b,<prefix>).") in
-  let go args = Fennec_fur_tools.Stage_lib.main ("stage" :: args); 0 in
-  let doc = "(internal) lay out built jsoo bundles as served/<prefix>/<app>/main.{js,css} (run by dune)" in
-  Cmd.v (Cmd.info "stage" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ args)
-
 (* Run + verify the app across five cuts. The default (no SUITE) is the fast unit gate;
    $(b,http) and $(b,browser) each boot a dedicated, isolated app instance per suite (its own
    port — and, later, its own database) so stateful suites run in parallel deterministically;
@@ -1238,6 +1253,6 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd; stage_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd ]
 
 let () = exit (Cmd.eval' main_cmd)

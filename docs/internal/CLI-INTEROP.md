@@ -200,9 +200,13 @@ their paths. The server doesn't know any bundle's name; it serves files.
 - **dune is the bundle manifest.** Each bundle is its own `fennec build` rule with
   its own flags and `--out-name` subpath (`--out-name admin/admin.js` →
   `/admin/admin.js`). Whitelabel/subapps = more rules, no central list.
-- **No `assemble`/`embed` subcommand** — two flags on `build`:
+- **No `assemble`/`embed`/`stage` subcommand** — assembly is flags on `build`, never a verb:
   - `--include FILE` copies a pre-built bundle into the web root (clash-checked).
   - `--public DIR` stages a static tree in afterward (clash-checked vs bundles).
+  - `--stage PREFIX` fans the js_of_ocaml bundles in the CWD out to their canonical served layout
+    under `PREFIX/` (`NAME.bc.js → PREFIX/NAME/main.js`, `.css → main.css`, `.vendor.js → vendor.js`) —
+    the data-driven glob form of `--include src:dest`, for a `(dir …)` rule over a tree-derived set of
+    app/handler bundles (dune forbids per-bundle subdir targets inside a `dynamic_include`).
   - `--embed FILE` bakes the assembled web root into an OCaml `path→bytes` module.
 - **Assembly is one `(dir webroot)` rule** that `--include`s the bundle file
   targets + `--public`s the tree. (dune wipes a dir target on each rebuild, so the
