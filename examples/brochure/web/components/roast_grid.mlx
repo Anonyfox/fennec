@@ -22,15 +22,15 @@ let roasts =
     ("Sandpaw House", "Medium roast", "Balanced and easy-going — our daily pour, from dawn to dusk.") ]
 
 let make () =
-  <section className="roasts">
-    <h2 className="roasts-title">Signature roasts</h2>
-    <div className="roast-grid">
+  <section class="roasts">
+    <h2 class="roasts-title">Signature roasts</h2>
+    <div class="roast-grid">
       {List.map
          (fun (name, kind, note) ->
-           <article className="roast-card">
-             <h3 className="roast-name">{name}</h3>
-             <span className="roast-kind">{kind}</span>
-             <p className="roast-note">{note}</p>
+           <article class="roast-card">
+             <h3 class="roast-name">{name}</h3>
+             <span class="roast-kind">{kind}</span>
+             <p class="roast-note">{note}</p>
            </article>)
          roasts}
     </div>

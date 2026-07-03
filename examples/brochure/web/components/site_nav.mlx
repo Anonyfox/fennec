@@ -11,11 +11,11 @@
 |scss}]
 
 let make () =
-  <nav className="nav">
-    <a className="nav-brand" href="/">Sandpaw Coffee</a>
-    <div className="nav-links">
+  <nav class="nav">
+    <a class="nav-brand" href="/">Sandpaw Coffee</a>
+    <div class="nav-links">
       <a href="/roasts">Roasts</a>
       <a href="/#visit">Visit</a>
-      <a className="nav-cta" href="/contact">Say hello</a>
+      <a class="nav-cta" href="/contact">Say hello</a>
     </div>
   </nav>

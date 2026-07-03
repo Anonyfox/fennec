@@ -7,7 +7,7 @@
 |scss}]
 
 let make () =
-  <footer className="footer">
-    <p className="footer-line">Sandpaw Coffee — roasted in the dunes since forever.</p>
-    <p className="footer-fine">Built with Fennec 🦊 · <a href="/roasts">Roasts</a> · <a href="/contact">Say hello</a></p>
+  <footer class="footer">
+    <p class="footer-line">Sandpaw Coffee — roasted in the dunes since forever.</p>
+    <p class="footer-fine">Built with Fennec 🦊 · <a href="/roasts">Roasts</a> · <a href="/contact">Say hello</a></p>
   </footer>

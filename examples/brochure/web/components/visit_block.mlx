@@ -18,19 +18,19 @@ let hours =
   [ ("Mon – Fri", "6:00 – 16:00"); ("Saturday", "7:00 – 15:00"); ("Sunday", "closed (we rest in the shade)") ]
 
 let make () =
-  <section className="visit" id="visit">
+  <section class="visit" id="visit">
     <div>
-      <h2 className="visit-title">Come visit</h2>
-      <address className="visit-addr">
+      <h2 class="visit-title">Come visit</h2>
+      <address class="visit-addr">
         The Last Dune, Mile 40<br />
         Off the Old Caravan Road<br />
         Sandpaw, Desert
       </address>
-      <ul className="visit-hours">
+      <ul class="visit-hours">
         {List.map (fun (day, hrs) -> <li><span>{day}</span><span>{hrs}</span></li>) hours}
       </ul>
     </div>
-    <div className="visit-map" role="img">🦊</div>
+    <div class="visit-map" role="img">🦊</div>
   </section>
 
 let%test "visit block carries the anchor id and the opening hours" =

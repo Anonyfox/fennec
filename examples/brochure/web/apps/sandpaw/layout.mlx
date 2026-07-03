@@ -3,6 +3,6 @@
 let view =
   <div id="app-root">
     <Site_nav />
-    <div className="site-body">{outlet ()}</div>
+    <div class="site-body">{outlet ()}</div>
     <Site_footer />
   </div>

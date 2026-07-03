@@ -34,7 +34,10 @@
      - Tag       — inside an opening tag, reading its attribute list. Ends at GREATER (then Children)
                    or SLASH-GREATER (element closed). Attribute VALUES are OCaml simple_expr; a
                    string / paren / record / char literal after the equals is copied verbatim, and a
-                   brace attribute value is normalised to a paren one (the JSX form name={x}).
+                   brace attribute value is normalised to a paren one (the JSX form name={x}). Attribute
+                   NAMES on a lowercase (HTML) tag are keyword-aliased (class→className, for→htmlFor,
+                   type→type_, method→method_) so literal HTML names work; component (uppercase) props are
+                   OCaml labels and stay verbatim. See {!attr_alias} / {!emit_attr_name}.
      - Children — between a tag GREATER and its matching closing tag. THE ONLY mode that rewrites:
                    bare text (a literal `(` included) becomes a quoted string; a brace-escape `{expr}`
                    — the SOLE value escape, JSX-identical — becomes a paren-escape; a string / nested
@@ -311,6 +314,41 @@ let collapse_text text =
     Some (Buffer.contents e)
   end
 
+(* ── attribute-NAME aliasing ──────────────────────────────────────────────────────────────────────
+   The handful of real HTML attribute names that are OCaml KEYWORDS — the vendored mlx lexer lexes them
+   as keyword tokens, so `.mlx` cannot spell them bare (`<input type="email">` is a syntax error). We
+   rewrite them HERE, before the parser, to the [fennec.fur.html] labeled-arg name the fur ppx expects,
+   so a frontend dev writes the literal HTML name and it Just Works. Transparent + back-compat: the
+   aliased spelling (className / type_ / …) is NOT a keyword, so it never matches and passes through.
+   The length change is recorded as a {!repl} exactly like a rewritten text run, so {!Posmap} keeps every
+   error's line/column exact. Only these four fixed keywords alias; every other name is copied verbatim
+   (an unknown one is the ppx's compile error, pointing at the element). Applied ONLY on lowercase (HTML)
+   tags — a component's prop names are OCaml labels and are never touched. *)
+let attr_alias = function
+  | "class" -> Some "className"
+  | "for" -> Some "htmlFor"
+  | "type" -> Some "type_"
+  | "method" -> Some "method_"
+  | _ -> None
+
+(* read a run of identchars from the cursor WITHOUT emitting; advance past it; return the identifier. *)
+let read_ident st =
+  let start = st.i in
+  while st.i < st.len && is_identchar (cur st) do st.i <- st.i + 1 done;
+  String.sub st.src start (st.i - start)
+
+(* emit an attribute name: its keyword alias (recording the byte-length change as a {!repl} for Posmap)
+   or, for every non-clashing name, itself verbatim. The cursor is already PAST the name (read_ident
+   advanced it), so the name's input span is [st.i − len, st.i). *)
+let emit_attr_name st name =
+  match attr_alias name with
+  | Some aliased ->
+    let in_off = st.i - String.length name in
+    let out_off = Buffer.length st.buf in
+    emit_s st aliased;
+    st.repls <- { out_off; out_len = String.length aliased; in_off; in_len = String.length name } :: st.repls
+  | None -> emit_s st name
+
 (* The children loop. Cursor is just AFTER the opening tag's `>`. Consumes through (and including) the
    matching `</…>`'s `>` then returns. A nested element starting at `<` is handed to {!scan_tag}. *)
 let rec scan_children st =
@@ -396,30 +434,48 @@ let rec scan_children st =
      unterminated element). *)
   if Buffer.length pend > 0 then flush ()
 
-(* Scan a JSX element starting at `<ident`. Copies the opening tag (attributes are simple_expr →
-   their `"…"`/`(…)`/`{…record…}`/char literals are copied verbatim, NOT rewritten — attribute values
-   are plain OCaml). On `>` → enter scan_children. On `/>` → self-closing, return. Cursor is ON `<`. *)
+(* Scan a JSX element starting at `<ident`. Copies the opening tag; a string / paren / record / char
+   attribute VALUE is copied verbatim and a `{…}` value is normalised to `(…)`. Attribute NAMES on a
+   lowercase (HTML) tag are keyword-aliased (see {!emit_attr_name}); a component's (uppercase) prop names
+   are OCaml labels and pass through untouched. On `>` → enter scan_children. On `/>` → self-closing,
+   return. Cursor is ON `<`. *)
 and scan_tag st =
   copy st (* < *);
+  (* a LOWERCASE-initial tag is an HTML element (its attribute names are HTML → aliasable); an uppercase
+     one is a component (its props are OCaml labels → never aliased). Same split mlx lexes as
+     JSX_LIDENT vs JSX_UIDENT. *)
+  let is_html_tag = is_lower (cur st) in
   (* tag name: (lowercase|uppercase) identchar*  then optional .More for Module paths *)
   while st.i < st.len && (is_identchar (cur st) || cur st = '.') do copy st done;
-  (* attribute list, up to `>` or `/>` *)
+  (* attribute list, up to `>` or `/>`. [expecting_value] is set right after an `=`: the identifier that
+     follows is then a bare simple-expr VALUE (defer=true) to copy verbatim, NOT a name to alias. *)
   let opened_children = ref false and self_closed = ref false and stop = ref false in
+  let expecting_value = ref false in
   while (not !stop) && st.i < st.len do
     let c = cur st in
     if c = '>' then (copy st; opened_children := true; stop := true)
     else if c = '/' && peek st 1 = '>' then (copy st; copy st; self_closed := true; stop := true)
-    else if c = '"' then copy_string st
+    else if c = '=' then (copy st; expecting_value := true)
+    else if c = '"' then (copy_string st; expecting_value := false)
     else if c = '(' && peek st 1 = '*' then copy_comment st
-    else if c = '(' then copy_balanced st ~op:'(' ~cl:')'   (* name=(expr) attribute value *)
+    else if c = '(' then (copy_balanced st ~op:'(' ~cl:')'; expecting_value := false)  (* name=(expr) *)
     else (match quoted_string_delim st with
-          | Some delim -> copy_quoted_string st ~delim       (* name=quoted-string attr (rare; safe) *)
+          | Some delim -> copy_quoted_string st ~delim; expecting_value := false        (* name=quoted-str *)
           | None ->
             if c = '{' then
-              (* name={expr} attribute value — normalise the brace escape to a paren one, exactly like
-                 a child escape, so attributes accept the JSX `{…}` form too. *)
-              rewrite_brace_escape st
-            else if try_copy_char st then ()
+              (* name={expr} attribute value — normalise the brace escape to a paren one, exactly like a
+                 child escape, so attributes accept the JSX `{…}` form too. *)
+              (rewrite_brace_escape st; expecting_value := false)
+            else if try_copy_char st then expecting_value := false
+            else if is_lower c then begin
+              (* an identifier in the attribute list: a NAME to (maybe) alias — UNLESS we just consumed an
+                 `=`, when it is a bare-ident VALUE (defer=true) and is copied verbatim. Component props
+                 ([not is_html_tag]) are OCaml labels, also verbatim. *)
+              let name = read_ident st in
+              if !expecting_value then (emit_s st name; expecting_value := false)
+              else if is_html_tag then emit_attr_name st name
+              else emit_s st name
+            end
             else copy st)
   done;
   if !opened_children && not !self_closed then scan_children st

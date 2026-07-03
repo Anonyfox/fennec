@@ -188,6 +188,29 @@ let () =
     "let v = <li key=(t.id) className=(cls)>{x}</li>"
     "let v = <li key=(t.id) className=(cls)>(x)</li>";
 
+  (* attribute-NAME aliasing — the HTML names that are OCaml keywords are rewritten to the fur_html
+     labeled-arg BEFORE mlx parses (class→className, for→htmlFor, type→type_, method→method_), so a
+     frontend dev writes the literal HTML name. Each is recorded as a repl, so error columns stay exact. *)
+  t ~name:"attr name type -> type_"
+    ("let v = <input type=" ^ q ^ "email" ^ q ^ " />")
+    ("let v = <input type_=" ^ q ^ "email" ^ q ^ " />");
+  t ~name:"attr name class -> className (child still quoted)"
+    ("let v = <div class=" ^ q ^ "x" ^ q ^ ">Hi</div>")
+    ("let v = <div className=" ^ q ^ "x" ^ q ^ ">" ^ q ^ "Hi" ^ q ^ "</div>");
+  t ~name:"attr name for -> htmlFor"
+    ("let v = <label for=" ^ q ^ "email" ^ q ^ " />")
+    ("let v = <label htmlFor=" ^ q ^ "email" ^ q ^ " />");
+  t ~name:"attr name method -> method_"
+    ("let v = <form method=" ^ q ^ "post" ^ q ^ " />")
+    ("let v = <form method_=" ^ q ^ "post" ^ q ^ " />");
+  (* GUARDS: an uppercase COMPONENT's props are OCaml labels — never aliased; a bare-ident VALUE after
+     `=` is not a name; and the already-aliased spelling (type_) is not a keyword so it stays. All three
+     are the identity. *)
+  id ~name:"component prop `type=` is NOT aliased (uppercase tag)"
+    ("let v = <Widget type=" ^ q ^ "primary" ^ q ^ " />");
+  id ~name:"bare-ident value (defer=true) + already-aliased type_ pass through"
+    ("let v = <script defer=true type_=" ^ q ^ "text" ^ q ^ " />");
+
   (* multi-line bare text — JSX collapse (indentation trimmed, lines joined by one space) *)
   t ~name:"multi-line indented text collapses"
     "let v =\n  <p>\n    line one\n    line two\n  </p>"

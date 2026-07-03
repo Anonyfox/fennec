@@ -29,10 +29,10 @@
 |scss}]
 
 let make () =
-  <section className="hero">
-    <h1 className="hero-title">Sandpaw Coffee</h1>
-    <p className="hero-tagline">Small-batch beans, roasted in the dunes.</p>
-    <a className="hero-cta" href="#visit">Find the roastery →</a>
+  <section class="hero">
+    <h1 class="hero-title">Sandpaw Coffee</h1>
+    <p class="hero-tagline">Small-batch beans, roasted in the dunes.</p>
+    <a class="hero-cta" href="#visit">Find the roastery →</a>
   </section>
 
 let%test "hero shows the roastery name and a call to action" =

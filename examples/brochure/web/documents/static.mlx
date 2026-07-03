@@ -9,7 +9,7 @@ let make ctx =
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="theme-color" content="#c25b34" />
-      <link rel="icon" type_="image/svg+xml" href="/favicon.svg" />
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
       {Doc.head ctx}
       <link rel="stylesheet" href="/_apps/sandpaw/main.css" />
       <style>{Doc.styles ctx}</style>

@@ -26,34 +26,34 @@ let template = Static.make
 let view (f : Form.ctx) =
   let () = Head.title "Say hello — Sandpaw Coffee" in
   let () = Head.description "Questions, wholesale, or a standing order for the office? Send the Sandpaw roastery a note." in
-  <div className="contact">
-    <a className="contact-brand" href="/">Sandpaw Coffee</a>
-    <h1 className="contact-title">Say hello</h1>
-    <p className="contact-lead">Questions, wholesale, or just want to say hi? Leave a note and we'll write back.</p>
+  <div class="contact">
+    <a class="contact-brand" href="/">Sandpaw Coffee</a>
+    <h1 class="contact-title">Say hello</h1>
+    <p class="contact-lead">Questions, wholesale, or just want to say hi? Leave a note and we'll write back.</p>
     {Form.flash f}
-    <form className="contact-form" method_="post" action="/contact">
+    <form class="contact-form" method="post" action="/contact">
       {Form.csrf f}
-      <label className="field">
-        <span className="field-label">Your name</span>
+      <label class="field">
+        <span class="field-label">Your name</span>
         <input name="name" attrs=(Form.input_attrs Contact_form.Fields.name)
                value=(Form.value f "name") placeholder="Sandy Paws" />
       </label>
       {Form.error f "name"}
-      <label className="field">
-        <span className="field-label">Email</span>
+      <label class="field">
+        <span class="field-label">Email</span>
         <input name="email" attrs=(Form.input_attrs Contact_form.Fields.email)
                value=(Form.value f "email") placeholder="you@example.com" />
       </label>
       {Form.error f "email"}
-      <label className="field">
-        <span className="field-label">Message</span>
+      <label class="field">
+        <span class="field-label">Message</span>
         <textarea name="message" attrs=(Form.input_attrs Contact_form.Fields.message)
                   placeholder="What's on your mind?">{Form.value f "message"}</textarea>
       </label>
       {Form.error f "message"}
-      <button className="contact-send" type_="submit">Send it →</button>
+      <button class="contact-send" type="submit">Send it →</button>
     </form>
-    <a className="contact-back" href="/">← back to the roastery</a>
+    <a class="contact-back" href="/">← back to the roastery</a>
   </div>
 
 let submit _conn (t : t) =

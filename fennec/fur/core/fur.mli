@@ -85,20 +85,19 @@
       codec-driven HTML5 constraints ([required]/[maxlength]/[type=email]) straight onto the input.
       Repeatable; the spread merges after the element's own labeled attrs. (On a {!comp} it stays a
       normal [attrs] prop.) Attribute values accept [{expr}] too: [<input value={draft} />].
-    - {b Attribute NAMES} are mostly their literal HTML spelling ([href], [name], [placeholder],
-      [value], [rel], [id], …). The exceptions are the handful of HTML attributes whose name is an OCaml
-      keyword — the vendored mlx parser lexes those as keywords, so [.mlx] can't spell the bare name and
-      uses a fixed alias instead:
+    - {b Attribute NAMES are their literal HTML spelling} — [href], [name], [value], [rel], [id], and
+      even the four whose HTML name is an OCaml keyword: [class], [for], [type], [method] all work. The
+      fennec [.mlx] PRE-PASS ([fennec/fur/prepass/]) rewrites those four to the [fennec.fur.html] arg the
+      ppx expects, BEFORE the vendored parser (which would lex them as keywords) ever sees them — and
+      records the edit so error columns stay exact:
       {v
-        class  → className     for   → htmlFor      (the React spelling)
-        type   → type_         method→ method_      (a trailing underscore for the keyword)
-        onclick→ onClick, oninput → onInput, …      (React camelCase event names)
-        data-* → data_x        aria-*→ aria_x       (underscore for the dash; ppx lowers it back)
+        class → className   for → htmlFor   type → type_   method → method_
       v}
-      So the four you'll actually hit are [className], [htmlFor], [type_], [method_]; events are
-      camelCase; [data_]/[aria_] become [data-]/[aria-]. {b Anything not in an element's typed attr set
-      goes through [attrs=]} — [attrs=[Fur.attr "hx-post" "/x"]] for an [hx-post], say. Passing an
-      unknown labeled attribute is a compile error that names the element, your cue to reach for [attrs=].
+      So you write HTML: [<input type="email">], [<label for="email">], [<div class="hero">]. (The aliased
+      spellings still work — they're what the ppx ultimately sees — but you never need them.) Events are
+      camelCase ([onClick]); [data_x]/[aria_x] lower to [data-x]/[aria-x]. {b Anything not in an element's
+      typed attr set goes through [attrs=]} — [attrs=[Fur.attr "hx-post" "/x"]] for an [hx-post], say. A
+      component's (uppercase-tag) props are NOT aliased — they are your OCaml labels, spelled as-is.
     - {b Comments} are ordinary OCaml [(* … *)] and work anywhere in the markup — between children,
       between elements, inside a [{…}]. There is no separate JSX comment syntax.
 
