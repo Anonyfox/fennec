@@ -3,17 +3,25 @@
    so the fur ppx folds them into the render — they run per request, into that request's isolated Head.
    The page is a stack of components; the Blend Builder is the one interactive island — it works because
    this app hydrates. *)
-let () = Head.title "Sandpaw Coffee — roasted in the dunes"
-let () = Head.description "A desert roastery: small-batch beans roasted in the dunes and shipped to your den. Build your blend, then come visit."
+(* One title + one blurb, bound once and reused below, so the <title>, the OG card, and the canonical
+   URL can never drift from each other. (The meta description adds a call to action; the OG card uses the
+   short blurb — social previews truncate.) *)
+let title = "Sandpaw Coffee — roasted in the dunes"
+let blurb = "A desert roastery: small-batch beans roasted in the dunes and shipped to your den."
+let url = "https://sandpaw.example/"
+
+let () = Head.title title
+let () = Head.description (blurb ^ " Build your blend, then come visit.")
+let () = Head.link ~rel:"canonical" url
 
 (* Open Graph — how the homepage looks when shared (Slack, iMessage, socials). [Head.meta ~property]
    is the one meta builder for every vocabulary; you write the full "og:…" property. Add an og:image
    once you have a 1200x630 social card (drop it in public/, then Head.meta ~property:"og:image"). *)
 let () = Head.meta ~property:"og:type" "website"
 let () = Head.meta ~property:"og:site_name" "Sandpaw Coffee"
-let () = Head.meta ~property:"og:title" "Sandpaw Coffee — roasted in the dunes"
-let () = Head.meta ~property:"og:description" "A desert roastery: small-batch beans roasted in the dunes and shipped to your den."
-let () = Head.meta ~property:"og:url" "https://sandpaw.example/"
+let () = Head.meta ~property:"og:title" title
+let () = Head.meta ~property:"og:description" blurb
+let () = Head.meta ~property:"og:url" url
 
 (* JSON-LD structured data — tells search engines this is a coffee shop with hours + a location, so it
    can render a rich result. One raw JSON string into a <script type="application/ld+json">. *)

@@ -42,25 +42,29 @@ it feel *lighter* than reaching for a generator, not heavier.
 Axes: **SSR-only** rendering (+1 hydrated island) · **no database** · **no accounts** · forms only ·
 async = one outbox email.
 
-- One `Paw.Endpoint` with the standard middleware trio (`Logger`, `Security_headers`,
-  `Normalize_path`) and `Fennec.static` for assets.
-- Pages are `.mlx` components rendered via the SSR handler; the Blend Builder is the only component
-  whose signals matter client-side — everything else ships as static HTML.
+- One `Paw.Endpoint` with the standard middleware trio (`Normalize_path`, `Logger`,
+  `Security_headers`) and `Fennec.static` for assets.
+- Pages are `.mlx` components rendered to static HTML by the SSR handler; the Blend Builder is the one
+  component with client-side signals. One small app bundle hydrates every page (so the island comes
+  alive on `/`) — a deliberate tradeoff: one uniform isomorphic architecture, no per-page JS knob. The
+  static pages carry a few unused KB of JS, which is fine. (The contact form is the exception — it's a
+  standalone handler, so it ships zero JS.)
 - The contact form is a **handler** (`web/handlers/contact.mlx`: view + typed `submit` via a Sift
   codec) — the server-rendered form story, no SPA machinery.
 - `Mail.send` for the notification; in dev it lands in the captured dev mailbox (`MAIL_URL` unset →
   logged/captured), so the loop is testable with zero SMTP setup.
 
-Target layout (note the absences — no `store/`, no `workflows/`, no admin app):
+Layout (note the absences — no `store/`, no `workflows/`, no admin app):
 
 ```
 examples/brochure/
-  server.ml            # endpoint + serve, ~40 lines
+  server.ml            # endpoint + serve, ~30 lines
   web/
-    apps/main/         # the one app shell (document, head, css manifest)
-    components/        # hero.mlx, roasts.mlx, blend_builder.mlx, footer.mlx …
-    handlers/          # contact.mlx (view + submit)
-  assets/              # images, favicon set
+    apps/sandpaw/      # file-routed pages (index/roasts/rest__) + layout + main config + css manifest
+    components/        # hero, roast_grid, blend_builder, site_nav, site_footer, visit_block (.mlx)
+    documents/         # default (app pages) + static (the form) shells; static reuses default's head
+    handlers/          # contact.mlx (view + submit) + contact_form.ml (the form's Sift model, right beside it)
+  public/              # favicon.svg, robots.txt, sitemap.xml
   test/
     http/              # pages 200, form happy/sad paths, headers
     browser/           # the island hydrates; slider → recommendation text
@@ -73,19 +77,19 @@ examples/brochure/
   `sitemap.xml` + `robots.txt` as two tiny routes; canonical URLs.
 - **Favicons via the CLI**: generate the whole set from one source PNG with `fennec image` — the
   example should *use* the toolchain it ships with.
-- **Form hygiene**: Sift codec validation (name/email/message lengths), a honeypot field (paw-level
-  reject, no error shown), a per-IP `Rate_limit` on POST, CSRF via the session paw, and a
-  post/redirect/get "thanks" state so refresh never re-submits.
+- **Form hygiene**: Sift codec validation (name/email/message lengths + email shape), CSRF via the
+  session paw, and a post/redirect/get "thanks" state so refresh never re-submits. (A public production
+  form would add a honeypot + a per-IP `Rate_limit` on POST; kept out of the minimal archetype.)
 - **Cache posture**: static assets far-future (prod) via the built-in content-aware caching; pages
-  ETag'd for cheap 304s. No client bundle on pages without the island — verify with the browser test
-  that only `/` loads JS.
+  ETag'd for cheap 304s. Every app page carries the one small app bundle (the accepted tradeoff, above);
+  the standalone contact handler ships none.
 - **The 404**: a branded not-found page via `Status_pages` / `~on_error` — small, but it's the first
   thing a reviewer clicks.
-- **Testing**: `let%http` — every page 200 + key strings, form validation errors render inline, the
-  honeypot 200s-but-sends-nothing, security headers present. `let%browser` — the Blend Builder
-  hydrates and reacts. No system cut needed.
-- **Done when**: `fennec dev` boots it with zero config, `fennec test all` is green, Lighthouse-style
-  sanity holds (no JS on static pages, images sized), and the whole server.ml fits on one screen.
+- **Testing**: `let%http` — every page 200 + key strings, a real 404, form validation errors render
+  inline, CSRF rejects a token-less POST, a valid POST redirects + flashes, security headers present.
+  `let%browser` — the Blend Builder hydrates and reacts. No system cut needed.
+- **Done when**: `fennec dev` boots it with zero config, `fennec test all` is green, images are sized,
+  and the whole server.ml fits on one screen.
 - Before wiring anything unfamiliar: `fennec discover "send an email from a form"`,
   `fennec discover "set per-page meta tags"`.
 

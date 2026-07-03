@@ -1,7 +1,7 @@
 /* The app stylesheet is an ordering MANIFEST, not a pile of rules. @layer declares the cascade order
    once; @import drops the theme into its layer; @layer app holds the page-level structure (component
    look-and-feel lives colocated in each .mlx [%%style] block). Lightning CSS bundles this flat at build
-   time to /_apps/main/main.css. Component styles are unlayered, so they always win: theme < app < component. */
+   time to /_apps/sandpaw/main.css. Component styles are unlayered, so they always win: theme < app < component. */
 @layer theme, app;
 
 @import url("styles/theme.css") layer(theme);

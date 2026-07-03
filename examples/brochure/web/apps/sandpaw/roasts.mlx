@@ -1,7 +1,8 @@
 (* The roasts page — "/roasts". A simple content page that reuses the Roast_grid component from the
-   homepage. No island, no client cost — pure SSR. *)
+   homepage. No island, no bespoke client work — the same small app bundle hydrates it as every page. *)
 let () = Head.title "Our roasts — Sandpaw Coffee"
 let () = Head.description "Every bean we roast in the dunes: dark, light, and everything in the shade between. Small batches, roasted the morning they ship."
+let () = Head.link ~rel:"canonical" "https://sandpaw.example/roasts"
 
 let view =
   <main class="page">

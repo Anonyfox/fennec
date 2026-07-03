@@ -3,11 +3,13 @@
    (Fur_ssr.handler), which the browser hydrates for the one client island. `fennec dev` discovers THIS
    file because it calls Fennec.serve. Paw is the HTTP toolkit, re-exported by fennec — used directly. *)
 
-(* the shared pipeline: request logging, security headers, and the assembled static web root (the app's
-   bundled JS/CSS + everything under public/). In dev the CLI serves the webroot from disk and hot-swaps
-   CSS on edit; in prod [Assets.lookup] is the embedded asset map baked in by `fennec release`. *)
+(* the shared pipeline: path normalization (collapse `//`, drop a trailing slash — one canonical URL per
+   page, good for SEO + cache hits), request logging, security headers, and the assembled static web root
+   (the app's bundled JS/CSS + everything under public/). In dev the CLI serves the webroot from disk and
+   hot-swaps CSS on edit; in prod [Assets.lookup] is the embedded asset map baked in by `fennec release`. *)
 let common =
-  [ Paw.Logger.make ();
+  [ Paw.Normalize_path.make ();
+    Paw.Logger.make ();
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 

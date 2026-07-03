@@ -10,12 +10,14 @@ let%http "public pages render, carry SEO, and 404 correctly" = fun () ->
   check "GET /roasts renders the roasts page" (fun () ->
       get "/roasts" ~expect:[ status 200; is_html; body_contains "Our roasts"; body_contains "Dune Dust" ]);
 
-  check "the homepage carries its SEO metadata (OG + JSON-LD + canonical title)" (fun () ->
+  check "the homepage carries its SEO metadata (title, OG, canonical link, JSON-LD)" (fun () ->
       get "/"
         ~expect:
           [ status 200;
             body_contains "<title";
             body_contains {|property="og:title"|};
+            body_contains {|rel="canonical"|};
+            body_contains {|href="https://sandpaw.example/"|};
             body_contains "application/ld+json";
             body_contains "CafeOrCoffeeShop" ]);
 

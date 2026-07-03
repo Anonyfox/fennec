@@ -1,8 +1,9 @@
 (* The STATIC document shell — for server-rendered handler pages (the /contact form). Same head as the
-   app shell (charset, viewport, theme-color, favicon, the app stylesheet, the inlined scoped [%%style])
-   but the body is just the rendered outlet: NO #app hydration root, NO data seed, NO app bundle script.
-   A form handler opts into it with [let template = Static.make], so its page matches the rest of the site
-   — one stylesheet, one favicon — without shipping a byte of JS or re-linking anything in the view. *)
+   app shell (charset, viewport, theme-color, favicon, the app stylesheet, the inlined scoped [%%style]) —
+   the SSR head slots ([Doc.head]/[Doc.styles]) must be DIRECT children of <head>, so the two shells each
+   spell it out rather than share a fragment — but the body is just the rendered outlet: NO #app hydration
+   root, NO data seed, NO app bundle script. A form handler opts into it with [let template = Static.make],
+   so its page matches the rest of the site — one stylesheet, one favicon — without shipping a byte of JS. *)
 let make ctx =
   <html lang="en">
     <head>
