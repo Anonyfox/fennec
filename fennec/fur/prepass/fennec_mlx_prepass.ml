@@ -365,6 +365,29 @@ let emit_attr_name st name =
     st.repls <- { out_off; out_len = String.length aliased; in_off; in_len = String.length name } :: st.repls
   | None -> emit_s st name
 
+(* Is the `<>` AT the cursor a FRAGMENT open (value position), not the `<>` inequality operator? The
+   operator ALWAYS follows a value (an ident, `)`, `]`, a literal), so `<>` is a fragment EXACTLY when the
+   last significant emitted token introduces a value: right after `=` `(` `[` `{` `;` `,`, after the arrow
+   `->` (which ends in `>`), at the very start, or after a value keyword (then/else/in/do/begin). This can
+   never mis-read the operator — the operator never follows a value-position token — and the keyword forms
+   (which end in an identchar) are caught by the trailing-word check. In CHILD position (scan_children) a
+   `<>` is unambiguously a fragment and does not consult this. *)
+let frag_is_value st =
+  let b = st.buf in
+  let rec last_sig i = if i < 0 then -1 else if is_ws (Buffer.nth b i) then last_sig (i - 1) else i in
+  let e = last_sig (Buffer.length b - 1) in
+  if e < 0 then true
+  else
+    match Buffer.nth b e with
+    | '=' | '(' | '[' | '{' | ';' | ',' | '>' -> true
+    | c when is_identchar c ->
+      let rec start i = if i < 0 || not (is_identchar (Buffer.nth b i)) then i + 1 else start (i - 1) in
+      let s = start e in
+      (match Buffer.sub b s (e - s + 1) with
+       | "then" | "else" | "in" | "do" | "begin" -> true
+       | _ -> false)
+    | _ -> false
+
 (* The children loop. Cursor is just AFTER the opening tag's `>`. Consumes through (and including) the
    matching `</…>`'s `>` then returns. A nested element starting at `<` is handed to {!scan_tag}. *)
 let rec scan_children st =
@@ -398,13 +421,27 @@ let rec scan_children st =
     let c = cur st in
     if c = '<' then begin
       let d = peek st 1 in
-      if d = '/' then begin
+      if d = '/' && peek st 2 = '>' then begin
+        (* `</>` closes a fragment → `</__frag>` (length-changing, so record the repl for Posmap). *)
+        flush ();
+        let in_off = st.i and out_off = Buffer.length st.buf in
+        emit_s st "</__frag>";
+        st.repls <- { out_off; out_len = 9; in_off; in_len = 3 } :: st.repls;
+        st.i <- st.i + 3;
+        continue := false
+      end
+      else if d = '/' then begin
         (* closing tag </…> — flush any trailing text, copy the close tag verbatim, and return. *)
         flush ();
         copy st (* < *); copy st (* / *);
         while st.i < st.len && cur st <> '>' do copy st done;
         if st.i < st.len then copy st (* > *);
         continue := false
+      end
+      else if d = '>' then begin
+        (* `<>` opens a fragment IN CHILD POSITION — unambiguous here (children are JSX, never code). *)
+        flush ();
+        scan_fragment st
       end
       else if starts_ident d then begin
         (* nested open tag — flush text, then hand the whole nested element to [scan_tag], which will
@@ -496,6 +533,17 @@ and scan_tag st =
   done;
   if !opened_children && not !self_closed then scan_children st
 
+(* `<>…</>` fragment. Rewrite the opener `<>` to the reserved element `<__frag>` (the fur ppx lowers a
+   `<__frag>` tag to {!Fur.frag}); its body scans exactly like any element's, and its `</>` closer is
+   rewritten to `</__frag>` back in {!scan_children}. Cursor is ON the `<` of `<>`; the rewrite is
+   length-changing, so record the repl for {!Posmap}. *)
+and scan_fragment st =
+  let in_off = st.i and out_off = Buffer.length st.buf in
+  emit_s st "<__frag>";
+  st.repls <- { out_off; out_len = 8; in_off; in_len = 2 } :: st.repls;
+  st.i <- st.i + 2;
+  scan_children st
+
 (* copy a balanced delimited region `op … cl` (literal-aware), assuming cursor on the opener. Used
    for an ATTRIBUTE `name=(expr)` value — the only place a `(…)` is still an escape (in CHILD position
    a `(` is plain text now; the child value escape is `{expr}`, handled by {!rewrite_brace_escape}).
@@ -511,6 +559,7 @@ and copy_balanced st ~op ~cl =
     if c = '"' then copy_string st
     else if c = '(' && peek st 1 = '*' then copy_comment st
     else if c = '<' && starts_ident (peek st 1) then scan_tag st   (* nested JSX element *)
+    else if c = '<' && peek st 1 = '>' && frag_is_value st then scan_fragment st   (* <>…</> fragment (value position; else the `<>` operator) *)
     else (match quoted_string_delim st with
           | Some delim -> copy_quoted_string st ~delim
           | None ->
@@ -535,6 +584,7 @@ and rewrite_brace_escape st =
     if c = '"' then copy_string st
     else if c = '(' && peek st 1 = '*' then copy_comment st
     else if c = '<' && starts_ident (peek st 1) then scan_tag st   (* nested JSX element *)
+    else if c = '<' && peek st 1 = '>' && frag_is_value st then scan_fragment st   (* <>…</> fragment (value position; else the `<>` operator) *)
     else (match quoted_string_delim st with
           | Some delim -> copy_quoted_string st ~delim
           | None ->
@@ -555,6 +605,7 @@ let scan_code st =
     if c = '"' then copy_string st
     else if c = '(' && peek st 1 = '*' then copy_comment st
     else if c = '<' && starts_ident (peek st 1) then scan_tag st
+    else if c = '<' && peek st 1 = '>' && frag_is_value st then scan_fragment st   (* <>…</> fragment (value position; else the `<>` operator) *)
     else (match quoted_string_delim st with
           | Some delim -> copy_quoted_string st ~delim
           | None -> if try_copy_char st then () else copy st)

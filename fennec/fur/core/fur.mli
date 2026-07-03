@@ -247,9 +247,11 @@ val text : string -> vnode
     Skipped by the reconciler's structural diff. *)
 val raw : string -> vnode
 
-(** A fragment: multiple sibling nodes with no wrapper element. In [.mlx] the ppx inserts this
-    automatically around a child that evaluates to a [vnode list] (an {!each} / [List.map]), so
-    userland writes [{each xs f}] — never [frag (each xs f)]. *)
+(** A fragment: multiple sibling nodes with no wrapper element. Three ways it appears in [.mlx], all
+    lowering here: the explicit JSX form [<>…</>]; automatically around a child that evaluates to a
+    [vnode list] (an {!each} / [List.map] or any [{expr}] returning a list — see {!node}), so userland
+    writes [{each xs f}] never [frag (each xs f)]; and around a multi-root [let view = <a/> <b/>]. Use
+    [<>…</>] for a helper that returns several siblings (e.g. a shared document [<head>]). *)
 val frag : vnode list -> vnode
 
 (** [h ?key tag attrs children] — an HTML element. [key] is the reconciler's stable identity

@@ -124,4 +124,20 @@ let%test "spread: multiple attrs= lists all merge" =
   let o = html (spread_multi ()) in
   has o "type=\"number\"" && has o "min=\"1\"" && has o "max=\"9\""
 
+(* ---- explicit `<>…</>` fragments: the prepass rewrites them to <__frag>, the ppx lowers that to
+   Fur.frag — children render inline, with NO wrapper element and NO stray tag left behind. ---- *)
+let frag () = fun () -> <><b>x</b><i>y</i></>
+
+let%test "fragment renders both children, no wrapper + no stray frag tag" =
+  let o = html (frag ()) in has o "<b>x</b>" && has o "<i>y</i>" && not (has o "frag")
+
+let frag_nested () = fun () -> <section><><b>c</b><u>d</u></></section>
+
+let%test "fragment as a child splices inline into its parent" =
+  has (html (frag_nested ())) "<section><b>c</b><u>d</u></section>"
+
+let frag_empty () = fun () -> <div><></></div>
+
+let%test "empty fragment renders nothing" = has (html (frag_empty ())) "<div></div>"
+
 let () = exit (Fennec_hunt_unit.run ())

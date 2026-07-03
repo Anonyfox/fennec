@@ -88,6 +88,10 @@ let expand ~loc e =
        (match !key with
         | Some k -> [%expr Fur.comp ~cid:[%e cid] ~key:[%e k] [%e setup]]
         | None -> [%expr Fur.comp ~cid:[%e cid] [%e setup]])
+     | Pexp_ident { txt = Lident "__frag"; _ } ->
+       (* the fennec pre-pass rewrote a `<>…</>` fragment to the reserved element `<__frag>…</__frag>`;
+          lower it to a bare {!Fur.frag} over its children — no tag, no attrs, no data-fur scope stamp. *)
+       [%expr Fur.frag [%e children_e]]
      | Pexp_ident { txt = Lident tag; _ } ->
        (match !module_scope with Some sc -> extra := [%expr Fur.attr "data-fur" [%e estring ~loc sc]] :: !extra | None -> ());
        (* the element's static attrs (data-/aria-/scope) followed by every [attrs=] spread, in source

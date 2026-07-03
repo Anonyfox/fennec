@@ -272,8 +272,24 @@ let () =
   id ~name:"plain let, no jsx" "let x = 1 + 2";
   id ~name:"less-than operator (spaces)" "let f a b = a < b";
   id ~name:"not-equal operator" "let f a b = a <> b";
+  id ~name:"not-equal, no spaces" "let f a b = a<>b";
+  id ~name:"not-equal after a paren-close" "let f a b = (g a) <> b";
+  id ~name:"not-equal with a string operand" ("let f a = a <> " ^ q ^ "x" ^ q);
+  id ~name:"not-equal inside an if-condition" "let f a b = if a <> b then 1 else 2";
   id ~name:"left-arrow (mutable field set)" "let () = r.x <- 5";
   id ~name:"less-equal / shift-ish operators" "let f a b = a <= b || a lsl b > 0";
+  (* fragments: `<>…</>` rewrites to the reserved element `<__frag>…</__frag>` (which the fur ppx lowers
+     to Fur.frag) — but ONLY in value position; the `<>` operator above stays byte-for-byte. *)
+  t ~name:"top-level fragment -> reserved element"
+    "let v = <><b/><i/></>" "let v = <__frag><b/><i/></__frag>";
+  t ~name:"empty fragment" "let v = <></>" "let v = <__frag></__frag>";
+  t ~name:"fragment as a child of an element"
+    "let v = <div><><b/></></div>" "let v = <div><__frag><b/></__frag></div>";
+  t ~name:"fragment in {expr}, value position after `then`"
+    "let f x = <div>{if x then <><b/></> else <i/>}</div>"
+    "let f x = <div>(if x then <__frag><b/></__frag> else <i/>)</div>";
+  t ~name:"fragment after `->` (arrow ends in >, a value position)"
+    "let mk = fun () -> <><b/></>" "let mk = fun () -> <__frag><b/></__frag>";
   id ~name:"string literal containing a fake tag"
     ("let s = " ^ q ^ "<div>{x}</div>" ^ q);
   id ~name:"string literal containing close tag and brace-escape"
