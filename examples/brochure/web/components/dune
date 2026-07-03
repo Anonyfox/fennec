@@ -13,4 +13,4 @@
  ; TEST-ONLY dep (Fennec_hunt_unit.str_contains); Fur.to_html is in fennec.fur.
  (inline_tests (backend sandpaw_test_runner))
  (preprocess (pps fennec.fur.ppx))
- (flags (:standard -w -a -open Fur)))
+ (flags (:standard -open Fur)))

@@ -9,4 +9,4 @@
  (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift sandpaw_store sandpaw_documents fennec-hunt.unit)
  (inline_tests (backend sandpaw_test_runner))
  (preprocess (pps fennec.fur.ppx -handler))
- (flags (:standard -w -a -open Fur)))
+ (flags (:standard -open Fur)))
