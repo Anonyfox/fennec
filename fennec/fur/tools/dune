@@ -1,21 +1,26 @@
 ; Build tools: file-tree route codegen + scoped-style extractor + jsoo-bundle stager.
+;
+; The LOGIC lives in one library (fennec_fur_tools: Route_gen_lib / Stage_lib / Style_extract_lib) so the
+; fennec CLI can invoke each as an internal subcommand — `fennec route-gen` / `fennec style-extract` /
+; `fennec stage` — which is how a STANDALONE `fennec new` project reaches them (no %{project_root}/fennec/…
+; exes there). A thin exe per tool keeps route_gen.exe / stage.exe / style_extract.exe the in-repo example
+; dunes still call.
+(library
+ (name fennec_fur_tools)
+ (modules route_gen_lib stage_lib style_extract_lib)
+ (libraries unix))
 
 (executable
  (name route_gen)
  (modules route_gen)
- (libraries unix)
- (flags
-  (:standard)))
+ (libraries fennec_fur_tools))
 
 (executable
  (name stage)
  (modules stage)
- (libraries unix)
- (flags
-  (:standard)))
+ (libraries fennec_fur_tools))
 
 (executable
  (name style_extract)
  (modules style_extract)
- (flags
-  (:standard)))
+ (libraries fennec_fur_tools))

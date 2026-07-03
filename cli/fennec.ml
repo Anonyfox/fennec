@@ -1045,6 +1045,31 @@ let mlx_pp_cmd =
   in
   Cmd.v (Cmd.info "mlx-pp" ~doc ~man ~docs:"INTERNAL COMMANDS") Term.(const go $ input_arg)
 
+(* The .mlx build-codegen tools, exposed as subcommands so a STANDALONE `fennec new` project's dune rules
+   can invoke them via %{bin:fennec} — a generated project has no %{project_root}/fennec/fur/tools/*.exe
+   (the in-repo examples still call those exes directly). Each forwards to the shared fennec_fur_tools lib;
+   the leading name the tool matches as its argv[0] ([_]). They exit non-zero themselves on a usage error,
+   so a clean return is 0. *)
+let route_gen_cmd =
+  let args = Arg.(value & pos_all string [] & info [] ~docv:"ARG"
+                    ~doc:"route_gen args: $(b,--glue) / $(b,--app-bundles) / $(b,--mirror) / $(b,--handler-bundles) / $(b,<dir> <out>).") in
+  let go args = Fennec_fur_tools.Route_gen_lib.main ("route-gen" :: args); 0 in
+  let doc = "(internal) file-tree route + client-mirror + bundle codegen (run by dune)" in
+  Cmd.v (Cmd.info "route-gen" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ args)
+
+let style_extract_cmd =
+  let args = Arg.(value & pos_all string [] & info [] ~docv:"ARG"
+                    ~doc:"style_extract args: $(b,<out.ml> [--tokens <sheet>] <dir>...).") in
+  let go args = Fennec_fur_tools.Style_extract_lib.main ("style-extract" :: args); 0 in
+  let doc = "(internal) extract + scope component [%%style] into one module (run by dune)" in
+  Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ args)
+
+let stage_cmd =
+  let args = Arg.(value & pos_all string [] & info [] ~docv:"ARG" ~doc:"stage args: $(b,<prefix>).") in
+  let go args = Fennec_fur_tools.Stage_lib.main ("stage" :: args); 0 in
+  let doc = "(internal) lay out built jsoo bundles as served/<prefix>/<app>/main.{js,css} (run by dune)" in
+  Cmd.v (Cmd.info "stage" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ args)
+
 (* Run + verify the app across five cuts. The default (no SUITE) is the fast unit gate;
    $(b,http) and $(b,browser) each boot a dedicated, isolated app instance per suite (its own
    port — and, later, its own database) so stateful suites run in parallel deterministically;
@@ -1213,6 +1238,6 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd; stage_cmd ]
 
 let () = exit (Cmd.eval' main_cmd)
