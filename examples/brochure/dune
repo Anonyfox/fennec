@@ -37,7 +37,7 @@
  (libraries
   fennec fennec.fur fennec.fur.server
   sandpaw_app sandpaw_components sandpaw_documents sandpaw_styles
-  sandpaw_handlers sandpaw_store))
+  sandpaw_handlers))
 
 (executable
  (name console)
@@ -47,7 +47,7 @@
  (libraries
   fennec fennec.console.engine fennec.fur fennec.fur.server
   sandpaw_app sandpaw_components sandpaw_documents sandpaw_styles
-  sandpaw_handlers sandpaw_store))
+  sandpaw_handlers))
 
 ; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks: force jsoo
 ; separate compilation and drop source maps (no -g). `fennec dev --debug` uses the standard dev profile.

@@ -1,6 +1,7 @@
-(* The contact form model — ONE Sift codec, the single source of truth for the /contact form. The server
-   handler (web/handlers/contact.mlx) validates a POST with [Form.read Contact_form.codec], and stamps the
-   <input> HTML5 constraints straight off the same codec via [Form.input_attrs Contact_form.Fields.<field>].
+(* The contact form model — ONE Sift codec, the single source of truth for the /contact form. It lives
+   right beside the form it serves (contact.mlx, same lib): a brochure has no data layer, so there is no
+   `store/` to file it under. The handler validates a POST with [Form.read Contact_form.codec], and stamps
+   the <input> HTML5 constraints straight off the same codec via [Form.input_attrs Contact_form.Fields.<field>].
    The refinements live ONCE here as attributes:
      [@trim]       — normalize surrounding whitespace before validating
      [@non_empty]  — reject a blank (→ the input gets `required`)
@@ -16,5 +17,3 @@ type t = {
   message : string [@trim] [@non_empty] [@max_len 2000];
 }
 [@@deriving model]
-
-let empty = { name = ""; email = ""; message = "" }
