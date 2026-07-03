@@ -5,7 +5,7 @@
    both emit UTF-8 directly (no Melange {js|…|js} delimiter needed). *)
 let () = Head.title "Home — Fennec Site"
 let () = Head.description "The marketing home page, server-rendered then hydrated."
-let () = Head.og "og:title" "Fennec Site"
+let () = Head.meta ~property:"og:title" "Fennec Site"
 let view =
   <main className="page">
     <h1>Welcome to the Fennec site 🦊</h1>

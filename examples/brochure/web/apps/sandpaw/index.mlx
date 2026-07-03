@@ -6,13 +6,14 @@
 let () = Head.title "Sandpaw Coffee — roasted in the dunes"
 let () = Head.description "A desert roastery: small-batch beans roasted in the dunes and shipped to your den. Build your blend, then come visit."
 
-(* Open Graph — how the homepage looks when shared (Slack, iMessage, socials). Add an og:image once you
-   have a 1200x630 social card (drop it in public/ and `Head.og "og:image"`). [og:] prefix is explicit. *)
-let () = Head.og "og:type" "website"
-let () = Head.og "og:site_name" "Sandpaw Coffee"
-let () = Head.og "og:title" "Sandpaw Coffee — roasted in the dunes"
-let () = Head.og "og:description" "A desert roastery: small-batch beans roasted in the dunes and shipped to your den."
-let () = Head.og "og:url" "https://sandpaw.example/"
+(* Open Graph — how the homepage looks when shared (Slack, iMessage, socials). [Head.meta ~property]
+   is the one meta builder for every vocabulary; you write the full "og:…" property. Add an og:image
+   once you have a 1200x630 social card (drop it in public/, then Head.meta ~property:"og:image"). *)
+let () = Head.meta ~property:"og:type" "website"
+let () = Head.meta ~property:"og:site_name" "Sandpaw Coffee"
+let () = Head.meta ~property:"og:title" "Sandpaw Coffee — roasted in the dunes"
+let () = Head.meta ~property:"og:description" "A desert roastery: small-batch beans roasted in the dunes and shipped to your den."
+let () = Head.meta ~property:"og:url" "https://sandpaw.example/"
 
 (* JSON-LD structured data — tells search engines this is a coffee shop with hours + a location, so it
    can render a rich result. One raw JSON string into a <script type="application/ld+json">. *)

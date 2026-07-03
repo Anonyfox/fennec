@@ -304,8 +304,13 @@ module Head : sig
   (** Tag constructors — convenience wrappers over the [tag] type. *)
   module Tag : sig
     val title : string -> tag
-    val meta : name:string -> string -> tag
-    val og : string -> string -> tag
+
+    (** A [<meta>] tag. Give exactly one of [~name] (a name-meta — [description], [robots], [viewport],
+        [theme-color]) or [~property] (a property-meta — Open Graph's [og:title], [article:*], any RDFa
+        vocabulary); the positional string is the [content]. This is the ONE meta builder — there is no
+        [og]/[twitter]/… sugar, so no vocabulary is privileged and none is missing. E.g.
+        [Tag.meta ~name:"robots" "noindex"] or [Tag.meta ~property:"og:title" "Sandpaw Coffee"]. *)
+    val meta : ?name:string -> ?property:string -> string -> tag
     val link : rel:string -> ?attrs:(string * string) list -> string -> tag
     val script : ?attrs:(string * string) list -> ?body:string -> unit -> tag
     val json_ld : string -> tag
@@ -322,8 +327,10 @@ module Head : sig
 
   val title : string -> unit
   val description : string -> unit
-  val meta : name:string -> string -> unit
-  val og : string -> string -> unit
+
+  (** Register a [<meta>] — [~name] xor [~property], content positional (see {!Tag.meta}). One builder
+      for every meta: [Head.meta ~name:"robots" "noindex"], [Head.meta ~property:"og:title" "…"]. *)
+  val meta : ?name:string -> ?property:string -> string -> unit
   val link : rel:string -> ?attrs:(string * string) list -> string -> unit
   val json_ld : string -> unit
   val tag_key : tag -> string

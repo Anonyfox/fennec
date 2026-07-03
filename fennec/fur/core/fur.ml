@@ -327,8 +327,17 @@ module Head = struct
   (* typed tag builders — for dynamic batches via [use] (read like markup, stay data) *)
   module Tag = struct
     let title s = Title s
-    let meta ~name content = Meta [ ("name", name); ("content", content) ]
-    let og property content = Meta [ ("property", property); ("content", content) ]
+    (* THE generic meta builder — give [~name] (a name-meta: description / robots / viewport / theme-color)
+       or [~property] (a property-meta: Open Graph's og:*, article:*, …). There is deliberately no
+       per-vocabulary sugar (no [og]/[twitter]/…) — you write the property string, and one builder covers
+       every meta vocabulary without opening that pandora's box. *)
+    let meta ?name ?property content =
+      let key =
+        match property with
+        | Some p -> [ ("property", p) ]
+        | None -> ( match name with Some n -> [ ("name", n) ] | None -> [] )
+      in
+      Meta (key @ [ ("content", content) ])
     let link ~rel ?(attrs = []) href = Link (("rel", rel) :: ("href", href) :: attrs)
     let script ?(attrs = []) ?(body = "") () = Script (attrs, body)
     let json_ld j = Json_ld j
@@ -380,8 +389,7 @@ module Head = struct
   let one t = use (fun () -> [ t ])
   let title s = one (Tag.title s)
   let description s = one (Tag.meta ~name:"description" s)
-  let meta ~name v = one (Tag.meta ~name v)
-  let og property v = one (Tag.og property v)
+  let meta ?name ?property v = one (Tag.meta ?name ?property v)
   let link ~rel ?attrs href = one (Tag.link ~rel ?attrs href)
   let json_ld j = one (Tag.json_ld j)
 
@@ -1168,7 +1176,7 @@ let%prop "segments are always non-empty" = fun (path : string) ->
 
 let%test_unit "title last wins" =
   let r = Head.resolve [ (0, [Head.Tag.title "A"; Head.Tag.meta ~name:"description" "old"]);
-                          (1, [Head.Tag.title "B"; Head.Tag.meta ~name:"description" "new"; Head.Tag.og "og:x" "y"]) ] in
+                          (1, [Head.Tag.title "B"; Head.Tag.meta ~name:"description" "new"; Head.Tag.meta ~property:"og:x" "y"]) ] in
   Fennec_hunt_unit.check "title last wins"
     (List.exists (function Head.Title "B" -> true | _ -> false) r)
 
@@ -1185,7 +1193,7 @@ let%test_unit "meta deduped by name (last)" =
 
 let%test_unit "non-conflicting kept" =
   let r = Head.resolve [ (0, [Head.Tag.title "A"]);
-                          (1, [Head.Tag.og "og:x" "y"]) ] in
+                          (1, [Head.Tag.meta ~property:"og:x" "y"]) ] in
   Fennec_hunt_unit.check "non-conflicting kept"
     (List.exists (function Head.Meta a -> List.assoc_opt "property" a = Some "og:x" | _ -> false) r)
 
