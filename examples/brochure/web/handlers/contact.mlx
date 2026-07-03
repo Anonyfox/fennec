@@ -57,9 +57,23 @@ let view (f : Form.ctx) =
   </div>
 
 let submit _conn (t : t) =
-  (* The codec already enforced presence, email shape, and lengths before we reach here. A real app would
-     hand the message off now — enqueue an email (Mail_outbox) or drop it in a "messages" collection — and
-     add business rules (rate limits, spam checks) here, returning [again […]] to re-render with an error.
-     The brochure has no backend, so it just acknowledges via post-redirect-get (the flash shows on the
-     next GET, the form clears). *)
-  redirect "/contact" ~flash:("Thanks, " ^ t.name ^ " — we'll be in touch soon.")
+  (* The codec already enforced presence, email shape, and lengths before we reach here — so [submit] does
+     the ONE thing this archetype needs: mail the note to the roastery. No database ("the email IS the
+     record"). With MAIL_URL unset (dev) [Mail.send] logs the message to stdout — zero SMTP setup, testable
+     by eye; set MAIL_URL in prod for real delivery. Reply-To is the visitor, so hitting reply in the inbox
+     writes straight back to them. If the transport is down we re-show the form (via [again]) rather than
+     claim success and drop the note. ([Mail] is in scope because the -handler ppx opens [Fennec] in submit.) *)
+  let note =
+    Mail.make
+      ~from:(Mail.Address.v ~name:"Sandpaw Coffee" "hello@sandpaw.example")
+      ~to_:[ Mail.Address.v ~name:"The Roastery" "roastery@sandpaw.example" ]
+      ~reply_to:(Mail.Address.v ~name:t.name t.email)
+      ~subject:("New note from " ^ t.name)
+      ~text:(Printf.sprintf "From: %s <%s>\n\n%s\n" t.name t.email t.message)
+      ()
+  in
+  match Mail.send note with
+  | Ok () -> redirect "/contact" ~flash:("Thanks, " ^ t.name ^ " — we'll be in touch soon.")
+  | Error e ->
+    prerr_endline ("contact: mail send failed — " ^ Mail.string_of_error e);
+    again [ ("message", "Something went wrong sending that — please try again in a moment.") ]
