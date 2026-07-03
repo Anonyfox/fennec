@@ -315,20 +315,36 @@ let collapse_text text =
   end
 
 (* ── attribute-NAME aliasing ──────────────────────────────────────────────────────────────────────
-   The handful of real HTML attribute names that are OCaml KEYWORDS — the vendored mlx lexer lexes them
-   as keyword tokens, so `.mlx` cannot spell them bare (`<input type="email">` is a syntax error). We
-   rewrite them HERE, before the parser, to the [fennec.fur.html] labeled-arg name the fur ppx expects,
-   so a frontend dev writes the literal HTML name and it Just Works. Transparent + back-compat: the
-   aliased spelling (className / type_ / …) is NOT a keyword, so it never matches and passes through.
-   The length change is recorded as a {!repl} exactly like a rewritten text run, so {!Posmap} keeps every
-   error's line/column exact. Only these four fixed keywords alias; every other name is copied verbatim
-   (an unknown one is the ppx's compile error, pointing at the element). Applied ONLY on lowercase (HTML)
-   tags — a component's prop names are OCaml labels and are never touched. *)
-let attr_alias = function
+   An HTML attribute name that is an OCaml KEYWORD can't be spelled bare — the vendored mlx lexer takes
+   it as a keyword token, so `<input type="email">` / `<details open=true>` / `<link as="script">` are
+   syntax errors. We rewrite ANY keyword attribute name HERE, before the parser, to the [fennec.fur.html]
+   labeled-arg name the fur ppx expects, so a frontend dev writes literal HTML and it Just Works. The
+   length change is recorded as a {!repl}, so {!Posmap} keeps every error's line/column exact. Only names
+   on a LOWERCASE (HTML) tag alias — a component's prop names are OCaml labels, never touched; a bare-ident
+   VALUE after `=` is not a name. A keyword the target element doesn't type ([<div in="x">] → [in_]) is a
+   clear "no ?in_ argument on <div>" compile error, your cue to use [attrs=]; a non-keyword name is
+   verbatim. Transparent + back-compat: the aliased spelling is not a keyword, so it never re-matches. *)
+
+(* every OCaml keyword. Written out (they change ~never) to keep this module dependency-free rather than
+   reaching into the vendored lexer's keyword table. An attribute name equal to one of these can't be
+   lexed bare. *)
+let is_ocaml_keyword = function
+  | "and" | "as" | "assert" | "asr" | "begin" | "class" | "constraint" | "do" | "done" | "downto"
+  | "else" | "end" | "exception" | "external" | "false" | "for" | "fun" | "function" | "functor"
+  | "if" | "in" | "include" | "inherit" | "initializer" | "land" | "lazy" | "let" | "lor" | "lsl"
+  | "lsr" | "lxor" | "match" | "method" | "mod" | "module" | "mutable" | "new" | "nonrec" | "object"
+  | "of" | "open" | "or" | "private" | "rec" | "sig" | "struct" | "then" | "to" | "true" | "try"
+  | "type" | "val" | "virtual" | "when" | "while" | "with" -> true
+  | _ -> false
+
+(* the alias for a keyword attribute name: [class]/[for] take React's [className]/[htmlFor] (what fur.html
+   exposes); every other keyword takes a trailing underscore ([type_], [method_], [open_], [as_], …) —
+   fur.html's convention for a keyword-derived arg. A non-keyword name has no alias. *)
+let attr_alias name =
+  match name with
   | "class" -> Some "className"
   | "for" -> Some "htmlFor"
-  | "type" -> Some "type_"
-  | "method" -> Some "method_"
+  | _ when is_ocaml_keyword name -> Some (name ^ "_")
   | _ -> None
 
 (* read a run of identchars from the cursor WITHOUT emitting; advance past it; return the identifier. *)

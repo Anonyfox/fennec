@@ -86,18 +86,18 @@
       Repeatable; the spread merges after the element's own labeled attrs. (On a {!comp} it stays a
       normal [attrs] prop.) Attribute values accept [{expr}] too: [<input value={draft} />].
     - {b Attribute NAMES are their literal HTML spelling} — [href], [name], [value], [rel], [id], and
-      even the four whose HTML name is an OCaml keyword: [class], [for], [type], [method] all work. The
-      fennec [.mlx] PRE-PASS ([fennec/fur/prepass/]) rewrites those four to the [fennec.fur.html] arg the
-      ppx expects, BEFORE the vendored parser (which would lex them as keywords) ever sees them — and
-      records the edit so error columns stay exact:
+      even the ones whose HTML name is an OCaml keyword: [class], [for], [type], [method], [open], [as], …
+      all work. The fennec [.mlx] PRE-PASS ([fennec/fur/prepass/]) rewrites ANY keyword attribute name to
+      the [fennec.fur.html] arg the ppx expects, BEFORE the vendored parser (which would lex it as a
+      keyword) sees it — recording the edit so error columns stay exact:
       {v
-        class → className   for → htmlFor   type → type_   method → method_
+        class → className   for → htmlFor   (every other keyword) → trailing _   (type_, open_, as_, …)
       v}
-      So you write HTML: [<input type="email">], [<label for="email">], [<div class="hero">]. (The aliased
-      spellings still work — they're what the ppx ultimately sees — but you never need them.) Events are
-      camelCase ([onClick]); [data_x]/[aria_x] lower to [data-x]/[aria-x]. {b Anything not in an element's
-      typed attr set goes through [attrs=]} — [attrs=[Fur.attr "hx-post" "/x"]] for an [hx-post], say. A
-      component's (uppercase-tag) props are NOT aliased — they are your OCaml labels, spelled as-is.
+      So you write HTML: [<input type="email">], [<label for="email">], [<details open=true>],
+      [<link rel="preload" as="script">]. A keyword the element doesn't type ([<div in="x">] → [in_]) is a
+      clear "no ?in_ argument on <div>" — your cue to use [attrs=[Fur.attr "in" "x"]] (also how any
+      hyphenated name like [hx-post] is written). Events are camelCase ([onClick]); [data_x]/[aria_x] lower
+      to [data-x]/[aria-x]. A component's (uppercase-tag) props are NOT aliased — they are your OCaml labels.
     - {b Comments} are ordinary OCaml [(* … *)] and work anywhere in the markup — between children,
       between elements, inside a [{…}]. There is no separate JSX comment syntax.
 

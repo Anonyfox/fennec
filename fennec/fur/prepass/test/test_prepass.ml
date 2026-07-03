@@ -210,6 +210,18 @@ let () =
     ("let v = <Widget type=" ^ q ^ "primary" ^ q ^ " />");
   id ~name:"bare-ident value (defer=true) + already-aliased type_ pass through"
     ("let v = <script defer=true type_=" ^ q ^ "text" ^ q ^ " />");
+  (* the long tail: aliasing is GENERIC over every OCaml keyword, so open/as (and any other keyword that
+     is an HTML attr) work too — open→open_, as→as_. A keyword the element does not type still aliases
+     (in→in_); the ppx then gives a clear "no ?in_ argument" rather than a cryptic parse error. *)
+  t ~name:"attr name open -> open_ (value form; `true` VALUE not aliased despite being a keyword)"
+    "let v = <details open=true>x</details>"
+    ("let v = <details open_=true>" ^ q ^ "x" ^ q ^ "</details>");
+  t ~name:"attr name as -> as_"
+    ("let v = <link rel=" ^ q ^ "preload" ^ q ^ " as=" ^ q ^ "script" ^ q ^ " />")
+    ("let v = <link rel=" ^ q ^ "preload" ^ q ^ " as_=" ^ q ^ "script" ^ q ^ " />");
+  t ~name:"generic keyword alias: in -> in_ (any keyword; ppx errors later if unsupported)"
+    ("let v = <div in=" ^ q ^ "x" ^ q ^ " />")
+    ("let v = <div in_=" ^ q ^ "x" ^ q ^ " />");
 
   (* multi-line bare text — JSX collapse (indentation trimmed, lines joined by one space) *)
   t ~name:"multi-line indented text collapses"
