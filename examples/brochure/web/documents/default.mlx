@@ -6,17 +6,23 @@
 
    The favicon is a single SVG (crisp at every size, no build step). For the full raster set
    (ico + apple-touch + PWA 192/512 + manifest) run `fennec image favicon logo.png -o public`. *)
+
+(* The shared <head> as a fragment — the Static shell (the /contact form) reuses it via [Default.head],
+   so the two shells can never drift; only the <body> differs (hydration root + bundle vs. bare outlet). *)
+let head ctx =
+  <>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#c25b34" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    {Doc.head ctx}
+    <link rel="stylesheet" href="/_apps/sandpaw/main.css" />
+    <style>{Doc.styles ctx}</style>
+  </>
+
 let make ctx =
   <html lang="en">
-    <head>
-      <meta charset="utf-8" />
-      <meta name="viewport" content="width=device-width, initial-scale=1" />
-      <meta name="theme-color" content="#c25b34" />
-      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-      {Doc.head ctx}
-      <link rel="stylesheet" href="/_apps/sandpaw/main.css" />
-      <style>{Doc.styles ctx}</style>
-    </head>
+    <head>{head ctx}</head>
     <body>
       <div id="app">{Doc.outlet ctx}</div>
       {Doc.data ctx}
