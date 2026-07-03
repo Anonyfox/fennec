@@ -18,11 +18,14 @@ type t = Contact_form.t = { name : string; email : string; message : string }
 
 let codec = Contact_form.codec
 
+(* Render inside the app's STATIC document shell (theme + favicon + stylesheet, no bundle). The fur ppx
+   threads this [let template] into the generated serve — the same [let template] the app's main.mlx uses —
+   so /contact matches the rest of the site with no per-view Head.link plumbing. *)
+let template = Static.make
+
 let view (f : Form.ctx) =
   let () = Head.title "Say hello — Sandpaw Coffee" in
   let () = Head.description "Questions, wholesale, or a standing order for the office? Send the Sandpaw roastery a note." in
-  let () = Head.link ~rel:"stylesheet" "/_apps/sandpaw/main.css" in
-  let () = Head.link ~rel:"icon" ~attrs:[ ("type", "image/svg+xml") ] "/favicon.svg" in
   <div className="contact">
     <a className="contact-brand" href="/">Sandpaw Coffee</a>
     <h1 className="contact-title">Say hello</h1>

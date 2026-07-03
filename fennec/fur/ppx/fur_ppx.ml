@@ -578,15 +578,34 @@ let desugar_form_handler str =
           | _ -> [ item ])
         str
     in
+    (* A form handler may declare [let template = Some_shell.make] and/or [let styles = App_styles.css]
+       to render inside the app's OWN document shell (theme + chrome, no bundle) — the same [let template]
+       the app's main.mlx uses — instead of the framework's bare [default_template]. We thread whichever it
+       declares into every generated Handler.html call; declare neither and it stays the minimal static
+       shell as before. So a handler matches the site with no [Head.link] boilerplate in the view. *)
+    let declares name =
+      List.exists (fun item -> match item.pstr_desc with
+        | Pstr_value (_, vbs) -> List.exists (fun vb -> pat_name vb.pvb_pat = Some name) vbs
+        | _ -> false) str
+    in
+    let open Ast_builder.Default in
+    let chrome =
+      (if declares "styles" then [ (Labelled "styles", [%expr styles]) ] else [])
+      @ (if declares "template" then [ (Labelled "template", [%expr template]) ] else [])
+    in
+    let html ?(status = []) conn_e view_e =
+      pexp_apply ~loc [%expr Fennec.Fur.Handler.html] (status @ chrome @ [ (Nolabel, conn_e); (Nolabel, view_e) ])
+    in
     let extra =
       [ [%stri
           let get conn =
             let conn, flash = Fennec.Fur.Handler.flash conn in
-            Fennec.Fur.Handler.html conn (view (Fennec.Fur.Form.ctx ~conn ~flash ~errors:[]))];
+            [%e html [%expr conn] [%expr view (Fennec.Fur.Form.ctx ~conn ~flash ~errors:[])]]];
         [%stri
           let post conn =
             let rerender errs =
-              Fennec.Fur.Handler.html ~status:422 conn (view (Fennec.Fur.Form.ctx ~conn ~flash:None ~errors:errs))
+              [%e html ~status:[ (Labelled "status", [%expr 422]) ] [%expr conn]
+                    [%expr view (Fennec.Fur.Form.ctx ~conn ~flash:None ~errors:errs)]]
             in
             match Fennec.Fur.Form.read codec conn with
             | Error errs -> rerender errs
@@ -594,7 +613,7 @@ let desugar_form_handler str =
               match submit conn t with
               | Fennec.Fur.Form.Again errs -> rerender errs
               | Fennec.Fur.Form.Redirect (u, f) -> Fennec.Fur.Handler.redirect conn u ?flash:f
-              | Fennec.Fur.Form.Page v -> Fennec.Fur.Handler.html conn v)];
+              | Fennec.Fur.Form.Page v -> [%e html [%expr conn] [%expr v]])];
         [%stri
           let serve conn =
             Fennec.Fur.Data.with_context @@ fun () ->   (* per-request seed + Head isolation (view + render) *)
