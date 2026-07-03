@@ -1,0 +1,38 @@
+(* The visit block — hours + where to find the roastery. The [id="visit"] is the anchor the hero CTA and
+   the nav "Visit" link jump to. Static content; no client cost. *)
+[%%style {scss|
+.visit { display: grid; grid-template-columns: 1fr 1fr; gap: 2rem; align-items: center; padding: 3.5rem 0 4.5rem; }
+.visit-title { font-family: var(--font-display); font-size: 2rem; color: var(--espresso); margin: 0 0 1rem; }
+.visit-addr { font-style: normal; color: var(--ink); line-height: 1.9; }
+.visit-hours { list-style: none; padding: 0; margin: 1.25rem 0 0; }
+.visit-hours li { display: flex; justify-content: space-between; max-width: 18rem; border-bottom: 1px dashed var(--sand-deep); padding: 0.35rem 0; }
+.visit-map {
+  aspect-ratio: 4 / 3; border-radius: 16px;
+  background: repeating-linear-gradient(45deg, var(--sand) 0 12px, var(--sand-deep) 12px 24px);
+  display: grid; place-items: center; font-size: 3rem;
+}
+@media (max-width: 40rem) { .visit { grid-template-columns: 1fr; } }
+|scss}]
+
+let hours =
+  [ ("Mon – Fri", "6:00 – 16:00"); ("Saturday", "7:00 – 15:00"); ("Sunday", "closed (we rest in the shade)") ]
+
+let make () =
+  <section className="visit" id="visit">
+    <div>
+      <h2 className="visit-title">Come visit</h2>
+      <address className="visit-addr">
+        The Last Dune, Mile 40<br />
+        Off the Old Caravan Road<br />
+        Sandpaw, Desert
+      </address>
+      <ul className="visit-hours">
+        {List.map (fun (day, hrs) -> <li><span>{day}</span><span>{hrs}</span></li>) hours}
+      </ul>
+    </div>
+    <div className="visit-map" role="img">🦊</div>
+  </section>
+
+let%test "visit block carries the anchor id and the opening hours" =
+  let html = Fur.to_html (make () ()) in
+  Fennec_hunt_unit.str_contains html {|id="visit"|} && Fennec_hunt_unit.str_contains html "6:00"

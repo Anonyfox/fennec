@@ -1,0 +1,12 @@
+; Standalone HANDLERS — one .mlx = one handler, mounted MANUALLY in server.ml at any path (central-router
+; DX). The fur ppx (-handler) fuses each FORM file's codec/view/submit into a server `serve` (it dispatches
+; GET = render the form, POST = validate → again/redirect). Sandpaw's only handler is a server-rendered
+; FORM (it defines `let submit`), so route_gen skips its bundle — no client JS, and no _client/handlers
+; mirror is needed. (include_subdirs unqualified) → one flat lib; inline let%test scoped to the example.
+(include_subdirs unqualified)
+(library
+ (name sandpaw_handlers)
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift sandpaw_store fennec-hunt.unit)
+ (inline_tests (backend sandpaw_test_runner))
+ (preprocess (pps fennec.fur.ppx -handler))
+ (flags (:standard -w -a -open Fur)))

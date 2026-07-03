@@ -1,0 +1,69 @@
+(* The Blend Builder — the ONE client island. Everything else on the page is static HTML; this component
+   holds three signals (body / acidity / roast, each 1–5) and reactively names a blend from them. It works
+   because the page hydrates: the SSR renders the initial state, then the app bundle brings it to life.
+   Zero backend — pure whimsy. The counter-style dials (set s to a clamped +/- 1) avoid any event-value
+   plumbing; [recommend] reads the three signals in the render, so the result re-computes on every click. *)
+[%%style {scss|
+.blend {
+  background: var(--espresso);
+  color: var(--sand);
+  border-radius: 18px;
+  padding: 2.25rem;
+  margin: 3.5rem 0;
+  text-align: center;
+}
+.blend-title { font-family: var(--font-display); font-size: 1.8rem; margin: 0 0 0.4rem; }
+.blend-hint { margin: 0 0 1.75rem; color: var(--sand-deep); font-size: 0.95rem; }
+.dial { display: flex; align-items: center; justify-content: center; gap: 1rem; margin: 0.6rem 0; }
+.dial-label { width: 5.5rem; text-align: right; font-weight: 600; }
+.dial-btn {
+  width: 2.4rem; height: 2.4rem; border-radius: 50%;
+  border: 1px solid var(--terracotta); background: transparent; color: var(--sand);
+  font-size: 1.3rem; line-height: 1; cursor: pointer;
+}
+.dial-btn:hover { background: var(--terracotta); color: #fff; }
+.dial-value { width: 1.5rem; font-variant-numeric: tabular-nums; font-size: 1.15rem; }
+.blend-result {
+  margin: 1.75rem auto 0; max-width: 26rem;
+  font-family: var(--font-display); font-size: 1.35rem; color: #fff;
+}
+|scss}]
+
+let clamp v = max 1 (min 5 v)
+
+(* a playful pick from the three dials — a pure function, so it's trivially unit-tested below *)
+let recommend ~body ~acidity ~roast =
+  if roast >= 4 && body >= 4 then "Dune Dust — dark, bold, and unafraid."
+  else if acidity >= 4 then "Morning Mirage — bright, citrusy, wide awake."
+  else if body <= 2 then "Cool Oasis — light and easy, sipped in the shade."
+  else "Sandpaw House — balanced, our daily pour."
+
+let make () =
+  let body = signal 3 in
+  let acidity = signal 3 in
+  let roast = signal 3 in
+  let dial label s =
+    <div className="dial">
+      <span className="dial-label">{label}</span>
+      <button className="dial-btn" onClick={set s (clamp (get s - 1))}>−</button>
+      <span className="dial-value">{string_of_int (get s)}</span>
+      <button className="dial-btn" onClick={set s (clamp (get s + 1))}>+</button>
+    </div>
+  in
+  <section className="blend">
+    <h2 className="blend-title">Build your blend</h2>
+    <p className="blend-hint">Nudge the dials — we'll name your pour.</p>
+    {dial "Body" body}
+    {dial "Acidity" acidity}
+    {dial "Roast" roast}
+    <p className="blend-result">{recommend ~body:(get body) ~acidity:(get acidity) ~roast:(get roast)}</p>
+  </section>
+
+let%test "a bold, dark blend is Dune Dust" =
+  recommend ~body:5 ~acidity:2 ~roast:5 = "Dune Dust — dark, bold, and unafraid."
+
+let%test "a light blend is Cool Oasis" =
+  recommend ~body:1 ~acidity:3 ~roast:2 = "Cool Oasis — light and easy, sipped in the shade."
+
+let%test "the middle of every dial is the House blend" =
+  recommend ~body:3 ~acidity:3 ~roast:3 = "Sandpaw House — balanced, our daily pour."

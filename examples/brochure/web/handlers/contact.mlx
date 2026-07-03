@@ -1,0 +1,61 @@
+(* The contact form — a server-rendered FORM handler (no client JS). Authored as ONE .mlx: [view] renders
+   the form, [submit] runs the POST. The fur ppx (-handler) derives get/post/serve; route_gen skips the
+   bundle because [submit] makes it server-only. Mounted in server.ml with [Paw.form "/contact" …].
+
+   Re-rendering HTML is first-class: [submit] returns [redirect] (post-redirect-get) or [again] (re-show
+   with a per-field error, input preserved). Sift-invalid input (blank / bad email / too long) re-renders
+   automatically before [submit] runs, with the error AND the submitted value kept.
+
+   The model is SHARED — literally the same codec ([type t = Contact_form.t], [let codec =
+   Contact_form.codec]) that owns the [@non_empty]/[@email]/[@max_len] refinements once. The <input>'s
+   HTML5 constraints come off that same codec via [Form.input_attrs Contact_form.Fields.<field>], so the
+   browser, and the server's [Form.read], enforce ONE declaration.
+
+   This page carries no _client bundle, so it renders through the handler's minimal static shell. It pulls
+   the site's look in with one [Head.link] to the app stylesheet — theme tokens + the .contact-* rules
+   live in web/apps/sandpaw/main.css, so /contact matches the rest of the site with no duplicated CSS. *)
+type t = Contact_form.t = { name : string; email : string; message : string }
+
+let codec = Contact_form.codec
+
+let view (f : Form.ctx) =
+  let () = Head.title "Say hello — Sandpaw Coffee" in
+  let () = Head.description "Questions, wholesale, or a standing order for the office? Send the Sandpaw roastery a note." in
+  let () = Head.link ~rel:"stylesheet" "/_apps/sandpaw/main.css" in
+  <div className="contact">
+    <a className="contact-brand" href="/">Sandpaw Coffee</a>
+    <h1 className="contact-title">Say hello</h1>
+    <p className="contact-lead">Questions, wholesale, or just want to say hi? Leave a note and we'll write back.</p>
+    {Form.flash f}
+    <form className="contact-form" method_="post" action="/contact">
+      {Form.csrf f}
+      <label className="field">
+        <span className="field-label">Your name</span>
+        <input name="name" attrs=(Form.input_attrs Contact_form.Fields.name)
+               value=(Form.value f "name") placeholder="Sandy Paws" />
+      </label>
+      {Form.error f "name"}
+      <label className="field">
+        <span className="field-label">Email</span>
+        <input name="email" attrs=(Form.input_attrs Contact_form.Fields.email)
+               value=(Form.value f "email") placeholder="you@example.com" />
+      </label>
+      {Form.error f "email"}
+      <label className="field">
+        <span className="field-label">Message</span>
+        <textarea name="message" attrs=(Form.input_attrs Contact_form.Fields.message)
+                  placeholder="What's on your mind?">{Form.value f "message"}</textarea>
+      </label>
+      {Form.error f "message"}
+      <button className="contact-send" type_="submit">Send it →</button>
+    </form>
+    <a className="contact-back" href="/">← back to the roastery</a>
+  </div>
+
+let submit _conn (t : t) =
+  (* The codec already enforced presence, email shape, and lengths before we reach here. A real app would
+     hand the message off now — enqueue an email (Mail_outbox) or drop it in a "messages" collection — and
+     add business rules (rate limits, spam checks) here, returning [again […]] to re-render with an error.
+     The brochure has no backend, so it just acknowledges via post-redirect-get (the flash shows on the
+     next GET, the form clears). *)
+  redirect "/contact" ~flash:("Thanks, " ^ t.name ^ " — we'll be in touch soon.")

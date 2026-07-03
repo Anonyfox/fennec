@@ -1,0 +1,40 @@
+(* The hero — the first thing above the fold. Pure SSR: no signals, no client cost. Its [%%style] block
+   is colocated and auto-scoped to this component (the ppx stamps a data-fur hash), so these rules can't
+   leak to any other component. *)
+[%%style {scss|
+.hero {
+  text-align: center;
+  padding: 5rem 1rem 3.5rem;
+  background: radial-gradient(120% 90% at 50% 0%, var(--sand) 0%, var(--paper) 72%);
+}
+.hero-title {
+  font-family: var(--font-display);
+  font-size: clamp(2.6rem, 7vw, 4.5rem);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  color: var(--espresso);
+  margin: 0;
+}
+.hero-tagline { color: var(--ink); font-size: 1.3rem; margin: 0.9rem 0 1.6rem; }
+.hero-cta {
+  display: inline-block;
+  background: var(--terracotta);
+  color: #fff;
+  padding: 0.7rem 1.5rem;
+  border-radius: 999px;
+  text-decoration: none;
+  font-weight: 600;
+}
+.hero-cta:hover { background: var(--terracotta-deep); }
+|scss}]
+
+let make () =
+  <section className="hero">
+    <h1 className="hero-title">Sandpaw Coffee</h1>
+    <p className="hero-tagline">Small-batch beans, roasted in the dunes.</p>
+    <a className="hero-cta" href="#visit">Find the roastery →</a>
+  </section>
+
+let%test "hero shows the roastery name and a call to action" =
+  let html = Fur.to_html (make () ()) in
+  Fennec_hunt_unit.str_contains html "Sandpaw Coffee" && Fennec_hunt_unit.str_contains html "hero-cta"

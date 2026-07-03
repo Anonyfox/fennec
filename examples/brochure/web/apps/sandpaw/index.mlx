@@ -1,0 +1,13 @@
+(* The homepage — "/". [Head.title]/[Head.description] set the per-page SEO metadata the document shell
+   renders (the SSR driver resolves the deepest values). The page is a stack of components; the Blend
+   Builder is the one interactive island — it works because this app hydrates. *)
+let () = Head.title "Sandpaw Coffee — roasted in the dunes"
+let () = Head.description "A desert roastery: small-batch beans roasted in the dunes and shipped to your den. Build your blend, then come visit."
+
+let view =
+  <main className="page">
+    <Hero />
+    <Roast_grid />
+    <Blend_builder />
+    <Visit_block />
+  </main>

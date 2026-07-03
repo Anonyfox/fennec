@@ -1,0 +1,41 @@
+(* The three signature roasts — static content, rendered server-side. A [vnode list] child ({List.map …})
+   is auto-wrapped in a fragment by the ppx, so there's no manual [frag]. *)
+[%%style {scss|
+.roasts { padding: 3.5rem 0; }
+.roasts-title { font-family: var(--font-display); font-size: 2rem; text-align: center; color: var(--espresso); margin: 0 0 2rem; }
+.roast-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 1.25rem; }
+.roast-card {
+  background: #fff;
+  border: 1px solid var(--sand-deep);
+  border-radius: 14px;
+  padding: 1.5rem;
+  box-shadow: 0 1px 0 rgba(43, 29, 22, 0.04);
+}
+.roast-name { font-family: var(--font-display); font-size: 1.4rem; color: var(--espresso); margin: 0; }
+.roast-kind { display: inline-block; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--terracotta-deep); margin: 0.35rem 0 0.75rem; }
+.roast-note { margin: 0; color: var(--ink); }
+|scss}]
+
+let roasts =
+  [ ("Dune Dust", "Dark roast", "Bold, smoky, unafraid — brewed for the long night howl.");
+    ("Morning Mirage", "Light roast", "Bright and citrusy, like first light breaking over the ridge.");
+    ("Sandpaw House", "Medium roast", "Balanced and easy-going — our daily pour, from dawn to dusk.") ]
+
+let make () =
+  <section className="roasts">
+    <h2 className="roasts-title">Signature roasts</h2>
+    <div className="roast-grid">
+      {List.map
+         (fun (name, kind, note) ->
+           <article className="roast-card">
+             <h3 className="roast-name">{name}</h3>
+             <span className="roast-kind">{kind}</span>
+             <p className="roast-note">{note}</p>
+           </article>)
+         roasts}
+    </div>
+  </section>
+
+let%test "roast grid renders all three signature roasts" =
+  let html = Fur.to_html (make () ()) in
+  List.for_all (fun (n, _, _) -> Fennec_hunt_unit.str_contains html n) roasts

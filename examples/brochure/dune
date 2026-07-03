@@ -1,0 +1,59 @@
+; Sandpaw Coffee — the brochure archetype example (see CONCEPT.md). One isomorphic web/ tree — an app
+; (SSR pages) + shared components + a document shell — rendered on the server and hydrated in the browser
+; for the one client island (the Blend Builder). A server-rendered contact form handler carries no JS.
+;
+; dune ignores _-prefixed dirs; re-include the generated dual-compile plumbing under _client.
+(dirs :standard _client)
+
+; assemble the served web root: the shared public/ tree (favicons, images) + the app's staged bundle.
+(rule
+ (targets (dir webroot))
+ (deps
+  (source_tree public)
+  (glob_files_rec _client/apps/run/served/*))
+ (action
+  (run %{bin:fennec} build -o webroot --public public --public _client/apps/run/served)))
+
+; prod embed (release bakes the web root into assets.ml; dev = an empty stub read from disk instead)
+(rule
+ (target assets.ml)
+ (enabled_if (= %{profile} release))
+ (deps webroot)
+ (action (run %{bin:fennec} build -o webroot --embed assets.ml)))
+(rule
+ (target assets.ml)
+ (enabled_if (<> %{profile} release))
+ (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
+
+(alias (name all) (deps webroot))
+(alias (name default) (deps webroot))
+(alias (name dev) (deps server.bc webroot))
+
+(executable
+ (name server)
+ (modes byte exe)
+ (modules server assets)
+ (preprocess (pps fennec.fur.ppx))
+ (libraries
+  fennec fennec.fur fennec.fur.server
+  sandpaw_app sandpaw_components sandpaw_documents sandpaw_styles
+  sandpaw_handlers sandpaw_store))
+
+(executable
+ (name console)
+ (modes byte)
+ (modules console)
+ (link_flags (-linkall))
+ (libraries
+  fennec fennec.console.engine fennec.fur fennec.fur.server
+  sandpaw_app sandpaw_components sandpaw_documents sandpaw_styles
+  sandpaw_handlers sandpaw_store))
+
+; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks: force jsoo
+; separate compilation and drop source maps (no -g). `fennec dev --debug` uses the standard dev profile.
+(env
+ (fastdev
+  (ocamlc_flags (:standard \ -g))
+  (js_of_ocaml
+   (compilation_mode separate)
+   (flags (:standard \ --source-map-inline --source-map --sourcemap)))))

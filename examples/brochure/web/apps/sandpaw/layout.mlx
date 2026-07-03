@@ -1,0 +1,8 @@
+(* The app's persistent shell: the chrome that wraps every page, with {outlet ()} where the routed page
+   renders. Nav + footer are shared components (web/components/), so every page gets them for free. *)
+let view =
+  <div id="app-root">
+    <Site_nav />
+    <div className="site-body">{outlet ()}</div>
+    <Site_footer />
+  </div>

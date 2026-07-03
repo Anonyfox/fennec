@@ -1,0 +1,12 @@
+; Shared form models — one Sift codec per form. [@@deriving model] (the fur ppx bundles the deriver)
+; generates the codec + typed Fields handles from the field attributes. Wrapped false + include_subdirs
+; unqualified → one flat lib (a file is its module). The model is isomorphic: the SAME codec drives the
+; server handler's [Form.read] + the <input> HTML5 attrs; a client SPA form would validate it reactively
+; too — one declaration, no drift. No client mirror needed (pure, links into any build).
+(include_subdirs unqualified)
+(library
+ (name sandpaw_store)
+ (wrapped false)
+ (libraries fennec.fur fennec.pulse.sift)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -w -a -open Fur)))

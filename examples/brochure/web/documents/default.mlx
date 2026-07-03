@@ -1,0 +1,21 @@
+(* Server-only document shell. The SSR driver fills the framework slots: (Doc.head) the resolved
+   head metadata (title/description set by each page), (Doc.styles) the inlined, scoped component
+   [%%style] blocks, (Doc.outlet) the server-rendered body, (Doc.data) the hydration seed the app
+   bundle reads on boot. One external sheet carries theme + app-level CSS; component styles ride
+   inline alongside their markup. No vendor.js line — this brochure drops no hand-written JS. *)
+let make ctx =
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="theme-color" content="#c25b34" />
+      {Doc.head ctx}
+      <link rel="stylesheet" href="/_apps/sandpaw/main.css" />
+      <style>{Doc.styles ctx}</style>
+    </head>
+    <body>
+      <div id="app">{Doc.outlet ctx}</div>
+      {Doc.data ctx}
+      <script src="/_apps/sandpaw/main.js" defer=true></script>
+    </body>
+  </html>

@@ -1,0 +1,10 @@
+; GENERATOR: route_gen --mirror reads the EXTERNAL web/documents/ tree and emits dune.inc.
+; (Generated plumbing — do not edit.)
+(rule
+ (deps
+  (source_tree %{project_root}/examples/brochure/web/documents)
+  %{project_root}/fennec/fur/tools/route_gen.exe)
+ (target dune.inc)
+ (action
+  (run %{project_root}/fennec/fur/tools/route_gen.exe --mirror
+   %{project_root}/examples/brochure/web/documents . examples/brochure/web/documents)))

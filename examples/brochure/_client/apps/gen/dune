@@ -1,0 +1,11 @@
+; GENERATOR: route_gen reads the EXTERNAL web/apps/* and emits dune.inc — per app, the boot rule + a
+; private jsoo (executable) + the CSS rule. Globbing the external apps dir (never ../run) avoids the
+; dynamic_include cycle. Adding an app = drop a folder under web/apps; no edit here. (Generated plumbing.)
+(rule
+ (deps
+  (source_tree %{project_root}/examples/brochure/web/apps)
+  %{project_root}/fennec/fur/tools/route_gen.exe)
+ (target dune.inc)
+ (action
+  (run %{project_root}/fennec/fur/tools/route_gen.exe --app-bundles
+   %{project_root}/examples/brochure/web/apps . examples/brochure/web)))
