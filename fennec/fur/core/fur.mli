@@ -78,7 +78,8 @@
       [<letter] (JSX-standard), or significant edge/double whitespace (HTML collapses it, so quoting is
       the HTML-standard way to force it — e.g. ["✉  Dev mailbox"] keeps the double space). A literal
       [(] does NOT need it.
-    - [!s] reads a signal — the sugar for [(get s)] (writes stay explicit: [set]/[+=]/[-=]);
+    - [!s] reads a signal and [s := v] writes it — the [.mlx] sugar for [(get s)] and [set s v], so a
+      signal reads/writes with OCaml's native [!]/[:=] (a real ref uses [.contents] / [.contents <- v]);
     - [attrs=(expr)] on a plain element SPREADS an [attr list] into the element's attributes (React's
       [{...spread}]) — e.g. [<input attrs=(Form.input_attrs Fields.email) name="email" />] drops the
       codec-driven HTML5 constraints ([required]/[maxlength]/[type=email]) straight onto the input.
@@ -112,8 +113,8 @@ type 'a signal
 
 (** [signal ?eq init] — create a local reactive signal with initial value [init]. [eq] is the
     equality predicate used to suppress spurious re-runs (default: structural [=]). A typical
-    interactive widget creates [let count = signal 0], renders [get count], and updates it from
-    click handlers with {!set}, {!update}, [+=], or [-=]. *)
+    interactive widget creates [let count = signal 0], renders [get count] (or [!count] in [.mlx]), and
+    updates it from click handlers with {!set} (or [count := v] in [.mlx]), {!update}, [+=], or [-=]. *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 
 (** Read the current signal value WITHOUT registering it as a dependency. Use inside effects
@@ -121,14 +122,15 @@ val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 val peek : 'a signal -> 'a
 
 (** Read the signal value, registering it as a dependency of the enclosing reactive context
-    ({!watch} or {!comp}). In a [.mlx] file the fur ppx accepts [!s] as the sugar for [get s]
-    (a JSX value child [(!count)], an attribute [value=(!draft)], or an ordinary expression);
-    writes stay explicit ([set]/[update]/[+=]/[-=]). Signals are not OCaml refs — a real ref in
-    a [.mlx] is read with [r.contents]. *)
+    ({!watch} or {!comp}). In a [.mlx] file the fur ppx accepts [!s] as the sugar for [get s] and
+    [s := v] for [set s v] (in a JSX value child [(!count)], an attribute [value=(!draft)], an
+    [onClick={s := v}], or an ordinary expression) — so a signal reads and writes with OCaml's native
+    [!]/[:=]. Signals are not OCaml refs: a real ref in a [.mlx] is read with [r.contents] and written
+    with [r.contents <- v] — the [!]/[:=] pair belongs to signals. *)
 val get : 'a signal -> 'a
 
 (** Set the signal to a new value; notifies dependents synchronously. Use from browser event
-    handlers for local UI interactions such as button clicks. *)
+    handlers for local UI interactions such as button clicks. In a [.mlx] file [s := v] is the sugar. *)
 val set : 'a signal -> 'a -> unit
 
 (** [update s f] — set [s] to [f (peek s)]: a read-modify-write that does not track [s].

@@ -1,8 +1,9 @@
 (* The Blend Builder — the ONE client island. Everything else on the page is static HTML; this component
    holds three signals (body / acidity / roast, each 1–5) and reactively names a blend from them. It works
    because the page hydrates: the SSR renders the initial state, then the app bundle brings it to life.
-   Zero backend — pure whimsy. The counter-style dials (set s to a clamped +/- 1) avoid any event-value
-   plumbing; [recommend] reads the three signals in the render, so the result re-computes on every click. *)
+   Zero backend — pure whimsy. Signals read/write with the OCaml-native [!]/[:=] here ([!s], [s := …]) —
+   the counter-style dials clamp to 1–5 and avoid any event-value plumbing; [recommend] reads the three
+   signals in the render (via [!]), so the named blend re-computes on every click. *)
 [%%style {scss|
 .blend {
   background: var(--espresso);
@@ -45,9 +46,9 @@ let make () =
   let dial label s =
     <div className="dial" data_dial=(String.lowercase_ascii label)>
       <span className="dial-label">{label}</span>
-      <button className="dial-btn" onClick={set s (clamp (get s - 1))}>−</button>
-      <span className="dial-value">{string_of_int (get s)}</span>
-      <button className="dial-btn" onClick={set s (clamp (get s + 1))}>+</button>
+      <button className="dial-btn" onClick={s := clamp (!s - 1)}>−</button>
+      <span className="dial-value">{string_of_int !s}</span>
+      <button className="dial-btn" onClick={s := clamp (!s + 1)}>+</button>
     </div>
   in
   <section className="blend">
@@ -56,7 +57,7 @@ let make () =
     {dial "Body" body}
     {dial "Acidity" acidity}
     {dial "Roast" roast}
-    <p className="blend-result">{recommend ~body:(get body) ~acidity:(get acidity) ~roast:(get roast)}</p>
+    <p className="blend-result">{recommend ~body:(!body) ~acidity:(!acidity) ~roast:(!roast)}</p>
   </section>
 
 let%test "a bold, dark blend is Dune Dust" =

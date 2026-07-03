@@ -125,6 +125,22 @@ let bang_get ~loc e = match e.pexp_desc with
     [%expr get [%e arg]]
   | _ -> e
 
+(* ---- [s := v] write sugar (the symmetric partner of [!s] read) ----
+   [get s] / [!s] reads a signal; [set s v] writes it. In a [.mlx] file we let the OCaml-native pair
+   [!]/[:=] name both, so a signal reads and writes exactly like a ref would — [!count] and
+   [count := !count + 1] — with no [get]/[set] noise in the markup. We rewrite ONLY the exact infix
+   application [lhs := rhs] to the bare [set lhs rhs] (bare, not [Fur.set], for the same [-open Fur]
+   reason as [bang_get]). Type-SAFE like [!]: [set] wants a [signal], so [:=] on a real [ref] becomes
+   [set (r : _ ref) v] — a compile error, never a silent wrong write. [.mlx] uses signals, not refs
+   (see fur.mli), so this is total there; plain [.ml] is untouched (the mapper gates on [!in_mlx]). *)
+let is_colon_eq e = match e.pexp_desc with
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident ":="; _ }; _ }, [ (Nolabel, _); (Nolabel, _) ]) -> true
+  | _ -> false
+let colon_eq_set ~loc e = match e.pexp_desc with
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident ":="; _ }; _ }, [ (Nolabel, lhs); (Nolabel, rhs) ]) ->
+    [%expr set [%e lhs] [%e rhs]]
+  | _ -> e
+
 let mapper = object
   inherit Ast_traverse.map as super
   method! expression e =
@@ -133,7 +149,10 @@ let mapper = object
       if List.exists (fun a -> a.attr_name.txt = "JSX") e.pexp_attributes
       then expand ~loc:e.pexp_loc e else e
     in
-    if !in_mlx && is_bang_get e then bang_get ~loc:e.pexp_loc e else e
+    if not !in_mlx then e
+    else if is_bang_get e then bang_get ~loc:e.pexp_loc e
+    else if is_colon_eq e then colon_eq_set ~loc:e.pexp_loc e
+    else e
 end
 
 (* ---- CO-LOCATED data: strip the inline SERVER fetcher from the CLIENT (jsoo) build ----
