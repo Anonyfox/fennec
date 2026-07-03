@@ -90,8 +90,16 @@ let pattern_matches re s =
     any 0
 
 let pattern re c = refine (fun s -> pattern_matches re s) (Printf.sprintf "must match %s" re) (H_pattern re) c
-let email c = pattern "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z][a-zA-Z]+$" c
-let url c = pattern "^https?://[^ ]+$" c
+(* email/url keep [pattern]'s regex + [H_pattern] hint — so [Form.input_attrs] still reflects them to the
+   native type=email/url input and a JSON-schema pattern — but carry a HUMAN message instead of the raw
+   regex: a form field's error should read "must be a valid email address", never a character class. The
+   regex strings stay byte-identical to the ones [fennec.fur.form] recognises for the semantic input. *)
+let email c =
+  let re = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z][a-zA-Z]+$" in
+  refine (fun s -> pattern_matches re s) "must be a valid email address" (H_pattern re) c
+let url c =
+  let re = "^https?://[^ ]+$" in
+  refine (fun s -> pattern_matches re s) "must be a valid URL" (H_pattern re) c
 let slug c = pattern "^[a-z0-9-]+$" c
 let trim c = of_shape (TNorm (String.trim, c.shape))
 let lowercase c = of_shape (TNorm (String.lowercase_ascii, c.shape))

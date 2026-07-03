@@ -51,6 +51,13 @@ let%test "pattern: the portable subset (anchors, classes, quantifiers); email/sl
   && err (Sift.decode zip (B.str "1234x"))
   && ok (Sift.decode (Sift.email Sift.string) (B.str "a.b+c@ex-ample.org"))
   && err (Sift.decode (Sift.email Sift.string) (B.str "not-an-email"))
+  (* email/url carry a HUMAN message, not the raw regex (a form field's error is user-facing) *)
+  && (match Sift.decode (Sift.email Sift.string) (B.str "not-an-email") with
+     | Error [ e ] -> e.Sift.msg = "must be a valid email address"
+     | _ -> false)
+  && (match Sift.decode (Sift.url Sift.string) (B.str "nope") with
+     | Error [ e ] -> e.Sift.msg = "must be a valid URL"
+     | _ -> false)
   && ok (Sift.decode (Sift.slug Sift.string) (B.str "my-page-2"))
   && err (Sift.decode (Sift.slug Sift.string) (B.str "My Page"))
 
