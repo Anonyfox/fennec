@@ -63,14 +63,17 @@ let root_dune =
 ; un-ignores the _-prefixed output dir so those outputs (the served bundle) are reachable.
 (dirs :standard _client)
 
-; assemble the served web root: the shared public/ tree (favicons, images) + the app's staged bundle.
+; assemble the served web root: the shared public/ tree (favicons, images) + the staged app + handler
+; bundles. Both served trees are always merged, so a standalone handler-page's bundle appears with no edit.
 (rule
  (targets (dir webroot))
  (deps
   (source_tree public)
-  (glob_files_rec _client/apps/run/served/*))
+  (glob_files_rec _client/apps/run/served/*)
+  (glob_files_rec _client/handlers/run/served/*))
  (action
-  (run %{bin:fennec} build -o webroot --public public --public _client/apps/run/served)))
+  (run %{bin:fennec} build -o webroot --public public
+   --public _client/apps/run/served --public _client/handlers/run/served)))
 
 ; prod embed (release bakes the web root into assets.ml; dev = an empty stub read from disk instead)
 (rule
@@ -87,19 +90,21 @@ let root_dune =
 (alias (name default) (deps webroot))
 (alias (name dev) (deps server.bc webroot))
 
+; the server links app_methods (linked = every method auto-registered at boot) + app_handlers (so a
+; handler is one `Paw.form`/`Paw.get` line away). Both start empty — dead weight until you use them.
 (executable
  (name server)
  (modes byte exe)
  (modules server assets)
  (preprocess (pps fennec.fur.ppx))
- (libraries fennec fennec.fur fennec.fur.server main_app app_components app_documents app_styles))
+ (libraries fennec fennec.fur fennec.fur.server main_app app_components app_documents app_styles app_methods app_handlers))
 
 (executable
  (name console)
  (modes byte)
  (modules console)
  (link_flags (-linkall))
- (libraries fennec fennec.console.engine fennec.fur fennec.fur.server main_app app_components app_documents app_styles))
+ (libraries fennec fennec.console.engine fennec.fur fennec.fur.server main_app app_components app_documents app_styles app_methods app_handlers))
 
 ; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks.
 (env
@@ -125,7 +130,10 @@ let root_dune =
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/web/components . web/components))))
   (subdir run
-   (library (name app_components_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
+   ; components gain the client capabilities they commonly reach for — call a method, drive a form — so
+   ; those are zero-touch too (drop a method, call it from a component, no wiring)
+   (library (name app_components_client) (wrapped false)
+    (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods_client)
     (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -159,6 +167,43 @@ let root_dune =
     (deps (glob_files_rec *.bc.js) (glob_files_rec *.css) (glob_files_rec *.vendor.js))
     (targets (dir served))
     (action (run %{bin:fennec} build --stage _apps -o served)))))
+
+ ; the -method -data-client mirror of web/methods (empty until you drop one; components link this)
+ (subdir methods
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/web/methods))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/web/methods . web/methods))))
+  (subdir run
+   (library (name app_methods_client) (wrapped false)
+    (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client)
+    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ ; per-handler jsoo bundle (staged to /_handlers/<name>/main.js) + the -conn-client mirror lib. Empty
+ ; until you drop a handler .mlx; a form handler ships no bundle, an SPA handler gets its single-page one.
+ (subdir handlers
+  (subdir gen
+   (rule
+    (deps (glob_files_rec %{project_root}/web/handlers/*.mlx))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen handler-bundles %{project_root}/web/handlers . app_handlers_client))))
+  (subdir run
+   (dynamic_include ../gen/dune.inc)
+   (rule (deps (glob_files_rec *.bc.js)) (targets (dir served))
+    (action (run %{bin:fennec} build --stage _handlers -o served))))
+  (subdir mirror
+   (subdir gen
+    (rule
+     (deps (source_tree %{project_root}/web/handlers))
+     (target dune.inc)
+     (action (run %{bin:fennec} route-gen mirror %{project_root}/web/handlers . web/handlers))))
+   (subdir run
+    (library (name app_handlers_client)
+     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift app_components)
+     (preprocess (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+    (dynamic_include ../gen/dune.inc))))
 
  (subdir styles
   (library (name app_styles) (modules app_styles))
@@ -300,7 +345,9 @@ let components_dune =
 (library
  (name app_components)
  (wrapped false)
- (libraries fennec.fur fennec.fur.html fennec-hunt.unit)
+ ; fur.form + app_methods let a component drive a form or call a method with no extra wiring; fennec-hunt.unit
+ ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -data-client mirror is in the root dune's _client block.
+ (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods fennec-hunt.unit)
  (inline_tests (backend fennec-hunt.runner))
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))
@@ -357,6 +404,37 @@ let documents_dune =
  (libraries fennec.fur fennec.fur.html)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))
+|tmpl}
+
+(* ── web/methods (starts EMPTY — drop a typed `let f x = …` and it's a live RPC, auto-registered) ─── *)
+
+let methods_dune =
+  {tmpl|; Server RPC methods — a typed `let add x = …` is a method the client calls; the fur ppx (-method)
+; derives the wire contract and registers it at boot (linked = live, no server.ml wiring). Starts empty;
+; drop a .ml/.mlx here and it just works. The -method -data-client client mirror is in the root dune's
+; _client block. Models a method needs can live right beside it.
+(include_subdirs unqualified)
+(library
+ (name app_methods)
+ (wrapped false)
+ (libraries fennec.fur fennec.pulse.method fennec.pulse.sift)
+ (preprocess (pps fennec.fur.ppx -method))
+ (flags (:standard -w -a -open Fur)))
+|tmpl}
+
+(* ── web/handlers (starts EMPTY — a standalone page/form; mount it in server.ml, one line) ────────── *)
+
+let handlers_dune =
+  {tmpl|; Standalone handlers — one .mlx = one page: a form (`type t`/`codec`/`view`/`submit`) or an SPA
+; endpoint (`load`/`view`, its own bundle). Mounted by hand in server.ml (`Paw.form "/p" H.serve`) — the
+; central-router DX. Starts empty; drop a .mlx here + one mount line. The -handler -conn-client mirror + the
+; per-handler bundle are in the root dune's _client block, so you never touch the plumbing.
+(include_subdirs unqualified)
+(library
+ (name app_handlers)
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift app_components)
+ (preprocess (pps fennec.fur.ppx -handler))
+ (flags (:standard -w -a -open Fur)))
 |tmpl}
 
 let default_document_mlx =
@@ -466,12 +544,18 @@ drop a file in the right folder and it's live:
 | `web/handlers/` | standalone `.mlx` **handlers** mounted by hand in `server.ml` — a form (`view` + `submit` over a Sift codec) or an SPA endpoint (`load` + `view`). |
 | `web/methods/` | typed server **methods** the client calls (RPC) — a plain `let add x = …`, no boilerplate. |
 
-Day-to-day is zero-wiring: add a **page** (to an app) or a **component** and it just appears — the
-plumbing globs `web/`, and the generated `_client` block at the bottom of `dune` mirrors each folder for
-the browser bundle (you never open it). Adding a whole new **app** (a second `web/apps/<name>/`), or the
-first **handler**/**method** folder, extends that block by one part — because the folder names are fixed,
-it's a copy-paste stanza, not a design decision. `server.ml` is the one hand-written wiring point (the
-endpoint + which handlers mount where).
+**Every folder above already exists** (handlers + methods start empty) and the `_client` plumbing block at
+the bottom of `dune` is complete — so you **never open it**. Just drop a file and it's live:
+
+- a **page** (in an app) or a **component** → appears (the plumbing globs `web/`);
+- a **method** → registers itself at boot, instantly callable from any component (`Pulse.call`);
+- a **handler-page** → gets its own browser bundle; add one `Paw.form`/`Paw.get` line in `server.ml` to
+  mount it (the central-router DX — you decide the URL).
+
+The *only* thing that touches the plumbing block is adding a whole new **app** (a second `web/apps/<name>/`)
+— one copy-paste stanza, because the names are fixed. `server.ml` stays the one hand-written wiring point.
+(The "dead weight" of the always-on handler/method plumbing when unused is a few empty archives, tree-shaken
+out of the shipped JS — the price of never touching the plumbing.)
 
 ## Adding a form
 
@@ -510,6 +594,10 @@ let files ~(name : string) : (string * string) list =
     ("web/components/counter.mlx", counter_mlx);
     ("web/documents/dune", documents_dune);
     ("web/documents/default.mlx", default_document_mlx);
+    (* methods + handlers start EMPTY (just the lib dune → the dir exists) — drop a file and it's live;
+       the client plumbing for both is always-on in the root dune's _client block, so you never wire it. *)
+    ("web/methods/dune", methods_dune);
+    ("web/handlers/dune", handlers_dune);
     (* the dual-compile plumbing is a phantom-subdir block IN the root dune (see [root_dune]) — no
        _client/ source files; dune materialises the mirrors + bundles under _build/…/_client/ *)
     ("public/favicon.svg", favicon_svg);
@@ -619,9 +707,22 @@ let%test "the build rules invoke the tools via %{bin:fennec}, not %{project_root
   contains all "%{bin:fennec} route-gen glue"
   && contains all "%{bin:fennec} route-gen app-bundles"
   && contains all "%{bin:fennec} route-gen mirror"
+  && contains all "%{bin:fennec} route-gen handler-bundles"
   && contains all "%{bin:fennec} style-extract"
   && contains all "%{bin:fennec} build --stage _apps"
+  && contains all "%{bin:fennec} build --stage _handlers"
   && not (contains all "fennec/fur/tools/")
+
+(* every canonical part ships always-on so the _client block is never edited: drop a method/handler and
+   it's live. methods + handlers start as EMPTY folders (just the lib dune → the dir exists). *)
+let%test "methods + handlers are always-on: empty folders scaffolded, mirrors + server links present" =
+  let root = find_file "demo" "dune" in
+  contains root "(name app_methods_client)" && contains root "(name app_handlers_client)"
+  && contains root "main_app app_components app_documents app_styles app_methods app_handlers"  (* server links them *)
+  && List.mem_assoc "web/methods/dune" (files ~name:"demo")
+  && List.mem_assoc "web/handlers/dune" (files ~name:"demo")
+  && contains (find_file "demo" "web/methods/dune") "(name app_methods)"
+  && contains (find_file "demo" "web/handlers/dune") "(name app_handlers)"
 
 (* the dual-compile plumbing is a PHANTOM subdir block in the root dune — no _client/ source files *)
 let%test "the _client plumbing is phantom: no _client/ source file is emitted" =
