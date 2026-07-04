@@ -1,4 +1,4 @@
-(* [fennec gen app NAME] — add a second (or third…) page-app to an existing Fennec project.
+(* [fennec add app NAME] — add a second (or third…) page-app to an existing Fennec project.
 
    Adding an app is the ONE structural thing that is NOT drop-a-file: a page-app compiles a SECOND time
    for the browser (its own hydrated bundle), and that per-app client mirror needs its own dune library —
@@ -165,7 +165,7 @@ body {
 (* the per-app client MIRROR — a REAL dune file (not the phantom block), because dune forbids generating a
    `(subdir …)` at build time. It coexists with the root dune's phantom _client stanzas. Never hand-edited. *)
 let mirror_dune =
-  {tmpl|; GENERATED client mirror of the __APP__ app (`fennec gen app` wrote this). The SAME page tree, copied in
+  {tmpl|; GENERATED client mirror of the __APP__ app (`fennec add app` wrote this). The SAME page tree, copied in
 ; and compiled with -data-client so every server-only Data fetcher is stripped from the browser bundle. The
 ; app bundle links THIS (__APP___app_client.Routes.mount), not the server's __APP___app. This is a REAL file,
 ; not part of the root dune's phantom _client block, because a per-app mirror needs its own library and dune
@@ -226,12 +226,12 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
   let app = sanitize name in
   if not (is_project_root in_dir) then begin
     ef
-      "fennec gen app: run this from a Fennec project root — no `web/apps/` here.\n\
+      "fennec add app: run this from a Fennec project root — no `web/apps/` here.\n\
       \  Start a project first:  fennec new <project>\n";
     1
   end
   else if not (has_alnum name) then begin
-    ef "fennec gen app: %S is not a usable app name — use letters, digits, - or _.\n" name;
+    ef "fennec add app: %S is not a usable app name — use letters, digits, - or _.\n" name;
     1
   end
   else begin
@@ -239,12 +239,12 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
     let mirror_dir = Filename.concat in_dir (Printf.sprintf "_client/apps/%s_client" app) in
     let occupied p = Sys.file_exists p && (try Sys.readdir p <> [||] with _ -> true) in
     if occupied app_dir then begin
-      ef "fennec gen app: `web/apps/%s` already exists — pick another name, or remove it first.\n" app;
+      ef "fennec add app: `web/apps/%s` already exists — pick another name, or remove it first.\n" app;
       1
     end
     else if occupied mirror_dir then begin
       ef
-        "fennec gen app: `_client/apps/%s_client` already exists (a leftover mirror?) — remove it first.\n"
+        "fennec add app: `_client/apps/%s_client` already exists (a leftover mirror?) — remove it first.\n"
         app;
       1
     end
@@ -253,25 +253,23 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
       List.iter (fun (rel, contents) -> write_file (Filename.concat in_dir rel) contents) fs;
       let lib = app ^ "_app" in
       let cap = String.capitalize_ascii lib in
-      let host = app ^ ".example.com" in
-      Printf.printf "\xe2\x9c\x93 Created the `%s` app:\n" app;
-      List.iter (fun (rel, _) -> Printf.printf "    %s\n" rel) fs;
+      (* annotate the two non-obvious files so the created set reads at a glance *)
+      let note rel =
+        if Filename.check_suffix rel "_shell.mlx" then
+          Printf.sprintf "   \xe2\x80\x94 its document (points at /_apps/%s/)" app
+        else if Filename.check_suffix rel "_client/dune" then "   \xe2\x80\x94 bundle mirror (generated; don't edit)"
+        else ""
+      in
+      Printf.printf "\xe2\x9c\x93 Added the `%s` app:\n" app;
+      List.iter (fun (rel, _) -> Printf.printf "    %s%s\n" rel (note rel)) fs;
       Printf.printf
         "\n\
-         It compiles now (`dune build`). TWO edits mount it — the app library must be LINKED, then\n\
-         ROUTED (fennec never rewrites your dune/server.ml, so you place it — a subpath, or its own host):\n\n\
-        \  1. In this project's `dune`, add `%s` to BOTH the server and console `(libraries \xe2\x80\xa6)`.\n\n\
-        \  2. In `server.ml`, mount it \xe2\x80\x94 pick ONE:\n\
-        \     \xe2\x96\xb8 Same host, at /%s (the default this app is built for) \xe2\x80\x94 add to the mounts list:\n\
-        \           ~mounts:[ Main_app.Routes.mount; %s.Routes.mount ]\n\
-        \     \xe2\x96\xb8 Or its own subdomain (also set `let base = \"\"` in web/apps/%s/main.mlx):\n\
-        \           let %s =\n\
-        \             Paw.endpoint ~name:%S ~hosts:[ %S ] ()\n\
-        \             |> Paw.pipe common\n\
-        \             |> Paw.app (Fur_ssr.handler ~styles:App_styles.css ~mounts:[ %s.Routes.mount ])\n\
-        \           let () = Fennec.serve [ main; %s ]\n\n\
-         Then `fennec dev` and open /%s. (`fennec doctor` flags an app that's created but not mounted.)\n"
-        lib app cap app app app host cap app app;
+         It compiles now (`dune build`). Two edits serve it \xe2\x80\x94 fennec never rewrites your files:\n\
+        \  1. dune       add `%s` to the server + console `(libraries \xe2\x80\xa6)`\n\
+        \  2. server.ml  add %s.Routes.mount to the app endpoint's `~mounts:[ \xe2\x80\xa6 ]`\n\n\
+         Then `fennec dev` \xe2\x86\x92 /%s.  Its own subdomain instead? See `fennec add app --help`.\n\
+         `fennec doctor` reminds you until it's mounted.\n"
+        lib cap app;
       flush stdout;
       0
     end
@@ -315,5 +313,5 @@ let%test "the app's main.mlx binds its own shell (Blog_shell), not the shared De
   let m = find "web/apps/blog/main.mlx" "blog" in
   contains m "let template = Blog_shell.make" && not (contains m "Default.make")
 
-let%test "has_alnum rejects all-garbage names (so gen app won't silently invent 'app')" =
+let%test "has_alnum rejects all-garbage names (so add app won't silently invent 'app')" =
   (not (has_alnum "!!!")) && (not (has_alnum "")) && (not (has_alnum " -_ ")) && has_alnum "blog" && has_alnum "3d"

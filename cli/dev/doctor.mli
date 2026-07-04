@@ -11,7 +11,7 @@
 
     In a Fennec web project it also runs an ADVISORY app-topology check: a page-app needs a
     client-bundle mirror and a mount in [server.ml], so it flags an app created but never mounted, and
-    an app hand-made without its mirror (both ways a multi-app project — see [fennec gen app] — silently
+    an app hand-made without its mirror (both ways a multi-app project — see [fennec add app] — silently
     goes wrong). Advisory: it never changes the toolchain exit code, since [dune build] is the
     authoritative error.
 

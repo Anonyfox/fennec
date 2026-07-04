@@ -1,4 +1,4 @@
-(** [fennec gen app NAME] — add a second (or third…) page-app to an existing Fennec project.
+(** [fennec add app NAME] — add a second (or third…) page-app to an existing Fennec project.
 
     A page-app compiles a SECOND time for the browser (its own hydrated bundle), and that per-app client
     mirror needs its own dune library — which dune cannot generate at build time (it forbids [(subdir …)]
@@ -14,7 +14,7 @@
 
     The file SET is pure (unit-tested without disk); {!run} writes it. *)
 
-(** The (relative-path, contents) files [fennec gen app NAME] emits, for the app named [app] (already
+(** The (relative-path, contents) files [fennec add app NAME] emits, for the app named [app] (already
     sanitized via {!Scaffold.lib_name_of}). Pure and deterministic. *)
 val files : app:string -> (string * string) list
 

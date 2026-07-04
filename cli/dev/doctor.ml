@@ -152,9 +152,9 @@ let render (tty : Tty.t) ~(tools : tool list) ~(project : project) : string * bo
   end;
   (Buffer.contents b, all_ok)
 
-(* ── PURE: app topology (the guard for `fennec gen app`) ───────────────────────────────────────────
+(* ── PURE: app topology (the guard for `fennec add app`) ───────────────────────────────────────────
    A page-app is the one structural thing that is not drop-a-file: it needs a client-bundle MIRROR and a
-   MOUNT in server.ml. `fennec gen app` writes the mirror and prints the mount; this catches the two ways
+   MOUNT in server.ml. `fennec add app` writes the mirror and prints the mount; this catches the two ways
    a multi-app project goes wrong — an app hand-created WITHOUT a mirror (its bundle can't build), and an
    app created-but-never-mounted (it builds but nothing serves it). Advisory only: the authoritative error
    is `dune build` itself, so this never changes doctor's toolchain exit code — it just explains, early. *)
@@ -172,7 +172,7 @@ let analyze_apps ~(apps : string list) ~(server_ml : string) ~(root_dune : strin
     (fun app ->
       let mounted = contains_sub server_ml (String.capitalize_ascii (app ^ "_app") ^ ".Routes.mount") in
       (* a mirror is EITHER a phantom `<app>_app_client` library in the root dune (the scaffold's main) OR
-         a real `_client/apps/<app>_client/` dir (what `fennec gen app` writes for a second app). *)
+         a real `_client/apps/<app>_client/` dir (what `fennec add app` writes for a second app). *)
       let mirrored = contains_sub root_dune (app ^ "_app_client") || List.mem (app ^ "_client") client_dirs in
       { app; mounted; mirrored })
     (List.sort compare apps)
@@ -195,7 +195,7 @@ let render_apps (tty : Tty.t) (reports : app_report list) : string option =
           line "  %s %s %s" (red "✗") r.app (dim "— no client bundle mirror");
           line "      %s"
             (Printf.sprintf
-               "a hand-made app is missing _client/apps/%s_client/dune — `fennec gen app %s` writes it \
+               "a hand-made app is missing _client/apps/%s_client/dune — `fennec add app %s` writes it \
                 (or copy another app's)"
                r.app r.app)
         end
@@ -413,5 +413,5 @@ let%test "render_apps: an unmounted app is named with the mount remedy" =
 
 let%test "render_apps: an unmirrored app is named with the gen-app remedy" =
   match render_apps Tty.plain [ { app = "wiki"; mounted = false; mirrored = false } ] with
-  | Some s -> re_in s "no client bundle mirror" && re_in s "fennec gen app wiki"
+  | Some s -> re_in s "no client bundle mirror" && re_in s "fennec add app wiki"
   | None -> false

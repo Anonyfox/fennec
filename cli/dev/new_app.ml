@@ -15,7 +15,7 @@
    standalone project is one project, so there is nothing to collide with, and constant names keep the
    templates simple. Only the dune-project package name + the README title carry the project name. *)
 
-(* name sanitization + template substitution + file writing are shared with `fennec gen app` — see
+(* name sanitization + template substitution + file writing are shared with `fennec add app` — see
    Scaffold. Re-exported here so this module's public {!lib_name_of} (new_app.mli) stays stable. *)
 let lib_name_of = Scaffold.lib_name_of
 
@@ -517,7 +517,7 @@ drop a file in the right folder and it's live:
 
 | folder | what it holds |
 | --- | --- |
-| `web/apps/<name>/` | a **page app**: file-routed `.mlx` pages (`index.mlx` = `/`, `rest__.mlx` = the 404) + `layout.mlx` (the persistent shell) + `main.mlx` (its base path + document) + its stylesheet. Each app is its own hydrated browser bundle — add a second folder (e.g. `admin/`) for a second app. |
+| `web/apps/<name>/` | a **page app**: file-routed `.mlx` pages (`index.mlx` = `/`, `rest__.mlx` = the 404) + `layout.mlx` (the persistent shell) + `main.mlx` (its base path + document) + its stylesheet. Each app is its own hydrated browser bundle — for a *second* app run `fennec add app <name>` (it needs its own bundle mirror, not just a folder). |
 | `web/components/` | shared single-file `.mlx` **components** (colocated `[%%style]` + inline `let%test`) — an island like `counter.mlx`, or static SSR like `welcome.mlx`. |
 | `web/documents/` | the `<html>` **document shell(s)**; an app picks one in its `main.mlx` (`let template = Default.make`). |
 | `web/handlers/` | standalone `.mlx` **handlers** mounted by hand in `server.ml` — a form (`view` + `submit` over a Sift codec) or an SPA endpoint (`load` + `view`). |
@@ -531,10 +531,13 @@ the bottom of `dune` is complete — so you **never open it**. Just drop a file 
 - a **handler-page** → gets its own browser bundle; add one `Paw.form`/`Paw.get` line in `server.ml` to
   mount it (the central-router DX — you decide the URL).
 
-The *only* thing that touches the plumbing block is adding a whole new **app** (a second `web/apps/<name>/`)
-— one copy-paste stanza, because the names are fixed. `server.ml` stays the one hand-written wiring point.
-(The "dead weight" of the always-on handler/method plumbing when unused is a few empty archives, tree-shaken
-out of the shipped JS — the price of never touching the plumbing.)
+Adding a whole new **app** is the one structural step — run `fennec add app <name>`. A page-app needs its
+own browser-bundle mirror library, which dune can't generate at build time, so it isn't pure drop-a-file:
+the command writes the app + that mirror + its own document shell (create-only — it never edits this `dune`
+or `server.ml`), then prints the two edits that mount it (link the app in the server/console `(libraries …)`,
+add its `Routes.mount` in `server.ml`). `server.ml` stays the one hand-written wiring point. (The "dead
+weight" of the always-on handler/method plumbing when unused is a few empty archives, tree-shaken out of the
+shipped JS — the price of never touching the plumbing.)
 
 ## Adding a form
 

@@ -44,10 +44,10 @@ let render () =
       "- a **method** (typed server RPC): drop a `.mlx` in `web/methods/` — auto-registers at boot, callable from any component.";
       "- a **handler** (standalone form/SPA): drop a `.mlx` in `web/handlers/`, then mount it with one `Paw.form`/`Paw.get` line in `server.ml`.";
       "";
-      "The ONE structural exception is adding a whole SECOND app (its own hydrated bundle): run `fennec gen app <name>`. Do NOT hand-create `web/apps/<name>/` — a page-app needs a client-bundle mirror library that dune can't generate at build time, so a real file is required. `fennec gen app` writes the app + its mirror + its document shell (create-only — it never edits your dune/server.ml), then prints the TWO edits that mount it (link `<name>_app` in the server/console `(libraries …)`, and add `<Name>_app.Routes.mount` in `server.ml`).";
+      "The ONE structural exception is adding a whole SECOND app (its own hydrated bundle): run `fennec add app <name>`. Do NOT hand-create `web/apps/<name>/` — a page-app needs a client-bundle mirror library that dune can't generate at build time, so a real file is required. `fennec add app` writes the app + its mirror + its document shell (create-only — it never edits your dune/server.ml), then prints the TWO edits that mount it (link `<name>_app` in the server/console `(libraries …)`, and add `<Name>_app.Routes.mount` in `server.ml`).";
       "";
       "```sh";
-      "fennec gen app admin           # scaffold a second app + its bundle mirror, print the mount";
+      "fennec add app admin           # scaffold a second app + its bundle mirror, print the mount";
       "```";
       "";
       "`fennec doctor` flags an app you created but never mounted, and an app hand-made without its mirror.";

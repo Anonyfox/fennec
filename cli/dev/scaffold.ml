@@ -1,4 +1,4 @@
-(* Scaffold primitives shared by the codegen commands (`fennec new`, `fennec gen app`): sanitize a name
+(* Scaffold primitives shared by the codegen commands (`fennec new`, `fennec add app`): sanitize a name
    into a valid library component, substitute placeholders in a template, and write files to disk. Kept
    apart so each scaffolder's own module stays about WHAT it emits, not the plumbing of emitting. *)
 
