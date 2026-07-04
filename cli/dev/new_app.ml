@@ -1,9 +1,10 @@
 (* [fennec new NAME] — scaffold a full, working, ISOMORPHIC Fennec web app. See new_app.mli.
 
    The emitted project is the complete default layout: file-routed SSR pages, a shared components library
-   with ONE client island (the Counter — proving hydration), a document shell, and the generated _client
-   dual-compile plumbing that mirrors web/ for the browser bundle. It builds, serves real SSR HTML, and
-   hydrates the island — the thing you'd otherwise hand-wire (as Sandpaw was), now zero-touch.
+   with ONE client island (the Counter — proving hydration), a document shell, and the dual-compile
+   plumbing that mirrors web/ for the browser bundle — folded into the root dune as a PHANTOM `_client`
+   subdir block (no _client/ source files; the mirrors + bundle materialise under _build/). It builds,
+   serves real SSR HTML, and hydrates the island — the thing you'd otherwise hand-wire, now zero-touch.
 
    The framework build tools are invoked through the ONE binary a user has: `%{bin:fennec} route-gen` /
    `style-extract` for codegen, `build --stage` for bundle layout (a standalone project has no in-repo tool
@@ -57,8 +58,9 @@ let () = Fennec.serve [ main ]
 |tmpl}
 
 let root_dune =
-  {tmpl|; The web root + the executables. dune ignores _-prefixed dirs; re-include the generated dual-compile
-; plumbing under _client.
+  {tmpl|; The web root, the executables, and — at the bottom — the dual-compile plumbing as a PHANTOM `_client`
+; subdir block (nothing lives under _client in your source; dune materialises it under _build). This line
+; un-ignores the _-prefixed output dir so those outputs (the served bundle) are reachable.
 (dirs :standard _client)
 
 ; assemble the served web root: the shared public/ tree (favicons, images) + the app's staged bundle.
@@ -106,6 +108,68 @@ let root_dune =
   (js_of_ocaml
    (compilation_mode separate)
    (flags (:standard \ --source-map-inline --source-map --sourcemap)))))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED dual-compile plumbing — do not edit. It compiles the SAME web/ tree a SECOND time for the
+; browser (js_of_ocaml): each lib is mirrored with -data-client (every server-only Data fetcher stripped),
+; and the per-app bundle is staged into the served web root. It lives as PHANTOM subdirs of `_client` (no
+; source files in your tree — outputs materialise under _build/…/_client/), so the project you read is just
+; web/ + server + tests + this one file. Every rule globs web/, so adding a page/component/app needs no edit.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+(subdir _client
+
+ (subdir components
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/web/components))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/web/components . web/components))))
+  (subdir run
+   (library (name app_components_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir documents
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/web/documents))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/web/documents . web/documents))))
+  (subdir run
+   (library (name app_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir apps
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/web/apps))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen app-bundles %{project_root}/web/apps . web))))
+  (subdir main_client
+   (include_subdirs qualified)
+   (copy_files# (files %{project_root}/web/apps/main/*.mlx))
+   (library (name main_app_client)
+    (libraries fennec.fur fennec.fur.html app_components_client app_documents_client)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
+  (subdir run
+   (dynamic_include ../gen/dune.inc)
+   (rule
+    (deps (glob_files_rec *.bc.js) (glob_files_rec *.css) (glob_files_rec *.vendor.js))
+    (targets (dir served))
+    (action (run %{bin:fennec} build --stage _apps -o served)))))
+
+ (subdir styles
+  (library (name app_styles) (modules app_styles))
+  (rule
+   (target app_styles.ml)
+   (deps
+    (glob_files_rec %{project_root}/web/components/*.mlx)
+    %{project_root}/web/apps/main/styles/theme.css)
+   (action (run %{bin:fennec} style-extract app_styles.ml
+     --tokens %{project_root}/web/apps/main/styles/theme.css
+     %{project_root}/web/components)))))
 |tmpl}
 
 (* ── web/apps/main ─────────────────────────────────────────────────────────────────────────────── *)
@@ -319,131 +383,6 @@ let make ctx =
   </html>
 |tmpl}
 
-(* ── _client (generated dual-compile plumbing; glob-driven, you never touch it) ───────────────────── *)
-
-let client_readme =
-  {tmpl|# `_client/` — generated build plumbing. Do not edit.
-
-This exists so the build can compile the *same* `web/` twice — once for the OCaml server (SSR) and once
-for the browser (js_of_ocaml) — and stage the bundles into the served web root. That dual compilation is
-what makes a Fennec app isomorphic.
-
-Everything here is driven by globs over `web/`, so adding (or nesting) a page, component, or app needs
-zero changes in here. You only ever touch `web/`. The leading underscore is the signal: generated,
-transient, not source (like `_build/`, `.fennec/`, `dist/`).
-|tmpl}
-
-let client_apps_gen_dune =
-  {tmpl|; GENERATOR: route-gen reads the EXTERNAL web/apps/* and emits dune.inc — per app, the boot rule + a
-; private jsoo (executable) + the CSS rule. (Generated plumbing — do not edit.)
-(rule
- (deps
-  (source_tree %{project_root}/web/apps))
- (target dune.inc)
- (action
-  (run %{bin:fennec} route-gen app-bundles %{project_root}/web/apps . web)))
-|tmpl}
-
-let client_apps_run_dune =
-  {tmpl|; CONSUMER: evaluate the generated per-app bundle stanzas in-pass, then `fennec build --stage` lays
-; each app out as served/_apps/<app>/{main.js,main.css} for the webroot to --public. (Generated — do not edit.)
-(dynamic_include ../gen/dune.inc)
-(rule
- (deps
-  (glob_files_rec *.bc.js)
-  (glob_files_rec *.css)
-  (glob_files_rec *.vendor.js))
- (targets (dir served))
- (action (run %{bin:fennec} build --stage _apps -o served)))
-|tmpl}
-
-let client_apps_main_dune =
-  {tmpl|; The app's CLIENT mirror — the SAME page/main .mlx tree (copied in by copy_files#), compiled with
-; -data-client so the whole client closure strips every server-only Data fetcher. The jsoo bundle links
-; THIS lib (Main_app_client.Routes.mount) instead of the server's main_app; route-gen glue regenerates
-; the router + mount. Depends on the -data-client leaves. You never touch this.
-(include_subdirs qualified)
-
-(copy_files#
- (files %{project_root}/web/apps/main/*.mlx))
-
-(library
- (name main_app_client)
- (libraries fennec.fur fennec.fur.html app_components_client app_documents_client)
- (preprocess (pps fennec.fur.ppx -data-client))
- (flags (:standard -w -a -open Fur)))
-
-(rule
- (deps
-  (glob_files_rec *.mlx))
- (targets routes.ml paths.ml)
- (action (run %{bin:fennec} route-gen glue . .)))
-|tmpl}
-
-let client_components_gen_dune =
-  {tmpl|; GENERATOR: route-gen mirror reads the EXTERNAL web/components/ tree and emits dune.inc — one
-; copy_files# per authored subdir, flattening the tree into the client mirror in ../run. (Generated.)
-(rule
- (deps
-  (source_tree %{project_root}/web/components))
- (target dune.inc)
- (action
-  (run %{bin:fennec} route-gen mirror %{project_root}/web/components . web/components)))
-|tmpl}
-
-let client_components_run_dune =
-  {tmpl|; GENERATED client mirror of app_components — the SAME .mlx tree, compiled with -data-client (strips any
-; server-only Data fetcher body) + -fennec-drop-tests (inline let%test never reach the jsoo bundle). The
-; app bundle links THIS; the server links app_components. You never touch this.
-(library
- (name app_components_client)
- (wrapped false)
- (libraries fennec.fur fennec.fur.html)
- (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests))
- (flags (:standard -w -a -open Fur)))
-(dynamic_include ../gen/dune.inc)
-|tmpl}
-
-let client_documents_gen_dune =
-  {tmpl|; GENERATOR: route-gen mirror reads the EXTERNAL web/documents/ tree and emits dune.inc. (Generated.)
-(rule
- (deps
-  (source_tree %{project_root}/web/documents))
- (target dune.inc)
- (action
-  (run %{bin:fennec} route-gen mirror %{project_root}/web/documents . web/documents)))
-|tmpl}
-
-let client_documents_run_dune =
-  {tmpl|; GENERATED client mirror of app_documents (-data-client). Document shells carry no Data.local, but the
-; client libs link a -data-client closure end to end, so this stripped twin keeps it pure. (Generated.)
-(library
- (name app_documents_client)
- (wrapped false)
- (libraries fennec.fur fennec.fur.html)
- (preprocess (pps fennec.fur.ppx -data-client))
- (flags (:standard -w -a -open Fur)))
-(dynamic_include ../gen/dune.inc)
-|tmpl}
-
-let client_styles_dune =
-  {tmpl|; Inlined component styles. style-extract scans the components' [%%style] blocks + the app theme tokens
-; and emits App_styles.css (every block scoped to the data-fur hash the ppx stamps) — the server inlines
-; it into the document <style>. Pure data; regenerates when a component style or the theme changes.
-(library
- (name app_styles)
- (modules app_styles))
-(rule
- (target app_styles.ml)
- (deps
-  (glob_files_rec %{project_root}/web/components/*.mlx)
-  %{project_root}/web/apps/main/styles/theme.css)
- (action
-  (run %{bin:fennec} style-extract app_styles.ml
-   --tokens %{project_root}/web/apps/main/styles/theme.css
-   %{project_root}/web/components)))
-|tmpl}
-
 (* ── public/ ──────────────────────────────────────────────────────────────────────────────────── *)
 
 let favicon_svg =
@@ -521,7 +460,8 @@ fennec release  # build native, verify, strip, stage ./dist/server (a single sel
 - `web/components/` — single-file `.mlx` components (colocated `[%%style]` + inline `let%test`).
   `counter.mlx` is a client island; `welcome.mlx` is static SSR.
 - `web/documents/default.mlx` — the document shell.
-- `_client/` — GENERATED dual-compile plumbing (you never touch it; it's glob-driven over `web/`).
+- `dune` — the server/console build + a GENERATED dual-compile-plumbing block (a phantom `_client` subdir;
+  glob-driven over `web/`, you never touch it — it builds the browser bundle under `_build/`).
 
 ## Adding a form (input + validation)
 
@@ -561,15 +501,8 @@ let files ~(name : string) : (string * string) list =
     ("web/components/counter.mlx", counter_mlx);
     ("web/documents/dune", documents_dune);
     ("web/documents/default.mlx", default_document_mlx);
-    ("_client/README.md", client_readme);
-    ("_client/apps/gen/dune", client_apps_gen_dune);
-    ("_client/apps/run/dune", client_apps_run_dune);
-    ("_client/apps/main_client/dune", client_apps_main_dune);
-    ("_client/components/gen/dune", client_components_gen_dune);
-    ("_client/components/run/dune", client_components_run_dune);
-    ("_client/documents/gen/dune", client_documents_gen_dune);
-    ("_client/documents/run/dune", client_documents_run_dune);
-    ("_client/styles/dune", client_styles_dune);
+    (* the dual-compile plumbing is a phantom-subdir block IN the root dune (see [root_dune]) — no
+       _client/ source files; dune materialises the mirrors + bundles under _build/…/_client/ *)
     ("public/favicon.svg", favicon_svg);
     ("public/robots.txt", robots_txt) ]
 
@@ -681,11 +614,18 @@ let%test "the build rules invoke the tools via %{bin:fennec}, not %{project_root
   && contains all "%{bin:fennec} build --stage _apps"
   && not (contains all "fennec/fur/tools/")
 
-let%test "the _client mirror lib names match route-gen's derivation (main_app_client, *_client leaves)" =
-  contains (find_file "demo" "_client/apps/main_client/dune") "(name main_app_client)"
-  && contains (find_file "demo" "_client/components/run/dune") "(name app_components_client)"
+(* the dual-compile plumbing is a PHANTOM subdir block in the root dune — no _client/ source files *)
+let%test "the _client plumbing is phantom: no _client/ source file is emitted" =
+  not (List.exists (fun (p, _) -> String.length p >= 8 && String.sub p 0 8 = "_client/") (files ~name:"demo"))
+
+let%test "the client mirror lib names live in the root dune's plumbing block (main_app_client, *_client leaves)" =
+  let root = find_file "demo" "dune" in
+  contains root "(name main_app_client)"
+  && contains root "(name app_components_client)"
+  && contains root "(name app_documents_client)"
+  && contains root "(subdir _client"
 
 let%test "no -w -a on the AUTHORED web libs (real warnings on); only the generated _client mirrors silence" =
   let authored = String.concat "\n" (List.map (find_file "demo") [ "web/apps/main/dune"; "web/components/dune"; "web/documents/dune" ]) in
-  let mirrors = String.concat "\n" (List.map (find_file "demo") [ "_client/apps/main_client/dune"; "_client/components/run/dune" ]) in
-  (not (contains authored "-w -a")) && contains mirrors "-w -a"
+  let root = find_file "demo" "dune" in   (* the _client mirror libs (with -w -a) live here now *)
+  (not (contains authored "-w -a")) && contains root "-w -a"

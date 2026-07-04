@@ -3,8 +3,9 @@
     Emits a self-contained dune project (its own [dune-project] carrying the [(dialect (name mlx) …)]
     stanza + the [fennec]/[fennec-cli] deps) with the complete default layout: file-routed SSR pages
     ([web/apps/main]), a shared components library with one client island (the Counter — proving
-    hydration), a document shell, the app stylesheet, and the generated [_client/] dual-compile
-    plumbing that mirrors [web/] for the browser bundle. So immediately after:
+    hydration), a document shell, the app stylesheet, and the dual-compile plumbing that mirrors [web/]
+    for the browser bundle — folded into the root [dune] as a phantom [_client] subdir block (no
+    [_client/] source files; outputs materialise under [_build/]). So immediately after:
 
     {[ cd NAME && dune build && fennec dev ]}
 
