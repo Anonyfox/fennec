@@ -15,22 +15,9 @@
    standalone project is one project, so there is nothing to collide with, and constant names keep the
    templates simple. Only the dune-project package name + the README title carry the project name. *)
 
-(* lowercase, collapse non-alphanumerics to '_', prefix a leading digit with '_' → a valid package name *)
-let lib_name_of (raw : string) : string =
-  let b = Buffer.create (String.length raw) in
-  String.iter
-    (fun c ->
-      let c = Char.lowercase_ascii c in
-      if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then Buffer.add_char b c
-      else Buffer.add_char b '_')
-    raw;
-  let s = Buffer.contents b in
-  let s =
-    let parts = String.split_on_char '_' s |> List.filter (fun p -> p <> "") in
-    String.concat "_" parts
-  in
-  let s = if s = "" then "app" else s in
-  if s.[0] >= '0' && s.[0] <= '9' then "_" ^ s else s
+(* name sanitization + template substitution + file writing are shared with `fennec gen app` — see
+   Scaffold. Re-exported here so this module's public {!lib_name_of} (new_app.mli) stays stable. *)
+let lib_name_of = Scaffold.lib_name_of
 
 (* ── the file templates (constant unless they carry the project name) ─────────────────────────────── *)
 
@@ -473,17 +460,9 @@ let favicon_svg =
 let robots_txt = "User-agent: *\nAllow: /\n"
 
 (* ── the parameterized two (project name) — plain placeholder substitution, NOT Printf: the README's
-   [%%style] / let%test would be misread as format directives. *)
+   [%%style] / let%test would be misread as format directives. Substitution lives in Scaffold. *)
 
-let subst ~find ~repl s =
-  let flen = String.length find and slen = String.length s in
-  let b = Buffer.create slen in
-  let i = ref 0 in
-  while !i < slen do
-    if !i + flen <= slen && String.sub s !i flen = find then (Buffer.add_string b repl; i := !i + flen)
-    else (Buffer.add_char b s.[!i]; incr i)
-  done;
-  Buffer.contents b
+let subst = Scaffold.subst
 
 let dune_project ~name =
   {tmpl|(lang dune 3.16)
@@ -605,16 +584,7 @@ let files ~(name : string) : (string * string) list =
 
 (* ── IO ──────────────────────────────────────────────────────────────────────────────────────── *)
 
-let rec mkdir_p dir =
-  if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
-  else begin
-    mkdir_p (Filename.dirname dir);
-    (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
-  end
-
-let write_file path contents =
-  mkdir_p (Filename.dirname path);
-  Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents)
+let write_file = Scaffold.write_file
 
 (* a project name must be a sane directory name: no slashes / leading dot / control chars *)
 let valid_project_name (s : string) : bool =
@@ -658,12 +628,7 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
 
 (* ── tests (pure name sanitizer + file-set shape) ─────────────────────────────────────────────── *)
 
-let%test "lib_name_of: dashes → underscores" = lib_name_of "my-cool-app" = "my_cool_app"
-let%test "lib_name_of: uppercase → lowercase" = lib_name_of "MyApp" = "myapp"
-let%test "lib_name_of: leading digit gets prefixed" = lib_name_of "3d" = "_3d"
-let%test "lib_name_of: dots and spaces collapse" = lib_name_of "foo.bar baz" = "foo_bar_baz"
-let%test "lib_name_of: empty → app" = lib_name_of "" = "app"
-let%test "lib_name_of: collapses repeated separators" = lib_name_of "a--b__c" = "a_b_c"
+(* lib_name_of / subst are tested in Scaffold; here we test the file SET this module emits. *)
 
 let find_file name rel = List.assoc rel (files ~name)
 
