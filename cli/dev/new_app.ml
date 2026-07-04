@@ -452,23 +452,32 @@ fennec dev      # run with livereload — it prints the local URL to open
 fennec release  # build native, verify, strip, stage ./dist/server (a single self-contained binary)
 ```
 
-## Layout
+## The `web/` convention — fixed folder names, zero wiring
 
-- `server.ml` — the server: one endpoint, SSR via `Fur_ssr.handler`, hydrated by the app bundle.
-- `web/apps/main/` — file-routed pages (`index.mlx` = `/`, `rest__.mlx` = the 404), the app config
-  (`main.mlx`), and the app stylesheet (`main.css` @layer manifest + `styles/theme.css` tokens).
-- `web/components/` — single-file `.mlx` components (colocated `[%%style]` + inline `let%test`).
-  `counter.mlx` is a client island; `welcome.mlx` is static SSR.
-- `web/documents/default.mlx` — the document shell.
-- `dune` — the server/console build + a GENERATED dual-compile-plumbing block (a phantom `_client` subdir;
-  glob-driven over `web/`, you never touch it — it builds the browser bundle under `_build/`).
+Everything the browser touches lives under `web/`, in folders with **fixed names**. The build (the
+plumbing block in `dune`) and `fennec`'s codegen key off exactly these names, so you never wire anything —
+drop a file in the right folder and it's live:
 
-## Adding a form (input + validation)
+| folder | what it holds |
+| --- | --- |
+| `web/apps/<name>/` | a **page app**: file-routed `.mlx` pages (`index.mlx` = `/`, `rest__.mlx` = the 404) + `layout.mlx` (the persistent shell) + `main.mlx` (its base path + document) + its stylesheet. Each app is its own hydrated browser bundle — add a second folder (e.g. `admin/`) for a second app. |
+| `web/components/` | shared single-file `.mlx` **components** (colocated `[%%style]` + inline `let%test`) — an island like `counter.mlx`, or static SSR like `welcome.mlx`. |
+| `web/documents/` | the `<html>` **document shell(s)**; an app picks one in its `main.mlx` (`let template = Default.make`). |
+| `web/handlers/` | standalone `.mlx` **handlers** mounted by hand in `server.ml` — a form (`view` + `submit` over a Sift codec) or an SPA endpoint (`load` + `view`). |
+| `web/methods/` | typed server **methods** the client calls (RPC) — a plain `let add x = …`, no boilerplate. |
 
-Add two folders alongside the others:
-- `web/store/<form>.ml` — `type t = { … } [@@deriving model]` (the shared Sift codec).
-- `web/handlers/<name>.mlx` — a server-rendered form (`type t`/`codec`/`view`/`submit`), mounted in
-  `server.ml` with `Paw.form "/path" Handlers.<Name>.serve` behind Session + Csrf paws.
+Day-to-day is zero-wiring: add a **page** (to an app) or a **component** and it just appears — the
+plumbing globs `web/`, and the generated `_client` block at the bottom of `dune` mirrors each folder for
+the browser bundle (you never open it). Adding a whole new **app** (a second `web/apps/<name>/`), or the
+first **handler**/**method** folder, extends that block by one part — because the folder names are fixed,
+it's a copy-paste stanza, not a design decision. `server.ml` is the one hand-written wiring point (the
+endpoint + which handlers mount where).
+
+## Adding a form
+
+`web/handlers/<name>.mlx` is a form when it defines `type t` + `let codec` + `view` + `submit`; mount it in
+`server.ml` with `Paw.form "/path" Handlers.<Name>.serve` behind the Session + Csrf paws. The Sift model
+(`type t = { … } [@@deriving model]`) lives right beside it in the same folder — no separate `store/`.
 
 ## Data and business logic
 
