@@ -14,9 +14,10 @@
 ; needed (esbuild can't bundle the jsoo runtime's node-guarded requires, and there are
 ; no npm deps to resolve). It is --included into the web root below, at its served path.
 
-; `_client/` holds the generated client-bundle plumbing. dune ignores `_`-prefixed directories by
-; default (the same rule that hides `_build`), so we re-include it here: the leading underscore still
-; tells a human "generated, don't touch" (see _client/README.md), while dune still builds it.
+; The client-bundle plumbing is a PHANTOM `(subdir _client …)` block at the BOTTOM of this file (no
+; source files under _client; dune materialises the mirrors + bundles under _build/…/_client/). This line
+; un-ignores the `_`-prefixed OUTPUT dir (the same default that hides `_build`) so the served bundles are
+; reachable by the webroot rule below.
 (dirs :standard _client)
 
 ; ---- assemble the SERVED web root: just merge the staged trees. Apps and handlers each generate
@@ -131,3 +132,214 @@
 
 ; The prod-lean guarantee (the server.exe must not link the e2e/CDP test machinery) is enforced by a
 ; `dune runtest` guard in test/lean/ — kept beside the other tests, not loose in the app root.
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED dual-compile plumbing — do not edit. The SECOND, browser-side compile of web/ (js_of_ocaml):
+; each part is mirrored with -data-client / -conn-client (server-only bodies stripped), and the app +
+; handler bundles are staged into the served web root. It lives as PHANTOM subdirs of `_client` (no source
+; files in the tree — outputs materialise under _build/…/_client/). The parts mirror the canonical web/
+; folders — apps · components · documents · handlers · methods · styles. Add a component/page/method and it
+; appears (glob-driven); add an APP and add its one `apps/<app>_client` mirror subdir below.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+(subdir _client
+ (subdir apps
+   (subdir admin_client
+     (copy_files#
+      (files %{project_root}/examples/site/web/apps/admin/*.mlx))
+     (library
+      (name admin_app_client)
+      (libraries fennec.fur fennec.fur.html site_components_client site_documents_client)
+      (preprocess
+       (pps fennec.fur.ppx -data-client))
+      (flags
+       (:standard -w -a -open Fur)))
+     (rule
+      (deps
+       (glob_files *.mlx))
+      (targets routes.ml paths.ml)
+      (action
+       (run %{bin:fennec} route-gen glue . .))))
+   (subdir gen
+     (rule
+      (deps
+       (source_tree %{project_root}/examples/site/web/apps))
+      (target dune.inc)
+      (action
+       (run
+        %{bin:fennec} route-gen
+        app-bundles
+        %{project_root}/examples/site/web/apps
+        .
+        examples/site/web))))
+   (subdir main_client
+     (include_subdirs qualified)
+     (copy_files#
+      (files %{project_root}/examples/site/web/apps/main/*.mlx))
+     (subdir
+      products
+      (copy_files#
+       (files %{project_root}/examples/site/web/apps/main/products/*.mlx)))
+     (library
+      (name main_app_client)
+      (libraries fennec.fur fennec.fur.html site_components_client site_documents_client)
+      (preprocess
+       (pps fennec.fur.ppx -data-client))
+      (flags
+       (:standard -w -a -open Fur)))
+     (rule
+      (deps
+       (glob_files_rec *.mlx))
+      (targets routes.ml paths.ml)
+      (action
+       (run %{bin:fennec} route-gen glue . .))))
+   (subdir run
+     (dynamic_include ../gen/dune.inc)
+     (rule
+      (deps
+       (glob_files_rec *.bc.js)
+       (glob_files_rec *.css)
+       (glob_files_rec *.vendor.js))
+      (targets
+       (dir served))
+      (action
+       (run %{bin:fennec} build --stage _apps -o served)))))
+ (subdir components
+   (subdir gen
+     (rule
+      (deps
+       (source_tree %{project_root}/examples/site/web/components))
+      (target dune.inc)
+      (action
+       (run
+        %{bin:fennec} route-gen
+        mirror
+        %{project_root}/examples/site/web/components
+        .
+        examples/site/web/components))))
+   (subdir run
+     (library
+      (name site_components_client)
+      (wrapped false)
+      (libraries
+       fennec.fur
+       fennec.fur.html
+       fennec.fur.form
+       site_store
+       site_methods_client
+       fennec.pulse.live.client
+       fennec.accounts.client
+       fennec-mongo.bson
+       fennec.pulse.sift
+       fennec.pulse.sift.mongo)
+      (preprocess
+       (pps fennec.fur.ppx -data-client -fennec-drop-tests))
+      (flags
+       (:standard -w -a -open Fur)))
+     (dynamic_include ../gen/dune.inc)))
+ (subdir documents
+   (subdir gen
+     (rule
+      (deps
+       (source_tree %{project_root}/examples/site/web/documents))
+      (target dune.inc)
+      (action
+       (run
+        %{bin:fennec} route-gen
+        mirror
+        %{project_root}/examples/site/web/documents
+        .
+        examples/site/web/documents))))
+   (subdir run
+     (library
+      (name site_documents_client)
+      (wrapped false)
+      (libraries fennec.fur fennec.fur.html)
+      (preprocess
+       (pps fennec.fur.ppx -data-client))
+      (flags
+       (:standard -w -a -open Fur)))
+     (dynamic_include ../gen/dune.inc)))
+ (subdir handlers
+   (subdir gen
+     (rule
+      (deps
+       (glob_files_rec %{project_root}/examples/site/web/handlers/*.mlx))
+      (target dune.inc)
+      (action
+       (run
+        %{bin:fennec} route-gen
+        handler-bundles
+        %{project_root}/examples/site/web/handlers
+        .
+        site_handlers_client))))
+   (subdir mirror
+     (subdir gen
+       (rule
+        (deps
+         (source_tree %{project_root}/examples/site/web/handlers))
+        (target dune.inc)
+        (action
+         (run
+          %{bin:fennec} route-gen
+          mirror
+          %{project_root}/examples/site/web/handlers
+          .
+          examples/site/web/handlers))))
+     (subdir run
+       (library
+        (name site_handlers_client)
+        (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift site_components)
+        (preprocess
+         (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests))
+        (flags
+         (:standard -w -a -open Fur)))
+       (dynamic_include ../gen/dune.inc)))
+   (subdir run
+     (dynamic_include ../gen/dune.inc)
+     (rule
+      (deps
+       (glob_files_rec *.bc.js))
+      (targets
+       (dir served))
+      (action
+       (run %{bin:fennec} build --stage _handlers -o served)))))
+ (subdir methods
+   (subdir gen
+     (rule
+      (deps
+       (source_tree %{project_root}/examples/site/web/methods))
+      (target dune.inc)
+      (action
+       (run
+        %{bin:fennec} route-gen
+        mirror
+        %{project_root}/examples/site/web/methods
+        .
+        examples/site/web/methods))))
+   (subdir run
+     (library
+      (name site_methods_client)
+      (wrapped false)
+      (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live
+        fennec.pulse.live.client fennec-mongo.bson site_store)
+      (preprocess
+       (pps fennec.fur.ppx -method -data-client))
+      (flags
+       (:standard -w -a -open Fur)))
+     (dynamic_include ../gen/dune.inc)))
+ (subdir styles
+   (library
+    (name site_styles)
+    (modules site_styles))
+   (rule
+    (target site_styles.ml)
+    (deps
+     (glob_files_rec %{project_root}/examples/site/web/components/*.mlx)
+     %{project_root}/examples/site/web/apps/main/styles/theme.css)
+    (action
+     (run
+      %{bin:fennec} style-extract
+      site_styles.ml
+      --tokens
+      %{project_root}/examples/site/web/apps/main/styles/theme.css
+      %{project_root}/examples/site/web/components)))))
