@@ -152,6 +152,64 @@ let render (tty : Tty.t) ~(tools : tool list) ~(project : project) : string * bo
   end;
   (Buffer.contents b, all_ok)
 
+(* ── PURE: app topology (the guard for `fennec gen app`) ───────────────────────────────────────────
+   A page-app is the one structural thing that is not drop-a-file: it needs a client-bundle MIRROR and a
+   MOUNT in server.ml. `fennec gen app` writes the mirror and prints the mount; this catches the two ways
+   a multi-app project goes wrong — an app hand-created WITHOUT a mirror (its bundle can't build), and an
+   app created-but-never-mounted (it builds but nothing serves it). Advisory only: the authoritative error
+   is `dune build` itself, so this never changes doctor's toolchain exit code — it just explains, early. *)
+let contains_sub s sub =
+  let n = String.length sub and m = String.length s in
+  if n = 0 then true else let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in go 0
+
+type app_report = { app : string; mounted : bool; mirrored : bool }
+
+(* [apps] = the web/apps/* folder names; [client_dirs] = the _client/apps/* folder names (real mirror
+   dirs); [root_dune] carries the phantom `<app>_app_client` mirror stanzas; [server_ml] the mounts. *)
+let analyze_apps ~(apps : string list) ~(server_ml : string) ~(root_dune : string) ~(client_dirs : string list) :
+    app_report list =
+  List.map
+    (fun app ->
+      let mounted = contains_sub server_ml (String.capitalize_ascii (app ^ "_app") ^ ".Routes.mount") in
+      (* a mirror is EITHER a phantom `<app>_app_client` library in the root dune (the scaffold's main) OR
+         a real `_client/apps/<app>_client/` dir (what `fennec gen app` writes for a second app). *)
+      let mirrored = contains_sub root_dune (app ^ "_app_client") || List.mem (app ^ "_client") client_dirs in
+      { app; mounted; mirrored })
+    (List.sort compare apps)
+
+let render_apps (tty : Tty.t) (reports : app_report list) : string option =
+  let issues = List.filter (fun r -> not r.mounted || not r.mirrored) reports in
+  if issues = [] then None
+  else begin
+    let yellow s = Tty.sgr tty "33" s in
+    let red s = Tty.sgr tty "31" s in
+    let dim s = Tty.sgr tty "2" s in
+    let bold s = Tty.sgr tty "1" s in
+    let b = Buffer.create 256 in
+    let line fmt = Printf.ksprintf (fun s -> Buffer.add_string b s; Buffer.add_char b '\n') fmt in
+    line "";
+    line "%s" (bold "app topology:");
+    List.iter
+      (fun r ->
+        if not r.mirrored then begin
+          line "  %s %s %s" (red "✗") r.app (dim "— no client bundle mirror");
+          line "      %s"
+            (Printf.sprintf
+               "a hand-made app is missing _client/apps/%s_client/dune — `fennec gen app %s` writes it \
+                (or copy another app's)"
+               r.app r.app)
+        end
+        else if not r.mounted then begin
+          line "  %s %s %s" (yellow "•") r.app (dim "— built, but not mounted (nothing serves it)");
+          line "      %s"
+            (Printf.sprintf
+               "add %s.Routes.mount to server.ml, and `%s_app` to the server/console (libraries …) in dune"
+               (String.capitalize_ascii (r.app ^ "_app")) r.app)
+        end)
+      issues;
+    Some (Buffer.contents b)
+  end
+
 (* ── IO: probes ──────────────────────────────────────────────────────────────────────────────────
    `command -v NAME` via /bin/sh: POSIX, honours the inherited PATH exactly as the dialect's spawn of
    mlx-pp does, and never executes the tool. Redirect its output so nothing leaks to our stdout. *)
@@ -197,6 +255,13 @@ let probe_tools () : tool list =
       found = which "node";
       remedy = "install Node.js (https://nodejs.org) — only needed if your bundle imports npm packages" } ]
 
+(* the immediate SUBDIRECTORY names of [dir] (not files); [] if [dir] is absent or unreadable *)
+let subdirs dir =
+  match Sys.readdir dir with
+  | entries ->
+    Array.to_list entries |> List.filter (fun e -> try Sys.is_directory (Filename.concat dir e) with _ -> false)
+  | exception _ -> []
+
 let run () : int =
   let tty = Tty.detect () in
   let tools = probe_tools () in
@@ -205,6 +270,20 @@ let run () : int =
   let project = { dune_project; dialect_ok } in
   let text, all_ok = render tty ~tools ~project in
   print_string text;
+  (* app topology — only when this is a Fennec web project (a web/apps/ tree next to the dune-project) *)
+  (match dune_project with
+   | Some p ->
+     let root = Filename.dirname p in
+     let apps = subdirs (Filename.concat root "web/apps") in
+     if apps <> [] then begin
+       let reports =
+         analyze_apps ~apps ~server_ml:(read_file (Filename.concat root "server.ml"))
+           ~root_dune:(read_file (Filename.concat root "dune"))
+           ~client_dirs:(subdirs (Filename.concat root "_client/apps"))
+       in
+       match render_apps tty reports with Some s -> print_string s | None -> ()
+     end
+   | None -> ());
   flush stdout;
   if all_ok then 0 else 1
 
@@ -291,3 +370,48 @@ let%test "render: duplicate remedies appear once" =
     go 0 0
   in
   count_sub text "opam install fennec-cli" = 1
+
+(* ── app-topology analysis ───────────────────────────────────────────────────────────────────────── *)
+
+(* a scaffold-shaped fixture: main is phantom (mirror lib in the root dune) + mounted; nothing else *)
+let root_dune_main = "(executable (name server) (libraries main_app))\n(subdir _client (subdir apps (subdir main_client (library (name main_app_client)))))"
+let server_main = "~mounts:[ Main_app.Routes.mount ]"
+
+let%test "topology: the scaffold's main app (phantom mirror + mounted) is clean" =
+  analyze_apps ~apps:[ "main" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
+  = [ { app = "main"; mounted = true; mirrored = true } ]
+
+let%test "topology: a gen'd app with a real _client mirror + a mount is clean" =
+  analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:(server_main ^ "; Blog_app.Routes.mount")
+    ~root_dune:root_dune_main ~client_dirs:[ "blog_client" ]
+  |> List.for_all (fun r -> r.mounted && r.mirrored)
+
+let%test "topology: an app created-but-not-mounted is flagged (mirror ok, mount missing)" =
+  let reports =
+    analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:server_main ~root_dune:root_dune_main
+      ~client_dirs:[ "blog_client" ]
+  in
+  List.find (fun r -> r.app = "blog") reports = { app = "blog"; mounted = false; mirrored = true }
+
+let%test "topology: a hand-created app with NO mirror is flagged" =
+  let reports =
+    analyze_apps ~apps:[ "main"; "wiki" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
+  in
+  List.find (fun r -> r.app = "wiki") reports = { app = "wiki"; mounted = false; mirrored = false }
+
+let re_in text s =
+  let n = String.length s and m = String.length text in
+  let rec go i = i + n <= m && (String.sub text i n = s || go (i + 1)) in go 0
+
+let%test "render_apps: an all-clean project prints nothing (no news = good news)" =
+  render_apps Tty.plain [ { app = "main"; mounted = true; mirrored = true } ] = None
+
+let%test "render_apps: an unmounted app is named with the mount remedy" =
+  match render_apps Tty.plain [ { app = "blog"; mounted = false; mirrored = true } ] with
+  | Some s -> re_in s "not mounted" && re_in s "Blog_app.Routes.mount" && re_in s "blog_app"
+  | None -> false
+
+let%test "render_apps: an unmirrored app is named with the gen-app remedy" =
+  match render_apps Tty.plain [ { app = "wiki"; mounted = false; mirrored = false } ] with
+  | Some s -> re_in s "no client bundle mirror" && re_in s "fennec gen app wiki"
+  | None -> false

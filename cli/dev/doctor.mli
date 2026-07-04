@@ -9,6 +9,12 @@
     stanza. For every MISSING piece it prints the exact remedy to paste; when everything required is
     present it prints a single green "toolchain OK".
 
+    In a Fennec web project it also runs an ADVISORY app-topology check: a page-app needs a
+    client-bundle mirror and a mount in [server.ml], so it flags an app created but never mounted, and
+    an app hand-made without its mirror (both ways a multi-app project — see [fennec gen app] — silently
+    goes wrong). Advisory: it never changes the toolchain exit code, since [dune build] is the
+    authoritative error.
+
     The report-building is pure (given the probe results), so it is unit-tested without touching the
     filesystem or PATH; {!run} wires the real probes and returns a process exit code. *)
 
