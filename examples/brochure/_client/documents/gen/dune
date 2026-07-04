@@ -1,9 +1,0 @@
-; GENERATOR: route-gen mirror reads the EXTERNAL web/documents/ tree and emits dune.inc.
-; (Generated plumbing — do not edit.)
-(rule
- (deps
-  (source_tree %{project_root}/examples/brochure/web/documents))
- (target dune.inc)
- (action
-  (run %{bin:fennec} route-gen mirror
-   %{project_root}/examples/brochure/web/documents . examples/brochure/web/documents)))

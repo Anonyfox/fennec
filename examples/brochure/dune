@@ -57,3 +57,70 @@
   (js_of_ocaml
    (compilation_mode separate)
    (flags (:standard \ --source-map-inline --source-map --sourcemap)))))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED dual-compile plumbing — `fennec new` writes this block; you never edit it. It compiles the
+; SAME web/ tree a SECOND time for the browser (js_of_ocaml): each lib is mirrored with -data-client (every
+; server-only Data fetcher stripped) + -fennec-drop-tests, and the per-app bundle is staged into the served
+; web root. It lives as PHANTOM subdirs of `_client` (no source files in the tree — outputs materialise
+; under _build/…/_client/), so the project you read is just web/ + server + tests + this one file. Every
+; rule globs web/, so adding a page/component/app needs no edit here.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+(subdir _client
+
+ ; the -data-client mirror of the shared components (the app bundle links THIS; the server links sandpaw_components)
+ (subdir components
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/brochure/web/components))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/components . examples/brochure/web/components))))
+  (subdir run
+   (library (name sandpaw_components_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ ; the -data-client mirror of the document shells
+ (subdir documents
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/brochure/web/documents))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/documents . examples/brochure/web/documents))))
+  (subdir run
+   (library (name sandpaw_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ ; per-app: the client mirror lib (router mount, -data-client) + the jsoo bundle + staging into served/
+ (subdir apps
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/brochure/web/apps))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen app-bundles %{project_root}/examples/brochure/web/apps . examples/brochure/web))))
+  (subdir sandpaw_client
+   (include_subdirs qualified)
+   (copy_files# (files %{project_root}/examples/brochure/web/apps/sandpaw/*.mlx))
+   (library (name sandpaw_app_client)
+    (libraries fennec.fur fennec.fur.html sandpaw_components_client sandpaw_documents_client)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
+  (subdir run
+   (dynamic_include ../gen/dune.inc)
+   (rule
+    (deps (glob_files_rec *.bc.js) (glob_files_rec *.css) (glob_files_rec *.vendor.js))
+    (targets (dir served))
+    (action (run %{bin:fennec} build --stage _apps -o served)))))
+
+ ; inlined, scoped component [%%style] → one Sandpaw_styles module (var(--brand) resolved against the theme)
+ (subdir styles
+  (library (name sandpaw_styles) (modules sandpaw_styles))
+  (rule
+   (target sandpaw_styles.ml)
+   (deps
+    (glob_files_rec %{project_root}/examples/brochure/web/components/*.mlx)
+    %{project_root}/examples/brochure/web/apps/sandpaw/styles/theme.css)
+   (action (run %{bin:fennec} style-extract sandpaw_styles.ml
+     --tokens %{project_root}/examples/brochure/web/apps/sandpaw/styles/theme.css
+     %{project_root}/examples/brochure/web/components)))))

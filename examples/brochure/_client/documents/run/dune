@@ -1,9 +1,0 @@
-; GENERATED client mirror of sandpaw_documents (-data-client). Document shells carry no Data.local, but
-; the client libs link a -data-client closure end to end, so this stripped twin keeps it pure.
-(library
- (name sandpaw_documents_client)
- (wrapped false)
- (libraries fennec.fur fennec.fur.html)
- (preprocess (pps fennec.fur.ppx -data-client))
- (flags (:standard -w -a -open Fur)))
-(dynamic_include ../gen/dune.inc)
