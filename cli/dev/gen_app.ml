@@ -217,6 +217,11 @@ let is_project_root dir =
 
 let ef = Printf.eprintf
 
+(* at least one alphanumeric — else [sanitize] would fall back to the generic "app" and we'd silently
+   invent a name from garbage the user typed ("!!!" → "app") *)
+let has_alnum name =
+  String.exists (fun c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) name
+
 let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
   let app = sanitize name in
   if not (is_project_root in_dir) then begin
@@ -225,8 +230,8 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
       \  Start a project first:  fennec new <project>\n";
     1
   end
-  else if app = "" then begin
-    ef "fennec gen app: %S is not a usable app name (letters, digits, - or _).\n" name;
+  else if not (has_alnum name) then begin
+    ef "fennec gen app: %S is not a usable app name — use letters, digits, - or _.\n" name;
     1
   end
   else begin
@@ -309,3 +314,6 @@ let%test "a per-app document shell is generated in web/documents/, pointing at /
 let%test "the app's main.mlx binds its own shell (Blog_shell), not the shared Default" =
   let m = find "web/apps/blog/main.mlx" "blog" in
   contains m "let template = Blog_shell.make" && not (contains m "Default.make")
+
+let%test "has_alnum rejects all-garbage names (so gen app won't silently invent 'app')" =
+  (not (has_alnum "!!!")) && (not (has_alnum "")) && (not (has_alnum " -_ ")) && has_alnum "blog" && has_alnum "3d"
