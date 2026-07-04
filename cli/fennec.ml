@@ -874,6 +874,56 @@ let new_cmd =
   in
   Cmd.v (Cmd.info "new" ~doc ~man) Term.(const go $ name_arg)
 
+let gen_cmd =
+  let app_cmd =
+    let name_arg =
+      let doc = "Name of the app to add (becomes web/apps/NAME/ + the NAME_app library)." in
+      Arg.(required & pos 0 (some string) None & info [] ~docv:"NAME" ~doc)
+    in
+    let go name = Fennec_dev.Gen_app.run name in
+    let doc = "Add a second (or third…) page-app to the current project" in
+    let man =
+      [ `S Manpage.s_description;
+        `P
+          "Add a page-app $(i,NAME) to the Fennec project in the current directory. A page-app is the \
+           one structural thing that is NOT just drop-a-file: it compiles a SECOND time for the browser \
+           (its own hydrated bundle), and that per-app client mirror needs its own $(b,dune) library — \
+           which dune cannot generate at build time (it forbids $(b,\\(subdir …\\)) inside a \
+           $(b,dynamic_include)). So a real mirror $(b,dune) file is required, and this command writes \
+           it for you.";
+        `P
+          "It is deliberately CREATE-ONLY: it writes new files and NEVER edits your $(b,dune) or \
+           $(b,server.ml), so it can't corrupt the project. It creates $(b,web/apps/NAME/) (a minimal \
+           working app — file-routed pages, a layout shell, a stylesheet) plus \
+           $(b,_client/apps/NAME_client/dune) (the browser-bundle mirror), then PRINTS the one line \
+           you paste into $(b,server.ml) to mount it — the single decision it can't make for you: a \
+           subpath ($(b,/NAME)) on an existing host, or the app's own subdomain. Everything else \
+           (bundle staging, the served path, the webroot merge) is already glob-driven in the root \
+           dune, so the mirror is the only new plumbing.";
+        `P
+          "Being create-only, it is safe to re-run: a name collision is refused, nothing is clobbered. \
+           After it, $(b,dune build) compiles the new app; mount it and $(b,fennec dev) serves it. \
+           $(b,fennec doctor) flags an app that exists but isn't mounted yet.";
+        `S Manpage.s_examples;
+        `Pre "  fennec gen app admin           # add web/apps/admin/ + its client mirror, print the mount";
+        `Pre "  dune build                     # compiles it; then paste the printed line into server.ml" ]
+      @ discovery_man
+    in
+    Cmd.v (Cmd.info "app" ~doc ~man) Term.(const go $ name_arg)
+  in
+  let doc = "Code generators (add an app to the current project)" in
+  let man =
+    [ `S Manpage.s_description;
+      `P
+        "Generators that add structure to an EXISTING Fennec project (contrast $(b,fennec new), which \
+         creates a project from scratch). They only ever create files — never rewrite your source — so \
+         the project stays dune-driven: $(b,dune build) and $(b,dune runtest) work on the result with \
+         no $(b,fennec) in the loop.";
+      `S Manpage.s_commands ]
+    @ discovery_man
+  in
+  Cmd.group (Cmd.info "gen" ~doc ~man) [ app_cmd ]
+
 let doctor_cmd =
   let go () = Fennec_dev.Doctor.run () in
   let doc = "Check the .mlx toolchain (the thing to run when a web app won't build)" in
@@ -892,8 +942,13 @@ let doctor_cmd =
         "This is the first thing to run when a Fennec web app fails to build with a cryptic \
          preprocessor error, or when $(b,.mlx) IntelliSense is dead in the editor. Exit status is \
          non-zero when something required is missing, so it doubles as a CI / setup gate.";
+      `P
+        "In a web project it also runs an ADVISORY app-topology check: it flags an app you created \
+         (see $(b,fennec gen app)) but never mounted in $(b,server.ml), and an app hand-made without \
+         its client-bundle mirror. Advisory only — it never changes the exit code, since $(b,dune \
+         build) is the authoritative error.";
       `S Manpage.s_examples;
-      `Pre "  fennec doctor                  # check the toolchain in the current project" ]
+      `Pre "  fennec doctor                  # check the toolchain + app topology in the current project" ]
     @ discovery_man
   in
   Cmd.v (Cmd.info "doctor" ~doc ~man) Term.(const go $ const ())
@@ -1282,6 +1337,6 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; gen_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd ]
 
 let () = exit (Cmd.eval' main_cmd)
