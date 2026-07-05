@@ -1,0 +1,7 @@
+; Starter content for `fennec dev` — a dozen dispatches so pagination, tags, and author pages are real
+; from the first boot. Server-only: the articles are inserted into the collection at startup (seed-if-empty),
+; and the durable dev DB keeps them across restarts. Content is authored here as Markdown strings.
+(library
+ (name paper_seed)
+ (wrapped false)
+ (libraries paper_store))

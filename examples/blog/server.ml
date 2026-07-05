@@ -24,7 +24,10 @@ let admin =
   |> Paw.pipe common
   |> Paw.app (Fur_ssr.handler ~styles:Paper_styles.css ~mounts:[ Desk_app.Routes.mount ])
 
-(* seed a living magazine on first boot (seed-if-empty; the dev DB is durable) — filled in with L1 *)
-let setup () = if Pulse.all Article.collection = [] then ()
+(* seed a living magazine on first boot (seed-if-empty; the dev DB is durable, so this runs once). Every
+   insert validates against Article's $jsonSchema — an invalid seed article could not be written. *)
+let setup () =
+  if Pulse.all Article.collection = [] then
+    List.iter (fun a -> ignore (Pulse.insert Article.collection a)) Seed.articles
 
 let () = Fennec.serve ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ web; admin ]

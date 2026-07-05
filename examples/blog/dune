@@ -46,7 +46,7 @@
  (libraries
   fennec fennec.fur fennec.fur.server fennec.pulse.app fennec.pulse.sift
   press_app desk_app
-  paper_components paper_documents paper_styles paper_methods paper_handlers paper_store))
+  paper_components paper_documents paper_styles paper_methods paper_handlers paper_store paper_seed))
 
 (executable
  (name console)
@@ -56,7 +56,7 @@
  (libraries
   fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app fennec.pulse.sift
   press_app desk_app
-  paper_components paper_documents paper_styles paper_methods paper_handlers paper_store))
+  paper_components paper_documents paper_styles paper_methods paper_handlers paper_store paper_seed))
 
 ; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks.
 (env
@@ -82,7 +82,7 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/components . examples/blog/web/components))))
   (subdir run
    (library (name paper_components_client) (wrapped false)
-    (libraries fennec.fur fennec.fur.html fennec.fur.form paper_store paper_methods_client)
+    (libraries fennec.fur fennec.fur.html fennec.fur.form paper_store paper_methods_client paper_md)
     (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 

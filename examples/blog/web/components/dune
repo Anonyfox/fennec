@@ -9,7 +9,7 @@
  (wrapped false)
  (libraries
   fennec.fur fennec.fur.html fennec.fur.form
-  paper_store paper_methods
+  paper_store paper_methods paper_md
   fennec.pulse.sift fennec-hunt.unit)
  ; each component's inline let%test renders via Fur.to_html and asserts on the HTML; the fur ppx expands
  ; them, dune generates the runner (scoped to examples/blog/), and the client mirror drops them.
