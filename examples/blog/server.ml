@@ -74,7 +74,7 @@ let web =
 
    The desk is a client app. The editor and the row actions call the save_article / set_draft /
    delete_article methods (web/methods/) over the same /ddp socket; each method's [let%authorize] guard
-   requires the signed-in author (Rpc.user_id inv). So the DDP connection's identity — not a route guard —
+   requires the signed-in author (the ambient Pulse.user_id ()). So the DDP connection's identity — not a route guard —
    authorizes a write, and an anonymous socket can never mutate (nor can the public press's socket, which
    is anonymous). [require_author] below still gates the desk PAGES so an anonymous browser is bounced to
    /login. Every write validates against Article's $jsonSchema on insert, so a bad edit can never land. *)

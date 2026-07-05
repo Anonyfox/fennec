@@ -1,7 +1,11 @@
-(** RPC method declaration — the isomorphic seam behind [web/methods/]. {!method_} fuses a method's wire
-    contract + optimistic stub + server handler in one place: decl + stub are isomorphic (client bundles
-    AND server), the [~server] handler is server-only (registered through the {!install}ed seam, stripped
-    from the client build by the fur ppx). A client calls the result with [Pulse.call]. *)
+(** RPC method declaration — the isomorphic seam behind [web/methods/]. INTERNAL: the public face is
+    [Pulse] — {!method_}, {!user_id}, {!remote_ip}, {!forbidden} and {!Forbidden} are re-exported there
+    ([Pulse.method_] &c.), and downstream code names only [Pulse]. This module additionally exposes the
+    server-install seam ({!install}, {!install_context}) that the [fennec.pulse.app] facade wires up.
+
+    {!method_} fuses a method's wire contract + optimistic stub + server handler in one place: decl + stub
+    are isomorphic (client bundles AND server), the [~server] handler is server-only (registered through
+    the {!install}ed seam, stripped from the client build by the fur ppx). *)
 
 (** The context a server handler receives — an isomorphic mirror of the server's invocation. The raw
     {!method_} [~server] handler still gets it explicitly; the [web/methods/] sugar instead reads its caller

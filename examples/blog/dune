@@ -139,7 +139,7 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/methods . examples/blog/web/methods))))
   (subdir run
    ; the mirror: the ~server bodies (with their Unix helpers) are stripped, so it links neither unix nor
-   ; fennec.pulse.live — but the surviving Rpc.method_ decl needs fennec.pulse.live.client + the codecs.
+   ; fennec.pulse.live — but the surviving Pulse.method_ decl needs fennec.pulse.live.client + the codecs.
    (library (name paper_methods_client) (wrapped false)
     (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec-mongo.bson paper_store paper_collections)
     (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))

@@ -1,11 +1,11 @@
 (* The dual-compiled web/methods/ SLOT FORM end to end: add_task is declared in web/methods/add_task.mlx
    as a plain typed function `string -> Task.t`. The fur ppx (-method) DERIVES the wire contract from the
-   signature and registers the body as the server handler (via the Rpc seam the facade installs);
+   signature and registers the body as the server handler (via the method seam the facade installs);
    invoking it runs the handler + writes. Over MONGO_URL=:memory: under an Eio switch. *)
 
 let () = Unix.putenv "MONGO_URL" ":memory:"
 
-module Pulse = Fennec_pulse_app (* its module-init installs the Rpc registrar *)
+module Pulse = Fennec_pulse_app (* its module-init installs the method registrar *)
 module R = Fennec_pulse_app.R
 module B = Bson
 
@@ -27,15 +27,15 @@ let () =
   check "the handler wrote the task" (List.length (Pulse.all Task.collection) = 1);
 
   (* the let%authorize slot (web/methods/echo.mlx): the guard runs server-side, BEFORE the handler, and
-     receives the invocation as its first argument — so it can gate on WHO called (Rpc.user_id inv). This
-     is the table-stakes proof that a .mlx method sees its caller: the same call is allowed for a signed-in
-     user and denied for an anonymous one. *)
+     reads its caller from the AMBIENT Pulse.user_id () — no inv parameter — so it can gate on WHO called.
+     This is the table-stakes proof that a .mlx method sees its caller: the same call is allowed for a
+     signed-in user and denied for an anonymous one. *)
   let apply ?(user_id = None) name args = R.apply ~user_id ~remote_ip:None ~set_user_id:(fun _ -> ()) name args in
   check "echo is registered" (List.mem "echo" (R.method_names ()));
   check "echo runs the handler when authed and the precondition holds"
     (apply ~user_id:(Some "u1") "echo" [ B.String "hi" ] = B.String "hi");
   let denied_anon = try ignore (apply "echo" [ B.String "hi" ]); false with _ -> true in
-  check "echo's guard denies an ANONYMOUS caller — it reads the ambient Rpc.user_id ()" denied_anon;
+  check "echo's guard denies an ANONYMOUS caller — it reads the ambient Pulse.user_id ()" denied_anon;
   let denied_empty = try ignore (apply ~user_id:(Some "u1") "echo" [ B.String "" ]); false with _ -> true in
   check "echo's guard still denies on the failed precondition (empty message)" denied_empty;
 

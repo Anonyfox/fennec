@@ -38,3 +38,48 @@ end) : sig
   val project :
     'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o array Fur.signal
 end
+
+(** {2 Declaring a method + reading its caller — the [web/methods/] side}
+
+    The same facade covers the server-authority half. A [web/methods/*.mlx] file lowers to {!method_} (the
+    fur ppx derives the wire contract from the function's signature); you rarely write it by hand. Inside a
+    handler — or its [let%authorize] guard — the caller is AMBIENT: {!user_id} is Meteor's [this.userId],
+    {!forbidden} denies. No [inv] parameter is threaded, so a method just declares its real params.
+
+    {[ (* web/methods/save_article.mlx *)
+       let save_article (d : Draft.t) : string = ...
+       let%authorize save_article (_ : Draft.t) =
+         if Pulse.user_id () = None then Pulse.forbidden ~reason:"sign in" () ]} *)
+
+(** The caller context of the executing method — opaque; read it through {!user_id} / {!remote_ip}. Named
+    only to type a raw {!method_} [~server] handler (the sugar uses the ambient accessors instead). *)
+type invocation
+
+(** Declare a method. The fur ppx emits this for a [web/methods/] file (contract derived from the
+    signature); it also stands alone as a hand-written escape hatch. The [~server] handler runs
+    server-side only — the client build strips it — and reads its caller through {!user_id}. Invoke the
+    result from a component with {!call}. *)
+val method_ :
+  string ->
+  args:'a Sift.args ->
+  result:'r Sift.t ->
+  ?stub:(Method.sim_writes -> 'a -> unit) ->
+  ?server:(invocation -> 'a -> 'r) ->
+  unit ->
+  ('a, 'r) Method.t
+
+(** The AMBIENT caller of the executing method — Meteor's [this.userId]. No [inv] parameter: call it inside
+    a handler body or a [let%authorize] guard. [None] for an anonymous call — or outside a method entirely
+    (e.g. on the client, where a ~server body never runs; a component's logged-in user is [Accounts.user],
+    not this). *)
+val user_id : unit -> string option
+
+(** The ambient caller's peer IP when the transport knows it ([None] off-connection). *)
+val remote_ip : unit -> string option
+
+(** Deny the executing method — raises {!Forbidden}, which the server turns into a clean 403 method error
+    (not a generic failure) that reaches the client. Typically from a [let%authorize] guard. *)
+val forbidden : ?reason:string -> unit -> 'a
+
+(** Raised by {!forbidden} to deny a method call. *)
+exception Forbidden of string

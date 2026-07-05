@@ -631,18 +631,18 @@ let desugar_form_handler str =
 (* ---- method files (web/methods/<name>.mlx) — the RPC transport, "slots in a module" ----
    A METHOD is ONE .mlx whose filename-named function IS the server authority. The fur ppx (-method)
    reads its annotated signature, DERIVES the wire contract (arg/result Sift codecs), and lowers the
-   whole thing to an [Rpc.method_] call:
+   whole thing to an [Pulse.method_] call:
      - server (-method):              register the body as the handler (contract from the types);
      - client (-method -data-client): [strip_server_only] then drops the generated ~server arg, so the
                                        body (its workflows / C deps / secrets) never reaches the bundle —
                                        only the decl (+ later, the optimistic slot) survive so a
                                        component can call it.
    The pure-server method is just a typed function; nothing else is required. A binding that is already a
-   value (e.g. a hand-written [Rpc.method_] call) is left untouched — the combinator stays available as an
+   value (e.g. a hand-written [Pulse.method_] call) is left untouched — the combinator stays available as an
    escape hatch alongside the sugar. *)
 let method_mode = ref false
 let () = Driver.add_arg "-method" (Stdlib.Arg.Set method_mode)
-    ~doc:"compile a web/methods/*.mlx file (a typed fn -> Rpc.method_ with a derived contract)"
+    ~doc:"compile a web/methods/*.mlx file (a typed fn -> Pulse.method_ with a derived contract)"
 
 (* core_type -> the Sift codec for the wire contract. Unlike Sift's [base_codec] (which strips list/option
    for field-key purposes) this PRESERVES them, since here the type IS the wire shape. *)
@@ -682,7 +682,7 @@ let desugar_method str =
        there). Spliced into ?stub below.
      - [let%authorize f args… = …] — a guard run before the handler, SERVER-SIDE (authoritative; auth is
        never the client's call). It takes the SAME params as the method and gates on the AMBIENT caller
-       ([Rpc.user_id ()], Meteor's [this.userId] — no [inv] parameter); it raises to deny ([Rpc.forbidden]).
+       ([Pulse.user_id ()], Meteor's [this.userId] — no [inv] parameter); it raises to deny ([Pulse.forbidden]).
        The optimistic guess stays ungated and simply rolls back if the server denies — so an unauthorized
        action's optimistic row reverts, like any rejected method. *)
   let optimistic = ref None and authorize = ref None in
@@ -699,7 +699,7 @@ let desugar_method str =
         | _ -> true)
       str
   in
-  (* pass 2: lower the filename-named function (the server handler) into the Rpc.method_ seam, deriving
+  (* pass 2: lower the filename-named function (the server handler) into the Pulse.method_ seam, deriving
      the contract from its signature. *)
   List.map
     (fun item ->
@@ -750,7 +750,7 @@ let desugar_method str =
                     [%e body]]
             in
             (* the handler + its [let%authorize] guard take ONLY the method's params — the caller is ambient
-               (Rpc.user_id (), Meteor's [this.userId]), bound around the handler by the server facade. *)
+               (Pulse.user_id (), Meteor's [this.userId]), bound around the handler by the server facade. *)
             let server_fn = [%expr fun _inv [%p argpat] -> [%e server_body]] in
             (* the optimistic stub: run the slot's body under [Coll_writer.with_sim] so its model verbs
                predict the local cache. The slot fn is applied to fresh arg vars matching the contract's
@@ -771,15 +771,15 @@ let desugar_method str =
               match stub_opt with
               | None ->
                   [%expr
-                    Rpc.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
+                    Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
                       ~server:[%e server_fn] ()]
               | Some stub ->
                   [%expr
-                    Rpc.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
+                    Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
                       ~stub:[%e stub] ~server:[%e server_fn] ()]
             in
             { item with pstr_desc = Pstr_value (rf, [ { vb with pvb_expr = call } ]) }
-        | _ -> item (* already a value (e.g. a hand-written Rpc.method_ combinator) — leave it *))
+        | _ -> item (* already a value (e.g. a hand-written Pulse.method_ combinator) — leave it *))
       | _ -> item)
     str
 
@@ -805,7 +805,7 @@ let impl str =
      serve+boot); a `submit` is a server-rendered FORM handler (view/submit -> get/post/serve). Sibling
      modules in the same lib (e.g. the route-gen-generated routes.ml) define neither -> the normal path. *)
   if !method_mode then
-    (* methods: derive the contract + lower the filename-named fn to Rpc.method_, then (client build only)
+    (* methods: derive the contract + lower the filename-named fn to Pulse.method_, then (client build only)
        strip the generated ~server arg so the handler body never ships. SKIPS componentize. *)
     let str = desugar_method str in
     let str = if !data_client then strip_server_only#structure str else str in

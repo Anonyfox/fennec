@@ -8,3 +8,18 @@ let pending_writes () = Ddp_client.pending_writes (Ddp_client.default ())
 
 (* the per-model client view, branded (Meteor's collection object): module Tasks = Pulse.Collection (Task) *)
 module Collection = Ddp_client.Collection
+
+(* ---- the web/methods/ side of the SAME facade: declare a method + read its caller ----
+   A web/methods/*.mlx lowers to [Pulse.method_] (the fur ppx derives the contract from the signature —
+   you rarely write it by hand). Inside a handler, or its [let%authorize] guard, the caller is AMBIENT:
+   [Pulse.user_id ()] is Meteor's [this.userId], [Pulse.forbidden ()] denies (the server turns it into a
+   403). These re-export the internal [Rpc] seam so a method file — and every downstream dev — only ever
+   names [Pulse]. *)
+type invocation = Rpc.invocation
+
+let method_ = Rpc.method_
+let user_id = Rpc.user_id
+let remote_ip = Rpc.remote_ip
+let forbidden = Rpc.forbidden
+
+exception Forbidden = Rpc.Forbidden

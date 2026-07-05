@@ -24,11 +24,11 @@ That is the whole method. The fur ppx reads the signature and does the rest:
 - **The body is server-only, stripped from the client *categorically*.** It lives in a slot the client
   build simply doesn't include — so whatever it touches (workflows, secrets, C-backed libraries) can
   never reach the bundle. This isn't a per-line annotation you can forget; it's the whole function.
-- **No `inv` parameter.** The caller is ambient — `Rpc.user_id ()` (Meteor's `this.userId`) inside the
-  body or a `let%authorize` guard, `Rpc.forbidden ()` to deny — not a threaded argument. A method just
-  declares its real params.
+- **No `inv` parameter.** The caller is ambient — `Pulse.user_id ()` (Meteor's `this.userId`) inside the
+  body or a `let%authorize` guard, `Pulse.forbidden ()` to deny — not a threaded argument. A method just
+  declares its real params. (Everything lives on the one `Pulse` facade — same module as `Pulse.call`.)
 
-A binding that is already a value (e.g. a hand-written `Rpc.method_ …`) is left untouched — the
+A binding that is already a value (e.g. a hand-written `Pulse.method_ …`) is left untouched — the
 combinator stays available as an escape hatch.
 
 ## Calling a method

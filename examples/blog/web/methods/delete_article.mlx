@@ -7,4 +7,4 @@ let delete_article (slug : string) : bool =
   true
 
 let%authorize delete_article _slug =
-  if Rpc.user_id () = None then Rpc.forbidden ~reason:"sign in" ()
+  if Pulse.user_id () = None then Pulse.forbidden ~reason:"sign in" ()

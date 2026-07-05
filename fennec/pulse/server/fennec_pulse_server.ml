@@ -100,7 +100,7 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
           ~set_user_id:ctx.Session.set_user_id name params
       with
       | R.Error { code; reason } -> raise (Session.Method_error { code; reason })
-      | Rpc.Forbidden reason -> raise (Session.Method_error { code = "403"; reason })
+      | Pulse.Forbidden reason -> raise (Session.Method_error { code = "403"; reason })
     in
     match ctx.Session.random_seed with
     | Some (Bson.String seed) when seed <> "" -> with_seed seed run
