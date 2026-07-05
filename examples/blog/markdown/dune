@@ -1,9 +1,10 @@
-; A tiny, safe Markdown subset renderer — PURE OCaml, no dependencies, so the SAME code runs on the
-; server (rendering an article body) AND in the browser (the desk editor's live preview, via js_of_ocaml).
-; Escape-by-default: raw HTML in an article is inert. See markdown.mli.
+; A tiny, safe Markdown subset renderer. Runs identically on the server (article body → HTML) AND in the
+; browser (the desk editor's live preview). Its one dep is fennec.fur (isomorphic), for [to_vnode], which
+; renders to real Fur elements — the client has no raw-HTML injection (XSS posture), so the reactive preview
+; can't go through an HTML string. Escape-by-default: raw HTML in an article is inert. See markdown.mli.
 (library
  (name paper_md)
  (wrapped false)
- (libraries fennec-hunt.unit)
+ (libraries fennec.fur fennec-hunt.unit)
  (inline_tests (backend paper_test_runner))
  (preprocess (pps fennec-hunt.ppx)))

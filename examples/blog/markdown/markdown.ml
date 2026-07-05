@@ -175,6 +175,105 @@ let excerpt ?(words = 40) (s : string) : string =
   let picked = take words ws in
   String.concat " " picked ^ (if List.length ws > words then "…" else "")
 
+(* ── the CLIENT renderer: Markdown → Fur vnodes (the editor's live preview) ───────────────────────────
+   Fur has NO client-side raw-HTML injection (its XSS posture: a client-created [Fur.raw] degrades to inert
+   text), so the reactive preview can't go through [to_html]. This renders the SAME subset to real Fur
+   ELEMENTS — reactive, and XSS-safe by construction (all text flows through [Fur.text], which escapes; no
+   attribute carries an unchecked url). It mirrors [to_html] block-for-block, so the preview matches the
+   published article. Kept separate from [to_html] so the server/RSS path stays a pure string with no deps. *)
+let inline_vnodes (s : string) : Fur.vnode list =
+  let n = String.length s in
+  let out = ref [] and buf = Buffer.create 16 in
+  let flush () = if Buffer.length buf > 0 then (out := Fur.text (Buffer.contents buf) :: !out; Buffer.clear buf) in
+  let emit v = flush (); out := v :: !out in
+  let i = ref 0 in
+  let find sub from =
+    let sl = String.length sub in
+    let rec go k = if k + sl > n then -1 else if String.sub s k sl = sub then k else go (k + 1) in
+    go from
+  in
+  while !i < n do
+    let c = s.[!i] in
+    if c = '`' then (
+      match find "`" (!i + 1) with
+      | -1 -> Buffer.add_char buf '`'; incr i
+      | j -> emit (Fur.h "code" [] [ Fur.text (String.sub s (!i + 1) (j - !i - 1)) ]); i := j + 1)
+    else if c = '*' && !i + 1 < n && s.[!i + 1] = '*' then (
+      match find "**" (!i + 2) with
+      | -1 -> Buffer.add_string buf "**"; i := !i + 2
+      | j -> emit (Fur.h "strong" [] [ Fur.text (String.sub s (!i + 2) (j - !i - 2)) ]); i := j + 2)
+    else if c = '*' || c = '_' then (
+      let d = String.make 1 c in
+      match find d (!i + 1) with
+      | -1 -> Buffer.add_char buf c; incr i
+      | j -> emit (Fur.h "em" [] [ Fur.text (String.sub s (!i + 1) (j - !i - 1)) ]); i := j + 1)
+    else if c = '[' then (
+      match find "]" (!i + 1) with
+      | rb when rb >= 0 && rb + 1 < n && s.[rb + 1] = '(' -> (
+        match find ")" (rb + 2) with
+        | -1 -> Buffer.add_char buf '['; incr i
+        | rp ->
+          let text = String.sub s (!i + 1) (rb - !i - 1) in
+          let url = String.sub s (rb + 2) (rp - rb - 2) in
+          if is_safe_url url then emit (Fur.h "a" [ Fur.attr "href" url ] [ Fur.text text ]) else emit (Fur.text text);
+          i := rp + 1)
+      | _ -> Buffer.add_char buf '['; incr i)
+    else (Buffer.add_char buf c; incr i)
+  done;
+  flush ();
+  List.rev !out
+
+let to_vnode (src : string) : Fur.vnode =
+  let lines = Array.of_list (String.split_on_char '\n' src) in
+  let n = Array.length lines in
+  let out = ref [] in
+  let push v = out := v :: !out in
+  let i = ref 0 in
+  let cur () = String.trim lines.(!i) in
+  let special l =
+    let l = String.trim l in
+    l = "" || starts_with l "```" || starts_with l "# " || starts_with l "## " || starts_with l "### "
+    || starts_with l "- " || starts_with l "* " || starts_with l "> " || l = "---" || l = "***" || ol_item l <> None
+  in
+  while !i < n do
+    let t = cur () in
+    if t = "" then incr i
+    else if starts_with t "```" then (
+      incr i;
+      let acc = Buffer.create 64 in
+      while !i < n && String.trim lines.(!i) <> "```" do Buffer.add_string acc lines.(!i); Buffer.add_char acc '\n'; incr i done;
+      if !i < n then incr i;
+      push (Fur.h "pre" [] [ Fur.h "code" [] [ Fur.text (Buffer.contents acc) ] ]))
+    else if t = "---" || t = "***" then (push (Fur.h "hr" [] []); incr i)
+    else if starts_with t "### " then (push (Fur.h "h3" [] (inline_vnodes (String.sub t 4 (String.length t - 4)))); incr i)
+    else if starts_with t "## " then (push (Fur.h "h2" [] (inline_vnodes (String.sub t 3 (String.length t - 3)))); incr i)
+    else if starts_with t "# " then (push (Fur.h "h1" [] (inline_vnodes (String.sub t 2 (String.length t - 2)))); incr i)
+    else if starts_with t "> " then (
+      let acc = Buffer.create 64 in
+      while !i < n && starts_with (cur ()) "> " do
+        let l = cur () in Buffer.add_string acc (String.sub l 2 (String.length l - 2)); Buffer.add_char acc ' '; incr i
+      done;
+      push (Fur.h "blockquote" [] [ Fur.h "p" [] (inline_vnodes (String.trim (Buffer.contents acc))) ]))
+    else if starts_with t "- " || starts_with t "* " then (
+      let items = ref [] in
+      while !i < n && (let l = cur () in starts_with l "- " || starts_with l "* ") do
+        let l = cur () in items := Fur.h "li" [] (inline_vnodes (String.sub l 2 (String.length l - 2))) :: !items; incr i
+      done;
+      push (Fur.h "ul" [] (List.rev !items)))
+    else if ol_item t <> None then (
+      let items = ref [] in
+      while !i < n && ol_item (cur ()) <> None do
+        (match ol_item (cur ()) with Some it -> items := Fur.h "li" [] (inline_vnodes it) :: !items | None -> ());
+        incr i
+      done;
+      push (Fur.h "ol" [] (List.rev !items)))
+    else (
+      let acc = Buffer.create 64 in
+      while !i < n && not (special lines.(!i)) do Buffer.add_string acc (String.trim lines.(!i)); Buffer.add_char acc ' '; incr i done;
+      push (Fur.h "p" [] (inline_vnodes (String.trim (Buffer.contents acc)))))
+  done;
+  Fur.frag (List.rev !out)
+
 (* ── tests ──────────────────────────────────────────────────────────────────────────────────────── *)
 
 let has hay needle =
@@ -207,3 +306,14 @@ let%test "fenced code escapes its contents, no inline formatting" =
 let%test "reading time is at least a minute; excerpt is tag-free" =
   reading_minutes "one two three" = 1
   && (let e = excerpt ~words:2 "# Hi\n\nhello **there** friend" in not (has e "<") && has e "Hi")
+
+(* the client renderer produces REAL elements — SSR-rendering the vnode gives the same tags as to_html
+   (so the live preview matches the shipped article), and text still escapes (no raw-HTML injection) *)
+let%test "to_vnode renders the subset to real Fur elements, matching to_html's tags" =
+  let h = Fur.to_html (to_vnode "# Title\n\nsome **bold** and *soft* and `x`\n\n- one\n- two") in
+  has h "<h1>Title</h1>" && has h "<strong>bold</strong>" && has h "<em>soft</em>" && has h "<code>x</code>"
+  && has h "<li>one</li>" && has h "<li>two</li>"
+
+let%test "to_vnode escapes by default — a <script> is inert text, never a live element" =
+  let h = Fur.to_html (to_vnode "a <script>alert(1)</script> b") in
+  (not (has h "<script>")) && has h "&lt;script&gt;"

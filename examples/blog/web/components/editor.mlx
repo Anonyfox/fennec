@@ -1,10 +1,11 @@
-(* the article editor — a CLIENT component with a live Markdown preview. "Save" calls the authorized
-   [save_article] method over DDP (Meteor's Meteor.call); the method's [let%authorize] guard requires the
-   signed-in author, so the desk's authenticated socket writes and an anonymous one can't. On success the
-   live publication pushes the change to every open list, and we route back to the desk. Both /new and /edit
-   mount this; on edit the fields are pre-filled and the hidden slug ties the save to the article
-   (slug-forever). The inputs are uncontrolled (the browser owns the text; a signal mirrors it for the call
-   and drives the preview), so typing never fights the cursor. *)
+(* the article editor — a CLIENT component with a live Markdown preview. "Publish" (or "Save draft") calls
+   the authorized [save_article] method over DDP (Meteor's Meteor.call); the method's [let%authorize] guard
+   requires the signed-in author, so the desk's authenticated socket writes and an anonymous one can't. On
+   success the live publication pushes the change to every open list, and we route back to the desk. Both
+   /new and /edit mount this; on edit the fields are pre-filled and the permanent slug ties the save to the
+   article (slug-forever). Inputs are CONTROLLED (React-style: [value=(!sig)] + [onInput=(set sig …)]) — the
+   reconciler only writes the DOM when it actually differs, so the cursor never jumps and a re-render (e.g.
+   toggling the draft box) never resets what you typed. *)
 [%%style {scss|
 .editor { display: flex; flex-direction: column; gap: 1rem }
 .ed-label { display: block; font-family: var(--font-ui); font-size: .82rem; color: #52606d; font-weight: 600 }
@@ -13,8 +14,6 @@
 .ed-title { font-size: 1.15rem; font-weight: 600 }
 .ed-split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start }
 .ed-body { display: block; width: 100%; margin-top: .3rem; min-height: 22rem; font: .95rem ui-monospace, Menlo, monospace; padding: .6rem .7rem; border: 1px solid #cbd2d9; border-radius: 7px; resize: vertical }
-.ed-preview { border: 1px solid #e4e7eb; border-radius: 7px; padding: .3rem 1rem 1rem; background: #fff; max-height: 30rem; overflow-y: auto }
-.ed-preview-tag { font-family: var(--font-ui); font-size: .68rem; text-transform: uppercase; letter-spacing: .1em; color: #9aa5b1; margin: .6rem 0 }
 .ed-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #e4e7eb; padding-top: 1rem }
 .ed-check { font-family: var(--font-ui); font-size: .9rem; color: #3e4c59; display: flex; gap: .45rem; align-items: center }
 .ed-buttons { display: flex; gap: .75rem; align-items: center }
@@ -39,7 +38,7 @@ let make ~(article : Article.t) () =
   let () = on_cleanup (fun () -> cancel.contents ()) in
   (* Save calls the authorized method and WATCHES its result signal (Pulse.call is None until the reply
      lands): route to the desk on success, surface the server's OWN message on failure — e.g. the
-     let%authorize guard's "sign in to publish" — and lock the button for the round-trip. The result flips
+     let%authorize guard's "sign in to publish" — and lock the buttons for the round-trip. The result flips
      None→Some exactly once, so the watcher fires once; no polling, no callback plumbing. *)
   let save () =
     if not !saving then begin
@@ -63,28 +62,25 @@ let make ~(article : Article.t) () =
   in
   <div class="editor">
     <label class="ed-label">Title
-      <input class="ed-input ed-title" type="text" value=article.title required=true
+      <input class="ed-input ed-title" type="text" value=(!title) required=true
              placeholder="A dispatch needs a headline" onInput=(set title (target_value ())) />
     </label>
     <label class="ed-label">Tags <span class="ed-hint">(comma-separated)</span>
-      <input class="ed-input" type="text" value=(String.concat ", " article.tags)
+      <input class="ed-input" type="text" value=(!tags)
              placeholder="engineering, field" onInput=(set tags (target_value ())) />
     </label>
     <div class="ed-split">
       <label class="ed-label">Body <span class="ed-hint">(Markdown)</span>
-        <textarea class="ed-body" onInput=(set body (target_value ()))>{article.body}</textarea>
+        <textarea class="ed-body" value=(!body) onInput=(set body (target_value ()))></textarea>
       </label>
-      <div class="ed-preview">
-        <div class="ed-preview-tag">Live preview</div>
-        <div class="prose">{Fur.raw (Markdown.to_html !body)}</div>
-      </div>
+      <Md_preview body=body />
     </div>
     {if !error <> "" then <p class="ed-err">{!error}</p> else <></>}
     <div class="ed-footer">
-      <label class="ed-check"><input type="checkbox" checked=article.draft onInput=(set draft (target_checked ())) /> Keep as draft</label>
+      <label class="ed-check"><input type="checkbox" checked=(!draft) onInput=(set draft (target_checked ())) /> Keep as draft</label>
       <div class="ed-buttons">
         <a class="ed-cancel" href="/">Cancel</a>
-        <button class="ed-save" type="button" disabled=(!saving) onClick=(save ())>{if !saving then "Saving…" else "Save"}</button>
+        <button class="ed-save" type="button" disabled=(!saving) onClick=(save ())>{if !saving then "Saving…" else if !draft then "Save draft" else "Publish"}</button>
       </div>
     </div>
   </div>

@@ -1,0 +1,15 @@
+(* the editor's live Markdown preview — its OWN reactive unit. It reads the [body] signal, so a keystroke
+   re-renders ONLY this component, never the editor's inputs or the draft checkbox (a coarse "re-render the
+   whole editor on every keystroke" would make the controlled checkbox drift). Markdown.to_vnode, NOT
+   Fur.raw of an HTML string: the client has no raw-HTML injection (XSS posture), so a live-updating preview
+   must be real Fur elements — same subset the published article ships. *)
+[%%style {scss|
+.ed-preview { border: 1px solid #e4e7eb; border-radius: 7px; padding: .3rem 1rem 1rem; background: #fff; max-height: 30rem; overflow-y: auto }
+.ed-preview-tag { font-family: var(--font-ui); font-size: .68rem; text-transform: uppercase; letter-spacing: .1em; color: #9aa5b1; margin: .6rem 0 }
+|scss}]
+
+let make ~(body : string Fur.signal) () =
+  <div class="ed-preview">
+    <div class="ed-preview-tag">Live preview</div>
+    <div class="prose">{Markdown.to_vnode !body}</div>
+  </div>
