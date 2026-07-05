@@ -1,18 +1,21 @@
-(* the desk home — the article list, drafts first. Server-rendered from the collection (admin sees drafts).
-   Each row carries its own publish/unpublish/delete forms + an edit link. *)
+(* the desk home — the article list, LIVE. `find ()` over the authorized "articles" publication: because
+   the desk socket is authenticated, it returns EVERY article (drafts included), and updates live as the
+   author publishes/edits. Drafts float to the top (they need attention). The first paint SSRs the
+   published subset (SSR is anonymous by design), then the drafts fill in the instant the socket
+   authenticates. *)
+open Article
+
 let () = Head.title "Articles · Desk"
 
-let articles =
-  Data.model_local Article.list_codec "desk-list" ~fallback:[]
-    (Data.Server_only.fn (fun () -> Queries.all ()))
-
 let view =
+  let all = Array.to_list !(find ~sort:[%sort published_at desc] ()) in
+  let drafts, live = List.partition (fun (a : Article.t) -> a.draft) all in
   <main class="desk-wrap">
     <div class="desk-head">
       <h1>Articles</h1>
       <a class="desk-new" href="/new">＋ Write</a>
     </div>
-    {match Data.value articles with
+    {match drafts @ live with
      | [] -> <p class="desk-empty">The newsroom is quiet. <a href="/new">Write the first dispatch →</a></p>
      | items -> <div class="desk-list">{each items (fun (a : Article.t) -> <Article_row key=a.slug article=a />)}</div>}
   </main>

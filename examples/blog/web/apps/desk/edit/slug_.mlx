@@ -1,19 +1,16 @@
-(* file edit/slug_.mlx → route /edit/:slug. Loads the article (drafts included — this is the admin) and
-   pre-fills the editor. An unknown slug → 404. The hidden [slug] the form carries ties the POST to this
-   article (slug-forever: /save keeps it). *)
-let article =
-  Data.model_local Article.opt_codec "edit" ~fallback:None
-    (Data.Server_only.fn (fun () -> Queries.by_slug slug))
+(* file edit/slug_.mlx → route /edit/:slug. The article to edit, from the live collection — the desk socket
+   is authenticated, so a draft is found just as well as a published one. An unknown slug → 404. *)
+open Article
 
 let view =
-  match Data.value article with
-  | Some (a : Article.t) ->
+  match Array.to_list !(find ~where:[%q slug = slug] ()) with
+  | (a : Article.t) :: _ ->
     let () = Head.title ("Editing: " ^ a.title) in
     <main class="desk-wrap">
       <h1 class="ed-h1">Edit</h1>
       <Editor article=a />
     </main>
-  | None ->
+  | [] ->
     let () = not_found () in
     <main class="desk-wrap">
       <h1>No such article</h1>

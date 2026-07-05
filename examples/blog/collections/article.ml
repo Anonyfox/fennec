@@ -31,7 +31,3 @@ let () = [%index published_at]
 
 (* how many articles per feed page (shared by the server + the client Feed component) *)
 let page_size = 5
-
-(* TEMP (R1): the desk still SSR-seeds via these codecs; R2 moves the desk to typed methods and drops them. *)
-let list_codec = Sift.list codec
-let opt_codec = Sift.option codec

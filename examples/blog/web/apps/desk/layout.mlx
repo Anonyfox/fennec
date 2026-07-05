@@ -1,6 +1,11 @@
-(* the desk shell: a slim admin bar + the routed outlet. The login gate is enforced on the endpoint
-   (server.ml), so every page here is already authenticated. *)
+(* the desk shell. It opens the desk's authenticated /ddp connection and subscribes to "articles" — and
+   because THIS socket carries the session cookie, the authorized publication feeds it drafts too (the
+   public press socket, anonymous, never sees them). The login gate is enforced on the endpoint, so every
+   page here is already the signed-in author. *)
+let () = Pulse.connect ~path:"/ddp" ()
+
 let view =
+  let _ready = Pulse.subscribe ~name:"articles" () in
   <div id="desk-root">
     <header class="desk-bar">
       <a class="desk-brand" href="/">The Burrow Post · Desk</a>

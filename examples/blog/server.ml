@@ -149,19 +149,59 @@ let do_delete c slug =
 
 let slug_of c = Option.value (Conn.param c "slug") ~default:""
 
-(* The desk gate is HTTP Basic auth in the MATCHED phase (like examples/site's admin): it fires only when
-   a real route matched — the desk pages OR a write route — never on a 404, and the browser prompts once
-   then remembers. Simple + right for a single-author toy; a multi-author app would swap in the Accounts
-   session login. Demo credentials: vera / correct-horse. *)
+(* The desk uses the Accounts SESSION login (not Basic auth): logging in sets the signed session cookie,
+   which the /ddp websocket paw threads into every method + publication as [user_id]. THAT is what makes
+   the authorized `articles` publication send this socket the drafts — an anonymous socket only ever sees
+   published articles. Demo credentials: vera / correct-horse. *)
+module Accounts = Fennec.Accounts
+
+let login_head =
+  {|<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in · Desk</title>
+<style>body{font:16px/1.6 system-ui;background:#f4f5f7;margin:0}
+.box{max-width:20rem;margin:5rem auto;background:#fff;padding:1.6rem 1.8rem;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+h1{font-size:1.2rem;margin:0 0 1rem}label{display:block;font-size:.85rem;color:#555;margin:.6rem 0 .2rem}
+input{width:100%;font:inherit;padding:.4rem .55rem;border:1px solid #ccc;border-radius:6px}
+button{margin-top:1rem;width:100%;font:inherit;padding:.45rem;border:0;border-radius:6px;background:#1f2933;color:#fff;cursor:pointer}
+.hint{color:#888;font-size:.8rem;margin-top:.8rem}.err{color:#c0392b;font-size:.85rem}</style></head>
+<body><form class="box" method="post" action="/login"><h1>The Burrow Post · Desk</h1>|}
+
+let login_tail =
+  {|
+<label>Username<input name="username" autofocus></label>
+<label>Password<input name="password" type="password"></label>
+<button type="submit">Sign in</button>
+<p class="hint">Demo: <code>vera</code> / <code>correct-horse</code></p></form></body></html>|}
+
+let login_page ?(error = false) c =
+  c |> Paw.html (login_head ^ (if error then {|<p class="err">Wrong username or password.</p>|} else "") ^ login_tail)
+
+let do_login c =
+  let username = Option.value (Conn.body_param c "username") ~default:"" in
+  let password = Option.value (Conn.body_param c "password") ~default:"" in
+  match Accounts.login_with_password (Accounts.current ()) (Accounts.By_username username) ~password with
+  | Ok (_user, token) -> Conn.redirect (Accounts.set_login_cookie (Accounts.current ()) c token) "/"
+  | Error _ -> login_page ~error:true c
+
+(* the login gate: redirect an anonymous request to /login (exempting /login|/logout so there is no loop) *)
+let require_author : Paw.t =
+ fun c ->
+  match Conn.path c with
+  | "/login" | "/logout" -> c
+  | _ -> ( match Accounts.user_id c with Some _ -> c | None -> Conn.redirect c "/login")
+
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
+  |> Paw.use realtime_ddp   (* the desk's OWN live socket — authenticated by the session cookie *)
+  |> Paw.use require_author
+  |> Paw.get "/login" (fun c -> login_page c)
+  |> Paw.post "/login" do_login
+  |> Paw.get "/logout" (fun c -> Conn.redirect (Accounts.logout (Accounts.current ()) c) "/login")
   |> Paw.post "/save" do_save
   |> Paw.post "/publish/:slug" (fun c -> set_draft c (slug_of c) ~draft:false)
   |> Paw.post "/unpublish/:slug" (fun c -> set_draft c (slug_of c) ~draft:true)
   |> Paw.post "/delete/:slug" (fun c -> do_delete c (slug_of c))
   |> Paw.app (Fur_ssr.handler ~styles:Paper_styles.css ~mounts:[ Desk_app.Routes.mount ])
-  |> Paw.use_matched (Paw.Basic_auth.make ~username:"vera" ~password:"correct-horse" ~realm:"The Burrow Post Desk" ())
 
 (* seed a living magazine on first boot (seed-if-empty; the dev DB is durable, so this runs once) + PUBLISH
    the articles for the live press. The publication's server-side [~where] drops drafts REGARDLESS of any
@@ -170,6 +210,17 @@ let admin =
 let setup () =
   if Pulse.all Article.collection = [] then
     List.iter (fun a -> ignore (Pulse.insert Article.collection a)) Seed.articles;
-  Pulse.publish Article.collection ~where:(fun _params -> Article.([%q draft = false]))
+  (* ONE authorized publication. The desk author's authenticated socket (user_id = Some) receives EVERY
+     article — drafts included, live; an anonymous press reader (user_id = None) receives ONLY published
+     ones. So drafts are live on the desk yet can never reach a public client (nor the cacheable SSR HTML,
+     which always seeds as anonymous). This is the drafts-never-leak boundary — enforced by identity. *)
+  Pulse.publish Article.collection
+    ~where:(fun ~user_id _params ->
+      match user_id with Some _ -> [] | None -> Article.([%q draft = false]));
+  (* the demo author (idempotent — a duplicate on re-run is ignored). A real app never ships a fixed one. *)
+  ignore
+    (Accounts.create_user (Accounts.current ()) ~username:"vera" ~email:"vera@burrowpost.example"
+       ~password:"correct-horse" ())
 
-let () = Fennec.serve ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ web; admin ]
+let () =
+  Fennec.serve ~accounts:Accounts.defaults ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ web; admin ]
