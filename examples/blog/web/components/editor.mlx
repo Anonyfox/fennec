@@ -20,6 +20,8 @@
 .ed-buttons { display: flex; gap: .75rem; align-items: center }
 .ed-cancel { font-family: var(--font-ui); color: #7b8794; text-decoration: none }
 .ed-save { font: inherit; font-weight: 600; padding: .5rem 1.4rem; border: 0; border-radius: 7px; background: var(--brand); color: #fff; cursor: pointer }
+.ed-save:disabled { opacity: .6; cursor: progress }
+.ed-err { margin: 0; color: #b3261e; font-family: var(--font-ui); font-size: .9rem; background: #fdecea; border: 1px solid #f5c2c0; padding: .55rem .75rem; border-radius: 7px }
 @media (max-width: 40rem) { .ed-split { grid-template-columns: 1fr } }
 |scss}]
 
@@ -28,14 +30,36 @@ let make ~(article : Article.t) () =
   let tags = signal (String.concat ", " article.tags) in
   let body = signal article.body in
   let draft = signal article.draft in
+  let error = signal "" in
+  let saving = signal false in
+  (* the in-flight save's watcher, torn down on unmount — registered here in setup, where the owner IS
+     this component, so navigating away mid-save leaks nothing (a plain ref → [.contents], since [:=]/[!]
+     are signal sugar in .mlx). *)
+  let cancel = ref (fun () -> ()) in
+  let () = on_cleanup (fun () -> cancel.contents ()) in
+  (* Save calls the authorized method and WATCHES its result signal (Pulse.call is None until the reply
+     lands): route to the desk on success, surface the server's OWN message on failure — e.g. the
+     let%authorize guard's "sign in to publish" — and lock the button for the round-trip. The result flips
+     None→Some exactly once, so the watcher fires once; no polling, no callback plumbing. *)
   let save () =
-    let tag_list =
-      !tags |> String.split_on_char ',' |> List.map String.trim |> List.filter (fun t -> t <> "")
-    in
-    ignore
-      (Pulse.call Save_article.save_article
-         { Draft.slug = article.slug; title = !title; body = !body; tags = tag_list; draft = !draft });
-    navigate "/"
+    if not !saving then begin
+      set saving true;
+      set error "";
+      cancel.contents ();
+      let tag_list =
+        !tags |> String.split_on_char ',' |> List.map String.trim |> List.filter (fun t -> t <> "")
+      in
+      let result =
+        Pulse.call Save_article.save_article
+          { Draft.slug = article.slug; title = !title; body = !body; tags = tag_list; draft = !draft }
+      in
+      cancel.contents <-
+        watch (fun () ->
+            match !result with
+            | Some (Ok _slug) -> navigate "/"
+            | Some (Error (_code, reason)) -> set saving false; set error reason
+            | None -> ())
+    end
   in
   <div class="editor">
     <label class="ed-label">Title
@@ -55,11 +79,12 @@ let make ~(article : Article.t) () =
         <div class="prose">{Fur.raw (Markdown.to_html !body)}</div>
       </div>
     </div>
+    {if !error <> "" then <p class="ed-err">{!error}</p> else <></>}
     <div class="ed-footer">
       <label class="ed-check"><input type="checkbox" checked=article.draft onInput=(set draft (target_checked ())) /> Keep as draft</label>
       <div class="ed-buttons">
         <a class="ed-cancel" href="/">Cancel</a>
-        <button class="ed-save" type="button" onClick=(save ())>Save</button>
+        <button class="ed-save" type="button" disabled=(!saving) onClick=(save ())>{if !saving then "Saving…" else "Save"}</button>
       </div>
     </div>
   </div>

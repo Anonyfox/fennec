@@ -7,8 +7,8 @@
 (library
  (name paper_methods)
  (wrapped false)
- ; [unix] is server-only: now_stamp lives INSIDE a handler body, so the -data-client mirror strips it with
- ; the ~server body and never links unix (the mirror lib is in ../../dune).
+ ; [unix] is server-only, used by authoring.ml (a plain .ml — the -data-client mirror globs *.mlx only, so
+ ; it never copies authoring.ml and never needs unix; the mirror lib is in ../../dune).
  (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client unix paper_store paper_collections)
  (preprocess (pps fennec.fur.ppx -method))
  (flags (:standard -w -a -open Fur)))
