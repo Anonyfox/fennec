@@ -14,5 +14,5 @@ let set_draft (slug : string) (draft : bool) : bool =
    | None -> ());
   true
 
-let%authorize set_draft inv _slug _draft =
-  if Rpc.user_id inv = None then Rpc.forbidden ~reason:"sign in" ()
+let%authorize set_draft _slug _draft =
+  if Rpc.user_id () = None then Rpc.forbidden ~reason:"sign in" ()

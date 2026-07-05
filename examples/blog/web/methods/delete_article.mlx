@@ -6,5 +6,5 @@ let delete_article (slug : string) : bool =
    | None -> ());
   true
 
-let%authorize delete_article inv _slug =
-  if Rpc.user_id inv = None then Rpc.forbidden ~reason:"sign in" ()
+let%authorize delete_article _slug =
+  if Rpc.user_id () = None then Rpc.forbidden ~reason:"sign in" ()

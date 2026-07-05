@@ -35,7 +35,7 @@ let () =
   check "echo runs the handler when authed and the precondition holds"
     (apply ~user_id:(Some "u1") "echo" [ B.String "hi" ] = B.String "hi");
   let denied_anon = try ignore (apply "echo" [ B.String "hi" ]); false with _ -> true in
-  check "echo's guard denies an ANONYMOUS caller — it reads inv.user_id" denied_anon;
+  check "echo's guard denies an ANONYMOUS caller — it reads the ambient Rpc.user_id ()" denied_anon;
   let denied_empty = try ignore (apply ~user_id:(Some "u1") "echo" [ B.String "" ]); false with _ -> true in
   check "echo's guard still denies on the failed precondition (empty message)" denied_empty;
 

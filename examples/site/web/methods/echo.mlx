@@ -1,10 +1,10 @@
 (* echo — demonstrates the [let%authorize] slot: a guard that runs before the handler, SERVER-SIDE
-   (authorization is the server's call, never the client's). The guard receives the invocation as [inv]
-   (Fennec's Meteor-style [this]) followed by the method's args, and raises to deny. Here it gates on BOTH
-   the signed-in caller (Rpc.user_id inv) — a real method's job — and a precondition, so the test can
-   exercise both deny paths. No optimistic slot — a pure server method. *)
+   (authorization is the server's call, never the client's). The guard takes the SAME params as the method
+   and reads its caller from the AMBIENT [Rpc.user_id ()] (Fennec's Meteor-style [this.userId] — no [inv]
+   parameter), raising to deny. Here it gates on BOTH the signed-in caller — a real method's job — and a
+   precondition, so the test can exercise both deny paths. No optimistic slot — a pure server method. *)
 let echo (message : string) : string = message
 
-let%authorize echo inv message =
-  if Rpc.user_id inv = None then Rpc.forbidden ~reason:"echo: sign in first" ();
+let%authorize echo message =
+  if Rpc.user_id () = None then Rpc.forbidden ~reason:"echo: sign in first" ();
   if message = "" then Rpc.forbidden ~reason:"echo: message must not be empty" ()

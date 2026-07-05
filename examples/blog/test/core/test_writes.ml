@@ -1,5 +1,5 @@
 (* The desk's write methods (web/methods/) end to end: save_article / set_draft / delete_article are
-   AUTHORIZED methods — each [let%authorize] guard requires a signed-in caller (Rpc.user_id inv). We drive
+   AUTHORIZED methods — each [let%authorize] guard requires a signed-in caller (the ambient Rpc.user_id ()). We drive
    them through the reactive facade over the in-memory backend under a real Eio switch (an inline let%test
    can't boot the ambient backend). This is the "methods need userId" proof, in the app: an authenticated
    call writes, an anonymous one is DENIED before the body runs. *)
@@ -26,9 +26,9 @@ let () =
   in
   let apply ?(user_id = None) name args = R.apply ~user_id ~remote_ip:None ~set_user_id:(fun _ -> ()) name args in
 
-  (* an ANONYMOUS save is denied by the guard (Rpc.user_id inv = None) and writes nothing *)
+  (* an ANONYMOUS save is denied by the guard (the ambient Rpc.user_id () = None) and writes nothing *)
   let denied = try ignore (apply "save_article" [ payload "Anon" ]); false with _ -> true in
-  check "an anonymous save_article is DENIED (the guard reads inv.user_id)" denied;
+  check "an anonymous save_article is DENIED (the guard reads the ambient Rpc.user_id ())" denied;
   check "the denied call wrote nothing" (Pulse.all Article.collection = []);
 
   (* an AUTHENTICATED save writes, generates the slug from the title, and stamps a publish time *)

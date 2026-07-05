@@ -1,6 +1,6 @@
 (* save_article — the desk's write AUTHORITY. Create (empty slug) or update (the slug carries the
    article's permanent key) an article, and return the permanent slug so the caller can route to the post.
-   Runs server-side ONLY: the [let%authorize] guard requires a signed-in author (Rpc.user_id inv), so an
+   Runs server-side ONLY: the [let%authorize] guard requires a signed-in author (the ambient Rpc.user_id ()), so an
    anonymous DDP socket can never write — the client's Pulse.call is authenticated by the session cookie.
 
    The Unix + slug helpers are LOCAL to the handler on purpose: the -data-client mirror strips the whole
@@ -49,5 +49,5 @@ let save_article (d : Draft.t) : string =
            published_at; draft = d.draft });
     slug
 
-let%authorize save_article inv (_ : Draft.t) =
-  if Rpc.user_id inv = None then Rpc.forbidden ~reason:"sign in to publish" ()
+let%authorize save_article (_ : Draft.t) =
+  if Rpc.user_id () = None then Rpc.forbidden ~reason:"sign in to publish" ()

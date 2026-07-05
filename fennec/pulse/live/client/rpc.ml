@@ -14,15 +14,21 @@ type invocation = {
   set_user_id : string option -> unit;
 }
 
-(* accessors — a method body / [let%authorize] guard reads its caller through these (the record fields
-   aren't in a method file's scope; [-open Fur] is). *)
-let user_id inv = inv.user_id
-let remote_ip inv = inv.remote_ip
+(* the AMBIENT caller — a server seam (like {!install}). A method body / [let%authorize] guard reads its
+   caller with NO [inv] parameter: [Rpc.user_id ()] is Meteor's [this.userId]. The server facade installs a
+   reader over the invocation it binds (fiber-local) around each handler; the client — which never runs a
+   ~server body — keeps the default [None]. Isomorphic, so the accessor resolves in a dual-compiled method
+   file. *)
+let _ctx_user_id : (unit -> string option) ref = ref (fun () -> None)
+let _ctx_remote_ip : (unit -> string option) ref = ref (fun () -> None)
+let install_context ~user_id ~remote_ip = _ctx_user_id := user_id; _ctx_remote_ip := remote_ip
+let user_id () = !_ctx_user_id ()
+let remote_ip () = !_ctx_remote_ip ()
 
 (* the deny channel: a guard/handler raises [Forbidden]; the server (fennec.pulse.server) translates it
-   into a DDP method error (403) so the client sees a clean rejection. Declared here — beside the
-   invocation it guards — and isomorphic (an exn compiles into the client build too, though the client
-   never runs a ~server handler). *)
+   into a DDP method error (403) so the client sees a clean rejection. Declared here — beside the caller
+   context it guards — and isomorphic (an exn compiles into the client build too, though the client never
+   runs a ~server handler). *)
 exception Forbidden of string
 
 let forbidden ?(reason = "not authorized") () = raise (Forbidden reason)

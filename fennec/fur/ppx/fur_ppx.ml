@@ -680,9 +680,9 @@ let desugar_method str =
        (server-only, stripped) handler, so it can differ intelligently AND no server code can leak into
        it (the handler is removed from the client build wholesale; the slot is the only thing that runs
        there). Spliced into ?stub below.
-     - [let%authorize f inv args… = …] — a guard run before the handler, SERVER-SIDE (authoritative; auth is
-       never the client's call). It receives the invocation as its FIRST parameter (Meteor's [this]) then the
-       method's args, so it can gate on the caller: [Rpc.user_id inv]; it raises to deny ([Rpc.forbidden]).
+     - [let%authorize f args… = …] — a guard run before the handler, SERVER-SIDE (authoritative; auth is
+       never the client's call). It takes the SAME params as the method and gates on the AMBIENT caller
+       ([Rpc.user_id ()], Meteor's [this.userId] — no [inv] parameter); it raises to deny ([Rpc.forbidden]).
        The optimistic guess stays ungated and simply rolls back if the server denies — so an unauthorized
        action's optimistic row reverts, like any rejected method. *)
   let optimistic = ref None and authorize = ref None in
@@ -744,18 +744,14 @@ let desugar_method str =
                                is applied to them)")
                       parts
                   in
-                  let guard_app =
-                    pexp_apply ~loc guard ((Nolabel, [%expr inv]) :: List.map (fun e -> (Nolabel, e)) arg_vars)
-                  in
+                  let guard_app = pexp_apply ~loc guard (List.map (fun e -> (Nolabel, e)) arg_vars) in
                   [%expr
                     [%e guard_app];
                     [%e body]]
             in
-            (* the invocation is bound as [inv] for the WHOLE server handler — the body (Meteor's [this])
-               and the [let%authorize] guard (which receives it as its first argument) both read the
-               caller through it (Rpc.user_id inv / Rpc.forbidden). [ignore] keeps a method that doesn't
-               consult its caller warning-free regardless of the lib's warning flags. *)
-            let server_fn = [%expr fun inv [%p argpat] -> ignore inv; [%e server_body]] in
+            (* the handler + its [let%authorize] guard take ONLY the method's params — the caller is ambient
+               (Rpc.user_id (), Meteor's [this.userId]), bound around the handler by the server facade. *)
+            let server_fn = [%expr fun _inv [%p argpat] -> [%e server_body]] in
             (* the optimistic stub: run the slot's body under [Coll_writer.with_sim] so its model verbs
                predict the local cache. The slot fn is applied to fresh arg vars matching the contract's
                arity, and its result is [ignore]d HERE — so the slot body stays a straight expression,

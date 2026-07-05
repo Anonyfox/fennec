@@ -146,21 +146,46 @@ let () =
 (* Install the server registrar behind a method's [~server] handler (the [Rpc] seam): bridge the
    server's [R.invocation] to the isomorphic [Rpc.invocation] and register through [R.handle]. So a
    method declared in web/methods/ registers its handler for free, module-init, on every server. *)
+(* the AMBIENT invocation — Meteor's [this]. Bound around every method handler as it runs (fiber-local
+   under Eio, so concurrent connections never share it and it survives the handler's own IO yields; a
+   plain ref off-Eio, e.g. a sequential unit test). A web/methods/ handler + its [let%authorize] guard then
+   read the caller with NO [inv] parameter, through the isomorphic [Rpc.user_id ()] seam installed below.
+   This lives in the server facade — never shipped to the browser — because reactive itself is JS-compiled
+   (the js_gate boundary forbids a native dep like Eio in it). *)
+let _inv_key : R.invocation Eio.Fiber.key = Eio.Fiber.create_key ()
+let _inv_fallback : R.invocation option ref = ref None
+
+let with_invocation (inv : R.invocation) (f : unit -> 'a) : 'a =
+  match try `Eio (ignore (Eio.Fiber.get _inv_key)) with Stdlib.Effect.Unhandled _ -> `Plain with
+  | `Eio () -> Eio.Fiber.with_binding _inv_key inv f
+  | `Plain ->
+      let prev = !_inv_fallback in
+      _inv_fallback := Some inv;
+      Fun.protect f ~finally:(fun () -> _inv_fallback := prev)
+
+let _current_invocation () : R.invocation option =
+  match try Eio.Fiber.get _inv_key with Stdlib.Effect.Unhandled _ -> None with Some _ as x -> x | None -> !_inv_fallback
+
 let () =
   Rpc.install
     {
       Rpc.reg =
         (fun m h ->
           R.handle m (fun (inv : R.invocation) a ->
-              h
-                {
-                  Rpc.user_id = inv.user_id;
-                  remote_ip = inv.remote_ip;
-                  is_simulation = inv.is_simulation;
-                  set_user_id = inv.set_user_id;
-                }
-                a));
-    }
+              with_invocation inv (fun () ->
+                  h
+                    {
+                      Rpc.user_id = inv.user_id;
+                      remote_ip = inv.remote_ip;
+                      is_simulation = inv.is_simulation;
+                      set_user_id = inv.set_user_id;
+                    }
+                    a)));
+    };
+  (* bridge the isomorphic [Rpc.user_id ()] / [Rpc.remote_ip ()] to the fiber-local invocation above *)
+  Rpc.install_context
+    ~user_id:(fun () -> match _current_invocation () with Some i -> i.R.user_id | None -> None)
+    ~remote_ip:(fun () -> match _current_invocation () with Some i -> i.R.remote_ip | None -> None)
 
 (* ---- the always-on current-user publication -------------------------------------------------
 

@@ -3,9 +3,9 @@
     AND server), the [~server] handler is server-only (registered through the {!install}ed seam, stripped
     from the client build by the fur ppx). A client calls the result with [Pulse.call]. *)
 
-(** The context a server handler receives — an isomorphic mirror of the server's invocation. In a
-    [web/methods/] file both the handler body and its [let%authorize] guard receive it as [inv]
-    (Fennec's Meteor-style [this]): read the caller with {!user_id}, deny with {!forbidden}. *)
+(** The context a server handler receives — an isomorphic mirror of the server's invocation. The raw
+    {!method_} [~server] handler still gets it explicitly; the [web/methods/] sugar instead reads its caller
+    through the AMBIENT accessors below, so a method just declares its real params. *)
 type invocation = {
   user_id : string option;
   remote_ip : string option;
@@ -13,11 +13,17 @@ type invocation = {
   set_user_id : string option -> unit;
 }
 
-(** The caller's authenticated user id, or [None] for an anonymous call — Meteor's [this.userId]. *)
-val user_id : invocation -> string option
+(** The AMBIENT caller of the executing method — Meteor's [this.userId]. No [inv] parameter: a handler body
+    or its [let%authorize] guard calls [Rpc.user_id ()] directly. [None] for an anonymous call (or outside a
+    method, e.g. on the client, where a ~server body never runs). *)
+val user_id : unit -> string option
 
-(** The caller's peer IP when the transport knows it ([None] off-connection). *)
-val remote_ip : invocation -> string option
+(** The ambient caller's peer IP when the transport knows it ([None] off-connection). *)
+val remote_ip : unit -> string option
+
+(** Server seam (like {!install}): the facade installs readers over the invocation it binds around each
+    handler. Userland does not call this. *)
+val install_context : user_id:(unit -> string option) -> remote_ip:(unit -> string option) -> unit
 
 (** Raised by a handler (or its [let%authorize] guard) to DENY a call. The server turns it into a clean
     method error — code ["403"], [reason] carried through — that reaches the client, rather than a

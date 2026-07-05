@@ -24,8 +24,9 @@ That is the whole method. The fur ppx reads the signature and does the rest:
 - **The body is server-only, stripped from the client *categorically*.** It lives in a slot the client
   build simply doesn't include — so whatever it touches (workflows, secrets, C-backed libraries) can
   never reach the bundle. This isn't a per-line annotation you can forget; it's the whole function.
-- **No `inv` parameter.** The current user / request context is ambient (`Auth.*` / `Accounts.*`), not a
-  threaded argument.
+- **No `inv` parameter.** The caller is ambient — `Rpc.user_id ()` (Meteor's `this.userId`) inside the
+  body or a `let%authorize` guard, `Rpc.forbidden ()` to deny — not a threaded argument. A method just
+  declares its real params.
 
 A binding that is already a value (e.g. a hand-written `Rpc.method_ …`) is left untouched — the
 combinator stays available as an escape hatch.
