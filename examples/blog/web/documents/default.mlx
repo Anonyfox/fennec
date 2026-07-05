@@ -8,6 +8,7 @@ let make ctx =
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="theme-color" content="#b4552d" />
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      <link rel="alternate" type="application/rss+xml" title="The Burrow Post" href="/feed.xml" />
       {Doc.head ctx}
       <link rel="stylesheet" href="/_apps/press/main.css" />
       <style>{Doc.styles ctx}</style>

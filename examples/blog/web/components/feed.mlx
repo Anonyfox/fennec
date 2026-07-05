@@ -4,6 +4,9 @@
 let make ~(page : int) ~(items : Article.t list) () =
   let shown = List.filteri (fun i _ -> i < Article.page_size) items in
   let has_next = List.length items > Article.page_size in
+  (* SEO: rel=prev/next hints so crawlers understand the paginated series *)
+  let () = if page > 1 then Head.link ~rel:"prev" (if page = 2 then "/" else "/page/" ^ string_of_int (page - 1)) in
+  let () = if has_next then Head.link ~rel:"next" ("/page/" ^ string_of_int (page + 1)) in
   <div class="feed">
     {if shown = [] then <p class="feed-empty">The presses are quiet. Nothing filed yet.</p>
      else <>{each shown (fun (a : Article.t) -> <Article_card key=a.slug article=a />)}</>}

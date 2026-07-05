@@ -13,10 +13,56 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
+(* ── syndication: a hand-built RSS 2.0 feed at /feed.xml (≈30 lines, no dep) ─────────────────────────
+   Absolute URLs (built from the request host, so it is correct behind any domain), RFC-822 dates, the
+   right Content-Type, and a short cache window. The SAME published funnel the pages use — drafts never
+   syndicate. Per-tag feeds would be a one-liner ([published |> filter tag]); left out to stay minimal. *)
+let published () : Article.t list =
+  Pulse.all Article.collection
+  |> List.filter (fun (a : Article.t) -> not a.draft)
+  |> List.sort (fun (a : Article.t) b -> compare b.published_at a.published_at)
+
+let escape_xml (s : string) : string =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (fun c ->
+      match c with
+      | '&' -> Buffer.add_string b "&amp;"
+      | '<' -> Buffer.add_string b "&lt;"
+      | '>' -> Buffer.add_string b "&gt;"
+      | '"' -> Buffer.add_string b "&quot;"
+      | '\'' -> Buffer.add_string b "&apos;"
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.contents b
+
+let feed_xml c =
+  let base = Conn.scheme c ^ "://" ^ Conn.host c in
+  let item (a : Article.t) =
+    let url = base ^ "/post/" ^ a.slug in
+    Printf.sprintf
+      "<item><title>%s</title><link>%s</link><guid isPermaLink=\"true\">%s</guid><pubDate>%s</pubDate><description>%s</description></item>"
+      (escape_xml a.title) url url (Dates.rfc822 a.published_at) (escape_xml (Markdown.excerpt ~words:40 a.body))
+  in
+  let items = published () |> List.filteri (fun i _ -> i < 20) |> List.map item |> String.concat "\n" in
+  let xml =
+    Printf.sprintf
+      "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+       <rss version=\"2.0\"><channel>\n\
+       <title>The Burrow Post</title>\n<link>%s/</link>\n\
+       <description>news from under the sand</description>\n%s\n</channel></rss>\n"
+      base items
+  in
+  (* Http.respond sets the content-type ONCE (Paw.text would leave its default text/plain in place too) *)
+  Paw.respond
+    (Paw.Http.respond ~content_type:"application/rss+xml; charset=utf-8" ~headers:[ ("cache-control", "max-age=1800") ] xml)
+    c
+
 (* ── the public magazine (press) — anonymous, every page server-rendered from the collection ────────── *)
 let web =
   Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
   |> Paw.pipe common
+  |> Paw.get "/feed.xml" feed_xml
   |> Paw.app (Fur_ssr.handler ~styles:Paper_styles.css ~mounts:[ Press_app.Routes.mount ])
 
 (* ── the author's desk (admin) — login-gated; the write routes live here ─────────────────────────────
