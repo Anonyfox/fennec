@@ -700,6 +700,11 @@ module Router = struct
      on the server (each render uses a [clone_for_render] with its own flag), so concurrent requests
      never share it; the browser keeps the single global, one document. *)
   let rendered_not_found (t : t) : bool = t.last_not_found
+  (* let a MATCHED page declare itself a miss (e.g. /post/:slug where the slug has no article), so the SSR
+     driver returns a real 404 instead of a soft-200. Sets the active router's flag; the outlet re-sets it
+     false on each render pass when the route matches, so a page must call this on every render where the
+     record is absent (the natural shape: it renders its not-found view AND calls this in the same branch). *)
+  let mark_not_found () = (current ()).last_not_found <- true
   let page ?name pattern p t =
     t.routes <- t.routes @ [ { pattern; name = (match name with Some n -> n | None -> pattern); page = p } ];
     t
@@ -790,6 +795,8 @@ let navigate = Router.navigate
 let sync_path = Router.sync_path
 (* the routed outlet of the active app — place (outlet ()) in a layout *)
 let outlet () = Router.outlet (Router.current ())
+(* a matched page declaring itself a miss → a real 404 (a DB-backed detail page whose record is absent) *)
+let not_found () = Router.mark_not_found ()
 
 (* int-signal arithmetic sugar: count += 1 / count -= 1 *)
 let ( += ) s n = update s (fun x -> x + n)

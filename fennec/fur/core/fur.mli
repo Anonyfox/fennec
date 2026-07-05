@@ -570,6 +570,12 @@ module Router : sig
       404 status for an unmatched page instead of a soft-404 (200). Per-request on the server. *)
   val rendered_not_found : t -> bool
 
+  (** [mark_not_found ()] — a MATCHED page declares itself a miss (e.g. [/post/:slug] where the slug has
+      no article), so the SSR driver returns a real 404 rather than a soft-200. Sets the active router's
+      flag; call it on every render pass where the record is absent (alongside rendering the not-found
+      view). *)
+  val mark_not_found : unit -> unit
+
   (** [build t path params] — build a URL with query params. *)
   val build : t -> string -> (string * string) list -> string
 
@@ -637,6 +643,11 @@ val sync_path : string -> unit
 
 (** Render the currently active page at the active router's outlet. *)
 val outlet : unit -> vnode
+
+(** [not_found ()] — a matched page declares itself a miss (a DB-backed detail page whose record is
+    absent), so the SSR driver returns a real 404. Call it in the same branch that renders the
+    not-found view. Ambient shortcut for {!Router.mark_not_found}. *)
+val not_found : unit -> unit
 
 (** {1 Document shell} *)
 
