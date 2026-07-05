@@ -680,9 +680,11 @@ let desugar_method str =
        (server-only, stripped) handler, so it can differ intelligently AND no server code can leak into
        it (the handler is removed from the client build wholesale; the slot is the only thing that runs
        there). Spliced into ?stub below.
-     - [let%authorize … = …] — a guard run before the handler, SERVER-SIDE (authoritative; auth is never
-       the client's call). It raises to deny. The optimistic guess stays ungated and simply rolls back if
-       the server denies — so an unauthorized action's optimistic row reverts, like any rejected method. *)
+     - [let%authorize f inv args… = …] — a guard run before the handler, SERVER-SIDE (authoritative; auth is
+       never the client's call). It receives the invocation as its FIRST parameter (Meteor's [this]) then the
+       method's args, so it can gate on the caller: [Rpc.user_id inv]; it raises to deny ([Rpc.forbidden]).
+       The optimistic guess stays ungated and simply rolls back if the server denies — so an unauthorized
+       action's optimistic row reverts, like any rejected method. *)
   let optimistic = ref None and authorize = ref None in
   let str =
     List.filter
