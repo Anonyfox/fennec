@@ -37,6 +37,21 @@ let classify s =
 let clean s = match classify s with Catch n | Param n | Lit n -> n
 let mangle s = String.map (fun c -> if is_alnum c then c else '_') s
 
+(* a generated path-builder is a lowercase FUNCTION name (paths.ml: `let <pname> …`), so a route segment
+   that is an OCaml keyword (/new, /type, /end, /open …) or starts with a digit would be a syntax error.
+   Make it a valid identifier: keyword → suffix `_`, leading digit → prefix `_`. *)
+let ocaml_keywords =
+  [ "and"; "as"; "assert"; "asr"; "begin"; "class"; "constraint"; "do"; "done"; "downto"; "else"; "end";
+    "exception"; "external"; "false"; "for"; "fun"; "function"; "functor"; "if"; "in"; "include"; "inherit";
+    "initializer"; "land"; "lazy"; "let"; "lor"; "lsl"; "lsr"; "lxor"; "match"; "method"; "mod"; "module";
+    "mutable"; "new"; "nonrec"; "object"; "of"; "open"; "or"; "private"; "rec"; "sig"; "struct"; "then";
+    "to"; "true"; "try"; "type"; "val"; "virtual"; "when"; "while"; "with" ]
+
+let safe_ident (s : string) : string =
+  if List.mem s ocaml_keywords then s ^ "_"
+  else if s <> "" && s.[0] >= '0' && s.[0] <= '9' then "_" ^ s
+  else s
+
 (* route files of one app dir (excludes the special main.mlx / layout.mlx) *)
 let rec walk dir prefix acc =
   Sys.readdir dir |> Array.to_list |> List.sort compare
@@ -61,7 +76,7 @@ let gen_app dir name =
     if List.exists (function Catch _ -> true | _ -> false) segs then catch := Some modname
     else begin
       route_lines := Printf.sprintf "    |> Router.page %S %s.make" pattern modname :: !route_lines;
-      let pname = (match List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch _ -> None) segs with [] -> "root" | l -> String.concat "_" l) in
+      let pname = safe_ident (match List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch _ -> None) segs with [] -> "root" | l -> String.concat "_" l) in
       let params = List.filter_map (function Param p -> Some p | _ -> None) segs in
       let fmt = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param _ -> "%s" | Catch _ -> "%s") segs) in
       let args_sig = if params = [] then "()" else String.concat " " (List.map (fun p -> "~" ^ p) params) in
@@ -113,7 +128,7 @@ let emit_glue app_dir out_dir =
     if List.exists (function Catch _ -> true | _ -> false) segs then catch := Some modref
     else begin
       route_lines := Printf.sprintf "  |> Router.page %S %s.make" pattern modref :: !route_lines;
-      let pname = (match List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch _ -> None) segs with [] -> "root" | l -> String.concat "_" l) in
+      let pname = safe_ident (match List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch _ -> None) segs with [] -> "root" | l -> String.concat "_" l) in
       let params = List.filter_map (function Param p -> Some p | _ -> None) segs in
       let fmt = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param _ -> "%s" | Catch _ -> "%s") segs) in
       let args_sig = if params = [] then "()" else String.concat " " (List.map (fun p -> "~" ^ p) params) in
