@@ -742,12 +742,18 @@ let desugar_method str =
                                is applied to them)")
                       parts
                   in
-                  let guard_app = pexp_apply ~loc guard (List.map (fun e -> (Nolabel, e)) arg_vars) in
+                  let guard_app =
+                    pexp_apply ~loc guard ((Nolabel, [%expr inv]) :: List.map (fun e -> (Nolabel, e)) arg_vars)
+                  in
                   [%expr
                     [%e guard_app];
                     [%e body]]
             in
-            let server_fn = [%expr fun _inv [%p argpat] -> [%e server_body]] in
+            (* the invocation is bound as [inv] for the WHOLE server handler — the body (Meteor's [this])
+               and the [let%authorize] guard (which receives it as its first argument) both read the
+               caller through it (Rpc.user_id inv / Rpc.forbidden). [ignore] keeps a method that doesn't
+               consult its caller warning-free regardless of the lib's warning flags. *)
+            let server_fn = [%expr fun inv [%p argpat] -> ignore inv; [%e server_body]] in
             (* the optimistic stub: run the slot's body under [Coll_writer.with_sim] so its model verbs
                predict the local cache. The slot fn is applied to fresh arg vars matching the contract's
                arity, and its result is [ignore]d HERE — so the slot body stays a straight expression,

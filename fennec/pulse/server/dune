@@ -12,6 +12,7 @@
   fennec-paw
   fennec.accounts
   fennec.pulse
+  fennec.pulse.live.client
   fennec.ddp
   fennec-mongo.bson
   eio))

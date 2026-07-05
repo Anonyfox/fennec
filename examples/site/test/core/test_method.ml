@@ -26,11 +26,17 @@ let () =
   check "the handler ran and returned the created Task" (match t with B.Document _ -> true | _ -> false);
   check "the handler wrote the task" (List.length (Pulse.all Task.collection) = 1);
 
-  (* the let%authorize slot (web/methods/echo.mlx): the guard runs server-side, BEFORE the handler *)
-  let apply name args = R.apply ~user_id:None ~remote_ip:None ~set_user_id:(fun _ -> ()) name args in
+  (* the let%authorize slot (web/methods/echo.mlx): the guard runs server-side, BEFORE the handler, and
+     receives the invocation as its first argument — so it can gate on WHO called (Rpc.user_id inv). This
+     is the table-stakes proof that a .mlx method sees its caller: the same call is allowed for a signed-in
+     user and denied for an anonymous one. *)
+  let apply ?(user_id = None) name args = R.apply ~user_id ~remote_ip:None ~set_user_id:(fun _ -> ()) name args in
   check "echo is registered" (List.mem "echo" (R.method_names ()));
-  check "echo runs the handler when the guard passes" (apply "echo" [ B.String "hi" ] = B.String "hi");
-  let denied = try ignore (apply "echo" [ B.String "" ]); false with _ -> true in
-  check "echo's let%authorize guard denies (raises before the handler) on an empty message" denied;
+  check "echo runs the handler when authed and the precondition holds"
+    (apply ~user_id:(Some "u1") "echo" [ B.String "hi" ] = B.String "hi");
+  let denied_anon = try ignore (apply "echo" [ B.String "hi" ]); false with _ -> true in
+  check "echo's guard denies an ANONYMOUS caller — it reads inv.user_id" denied_anon;
+  let denied_empty = try ignore (apply ~user_id:(Some "u1") "echo" [ B.String "" ]); false with _ -> true in
+  check "echo's guard still denies on the failed precondition (empty message)" denied_empty;
 
   Printf.printf "all method tests passed\n%!"

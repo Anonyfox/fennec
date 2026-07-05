@@ -14,6 +14,19 @@ type invocation = {
   set_user_id : string option -> unit;
 }
 
+(* accessors — a method body / [let%authorize] guard reads its caller through these (the record fields
+   aren't in a method file's scope; [-open Fur] is). *)
+let user_id inv = inv.user_id
+let remote_ip inv = inv.remote_ip
+
+(* the deny channel: a guard/handler raises [Forbidden]; the server (fennec.pulse.server) translates it
+   into a DDP method error (403) so the client sees a clean rejection. Declared here — beside the
+   invocation it guards — and isomorphic (an exn compiles into the client build too, though the client
+   never runs a ~server handler). *)
+exception Forbidden of string
+
+let forbidden ?(reason = "not authorized") () = raise (Forbidden reason)
+
 (* the install seam: the server provides the real registrar (R.handle, bridged); the client leaves it
    None (a no-op). A first-class-polymorphic field so one install covers every method's types. *)
 type registrar = { reg : 'a 'r. ('a, 'r) Method.t -> (invocation -> 'a -> 'r) -> unit }
