@@ -1000,7 +1000,11 @@ module Reconcile (B : BACKEND) = struct
       | Attr (k, v) -> if B.get_attr e.node k <> Some v then B.set_attr e.node k v
       | Handler (ev, f) -> ensure_handler e.handlers e.node ev f) new_attrs;
     List.iter (function
-      | Attr (k, _) when not (List.exists (function Attr (k2, _) -> k2 = k | _ -> false) new_attrs) -> B.remove_attr e.node k
+      | Attr (k, _) when not (List.exists (function Attr (k2, _) -> k2 = k | _ -> false) new_attrs) ->
+        (* [checked]/[value] are live DOM PROPERTIES, not plain attributes: removeAttribute never clears
+           them, so a controlled checkbox toggled off (or an input cleared) via re-render would keep its old
+           state. Set the property empty instead — [x.checked = ("" <> "")] = false, [x.value = ""]. *)
+        if k = "checked" || k = "value" then B.set_prop e.node k "" else B.remove_attr e.node k
       | _ -> ()) e.attrs
 
   and reconcile ~parent m vnode : mounted =

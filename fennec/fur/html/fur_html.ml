@@ -2,7 +2,12 @@
    Unknown tags/attrs/value-types => compile errors. Escape hatch: ?attrs / Fur.h. *)
 let os n = function Some v -> [ Fur.attr n v ] | None -> []
 let oi n = function Some v -> [ Fur.attr n (string_of_int v) ] | None -> []
-let ob n = function Some true -> [ Fur.attr n "" ] | _ -> []
+
+(* a boolean attribute present == true renders as [name="name"] (checked="checked", required="required" —
+   valid HTML5) and absent when false. The value MUST be non-empty: the reconciler sets [checked]/[value]
+   as live DOM PROPERTIES via [x.checked = (v <> "")], so an empty value would read as false and a
+   controlled checkbox would flip itself off on the next re-render. *)
+let ob n = function Some true -> [ Fur.attr n n ] | _ -> []
 let oh ev = function Some f -> [ Fur.on ev f ] | None -> []
 
 let a ?key ?className ?id ?style ?title ?lang ?dir ?role ?slot ?hidden ?draggable ?contenteditable ?spellcheck ?tabindex ?accesskey ?onClick ?onInput ?onChange ?onSubmit ?onKeydown ?onKeyup ?onKeypress ?onMousedown ?onMouseup ?onMousemove ?onMouseover ?onMouseout ?onMouseenter ?onMouseleave ?onFocus ?onBlur ?onScroll ?onDblclick ?onContextmenu ?href ?target ?rel ?download ?type_ ?(attrs = []) (children : Fur.vnode list) : Fur.vnode =
