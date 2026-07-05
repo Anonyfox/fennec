@@ -1,0 +1,12 @@
+; Standalone HANDLERS — one .mlx = one handler (a form: payload/load/view/submit, or an SPA: load/view).
+; The fur ppx (-handler) fuses each into a server `serve` (this lib, Burrow_handlers.X.serve) + a client
+; `boot` (the generated mirror); you mount each serve MANUALLY in server.ml. Empty for now (the article
+; editor form arrives with L3). (include_subdirs unqualified) folds the tree into one flat-namespace lib.
+(include_subdirs unqualified)
+
+(library
+ (name paper_handlers)
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift paper_components paper_store paper_methods fennec-hunt.unit)
+ (inline_tests (backend paper_test_runner))
+ (preprocess (pps fennec.fur.ppx -handler))
+ (flags (:standard -open Fur)))

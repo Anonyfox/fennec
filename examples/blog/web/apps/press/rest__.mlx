@@ -1,0 +1,7 @@
+(* the public catch-all — rest__.mlx mounts as not_found, served with a real 404 status *)
+let () = Head.title "Lost in the dunes — The Burrow Post"
+let view =
+  <main class="wrap notfound">
+    <h1>Lost in the dunes</h1>
+    <p>That page has drifted away on the wind. <a href="/">Back to the front page</a>.</p>
+  </main>

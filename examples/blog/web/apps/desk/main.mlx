@@ -1,0 +1,4 @@
+(* per-app config: the desk owns its host ("") and renders into its OWN shell (Desk_shell), which points
+   at /_apps/desk/ — its own bundle, distinct from the public press bundle *)
+let base = ""
+let template = Desk_shell.make

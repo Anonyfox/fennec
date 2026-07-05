@@ -1,0 +1,20 @@
+(* The public PRESS document shell — references /_apps/press/ (its own bundle). The SSR driver fills the
+   framework slots: (Doc.head) resolved head metadata, (Doc.styles) inlined scoped component [%%style],
+   (Doc.outlet) the server-rendered body, (Doc.data) the hydration seed. *)
+let make ctx =
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="theme-color" content="#b4552d" />
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      {Doc.head ctx}
+      <link rel="stylesheet" href="/_apps/press/main.css" />
+      <style>{Doc.styles ctx}</style>
+    </head>
+    <body>
+      <div id="app">{Doc.outlet ctx}</div>
+      {Doc.data ctx}
+      <script src="/_apps/press/main.js" defer=true></script>
+    </body>
+  </html>

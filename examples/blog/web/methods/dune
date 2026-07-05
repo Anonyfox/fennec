@@ -1,0 +1,12 @@
+; web/methods/ — typed server methods the client calls (RPC). One .mlx fuses decl + optimistic stub +
+; server handler; the client mirror (-data-client) strips the handler so no server logic ships. Empty for
+; now (publish/unpublish arrive with L3) — an empty lib builds fine, and that is what keeps "drop a method,
+; call it from a component" zero-touch.
+(include_subdirs unqualified)
+
+(library
+ (name paper_methods)
+ (wrapped false)
+ (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client paper_store)
+ (preprocess (pps fennec.fur.ppx -method))
+ (flags (:standard -w -a -open Fur)))

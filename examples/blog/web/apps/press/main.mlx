@@ -1,0 +1,3 @@
+(* per-app config: the public magazine mounts at its host root ("") and renders into the Default shell *)
+let base = ""
+let template = Default.make

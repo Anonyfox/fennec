@@ -1,0 +1,14 @@
+(* the desk shell: a slim admin bar + the routed outlet. The login gate is enforced on the endpoint
+   (server.ml), so every page here is already authenticated. *)
+let view =
+  <div id="desk-root">
+    <header class="desk-bar">
+      <a class="desk-brand" href="/">The Burrow Post · Desk</a>
+      <nav class="desk-nav">
+        <a href="/">Articles</a>
+        <a href="/new">Write</a>
+        <a href="/logout" class="desk-signout">Sign out</a>
+      </nav>
+    </header>
+    <div class="outlet">{outlet ()}</div>
+  </div>

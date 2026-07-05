@@ -1,0 +1,12 @@
+(* the public shell around every page: the masthead, the routed outlet, a footer. The masthead's nav
+   uses TYPED in-app paths (p "/…") — router-managed, compile-checked. *)
+let view =
+  <div id="app-root">
+    <Masthead />
+    <div class="outlet">{outlet ()}</div>
+    <footer class="site-foot">
+      <span>The Burrow Post</span>
+      <span class="dot">·</span>
+      <a href="/feed.xml">RSS</a>
+    </footer>
+  </div>

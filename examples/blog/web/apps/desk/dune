@@ -1,0 +1,15 @@
+; The DESK app — the author's admin (behind the login on the `admin` endpoint). A real Dune library
+; (desk_app). Its pages list + manage articles; the editing itself is a form handler (web/handlers). It
+; links the data layer + Pulse so its list page can query drafts server-side.
+(include_subdirs qualified)
+
+(library
+ (name desk_app)
+ (libraries fennec.fur fennec.fur.html paper_components paper_documents paper_store fennec.pulse.app)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
+
+(rule
+ (deps (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run %{bin:fennec} route-gen glue . .)))

@@ -1,0 +1,16 @@
+; The data layer — the Article collection, shared VERBATIM by the server binary and the JS bundles. One
+; Sift shape drives validation, the editor form, the browser's decode of the SSR seed, AND the $jsonSchema
+; the database enforces. (include_subdirs unqualified) folds any nested files into this one flat-namespace
+; lib. No client mirror: it is isomorphic — the SAME lib links into the server AND every jsoo bundle. The
+; server-only query helpers (which touch the DB) do NOT live here; they live in the SSR fetchers, so this
+; stays client-safe.
+(include_subdirs unqualified)
+
+(library
+ (name paper_store)
+ (wrapped false)
+ (libraries
+  fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live fennec.pulse.live.client
+  fennec-mongo.bson)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -w -a -open Fur)))

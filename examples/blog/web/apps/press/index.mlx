@@ -1,0 +1,8 @@
+(* the front page — "/". The paginated article feed arrives with L2; L0 proves the shell renders. *)
+let () = Head.title "The Burrow Post — news from under the sand"
+let () = Head.description "A desert magazine: dispatches from the dunes, burrow engineering, and interviews with the local foxes."
+
+let view =
+  <main class="wrap">
+    <p class="lede">news from under the sand</p>
+  </main>

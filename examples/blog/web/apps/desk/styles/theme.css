@@ -1,0 +1,17 @@
+/* The desk shares the Burrow Post palette tokens (the desk main.css skins its own chrome on top). Kept
+   as its own file so the desk bundle is self-contained. */
+:root {
+  --brand: #b4552d;
+  --ink: #241a12;
+  --muted: #7a6a58;
+  --paper: #f7f1e6;
+  --rule: #e0d5c2;
+  --card: #fffdf8;
+
+  --font-body: "Iowan Old Style", Georgia, "Times New Roman", serif;
+  --font-display: "Iowan Old Style", Georgia, serif;
+  --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); line-height: 1.6; }

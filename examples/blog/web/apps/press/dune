@@ -1,0 +1,17 @@
+; The PRESS app — the public magazine. A real Dune library (press_app): its .mlx pages, layout, and main
+; config are REAL modules (Merlin/LSP works; editing a page recompiles only it). (include_subdirs qualified)
+; maps nested route folders to module paths (post/slug_.mlx -> Post.Slug_). route-gen glue emits routes.ml
+; (router + mount) + paths.ml (typed paths). It links the data layer + Pulse so a page's SSR fetcher can
+; query the articles collection server-side (that fetcher body is stripped from the browser bundle).
+(include_subdirs qualified)
+
+(library
+ (name press_app)
+ (libraries fennec.fur fennec.fur.html paper_components paper_documents paper_store fennec.pulse.app)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
+
+(rule
+ (deps (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run %{bin:fennec} route-gen glue . .)))

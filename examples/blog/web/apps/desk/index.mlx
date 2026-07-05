@@ -1,0 +1,7 @@
+(* the desk home — the article list (drafts first). The live list arrives with L3; L0 proves the shell. *)
+let () = Head.title "Desk — The Burrow Post"
+let view =
+  <main class="desk-wrap">
+    <h1>Articles</h1>
+    <p class="desk-empty">The newsroom is quiet. <a href="/new">Write the first dispatch →</a></p>
+  </main>

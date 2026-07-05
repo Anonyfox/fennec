@@ -1,0 +1,18 @@
+(* The DESK (admin) document shell — references /_apps/desk/ (its own bundle), distinct from the public
+   press shell. Named Desk_shell so it never collides with a generated app module. *)
+let make ctx =
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="robots" content="noindex" />
+      {Doc.head ctx}
+      <link rel="stylesheet" href="/_apps/desk/main.css" />
+      <style>{Doc.styles ctx}</style>
+    </head>
+    <body class="desk">
+      <div id="app">{Doc.outlet ctx}</div>
+      {Doc.data ctx}
+      <script src="/_apps/desk/main.js" defer=true></script>
+    </body>
+  </html>

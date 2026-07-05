@@ -1,0 +1,7 @@
+(* the desk catch-all — a real 404 inside the admin *)
+let () = Head.title "Not found — Desk"
+let view =
+  <main class="desk-wrap">
+    <h1>No such page</h1>
+    <p><a href="/">← back to the article list</a></p>
+  </main>

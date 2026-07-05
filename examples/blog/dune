@@ -1,0 +1,173 @@
+; The Burrow Post — the content/publication archetype (see CONCEPT.md). TWO apps in one workspace-member
+; example: `press` (the public magazine, SSR + a tiny hydration bundle) and `desk` (the author's admin,
+; behind a login). A real standalone `fennec new` project would call these apps `main`/`admin`; here they
+; are themed so their libraries don't collide with the other examples sharing this one workspace.
+;
+; The shape is exactly what `fennec new` + `fennec add app` produce: web/ holds the isomorphic tree, the
+; data layer is the root `store/` (the Article collection, shared client+server) — plus the dual-compile
+; `_client` plumbing folded into this file as a PHANTOM block (no source under _client; outputs land in
+; _build). Add a page/component/method → drop a file; the globs pick it up.
+(dirs :standard _client)
+
+; ---- the served web root: the shared public/ tree + every app's staged bundle (press + desk) + any
+; handler bundles. Both served trees are always merged, so adding an app or a handler needs no edit here.
+(rule
+ (targets (dir webroot))
+ (deps
+  (source_tree public)
+  (glob_files_rec _client/apps/run/served/*)
+  (glob_files_rec _client/handlers/run/served/*))
+ (action
+  (run %{bin:fennec} build -o webroot --public public
+   --public _client/apps/run/served --public _client/handlers/run/served)))
+
+; ---- prod embed (release bakes the web root into assets.ml; dev = an empty stub read from disk) ----
+(rule
+ (target assets.ml)
+ (enabled_if (= %{profile} release))
+ (deps webroot)
+ (action (run %{bin:fennec} build -o webroot --embed assets.ml)))
+(rule
+ (target assets.ml)
+ (enabled_if (<> %{profile} release))
+ (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
+
+(alias (name all) (deps webroot))
+(alias (name default) (deps webroot))
+(alias (name dev) (deps server.bc webroot))
+
+; the two apps (press_app, desk_app) + the shared web libs + the data layer (paper_store). The DB comes
+; from fennec.pulse.app (the ambient data facade); accounts is in fennec for the desk login.
+(executable
+ (name server)
+ (modes byte exe)
+ (modules server assets)
+ (preprocess (pps fennec.fur.ppx))
+ (libraries
+  fennec fennec.fur fennec.fur.server fennec.pulse.app fennec.pulse.sift
+  press_app desk_app
+  paper_components paper_documents paper_styles paper_methods paper_handlers paper_store))
+
+(executable
+ (name console)
+ (modes byte)
+ (modules console)
+ (link_flags (-linkall))
+ (libraries
+  fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app fennec.pulse.sift
+  press_app desk_app
+  paper_components paper_documents paper_styles paper_methods paper_handlers paper_store))
+
+; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks.
+(env
+ (fastdev
+  (ocamlc_flags (:standard \ -g))
+  (js_of_ocaml
+   (compilation_mode separate)
+   (flags (:standard \ --source-map-inline --source-map --sourcemap)))))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED dual-compile plumbing — do not edit. The SECOND, browser-side compile of web/ (js_of_ocaml):
+; each part is mirrored with -data-client (server-only Data fetchers stripped) and the per-app bundles are
+; staged into the served web root. PHANTOM subdirs of `_client` (no source in the tree). The parts mirror
+; the web/ folders — apps · components · documents · handlers · methods · styles.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+(subdir _client
+
+ (subdir components
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/blog/web/components))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/components . examples/blog/web/components))))
+  (subdir run
+   (library (name paper_components_client) (wrapped false)
+    (libraries fennec.fur fennec.fur.html fennec.fur.form paper_store paper_methods_client)
+    (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir documents
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/blog/web/documents))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/documents . examples/blog/web/documents))))
+  (subdir run
+   (library (name paper_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir apps
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/blog/web/apps))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen app-bundles %{project_root}/examples/blog/web/apps . examples/blog/web))))
+  (subdir press_client
+   (include_subdirs qualified)
+   (copy_files# (files %{project_root}/examples/blog/web/apps/press/*.mlx))
+   (library (name press_app_client)
+    (libraries fennec.fur fennec.fur.html paper_components_client paper_documents_client paper_store)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
+  (subdir desk_client
+   (include_subdirs qualified)
+   (copy_files# (files %{project_root}/examples/blog/web/apps/desk/*.mlx))
+   (library (name desk_app_client)
+    (libraries fennec.fur fennec.fur.html paper_components_client paper_documents_client paper_store)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
+  (subdir run
+   (dynamic_include ../gen/dune.inc)
+   (rule
+    (deps (glob_files_rec *.bc.js) (glob_files_rec *.css) (glob_files_rec *.vendor.js))
+    (targets (dir served))
+    (action (run %{bin:fennec} build --stage _apps -o served)))))
+
+ (subdir methods
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/blog/web/methods))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/methods . examples/blog/web/methods))))
+  (subdir run
+   (library (name paper_methods_client) (wrapped false)
+    (libraries fennec.fur fennec.pulse.method fennec.pulse.sift paper_store)
+    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir handlers
+  (subdir gen
+   (rule
+    (deps (glob_files_rec %{project_root}/examples/blog/web/handlers/*.mlx))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen handler-bundles %{project_root}/examples/blog/web/handlers . paper_handlers_client))))
+  (subdir mirror
+   (subdir gen
+    (rule
+     (deps (source_tree %{project_root}/examples/blog/web/handlers))
+     (target dune.inc)
+     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/handlers . examples/blog/web/handlers))))
+   (subdir run
+    (library (name paper_handlers_client)
+     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift paper_components paper_store)
+     (preprocess (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+    (dynamic_include ../gen/dune.inc)))
+  (subdir run
+   (dynamic_include ../gen/dune.inc)
+   (rule
+    (deps (glob_files_rec *.bc.js))
+    (targets (dir served))
+    (action (run %{bin:fennec} build --stage _handlers -o served)))))
+
+ (subdir styles
+  (library (name paper_styles) (modules paper_styles))
+  (rule
+   (target paper_styles.ml)
+   (deps
+    (glob_files_rec %{project_root}/examples/blog/web/components/*.mlx)
+    %{project_root}/examples/blog/web/apps/press/styles/theme.css)
+   (action
+    (run %{bin:fennec} style-extract paper_styles.ml --tokens
+     %{project_root}/examples/blog/web/apps/press/styles/theme.css
+     %{project_root}/examples/blog/web/components)))))
