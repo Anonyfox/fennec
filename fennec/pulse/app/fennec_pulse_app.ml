@@ -47,13 +47,22 @@ let upsert def ?multi ~where m = T.upsert (collection def) ?multi ~where m
 let remove def ~where = T.remove (collection def) ~where
 
 (* ONE publish call: the live DDP publication AND the SSR seed, both keyed by the collection's name.
-   [~where] (params → typed clauses) filters; default publishes the whole collection. *)
-let publish ?(where = fun _ -> []) (def : 'a Def.t) =
+   [~where] maps the connection's identity ([~user_id], Meteor's [this.userId]) + the subscription
+   [params] to typed clauses — so a publication can be AUTHORIZED (return more rows to an authed admin,
+   the published-only subset to anonymous). The default publishes the whole collection to everyone.
+
+   The two sides differ ON PURPOSE by identity: the LIVE cursor scopes by the CONNECTION's real
+   [pub.user_id]; the SSR seed runs as [~user_id:None] (anonymous), so a userId-scoped row is NEVER
+   embedded in the cacheable first-paint HTML — personalized data fills in client-side once the socket
+   authenticates. (For a non-personalized [~where] the two are identical, so ordinary publications are
+   unchanged and SSR-populated as before.) *)
+let publish ?(where = fun ~user_id:_ _ -> []) (def : 'a Def.t) =
   let name = Def.name def in
   let h = collection def in
-  R.publish name (fun (pub : R.publication) -> R.Cursor (T.cursor h ~where:(where pub.params) ()));
+  R.publish name (fun (pub : R.publication) ->
+      R.Cursor (T.cursor h ~where:(where ~user_id:pub.user_id pub.params) ()));
   Ddp_client.publish ~name (fun params ->
-      let selector = Filter.to_bson (Filter.all (where params)) in
+      let selector = Filter.to_bson (Filter.all (where ~user_id:None params)) in
       [ (name, R.Collection.fetch (R.Collection.find ~selector (T.collection h) ())) ])
 
 (* register a typed method handler (the one client write path) *)

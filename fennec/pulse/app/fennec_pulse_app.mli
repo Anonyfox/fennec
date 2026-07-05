@@ -66,9 +66,16 @@ val remove : 'a Def.t -> where:Filter.t list -> int
 (** {1 Publications and methods} *)
 
 (** [publish ?where def] registers, in ONE call, both the live DDP publication (the server→client
-    cursor) AND the flicker-free SSR seed, keyed by the collection's name. [?where] maps the
-    subscription params to typed clauses (read as AND); the default publishes the whole collection. *)
-val publish : ?where:(Bson.t list -> Filter.t list) -> 'a Def.t -> unit
+    cursor) AND the flicker-free SSR seed, keyed by the collection's name. [?where] maps the connection's
+    identity ([~user_id], Meteor's [this.userId]) and the subscription [params] to typed clauses (read as
+    AND) — so a publication can be AUTHORIZED: return the full set to an authed admin, a subset to
+    anonymous. The default publishes the whole collection to everyone.
+
+    Identity differs by design between the two sides: the LIVE cursor uses the connection's real
+    [user_id]; the SSR seed runs as [~user_id:None] (anonymous), so a userId-scoped row is never embedded
+    in the cacheable first-paint HTML — personalized/authed data fills in client-side once the socket
+    authenticates. A non-personalized [~where] (ignoring [~user_id]) behaves identically on both sides. *)
+val publish : ?where:(user_id:string option -> Bson.t list -> Filter.t list) -> 'a Def.t -> unit
 
 (** Register a typed method handler — the single client write path. The handler shares the method's
     declarations with the client stub, so a renamed field/method is a compile error in every file. *)
