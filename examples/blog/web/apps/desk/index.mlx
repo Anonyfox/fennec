@@ -1,7 +1,18 @@
-(* the desk home — the article list (drafts first). The live list arrives with L3; L0 proves the shell. *)
-let () = Head.title "Desk — The Burrow Post"
+(* the desk home — the article list, drafts first. Server-rendered from the collection (admin sees drafts).
+   Each row carries its own publish/unpublish/delete forms + an edit link. *)
+let () = Head.title "Articles · Desk"
+
+let articles =
+  Data.model_local Article.list_codec "desk-list" ~fallback:[]
+    (Data.Server_only.fn (fun () -> Queries.all ()))
+
 let view =
   <main class="desk-wrap">
-    <h1>Articles</h1>
-    <p class="desk-empty">The newsroom is quiet. <a href="/new">Write the first dispatch →</a></p>
+    <div class="desk-head">
+      <h1>Articles</h1>
+      <a class="desk-new" href="/new">＋ Write</a>
+    </div>
+    {match Data.value articles with
+     | [] -> <p class="desk-empty">The newsroom is quiet. <a href="/new">Write the first dispatch →</a></p>
+     | items -> <div class="desk-list">{each items (fun (a : Article.t) -> <Article_row key=a.slug article=a />)}</div>}
   </main>

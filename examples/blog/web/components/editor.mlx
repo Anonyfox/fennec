@@ -1,0 +1,59 @@
+(* the article editor — a server-rendered <form> that POSTs to /save, ENHANCED with a live Markdown
+   preview: the body textarea drives a signal, and the preview re-renders as you type through the SAME
+   paper_md that renders the published article, so what you see is what ships. Both /new and /edit use it;
+   on edit the fields are pre-filled and a hidden [slug] ties the POST to the article (slug-forever). The
+   form works with JS off (it is a real POST) — the island only adds the preview. *)
+[%%style {scss|
+.editor { display: flex; flex-direction: column; gap: 1rem }
+.ed-label { display: block; font-family: var(--font-ui); font-size: .82rem; color: #52606d; font-weight: 600 }
+.ed-hint { font-weight: 400; color: #9aa5b1 }
+.ed-input { display: block; width: 100%; margin-top: .3rem; font: inherit; padding: .5rem .6rem; border: 1px solid #cbd2d9; border-radius: 7px; background: #fff }
+.ed-title { font-size: 1.15rem; font-weight: 600 }
+.ed-split { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start }
+.ed-body { display: block; width: 100%; margin-top: .3rem; min-height: 22rem; font: .95rem ui-monospace, Menlo, monospace; padding: .6rem .7rem; border: 1px solid #cbd2d9; border-radius: 7px; resize: vertical }
+.ed-preview { border: 1px solid #e4e7eb; border-radius: 7px; padding: .3rem 1rem 1rem; background: #fff; max-height: 30rem; overflow-y: auto }
+.ed-preview-tag { font-family: var(--font-ui); font-size: .68rem; text-transform: uppercase; letter-spacing: .1em; color: #9aa5b1; margin: .6rem 0 }
+.ed-footer { display: flex; align-items: center; justify-content: space-between; border-top: 1px solid #e4e7eb; padding-top: 1rem }
+.ed-check { font-family: var(--font-ui); font-size: .9rem; color: #3e4c59; display: flex; gap: .45rem; align-items: center }
+.ed-buttons { display: flex; gap: .75rem; align-items: center }
+.ed-cancel { font-family: var(--font-ui); color: #7b8794; text-decoration: none }
+.ed-save { font: inherit; font-weight: 600; padding: .5rem 1.4rem; border: 0; border-radius: 7px; background: var(--brand); color: #fff; cursor: pointer }
+@media (max-width: 40rem) { .ed-split { grid-template-columns: 1fr } }
+|scss}]
+
+let make ~(article : Article.t) () =
+  let body = signal article.body in
+  <form class="editor" method="post" action="/save">
+    <input type="hidden" name="slug" value=article.slug />
+    <label class="ed-label">Title
+      <input class="ed-input ed-title" type="text" name="title" value=article.title required=true
+             placeholder="A dispatch needs a headline" />
+    </label>
+    <label class="ed-label">Tags <span class="ed-hint">(comma-separated)</span>
+      <input class="ed-input" type="text" name="tags" value=(String.concat ", " article.tags)
+             placeholder="engineering, field" />
+    </label>
+    <div class="ed-split">
+      <label class="ed-label">Body <span class="ed-hint">(Markdown)</span>
+        <textarea class="ed-body" name="body" onInput=(set body (target_value ()))>{article.body}</textarea>
+      </label>
+      <div class="ed-preview">
+        <div class="ed-preview-tag">Live preview</div>
+        <div class="prose">{Fur.raw (Markdown.to_html !body)}</div>
+      </div>
+    </div>
+    <div class="ed-footer">
+      <label class="ed-check"><input type="checkbox" name="draft" value="true" checked=article.draft /> Keep as draft</label>
+      <div class="ed-buttons">
+        <a class="ed-cancel" href="/">Cancel</a>
+        <button class="ed-save" type="submit">Save</button>
+      </div>
+    </div>
+  </form>
+
+let%test "editor pre-fills the title + body and posts to /save" =
+  let a = { Article.id = ""; slug = "s"; title = "Draft Title"; body = "# Hi"; tags = [ "field" ]; author = "vera";
+            hero = ""; published_at = ""; draft = true } in
+  let html = Fur.to_html (make ~article:a () ()) in
+  let has = Fennec_hunt_unit.str_contains html in
+  has {|action="/save"|} && has {|value="Draft Title"|} && has "# Hi"

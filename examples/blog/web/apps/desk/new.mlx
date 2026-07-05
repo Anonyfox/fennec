@@ -1,0 +1,11 @@
+(* /new — a blank editor. New articles start as drafts (draft = true); publishing is unchecking the box. *)
+let () = Head.title "Write · Desk"
+
+let blank : Article.t =
+  { Article.id = ""; slug = ""; title = ""; body = ""; tags = []; author = "vera"; hero = ""; published_at = ""; draft = true }
+
+let view =
+  <main class="desk-wrap">
+    <h1 class="ed-h1">New dispatch</h1>
+    <Editor article=blank />
+  </main>

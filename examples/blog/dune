@@ -119,6 +119,7 @@
   (subdir desk_client
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/blog/web/apps/desk/*.mlx))
+   (subdir edit (copy_files# (files %{project_root}/examples/blog/web/apps/desk/edit/*.mlx)))
    (library (name desk_app_client)
     (libraries fennec.fur fennec.fur.html paper_components_client paper_documents_client paper_store)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))

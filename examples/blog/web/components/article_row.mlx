@@ -1,0 +1,42 @@
+(* one row in the desk's article list — title (→ edit), a status chip, date + author, and the one-click
+   publish/unpublish/delete forms (real POSTs to the admin write routes). No JS needed. *)
+[%%style {scss|
+.row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid #e4e7eb }
+.row-title { font-family: var(--font-display); font-size: 1.15rem; color: #1f2933; text-decoration: none }
+.row-title:hover { color: var(--brand) }
+.row-meta { display: flex; gap: .6rem; align-items: center; margin-top: .2rem; font-family: var(--font-ui); font-size: .78rem; color: #7b8794 }
+.chip { font-size: .68rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; padding: .1rem .45rem; border-radius: 4px }
+.chip-draft { background: #fdf0d5; color: #b45309 }
+.chip-live { background: #def7ec; color: #14794a }
+.row-actions { display: flex; gap: .4rem; align-items: center }
+.row-actions form { margin: 0 }
+.act { font-family: var(--font-ui); font-size: .8rem; text-decoration: none; color: #52606d; background: #eef1f4; border: 0; border-radius: 5px; padding: .3rem .6rem; cursor: pointer }
+.act:hover { background: #e1e6ea }
+.act-pub { background: var(--brand); color: #fff }
+.act-del:hover { background: #fbe2e2; color: #c0392b }
+|scss}]
+
+let make ~(article : Article.t) () =
+  <div class="row">
+    <div class="row-main">
+      <a class="row-title" href={"/edit/" ^ article.slug}>{if article.title = "" then "(untitled)" else article.title}</a>
+      <div class="row-meta">
+        {if article.draft then <span class="chip chip-draft">Draft</span> else <span class="chip chip-live">Published</span>}
+        <span class="row-date">{if article.published_at = "" then "unpublished" else Dates.human article.published_at}</span>
+        <span class="row-author">{Writers.name article.author}</span>
+      </div>
+    </div>
+    <div class="row-actions">
+      {if article.draft
+       then <form method="post" action={"/publish/" ^ article.slug}><button class="act act-pub" type="submit">Publish</button></form>
+       else <form method="post" action={"/unpublish/" ^ article.slug}><button class="act" type="submit">Unpublish</button></form>}
+      <form method="post" action={"/delete/" ^ article.slug}><button class="act act-del" type="submit">Delete</button></form>
+    </div>
+  </div>
+
+let%test "an article row shows a status chip and links to its editor" =
+  let a = { Article.id = ""; slug = "hello"; title = "Hello"; body = "b"; tags = []; author = "vera"; hero = "";
+            published_at = ""; draft = true } in
+  let html = Fur.to_html (make ~article:a () ()) in
+  Fennec_hunt_unit.str_contains html {|href="/edit/hello"|} && Fennec_hunt_unit.str_contains html "Draft"
+  && Fennec_hunt_unit.str_contains html {|action="/publish/hello"|}
