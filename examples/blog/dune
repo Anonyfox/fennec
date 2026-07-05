@@ -82,7 +82,7 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/components . examples/blog/web/components))))
   (subdir run
    (library (name paper_components_client) (wrapped false)
-    (libraries fennec.fur fennec.fur.html fennec.fur.form paper_store paper_collections paper_methods_client paper_md)
+    (libraries fennec.fur fennec.fur.html fennec.fur.form paper_store paper_collections paper_methods_client paper_md fennec.pulse.live.client)
     (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -138,8 +138,10 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/methods . examples/blog/web/methods))))
   (subdir run
+   ; the mirror: the ~server bodies (with their Unix helpers) are stripped, so it links neither unix nor
+   ; fennec.pulse.live — but the surviving Rpc.method_ decl needs fennec.pulse.live.client + the codecs.
    (library (name paper_methods_client) (wrapped false)
-    (libraries fennec.fur fennec.pulse.method fennec.pulse.sift paper_store paper_collections)
+    (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec-mongo.bson paper_store paper_collections)
     (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 

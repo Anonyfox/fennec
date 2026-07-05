@@ -1,5 +1,6 @@
-(* one row in the desk's article list — title (→ edit), a status chip, date + author, and the one-click
-   publish/unpublish/delete forms (real POSTs to the admin write routes). No JS needed. *)
+(* one row in the desk's article list — title (→ edit), a status chip, date + author, and one-click
+   publish/unpublish/delete. Each button calls an AUTHORIZED method over DDP (guarded on the signed-in
+   author); the live publication then pushes the change and the list re-renders itself. *)
 [%%style {scss|
 .row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .8rem 0; border-bottom: 1px solid #e4e7eb }
 .row-title { font-family: var(--font-display); font-size: 1.15rem; color: #1f2933; text-decoration: none }
@@ -28,9 +29,9 @@ let make ~(article : Article.t) () =
     </div>
     <div class="row-actions">
       {if article.draft
-       then <form method="post" action={"/publish/" ^ article.slug}><button class="act act-pub" type="submit">Publish</button></form>
-       else <form method="post" action={"/unpublish/" ^ article.slug}><button class="act" type="submit">Unpublish</button></form>}
-      <form method="post" action={"/delete/" ^ article.slug}><button class="act act-del" type="submit">Delete</button></form>
+       then <button class="act act-pub" onClick=(ignore (Pulse.call Set_draft.set_draft (article.slug, false)))>Publish</button>
+       else <button class="act" onClick=(ignore (Pulse.call Set_draft.set_draft (article.slug, true)))>Unpublish</button>}
+      <button class="act act-del" onClick=(ignore (Pulse.call Delete_article.delete_article article.slug))>Delete</button>
     </div>
   </div>
 
@@ -39,4 +40,4 @@ let%test "an article row shows a status chip and links to its editor" =
             published_at = ""; draft = true } in
   let html = Fur.to_html (make ~article:a () ()) in
   Fennec_hunt_unit.str_contains html {|href="/edit/hello"|} && Fennec_hunt_unit.str_contains html "Draft"
-  && Fennec_hunt_unit.str_contains html {|action="/publish/hello"|}
+  && Fennec_hunt_unit.str_contains html "Publish"

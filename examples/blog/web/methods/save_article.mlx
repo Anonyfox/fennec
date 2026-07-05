@@ -1,0 +1,53 @@
+(* save_article — the desk's write AUTHORITY. Create (empty slug) or update (the slug carries the
+   article's permanent key) an article, and return the permanent slug so the caller can route to the post.
+   Runs server-side ONLY: the [let%authorize] guard requires a signed-in author (Rpc.user_id inv), so an
+   anonymous DDP socket can never write — the client's Pulse.call is authenticated by the session cookie.
+
+   The Unix + slug helpers are LOCAL to the handler on purpose: the -data-client mirror strips the whole
+   ~server body, so they (and the Unix dependency) never reach the browser bundle. *)
+let save_article (d : Draft.t) : string =
+  let now_stamp () =
+    let tm = Unix.gmtime (Unix.gettimeofday ()) in
+    Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d" (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1)
+      tm.Unix.tm_mday tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
+  in
+  (* SLUG-FOREVER: derive once from the title; an edit keeps its existing slug, never regenerates. *)
+  let slugify (title : string) =
+    let parts = ref [] and cur = Buffer.create 16 in
+    String.iter
+      (fun c ->
+        let c = Char.lowercase_ascii c in
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') then Buffer.add_char cur c
+        else if Buffer.length cur > 0 then (parts := Buffer.contents cur :: !parts; Buffer.clear cur))
+      title;
+    if Buffer.length cur > 0 then parts := Buffer.contents cur :: !parts;
+    match String.concat "-" (List.rev !parts) with "" -> "untitled" | s -> s
+  in
+  let existing =
+    if d.slug = "" then None else List.find_opt (fun (x : Article.t) -> x.slug = d.slug) (Article.all ())
+  in
+  let published_at =
+    if d.draft then ""
+    else match existing with Some (p : Article.t) when p.published_at <> "" -> p.published_at | _ -> now_stamp ()
+  in
+  match existing with
+  | Some (p : Article.t) ->
+    (* edit: keep the permanent slug, _id, author and hero; only the typed fields change *)
+    ignore (Article.save { p with title = d.title; body = d.body; tags = d.tags; draft = d.draft; published_at });
+    p.slug
+  | None ->
+    let base = slugify d.title in
+    let taken s = List.exists (fun (x : Article.t) -> x.slug = s) (Article.all ()) in
+    let rec uniq n =
+      let c = if n = 1 then base else Printf.sprintf "%s-%d" base n in
+      if taken c then uniq (n + 1) else c
+    in
+    let slug = uniq 1 in
+    ignore
+      (Article.create
+         { Article.id = ""; slug; title = d.title; body = d.body; tags = d.tags; author = "vera"; hero = "";
+           published_at; draft = d.draft });
+    slug
+
+let%authorize save_article inv (_ : Draft.t) =
+  if Rpc.user_id inv = None then Rpc.forbidden ~reason:"sign in to publish" ()

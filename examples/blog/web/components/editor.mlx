@@ -1,8 +1,10 @@
-(* the article editor — a server-rendered <form> that POSTs to /save, ENHANCED with a live Markdown
-   preview: the body textarea drives a signal, and the preview re-renders as you type through the SAME
-   paper_md that renders the published article, so what you see is what ships. Both /new and /edit use it;
-   on edit the fields are pre-filled and a hidden [slug] ties the POST to the article (slug-forever). The
-   form works with JS off (it is a real POST) — the island only adds the preview. *)
+(* the article editor — a CLIENT component with a live Markdown preview. "Save" calls the authorized
+   [save_article] method over DDP (Meteor's Meteor.call); the method's [let%authorize] guard requires the
+   signed-in author, so the desk's authenticated socket writes and an anonymous one can't. On success the
+   live publication pushes the change to every open list, and we route back to the desk. Both /new and /edit
+   mount this; on edit the fields are pre-filled and the hidden slug ties the save to the article
+   (slug-forever). The inputs are uncontrolled (the browser owns the text; a signal mirrors it for the call
+   and drives the preview), so typing never fights the cursor. *)
 [%%style {scss|
 .editor { display: flex; flex-direction: column; gap: 1rem }
 .ed-label { display: block; font-family: var(--font-ui); font-size: .82rem; color: #52606d; font-weight: 600 }
@@ -22,20 +24,31 @@
 |scss}]
 
 let make ~(article : Article.t) () =
+  let title = signal article.title in
+  let tags = signal (String.concat ", " article.tags) in
   let body = signal article.body in
-  <form class="editor" method="post" action="/save">
-    <input type="hidden" name="slug" value=article.slug />
+  let draft = signal article.draft in
+  let save () =
+    let tag_list =
+      !tags |> String.split_on_char ',' |> List.map String.trim |> List.filter (fun t -> t <> "")
+    in
+    ignore
+      (Pulse.call Save_article.save_article
+         { Draft.slug = article.slug; title = !title; body = !body; tags = tag_list; draft = !draft });
+    navigate "/"
+  in
+  <div class="editor">
     <label class="ed-label">Title
-      <input class="ed-input ed-title" type="text" name="title" value=article.title required=true
-             placeholder="A dispatch needs a headline" />
+      <input class="ed-input ed-title" type="text" value=article.title required=true
+             placeholder="A dispatch needs a headline" onInput=(set title (target_value ())) />
     </label>
     <label class="ed-label">Tags <span class="ed-hint">(comma-separated)</span>
-      <input class="ed-input" type="text" name="tags" value=(String.concat ", " article.tags)
-             placeholder="engineering, field" />
+      <input class="ed-input" type="text" value=(String.concat ", " article.tags)
+             placeholder="engineering, field" onInput=(set tags (target_value ())) />
     </label>
     <div class="ed-split">
       <label class="ed-label">Body <span class="ed-hint">(Markdown)</span>
-        <textarea class="ed-body" name="body" onInput=(set body (target_value ()))>{article.body}</textarea>
+        <textarea class="ed-body" onInput=(set body (target_value ()))>{article.body}</textarea>
       </label>
       <div class="ed-preview">
         <div class="ed-preview-tag">Live preview</div>
@@ -43,17 +56,17 @@ let make ~(article : Article.t) () =
       </div>
     </div>
     <div class="ed-footer">
-      <label class="ed-check"><input type="checkbox" name="draft" value="true" checked=article.draft /> Keep as draft</label>
+      <label class="ed-check"><input type="checkbox" checked=article.draft onInput=(set draft (target_checked ())) /> Keep as draft</label>
       <div class="ed-buttons">
         <a class="ed-cancel" href="/">Cancel</a>
-        <button class="ed-save" type="submit">Save</button>
+        <button class="ed-save" type="button" onClick=(save ())>Save</button>
       </div>
     </div>
-  </form>
+  </div>
 
-let%test "editor pre-fills the title + body and posts to /save" =
+let%test "editor pre-fills the title + body and renders the live preview" =
   let a = { Article.id = ""; slug = "s"; title = "Draft Title"; body = "# Hi"; tags = [ "field" ]; author = "vera";
             hero = ""; published_at = ""; draft = true } in
   let html = Fur.to_html (make ~article:a () ()) in
   let has = Fennec_hunt_unit.str_contains html in
-  has {|action="/save"|} && has {|value="Draft Title"|} && has "# Hi"
+  has {|value="Draft Title"|} && has "# Hi" && has "Live preview"
