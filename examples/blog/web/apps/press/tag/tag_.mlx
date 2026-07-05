@@ -1,14 +1,16 @@
-(* file tag/tag_.mlx → route /tag/:tag. Every published article carrying [tag], newest first (drafts
-   filtered by the same published funnel). An unknown tag simply shows an empty listing. *)
-let posts =
-  Data.model_local Article.list_codec "tag" ~fallback:[]
-    (Data.Server_only.fn (fun () -> Queries.by_tag tag))
+(* file tag/tag_.mlx → route /tag/:tag. Published articles carrying [tag] (an array-membership query),
+   newest first, live. An unknown tag → an empty listing. *)
+open Article
 
 let view =
   let () = Head.title (Printf.sprintf "#%s — The Burrow Post" tag) in
+  (* [tags] is an array field; rather than an array-membership selector, take the live published set and
+     filter by tag in OCaml — the reactive signal keeps it live all the same. *)
+  let posts = find ~where:[%q draft = false] ~sort:[%sort published_at desc] () in
+  let items = List.filter (fun (a : Article.t) -> List.mem tag a.tags) (Array.to_list !posts) in
   <main class="wrap">
     <h1 class="listing-title">{"#" ^ tag}</h1>
-    {match Data.value posts with
+    {match items with
      | [] -> <p class="feed-empty">{"Nothing filed under #" ^ tag ^ " yet."}</p>
      | items -> <>{each items (fun (a : Article.t) -> <Article_card key=a.slug article=a />)}</>}
   </main>

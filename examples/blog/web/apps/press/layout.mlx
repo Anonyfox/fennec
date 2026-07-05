@@ -1,6 +1,10 @@
-(* the public shell around every page: the masthead, the routed outlet, a footer. The masthead's nav
-   uses TYPED in-app paths (p "/…") — router-managed, compile-checked. *)
+(* the public shell. It opens the ONE page connection and subscribes to the "articles" publication for the
+   app's lifetime; the pages then read it with `find [%q …]` — SSR-populated for the first paint, then live
+   over the socket (a freshly published article appears without a refresh). *)
+let () = Pulse.connect ~path:"/ddp" ()
+
 let view =
+  let _ready = Pulse.subscribe ~name:"articles" () in
   <div id="app-root">
     <Masthead />
     <div class="outlet">{outlet ()}</div>

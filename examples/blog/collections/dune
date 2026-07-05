@@ -1,0 +1,12 @@
+; collections/ — the app's data ground truth, one collection per file (a peer of web/). Every collection
+; is declared the SAME way ([@@deriving collection]); it is isomorphic — the SAME lib links into the server
+; AND every jsoo bundle, so a page reads it live (open Article; find [%q …]) with SSR-populated hydration.
+; (include_subdirs unqualified) folds any nested folders into this one flat-namespace lib.
+(include_subdirs unqualified)
+
+(library
+ (name paper_collections)
+ (wrapped false)
+ (libraries
+  fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson)
+ (preprocess (pps fennec.pulse.sift.ppx)))

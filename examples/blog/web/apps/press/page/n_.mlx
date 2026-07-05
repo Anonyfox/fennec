@@ -1,10 +1,13 @@
-(* file page/n_.mlx → route /page/:n. [n] is auto-bound from the filename (a string). Page 2+ of the feed;
-   page 1 lives at "/". Same Feed body as the front page, a different slice. *)
+(* file page/n_.mlx → route /page/:n. Page 2+ of the live feed; page 1 lives at "/". A skip/limit slice of
+   the same reactive query. *)
+open Article
+
 let page_num = try max 1 (int_of_string n) with _ -> 1
 let () = Head.title (Printf.sprintf "Page %d — The Burrow Post" page_num)
 
-let posts =
-  Data.model_local Article.list_codec "feed" ~fallback:[]
-    (Data.Server_only.fn (fun () -> Queries.page_slice ~n:page_num ~size:Article.page_size))
-
-let view = <main class="wrap"><Feed page=page_num items=(Data.value posts) /></main>
+let view =
+  let posts =
+    find ~where:[%q draft = false] ~sort:[%sort published_at desc]
+      ~skip:((page_num - 1) * page_size) ~limit:(page_size + 1) ()
+  in
+  <main class="wrap"><Feed page=page_num items=(Array.to_list !posts) /></main>

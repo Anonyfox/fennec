@@ -5,7 +5,7 @@
 
 (library
  (name desk_app)
- (libraries fennec.fur fennec.fur.html paper_components paper_documents paper_store fennec.pulse.app)
+ (libraries fennec.fur fennec.fur.html paper_components paper_documents paper_store paper_collections fennec.pulse.app fennec.pulse.live.client)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))
 

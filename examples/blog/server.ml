@@ -13,6 +13,10 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
+(* the ONE realtime channel: a DDP websocket at /ddp. The press pages subscribe to the "articles"
+   publication and read it live (SSR-populated for the first paint, then live over the socket). *)
+let realtime_ddp = Pulse.serve_ddp ~path:"/ddp" ()
+
 (* ── syndication: a hand-built RSS 2.0 feed at /feed.xml (≈30 lines, no dep) ─────────────────────────
    Absolute URLs (built from the request host, so it is correct behind any domain), RFC-822 dates, the
    right Content-Type, and a short cache window. The SAME published funnel the pages use — drafts never
@@ -62,6 +66,7 @@ let feed_xml c =
 let web =
   Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
   |> Paw.pipe common
+  |> Paw.use realtime_ddp
   |> Paw.get "/feed.xml" feed_xml
   |> Paw.app (Fur_ssr.handler ~styles:Paper_styles.css ~mounts:[ Press_app.Routes.mount ])
 
@@ -158,9 +163,13 @@ let admin =
   |> Paw.app (Fur_ssr.handler ~styles:Paper_styles.css ~mounts:[ Desk_app.Routes.mount ])
   |> Paw.use_matched (Paw.Basic_auth.make ~username:"vera" ~password:"correct-horse" ~realm:"The Burrow Post Desk" ())
 
-(* seed a living magazine on first boot (seed-if-empty; the dev DB is durable, so this runs once) *)
+(* seed a living magazine on first boot (seed-if-empty; the dev DB is durable, so this runs once) + PUBLISH
+   the articles for the live press. The publication's server-side [~where] drops drafts REGARDLESS of any
+   client-supplied params, so a draft can NEVER cross the wire — the drafts-never-leak boundary, enforced
+   here rather than trusted to each page. It wires both the live DDP cursor AND the flicker-free SSR seed. *)
 let setup () =
   if Pulse.all Article.collection = [] then
-    List.iter (fun a -> ignore (Pulse.insert Article.collection a)) Seed.articles
+    List.iter (fun a -> ignore (Pulse.insert Article.collection a)) Seed.articles;
+  Pulse.publish Article.collection ~where:(fun _params -> Article.([%q draft = false]))
 
 let () = Fennec.serve ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ web; admin ]

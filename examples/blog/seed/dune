@@ -4,4 +4,4 @@
 (library
  (name paper_seed)
  (wrapped false)
- (libraries paper_store))
+ (libraries paper_store paper_collections))

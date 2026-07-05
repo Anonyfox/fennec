@@ -7,6 +7,6 @@
 (library
  (name paper_methods)
  (wrapped false)
- (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client paper_store)
+ (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client paper_store paper_collections)
  (preprocess (pps fennec.fur.ppx -method))
  (flags (:standard -w -a -open Fur)))

@@ -1,11 +1,12 @@
-(* the front page — "/", page 1 of the feed. The SSR fetcher queries the articles collection server-side
-   (Queries is server-only; the fur ppx strips this fetcher body from the browser bundle) and seeds the
-   page-1 slice; the client hydrates from that seed with no round-trip. *)
+(* the front page — "/", page 1 of the feed. `find` over the live articles collection: SSR-populated from
+   the publication seed (so the HTML carries the articles — crawlers see them), then live in the browser.
+   The publication already excludes drafts server-side; the [draft = false] clause here is belt-and-braces
+   + intent. *)
+open Article
+
 let () = Head.title "The Burrow Post — news from under the sand"
 let () = Head.description "A desert magazine: dispatches from the dunes, burrow engineering deep-dives, and interviews with the local foxes."
 
-let posts =
-  Data.model_local Article.list_codec "feed" ~fallback:[]
-    (Data.Server_only.fn (fun () -> Queries.page_slice ~n:1 ~size:Article.page_size))
-
-let view = <main class="wrap"><Feed page=1 items=(Data.value posts) /></main>
+let view =
+  let posts = find ~where:[%q draft = false] ~sort:[%sort published_at desc] ~limit:(page_size + 1) () in
+  <main class="wrap"><Feed page=1 items=(Array.to_list !posts) /></main>
