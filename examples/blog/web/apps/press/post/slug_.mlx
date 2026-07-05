@@ -1,0 +1,21 @@
+(* file post/slug_.mlx → route /post/:slug. Fetches the ONE published article for that slug (drafts are
+   invisible — Queries.by_slug funnels through published). An unknown OR draft slug fetches None, so the
+   view calls [not_found ()] → the SSR driver returns a real 404 (not a soft-200). Head + not_found live in
+   the view (the render pass that has the fetched data), not in setup (which runs before the fetch). *)
+let post =
+  Data.model_local Article.opt_codec "post" ~fallback:None
+    (Data.Server_only.fn (fun () -> Queries.by_slug slug))
+
+let view =
+  match Data.value post with
+  | Some (a : Article.t) ->
+    let () = Head.title (a.title ^ " — The Burrow Post") in
+    let () = Head.description (Markdown.excerpt ~words:30 a.body) in
+    <main class="wrap"><Article_full article=a /></main>
+  | None ->
+    let () = not_found () in
+    let () = Head.title "Not found — The Burrow Post" in
+    <main class="wrap notfound">
+      <h1>No such dispatch</h1>
+      <p>We looked under every rock and couldn't find it. <a href="/">Back to the front page</a>.</p>
+    </main>

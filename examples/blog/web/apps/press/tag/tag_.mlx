@@ -1,0 +1,14 @@
+(* file tag/tag_.mlx → route /tag/:tag. Every published article carrying [tag], newest first (drafts
+   filtered by the same published funnel). An unknown tag simply shows an empty listing. *)
+let posts =
+  Data.model_local Article.list_codec "tag" ~fallback:[]
+    (Data.Server_only.fn (fun () -> Queries.by_tag tag))
+
+let view =
+  let () = Head.title (Printf.sprintf "#%s — The Burrow Post" tag) in
+  <main class="wrap">
+    <h1 class="listing-title">{"#" ^ tag}</h1>
+    {match Data.value posts with
+     | [] -> <p class="feed-empty">{"Nothing filed under #" ^ tag ^ " yet."}</p>
+     | items -> <>{each items (fun (a : Article.t) -> <Article_card key=a.slug article=a />)}</>}
+  </main>

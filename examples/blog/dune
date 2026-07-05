@@ -106,6 +106,12 @@
   (subdir press_client
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/blog/web/apps/press/*.mlx))
+   ; nested route folders each mirror their own .mlx (queries.ml is a .ml, so it is NOT copied — it stays
+   ; server-only). Adding a nested route folder is the one dune edit it needs, here.
+   (subdir post (copy_files# (files %{project_root}/examples/blog/web/apps/press/post/*.mlx)))
+   (subdir page (copy_files# (files %{project_root}/examples/blog/web/apps/press/page/*.mlx)))
+   (subdir tag (copy_files# (files %{project_root}/examples/blog/web/apps/press/tag/*.mlx)))
+   (subdir authors (copy_files# (files %{project_root}/examples/blog/web/apps/press/authors/*.mlx)))
    (library (name press_app_client)
     (libraries fennec.fur fennec.fur.html paper_components_client paper_documents_client paper_store)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))

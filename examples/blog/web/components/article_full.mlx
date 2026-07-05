@@ -1,0 +1,35 @@
+(* the full article: optional hero, headline, byline, then the rendered Markdown body. The body is passed
+   through Markdown.to_html, which escapes-by-default, so wrapping it in Fur.raw is safe — the ONLY place
+   raw HTML enters, and only AFTER the sanitizing render. *)
+[%%style {scss|
+.post { padding: 1.5rem 0 1rem }
+.post-hero { width: 100%; border-radius: 8px; margin: 0 0 1.25rem; display: block }
+.post-title { font-family: var(--font-display); font-size: clamp(1.9rem, 6vw, 2.7rem); line-height: 1.1; margin: 0 0 .2rem }
+.prose { font-size: 1.08rem; line-height: 1.75 }
+.prose h1, .prose h2, .prose h3 { font-family: var(--font-display); line-height: 1.2; margin: 1.6rem 0 .5rem }
+.prose h1 { font-size: 1.6rem } .prose h2 { font-size: 1.35rem } .prose h3 { font-size: 1.15rem }
+.prose p { margin: 0 0 1rem }
+.prose ul, .prose ol { margin: 0 0 1rem 1.4rem }
+.prose blockquote { margin: 1rem 0; padding: .4rem 0 .4rem 1.1rem; border-left: 3px solid var(--brand); color: var(--muted); font-style: italic }
+.prose pre { background: #2a1f16; color: #f3e9d8; padding: .9rem 1.1rem; border-radius: 8px; overflow-x: auto; font-size: .9rem }
+.prose code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em }
+.prose a { color: var(--brand) }
+.post-tags { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--rule) }
+|scss}]
+
+let make ~(article : Article.t) () =
+  <article class="post">
+    {if article.hero <> "" then <img class="post-hero" src={article.hero} alt="" /> else <></>}
+    <h1 class="post-title">{article.title}</h1>
+    <Byline article=article />
+    <div class="prose">{Fur.raw (Markdown.to_html article.body)}</div>
+    <div class="post-tags">
+      {each article.tags (fun t -> <a class="tag" key=t href={"/tag/" ^ t}>{"#" ^ t}</a>)}
+    </div>
+  </article>
+
+let%test "the full article renders its body as HTML, headings and all" =
+  let a = { Article.id = ""; slug = "s"; title = "Deep Dig"; body = "# Heading\n\nA **bold** claim."; tags = [];
+            author = "dig"; hero = ""; published_at = "2026-03-14 07:20:00"; draft = false } in
+  let html = Fur.to_html (make ~article:a () ()) in
+  Fennec_hunt_unit.str_contains html "<h1>Heading</h1>" && Fennec_hunt_unit.str_contains html "<strong>bold</strong>"

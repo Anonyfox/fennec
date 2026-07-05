@@ -1,0 +1,21 @@
+(* the shared feed body — a page of article cards + the pager. The page fetches [Article.page_size]+1 items
+   (a probe): this component shows the first page_size and infers "has a next page" from the extra one, so
+   no separate count query is needed. Used by the front page and every /page/N. *)
+let make ~(page : int) ~(items : Article.t list) () =
+  let shown = List.filteri (fun i _ -> i < Article.page_size) items in
+  let has_next = List.length items > Article.page_size in
+  <div class="feed">
+    {if shown = [] then <p class="feed-empty">The presses are quiet. Nothing filed yet.</p>
+     else <>{each shown (fun (a : Article.t) -> <Article_card key=a.slug article=a />)}</>}
+    <Pagination page=page has_next=has_next />
+  </div>
+
+let%test "the feed shows page_size cards and flags a next page when given the probe item" =
+  let mk i = { Article.id = ""; slug = Printf.sprintf "s%d" i; title = Printf.sprintf "Post %d" i; body = "b";
+               tags = []; author = "vera"; hero = ""; published_at = "2026-01-01 00:00:00"; draft = false } in
+  let items = List.init (Article.page_size + 1) mk in
+  let html = Fur.to_html (make ~page:1 ~items () ()) in
+  (* the (page_size+1)th card is NOT shown, but "Older" is, because the probe item was present *)
+  Fennec_hunt_unit.str_contains html "Older"
+  && Fennec_hunt_unit.str_contains html (Printf.sprintf "Post %d" (Article.page_size - 1))
+  && not (Fennec_hunt_unit.str_contains html (Printf.sprintf "Post %d" Article.page_size))

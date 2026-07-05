@@ -1,0 +1,22 @@
+(* newer/older links for the paginated feed. Page 1 is "/", pages 2+ are "/page/N". Stable, crawlable
+   URLs (no ?query), so the feed rel=prev/next hints in Head (L4) line up with real pages. *)
+[%%style {scss|
+.pager { display: flex; align-items: center; justify-content: space-between; margin: 1.75rem 0 .5rem; font-family: var(--font-ui); font-size: .9rem }
+.pager a { color: var(--brand); text-decoration: none; font-weight: 600 }
+.pager a:hover { text-decoration: underline }
+.pager-page { color: var(--muted) }
+.pager-none { visibility: hidden }
+|scss}]
+
+let make ~(page : int) ~(has_next : bool) () =
+  <nav class="pager">
+    {if page > 1 then <a class="pager-prev" href={if page = 2 then "/" else "/page/" ^ string_of_int (page - 1)}>← Newer</a>
+     else <span class="pager-none">·</span>}
+    <span class="pager-page">{Printf.sprintf "Page %d" page}</span>
+    {if has_next then <a class="pager-next" href={"/page/" ^ string_of_int (page + 1)}>Older →</a>
+     else <span class="pager-none">·</span>}
+  </nav>
+
+let%test "pagination shows Older when there is a next page, and links page 2" =
+  let html = Fur.to_html (make ~page:1 ~has_next:true () ()) in
+  Fennec_hunt_unit.str_contains html "Older" && Fennec_hunt_unit.str_contains html {|href="/page/2"|}

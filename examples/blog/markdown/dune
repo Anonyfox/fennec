@@ -3,6 +3,7 @@
 ; Escape-by-default: raw HTML in an article is inert. See markdown.mli.
 (library
  (name paper_md)
+ (wrapped false)
  (libraries fennec-hunt.unit)
  (inline_tests (backend paper_test_runner))
  (preprocess (pps fennec-hunt.ppx)))

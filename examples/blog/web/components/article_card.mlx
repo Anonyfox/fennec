@@ -1,0 +1,29 @@
+(* a feed teaser — the headline (links to the post), the byline, a plain-text excerpt, and the tags. Used
+   by the front page, the tag pages, and the author pages. *)
+[%%style {scss|
+.card { padding: 1.25rem 0; border-bottom: 1px solid var(--rule) }
+.card:last-child { border-bottom: none }
+.card-title { font-family: var(--font-display); font-size: 1.55rem; line-height: 1.15; margin: 0 0 .15rem }
+.card-title a { color: var(--ink); text-decoration: none }
+.card-title a:hover { color: var(--brand) }
+.card-excerpt { margin: .3rem 0 .6rem; color: #43382c }
+.card-tags { display: flex; gap: .5rem; flex-wrap: wrap }
+.tag { font-family: var(--font-ui); font-size: .74rem; color: var(--muted); text-decoration: none; background: #efe6d5; padding: .1rem .5rem; border-radius: 999px }
+.tag:hover { color: var(--brand) }
+|scss}]
+
+let make ~(article : Article.t) () =
+  <article class="card">
+    <h2 class="card-title"><a href={"/post/" ^ article.slug}>{article.title}</a></h2>
+    <Byline article=article />
+    <p class="card-excerpt">{Markdown.excerpt ~words:32 article.body}</p>
+    <div class="card-tags">
+      {each article.tags (fun t -> <a class="tag" key=t href={"/tag/" ^ t}>{"#" ^ t}</a>)}
+    </div>
+  </article>
+
+let%test "an article card links to its post and shows the title" =
+  let a = { Article.id = ""; slug = "hello-dunes"; title = "Hello, Dunes"; body = "a body"; tags = [ "field" ];
+            author = "vera"; hero = ""; published_at = "2026-03-14 07:20:00"; draft = false } in
+  let html = Fur.to_html (make ~article:a () ()) in
+  Fennec_hunt_unit.str_contains html {|href="/post/hello-dunes"|} && Fennec_hunt_unit.str_contains html "Hello, Dunes"

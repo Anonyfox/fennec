@@ -1,0 +1,10 @@
+(* file page/n_.mlx → route /page/:n. [n] is auto-bound from the filename (a string). Page 2+ of the feed;
+   page 1 lives at "/". Same Feed body as the front page, a different slice. *)
+let page_num = try max 1 (int_of_string n) with _ -> 1
+let () = Head.title (Printf.sprintf "Page %d — The Burrow Post" page_num)
+
+let posts =
+  Data.model_local Article.list_codec "feed" ~fallback:[]
+    (Data.Server_only.fn (fun () -> Queries.page_slice ~n:page_num ~size:Article.page_size))
+
+let view = <main class="wrap"><Feed page=page_num items=(Data.value posts) /></main>

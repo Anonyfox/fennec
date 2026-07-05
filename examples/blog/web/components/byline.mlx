@@ -1,0 +1,23 @@
+(* the author + date + reading-time line under a headline. Resolves the author handle to a name via the
+   client-shared Authors registry, and reading time via the shared Markdown estimator — both isomorphic. *)
+[%%style {scss|
+.byline { font-family: var(--font-ui); font-size: .82rem; color: var(--muted); margin: .1rem 0 .9rem; display: flex; gap: .5rem; flex-wrap: wrap; align-items: baseline }
+.byline-author { color: var(--brand); text-decoration: none; font-weight: 600 }
+.byline-author:hover { text-decoration: underline }
+.byline-dot { opacity: .5 }
+|scss}]
+
+let make ~(article : Article.t) () =
+  <p class="byline">
+    <a class="byline-author" href={"/authors/" ^ article.author}>{Writers.name article.author}</a>
+    <span class="byline-dot">·</span>
+    <time datetime={Dates.iso article.published_at}>{Dates.human article.published_at}</time>
+    <span class="byline-dot">·</span>
+    <span class="byline-read">{Printf.sprintf "%d min read" (Markdown.reading_minutes article.body)}</span>
+  </p>
+
+let%test "byline shows the author's display name and reading time" =
+  let a = { Article.id = ""; slug = "s"; title = "T"; body = "one two three"; tags = []; author = "vera";
+            hero = ""; published_at = "2026-03-14 07:20:00"; draft = false } in
+  let html = Fur.to_html (make ~article:a () ()) in
+  Fennec_hunt_unit.str_contains html "Vera Swift" && Fennec_hunt_unit.str_contains html "min read"

@@ -1,0 +1,26 @@
+(* file authors/handle_.mlx → route /authors/:handle. The author's bio (from the client-shared Authors
+   registry) + their published dispatches. An unknown handle → a real 404 (the registry is static, so the
+   view can decide immediately). *)
+let posts =
+  Data.model_local Article.list_codec "author" ~fallback:[]
+    (Data.Server_only.fn (fun () -> Queries.by_author handle))
+
+let view =
+  match Writers.find handle with
+  | None ->
+    let () = not_found () in
+    let () = Head.title "Unknown author — The Burrow Post" in
+    <main class="wrap notfound">
+      <h1>Unknown author</h1>
+      <p>No writer files under that name. <a href="/">Back to the front page</a>.</p>
+    </main>
+  | Some (author : Writers.t) ->
+    let () = Head.title (author.name ^ " — The Burrow Post") in
+    <main class="wrap author-page">
+      <h1 class="listing-title">{author.name}</h1>
+      <p class="author-bio">{author.bio}</p>
+      <h2 class="author-sub">Dispatches</h2>
+      {match Data.value posts with
+       | [] -> <p class="feed-empty">No published dispatches yet.</p>
+       | items -> <>{each items (fun (a : Article.t) -> <Article_card key=a.slug article=a />)}</>}
+    </main>
