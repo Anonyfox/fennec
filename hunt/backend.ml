@@ -20,6 +20,7 @@ module Cond = struct
     | Detached of string                        (* matches 0 *)
     | Text of string * string                   (* selector's textContent CONTAINS substring *)
     | Value of string * string                  (* selector's value EQUALS *)
+    | Checked of string * bool                  (* selector's checked PROPERTY EQUALS (checkbox/radio) *)
     | Attr of string * string * string          (* selector, name, value EQUALS *)
     | Count of string * int                     (* querySelectorAll length EQUALS *)
     | Url of string                             (* location.pathname+search CONTAINS *)
@@ -28,7 +29,7 @@ module Cond = struct
 
   (* the selector a condition is about, for diagnostics (None for url / raw js) *)
   let selector = function
-    | Visible s | Hidden s | Present s | Detached s | Text (s, _) | Value (s, _)
+    | Visible s | Hidden s | Present s | Detached s | Text (s, _) | Value (s, _) | Checked (s, _)
     | Attr (s, _, _) | Count (s, _) | Actionable s -> Some s
     | Url _ | Js _ -> None
 end
@@ -52,6 +53,7 @@ module Diag = struct
     | Wrong_count of int             (* expected a count; the actual count is N *)
     | Text_mismatch of string        (* element found; actual textContent (≠ expected substring) *)
     | Value_mismatch of string option(* element found; actual value (None = property absent) *)
+    | Checked_mismatch of bool       (* element found; actual checked property (≠ expected) *)
     | Attr_absent                    (* element found; the attribute is null *)
     | Attr_mismatch of string        (* element found; attribute present with this (wrong) value *)
     | Url_mismatch of string         (* the actual url (≠ expected substring) *)

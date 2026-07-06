@@ -4,7 +4,6 @@
    signal → DOM. Then open the row and confirm the rendered headers + the sandboxed HTML-body iframe. *)
 open Fennec_hunt.Live
 
-let hydrated p = p |> wait_for ~descr:"hydration" "window.__fur_hydrated === true"
 
 let%browser "dev mailbox: a sent email is captured and rendered live, then opens" = fun page ->
   page

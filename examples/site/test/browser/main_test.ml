@@ -5,9 +5,6 @@
    cookies/localStorage), so they're independent and the runner can fan them out in parallel. *)
 open Fennec_hunt.Live
 
-(* wait for the Fur client to finish hydrating — an app-agnostic signal set by Fur_csr,
-   awaited evented (one round-trip) like every other condition *)
-let hydrated p = p |> wait_for ~descr:"hydration" "window.__fur_hydrated === true"
 
 let%browser "hydration + isomorphic data (fast-render seed)" = fun page ->
   page

@@ -59,6 +59,7 @@ let harness =
       case 'detached': return qa(spec.sel).length===0;
       case 'text': e=q(spec.sel); return !!e && (e.textContent||'').indexOf(spec.arg)>=0;
       case 'value': e=q(spec.sel); return !!e && e.value===spec.arg;
+      case 'checked': e=q(spec.sel); return !!e && (!!e.checked)===spec.arg;
       case 'attr': e=q(spec.sel); return !!e && e.getAttribute(spec.arg)===spec.arg2;
       case 'count': return qa(spec.sel).length===(spec.arg|0);
       case 'url': return (location.pathname+location.search).indexOf(spec.sel)>=0;
@@ -100,6 +101,7 @@ let harness =
       case 'detached': reason='still_present'; arg=String(n); break;
       case 'text': if(n===0) reason='no_match'; else { reason='text_mismatch'; arg=oneline(e.textContent); } break;
       case 'value': if(n===0) reason='no_match'; else { reason='value_mismatch'; arg=(e.value===undefined||e.value===null?null:String(e.value)); } break;
+      case 'checked': if(n===0) reason='no_match'; else { reason='checked_mismatch'; arg=String(!!e.checked); } break;
       case 'attr': if(n===0) reason='no_match'; else { var av=e.getAttribute(spec.arg); if(av===null) reason='attr_absent'; else { reason='attr_mismatch'; arg=String(av); } } break;
       case 'count': reason='wrong_count'; arg=String(n); break;
       case 'url': reason='url_mismatch'; arg=location.pathname+location.search; break;
@@ -196,6 +198,7 @@ let spec = function
   | Cond.Detached s -> `Assoc [ ("kind", `String "detached"); ("sel", `String s) ]
   | Cond.Text (s, t) -> `Assoc [ ("kind", `String "text"); ("sel", `String s); ("arg", `String t) ]
   | Cond.Value (s, v) -> `Assoc [ ("kind", `String "value"); ("sel", `String s); ("arg", `String v) ]
+  | Cond.Checked (s, b) -> `Assoc [ ("kind", `String "checked"); ("sel", `String s); ("arg", `Bool b) ]
   | Cond.Attr (s, n, v) -> `Assoc [ ("kind", `String "attr"); ("sel", `String s); ("arg", `String n); ("arg2", `String v) ]
   | Cond.Count (s, n) -> `Assoc [ ("kind", `String "count"); ("sel", `String s); ("arg", `Int n) ]
   | Cond.Url u -> `Assoc [ ("kind", `String "url"); ("sel", `String u) ]
@@ -220,6 +223,7 @@ let reason_of (rs : string) (arg : J.t option) : Diag.reason =
   | "wrong_count" -> Diag.Wrong_count int_arg
   | "text_mismatch" -> Diag.Text_mismatch s
   | "value_mismatch" -> Diag.Value_mismatch opt_s
+  | "checked_mismatch" -> Diag.Checked_mismatch (s = "true")
   | "attr_absent" -> Diag.Attr_absent
   | "attr_mismatch" -> Diag.Attr_mismatch s
   | "url_mismatch" -> Diag.Url_mismatch s

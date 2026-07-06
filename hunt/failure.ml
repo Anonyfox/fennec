@@ -152,6 +152,11 @@ let render_what b ~c (cond : Cond.t option) (d : Diag.t) =
      line b (Printf.sprintf "      %s exists, but its value is not what was expected" sel);
      render_compare b ~l1:"expected value" ~v1:want ~l2:"actual value" ~v2:(truncate 120 av);
      outer ()
+   | Diag.Checked_mismatch actual ->
+     let want = match cond with Some (Cond.Checked (_, b)) -> b | _ -> not actual in
+     line b (Printf.sprintf "      %s exists, but its checked state is not what was expected" sel);
+     render_compare b ~l1:"expected checked" ~v1:(string_of_bool want) ~l2:"actual checked" ~v2:(string_of_bool actual);
+     outer ()
    | Diag.Attr_absent ->
      let name, want = match cond with Some (Cond.Attr (_, n, v)) -> (n, v) | _ -> ("?", "?") in
      line b (Printf.sprintf "      %s exists, but has no [%s] attribute (expected %s)" sel name (q want)); outer ()
@@ -215,6 +220,8 @@ let render_hint b ~c (d : Diag.t) =
     say [ "The element is correct; only its text differs. Compare the two lines above —"; "likely wrong data, formatting, or an off-by-one. The match is substring-contains." ]
   | Diag.Value_mismatch _ ->
     say [ "The input's value differs. The fill may not have applied, or a mask/formatter"; "transformed it. The match is exact." ]
+  | Diag.Checked_mismatch _ ->
+    say [ "The checkbox/radio's checked PROPERTY (its live state, not the HTML attribute) is not what was"; "expected — a click may not have toggled it, or a re-render reset it." ]
   | Diag.Attr_absent | Diag.Attr_mismatch _ ->
     say [ "The attribute is missing or has a different value than expected." ]
   | Diag.Url_mismatch _ ->

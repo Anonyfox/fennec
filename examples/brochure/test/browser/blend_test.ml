@@ -4,7 +4,6 @@
    named blend recomputes live — no round-trip. The dials carry a [data-dial] marker for a stable selector. *)
 open Fennec_hunt.Live
 
-let hydrated p = p |> wait_for ~descr:"hydration" "window.__fur_hydrated === true"
 
 let%browser "the Blend Builder hydrates and recomputes the blend reactively" = fun page ->
   page

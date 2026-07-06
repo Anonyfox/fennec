@@ -4,7 +4,6 @@
    route; and live data reconstructs over DDP. *)
 open Fennec_hunt.Live
 
-let hydrated p = p |> wait_for ~descr:"hydration" "window.__fur_hydrated === true"
 
 let%browser "handler /greet: server-seeded payload SSRs, then its own bundle hydrates into live state" =
  fun page ->

@@ -44,9 +44,27 @@ module Make (B : Backend.S) = struct
   let wait_cond p ?cond ~label c = record p ?cond:(Some (match cond with Some x -> x | None -> c)) ~label (fun () -> B.wait p.backend c ~timeout:p.timeout)
 
   (* ---- navigation ---- *)
-  let goto path p =
-    let url = if String.length path > 0 && path.[0] = '/' then p.base_url ^ path else path in
-    record p ~label:(Printf.sprintf "goto %s" (q path)) (fun () -> B.navigate p.backend ~url ~timeout:p.timeout)
+
+  (* swap the hostname in a [scheme://host[:port][/…]] URL, keeping scheme + port — the browser twin of the
+     http cut's [~host] (virtual-host testing). *.localhost resolves to loopback in Chrome and Paw matches
+     the Host minus its port, so a host-routed app's second endpoint is reachable without hand-splicing. *)
+  let with_host base host =
+    let sep = "://" in
+    let n = String.length base and sn = String.length sep in
+    let rec find i = if i + sn > n then -1 else if String.sub base i sn = sep then i else find (i + 1) in
+    match find 0 with
+    | -1 -> base
+    | i ->
+      let auth = i + sn in
+      let rec host_end j = if j >= n then j else match base.[j] with ':' | '/' -> j | _ -> host_end (j + 1) in
+      let he = host_end auth in
+      String.sub base 0 auth ^ host ^ String.sub base he (n - he)
+
+  let goto ?host path p =
+    let base = match host with None -> p.base_url | Some h -> with_host p.base_url h in
+    let url = if String.length path > 0 && path.[0] = '/' then base ^ path else path in
+    let shown = match host with Some h -> h ^ path | None -> path in
+    record p ~label:(Printf.sprintf "goto %s" (q shown)) (fun () -> B.navigate p.backend ~url ~timeout:p.timeout)
 
   (* ---- actions: wait for the precondition, then act (both inside one trace step) ---- *)
   let click sel p =
@@ -81,6 +99,8 @@ module Make (B : Backend.S) = struct
   let expect_detached sel p = let s = scoped p sel in wait_cond p ~label:(Printf.sprintf "expect_detached %s" (q s)) (Cond.Detached s)
   let expect_text sel t p = let s = scoped p sel in wait_cond p ~label:(Printf.sprintf "expect_text %s %s" (q s) (q (trunc 40 t))) (Cond.Text (s, t))
   let expect_value sel v p = let s = scoped p sel in wait_cond p ~label:(Printf.sprintf "expect_value %s %s" (q s) (q (trunc 40 v))) (Cond.Value (s, v))
+  let expect_checked sel p = let s = scoped p sel in wait_cond p ~label:(Printf.sprintf "expect_checked %s" (q s)) (Cond.Checked (s, true))
+  let expect_unchecked sel p = let s = scoped p sel in wait_cond p ~label:(Printf.sprintf "expect_unchecked %s" (q s)) (Cond.Checked (s, false))
   let expect_attr sel n v p = let s = scoped p sel in wait_cond p ~label:(Printf.sprintf "expect_attr %s [%s]=%s" (q s) n (q v)) (Cond.Attr (s, n, v))
   let expect_count sel n p = let s = scoped p sel in wait_cond p ~label:(Printf.sprintf "expect_count %s %d" (q s) n) (Cond.Count (s, n))
   let expect_url sub p = wait_cond p ~label:(Printf.sprintf "expect_url %s" (q sub)) (Cond.Url sub)

@@ -20,6 +20,7 @@ type world = {
   mutable visible : string list;
   mutable texts : (string * string) list;
   mutable values : (string * string) list;
+  mutable checked : (string * bool) list;
   mutable attrs : (string * string * string) list;
   mutable counts : (string * int) list;
   mutable clicked : string list;
@@ -35,7 +36,7 @@ type world = {
 }
 
 let world () =
-  { url = "/"; visible = []; texts = []; values = []; attrs = []; counts = [];
+  { url = "/"; visible = []; texts = []; values = []; checked = []; attrs = []; counts = [];
     clicked = []; filled = []; pressed = []; hidden = []; outer = []; probe = [];
     logs = []; on_action = (fun _ -> ()) }
 
@@ -53,6 +54,7 @@ let holds w (c : Cond.t) =
   | Detached s -> n_match w s = 0 && not (is_present w s)
   | Text (s, t) -> ( match List.assoc_opt s w.texts with Some x -> contains x t | None -> false )
   | Value (s, v) -> List.assoc_opt s w.values = Some v
+  | Checked (s, b) -> List.assoc_opt s w.checked = Some b
   | Attr (s, n, v) -> List.exists (fun (a, b, c) -> a = s && b = n && c = v) w.attrs
   | Count (s, n) -> n_match w s = n
   | Url u -> contains w.url u
@@ -76,6 +78,7 @@ let diag w (c : Cond.t) : Diag.t =
     | Detached s -> Diag.Still_present (n_match w s)
     | Text (s, _) -> ( match List.assoc_opt s w.texts with Some x -> Diag.Text_mismatch x | None -> Diag.No_match )
     | Value (s, _) -> if not (is_present w s) then Diag.No_match else Diag.Value_mismatch (List.assoc_opt s w.values)
+    | Checked (s, _) -> ( match List.assoc_opt s w.checked with Some b -> Diag.Checked_mismatch b | None -> Diag.No_match )
     | Attr (s, n, _) ->
       if not (is_present w s) then Diag.No_match
       else ( match List.find_map (fun (a, b, cc) -> if a = s && b = n then Some cc else None) w.attrs with

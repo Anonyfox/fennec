@@ -45,9 +45,11 @@ module Make (B : Backend.S) : sig
 
   (** {2 Navigation} *)
 
-  (** Go to a path (a leading ['/'] is resolved against {!page.base_url}) or an absolute URL,
-      and wait for the load event. *)
-  val goto : string -> page -> page
+  (** Go to a path (a leading ['/'] is resolved against {!page.base_url}) or an absolute URL, and wait for
+      the load event. [~host] retargets a leading-['/'] path at a different virtual host — it swaps the
+      hostname in [base_url] (keeping scheme + port), the browser twin of the http cut's [~host], so a
+      host-routed app's second endpoint is one call away: [goto ~host:"admin.localhost" "/login"]. *)
+  val goto : ?host:string -> string -> page -> page
 
   (** {2 Actions} — each first waits for its precondition (actionable / present), so there
       is no separate "wait then act"; the wait and the act are one recorded step. *)
@@ -92,6 +94,12 @@ module Make (B : Backend.S) : sig
 
   (** [expect_value selector value]: an input's [value] equals [value]. *)
   val expect_value : string -> string -> page -> page
+
+  (** [expect_checked selector] / [expect_unchecked selector]: the element's [checked] PROPERTY (a
+      checkbox/radio's live state — NOT the HTML attribute) is [true] / [false]. *)
+  val expect_checked : string -> page -> page
+
+  val expect_unchecked : string -> page -> page
 
   (** [expect_attr selector name value]: the attribute equals [value]. *)
   val expect_attr : string -> string -> string -> page -> page
