@@ -43,8 +43,10 @@ val parse_endpoints : string -> (string * string) list
 (** The endpoint map for this suite; [[]] when not under [fennec test] (or the app reports none). *)
 val endpoints : unit -> (string * string) list
 
-(** Resolve one endpoint name to its URL, or [None] if unknown / not under [fennec test]. *)
-val resolve_endpoint : name:string -> string option
+(** [resolve_endpoint known name] — [Ok url] if [name] is in [known], else an [Error] message that
+    names the known endpoints. The one place the resolution + diagnostic live; a DSL passes the map
+    it holds and surfaces the [Error] its own way. Pure. *)
+val resolve_endpoint : (string * string) list -> string -> (string, string) result
 
 (** {2 System cut — the harness contract for [fennec test system]} *)
 

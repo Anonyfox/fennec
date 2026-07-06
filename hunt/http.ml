@@ -32,6 +32,7 @@ type assertion = response -> unit
    ambient context every bare function reads; set by [hunt], cleared on exit. *)
 type context = {
   url : Target.url;
+  endpoints : (string * string) list; (* name→url of the app's forced endpoint ports, for [~endpoint] *)
   net : Target.net;
   clock : Target.clock; (* for per-request timeouts + the eventually poll *)
   request_timeout : float; (* default per-request deadline, seconds; overridable per call *)
@@ -400,12 +401,7 @@ let request meth ?(headers = []) ?host ?endpoint ?body ?query ?form ?json ?multi
   let tgt =
     match endpoint with
     | None -> c.url
-    | Some name -> (
-      match Test_proto.resolve_endpoint ~name with
-      | Some u -> Target.parse_url u
-      | None ->
-        let known = match Test_proto.endpoints () with [] -> "none reported — run via `fennec test`" | eps -> String.concat ", " (List.map fst eps) in
-        failwith (Printf.sprintf "unknown endpoint %S (known: %s)" name known))
+    | Some name -> ( match Test_proto.resolve_endpoint c.endpoints name with Ok u -> Target.parse_url u | Error m -> failwith m)
   in
   let timeout = Option.value timeout ~default:c.request_timeout in
   let full_path =
@@ -628,7 +624,7 @@ let run_one (h : suite) =
   | Some argv ->
     Target.spawn ~sw ~proc_mgr:(Eio.Stdenv.process_mgr eio_env) ~fs:(Eio.Stdenv.fs eio_env)
       ~net ~clock ~env:h.env ~host:target.host ~port:target.port ~tls ~timeout:h.timeout argv);
-  let c = { url = target; net; clock; request_timeout = h.request_timeout; last = None; last_request = "(no request yet)"; cookies = []; checks_passed = 0; checks_failed = 0 } in
+  let c = { url = target; endpoints = Test_proto.endpoints (); net; clock; request_timeout = h.request_timeout; last = None; last_request = "(no request yet)"; cookies = []; checks_passed = 0; checks_failed = 0 } in
   ctx := Some c;
   Printf.printf "\n%s %s\n%!" (color "1" (glyph "⟐ " "> " ^ h.label)) (color "2" (Printf.sprintf "(%s)" url));
   Fun.protect h.body ~finally:(fun () -> ctx := None);

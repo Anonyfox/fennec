@@ -67,13 +67,13 @@ module Make (B : Backend.S) = struct
      but are normally used alone. An unknown [~endpoint] fails the step with the known names, rather
      than navigating somewhere confusing. *)
   let goto ?host ?endpoint path p =
-    match endpoint with
-    | Some name when not (List.mem_assoc name p.endpoints) ->
-      let known = match p.endpoints with [] -> "none reported — run via `fennec test`" | eps -> String.concat ", " (List.map fst eps) in
-      record p ~label:(Printf.sprintf "goto ~endpoint:%s %s" (q name) (q path))
-        (fun () -> Error (Diag.make (Diag.Backend_error (Printf.sprintf "unknown endpoint %S (known: %s)" name known))))
-    | _ ->
-      let eb = match endpoint with Some name -> List.assoc name p.endpoints | None -> p.base_url in
+    (* resolve the base: [~endpoint] names a target port (via the shared resolver, which owns the
+       unknown-name diagnostic); else the page's base_url. [~host] then rewrites its hostname. *)
+    match (match endpoint with None -> Ok p.base_url | Some name -> Test_proto.resolve_endpoint p.endpoints name) with
+    | Error msg ->
+      record p ~label:(Printf.sprintf "goto ~endpoint:%s %s" (q (Option.value endpoint ~default:"")) (q path))
+        (fun () -> Error (Diag.make (Diag.Backend_error msg)))
+    | Ok eb ->
       let base = match host with None -> eb | Some h -> with_host eb h in
       let url = if String.length path > 0 && path.[0] = '/' then base ^ path else path in
       let shown = match (endpoint, host) with Some e, _ -> "@" ^ e ^ path | None, Some h -> h ^ path | None, None -> path in

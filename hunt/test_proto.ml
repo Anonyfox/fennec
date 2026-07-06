@@ -42,8 +42,17 @@ let parse_endpoints (s : string) : (string * string) list =
 (* the endpoint map for this suite, [] when not running under `fennec test` (or the app reports none). *)
 let endpoints () = match Sys.getenv_opt env_endpoints with Some s when s <> "" -> parse_endpoints s | _ -> []
 
-(* resolve one endpoint name to its URL, or [None] if unknown / not under `fennec test`. *)
-let resolve_endpoint ~name = List.assoc_opt name (endpoints ())
+(* resolve one endpoint [name] against a KNOWN map — [Ok url], or a human error that names the known
+   endpoints. The ONE place the lookup + diagnostic wording live: each DSL passes the map it already
+   holds (Live [page.endpoints], Http the request context) and surfaces the [Error] its own way (a Live
+   step Diag, an Http failwith), so the policy never drifts across the two. Pure → unit-tested here
+   without touching the environment. *)
+let resolve_endpoint (eps : (string * string) list) (name : string) : (string, string) result =
+  match List.assoc_opt name eps with
+  | Some url -> Ok url
+  | None ->
+    let known = match eps with [] -> "none reported — run via `fennec test`" | _ -> String.concat ", " (List.map fst eps) in
+    Error (Printf.sprintf "unknown endpoint %S (known: %s)" name known)
 
 (* ── System cut: the harness contract `fennec test system` sets, a System suite reads. MIRROR of
    Paw.Dev_proto.env_test_* (the CLI side); equality guarded by a test in hunt/test.
@@ -74,9 +83,13 @@ let%test "parse_endpoints: name=url pairs" = parse_endpoints "web=http://localho
 let%test "parse_endpoints: empty → []" = parse_endpoints "" = []
 let%test "parse_endpoints: tolerates extra spaces" = parse_endpoints "  web=http://x   desk=http://y  " = [ ("web", "http://x"); ("desk", "http://y") ]
 let%test "parse_endpoints: url with a port colon survives (split on FIRST '=')" = parse_endpoints "web=http://localhost:8201" = [ ("web", "http://localhost:8201") ]
-let%test "resolve_endpoint via parse: found / not found" =
-  let eps = parse_endpoints "desk=http://localhost:8202" in
-  List.assoc_opt "desk" eps = Some "http://localhost:8202" && List.assoc_opt "press" eps = None
+let%test "resolve_endpoint: a known name → Ok url" = resolve_endpoint (parse_endpoints "desk=http://localhost:8202") "desk" = Ok "http://localhost:8202"
+let%test "resolve_endpoint: an unknown name → Error naming the known ones" =
+  match resolve_endpoint (parse_endpoints "press=http://x desk=http://y") "nope" with
+  | Error m -> Fennec_hunt_util.contains m "nope" && Fennec_hunt_util.contains m "press" && Fennec_hunt_util.contains m "desk"
+  | Ok _ -> false
+let%test "resolve_endpoint: no map → Error points at `fennec test`" =
+  match resolve_endpoint [] "desk" with Error m -> Fennec_hunt_util.contains m "fennec test" | Ok _ -> false
 let%test "env_bin name"        = env_bin = "FENNEC_BIN"
 let%test "env_app_dir name"    = env_app_dir = "FENNEC_APP_DIR"
 let%test "env_server_bc name"  = env_server_bc = "FENNEC_SERVER_BC"
