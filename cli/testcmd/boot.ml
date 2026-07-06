@@ -39,11 +39,29 @@ let port_open port =
             (fun () -> try Unix.connect fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port)); true with _ -> false)
   | exception _ -> false
 
-(* block until the instance accepts on [port], or fail (server exited / timed out) *)
-let wait_ready t ~port ~timeout : (unit, string) result =
+let read_log t = try In_channel.with_open_bin t.log_path In_channel.input_all with _ -> ""
+
+(* the app's [fennec:urls] report (name→forced-port url), scanned from the captured log — [Some
+   pairs] once the server has printed it, [None] until then (or if it never does — a prod build).
+   [Some []] is a genuine "reported nothing", distinct from [None] "not reported yet". *)
+let endpoints_of_log t =
+  read_log t |> String.split_on_char '\n' |> List.find_map Paw.Dev_proto.parse_urls_line
+
+(* the report is printed in the SAME [on_listen] that opens the port, so it lands in the log at (or
+   a hair after) the moment the port answers — poll briefly for it rather than racing the flush.
+   [] if the app never reports one (so [~endpoint] is simply unavailable; [~host]/relative still work). *)
+let await_endpoints t =
+  let rec spin i =
+    match endpoints_of_log t with None when i < 20 -> Unix.sleepf 0.05; spin (i + 1) | opt -> Option.value opt ~default:[]
+  in
+  spin 0
+
+(* block until the instance accepts on [port], or fail (server exited / timed out). On success,
+   return the app's endpoint map (name→url) from its [fennec:urls] report, for [~endpoint]. *)
+let wait_ready t ~port ~timeout : ((string * string) list, string) result =
   let deadline = Unix.gettimeofday () +. timeout in
   let rec loop () =
-    if port_open port then Ok ()
+    if port_open port then Ok (await_endpoints t)
     else if not (alive t.pid) then Error "the server exited before binding its port"
     else if Unix.gettimeofday () > deadline then Error (Printf.sprintf "the server did not become ready within %.0fs" timeout)
     else (Unix.sleepf 0.05; loop ())
@@ -64,5 +82,4 @@ let stop t =
   if not !dead then ((try Unix.kill t.pid Sys.sigkill with _ -> ()); (try ignore (Unix.waitpid [] t.pid) with _ -> ()));
   Reaper.untrack t.pid (* reaped — drop it from the interrupt registry *)
 
-let read_log t = try In_channel.with_open_bin t.log_path In_channel.input_all with _ -> ""
 let cleanup t = try Sys.remove t.log_path with _ -> ()

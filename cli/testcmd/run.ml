@@ -270,16 +270,19 @@ let run_one_suite ~server_exe ~runner_exe ~(args : string list) ~mongo ~stream ~
               let log = Boot.read_log boot in
               if log <> "" then emit (Printf.sprintf "     server log:\n%s\n" log);
               1
-            | Ok () ->
+            | Ok endpoints ->
+              (* the suite hits its instance via FENNEC_TEST_URL; the boot-captured endpoint map
+                 (name→forced-port url) rides along so [~endpoint:"desk"] resolves. *)
+              let suite_env = Instance.suite_env_with_endpoints inst endpoints in
               let code =
-                if stream then run_suite_exe ~exe:runner_exe ~args ~env:inst.Instance.suite_env ~out:None
+                if stream then run_suite_exe ~exe:runner_exe ~args ~env:suite_env ~out:None
                 else begin
                   let tmp = Filename.temp_file "fennec-suite-" ".log" in
                   let fd = Unix.openfile tmp [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600 in
                   let code =
                     Fun.protect
                       ~finally:(fun () -> try Unix.close fd with _ -> ())
-                      (fun () -> run_suite_exe ~exe:runner_exe ~args ~env:inst.Instance.suite_env ~out:(Some fd))
+                      (fun () -> run_suite_exe ~exe:runner_exe ~args ~env:suite_env ~out:(Some fd))
                   in
                   emit (read_file tmp);
                   (try Sys.remove tmp with _ -> ());

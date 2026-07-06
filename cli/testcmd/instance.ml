@@ -41,6 +41,9 @@ let allocate ~base (suites : string list) : t list =
           [
             (D.env_port, string_of_int port);
             (D.env_dev_livereload, "0");
+            (* report the forced per-endpoint ports (the [fennec:urls] line the boot step captures)
+               so a suite can address an endpoint by name — [goto ~endpoint:"desk"]. *)
+            (D.env_dev_ui, "1");
             (* unit/http/browser default to the fast, per-server-isolated in-memory engine; the
                system/e2e tier exercises a real per-scenario burrow:// engine. *)
             (Runtime.mongo_url_env, Runtime.memory_url);
@@ -51,6 +54,12 @@ let allocate ~base (suites : string list) : t list =
         suite_env = [ (D.env_test_url, url) ];
       })
     suites
+
+(* the suite env for this instance, plus the endpoint map captured at boot ([pairs] from
+   {!Boot.wait_ready} — the app's [fennec:urls] report) so a suite can address endpoints by name.
+   Empty [pairs] (an app that reports none) leaves the base env untouched. *)
+let suite_env_with_endpoints (t : t) (pairs : (string * string) list) : (string * string) list =
+  match pairs with [] -> t.suite_env | _ -> t.suite_env @ [ (D.env_test_endpoints, D.encode_endpoints pairs) ]
 
 (* ──── tests ──── *)
 

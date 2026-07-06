@@ -23,6 +23,28 @@ let resolve ~explicit ~from_env =
 
 let resolve_url ~explicit = resolve ~explicit ~from_env:(target_url ())
 
+(* ── Endpoint addressing: the app's forced per-endpoint ports as a `name=url …` map, set per-suite
+   by the harness (MIRROR of Paw.Dev_proto.env_test_endpoints, an independent package — equality
+   guarded by a test in hunt/test) so a Live/Http suite can address an endpoint BY NAME
+   ([goto ~endpoint:"desk"]) instead of splicing a virtual host. ── *)
+let env_endpoints = "FENNEC_TEST_ENDPOINTS"
+
+(* pure decode of the `name=url name=url` payload — the inverse of Dev_proto.encode_endpoints,
+   re-implemented here (no framework dep). Pure → unit-testable without touching the environment. *)
+let parse_endpoints (s : string) : (string * string) list =
+  String.split_on_char ' ' s
+  |> List.filter (fun t -> t <> "")
+  |> List.filter_map (fun tok ->
+         match String.index_opt tok '=' with
+         | Some i -> Some (String.sub tok 0 i, String.sub tok (i + 1) (String.length tok - i - 1))
+         | None -> None)
+
+(* the endpoint map for this suite, [] when not running under `fennec test` (or the app reports none). *)
+let endpoints () = match Sys.getenv_opt env_endpoints with Some s when s <> "" -> parse_endpoints s | _ -> []
+
+(* resolve one endpoint name to its URL, or [None] if unknown / not under `fennec test`. *)
+let resolve_endpoint ~name = List.assoc_opt name (endpoints ())
+
 (* ── System cut: the harness contract `fennec test system` sets, a System suite reads. MIRROR of
    Paw.Dev_proto.env_test_* (the CLI side); equality guarded by a test in hunt/test.
    Typed accessors so a suite never hand-rolls getenv for these — see Fennec_hunt.System. *)
@@ -45,6 +67,16 @@ let root () = Option.value (getenv_opt env_root) ~default:(Filename.dirname (Fil
 (* ──── env constants ──── *)
 let%test "env_url name"  = env_url = "FENNEC_TEST_URL"
 let%test "env_port name" = env_port = "FENNEC_PORT"
+let%test "env_endpoints name" = env_endpoints = "FENNEC_TEST_ENDPOINTS"
+
+(* ──── parse_endpoints (inverse of Dev_proto.encode_endpoints) ──── *)
+let%test "parse_endpoints: name=url pairs" = parse_endpoints "web=http://localhost:8201 desk=http://localhost:8202" = [ ("web", "http://localhost:8201"); ("desk", "http://localhost:8202") ]
+let%test "parse_endpoints: empty → []" = parse_endpoints "" = []
+let%test "parse_endpoints: tolerates extra spaces" = parse_endpoints "  web=http://x   desk=http://y  " = [ ("web", "http://x"); ("desk", "http://y") ]
+let%test "parse_endpoints: url with a port colon survives (split on FIRST '=')" = parse_endpoints "web=http://localhost:8201" = [ ("web", "http://localhost:8201") ]
+let%test "resolve_endpoint via parse: found / not found" =
+  let eps = parse_endpoints "desk=http://localhost:8202" in
+  List.assoc_opt "desk" eps = Some "http://localhost:8202" && List.assoc_opt "press" eps = None
 let%test "env_bin name"        = env_bin = "FENNEC_BIN"
 let%test "env_app_dir name"    = env_app_dir = "FENNEC_APP_DIR"
 let%test "env_server_bc name"  = env_server_bc = "FENNEC_SERVER_BC"

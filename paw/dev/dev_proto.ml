@@ -74,6 +74,11 @@ let%test "live: is_dev () is true inside the test runner (FENNEC_ENV=development
    packages (hunt has no framework dep; the CLI doesn't link hunt), and their equality is
    guarded by a test in hunt/test so drift can never ship. *)
 let env_test_url = "FENNEC_TEST_URL"
+(* the app's forced per-endpoint ports as a `name=url …` map, so a suite can address an endpoint
+   BY NAME ([goto ~endpoint:"desk"]) without hand-splicing a virtual host. The CLI captures the
+   server's own [urls_line] report and re-encodes it here (no prefix). MIRRORED in
+   Fennec_hunt.Test_proto (suite side); equality guarded by a test in hunt/test. *)
+let env_test_endpoints = "FENNEC_TEST_ENDPOINTS"
 
 (* the System-cut harness contract: `fennec test system` SETS these, a System suite READS them
    (via Fennec_hunt.System / Test_proto) so a suite never hand-rolls getenv for the fennec binary,
@@ -114,7 +119,10 @@ let starts_with s pfx =
 (* the dev-URL report, as named endpoints: "[fennec:urls] web=http://localhost:8021 admin=http://…".
    Each token is "<name>=<url>"; names carry no '=' or space (Host_router enforces it) and the URL
    no space, so a single split on ' ' then the FIRST '=' round-trips exactly. *)
-let urls_line (named : (string * string) list) : string = urls_prefix ^ " " ^ String.concat " " (List.map (fun (n, u) -> n ^ "=" ^ u) named)
+(* [name=url name=url …] — the payload shared by the [urls_line] stderr report and the
+   [env_test_endpoints] suite variable. One encoder so the two can never drift. *)
+let encode_endpoints (named : (string * string) list) : string = String.concat " " (List.map (fun (n, u) -> n ^ "=" ^ u) named)
+let urls_line (named : (string * string) list) : string = urls_prefix ^ " " ^ encode_endpoints named
 
 let parse_urls_line (line : string) : (string * string) list option =
   if not (starts_with line urls_prefix) then None
@@ -161,6 +169,8 @@ let%test "env_livereload name"  = env_livereload = "FENNEC_LIVERELOAD"
 let%test "env_port name"        = env_port = "FENNEC_PORT"
 let%test "env_parallelism name" = env_parallelism = "FENNEC_PARALLELISM"
 let%test "env_test_url name"    = env_test_url = "FENNEC_TEST_URL"
+let%test "env_test_endpoints name" = env_test_endpoints = "FENNEC_TEST_ENDPOINTS"
+let%test "encode_endpoints round-trips via parse_urls_line" = parse_urls_line (urls_line [ ("web", "http://localhost:8201"); ("desk", "http://localhost:8202") ]) = Some [ ("web", "http://localhost:8201"); ("desk", "http://localhost:8202") ]
 let%test "env_test_bin name"        = env_test_bin = "FENNEC_BIN"
 let%test "env_test_app_dir name"    = env_test_app_dir = "FENNEC_APP_DIR"
 let%test "env_test_server_bc name"  = env_test_server_bc = "FENNEC_SERVER_BC"

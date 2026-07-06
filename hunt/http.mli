@@ -92,31 +92,34 @@ val file : name:string -> filename:string -> ?content_type:string -> string -> p
     All methods send ONE request and store the response. Body sources (highest priority first):
     [~json] (serializes + sets Content-Type), [~multipart] (file uploads + sets Content-Type),
     [~form] (URL-encodes + sets Content-Type), [~body] (raw string). [~query] appends query
-    parameters to the path. [~host] sets the Host header. [~timeout] overrides the per-request
-    deadline (default from [hunt ~request_timeout]). [~follow:true] chases 3xx redirects to the
-    final response (re-GETting each Location with refreshed cookies; bounded to 10 hops). Cookies
-    from prior responses in the same [check] are sent automatically. *)
+    parameters to the path. [~host] sets the Host header. [~endpoint] instead retargets the whole
+    CONNECTION at an app endpoint BY NAME — its own forced port, resolved from the harness's endpoint
+    map — so a multi-endpoint app's other surface needs no Host header at all ([~endpoint:"desk"]); an
+    unknown name fails loudly, listing the known ones. [~timeout] overrides the per-request deadline
+    (default from [hunt ~request_timeout]). [~follow:true] chases 3xx redirects to the final response
+    (re-GETting each Location with refreshed cookies; bounded to 10 hops). Cookies from prior responses
+    in the same [check] are sent automatically. *)
 
 (** Send a GET request to [path] and run each assertion against the response. *)
-val get : ?headers:(string * string) list -> ?host:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
+val get : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
 (** Send a POST request to [path] with an optional body and run assertions. *)
-val post : ?headers:(string * string) list -> ?host:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
+val post : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
 (** Send a PUT request to [path] with an optional body and run assertions. *)
-val put : ?headers:(string * string) list -> ?host:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
+val put : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
 (** Send a PATCH request to [path] with an optional body and run assertions. *)
-val patch : ?headers:(string * string) list -> ?host:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
+val patch : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
 (** Send a DELETE request to [path] and run assertions. *)
-val delete : ?headers:(string * string) list -> ?host:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
+val delete : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
 (** Send a HEAD request to [path] and run assertions (response body will be empty). *)
-val head : ?headers:(string * string) list -> ?host:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
+val head : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
 (** Send an OPTIONS request to [path] and run assertions. *)
-val options : ?headers:(string * string) list -> ?host:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
+val options : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?query:(string * string) list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
 (** {1 Async — explicit, bounded polling} *)
 

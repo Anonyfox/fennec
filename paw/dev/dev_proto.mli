@@ -66,6 +66,12 @@ val env_parallelism : string
     independent package); the equality is guarded by a test so it cannot drift. *)
 val env_test_url : string
 
+(** [FENNEC_TEST_ENDPOINTS] — the per-suite [name=url …] map of the app's forced endpoint ports,
+    so a suite can address an endpoint by name instead of splicing a virtual host. Encoded with
+    {!encode_endpoints}. Mirror of [Fennec_hunt.Test_proto.env_endpoints]; equality guarded by a
+    test so it cannot drift. *)
+val env_test_endpoints : string
+
 (** The System-cut harness contract: [fennec test system] SETS these, a System suite READS them
     (via {!Fennec_hunt.System} / [Test_proto]). Mirrored in the suite-side package; equality
     guarded by a test so it cannot drift. *)
@@ -98,8 +104,12 @@ val chatter_prefix : string
     http line — the supervisor must try {!parse_http_line} BEFORE the chatter fallthrough. *)
 val http_prefix : string
 
+(** [(name, url)] pairs rendered as space-separated ["name=url"] tokens — the shared payload of
+    {!urls_line} (the stderr report) and {!env_test_endpoints} (the suite variable). *)
+val encode_endpoints : (string * string) list -> string
+
 (** The dev-URL report the server prints (after a successful bind) for the CLI's banner: a list of
-    [(endpoint name, url)] pairs rendered as ["name=url"] tokens. *)
+    [(endpoint name, url)] pairs rendered as ["name=url"] tokens ({!encode_endpoints}), prefixed. *)
 val urls_line : (string * string) list -> string
 
 (** [Some named] iff [line] is a URL report; [None] otherwise. Inverse of {!urls_line}. *)

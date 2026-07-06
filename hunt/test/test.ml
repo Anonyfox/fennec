@@ -20,8 +20,8 @@ let passed = ref 0 and failed = ref 0
 let check name c = if c then (incr passed; Printf.printf "  ok   %s\n" name) else (incr failed; Printf.printf "  FAIL %s\n" name)
 
 (* ------------------------------------------------------------------ DSL ----------- *)
-let mkpage w : D.page =
-  { D.backend = w; now = (fun () -> 0.0); base_url = ""; scope = ""; timeout = 1.0; trace = ref [] }
+let mkpage ?(base_url = "") ?(endpoints = []) w : D.page =
+  { D.backend = w; now = (fun () -> 0.0); base_url; endpoints; scope = ""; timeout = 1.0; trace = ref [] }
 let raises f = try ignore (f ()); false with D.Step_failed -> true
 
 (* run a body to its first failure and return the executed trace (in order) *)
@@ -78,6 +78,26 @@ let test_dsl () =
   let w = Fake.world () in
   ignore (mkpage w |> D.goto "/products" |> D.expect_url "/products");
   check "goto navigates; expect_url matches" (w.url = "/products");
+
+  (* ~host swaps the hostname in the base, keeping scheme + port *)
+  let w = Fake.world () in
+  ignore (mkpage ~base_url:"http://localhost:8200" w |> D.goto ~host:"admin.localhost" "/login");
+  check "goto ~host retargets the base host" (w.url = "http://admin.localhost:8200/login");
+
+  (* ~endpoint resolves a name to its own forced-port url (no host splicing) *)
+  let eps = [ ("press", "http://localhost:8201"); ("desk", "http://localhost:8202") ] in
+  let w = Fake.world () in
+  ignore (mkpage ~base_url:"http://localhost:8200" ~endpoints:eps w |> D.goto ~endpoint:"desk" "/new");
+  check "goto ~endpoint navigates to the named endpoint's url" (w.url = "http://localhost:8202/new");
+  let w = Fake.world () in
+  check "goto ~endpoint with an unknown name fails the step"
+    (raises (fun () -> mkpage ~endpoints:eps w |> D.goto ~endpoint:"nope" "/x"));
+  (* the failure names the known endpoints, so the author sees the fix immediately *)
+  let p = mkpage ~endpoints:eps (Fake.world ()) in
+  (try ignore (p |> D.goto ~endpoint:"nope" "/x") with D.Step_failed -> ());
+  let unknown_diag = failed_step (List.rev !(p.D.trace)) in
+  check "unknown-endpoint failure lists the known names"
+    (match unknown_diag with Some (_, d) -> (match d.Diag.reason with Diag.Backend_error m -> contains m "press" && contains m "desk" | _ -> false) | None -> false);
 
   let w = Fake.world () in
   w.visible <- [ ".inp" ];

@@ -31,6 +31,21 @@ val resolve : explicit:string option -> from_env:string option -> (string, strin
 (** [resolve] with [from_env] read from the environment ({!target_url}). *)
 val resolve_url : explicit:string option -> (string, string) result
 
+(** {2 Endpoint addressing — name → forced-port URL} *)
+
+(** Env var carrying the app's [name=url …] endpoint map (set per-suite by [fennec test], from the
+    server's [fennec:urls] report). Mirror of [Paw.Dev_proto.env_test_endpoints]. *)
+val env_endpoints : string
+
+(** Pure decode of the [name=url name=url] payload — inverse of [Paw.Dev_proto.encode_endpoints]. *)
+val parse_endpoints : string -> (string * string) list
+
+(** The endpoint map for this suite; [[]] when not under [fennec test] (or the app reports none). *)
+val endpoints : unit -> (string * string) list
+
+(** Resolve one endpoint name to its URL, or [None] if unknown / not under [fennec test]. *)
+val resolve_endpoint : name:string -> string option
+
 (** {2 System cut — the harness contract for [fennec test system]} *)
 
 val env_bin : string         (** env var: the fennec binary under test *)

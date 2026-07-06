@@ -14,8 +14,10 @@ val env_array : (string * string) list -> string array
 val spawn : exe:string -> env:(string * string) list -> t
 
 (** Block until the instance accepts a connection on [port], or fail (the server exited, or
-    [timeout] seconds elapsed). *)
-val wait_ready : t -> port:int -> timeout:float -> (unit, string) result
+    [timeout] seconds elapsed). On success, return the app's endpoint map — the [(name, url)]
+    pairs from its [fennec:urls] report (forced per-endpoint ports), for [~endpoint] addressing;
+    [[]] if the app didn't report one. *)
+val wait_ready : t -> port:int -> timeout:float -> ((string * string) list, string) result
 
 (** SIGTERM → SIGKILL → reap: a graceful stop that guarantees the port is freed. *)
 val stop : t -> unit

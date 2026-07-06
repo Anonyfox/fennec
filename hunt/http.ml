@@ -392,11 +392,24 @@ let redirect_path loc =
   else if Fennec_hunt_util.contains loc "://" then (match (Target.parse_url loc).base_path with "" -> "/" | p -> p)
   else "/" ^ loc
 
-let request meth ?(headers = []) ?host ?body ?query ?form ?json ?multipart ?(follow = false) ?timeout ?(expect : assertion list option) path =
+let request meth ?(headers = []) ?host ?endpoint ?body ?query ?form ?json ?multipart ?(follow = false) ?timeout ?(expect : assertion list option) path =
   let c = current () in
+  (* [~endpoint] retargets the CONNECTION at an app endpoint BY NAME — its own forced port, resolved
+     from the harness map — unlike [~host], which only overrides the Host HEADER. Unknown name fails
+     loudly (listing the known ones) rather than silently hitting the default target. *)
+  let tgt =
+    match endpoint with
+    | None -> c.url
+    | Some name -> (
+      match Test_proto.resolve_endpoint ~name with
+      | Some u -> Target.parse_url u
+      | None ->
+        let known = match Test_proto.endpoints () with [] -> "none reported — run via `fennec test`" | eps -> String.concat ", " (List.map fst eps) in
+        failwith (Printf.sprintf "unknown endpoint %S (known: %s)" name known))
+  in
   let timeout = Option.value timeout ~default:c.request_timeout in
   let full_path =
-    let base = c.url.base_path ^ path in
+    let base = tgt.base_path ^ path in
     match query with None -> base | Some pairs -> base ^ "?" ^ encode_query pairs
   in
   (* body: ~json > ~multipart > ~form > ~body (first one wins); Content-Type set automatically *)
@@ -420,7 +433,7 @@ let request meth ?(headers = []) ?host ?body ?query ?form ?json ?multipart ?(fol
     let hdrs = (match cookie_header c.cookies with Some ch -> [ ch ] | None -> []) @ host_header @ extra in
     let r =
       match Eio.Time.with_timeout c.clock timeout (fun () ->
-          Ok (Http_client.request ~net:c.net ~host:c.url.host ~port:c.url.port ~tls:(c.url.scheme = "https") ~meth ~path ~headers:hdrs ?body ()))
+          Ok (Http_client.request ~net:c.net ~host:tgt.host ~port:tgt.port ~tls:(tgt.scheme = "https") ~meth ~path ~headers:hdrs ?body ()))
       with
       | Ok r -> r
       | Error `Timeout -> failwith (Printf.sprintf "request timed out after %.1fs: %s %s" timeout meth path)
@@ -446,13 +459,13 @@ let request meth ?(headers = []) ?host ?body ?query ?form ?json ?multipart ?(fol
   c.last <- Some final;
   run_expect final expect
 
-let get ?headers ?host ?query ?follow ?timeout ?expect path = request "GET" ?headers ?host ?query ?follow ?timeout ?expect path
-let post ?headers ?host ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path = request "POST" ?headers ?host ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path
-let put ?headers ?host ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path = request "PUT" ?headers ?host ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path
-let patch ?headers ?host ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path = request "PATCH" ?headers ?host ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path
-let delete ?headers ?host ?query ?follow ?timeout ?expect path = request "DELETE" ?headers ?host ?query ?follow ?timeout ?expect path
-let head ?headers ?host ?query ?follow ?timeout ?expect path = request "HEAD" ?headers ?host ?query ?follow ?timeout ?expect path
-let options ?headers ?host ?query ?follow ?timeout ?expect path = request "OPTIONS" ?headers ?host ?query ?follow ?timeout ?expect path
+let get ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path = request "GET" ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path
+let post ?headers ?host ?endpoint ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path = request "POST" ?headers ?host ?endpoint ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path
+let put ?headers ?host ?endpoint ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path = request "PUT" ?headers ?host ?endpoint ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path
+let patch ?headers ?host ?endpoint ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path = request "PATCH" ?headers ?host ?endpoint ?body ?query ?form ?json ?multipart ?follow ?timeout ?expect path
+let delete ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path = request "DELETE" ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path
+let head ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path = request "HEAD" ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path
+let options ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path = request "OPTIONS" ?headers ?host ?endpoint ?query ?follow ?timeout ?expect path
 
 (* ════════════════════════════════════════════════════════════════════════════ *)
 (*  eventually — explicit, bounded polling for async expectations              *)

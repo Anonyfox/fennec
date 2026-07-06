@@ -34,6 +34,7 @@ module Make (B : Backend.S) : sig
     backend : backend;
     now : unit -> float;            (** clock for per-step timing in the trace *)
     base_url : string;              (** prepended to a leading-['/'] path in {!goto} *)
+    endpoints : (string * string) list; (** name→url of the app's forced endpoint ports, for [goto ~endpoint] *)
     scope : string;                 (** selector prefix from enclosing {!within} blocks *)
     timeout : float;                (** per-step wait budget, seconds *)
     trace : Failure.step list ref;  (** executed steps, most-recent first *)
@@ -46,10 +47,18 @@ module Make (B : Backend.S) : sig
   (** {2 Navigation} *)
 
   (** Go to a path (a leading ['/'] is resolved against {!page.base_url}) or an absolute URL, and wait for
-      the load event. [~host] retargets a leading-['/'] path at a different virtual host — it swaps the
-      hostname in [base_url] (keeping scheme + port), the browser twin of the http cut's [~host], so a
-      host-routed app's second endpoint is one call away: [goto ~host:"admin.localhost" "/login"]. *)
-  val goto : ?host:string -> string -> page -> page
+      the load event.
+
+      [~endpoint] targets an app endpoint BY NAME — its own forced port, resolved from the harness's
+      endpoint map ({!page.endpoints}) — so a multi-endpoint app's other surface is one call away with
+      no virtual host and no Host header: [goto ~endpoint:"desk" "/new"]. An unknown name fails the step
+      (listing the known ones). Available when run under [fennec test]; empty otherwise.
+
+      [~host] instead retargets a leading-['/'] path at a different virtual host — it swaps the hostname
+      in the base (keeping scheme + port), the browser twin of the http cut's [~host]:
+      [goto ~host:"admin.localhost" "/login"]. The two compose (endpoint picks the server, host rewrites
+      its authority) but are normally used alone. *)
+  val goto : ?host:string -> ?endpoint:string -> string -> page -> page
 
   (** {2 Actions} — each first waits for its precondition (actionable / present), so there
       is no separate "wait then act"; the wait and the act are one recorded step. *)
@@ -169,13 +178,14 @@ module Make (B : Backend.S) : sig
     grep : string option;  (** run only tests whose name contains this substring *)
     only_file : string option;  (** run only tests registered from this source file (basename match) *)
     base_url : string;     (** {!page.base_url} for every test *)
+    endpoints : (string * string) list; (** {!page.endpoints} for every test — name→url endpoint map *)
     step_timeout : float;  (** per-step wait budget, seconds *)
     test_timeout : float;  (** per-test wall-clock budget, seconds *)
     screenshot_dir : string option;  (** [Some dir] → write [<dir>/<test>.png] on failure; [None] → off *)
   }
 
-  (** [jobs=1, retries=0, bail=false, grep=None, only_file=None, base_url="", step_timeout=5,
-      test_timeout=30, screenshot_dir=None]. *)
+  (** [jobs=1, retries=0, bail=false, grep=None, only_file=None, base_url="", endpoints=[],
+      step_timeout=5, test_timeout=30, screenshot_dir=None]. *)
   val default_config : config
 
   (** Filter tests by [config.only_file] then [config.grep] (identity when both are [None]). *)

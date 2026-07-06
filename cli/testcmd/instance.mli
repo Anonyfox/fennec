@@ -17,3 +17,8 @@ val stride : int
 (** Allocate one isolated instance per suite — suite [i] at [base + i*stride]. Deterministic
     and collision-free: re-running with the same inputs yields the same ports. *)
 val allocate : base:int -> string list -> t list
+
+(** [suite_env_with_endpoints inst pairs] — [inst]'s {!suite_env} extended with the endpoint map
+    ([FENNEC_TEST_ENDPOINTS]) captured at boot (the app's [fennec:urls] report), so a suite can
+    address endpoints by name. Empty [pairs] leaves the env untouched. *)
+val suite_env_with_endpoints : t -> (string * string) list -> (string * string) list

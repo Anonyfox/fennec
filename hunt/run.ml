@@ -87,7 +87,9 @@ let main_cli ?binary ?base_url () =
   let reporter = Reporter.create ~style:!style ~caps () in
   let config =
     { Live.default_config with jobs = (if !bail then 1 else !jobs); retries = !retries; bail = !bail;
-      grep = !grep; only_file = !only_file; step_timeout = !timeout; screenshot_dir = !screenshots }
+      grep = !grep; only_file = !only_file; step_timeout = !timeout; screenshot_dir = !screenshots;
+      (* the harness-assigned endpoint map (name→forced-port url), for [goto ~endpoint:"…"] *)
+      endpoints = Test_proto.endpoints () }
   in
   (* a --grep that matches no test is never a silent green: exit 3 (the orchestrator aggregates
      this across the per-file fan-out into a "no tests matched" failure). Checked before launching

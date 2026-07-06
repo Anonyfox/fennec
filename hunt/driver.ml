@@ -17,6 +17,7 @@ module Make (B : Backend.S) = struct
     backend : backend;
     now : unit -> float;        (* for per-step timing in the trace *)
     base_url : string;          (* prepended to a leading-'/' path in [goto] *)
+    endpoints : (string * string) list; (* name→url of the app's forced endpoint ports, for [goto ~endpoint] *)
     scope : string;             (* selector prefix from enclosing [within] blocks *)
     timeout : float;            (* per-step wait budget, seconds *)
     trace : Failure.step list ref; (* executed steps, most-recent first (reversed) *)
@@ -60,11 +61,23 @@ module Make (B : Backend.S) = struct
       let he = host_end auth in
       String.sub base 0 auth ^ host ^ String.sub base he (n - he)
 
-  let goto ?host path p =
-    let base = match host with None -> p.base_url | Some h -> with_host p.base_url h in
-    let url = if String.length path > 0 && path.[0] = '/' then base ^ path else path in
-    let shown = match host with Some h -> h ^ path | None -> path in
-    record p ~label:(Printf.sprintf "goto %s" (q shown)) (fun () -> B.navigate p.backend ~url ~timeout:p.timeout)
+  (* [~endpoint] targets an app endpoint BY NAME — its own forced port, resolved from the harness's
+     endpoint map (so no virtual-host splicing, no Host header). [~host] rewrites the hostname of
+     whatever base is in play. They compose (endpoint picks the server, host rewrites its authority)
+     but are normally used alone. An unknown [~endpoint] fails the step with the known names, rather
+     than navigating somewhere confusing. *)
+  let goto ?host ?endpoint path p =
+    match endpoint with
+    | Some name when not (List.mem_assoc name p.endpoints) ->
+      let known = match p.endpoints with [] -> "none reported — run via `fennec test`" | eps -> String.concat ", " (List.map fst eps) in
+      record p ~label:(Printf.sprintf "goto ~endpoint:%s %s" (q name) (q path))
+        (fun () -> Error (Diag.make (Diag.Backend_error (Printf.sprintf "unknown endpoint %S (known: %s)" name known))))
+    | _ ->
+      let eb = match endpoint with Some name -> List.assoc name p.endpoints | None -> p.base_url in
+      let base = match host with None -> eb | Some h -> with_host eb h in
+      let url = if String.length path > 0 && path.[0] = '/' then base ^ path else path in
+      let shown = match (endpoint, host) with Some e, _ -> "@" ^ e ^ path | None, Some h -> h ^ path | None, None -> path in
+      record p ~label:(Printf.sprintf "goto %s" (q shown)) (fun () -> B.navigate p.backend ~url ~timeout:p.timeout)
 
   (* ---- actions: wait for the precondition, then act (both inside one trace step) ---- *)
   let click sel p =
@@ -138,11 +151,11 @@ module Make (B : Backend.S) = struct
   type config = {
     jobs : int; retries : int; bail : bool; grep : string option;
     only_file : string option;  (* run only tests registered from this source file (basename match) *)
-    base_url : string; step_timeout : float; test_timeout : float;
+    base_url : string; endpoints : (string * string) list; step_timeout : float; test_timeout : float;
     screenshot_dir : string option;  (* Some dir → write <dir>/<test>.png on failure; None → off *)
   }
   let default_config =
-    { jobs = 1; retries = 0; bail = false; grep = None; only_file = None; base_url = ""; step_timeout = 5.0;
+    { jobs = 1; retries = 0; bail = false; grep = None; only_file = None; base_url = ""; endpoints = []; step_timeout = 5.0;
       test_timeout = 30.0; screenshot_dir = None }
 
   (* how to re-run just this test, copy-pasteable. Prefix from FENNEC_HUNT_RERUN (wrappers set
@@ -160,7 +173,7 @@ module Make (B : Backend.S) = struct
     let trace = ref [] and kind = ref None and shot = ref None in
     provision (fun backend ->
         let page =
-          { backend; now = (fun () -> Eio.Time.now clock); base_url = config.base_url;
+          { backend; now = (fun () -> Eio.Time.now clock); base_url = config.base_url; endpoints = config.endpoints;
             scope = ""; timeout = config.step_timeout; trace }
         in
         (try
