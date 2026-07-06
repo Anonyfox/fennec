@@ -1,15 +1,17 @@
 (* The author's desk, end to end in a real headless Chrome over CDP — the flow the CONCEPT pencils in:
    sign in → type → the live Markdown preview updates → publish → the dispatch lands on the desk list
-   (live, pushed over /ddp) AND serves on the public press. The desk answers on admin.localhost and the
-   press on the default host, so [goto ~host:"admin.localhost"] retargets it (the browser twin of the http
-   cut's ~host). Drafts-never-leak is pinned too: a piece kept as a draft shows on the desk but 404s
-   publicly. *)
+   (live, pushed over /ddp) AND serves on the public press. The app declares two endpoints — [admin] (the
+   desk) and [web] (the press) — so [goto ~endpoint:"admin"] / [~endpoint:"web"] address each by NAME,
+   straight at its own port (the harness maps the names from the running server; no host, no ports here).
+   Drafts-never-leak is pinned too: a piece kept as a draft shows on the desk but 404s on the press — and
+   because both endpoints share a localhost cookie here, that also proves the press SSR stays anonymous
+   even with a valid author cookie in hand (the cacheable HTML always seeds as user_id=None). *)
 open Fennec_hunt.Live
 
 (* sign in to the desk — a plain server-rendered form, no JS needed to authenticate *)
 let sign_in page =
   page
-  |> goto ~host:"admin.localhost" "/login"
+  |> goto ~endpoint:"admin" "/login"
   |> fill "input[name=username]" "vera"
   |> fill "input[name=password]" "correct-horse"
   |> click "button[type=submit]"
@@ -18,7 +20,7 @@ let sign_in page =
 let%browser "sign in → type → preview → publish → live on the desk and the public press" = fun page ->
   sign_in page
   (* open a blank editor and let the client hydrate (the socket + the Save handler) *)
-  |> goto ~host:"admin.localhost" "/new"
+  |> goto ~endpoint:"admin" "/new"
   |> hydrated
   (* type → the preview re-renders through the SAME markdown renderer that ships the article *)
   |> fill ".ed-title" "A Browser-Made Dispatch"
@@ -34,14 +36,14 @@ let%browser "sign in → type → preview → publish → live on the desk and t
   (* the editor routes back to the desk list, where the live publication already has the new article *)
   |> expect_text ".desk-list" "A Browser-Made Dispatch"
   (* …and it now serves on the PUBLIC press — published, so it crosses the wire; slug derived from title *)
-  |> goto "/post/a-browser-made-dispatch"
+  |> goto ~endpoint:"web" "/post/a-browser-made-dispatch"
   |> expect_text ".post-title" "A Browser-Made Dispatch"
   |> expect_text ".prose strong" "Chromium"
   |> ignore
 
 let%browser "a piece kept as a draft shows on the desk but never leaks to the public press" = fun page ->
   sign_in page
-  |> goto ~host:"admin.localhost" "/new"
+  |> goto ~endpoint:"admin" "/new"
   |> hydrated
   |> fill ".ed-title" "A Quiet Draft"
   |> fill ".ed-body" "Not for the public yet."
@@ -49,6 +51,6 @@ let%browser "a piece kept as a draft shows on the desk but never leaks to the pu
   |> click ".ed-save"
   |> expect_text ".desk-list" "A Quiet Draft" (* visible on the authenticated desk (drafts included) *)
   (* the public press must 404 it — the classic CMS leak, pinned in a real browser *)
-  |> goto "/post/a-quiet-draft"
+  |> goto ~endpoint:"web" "/post/a-quiet-draft"
   |> expect_text ".notfound" "No such dispatch"
   |> ignore
