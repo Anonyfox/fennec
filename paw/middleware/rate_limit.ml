@@ -32,7 +32,11 @@ let sweep_dead ~cap ~per_second ~now table =
   in
   List.iter (Hashtbl.remove table) dead
 
-let make ?(key = default_key) ?(capacity = 100) ?(per_second = 10.0) ?(now = Unix.gettimeofday) () : Pipeline.t =
+(* the stock denial: plain text + Retry-After. An API overrides [~deny] to answer in its own
+   error envelope (the header discipline is the caller's then — keep Retry-After). *)
+let default_deny retry_after c = Conn.text ~status:429 ~headers:[ ("Retry-After", string_of_int retry_after) ] c "Too Many Requests"
+
+let make ?(key = default_key) ?(capacity = 100) ?(per_second = 10.0) ?(now = Unix.gettimeofday) ?(deny = default_deny) () : Pipeline.t =
   let table : (string, bucket) Hashtbl.t = Hashtbl.create 256 in
   let mu = Mutex.create () in
   let cap = float_of_int capacity in
@@ -68,7 +72,7 @@ let make ?(key = default_key) ?(capacity = 100) ?(per_second = 10.0) ?(now = Uni
             let secs = if per_second > 0. then (1.0 -. b.tokens) /. per_second else 1.0 in
             (false, max 1 (int_of_float (Float.ceil secs))))
     in
-    if allowed then c else Conn.text ~status:429 ~headers:[ ("Retry-After", string_of_int retry_after) ] c "Too Many Requests"
+    if allowed then c else deny retry_after c
 
 (* ──── rate_limit tests ──── *)
 
@@ -105,6 +109,19 @@ let%test "sweep_dead evicts fully-recovered buckets, keeps in-debt ones (bounds 
   (not (Hashtbl.mem table "full"))
   && (not (Hashtbl.mem table "recovered"))
   && Hashtbl.mem table "in_debt"
+
+let%test "a custom ~deny renders the refusal (an API's JSON envelope) and gets the retry-after" =
+  let rl =
+    make ~key:(fun _ -> "k") ~capacity:1 ~per_second:0.5 ~now:(fun () -> 0.)
+      ~deny:(fun ra c -> Conn.json ~status:429 ~headers:[ ("Retry-After", string_of_int ra) ] c (Printf.sprintf {|{"error":"rate limited","status":429,"retry_after":%d}|} ra))
+      ()
+  in
+  let c1 = rl (Conn.make (req_ "/x")) in
+  let c2 = rl (Conn.make (req_ "/x")) in
+  status_ c1 = 200 && status_ c2 = 429
+  && (match Conn.resp c2 with
+     | Some r -> List.exists (fun (k, v) -> String.lowercase_ascii k = "retry-after" && v = "2") r.H.headers
+     | None -> false)
 
 let%test "eviction is behavior-preserving: a swept full bucket recreates identically" =
   (* a key spends a token, goes fully idle past a sweep, then returns: it must see a fresh full
