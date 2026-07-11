@@ -336,15 +336,17 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
       let reldir = Suites.relativize ~root:d.Discover.root ~cwd in
       let runner_exe = Suites.exe_path ~root:d.Discover.root ~reldir ~dir ~name:"run" in
       let runner_target = Suites.build_target ~reldir ~dir ~name:"run" in
-      (* build the server, its webroot, and the cut's single runner in one dune invocation — fennec
-         is the sole dune-aware process, so no nested-build lock deadlock. Targets are root-relative,
-         so build from the workspace root, then RESTORE the cwd: `fennec test all` runs orchestrate
-         once per cut, and a lingering chdir would make the next cut look under the wrong directory. *)
+      (* build the app instance and the cut's single runner in one dune invocation — fennec is the
+         sole dune-aware process, so no nested-build lock deadlock. The instance is the app's own
+         [dev] alias (the convention every fennec app declares: server.bc + webroot where it serves
+         one — an API-only app is just server.bc), the same alias `fennec dev` builds. Targets are
+         root-relative, so build from the workspace root, then RESTORE the cwd: `fennec test all`
+         runs orchestrate once per cut, and a lingering chdir would make the next cut look under the
+         wrong directory. *)
       Fun.protect ~finally:(fun () -> try Sys.chdir cwd with _ -> ()) @@ fun () ->
       Sys.chdir d.Discover.root;
-      let webroot = Filename.concat d.Discover.src_dir "webroot" in
-      let app_targets = d.Discover.targets @ [ webroot ] in
-      let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote (app_targets @ [ runner_target ])) in
+      let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
+      let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
       match Sys.command build_cmd with
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
       | _ ->
@@ -449,9 +451,9 @@ let orchestrate_system ~(args : string list) : int =
          runs with cwd = the app dir (= FENNEC_APP_DIR), and `fennec test all` reuses cwd later. *)
       Fun.protect ~finally:(fun () -> try Sys.chdir cwd with _ -> ()) @@ fun () ->
       Sys.chdir d.Discover.root;
-      let webroot = Filename.concat d.Discover.src_dir "webroot" in
-      let targets = d.Discover.targets @ [ webroot; runner_target ] in
-      let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote targets) in
+      (* the app's [dev] alias = the instance on disk (server.bc + webroot where it serves one) *)
+      let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
+      let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
       (match Sys.command build_cmd with
        | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
        | _ ->
