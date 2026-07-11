@@ -131,6 +131,14 @@ let delete (def : 'a Def.t) (v : 'a) : unit = ignore (remove def ~where:(_by_id 
 (* Install these verbs as the live backend behind every model's generated [Ticket.create]/[save]/[where]/…
    (the [Coll_writer] seam). Module-init, so any server that links this facade wires it for free, before
    the first request/workflow runs. *)
+
+(* The explicit form of that guarantee: module-init only runs when the module is actually LINKED, and
+   OCaml links it only when something references a value from it. A server that uses collections but
+   none of the facade's values — no DDP, no publications, no ambient verbs (a pure JSON API driving
+   everything through the generated model methods) — calls this once; it does nothing but make the
+   reference real. *)
+let install () = ()
+
 let () =
   Coll_writer.install
     {
