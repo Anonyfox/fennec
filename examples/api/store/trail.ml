@@ -13,6 +13,9 @@ type t = {
   created_at : string;                                              (* fixed-width UTC (Stamp.now) *)
   clicks : int;                                                     (* total clicks, live counter *)
   last_click : string;                                              (* "" = never clicked *)
+  deleted : bool;      (* a TOMBSTONE, not a removal: DELETE answers 410 forever after, and the slug
+                          stays reserved — reusing it would silently re-target every link already in
+                          the wild (the classic shortener resurrection bug). *)
 }
 [@@deriving collection ~name:"trails"]
 

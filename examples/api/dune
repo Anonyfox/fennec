@@ -5,7 +5,8 @@
  (name server)
  (modes byte exe)
  (modules server)
- (libraries fennec))
+ (preprocess (pps fennec.pulse.sift.ppx))
+ (libraries fennec fennec.pulse.app fennec.pulse.sift trails_store fennec-mongo.bson digestif))
 
 ; the dev-loop target — for a UI-less service the instance on disk is just the bytecode server.
 ; (`fennec dev` and `fennec test` both build this alias; there is no webroot to assemble.)

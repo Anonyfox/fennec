@@ -5,11 +5,201 @@
 
    `fennec dev` discovers this file because it calls Fennec.serve. *)
 
+module Conn = Paw.Conn
+module Respond = Fennec.Fur.Respond
+module Action = Fennec.Fur.Action
+module Pulse = Fennec_pulse_app
+
+(* the facade's module-init wires the ambient data backend behind Trail.create/where/… — but ONLY
+   when the module is actually linked, and this service references none of its values (no DDP, no
+   publications). install () makes the reference real. *)
+let () = Pulse.install ()
+
+(* ── the one error envelope ─────────────────────────────────────────────────────────────────────
+   Identical in shape to the framework funnel ({"error","status"}), so a consumer branches on ONE
+   format no matter who produced the error — a route, a guard, or the framework itself. *)
+
+let err ?(headers = []) ~status msg (c : Conn.t) : Conn.t =
+  let c = List.fold_left (fun c (k, v) -> Paw.set_header k v c) c headers in
+  Respond.bson ~status c (Bson.doc [ ("error", Bson.str msg); ("status", Bson.int status) ])
+
+(* a well-formed body that fails validation: 422, the same envelope, plus the canonical per-field
+   detail (Respond.error_envelope — the zod-flatten shape) merged in *)
+let invalid errs (c : Conn.t) : Conn.t =
+  let detail = match Respond.error_envelope errs with Bson.Document fields -> fields | _ -> [] in
+  Respond.bson ~status:422 c (Bson.doc (("error", Bson.str "validation failed") :: ("status", Bson.int 422) :: detail))
+
+(* decode a JSON body through a wire codec, splitting the two client mistakes the CONCEPT insists
+   stay distinguishable: a MALFORMED body (400 + a parse hint) vs a well-formed-but-invalid one
+   (422 + field detail). [k] runs on the decoded value. *)
+let with_json codec ~hint (c : Conn.t) k =
+  match Action.json codec c with
+  | Error [ e ] when e.Sift.code = "json" -> err ~status:400 ("invalid JSON body — " ^ hint) c
+  | Error errs -> invalid errs c
+  | Ok v -> k v
+
+(* ── auth: the api-key paw ──────────────────────────────────────────────────────────────────────
+   Reads [Authorization: Bearer trl_…], resolves it to a live key record (one indexed point-read on
+   the digest, constant-time re-check inside Api_key.authenticate), and assigns the record onto the
+   conn for handlers/limits downstream. 401 = no usable credential (with a challenge); 403 = a REAL
+   key that has been revoked — the caller should stop retrying, not re-authenticate. *)
+
+let current_key : Api_key.t Paw.Assigns.key = Paw.Assigns.key "api_key"
+
+let bearer (c : Conn.t) : string option =
+  match Paw.header c "authorization" with
+  | Some v when String.length v >= 7 && String.lowercase_ascii (String.sub v 0 7) = "bearer " ->
+    Some (String.trim (String.sub v 7 (String.length v - 7)))
+  | _ -> None
+
+let challenge = ("www-authenticate", {|Bearer realm="trails"|})
+
+let require_key (c : Conn.t) : Conn.t =
+  match bearer c with
+  | None -> err ~status:401 ~headers:[ challenge ] "missing bearer token" c
+  | Some tok -> (
+    match Api_key.authenticate tok with
+    | None -> err ~status:401 ~headers:[ challenge ] "unknown API key" c
+    | Some k when k.Api_key.revoked -> err ~status:403 "API key revoked" c
+    | Some k -> Conn.assign c current_key k)
+
+(* everything under /v1/ needs a key, EXCEPT the key-management surface (its own root token below)
+   and the /v1 self-description; /healthz and /t/:slug stay public by design. *)
+let vault : Paw.t =
+ fun c ->
+  let p = Conn.path c in
+  if String.starts_with ~prefix:"/v1/" p && not (String.starts_with ~prefix:"/v1/keys" p) then require_key c else c
+
+(* ── key management: mint/list/revoke, guarded by the ROOT token ────────────────────────────────
+   The root token comes from the environment (TRAILS_ROOT_TOKEN); a dev build defaults it so the
+   flow works out of the box, an unset prod build FAILS CLOSED (no possible authorized caller). *)
+
+let root_token =
+  match Sys.getenv_opt "TRAILS_ROOT_TOKEN" with
+  | Some t when t <> "" -> Some t
+  | _ -> if Paw.Dev_proto.is_dev () then Some "trl_root_dev" else None
+
+let require_root (c : Conn.t) : Conn.t =
+  match (root_token, bearer c) with
+  (* compare digests, not tokens: eqaf equality + no length oracle *)
+  | Some rt, Some t when Digestif.SHA256.(equal (digest_string t) (digest_string rt)) -> c
+  | _ -> err ~status:401 ~headers:[ ("www-authenticate", {|Bearer realm="trails-root"|}) ] "root token required" c
+
+let root_gate : Paw.t = fun c -> if String.starts_with ~prefix:"/v1/keys" (Conn.path c) then require_root c else c
+
+let key_json (k : Api_key.t) : Bson.t =
+  (* the listing view: identify by prefix — the hash never leaves the store, the key was shown once *)
+  Bson.doc
+    [ ("id", Bson.str k.Api_key.id); ("name", Bson.str k.name); ("prefix", Bson.str k.prefix);
+      ("created_at", Bson.str k.created_at); ("revoked", Bson.bool k.revoked) ]
+
+let mint_key c =
+  with_json Key_new.codec ~hint:{|send {"name": "who this key is for"}|} c @@ fun (d : Key_new.t) ->
+  let key, k = Api_key.register ~name:d.Key_new.name in
+  (* the ONE response that ever carries the full key *)
+  Respond.bson ~status:201 c
+    (Bson.doc
+       [ ("key", Bson.str key); ("id", Bson.str k.Api_key.id); ("name", Bson.str k.name);
+         ("prefix", Bson.str k.prefix); ("created_at", Bson.str k.created_at) ])
+
+let list_keys c =
+  let ks = Api_key.all () |> List.sort (fun (a : Api_key.t) b -> compare b.Api_key.created_at a.Api_key.created_at) in
+  Respond.bson c (Bson.doc [ ("keys", Bson.Array (List.map key_json ks)) ])
+
+let revoke_key c =
+  let id = Option.value (Paw.param c "id") ~default:"" in
+  match List.find_opt (fun (k : Api_key.t) -> k.Api_key.id = id) (Api_key.all ()) with
+  | None -> err ~status:404 "no such key" c
+  | Some k ->
+    ignore (Api_key.save { k with revoked = true });
+    Paw.text ~status:204 "" c
+
+(* ── trails CRUD ────────────────────────────────────────────────────────────────────────────────
+   The API view is an EXPLICIT wire contract (never the storage shape): no _id, no tombstone flag —
+   what a consumer sees is exactly what these functions say. *)
+
+let trail_json (t : Trail.t) : Bson.t =
+  Bson.doc
+    [ ("slug", Bson.str t.Trail.slug); ("url", Bson.str t.url); ("short", Bson.str ("/t/" ^ t.slug));
+      ("created_at", Bson.str t.created_at); ("clicks", Bson.int t.clicks); ("last_click", Bson.str t.last_click) ]
+
+(* one slug, three fates: live / tombstoned (410 forever) / never existed (404). [%q] resolves the
+   typed Fields through the local open — the multi-collection call-site idiom. *)
+let by_slug slug =
+  match Trail.(where [%q slug = slug]) with
+  | (t : Trail.t) :: _ -> if t.Trail.deleted then `Gone else `Live t
+  | [] -> `Missing
+
+let create_trail c =
+  with_json Trail_new.codec ~hint:{|send {"url": "https://…", "slug"?: "custom-slug"}|} c
+  @@ fun (d : Trail_new.t) ->
+  let slug = match d.Trail_new.slug with Some s -> s | None -> Trail.gen_slug () in
+  if not (Trail.valid_slug slug) then invalid [ Sift.err ~code:"slug" [ "slug" ] "must be 1..64 chars of [a-z0-9-]" ] c
+  else
+    match by_slug slug with
+    | `Live _ | `Gone -> err ~status:409 "slug already taken" c (* a tombstoned slug stays reserved *)
+    | `Missing ->
+      let t =
+        Trail.create
+          { Trail.id = ""; slug; url = d.Trail_new.url; created_at = Stamp.now (); clicks = 0; last_click = "";
+            deleted = false }
+      in
+      let c = Paw.set_header "location" ("/t/" ^ t.Trail.slug) c in
+      Respond.bson ~status:201 c (trail_json t)
+
+let list_trails c =
+  let ts =
+    Trail.all ()
+    |> List.filter (fun (t : Trail.t) -> not t.Trail.deleted)
+    |> List.sort (fun (a : Trail.t) b -> compare b.Trail.created_at a.Trail.created_at)
+  in
+  Respond.bson c (Bson.doc [ ("trails", Bson.Array (List.map trail_json ts)) ])
+
+(* the per-trail stats: the denormalized counters plus the referrer tally grouped from the raw
+   clicks at read time (nothing to drift; "direct" = an empty Referer) *)
+let referrer_tally slug =
+  Click.(where [%q slug = slug])
+  |> List.fold_left
+       (fun acc (cl : Click.t) ->
+         let r = if cl.Click.referrer = "" then "direct" else cl.Click.referrer in
+         (r, 1 + Option.value (List.assoc_opt r acc) ~default:0) :: List.remove_assoc r acc)
+       []
+
+let show_trail c =
+  let slug = Option.value (Paw.param c "slug") ~default:"" in
+  match by_slug slug with
+  | `Missing -> err ~status:404 "no such trail" c
+  | `Gone -> err ~status:410 "trail deleted" c
+  | `Live t ->
+    let tally = referrer_tally slug |> List.map (fun (r, n) -> (r, Bson.int n)) in
+    let base = match trail_json t with Bson.Document fields -> fields | _ -> [] in
+    Respond.bson c (Bson.doc (base @ [ ("referrers", Bson.doc tally) ]))
+
+let delete_trail c =
+  let slug = Option.value (Paw.param c "slug") ~default:"" in
+  match by_slug slug with
+  | `Missing -> err ~status:404 "no such trail" c
+  | `Gone -> err ~status:410 "trail deleted" c
+  | `Live t ->
+    ignore (Trail.save { t with deleted = true });
+    Paw.text ~status:204 "" c
+
+(* ── the endpoint ───────────────────────────────────────────────────────────────────────────────── *)
+
 let api =
   Paw.endpoint ~name:"api" ~hosts:[ "*" ] ()
   (* /healthz answers before anything else — probes never touch the app *)
   |> Paw.prepend (Paw.Health.make ())
-  |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 () ]
+  |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 (); root_gate; vault ]
+  (* key management (root token) *)
+  |> Paw.post "/v1/keys" mint_key
+  |> Paw.get "/v1/keys" list_keys
+  |> Paw.delete "/v1/keys/:id" revoke_key
+  (* trails (API key) *)
+  |> Paw.post "/v1/trails" create_trail
+  |> Paw.get "/v1/trails" list_trails
+  |> Paw.get "/v1/trails/:slug" show_trail
+  |> Paw.delete "/v1/trails/:slug" delete_trail
 
 (* ~on_error is the one funnel: EVERY error that escapes a handler — the framework's own 404/405/
    timeout/500 included — answers in the same machine-readable JSON envelope, {"error","status"}
