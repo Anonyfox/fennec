@@ -10,6 +10,8 @@ type t = {
   id : string;
   slug : string;       [@trim] [@non_empty] [@max_len 64]
   url : string;        [@trim] [@non_empty] [@url] [@max_len 2048]  (* the redirect target *)
+  key_id : string;                                                  (* the creating API key — whose
+                                                                       webhooks a click fires *)
   created_at : string;                                              (* fixed-width UTC (Stamp.now) *)
   clicks : int;                                                     (* total clicks, live counter *)
   last_click : string;                                              (* "" = never clicked *)

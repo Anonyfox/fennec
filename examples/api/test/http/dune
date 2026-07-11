@@ -6,7 +6,9 @@
 (library
  (name trails_http_suites)
  (modules (:standard \ run))
- (libraries fennec-hunt)
+ ; digestif: the webhook suite verifies deliveries the way a CONSUMER would (recompute the HMAC) —
+ ; a test-side crypto dep, deliberately NOT via the framework (the two ends must agree byte-for-byte)
+ (libraries fennec-hunt digestif)
  (library_flags (-linkall))
  (preprocess (pps fennec-hunt.ppx)))
 

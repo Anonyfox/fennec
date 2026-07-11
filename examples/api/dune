@@ -4,9 +4,10 @@
 (executable
  (name server)
  (modes byte exe)
- (modules server)
+ (modules server webhooks)
  (preprocess (pps fennec.pulse.sift.ppx))
- (libraries fennec fennec.pulse.app fennec.pulse.sift fennec.pulse.workflow trails_store fennec-mongo.bson digestif))
+ (libraries fennec fennec.pulse.app fennec.pulse.sift fennec.pulse.workflow trails_store fennec-mongo.bson
+   fennec-mongo.bson_json digestif eio))
 
 ; the dev-loop target — for a UI-less service the instance on disk is just the bytecode server.
 ; (`fennec dev` and `fennec test` both build this alias; there is no webroot to assemble.)

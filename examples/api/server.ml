@@ -10,6 +10,7 @@ module Respond = Fennec.Fur.Respond
 module Action = Fennec.Fur.Action
 module Pulse = Fennec_pulse_app
 module Outbox = Fennec_pulse_workflow.Outbox
+module Bson_json = Fennec_mongo_bson_json.Bson_json
 
 (* the facade's module-init wires the ambient data backend behind Trail.create/where/… — but ONLY
    when the module is actually linked, and this service references none of its values (no DDP, no
@@ -140,10 +141,11 @@ let create_trail c =
     match by_slug slug with
     | `Live _ | `Gone -> err ~status:409 "slug already taken" c (* a tombstoned slug stays reserved *)
     | `Missing ->
+      let owner = (Conn.get_exn c current_key).Api_key.id (* the vault guaranteed it *) in
       let t =
         Trail.create
-          { Trail.id = ""; slug; url = d.Trail_new.url; created_at = Stamp.now (); clicks = 0; last_click = "";
-            deleted = false }
+          { Trail.id = ""; slug; url = d.Trail_new.url; key_id = owner; created_at = Stamp.now (); clicks = 0;
+            last_click = ""; deleted = false }
       in
       let c = Paw.set_header "location" ("/t/" ^ t.Trail.slug) c in
       Respond.bson ~status:201 c (trail_json t)
@@ -203,7 +205,15 @@ let () =
         ignore (Click.create { Click.id; slug; referrer = g "referrer"; at = g "at" });
         (match Trail.(where [%q slug = slug]) with
         | (t : Trail.t) :: _ when not t.Trail.deleted ->
-          ignore (Trail.save { t with clicks = t.clicks + 1; last_click = g "at" })
+          let t = { t with Trail.clicks = t.Trail.clicks + 1; last_click = g "at" } in
+          ignore (Trail.save t);
+          (* the click event fans out to the owner's registered webhooks — every Nth click each.
+             [emit] only ENQUEUES (a further intent); the deliverer signs + POSTs on later ticks. *)
+          let key_id = t.Trail.key_id in
+          Hook.(where [%q key_id = key_id])
+          |> List.iter (fun (h : Hook.t) ->
+                 if h.Hook.every_n > 0 && t.Trail.clicks mod h.Hook.every_n = 0 then
+                   Webhooks.emit ~hook:h ~body:(Webhooks.event_body ~trail:t ~referrer:(g "referrer") ~at:(g "at")))
         | _ -> () (* deleted mid-flight: keep the raw click, skip the counter *)))
 
 (* one indexed point-read decides; the enqueue is one local insert — the 301 never waits on stats.
@@ -222,6 +232,52 @@ let follow_trail c =
              ("at", Bson.str (Stamp.now ())) ]);
     Paw.redirect ~status:301 t.Trail.url c
 
+(* ── webhooks: register / list / remove / test-fire (all under the caller's API key) ────────────
+   The registration response is the ONE place the HMAC secret appears in full — the consumer stores
+   it and verifies every delivery with the same pair of functions we sign with (Paw.Webhook). *)
+
+let hook_json ?secret (h : Hook.t) : Bson.t =
+  Bson.doc
+    ([ ("id", Bson.str h.Hook.id); ("url", Bson.str h.url); ("every_n", Bson.int h.every_n);
+       ("created_at", Bson.str h.created_at) ]
+    @ match secret with Some s -> [ ("secret", Bson.str s) ] | None -> [])
+
+let register_hook c =
+  with_json Hook_new.codec ~hint:{|send {"url": "https://…", "every_n"?: 1}|} c @@ fun (d : Hook_new.t) ->
+  let every_n = Option.value d.Hook_new.every_n ~default:1 in
+  if every_n < 1 then invalid [ Sift.err ~code:"every_n" [ "every_n" ] "must be >= 1" ] c
+  else
+    let owner = (Conn.get_exn c current_key).Api_key.id in
+    let h = Hook.register ~key_id:owner ~url:d.Hook_new.url ~every_n in
+    Respond.bson ~status:201 c (hook_json ~secret:h.Hook.secret h)
+
+let list_hooks c =
+  let owner = (Conn.get_exn c current_key).Api_key.id in
+  let hs = Hook.(where [%q key_id = owner]) in
+  (* listings never carry the secret — it was shown once, at registration *)
+  Respond.bson c (Bson.doc [ ("webhooks", Bson.Array (List.map (fun h -> hook_json h) hs)) ])
+
+let remove_hook c =
+  let owner = (Conn.get_exn c current_key).Api_key.id in
+  let id = Option.value (Paw.param c "id") ~default:"" in
+  match Hook.(where [%q key_id = owner]) |> List.find_opt (fun (h : Hook.t) -> h.Hook.id = id) with
+  | None -> err ~status:404 "no such webhook" c
+  | Some h ->
+    Hook.delete h;
+    Paw.text ~status:204 "" c
+
+(* fire a SAMPLE delivery through the real pipeline (outbox → sign → POST) to every hook of the
+   caller's key — the consumer's end-to-end wiring check. 202: queued, not delivered. *)
+let test_hooks c =
+  let owner = (Conn.get_exn c current_key).Api_key.id in
+  let hs = Hook.(where [%q key_id = owner]) in
+  let body =
+    Bson_json.to_relaxed_string
+      (Bson.doc [ ("event", Bson.str "test"); ("message", Bson.str "hello from trails"); ("at", Bson.str (Stamp.now ())) ])
+  in
+  List.iter (fun (h : Hook.t) -> Webhooks.emit ~hook:h ~body) hs;
+  Respond.bson ~status:202 c (Bson.doc [ ("queued", Bson.int (List.length hs)) ])
+
 (* ── the endpoint ───────────────────────────────────────────────────────────────────────────────── *)
 
 let api =
@@ -238,10 +294,20 @@ let api =
   |> Paw.get "/v1/trails" list_trails
   |> Paw.get "/v1/trails/:slug" show_trail
   |> Paw.delete "/v1/trails/:slug" delete_trail
+  (* webhooks (API key) *)
+  |> Paw.post "/v1/webhooks" register_hook
+  |> Paw.get "/v1/webhooks" list_hooks
+  |> Paw.delete "/v1/webhooks/:id" remove_hook
+  |> Paw.post "/v1/webhooks/test" test_hooks
   (* the redirect — the product; public by design *)
   |> Paw.get "/t/:slug" follow_trail
 
 (* ~on_error is the one funnel: EVERY error that escapes a handler — the framework's own 404/405/
    timeout/500 included — answers in the same machine-readable JSON envelope, {"error","status"}
-   (the 405 keeps its Allow header). An API never renders an HTML error page. *)
-let () = Fennec.serve ~on_error:Paw.Server.json_on_error [ api ]
+   (the 405 keeps its Allow header). An API never renders an HTML error page.
+   ~on_start captures the server's [net] for the webhook deliverer (capture-at-boot, the same seam
+   the framework's own Mail/Accounts transports use). *)
+let () =
+  Fennec.serve ~on_error:Paw.Server.json_on_error
+    ~on_start:(fun ~sw:_ ~sleep:_ ~net -> Webhooks.boot ~net)
+    [ api ]
