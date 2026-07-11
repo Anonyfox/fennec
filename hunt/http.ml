@@ -487,6 +487,59 @@ let eventually ?(within = 5.0) ?(interval = 0.2) body =
   poll ~now:(fun () -> Eio.Time.now c.clock) ~sleep:(Eio.Time.sleep c.clock) ~within ~interval body
 
 (* ════════════════════════════════════════════════════════════════════════════ *)
+(*  The SINK — an in-suite HTTP receiver for the service's OUTBOUND calls      *)
+(* ════════════════════════════════════════════════════════════════════════════ *)
+
+(* One request the sink received, as raw material for assertions (header names lowercased). *)
+type sunk = { meth : string; path : string; headers : (string * string) list; body : string }
+
+(* Run [f] with a live HTTP receiver on an ephemeral loopback port — the other direction of this
+   module: the suite RECEIVES what the server under test SENDS (a webhook delivery, a callback).
+   [url] is the sink's base (http://127.0.0.1:PORT); [received] peeks at the requests captured so
+   far (oldest first) — poll it under {!eventually} for a delivery that rides an async pipeline.
+   Every request is answered [200 ok]; the listener dies with the scope (a daemon fiber). *)
+let sink (f : url:string -> received:(unit -> sunk list) -> unit) : sunk list =
+  let c = current () in
+  let hits : sunk list ref = ref [] in
+  Eio.Switch.run @@ fun sw ->
+  let sock = Eio.Net.listen ~sw ~backlog:16 ~reuse_addr:true c.net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> failwith "fennec_hunt: sink could not bind" in
+  let serve flow _addr =
+    let r = Eio.Buf_read.of_flow flow ~max_size:(4 * 1024 * 1024) in
+    (match String.split_on_char ' ' (Eio.Buf_read.line r) with
+    | meth :: path :: _ ->
+      let rec hdrs acc =
+        match Eio.Buf_read.line r with
+        | "" -> List.rev acc
+        | line -> (
+          match String.index_opt line ':' with
+          | Some i ->
+            hdrs
+              ((String.lowercase_ascii (String.trim (String.sub line 0 i)), String.trim (String.sub line (i + 1) (String.length line - i - 1))) :: acc)
+          | None -> hdrs acc)
+        | exception End_of_file -> List.rev acc
+      in
+      let headers = hdrs [] in
+      let body =
+        match Option.bind (List.assoc_opt "content-length" headers) int_of_string_opt with
+        | Some n -> ( try Eio.Buf_read.take n r with _ -> "")
+        | None -> ""
+      in
+      hits := { meth; path; headers; body } :: !hits
+    | _ | (exception End_of_file) -> ());
+    Eio.Flow.copy_string "HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok" flow
+  in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      let rec loop () =
+        Eio.Net.accept_fork ~sw sock ~on_error:(fun _ -> ()) serve;
+        loop ()
+      in
+      loop ());
+  let received () = List.rev !hits in
+  f ~url:(Printf.sprintf "http://127.0.0.1:%d" port) ~received;
+  received ()
+
+(* ════════════════════════════════════════════════════════════════════════════ *)
 (*  Extractors (from last response)                                           *)
 (* ════════════════════════════════════════════════════════════════════════════ *)
 

@@ -131,6 +131,32 @@ val options : ?headers:(string * string) list -> ?host:string -> ?endpoint:strin
     {[ eventually (fun () -> get "/jobs/42" ~expect:[json_path_is "state" "done"]) ]} *)
 val eventually : ?within:float -> ?interval:float -> (unit -> unit) -> unit
 
+(** {1 Receiving — the sink}
+
+    The other direction: the suite RECEIVES what the server under test SENDS (a webhook delivery, a
+    callback). {!sink} runs its body with a live HTTP receiver on an ephemeral loopback port. *)
+
+(** One request the sink received (header names lowercased) — raw material for assertions. *)
+type sunk = { meth : string; path : string; headers : (string * string) list; body : string }
+
+(** [sink (fun ~url ~received -> …)] — start an in-suite HTTP receiver, hand the body its base URL
+    ([http://127.0.0.1:PORT]) to register with the service, and return every request it captured
+    (oldest first). [received ()] peeks at the capture so far — poll it under {!eventually} for a
+    delivery riding an async pipeline. Every request is answered [200 ok]; the listener dies with
+    the call.
+
+    {[
+      let hits = sink (fun ~url ~received ->
+          post "/v1/webhooks" ~json:(`Assoc [ ("url", `String (url ^ "/hook")) ]) ~expect:[ status 201 ];
+          trigger_the_event ();
+          eventually (fun () -> if received () = [] then failwith "no delivery yet"))
+      in
+      match hits with
+      | [ d ] -> assert (Digestif.SHA256.(…verify the signature over d.body…))
+      | _ -> failwith "expected exactly one delivery"
+    ]} *)
+val sink : (url:string -> received:(unit -> sunk list) -> unit) -> sunk list
+
 (** {1 Status assertions} *)
 
 (** Assert the response status is exactly [n]. *)
