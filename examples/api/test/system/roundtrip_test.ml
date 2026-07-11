@@ -23,16 +23,7 @@ let%system "boot → mint → shorten → redirect → stats: one full round-tri
       ~body:{|{"name":"system-suite"}|}
   in
   S.check "mint answers 201 with a trl_ key" (mint.S.status = 201 && contains mint.S.body "trl_");
-  let key =
-    (* pull the key out of {"key":"trl_…"} — 44 chars from after the marker *)
-    let marker = {|"key":"|} in
-    let rec find i =
-      if i + String.length marker > String.length mint.S.body then None
-      else if String.sub mint.S.body i (String.length marker) = marker then Some (i + String.length marker)
-      else find (i + 1)
-    in
-    match find 0 with Some i -> String.sub mint.S.body i 44 | None -> ""
-  in
+  let key = Option.value (S.json_field mint "key") ~default:"" in
   S.check "the minted key has the documented shape" (String.length key = 44 && String.sub key 0 4 = "trl_");
 
   let auth = ("authorization", "Bearer " ^ key) in

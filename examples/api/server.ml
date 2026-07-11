@@ -17,27 +17,18 @@ module Bson_json = Fennec_mongo_bson_json.Bson_json
    publications). install () makes the reference real. *)
 let () = Pulse.install ()
 
-(* ── the one error envelope ─────────────────────────────────────────────────────────────────────
-   Identical in shape to the framework funnel ({"error","status"}), so a consumer branches on ONE
-   format no matter who produced the error — a route, a guard, or the framework itself. *)
-
-let err ?(headers = []) ~status msg (c : Conn.t) : Conn.t =
-  let c = List.fold_left (fun c (k, v) -> Paw.set_header k v c) c headers in
-  Respond.bson ~status c (Bson.doc [ ("error", Bson.str msg); ("status", Bson.int status) ])
-
-(* a well-formed body that fails validation: 422, the same envelope, plus the canonical per-field
-   detail (Respond.error_envelope — the zod-flatten shape) merged in *)
-let invalid errs (c : Conn.t) : Conn.t =
-  let detail = match Respond.error_envelope errs with Bson.Document fields -> fields | _ -> [] in
-  Respond.bson ~status:422 c (Bson.doc (("error", Bson.str "validation failed") :: ("status", Bson.int 422) :: detail))
+(* ── errors: everything answers in the ONE envelope ─────────────────────────────────────────────
+   [Respond.error] speaks the exact shape the framework funnel does ({"error","status"} — the
+   agreement is test-locked in the framework), and [Respond.errors] extends it with per-field
+   detail for validation failures. Nothing to hand-roll, nothing to drift. *)
 
 (* decode a JSON body through a wire codec, splitting the two client mistakes the CONCEPT insists
    stay distinguishable: a MALFORMED body (400 + a parse hint) vs a well-formed-but-invalid one
    (422 + field detail). [k] runs on the decoded value. *)
 let with_json codec ~hint (c : Conn.t) k =
   match Action.json codec c with
-  | Error [ e ] when e.Sift.code = "json" -> err ~status:400 ("invalid JSON body — " ^ hint) c
-  | Error errs -> invalid errs c
+  | Error [ e ] when e.Sift.code = "json" -> Respond.error ~status:400 c ("invalid JSON body — " ^ hint)
+  | Error errs -> Respond.errors c errs
   | Ok v -> k v
 
 (* ── auth: the api-key paw ──────────────────────────────────────────────────────────────────────
@@ -58,11 +49,11 @@ let challenge = ("www-authenticate", {|Bearer realm="trails"|})
 
 let require_key (c : Conn.t) : Conn.t =
   match bearer c with
-  | None -> err ~status:401 ~headers:[ challenge ] "missing bearer token" c
+  | None -> Respond.error ~status:401 ~headers:[ challenge ] c "missing bearer token"
   | Some tok -> (
     match Api_key.authenticate tok with
-    | None -> err ~status:401 ~headers:[ challenge ] "unknown API key" c
-    | Some k when k.Api_key.revoked -> err ~status:403 "API key revoked" c
+    | None -> Respond.error ~status:401 ~headers:[ challenge ] c "unknown API key"
+    | Some k when k.Api_key.revoked -> Respond.error ~status:403 c "API key revoked"
     | Some k -> Conn.assign c current_key k)
 
 (* everything under /v1/ needs a key, EXCEPT the key-management surface (its own root token below)
@@ -85,7 +76,7 @@ let require_root (c : Conn.t) : Conn.t =
   match (root_token, bearer c) with
   (* compare digests, not tokens: eqaf equality + no length oracle *)
   | Some rt, Some t when Digestif.SHA256.(equal (digest_string t) (digest_string rt)) -> c
-  | _ -> err ~status:401 ~headers:[ ("www-authenticate", {|Bearer realm="trails-root"|}) ] "root token required" c
+  | _ -> Respond.error ~status:401 ~headers:[ ("www-authenticate", {|Bearer realm="trails-root"|}) ] c "root token required"
 
 let root_gate : Paw.t = fun c -> if String.starts_with ~prefix:"/v1/keys" (Conn.path c) then require_root c else c
 
@@ -111,14 +102,18 @@ let list_keys c =
 let revoke_key c =
   let id = Option.value (Paw.param c "id") ~default:"" in
   match List.find_opt (fun (k : Api_key.t) -> k.Api_key.id = id) (Api_key.all ()) with
-  | None -> err ~status:404 "no such key" c
+  | None -> Respond.error ~status:404 c "no such key"
   | Some k ->
     ignore (Api_key.save { k with revoked = true });
     Paw.text ~status:204 "" c
 
 (* ── trails CRUD ────────────────────────────────────────────────────────────────────────────────
-   The API view is an EXPLICIT wire contract (never the storage shape): no _id, no tombstone flag —
-   what a consumer sees is exactly what these functions say. *)
+   The API views are EXPLICIT wire contracts (never the storage shape): no _id, no tombstone flag,
+   computed fields (short), redactions (hash) — what a consumer sees is exactly what these
+   functions say. Hand-built Bson docs ON PURPOSE: a typed [@@deriving model] view would need one
+   module per view (the deriving generates a fixed [codec]) plus custom field codecs for the
+   computed parts — more surface than these six-line builders, with [Respond.bson] already
+   emitting them as relaxed JSON. Deliberate, measured; revisit only if views start multiplying. *)
 
 let trail_json (t : Trail.t) : Bson.t =
   Bson.doc
@@ -136,10 +131,10 @@ let create_trail c =
   with_json Trail_new.codec ~hint:{|send {"url": "https://…", "slug"?: "custom-slug"}|} c
   @@ fun (d : Trail_new.t) ->
   let slug = match d.Trail_new.slug with Some s -> s | None -> Trail.gen_slug () in
-  if not (Trail.valid_slug slug) then invalid [ Sift.err ~code:"slug" [ "slug" ] "must be 1..64 chars of [a-z0-9-]" ] c
+  if not (Trail.valid_slug slug) then Respond.errors c [ Sift.err ~code:"slug" [ "slug" ] "must be 1..64 chars of [a-z0-9-]" ]
   else
     match by_slug slug with
-    | `Live _ | `Gone -> err ~status:409 "slug already taken" c (* a tombstoned slug stays reserved *)
+    | `Live _ | `Gone -> Respond.error ~status:409 c "slug already taken" (* a tombstoned slug stays reserved *)
     | `Missing ->
       let owner = (Conn.get_exn c current_key).Api_key.id (* the vault guaranteed it *) in
       let t =
@@ -172,8 +167,8 @@ let referrer_tally slug =
 let show_trail c =
   let slug = Option.value (Paw.param c "slug") ~default:"" in
   match by_slug slug with
-  | `Missing -> err ~status:404 "no such trail" c
-  | `Gone -> err ~status:410 "trail deleted" c
+  | `Missing -> Respond.error ~status:404 c "no such trail"
+  | `Gone -> Respond.error ~status:410 c "trail deleted"
   | `Live t ->
     let tally = referrer_tally slug |> List.map (fun (r, n) -> (r, Bson.int n)) in
     let base = match trail_json t with Bson.Document fields -> fields | _ -> [] in
@@ -182,8 +177,8 @@ let show_trail c =
 let delete_trail c =
   let slug = Option.value (Paw.param c "slug") ~default:"" in
   match by_slug slug with
-  | `Missing -> err ~status:404 "no such trail" c
-  | `Gone -> err ~status:410 "trail deleted" c
+  | `Missing -> Respond.error ~status:404 c "no such trail"
+  | `Gone -> Respond.error ~status:410 c "trail deleted"
   | `Live t ->
     ignore (Trail.save { t with deleted = true });
     Paw.text ~status:204 "" c
@@ -222,8 +217,8 @@ let () =
 let follow_trail c =
   let slug = Option.value (Paw.param c "slug") ~default:"" in
   match by_slug slug with
-  | `Missing -> err ~status:404 "no such trail" c
-  | `Gone -> err ~status:410 "trail deleted" c
+  | `Missing -> Respond.error ~status:404 c "no such trail"
+  | `Gone -> Respond.error ~status:410 c "trail deleted"
   | `Live t ->
     Outbox.enqueue ~kind:"click"
       ~payload:
@@ -245,7 +240,7 @@ let hook_json ?secret (h : Hook.t) : Bson.t =
 let register_hook c =
   with_json Hook_new.codec ~hint:{|send {"url": "https://…", "every_n"?: 1}|} c @@ fun (d : Hook_new.t) ->
   let every_n = Option.value d.Hook_new.every_n ~default:1 in
-  if every_n < 1 then invalid [ Sift.err ~code:"every_n" [ "every_n" ] "must be >= 1" ] c
+  if every_n < 1 then Respond.errors c [ Sift.err ~code:"every_n" [ "every_n" ] "must be >= 1" ]
   else
     let owner = (Conn.get_exn c current_key).Api_key.id in
     let h = Hook.register ~key_id:owner ~url:d.Hook_new.url ~every_n in
@@ -261,7 +256,7 @@ let remove_hook c =
   let owner = (Conn.get_exn c current_key).Api_key.id in
   let id = Option.value (Paw.param c "id") ~default:"" in
   match Hook.(where [%q key_id = owner]) |> List.find_opt (fun (h : Hook.t) -> h.Hook.id = id) with
-  | None -> err ~status:404 "no such webhook" c
+  | None -> Respond.error ~status:404 c "no such webhook"
   | Some h ->
     Hook.delete h;
     Paw.text ~status:204 "" c
@@ -282,7 +277,7 @@ let test_hooks c =
    Both deny in the one JSON envelope (Retry-After kept). The write bucket keys on the API key the
    vault already assigned; the redirect bucket keys on the peer IP (the paw's fail-closed default). *)
 
-let json_deny ra c = err ~status:429 ~headers:[ ("retry-after", string_of_int ra) ] "rate limit exceeded" c
+let json_deny ra c = Respond.error ~status:429 ~headers:[ ("retry-after", string_of_int ra) ] c "rate limit exceeded"
 
 let write_limiter =
   Paw.Rate_limit.make ~capacity:20 ~per_second:10.0 ~deny:json_deny
