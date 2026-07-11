@@ -1,0 +1,11 @@
+; store/ — Trails' data ground truth (the CONCEPT's layout: trails, keys, clicks) plus the two tiny
+; substrate concepts they share (entropy, stamps). Every collection is declared the SAME way
+; ([@@deriving collection] = typed Fields, codec, model methods, $jsonSchema). This app has NO
+; client bundle, so the whole lib is server-only by construction — inline let%test rides directly
+; in each file (the js-physics exception doesn't apply; this is the testing ladder's default).
+(library
+ (name trails_store)
+ (wrapped false)
+ (libraries fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson digestif unix)
+ (inline_tests (backend trails_test_runner))
+ (preprocess (pps fennec.pulse.sift.ppx fennec-hunt.ppx)))
