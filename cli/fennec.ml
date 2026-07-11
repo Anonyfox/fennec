@@ -622,10 +622,12 @@ let dev_cmd =
           else (Printf.eprintf "fennec dev --console: could not build %s — the app needs a `console` target (see `fennec console`)\n%!" target; None)
         | _ -> None
     in
-    (* what dune watches: an explicit --target if given, else the discovered server bytecode PLUS
-       the served web-root dir (so the client bundle rebuilds too, not just the SSR server) *)
+    (* what dune watches: an explicit --target if given, else the app's own [dev] alias — the
+       convention every fennec app declares ((alias (name dev) (deps server.bc webroot)), or just
+       server.bc for a UI-less service). The alias IS "the instance on disk": a web app rebuilds its
+       client bundle too, and an API-only app never demands a webroot it doesn't have. *)
     let dev_targets (d : Discover.t) =
-      match target with Some t -> [ t ] | None -> d.Discover.targets @ [ Filename.concat d.Discover.src_dir assets ]
+      match target with Some t -> [ t ] | None -> [ "@" ^ Filename.concat d.Discover.src_dir "dev" ]
     in
     if dry then (
       match Discover.find () with
