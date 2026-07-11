@@ -128,6 +128,14 @@ let request ?host ?(headers = []) ?(meth = "GET") ?body port path =
 let header resp name =
   List.find_map (fun (k, v) -> if String.lowercase_ascii k = String.lowercase_ascii name then Some v else None) resp.headers
 
+(* a top-level JSON field of a response body (string value, or stringified) — the System twin of
+   the Http cut's [json_field], for driving a JSON API end-to-end (mint a key, read it, use it) *)
+let json_field resp key =
+  match Yojson.Safe.from_string resp.body with
+  | `Assoc pairs -> (
+    match List.assoc_opt key pairs with Some (`String s) -> Some s | Some v -> Some (Yojson.Safe.to_string v) | None -> None)
+  | _ | (exception Yojson.Json_error _) -> None
+
 (* ════════════════════════════════════════════════════════════════════════════ *)
 (*  Processes                                                                     *)
 (* ════════════════════════════════════════════════════════════════════════════ *)

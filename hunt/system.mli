@@ -162,3 +162,8 @@ val request : ?host:string -> ?headers:(string * string) list -> ?meth:string ->
 
 (** Case-insensitive header lookup on a {!response}. *)
 val header : response -> string -> string option
+
+(** A top-level JSON field of a response body (string value, or stringified; [None] if absent or
+    the body isn't a JSON object) — the System twin of the Http cut's [json_field], for driving a
+    JSON API end-to-end: [let key = Option.get (S.json_field mint "key")]. *)
+val json_field : response -> string -> string option
