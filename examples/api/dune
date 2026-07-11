@@ -1,0 +1,14 @@
+; Trails — the API-service archetype (see CONCEPT.md). NO web UI: no web/, no webroot, no client
+; bundles, no styles — the whole surface is versioned JSON routes in server.ml. The absences are
+; the point: a machine-facing fennec service pays for exactly what it uses.
+(executable
+ (name server)
+ (modes byte exe)
+ (modules server)
+ (libraries fennec))
+
+; the dev-loop target — for a UI-less service the instance on disk is just the bytecode server.
+; (`fennec dev` and `fennec test` both build this alias; there is no webroot to assemble.)
+(alias (name dev) (deps server.bc))
+(alias (name all) (deps server.bc))
+(alias (name default) (deps server.bc))

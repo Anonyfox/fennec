@@ -1,0 +1,16 @@
+; Http suites for `fennec test http` — for an API service this cut IS the living spec: every
+; endpoint, every error shape, the auth matrix. Drop a `*_test.ml` with `let%http "name" = fun () ->
+; check …` and it registers (-linkall force-links every suite module); `run` is the one-line entry.
+; fennec boots the server once PER suite file against that file's own isolated instance (own port,
+; own database). NOT @runtest (it needs a booted server).
+(library
+ (name trails_http_suites)
+ (modules (:standard \ run))
+ (libraries fennec-hunt)
+ (library_flags (-linkall))
+ (preprocess (pps fennec-hunt.ppx)))
+
+(executable
+ (name run)
+ (modules run)
+ (libraries trails_http_suites fennec-hunt))
