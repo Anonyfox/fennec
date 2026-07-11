@@ -9,6 +9,7 @@ module Conn = Paw.Conn
 module Respond = Fennec.Fur.Respond
 module Action = Fennec.Fur.Action
 module Pulse = Fennec_pulse_app
+module Outbox = Fennec_pulse_workflow.Outbox
 
 (* the facade's module-init wires the ambient data backend behind Trail.create/where/… — but ONLY
    when the module is actually linked, and this service references none of its values (no DDP, no
@@ -156,12 +157,13 @@ let list_trails c =
   Respond.bson c (Bson.doc [ ("trails", Bson.Array (List.map trail_json ts)) ])
 
 (* the per-trail stats: the denormalized counters plus the referrer tally grouped from the raw
-   clicks at read time (nothing to drift; "direct" = an empty Referer) *)
+   clicks at read time (nothing to drift). Tallied by the referring HOST ("direct" = no Referer) —
+   full URLs would fragment the report into one row per ?id. *)
 let referrer_tally slug =
   Click.(where [%q slug = slug])
   |> List.fold_left
        (fun acc (cl : Click.t) ->
-         let r = if cl.Click.referrer = "" then "direct" else cl.Click.referrer in
+         let r = match Click.host_of_referrer cl.Click.referrer with "" -> "direct" | h -> h in
          (r, 1 + Option.value (List.assoc_opt r acc) ~default:0) :: List.remove_assoc r acc)
        []
 
@@ -184,6 +186,42 @@ let delete_trail c =
     ignore (Trail.save { t with deleted = true });
     Paw.text ~status:204 "" c
 
+(* ── the redirect + its click effect (THE product, and THE hot path) ────────────────────────────
+   The click is an ANALYTICS EFFECT in the core layer's sense — fire-and-forget, must never delay
+   the response — so it rides the effects outbox: the redirect ENQUEUES (one local insert) and the
+   outbox's resident worker, off the request path, RECORDS. At-least-once delivery × an idempotent
+   handler (the intent id IS the click's _id: a replay finds it and stops) = the exactly-once
+   effect the outbox contract promises. *)
+
+let () =
+  Outbox.register ~kind:"click" (fun ~id payload ->
+      let g k = Option.value (Bson.get_string payload k) ~default:"" in
+      let slug = g "slug" in
+      match Click.(where [%q id = id]) with
+      | _ :: _ -> () (* a redelivery — the click is already recorded, the counter already moved *)
+      | [] ->
+        ignore (Click.create { Click.id; slug; referrer = g "referrer"; at = g "at" });
+        (match Trail.(where [%q slug = slug]) with
+        | (t : Trail.t) :: _ when not t.Trail.deleted ->
+          ignore (Trail.save { t with clicks = t.clicks + 1; last_click = g "at" })
+        | _ -> () (* deleted mid-flight: keep the raw click, skip the counter *)))
+
+(* one indexed point-read decides; the enqueue is one local insert — the 301 never waits on stats.
+   301 (not 302) on purpose: the mapping is permanent, clients may cache the hop — which is exactly
+   why a tombstoned slug answers 410 and can never be re-targeted. *)
+let follow_trail c =
+  let slug = Option.value (Paw.param c "slug") ~default:"" in
+  match by_slug slug with
+  | `Missing -> err ~status:404 "no such trail" c
+  | `Gone -> err ~status:410 "trail deleted" c
+  | `Live t ->
+    Outbox.enqueue ~kind:"click"
+      ~payload:
+        (Bson.doc
+           [ ("slug", Bson.str slug); ("referrer", Bson.str (Option.value (Paw.header c "referer") ~default:""));
+             ("at", Bson.str (Stamp.now ())) ]);
+    Paw.redirect ~status:301 t.Trail.url c
+
 (* ── the endpoint ───────────────────────────────────────────────────────────────────────────────── *)
 
 let api =
@@ -200,6 +238,8 @@ let api =
   |> Paw.get "/v1/trails" list_trails
   |> Paw.get "/v1/trails/:slug" show_trail
   |> Paw.delete "/v1/trails/:slug" delete_trail
+  (* the redirect — the product; public by design *)
+  |> Paw.get "/t/:slug" follow_trail
 
 (* ~on_error is the one funnel: EVERY error that escapes a handler — the framework's own 404/405/
    timeout/500 included — answers in the same machine-readable JSON envelope, {"error","status"}
