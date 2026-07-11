@@ -24,11 +24,20 @@ val model : ?status:int -> Conn.t -> 'a Sift.t -> 'a -> Conn.t
 (** Answer with a LIST of model values. *)
 val models : ?status:int -> Conn.t -> 'a Sift.t -> 'a list -> Conn.t
 
-(** The JSON error envelope — the canonical {!Form.summary} shape:
+(** Answer ONE application error in the SAME envelope the framework funnel speaks —
+    [{"error","status"}], exactly what [Paw.Server.json_on_error] renders for a 404/405/500 (the
+    agreement is test-locked) — so a consumer branches on one format no matter who produced the
+    error. [headers] carries the error's protocol side-band ([WWW-Authenticate], [Retry-After], …):
+    [Respond.error ~status:401 ~headers:[ ("www-authenticate", {|Bearer realm="api"|}) ] conn "missing bearer token"]. *)
+val error : ?headers:(string * string) list -> status:int -> Conn.t -> string -> Conn.t
+
+(** The per-field detail — the canonical {!Form.summary} shape:
     [{ form_errors: [..], field_errors: { field: [..] } }] (zod's [flatten] shape). *)
 val error_envelope : Sift.error list -> Bson.t
 
-(** Answer with the validation-error envelope ([422] by default). *)
+(** Answer validation failures ([422] by default): the {!error} envelope extended with the
+    {!error_envelope} field detail — [{"error":"validation failed","status":422,form_errors,field_errors}] —
+    so invalid input reads like every other error AND names the fields. *)
 val errors : ?status:int -> Conn.t -> Sift.error list -> Conn.t
 
 (** A typed handler outcome (ASP.NET [TypedResults] / a return-type union) — a JSON-API handler

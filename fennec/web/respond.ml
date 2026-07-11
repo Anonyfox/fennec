@@ -38,16 +38,27 @@ let model ?(status = 200) (conn : Conn.t) (c : 'a Sift.t) (v : 'a) : Conn.t = Co
 let models ?(status = 200) (conn : Conn.t) (c : 'a Sift.t) (vs : 'a list) : Conn.t =
   Conn.json ~status conn ("[" ^ String.concat "," (List.map (Sift.encode_json c) vs) ^ "]")
 
-(* the JSON error envelope — the canonical {!Form.summary} shape:
-   [{ form_errors: [..], field_errors: { field: [..] } }] *)
+(* Answer ONE application error in the SAME envelope the framework funnel speaks —
+   [{"error","status"}], exactly what [Paw.Server.json_on_error] renders for a 404/405/500 — so a
+   consumer branches on ONE format no matter who produced the error, a route or the framework.
+   [headers] carries the error's protocol side-band (WWW-Authenticate, Retry-After, Allow, …).
+   The shape agreement is locked by a test below. *)
+let error ?(headers = []) ~status (conn : Conn.t) (msg : string) : Conn.t =
+  Conn.json ~status ~headers conn (Bson_json.to_relaxed_string (Bson.doc [ ("error", Bson.str msg); ("status", Bson.int status) ]))
+
+(* the per-field detail — the canonical {!Form.summary} shape:
+   [{ form_errors: [..], field_errors: { field: [..] } }] (zod's flatten) *)
 let error_envelope (errs : Sift.error list) : Bson.t =
   let s = Form.summary errs in
   Bson.doc
     [ ("form_errors", Bson.array (List.map Bson.str s.form_errors));
       ("field_errors", Bson.doc (List.map (fun (f, ms) -> (f, Bson.array (List.map Bson.str ms))) s.field_errors)) ]
 
-(* answer with the validation-error envelope (422 by default) *)
-let errors ?(status = 422) (conn : Conn.t) (errs : Sift.error list) : Conn.t = bson ~status conn (error_envelope errs)
+(* answer validation failures (422 by default): the ONE envelope above, extended with the canonical
+   per-field detail — so "invalid input" reads like every other error AND names the fields *)
+let errors ?(status = 422) (conn : Conn.t) (errs : Sift.error list) : Conn.t =
+  let detail = match error_envelope errs with Bson.Document fields -> fields | _ -> [] in
+  bson ~status conn (Bson.doc (("error", Bson.str "validation failed") :: ("status", Bson.int status) :: detail))
 
 (* A typed handler outcome (ASP.NET TypedResults / a return-type union). Map it to a JSON response
    with the right status via {!api} — a JSON-API handler returns one of these instead of hand-building
@@ -102,3 +113,25 @@ let%test "api maps typed outcomes to the right status codes" =
   let st o = (Option.get (Conn.resp (api (conn ()) doc_codec o))).H.status in
   st (Ok_ { id = "a" }) = 200 && st (Created { id = "a" }) = 201 && st No_content = 204
   && st Not_found = 404 && st (Invalid [ Sift.err [ "id" ] "is required" ]) = 422 && st (Redirect "/here") = 303
+
+let%test "error speaks the EXACT envelope the framework funnel does (shape-locked)" =
+  (* Respond.error and Paw.Server.json_on_error must render byte-identical bodies for the same
+     error — one format for a consumer, no matter who produced it *)
+  let ours = (Option.get (Conn.resp (error ~status:404 (conn ()) "Not Found"))).H.body in
+  let funnel = (Paw.Server.json_on_error (Paw.Server.No_route (H.make_request ~meth:H.GET ~path:"/x" ()))).H.body in
+  ours = funnel
+
+let%test "error carries extra headers (the protocol side-band) and escapes the message" =
+  let c = error ~status:429 ~headers:[ ("retry-after", "2") ] (conn ()) {|too "fast"|} in
+  let r = Option.get (Conn.resp c) in
+  r.H.status = 429
+  && List.exists (fun (k, v) -> String.lowercase_ascii k = "retry-after" && v = "2") r.H.headers
+  && contains r.H.body {|\"fast\"|}
+
+let%test "errors: the one envelope PLUS the field detail (error/status always present)" =
+  let c = errors (conn ()) [ Sift.err [ "email" ] "is required" ] in
+  let r = Option.get (Conn.resp c) in
+  r.H.status = 422
+  && contains r.H.body {|"error":"validation failed"|}
+  && contains r.H.body {|"status":422|}
+  && contains r.H.body {|"field_errors"|} && contains r.H.body "email"
