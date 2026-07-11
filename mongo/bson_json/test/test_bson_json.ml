@@ -57,6 +57,34 @@ let%test "list_of_string reads a find-style array of documents" =
 
 let%test "of_string_opt returns None on malformed input, Some on valid" =
   BJ.of_string_opt "{bad" = None
+
+(* ── the relaxed dialect (what an HTTP API answers with) ── *)
+
+let%test "relaxed: ints and finite doubles are plain JSON numbers" =
+  BJ.to_relaxed_string (B.int 401) = "401"
+  && BJ.to_relaxed_string (B.Int64 7L) = "7"
+  && BJ.to_relaxed_string (B.doc [ ("status", B.int 404); ("pi", B.Float 1.5) ]) = {|{"status":404,"pi":1.5}|}
+  && BJ.to_relaxed_string (B.Array [ B.int 1; B.int 2 ]) = "[1,2]"
+
+let%test "relaxed: strings/bools/null unchanged; nesting stays relaxed" =
+  BJ.to_relaxed_string (B.doc [ ("a", B.doc [ ("n", B.int 1) ]); ("ok", B.bool true); ("x", B.Null) ])
+  = {|{"a":{"n":1},"ok":true,"x":null}|}
+
+let%test "relaxed: precision stays honest — a beyond-2^53 int keeps the wrapped form" =
+  let big = 9007199254740993L (* 2^53 + 1: not float-exact *) in
+  BJ.to_relaxed_string (B.Int64 big) = {|{"$numberLong":"9007199254740993"}|}
+  && BJ.to_relaxed_string (B.Float infinity) = {|{"$numberDouble":"Infinity"}|}
+
+let%test "relaxed: non-scalar $-types stay canonical (still valid extended-JSON input)" =
+  BJ.to_relaxed_string (B.Object_id "abc") = {|{"$oid":"abc"}|}
+  && (match BJ.of_string (BJ.to_relaxed_string (B.doc [ ("n", B.int 2) ])) with
+     | B.Document [ ("n", B.Int 2) ] -> true
+     | _ -> false)
+
+let%test "relaxed round-trips through of_string (numbers come back as ints)" =
+  match BJ.of_string (BJ.to_relaxed_string (B.doc [ ("clicks", B.int 0) ])) with
+  | B.Document [ ("clicks", B.Int 0) ] -> true
+  | _ -> false
   && BJ.of_string_opt "42 garbage" = None
   && match BJ.of_string_opt "{}" with Some (B.Document []) -> true | _ -> false
 

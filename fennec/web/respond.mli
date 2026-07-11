@@ -13,7 +13,9 @@ module Conn = Paw.Conn
     JSON-API handler can branch on this; HTML and JSON are otherwise kept as separate code paths. *)
 val prefers_json : Conn.t -> bool
 
-(** Answer with a raw BSON value as JSON. *)
+(** Answer with a raw BSON value as JSON — the {e relaxed} dialect (plain numbers), matching
+    {!model}; the canonical [$numberInt]-wrapped forms are the driver's wire format, never an API
+    response. *)
 val bson : ?status:int -> Conn.t -> Bson.t -> Conn.t
 
 (** Answer with ONE model value, encoded through its codec. *)

@@ -23,6 +23,16 @@ val of_json : Fennec_mongo_json.Json.t -> Bson.t
 (** [to_string b] is the canonical extended-JSON string of [b] — what the driver sends to libmongoc. *)
 val to_string : Bson.t -> string
 
+(** [to_relaxed_json b] is the {e relaxed} extended-JSON AST of [b] — the human/service dialect (an
+    HTTP API response): ints and finite doubles are plain JSON numbers. Precision stays honest: an
+    integer beyond the float-exact range (|n| > 2⁵³) and a non-finite double keep the canonical
+    wrapped form, and the non-scalar $-types (oid, date, binary, …) stay canonical too (still valid
+    input for any extended-JSON reader, {!of_string} included). *)
+val to_relaxed_json : Bson.t -> Fennec_mongo_json.Json.t
+
+(** [to_relaxed_string b] is {!to_relaxed_json} rendered to a string — what a JSON API answers with. *)
+val to_relaxed_string : Bson.t -> string
+
 (** [of_string s] parses an extended-JSON string into a {!Bson.t}.
     @raise Fennec_mongo_json.Json.Parse_error on malformed JSON. *)
 val of_string : string -> Bson.t

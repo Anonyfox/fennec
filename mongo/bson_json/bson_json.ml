@@ -105,9 +105,27 @@ and of_assoc kvs =
       Code_with_scope (c, List.map (fun (k, v) -> (k, of_json v)) s)
   | _ -> Document (List.map (fun (k, v) -> (k, of_json v)) kvs)
 
+(* ---- Bson.t -> RELAXED extended-JSON AST ---------------------------------
+   The HUMAN/SERVICE dialect (what an HTTP API answers with): numbers are plain JSON numbers, not
+   $-wrapped strings. Precision stays honest — an integer beyond the float-exact range (|n| > 2^53)
+   and a non-finite double keep their canonical wrapped form rather than silently corrupting; the
+   non-scalar $-types (oid, date, binary, regex, …) have no plain-JSON shape, so they stay canonical
+   too (valid relaxed input for any extended-JSON reader). *)
+
+let float_exact n = Int64.of_float (Int64.to_float n) = n
+
+let rec to_relaxed_json : t -> J.t = function
+  | Int n -> if float_exact (Int64.of_int n) then J.Number (float_of_int n) else to_json (Int n)
+  | Int64 n -> if float_exact n then J.Number (Int64.to_float n) else to_json (Int64 n)
+  | Float f -> if Float.is_finite f then J.Number f else to_json (Float f)
+  | Document kvs -> J.Obj (List.map (fun (k, v) -> (k, to_relaxed_json v)) kvs)
+  | Array xs -> J.List (List.map to_relaxed_json xs)
+  | other -> to_json other
+
 (* ---- string interop (what the C driver exchanges) ------------------------ *)
 
 let to_string b = J.to_string (to_json b)
+let to_relaxed_string b = J.to_string (to_relaxed_json b)
 let of_string s = of_json (J.parse s)
 let of_string_opt s = match J.parse_opt s with Some j -> Some (of_json j) | None -> None
 let list_of_string s = match J.parse s with J.List xs -> List.map of_json xs | other -> [ of_json other ]

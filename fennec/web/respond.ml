@@ -27,8 +27,9 @@ let prefers_json (conn : Conn.t) : bool =
       in
       decide entries
 
-(* answer with a raw BSON value as JSON *)
-let bson ?(status = 200) (conn : Conn.t) (b : Bson.t) : Conn.t = Conn.json ~status conn (Bson_json.to_string b)
+(* answer with a raw BSON value as JSON — the RELAXED dialect (plain numbers), the same dialect
+   [model] emits; the canonical wrapped forms are the DRIVER's wire format, never an API response *)
+let bson ?(status = 200) (conn : Conn.t) (b : Bson.t) : Conn.t = Conn.json ~status conn (Bson_json.to_relaxed_string b)
 
 (* answer with ONE model value as native relaxed JSON (straight from the codec, no Bson tree) *)
 let model ?(status = 200) (conn : Conn.t) (c : 'a Sift.t) (v : 'a) : Conn.t = Conn.json ~status conn (Sift.encode_json c v)
