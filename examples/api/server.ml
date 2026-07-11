@@ -278,13 +278,65 @@ let test_hooks c =
   List.iter (fun (h : Hook.t) -> Webhooks.emit ~hook:h ~body) hs;
   Respond.bson ~status:202 c (Bson.doc [ ("queued", Bson.int (List.length hs)) ])
 
+(* ── rate limits: per-KEY on writes, per-IP on the public redirect ──────────────────────────────
+   Both deny in the one JSON envelope (Retry-After kept). The write bucket keys on the API key the
+   vault already assigned; the redirect bucket keys on the peer IP (the paw's fail-closed default). *)
+
+let json_deny ra c = err ~status:429 ~headers:[ ("retry-after", string_of_int ra) ] "rate limit exceeded" c
+
+let write_limiter =
+  Paw.Rate_limit.make ~capacity:20 ~per_second:10.0 ~deny:json_deny
+    ~key:(fun c -> match Conn.get c current_key with Some k -> "key:" ^ k.Api_key.id | None -> "anon")
+    ()
+
+let limit_writes : Paw.t =
+ fun c ->
+  match Conn.meth c with
+  | Paw.Http.POST | Paw.Http.PUT | Paw.Http.PATCH | Paw.Http.DELETE
+    when String.starts_with ~prefix:"/v1/" (Conn.path c) ->
+    write_limiter c
+  | _ -> c
+
+let redirect_limiter = Paw.Rate_limit.make ~capacity:100 ~per_second:50.0 ~deny:json_deny ()
+let limit_redirect : Paw.t = fun c -> if String.starts_with ~prefix:"/t/" (Conn.path c) then redirect_limiter c else c
+
+(* ── GET /v1 — the API documents itself ─────────────────────────────────────────────────────────
+   One line per route (method, path, auth, what) — explorable from curl alone, no docs site.
+   KEEP IN STEP with the endpoint block below; it is the same list, written for machines. *)
+
+let describe c =
+  let r m p auth what =
+    Bson.doc [ ("method", Bson.str m); ("path", Bson.str p); ("auth", Bson.str auth); ("what", Bson.str what) ]
+  in
+  Respond.bson c
+    (Bson.doc
+       [ ("service", Bson.str "trails"); ("version", Bson.str "v1");
+         ( "routes",
+           Bson.Array
+             [ r "GET" "/v1" "none" "this self-description";
+               r "GET" "/healthz" "none" "liveness probe";
+               r "POST" "/v1/keys" "root token" "mint an API key (shown once)";
+               r "GET" "/v1/keys" "root token" "list keys (prefixes only)";
+               r "DELETE" "/v1/keys/:id" "root token" "revoke a key (403 afterwards)";
+               r "POST" "/v1/trails" "api key" "shorten {url, slug?} — 201 + Location, 409 on collision";
+               r "GET" "/v1/trails" "api key" "list trails, newest first";
+               r "GET" "/v1/trails/:slug" "api key" "one trail + click stats + referrer tally";
+               r "DELETE" "/v1/trails/:slug" "api key" "tombstone — 410 forever, slug stays reserved";
+               r "POST" "/v1/webhooks" "api key" "register a click consumer {url, every_n?} — secret shown once";
+               r "GET" "/v1/webhooks" "api key" "list webhooks (secrets redacted)";
+               r "DELETE" "/v1/webhooks/:id" "api key" "remove a webhook";
+               r "POST" "/v1/webhooks/test" "api key" "fire a sample signed delivery";
+               r "GET" "/t/:slug" "none" "THE product: 301 to the target, click recorded async" ] ) ])
+
 (* ── the endpoint ───────────────────────────────────────────────────────────────────────────────── *)
 
 let api =
   Paw.endpoint ~name:"api" ~hosts:[ "*" ] ()
   (* /healthz answers before anything else — probes never touch the app *)
   |> Paw.prepend (Paw.Health.make ())
-  |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 (); root_gate; vault ]
+  |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 (); root_gate; vault; limit_writes; limit_redirect ]
+  (* the API documents itself — open, it names routes and leaks no data *)
+  |> Paw.get "/v1" describe
   (* key management (root token) *)
   |> Paw.post "/v1/keys" mint_key
   |> Paw.get "/v1/keys" list_keys
