@@ -41,15 +41,16 @@ let bp rel = Filename.concat bd rel
 let failures = ref 0
 let check name ok = Printf.printf "%s %s\n%!" (if ok then "ok  " else "FAIL") name; if not ok then incr failures
 
-let ok_lines output =
-  String.split_on_char '\n' output
-  |> List.filter (fun l -> let s = String.trim l in String.length s >= 2 && String.sub s 0 2 = "ok")
-  |> List.length
-
 let str_contains hay needle =
   let nh = String.length hay and nn = String.length needle in
   let rec go i = if i + nn > nh then false else if String.sub hay i nn = needle then true else go (i + 1) in
   nn = 0 || go 0
+
+(* Count the component source locations, independent of the reporter's glyphs and colors. *)
+let component_checks output =
+  String.split_on_char '\n' output
+  |> List.filter (fun line -> str_contains line "(examples/site/web/components/")
+  |> List.length
 
 (* ── the example's COMPONENT inline-test chain: the app-local lib .cma's (dependency order) then the
    dune-generated inline-test-runner .cmo. Loading site_components.cma REGISTERS its inline let%test;
@@ -93,7 +94,7 @@ let () =
       | None -> check "A: example component tests run via worker" false
       | Some r ->
         check "A: example exit code 0" (r.exit_code = 0);
-        check "A: ran the inline component tests (>= 10)" (ok_lines r.output >= 10);
+        check "A: ran the inline component tests (>= 10)" (component_checks r.output >= 10);
         (* the backend scopes the run to examples/site/, so the framework tests the worker preloaded
            (with -linkall) must NOT appear — no test line carries a fennec/ source path *)
         check "A: the run is SCOPED to the app (no framework tests leaked in)" (not (str_contains r.output "fennec/"));
@@ -102,12 +103,12 @@ let () =
         check (Printf.sprintf "A: warm total %.1fms ≪ cold ~400ms (dynlink %.1f + run %.1f)" r.total_ms r.dynlink_ms r.run_ms)
           (r.total_ms < 200.0);
         Printf.printf "    [measured] example: total=%.1fms dynlink=%.1fms run=%.1fms (%d component checks)\n%!"
-          r.total_ms r.dynlink_ms r.run_ms (ok_lines r.output));
+          r.total_ms r.dynlink_ms r.run_ms (component_checks r.output));
 
      (* a second run of the SAME example chain in the same worker (warm-warm) must also be green + scoped *)
      (match Fennec_dev.Test_worker.run w ~chain:example_chain with
       | Some r -> check "A2: example re-run in same worker still green + scoped"
-                    (r.exit_code = 0 && ok_lines r.output >= 10 && not (str_contains r.output "fennec/"))
+                    (r.exit_code = 0 && component_checks r.output >= 10 && not (str_contains r.output "fennec/"))
       | None -> check "A2: example re-run in same worker" false);
 
      (* ── B. cross-file chain (dep .cma before the leaf that references it) ──────────────────── *)
