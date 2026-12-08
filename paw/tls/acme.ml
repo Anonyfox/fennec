@@ -145,23 +145,18 @@ let serve_http_front ~sw ~net ~lock ~challenges =
   match (try Some (Eio.Net.listen ~sw ~reuse_addr:true ~backlog:64 net (`Tcp (Eio.Net.Ipaddr.V4.any, 80))) with _ -> None) with
   | None -> Printf.eprintf "fennec: could not bind :80 (need privilege / port free) — no HTTP->HTTPS redirect or ACME HTTP-01\n%!"
   | Some sock ->
-    Eio.Fiber.fork ~sw (fun () ->
-        let rec loop () =
-          (try
-             Eio.Net.accept_fork ~sw sock ~on_error:(fun _ -> ()) (fun flow _ ->
-                 let r = Eio.Buf_read.of_flow flow ~max_size:8192 in
-                 let line = try Eio.Buf_read.line r with _ -> "" in
-                 let rec host_of () =
-                   match Eio.Buf_read.line r with
-                   | "" -> "localhost"
-                   | h -> ( match String.index_opt h ':' with Some i when String.lowercase_ascii (String.trim (String.sub h 0 i)) = "host" -> String.trim (String.sub h (i + 1) (String.length h - i - 1)) | _ -> host_of ())
-                   | exception _ -> "localhost"
-                 in
-                 try Eio.Flow.copy_string (http_front_response ~lookup ~host:(host_of ()) line) flow with _ -> ())
-           with _ -> ());
-          loop ()
-        in
-        loop ())
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+        Eio.Net.run_server sock ~on_error:(fun _ -> ())
+          (fun flow _ ->
+             let r = Eio.Buf_read.of_flow flow ~max_size:8192 in
+             let line = try Eio.Buf_read.line r with _ -> "" in
+             let rec host_of () =
+               match Eio.Buf_read.line r with
+               | "" -> "localhost"
+               | h -> ( match String.index_opt h ':' with Some i when String.lowercase_ascii (String.trim (String.sub h 0 i)) = "host" -> String.trim (String.sub h (i + 1) (String.length h - i - 1)) | _ -> host_of ())
+               | exception _ -> "localhost"
+             in
+             try Eio.Flow.copy_string (http_front_response ~lookup ~host:(host_of ()) line) flow with _ -> ()))
 
 (* obtain (or, for a non-leaseholder replica, wait for) the cert for [label] covering [domains], then
    install it into the live set. The ACME network exchange runs WITHOUT [t.lock] held; only the brief
@@ -229,7 +224,7 @@ let run ~sw ~clock ~net ~lock ~domains ~challenges (cfg : config) : running =
   | _, [] -> if cfg.on_demand = None then Printf.eprintf "fennec acme: no concrete (Exact) domain — HTTPS disabled (wildcards need DNS-01; catch-all needs on-demand TLS)\n%!");
   (* renewal: every ~12h re-issue any label under 30 days (declared SAN + each on-demand host). A
      locked snapshot of the labels avoids iterating the table while another fiber mutates it. *)
-  Eio.Fiber.fork ~sw (fun () ->
+  Eio.Fiber.fork_daemon ~sw (fun () ->
       let rec loop () =
         Eio.Time.sleep clock (12. *. 3600.);
         let labels = Mutex.protect t.lock (fun () -> Hashtbl.fold (fun l ds acc -> (l, ds) :: acc) t.domains_of []) in

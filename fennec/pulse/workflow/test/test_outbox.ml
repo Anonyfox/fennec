@@ -14,7 +14,7 @@ let tag p = B.get_string p "tag"
 let payload t = B.doc [ ("tag", B.str t) ]
 
 let () =
-  Eio_main.run @@ fun _env ->
+  Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   D.set_switch sw;
   Outbox.reset ();
@@ -51,5 +51,12 @@ let () =
   check "retry delivers once the handler recovers" (!delivered = [ "r" ]);
   tick ();
   check "exactly-once after retry (no duplicate)" (!delivered = [ "r" ]);
+
+  (* An acknowledged effect runs, but the idle worker must let its owning switch finish. *)
+  Outbox.enqueue ~kind:"test" ~payload:(payload "shutdown");
+  let clock = Eio.Stdenv.clock env in
+  Eio.Time.with_timeout_exn clock 2. (fun () ->
+      Eio.Switch.run (fun sw -> Outbox.start ~sw ~clock));
+  check "worker delivers and releases the switch" (List.mem "shutdown" !delivered);
 
   Printf.printf "all outbox tests passed\n%!"

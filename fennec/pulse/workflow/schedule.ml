@@ -164,7 +164,7 @@ let started = ref false
 let start ~sw ~clock =
   if (not !started) && !jobs <> [] then begin
     started := true;
-    Eio.Fiber.fork ~sw (fun () ->
+    Eio.Fiber.fork_daemon ~sw (fun () ->
         let rec loop last_prune =
           let now = Eio.Time.now clock in
           (try tick (cron_coll ()) ~now with _ -> ());

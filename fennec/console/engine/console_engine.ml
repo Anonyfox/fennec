@@ -214,7 +214,7 @@ let start : Fennec.console_start =
     (match try Some (Eio.Net.listen ~sw ~backlog:4 ~reuse_addr:true net (`Unix path)) with _ -> None with
      | None -> () (* couldn't bind (path too long / stale) — the console is simply unavailable *)
      | Some socket ->
-       Eio.Fiber.fork ~sw (fun () ->
+       Eio.Fiber.fork_daemon ~sw (fun () ->
            Eio.Net.run_server socket
              (fun flow _addr -> Eio.Switch.run (fun csw -> handle_connection ~sw:csw flow))
              ~on_error:(fun _ -> ())))

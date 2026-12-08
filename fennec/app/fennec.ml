@@ -125,7 +125,7 @@ let dev_control ~sw ~net (lr : Livereload.t) : unit =
     | None -> () (* couldn't bind (e.g. path too long): CSS hot-swap is lost, but
                     backend reload via the reconnect loop still works *)
     | Some socket ->
-      Eio.Fiber.fork ~sw (fun () ->
+      Eio.Fiber.fork_daemon ~sw (fun () ->
           Eio.Net.run_server socket
             (fun flow _addr ->
               let r = Eio.Buf_read.of_flow flow ~max_size:64 in
@@ -197,7 +197,7 @@ let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
      getppid() stops matching it — robust to any reparent target, immune to pid recycling. A 0.25s poll. *)
   (match Option.bind (Sys.getenv_opt Dev_proto.env_dev_parent) int_of_string_opt with
   | Some parent ->
-    Eio.Fiber.fork ~sw (fun () ->
+    Eio.Fiber.fork_daemon ~sw (fun () ->
         let clock = Eio.Stdenv.clock env in
         let rec watch () =
           Eio.Time.sleep clock 0.25;

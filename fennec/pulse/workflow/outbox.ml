@@ -81,7 +81,9 @@ let tick coll ~now =
                h ~id payload;
                (* delivered: drop the intent *)
                ignore (D.remove coll (B.doc [ ("_id", idv) ]))
-             with exn ->
+             with
+             | Eio.Cancel.Cancelled _ as exn -> raise exn
+             | exn ->
                let attempts = Option.value ~default:0 (B.get_int intent "attempts") + 1 in
                if attempts >= max_attempts then (
                  (* poison: give up — dead-letter to the log and drop it, so it can't spin forever *)
@@ -108,7 +110,7 @@ let outbox_coll () = D.collection ~name:coll_name ()
 let start ~sw ~clock =
   if (not !started) && Hashtbl.length handlers > 0 then begin
     started := true;
-    Eio.Fiber.fork ~sw (fun () ->
+    Eio.Fiber.fork_daemon ~sw (fun () ->
         let rec loop () =
           let now = int_of_float (Eio.Time.now clock) in
           (try tick (outbox_coll ()) ~now with _ -> ());

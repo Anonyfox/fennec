@@ -57,4 +57,16 @@ let () =
   S.tick coll ~now:900.;
   check "cron ran at the next matching minute" (!ran = 2);
 
+  Unix.putenv "MONGO_URL" ":memory:";
+  S.reset ();
+  let ran = ref false in
+  S.every 1. ~name:"shutdown" (fun () -> ran := true);
+  Eio_main.run (fun env ->
+      let clock = Eio.Stdenv.clock env in
+      Eio.Time.with_timeout_exn clock 2. (fun () ->
+          Eio.Switch.run (fun sw ->
+              D.set_switch sw;
+              S.start ~sw ~clock)));
+  check "scheduled job runs and releases the switch" !ran;
+
   Printf.printf "all schedule tests passed\n%!"
