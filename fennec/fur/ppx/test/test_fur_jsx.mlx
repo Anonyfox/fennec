@@ -208,4 +208,16 @@ let%test "<M.island /> with no attributes is a plain island (props ())" =
 let%test "<M.island props=(v) /> passes a whole non-record props value" =
   same (fun () -> <Echo.island props=("whole") />) (fun () -> Island.render Echo.island "whole")
 
+(* the document head speaks full HTML: link sizes/media/integrity, meta http-equiv (written with its
+   hyphen, de-hyphenated by the pre-pass and dashed back by the spec), script nomodule *)
+let%test "head elements: <link sizes media>, <meta http-equiv>, <script nomodule>" =
+  let h = html (fun () ->
+      <head>
+        <link rel="icon" href="/favicon.ico" sizes="any" media="(prefers-color-scheme: dark)" />
+        <meta http-equiv="refresh" content="30" />
+        <script src="/legacy.js" nomodule=true></script>
+      </head>) in
+  has h {|sizes="any"|} && has h {|media="(prefers-color-scheme: dark)"|} && has h {|http-equiv="refresh"|}
+  && has h {|nomodule|}
+
 let () = exit (Fennec_hunt_unit.run ())
