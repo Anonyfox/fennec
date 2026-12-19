@@ -319,6 +319,10 @@ module Host_router = Host_router
 (** A single Host pattern: exact hostname, [*.]wildcard suffix, or catch-all. *)
 module Host_pattern = Host_pattern
 
+(** The app's absolute URLs per endpoint ([Meteor.absoluteUrl]): [Url.absolute ~endpoint:"admin" "/x"] —
+    the real dev port under [fennec dev], the public host in production. *)
+module Url = Url
+
 (** {1 Middleware battery}
 
     Prebuilt paws — the lego blocks. Each module's [make] returns a plain {!t}, so they drop into any

@@ -387,6 +387,17 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
   (* in TLS-mode production the app is on :443; a :80 front does the HTTP→HTTPS redirect (+ serves
      the ACME challenge from the shared table). Dev keeps a single plain/forced port — no :80. *)
   if Option.is_some tls_source && not is_dev then Paw.Acme.serve_http_front ~sw ~net:(Eio.Stdenv.net env) ~lock:tls_lock ~challenges;
+  (* the app's absolute URLs (Paw.Url): in production each endpoint's exact host, known now — so an
+     on_start that mails or seeds links already resolves; in dev the real ports, once bound (announce) *)
+  if not is_dev then
+    Paw.Url.register
+      (List.filter_map
+         (fun e ->
+           List.find_map
+             (fun h -> match Paw.Host_pattern.of_string h with Ok (Paw.Host_pattern.Exact d) -> Some d | _ -> None)
+             (Endpoint.hosts e)
+           |> Option.map (fun d -> (Endpoint.name e, (if Option.is_some tls_source then "https://" else "http://") ^ d)))
+         endpoints);
   (match on_start with Some f -> f ~sw ~sleep:(Eio.Time.sleep (Eio.Stdenv.clock env)) ~net:(Eio.Stdenv.net env) | None -> ());
   (* start the at-most-once scheduler for any [@cron]/[@every] jobs (a no-op when there are none, and
      only in the HTTP-serving server — never the console). After [on_start] so seeding runs first. *)
@@ -398,6 +409,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
      the (endpoint name, url) pairs it allocated — a failed bind never prints a misleading "ready"
      line first. The dev supervisor owns the terminal: report named URLs for its banner, else stay quiet. *)
   let announce (named : (string * string) list) =
+    if is_dev then Paw.Url.register named;
     match (if is_dev then Sys.getenv_opt Dev_proto.env_dev_ui else None) with
     | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line named)
     | _ -> Printf.eprintf "%s serving %d endpoint(s)%s\n%!" Dev_proto.chatter_prefix (List.length named) (if livereload_on then " (dev: livereload on)" else "")

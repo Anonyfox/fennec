@@ -896,16 +896,16 @@ module Mailer = Accounts_mailer
 val set_email_templates : t -> Mailer.templates -> unit
 
 (** Issue an email-verification challenge for the user's primary address and send the rendered email.
-    [?link] builds the click URL from the token (default [FENNEC_URL ^ "/verify-email?token=…"]). Returns
+    [?link] builds the click URL from the token (default [Paw.Url.absolute "/verify-email?token=…"]). Returns
     [Error msg] on no-email-on-file / unset templates / transport failure. *)
 val send_verification_email : t -> ?link:(token:string -> string) -> user_id -> (unit, string) result
 
 (** Issue a password-reset challenge for [email] and send it. Non-enumerating: returns [Ok ()] even when
-    no account has that address. [?link] defaults to [FENNEC_URL ^ "/reset-password?token=…"]. *)
+    no account has that address. [?link] defaults to [Paw.Url.absolute "/reset-password?token=…"]. *)
 val send_reset_password_email : t -> ?link:(token:string -> string) -> string -> (unit, string) result
 
 (** Issue an enrollment (initial-password-setup) challenge for a user and send it. [?link] defaults to
-    [FENNEC_URL ^ "/enroll-account?token=…"]. *)
+    [Paw.Url.absolute "/enroll-account?token=…"]. *)
 val send_enrollment_email : t -> ?link:(token:string -> string) -> user_id -> (unit, string) result
 
 (** Passwordless: issue a one-time sign-in CODE for [email], deliver it via the [login_code] template, and

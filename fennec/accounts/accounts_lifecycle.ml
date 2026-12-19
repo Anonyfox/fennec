@@ -819,12 +819,12 @@ let consume_enrollment t token =
     | _ -> Error (Login_rejected "Enrollment token did not bind a user"))
 
 (* ---- delivering the account emails — Meteor's Accounts.sendVerificationEmail / sendResetPasswordEmail /
-   sendEnrollmentEmail. Each issues the challenge, builds the action URL (base = FENNEC_URL, default a
-   localhost dev URL; pass [~link] for a custom route), renders the configured template, and submits via
+   sendEnrollmentEmail. Each issues the challenge, builds the action URL (base = Paw.Url.base () — FENNEC_URL, else
+   the primary endpoint's dev port or production host; pass [~link] for a custom route), renders the configured template, and submits via
    the ambient {!Fennec_mail} transport. Errors come back as a human string. ---- *)
 
-let mail_base_url () =
-  match Sys.getenv_opt "FENNEC_URL" with Some u when String.trim u <> "" -> String.trim u | _ -> "http://localhost"
+(* the primary endpoint's public base (Paw.Url: FENNEC_URL, else the real dev port / production host) *)
+let mail_base_url () = Paw.Url.base ()
 
 (* RFC 3986 percent-encoding of the token for a query value (challenge tokens are opaque strings) *)
 let pct_encode s =
