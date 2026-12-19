@@ -1,13 +1,6 @@
-(* Discover and run inline test runners in the dev loop — the realtime test lane.
-
-   The runners are the exes dune generates from (inline_tests) stanzas:
-     _build/default/<dir>/.<lib>.inline-tests/inline-test-runner.exe
-   Building them (as explicit dune targets) compiles+links without running — the supervisor
-   runs them itself after each green settle, so tests never gate the page.
-
-   Discovery is LAZY: the runner dirs only exist after the first `dune build @runtest` (or
-   after the first settle that includes them). So we discover on the first run_changed call,
-   not at init. *)
+(* Discover inline test libraries from Dune before the watch takes its build
+   lock. Build runners alongside the server and run changed binaries on settle.
+   Older Dune versions fall back to runners present in the build tree. *)
 
 type runner = {
   lib : string;
@@ -172,7 +165,7 @@ let discover root watch_roots =
     | [] -> [ build_default ]
     | xs -> List.map (build_dir root) xs
   in
-  let inline =
+  let built_inline () =
     List.fold_left (fun acc dir -> find_dirs acc dir 0) [] build_roots
   |> List.filter (fun r -> not (is_hunt_internal r.lib))
   |> List.map (fun r ->
@@ -183,6 +176,16 @@ let discover root watch_roots =
       else r.target
     in
     { r with target })
+  in
+  let inline = match Discover.inline_tests ~root with
+    | None -> built_inline ()
+    | Some libraries -> List.filter_map (fun (dir, lib) ->
+        if is_hunt_internal lib ||
+           (watch_roots <> [] && not (List.exists (fun scope ->
+             dir = scope || starts_with dir (scope ^ "/")) watch_roots)) then None
+        else
+          let target = Filename.concat dir ("." ^ lib ^ ".inline-tests/inline-test-runner.exe") |> normalize_rel in
+          Some {lib; target; exe = Filename.concat build_default target}) libraries
   in
   let conventional =
     watch_roots
@@ -268,7 +271,7 @@ type summary = { results : result list; total_passed : int; total_failed : int; 
    warm paths so both report identically. (The hunt runner prints "<n> tests passed" on success and a
    failing tally otherwise; we also fall back to counting "ok" lines.) *)
 let parse_tally ~code ~output =
-  let lines = String.split_on_char '\n' output |> List.filter (fun s -> String.trim s <> "") in
+  let lines = String.split_on_char '\n' (Dune_watch.strip_ansi output) |> List.filter (fun s -> String.trim s <> "") in
   let last = match List.rev lines with l :: _ -> String.trim l | [] -> "" in
   if code = 0 then
     match int_of_string_opt (try String.sub last 0 (String.index last ' ') with _ -> "0") with
@@ -284,7 +287,12 @@ let parse_tally ~code ~output =
       (ok_lines, 0)
   else
     let nums = String.split_on_char ' ' last |> List.filter_map int_of_string_opt in
-    match nums with f :: _ :: _ -> (0, f) | _ -> (0, 1)
+    match nums with
+    | failed :: total :: _ -> (max 0 (total - failed), failed)
+    | _ -> (0, 1)
+
+let%test "a failed Hunt run preserves the passing count" =
+  parse_tally ~code:1 ~output:"  1 of 12 tests failed\n" = (11, 1)
 
 (* run one runner the COLD way: exec its native exe, capture output, parse the tally. This is the
    always-available fallback; the warm worker path (run_via_worker) is tried first by run_changed. *)
@@ -466,7 +474,7 @@ let run_via_worker t (r : runner) : result option =
          (* 75 = the worker's load-failed sentinel (chain couldn't Dynlink: framework CRC mismatch /
             missing dep). Fall back to the cold native exe — never surface it as a red test. *)
          | Some res when res.Test_worker.exit_code = 75 ->
-           Printf.eprintf "[fennec dev] %s: warm worker couldn't load the chain (CRC/dep mismatch) — running cold\n%!" r.lib;
+           Printf.eprintf "[fennec dev] %s: %s — running cold\n%!" r.lib (String.trim res.Test_worker.output);
            None
          | Some res ->
            let passed, failed = parse_tally ~code:res.Test_worker.exit_code ~output:res.Test_worker.output in

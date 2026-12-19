@@ -183,6 +183,31 @@ let slurp_cmd (cmd : string) : string * Unix.process_status =
   let status = Unix.close_process_in ic in
   (Buffer.contents buf, status)
 
+(* Dune knows which inline runners exist even before their first build. *)
+let inline_test_libraries = function
+  | L tests -> List.filter_map (fun test ->
+      match field "enabled" test, field "name" test, field "source_dir" test, field "target" test with
+      | Some [A "true"], Some [A lib], Some [A dir], Some [A alias]
+        when String.starts_with ~prefix:"@" alias &&
+             Filename.basename (String.sub alias 1 (String.length alias - 1)) = "runtest-" ^ lib ->
+        Some (dir, lib)
+      | _ -> None) tests
+  | _ -> []
+
+let inline_tests ~root =
+  let cmd = Printf.sprintf "dune describe tests --root %s --profile %s --format csexp 2>/dev/null"
+    (Filename.quote root) (Filename.quote (Build_dir.profile ())) in
+  match slurp_cmd cmd with
+  | output, Unix.WEXITED 0 ->
+    (try Some (inline_test_libraries (parse output)) with Failure _ -> None)
+  | _ -> None
+
+let%test "inline runner discovery excludes disabled and conventional tests" =
+  let entry enabled target = L [L [A "enabled"; A enabled]; L [A "name"; A "cards"];
+    L [A "source_dir"; A "web"]; L [A "target"; A target]] in
+  inline_test_libraries (L [entry "true" "@web/runtest-cards"; entry "false" "@web/runtest-cards";
+    entry "true" "_build/default/web/cards.exe"]) = ["web","cards"]
+
 (* cwd relative to the workspace root ("" when at the root); None if cwd is outside root *)
 let cwd_rel ~root =
   let cwd = Sys.getcwd () in

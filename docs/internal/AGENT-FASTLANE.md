@@ -152,6 +152,15 @@ Compatibility note from local verification on 2026-06-09:
   interactive session transcript that shows `PostToolUse hook` and the Fennec
   feedback block.
 
+Verified in a running Codex desktop chat with a nested app on 2026-12-08:
+a native `apply_patch` from the repository root edited an inline test in
+`v2/`. The patch headers in `tool_input.command` identify the nested Dune
+project for both hooks. The next model step received the verdict automatically
+on a passing edit, an intentional failure and its repair. Shell writes do not
+match this adapter's editor hook. The watcher discovers Dune's enabled inline
+test libraries at startup, including runners that have never been built in the
+fastdev profile.
+
 ## Native Future
 
 The current native bridge is deliberately conservative: a JSONL journal plus a

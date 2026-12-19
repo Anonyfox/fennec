@@ -68,8 +68,16 @@ let tests_text = function
   | Tests_not_wired | Tests_not_changed -> None
   | Tests_passed { passed; libs; _ } ->
     Some (Printf.sprintf "tests %d passed, 0 failed · %d lib%s" passed libs (if libs = 1 then "" else "s"))
-  | Tests_failed { passed; failed; libs; _ } ->
-    Some (Printf.sprintf "tests %d passed, %d failed · %d lib%s" passed failed libs (if libs = 1 then "" else "s"))
+  | Tests_failed { passed; failed; libs; failures; _ } ->
+    let details = failures |> List.concat_map (fun (lib, output) ->
+      let lines = String.split_on_char '\n' (Dune_watch.strip_ansi output) |> List.map String.trim in
+      let failed_lines = List.filter (fun line ->
+        String.starts_with ~prefix:"✗ " line || String.starts_with ~prefix:"FAIL " line) lines in
+      match failed_lines with
+      | [] -> [lib ^ ": " ^ (List.find_opt (fun line -> line <> "") lines |> Option.value ~default:"runner failed")]
+      | lines -> lines) |> List.sort_uniq String.compare |> List.filteri (fun i _ -> i < 3) in
+    Some (String.concat "\n" (Printf.sprintf "tests %d passed, %d failed · %d lib%s"
+      passed failed libs (if libs = 1 then "" else "s") :: details))
 
 let diagnostic_text (p : Diagnostics.problem) =
   let loc = if p.col > 0 then Printf.sprintf "%s:%d:%d" p.file p.line p.col else Printf.sprintf "%s:%d" p.file p.line in
@@ -201,3 +209,11 @@ let%test "warm_of_summary is Some only when every re-run lib was warm" =
   let mixed : Dev_tests.summary = { results = [ mk Dev_tests.Warm; mk Dev_tests.Cold ]; total_passed = 2; total_failed = 0; ms = 2. } in
   (match warm_of_summary all_warm with Some { dynlink_ms; run_ms } -> dynlink_ms = 10. && run_ms = 6. | None -> false)
   && warm_of_summary mixed = None
+
+
+let%test "the agent sees the failing test and source location" =
+  let output = "  ok  another test\n  FAIL  empty note (0ms) (note.mlx:6)\n  1 of 2 tests failed" in
+  match tests_text (Tests_failed {passed=1; failed=1; libs=1; ms=2.; warm=None; failures=["cards",output]}) with
+  | Some s -> Fennec_hunt_unit.str_contains s "empty note (0ms) (note.mlx:6)" &&
+              not (Fennec_hunt_unit.str_contains s "another test")
+  | None -> false

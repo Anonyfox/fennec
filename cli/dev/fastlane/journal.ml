@@ -218,6 +218,27 @@ let find_first_array_string text name =
         in
         scan s false))
 
+(* Codex supplies the complete apply_patch command, with paths relative to its
+   session cwd. Read only patch headers, never source text or shell arguments. *)
+let codex_patch_root ~cwd input =
+  let open Yojson.Safe.Util in
+  try
+    let event = Yojson.Safe.from_string input in
+    if event |> member "tool_name" <> `String "apply_patch" then None
+    else
+      let patch = event |> member "tool_input" |> member "command" |> to_string in
+      let roots = String.split_on_char '\n' patch |> List.filter_map (fun line ->
+        ["*** Update File: "; "*** Add File: "; "*** Delete File: "; "*** Move to: "]
+        |> List.find_map (fun prefix ->
+          if not (String.starts_with ~prefix line) then None
+          else
+            let path = String.sub line (String.length prefix) (String.length line - String.length prefix) in
+            let path = if Filename.is_relative path then Filename.concat cwd path else path in
+            Some (project_root_of ~start:(Filename.dirname path))))
+        |> List.sort_uniq String.compare in
+      match roots with [root] -> Some root | _ -> None
+  with Yojson.Json_error _ | Type_error _ -> None
+
 (* Resolve the journal dir for a hook/mark invocation. Priority: an explicit [override] (--dir); else
    the EDITED FILE's project (its absolute [file_path] / [filePath] from the payload — robust to wherever
    the harness spawned the hook, and correct even across projects); else the session root from the
@@ -238,7 +259,11 @@ let resolve_dir ?override ~input () =
       | Some c -> Some (unescape_json_string c)
       | None -> ( match find_first_array_string input "workspaceRoots" with Some c -> Some (unescape_json_string c) | None -> None)
     in
-    let start = match from_file with Some d -> d | None -> ( match from_cwd with Some c -> c | None -> Sys.getcwd ()) in
+    let cwd = Option.value from_cwd ~default:(Sys.getcwd ()) in
+    let start = match from_file with
+      | Some d -> d
+      | None -> Option.value (codex_patch_root ~cwd input) ~default:cwd
+    in
     (* canonicalise (resolve symlinks) so we agree with the dev server, whose root came from getcwd():
        e.g. an edit under /tmp/p (→ /private/tmp/p) must hash to the same journal key, not a sibling. *)
     let start = try Unix.realpath start with _ -> start in
@@ -507,11 +532,13 @@ let wait_settle ~after ~dir ~grace ~timeout () =
         in
         loop ())
   in
+  (* Snapshot before scanning. A settle appended between EOF and starting tail
+     must remain inside the follow range. Re-reading a marker is harmless. *)
+  let start = (try (Unix.stat events).Unix.st_size with _ -> 0) in
   match scan_existing () with
   | Some r -> Some r
   | None ->
     (* 2) tail for newly-appended lines until a settle, the bound, or the server dying *)
-    let start = (try (Unix.stat events).Unix.st_size with _ -> 0) in
     let rd, wr = Unix.pipe () in
     let pid = Unix.create_process "tail" [| "tail"; "-c"; Printf.sprintf "+%d" (start + 1); "-f"; events |] Unix.stdin wr Unix.stderr in
     Unix.close wr;
@@ -837,3 +864,14 @@ let%test_unit "errors_report pages past ids already seen with ~after" =
       let r = errors_report ~dir ~after:1 () in
       chk "shows the error after id 1" (contains_ r "new-one");
       chk "hides the one at id 1" (not (contains_ r "old-one")))
+
+let%test_unit "Codex patch paths resolve the nested app for both mark and verdict" =
+  with_temp_project (fun proj ->
+    let cwd = Filename.dirname proj in
+    let path = Filename.concat (Filename.basename proj) "sub/card.ml" in
+    let patch = "*** Begin Patch\n*** Update File: " ^ path ^ "\n@@\n-old\n+new\n*** End Patch" in
+    let input = Yojson.Safe.to_string (`Assoc [
+      "tool_name", `String "apply_patch"; "cwd", `String cwd;
+      "tool_input", `Assoc ["command", `String patch]]) in
+    Fennec_hunt_unit.check "uses the edited project's journal"
+      (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))

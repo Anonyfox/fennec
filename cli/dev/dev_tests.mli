@@ -15,9 +15,8 @@ type runner = {
 (** The live state: tracked runners + their last-seen mtimes. *)
 type t
 
-(** Discover inline test runners under [root] (the workspace root). Looks for
-    [.<lib>.inline-tests/inline-test-runner.exe] directories created by dune's
-    [(inline_tests)] stanza. Returns build targets to add to [dune build --watch]. *)
+(** Discover inline test runners under [root] (the workspace root). Uses [dune describe tests] before the watch starts,
+    falling back to existing runner artifacts on older Dune versions. Returns build targets to add to [dune build --watch]. *)
 val create : ?watch_roots:string list -> root:string -> unit -> t
 
 (** The dune build targets for the discovered runners — add these to the watch command. *)

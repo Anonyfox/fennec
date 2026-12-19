@@ -20,3 +20,7 @@ val find : unit -> (t, string) result
     matches only as a whole identifier (not "preserve"). Pure; unit-tested. The runtime is the real
     guarantee — {!Fennec.serve} refuses a second call regardless. *)
 val calls_serve : string -> bool
+
+(** Enabled inline test libraries as (source directory, library name), including
+    unbuilt runners. None when this Dune cannot describe tests. *)
+val inline_tests : root:string -> (string * string) list option
