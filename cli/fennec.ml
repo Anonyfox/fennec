@@ -497,7 +497,8 @@ let image_cmd =
     [ `S Manpage.s_description;
       `P
         "Local image processing, batteries included: convert between $(b,jpg)/$(b,png)/$(b,gif)/$(b,webp)/\
-         $(b,ico), resize, centre-crop, and strip metadata — powered by a native engine linked into the \
+         $(b,ico), resize, centre-crop, and strip metadata — SVG input is rasterized at the requested \
+         size (crisp at any size) — powered by a native engine linked into the \
          CLI, with no ImageMagick or node tooling to install. The output format comes from the OUTPUT \
          extension (or $(b,-f)).";
       `P
@@ -508,7 +509,8 @@ let image_cmd =
       `Pre "  fennec image hero.jpg hero.webp -r 1280 -q 80       # resize to 1280 wide, quality 80";
       `Pre "  fennec image in.png out.webp -r 800x600 --fit cover # fill + centre-crop";
       `Pre "  fennec image photo.jpg -f webp                      # -> photo.webp";
-      `Pre "  fennec image favicon logo.png -o public/            # the favicon set + <head> snippet" ]
+      `Pre "  fennec image logo.svg logo.png -r 512               # rasterize an SVG";
+      `Pre "  fennec image favicon logo.svg -o public/            # the favicon set + <head> snippet" ]
   in
   Cmd.v (Cmd.info "image" ~doc ~man) Term.(const go $ positionals $ out_flag $ format_arg $ resize_arg $ fit_arg $ quality_arg $ strip_arg)
 

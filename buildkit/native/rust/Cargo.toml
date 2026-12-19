@@ -31,3 +31,7 @@ notify = "6"
 # AVIF is intentionally left out for now (its rav1e encoder is the heaviest crate).
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "ico", "bmp", "webp"] }
 webp = { version = "0.3", default-features = false }
+# SVG input (logos, app icons): usvg parses, resvg rasterizes via tiny-skia — pure Rust, no system deps.
+# Defaults OFF: no text shaping / system fonts (heavy; an SVG with <text> is refused with a clear error
+# instead of rendering wrong), no embedded raster images, no svgz.
+resvg = { version = "0.51", default-features = false }

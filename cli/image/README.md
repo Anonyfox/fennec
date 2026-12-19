@@ -9,10 +9,13 @@ fennec image in.jpg out.webp                        # convert (format from the e
 fennec image hero.jpg hero.webp -r 1280 -q 80       # resize to 1280 wide, quality 80
 fennec image in.png out.webp -r 800x600 --fit cover # fill the box, centre-crop the overflow
 fennec image photo.jpg -f webp                      # -> photo.webp (no output path needed)
-fennec image favicon logo.png -o public/            # the favicon set + the <head> snippet
+fennec image logo.svg logo.png -r 512               # rasterize an SVG, crisp at any size
+fennec image favicon logo.svg -o public/            # the favicon set + the <head> snippet
 ```
 
-Formats: **jpg, png, gif, webp, ico** (in and out; many more decode-only). AVIF is intentionally left
+Formats: **jpg, png, gif, webp, ico** (in and out; many more decode-only), plus **SVG in** — rendered
+by `resvg` straight at the requested size, so a vector logo never gets upscaled blur. SVG `<text>` is
+refused with a hint (convert text to paths): shaping it would mean bundling fonts. AVIF is intentionally left
 out for now — its encoder (`rav1e`) is by far the heaviest dependency; WebP covers ~90% of the need.
 
 ## The flags (one stage each, combine freely)

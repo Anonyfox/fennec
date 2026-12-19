@@ -46,6 +46,24 @@ let () =
   check "corrupt input is Error, not an exception"
     (match I.Engine.process ~input:(Bytes.of_string "not an image") ~format:I.Format.Png ~op:I.Op.default with Error _ -> true | Ok _ -> false);
 
+  print_endline "svg input (rasterized at the requested size):";
+  (* a 100x50 logo; its size in a PNG is the IHDR width/height (big-endian u32 at bytes 16 / 20) *)
+  let svg = Bytes.of_string {|<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><rect width="100" height="50" rx="8" fill="#c25b34"/></svg>|} in
+  let png_size s = let u32 o = (Char.code s.[o] lsl 24) lor (Char.code s.[o + 1] lsl 16) lor (Char.code s.[o + 2] lsl 8) lor Char.code s.[o + 3] in (u32 16, u32 20) in
+  let svg_png op = png_size (proc svg I.Format.Png op) in
+  check "intrinsic size when no resize" (svg_png I.Op.default = (100, 50));
+  check "width-only scales the vector, aspect kept" (svg_png { I.Op.default with resize = Some (I.Geometry.Width 400) } = (400, 200));
+  check "box + contain fits inside" (svg_png { I.Op.default with resize = Some (I.Geometry.Box (64, 64)) } = (64, 32));
+  check "box + cover fills and crops" (svg_png (box 64) = (64, 64));
+  check "a bare <svg> root (no prolog, leading whitespace) is sniffed too"
+    (png_size (proc (Bytes.of_string "\n  <svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"/>") I.Format.Png I.Op.default) = (8, 8));
+  check "SVG <text> is refused with a fix, not rendered blank"
+    (match I.Engine.process ~input:(Bytes.of_string {|<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><text>hi</text></svg>|}) ~format:I.Format.Png ~op:I.Op.default with
+     | Error e -> contains e "paths" | Ok _ -> false);
+  check "malformed SVG is Error, not an exception"
+    (match I.Engine.process ~input:(Bytes.of_string "<svg xmlns=\"http://www.w3.org/2000/svg\"><rect") ~format:I.Format.Png ~op:I.Op.default with Error _ -> true | Ok _ -> false);
+
   print_endline "favicon:";
   let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-favicon-%d" (Unix.getpid ())) in
   (match I.Favicon.generate ~input:bmp ~dir with

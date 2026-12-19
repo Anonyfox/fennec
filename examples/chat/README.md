@@ -42,8 +42,8 @@ fennec test browser        # THE proof: two isolated browsers, two foxes, one li
   service worker precaching the bundle and icons, and the head snippet are generated. Declaring it also
   makes the page's socket persist itself — subscriptions snapshot locally, so a reload (or an offline
   start) paints the dens, recent howls and you at once, buffered sends survive, and a built-in chip says
-  "offline" when it is. Icons: `public/favicon.svg`, rendered to a 1024 px PNG and fed to
-  `fennec image favicon`.
+  "offline" when it is. Icons: `fennec image favicon public/favicon.svg -o public/` — one SVG in, the
+  whole set out.
 
 The browser suite proves the warm reload; the service worker's offline fallback itself is not driven
 by these tests (hunt has no network-offline switch).
