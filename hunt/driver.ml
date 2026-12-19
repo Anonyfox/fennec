@@ -19,6 +19,7 @@ module Make (B : Backend.S) = struct
     base_url : string;          (* prepended to a leading-'/' path in [goto] *)
     endpoints : (string * string) list; (* name→url of the app's forced endpoint ports, for [goto ~endpoint] *)
     scope : string;             (* selector prefix from enclosing [within] blocks *)
+    who : string;               (* the user this page is in a multi-page test ([another]); "" = the first *)
     timeout : float;            (* per-step wait budget, seconds *)
     trace : Failure.step list ref; (* executed steps, most-recent first (reversed) *)
   }
@@ -35,6 +36,7 @@ module Make (B : Backend.S) = struct
   (* run one step: append a Running entry, time it, mark Ok or Failed(+diag) — on failure,
      short-circuit the pipe. [run] returns the backend's (unit, Diag) result. *)
   let record p ?cond ~label (run : unit -> (unit, Diag.t) result) : page =
+    let label = if p.who = "" then label else p.who ^ " › " ^ label in
     let idx = List.length !(p.trace) + 1 in
     p.trace := { Failure.index = idx; label; status = Failure.Running; ms = 0.0 } :: !(p.trace);
     let t0 = p.now () in
@@ -66,6 +68,16 @@ module Make (B : Backend.S) = struct
      whatever base is in play. They compose (endpoint picks the server, host rewrites its authority)
      but are normally used alone. An unknown [~endpoint] fails the step with the known names, rather
      than navigating somewhere confusing. *)
+  let another ?(name = "page 2") p =
+    let made = ref None in
+    let p' = { p with who = name; scope = "" } in
+    ignore
+      (record p' ~label:"another page (a second, isolated user)" (fun () ->
+           match B.sibling p.backend with
+           | b -> made := Some b; Ok ()
+           | exception e -> Error (Diag.make (Diag.Backend_error (Printexc.to_string e)))));
+    match !made with Some backend -> { p' with backend } | None -> raise Step_failed
+
   let goto ?host ?endpoint path p =
     (* resolve the base: [~endpoint] names a target port (via the shared resolver, which owns the
        unknown-name diagnostic); else the page's base_url. [~host] then rewrites its hostname. *)
@@ -174,7 +186,7 @@ module Make (B : Backend.S) = struct
     provision (fun backend ->
         let page =
           { backend; now = (fun () -> Eio.Time.now clock); base_url = config.base_url; endpoints = config.endpoints;
-            scope = ""; timeout = config.step_timeout; trace }
+            scope = ""; who = ""; timeout = config.step_timeout; trace }
         in
         (try
            match Eio.Time.with_timeout clock config.test_timeout (fun () -> t.body page; Ok ()) with

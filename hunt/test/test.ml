@@ -21,7 +21,7 @@ let check name c = if c then (incr passed; Printf.printf "  ok   %s\n" name) els
 
 (* ------------------------------------------------------------------ DSL ----------- *)
 let mkpage ?(base_url = "") ?(endpoints = []) w : D.page =
-  { D.backend = w; now = (fun () -> 0.0); base_url; endpoints; scope = ""; timeout = 1.0; trace = ref [] }
+  { D.backend = w; now = (fun () -> 0.0); base_url; endpoints; scope = ""; who = ""; timeout = 1.0; trace = ref [] }
 let raises f = try ignore (f ()); false with D.Step_failed -> true
 
 (* run a body to its first failure and return the executed trace (in order) *)
@@ -84,6 +84,17 @@ let test_dsl () =
   ignore (mkpage ~base_url:"http://localhost:8200" w |> D.goto ~host:"admin.localhost" "/login");
   check "goto ~host retargets the base host" (w.url = "http://admin.localhost:8200/login");
 
+  (* another: a second, ISOLATED page (its own world), one shared trace, its steps tagged by user *)
+  let w = Fake.world () in
+  let first = mkpage w in
+  let second = D.another ~name:"vulpes" first in
+  ignore (second |> D.goto "/room");
+  ignore (first |> D.goto "/lobby");
+  check "another opens an isolated page (its navigation leaves the first page alone)"
+    (w.url = "/lobby" && second.D.backend != first.D.backend && second.D.backend.Fake.url = "/room");
+  check "another shares the trace and tags the second user's steps"
+    (List.exists (fun (s : Fennec_hunt.Failure.step) -> s.label = {|vulpes › goto "/room"|}) !(first.D.trace)
+     && List.exists (fun (s : Fennec_hunt.Failure.step) -> s.label = {|goto "/lobby"|}) !(first.D.trace));
   (* ~endpoint resolves a name to its own forced-port url (no host splicing) *)
   let eps = [ ("press", "http://localhost:8201"); ("desk", "http://localhost:8202") ] in
   let w = Fake.world () in

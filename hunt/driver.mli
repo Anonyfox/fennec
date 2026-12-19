@@ -36,6 +36,7 @@ module Make (B : Backend.S) : sig
     base_url : string;              (** prepended to a leading-['/'] path in {!goto} *)
     endpoints : (string * string) list; (** name→url of the app's forced endpoint ports, for [goto ~endpoint] *)
     scope : string;                 (** selector prefix from enclosing {!within} blocks *)
+    who : string;                   (** the user this page is, in a multi-page test ({!another}); "" = the first *)
     timeout : float;                (** per-step wait budget, seconds *)
     trace : Failure.step list ref;  (** executed steps, most-recent first *)
   }
@@ -59,6 +60,21 @@ module Make (B : Backend.S) : sig
       [goto ~host:"admin.localhost" "/login"]. The two compose (endpoint picks the server, host rewrites
       its authority) but are normally used alone. *)
   val goto : ?host:string -> ?endpoint:string -> string -> page -> page
+
+  (** A second, fully ISOLATED page for the same test — another user: its own browser context
+      (cookies, storage, socket), the same target and timeout, torn down with the test. It shares
+      the test's trace, so a failure report shows both users' steps interleaved in order — each of
+      this page's steps labelled with [~name] (default ["page 2"]). The two-user proof a realtime app
+      needs:
+      {[
+        let%browser "a message from one fox appears for the other" = fun fennec ->
+          let vulpes = another ~name:"vulpes" fennec in
+          fennec |> goto "/" |> hydrated |> sign_up "fennec";
+          vulpes |> goto "/" |> hydrated |> sign_up "vulpes";
+          fennec |> type_enter ".composer input" "yip!" |> ignore;
+          vulpes |> expect_text ".feed" "yip!" |> ignore
+      ]} *)
+  val another : ?name:string -> page -> page
 
   (** {2 Actions} — each first waits for its precondition (actionable / present), so there
       is no separate "wait then act"; the wait and the act are one recorded step. *)

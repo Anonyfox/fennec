@@ -27,6 +27,7 @@ type t = {
   main_frame : string ref;       (* main frame id (set after getFrameTree) *)
   loaded : (string, unit) Hashtbl.t;          (* loaderIds whose 'load' fired *)
   waiters : (string, unit Eio.Promise.u) Hashtbl.t; (* loaderId -> resolver awaiting its load *)
+  mk_sibling : unit -> t;  (* a fresh isolated page on the SAME test switch (two-user tests) *)
 }
 
 (* a JS string literal for an arbitrary OCaml string (JSON strings ARE valid JS strings) *)
@@ -298,7 +299,7 @@ let navigate t ~url ~timeout : (unit, Diag.t) result =
    tied to the test's switch — no cross-test shared state. We register the navigation/context
    tracking handlers BEFORE enabling the domains (so no initial event is missed), then enable
    Runtime + Page + lifecycle events and learn the main frame id. ---- *)
-let create_isolated ~sw ~(browser : Cdp.t) ~(chrome : Chrome.t) : t =
+let rec create_isolated ~sw ~(browser : Cdp.t) ~(chrome : Chrome.t) : t =
   (* [browser] is a long-lived control connection shared by all tests — its reader fiber
      stays alive, so the context teardown below gets its reply promptly (a per-test control
      connection would already be cancelled at teardown, hanging the dispose). The async
@@ -312,7 +313,8 @@ let create_isolated ~sw ~(browser : Cdp.t) ~(chrome : Chrome.t) : t =
   let page = Chrome.connect_page ~sw chrome tid in
   let t =
     { page; clock = Chrome.clock chrome; ctxid = ref None; ctx_cond = Eio.Condition.create ();
-      main_frame = ref ""; loaded = Hashtbl.create 8; waiters = Hashtbl.create 8 }
+      main_frame = ref ""; loaded = Hashtbl.create 8; waiters = Hashtbl.create 8;
+      mk_sibling = (fun () -> create_isolated ~sw ~browser ~chrome) }
   in
   (* track the main-frame default execution context *)
   Cdp.on page "Runtime.executionContextCreated" (fun p ->
@@ -351,3 +353,6 @@ let create_isolated ~sw ~(browser : Cdp.t) ~(chrome : Chrome.t) : t =
   Eio.Switch.on_release sw (fun () ->
       try ignore (Cdp.call browser "Target.disposeBrowserContext" (`Assoc [ ("browserContextId", `String ctx_id) ])) with _ -> ());
   t
+
+(* a second user: its own incognito context + page, disposed with this test's switch like the first *)
+let sibling t = t.mk_sibling ()

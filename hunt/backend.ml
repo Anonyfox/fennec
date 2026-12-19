@@ -109,4 +109,5 @@ module type S = sig
 
   (* a PNG of the page, or None if unavailable; best-effort, never raises *)
   val screenshot : t -> string option
+  val sibling : t -> t
 end

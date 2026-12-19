@@ -135,4 +135,9 @@ module type S = sig
   (** Capture a screenshot of the page as PNG bytes, or [None] if unavailable (the page is
       gone, or the backend has no rendering). Best-effort — never raises. *)
   val screenshot : t -> string option
+
+  (** A fresh page NEXT to this one, fully isolated from it (its own browser context: separate
+      cookies, storage and socket — a second user), alive for as long as this page's test. Backs
+      {!Driver.Make.another}: the two-user tests a realtime app needs. *)
+  val sibling : t -> t
 end
