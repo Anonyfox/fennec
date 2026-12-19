@@ -42,6 +42,20 @@ let max_len n c = refine (fun s -> String.length s <= n) (Printf.sprintf "must b
 let non_empty c = refine (fun s -> String.length s > 0) "must not be empty" (H_min_len 1) c
 let one_of vs c = refine (fun s -> List.mem s vs) ("must be one of: " ^ String.concat ", " vs) (H_enum vs) c
 
+(* a closed set of OCaml values (constant constructors) on the wire as strings: decode = the one_of
+   check (so the enum hint reaches $jsonSchema / forms) then a lookup; encode = the value's name *)
+let enum (cases : (string * 'a) list) : 'a t =
+  let names = List.map fst cases in
+  if names = [] then invalid_arg "Sift.enum: no cases";
+  let name_of v =
+    match List.find_opt (fun (_, x) -> x = v) cases with
+    | Some (n, _) -> n
+    | None -> invalid_arg "Sift.enum: a value outside its cases"
+  in
+  conv
+    (fun s -> match List.assoc_opt s cases with Some v -> Ok v | None -> Error ("must be one of: " ^ String.concat ", " names))
+    name_of (one_of names string)
+
 (* a small, DELIBERATELY portable matcher: ^ $ anchors, classes [a-z0-9-], +, *, ?, '.', literals —
    the common subset that means the same here, in the browser, and in mongod's $jsonSchema *)
 let pattern_matches re s =

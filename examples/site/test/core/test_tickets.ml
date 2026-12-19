@@ -20,7 +20,7 @@ let () =
 
   (* open_ticket — a plain call. It writes the ticket AND its first audit event atomically. *)
   let t = Tickets.open_ticket "Printer on fire" in
-  check "open_ticket returns an open ticket" (t.Ticket.status = "open");
+  check "open_ticket returns an open ticket" (t.Ticket.status = Ticket.Open);
   check "open_ticket wrote the ticket (Ticket.all)" (tickets () = 1);
   check "open_ticket wrote the audit event (cross-collection, same transaction)" (events () = 1);
 
@@ -32,11 +32,21 @@ let () =
 
   (* close — a plain call. Transitions open -> closed, persists, and its @after effect fires post-commit. *)
   let closed = Tickets.close t in
-  check "close returns a closed ticket" (closed.Ticket.status = "closed");
-  check "close persisted the new state" (status_of t.Ticket.id = Some "closed");
+  check "close returns a closed ticket" (closed.Ticket.status = Ticket.Closed);
+  check "close persisted the new state" (status_of t.Ticket.id = Some Ticket.Closed);
+
+  (* the enum's wire contract: plain strings in the document, and the $jsonSchema enum mongod enforces *)
+  let contains hay needle =
+    let n = String.length needle in
+    let rec go i = i + n <= String.length hay && (String.sub hay i n = needle || go (i + 1)) in
+    go 0
+  in
+  check "the enum is stored as its string name" (contains (Sift.encode_json Ticket.codec closed) {|"status":"closed"|});
+  check "the $jsonSchema carries the enum's allowed set"
+    (contains (Bson.to_string (Json_schema.validator Ticket.codec)) {|"open"|});
 
   (* the guard: closing an already-closed ticket is vetoed, state intact *)
   (try ignore (Tickets.close closed) with Failure _ -> ());
-  check "closing a closed ticket is vetoed (state intact)" (status_of t.Ticket.id = Some "closed");
+  check "closing a closed ticket is vetoed (state intact)" (status_of t.Ticket.id = Some Ticket.Closed);
 
   Printf.printf "all ticket-domain tests passed\n%!"

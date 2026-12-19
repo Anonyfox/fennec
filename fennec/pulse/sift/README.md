@@ -49,6 +49,20 @@ let () = update tasks ~where:[%q id = the_id] [%set done_ = true]
 
 `[@@deriving model]` is the same minus the store tail — for forms, JSON APIs, and method arguments.
 
+**Enums.** A closed set of values is a variant, not a `string` + `[@one_of]`:
+
+```ocaml
+type status = Open | In_progress | Closed [@name "done"] [@@deriving model]
+type t = { id : string; status : status } [@@deriving collection ~name:"tickets"]
+
+let open_ones = where [%q status = Open]          (* a typo is a compile error *)
+```
+
+`[@@deriving model]` on a variant of constant constructors emits `Sift.enum` — strings on the wire
+(the constructor in snake_case, or its `[@name]`), the `one_of` hint in `$jsonSchema` and forms, an
+exhaustive `match` in OCaml. A field typed `status` picks up `status_codec`; inside a module,
+`type t = A | B [@@deriving model]` gives `M.codec` like an embedded record.
+
 ## Internal module map (for contributors)
 
 Inside `fennec.pulse.sift` (you use the flat `Sift.*` surface; these are the pieces behind it):

@@ -225,6 +225,14 @@ val pattern : string -> string t -> string t
     that means the same here, in the browser, and in mongod's $jsonSchema dialect. *)
 
 val one_of : string list -> string t -> string t
+
+(** A closed set of OCaml values — a variant of constant constructors — encoded as strings:
+    {[ type status = Open | Closed
+       let status = Sift.enum [ ("open", Open); ("closed", Closed) ] ]}
+    Decode accepts exactly the names (else ["must be one of: open, closed"]); encode writes the
+    value's name. It carries the [one_of] hint, so a [$jsonSchema] / form sees the same allowed set.
+    [[@@deriving model]] on such a variant generates this (snake_case names, [[@name "x"]] to override). *)
+val enum : (string * 'a) list -> 'a t
 val email : string t -> string t
 val url : string t -> string t
 val slug : string t -> string t

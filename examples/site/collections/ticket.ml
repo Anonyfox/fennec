@@ -7,10 +7,14 @@
    validation (an invalid ticket cannot be written). Every collection is declared the same way — there
    is no "server-only" variant — so a ticket can become client-relevant any time at no extra cost. *)
 
+(* the lifecycle as a closed variant — on the wire (and in $jsonSchema) the strings "open" / "closed",
+   in OCaml an exhaustive match: a typo is a compile error, not a silently unmatched query *)
+type status = Open | Closed [@@deriving model]
+
 type t = {
   id : string;
   subject : string; [@trim] [@non_empty] [@max_len 120]
-  status : string; [@one_of [ "open"; "closed" ]]
+  status : status;
   opened_at : string;
 }
 [@@deriving collection ~name:"tickets"]

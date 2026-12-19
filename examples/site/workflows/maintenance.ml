@@ -7,4 +7,4 @@ open Ticket
 
 (* every 6 hours: a housekeeping sweep (illustrative — just reads here). The [unit -> unit] shape is
    forced by [@every]. *)
-let[@every 21600.] sweep_closed () = ignore (count [%q status = "closed"])
+let[@every 21600.] sweep_closed () = ignore (count [%q status = Closed])

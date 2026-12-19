@@ -8,7 +8,7 @@ with its validation catalog inline as attributes, plus the collection (name + in
 type t = {
   id : string;
   subject : string; [@trim] [@non_empty] [@max_len 120]
-  status : string;  [@one_of [ "open"; "closed" ]]
+  status : status;   (* type status = Open | Closed [@@deriving model] — strings on the wire *)
   opened_at : string;
 }
 [@@deriving collection ~name:"tickets"]
@@ -20,7 +20,7 @@ let () = [%index status]   (* declared indexes, reconciled at boot *)
 (+ its `$jsonSchema` validator), and the **methods on the module** — `Ticket.create` / `save` / `delete`
 / `find_one` / `where` / `all` / `count` (the server write+read verbs) next to `Ticket.find` / `project`
 (the client reactive readers). The server reads take the same `?sort ?skip ?limit` as `find`, run in the
-engine — `Ticket.(find_one [%q id = id])`, `Ticket.(where ~sort:[%sort opened_at desc] ~limit:20 [%q status = "open"])`
+engine — `Ticket.(find_one [%q id = id])`, `Ticket.(where ~sort:[%sort opened_at desc] ~limit:20 [%q status = Open])`
 — so a lookup never scans `all ()` in OCaml. The codec **is the validation** (an invalid ticket cannot be written).
 `[%index status]` declares an index, co-located, reconciled at boot.
 

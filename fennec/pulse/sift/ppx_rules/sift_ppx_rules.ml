@@ -96,9 +96,12 @@ let rec base_codec ~loc (ct : core_type) : expression option =
   | Ptyp_constr ({ txt = Lident "int64"; _ }, []) -> Some [%expr Sift.date]
   | Ptyp_constr ({ txt = Ldot (Lident "Bson", "t"); _ }, []) -> Some [%expr Sift.bson]
   | Ptyp_constr ({ txt = Lident ("list" | "option"); _ }, [ el ]) -> base_codec ~loc el
-  (* an embedded record: a field typed [M.t] (M a derived model) → its codec is [M.codec] *)
+  (* an embedded model: a field typed [M.t] (M a derived record or enum) → its codec is [M.codec] *)
   | Ptyp_constr ({ txt = Ldot (m, "t"); _ }, []) when m <> Lident "Bson" ->
       Some (Ast_builder.Default.pexp_ident ~loc { txt = Ldot (m, "codec"); loc })
+  (* a derived enum in scope: a field typed [status] (with [type status = … [@@deriving model]]) →
+     [status_codec] *)
+  | Ptyp_constr ({ txt = Lident name; _ }, []) -> Some (Ast_builder.Default.evar ~loc (name ^ "_codec"))
   | _ -> None
 
 (* the embedded model's module (for [M.t], [M.t list], [M.t option]) — drives Fields re-export
@@ -119,8 +122,9 @@ let field_spec ~loc (ld : label_declaration) : expression =
     | Some c -> c
     | None ->
         Location.raise_errorf ~loc:ld.pld_loc
-          "fennec.collection: unsupported field type for %s (primitives, list/option of those, or an \
-           embedded M.t whose module M also derives fennec_collection — else use the hand-written builder)"
+          "fennec.collection: unsupported field type for %s (primitives, list/option of those, an \
+           embedded M.t whose module M also derives model, or an enum [type x = A | B \
+           [@@deriving model]] — else use the hand-written builder)"
           fname
   in
   (* wrap the base codec with the field's validation attributes (innermost-first chain) *)
@@ -200,13 +204,60 @@ let model_core ~loc (labels : label_declaration list) : structure =
   let codec = [%stri let codec = [%e codec_expr]] in
   [ fields_mod; codec ]
 
+(* ---- enums: [type status = Open | In_progress [@@deriving model]] -------------------------------
+   A variant of CONSTANT constructors is a closed set of strings on the wire: [Sift.enum] over
+   (wire name, constructor). The wire name is the constructor in snake_case ("In_progress" and
+   "InProgress" → "in_progress"), or its [@name "…"]. Named [t] (inside a module, like an embedded
+   record) it emits [codec] + an empty [Fields] (so an embedding record's path re-export still works);
+   any other name [x] emits [x_codec], which a record field typed [x] picks up. *)
+let enum_name_attr =
+  Attribute.declare "sift.name" Attribute.Context.constructor_declaration
+    Ast_pattern.(single_expr_payload (estring __))
+    (fun s -> s)
+
+let snake_case c =
+  let b = Buffer.create (String.length c + 4) in
+  String.iteri
+    (fun i ch ->
+      match ch with
+      | 'A' .. 'Z' ->
+          let prev = if i > 0 then c.[i - 1] else '_' in
+          if i > 0 && prev <> '_' && not (prev >= 'A' && prev <= 'Z') then Buffer.add_char b '_';
+          Buffer.add_char b (Char.lowercase_ascii ch)
+      | _ -> Buffer.add_char b ch)
+    c;
+  Buffer.contents b
+
+let enum_core ~loc ~name (cds : constructor_declaration list) : structure =
+  let module B = Ast_builder.Default in
+  let case cd =
+    (match (cd.pcd_args, cd.pcd_res) with
+     | Pcstr_tuple [], None -> ()
+     | _ ->
+         Location.raise_errorf ~loc:cd.pcd_loc
+           "fennec.model: %s carries data — an enum is constant constructors only (for a tagged union \
+            use Sift.variant)"
+           cd.pcd_name.txt);
+    let wire = match Attribute.get enum_name_attr cd with Some w -> w | None -> snake_case cd.pcd_name.txt in
+    B.pexp_tuple ~loc [ B.estring ~loc wire; B.pexp_construct ~loc { txt = Lident cd.pcd_name.txt; loc } None ]
+  in
+  let codec = [%expr Sift.enum [%e B.elist ~loc (List.map case cds)]] in
+  if name = "t" then
+    [ [%stri let codec = [%e codec]];
+      B.pstr_module ~loc
+        (B.module_binding ~loc ~name:{ txt = Some "Fields"; loc } ~expr:(B.pmod_structure ~loc [])) ]
+  else [ B.pstr_value ~loc Nonrecursive [ B.value_binding ~loc ~pat:(B.pvar ~loc (name ^ "_codec")) ~expr:codec ] ]
+
 (* [@@deriving model]: the DB-agnostic model — just [Fields] + [codec], for forms / JSON APIs / any
    shape that isn't a Mongo collection. The collection deriver below is this plus the Mongo tail. *)
 let expand_model ~ctxt (_rec : rec_flag) (tds : type_declaration list) : structure =
   let loc = Expansion_context.Deriver.derived_item_loc ctxt in
   match tds with
   | [ { ptype_kind = Ptype_record labels; ptype_name; _ } ] when ptype_name.txt = "t" -> model_core ~loc labels
-  | _ -> Location.raise_errorf ~loc "fennec.model: expects a single record type named t"
+  | [ { ptype_kind = Ptype_variant cds; ptype_name; _ } ] -> enum_core ~loc ~name:ptype_name.txt cds
+  | _ ->
+      Location.raise_errorf ~loc
+        "fennec.model: expects a single record type named t, or a variant of constant constructors (an enum)"
 
 (* [@@deriving model] — generates [Fields] + [codec] from a record: the DB-agnostic typed model (forms,
    JSON APIs, method args). Fennec's [collection] deriver ({!Collection_deriver}) reuses {!model_core}

@@ -110,7 +110,14 @@ let rec read : type a. a shape -> Bson.t -> (a, error list) result =
   | TNorm (f, inner) -> ( match read inner b with Ok v -> Ok (f v) | Error e -> Error e)
   | TConv (_inj, proj, inner) -> (
       match read inner b with
-      | Ok v -> ( match proj v with Ok x -> Ok x | Error m -> fail m)
+      | Ok v -> (
+          match proj v with
+          | Ok x -> Ok x
+          | Error m -> (
+              (* the conversion rejected the raw value; when the inner shape's own refinements (which
+                 normally run in the later check phase) reject it too, THEY are the better report —
+                 coded, hinted ([Sift.enum]'s one_of) — instead of the conversion's bare message *)
+              match Engine.run_checks inner v with [] -> fail m | errs -> Error errs))
       | Error e -> Error e)
   | TObj o -> (
       (* RAW phase: build the record (missing/type errors); record-level checks run in run_checks,

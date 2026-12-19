@@ -427,4 +427,26 @@ let%test "bson: the dynamic escape round-trips an arbitrary rich Bson.t value" =
   (match Sift.decode bson_c (Sift.to_bson bson_c v) with Ok v' -> Sift.equal bson_c v v' | _ -> false)
   && (match Sift.decode bson_c (Sift.to_bson bson_c B.Null) with Ok B.Null -> true | _ -> false)
 
+(* ── enum: a closed variant on the wire as strings ── *)
+type status = Open | In_progress | Closed
+
+let status_c = Sift.enum [ ("open", Open); ("in_progress", In_progress); ("closed", Closed) ]
+
+let%test "enum: names decode to their constructors and encode back" =
+  (match Sift.decode status_c (B.str "in_progress") with Ok In_progress -> true | _ -> false)
+  && (match Sift.to_bson status_c Closed with B.String "closed" -> true | _ -> false)
+  && (match Sift.decode_json (Sift.list status_c) {|["open","closed"]|} with Ok [ Open; Closed ] -> true | _ -> false)
+
+let%test "enum: an unknown name is ONE error naming the allowed set, coded one_of" =
+  match Sift.decode status_c (B.str "archived") with
+  | Error [ e ] -> e.Sift.code = "one_of" && e.Sift.msg = "must be one of: open, in_progress, closed"
+  | _ -> false
+
+let%test "enum: inside a record, the field path and the derived equal/compare work" =
+  let c = Sift.(obj2 (req "title" string) (req "status" status_c) ~make:(fun t s -> (t, s)) ~split:Fun.id) in
+  (match Sift.decode c (B.doc [ ("title", B.str "x"); ("status", B.str "nope") ]) with
+   | Error [ e ] -> e.Sift.path = [ "status" ]
+   | _ -> false)
+  && Sift.equal status_c Open Open && not (Sift.equal status_c Open Closed)
+
 let () = exit (Fennec_hunt_unit.run ())
