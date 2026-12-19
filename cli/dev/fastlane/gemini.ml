@@ -23,5 +23,6 @@ let adapter : Harness.t =
         let post = Harness.install_json_file ~timeout:timeout_ms ~harness_id:"gemini" ~path ~event:"AfterTool" ~matcher ~command:(Harness.agent_command ~harness_id:"gemini") () in
         { post with changed = pre.changed || post.changed });
     uninstall = (fun () -> Harness.uninstall_json_file ~harness_id:"gemini" ~path:(settings_path ()));
-    render_feedback = Harness.render_camel
+    render_feedback = Harness.render_camel;
+    render_stop = None
   }

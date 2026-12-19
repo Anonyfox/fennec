@@ -105,7 +105,8 @@ let adapter : Harness.t =
     installed = (fun () -> Sys.file_exists (Filename.concat (Harness.home ()) ".vibe"));
     install;
     uninstall;
-    render_feedback
+    render_feedback;
+    render_stop = None
   }
 
 (* ── tests ──────────────────────────────────────────────────────────────────────────────────────*)

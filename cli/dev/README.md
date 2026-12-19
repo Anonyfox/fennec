@@ -140,6 +140,12 @@ configs for tools you don't use). After each edit the harness runs `fennec agent
 Runtime HTTP errors that piled up since the last tool are appended to the same feedback; the full list
 is `fennec agent errors`. The contract is the `events.jsonl` id sequence; keep it pure.
 
+**Several agents, one server.** Verdicts carry line-free `Finding`s; the supervisor attributes them to
+the sessions whose writes introduced them (`Ownership`), each hook answers its own session as a delta
+(`Session`: new in full, already-heard as one line, `fixed`, others' as one `not yours` line), and
+Claude's `Stop` hook (`fennec agent stop`) blocks a turn end once per verdict while the session's own
+problems remain. See [AGENT-FASTLANE.md](../../docs/internal/AGENT-FASTLANE.md#several-agents-on-one-dev-server).
+
 **Six harnesses, one value each.** Claude Code, Codex, Mistral Vibe, Gemini CLI, Cline, Cursor — each
 is one `Harness.t` in [`fastlane/registry.ml`](fastlane/registry.ml) (its config location, edit
 matcher, and injection-JSON shape). Adding a harness is a new value, never a change to the core.

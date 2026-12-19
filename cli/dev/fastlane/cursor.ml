@@ -27,5 +27,6 @@ let adapter : Harness.t =
         let post = Harness.install_cursor_json ~harness_id:"cursor" ~path ~event:"postToolUse" ~matcher ~command:(Harness.agent_command ~harness_id:"cursor") in
         { post with changed = pre.changed || post.changed });
     uninstall = (fun () -> Harness.uninstall_json_file ~harness_id:"cursor" ~path:(hooks_path ()));
-    render_feedback = Harness.render_cursor
+    render_feedback = Harness.render_cursor;
+    render_stop = None
   }

@@ -119,6 +119,31 @@ Verdicts include:
 Test-only edits are first-class. A successful test-only settle reports
 `build ok · no served change`, `affected: tests`, and the test tally.
 
+## Several agents on one dev server
+
+Each verdict carries its problems as **findings**: every diagnostic of a failed build, and every
+failing test, with a line-free identity (`Finding`). The key is the file plus the message's first
+line with its numbers blanked, so an error that moves because something above it changed is not
+"new". The dev supervisor, the journal's one writer, attributes them (`Ownership`):
+
+- each session's pre-edit `mark` appends `{session, file}` to `writes.jsonl`;
+- a finding seen before keeps its owners;
+- a new one goes to the sessions that wrote its file since the last verdict;
+- failing that, it goes to every session that wrote anything (an `.mli` change breaks a caller);
+- failing that, it goes to no one: an unclaimed edit (a human's), which every session sees.
+
+Each hook answers its own session as a **delta** (`Session`). Its new findings come in full; ones it
+already heard come as one `still failing, reported before` line; ones that went away come as
+`fixed since your last verdict: N`. Other sessions' findings come as one `not yours` line naming the
+files. A payload without a session id is the anonymous session, which owns everything (single-agent
+behaviour).
+
+**The stop gate.** `fennec agent stop`, Claude Code's `Stop` hook, blocks a session's turn end once
+per verdict while that verdict holds problems its own edits introduced
+(`{"decision":"block","reason":…}`). It never blocks for an unclaimed or another session's problem,
+and a repeated stop on the same verdict goes through. Other harnesses get no stop gate until their
+turn-end contract is confirmed.
+
 ## Recovery
 
 Agents may run this cheap recovery command:

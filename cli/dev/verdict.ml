@@ -169,6 +169,23 @@ let is_churn ~is_dir = function
     trigger <> [] && List.for_all dir_change trigger
   | _ -> false
 
+(* The verdict's problems as line-free findings, for per-session feedback + the stop gate: each parsed
+   diagnostic of a failed build, each failing test of a failed run. A failed build whose output did not
+   parse still yields ONE finding (its first output line), so a session is never told "fixed" while the
+   build is red. *)
+let findings = function
+  | Build_failed { diagnostics = []; raw; _ } ->
+    let text = first_diagnostic_text [] raw in
+    [ Fennec_fastlane.Finding.of_diagnostic ~file:"" ~message:text ~text ]
+  | Build_failed b ->
+    List.map (fun (p : Diagnostics.problem) -> Fennec_fastlane.Finding.of_diagnostic ~file:p.file ~message:p.message ~text:(diagnostic_text p)) b.diagnostics
+  | Build_ok { tests = Tests_failed { failures; _ }; _ } ->
+    List.concat_map
+      (fun (lib, output) ->
+        String.split_on_char '\n' (Dune_watch.strip_ansi output) |> List.filter_map (Fennec_fastlane.Finding.of_test_line ~lib))
+      failures
+  | _ -> []
+
 let agent_event = function
   | Ready _ as v -> ("ready", summary v, [], None, fields v)
   | Build_ok b as v -> (served_kind b.served, summary v, b.trigger, b.build_ms, fields v)
@@ -267,3 +284,23 @@ let%test "the agent sees the failing test and source location" =
   | Some s -> Fennec_hunt_unit.str_contains s "empty note (0ms) (note.mlx:6)" &&
               not (Fennec_hunt_unit.str_contains s "another test")
   | None -> false
+
+let%test "findings: each parsed diagnostic of a failed build, line-free keyed" =
+  let p line : Diagnostics.problem =
+    { severity = Diagnostics.Error; file = "a.ml"; line; col = 3; message = "Error: Unbound value x"; excerpt = []; related = [] }
+  in
+  let failed ds = Build_failed { trigger = [ "a.ml changed" ]; diagnostics = ds; raw = ""; last_good_serving = true; affected = Affected.classify [] } in
+  match findings (failed [ p 4 ]), findings (failed [ p 9 ]) with
+  | [ a ], [ b ] -> a.key = b.key && a.file = "a.ml" && Fennec_hunt_unit.str_contains a.text "a.ml:4:3"
+  | _ -> false
+
+let%test "findings: an unparsed failed build still yields one (never a false 'fixed')" =
+  let v = Build_failed { trigger = []; diagnostics = []; raw = "ld: symbol not found\nmore"; last_good_serving = false; affected = Affected.classify [] } in
+  match findings v with [ f ] -> Fennec_hunt_unit.str_contains f.text "ld: symbol not found" | _ -> false
+
+let%test "findings: each failing test of a failed run; a clean verdict has none" =
+  let tests = Tests_failed { passed = 1; failed = 2; libs = 1; ms = 1.; via = Warm { dynlink_ms = 0.; run_ms = 0. };
+                             failures = [ ("lib", "  ✗  a (1.0ms) (x.ml:3)\n     detail\n  ✗  b (2.0ms) (x.ml:9)\n  1 of 3 tests failed") ] } in
+  let ok tests = Build_ok { trigger = [ "x.ml changed" ]; served = Full_reload; build_ms = None; tests; affected = Affected.classify [] } in
+  List.map (fun (f : Fennec_fastlane.Finding.t) -> f.key) (findings (ok tests)) = [ "test|lib|a"; "test|lib|b" ]
+  && findings (ok Tests_not_changed) = []

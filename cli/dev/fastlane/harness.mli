@@ -21,6 +21,7 @@ type t = {
   install : unit -> result;                             (** install ONE universal, project-agnostic entry *)
   uninstall : unit -> result;
   render_feedback : event:string -> text:string -> string;
+  render_stop : (string -> string) option;  (** the turn-end (Stop) hook's "keep going: <reason>" output; [None] = no stop gate *)
 }
 
 (* ── the kit (used by adapters in this library) ── *)
@@ -52,11 +53,14 @@ val agent_command : harness_id:string -> string
     agnostic. *)
 val mark_command : unit -> string
 
+(** The turn-end (Stop) hook command: [<fennec> agent stop --harness <id>] with the fastlane marker. *)
+val stop_command : harness_id:string -> string
+
 (** Idempotently install ONE (event, command) entry into a nested-JSON hooks file (Claude, Codex,
     Gemini share this), preserving every other key and hook. Adapters call it once per event — the
     pre-tool mark, then the post-tool hook — on the same file. [timeout] is the harness's hook timeout
     (Claude/Codex: seconds, default 15; Gemini: milliseconds, e.g. 15000). *)
-val install_json_file : ?timeout:int -> harness_id:string -> path:string -> event:string -> matcher:string -> command:string -> unit -> result
+val install_json_file : ?timeout:int -> harness_id:string -> path:string -> event:string -> ?matcher:string -> command:string -> unit -> result
 
 (** Remove our marked entry from EVERY event array of a JSON hooks file, leaving the rest untouched.
     Also the removal path for Cursor's flat hooks.json (it just drops marked entries per event). *)

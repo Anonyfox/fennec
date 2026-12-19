@@ -178,6 +178,8 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   in
   (* the supervisor owns [Verdict] (shared with the human UI); encode it into the fastlane's generic
      scalar event so the fastlane lib stays free of the verdict type. *)
+  (* who broke what: attributed here, in the journal's one writer, from the sessions' pre-edit marks *)
+  let ownership = Option.map (fun a -> Fennec_fastlane.Ownership.create ~dir:(Fennec_fastlane.Journal.dir a) ~root) agent in
   let emit_verdict verdict =
     match agent with
     | None -> ()
@@ -191,9 +193,17 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
         else kind
       in
       let trigger = match trigger with [] -> None | xs -> Some xs in
+      (* only a real build verdict attributes (and consumes the writes since the last one): a churn
+         cycle, a restart or a crash says nothing about whose edit broke what *)
+      let findings =
+        match verdict, ownership with
+        | (Verdict.Build_ok _ | Verdict.Build_failed _), Some o when kind <> "churn" ->
+          Fennec_fastlane.Ownership.attribute o (Verdict.findings verdict)
+        | _ -> []
+      in
       (match ms with
-       | None -> Fennec_fastlane.Journal.emit a ~kind ~summary ?trigger ~fields ()
-       | Some m -> Fennec_fastlane.Journal.emit a ~kind ~summary ?trigger ~ms:(Some m) ~fields ())
+       | None -> Fennec_fastlane.Journal.emit a ~kind ~summary ?trigger ~fields ~findings ()
+       | Some m -> Fennec_fastlane.Journal.emit a ~kind ~summary ?trigger ~ms:(Some m) ~fields ~findings ())
   in
   (* a lightweight "the watcher started rebuilding" marker — agent journal ONLY (never a [Verdict], so
      the human UI is untouched). The post-edit hook uses it to tell a real (possibly slow) build from an

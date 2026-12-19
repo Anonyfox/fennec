@@ -47,6 +47,10 @@ type t =
   | Server_restart of string
   | Stopped
 
+(** The verdict's problems as line-free findings (each diagnostic of a failed build — one from its raw
+    output when none parsed — and each failing test). [[]] for a clean verdict. *)
+val findings : t -> Fennec_fastlane.Finding.t list
+
 val agent_event : t -> string * string * string list * float option * (string * string) list
 (** The journal encoding: [(kind, summary, trigger, build_ms, fields)]. The summary is the text an
     agent hook injects (served change, affected surface, tests line with warm/cold, first diagnostic);

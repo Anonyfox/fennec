@@ -29,5 +29,6 @@ let adapter : Harness.t =
       (fun () ->
         let _ = Harness.uninstall_script_file ~harness_id:"cline" ~path:(pre_path ()) in
         Harness.uninstall_script_file ~harness_id:"cline" ~path:(post_path ()));
-    render_feedback = Harness.render_cline
+    render_feedback = Harness.render_cline;
+    render_stop = None
   }

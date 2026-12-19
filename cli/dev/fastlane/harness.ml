@@ -17,6 +17,7 @@ type t = {
   install : unit -> result;                                 (* one universal, project-agnostic entry *)
   uninstall : unit -> result;
   render_feedback : event:string -> text:string -> string;
+  render_stop : (string -> string) option;                  (* the turn-end hook's "keep going: <reason>" output; None = no stop gate for this harness *)
 }
 
 (* ── tiny IO + string helpers (Stdlib + Unix only; no dep back on the supervisor) ───────────────── *)
@@ -118,6 +119,11 @@ let agent_command ~harness_id =
 let mark_command () =
   Filename.quote (Lazy.force hook_exe) ^ " agent mark --quiet # " ^ marker
 
+(* The turn-END command (a harness's Stop hook): blocks the session's stop once per verdict while its
+   own edits left problems ({!Journal.stop_reason}); silent otherwise. *)
+let stop_command ~harness_id =
+  Filename.quote (Lazy.force hook_exe) ^ " agent stop --harness " ^ harness_id ^ " # " ^ marker
+
 (* ── the JSON-hooks kit: Claude Code + Codex both use a `hooks.PostToolUse[]` JSON file ─────────────
    (Codex's `hooks.json` mirrors Claude's `settings.json` shape; only the path, matcher and a trust
    step differ — those live in the adapters.) *)
@@ -125,20 +131,21 @@ let mark_command () =
 (* [timeout] units differ by harness: Claude/Codex read seconds (default 15); Gemini reads
    MILLISECONDS, so its adapter passes 15000. The extra [statusMessage] is Claude's; other JSON
    harnesses ignore unknown fields. *)
-let hook_entry_json ?(timeout = 15) ~matcher ~command () =
+(* [matcher] is omitted for an event that takes none (Claude's Stop) *)
+let hook_entry_json ?(timeout = 15) ?matcher ~command () =
   `Assoc
-    [ ("matcher", `String matcher);
-      ( "hooks",
+    ((match matcher with Some m -> [ ("matcher", `String m) ] | None -> [])
+    @ [ ( "hooks",
         `List
           [ `Assoc
               [ ("type", `String "command");
                 ("command", `String command);
                 ("timeout", `Int timeout);
-                ("statusMessage", `String "Fennec feedback...") ] ] ) ]
+                ("statusMessage", `String "Fennec feedback...") ] ] ) ])
 
-let hook_json ?timeout ~event ~matcher ~command () =
+let hook_json ?timeout ~event ?matcher ~command () =
   Yojson.Basic.pretty_to_string
-    (`Assoc [ ("hooks", `Assoc [ (event, `List [ hook_entry_json ?timeout ~matcher ~command () ]) ]) ])
+    (`Assoc [ ("hooks", `Assoc [ (event, `List [ hook_entry_json ?timeout ?matcher ~command () ]) ]) ])
   ^ "\n"
 
 let assoc_replace key value fields =
@@ -151,7 +158,7 @@ let assoc_replace key value fields =
 
 (* parse an existing JSON config, drop our previously-marked PostToolUse entry, append the fresh one,
    and re-serialise — leaving every other key and hook untouched. *)
-let merge_hook_json ?timeout text ~event ~matcher ~command ~marker =
+let merge_hook_json ?timeout ?matcher text ~event ~command ~marker =
   let open Yojson.Basic in
   match from_string text with
   | `Assoc fields ->
@@ -168,7 +175,7 @@ let merge_hook_json ?timeout text ~event ~matcher ~command ~marker =
       | Some _ -> raise (Failure ("existing " ^ event ^ " hooks field is not a JSON array"))
     in
     let keep entry = not (contains (to_string entry) marker) in
-    let post = `List (List.filter keep current @ [ hook_entry_json ?timeout ~matcher ~command () ]) in
+    let post = `List (List.filter keep current @ [ hook_entry_json ?timeout ?matcher ~command () ]) in
     let hooks = `Assoc (assoc_replace event post hooks_fields) in
     Ok (pretty_to_string (`Assoc (assoc_replace "hooks" hooks fields)) ^ "\n")
   | _ -> Error "existing config is not a JSON object; left unchanged"
@@ -210,11 +217,11 @@ let strip_hook_json text ~marker =
 (* Idempotently install ONE (event, command) entry into a nested-JSON hooks file, preserving every
    other key and hook. Adapters call it once per event (PreToolUse mark, then PostToolUse hook) on the
    same file; each merge replaces only its own marked entry and keeps the other's. *)
-let install_json_file ?timeout ~harness_id ~path ~event ~matcher ~command () =
+let install_json_file ?timeout ~harness_id ~path ~event ?matcher ~command () =
   let old = Option.value (read_file path) ~default:"" in
   let merged =
-    if String.trim old <> "" then merge_hook_json ?timeout old ~event ~matcher ~command ~marker
-    else Ok (hook_json ?timeout ~event ~matcher ~command ())
+    if String.trim old <> "" then merge_hook_json ?timeout old ~event ?matcher ~command ~marker
+    else Ok (hook_json ?timeout ~event ?matcher ~command ())
   in
   match merged with
   | Error message -> { harness = harness_id; path; changed = false; message }

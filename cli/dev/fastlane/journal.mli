@@ -38,6 +38,10 @@ val errors_path : dir:string -> string
     {!events_path}: a flood of async request failures must never disturb the edit→verdict id sequence
     that mark/wait/hook depend on. Also truncated on each fresh dev-session start. *)
 
+val writes_path : dir:string -> string
+(** The sessions' write log: each session's pre-edit mark appends [{session, file}]; {!Ownership}
+    attributes a verdict's findings from it. Truncated (with all session state) at each dev start. *)
+
 val status_path : dir:string -> string
 (** Path to the small status JSON file inside [dir]. This gives humans and
     agents a cheap way to see whether a dev server is attached and where events
@@ -54,10 +58,13 @@ val emit :
   ?trigger:string list ->
   ?ms:float option ->
   ?fields:(string * string) list ->
+  ?findings:Finding.t list ->
 unit ->
 unit
 (** Append one event. [fields] values are already scalar strings. The dev supervisor encodes its
-    [Verdict.t] into these scalar fields (the lib stays free of the verdict type). *)
+    [Verdict.t] into these scalar fields (the lib stays free of the verdict type). [findings] — the
+    verdict's problems, attributed by {!Ownership} — is what per-session feedback ({!Session}) and the
+    stop gate ({!stop_reason}) read. *)
 
 val emit_error : t -> Paw.Access.t -> unit
 (** Append one failed request ({!Paw.Access.is_error}) to the runtime-error stream ({!errors_path}).
@@ -88,6 +95,11 @@ val feedback_text : ?harness:string -> dir:string -> timeout:float -> input:stri
 
     With a live server, every answer is appended to [answers.jsonl] ([harness], tool, edit/shell,
     verdict/silent/timeout, latency); {!status} summarizes the most recent ones. *)
+
+val stop_reason : dir:string -> input:string -> string option
+(** The stop gate for a harness's turn-end hook: [Some reason] when a dev server is live and the latest
+    verdict holds problems this payload's SESSION introduced, at most once per verdict (block once, then
+    let it stop). [None] without a session id, without a live server, or with nothing of its own. *)
 
 val status : dir:string -> string
 (** Render the current attach status for [dir]. Missing files produce a

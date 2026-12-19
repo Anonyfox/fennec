@@ -820,6 +820,19 @@ let agent_cmd =
       (Cmd.info "hook" ~doc:"Post-tool hook: block for the next dev verdict and emit it as the calling harness's injected feedback")
       Term.(const go $ dir_arg $ timeout_arg $ harness_arg)
   in
+  let stop =
+    let go dir harness_id =
+      let input = try In_channel.input_all stdin with _ -> "" in
+      let harness = Option.value (Fennec_fastlane.Registry.find harness_id) ~default:Fennec_fastlane.Claude.adapter in
+      (match harness.Fennec_fastlane.Harness.render_stop, Fennec_fastlane.Journal.stop_reason ~dir:(Fennec_fastlane.Journal.resolve_dir ?override:dir ~input ()) ~input with
+       | Some render, Some reason -> print_endline (render reason)
+       | _ -> ());
+      0
+    in
+    Cmd.v
+      (Cmd.info "stop" ~doc:"Turn-end (Stop) hook: keep the session going, once per verdict, while its own edits left build or test problems; silent otherwise")
+      Term.(const go $ dir_arg $ harness_arg)
+  in
   let detach =
     let go () =
       let results = Fennec_fastlane.Attach.uninstall () in
@@ -846,7 +859,7 @@ let agent_cmd =
       Term.(const go $ dir_arg $ after_arg)
   in
   let doc = "Agent-facing hook helpers for fennec dev --agent" in
-  Cmd.group (Cmd.info "agent" ~doc) [ status; attach; detach; mark; wait; hook; selftest; errors ]
+  Cmd.group (Cmd.info "agent" ~doc) [ status; attach; detach; mark; wait; hook; stop; selftest; errors ]
 
 let new_cmd =
   let name_arg =

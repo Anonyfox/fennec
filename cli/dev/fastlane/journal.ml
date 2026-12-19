@@ -12,6 +12,10 @@ let cursor_path ~dir = Filename.concat dir "cursor"
 let errors_path ~dir = Filename.concat dir "errors.jsonl"
 let errors_cursor_path ~dir = Filename.concat dir "errors-cursor"
 
+(* each session's pre-edit marks append {session, file} here; the supervisor's {!Ownership} ledger
+   reads them to attribute a verdict's findings *)
+let writes_path ~dir = Filename.concat dir "writes.jsonl"
+
 let mkdir_p dir =
   let rec go d =
     if d = "" || d = "." || d = "/" || Sys.file_exists d then ()
@@ -76,13 +80,16 @@ let start ?dir ?port ~root () =
        (Unix.gettimeofday ()) (match port with None -> "" | Some p -> Printf.sprintf "port=%d\n" p));
   write_file (cursor_path ~dir) "0\n";
   write_file (errors_cursor_path ~dir) "0\n";
+  (* sessions are per dev run, like event ids: what they heard and wrote starts over *)
+  write_file (writes_path ~dir) "";
+  Dirs.remove_tree (Filename.concat dir "sessions");
   { dir; events; errors; next_id = 1; next_error_id = 1 }
 
 let opt_field b name = function
   | None -> ()
   | Some v -> Buffer.add_string b ("," ^ name ^ ":" ^ json_escape v)
 
-let emit t ~kind ?summary ?trigger ?ms ?(fields = []) () =
+let emit t ~kind ?summary ?trigger ?ms ?(fields = []) ?(findings = []) () =
   let id = t.next_id in
   t.next_id <- id + 1;
   let b = Buffer.create 256 in
@@ -96,6 +103,7 @@ let emit t ~kind ?summary ?trigger ?ms ?(fields = []) () =
     Buffer.add_char b ']');
   (match ms with None -> () | Some None -> () | Some (Some m) -> Buffer.add_string b (Printf.sprintf ",\"ms\":%.0f" m));
   List.iter (fun (k, v) -> Buffer.add_char b ','; Buffer.add_string b (json_escape k); Buffer.add_char b ':'; Buffer.add_string b (json_escape v)) fields;
+  if findings <> [] then Buffer.add_string b (",\"findings\":" ^ Finding.to_json findings);
   Buffer.add_char b '}';
   append_line t.events (Buffer.contents b)
 
@@ -351,6 +359,28 @@ let latest_event_line ~dir =
 
 let latest_id ~dir = match latest_event_line ~dir with None -> None | Some line -> event_id line
 
+(* the event line with [id], if present *)
+let event_line ~dir id =
+  let events = events_path ~dir in
+  if not (Sys.file_exists events) then None
+  else
+    In_channel.with_open_text events (fun ic ->
+      let rec loop () = match input_line ic with line when event_id line = Some id -> Some line | _ -> loop () | exception End_of_file -> None in
+      loop ())
+
+(* the latest VERDICT line — not a "building" marker or a churn cycle no edit stands behind *)
+let latest_verdict_line ~dir =
+  let events = events_path ~dir in
+  if not (Sys.file_exists events) then None
+  else
+    In_channel.with_open_text events (fun ic ->
+      let rec loop last =
+        match input_line ic with
+        | line -> loop (match event_kind line with Some ("building" | "churn") -> last | _ -> Some line)
+        | exception End_of_file -> last
+      in
+      loop None)
+
 let first_event_after ~dir ~after =
   let events = events_path ~dir in
   if not (Sys.file_exists events) then None
@@ -389,6 +419,24 @@ let liveness ~dir =
 let dead_message pid =
   Printf.sprintf "fennec dev is not running (recorded pid %d is dead). Restart with `fennec dev --agent`." pid
 
+(* What kind of tool just ran. An EDIT tool names a file change: its verdict is awaited exactly (the
+   sync cookie settles even an inert edit). A SHELL tool may or may not have written anything — most
+   runs only read — so it gets the watcher's react window and no sync: a verdict if the watcher started
+   a cycle (a sed, a heredoc, a checkout), else silence at once, never a cookie per `ls`. Anything else
+   (a read, a search) is silent. A payload with no tool name is treated as an edit (the JSON harnesses
+   scope us by matcher). Shell names are exact; edit names by verb (edit/write/patch/replace/apply/…). *)
+let shell_tools = [ "bash"; "shell"; "exec_command"; "local_shell"; "run_shell_command"; "execute_command"; "run_terminal_cmd" ]
+
+let tool_kind input =
+  match (match payload_string input "tool_name" with Some t -> Some t | None -> payload_string input "toolName") with
+  | None -> `Edit
+  | Some t ->
+    let n = String.lowercase_ascii t in
+    let has s = find_sub n s <> None in
+    if List.mem n shell_tools then `Shell
+    else if has "edit" || has "write" || has "patch" || has "replac" || has "apply" || has "new_file" || has "create" || has "modify" then `Edit
+    else `Other
+
 (* SESSION-level key (not session+tool): a pre-tool mark and the post-tool hook for the SAME edit must
    land on the same key so the hook reads exactly this edit's pre-state. The two events carry the same
    session id but not necessarily the same tool-call id (and some harnesses omit it), so keying on the
@@ -402,6 +450,18 @@ let marker_key input =
 
 let marker_path ~dir key = Filename.concat (marker_dir ~dir) (key ^ ".mark")
 
+(* the harness's SESSION id only (a tool-call id is not a session) — the key per-session ownership and
+   feedback hang on; None = the anonymous session *)
+let session_key input =
+  List.find_map (fun name -> payload_string input name) [ "session_id"; "sessionId"; "conversation_id"; "conversationId" ]
+  |> Option.map sanitize
+
+(* the file an edit tool is about to write, when the payload names one (Codex's apply_patch names
+   none: the write still counts — its session wrote something in this window) *)
+let edited_file input =
+  Option.value ~default:""
+    (List.find_map (fun name -> payload_string input name) [ "file_path"; "filePath"; "path"; "target_file"; "absolute_path" ])
+
 let mark ~dir ~input =
   (* The pre-tool mark fires on EVERY edit in EVERY project (it's the always-on pre-hook). Where there
      is no dev journal — a non-fennec edit — do nothing and litter nothing. *)
@@ -410,6 +470,10 @@ let mark ~dir ~input =
     mkdir_p (marker_dir ~dir);
     let id = Option.value (latest_id ~dir) ~default:0 in
     (match marker_key input with None -> () | Some key -> write_file (marker_path ~dir key) (string_of_int id ^ "\n"));
+    (match tool_kind input, session_key input with
+     | `Edit, Some session ->
+       append_line (writes_path ~dir) (Printf.sprintf "{\"session\":%s,\"file\":%s}" (json_escape session) (json_escape (edited_file input)))
+     | _ -> ());
     id
   end
 
@@ -629,24 +693,6 @@ let wait_settle ?(sync_allowed = true) ~after ~dir ~timeout () =
    explicit override in the payload, else the id we marked before the tool, else our read cursor; a
    delivered verdict advances the cursor so each is reported once. A harness adapter wraps this text in
    its own injection JSON ({!Harness.render_feedback}) — the ONLY per-harness step. *)
-(* What kind of tool just ran. An EDIT tool names a file change: its verdict is awaited exactly (the
-   sync cookie settles even an inert edit). A SHELL tool may or may not have written anything — most
-   runs only read — so it gets the watcher's react window and no sync: a verdict if the watcher started
-   a cycle (a sed, a heredoc, a checkout), else silence at once, never a cookie per `ls`. Anything else
-   (a read, a search) is silent. A payload with no tool name is treated as an edit (the JSON harnesses
-   scope us by matcher). Shell names are exact; edit names by verb (edit/write/patch/replace/apply/…). *)
-let shell_tools = [ "bash"; "shell"; "exec_command"; "local_shell"; "run_shell_command"; "execute_command"; "run_terminal_cmd" ]
-
-let tool_kind input =
-  match (match payload_string input "tool_name" with Some t -> Some t | None -> payload_string input "toolName") with
-  | None -> `Edit
-  | Some t ->
-    let n = String.lowercase_ascii t in
-    let has s = find_sub n s <> None in
-    if List.mem n shell_tools then `Shell
-    else if has "edit" || has "write" || has "patch" || has "replac" || has "apply" || has "new_file" || has "create" || has "modify" then `Edit
-    else `Other
-
 (* ──── the answer log ──── every hook answer (live server only) with its latency and outcome, so
    "the hooks feel slow" is a measurement, not an impression: `fennec agent status` prints medians. *)
 let answers_path ~dir = Filename.concat dir "answers.jsonl"
@@ -722,12 +768,28 @@ let feedback_text ?(harness = "unknown") ~dir ~timeout ~input () =
     record_answer ~dir ~harness ~tool ~kind:(match kind with `Edit -> "edit" | `Shell -> "shell") ~outcome ~ms;
     let feedback =
       match settled with
-      | Some (id, s) -> set_cursor ~dir id; "Fennec dev feedback after this tool:\n" ^ s ^ "\n"
+      | Some (id, s) ->
+        set_cursor ~dir id;
+        let findings = Option.fold ~none:[] ~some:Finding.of_event_line (event_line ~dir id) in
+        "Fennec dev feedback after this tool:\n" ^ Session.answer ~dir ~session:(session_key input) ~summary:s ~findings ^ "\n"
       (* None = an inert edit (the watcher confirmed nothing rebuilds), or a build slower than [timeout];
          the cursor stays put, so the next hook picks the verdict up. Stay quiet rather than nag. *)
       | None -> ""
     in
     feedback ^ errors_note_for_hook ~dir
+
+(* The stop gate (a harness's turn-end hook): with a live dev server, block the session's stop ONCE per
+   verdict while that verdict holds problems its own edits introduced. Silent everywhere else. *)
+let stop_reason ~dir ~input =
+  match session_key input, liveness ~dir with
+  | Some session, `Alive -> (
+    match latest_verdict_line ~dir with
+    | None -> None
+    | Some line -> (
+      match event_id line with
+      | None -> None
+      | Some event_id -> Session.gate ~dir ~session ~event_id ~findings:(Finding.of_event_line line)))
+  | _ -> None
 
 let status ~dir =
   let status = status_path ~dir in

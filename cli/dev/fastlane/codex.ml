@@ -77,7 +77,8 @@ let adapter : Harness.t =
         install_trust ~event:"post_tool_use" ~command:hook_cmd;
         { post with changed = pre.changed || post.changed });
     uninstall = (fun () -> Harness.uninstall_json_file ~harness_id:"codex" ~path:(hooks_path ()));
-    render_feedback = Harness.render_camel
+    render_feedback = Harness.render_camel;
+    render_stop = None
   }
 
 (* ── tests ──────────────────────────────────────────────────────────────────────────────────────*)
