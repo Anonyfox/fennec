@@ -51,7 +51,8 @@ let%test "round-trips the empty string" = roundtrips ""
 let%test "round-trips short text" = roundtrips "hello, fennec"
 let%test "round-trips binary with NULs + high bytes" = roundtrips "\x00\x01\xff\x80\x00\xfe a/b.mli"
 let%test "round-trips a large mixed blob (covers multi-chunk output)" =
+  (* ~200 KB: its inflate spans several 64 KiB output windows — all the multi-chunk path needs *)
   let b = Buffer.create 200000 in
-  for i = 0 to 49999 do Buffer.add_string b (Printf.sprintf "api:Mod%d.fn -> sig (%c)\n" i (Char.chr (33 + (i mod 90)))) done;
+  for i = 0 to 7999 do Buffer.add_string b (Printf.sprintf "api:Mod%d.fn -> sig (%c)\n" i (Char.chr (33 + (i mod 90)))) done;
   roundtrips (Buffer.contents b)
 let%test "a repetitive blob actually shrinks" = String.length (compress (String.make 50000 'x')) < 5000
