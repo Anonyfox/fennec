@@ -170,6 +170,11 @@ let%test "lowered events and keys build the same vnode as Fur_html (rendered: ha
   same (fun () -> <button key="k" onClick=(fun () -> ()) type_="button">"b"</button>)
     (fun () -> Fur_html.button ~key:"k" ~onClick:(fun () -> ()) ~type_:"button" [ Fur.text "b" ])
 
+let%test "events take React's camelCase too: onKeyDown = onKeydown, onDoubleClick = onDblclick" =
+  let k () = () in
+  same (fun () -> <input onKeyDown=(k ()) onMouseEnter=(k ()) />) (fun () -> <input onKeydown=(k ()) onMouseenter=(k ()) />)
+  && same (fun () -> <p onDoubleClick=(k ())>"x"</p>) (fun () -> <p onDblclick=(k ())>"x"</p>)
+
 (* ---- 6. islands: <M.island … /> is Island.render with the attributes as the props record ---- *)
 
 module Greeter = struct

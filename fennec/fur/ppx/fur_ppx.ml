@@ -79,6 +79,22 @@ let lower_element ~loc tag ~key ~labeled ~tail ~children =
       Location.raise_errorf ~loc "<%s> is not an HTML element fennec knows. For a component, use its module (<My_widget />); for a custom element, call Fur.h %S [ ... ] [ ... ] directly." tag tag
   in
   let accepted = Fur_html_spec.attrs spec in
+  (* React spells events in camelCase (onKeyDown, onMouseEnter, onDoubleClick); the table's labels are
+     onKeydown / onMouseenter / onDblclick. Accept an event under any casing, and React's onDoubleClick. *)
+  let canonical name =
+    if List.exists (fun (a : Fur_html_spec.attr) -> a.label = name) accepted then name
+    else if String.length name > 2 && String.sub name 0 2 = "on" then
+      let l = match String.lowercase_ascii name with "ondoubleclick" -> "ondblclick" | l -> l in
+      match List.find_opt (fun (a : Fur_html_spec.attr) -> a.kind = Fur_html_spec.Event && String.lowercase_ascii a.label = l) accepted with
+      | Some a -> a.label
+      | None -> name
+    else name
+  in
+  let labeled =
+    List.map
+      (fun (l, e) -> match l with Labelled n -> (Labelled (canonical n), e) | Optional n -> (Optional (canonical n), e) | Nolabel -> (l, e))
+      labeled
+  in
   List.iter
     (fun (label, (arg : expression)) ->
       let name = match label with Labelled n | Optional n -> n | Nolabel -> "" in
