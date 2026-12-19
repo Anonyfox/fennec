@@ -9,6 +9,9 @@
  (name fennec_fur_ppx)
  (public_name fennec.fur.ppx)
  (kind ppx_rewriter)
+ ; its inline-test rules generate Fennec_hunt_unit calls: every .mlx library gets the runtime without
+ ; listing it (fur's core already links it into client bundles; test bodies are stripped there)
+ (ppx_runtime_libraries fennec-hunt.unit)
  (libraries ppxlib fennec-hunt.ppx.rules fennec.pulse.sift.ppx.rules)
  (preprocess
   (pps ppxlib.metaquot))

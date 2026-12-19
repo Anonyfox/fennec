@@ -24,6 +24,16 @@ let%test_unit "ppx unit test" =
 let%test_unit "ppx unit with check_eq" =
   Fennec_hunt_unit.check_eq "string" ~expected:"abc" ~got:(String.lowercase_ascii "ABC")
 
+(* ──── let%fixture: values only tests use (gone in a release build) ──── *)
+
+type order = { id : int; items : string list }
+
+let%fixture sample = { id = 7; items = [ "apple"; "pear" ] }
+let%fixture bigger () = { sample with items = List.init 3 string_of_int } (* computes → a function *)
+
+let%test "a written-out fixture is a plain value in the test build" = sample.id = 7 && List.length sample.items = 2
+let%test "a computing fixture is a function, called per test" = (bigger ()).items = [ "0"; "1"; "2" ]
+
 (* ──── the runner ──── *)
 
 let () = exit (Fennec_hunt_unit.run ())

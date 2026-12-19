@@ -6,4 +6,7 @@
  (name fennec_hunt_ppx)
  (public_name fennec-hunt.ppx)
  (kind ppx_rewriter)
+ ; the code it generates calls Fennec_hunt_unit: a library using this ppx gets the runtime without
+ ; listing it (a release build strips every call, so nothing of it runs in production)
+ (ppx_runtime_libraries fennec-hunt.unit)
  (libraries fennec_hunt_ppx_rules ppxlib))

@@ -18,6 +18,14 @@
  (preprocess
   (pps fennec-hunt.ppx)))
 
+; The production strip: a fixture (and a test) compiled with -fennec-drop-tests are gone.
+
+(test
+ (name test_fixture_strip)
+ (modules test_fixture_strip)
+ (preprocess
+  (pps fennec-hunt.ppx -fennec-drop-tests)))
+
 ; Proves the System layer's primitives (process group teardown, waits, fs, ports).
 ; Spawns only sh/sleep — no nested dune, so it's safe under `dune test`.
 

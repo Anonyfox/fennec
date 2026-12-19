@@ -8,16 +8,21 @@
      let%test_unit "name" = <unit expr>     — fails if raises
      let%prop "name" = fun (x : t) -> <bool> — property test; types drive the generator + printer
                                                (or = forall <gen> <pred> for a custom generator)
+     let%fixture name = <value>              — a value only tests use, written out (a literal,
+                                               record, list, function); one that computes is a
+                                               function: let%fixture name () = <expr>. Gone when
+                                               tests are stripped.
 
    The bodies expand to [Fennec_hunt.Fennec_hunt_unit.test_loc] / [test_unit_loc] calls (registration
    as a module-init side effect, exactly like Http's [hunt] or Live's [test]); a [let%prop] registers
    like [let%test_unit] but runs its body through [Fennec_hunt.Prop] (a thin QCheck2 layer), so it is
    swept, re-run, and stripped identically — and counts toward coverage like any inline test.
 
-   PRODUCTION STRIP: when the ppx argument [-fennec-drop-tests] is present (passed by the
-   build system for the normal library variant, NOT for the test runner variant), every
-   [let%test] / [let%test_unit] body is dropped to [let () = ()]. Zero cost in production:
-   no closures, no strings, no registration calls, no [Fennec_hunt.Unit] symbols linked. *)
+   PRODUCTION STRIP: when tests are dropped ([FENNEC_DROP_TESTS], which the release profile sets,
+   or the [-fennec-drop-tests] flag, which client mirrors pass), every [let%test] / [let%test_unit]
+   / [let%prop] body is dropped to [let () = ()] and every [let%fixture] disappears. Zero cost in
+   production: no closures, no strings, no registration calls, no [Fennec_hunt.Unit] symbols
+   linked, no fixture computed at start-up. *)
 
 open Ppxlib
 
@@ -324,6 +329,45 @@ let ext_http =
     (fun ~ctxt payload -> [ expand_http ~ctxt payload ])
 
 (* ══════════════════════════════════════════════════════════════════════════════════════ *)
+(*  let%fixture name = <value>                                (upstreamed from lfm)       *)
+(* ══════════════════════════════════════════════════════════════════════════════════════ *)
+
+(* A value only tests use: an ordinary binding while tests are kept, NOTHING when they are stripped —
+   so a production binary never computes it at start-up, and production code cannot depend on it (the
+   release build would fail: unbound value). Module-private by nature: an .mli cannot declare it.
+   A fixture without parameters is evaluated when its module starts, in every binary that keeps tests
+   (a dev server included), so it must be a value written out — a literal, a constructor, a record, a
+   list, a function — never a computation, which could cost time at every start or raise before any
+   handler runs. One that computes is a function: [let%fixture name () = …]. *)
+let rec written_out (e : expression) =
+  match e.pexp_desc with
+  | Pexp_constant _ | Pexp_ident _ | Pexp_function _ -> true
+  | Pexp_construct (_, arg) | Pexp_variant (_, arg) -> Option.fold ~none:true ~some:written_out arg
+  | Pexp_tuple es | Pexp_array es -> List.for_all written_out es
+  | Pexp_record (fields, base) ->
+    List.for_all (fun (_, e) -> written_out e) fields && Option.fold ~none:true ~some:written_out base
+  | Pexp_constraint (e, _) | Pexp_coerce (e, _, _) -> written_out e
+  | _ -> false
+
+let expand_fixture ~ctxt payload =
+  let loc = Expansion_context.Extension.extension_point_loc ctxt in
+  match payload with
+  | PStr [ ({ pstr_desc = Pstr_value (_, bindings); _ } as item) ] ->
+    List.iter
+      (fun (vb : value_binding) ->
+        if not (written_out vb.pvb_expr) then
+          Location.raise_errorf ~loc:vb.pvb_loc
+            "let%%fixture: this value is computed when the module starts, in every binary that keeps \
+             tests. Write it out, or make it a function: let%%fixture name () = ...")
+      bindings;
+    if !drop_tests then [] else [ item ]
+  | _ -> Location.raise_errorf ~loc "let%%fixture requires: let%%fixture name = <expression>"
+
+let ext_fixture =
+  Extension.V3.declare_inline "fixture" Extension.Context.structure_item Ast_pattern.(__)
+    (fun ~ctxt payload -> expand_fixture ~ctxt payload)
+
+(* ══════════════════════════════════════════════════════════════════════════════════════ *)
 (*  Exported rules (for any driver to register)                                          *)
 (* ══════════════════════════════════════════════════════════════════════════════════════ *)
 
@@ -331,6 +375,7 @@ let rules = [
   Context_free.Rule.extension ext_test;
   Context_free.Rule.extension ext_test_unit;
   Context_free.Rule.extension ext_prop;
+  Context_free.Rule.extension ext_fixture;
   Context_free.Rule.extension ext_system;
   Context_free.Rule.extension ext_system_manual;
   Context_free.Rule.extension ext_browser;
