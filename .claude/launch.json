@@ -53,7 +53,7 @@
     },
     {
       "name": "shop",
-      "runtimeExecutable": "fennec",
+      "runtimeExecutable": "./_build/default/cli/fennec.exe",
       "runtimeArgs": [
         "dev",
         "--port",
