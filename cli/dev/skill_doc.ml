@@ -65,7 +65,7 @@ let render () =
       "- **Accounts in a component**: `module Accounts = Fennec_accounts_client`; `Accounts.current_user ()` is a signal; `Accounts.create_user (Accounts.default ()) ~username ~password ()` / `login_with_password` / `logout` ride the page's socket.";
       "- **Lifecycle**: `on_mount f` (also for components mounted later by a re-render), `every 15. f` (an interval owned by the component), `watch f` (returns its disposer — pass it to `on_cleanup`), `Fur.now ()` (one clock on both sides), `Fur.query \"slow\"` (search params, isomorphic + reactive).";
       "- **Installable/offline**: declare `Pwa.v` in `server.ml`, mount `Pwa.paw` and pass `~head_extra:(Pwa.head_html pwa)` — the socket then persists itself (snapshots + a write outbox), no client code.";
-      "- **Debugging live data**: `localStorage[\"fennec.ddp.debug\"] = \"1\"` + reload logs every DDP frame; under `fennec dev` the embedded DB answers mongosh on 127.0.0.1:27017. A two-user browser test: `let other = another ~name:\"vulpes\" page`.";
+      "- **Debugging live data**: `localStorage[\"fennec.ddp.debug\"] = \"1\"` + reload logs every DDP frame; under `fennec dev` the embedded DB answers mongosh at the URL the ready banner prints (27017, or the next free port when another dev server holds it). A two-user browser test: `let other = another ~name:\"vulpes\" page`.";
       "";
       "## Dev Loop";
       "";
@@ -97,6 +97,10 @@ let render () =
       "```";
       "";
       "It runs the project's `console` target (a bytecode toplevel calling `Fennec.console_run`, never `Fennec.serve`, so server discovery ignores it). The backend is shared on disk, so what you query is the same data the dev server serves. Ctrl-C cancels a running eval; Ctrl-D leaves. Use it to probe collections, call a handler, or check an Accounts/Sift expression without writing a throwaway test.";
+      "";
+      "## Business Logic";
+      "";
+      "`workflows/` (every scaffold has it, server-only): `let[@workflow] place_order (email, slug) = …` runs in ONE transaction — every write commits on return or none on raise; concurrent callers are serialized; a nested workflow joins the outer one. Call it like a function from a handler, a method or another workflow. Hang effects off it: `let[@after place_order] confirm (o : Order.t) = …` runs after commit (a mail sent there is delivered exactly once), `let[@cron \"0 7 * * 1\"] digest () = …` / `let[@every 60.] sweep () = …` are schedules. They register because `server.ml`'s `setup` calls `Wiring.link ()` (the generated manifest that links every module in the folder — keep that call). Pure rules test inline with `let%test`; the full flows as an Eio test under `test/` (examples/shop is the reference: a checkout race that never oversells).";
       "";
       "## Auth";
       "";

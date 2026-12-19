@@ -45,11 +45,12 @@ let main =
   |> Paw.use (Pulse.serve_ddp ~path:"/ddp" ())   (* the live socket: publications + methods *)
   |> Paw.app (Fur_ssr.handler ~styles:App_styles.css ~mounts:[ Main_app.Routes.mount ])
 
-(* runs once at boot, inside the runtime: publish what clients may subscribe to, seed an empty
-   database. With a collections/note.ml:
+(* runs once at boot, inside the runtime: link every workflow (so each [@cron] / [@after] registers —
+   see workflows/README.md), publish what clients may subscribe to, seed an empty database. With a
+   collections/note.ml:
      Pulse.publish Note.collection;
      if Pulse.all Note.collection = [] then Pulse.seed Note.collection [ … ] *)
-let setup () = ()
+let setup () = Wiring.link ()
 
 let () = Fennec.serve ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ main ]
 |tmpl}
@@ -91,14 +92,15 @@ let root_dune =
 (alias (name dev) (deps server.bc webroot))
 
 ; the server links app_methods (linked = every method auto-registered at boot) + app_handlers (so a
-; handler is one `Paw.form`/`Paw.get` line away). Both start empty — dead weight until you use them.
+; handler is one `Paw.form`/`Paw.get` line away) + app_workflows (business logic; `Wiring.link ()` in
+; server.ml registers every [@cron]/[@after]). All start empty — dead weight until you use them.
 (executable
  (name server)
  (modes byte exe)
  (modules server assets)
  (preprocess (pps fennec.fur.ppx))
  (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app main_app app_components app_documents app_styles app_methods
-   app_handlers app_collections))
+   app_handlers app_collections app_workflows))
 
 (executable
  (name console)
@@ -106,7 +108,7 @@ let root_dune =
  (modules console)
  (link_flags (-linkall))
  (libraries fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app main_app app_components app_documents
-   app_styles app_methods app_handlers app_collections))
+   app_styles app_methods app_handlers app_collections app_workflows))
 
 ; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks; without -g a
 ; source map would map to nothing, so none is made.
@@ -453,6 +455,70 @@ That derives the codec, typed field handles and the collection (with its validat
 `fennec discover "TASK"` finds the rest (queries `[%q …]`, indexes `[%index …]`, projections).
 |tmpl}
 
+(* ── workflows/ (starts EMPTY — a `let[@workflow] f arg` is a transaction; reactions + schedules hang off it) ── *)
+
+let workflows_dune =
+  {tmpl|; workflows/ — the app's business logic over the collections: each `let[@workflow] f arg` runs in ONE
+; transaction (commit on return, roll back on raise); `[@after f]` reactions and `[@cron "…"]` /
+; `[@every n]` schedules hang off them. Server-only (it never ships to the browser), so its pure rules
+; test inline with `let%test`. Starts empty; drop a file (see README.md) — no dune edits.
+(include_subdirs unqualified)
+
+; the WIRING MANIFEST: references every module here so a [@cron] nothing calls still links and
+; registers at boot (server.ml calls `Wiring.link ()` once)
+(rule
+ (deps (source_tree .) %{bin:fennec})
+ (target wiring.ml)
+ (action (run %{bin:fennec} wiring-gen . wiring.ml)))
+
+(library
+ (name app_workflows)
+ (wrapped false)
+ (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
+   app_collections fennec-hunt.unit)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))
+|tmpl}
+
+let workflows_readme =
+  {tmpl|# workflows/
+
+Business logic, as plain functions. A `[@workflow]` runs in ONE transaction — every write in it commits
+together on return, or none does if it raises. One file per concept:
+
+```ocaml
+(* workflows/orders.ml *)
+exception Sold_out of string
+
+let[@workflow] place_order ((email : string), (slug : string)) =
+  match Product.(find_one [%q slug = slug]) with
+  | Some p when p.stock > 0 ->
+    ignore (Product.save { p with stock = p.stock - 1 });
+    Order.create { Order.id = ""; email; slug; status = Placed }
+  | _ -> raise (Sold_out slug)                      (* nothing above is written *)
+
+(* a reaction: runs after place_order COMMITS; a mail sent here is delivered exactly once *)
+let[@after place_order] confirm (o : Order.t) =
+  ignore (Fennec.Mail.send (Mails.confirmation o))
+
+(* a schedule: every Monday at 07:00 *)
+let[@cron "0 7 * * 1"] weekly_digest () = …
+
+let%test "the pure rules test right here" = …
+```
+
+- A workflow takes ONE argument (a tuple for several) and is called like any function —
+  `Orders.place_order (email, slug)` — from a handler, a method or another workflow (nested ones join
+  the outer transaction).
+- Concurrent callers are serialized: two buyers racing for the last item get one order and one
+  `Sold_out`, never two.
+- `[@after]` reactions and `[@cron]` / `[@every]` schedules register at boot because `server.ml` calls
+  `Wiring.link ()` (the generated manifest references every module here).
+- In development every mail a workflow delivers lands in the dev mailbox, `/_fennec/mailbox`.
+
+`fennec discover "TASK"` finds the rest.
+|tmpl}
+
 (* ── web/methods (starts EMPTY — drop a typed `let f x = …` and it's a live RPC, auto-registered) ─── *)
 
 let methods_dune =
@@ -584,8 +650,9 @@ drop a file in the right folder and it's live:
 | `web/handlers/` | standalone `.mlx` **handlers** mounted by hand in `server.ml` — a form (`view` + `submit` over a Sift codec) or an SPA endpoint (`load` + `view`). |
 | `web/methods/` | typed server **methods** the client calls (RPC) — a plain `let add x = …`, no boilerplate. |
 | `collections/` | the app's **data**: one `[@@deriving collection]` record per file, isomorphic (server + browser). Publish it in `server.ml`'s `setup`, write it in a method, read it live in a component — see `collections/README.md`. |
+| `workflows/` | the **business logic**: `let[@workflow] f arg` runs in one transaction; `[@after]` reactions and `[@cron]` schedules hang off it. Server-only, tested inline — see `workflows/README.md`. |
 
-**Every folder above already exists** (handlers + methods start empty) and the `_client` plumbing block at
+**Every folder above already exists** (handlers, methods, collections and workflows start empty) and the `_client` plumbing block at
 the bottom of `dune` is complete — so you **never open it**. Just drop a file and it's live:
 
 - a **page** (in an app) or a **component** → appears (the plumbing globs `web/`);
@@ -609,8 +676,14 @@ shipped JS — the price of never touching the plumbing.)
 
 ## Data and business logic
 
-When you need a database, add top-level `collections/` (your data, `[@@deriving model]`) and `workflows/`
-(business logic in atomic transactions). No `db` is threaded anywhere — data just exists.
+`collections/` holds the data and `workflows/` the logic that changes it — both already exist and are
+linked. No `db` is threaded anywhere: data just exists (an embedded database under `fennec dev`, any
+MongoDB via `MONGO_URL` in production).
+
+## Mail
+
+`Fennec.Mail.send` — one `MAIL_URL` knob in production. In development every mail the app delivers lands
+in the dev mailbox at `/_fennec/mailbox`, nothing to set up.
 
 ## Editor not lighting up on `.mlx`?
 
@@ -643,6 +716,8 @@ let files ~(name : string) : (string * string) list =
     ("web/methods/dune", methods_dune);
     ("collections/dune", collections_dune);
     ("collections/README.md", collections_readme);
+    ("workflows/dune", workflows_dune);
+    ("workflows/README.md", workflows_readme);
     ("web/handlers/dune", handlers_dune);
     (* the dual-compile plumbing is a phantom-subdir block IN the root dune (see [root_dune]) — no
        _client/ source files; dune materialises the mirrors + bundles under _build/…/_client/ *)
@@ -782,3 +857,10 @@ let%test "no -w -a on the AUTHORED web libs (real warnings on); only the generat
   let authored = String.concat "\n" (List.map (find_file "demo") [ "web/apps/main/dune"; "web/components/dune"; "web/documents/dune" ]) in
   let root = find_file "demo" "dune" in   (* the _client mirror libs (with -w -a) live here now *)
   (not (contains authored "-w -a")) && contains root "-w -a"
+
+let%test "workflows/ is always-on: scaffolded empty with its wiring rule, linked by server + console, linked at boot" =
+  let root = find_file "demo" "dune" and wf = find_file "demo" "workflows/dune" in
+  contains wf "(name app_workflows)" && contains wf "%{bin:fennec} wiring-gen . wiring.ml"
+  && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_workflows" && not (contains l ";"))) = 2
+  && contains (find_file "demo" "server.ml") "Wiring.link ()"
+  && contains (find_file "demo" "workflows/README.md") "let[@workflow]"

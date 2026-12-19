@@ -27,4 +27,6 @@
   fennec_mlx_cli
   ; the .mlx build-codegen tools behind `fennec route-gen` / `style-extract` / `stage` (for standalone apps)
   fennec_fur_tools
+  ; the workflow wiring manifest behind `fennec wiring-gen`
+  fennec_workflow_tools
   fennec-mongo.mongod))

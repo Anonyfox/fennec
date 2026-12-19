@@ -8,10 +8,10 @@
 (rule
  (deps
   (source_tree .)
-  %{project_root}/fennec/pulse/workflow/tools/wiring_gen.exe)
+  %{bin:fennec})
  (target wiring.ml)
  (action
-  (run %{project_root}/fennec/pulse/workflow/tools/wiring_gen.exe . wiring.ml)))
+  (run %{bin:fennec} wiring-gen . wiring.ml)))
 
 (library
  (name fsc_workflows)
