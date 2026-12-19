@@ -13,7 +13,8 @@
     ]} *)
 
 (** [random_id ?n ?rng ()] — an [n]-character id (default 17) drawn from the unmistakable alphabet.
-    [rng] defaults to {!Stdlib.Random}. *)
+    [rng] defaults to a self-seeded, per-domain generator (never the fixed-seed global [Random], so
+    two processes or browser tabs don't mint the same sequence). *)
 val random_id : ?n:int -> ?rng:(int -> int) -> unit -> string
 
 (** [object_id ?rng ()] — a 24-character lowercase-hex id. *)

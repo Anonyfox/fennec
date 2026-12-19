@@ -6,8 +6,14 @@
 let unmistakable = "23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstuvwxyz"
 let hex_digits = "0123456789abcdef"
 
-(* default randomness: Stdlib.Random works on native AND under js_of_ocaml *)
-let default_rng n = Random.int n
+(* default randomness: a SELF-SEEDED generator of the id module's own, one per domain. Never the bare
+   [Stdlib.Random]: OCaml 5 seeds it with a FIXED value unless something calls [self_init], so every
+   process — and every browser tab — would mint the SAME id sequence (two clients' optimistic inserts
+   colliding on one _id, a later insert overwriting an earlier one). [make_self_init] draws on the OS
+   entropy source natively and on crypto.getRandomValues under js_of_ocaml; the global generator is
+   left alone. *)
+let state = Domain.DLS.new_key (fun () -> Random.State.make_self_init ())
+let default_rng n = Random.State.int (Domain.DLS.get state) n
 
 let random_id ?(n = 17) ?(rng = default_rng) () =
   let len = String.length unmistakable in

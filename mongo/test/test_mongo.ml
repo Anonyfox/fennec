@@ -56,6 +56,13 @@ let%prop "random_id uses only unmistakable characters" = fun (n : int) ->
   String.for_all
     (fun c -> String.contains "23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstuvwxyz" c)
     (Id.random_id ~n ())
+(* the default stream is self-seeded and independent of the global [Random]: two processes (two
+   browser tabs) starting from the same fixed global seed must still mint different ids — they used to
+   replay one sequence, colliding optimistic inserts across clients *)
+let%test "random_id does not replay the global Random's fixed-seed stream" =
+  Random.init 7; let a = Id.random_id () in
+  Random.init 7; let b = Id.random_id () in
+  a <> b
 
 (* ── Matcher ── *)
 let%test "empty selector matches any document" = Matcher.doc_matches (d []) (d [ ("a", i 1) ])
