@@ -92,7 +92,15 @@ let parse (raw : string) : problem list =
         let msg = Buffer.create 64 in
         Buffer.add_string msg (String.trim lines.(!i));
         incr i;
-        while !i < n && String.trim lines.(!i) <> "" && not (starts_with (String.trim lines.(!i)) "File \"") do
+        (* the compiler indents a message's continuation lines (a [Hint:] alone sits at column 0); any
+           other unindented line is another tool's output dune interleaved — e.g. js_of_ocaml's
+           [Warning [missing-debug-event]] — and must not become part of the message (its identity) *)
+        let continues l =
+          String.trim l <> ""
+          && (not (starts_with (String.trim l) "File \""))
+          && (l.[0] = ' ' || l.[0] = '\t' || starts_with l "Hint")
+        in
+        while !i < n && continues lines.(!i) do
           Buffer.add_char msg ' ';
           Buffer.add_string msg (String.trim lines.(!i));
           incr i
@@ -224,3 +232,17 @@ let%test "unrecognised text -> []" =
 
 let%test "empty -> []" =
   parse "" = []
+
+let%test "a message ends where another tool's unindented output begins; a Hint still belongs to it" =
+  let raw =
+    "File \"hero.mlx\", line 39, characters 28-32:\n\
+     Error: The value make has type tagline:string -> unit\n\
+     \       but an expression was expected of type unit\n\
+     Hint: Did you mean make_?\n\
+     Warning [missing-debug-event]: '--source-map' is enabled but the bytecode program was compiled with no debugging information.\n"
+  in
+  match parse raw with
+  | [ p ] ->
+    p.message = "Error: The value make has type tagline:string -> unit but an expression was expected of type unit Hint: Did you mean make_?"
+  | _ -> false
+
