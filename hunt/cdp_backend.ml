@@ -65,7 +65,7 @@ let harness =
       case 'url': return (location.pathname+location.search).indexOf(spec.sel)>=0;
       case 'actionable':
         e=q(spec.sel); if (!vis(e)) return false; if (e.disabled) return false;
-        try { e.scrollIntoView({block:'center',inline:'center'}); } catch(_){}
+        try { e.scrollIntoView({behavior:'instant',block:'center',inline:'center'}); } catch(_){}
         var r=e.getBoundingClientRect(), cx=r.left+r.width/2, cy=r.top+r.height/2, top=document.elementFromPoint(cx,cy);
         return !!top && (top===e || e.contains(top) || top.contains(e));
       case 'js': try { return !!eval(spec.sel); } catch(_){ return false; }
@@ -92,7 +92,7 @@ let harness =
             if (r.width===0||r.height===0) reason='zero_size';
             else if (spec.kind==='actionable'){
               if (e.disabled) reason='disabled';
-              else { try{e.scrollIntoView({block:'center',inline:'center'});}catch(_){}; var rr=e.getBoundingClientRect(), cx=rr.left+rr.width/2, cy=rr.top+rr.height/2, top=document.elementFromPoint(cx,cy);
+              else { try{e.scrollIntoView({behavior:'instant',block:'center',inline:'center'});}catch(_){}; var rr=e.getBoundingClientRect(), cx=rr.left+rr.width/2, cy=rr.top+rr.height/2, top=document.elementFromPoint(cx,cy);
                 if (!top) reason='not_hit_testable'; else { reason='covered'; arg=coverDesc(top); } }
             } else reason='zero_size'; } }
         break;
@@ -158,7 +158,9 @@ let eval_json ?timeout t expr : J.t =
   match (try `R (extract (run c0)) with Cdp.Protocol_error m -> `E m) with
   | `R v -> v
   | `E m when Cdp.contains m "context" || Cdp.contains m "navigated" ->
-    t.ctxid := None; (* force re-acquire of the post-navigation context *)
+    (* The reader may already have published the replacement while the failed
+       evaluation was in flight. Only invalidate the context we actually used. *)
+    if !(t.ctxid) = c0 then t.ctxid := None;
     extract (run (await_context t ~timeout:5.0))
   | `E m -> raise (Cdp.Protocol_error m)
 
@@ -182,7 +184,7 @@ let screenshot t =
 
 (* ---- actions (one-shot; the DSL has already waited for the precondition; pinned eval) ---- *)
 let act t expr = try ignore (eval_json t expr) with _ -> ()
-let click t ~selector = act t (on_first selector "(e&&(e.scrollIntoView({block:'center'}),e.click(),true))")
+let click t ~selector = act t (on_first selector "(e&&(e.scrollIntoView({behavior:'instant',block:'center'}),e.click(),true))")
 let fill t ~selector ~value =
   act t (on_first selector
     (Printf.sprintf "(e&&(e.focus(),e.value=%s,e.dispatchEvent(new Event('input',{bubbles:true})),e.dispatchEvent(new Event('change',{bubbles:true})),true))" (lit value)))
