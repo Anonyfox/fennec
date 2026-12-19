@@ -1,0 +1,86 @@
+(* Checkout — a server-rendered FORM handler, deliberately not a SPA: post, redirect, get. [view] shows the
+   address form beside the pack it will buy; [submit] runs THE transaction (Placement.place_order) and
+   then hands the order to the payment seam. Codec-invalid input re-renders with the errors and the typed
+   values kept, before [submit] ever runs.
+
+   If a line sold out while the buyer typed (someone else won the race for the last ember stove), the
+   workflow raises, NOTHING was written, and the form comes back with that honest news above the summary
+   — the pack is left as it was, so they can adjust it. Mounted in server.ml with [Paw.form "/checkout"]. *)
+type t = Checkout_form.t = { email : string; name : string; address : string; city : string; postcode : string; country : string }
+
+let codec = Checkout_form.codec
+let template = Default.make
+let styles = Fsc_styles.css (* the components' scoped styles, like every page gets *)
+
+let field (f : Form.ctx) name label fld =
+  <label class="field">
+    <span class="field-label">{label}</span>
+    <input name=name attrs=(Form.input_attrs fld) value=(Form.value f name) />
+    {Form.error f name}
+  </label>
+
+let view (f : Form.ctx) =
+  let () = Head.title "Checkout — Fennec Supply Co." in
+  let () = Head.meta ~name:"robots" "noindex" in
+  let cart = Pack.price (Pack.current ()) in
+  let signed_in = Option.bind (Paw.Conn.current ()) Fennec.Accounts.user_id <> None in
+  <div id="app-root">
+    <Site_nav count=cart.count signed_in=signed_in />
+    <main class="wrap">
+      <h1 class="page-title">Checkout</h1>
+      {match cart.lines with
+       | [] -> <p class="empty">Your pack is empty. <a href="/search">Find some gear</a> first.</p>
+       | lines ->
+         <div class="checkout">
+           <form class="form" method="post" action="/checkout" data_checkout="">
+             {Form.csrf f}
+             {field f "email" "Email — your confirmation goes here" Checkout_form.Fields.email}
+             {field f "name" "Full name" Checkout_form.Fields.name}
+             {field f "address" "Street address" Checkout_form.Fields.address}
+             <div class="row">
+               {field f "postcode" "Postcode" Checkout_form.Fields.postcode}
+               {field f "city" "City" Checkout_form.Fields.city}
+             </div>
+             {field f "country" "Country" Checkout_form.Fields.country}
+             <button class="button" type="submit">{"Place order · " ^ Money.format cart.total}</button>
+             <p class="fine">No card needed now — we hold your gear and send payment details by email.</p>
+           </form>
+           <section>
+             <h2>Your pack</h2>
+             {Form.error f "pack"}
+             <table class="osum">
+               <tbody>
+                 {each lines (fun (l : Pack.line) ->
+                    <tr key=l.product.slug>
+                      <td class="qty">{string_of_int l.qty ^ " ×"}</td>
+                      <td>{l.product.name}</td>
+                      <td class="num">{Money.format l.total}</td>
+                    </tr>)}
+               </tbody>
+               <tfoot>
+                 <tr><td></td><td>Shipping</td><td class="num">{if cart.shipping = 0 then "free" else Money.format cart.shipping}</td></tr>
+                 <tr class="grand"><td></td><td>Total</td><td class="num">{Money.format cart.total}</td></tr>
+               </tfoot>
+             </table>
+             <p><a href="/cart">← Change your pack</a></p>
+           </section>
+         </div>}
+    </main>
+    <Site_footer />
+  </div>
+
+let submit conn (t : t) =
+  let buyer =
+    { Placement.email = t.email; name = t.name; address = t.address; city = t.city; postcode = t.postcode;
+      country = t.country; user = Option.value (Accounts.user_id conn) ~default:"" }
+  in
+  match Placement.place_order (buyer, Pack.of_conn conn) with
+  | order -> (
+    (* the order is committed (stock held, confirmation queued): empty the pack, then the payment seam *)
+    let _ = Pack.clear conn in
+    match Payments.start order with
+    | Payments.Redirect url -> redirect url
+    | Payments.Skip -> redirect ("/orders/" ^ order.id))
+  | exception Placement.Sold_out names ->
+    again [ ("pack", "Sold out while you shopped: " ^ String.concat ", " names ^ ". Adjust your pack and try again.") ]
+  | exception Failure _ -> again [ ("pack", "Your pack is empty.") ]

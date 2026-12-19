@@ -1,0 +1,47 @@
+(* The top bar on every storefront page: brand, search, the categories, account, and the pack (cart)
+   with its item count — the layout reads the count from the session and passes it in. *)
+[%%style {scss|
+.nav { background: var(--night); color: var(--dune); font-family: var(--font-ui) }
+.nav-top { display: flex; align-items: center; gap: 1.4rem; max-width: var(--wrap); margin: 0 auto; padding: .8rem 1.25rem }
+.nav-brand { font-family: var(--font-display); font-weight: 700; text-transform: uppercase; letter-spacing: .12em; color: #fff; text-decoration: none; white-space: nowrap }
+.nav-brand span { color: var(--rust) }
+.nav-search { flex: 1; max-width: 26rem }
+.nav-search input { width: 100%; padding: .45rem .8rem; border-radius: 999px; border: 0; background: #33382f; color: #fff }
+.nav-search input::placeholder { color: #9aa08f }
+.nav-links { display: flex; gap: 1.1rem; align-items: center; margin-left: auto }
+.nav-links a { color: var(--dune); text-decoration: none; font-size: .95rem }
+.nav-links a:hover { color: #fff }
+.nav-pack { background: var(--rust); color: #fff !important; padding: .35rem .85rem; border-radius: 999px; font-weight: 600 }
+.nav-count { display: inline-block; min-width: 1.3rem; margin-left: .3rem; padding: 0 .35rem; border-radius: 999px; background: #fff; color: var(--rust-deep); font-size: .8rem; text-align: center }
+.nav-cats { display: flex; gap: 1.4rem; max-width: var(--wrap); margin: 0 auto; padding: .1rem 1.25rem .7rem; overflow-x: auto }
+.nav-cats a { color: #b9bda9; text-decoration: none; font-family: var(--font-display); text-transform: uppercase; letter-spacing: .1em; font-size: .8rem; white-space: nowrap }
+.nav-cats a:hover, .nav-cats a.on { color: #fff }
+@media (max-width: 640px) { .nav-search { display: none } }
+|scss}]
+
+let make ~(count : int) ~(signed_in : bool) ?(active : Product.category option) () =
+  <header class="nav">
+    <div class="nav-top">
+      <a class="nav-brand" href="/">Fennec <span>Supply</span> Co.</a>
+      <form class="nav-search" method="get" action="/search" role="search">
+        <input type="search" name="q" placeholder="Search the gear" aria_label="Search the gear" />
+      </form>
+      <nav class="nav-links">
+        {if signed_in then <a href="/account">Account</a> else <a href="/login">Sign in</a>}
+        <a class="nav-pack" href="/cart">Pack<span class="nav-count" data_cart_count="">{count}</span></a>
+      </nav>
+    </div>
+    <nav class="nav-cats" aria_label="Categories">
+      {each Product.categories (fun c ->
+         <a key=(Product.category_slug c) href={"/category/" ^ Product.category_slug c}
+            class=(if Some c = active then "on" else "")>{Product.category_label c}</a>)}
+    </nav>
+  </header>
+
+let%test "the nav shows the pack count and offers sign-in to a guest" =
+  let html = Fur.to_html (make ~count:3 ~signed_in:false () ()) in
+  Fennec_hunt_unit.str_contains html {|href="/cart"|} && Fennec_hunt_unit.str_contains html ">3</span>"
+  && Fennec_hunt_unit.str_contains html {|href="/login"|} && Fennec_hunt_unit.str_contains html {|href="/category/fire"|}
+
+let%test "a signed-in buyer sees their account link" =
+  Fennec_hunt_unit.str_contains (Fur.to_html (make ~count:0 ~signed_in:true () ())) {|href="/account"|}

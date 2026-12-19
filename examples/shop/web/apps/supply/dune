@@ -1,0 +1,14 @@
+; The STOREFRONT app (supply_app). Static: its pages run on the server only (no bundle, no client copy),
+; so it links the server-side data layer directly — the workflows (cart, pricing) and Paw (the session).
+(include_subdirs qualified)
+(library
+ (name supply_app)
+ (libraries fennec fennec.fur fennec.fur.html fennec-paw fsc_components fsc_documents fsc_collections fsc_workflows
+   fennec.pulse.live.client unix)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
+
+(rule
+ (deps (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run %{bin:fennec} route-gen glue . .)))

@@ -1,0 +1,24 @@
+; workflows/ — the shop's business logic over the collections: the cart (session-held, always priced
+; from the catalog), placing an order (THE transaction), the order lifecycle (one match + a workflow and
+; an [@after] email per move), stock (restock + the weekly low-stock digest), the emails, and the payment
+; seam. Server-only, so the pure rules test inline. The wiring manifest links every module (so the
+; [@cron] digest registers even though nothing calls it).
+(include_subdirs unqualified)
+
+(rule
+ (deps
+  (source_tree .)
+  %{project_root}/fennec/pulse/workflow/tools/wiring_gen.exe)
+ (target wiring.ml)
+ (action
+  (run %{project_root}/fennec/pulse/workflow/tools/wiring_gen.exe . wiring.ml)))
+
+(library
+ (name fsc_workflows)
+ (wrapped false)
+ (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
+   fsc_collections fennec-paw unix fennec-hunt.unit)
+ (inline_tests
+  (backend fennec-hunt.runner))
+ (preprocess
+  (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))

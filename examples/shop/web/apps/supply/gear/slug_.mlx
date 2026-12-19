@@ -1,0 +1,58 @@
+(* file gear/slug_.mlx → /gear/:slug. One product: picture, story, price, the honest shelf note, and the
+   add-to-pack form. The SEO half done properly — a canonical URL, Open Graph for a shared link, and
+   schema.org Product + Offer JSON-LD so a search result can show the price and whether it's in stock.
+   An unknown slug is a real 404. *)
+
+let json_ld (p : Product.t) url =
+  let s = Here.json_string in
+  Printf.sprintf
+    {|{"@context":"https://schema.org","@type":"Product","name":%s,"description":%s,"sku":%s,"image":[%s,%s],"brand":{"@type":"Brand","name":"Fennec Supply Co."},"offers":{"@type":"Offer","url":%s,"priceCurrency":"USD","price":%s,"availability":%s}}|}
+    (s p.name) (s p.description) (s p.slug)
+    (s (Here.site () ^ Product.image p 400)) (s (Here.site () ^ Product.image p 800))
+    (s url) (s (Money.decimal p.price))
+    (s (if p.stock > 0 then "https://schema.org/InStock" else "https://schema.org/OutOfStock"))
+
+let view =
+  match Product.find_one Product.([%q slug = slug]) with
+  | None ->
+    let () = not_found () in
+    let () = Head.title "Not on the shelf — Fennec Supply Co." in
+    <main class="wrap notfound">
+      <h1>Not on the shelf</h1>
+      <p>We don't stock that one. <a href="/search">Have a look at everything we do carry</a>.</p>
+    </main>
+  | Some (p : Product.t) ->
+    let url = Here.site () ^ "/gear/" ^ p.slug in
+    let () = Head.title (p.name ^ " — Fennec Supply Co.") in
+    let () = Head.description (p.tagline ^ " " ^ p.description) in
+    let () = Head.link ~rel:"canonical" url in
+    let () = Head.meta ~property:"og:title" p.name in
+    let () = Head.meta ~property:"og:type" "product" in
+    let () = Head.meta ~property:"og:image" (Here.site () ^ Product.image p 800) in
+    let () = Head.json_ld (json_ld p url) in
+    let in_pack = Pack.qty_of p.slug (Pack.current ()) in
+    <main class="wrap">
+      <p class="crumbs">
+        <a href="/">Shop</a> / <a href={"/category/" ^ Product.category_slug p.category}>{Product.category_label p.category}</a>
+      </p>
+      <article class="product">
+        <img class="product-image" src=(Product.image p 800)
+             srcset=(Product.image p 400 ^ " 400w, " ^ Product.image p 800 ^ " 800w")
+             sizes="(max-width: 760px) 92vw, 560px" alt=p.name width=800 height=800 />
+        <div>
+          <p class="eyebrow">{Product.category_label p.category}</p>
+          <h1>{p.name}</h1>
+          <p class="product-tagline">{p.tagline}</p>
+          <p class="product-price">{Money.format p.price}</p>
+          <Stock_note stock=p.stock />
+          {if Fur.query "added" <> None && in_pack > 0 then
+             <p class="notice" data_added="">
+               {Printf.sprintf "In your pack (%d). " in_pack}<a href="/cart">Review your pack →</a>
+             </p>
+           else <></>}
+          <Add_to_pack product=p csrf=(Here.csrf ()) in_pack=in_pack />
+          <p>{p.description}</p>
+          <p class="fine">{"Free shipping on orders from " ^ Money.format Money.free_shipping_from ^ "."}</p>
+        </div>
+      </article>
+    </main>

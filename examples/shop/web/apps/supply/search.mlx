@@ -1,0 +1,37 @@
+(* file search.mlx → /search?q=&cat=&max=&stock=1. All the gear, narrowed by the URL: category, a price
+   ceiling and in-stock run as ONE indexed query on the server; the free-text [q] then matches name and
+   tagline. A malformed parameter is simply ignored — a filter URL never errors. *)
+
+let contains_ci hay needle =
+  let hay = String.lowercase_ascii hay and needle = String.lowercase_ascii needle in
+  let n = String.length needle and h = String.length hay in
+  let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
+  n = 0 || go 0
+
+let view =
+  let get k = Option.value (Fur.query k) ~default:"" in
+  let q = String.trim (get "q") and cat = get "cat" and max = get "max" and in_stock = get "stock" = "1" in
+  let () = Head.title (if q = "" then "All gear — Fennec Supply Co." else Printf.sprintf "“%s” — Fennec Supply Co." q) in
+  let where =
+    (match Product.category_of_slug cat with Some c -> Product.([%q category = c]) | None -> [])
+    @ (match int_of_string_opt max with Some d when d > 0 -> let cents = d * 100 in Product.([%q price < cents]) | _ -> [])
+    @ if in_stock then Product.([%q stock > 0]) else []
+  in
+  let items =
+    Product.where where
+    |> List.filter (fun (p : Product.t) -> contains_ci p.name q || contains_ci p.tagline q)
+    |> List.sort (fun (a : Product.t) b -> compare (not a.featured, a.name) (not b.featured, b.name))
+  in
+  <main class="wrap">
+    <h1 class="page-title">{if q = "" then "All gear" else "Searching “" ^ q ^ "”"}</h1>
+    <Filters q=q cat=cat max=max in_stock=in_stock />
+    {match items with
+     | [] -> <p class="empty" data_results="0">Nothing on the shelves matches that. <a href="/search">Clear the filters</a>.</p>
+     | _ ->
+       <>
+         <p class="lead" data_results=(string_of_int (List.length items))>
+           {string_of_int (List.length items) ^ (if List.length items = 1 then " piece" else " pieces")}
+         </p>
+         <div class="grid">{each items (fun (p : Product.t) -> <Product_card key=p.slug product=p />)}</div>
+       </>}
+  </main>

@@ -1,0 +1,36 @@
+(* An order's lines and totals, as bought — the snapshot on the order, never today's catalog. Used by the
+   confirmation page, the account history, and the back room. *)
+[%%style {scss|
+.osum { font-family: var(--font-ui); width: 100%; border-collapse: collapse }
+.osum td { padding: .45rem 0; border-bottom: 1px solid var(--dune) }
+.osum .num { text-align: right; white-space: nowrap }
+.osum .qty { color: var(--muted); width: 3rem }
+.osum tfoot td { border: 0; padding: .2rem 0 }
+.osum tfoot tr.grand td { font-weight: 700; font-size: 1.1rem; border-top: 2px solid var(--night); padding-top: .5rem }
+|scss}]
+
+let make ~(order : Order.t) () =
+  <table class="osum">
+    <tbody>
+      {each order.lines (fun (l : Order.Line.t) ->
+         <tr key=l.slug>
+           <td class="qty">{string_of_int l.qty ^ " ×"}</td>
+           <td>{l.name}</td>
+           <td class="num">{Money.format (Money.line ~unit_price:l.unit_price ~qty:l.qty)}</td>
+         </tr>)}
+    </tbody>
+    <tfoot>
+      <tr><td></td><td>Subtotal</td><td class="num">{Money.format order.subtotal}</td></tr>
+      <tr><td></td><td>Shipping</td><td class="num">{if order.shipping = 0 then "free" else Money.format order.shipping}</td></tr>
+      <tr class="grand"><td></td><td>Total</td><td class="num">{Money.format order.total}</td></tr>
+    </tfoot>
+  </table>
+
+let%test "the summary prices lines from the snapshot and shows free shipping" =
+  let o = { Order.id = "o1"; number = "FSC-1001"; email = "a@b.example"; name = "A"; address = "x"; city = "y";
+            postcode = "1"; country = "z"; lines = [ { Order.Line.slug = "s"; name = "Stove"; unit_price = 12_900; qty = 2 } ];
+            subtotal = 25_800; shipping = 0; total = 25_800; status = Awaiting_payment; user = ""; tracking = "";
+            placed_at = 0. } in
+  let html = Fur.to_html (make ~order:o () ()) in
+  Fennec_hunt_unit.str_contains html "$258.00" && Fennec_hunt_unit.str_contains html "free"
+  && Fennec_hunt_unit.str_contains html "2 ×"

@@ -1,0 +1,10 @@
+(* The storefront chrome on every page: the nav (with the pack count from this request's session and the
+   right account link), the routed page, the footer. *)
+
+let view =
+  let cart = Pack.current () in
+  <div id="app-root">
+    <Site_nav count=(Pack.count cart) signed_in=(Here.signed_in ()) />
+    {outlet ()}
+    <Site_footer />
+  </div>

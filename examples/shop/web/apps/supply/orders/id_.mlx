@@ -1,0 +1,36 @@
+(* file orders/id_.mlx → /orders/:id. An order's page — the checkout lands here, the emails link here. The
+   id is a random, unguessable token, so a guest's link works without an account, like a receipt. *)
+
+let () = Head.meta ~name:"robots" "noindex"
+
+let view =
+  match Order.find_one Order.([%q id = id]) with
+  | None ->
+    let () = not_found () in
+    <main class="wrap notfound"><h1>No such order</h1><p>Check the link in your email.</p></main>
+  | Some (o : Order.t) ->
+    let () = Head.title ("Order " ^ o.number ^ " — Fennec Supply Co.") in
+    <main class="wrap" data_order=o.number>
+      <p class="eyebrow">Order {o.number}</p>
+      <h1 class="page-title">
+        {match o.status with
+         | Awaiting_payment -> "Thank you — it's set aside for you"
+         | Paid -> "Paid — we're packing it"
+         | Shipped -> "On its way"
+         | Delivered -> "Delivered"
+         | Cancelled -> "Cancelled"}
+      </h1>
+      <p><Status_pill status=o.status /></p>
+      {match o.status with
+       | Awaiting_payment ->
+         <p class="lead">{"We've emailed a confirmation to " ^ o.email ^ ". The gear is held for you and ships as soon as your payment arrives."}</p>
+       | Shipped -> <p class="lead">{"Tracking number: " ^ o.tracking}</p>
+       | _ -> <></>}
+      <div class="checkout">
+        <section><h2>What you bought</h2><Order_summary order=o /></section>
+        <section>
+          <h2>Ships to</h2>
+          <p>{o.name}<br />{o.address}<br />{o.postcode ^ " " ^ o.city}<br />{o.country}</p>
+        </section>
+      </div>
+    </main>

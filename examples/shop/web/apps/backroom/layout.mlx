@@ -1,0 +1,20 @@
+(* The office chrome: the side menu, the page, and sign-out (a POST, so no link can sign you out). The
+   sign-in page renders bare — it is the one page the gate lets through. *)
+
+let view =
+  if Fur.query "signin" <> None || Option.map Paw.Conn.path (Paw.Conn.current ()) = Some "/login" then outlet ()
+  else
+    <div class="office">
+      <nav class="side">
+        <b>Back room</b>
+        <a href="/">Orders</a>
+        <a href="/stock">Stock</a>
+        <a href="/products">Products</a>
+        <a href="/products/new">New product</a>
+        <form method="post" action="/logout">
+          {Desk.csrf ()}
+          <button class="btn quiet" type="submit">Sign out</button>
+        </form>
+      </nav>
+      <main class="desk">{outlet ()}</main>
+    </div>

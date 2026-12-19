@@ -1,0 +1,39 @@
+(* The search + filter bar — a GET form, so the filter state IS the URL (/search?q=&cat=&max=&stock=1):
+   shareable, bookmarkable, back-button-friendly, and testable one combination per URL. *)
+[%%style {scss|
+.filters { display: flex; flex-wrap: wrap; gap: .7rem; align-items: end; background: var(--dune); padding: 1rem; border-radius: var(--radius); font-family: var(--font-ui); margin-bottom: 1.6rem }
+.filters label { display: flex; flex-direction: column; gap: .2rem; font-size: .8rem; font-weight: 600; color: var(--olive-deep) }
+.filters input[type=search], .filters select { padding: .45rem .6rem; border: 1px solid var(--dune-deep); border-radius: var(--radius); background: #fff; font-size: .95rem }
+.filters .check { flex-direction: row; align-items: center; gap: .4rem; font-size: .9rem; padding-bottom: .5rem }
+.filters .button { padding: .5rem 1.1rem }
+|scss}]
+
+(* the price bands — the [max] value is whole dollars *)
+let bands = [ ("", "Any price"); ("25", "Under $25"); ("75", "Under $75"); ("150", "Under $150") ]
+
+let make ~(q : string) ~(cat : string) ~(max : string) ~(in_stock : bool) () =
+  <form class="filters" method="get" action="/search" data_filters="">
+    <label>Search<input type="search" name="q" value=q placeholder="goggles, stove…" /></label>
+    <label>Category
+      <select name="cat">
+        <option value="" selected=(cat = "")>All</option>
+        {each Product.categories (fun c ->
+           let s = Product.category_slug c in
+           <option key=s value=s selected=(cat = s)>{Product.category_label c}</option>)}
+      </select>
+    </label>
+    <label>Price
+      <select name="max">
+        {each bands (fun (v, l) -> <option key=l value=v selected=(max = v)>{l}</option>)}
+      </select>
+    </label>
+    <label class="check"><input type="checkbox" name="stock" value="1" checked=in_stock />In stock only</label>
+    <button class="button" type="submit">Filter</button>
+    <a href="/search">Clear</a>
+  </form>
+
+let%test "the filter form echoes the URL's state back" =
+  let html = Fur.to_html (make ~q:"stove" ~cat:"fire" ~max:"75" ~in_stock:true () ()) in
+  let has = Fennec_hunt_unit.str_contains html in
+  has {|value="stove"|} && has {|<option value="fire" selected="selected"|} && has {|<option value="75" selected="selected"|}
+  && has {|checked="checked"|}

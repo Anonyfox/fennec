@@ -1,0 +1,48 @@
+(* The add-to-cart form — a plain POST, so it works with JavaScript off, in a text browser, everywhere.
+   The server adds the item to the session cart and sends the buyer back to this page with ?added=1. A
+   sold-out product gets a disabled button instead, and the quantities on offer stop at what the shelf
+   still has beyond what is already in the pack ([in_pack]). [csrf] is the request's CSRF field (the page renders it). *)
+[%%style {scss|
+.atp { display: flex; gap: .6rem; align-items: center; margin: 1.2rem 0 }
+.atp select { padding: .6rem .5rem; border: 1px solid var(--dune-deep); border-radius: var(--radius); background: #fff }
+|scss}]
+
+let make ~(product : Product.t) ~(csrf : Fur.vnode) ?(in_pack = 0) () =
+  let left = product.stock - in_pack in
+  if product.stock <= 0 then
+    <div class="atp"><button class="button" type="button" disabled=true>Sold out</button></div>
+  else if left <= 0 then
+    <div class="atp"><button class="button" type="button" disabled=true>All in your pack</button></div>
+  else
+    <form class="atp" method="post" action="/cart/add">
+      {csrf}
+      <input type="hidden" name="slug" value=product.slug />
+      <label>
+        <span class="visually-hidden">Quantity</span>
+        <select name="qty" aria_label="Quantity">
+          {each (List.init (min 10 left) (fun i -> i + 1)) (fun n ->
+             <option key=(string_of_int n) value=(string_of_int n)>{n}</option>)}
+        </select>
+      </label>
+      <button class="button" type="submit">Add to pack</button>
+    </form>
+
+let%test "in stock: a CSRF-carrying POST to /cart/add, quantities capped by the shelf" =
+  let p = { Product.id = ""; slug = "ember-stove"; name = "Ember Stove"; tagline = ""; description = "";
+            price = 12_900; category = Fire; stock = 2; featured = false } in
+  let html = Fur.to_html (make ~product:p ~csrf:(Fur.h "input" [ Fur.attr "name" "_csrf_token"; Fur.attr "value" "tok" ] []) () ()) in
+  Fennec_hunt_unit.str_contains html {|action="/cart/add"|} && Fennec_hunt_unit.str_contains html {|value="tok"|}
+  && Fennec_hunt_unit.str_contains html {|value="2"|} && not (Fennec_hunt_unit.str_contains html {|value="3"|})
+
+let%test "sold out: no form at all" =
+  let p = { Product.id = ""; slug = "x"; name = "X"; tagline = ""; description = ""; price = 1; category = Fire;
+            stock = 0; featured = false } in
+  let html = Fur.to_html (make ~product:p ~csrf:(Fur.text "") () ()) in
+  Fennec_hunt_unit.str_contains html "Sold out" && not (Fennec_hunt_unit.str_contains html "<form")
+
+let%test "the offer stops at what is not already in the pack" =
+  let p = { Product.id = ""; slug = "x"; name = "X"; tagline = ""; description = ""; price = 1; category = Fire;
+            stock = 3; featured = false } in
+  let h n = Fur.to_html (make ~product:p ~csrf:(Fur.text "") ~in_pack:n () ()) in
+  Fennec_hunt_unit.str_contains (h 1) {|value="2"|} && not (Fennec_hunt_unit.str_contains (h 1) {|value="3"|})
+  && Fennec_hunt_unit.str_contains (h 3) "All in your pack"

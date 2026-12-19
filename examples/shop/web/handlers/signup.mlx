@@ -1,0 +1,46 @@
+(* Opening an account — optional (guests check out with just an email). An account keeps the order
+   history: an order placed while signed in is stamped with the buyer, and /account lists them. The pack
+   is untouched by signing up or in (it rides in its own session cookie — see workflows/pack.ml). *)
+type t = Signup_form.t = { email : string; password : string }
+
+let codec = Signup_form.codec
+let template = Default.make
+let styles = Fsc_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Open an account — Fennec Supply Co." in
+  let () = Head.meta ~name:"robots" "noindex" in
+  let count = Pack.count (Pack.current ()) in
+  <div id="app-root">
+    <Site_nav count=count signed_in=false />
+    <main class="wrap">
+      <h1 class="page-title">Open an account</h1>
+      <p class="lead">Keep your orders in one place. Checking out as a guest works just as well.</p>
+      <form class="form" method="post" action="/signup" data_signup="">
+        {Form.csrf f}
+        <label class="field">
+          <span class="field-label">Email</span>
+          <input name="email" attrs=(Form.input_attrs Signup_form.Fields.email) value=(Form.value f "email") autocomplete="email" />
+          {Form.error f "email"}
+        </label>
+        <label class="field">
+          <span class="field-label">Password — eight characters or more</span>
+          <input name="password" type="password" attrs=(Form.input_attrs Signup_form.Fields.password) autocomplete="new-password" />
+          {Form.error f "password"}
+        </label>
+        <button class="button" type="submit">Open my account</button>
+        <p class="fine">Already have one? <a href="/login">Sign in</a></p>
+      </form>
+    </main>
+    <Site_footer />
+  </div>
+
+let submit conn (t : t) =
+  let acc = Accounts.current () in
+  match Accounts.create_user acc ~email:t.email ~password:t.password () with
+  | Error (Accounts.Duplicate_email _) -> again [ ("email", "There's already an account for that email — sign in instead") ]
+  | Error e -> again [ ("email", Accounts.string_of_error e) ]
+  | Ok _ -> (
+    match Accounts.login_with_password acc (Accounts.By_email t.email) ~password:t.password with
+    | Ok (_, token) -> ignore (Accounts.set_login_cookie acc conn token); redirect "/account"
+    | Error _ -> redirect "/login")

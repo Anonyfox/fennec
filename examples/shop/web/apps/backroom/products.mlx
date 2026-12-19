@@ -1,0 +1,23 @@
+(* file products.mlx → /products. The catalog as the shopkeeper sees it. *)
+let () = Head.title "Products — Back room"
+
+let view =
+  let products = Product.all () |> List.sort (fun (a : Product.t) b -> compare a.name b.name) in
+  <>
+    <h1>Products</h1>
+    {match Desk.notice () with Some (_, msg) -> <p class="notice">{msg}</p> | None -> <></>}
+    <p><a class="btn" href="/products/new">New product</a></p>
+    <table class="board">
+      <thead><tr><th>Name</th><th>Category</th><th class="num">Price</th><th class="num">Stock</th><th>Featured</th></tr></thead>
+      <tbody>
+        {each products (fun (p : Product.t) ->
+           <tr key=p.slug>
+             <td><a href={"/products/" ^ p.slug}>{p.name}</a></td>
+             <td class="muted">{Product.category_label p.category}</td>
+             <td class="num">{Money.format p.price}</td>
+             <td class="num">{p.stock}</td>
+             <td>{if p.featured then "★" else ""}</td>
+           </tr>)}
+      </tbody>
+    </table>
+  </>

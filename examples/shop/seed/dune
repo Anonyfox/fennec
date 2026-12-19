@@ -1,0 +1,8 @@
+; seed/ — the demo catalog (catalog.ml) and its drawings (art/<slug>.svg, turned into product images
+; by the root dune's `gear` rule). Server-only: linked by server.ml, which seeds on first boot.
+(library
+ (name fsc_seed)
+ (wrapped false)
+ (modules catalog)
+ (libraries fsc_collections fennec.pulse.live.client)
+ (preprocess (pps fennec.fur.ppx)))

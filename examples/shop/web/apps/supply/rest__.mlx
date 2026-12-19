@@ -1,0 +1,8 @@
+(* the root catch-all: any unmatched URL is a real 404 *)
+let view =
+  let () = not_found () in
+  let () = Head.title "Lost in the dunes — Fennec Supply Co." in
+  <main class="wrap notfound">
+    <h1>Lost in the dunes</h1>
+    <p>There's nothing at this address. <a href="/">Back to the shop</a>.</p>
+  </main>

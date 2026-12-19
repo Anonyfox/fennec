@@ -1,0 +1,11 @@
+; Standalone FORM handlers — one .mlx each, mounted in server.ml with Paw.form. Server-rendered (each
+; defines [submit]), so route-gen builds no bundle for them. checkout.mlx places orders; its Sift model
+; sits beside it (checkout_form.ml).
+(include_subdirs unqualified)
+(library
+ (name fsc_handlers)
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift fennec-paw fsc_documents
+   fsc_components fsc_styles fsc_collections fsc_workflows fennec-hunt.unit)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec.fur.ppx -handler))
+ (flags (:standard -open Fur)))

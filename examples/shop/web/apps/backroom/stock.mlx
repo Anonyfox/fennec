@@ -1,0 +1,31 @@
+(* file stock.mlx → /stock. Every shelf, lowest first — anything under the low-stock line is flagged (the
+   same line the Monday digest email uses) — with a restock form per product. *)
+let () = Head.title "Stock — Back room"
+
+let view =
+  let csrf = Desk.csrf () in
+  let products = Product.all () |> List.sort (fun (a : Product.t) b -> compare (a.stock, a.name) (b.stock, b.name)) in
+  <>
+    <h1>Stock</h1>
+    {match Desk.notice () with Some (_, msg) -> <p class="notice">{msg}</p> | None -> <></>}
+    <p class="muted">{Printf.sprintf "%d running low (under %d). The low-stock digest goes out Mondays." (List.length (Shelf.low ())) Shelf.low_threshold}</p>
+    <table class="board" data_stock="">
+      <thead><tr><th>Product</th><th>Category</th><th class="num">On the shelf</th><th>Restock</th></tr></thead>
+      <tbody>
+        {each products (fun (p : Product.t) ->
+           <tr key=p.slug data_product=p.slug>
+             <td><a href={"/products/" ^ p.slug}>{p.name}</a></td>
+             <td class="muted">{Product.category_label p.category}</td>
+             <td class=(if p.stock < Shelf.low_threshold then "num low" else "num")>{p.stock}</td>
+             <td>
+               <form class="inline" method="post" action="/stock/restock">
+                 {csrf}
+                 <input type="hidden" name="slug" value=p.slug />
+                 <input type="number" name="n" min="1" max="500" value="10" aria_label="How many" />
+                 <button class="btn quiet" type="submit">Add</button>
+               </form>
+             </td>
+           </tr>)}
+      </tbody>
+    </table>
+  </>

@@ -1,0 +1,86 @@
+(* The back room's product editor — ONE form handler for both /products/new and /products/:slug (edit).
+   On GET an edit form is pre-filled from the stored product; after a failed POST it shows what was typed
+   plus the errors. [submit] creates or saves through the collection — Product's own codec validates
+   again on write, so the catalog can never hold a negative price or a blank name. *)
+type t = Product_fields.t = {
+  name : string; slug : string; tagline : string; description : string; price : string; category : string;
+  stock : int; featured : bool;
+}
+
+let codec = Product_fields.codec
+let template = Back_room.make
+let styles = Fsc_styles.css
+
+(* the product this URL edits (None on /products/new) *)
+let editing () = Option.bind (Option.bind (Paw.Conn.current ()) (fun c -> Paw.Conn.path_param c "slug")) (fun s ->
+  Product.find_one Product.([%q slug = s]))
+
+let view (f : Form.ctx) =
+  let existing = editing () in
+  let () = Head.title (match existing with Some p -> p.name ^ " — Back room" | None -> "New product — Back room") in
+  (* what an input shows: what was just typed, else the stored value, else nothing *)
+  let v name stored = match Form.value f name with "" -> stored | typed -> typed in
+  let stored g = match existing with Some p -> g p | None -> "" in
+  let input name label ?(kind = "text") stored_value =
+    <label class="field">
+      <span class="field-label">{label}</span>
+      <input name=name type=kind value=(v name stored_value) />
+      {Form.error f name}
+    </label>
+  in
+  let cat = v "category" (stored (fun p -> Product.category_slug p.category)) in
+  let featured =
+    match existing with
+    | _ when Form.value f "name" <> "" -> Form.value f "featured" <> ""
+    | Some p -> p.featured
+    | None -> false
+  in
+  <div class="office">
+    <nav class="side"><b>Back room</b><a href="/">Orders</a><a href="/stock">Stock</a><a href="/products">Products</a></nav>
+    <main class="desk">
+      <p><a href="/products">← Products</a></p>
+      <h1>{match existing with Some p -> p.name | None -> "New product"}</h1>
+      {Form.flash f}
+      <form class="form card" method="post" data_product_form="">
+        {Form.csrf f}
+        {input "name" "Name" (stored (fun p -> p.name))}
+        {input "slug" "Slug — the URL (/gear/…) and the image name" (stored (fun p -> p.slug))}
+        {input "tagline" "Tagline" (stored (fun p -> p.tagline))}
+        <label class="field">
+          <span class="field-label">Description</span>
+          <textarea name="description">{v "description" (stored (fun p -> p.description))}</textarea>
+          {Form.error f "description"}
+        </label>
+        {input "price" "Price in dollars (e.g. 48.00)" (stored (fun p -> Money.decimal p.price))}
+        <label class="field">
+          <span class="field-label">Category</span>
+          <select name="category">
+            {each Product.categories (fun c ->
+               let s = Product.category_slug c in
+               <option key=s value=s selected=(cat = s)>{Product.category_label c}</option>)}
+          </select>
+        </label>
+        {input "stock" "On the shelf" ~kind:"number" (stored (fun p -> string_of_int p.stock))}
+        <label class="field"><span><input type="checkbox" name="featured" value="true" checked=featured /> Featured on the front page</span></label>
+        <button class="btn" type="submit">{match existing with Some _ -> "Save" | None -> "Create"}</button>
+      </form>
+    </main>
+  </div>
+
+let submit _conn (t : t) =
+  match (Product_fields.cents_of_string t.price, Product.category_of_slug t.category) with
+  | None, _ -> again [ ("price", "Write the price in dollars and cents, like 48.00") ]
+  | _, None -> again [ ("category", "Pick a category") ]
+  | Some price, Some category -> (
+    let taken = Product.find_one Product.([%q slug = t.slug]) in
+    match editing () with
+    | Some p when taken <> None && t.slug <> p.slug -> again [ ("slug", "Another product already uses that slug") ]
+    | None when taken <> None -> again [ ("slug", "Another product already uses that slug") ]
+    | Some p ->
+      ignore (Product.save { p with name = t.name; slug = t.slug; tagline = t.tagline; description = t.description; price;
+                                    category; stock = t.stock; featured = t.featured });
+      redirect "/products?done=Saved"
+    | None ->
+      ignore (Product.create { Product.id = ""; name = t.name; slug = t.slug; tagline = t.tagline; description = t.description;
+                               price; category; stock = t.stock; featured = t.featured });
+      redirect "/products?done=Created")

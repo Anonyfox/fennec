@@ -1,0 +1,38 @@
+(* file orders/id_.mlx → /orders/:id. One order: what was bought, where it goes, and ONLY the moves its
+   state allows (Transitions.actions — the state machine is a match, so an illegal button never renders).
+   Each button POSTs to /orders/:id/move, which runs that move's workflow (and its email). *)
+
+let view =
+  match Order.find_one Order.([%q id = id]) with
+  | None -> let () = not_found () in <h1>No such order</h1>
+  | Some (o : Order.t) ->
+    let () = Head.title (o.number ^ " — Back room") in
+    let csrf = Desk.csrf () in
+    <>
+      <p><a href="/">← Orders</a></p>
+      <h1>{o.number ^ " "}<Status_pill status=o.status /></h1>
+      {match Desk.notice () with
+       | Some (bad, msg) -> <p class=(if bad then "notice bad" else "notice")>{msg}</p>
+       | None -> <></>}
+      <div class="card actions" data_actions="">
+        {match Transitions.actions o.status with
+         | [] -> <span class="muted">Nothing left to do — this order is closed.</span>
+         | acts ->
+           <>{each acts (fun a ->
+                <form key=(Transitions.action_slug a) method="post" action={"/orders/" ^ o.id ^ "/move"}>
+                  {csrf}
+                  <input type="hidden" name="action" value=(Transitions.action_slug a) />
+                  <button class=(if a = Transitions.Cancel then "btn danger" else "btn") type="submit">{Transitions.action_label a}</button>
+                </form>)}</>}
+      </div>
+      <div class="grid2">
+        <section class="card"><h2>Items</h2><Order_summary order=o /></section>
+        <section class="card">
+          <h2>Ship to</h2>
+          <p>{o.name}<br />{o.address}<br />{o.postcode ^ " " ^ o.city}<br />{o.country}</p>
+          <p class="muted">{o.email}{if o.user = "" then " · guest" else " · has an account"}</p>
+          {if o.tracking <> "" then <p>{"Tracking: " ^ o.tracking}</p> else <></>}
+          <p class="muted">{"Placed " ^ Desk.ago o.placed_at ^ " UTC"}</p>
+        </section>
+      </div>
+    </>

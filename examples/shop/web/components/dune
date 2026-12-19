@@ -1,0 +1,11 @@
+; The shop's components — pure functions of their props (a product, an order, a count), so each one
+; renders and tests on its own. They read no request and no database: the pages do that and hand the
+; values down, which keeps every component free to become an island later. Inline let%test per file.
+(include_subdirs unqualified)
+(library
+ (name fsc_components)
+ (wrapped false)
+ (libraries fennec.fur fennec.fur.html fsc_collections fennec-hunt.unit)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))

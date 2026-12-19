@@ -1,0 +1,18 @@
+(* The footer on every storefront page. *)
+[%%style {scss|
+.foot { background: var(--olive-deep); color: #c9cdb8; font-family: var(--font-ui); font-size: .9rem; margin-top: 2rem }
+.foot-in { max-width: var(--wrap); margin: 0 auto; padding: 2rem 1.25rem; display: flex; gap: 2rem; justify-content: space-between; flex-wrap: wrap }
+.foot b { font-family: var(--font-display); text-transform: uppercase; letter-spacing: .12em; color: #fff }
+.foot a { color: #e8dcc0 }
+|scss}]
+
+let make () =
+  <footer class="foot">
+    <div class="foot-in">
+      <div><b>Fennec Supply Co.</b><br />Outfitting desert expeditions since forever.</div>
+      <div>Free shipping from {Money.format Money.free_shipping_from} · <a href="/search">All gear</a> · <a href="/account">Your orders</a></div>
+    </div>
+  </footer>
+
+let%test "the footer states the free-shipping threshold" =
+  Fennec_hunt_unit.str_contains (Fur.to_html (make () ())) "$150.00"

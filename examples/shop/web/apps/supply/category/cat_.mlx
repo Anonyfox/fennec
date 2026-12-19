@@ -1,0 +1,19 @@
+(* file category/cat_.mlx → /category/:cat. Everything on one shelf, read with an indexed query. An
+   unknown category is a real 404. *)
+
+let view =
+  match Product.category_of_slug cat with
+  | None ->
+    let () = not_found () in
+    <main class="wrap notfound"><h1>No such shelf</h1><p><a href="/search">See all gear</a></p></main>
+  | Some c ->
+    let label = Product.category_label c in
+    let () = Head.title (label ^ " — Fennec Supply Co.") in
+    let () = Head.link ~rel:"canonical" (Here.site () ^ "/category/" ^ cat) in
+    let items = Product.where Product.([%q category = c]) |> List.sort (fun (a : Product.t) b -> compare a.price b.price) in
+    <main class="wrap">
+      <p class="eyebrow">Shelf</p>
+      <h1 class="page-title">{label}</h1>
+      <p class="lead">{string_of_int (List.length items) ^ " pieces, cheapest first. "}<a href={"/search?cat=" ^ cat}>Filter this shelf →</a></p>
+      <div class="grid">{each items (fun (p : Product.t) -> <Product_card key=p.slug product=p />)}</div>
+    </main>

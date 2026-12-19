@@ -1,0 +1,38 @@
+(* The front of the shop: a hero, the featured gear, and the categories. *)
+
+let () = Head.title "Fennec Supply Co. — desert expedition gear"
+let () = Head.description "Goggles, shovels, stoves and shelter for desert expeditions. Outfitting foxes since forever; free shipping from $150."
+let () = Head.link ~rel:"canonical" (Here.site () ^ "/")
+let () = Head.meta ~property:"og:title" "Fennec Supply Co."
+let () = Head.meta ~property:"og:type" "website"
+let () = Head.meta ~property:"og:image" (Here.site () ^ "/gear/dune-tarp-800.webp")
+
+let view =
+  let featured =
+    Product.where Product.([%q featured = true]) |> List.sort (fun (a : Product.t) b -> compare a.name b.name)
+  in
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <p class="eyebrow">Outfitting desert expeditions since forever</p>
+        <h1>Gear for the long walk across the sand</h1>
+        <p>Goggles that seal, stoves that light in a gale, shelter that stays put. Everything here has crossed a dune or two.</p>
+        <a class="button" href="/search">Browse all gear</a>
+      </div>
+    </section>
+    <div class="wrap">
+      <h2 class="section-title">Field favourites <a href="/search">See everything →</a></h2>
+      <div class="grid">
+        {each featured (fun (p : Product.t) -> <Product_card key=p.slug product=p />)}
+      </div>
+      <h2 class="section-title">Shop by need</h2>
+      <div class="tiles">
+        {each Product.categories (fun c ->
+           let n = Product.count Product.([%q category = c]) in
+           <a class="tile" key=(Product.category_slug c) href={"/category/" ^ Product.category_slug c}>
+             {Product.category_label c}
+             <small>{string_of_int n ^ (if n = 1 then " item" else " items")}</small>
+           </a>)}
+      </div>
+    </div>
+  </main>

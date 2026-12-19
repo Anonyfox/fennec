@@ -1,0 +1,31 @@
+(* A product in a grid: picture (two widths via srcset — the build makes both), name, tagline, price, and
+   an honest shelf note when stock is low or gone. *)
+[%%style {scss|
+.pcard { display: flex; flex-direction: column; text-decoration: none; color: inherit }
+.pcard-img { aspect-ratio: 1; width: 100%; object-fit: cover; background: var(--dune); border-radius: var(--radius); transition: transform .2s }
+.pcard:hover .pcard-img { transform: translateY(-3px) }
+.pcard-name { font-family: var(--font-display); text-transform: uppercase; letter-spacing: .05em; font-weight: 700; color: var(--night); margin: .7rem 0 .1rem; font-size: 1.05rem }
+.pcard-tag { color: var(--muted); font-style: italic; font-size: .92rem; margin: 0 }
+.pcard-foot { display: flex; justify-content: space-between; align-items: baseline; margin-top: .4rem; font-family: var(--font-ui) }
+.pcard-price { font-weight: 700; color: var(--night) }
+|scss}]
+
+let make ~(product : Product.t) () =
+  <a class="pcard" href={"/gear/" ^ product.slug} data_product=product.slug>
+    <img class="pcard-img" src=(Product.image product 400)
+         srcset=(Product.image product 400 ^ " 400w, " ^ Product.image product 800 ^ " 800w")
+         sizes="(max-width: 600px) 90vw, 280px" alt=product.name loading="lazy" width=400 height=400 />
+    <h3 class="pcard-name">{product.name}</h3>
+    <p class="pcard-tag">{product.tagline}</p>
+    <div class="pcard-foot">
+      <span class="pcard-price">{Money.format product.price}</span>
+      <Stock_note stock=product.stock />
+    </div>
+  </a>
+
+let%test "a card links to the product, prices it, and offers both image widths" =
+  let p = { Product.id = ""; slug = "sand-goggles"; name = "Sand Goggles"; tagline = "t"; description = "";
+            price = 4_800; category = Eyewear; stock = 2; featured = false } in
+  let html = Fur.to_html (make ~product:p () ()) in
+  Fennec_hunt_unit.str_contains html {|href="/gear/sand-goggles"|} && Fennec_hunt_unit.str_contains html "$48.00"
+  && Fennec_hunt_unit.str_contains html "sand-goggles-800.webp 800w" && Fennec_hunt_unit.str_contains html "Only 2 left"

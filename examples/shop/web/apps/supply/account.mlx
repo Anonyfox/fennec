@@ -1,0 +1,34 @@
+(* file account.mlx → /account. A signed-in buyer's orders, newest first — every order they placed while
+   signed in is stamped with their user id (Placement.place_order). A guest is sent to sign in. *)
+let () = Head.title "Your orders — Fennec Supply Co."
+let () = Head.meta ~name:"robots" "noindex"
+
+let view =
+  match Here.user_id () with
+  | None ->
+    <main class="wrap narrow">
+      <h1 class="page-title">Your orders</h1>
+      <p class="lead">Sign in to see the orders on your account. A guest order lives at the link in its email.</p>
+      <p><a class="button" href="/login">Sign in</a></p>
+    </main>
+  | Some uid ->
+    let orders = Order.where Order.([%q user = uid]) |> List.sort (fun (a : Order.t) b -> compare b.placed_at a.placed_at) in
+    <main class="wrap" data_account="">
+      <h1 class="page-title">Your orders</h1>
+      {if orders = [] then <p class="lead">Nothing yet — <a href="/">go find some gear</a>.</p>
+       else
+         <table class="cart-table">
+           <thead><tr><th>Order</th><th>Placed</th><th>Items</th><th>Status</th><th class="num">Total</th></tr></thead>
+           <tbody>
+             {each orders (fun (o : Order.t) ->
+                <tr key=o.id data_order=o.number>
+                  <td><a href={"/orders/" ^ o.id}>{o.number}</a></td>
+                  <td>{Here.day o.placed_at}</td>
+                  <td>{Order.item_count o}</td>
+                  <td><Status_pill status=o.status /></td>
+                  <td class="num">{Money.format o.total}</td>
+                </tr>)}
+           </tbody>
+         </table>}
+      <form method="post" action="/logout" class="signout">{Here.csrf ()}<button class="linkish" type="submit">Sign out</button></form>
+    </main>

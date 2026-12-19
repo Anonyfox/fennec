@@ -1,0 +1,69 @@
+(* file cart.mlx → /cart. The pack: every line priced fresh from the catalog, a quantity form per line
+   (plain POSTs — no JavaScript needed), the totals with the shipping rule, and the way to checkout. A
+   line asking for more than the shelf holds says so here, before the buyer finds out at checkout. *)
+
+let () = Head.title "Your pack — Fennec Supply Co."
+let () = Head.meta ~name:"robots" "noindex"
+
+let view =
+  let cart = Here.cart () and csrf = Here.csrf () in
+  <main class="wrap">
+    <h1 class="page-title">Your pack</h1>
+    {match cart.lines with
+     | [] ->
+       <div class="empty" data_cart="empty">
+         <p>Your pack is empty — the desert is not.</p>
+         <a class="button" href="/search">Find some gear</a>
+       </div>
+     | lines ->
+       <>
+         <table class="cart-table" data_cart="">
+           <thead><tr><th>Gear</th><th>Price</th><th>Qty</th><th class="num">Total</th></tr></thead>
+           <tbody>
+             {each lines (fun (l : Pack.line) ->
+                let p = l.product in
+                <tr key=p.slug data_line=p.slug>
+                  <td>
+                    <a class="cart-item" href={"/gear/" ^ p.slug}>
+                      <img src=(Product.image p 400) alt="" width=58 height=58 />
+                      <span>{p.name}</span>
+                    </a>
+                    {if l.short then
+                       <span class="short">{if p.stock = 0 then "Sold out — remove it to check out" else Printf.sprintf "Only %d left on the shelf" p.stock}</span>
+                     else <></>}
+                  </td>
+                  <td>{Money.format p.price}</td>
+                  <td>
+                    <form class="qty-form" method="post" action="/cart/set">
+                      {csrf}
+                      <input type="hidden" name="slug" value=p.slug />
+                      <input type="number" name="qty" min="0" max=(string_of_int Pack.max_qty) value=(string_of_int l.qty) aria_label="Quantity" />
+                      <button class="linkish" type="submit">Update</button>
+                    </form>
+                    <form class="qty-form" method="post" action="/cart/set">
+                      {csrf}
+                      <input type="hidden" name="slug" value=p.slug />
+                      <input type="hidden" name="qty" value="0" />
+                      <button class="linkish" type="submit">Remove</button>
+                    </form>
+                  </td>
+                  <td class="num">{Money.format l.total}</td>
+                </tr>)}
+           </tbody>
+         </table>
+         <div class="totals">
+           <div><span>Subtotal</span><span data_subtotal="">{Money.format cart.subtotal}</span></div>
+           <div><span>Shipping</span><span data_shipping="">{if cart.shipping = 0 then "free" else Money.format cart.shipping}</span></div>
+           {if cart.shipping > 0 then
+              <div class="hint"><span>{Money.format (Money.free_shipping_from - cart.subtotal) ^ " more ships free"}</span></div>
+            else <></>}
+           <div class="grand"><span>Total</span><span data_total="">{Money.format cart.total}</span></div>
+         </div>
+         <div class="cart-actions">
+           <a href="/search">← Keep shopping</a>
+           {if List.exists (fun (l : Pack.line) -> l.short) lines then
+              <button class="button" type="button" disabled=true>Fix your pack to check out</button>
+            else <a class="button" href="/checkout">Check out</a>}
+         </div>
+       </>}
+  </main>

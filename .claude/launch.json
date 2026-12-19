@@ -4,26 +4,65 @@
     {
       "name": "helloworld",
       "runtimeExecutable": "dune",
-      "runtimeArgs": ["exec", "examples/helloworld/server.exe"],
+      "runtimeArgs": [
+        "exec",
+        "examples/helloworld/server.exe"
+      ],
       "port": 8200
     },
     {
       "name": "site",
       "runtimeExecutable": "fennec",
-      "runtimeArgs": ["dev", "--agent", "--port", "9133", "--target", "@examples/site/dev", "_build/default/examples/site/server.bc"],
+      "runtimeArgs": [
+        "dev",
+        "--agent",
+        "--port",
+        "9133",
+        "--target",
+        "@examples/site/dev",
+        "_build/default/examples/site/server.bc"
+      ],
       "port": 9134
     },
     {
       "name": "brochure",
       "runtimeExecutable": "fennec",
-      "runtimeArgs": ["dev", "--agent", "--port", "9143", "--target", "@examples/brochure/dev", "_build/default/examples/brochure/server.bc"],
+      "runtimeArgs": [
+        "dev",
+        "--agent",
+        "--port",
+        "9143",
+        "--target",
+        "@examples/brochure/dev",
+        "_build/default/examples/brochure/server.bc"
+      ],
       "port": 9144
     },
     {
       "name": "chat",
       "runtimeExecutable": "fennec",
-      "runtimeArgs": ["dev", "--port", "9153", "--target", "@examples/chat/dev", "_build/default/examples/chat/server.bc"],
+      "runtimeArgs": [
+        "dev",
+        "--port",
+        "9153",
+        "--target",
+        "@examples/chat/dev",
+        "_build/default/examples/chat/server.bc"
+      ],
       "port": 9154
+    },
+    {
+      "name": "shop",
+      "runtimeExecutable": "fennec",
+      "runtimeArgs": [
+        "dev",
+        "--port",
+        "9163",
+        "--target",
+        "@examples/shop/dev",
+        "_build/default/examples/shop/server.bc"
+      ],
+      "port": 9164
     }
   ]
 }

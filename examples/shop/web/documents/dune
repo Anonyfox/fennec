@@ -1,0 +1,8 @@
+; Server-only document shells: default.mlx (the storefront) and back_room.mlx (the back office).
+(include_subdirs unqualified)
+(library
+ (name fsc_documents)
+ (wrapped false)
+ (libraries fennec.fur fennec.fur.html)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
