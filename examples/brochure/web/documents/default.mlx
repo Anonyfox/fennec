@@ -1,14 +1,13 @@
-(* Server-only document shell. The SSR driver fills the framework slots: (Doc.head) the resolved
-   head metadata (title/description set by each page), (Doc.styles) the inlined, scoped component
-   [%%style] blocks, (Doc.outlet) the server-rendered body, (Doc.data) the hydration seed the app
-   bundle reads on boot. One external sheet carries theme + app-level CSS; component styles ride
-   inline alongside their markup. No vendor.js line — this brochure drops no hand-written JS.
+(* Server-only document shell of a STATIC site. The SSR driver fills the framework slots: (Doc.head) the
+   resolved head metadata (title/description set by each page), (Doc.styles) the inlined, scoped
+   component [%%style] blocks, (Doc.outlet) the server-rendered body, (Doc.islands) the islands bundle +
+   its seed — emitted ONLY when the page rendered an island, so every other page ships zero JS. No #app
+   root, no app bundle. One external sheet carries theme + app-level CSS; component styles ride inline
+   alongside their markup. The /contact form handler uses this same shell.
 
    The favicon is a single SVG (crisp at every size, no build step). For the full raster set
    (ico + apple-touch + PWA 192/512 + manifest) run `fennec image favicon logo.png -o public`. *)
 
-(* The shared <head> as a fragment — the Static shell (the /contact form) reuses it via [Default.head],
-   so the two shells can never drift; only the <body> differs (hydration root + bundle vs. bare outlet). *)
 let head ctx =
   <>
     <meta charset="utf-8" />
@@ -24,8 +23,7 @@ let make ctx =
   <html lang="en">
     <head>{head ctx}</head>
     <body>
-      <div id="app">{Doc.outlet ctx}</div>
-      {Doc.data ctx}
-      <script src="/_apps/sandpaw/main.js" defer=true></script>
+      {Doc.outlet ctx}
+      {Doc.islands ctx}
     </body>
   </html>

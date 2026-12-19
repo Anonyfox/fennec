@@ -1162,9 +1162,13 @@ let route_gen_cmd =
       Term.(const go $ pos 0 "SRC_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC")
   in
   let app_bundles =
-    let go apps_dir out_dir rel_src = RG.emit_app_bundles apps_dir out_dir rel_src; 0 in
-    Cmd.v (Cmd.info "app-bundles" ~doc:"Emit the per-app jsoo bundle stanzas dune.inc.")
-      Term.(const go $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC")
+    let go apps_dir out_dir rel_src components_lib = RG.emit_app_bundles ?components_lib apps_dir out_dir rel_src; 0 in
+    let components_lib =
+      Arg.(value & opt (some string) None & info [ "components-lib" ] ~docv:"LIB"
+             ~doc:"The components' client-mirror library the islands bundle links (default app_components_client).")
+    in
+    Cmd.v (Cmd.info "app-bundles" ~doc:"Emit the per-app jsoo bundle stanzas (+ the islands bundle) dune.inc.")
+      Term.(const go $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC" $ components_lib)
   in
   let handler_bundles =
     let go dir out_dir client_lib = RG.emit_handler_bundles dir out_dir client_lib; 0 in

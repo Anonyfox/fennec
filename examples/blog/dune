@@ -100,9 +100,9 @@
  (subdir apps
   (subdir gen
    (rule
-    (deps (source_tree %{project_root}/examples/blog/web/apps))
+    (deps (source_tree %{project_root}/examples/blog/web/apps) (source_tree %{project_root}/examples/blog/web/components))
     (target dune.inc)
-    (action (run %{bin:fennec} route-gen app-bundles %{project_root}/examples/blog/web/apps . examples/blog/web))))
+    (action (run %{bin:fennec} route-gen app-bundles --components-lib paper_components_client %{project_root}/examples/blog/web/apps . examples/blog/web))))
   (subdir press_client
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/blog/web/apps/press/*.mlx))

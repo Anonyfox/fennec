@@ -1,6 +1,6 @@
-; Sandpaw Coffee — the brochure archetype example (see CONCEPT.md). One isomorphic web/ tree — an app
-; (SSR pages) + shared components + a document shell — rendered on the server and hydrated in the browser
-; for the one client island (the Blend Builder). A server-rendered contact form handler carries no JS.
+; Sandpaw Coffee — the brochure archetype example (see CONCEPT.md). A STATIC app: server-rendered pages
+; that ship no JS, except the islands bundle on a page that renders an island (the Blend Builder on /).
+; A server-rendered contact form handler shares the document shell.
 ;
 ; dune ignores _-prefixed dirs; re-include the generated dual-compile plumbing under _client.
 (dirs :standard _client)
@@ -96,9 +96,9 @@
  (subdir apps
   (subdir gen
    (rule
-    (deps (source_tree %{project_root}/examples/brochure/web/apps))
+    (deps (source_tree %{project_root}/examples/brochure/web/apps) (source_tree %{project_root}/examples/brochure/web/components))
     (target dune.inc)
-    (action (run %{bin:fennec} route-gen app-bundles %{project_root}/examples/brochure/web/apps . examples/brochure/web))))
+    (action (run %{bin:fennec} route-gen app-bundles --components-lib sandpaw_components_client %{project_root}/examples/brochure/web/apps . examples/brochure/web))))
   (subdir sandpaw_client
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/brochure/web/apps/sandpaw/*.mlx))

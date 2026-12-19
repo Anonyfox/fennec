@@ -18,6 +18,10 @@
 let read f = let ic = open_in_bin f in let s = really_input_string ic (in_channel_length ic) in close_in ic; s
 let write f s = let oc = open_out_bin f in output_string oc s; close_out oc
 let starts p s = String.length s >= String.length p && String.sub s 0 (String.length p) = p
+let find_substring s sub =
+  let n = String.length s and k = String.length sub in
+  let rec go i = if i + k > n then None else if String.sub s i k = sub then Some i else go (i + 1) in
+  go 0
 let is_alnum c = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
 
 type seg = Catch of string | Param of string | Lit of string
@@ -201,9 +205,67 @@ let emit_routes apps_dir out_dir =
    isolated), the private jsoo (executable), AND the CSS rule (compiles main.scss). No hand-written
    client/dune stanza per app; adding an app = drop a folder. [rel_src] is the project-relative
    path to the web/ dir, for the %{project_root}-anchored scss inputs the CSS rule needs. *)
-let emit_app_bundles apps_dir out_dir rel_src =
+(* ──── islands ──── a component declares itself an island with a top-level
+   [let island = Island.v __FILE__ …] / [Island.plain …] (see Fur.Island). The components lib is
+   (include_subdirs unqualified) + wrapped false, so a file's module is its capitalized basename. *)
+let island_bundle = "fennec_islands"
+
+let islands_of_sources (sources : (string * string) list) : string list =
+  let declares src =
+    String.split_on_char '\n' src
+    |> List.exists (fun l ->
+           (* column 0: a top-level binding, never a local [let island] inside a function *)
+           starts "let island" l && (find_substring l "Island.v " <> None || find_substring l "Island.plain " <> None))
+  in
+  sources
+  |> List.filter_map (fun (file, src) ->
+         if Filename.check_suffix file ".mlx" && declares src then Some (String.capitalize_ascii (Filename.chop_suffix (Filename.basename file) ".mlx")) else None)
+  |> List.sort_uniq compare
+
+let rec mlx_files dir =
+  if not (Sys.file_exists dir && Sys.is_directory dir) then []
+  else
+    Sys.readdir dir |> Array.to_list |> List.sort compare
+    |> List.concat_map (fun n ->
+           let f = Filename.concat dir n in
+           if Sys.is_directory f then mlx_files f else if Filename.check_suffix n ".mlx" then [ f ] else [])
+
+let%test "islands_of_sources: a top-level island declaration, by module name; nothing else" =
+  islands_of_sources
+    [ ("web/components/oracle.mlx", "type t = {deck : string list} [@@deriving model]\nlet island = Island.v __FILE__ codec make\n");
+      ("web/components/sub/blend_builder.mlx", "let make () = <p/>\nlet island = Fur.Island.plain __FILE__ make");
+      ("web/components/local.mlx", "let make () =\n  let island = Island.plain __FILE__ inner in\n  <p/>");
+      ("web/components/card.mlx", "(* mentions Island.v in a comment only *)\nlet make () = <p/>");
+      ("web/components/notes.ml", "let island = Island.v __FILE__ c m") ]
+  = [ "Blend_builder"; "Oracle" ]
+
+(* the islands bundle stanza: a boot hydrating every island, linking ONLY the components' client
+   mirror (no app, no router) — the bundle a static page loads when it has an island *)
+let islands_stanza ~components_lib mods =
+  Printf.sprintf
+    "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_islands.start [ %s ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fennec.fur.client)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
+    island_bundle island_bundle
+    (String.concat "; " (List.map (fun m -> "Fur.Island.pack " ^ m ^ ".island") mods))
+    island_bundle island_bundle components_lib
+
+(* A STATIC app — [let static = true] in its main.mlx (column 0) — is server-rendered pages whose
+   only JS is the islands bundle: its app bundle is never emitted, so it is never built (no jsoo link,
+   no client-mirror compile on any edit). Its CSS / vendor.js are emitted as for any app. *)
+let static_app main_src = List.exists (fun l -> starts "let static = true" l) (String.split_on_char '\n' main_src)
+
+let%test "static_app: only a top-level [let static = true]" =
+  static_app "let base = \"\"\nlet static = true\nlet template = Default.make"
+  && not (static_app "let base = \"\"\nlet template = Default.make")
+  && not (static_app "let f () =\n  let static = true in ()")
+
+let emit_app_bundles ?(components_lib = "app_components_client") apps_dir out_dir rel_src =
   let b = Buffer.create 2048 in
   Buffer.add_string b "; GENERATED — do not edit. One isolated jsoo bundle (+ css) per web/apps/<app>/.\n";
+  if List.mem island_bundle (app_dirs apps_dir) then
+    failwith (Printf.sprintf "route-gen: an app may not be named %S (the islands bundle's name)" island_bundle);
+  (match islands_of_sources (List.map (fun f -> (f, read f)) (mlx_files (Filename.concat (Filename.dirname apps_dir) "components"))) with
+   | [] -> ()
+   | mods -> Buffer.add_string b (islands_stanza ~components_lib mods));
   app_dirs apps_dir
   |> List.iter (fun n ->
          (* the bundle links the app's CLIENT MIRROR (<app>_app_client) — the SAME .mlx tree compiled
@@ -213,10 +275,12 @@ let emit_app_bundles apps_dir out_dir rel_src =
             server links the un-stripped <app>_app. *)
          let lib = mangle n ^ "_app_client" in
          let lib_mod = String.capitalize_ascii (mangle n) ^ "_app_client" in
-         Buffer.add_string b
-           (Printf.sprintf
-              "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_csr.start [ %s.Routes.mount ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fennec.fur.client fennec.pulse.live.client.browser)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
-              n n lib_mod n n lib);
+         let main = Filename.concat (Filename.concat apps_dir n) "main.mlx" in
+         if not (Sys.file_exists main && static_app (read main)) then
+           Buffer.add_string b
+             (Printf.sprintf
+                "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_csr.start [ %s.Routes.mount ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fennec.fur.client fennec.pulse.live.client.browser)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
+                n n lib_mod n n lib);
          (* The app's CSS entry is an ORDERING MANIFEST: main.css (pure CSS — @layer + @import a dropped
             theme, bundled by Lightning CSS) OR main.scss (the @use alternative — grass). Whichever the
             app ships. The dep glob covers BOTH .scss and .css recursively, so a dropped theme/override

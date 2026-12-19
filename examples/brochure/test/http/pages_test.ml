@@ -10,6 +10,22 @@ let%http "public pages render, carry SEO, and 404 correctly" = fun () ->
   check "GET /roasts renders the roasts page" (fun () ->
       get "/roasts" ~expect:[ status 200; is_html; body_contains "Our roasts"; body_contains "Dune Dust" ]);
 
+  (* a STATIC app: no page loads an app bundle; only the page with an island loads the islands bundle *)
+  check "the homepage SSRs its island inside a marker and loads ONLY the islands bundle" (fun () ->
+      get "/"
+        ~expect:
+          [ status 200;
+            body_contains {|<fennec-island data-island="blend_builder"|};
+            body_contains {|<script src="/_apps/fennec_islands/main.js" defer>|};
+            body_not_contains "/_apps/sandpaw/main.js";
+            body_not_contains {|id="app"|} ]);
+
+  check "a page without an island ships no JavaScript at all" (fun () ->
+      get "/roasts" ~expect:[ status 200; body_not_contains "<script"; body_not_contains "fennec-island" ]);
+
+  check "the islands bundle is served" (fun () ->
+      get "/_apps/fennec_islands/main.js" ~expect:[ status 200; body_contains "fennec-island" ]);
+
   check "the homepage carries its SEO metadata (title, OG, canonical link, JSON-LD)" (fun () ->
       get "/"
         ~expect:

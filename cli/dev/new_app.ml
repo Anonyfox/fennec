@@ -138,7 +138,7 @@ let root_dune =
  (subdir apps
   (subdir gen
    (rule
-    (deps (source_tree %{project_root}/web/apps))
+    (deps (source_tree %{project_root}/web/apps) (source_tree %{project_root}/web/components))
     (target dune.inc)
     (action (run %{bin:fennec} route-gen app-bundles %{project_root}/web/apps . web))))
   (subdir main_client

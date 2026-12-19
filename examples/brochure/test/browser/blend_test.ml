@@ -1,7 +1,8 @@
 (* The Blend Builder island in a REAL browser — the one interactive piece of the brochure. It proves the
-   whole isomorphic loop: the page SSRs the island at its initial state, THIS app's bundle hydrates it
-   (window.__fur_hydrated), and nudging a dial re-runs the pure [recommend] over the three signals so the
-   named blend recomputes live — no round-trip. The dials carry a [data-dial] marker for a stable selector. *)
+   whole islands loop: the static page SSRs the island at its initial state inside its marker, the islands
+   bundle (no app bundle exists) hydrates just that marker (window.__fur_hydrated), and nudging a dial
+   re-runs the pure [recommend] over the three signals so the named blend recomputes live — no round-trip.
+   The dials carry a [data-dial] marker for a stable selector. *)
 open Fennec_hunt.Live
 
 

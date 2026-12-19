@@ -39,16 +39,17 @@ it feel *lighter* than reaching for a generator, not heavier.
 
 ## How it works (the fennec shape)
 
-Axes: **SSR-only** rendering (+1 hydrated island) · **no database** · **no accounts** · forms only ·
+Axes: **static** app — SSR-only pages (+1 hydrated island) · **no database** · **no accounts** · forms only ·
 async = one outbox email.
 
 - One `Paw.Endpoint` with the standard middleware trio (`Normalize_path`, `Logger`,
   `Security_headers`) and `Fennec.static` for assets.
-- Pages are `.mlx` components rendered to static HTML by the SSR handler; the Blend Builder is the one
-  component with client-side signals. One small app bundle hydrates every page (so the island comes
-  alive on `/`) — a deliberate tradeoff: one uniform isomorphic architecture, no per-page JS knob. The
-  static pages carry a few unused KB of JS, which is fine. (The contact form is the exception — it's a
-  standalone handler, so it ships zero JS.)
+- A **static** app (`let static = true` in `web/apps/sandpaw/main.mlx`): pages are `.mlx` components
+  rendered to plain HTML, no app bundle exists (none is built), and the document shell has no `#app`
+  root — just `{Doc.outlet ctx}{Doc.islands ctx}`. The Blend Builder is the one component with
+  client-side signals; it declares itself an island (`let island = Island.plain __FILE__ make`) and `/`
+  embeds it with `{Island.render Blend_builder.island ()}`. So `/` loads ONLY the islands bundle, which
+  hydrates just that marker, and every other page — `/roasts`, `/contact`, the 404 — ships zero JS.
 - The contact form is a **handler** (`web/handlers/contact.mlx`: view + typed `submit` via a Sift
   codec) — the server-rendered form story, no SPA machinery.
 - `Mail.send` for the notification; in dev it lands in the captured dev mailbox (`MAIL_URL` unset →
@@ -81,12 +82,12 @@ examples/brochure/
   session paw, and a post/redirect/get "thanks" state so refresh never re-submits. (A public production
   form would add a honeypot + a per-IP `Rate_limit` on POST; kept out of the minimal archetype.)
 - **Cache posture**: static assets far-future (prod) via the built-in content-aware caching; pages
-  ETag'd for cheap 304s. Every app page carries the one small app bundle (the accepted tradeoff, above);
-  the standalone contact handler ships none.
+  ETag'd for cheap 304s. Only `/` loads JS (the islands bundle, for its one island); no other page does.
 - **The 404**: a branded not-found page via `Status_pages` / `~on_error` — small, but it's the first
   thing a reviewer clicks.
 - **Testing**: `let%http` — every page 200 + key strings, a real 404, form validation errors render
   inline, CSRF rejects a token-less POST, a valid POST redirects + flashes, security headers present.
+  `/` carries the island marker + the islands bundle and no app bundle; `/roasts` contains no `<script>`.
   `let%browser` — the Blend Builder hydrates and reacts. No system cut needed.
 - **Done when**: `fennec dev` boots it with zero config, `fennec test all` is green, images are sized,
   and the whole server.ml fits on one screen.

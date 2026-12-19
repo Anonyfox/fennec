@@ -805,13 +805,51 @@ let ( -= ) s n = update s (fun x -> x - n)
 
 (* ---- Doc: document-shell slots, so a template places (Doc.head ctx) etc. instead
    of threading raw head/data/body/script strings by hand. The SSR driver fills ctx. *)
+(* ---- Islands: partial hydration for server-rendered pages. A page of a STATIC app (its document
+   loads no app bundle) is plain HTML; only the islands on it hydrate — each on its own, from its own
+   props. An island is a component that declares itself ([let island = Island.v __FILE__ codec view]);
+   a page embeds it with [Island.render]. The server emits a <fennec-island> marker carrying the
+   name + the props JSON (through the props model's own Sift codec — wire shape = model shape) around
+   the SSR'd view, and notes that this render used an island; the islands bundle (generated from
+   every island in web/components) hydrates each marker in place. A page with no island ships no JS. *)
+module Island = struct
+  type 'p t = { name : string; codec : 'p Sift.t; view : 'p -> vnode }
+  type packed = Packed : 'p t -> packed
+
+  (* [make] is the component's own [make (p : props) ()] (setup → render thunk); the island
+     instantiates it exactly as JSX does — [comp ~cid (fun () -> make p ())] — so it is a real
+     component instance with its own reactive scope, on the server and in the browser alike *)
+  let v file codec make =
+    let name = Filename.remove_extension (Filename.basename file) in
+    { name; codec; view = (fun p -> comp ~cid:("island:" ^ name) (fun () -> make p ())) }
+  let plain file make = v file Sift.unit (fun () () -> make ())
+  let name t = t.name
+  let pack t = Packed t
+  let bundle = "/_apps/fennec_islands/main.js"  (* staged with the app bundles; see route-gen *)
+
+  (* per render: did any island render? (fiber-local on the server, like the Head registry) *)
+  let used () = match Platform.slot_get "islands" with Some o -> (Obj.obj o : bool) | None -> false
+
+  let view t = t.view
+  let decode t json = Sift.decode_json t.codec json
+
+  let render t p =
+    Platform.slot_set "islands" (Obj.repr true);
+    h "fennec-island"
+      [ attr "data-island" t.name; attr "data-props" (Sift.encode_json t.codec p); attr "style" "display:contents" ]
+      [ t.view p ]
+end
+
 module Doc = struct
-  type ctx = { head : string; data : string; body : string; styles : string; client_js : string }
+  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; islands : bool }
   let head c = raw c.head                                   (* resolved <head> metadata *)
   let styles c = raw c.styles                               (* collected CSS *)
   let data c = raw (Printf.sprintf "<script>%s</script>" c.data)  (* fast-render seed only *)
   let outlet c = raw c.body                                 (* the SSR'd app body *)
   let scripts c = raw (Printf.sprintf "<script>%s</script><script>%s</script>" c.data c.client_js)
+  let islands c =
+    if c.islands then raw (Printf.sprintf "<script>%s</script><script src=\"%s\" defer></script>" c.data Island.bundle)
+    else raw ""
 end
 
 (* ---- a mounted app: base + its shell (root) + its router + its document shell.
@@ -1862,3 +1900,25 @@ let%test "Router: the not-found tail and a matched catch-all tail share one shap
         (Router.param_or "*" "?", Router.rendered_not_found r))
   in
   tail_at "/docs/a/b" = ("a/b", false) && tail_at "/nope/x" = ("nope/x", true)
+
+(* islands: the server half — the marker, its props, the per-render flag, the document slot *)
+let%test "Island.render: the SSR'd view inside a marker carrying the name + the props JSON" =
+  let island_ = Island.v "web/components/greeter.mlx" Sift.string (fun who () () -> h "b" [] [ text ("hi " ^ who) ]) in
+  let html = Platform.with_data_context (fun () -> to_html (Island.render island_ "ana")) in
+  Fennec_hunt_unit.str_contains html {|<fennec-island data-island="greeter" data-props="&quot;ana&quot;"|}
+  && Fennec_hunt_unit.str_contains html "<b>hi ana</b></fennec-island>"
+
+let%test "Island: the props round-trip through the codec (what the browser decodes)" =
+  let island_ = Island.v "web/components/greeter.mlx" Sift.string (fun _ () () -> text "") in
+  Island.decode island_ (Sift.encode_json Sift.string "bo") = Ok "bo" && Island.name island_ = "greeter"
+
+let%test "Island.used is per render: set by a render, fresh in the next context" =
+  let island_ = Island.plain "x.mlx" (fun () () -> text "") in
+  let used_after_render = Platform.with_data_context (fun () -> ignore (to_html (Island.render island_ ())); Island.used ()) in
+  let fresh = Platform.with_data_context (fun () -> Island.used ()) in
+  used_after_render && not fresh
+
+let%test "Doc.islands: nothing without an island; the seed + the islands bundle with one" =
+  let ctx islands = { Doc.head = ""; data = "SEED"; body = ""; styles = ""; client_js = ""; islands } in
+  to_html (Doc.islands (ctx false)) = ""
+  && to_html (Doc.islands (ctx true)) = {|<script>SEED</script><script src="/_apps/fennec_islands/main.js" defer></script>|}

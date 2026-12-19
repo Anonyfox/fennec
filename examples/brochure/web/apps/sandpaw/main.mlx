@@ -2,3 +2,7 @@
    shell wraps its pages. route-gen reads this to generate the app's router + typed paths. *)
 let base = ""
 let template = Default.make
+
+(* a STATIC app: its pages are server-rendered HTML with no app bundle (none is even built); the only
+   JS a page loads is the islands bundle, and only when it renders an island (the Blend Builder on /) *)
+let static = true

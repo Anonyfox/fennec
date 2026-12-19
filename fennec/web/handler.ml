@@ -28,7 +28,7 @@ let default_template (ctx : Fur.Doc.ctx) : Fur.vnode =
    document shell (default: {!default_template}). *)
 let html ?(status = 200) ?(styles = "") ?(head = "") ?(template = default_template) (conn : Conn.t) (view : Fur.vnode) : Conn.t =
   let body = Fur.to_html view in
-  let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = "" } in
+  let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = ""; islands = Fur.Island.used () } in
   Conn.html ~status conn (Fur.document (template ctx))
 
 (* answer a vnode FRAGMENT (no document shell) — partials / progressive swaps *)

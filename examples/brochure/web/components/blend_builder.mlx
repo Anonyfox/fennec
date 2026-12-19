@@ -1,6 +1,7 @@
-(* The Blend Builder — the ONE client island. Everything else on the page is static HTML; this component
-   holds three signals (body / acidity / roast, each 1–5) and reactively names a blend from them. It works
-   because the page hydrates: the SSR renders the initial state, then the app bundle brings it to life.
+(* The Blend Builder — the ONE client island. Everything else on the site is static HTML that ships no
+   JS; this component holds three signals (body / acidity / roast, each 1–5) and reactively names a blend
+   from them. It declares itself an island ([let island] below): the SSR renders its initial state inside a
+   hydration marker, and only the islands bundle — not an app bundle — brings it to life on the page.
    Zero backend — pure whimsy. Signals read/write with the OCaml-native [!]/[:=] here ([!s], [s := …]) —
    the counter-style dials clamp to 1–5 and avoid any event-value plumbing; [recommend] reads the three
    signals in the render (via [!]), so the named blend re-computes on every click. *)
@@ -59,6 +60,9 @@ let make () =
     {dial "Roast" roast}
     <p class="blend-result">{recommend ~body:(!body) ~acidity:(!acidity) ~roast:(!roast)}</p>
   </section>
+
+(* no props: the dials start at 3 on the server and in the browser alike *)
+let island = Island.plain __FILE__ make
 
 let%test "a bold, dark blend is Dune Dust" =
   recommend ~body:5 ~acidity:2 ~roast:5 = "Dune Dust — dark, bold, and unafraid."

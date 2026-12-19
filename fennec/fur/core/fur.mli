@@ -653,9 +653,67 @@ val not_found : unit -> unit
 
 (** SSR document shell composition: takes a context record (collected by {!Head}, {!Data},
     and the app render) and emits the structural vnodes for a full HTML document. *)
+(** {1 Islands}
+
+    Partial hydration for server-rendered pages. A {b static} app's document loads no app bundle, so
+    its pages are plain HTML; only the {e islands} on a page hydrate, each on its own from its own
+    props. A page with no island ships no JavaScript at all.
+
+    {[
+      (* web/components/oracle.mlx — any component becomes an island by declaring it *)
+      type t = { deck : string list } [@@deriving model]
+      let make (p : t) () = let picked = signal "" in <form>…</form>
+      let island = Island.v __FILE__ codec make
+
+      (* web/components/blend_builder.mlx — no props *)
+      let make () = …
+      let island = Island.plain __FILE__ make
+
+      (* any page *)
+      {Island.render Oracle.island { deck }}
+
+      (* the static app's document: no app bundle; the islands bundle only when the page used one *)
+      <body>{Doc.outlet ctx}{Doc.islands ctx}</body>
+    ]}
+
+    The server wraps the view in a [<fennec-island>] marker (name + props JSON through the props
+    model's Sift codec, [display:contents]); [fennec] generates ONE islands bundle from every island
+    in [web/components] and serves it at {!Island.bundle}. In a regular (SPA) app the marker is just an
+    element the whole-page hydration walks through — an island works in both. *)
+module Island : sig
+  (** An island over props ['p]: its name (from its file), the props codec, the view. *)
+  type 'p t
+
+  (** An island with its props type hidden — what the islands bundle registers. *)
+  type packed = Packed : 'p t -> packed
+
+  (** [v __FILE__ codec make] — declare the component (its [make (p : props) ()]) an island; the
+      name is the file's basename, so it is unique per component and matches on both sides. *)
+  val v : string -> 'p Sift.t -> ('p -> unit -> unit -> vnode) -> 'p t
+
+  (** [plain __FILE__ make] — an island with no props (its [make ()]). *)
+  val plain : string -> (unit -> unit -> vnode) -> unit t
+
+  val name : 'p t -> string
+  val pack : 'p t -> packed
+
+  (** [render island props] — the SSR'd view inside its hydration marker. *)
+  val render : 'p t -> 'p -> vnode
+
+  (** Did the current render use an island? (per request on the server) *)
+  val used : unit -> bool
+
+  (** Where the islands bundle is served: ["/_apps/fennec_islands/main.js"]. *)
+  val bundle : string
+
+  (**/**)
+  val view : 'p t -> 'p -> vnode
+  val decode : 'p t -> string -> ('p, Sift.error list) result
+end
+
 module Doc : sig
-  (** The collected SSR context for one render pass. *)
-  type ctx = { head : string; data : string; body : string; styles : string; client_js : string }
+  (** The collected SSR context for one render pass. [islands]: the page rendered at least one island. *)
+  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; islands : bool }
 
   (** Emit the [<head>] vnode from the context's pre-rendered head string. *)
   val head : ctx -> vnode
@@ -671,6 +729,11 @@ module Doc : sig
 
   (** Emit both the fast-render seed and the client bundle [<script>] tags. *)
   val scripts : ctx -> vnode
+
+  (** A STATIC app's script slot: the seed + the islands bundle when the page rendered an island,
+      NOTHING otherwise (a page without islands ships no JavaScript). Never in a SPA document — its
+      whole-page hydration already covers the islands. *)
+  val islands : ctx -> vnode
 end
 
 (** {1 Mount} *)
