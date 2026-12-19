@@ -112,6 +112,10 @@ val find_p :
     through it so day-to-day code threads no [client]. Raises if [connect] hasn't run. *)
 val default : unit -> t
 
+(** The page connection if {!connect} has run — for a library that should ride the page's one socket
+    when there is one (the Accounts client does) rather than open its own. *)
+val default_opt : unit -> t option
+
 (** Bind a collection once, then query with NO [client]/[collection] threading — Meteor's
     [Tasks.find(...)]. Reads only (writes go through methods, by decree); reactive (Fur signals over
     the live cache — live in the browser, SSR-seeded server-side):

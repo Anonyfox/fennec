@@ -79,7 +79,8 @@ val of_ddp : ?token_key:string option -> Ddp_client.t -> t
     value is harmless; a different client replaces the default for tests or deliberate reconnects. *)
 val set_default : t -> unit
 
-(** The process/page default Accounts client. It connects to the default DDP endpoint on first use,
+(** The process/page default Accounts client. On first use it rides the page connection
+    ([Pulse.connect], whatever its path) if one is open, else connects to the default DDP endpoint;
     refreshes ["currentUser"], and thereafter behaves like Meteor's global Accounts state. *)
 val default : unit -> t
 

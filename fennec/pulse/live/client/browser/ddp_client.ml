@@ -386,6 +386,7 @@ let install_raf_scheduler () =
    ambient default that the per-model [Collection] views read through (no [client] threading) *)
 let _default : t option ref = ref None
 let default () = match !_default with Some t -> t | None -> failwith "Ddp_client: call connect before querying"
+let default_opt () = !_default
 
 let connect ?(path = "/websocket") ?persist ?chrome () : t =
   install_raf_scheduler ();

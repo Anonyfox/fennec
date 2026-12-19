@@ -24,6 +24,7 @@ let seed_key name params = "ddp:" ^ Subkey.key name params
    Collection views read through it exactly as the browser does, so component source is identical *)
 let _default : t option ref = ref None
 let default () = match !_default with Some t -> t | None -> failwith "Ddp_client: call connect before querying"
+let default_opt () = !_default
 
 let connect ?path ?persist ?chrome () =
   ignore (path, persist, chrome);

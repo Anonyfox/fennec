@@ -334,7 +334,9 @@ let default () =
   match !default_client with
   | Some t -> t
   | None ->
-    let t = connect () in
+    (* ride the page's one connection when [Pulse.connect] already opened it (whatever its path) —
+       one socket per page, as in Meteor; only a page with no connection yet gets a fresh default *)
+    let t = match Ddp_client.default_opt () with Some ddp -> of_ddp ddp | None -> connect () in
     default_client := Some t;
     t
 
