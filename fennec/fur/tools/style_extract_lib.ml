@@ -43,29 +43,98 @@ let selector_bounds selectors =
       | _ -> scan start pseudo depth quote (i+1) acc
   in scan 0 None 0 None 0 []
 
-(* suffix every selector with [data-fur="<scope>"] so a component's rules only hit its
-   own elements. Flat rules only (no scss nesting) — matches the inline-styles contract. *)
-let scope_css scope css =
-  String.split_on_char '}' css
-  |> List.filter_map (fun rule ->
-         match String.index_opt rule '{' with
-         | None -> None
-         | Some k ->
-           let sel = String.trim (String.sub rule 0 k) in
-           if sel = "" then None
-           else
-             let decls = String.trim (String.sub rule (k + 1) (String.length rule - k - 1)) in
-             let sels =
-               selector_bounds sel
-               |> List.map (fun (selector, pseudo) ->
-                    let stamp = Printf.sprintf "[data-fur=\"%s\"]" scope in
-                    match pseudo with
-                    | None -> String.trim selector ^ stamp
-                    | Some i -> String.trim (String.sub selector 0 i ^ stamp ^
-                          String.sub selector i (String.length selector - i)))
-               |> String.concat ", "
-             in
-             Some (Printf.sprintf "%s { %s }" sels decls))
+(* drop /* comments */ (outside strings) — a comment holding a brace must not unbalance the parse *)
+let strip_comments css =
+  let n = String.length css and b = Buffer.create (String.length css) in
+  let rec go i quote =
+    if i >= n then ()
+    else
+      match (css.[i], quote) with
+      | '\\', _ when i + 1 < n -> Buffer.add_char b css.[i]; Buffer.add_char b css.[i + 1]; go (i + 2) quote
+      | c, Some q -> Buffer.add_char b c; go (i + 1) (if c = q then None else quote)
+      | ('"' | '\'') as c, None -> Buffer.add_char b c; go (i + 1) (Some c)
+      | '/', None when i + 1 < n && css.[i + 1] = '*' -> (
+        match find css "*/" (i + 2) with -1 -> () | j -> go (j + 2) None)
+      | c, None -> Buffer.add_char b c; go (i + 1) None
+  in
+  go 0 None;
+  Buffer.contents b
+
+(* the top-level blocks of a stylesheet: [(prelude, Some body)] for [prelude { body }] — braces matched,
+   so an at-rule's body keeps its own nested rules — and [(statement, None)] for a bodiless [@x …;] *)
+let blocks css =
+  let n = String.length css in
+  (* the next [stops] char at bracket depth 0, outside strings *)
+  let rec scan i quote depth stops =
+    if i >= n then None
+    else
+      match (css.[i], quote) with
+      | '\\', _ -> scan (i + 2) quote depth stops
+      | c, Some q -> scan (i + 1) (if c = q then None else quote) depth stops
+      | ('"' | '\''), None -> scan (i + 1) (Some css.[i]) depth stops
+      | ('(' | '['), None -> scan (i + 1) None (depth + 1) stops
+      | (')' | ']'), None -> scan (i + 1) None (max 0 (depth - 1)) stops
+      | c, None when depth = 0 && List.mem c stops -> Some (i, c)
+      | _ -> scan (i + 1) None depth stops
+  in
+  let rec close i quote depth =
+    if i >= n then n
+    else
+      match (css.[i], quote) with
+      | '\\', _ -> close (i + 2) quote depth
+      | c, Some q -> close (i + 1) (if c = q then None else quote) depth
+      | ('"' | '\''), None -> close (i + 1) (Some css.[i]) depth
+      | '{', None -> close (i + 1) None (depth + 1)
+      | '}', None -> if depth = 0 then i else close (i + 1) None (depth - 1)
+      | _ -> close (i + 1) None depth
+  in
+  let rec go i acc =
+    match scan i None 0 [ '{'; ';'; '}' ] with
+    | None -> List.rev acc
+    | Some (j, ';') -> go (j + 1) ((String.trim (String.sub css i (j - i + 1)), None) :: acc)
+    | Some (j, '}') -> go (j + 1) acc (* a stray closer: skip it *)
+    | Some (j, _) ->
+      let k = close (j + 1) None 0 in
+      let body = String.sub css (j + 1) (max 0 (k - j - 1)) in
+      go (k + 1) ((String.trim (String.sub css i (j - i)), Some body) :: acc)
+  in
+  go 0 []
+
+(* the at-rule's name, lowercased: ["@media (x)"] → ["media"] *)
+let at_name prelude =
+  let n = String.length prelude in
+  let rec stop i = if i < n && (match prelude.[i] with 'a' .. 'z' | 'A' .. 'Z' | '-' -> true | _ -> false) then stop (i + 1) else i in
+  String.lowercase_ascii (String.sub prelude 1 (stop 1 - 1))
+
+(* at-rules whose body is more RULES (scoped recursively) — every other block at-rule (@keyframes,
+   @font-face, @page, @property …) holds keyframes/descriptors, not selectors, and passes through as is *)
+let conditional = [ "media"; "supports"; "container"; "layer"; "scope"; "starting-style" ]
+
+(* suffix every selector with [data-fur="<scope>"] so a component's rules only hit its own elements.
+   Flat rules (no scss nesting) — matches the inline-styles contract — inside any depth of conditional
+   at-rules ([@media], [@supports], [@container] …), whose own prelude is never stamped. *)
+let rec scope_css scope css =
+  blocks (strip_comments css)
+  |> List.filter_map (fun (prelude, body) ->
+         match body with
+         | None -> if prelude = "" then None else Some prelude
+         | Some _ when prelude = "" -> None
+         | Some body when prelude.[0] = '@' ->
+           if List.mem (at_name prelude) conditional then Some (Printf.sprintf "%s {\n%s\n}" prelude (scope_css scope body))
+           else Some (Printf.sprintf "%s { %s }" prelude (String.trim body))
+         | Some body ->
+           let decls = String.trim body in
+           let sels =
+             selector_bounds prelude
+             |> List.map (fun (selector, pseudo) ->
+                  let stamp = Printf.sprintf "[data-fur=\"%s\"]" scope in
+                  match pseudo with
+                  | None -> String.trim selector ^ stamp
+                  | Some i -> String.trim (String.sub selector 0 i ^ stamp ^
+                        String.sub selector i (String.length selector - i)))
+             |> String.concat ", "
+           in
+           Some (Printf.sprintf "%s { %s }" sels decls))
   |> String.concat "\n"
 
 (* A selector the runtime inliner can key on without a CSS engine: a single class [.foo] -> ["foo"], or a
@@ -88,14 +157,14 @@ let simple_key sel =
 
 (* the flat (scope, key, decls) rules for the SIMPLE selectors in one component's raw [%%style] css *)
 let inline_rules scope css =
-  String.split_on_char '}' css
-  |> List.concat_map (fun rule ->
-         match String.index_opt rule '{' with
+  blocks (strip_comments css)
+  |> List.concat_map (fun (sel, body) ->
+         match body with
          | None -> []
-         | Some k ->
-           let sel = String.sub rule 0 k in
-           let decls = String.trim (String.sub rule (k + 1) (String.length rule - k - 1)) in
-           if String.trim sel = "" || decls = "" then []
+         | Some _ when String.trim sel = "" || sel.[0] = '@' -> [] (* an email client honours no @media *)
+         | Some body ->
+           let decls = String.trim body in
+           if decls = "" then []
            else
              selector_bounds sel
              |> List.filter_map (fun (s, _) ->
@@ -206,3 +275,17 @@ let%test "scope_css: stamp before ::pseudo-element; nested commas stay in their 
 
 let%test "inline_rules: a complex :is() subject is skipped, a plain class is inlined" =
   inline_rules "x" ":is(.a,.b,.c), .plain { color:red }" = [ ("x", "plain", "color:red") ]
+
+(* a conditional at-rule keeps its prelude unstamped and scopes the rules inside it — and, the bug this
+   pins, every rule AFTER it survives (the old flat splitter stamped the @media prelude and lost a brace,
+   so the browser dropped the rest of the sheet) *)
+let%test "scope_css: @media scopes the rules inside it and the rules after it survive" =
+  scope_css "x" ".a { color: red }\n@media (max-width: 640px) { .b { display: none } .c, .d { gap: 1px } }\n.e { top: 0 }"
+  = ".a[data-fur=\"x\"] { color: red }\n@media (max-width: 640px) {\n.b[data-fur=\"x\"] { display: none }\n.c[data-fur=\"x\"], .d[data-fur=\"x\"] { gap: 1px }\n}\n.e[data-fur=\"x\"] { top: 0 }"
+
+let%test "scope_css: @keyframes passes through untouched; comments never unbalance the parse" =
+  scope_css "x" "/* a { brace */ @keyframes spin { from { rotate: 0 } to { rotate: 1turn } } .s { animation: spin 1s }"
+  = "@keyframes spin { from { rotate: 0 } to { rotate: 1turn } }\n.s[data-fur=\"x\"] { animation: spin 1s }"
+
+let%test "inline_rules: rules inside @media never reach the email inliner" =
+  inline_rules "x" ".a { color: red } @media print { .b { color: blue } }" = [ ("x", "a", "color: red") ]
