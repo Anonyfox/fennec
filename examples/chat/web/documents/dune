@@ -1,0 +1,9 @@
+; Server-only document shells. (include_subdirs unqualified) folds the tree into one lib, flat namespace.
+; The -data-client client mirror is generated into _client/documents; you only ever touch THIS tree.
+(include_subdirs unqualified)
+(library
+ (name yip_documents)
+ (wrapped false)
+ (libraries fennec.fur fennec.fur.html)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))

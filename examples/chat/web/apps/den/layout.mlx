@@ -1,0 +1,7 @@
+(* The app SHELL — wraps every routed page. [outlet ()] is where the matched page renders; put any
+   chrome you want on every page (a nav, a footer) around it here. route-gen mounts the router with
+   [root = Layout.make], so this file is required. *)
+let view =
+  <div id="app-root">
+    {outlet ()}
+  </div>

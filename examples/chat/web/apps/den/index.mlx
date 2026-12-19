@@ -1,0 +1,4 @@
+let () = Head.title "Yipchat"
+let () = Head.description "Every den gets a room — live chat on Fennec."
+
+let view = <Chat />

@@ -1,0 +1,2 @@
+(* The app's shared UI state — which den is open. Any component reads and writes it. *)
+let room = signal "oasis"

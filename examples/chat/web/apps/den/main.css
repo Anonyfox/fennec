@@ -1,0 +1,21 @@
+/* The app stylesheet is an ordering MANIFEST. @layer declares the cascade; @import drops the theme
+   into its layer; @layer app holds page-level structure (component look lives in each .mlx [%%style]).
+   Lightning CSS bundles this flat. Component styles are unlayered, so: theme < app < component. */
+@layer theme, app;
+
+@import url("styles/theme.css") layer(theme);
+
+@layer app {
+  .page {
+    max-width: 48rem;
+    margin: 0 auto;
+    padding: 2.5rem 1.25rem;
+  }
+  .notfound {
+    text-align: center;
+  }
+  .notfound h1 {
+    font-family: var(--font-display);
+    color: var(--brand);
+  }
+}

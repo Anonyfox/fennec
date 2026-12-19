@@ -1,0 +1,40 @@
+(* Sign in or create an account — a handle + a password, over the live socket (Meteor's
+   loginWithPassword / createUser). The result signal is read in the render, so a refusal shows
+   itself; success flips [current_user] and the app replaces this form. *)
+module Accounts = Fennec_accounts_client
+
+[%%style {scss|
+.join { max-width: 22rem; margin: 12vh auto; padding: 2rem; border-radius: 14px; background: var(--card, #fff8ef); box-shadow: 0 10px 40px #0001 }
+.join h1 { margin: 0 0 .3rem; font-size: 1.8rem }
+.join p.lede { margin: 0 0 1.4rem; color: #6b5a48 }
+.join input { display: block; width: 100%; box-sizing: border-box; margin: 0 0 .7rem; padding: .6rem .75rem; border: 1px solid #e2d3c0; border-radius: 8px; font: inherit }
+.join .actions { display: flex; gap: .6rem }
+.join button { flex: 1; padding: .6rem; border-radius: 8px; border: 1px solid #c8662a; font: inherit; cursor: pointer }
+.join button.primary { background: #c8662a; color: #fff }
+.join button.secondary { background: transparent; color: #c8662a }
+.join .error { color: #b3261e; margin: .8rem 0 0 }
+|scss}]
+
+let make () =
+  let handle = signal "" and password = signal "" in
+  let outcome = signal None in
+  let sign_in () = outcome := Some (Accounts.login_with_password (Accounts.default ()) (Accounts.By_username (String.trim !handle)) ~password:!password) in
+  let sign_up () = outcome := Some (Accounts.create_user (Accounts.default ()) ~username:(String.trim !handle) ~password:!password ()) in
+  <section class="join">
+    <h1>"Yipchat"</h1>
+    <p class="lede">"Every den gets a room. Pick a handle and come in."</p>
+    <input placeholder="handle" value=(!handle) onInput=(handle := target_value ()) />
+    <input type="password" placeholder="password" value=(!password) onInput=(password := target_value ())
+      onKeyDown=(if key () = "Enter" then sign_in ()) />
+    <div class="actions">
+      <button class="primary" onClick=(sign_in ())>"Sign in"</button>
+      <button class="secondary" onClick=(sign_up ())>"Create account"</button>
+    </div>
+    {match !outcome with
+     | Some result -> (match !result with Some (Error (e : Accounts.error)) -> <p class="error">{e.reason}</p> | _ -> text "")
+     | None -> text ""}
+  </section>
+
+let%test "the join form asks for a handle and a password" =
+  let html = Fur.to_html_of make in
+  Fennec_hunt_unit.str_contains html {|placeholder="handle"|} && Fennec_hunt_unit.str_contains html {|type="password"|}

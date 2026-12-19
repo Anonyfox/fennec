@@ -1,0 +1,80 @@
+(* One den: its live feed, who's here, who's typing, and the composer. Presence is a heartbeat — on
+   entering, every 15 s while open, and as keys go down (throttled) — over the "room.presence"
+   publication; the server sweeps rows nobody refreshed. *)
+[%%style {scss|
+.room-view { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #fffaf3 }
+.room-view header { display: flex; align-items: center; gap: .8rem; padding: .8rem 1.2rem; border-bottom: 1px solid #efe2d1 }
+.room-view header h1 { margin: 0; font-size: 1.15rem }
+.room-view .here { display: flex; gap: .2rem; margin-left: auto }
+.room-view .here .away { filter: grayscale(1); opacity: .5 }
+.room-view .status { color: #b3261e; font-size: .85rem }
+.room-view .typing { min-height: 1.3rem; padding: 0 1.2rem; color: #9a8775; font-size: .85rem; font-style: italic }
+.room-view .composer { display: flex; gap: .6rem; padding: .8rem 1.2rem 1.1rem }
+.room-view .composer input { flex: 1; padding: .65rem .8rem; border: 1px solid #e2d3c0; border-radius: 10px; font: inherit }
+.room-view .composer button { padding: 0 1.1rem; border: 0; border-radius: 10px; background: #c8662a; color: #fff; font: inherit; cursor: pointer }
+|scss}]
+
+let make ~(room : string) ~(me : string) () =
+  let limit = signal 50 in
+  let draft = signal "" in
+  let _here_ready = Pulse.subscribe ~name:"room.presence" ~params:[ Bson.String room ] () in
+  let r = room in
+  let here = Presence.(find ~where:[%q room = r] ~sort:[%sort user asc] ()) in
+  let status = Pulse.status () in
+  let beat typing = ignore (Pulse.call Heartbeat.heartbeat (room, typing)) in
+  (* the open room is read: whenever its [last_at] moves past what this view last marked, stamp it *)
+  let this_room = Room.(find ~where:[%q name = r] ()) in
+  let marked = ref 0. in
+  let () =
+    on_cleanup
+      (watch (fun () ->
+           match !this_room with
+           | [| rm |] when rm.Room.last_at > marked.contents ->
+             marked.contents <- rm.Room.last_at;
+             ignore (Pulse.call Mark_read.mark_read (room, rm.Room.last_at))
+           | _ -> ()))
+  in
+  let last_typing = ref 0. in
+  let () = on_mount (fun () -> beat false) in
+  let () = every 15. (fun () -> beat false) in
+  (* a ticking clock, so "is typing…" clears itself once [typing_until] passes even when no new
+     presence write arrives *)
+  let clock = signal (Fur.now ()) in
+  let () = every 1. (fun () -> clock := Fur.now ()) in
+  let send () =
+    let body = String.trim !draft in
+    if body <> "" then begin
+      ignore (Pulse.call Send_message.send_message (room, body));
+      draft := "";
+      last_typing.contents <- 0.;
+      beat false
+    end
+  in
+  let typed v =
+    draft := v;
+    if Fur.now () -. last_typing.contents > 2. then (last_typing.contents <- Fur.now (); beat true)
+  in
+  <section class="room-view">
+    <header>
+      <h1>{"# " ^ room}</h1>
+      {match !status with `Connected -> text "" | _ -> <span class="status">"reconnecting…"</span>}
+      <div class="here">
+        {(* a missed heartbeat (> 20 s) greys the fox out before the sweep removes the row *)
+         each (Array.to_list !here) (fun (p : Presence.t) ->
+           <span class=(if !clock -. p.seen > 20. then "away" else "")><Avatar name=(p.user) /></span>)}
+      </div>
+    </header>
+    {let n = !limit in <Feed key=(string_of_int n) room=(room) limit=(n) me=(me) more=(fun () -> limit := n + 50) />}
+    <div class="typing">
+      {let now = !clock in
+       match List.filter (fun (p : Presence.t) -> p.user <> me && p.typing_until > now) (Array.to_list !here) with
+       | [] -> text ""
+       | [ p ] -> text (p.user ^ " is typing…")
+       | ps -> text (String.concat ", " (List.map (fun (p : Presence.t) -> p.user) ps) ^ " are typing…")}
+    </div>
+    <div class="composer">
+      <input placeholder=("Howl into #" ^ room) value=(!draft) onInput=(typed (target_value ()))
+        onKeyDown=(if key () = "Enter" then send ()) />
+      <button onClick=(send ())>"Send"</button>
+    </div>
+  </section>

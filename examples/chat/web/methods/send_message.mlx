@@ -1,0 +1,16 @@
+(* send_message — the optimistic slot renders the message the instant it's sent (author "" = "you",
+   until the server's stamped copy replaces it); the server stamps the real author and time. *)
+let send_message (room : string) (body : string) : Message.t =
+  let author = Who.handle () in
+  Who.throttle_send ();
+  let at = Fur.now () in
+  Rooms.touch room at;
+  (* your own message is read by definition — no badge for what you just sent *)
+  Option.iter (fun user -> Read.stamp ~user room at) (Pulse.user_id ());
+  Message.create { Message.id = ""; room; author; body; at }
+
+let%optimistic send_message room body =
+  let at = Fur.now () in
+  Rooms.touch room at;
+  Read.stamp room at;
+  Message.create { Message.id = ""; room; author = ""; body; at }

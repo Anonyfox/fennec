@@ -1,0 +1,10 @@
+(* The catch-all — filename rest__.mlx mounts as the not_found route (the framework serves it with a
+   real 404 status). The unmatched tail binds to `rest`. *)
+let () = Head.title "Not found"
+
+let view =
+  <main class="page notfound">
+    <h1>Not found</h1>
+    <p>There's no page at <code>/{rest}</code>.</p>
+    <a href="/">← back home</a>
+  </main>

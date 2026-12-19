@@ -1,0 +1,54 @@
+(* The dens, live for everyone (the "rooms" publication), plus "open a den". Creating one is optimistic:
+   it appears and opens at once; the server's copy replaces the guess. *)
+module Accounts = Fennec_accounts_client
+
+[%%style {scss|
+.rooms { display: flex; flex-direction: column; gap: .2rem; padding: 1rem; background: #2b211a; color: #f6e8d6; min-width: 13rem }
+.rooms h2 { margin: .2rem 0 .6rem; font-size: .8rem; letter-spacing: .12em; text-transform: uppercase; color: #c9a988 }
+.rooms ul { list-style: none; margin: 0; padding: 0 }
+.rooms .room { display: block; width: 100%; text-align: left; padding: .35rem .6rem; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; cursor: pointer }
+.rooms .room:hover { background: #ffffff14 }
+.rooms .room.on { background: #c8662a; color: #fff }
+.rooms .room.unread { font-weight: 700; color: #fff }
+.rooms .room .badge { float: right; width: .5rem; height: .5rem; margin-top: .45rem; border-radius: 50%; background: #f0a04b }
+.rooms .new-room { margin-top: .6rem; width: 100%; box-sizing: border-box; padding: .4rem .6rem; border-radius: 6px; border: 1px solid #ffffff30; background: #ffffff0d; color: inherit; font: inherit }
+.rooms .me { margin-top: auto; display: flex; align-items: center; gap: .5rem; padding-top: 1rem }
+.rooms .me button { margin-left: auto; border: 0; background: none; color: #c9a988; cursor: pointer; font: inherit }
+|scss}]
+
+let make ~(me : string) () =
+  let _ready = Pulse.subscribe ~name:"rooms" () in
+  let rooms = Room.(find ~sort:[%sort name asc] ()) in
+  let _reads_ready = Pulse.subscribe ~name:"reads" () in
+  let reads = Read.find () in
+  (* unread: the room has a message newer than my stamp for it (the open room marks itself read) *)
+  let unread (r : Room.t) =
+    r.last_at > 0. && r.name <> !Current.room
+    && not (Array.exists (fun (rd : Read.t) -> rd.room = r.name && rd.at >= r.last_at) !reads)
+  in
+  let draft = signal "" in
+  let create () =
+    let name = Room.slug !draft in
+    if name <> "" then begin
+      ignore (Pulse.call Create_room.create_room name);
+      Current.room := name;
+      draft := ""
+    end
+  in
+  <nav class="rooms">
+    <h2>"Dens"</h2>
+    <ul>
+      {each (Array.to_list !rooms) (fun (r : Room.t) ->
+         let cls = if !Current.room = r.name then "room on" else if unread r then "room unread" else "room" in
+         <li><button class=(cls) data-room=(r.name) onClick=(Current.room := r.name)>
+           {text ("# " ^ r.name)}
+           {if unread r then <span class="badge" title="new messages"></span> else text ""}
+         </button></li>)}
+    </ul>
+    <input class="new-room" placeholder="+ open a den" value=(!draft) onInput=(draft := target_value ())
+      onKeyDown=(if key () = "Enter" then create ()) />
+    <div class="me">
+      <Avatar name=(me) /><span>{me}</span>
+      <button onClick=(ignore (Accounts.logout (Accounts.default ())))>"Leave"</button>
+    </div>
+  </nav>

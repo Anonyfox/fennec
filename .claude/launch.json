@@ -18,6 +18,12 @@
       "runtimeExecutable": "fennec",
       "runtimeArgs": ["dev", "--agent", "--port", "9143", "--target", "@examples/brochure/dev", "_build/default/examples/brochure/server.bc"],
       "port": 9144
+    },
+    {
+      "name": "chat",
+      "runtimeExecutable": "fennec",
+      "runtimeArgs": ["dev", "--port", "9153", "--target", "@examples/chat/dev", "_build/default/examples/chat/server.bc"],
+      "port": 9154
     }
   ]
 }

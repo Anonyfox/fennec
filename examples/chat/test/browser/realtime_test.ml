@@ -1,0 +1,75 @@
+(* THE crown test of the realtime archetype: two foxes, two fully isolated browsers (own cookies, storage
+   and socket — [another]), one live pipeline between them. A howl sent in one shows up in the other with no
+   reload, both ways; "is typing…" crosses over and clears; a den that moved while you were elsewhere grows
+   an unread badge, which reading it clears. Each certifies the whole loop: method → collection write →
+   publication → merge box → client store → Fur signal → DOM.
+
+   Every suite file boots its own app on a fresh database, so the accounts below are created here (local,
+   throwaway test values). Each test uses its own pair of handles: the tests of one file share an instance. *)
+open Fennec_hunt.Live
+
+let password = "dune-den-test-7"
+
+(* create an account through the join form; signed in, the open den (#oasis) and its composer appear *)
+let join handle page =
+  page
+  |> goto "/"
+  |> hydrated
+  |> fill ".join input[placeholder=handle]" handle
+  |> fill ".join input[type=password]" password
+  |> click ".join button.secondary"
+  |> expect_text ".rooms .me" handle
+  |> wait_visible ".composer input"
+
+let%browser "a howl from one fox appears for the other — live, both ways" = fun fennec ->
+  let vulpes = another ~name:"vulpes" fennec in
+  let fennec = join "fennec" fennec and vulpes = join "vulpes" vulpes in
+  (* both are here: each sees two foxes in the den's presence row *)
+  fennec |> expect_count ".here > span" 2 |> ignore;
+  vulpes |> expect_count ".here > span" 2 |> ignore;
+  (* fennec howls; it lands in fennec's own feed AND, pushed over the socket, in vulpes' *)
+  fennec |> type_enter ".composer input" "yip from the dunes" |> expect_text ".feed" "yip from the dunes" |> ignore;
+  vulpes |> expect_text ".feed .msg .body" "yip from the dunes" |> expect_text ".feed .msg .who" "fennec" |> ignore;
+  (* and back *)
+  vulpes |> type_enter ".composer input" "howl back" |> ignore;
+  fennec |> expect_text ".feed" "howl back" |> expect_count ".feed .msg" 2 |> ignore
+
+let%browser "is typing… crosses over, and clears on send" = fun fen ->
+  let vul = another ~name:"vul" fen in
+  let fen = join "fen" fen and vul = join "vul" vul in
+  (* a keystroke is a throttled heartbeat with typing:true — the other fox sees it *)
+  fen |> fill ".composer input" "hmm, let me th" |> ignore;
+  vul |> expect_text ".typing" "fen is typing…" |> ignore;
+  (* sending ends it at once (the send beats typing:false) *)
+  fen |> press ".composer input" "Enter" |> ignore;
+  vul
+  |> expect_text ".feed" "hmm, let me th"
+  |> wait_for ~descr:"typing cleared" "document.querySelector('.typing').textContent.trim() === ''"
+  |> ignore
+
+let%browser "…and expires on its own when the typist goes quiet" = fun ruby ->
+  let sand = another ~name:"sand" ruby in
+  let ruby = join "ruby" ruby and sand = join "sand" sand in
+  ruby |> fill ".composer input" "half a thou" |> ignore;
+  (* typing_until is 4 s out and the view's clock ticks each second: give this one wait a wider budget *)
+  { sand with timeout = 9. }
+  |> expect_text ".typing" "ruby is typing…"
+  |> wait_for ~descr:"typing expired" "document.querySelector('.typing').textContent.trim() === ''"
+  |> ignore
+
+let%browser "a den that moves while you're elsewhere gets an unread badge; reading it clears it" = fun fox ->
+  let kit = another ~name:"kit" fox in
+  let fox = join "fox" fox and kit = join "kit" kit in
+  (* kit wanders off to #night-howls *)
+  kit |> click "button[data-room=night-howls]" |> wait_visible "button[data-room=night-howls].on" |> ignore;
+  (* fox howls in #oasis — kit's room list marks it *)
+  fox |> type_enter ".composer input" "anyone up?" |> expect_text ".feed" "anyone up?" |> ignore;
+  kit
+  |> wait_visible "button[data-room=oasis] .badge"
+  (* going back reads it: the badge goes, and the howl is there *)
+  |> click "button[data-room=oasis]"
+  |> expect_text ".feed" "anyone up?"
+  |> wait_hidden "button[data-room=oasis] .badge"
+  |> ignore;
+  (* fox, who sent it, never had a badge for its own howl *)
+  fox |> expect_count "button[data-room=oasis] .badge" 0 |> ignore

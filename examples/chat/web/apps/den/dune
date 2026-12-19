@@ -1,0 +1,14 @@
+; The app as a real Dune library — its .mlx (pages, main config) are REAL modules, so Merlin/LSP works
+; and editing a page recompiles only that module. route-gen glue emits the wiring (routes.ml: the
+; router + mount; paths.ml: typed in-app paths) that REFERENCES these modules — regenerated on add/rename.
+(include_subdirs qualified)
+(library
+ (name den_app)
+ (libraries fennec.fur fennec.fur.html yip_components yip_documents fennec.pulse.live.client yip_collections)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
+(rule
+ (deps
+  (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run %{bin:fennec} route-gen glue . .)))

@@ -1,0 +1,14 @@
+(* A fox avatar, deterministic from the handle: the same hue on the server and in the browser
+   (Hashtbl.hash is the same function under js_of_ocaml), so hydration never repaints it. *)
+[%%style {scss|
+.avatar { display: inline-grid; place-items: center; width: 2rem; height: 2rem; border-radius: 50%; font-size: 1.1rem; flex: none }
+|scss}]
+
+let hue name = Hashtbl.hash name mod 360
+
+let make ~(name : string) () =
+  <span class="avatar" title=(name) style=("background: hsl(" ^ string_of_int (hue name) ^ " 70% 84%)")>"🦊"</span>
+
+let%test "the same handle always gets the same hue; another gets another" =
+  hue "fennec" = hue "fennec" && hue "fennec" <> hue "vulpes"
+  && Fennec_hunt_unit.str_contains (Fur.to_html_of (make ~name:"fennec")) "hsl("

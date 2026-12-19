@@ -1,0 +1,11 @@
+; Server RPC methods — a typed `let add x = …` is a method the client calls; the fur ppx (-method)
+; derives the wire contract and registers it at boot (linked = live, no server.ml wiring). Starts empty;
+; drop a .ml/.mlx here and it just works. The -method -data-client client mirror is in the root dune's
+; _client block. Models a method needs can live right beside it.
+(include_subdirs unqualified)
+(library
+ (name yip_methods)
+ (wrapped false)
+ (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client yip_collections fennec.accounts)
+ (preprocess (pps fennec.fur.ppx -method))
+ (flags (:standard -w -a -open Fur)))

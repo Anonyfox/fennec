@@ -1,0 +1,21 @@
+(* The whole app: one live socket; signed out → the join form, signed in → the dens and the open room.
+   The server renders the signed-out frame (cacheable, never personal); the browser swaps in the app as
+   soon as the socket resumes the session. *)
+module Accounts = Fennec_accounts_client
+
+[%%style {scss|
+.chat { display: flex; height: 100vh }
+|scss}]
+
+let () = Pulse.connect ~path:"/ddp" ()
+
+let make () =
+  let user = Accounts.current_user () in
+  match !user with
+  | None -> <Join />
+  | Some (u : Accounts.user) ->
+    let me = Option.value u.username ~default:"fox" in
+    <div class="chat">
+      <Room_list me=(me) />
+      {let r = !Current.room in <Room_view key=(r) room=(r) me=(me) />}
+    </div>
