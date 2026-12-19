@@ -388,6 +388,20 @@ let _default : t option ref = ref None
 let default () = match !_default with Some t -> t | None -> failwith "Ddp_client: call connect before querying"
 let default_opt () = !_default
 
+(* the DDP frame log — Meteor's DDP-inspector, built in: [localStorage["fennec.ddp.debug"] = "1"] (then
+   reload) prints every frame in both directions to the console, ↑ out / ↓ in. Read ONCE per
+   connection, so it costs a bool test per frame when off. *)
+let frame_log_enabled () =
+  try
+    Js.Opt.case
+      (Js.Unsafe.meth_call (Js.Unsafe.get Dom_html.window (Js.string "localStorage")) "getItem"
+         [| Js.Unsafe.inject (Js.string "fennec.ddp.debug") |])
+      (fun () -> false)
+      (fun v -> let v = Js.to_string v in v <> "" && v <> "0")
+  with _ -> false
+
+let log_frame dir frame = Firebug.console##debug (Js.string ("fennec/ddp " ^ dir ^ " " ^ frame))
+
 let connect ?(path = "/websocket") ?persist ?chrome () : t =
   install_raf_scheduler ();
   let persist = match persist with Some _ as p -> p | None -> auto_persist () in
@@ -435,6 +449,7 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
      category is rebuilt from client state on reconnect (subs from t.subs, methods from unacked) —
      queueing raw frames would only double-send. [send_if_open] silently drops when not open. *)
   let is_open = ref false in
+  let frame_log = frame_log_enabled () in
   let backoff_ms = ref 500 in (* exponential, capped at 30s; reset on a clean open *)
   let set_timeout cb ms =
     ignore
@@ -449,7 +464,10 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
     Fur.set t.status_sig `Connecting;
     let ws = Js.Unsafe.new_obj (Js.Unsafe.pure_js_expr "WebSocket") [| Js.Unsafe.inject (Js.string url) |] in
     t.ws <- Some (Js.Unsafe.inject ws);
-    let raw str = ignore (Js.Unsafe.meth_call ws "send" [| Js.Unsafe.inject (Js.string str) |]) in
+    let raw str =
+      if frame_log then log_frame "↑" str;
+      ignore (Js.Unsafe.meth_call ws "send" [| Js.Unsafe.inject (Js.string str) |])
+    in
     t.send_if_open <- (fun str -> if !is_open then raw str);
     Js.Unsafe.set ws (Js.string "onopen")
       (Dom.handler (fun _ ->
@@ -469,7 +487,9 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
            Js._true));
     Js.Unsafe.set ws (Js.string "onmessage")
       (Dom.handler (fun ev ->
-           handle t (Js.to_string (Js.Unsafe.get ev (Js.string "data")));
+           let data = Js.to_string (Js.Unsafe.get ev (Js.string "data")) in
+           if frame_log then log_frame "↓" data;
+           handle t data;
            Js._true));
     (* a dropped socket → reconnect with backoff (the browser fires onclose after an error too) *)
     Js.Unsafe.set ws (Js.string "onclose")
