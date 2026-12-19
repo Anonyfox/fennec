@@ -7,6 +7,14 @@
 ; `fennec test` run them all. (env-vars are part of each action's environment, so dune rebuilds
 ; correctly when the profile changes.)
 
+; HERMETIC TESTS: every coding harness announces itself through env vars (CLAUDECODE, CODEX_THREAD_ID,
+; …) that the agent fastlane's `detect` reads. Inherited by test actions, they made a test's outcome
+; depend on WHICH terminal ran `dune runtest` (inside Claude Code vs a plain shell vs CI) — and dune
+; doesn't track undeclared vars, so a cached result could be from the other world. Every non-release
+; profile blanks them (empty = unset, per Fastlane.Dirs/Harness.getenv); `Registry`'s "no harness is
+; detected under dune" test fails if an adapter grows a detection var that isn't blanked here.
+; (`fennec dev`'s own detection runs in the CLI process, not a dune action — unaffected.)
+
 (env
  (release
   (env-vars
@@ -31,4 +39,35 @@
   (js_of_ocaml
    (compilation_mode separate)
    (flags
-    (:standard \ --source-map-inline --source-map --sourcemap)))))
+    (:standard \ --source-map-inline --source-map --sourcemap)))
+  (env-vars
+   (CLAUDECODE "")
+   (CLAUDE_CODE "")
+   (CLAUDE_CODE_ENTRYPOINT "")
+   (CLAUDE_SESSION_ID "")
+   (CODEX_THREAD_ID "")
+   (CODEX_CI "")
+   (CLINE "")
+   (CLINE_ACTIVE "")
+   (CURSOR_TRACE_ID "")
+   (CURSOR "")
+   (GEMINI_CLI "")
+   (GEMINI_CLI_VERSION "")
+   (VIBE_SESSION_ID "")
+   (MISTRAL_VIBE "")))
+ (_
+  (env-vars
+   (CLAUDECODE "")
+   (CLAUDE_CODE "")
+   (CLAUDE_CODE_ENTRYPOINT "")
+   (CLAUDE_SESSION_ID "")
+   (CODEX_THREAD_ID "")
+   (CODEX_CI "")
+   (CLINE "")
+   (CLINE_ACTIVE "")
+   (CURSOR_TRACE_ID "")
+   (CURSOR "")
+   (GEMINI_CLI "")
+   (GEMINI_CLI_VERSION "")
+   (VIBE_SESSION_ID "")
+   (MISTRAL_VIBE ""))))

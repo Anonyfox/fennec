@@ -36,11 +36,7 @@ let default_dir ~root =
   match Sys.getenv_opt "FENNEC_AGENT_DIR" with
   | Some d when d <> "" -> d
   | _ ->
-    let state =
-      match Sys.getenv_opt "XDG_STATE_HOME" with
-      | Some d when d <> "" -> d
-      | _ -> Filename.concat (Sys.getenv "HOME") ".local/state"
-    in
+    let state = Dirs.state () in
     let key = Digest.to_hex (Digest.string root) in
     Filename.concat (Filename.concat (Filename.concat state "fennec") "agent") (sanitize (Filename.basename root) ^ "-" ^ key)
 

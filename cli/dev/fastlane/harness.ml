@@ -22,7 +22,7 @@ type t = {
 (* ── tiny IO + string helpers (Stdlib + Unix only; no dep back on the supervisor) ───────────────── *)
 
 let getenv name = match Sys.getenv_opt name with Some "" | None -> None | Some v -> Some v
-let home () = match getenv "HOME" with Some h -> h | None -> "."
+let home = Dirs.home
 
 let mkdir_p dir =
   let rec go d =
@@ -67,8 +67,7 @@ let is_build_artifact path = find_sub path "/_build/" <> None
 
 (* where a build-artifact fennec is kept for the GLOBAL hooks: fennec's own state dir *)
 let stable_hook_path () =
-  let state = match getenv "XDG_STATE_HOME" with Some d -> d | None -> Filename.concat (home ()) ".local/state" in
-  Filename.concat (Filename.concat (Filename.concat state "fennec") "bin") "fennec"
+  Filename.concat (Filename.concat (Filename.concat (Dirs.state ()) "fennec") "bin") "fennec"
 
 let rec mkdir_p dir =
   if dir <> "" && dir <> "/" && not (Sys.file_exists dir) then (mkdir_p (Filename.dirname dir); try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())

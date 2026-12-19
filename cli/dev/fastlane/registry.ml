@@ -33,23 +33,23 @@ let%test "each adapter wires its documented injection field" =
   shape "claude" "additionalContext" && shape "codex" "additionalContext" && shape "gemini" "additionalContext"
   && shape "vibe" "additional_context" && shape "cursor" "additional_context" && shape "cline" "contextModification"
 
+(* the root dune blanks every harness-detection var for test actions — this pins that the list covers
+   every adapter's [detect], so a test can never behave differently inside a coding agent *)
+let%test "no harness is detected under dune (the detection vars are blanked)" =
+  List.for_all (fun (h : Harness.t) -> not (h.detect ())) all
+
 (* Offline end-to-end install check for the three newest adapters: run each install against a throwaway
    HOME and assert it wrote the exact documented config (no harness needed). Pins the per-adapter wiring
    — events, matcher, timeout unit, command, file layout — that the kit tests don't cover by themselves. *)
 let%test "gemini/cline/cursor install their documented config shapes (temp HOME)" =
-  let old_home = Sys.getenv_opt "HOME" and old_state = Sys.getenv_opt "XDG_STATE_HOME" in
   let th = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-adapter-" ^ string_of_int (Unix.getpid ())) in
   Fun.protect
-    ~finally:(fun () ->
-      (match old_home with Some h -> Unix.putenv "HOME" h | None -> ());
-      (* an empty XDG_STATE_HOME reads as unset (Harness.getenv) *)
-      Unix.putenv "XDG_STATE_HOME" (Option.value old_state ~default:"");
-      ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote th))))
+    ~finally:(fun () -> ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote th))))
     (fun () ->
-      (* BOTH roots a hook install writes under — harness configs (HOME) and the stable hook binary
-         (XDG_STATE_HOME, else HOME) — point into the temp tree: a test never touches the real ones *)
-      Unix.putenv "HOME" th;
-      Unix.putenv "XDG_STATE_HOME" "";
+      (* BOTH roots a hook install writes under — harness configs (home) and the stable hook binary
+         (state) — point into the temp tree via the process-local override: the real environment is
+         never touched, and a test never reaches the user's real config *)
+      Dirs.with_home th @@ fun () ->
       List.iter (fun id -> match find id with Some h -> ignore (h.install ()) | None -> ()) [ "gemini"; "cline"; "cursor" ];
       let read p = Option.value (Harness.read_file (Filename.concat th p)) ~default:"" in
       let g = read ".gemini/settings.json" in
