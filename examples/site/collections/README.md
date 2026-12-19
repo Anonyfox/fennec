@@ -20,7 +20,7 @@ let () = [%index status]   (* declared indexes, reconciled at boot *)
 (+ its `$jsonSchema` validator), and the **methods on the module** — `Ticket.create` / `save` / `delete`
 / `find_one` / `where` / `all` / `count` (the server write+read verbs) next to `Ticket.find` / `project`
 (the client reactive readers). The server reads take the same `?sort ?skip ?limit` as `find`, run in the
-engine — `Ticket.(find_one [%q slug = s])`, `Ticket.(where ~sort:[%sort created desc] ~limit:20 [%q open_ = true])`
+engine — `Ticket.(find_one [%q id = id])`, `Ticket.(where ~sort:[%sort opened_at desc] ~limit:20 [%q status = "open"])`
 — so a lookup never scans `all ()` in OCaml. The codec **is the validation** (an invalid ticket cannot be written).
 `[%index status]` declares an index, co-located, reconciled at boot.
 
