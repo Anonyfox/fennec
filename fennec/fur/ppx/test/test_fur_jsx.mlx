@@ -161,6 +161,12 @@ let%test "lowered optional attrs: ?value present renders, None renders nothing" 
   let v = Some "kept" and none = None in
   same (fun () -> <input ?value=v ?placeholder=none />) (fun () -> Fur_html.input ?value:v ?placeholder:none [])
 
+let%test "HTML's own hyphenated names work as written: data-room / aria-label" =
+  let r = "oasis" in
+  same (fun () -> <button data-room=(r) aria-label="open">"go"</button>)
+    (fun () -> <button data_room=(r) aria_label="open">"go"</button>)
+  && has (html (fun () -> <button data-room=(r)>"go"</button>)) {|data-room="oasis"|}
+
 let%test "lowered tail: data-/aria- extras and an attrs= spread come after the labeled attributes" =
   let extra = [ Fur.attr "name" "spread" ] in
   same (fun () -> <input data_role="x" aria_label="y" attrs=(extra) value="v" />)

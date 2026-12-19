@@ -223,6 +223,12 @@ let () =
     ("let v = <div in=" ^ q ^ "x" ^ q ^ " />")
     ("let v = <div in_=" ^ q ^ "x" ^ q ^ " />");
 
+  (* hyphenated HTML names (data-…, aria-…) are written as in HTML and reach the ppx as its data_/aria_
+     labels (which it dashes back) — length-preserving, so no repl. A component's props never are. *)
+  t ~name:"attr names data-room / aria-label -> data_room / aria_label"
+    ("let v = <button data-room=(r) aria-label=" ^ q ^ "open" ^ q ^ " data-x-y=" ^ q ^ "1" ^ q ^ " />")
+    ("let v = <button data_room=(r) aria_label=" ^ q ^ "open" ^ q ^ " data_x_y=" ^ q ^ "1" ^ q ^ " />");
+
   (* multi-line bare text — JSX collapse (indentation trimmed, lines joined by one space) *)
   t ~name:"multi-line indented text collapses"
     "let v =\n  <p>\n    line one\n    line two\n  </p>"

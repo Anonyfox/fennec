@@ -36,7 +36,8 @@
                    string / paren / record / char literal after the equals is copied verbatim, and a
                    brace attribute value is normalised to a paren one (the JSX form name={x}). Attribute
                    NAMES on a lowercase (HTML) tag are keyword-aliased (class→className, for→htmlFor,
-                   type→type_, method→method_) so literal HTML names work; component (uppercase) props are
+                   type→type_, method→method_) and de-hyphenated (data-room→data_room) so literal HTML
+                   names work; component (uppercase) props are
                    OCaml labels and stay verbatim. See {!attr_alias} / {!emit_attr_name}.
      - Children — between a tag GREATER and its matching closing tag. THE ONLY mode that rewrites:
                    bare text (a literal `(` included) becomes a quoted string; a brace-escape `{expr}`
@@ -353,6 +354,19 @@ let read_ident st =
   while st.i < st.len && is_identchar (cur st) do st.i <- st.i + 1 done;
   String.sub st.src start (st.i - start)
 
+(* an HTML attribute name, read like {!read_ident} but ALSO across inner hyphens, which come back as
+   underscores: [data-room] → [data_room], [aria-label] → [aria_label] — the labels the fur ppx turns back
+   into the hyphenated DOM name. A hyphen counts only between identchars (so [a-b] is a name; a trailing
+   [-] is not), and the rewrite is length-preserving, so no {!repl} is needed for positions. *)
+let read_attr_name st =
+  let b = Buffer.create 16 in
+  let rec go () =
+    while st.i < st.len && is_identchar (cur st) do Buffer.add_char b (cur st); st.i <- st.i + 1 done;
+    if cur st = '-' && is_identchar (peek st 1) then (Buffer.add_char b '_'; st.i <- st.i + 1; go ())
+  in
+  go ();
+  Buffer.contents b
+
 (* emit an attribute name: its keyword alias (recording the byte-length change as a {!repl} for Posmap)
    or, for every non-clashing name, itself verbatim. The cursor is already PAST the name (read_ident
    advanced it), so the name's input span is [st.i − len, st.i). *)
@@ -524,7 +538,7 @@ and scan_tag st =
               (* an identifier in the attribute list: a NAME to (maybe) alias — UNLESS we just consumed an
                  `=`, when it is a bare-ident VALUE (defer=true) and is copied verbatim. Component props
                  ([not is_html_tag]) are OCaml labels, also verbatim. *)
-              let name = read_ident st in
+              let name = if !expecting_value || not is_html_tag then read_ident st else read_attr_name st in
               if !expecting_value then (emit_s st name; expecting_value := false)
               else if is_html_tag then emit_attr_name st name
               else emit_s st name
