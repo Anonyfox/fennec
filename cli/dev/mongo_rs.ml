@@ -80,7 +80,27 @@ let launch () =
 let dev_embedded_dir ~root ~base_port =
   Filename.concat root (Printf.sprintf ".fennec/db/%d" base_port)
 
-let ensure_dev ~root ~base_port () =
+(* Whether [port] can be bound on loopback right now. *)
+let loopback_free port =
+  let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Fun.protect ~finally:(fun () -> try Unix.close s with _ -> ())
+    (fun () ->
+      try Unix.setsockopt s Unix.SO_REUSEADDR true; Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, port)); true
+      with Unix.Unix_error _ -> false)
+
+(* The mongosh port for this dev server: the official 27017 when it is free, else the first free one of
+   the next ten. A second `fennec dev` (another app, another checkout) must never ADVERTISE a port
+   another server holds — `mongosh` would quietly open that other app's data. None when all are taken:
+   storage then runs without the side-channel endpoint and the banner says so. *)
+let pick_wire_port ?(free = loopback_free) () =
+  List.init 11 (fun i -> Runtime.default_wire_port + i) |> List.find_opt free
+
+let%test "the wire port is 27017 when free, the next free one when taken, none when all are" =
+  pick_wire_port ~free:(fun _ -> true) () = Some 27017
+  && pick_wire_port ~free:(fun p -> p > 27018) () = Some 27019
+  && pick_wire_port ~free:(fun _ -> false) () = None
+
+let ensure_dev ?(free = loopback_free) ~root ~base_port () =
   match Runtime.url () with
   | Some _ -> None (* an explicit MONGO_URL (real mongo / :memory: / burrow://) always wins *)
   | None ->
@@ -91,7 +111,11 @@ let ensure_dev ~root ~base_port () =
        resolver. The path is absolute (db = "fennec"); a real mongod is still opt-in via an explicit
        MONGO_URL, and `fennec test --mongo` still launches one per suite. *)
     let path = Filename.concat (dev_embedded_dir ~root ~base_port) Runtime.default_db in
-    let url = Printf.sprintf "burrow://localhost:%d%s" Runtime.default_wire_port path in
+    let url =
+      match pick_wire_port ~free () with
+      | Some port -> Printf.sprintf "burrow://localhost:%d%s" port path
+      | None -> "burrow://" ^ path
+    in
     Unix.putenv Runtime.mongo_url_env url;
     (* the backend is surfaced once, in the ready banner (see {!summary}), not printed early here *)
     None

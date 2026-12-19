@@ -36,12 +36,12 @@ val launch : unit -> t option
 
 (** [ensure_dev ~root ~base_port ()] is the default [fennec dev] behavior. If [MONGO_URL] is already
     set it does nothing (an explicit URL — real mongo, [:memory:], or [burrow://] — always wins).
-    Otherwise it points [MONGO_URL] at the in-process embedded engine via a [burrow://] URL with a
-    loopback authority on the official port ([burrow://localhost:27017/<abs>/_build/.fennec/burrow/
-    dev-<base_port>/fennec]): always available (no [mongod]), and the framework auto-opens an
-    unauthenticated mongosh endpoint from that authority. Returns [None] (no process to own); a real
-    local mongod is opt-in via an explicit [MONGO_URL] or [fennec test --mongo]. *)
-val ensure_dev : root:string -> base_port:int -> unit -> t option
+    Otherwise it points [MONGO_URL] at the in-process embedded engine over [<root>/.fennec/db/<base_port>]
+    (database [fennec]), with a loopback authority so the framework opens a mongosh endpoint: the
+    official 27017 when it is free, else the first free port of the next ten (another dev server may
+    hold it — never advertise its port); none free ⇒ no authority, storage only. [free] (default: a
+    loopback bind probe) decides whether a port is free. Returns [None]: nothing to own. *)
+val ensure_dev : ?free:(int -> bool) -> root:string -> base_port:int -> unit -> t option
 
 val summary : unit -> string option
 (** A one-line summary of the resolved data backend (from [MONGO_URL]) for the dev ready banner —

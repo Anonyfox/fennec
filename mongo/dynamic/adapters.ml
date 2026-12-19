@@ -649,7 +649,10 @@ let expose ~sw ~net ?(addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, Runtime.default_w
     Server.run ~sw ~net ~addr config;
     (* "embedded" makes clear this is burrow speaking the mongo wire protocol for mongosh access — NOT a
        real external mongod (which only runs with an explicit MONGO_URL) *)
-    Printf.printf "fennec: embedded mongo-wire endpoint on %s (auth=%b, read_only=%b, tls=%b)\n%!" where require_auth read_only (tls <> None)
+    (* under `fennec dev` (FENNEC_DEV_UI=1, Paw.Dev_proto.env_dev_ui) the CLI's ready banner already names
+       the mongosh URL — repeating it on every restart-on-edit would only clutter the edit feed *)
+    if Sys.getenv_opt "FENNEC_DEV_UI" <> Some "1" then
+      Printf.printf "fennec: embedded mongo-wire endpoint on %s (auth=%b, read_only=%b, tls=%b)\n%!" where require_auth read_only (tls <> None)
   with e -> Printf.eprintf "fennec: embedded mongo-wire endpoint NOT started on %s — %s\n%!" where (Printexc.to_string e)
 
 (* The auto path the framework calls ({!boot}, from [Fennec.serve]). The MONGO_URL alone decides everything:
