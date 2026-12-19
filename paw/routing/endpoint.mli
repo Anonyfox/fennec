@@ -55,7 +55,8 @@ val delete : string -> Pipeline.t -> t -> t
 val patch : string -> Pipeline.t -> t -> t
 
 (** Mount a server-rendered FORM handler's [serve] at [pattern] for BOTH GET and POST in one call
-    ([serve] dispatches on the method internally). Pair with Session + Csrf paws. *)
+    ([serve] dispatches on the method internally). Pair with Session + Csrf paws. The handler runs with
+    its conn as {!Conn.current}, so its [view] can read the session / user like a page does. *)
 val form : string -> Pipeline.t -> t -> t
 
 (** Mount an SSR app: [render target] — the request path, plus [?query] (still encoded) when the request

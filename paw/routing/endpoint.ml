@@ -49,7 +49,9 @@ let patch path h t = route H.PATCH path h t
 (* mount a server-rendered FORM handler at [path] in one call: its [serve] dispatches GET (render the
    form) vs POST (validate -> redirect or re-render) internally, so a single registration covers both
    verbs. Pair with Session + Csrf paws for flash + token. *)
-let form path h t = t |> get path h |> post path h
+(* a form handler renders too (its view reads the cart / user the same way a page does), so it runs
+   with the conn as the ambient {!Conn.current} *)
+let form path h t = let h c = Conn.with_current c (fun () -> h c) in t |> get path h |> post path h
 
 (* [render] maps a request path to [Some (html, status)] — the rendered page and the HTTP status it
    should carry (200 for a matched page, 404 when an SSR router fell to its not_found page, etc.) — or
@@ -60,7 +62,9 @@ let app ?(at = "/") (render : string -> (string * int) option) (t : t) : t =
   (* the renderer gets the request TARGET — the path, plus [?query] when there is one — so an isomorphic
      app can read its search params during SSR exactly as the browser reads [location.search] *)
   let target c = match Conn.query_string c with "" -> Conn.path c | q -> Conn.path c ^ "?" ^ q in
-  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match render (target c) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
+  (* the render runs with [c] as the ambient {!Conn.current}: a page's server-only fetcher reads the
+     session / cookies / signed-in user from it *)
+  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match Conn.with_current c (fun () -> render (target c)) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
 
 (* ---- matched-phase (runs only after a route matched) ---- *)
 
@@ -147,6 +151,22 @@ let%test "app renderer gets the request target: path + ?query when present" =
   ignore (Pipeline.run (handler e) (H.make_request ~meth:H.GET ~path:"/den" ~query_string:"slow=1&x=a%20b" ()));
   ignore (Pipeline.run (handler e) (req_ "/den"));
   List.rev !seen = [ "/den?slow=1&x=a%20b"; "/den" ]
+
+(* a page's server-only fetcher reads per-request state (session, cookies, user) through the ambient
+   conn the render runs under — and nothing outside a render sees it *)
+let%test "app render sees its request as Conn.current (cookies readable), and only during the render" =
+  let seen = ref None in
+  let e = make ~name:"ssr" ~hosts:[ "*" ] ()
+          |> app (fun _ -> seen := Option.bind (Conn.current ()) (fun c -> Conn.cookie c "cart"); Some ("", 200)) in
+  ignore (Pipeline.run (handler e) (H.make_request ~meth:H.GET ~path:"/" ~headers:[ ("cookie", "cart=goggles:2") ] ()));
+  !seen = Some "goggles:2" && Conn.current () = None
+
+let%test "a form handler runs with its conn as Conn.current" =
+  let seen = ref None in
+  let e = make ~name:"f" ~hosts:[ "*" ] ()
+          |> form "/checkout" (fun c -> seen := Option.map Conn.path (Conn.current ()); Conn.text c "ok") in
+  ignore (Pipeline.run (handler e) (req_ "/checkout"));
+  !seen = Some "/checkout"
 
 let%test "app render carries a custom-body 404 (no soft-404)" =
   let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun _ -> Some ("<h1>lost</h1>", 404)) in

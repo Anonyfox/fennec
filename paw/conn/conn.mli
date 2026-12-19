@@ -252,6 +252,25 @@ val upgrade : t -> (Ws_channel.t -> unit) -> t
 (** Explicitly halt with no response (rare; the server turns this into a 404). *)
 val halt : t -> t
 
+(** {1 The request a render serves} *)
+
+(** The conn the current SSR render is answering — [Some] inside a page's server-only data fetcher
+    (an app mounted with {!Paw.app} binds it around the render), [None] anywhere else. It is how a
+    server-rendered page reads per-request state — the session, a cookie, the signed-in user — the way
+    a Next.js server component reads [cookies()]:
+    {[
+      let cart = Data.model_local Cart.codec "cart" ~fallback:Cart.empty
+          (Server_only.fn (fun () -> match Paw.Conn.current () with
+             | Some c -> Cart.of_session c | None -> Cart.empty))
+    ]}
+    Read-only in spirit: a render cannot answer or redirect through it (the render's string is the
+    response). Writes to the session belong to a POST route or a form handler. *)
+val current : unit -> t option
+
+(** [with_current c f] runs [f] with [c] as {!current} (fiber-local; forked fibers inherit it). The
+    SSR mount does this for you; a custom renderer calls it the same way. *)
+val with_current : t -> (unit -> 'a) -> 'a
+
 (** A compact toplevel printer — method · path · response status, e.g. [<conn GET /users → 200>] — so a
     connection reads at a glance in a REPL or [dune utop] instead of showing as [<abstr>]. *)
 val pp : Format.formatter -> t -> unit [@@ocaml.toplevel_printer]

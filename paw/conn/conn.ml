@@ -361,6 +361,27 @@ let pp fmt (c : t) =
   let status = match resp c with Some r -> Printf.sprintf " \xe2\x86\x92 %d" r.H.status | None -> "" in
   Format.fprintf fmt "<conn %s %s%s>" (H.string_of_meth (meth c)) (path c) status
 
+(* The conn a RENDER is serving — bound around an SSR app's render (Endpoint.app), so a page's
+   server-only data fetcher can read the session / a cookie / the signed-in user the way a Next server
+   component reads cookies(). Fiber-local (concurrent renders never share it; forked fetch fibers inherit
+   it); a plain ref when no Eio scheduler runs (unit tests). Only renders pay for the binding — a plain
+   route never touches it. *)
+let _current_key : t Eio.Fiber.key = Eio.Fiber.create_key ()
+let _current_fallback : t option ref = ref None
+
+let current () =
+  match (try Eio.Fiber.get _current_key with Stdlib.Effect.Unhandled _ -> None) with
+  | Some c -> Some c
+  | None -> !_current_fallback
+
+let with_current c f =
+  match (try `Eio (ignore (Eio.Fiber.get _current_key : t option)) with Stdlib.Effect.Unhandled _ -> `Plain) with
+  | `Eio () -> Eio.Fiber.with_binding _current_key c f
+  | `Plain ->
+    let saved = !_current_fallback in
+    _current_fallback := Some c;
+    Fun.protect f ~finally:(fun () -> _current_fallback := saved)
+
 (* ──── helpers ──── *)
 
 let contains_ hay sub =
