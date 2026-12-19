@@ -643,7 +643,7 @@ let add_org_member t ?(now = now) ?status ?role ?external_id ~org_id ~user_id ()
                   Audit.Org_policy_change (Audit.User user_id) Audit.Success ~metadata:[ ("action", "add_member") ];
                 Ok membership)))
 
-let invite_hash t token = sha256_hex (t.secret ^ "\000accounts-invite\000" ^ token)
+let invite_hash t token = sha256_hex (signing_secret t ^ "\000accounts-invite\000" ^ token)
 
 let issue_org_invite t ?(now = now) ?ttl ~org_id ~email ~role () =
   match t.store.orgs.Org.find_org org_id with

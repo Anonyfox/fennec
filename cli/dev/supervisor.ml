@@ -169,6 +169,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   let dev_base = Option.value port ~default:4000 in
   let mongo = Mongo_rs.ensure_dev ~root:(Sys.getcwd ()) ~base_port:dev_base () in
   mark "mongo-backend";
+  Dev_secret.ensure ~root:(Sys.getcwd ()) ();
   let agent =
     match agent_dir with
     | None -> None

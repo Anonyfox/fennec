@@ -401,7 +401,7 @@ let defaults =
 let default_config = defaults.password
 
 type t = {
-  secret : string;
+  secret : string Lazy.t; (* forced at first sign/verify (or at boot when accounts is declared) *)
   store : store;
   password_hasher : password_hasher option;
   password_policy : Password.policy option;

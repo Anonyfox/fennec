@@ -51,7 +51,10 @@ The whole public API is the single `Paw` module (`paw.mli` is its table of conte
 
 Each is a `make` returning a `Paw.t`, so it drops into any `seq` or `Endpoint`:
 
-- **Sessions & security** — `Session` · `Csrf` · `Cors` · `Security_headers` · `Force_https`
+- **Sessions & security** — `Session` · `Csrf` · `Cors` · `Security_headers` · `Force_https`.
+  `Session.make ()` / `Csrf.make ()` sign with keys derived from the app's one secret, `Paw.Secret`
+  (`FENNEC_SECRET`: required in production, ephemeral in dev) — no secret in the source.
+  `Paw.under [ "/admin" ] paw` scopes any paw to a path prefix, so public pages carry no cookie.
 - **Authentication** — `Basic_auth` · `Bearer_auth` · `Webhook` (verify inbound HMAC signatures — GitHub/Slack/generic)
 - **Traffic shaping & limits** — `Rate_limit` · `Body_limit`
 - **Observability** — `Logger` · `Request_id` · `Metrics` · `Response_time` (`Server-Timing` header)

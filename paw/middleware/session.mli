@@ -65,7 +65,8 @@ val delete : Conn.t -> string -> Conn.t
 (** Empty the session. *)
 val clear : Conn.t -> Conn.t
 
-(** The session paw. [secret] signs the cookie; [lifetime] is the max age (seconds, default
+(** The session paw. [secret] signs the cookie (default: the app secret's session key,
+    [Secret.derive "session"] — so production needs [FENNEC_SECRET], see {!Secret}); [lifetime] is the max age (seconds, default
     1 day). With [store], the cookie holds a signed id and the data lives server-side;
     without it, the cookie holds the signed data. [secure] defaults to whether the request
     is https; the cookie is HttpOnly + SameSite=Lax by default.
@@ -74,7 +75,7 @@ val clear : Conn.t -> Conn.t
     enables the session; it does not require a login by itself. Pair it with an auth paw or
     handler logic when protecting routes. *)
 val make :
-  secret:string ->
+  ?secret:string ->
   ?cookie:string ->
   ?path:string ->
   ?lifetime:float ->

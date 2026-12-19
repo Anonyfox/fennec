@@ -85,6 +85,10 @@ let render () =
       "";
       "It runs the project's `console` target (a bytecode toplevel calling `Fennec.console_run`, never `Fennec.serve`, so server discovery ignores it). The backend is shared on disk, so what you query is the same data the dev server serves. Ctrl-C cancels a running eval; Ctrl-D leaves. Use it to probe collections, call a handler, or check an Accounts/Sift expression without writing a throwaway test.";
       "";
+      "## Auth";
+      "";
+      "Sign-in is batteries, not hand-written handlers: `Accounts.password_login_paw ~path:\"/login\" ~success:\"/\" ~error:\"/login?error=1\" ()` (username or email; throttled; MFA-aware; a local `next` honoured) and `Accounts.logout_paw ~path:\"/logout\" ~success:\"/\" ()` (POST-only) — mount with `Paw.use`; the login PAGE is yours (a GET at the same path). Guard routes with `Accounts.require_user ()` / `require_role` / `require_permission` (per route: `Paw.get \"/admin\" (Paw.seq [ Accounts.require_role Accounts.Roles.Role.admin (); handler ])`). Session + CSRF: `Paw.Session.make ()` / `Paw.Csrf.make ()` — no secret argument (they derive from `FENNEC_SECRET`); scope them with `Paw.under [ \"/admin\"; \"/login\" ] (Paw.seq [ … ])`. Provision a user on the box with the server binary itself: `echo \"$PW\" | ./server accounts create alice --role admin` (also `grant` / `revoke`). Never create or promote users from an HTTP route, and never call `Mirage_crypto_rng_unix.use_default` — `Fennec.serve` seeds the RNG.";
+      "";
       "## Deploy";
       "";
       "`fennec release` produces the deployable: it discovers the server, builds it native under the `release` profile (inline tests stripped; a web app's JS/CSS/static web root baked into the binary), verifies the binary is prod-lean and that its web root actually embedded, strips it, and stages a single self-contained binary into `./dist` — then prints the runtime deploy contract.";

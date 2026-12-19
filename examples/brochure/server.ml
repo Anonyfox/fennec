@@ -13,21 +13,18 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
-(* a dev secret for the /contact form's Session (the post-redirect-get flash) + CSRF token. A real
-   deployment reads this from the environment; the brochure hard-codes a demo value like the reference app. *)
-let contact_secret = "sandpaw-contact-demo-secret-please-change"
-
-(* the site: SSR pages (routed by file under web/apps/sandpaw/) wrapped in the Default document shell, with
-   the component [%%style] inlined and the app bundle hydrating the page (for the Blend Builder). One extra
+(* the site: static SSR pages (routed by file under web/apps/sandpaw/) wrapped in the Default document
+   shell, with the component [%%style] inlined; only the Blend Builder island on / loads JS. One extra
    route: the server-rendered /contact form handler. *)
 let main =
   Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
   |> Paw.pipe common
   (* the /contact form (server-rendered, no JS): Session backs its flash, Csrf backs the token the form
-     embeds; [Paw.form] wires GET (render) + POST (validate → again/redirect) to the ppx-generated [serve].
-     Mounted BEFORE the SSR catch-all so /contact answers here rather than falling to the app's 404. *)
-  |> Paw.use (Paw.Session.make ~secret:contact_secret ())
-  |> Paw.use (Paw.Csrf.make ~secret:contact_secret ())
+     embeds — both signed with the app secret (FENNEC_SECRET; dev needs none) and scoped to /contact, so
+     the marketing pages never carry a cookie. [Paw.form] wires GET (render) + POST (validate →
+     again/redirect) to the ppx-generated [serve]; mounted BEFORE the SSR catch-all so /contact answers
+     here rather than falling to the app's 404. *)
+  |> Paw.use (Paw.under [ "/contact" ] (Paw.seq [ Paw.Session.make (); Paw.Csrf.make () ]))
   |> Paw.form "/contact" Sandpaw_handlers.Contact.serve
   |> Paw.app (Fur_ssr.handler ~styles:Sandpaw_styles.css ~mounts:[ Sandpaw_app.Routes.mount ])
 

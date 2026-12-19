@@ -10,6 +10,20 @@ type t = Pipeline.t
 
 let seq = Pipeline.seq
 let pass = Pipeline.pass
+
+(* [prefix] itself or a path below it, on a segment boundary ("/admin" covers "/admin", "/admin/",
+   "/admin/x" — never "/administrator"); "/" or "" covers everything *)
+let covers prefix path =
+  let n = String.length prefix in
+  n <= 1
+  || String.starts_with ~prefix path
+     && (String.length path = n || path.[n] = '/' || prefix.[n - 1] = '/')
+
+let under prefixes paw c = if List.exists (fun p -> covers p (Conn.path c)) prefixes then paw c else c
+
+let%test "under: a prefix covers itself and below, on segment boundaries only" =
+  covers "/admin" "/admin" && covers "/admin" "/admin/x" && covers "/admin/" "/admin/x"
+  && (not (covers "/admin" "/administrator")) && (not (covers "/admin" "/")) && covers "/" "/anything"
 let run = Pipeline.run
 let run_conn = Pipeline.run_conn
 let fallthrough = Pipeline.fallthrough
@@ -220,6 +234,7 @@ module Host_pattern = Host_pattern
 
 (** {2 Sessions & security} *)
 module Session = Session
+module Secret = Secret
 
 module Csrf = Csrf
 module Cors = Cors

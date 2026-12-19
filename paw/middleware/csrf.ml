@@ -204,8 +204,9 @@ let%test "past-expiry -> Expired" =
 
 (* The CSRF paw: verify the token on unsafe methods (from the [header] or a body [field]),
    answer 403 unless it is [Ok], decline on [safe] methods. [secret] signs the tokens. *)
-let make ~(secret : string) ?(field = "_csrf_token") ?(header = "x-csrf-token")
+let make ?secret ?(field = "_csrf_token") ?(header = "x-csrf-token")
     ?(safe = [ "GET"; "HEAD"; "OPTIONS" ]) () : Pipeline.t =
+  let secret = match secret with Some s -> s | None -> Secret.derive "csrf" in
   if String.length secret < 16 then
     invalid_arg
       (Printf.sprintf "Fennec.Csrf.make: ~secret must be at least 16 bytes (got %d) — use a long random string"

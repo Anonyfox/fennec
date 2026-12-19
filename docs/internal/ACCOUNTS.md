@@ -338,8 +338,12 @@ The Accounts substrate is always present and consumes the global framework Mongo
 database-backed Accounts operations fail clearly instead of silently choosing a data location.
 Accounts does not own a separate fallback policy. If the global URL points at real Mongo and the
 driver/connection is broken, that is a real startup/runtime error instead of a silent data-location
-change. `FENNEC_ACCOUNTS_SECRET` provides a stable cookie/token secret; when absent, Fennec mints an
-ephemeral process-local secret for dev/test.
+change. The cookie/token signing secret is the app's one secret, `FENNEC_SECRET` (`Paw.Secret`; the
+legacy `FENNEC_ACCOUNTS_SECRET` is still honoured). Production REQUIRES it: an app that declares
+accounts refuses to boot without one, because a silent random fallback logs every user
+out on each deploy and splits sessions across replicas. `fennec dev` exports a stable per-project
+secret from `.fennec/secret`, so a backend restart keeps you logged in. A bare dev/test process
+without one mints an ephemeral secret.
 
 Typical server setup:
 

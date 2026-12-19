@@ -10,6 +10,9 @@ let env_table =
        (ephemeral, in-process). Unset → no DB (database features fail when first used)." );
     ("FENNEC_PORT", "Base listen port. Precedence: FENNEC_PORT, else $PORT (PaaS), else 443/80.");
     ("MAIL_URL", "Outbound email transport (an SMTP URL). Unset → emails are logged to stdout.");
+    ( "FENNEC_SECRET",
+      "Signing secret for sessions, CSRF and accounts (≥16 bytes, e.g. `openssl rand -base64 32`; the \
+       same on every replica). REQUIRED if the app signs anything — it refuses to boot without one." );
     ( "FENNEC_ENV",
       "Optional override — this native binary is already production. Set `development` only to run it \
        in dev mode locally." ) ]
@@ -32,7 +35,7 @@ let render ~path ~bytes ~embedded =
   p "  run it (it is production by default — no mode flag needed):\n";
   p "    MONGO_URL=<url> %s\n\n" path;
   p "  runtime environment:\n";
-  List.iter (fun (k, desc) -> p "    %-11s  %s\n" k desc) env_table;
+  List.iter (fun (k, desc) -> p "    %-13s  %s\n" k desc) env_table;
   Buffer.contents buf
 
 let dockerfile ~name ~bin =
@@ -73,6 +76,9 @@ let%test "the run line needs no mode flag — production by default" =
   let s = render ~path:"./dist/server" ~bytes:1000 ~embedded:(Some 3) in
   (not (Fennec_hunt_unit.str_contains s "FENNEC_ENV=production"))
   && Fennec_hunt_unit.str_contains s "MONGO_URL=<url> ./dist/server"
+
+let%test "the contract names the app secret production requires" =
+  Fennec_hunt_unit.str_contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_SECRET"
 
 let%test "the embed count is pluralised, API-only is labelled" =
   Fennec_hunt_unit.str_contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1)) "1 file)"

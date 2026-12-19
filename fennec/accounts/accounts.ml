@@ -15,6 +15,8 @@
 
 include Accounts_base
 
+let find_user = find_by_selector
+
 (* [Codec] / [Collection_store] (the low-level record-codec + backend-blind collection-store builders)
    are the storage plumbing under [Store]; the mli scopes them to {!Advanced} only, so they are aliased
    there (below), not at this top level. *)
@@ -105,9 +107,27 @@ let boot = Accounts_native.boot
    release (advanced multi-instance setups + the migration window). [require_user] and
    [require_assurance] never took a [t]/policy, so they are unchanged at the top level. *)
 
-let require_role ?redirect role () : Paw.t = Accounts_base.require_role (current ()) ?redirect role ()
-let require_permission ?redirect permission () : Paw.t = Accounts_base.require_permission (current ()) ?redirect permission ()
-let require_org ?redirect ?permission () : Paw.t = Accounts_base.require_org (current ()) ?redirect ?permission ()
+(* Each resolves [current ()] PER REQUEST (an Atomic read once built), never when the paw is built: an
+   app builds its endpoints at module init, BEFORE [Fennec.serve ~accounts] applies the config, and
+   forcing the singleton there would freeze it with the defaults (cookie name, lifetime, policy are
+   immutable on [t]) — a silent misconfiguration. *)
+let per_request build : Paw.t = fun c -> build (current ()) c
+
+let require_role ?redirect role () = per_request (fun t -> Accounts_base.require_role t ?redirect role ())
+let require_permission ?redirect permission () = per_request (fun t -> Accounts_base.require_permission t ?redirect permission ())
+let require_org ?redirect ?permission () = per_request (fun t -> Accounts_base.require_org t ?redirect ?permission ())
+
+let password_login_paw ?login_param ?password_param ?next_param ?mfa_required ~path ~success ~error () =
+  per_request (fun t -> Accounts_base.password_login_paw t ?login_param ?password_param ?next_param ?mfa_required ~path ~success ~error ())
+
+let logout_paw ~path ~success () = per_request (fun t -> Accounts_base.logout_paw t ~path ~success ())
+
+let%test "guards built before the config is applied do not freeze the singleton" =
+  (* building a guard must not construct the native instance (that is what froze it to the defaults) *)
+  let before = Option.is_some (Atomic.get native) in
+  let (_ : Paw.t) = require_role Roles.Role.admin () in
+  let (_ : Paw.t) = password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" () in
+  Option.is_some (Atomic.get native) = before
 
 (* ---- the advanced / internal surface, behind ONE namespace (Stage 3c facade re-layer) ------------
 

@@ -20,5 +20,9 @@
   fennec-mongo.driver
   fennec-mongo.dynamic
   fennec-mongo.bson
+  mirage-crypto-rng.unix
+  unix
   eio
-  eio_main))
+  eio_main)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec-hunt.ppx)))

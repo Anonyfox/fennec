@@ -69,15 +69,15 @@ let scim_identity ?username ?profile ?service connection user =
 let password_hasher = Password.password_hasher
 
 let challenge_service t ?ttl () =
-  let secret = t.secret ^ "\000accounts-challenge" in
+  let secret = signing_secret t ^ "\000accounts-challenge" in
   match ttl with
   | None -> Challenge.make ~secret ~store:t.store.challenges ()
   | Some ttl -> Challenge.make ~secret ~store:t.store.challenges ~ttl ()
 
 let email_service t ?ttl () =
   let challenge = challenge_service t ?ttl () in
-  Email.make ~secret:(t.secret ^ "\000accounts-email") ~challenge
+  Email.make ~secret:(signing_secret t ^ "\000accounts-email") ~challenge
 
 (* per-instance MFA service (challenge-backed); shared by enrollment + step-up *)
 let mfa_service t =
-  Mfa.make ~secret:(t.secret ^ "\000accounts-mfa") ~challenge:(challenge_service t ())
+  Mfa.make ~secret:(signing_secret t ^ "\000accounts-mfa") ~challenge:(challenge_service t ())

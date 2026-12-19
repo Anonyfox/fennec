@@ -433,11 +433,11 @@ module Store = struct
   let ensure_indexes (t : store) = t.ensure_indexes ()
 end
 
-let native_secret () =
-  match Sys.getenv_opt "FENNEC_ACCOUNTS_SECRET" with
-  | Some secret when String.length secret >= 16 -> secret
-  | Some _ -> invalid_arg "FENNEC_ACCOUNTS_SECRET must be at least 16 bytes"
-  | None -> "fennec-ephemeral-accounts-" ^ b64e (secure_random 24)
+(* The cookie/token signing secret: the app's one secret ({!Paw.Secret} — [FENNEC_SECRET], legacy
+   [FENNEC_ACCOUNTS_SECRET]), used as-is so cookies signed before the rename keep verifying. Production
+   requires it; it is resolved lazily (on first sign/verify, or at boot when the app declares accounts),
+   so a production app that never touches accounts needs none. *)
+let native_secret () = Paw.Secret.base ()
 
 let native_store () =
   match Mongo_runtime.backend () with
@@ -478,7 +478,7 @@ let make_native () =
   let cfg = Atomic.get pending_config in
   let s = cfg.session in
   let t =
-    make ~secret:(native_secret ()) ~store:(native_store ()) ~password_hasher:(password_hasher ())
+    make_lazy ~secret:(lazy (native_secret ())) ~store:(native_store ()) ~password_hasher:(password_hasher ())
       ?policy:cfg.rbac ~cookie:s.cookie ~path:s.path ~lifetime:s.lifetime
       ~validate_every_request:s.validate_every_request ~config:cfg.password ()
   in
@@ -496,7 +496,13 @@ let current () =
    pending config so a not-yet-built singleton is constructed from it; if the singleton is ALREADY
    built, applies the mutable parts in place (cookie/path/lifetime/policy can no longer change — those
    are construction-time). With the default {!defaults} this is a no-op over today's behaviour. *)
-let start ?(config = defaults) () =
+(* an app that DECLARES accounts ([start ~config], i.e. [Fennec.serve ~accounts]) resolves its secret at
+   boot, so a production deploy missing [FENNEC_ACCOUNTS_SECRET] fails at once, not on a first login *)
+let declared = Atomic.make false
+
+let start ?config () =
+  if Option.is_some config then Atomic.set declared true;
+  let config = Option.value config ~default:defaults in
   Atomic.set pending_config config;
   match Atomic.get native with Some t -> apply_settings t config | None -> ()
 
@@ -632,7 +638,9 @@ let native_paw () : Paw.t =
    request, not lazily on it. Accounts stays incremental opt-in: an app that never authenticates pays only
    this one build, and with no MONGO_URL the store is the no-op {!Store.unavailable} — a request without a
    session cookie simply has [user_id = None]. *)
-let boot () = ignore (current ())
+let boot () =
+  let t = current () in
+  if Atomic.get declared then ignore (signing_secret t)
 
 
 (* ---- shared in-memory test fixture (used here and by the modules that open this one) ---- *)

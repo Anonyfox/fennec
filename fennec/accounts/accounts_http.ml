@@ -59,6 +59,38 @@ let redirect_identity_completion t c ?mfa_required ~success ~error = function
   | Ok (Complete_identity_login login) -> Conn.redirect (set_login_cookie t c login.token) success
   | Ok (Identity_step_up_required step_up) -> redirect_step_up c ?mfa_required ~error step_up
 
+(* a post-login destination the client may name ([next]) — only a LOCAL path: "/x", never "//host" or
+   "/\\host" (protocol-relative) or a scheme, so the login form can't be turned into an open redirect *)
+let safe_next = function
+  | Some p when String.length p >= 1 && p.[0] = '/' && not (String.length p >= 2 && (p.[1] = '/' || p.[1] = '\\')) -> Some p
+  | _ -> None
+
+let%test "safe_next: local paths only (no open redirect)" =
+  safe_next (Some "/admin?x=1") = Some "/admin?x=1"
+  && safe_next (Some "//evil.example") = None && safe_next (Some "/\\evil.example") = None
+  && safe_next (Some "https://evil.example") = None && safe_next (Some "") = None && safe_next None = None
+
+(* the login field is a username or an email — the one input a sign-in form has *)
+let login_selector login = if String.contains login '@' then By_email login else By_username login
+
+let password_login_paw t ?(login_param = "login") ?(password_param = "password") ?(next_param = "next") ?mfa_required
+    ~path ~success ~error () =
+  Paw.Route.post path (fun c ->
+      match (Conn.param c login_param, Conn.param c password_param) with
+      | Some login, Some password when login <> "" && password <> "" -> (
+        let selector = login_selector (String.trim login) in
+        (* the same throttle the DDP login charges (IP + account): a throttled attempt looks like a
+           wrong password — no oracle *)
+        match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(selector_rate_key selector) with
+        | Error _ -> Conn.redirect c error
+        | Ok () ->
+          let success = Option.value (safe_next (Conn.param c next_param)) ~default:success in
+          redirect_login_completion t c ?mfa_required ~success ~error
+            (login_with_password_completion t selector ~password))
+      | _ -> Conn.redirect c error)
+
+let logout_paw t ~path ~success () = Paw.Route.post path (fun c -> Conn.redirect (logout t c) success)
+
 let password_reset_paw t ?(token_param = "token") ?(password_param = "password") ?mfa_required ~path
     ~success ~error () =
   Paw.Route.post path (fun c ->

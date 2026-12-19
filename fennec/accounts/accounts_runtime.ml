@@ -8,11 +8,10 @@
 open Accounts_types
 open Accounts_secrets
 
-let make ~secret ~store ?password_hasher ?password_policy ?(policy = Roles.policy []) ?(cookie = "_fennec_login")
+(* [make_lazy] takes the secret as a thunk (the native singleton's: resolved on first use, see
+   {!Accounts_native}); [make] is the eager, validated public form *)
+let make_lazy ~secret ~store ?password_hasher ?password_policy ?(policy = Roles.policy []) ?(cookie = "_fennec_login")
     ?(path = "/") ?(lifetime = 86400.) ?(validate_every_request = false) ?(config = default_config) ?rate_limit () =
-  if String.length secret < 16 then
-    invalid_arg
-      (Printf.sprintf "Fennec.Accounts.make: ~secret must be at least 16 bytes (got %d)" (String.length secret));
   if lifetime <= 0. then invalid_arg "Fennec.Accounts.make: ~lifetime must be positive";
   {
     secret;
@@ -37,6 +36,12 @@ let make ~secret ~store ?password_hasher ?password_policy ?(policy = Roles.polic
     (* default: Meteor's 5 attempts / 10 s, keyed by IP and account for login and by IP for createUser *)
     rate_limit = (match rate_limit with Some r -> r | None -> Throttle.make ());
   }
+
+let make ~secret =
+  if String.length secret < 16 then
+    invalid_arg
+      (Printf.sprintf "Fennec.Accounts.make: ~secret must be at least 16 bytes (got %d)" (String.length secret));
+  make_lazy ~secret:(Lazy.from_val secret)
 
 let native : t option Atomic.t = Atomic.make None
 

@@ -77,10 +77,14 @@ let decode_session payload =
       }
   | _ -> None
 
-let sign t s = Session.sign ~secret:t.secret (encode_session s)
+(* the signing secret, resolved on first use: the native singleton's is lazy, so a production app that
+   never touches accounts does not need [FENNEC_ACCOUNTS_SECRET] (see {!Accounts_native.native_secret}) *)
+let signing_secret t = Lazy.force t.secret
+
+let sign t s = Session.sign ~secret:(signing_secret t) (encode_session s)
 
 let verify_session t token =
-  match Option.bind (Session.verify ~secret:t.secret token) decode_session with
+  match Option.bind (Session.verify ~secret:(signing_secret t) token) decode_session with
   | None -> Error Invalid_token
   | Some s when now () > s.exp -> Error Invalid_token
   | Some s -> Ok s
@@ -97,7 +101,7 @@ let token_live t (s : session) token =
   | Ok None -> Error Invalid_token
 
 (* ---- MFA-secret seal: authenticated HMAC keystream, fail-closed ---- *)
-let seal_key t = hmac_sha256 ~key:t.secret "fennec.accounts.mfa.seal.v1"
+let seal_key t = hmac_sha256 ~key:(signing_secret t) "fennec.accounts.mfa.seal.v1"
 let seal_prefix = "v1"
 
 let xor_with_stream ~key ~nonce plaintext =
@@ -159,6 +163,13 @@ let find_required_user t uid =
   | Error _ as e -> e
   | Ok None -> Error User_not_found
   | Ok (Some u) -> Ok u
+(* the throttle key for a login selector (normalized, so "Alice" and "alice" share one bucket) — the
+   DDP login and the HTTP {!Accounts_http.password_login_paw} charge the same one *)
+let selector_rate_key = function
+  | By_id id -> "id:" ^ id
+  | By_email e -> "email:" ^ normalize_email e
+  | By_username u -> "username:" ^ normalize_username u
+
 let find_by_selector t = function
   | By_id id -> t.store.users.find_user_by_id id
   | By_email e -> t.store.users.find_user_by_email (normalize_email e)

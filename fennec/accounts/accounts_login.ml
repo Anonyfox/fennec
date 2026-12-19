@@ -62,7 +62,7 @@ let login_step_up t ~strategy user =
   match Mfa.requirement Mfa.Multi_factor with
   | Error e -> Error (Login_rejected (Mfa.string_of_error e))
   | Ok requirement -> (
-    let mfa = Mfa.make ~secret:(t.secret ^ "\000accounts-mfa") ~challenge:(challenge_service t ()) in
+    let mfa = Mfa.make ~secret:(signing_secret t ^ "\000accounts-mfa") ~challenge:(challenge_service t ()) in
     let data = [ ("strategy", Bson.String strategy) ] in
     match Mfa.issue_step_up mfa ~data ~user_id:user.id requirement with
     | Error e -> Error (Login_rejected (Mfa.string_of_error e))

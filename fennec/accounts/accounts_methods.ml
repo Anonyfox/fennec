@@ -37,11 +37,6 @@ let selector_of_bson = function
    identically whether addressed by raw or mixed-case email/username, and namespaced so an id, an
    email and a username can never collide. Derived WITHOUT touching the store, so the throttle keys
    on what the client asked for — not on whether that account exists (no enumeration oracle). *)
-let selector_rate_key = function
-  | By_id id -> "id:" ^ id
-  | By_email e -> "email:" ^ normalize_email e
-  | By_username u -> "username:" ^ normalize_username u
-
 let user_doc (u : user) =
   Bson.doc
     [

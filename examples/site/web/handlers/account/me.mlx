@@ -19,7 +19,7 @@
 .me .me-verified { color: #16794a; font-weight: 600 }
 .me .me-unverified { color: #b45309; font-weight: 600 }
 .me .me-empty { color: #999; font-style: italic }
-.me .me-logout { display: inline-block; margin-top: 1.2rem; color: var(--brand); text-decoration: none; font-weight: 600 }
+.me .me-logout { display: inline-block; margin-top: 1.2rem; padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--brand); font-weight: 600 }
 .me .me-logout:hover { text-decoration: underline }
 |scss}]
 
@@ -30,8 +30,9 @@ module Email = struct
 end
 
 (* exactly the user-scoped data the dashboard shows — this is what gets seeded + hydrated (NOT the
-   full user record, which has no codec and could carry secrets). Put user-scoped data HERE in Mode B. *)
-type t = { username : string; roles : string list; emails : Email.t list }
+   full user record, which has no codec and could carry secrets). Put user-scoped data HERE in Mode B.
+   [csrf] backs the sign-out form: sign-out is a POST (a cross-site link can't log you out). *)
+type t = { username : string; roles : string list; emails : Email.t list; csrf : string }
 [@@deriving model]
 
 (* SERVER: stripped from the client bundle. [guard] is the blessed auth gate — [Accounts.user_id conn]
@@ -45,7 +46,8 @@ let load conn =
     render
       { username = Option.value u.username ~default:"(no username)";
         roles = Accounts.Roles.role_names u.roles;
-        emails }
+        emails;
+        csrf = Paw.Csrf.token conn }
   (* the cookie verified but the record vanished (or the store erred) — bounce to login, don't 500 *)
   | Ok None | Error _ -> redirect "/login"
 
@@ -73,7 +75,10 @@ let view (p : t) =
             </li>)}
        </ul>}
 
-    <a className="me-logout" href="/logout">Sign out</a>
+    <form method="post" action="/logout">
+      <input type="hidden" name="_csrf_token" value={p.csrf} />
+      <button className="me-logout" type="submit">Sign out</button>
+    </form>
   </main>
 
 (* the Mode-B contract: [view] renders the user's data PERSONALIZED server-side straight from its typed
@@ -84,10 +89,12 @@ let%test_unit "me (Mode B): the personalized server-render names the user, the r
   let html =
     Fur.to_html
       (view { username = "alice"; roles = [ "admin" ];
-              emails = [ { Email.address = "alice@example.com"; verified = true } ] })
+              emails = [ { Email.address = "alice@example.com"; verified = true } ]; csrf = "tok" })
   in
   let has = Fennec_hunt_unit.str_contains html in
   check "names the user" (has "Signed in as alice");
   check "role rendered" (has "admin");
   check "verified email rendered" (has "alice@example.com");
-  check "verified marker" (has "verified")
+  check "verified marker" (has "verified");
+  check "sign-out is a CSRF-tokened POST, not a link"
+    (has {|action="/logout"|} && has {|method="post"|} && has {|value="tok"|} && not (has {|href="/logout"|}))

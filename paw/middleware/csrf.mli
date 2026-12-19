@@ -31,6 +31,7 @@ val token_opt : ?valid_for:float -> Conn.t -> string option
 val verify : secret:string -> Conn.t -> string -> outcome
 
 (** The CSRF paw: verify the token on unsafe methods (from the [header] or a body [field]),
-    answer 403 unless it is [Ok], decline on [safe] methods. *)
+    answer 403 unless it is [Ok], decline on [safe] methods. [secret] defaults to the app secret's
+    CSRF key ([Secret.derive "csrf"]; production needs [FENNEC_SECRET], see {!Secret}). *)
 val make :
-  secret:string -> ?field:string -> ?header:string -> ?safe:string list -> unit -> Pipeline.t
+  ?secret:string -> ?field:string -> ?header:string -> ?safe:string list -> unit -> Pipeline.t

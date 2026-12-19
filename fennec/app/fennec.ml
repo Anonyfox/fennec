@@ -173,6 +173,9 @@ let console_mode () =
    accounts, same ambient switch. The boot order is load-bearing: the ambient switch is installed before
    accounts so collections open by name; see the per-step notes that lived in [serve]. *)
 let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
+  (* the process CSPRNG, seeded from the OS — before anything (accounts, TLS, an app's own
+     [Mirage_crypto_rng.generate]) can ask for randomness; never a userland chore *)
+  Mirage_crypto_rng_unix.use_default ();
   (* apply the declarative Accounts config (if any) BEFORE [Accounts.boot] forces the store below *)
   Accounts.start ?config:accounts ();
   Eio_main.run @@ fun env ->
@@ -190,7 +193,7 @@ let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* the ambient outbound-HTTPS transport the Accounts SSO presets use for token-exchange / JWKS calls *)
   Accounts.set_http_transport (Accounts.Http_transport.default ~net ());
   (* eager accounts: build the (memoized) store now so indexes are ensured at boot, not first request *)
-  Accounts.boot ();
+  (try Accounts.boot () with Invalid_argument why -> Printf.eprintf "fennec: %s\n%!" why; exit 1);
   (* warm the co-located data registry so the auto-mounted refetch routes are deterministic from boot *)
   Fur_ssr.warm_data ();
   (* never outlive the dev supervisor: it passes its pid as FENNEC_DEV_PARENT and we self-exit the moment
@@ -239,6 +242,11 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
     failwith "Fennec.serve: a server is already running in this process — start the server in exactly one place";
+  match Accounts_cli.requested () with
+  | Some args ->
+    (* `<server> accounts …`: an operator command against the app's own runtime; no port is opened *)
+    with_runtime ?accounts @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
+  | None ->
   if console_mode () then
     (* a pure console (no HTTP): boot the runtime, run the eval engine, and block on the live switch. *)
     with_runtime ?accounts @@ fun ~env ~sw ->

@@ -934,7 +934,10 @@ val native_paw : unit -> Paw.t
 (** Eagerly build the memoized native store — call once at boot, inside [Fennec.serve]'s switch and after
     the data layer is up — so the engine opens and indexes are ensured before the first request rather
     than lazily on it. With no [MONGO_URL] this builds the cheap no-op store; accounts stays incremental
-    opt-in (a request with no session cookie still resolves to [None]). *)
+    opt-in (a request with no session cookie still resolves to [None]).
+
+    The signing secret ([FENNEC_ACCOUNTS_SECRET]) is resolved on first use; an app that declared
+    accounts via {!start} [~config] resolves it here, so a production boot without one fails fast. *)
 val boot : unit -> unit
 
 (** Register a hook that can reject or observe login attempts. Hooks run after credentials verify and
@@ -1090,6 +1093,10 @@ val paw : t -> unit -> Paw.t
 (** A matched-route guard. Anonymous requests get [401] by default or [302] to [redirect] when
     provided. *)
 val require_user : ?redirect:string -> unit -> Paw.t
+
+(** Look a user up by id, email or username (normalized like login: case-insensitive email/username) —
+    Meteor's [findUserByEmail] / [findUserByUsername]. [Ok None] when there is no such user. *)
+val find_user : t -> selector -> (user option, error) result
 
 (** Create a user. If [password] is provided, the Accounts instance must have a password hasher. *)
 val create_user :
@@ -1633,6 +1640,33 @@ val set_login_cookie :
     the token store (best-effort; available when {!paw} accepted the cookie upstream) so this
     device's resume token cannot be reused. *)
 val logout : t -> Conn.t -> Conn.t
+
+(** POST route helper for password sign-in — the form a login page posts to (the page itself is the
+    app's own: render it on GET at the same path, showing an error when the query says so). Runs
+    against the process-native instance ({!current}), resolved per request, so it is safe to build at
+    module init (before {!Fennec.serve} applies the accounts config).
+
+    Reads [login_param] (default ["login"]: a username, or an email when it contains ['@']) and
+    [password_param] (default ["password"]). Charges the same IP + account throttle as the DDP login
+    (a throttled attempt is indistinguishable from a wrong password). On success it sets the login
+    cookie and redirects to the [next_param] (default ["next"]) value when that is a local path (never
+    an open redirect), else to [success]; on failure it redirects to [error]. When active MFA exists it
+    redirects to [mfa_required] when supplied, else [error]; the target receives [mfaToken] and [userId]
+    query params (pair with {!mfa_totp_paw}). CSRF: mount it behind [Paw.Csrf]. *)
+val password_login_paw :
+  ?login_param:string ->
+  ?password_param:string ->
+  ?next_param:string ->
+  ?mfa_required:string ->
+  path:string ->
+  success:string ->
+  error:string ->
+  unit ->
+  Paw.t
+
+(** POST route helper for sign-out: {!logout} (expires the cookie, revokes this device's session row)
+    and redirect to [success]. POST-only, so a cross-site link or image cannot sign a user out. *)
+val logout_paw : path:string -> success:string -> unit -> Paw.t
 
 (** Bump the user's revocation epoch and remove all of the user's token-store rows. Existing signed
     sessions become invalid for configurations that validate epochs/rows and for any future session

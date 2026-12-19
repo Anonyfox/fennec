@@ -41,6 +41,15 @@ val seq : t list -> t
 (** The identity paw — declines everything (the unit of {!seq}). *)
 val pass : t
 
+(** [under prefixes paw] runs [paw] only for requests whose path is one of [prefixes] or below it
+    (segment boundaries: ["/admin"] covers [/admin] and [/admin/x], never [/administrator]); every
+    other request passes through untouched. Scope a session + CSRF to the private screens so public
+    pages carry no cookie:
+    {[
+      |> Paw.use (Paw.under [ "/admin"; "/account" ] (Paw.seq [ Paw.Session.make (); Paw.Csrf.make () ]))
+    ]} *)
+val under : string list -> t -> t
+
 (** Run a pipeline to a response — an unanswered conn becomes a 404. Handy for pure tests. *)
 val run : t -> Http.request -> Http.response
 
@@ -323,6 +332,10 @@ module Host_pattern = Host_pattern
 
 (** Signed-cookie (or server-side) sessions, HttpOnly + SameSite by default. *)
 module Session = Session
+
+(** The app's one signing secret ([FENNEC_SECRET]; required in production) and per-purpose keys
+    derived from it — the default secret of {!Session} and {!Csrf}. *)
+module Secret = Secret
 
 (** CSRF protection: a per-session signed, BREACH-masked token. *)
 module Csrf = Csrf

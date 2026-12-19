@@ -136,8 +136,10 @@ let forwarded_scheme (c : Conn.t) : string =
 (* The session paw. [secret] signs the cookie; [lifetime] is the session's max age (and
    the cookie Max-Age). With [store], the cookie holds a signed session id and the data
    lives server-side; without it, the cookie holds the signed data. *)
-let make ~(secret : string) ?(cookie = "_fennec_session") ?(path = "/") ?(lifetime = 86400.)
+let make ?secret ?(cookie = "_fennec_session") ?(path = "/") ?(lifetime = 86400.)
     ?(same_site = Cookie.Lax) ?(http_only = true) ?secure ?store () : Pipeline.t =
+  (* default: the app secret's session key (production requires FENNEC_SECRET — see {!Secret}) *)
+  let secret = match secret with Some s -> s | None -> Secret.derive "session" in
   (* fail fast on a missing/weak secret — an empty or tiny secret yields real-looking but
      trivially forgeable cookies, with no other signal that anything is wrong *)
   if String.length secret < 16 then

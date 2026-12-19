@@ -133,17 +133,15 @@ let common =
   [ Paw.Logger.make (); Paw.Security_headers.make (); powered_by;
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
-let hello_secret = "hello-handler-demo-secret-key-1234"
-
 (* ── live auth (the one step that makes /me + the reactive user_badge go end-to-end) ──────────────
-   Three tiny same-origin routes over the framework-native Accounts session. The GET renders a plain
-   login form (no bundle); the POST verifies the password and ATTACHES the signed login cookie to the
-   response conn — which a Form `submit` could not do (it returns an outcome, not a conn), so login is
-   a raw handler. Logout expires the cookie. CSRF is enforced by the Csrf paw already in the pipeline
-   (the form embeds [_csrf_token]); the Session paw backs it. Sign in as alice / correct-horse. *)
-let login_page ?(error = false) c =
+   The login PAGE is the app's own (a plain form, no bundle); the work is the accounts batteries:
+   [Accounts.password_login_paw] verifies the POST (username or email; throttled; MFA-aware; a local
+   [next] honoured), sets the signed login cookie and redirects — back to /login?error on a miss.
+   [Accounts.logout_paw] is POST-only. CSRF is enforced by the Csrf paw already in the pipeline (the
+   form embeds [_csrf_token]). Sign in as alice / correct-horse. *)
+let login_page c =
   let token = Paw.Csrf.token c in
-  let err = if error then {|<p style="color:#b91c1c">Wrong username or password.</p>|} else "" in
+  let err = if Conn.query c "error" <> None then {|<p style="color:#b91c1c">Wrong username or password.</p>|} else "" in
   c
   |> Paw.html
        (Printf.sprintf
@@ -152,7 +150,7 @@ let login_page ?(error = false) c =
 <h1>Sign in</h1>%s
 <form method="post" action="/login">
 <input type="hidden" name="_csrf_token" value="%s">
-<p><label>Username<br><input name="username" autofocus></label></p>
+<p><label>Username or email<br><input name="login" autofocus></label></p>
 <p><label>Password<br><input name="password" type="password"></label></p>
 <button type="submit">Sign in</button>
 </form>
@@ -160,18 +158,11 @@ let login_page ?(error = false) c =
 </body></html>|}
           err token)
 
-let do_login c =
-  let username = Option.value (Conn.body_param c "username") ~default:"" in
-  let password = Option.value (Conn.body_param c "password") ~default:"" in
-  match Accounts.login_with_password (Accounts.current ()) (Accounts.By_username username) ~password with
-  | Ok (_user, token) -> Conn.redirect (Accounts.set_login_cookie (Accounts.current ()) c token) "/me"
-  | Error _ -> login_page ~error:true c
-
 let auth_routes e =
   e
-  |> Paw.get "/login" (fun c -> login_page c)
-  |> Paw.post "/login" do_login
-  |> Paw.get "/logout" (fun c -> Conn.redirect (Accounts.logout (Accounts.current ()) c) "/")
+  |> Paw.get "/login" login_page
+  |> Paw.use (Accounts.password_login_paw ~path:"/login" ~success:"/me" ~error:"/login?error=1" ())
+  |> Paw.use (Accounts.logout_paw ~path:"/logout" ~success:"/" ())
 
 (* The app's component styles, declared for BOTH surfaces in one place: the app endpoints below pass
    [~styles:Site_styles.css] (the document <style>), and this installs the SAME rules — var(--brand)
@@ -198,8 +189,8 @@ let main =
   (* the middle layer: a server-rendered FORM HANDLER at /hello (typed form input + validation + CSRF +
      flash, no client JS — see web/handlers/hello.mlx). Session + CSRF paws back its flash + token;
      [Paw.form] registers GET+POST to the one ppx-generated [serve] (it dispatches by method). *)
-  |> Paw.use (Paw.Session.make ~secret:hello_secret ())
-  |> Paw.use (Paw.Csrf.make ~secret:hello_secret ())
+  |> Paw.use (Paw.Session.make ())
+  |> Paw.use (Paw.Csrf.make ())
   |> Paw.form "/hello" Site_handlers.Hello.serve
   (* live auth: /login (GET form + POST verify) and /logout, over the native Accounts session *)
   |> auth_routes
