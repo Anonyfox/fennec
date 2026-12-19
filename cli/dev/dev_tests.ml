@@ -325,7 +325,7 @@ let fetch_describe t =
       | Some path when path <> "" -> (try Some (In_channel.with_open_text path In_channel.input_all) with _ -> None)
       | _ -> (
         try
-          let ic = Unix.open_process_in "dune describe workspace 2>/dev/null" in
+          let ic = Unix.open_process_in ("dune describe workspace " ^ Build_dir.profile_flag () ^ " 2>/dev/null") in
           let s = In_channel.input_all ic in
           (match Unix.close_process_in ic with Unix.WEXITED 0 when String.trim s <> "" -> Some s | _ -> None)
         with _ -> None)

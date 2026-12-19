@@ -195,8 +195,8 @@ let inline_test_libraries = function
   | _ -> []
 
 let inline_tests ~root =
-  let cmd = Printf.sprintf "dune describe tests --root %s --profile %s --format csexp 2>/dev/null"
-    (Filename.quote root) (Filename.quote (Build_dir.profile ())) in
+  let cmd = Printf.sprintf "dune describe tests --root %s %s --format csexp 2>/dev/null"
+    (Filename.quote root) (Build_dir.profile_flag ()) in
   match slurp_cmd cmd with
   | output, Unix.WEXITED 0 ->
     (try Some (inline_test_libraries (parse output)) with Failure _ -> None)

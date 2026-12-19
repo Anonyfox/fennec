@@ -26,6 +26,13 @@ let profile () = match Sys.getenv_opt "FENNEC_DEV_PROFILE" with Some p when p <>
 
 let is_default_profile p = p = "dev" || p = "default"
 
+(* EVERY dune command the dev loop runs carries this flag. A build dir is bound to ONE profile: a dune
+   invocation under another profile (even a read-only `dune describe` — it preprocesses to answer)
+   re-runs every ppx in the workspace for that profile and flips the dir. `fennec dev` booted a
+   describe without it between two with it: 24 s + 23 s of ppx churn before the watch started
+   (measured on this monorepo; cosmolytic's 11–57 s boots). *)
+let profile_flag () = "--profile " ^ Filename.quote (profile ())
+
 (* the profile `fennec dev` runs under: `fastdev` (dev minus -g, fast relinks + isolated build dir) by
    default, or `dev` with --debug (restores -g backtraces, shares `_build/default`). The dev command
    exports this as FENNEC_DEV_PROFILE before booting the supervisor; {!profile} then reads it back. This
@@ -108,3 +115,7 @@ let%test "retarget: a path outside _build/default is unchanged" =
 
 let%test "retarget: default profile is a no-op (shares _build/default)" =
   with_profile "dev" (fun () -> retarget ~root:"/ws" "/ws/_build/default/x.bc" = "/ws/_build/default/x.bc")
+
+let%test "profile_flag names the ACTIVE profile (the dir's one profile), quoted" =
+  with_profile "fastdev" (fun () -> profile_flag ()) = "--profile 'fastdev'"
+  && with_profile "" (fun () -> profile_flag ()) = "--profile 'dev'"

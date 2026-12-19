@@ -21,6 +21,11 @@ val profile : unit -> string
     command exports this as [FENNEC_DEV_PROFILE]; the single home of the ["fastdev"] name. *)
 val dev_loop_profile : debug:bool -> string
 
+(** [--profile <active profile>], for EVERY dune command the dev loop runs: a build dir is bound to one
+    profile, and a command under another one (even [dune describe]) re-preprocesses the whole
+    workspace and flips the dir — tens of seconds, twice. *)
+val profile_flag : unit -> string
+
 (** [Some dir] to export as [DUNE_BUILD_DIR] for the active profile, or [None] to leave dune on its
     standard [_build] (the [dev]/[default] case, which then shares with [dune build]). *)
 val dune_build_dir : root:string -> string option
