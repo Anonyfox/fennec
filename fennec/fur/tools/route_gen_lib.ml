@@ -57,11 +57,15 @@ let safe_ident (s : string) : string =
   else s
 
 (* route files of one app dir (excludes the special main.mlx / layout.mlx) *)
+(* a directory entry can VANISH between readdir and stat: the glue rule runs in the build dir, where
+   the mlx preprocessor's transient [x.mlx.ml] files come and go — a vanished entry is no directory *)
+let is_dir f = try Sys.is_directory f with Sys_error _ -> false
+
 let rec walk dir prefix acc =
   Sys.readdir dir |> Array.to_list |> List.sort compare
   |> List.fold_left (fun acc name ->
        let full = Filename.concat dir name in
-       if Sys.is_directory full then walk full (prefix @ [ name ]) acc
+       if is_dir full then walk full (prefix @ [ name ]) acc
        else if Filename.check_suffix name ".mlx" && name <> "main.mlx" && name <> "layout.mlx" then
          (prefix, Filename.chop_suffix name ".mlx", full) :: acc
        else acc)
@@ -154,7 +158,7 @@ let gen_app dir name =
 
 let app_dirs apps_dir =
   Sys.readdir apps_dir |> Array.to_list |> List.sort compare
-  |> List.filter (fun n -> Sys.is_directory (Filename.concat apps_dir n))
+  |> List.filter (fun n -> is_dir (Filename.concat apps_dir n))
 
 (* the top-level module name for an app's routes file: <app>_routes.mlx -> <App>_routes *)
 let route_mod n = String.capitalize_ascii (mangle n ^ "_routes")
@@ -228,7 +232,7 @@ let rec mlx_files dir =
     Sys.readdir dir |> Array.to_list |> List.sort compare
     |> List.concat_map (fun n ->
            let f = Filename.concat dir n in
-           if Sys.is_directory f then mlx_files f else if Filename.check_suffix n ".mlx" then [ f ] else [])
+           if is_dir f then mlx_files f else if Filename.check_suffix n ".mlx" then [ f ] else [])
 
 let%test "islands_of_sources: a top-level island declaration, by module name; nothing else" =
   islands_of_sources
@@ -386,7 +390,7 @@ let emit_mirror src_dir out_dir rel_src =
     List.fold_left
       (fun acc n ->
         let full = Filename.concat dir n in
-        if (try Sys.is_directory full with _ -> false) then scan full (rel @ [ n ]) acc else acc)
+        if is_dir full then scan full (rel @ [ n ]) acc else acc)
       acc entries
   in
   let rels = List.rev (scan src_dir [] []) in
