@@ -27,6 +27,9 @@ val event_checked : unit -> bool
 (** The [event.key] string. Call inside a keyboard event handler. *)
 val event_key : unit -> string
 
+(** A numeric property of [event.target] ([scrollTop], [selectionStart], …); [0.] when absent. *)
+val event_number : string -> float
+
 (** Call [event.preventDefault()] on the currently dispatched event. *)
 val event_prevent_default : unit -> unit
 
@@ -40,6 +43,12 @@ val local_set : string -> string -> unit
 
 (** Remove a key from [localStorage]. No-op in SSR. *)
 val local_remove : string -> unit
+
+(** {1 Scrolling} *)
+
+(** Set the [scrollTop] of the first element matching the CSS selector. No-op in SSR or when nothing
+    matches. *)
+val scroll_to : string -> float -> unit
 
 (** {1 History API} *)
 

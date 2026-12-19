@@ -9,6 +9,8 @@ let event_value () = match target "value" with Some v -> Js.to_string v | None -
 let event_checked () = match target "checked" with Some v -> Js.to_bool v | None -> false
 let event_key () = match !Dispatch.cur with
   | Some e -> (try Js.to_string (Js.Unsafe.get e (Js.string "key")) with _ -> "") | None -> ""
+let event_number name =
+  match target name with Some v -> (try Js.float_of_number (Js.Unsafe.coerce v) with _ -> 0.) | None -> 0.
 let event_prevent_default () = match !Dispatch.cur with
   | Some e -> (try ignore (Js.Unsafe.meth_call e "preventDefault" [||]) with _ -> ()) | None -> ()
 
@@ -17,6 +19,10 @@ let local_get k =
     (fun s -> Js.Opt.case (s##getItem (Js.string k)) (fun () -> None) (fun v -> Some (Js.to_string v)))
 let local_set k v = Js.Optdef.iter (Dom_html.window##.localStorage) (fun s -> s##setItem (Js.string k) (Js.string v))
 let local_remove k = Js.Optdef.iter (Dom_html.window##.localStorage) (fun s -> s##removeItem (Js.string k))
+
+let scroll_to sel top =
+  Js.Opt.iter (Dom_html.document##querySelector (Js.string sel)) (fun el ->
+      Js.Unsafe.set el (Js.string "scrollTop") (Js.number_of_float top))
 
 let push_state abs =
   ignore (Js.Unsafe.meth_call (Js.Unsafe.get Dom_html.window (Js.string "history"))

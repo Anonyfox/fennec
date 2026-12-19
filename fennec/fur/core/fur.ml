@@ -211,12 +211,14 @@ let target_value = Platform.event_value      (* an input/textarea/select's curre
 let target_checked = Platform.event_checked  (* a checkbox/radio's checked state *)
 let key = Platform.event_key                  (* a keyboard event's key, e.g. "Enter" *)
 let prevent_default = Platform.event_prevent_default
+let target_number = Platform.event_number    (* a numeric target property: scrollTop, selectionStart, … *)
 
 (* ---- Browser: SSR-safe facade resolved by the linked Platform. Native = no-op/None;
    browser = js_of_ocaml. Safe anywhere; meaningful only in client contexts. *)
 let now = Platform.now
 
 module Browser = struct
+  let scroll_to = Platform.scroll_to
   let local_get = Platform.local_get
   let local_set = Platform.local_set
   let local_remove = Platform.local_remove
@@ -1794,6 +1796,12 @@ let%test "after boot, a component mounted by a re-render runs its on_mount in th
   dispose_root ();
   is_browser := saved_browser;
   before = 0 && after = 1
+
+(* the scroll primitives are browser-only: on the server they are inert, so a component that reads the
+   scroll position in a handler or jumps a feed still renders (SSR never dispatches events) *)
+let%test "target_number / Browser.scroll_to are inert on the server" =
+  Browser.scroll_to ".feed" 0.;
+  target_number "scrollTop" = 0.
 
 (* ──── batching / re-entrancy / flush_sync ──── *)
 

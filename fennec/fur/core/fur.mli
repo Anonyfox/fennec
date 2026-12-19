@@ -224,6 +224,11 @@ val key : unit -> string
 (** Call [event.preventDefault()] on the current event — suppress the browser's default action. *)
 val prevent_default : unit -> unit
 
+(** A numeric property of the event's target — [target_number "scrollTop"] in an [onScroll] handler
+    (React's [e.currentTarget.scrollTop]), ["selectionStart"] in an input's. [0.] when absent; valid
+    only inside a DOM event handler. *)
+val target_number : string -> float
+
 (** Browser-only side-effecting APIs. SSR stubs are no-ops or return safe defaults. *)
 module Browser : sig
   (** Read a value from [localStorage]; [None] when absent or in SSR. *)
@@ -234,6 +239,10 @@ module Browser : sig
 
   (** Remove a key from [localStorage]. No-op in SSR. *)
   val local_remove : string -> unit
+
+  (** [scroll_to selector top] sets the [scrollTop] of the first element matching [selector] — jump a
+      feed back to its newest entry, say. No-op in SSR or when nothing matches. *)
+  val scroll_to : string -> float -> unit
 end
 
 (** {1 Virtual DOM} *)

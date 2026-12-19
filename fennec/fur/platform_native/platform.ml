@@ -3,7 +3,9 @@
 let event_value () = ""
 let event_checked () = false
 let event_key () = ""
+let event_number _ = 0.
 let event_prevent_default () = ()
+let scroll_to _ _ = ()
 let local_get _ = None
 let local_set _ _ = ()
 let local_remove _ = ()
