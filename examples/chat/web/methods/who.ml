@@ -10,6 +10,14 @@ let handle () : string =
     | Ok (Some { username = Some name; _ }) -> name
     | _ -> Pulse.forbidden ~reason:"unknown account" ())
 
+(* The latency-compensation demo: open the app with ?slow=1 in a DEV build and every send holds its
+   server reply for [dev_delay_secs] — the optimistic howl sits there pending (dimmed) the whole time,
+   then settles. A release build ignores the flag. [sleep] is the server's clock-backed sleep, captured
+   at boot (Fennec.serve ~on_start): it suspends this method's fiber only, never the domain. *)
+let sleep : (float -> unit) ref = ref (fun _ -> ())
+let dev_delay_secs = 1.5
+let dev_delay slow = if slow && Paw.Dev_proto.is_dev () then !sleep dev_delay_secs
+
 (* send_message's per-fox throttle: a token bucket of 10 messages, refilling over 10 s — a burst is
    fine, a flood is refused (the accounts login throttle, keyed on the account instead of the IP).
    One process-wide table behind a mutex: methods run on several worker domains. *)

@@ -44,7 +44,7 @@ let make ~(room : string) ~(me : string) () =
   let send () =
     let body = String.trim !draft in
     if body <> "" then begin
-      ignore (Pulse.call Send_message.send_message (room, body));
+      ignore (Pulse.call Send_message.send_message (room, body, query "slow" = Some "1"));
       Browser.scroll_to ".feed" 0.;  (* your own howl brings you back to the bottom *)
       draft := "";
       last_typing.contents <- 0.;

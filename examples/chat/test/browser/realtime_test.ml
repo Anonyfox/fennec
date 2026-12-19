@@ -11,9 +11,9 @@ open Fennec_hunt.Live
 let password = "dune-den-test-7"
 
 (* create an account through the join form; signed in, the open den (#oasis) and its composer appear *)
-let join handle page =
+let join ?(path = "/") handle page =
   page
-  |> goto "/"
+  |> goto path
   |> hydrated
   |> fill ".join input[placeholder=handle]" handle
   |> fill ".join input[type=password]" password
@@ -92,4 +92,14 @@ let%browser "scrolled up, a new howl shows a chip instead of moving you; the chi
   |> wait_hidden ".feed-wrap .jump"
   |> wait_for ~descr:"back at the newest" "document.querySelector('.feed').scrollTop > -5"
   |> expect_text ".feed" "psst, down here"
+  |> ignore
+
+(* latency compensation, visible: with ?slow=1 (dev builds only) the server holds each send's reply, so
+   the optimistic howl must already be on screen — pending — and then settle to the stamped author *)
+let%browser "?slow=1 shows the optimistic howl pending, then it settles" = fun page ->
+  join ~path:"/?slow=1" "pip" page
+  |> type_enter ".composer input" "patience, kits"
+  |> expect_text ".feed .msg.pending .body" "patience, kits"
+  |> wait_hidden ".feed .msg.pending"
+  |> expect_text ".feed .msg .who" "pip"
   |> ignore

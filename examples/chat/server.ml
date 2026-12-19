@@ -43,4 +43,7 @@ let setup () =
       let cutoff = Unix.gettimeofday () -. Presence.ttl in
       ignore (Pulse.remove Presence.collection ~where:Presence.([%q seen < cutoff])))
 
-let () = Fennec.serve ~accounts:Fennec.Accounts.defaults ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ main ]
+let () =
+  Fennec.serve ~accounts:Fennec.Accounts.defaults
+    ~on_start:(fun ~sw:_ ~sleep ~net:_ -> Who.sleep := sleep; setup ())
+    [ main ]
