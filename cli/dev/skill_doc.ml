@@ -54,6 +54,19 @@ let render () =
       "";
       "`fennec doctor` flags an app you created but never mounted, and an app hand-made without its mirror.";
       "";
+      "## Live Data";
+      "";
+      "The Meteor loop — collection, publication, subscription, method with an optimistic stub — over one DDP socket. Every scaffold has it wired; examples/chat (Yipchat) is the full reference.";
+      "";
+      "- **Collection**: one record per file in `collections/` with `[@@deriving collection ~name:\"rooms\"]` (validation attrs like `[@trim] [@non_empty] [@max_len 32]`, `[%index name]`). Isomorphic: the server writes it, the browser reads it.";
+      "- **Publish** in `server.ml`'s `setup ()` (run by `Fennec.serve ~on_start`): `Pulse.publish Room.collection ~sort:Room.([%sort name asc])`. Scope per user/params with `~where:(fun ~user_id params -> …)` (the SSR seed always runs with `user_id = None`); a window with `~name:\"room.messages\" ~sort ~limit:(fun params -> n)` — \"load older\" is the same subscription with a bigger limit.";
+      "- **Read live** in a component: `Pulse.connect ~path:\"/ddp\" ()` once per page; `let ready = Pulse.subscribe ~name:\"room.messages\" ~params:[ Bson.String room; Bson.Int 50 ] ()`; `let msgs = Message.(find ~where:[%q room = r] ~sort:[%sort at desc] ())` is a signal — render `!msgs`. Outside the collection's own file `[%q]` needs the local open, and a variable must not share a field's name (`let r = room in … [%q room = r]`).";
+      "- **Write** through a method: `web/methods/send.mlx` = `let send (room : string) (body : string) : Message.t = …` plus `let%optimistic send room body = …` (the same model verbs; reads see the local cache and the stub's own writes) for instant UI. Call `Pulse.call Send.send (room, body)` (a tuple for several args) → a result signal. On the server `Pulse.user_id ()` is the caller, `Pulse.forbidden ~reason ()` denies; a plain `.ml` in `web/methods/` is server-only (Accounts lookups, throttles, Unix).";
+      "- **Accounts in a component**: `module Accounts = Fennec_accounts_client`; `Accounts.current_user ()` is a signal; `Accounts.create_user (Accounts.default ()) ~username ~password ()` / `login_with_password` / `logout` ride the page's socket.";
+      "- **Lifecycle**: `on_mount f` (also for components mounted later by a re-render), `every 15. f` (an interval owned by the component), `watch f` (returns its disposer — pass it to `on_cleanup`), `Fur.now ()` (one clock on both sides), `Fur.query \"slow\"` (search params, isomorphic + reactive).";
+      "- **Installable/offline**: declare `Pwa.v` in `server.ml`, mount `Pwa.paw` and pass `~head_extra:(Pwa.head_html pwa)` — the socket then persists itself (snapshots + a write outbox), no client code.";
+      "- **Debugging live data**: `localStorage[\"fennec.ddp.debug\"] = \"1\"` + reload logs every DDP frame; under `fennec dev` the embedded DB answers mongosh on 127.0.0.1:27017. A two-user browser test: `let other = another ~name:\"vulpes\" page`.";
+      "";
       "## Dev Loop";
       "";
       "Run:";
@@ -246,6 +259,11 @@ let%test "guide tells agents not to guess unknown apis" =
 
 let%test "guide tells agents not to poll builds after hooks" =
   Fennec_hunt_unit.str_contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
+
+let%test "guide teaches the live-data loop (collection, publish, subscribe, optimistic method)" =
+  let g = render () in
+  List.for_all (fun n -> Fennec_hunt_unit.str_contains g n)
+    [ "## Live Data"; "[@@deriving collection"; "Pulse.publish"; "Pulse.subscribe"; "let%optimistic"; "Pulse.call" ]
 
 let%test "guide teaches test budgets + fixtures" =
   let g = render () in
