@@ -11,6 +11,6 @@
  ; below it — the fur ppx expands them, dune generates the runner; a release build drops the bodies and
  ; the client mirror adds -fennec-drop-tests, so tests never reach the jsoo bundle. fennec-hunt.unit is a
  ; TEST-ONLY dep (Fennec_hunt_unit.str_contains); Fur.to_html is in fennec.fur.
- (inline_tests (backend sandpaw_test_runner))
+ (inline_tests (backend fennec-hunt.runner))
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))

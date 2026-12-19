@@ -58,10 +58,10 @@ val inline_library : string -> string option
     [--grep] from [Sys.argv] (substring match on the test name, same semantics as
     {!Http} and {!Live}).
 
-    Dune-generated runners pass their owning library to select the tests its PPX
-    registered. Explicit registrations without library metadata stay eligible.
-    Handwritten runners can omit [library] to run the full registry or supply
-    [roots] to select tests by source path fragment. *)
+    Dune-generated runners pass their owning library: they run the tests its PPX registered, plus
+    unowned ones. A handwritten runner (a [test/] executable) omits [library] and runs ONLY the
+    unowned tests — its own; the inline tests of the libraries it links belong to those libraries'
+    runners, so they never run twice. [roots] selects tests by source path fragment instead. *)
 val run : ?library:string -> ?roots:string list -> unit -> int
 
 (** How many tests are registered (for diagnostics / dry-run). *)

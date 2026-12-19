@@ -54,8 +54,8 @@ let component_checks output =
 
 (* ── the example's COMPONENT inline-test chain: the app-local lib .cma's (dependency order) then the
    dune-generated inline-test-runner .cmo. Loading site_components.cma REGISTERS its inline let%test;
-   loading the runner .cmo runs them (the site_test_runner backend scopes the run to examples/site/, so
-   the framework tests the worker preloaded are filtered out — the run is purely the app's). ── *)
+   loading the runner .cmo runs them (the runner passes its library — site_components — so the
+   framework tests the worker preloaded are filtered out: the run is purely the component lib's). ── *)
 let example_chain =
   [ bp "examples/site/web/store/site_store.cma";
     bp "examples/site/_client/styles/site_styles.cma";

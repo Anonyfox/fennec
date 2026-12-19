@@ -22,6 +22,6 @@
  (libraries fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
    site_collections fennec-hunt.unit)
  (inline_tests
-  (backend site_test_runner))
+  (backend fennec-hunt.runner))
  (preprocess
   (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))

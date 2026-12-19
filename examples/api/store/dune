@@ -7,5 +7,5 @@
  (name trails_store)
  (wrapped false)
  (libraries fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson digestif unix)
- (inline_tests (backend trails_test_runner))
+ (inline_tests (backend fennec-hunt.runner))
  (preprocess (pps fennec.pulse.sift.ppx fennec-hunt.ppx)))

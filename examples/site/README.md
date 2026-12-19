@@ -37,7 +37,6 @@ examples/site/
                        Site_styles extractor (styles/), + the per-app/-handler jsoo bundles, all
                        auto-regenerated. See _client/README.md. web/ is now 100% yours.
   test/                the ONE test dir (component unit tests live inline in their .mlx, not here):
-    dune                 the site_test_runner backend — scopes inline tests to examples/site/
     http/                Http suites (fennec-hunt);            `fennec test http`
     browser/             Browser suites (headless Chrome/CDP); `fennec test browser`
     system/              System suites — drive real `fennec dev`; `fennec test system`
@@ -116,7 +115,7 @@ cd examples/site && fennec dev           # gateway on :4000 (host-routed); each 
 #   fennec dev --target … SERVER_EXE     # explicit override (e.g. multi-server repos)
 
 # component unit tests are INLINE in each component .mlx (let%test, render via Fur.to_html) —
-# the unit gate runs them (scoped to the app by examples/site/test/dune's site_test_runner backend)
+# the unit gate runs them (each library's generated fennec-hunt.runner runs only its own tests)
 (cd examples/site && fennec test)
 
 # the app's tests — `fennec test` builds once and orchestrates, lock-safe. Run from the app dir.

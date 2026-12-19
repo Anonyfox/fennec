@@ -129,6 +129,18 @@ let inline_library file =
     Some (String.sub dir 1 (String.length dir - 1 - String.length suffix))
   else None
 
+(* Which registered tests a run executes. A library's inline tests belong to THAT library's runner
+   (dune generates one per library; it passes [library]). A program that is not a library runner — a
+   test/ executable — links libraries whose inline tests registered at module init too; re-running
+   them there ran every linked library's tests once per such binary (43% of the gate's inline runs were
+   these duplicates). So: with [library], its own + unowned tests; with [roots] (an explicit path
+   scope), whatever lives there; with neither, only the unowned tests — the program's own. *)
+let owned_by ~library ~roots (e : entry) =
+  match library, roots with
+  | Some l, _ -> (e.library = "" || String.equal e.library l) && in_roots roots e.file
+  | None, (_ :: _) -> in_roots roots e.file
+  | None, [] -> e.library = ""
+
 let run ?library ?(roots = []) () =
   (* A test run is a DEVELOPMENT context, never production — declare it once, before any test body
      runs. The framework decides dev-vs-prod from how the binary was built (Paw.Dev_proto.is_dev), but
@@ -138,9 +150,7 @@ let run ?library ?(roots = []) () =
      production behaviour sets it itself. ([FENNEC_ENV] is the framework's env name; hard-coded here so
      this minimal runtime keeps its dependency-free footprint.) *)
   (match Sys.getenv_opt "FENNEC_ENV" with Some s when s <> "" -> () | _ -> Unix.putenv "FENNEC_ENV" "development");
-  let tests = List.rev !registered |> List.filter (fun (e : entry) ->
-    (e.library = "" || Option.fold ~none:true ~some:(String.equal e.library) library)
-    && in_roots roots e.file) in
+  let tests = List.rev !registered |> List.filter (fun (e : entry) -> owned_by ~library ~roots e) in
   let n = List.length tests in
   let passed = ref 0 and failed = ref 0 and skipped = ref 0 in
   List.iter (fun (e : entry) ->

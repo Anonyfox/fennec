@@ -6,5 +6,5 @@
  (name paper_md)
  (wrapped false)
  (libraries fennec.fur fennec-hunt.unit)
- (inline_tests (backend paper_test_runner))
+ (inline_tests (backend fennec-hunt.runner))
  (preprocess (pps fennec-hunt.ppx)))

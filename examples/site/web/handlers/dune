@@ -13,7 +13,7 @@
  ; inline let%test next to each handler (e.g. me.mlx's Mode-B view), scoped to the example like the
  ; components — see ../../test/dune. Stripped from the -conn-client jsoo mirror.
  (inline_tests
-  (backend site_test_runner))
+  (backend fennec-hunt.runner))
  (preprocess
   (pps fennec.fur.ppx -handler))
  (flags

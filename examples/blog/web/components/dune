@@ -13,6 +13,6 @@
   fennec.pulse.sift fennec.pulse.live.client fennec-hunt.unit)
  ; each component's inline let%test renders via Fur.to_html and asserts on the HTML; the fur ppx expands
  ; them, dune generates the runner (scoped to examples/blog/), and the client mirror drops them.
- (inline_tests (backend paper_test_runner))
+ (inline_tests (backend fennec-hunt.runner))
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))

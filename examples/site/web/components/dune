@@ -28,7 +28,7 @@
  ; client mirror adds -fennec-drop-tests so they never reach the jsoo bundle. fennec.fur.server + site_styles
  ; are TEST-ONLY deps here — email_welcome's test renders through Fur_email with the app's Site_styles.
  (inline_tests
-  (backend site_test_runner))
+  (backend fennec-hunt.runner))
  (preprocess
   (pps fennec.fur.ppx))
  (flags
