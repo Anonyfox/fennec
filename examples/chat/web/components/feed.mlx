@@ -1,8 +1,12 @@
 (* A room's history: the newest [limit] messages, live ("room.messages" is a windowed publication —
    asking for more is the same subscription with a bigger limit, which is why the room view re-keys this
    component when "older" is clicked). The list is laid out bottom-up (column-reverse), newest first in
-   the DOM, so it stays pinned to the latest message with no scroll code. *)
+   the DOM, so it stays pinned to the latest message with no scroll code — and reading scrollback keeps
+   its place. A fox who has scrolled up gets a "new messages ↓" chip instead of being yanked down.
+   (In a column-reverse box scrollTop is 0 at the bottom and negative going up.) *)
 [%%style {scss|
+.feed-wrap { flex: 1; min-height: 0; position: relative; display: flex }
+.feed-wrap .jump { position: absolute; bottom: .7rem; left: 50%; transform: translateX(-50%); border: 0; border-radius: 999px; padding: .35rem 1rem; background: #c8662a; color: #fff; font: inherit; font-size: .85rem; cursor: pointer; box-shadow: 0 2px 8px rgba(80, 40, 10, .25) }
 .feed { flex: 1; overflow-y: auto; display: flex; flex-direction: column-reverse; gap: .55rem; padding: 1rem 1.2rem; margin: 0; list-style: none }
 .feed .msg { display: flex; gap: .6rem; align-items: flex-start }
 .feed .msg.pending { opacity: .55 }
@@ -18,14 +22,37 @@ let clock at =
   let s = int_of_float at in
   Printf.sprintf "%02d:%02d UTC" (s / 3600 mod 24) (s / 60 mod 60)
 
+(* how far up (px) still counts as "at the bottom" — a few px of slack for sub-pixel scroll offsets *)
+let pinned_slack = 80.
+
 let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) () =
   let ready = Pulse.subscribe ~name:"room.messages" ~params:[ Bson.String room; Bson.Int limit ] () in
   let r = room in
   let msgs = Message.(find ~where:[%q room = r] ~sort:[%sort at desc, id desc] ~limit ()) in
-  <ol class="feed">
+  (* scrolled up? then count what arrives below instead of moving the reader *)
+  let away = signal false and unseen = signal 0 in
+  let newest = ref "" in
+  let () =
+    on_cleanup
+      (watch (fun () ->
+           match !msgs with
+           | [||] -> ()
+           | a ->
+             let top = a.(0).Message.id in
+             if newest.contents <> "" && top <> newest.contents && peek away then update unseen succ;
+             newest.contents <- top))
+  in
+  let scrolled () =
+    let up = target_number "scrollTop" < -. pinned_slack in
+    away := up;
+    if not up then unseen := 0
+  in
+  let jump () = Browser.scroll_to ".feed" 0.; unseen := 0 in
+  <div class="feed-wrap">
+  <ol class="feed" onScroll=(scrolled ())>
     {each (Array.to_list !msgs) (fun (m : Message.t) ->
        let author = if m.author = "" then me else m.author in
-       <li class=(if m.author = "" then "msg pending" else "msg")>
+       <li key=(m.id) class=(if m.author = "" then "msg pending" else "msg")>
          <Avatar name=(author) />
          <div>
            <span class="who">{author}</span><span class="when">{clock m.at}</span>
@@ -35,5 +62,10 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
     {if !ready && Array.length !msgs = 0 then <li class="empty">"No howls yet — say hi."</li> else text ""}
     {if Array.length !msgs >= limit then <button class="older" onClick=(more ())>"older messages"</button> else text ""}
   </ol>
+  {match !unseen with
+   | 0 -> text ""
+   | 1 -> <button class="jump" onClick=(jump ())>"1 new message ↓"</button>
+   | n -> <button class="jump" onClick=(jump ())>{string_of_int n ^ " new messages ↓"}</button>}
+  </div>
 
 let%test "clock: HH:MM UTC from epoch seconds" = clock 0. = "00:00 UTC" && clock 45_296. = "12:34 UTC"

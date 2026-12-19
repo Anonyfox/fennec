@@ -73,3 +73,23 @@ let%browser "a den that moves while you're elsewhere gets an unread badge; readi
   |> ignore;
   (* fox, who sent it, never had a badge for its own howl *)
   fox |> expect_count "button[data-room=oasis] .badge" 0 |> ignore
+
+let%browser "scrolled up, a new howl shows a chip instead of moving you; the chip takes you down" = fun dune ->
+  let reed = another ~name:"reed" dune in
+  let dune = join "dune" dune and reed = join "reed" reed in
+  for i = 1 to 8 do ignore (dune |> type_enter ".composer input" (Printf.sprintf "howl %d" i)) done;
+  (* reed's feed holds them all; squeeze it so it scrolls, and read back up into the history *)
+  reed
+  |> expect_text ".feed" "howl 8"   (* (#oasis also holds the earlier tests' howls: one instance per file) *)
+  |> eval "const f = document.querySelector('.feed'); f.style.flex = 'none'; f.style.height = '120px'; f.scrollTop = -10000"
+  |> wait_for ~descr:"scrolled up" "document.querySelector('.feed').scrollTop < -100"
+  |> ignore;
+  dune |> type_enter ".composer input" "psst, down here" |> ignore;
+  reed
+  |> expect_text ".feed-wrap .jump" "1 new message ↓"
+  |> wait_for ~descr:"still reading history" "document.querySelector('.feed').scrollTop < -100"
+  |> click ".feed-wrap .jump"
+  |> wait_hidden ".feed-wrap .jump"
+  |> wait_for ~descr:"back at the newest" "document.querySelector('.feed').scrollTop > -5"
+  |> expect_text ".feed" "psst, down here"
+  |> ignore
