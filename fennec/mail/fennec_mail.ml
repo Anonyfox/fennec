@@ -172,14 +172,16 @@ let boot ~sw ~net () = set_transport (transport_of_env ~sw ~net ())
 let _deferred : (t -> bool) ref = ref (fun _ -> false)
 let set_deferred_send f = _deferred := f
 
+(* the one place a message leaves: the dev-capture tee (so the dev mailbox shows exactly what was
+   DELIVERED — a workflow mail whose transaction rolled back never appears), then the transport *)
+let deliver m =
+  (match !_dev_capture with Some f -> ( try f m with _ -> ()) | None -> ());
+  match !_transport with Some tr -> tr m | None -> log_transport () m
+
 let send m =
   if not (List.for_all (fun h -> h m) !_hooks) then Ok () (* a before-send hook dropped it *)
-  else (
-    (* the dev outbox tees a copy of every accepted message here BEFORE the real transport runs, so the
-       mailbox shows what was sent regardless of the transport (log/smtp). Never raises into [send]. *)
-    (match !_dev_capture with Some f -> ( try f m with _ -> ()) | None -> ());
-    if !_deferred m then Ok () (* a workflow effect: handed to the durable outbox, delivered async + exactly-once *)
-    else match !_transport with Some tr -> tr m | None -> log_transport () m)
+  else if !_deferred m then Ok () (* a workflow effect: handed to the durable outbox, which calls [deliver] *)
+  else deliver m
 
 (* ---- inline tests (the socket-level SMTP test lives in test/ — it needs a real Eio loop) ---- *)
 
@@ -214,6 +216,20 @@ let%test "set_dev_capture tees a copy to the observer AND still runs the ambient
   set_transport delivered;
   (* the tee saw it AND the transport delivered it — both, not either *)
   r = Ok () && List.length !seen = 1 && List.length (sent ()) = 1
+
+let%test "a deferred (workflow) mail is captured only when the outbox DELIVERS it, never at send" =
+  let seen = ref 0 in
+  let delivered, sent = capture () in
+  set_transport delivered;
+  set_dev_capture (fun _ -> incr seen);
+  set_deferred_send (fun _ -> true);
+  let m = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
+  let queued = send m in
+  let at_send = !seen in
+  let r = deliver m in
+  set_deferred_send (fun _ -> false);
+  clear_dev_capture ();
+  queued = Ok () && at_send = 0 && r = Ok () && !seen = 1 && List.length (sent ()) = 1
 
 let%test "on_before_send returning false drops the message via the ambient send" =
   let tr, sent = capture () in

@@ -89,9 +89,11 @@ val set_transport : transport -> unit
     [Email.hookSend] (filtering, allow-lists, a global send freeze in tests). *)
 val on_before_send : (t -> bool) -> unit
 
-(** Tee a copy of every accepted message to [f] (in addition to — not instead of — the real transport):
-    the seam the dev outbox uses to mirror sends into a live collection. One observer; unset by default
-    (production keeps it off, so nothing is retained). [f] is run inside a [try] and never breaks a send. *)
+(** Tee a copy of every DELIVERED message to [f] (in addition to — not instead of — the real transport):
+    the seam the built-in dev mailbox ([/_fennec/mailbox], installed by {!Fennec.serve} in dev) uses. It
+    fires at delivery — an inline {!send}, or the outbox worker's {!deliver} for a workflow mail — so a mail
+    whose transaction rolled back is never seen. One observer; unset by default (production keeps it off,
+    so nothing is retained). [f] is run inside a [try] and never breaks a send. *)
 val set_dev_capture : (t -> unit) -> unit
 
 (** Remove the {!set_dev_capture} observer. *)
@@ -102,6 +104,11 @@ val clear_dev_capture : unit -> unit
     is recorded in the transaction and delivered durably + exactly-once by the outbox worker. A send made
     outside that context (the hook returns [false]) is sent inline as before. Default: no hook. *)
 val set_deferred_send : (t -> bool) -> unit
+
+(** Deliver now, through the ambient transport (and the {!set_dev_capture} tee) — skipping the
+    {!on_before_send} hooks and the deferred-send gate. The effects outbox's worker calls this for a
+    workflow's mail; an app calls {!send}. *)
+val deliver : t -> (unit, error) result
 
 (** Send through the ambient transport (or {!log_transport} if {!boot} has not run). Runs the
     {!on_before_send} hooks first. *)

@@ -62,12 +62,12 @@ let mail_of_bson (d : B.t) : Mail.t =
 
 (* ---- the bridge ---- *)
 
-(* [install ~transport ()] registers the outbox's mail deliverer (the real transport, run directly — no
-   re-defer, no second dev-capture) and the deferred-send gate. A transport [Error] RAISES so the outbox
+(* [install ()] registers the outbox's mail deliverer ([Mail.deliver]: the ambient transport plus the dev
+   mailbox tee — no re-defer) and the deferred-send gate. A transport [Error] RAISES so the outbox
    retries; a permanently-bad message dead-letters after the worker's attempt cap. *)
-let install ~(transport : Mail.transport) () =
+let install () =
   Outbox.register ~kind:"mail" (fun ~id:_ payload ->
-      match transport (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
+      match Mail.deliver (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
   Mail.set_deferred_send (fun m ->
       if Tx.current () <> None || Workflow.in_effect () then (
         Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
