@@ -1,0 +1,7 @@
+; Warm-worker fixture: a lib on an INSTALLED library the worker does not link (str), so the drive
+; test proves the worker dynlinks installed archives from their install dir. Bytecode, unwrapped.
+(library
+ (name wwfix_ext)
+ (modes byte)
+ (wrapped false)
+ (libraries str))

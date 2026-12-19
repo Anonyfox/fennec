@@ -132,6 +132,23 @@ let () =
         check "C: reload v2 exit 0 (no module-already-loaded conflict)" (r.exit_code = 0);
         check "C: v2 body actually ran (fresh bytes, not the cached v1)" (str_contains r.output "v2"));
 
+     (* ── F. an INSTALLED archive the worker does not link (str) is dynlinked from its install dir ──
+        The chain derivation now loads any library the worker lacks; this proves the worker side for
+        real: the leaf can only print if str.cma loaded first. G: an archive the image ALREADY links
+        (unix) in the chain is satisfied, not a load failure. *)
+     (match (Sys.getenv_opt "WWFIX_STR_CMA", Sys.getenv_opt "WWFIX_UNIX_CMA") with
+      | Some str_cma, Some unix_cma ->
+        let leaf = bp "cli/test/wwfix/ext/.wwfix_ext.objs/byte/ext_widget.cmo" in
+        (match Fennec_dev.Test_worker.run w ~chain:[ str_cma; leaf ] with
+         | None -> check "F: an installed archive the worker lacks loads" false
+         | Some r ->
+           check "F: an installed archive the worker lacks loads (exit 0)" (r.exit_code = 0);
+           check "F: the leaf used it (Str ran in the worker)" (str_contains r.output "bonono"));
+        (match Fennec_dev.Test_worker.run w ~chain:[ unix_cma; str_cma; leaf ] with
+         | None -> check "G: an already-linked archive is satisfied" false
+         | Some r -> check "G: an already-linked archive is satisfied (exit 0, leaf ran)" (r.exit_code = 0 && str_contains r.output "bonono"))
+      | _ -> check "F/G: dune passed the str/unix install paths (WWFIX_STR_CMA, WWFIX_UNIX_CMA)" false);
+
      (* ── E. INTEGRATED dev-loop edit: Dev_tests.run_changed through the worker ──────────────────
         The end-to-end path the supervisor uses: an edit rebuilds the tested library's .cma (the watch
         builds a warm runner's bytecode objects, never its native exe) → run_changed sees the newest

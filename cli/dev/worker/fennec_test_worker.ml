@@ -121,16 +121,19 @@ let run_chain (chain : string list) : run =
     Unix.dup2 w_out Unix.stderr;
     Unix.close w_out;
     let load_one p = Dynlink.loadfile p in
-    (* split: all-but-last = framework-cma dynlink; last = the test module load (runs the tests) *)
+    (* an archive this image already links (the parent derives "what the worker carries" from the
+       app's graph; an image can carry more) is satisfied, not an error *)
+    let load_archive p = try load_one p with Dynlink.Error (Dynlink.Module_already_loaded _) -> () in
+    (* split: all-but-last = the archives to dynlink; last = the test module load (runs the tests) *)
     let rec split acc = function [ x ] -> (List.rev acc, Some x) | x :: xs -> split (x :: acc) xs | [] -> (List.rev acc, None) in
     let cmas, test = split [] chain in
     let code = ref 0 in
     let td0 = now_us () in
-    (try List.iter load_one cmas
+    (try List.iter load_archive cmas
      with
      (* a chain that won't LOAD ⇒ load-failed sentinel ⇒ the supervisor retries cold (not a red test) *)
-     | Dynlink.Error e -> Printf.eprintf "dynlink error (framework): %s\n%!" (Dynlink.error_message e); code := load_failed_exit
-     | e -> Printf.eprintf "exception loading framework chain: %s\n%!" (Printexc.to_string e); code := load_failed_exit);
+     | Dynlink.Error e -> Printf.eprintf "dynlink error (chain): %s\n%!" (Dynlink.error_message e); code := load_failed_exit
+     | e -> Printf.eprintf "exception loading the chain: %s\n%!" (Printexc.to_string e); code := load_failed_exit);
     let td1 = now_us () in
     (* Dune's inline runner calls exit from its initializer. Record the split
        for both that path and runners which return normally. *)

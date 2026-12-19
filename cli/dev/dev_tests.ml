@@ -402,7 +402,7 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
              parse — the lib name comes straight off the .<lib>.inline-tests dir name. *)
           (match
              Test_chain.derive_inline ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe
-               ~watch_roots:t.watch_roots ~preloaded:Test_worker.preloaded ~lib:r.lib ~runner_target:r.target ()
+               ~preloaded:Test_worker.preloaded ~lib:r.lib ~runner_target:r.target ()
            with
            | Ok chain -> Ok chain
            | Error e -> Error (Test_chain.error_to_string e))
@@ -417,7 +417,7 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
           | [] -> Error "could not read the test's (libraries …)"
           | test_libs -> (
             match
-              Test_chain.derive ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe ~watch_roots:t.watch_roots
+              Test_chain.derive ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe
                 ~preloaded:Test_worker.preloaded ~test_libs ~target:(byte_mirror_target r.target) ()
             with
             | Ok chain -> Ok chain
