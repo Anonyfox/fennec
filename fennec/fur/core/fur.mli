@@ -580,8 +580,16 @@ module Router : sig
   (** The currently matched path as a reactive value (signals re-render on navigation). *)
   val current_path : t -> string
 
-  (** [set_path t path] — update the router's current path signal without a browser history push. *)
+  (** [set_path t target] — update the router's current path (and query) without a browser history push.
+      [target] may carry a [?query] (and a [#fragment], ignored): routes match the path alone. *)
   val set_path : t -> string -> unit
+
+  (** The current URL's query as decoded pairs (reactive). *)
+  val query_params : t -> (string * string) list
+
+  (** Decode a query string (["a=1&b=two+words&flag"]) into pairs: [%XX] escapes and ['+'] as space, a
+      bare key binds to [""]. Pure. *)
+  val parse_query : string -> (string * string) list
 
   (** [rendered_not_found t] — did the last {!outlet} render fall through to the not_found route (no
       registered pattern matched the current path)? The SSR driver reads this after rendering to return a
@@ -652,6 +660,15 @@ val param : string -> string option
 
 (** [param_or name default] — param with a fallback, using the active router. *)
 val param_or : string -> string -> string
+
+(** [query "page"] — a search param of the current URL ([?page=2] → [Some "2"]), decoded. Isomorphic:
+    the request's query during SSR, [location.search] in the browser — so the first client render
+    matches the server's — and reactive: a navigation that changes it re-renders what read it. React
+    Router's [useSearchParams().get]; Paw's [Conn.query] on the server side. *)
+val query : string -> string option
+
+(** Every search param of the current URL, decoded, in order (reactive, isomorphic — see {!query}). *)
+val query_params : unit -> (string * string) list
 
 (** Programmatic navigation using the active router. *)
 val navigate : string -> unit

@@ -120,6 +120,9 @@ val query_params : t -> (string * string) list
 (** A single query parameter value by name (case-sensitive). *)
 val query : t -> string -> string option
 
+(** The raw query string as it arrived — still percent-encoded, without the [?]; [""] when none. *)
+val query_string : t -> string
+
 (** Request cookies (parsed lazily). These read cookies sent by the browser on this request.
     To write a response cookie, use {!set_cookie}; to expire one, use {!delete_cookie};
     to persist request-to-request state, prefer {!Session.make}. *)

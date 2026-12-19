@@ -57,7 +57,10 @@ let form path h t = t |> get path h |> post path h
    status channel is what lets an SSR app return a REAL 404 for an unmatched URL instead of a soft-404. *)
 let app ?(at = "/") (render : string -> (string * int) option) (t : t) : t =
   let prefix_ok path = at = "/" || path = at || (String.length path > String.length at && String.sub path 0 (String.length at) = at) in
-  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match render (Conn.path c) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
+  (* the renderer gets the request TARGET — the path, plus [?query] when there is one — so an isomorphic
+     app can read its search params during SSR exactly as the browser reads [location.search] *)
+  let target c = match Conn.query_string c with "" -> Conn.path c | q -> Conn.path c ^ "?" ^ q in
+  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match render (target c) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
 
 (* ---- matched-phase (runs only after a route matched) ---- *)
 
@@ -135,6 +138,15 @@ let%test "app render carries a 200 status" =
           |> app (fun path -> if path = "/" then Some ("<h1>home</h1>", 200) else None) in
   let r = Pipeline.run (handler e) (req_ "/") in
   r.H.status = 200 && r.H.body = "<h1>home</h1>"
+
+(* the renderer sees the query too (an isomorphic app reads its search params during SSR); a request
+   without one hands over the bare path, so a path-keyed renderer is untouched *)
+let%test "app renderer gets the request target: path + ?query when present" =
+  let seen = ref [] in
+  let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun t -> seen := t :: !seen; Some ("", 200)) in
+  ignore (Pipeline.run (handler e) (H.make_request ~meth:H.GET ~path:"/den" ~query_string:"slow=1&x=a%20b" ()));
+  ignore (Pipeline.run (handler e) (req_ "/den"));
+  List.rev !seen = [ "/den?slow=1&x=a%20b"; "/den" ]
 
 let%test "app render carries a custom-body 404 (no soft-404)" =
   let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun _ -> Some ("<h1>lost</h1>", 404)) in

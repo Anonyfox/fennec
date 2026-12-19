@@ -697,6 +697,7 @@ module Router = struct
   type route = { pattern : string; name : string; page : page }
   type t = { base : string; mutable routes : route list; not_found : page option;
              current : string signal; mutable cur_params : params;
+             search : (string * string) list signal;  (* the current URL's query, decoded *)
              (* set by [outlet] on every render: true when the current path matched no route (so the
                 not_found fallback — or an empty outlet — rendered). The SSR driver reads it after
                 rendering to return a 404 status for an unmatched page. *)
@@ -708,7 +709,8 @@ module Router = struct
      would fight over them; make them fiber-local (resolve the router from the
      request context) before going live. *)
   let make ?(base = "") ?not_found () =
-    { base; routes = []; not_found; current = signal "/"; cur_params = []; last_not_found = false }
+    { base; routes = []; not_found; current = signal "/"; cur_params = []; search = signal [];
+      last_not_found = false }
 
   (* the ACTIVE app for THIS render — lets pages/components reach the router (for p, param, href) without
      importing it, so there's no instance/registration cycle. PER-REQUEST: stored in the fiber-local
@@ -724,7 +726,8 @@ module Router = struct
 
   (* a per-request copy of the app router for a SERVER render: same routes, but its OWN path signal +
      params, so two concurrent requests to the same app never share (and corrupt) the current path. *)
-  let clone_for_render (t : t) : t = { t with current = signal "/"; cur_params = []; last_not_found = false }
+  let clone_for_render (t : t) : t =
+    { t with current = signal "/"; cur_params = []; search = signal []; last_not_found = false }
 
   (* did the LAST outlet render fall through to the not_found route (no pattern matched the current
      path)? The SSR driver reads this after rendering to choose the HTTP status (404 vs 200). Per-request
@@ -749,9 +752,47 @@ module Router = struct
   let absolutize base rel =
     if base = "" || base = "/" then rel else if rel = "/" then base else base ^ rel
 
+  (* a query string → decoded pairs: [%XX] escapes and ['+'] as space (form-urlencoded), a bare key binds
+     to [""]; a malformed escape passes through literally. Pure — the browser and the server decode alike. *)
+  let parse_query (q : string) : (string * string) list =
+    let hex c = match c with
+      | '0' .. '9' -> Some (Char.code c - 48) | 'a' .. 'f' -> Some (Char.code c - 87)
+      | 'A' .. 'F' -> Some (Char.code c - 55) | _ -> None in
+    let decode s =
+      let b = Buffer.create (String.length s) and n = String.length s in
+      let rec go i =
+        if i < n then
+          match s.[i] with
+          | '+' -> Buffer.add_char b ' '; go (i + 1)
+          | '%' when i + 2 < n ->
+            (match hex s.[i + 1], hex s.[i + 2] with
+             | Some h, Some l -> Buffer.add_char b (Char.chr ((h * 16) + l)); go (i + 3)
+             | _ -> Buffer.add_char b '%'; go (i + 1))
+          | c -> Buffer.add_char b c; go (i + 1)
+      in
+      go 0; Buffer.contents b
+    in
+    String.split_on_char '&' q
+    |> List.filter_map (fun kv ->
+           if kv = "" then None
+           else match String.index_opt kv '=' with
+             | None -> Some (decode kv, "")
+             | Some i -> Some (decode (String.sub kv 0 i), decode (String.sub kv (i + 1) (String.length kv - i - 1))))
+
   let base t = t.base                          (* the app's mount prefix *)
   let current_path t = get t.current          (* reactive: relative path *)
-  let set_path t abs = set t.current (relativize t.base abs)
+  (* [abs] is a request TARGET: the path, maybe with [?query] (and a [#fragment], which never reaches a
+     server and is ignored). Routes match the path alone; the query feeds [query]/[query_params]. *)
+  let set_path t abs =
+    let abs = match String.index_opt abs '#' with Some i -> String.sub abs 0 i | None -> abs in
+    let path, q =
+      match String.index_opt abs '?' with
+      | None -> (abs, "")
+      | Some i -> (String.sub abs 0 i, String.sub abs (i + 1) (String.length abs - i - 1))
+    in
+    set t.current (relativize t.base path);
+    set t.search (parse_query q)
+  let query_params t = get t.search           (* reactive: the current query, decoded *)
 
   (* reverse routing: build the RELATIVE path for a named route + params *)
   let build t name (args : (string * string) list) =
@@ -812,6 +853,11 @@ module Router = struct
   let param name = Matcher.param (current ()).cur_params name
   let param_or name d = match param name with Some v -> v | None -> d
 end
+
+(* the active app's URL query — isomorphic (the request's during SSR, [location.search] in the browser)
+   and reactive (a navigation that changes it re-renders what read it) *)
+let query_params () = Router.query_params (Router.current ())
+let query name = List.assoc_opt name (query_params ())
 
 (* ---- bare, ambient userland helpers (with -open Iso these need no prefix) ---- *)
 
@@ -1802,6 +1848,26 @@ let%test "after boot, a component mounted by a re-render runs its on_mount in th
 let%test "target_number / Browser.scroll_to are inert on the server" =
   Browser.scroll_to ".feed" 0.;
   target_number "scrollTop" = 0.
+
+(* search params: decoded like a form (%XX, '+'), a bare key is "", a malformed escape stays literal *)
+let%test "Router.parse_query decodes like a form" =
+  Router.parse_query "slow=1&q=two+words&x=a%20b%2Fc&flag&bad=%zz&tail=%4" =
+    [ ("slow", "1"); ("q", "two words"); ("x", "a b/c"); ("flag", ""); ("bad", "%zz"); ("tail", "%4") ]
+  && Router.parse_query "" = []
+
+(* a target's query never reaches route matching; it feeds query/query_params, reactively *)
+let%test "set_path splits the target: routes see the path, query sees the search" =
+  let r = Router.make ~base:"/app" () in
+  Router.activate r;
+  Router.set_path r "/app/den/oasis?slow=1&who=fen#bottom";
+  let path1 = Router.current_path r and slow1 = query "slow" and who1 = query "who" in
+  let seen = ref [] in
+  let stop = watch (fun () -> seen := query "slow" :: !seen) in
+  Router.set_path r "/app/den/oasis";
+  stop ();
+  path1 = "/den/oasis" && slow1 = Some "1" && who1 = Some "fen"
+  && Router.current_path r = "/den/oasis" && query "slow" = None
+  && List.hd !seen = None
 
 (* ──── batching / re-entrancy / flush_sync ──── *)
 

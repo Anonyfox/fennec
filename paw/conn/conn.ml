@@ -157,6 +157,7 @@ let query_params (c : t) : (string * string) list =
     p
 
 let query (c : t) (k : string) : string option = List.assoc_opt k (query_params c)
+let query_string (c : t) : string = c.req.H.query_string
 
 (* request cookies, parsed + cached on first read *)
 let cookies (c : t) : (string * string) list =

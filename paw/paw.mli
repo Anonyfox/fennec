@@ -255,9 +255,11 @@ val patch : string -> t -> Endpoint.t -> Endpoint.t
 (** Register GET+POST for [pattern] to one handler (a form: render on GET, accept on POST). *)
 val form : string -> t -> Endpoint.t -> Endpoint.t
 
-(** Mount a [path -> (string * int) option] sub-app (an SSR renderer or embedded asset map) under [?at]
+(** Mount a [target -> (string * int) option] sub-app (an SSR renderer or embedded asset map) under [?at]
     (default ["/"]); it answers when it returns [Some (html, status)], carrying the page and its HTTP
-    status (so an unmatched SSR route can return a real 404, not a soft-404), and declines on [None]. *)
+    status (so an unmatched SSR route can return a real 404, not a soft-404), and declines on [None].
+    [target] is the request path plus [?query] (still encoded) when there is one — what an isomorphic
+    renderer needs to read search params during SSR; a renderer keyed by path alone splits at ['?']. *)
 val app : ?at:string -> (string -> (string * int) option) -> Endpoint.t -> Endpoint.t
 
 (** {1 HTTP vocabulary}

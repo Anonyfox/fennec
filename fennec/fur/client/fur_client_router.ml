@@ -6,16 +6,18 @@ open Js_of_ocaml
 
 let u = Js.Unsafe.inject
 let pathname () = Js.to_string Dom_html.window##.location##.pathname
+(* what the router syncs to: the path plus the query, so [Fur.query] reads [location.search] *)
+let target () = pathname () ^ Js.to_string Dom_html.window##.location##.search
 let starts_with ~prefix s =
   String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
 
 let install (t : Fur.Router.t) =
   (* initial relative path BEFORE hydration, so the first client render == SSR *)
-  Fur.Router.set_path t (pathname ());
+  Fur.Router.set_path t (target ());
   (* navigation now lives in core: Fur.navigate = Platform.push_state + sync_path +
      flush_mounts; Fur.sync_path = path + flush (for popstate, already navigated). *)
   ignore (Dom_html.addEventListener Dom_html.window Dom_html.Event.popstate
-            (Dom_html.handler (fun _ -> Fur.sync_path (pathname ()); Js._true)) Js._false);
+            (Dom_html.handler (fun _ -> Fur.sync_path (target ()); Js._true)) Js._false);
   (* hijack plain left-clicks on in-scope, same-origin anchors *)
   ignore (Dom_html.addEventListener Dom_html.document Dom_html.Event.click
             (Dom_html.handler (fun ev ->
@@ -34,9 +36,16 @@ let install (t : Fur.Router.t) =
                      Js.Opt.case hopt (fun () -> Js._true) (fun h ->
                        let href = Js.to_string h in
                        let base = Fur.Router.base t in
+                       (* scope by the href's PATH: "/app?page=2" is as in-scope as "/app" *)
+                       let path =
+                         match String.index_from_opt href 0 '?', String.index_from_opt href 0 '#' with
+                         | Some i, Some j -> String.sub href 0 (min i j)
+                         | Some i, None | None, Some i -> String.sub href 0 i
+                         | None, None -> href
+                       in
                        let in_scope =
                          starts_with ~prefix:"/" href && not (starts_with ~prefix:"//" href)
-                         && (base = "" || href = base || starts_with ~prefix:(base ^ "/") href)
+                         && (base = "" || path = base || starts_with ~prefix:(base ^ "/") path)
                        in
                        if in_scope then begin
                          ignore (Js.Unsafe.meth_call ev "preventDefault" [||]);
