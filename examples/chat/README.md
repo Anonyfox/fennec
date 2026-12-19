@@ -34,8 +34,16 @@ fennec test browser        # THE proof: two isolated browsers, two foxes, one li
 - **Optimistic, honestly.** A send renders at once from the method's client simulation, marked pending
   (its author is unknown to the client), and the server's write replaces it on ack.
 - **No handlers, no REST.** Methods and subscriptions only — the counterpoint to `../brochure/`.
+- **Scrollback keeps its place.** Scrolled up past a little slack, new howls raise a "N new messages ↓"
+  chip instead of moving you; the chip, or sending one yourself, takes you back down.
+- **See the compensation:** open `/?slow=1` in a dev build and each send's server reply is held 1.5 s —
+  the howl is on screen at once, dimmed, then settles (`Who.dev_delay`; release builds ignore it).
+- **Installable, honestly offline.** `server.ml` declares the PWA once (`Pwa.v`): the manifest, a
+  service worker precaching the bundle and icons, and the head snippet are generated. Declaring it also
+  makes the page's socket persist itself — subscriptions snapshot locally, so a reload (or an offline
+  start) paints the dens, recent howls and you at once, buffered sends survive, and a built-in chip says
+  "offline" when it is. Icons: `public/favicon.svg`, rendered to a 1024 px PNG and fed to
+  `fennec image favicon`.
 
-## Deferred from the concept
-
-The PWA overlay (manifest, icons, offline shell), the "new messages ↓" chip and the dev-only `?slow=1`
-latency demo are not built yet.
+The browser suite proves the warm reload; the service worker's offline fallback itself is not driven
+by these tests (hunt has no network-offline switch).

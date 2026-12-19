@@ -19,3 +19,21 @@ let%http "the shell is the signed-out join form, and unknown paths are real 404s
 
   check "an unknown path is a real 404" (fun () ->
       get "/no/such/den" ~expect:[ status 404; body_contains "Not found" ])
+
+let%http "it installs: a manifest, a service worker, icons, and the shell links them" =
+ fun () ->
+  check "the manifest names the app, its colours and both icons" (fun () ->
+      get "/manifest.webmanifest"
+        ~expect:
+          [ status 200; body_contains {|"name":"Yipchat"|}; body_contains {|"theme_color":"#c25b34"|};
+            body_contains "/icon-192.png"; body_contains "/icon-512.png" ]);
+
+  check "the service worker precaches the app bundle and icons" (fun () ->
+      get "/sw.js"
+        ~expect:[ status 200; body_contains "/_apps/den/main.js"; body_contains "/_apps/den/main.css"; body_contains "/icon-512.png" ]);
+
+  check "the shell links the manifest and registers the worker" (fun () ->
+      get "/" ~expect:[ status 200; body_contains {|rel="manifest"|}; body_contains "serviceWorker.register" ]);
+
+  check "the icons are served" (fun () ->
+      get "/icon-512.png" ~expect:[ status 200; header_contains "content-type" "image/png" ])

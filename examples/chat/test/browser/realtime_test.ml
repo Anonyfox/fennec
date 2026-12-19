@@ -103,3 +103,15 @@ let%browser "?slow=1 shows the optimistic howl pending, then it settles" = fun p
   |> wait_hidden ".feed .msg.pending"
   |> expect_text ".feed .msg .who" "pip"
   |> ignore
+
+(* the PWA: the server declares one, so the page's socket persists itself (no client code) — every
+   subscription snapshots to local storage, and a reload comes back signed in with the den and its howls *)
+let%browser "installable and warm: subscriptions persist locally, a reload comes straight back" = fun page ->
+  join "ember" page
+  |> type_enter ".composer input" "still here after a reload?"
+  |> expect_text ".feed" "still here after a reload?"
+  |> wait_for ~descr:"snapshots persisted" "Object.keys(localStorage).some(k => k.includes('sub:'))"
+  |> goto "/"
+  |> expect_text ".rooms .me" "ember"
+  |> expect_text ".feed" "still here after a reload?"
+  |> ignore

@@ -37,8 +37,8 @@
  (modes byte exe)
  (modules server assets)
  (preprocess (pps fennec.fur.ppx))
- (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app den_app yip_components yip_documents yip_styles yip_methods
-   yip_handlers yip_collections))
+ (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app fennec.pwa den_app yip_components yip_documents
+   yip_styles yip_methods yip_handlers yip_collections))
 
 (executable
  (name console)

@@ -9,6 +9,8 @@ let make ctx =
       <meta name="viewport" content="width=device-width, initial-scale=1" />
       <meta name="theme-color" content="#c25b34" />
       <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      <link rel="icon" href="/favicon.ico" sizes="any" />
+      <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
       {Doc.head ctx}
       <link rel="stylesheet" href="/_apps/den/main.css" />
       <style>{Doc.styles ctx}</style>
