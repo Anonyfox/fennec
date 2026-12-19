@@ -836,24 +836,44 @@ let%test "validate_claims enforces the azp (authorized party) rule" =
       && Result.is_ok (v ~authorized_party:"client" [ "client" ])
       && Result.is_ok (v [ "client" ]))
 
-let z_octets (z : Z.t) =
-  let len = max 1 ((Z.numbits z + 7) / 8) in
-  String.init len (fun i ->
-      Char.chr (Z.to_int (Z.logand (Z.shift_right z (8 * (len - 1 - i))) (Z.of_int 0xff))))
+(* a FIXED 2048-bit RSA test key (throwaway) + its JWKS written out: generating one per test cost a
+   random 20-90 ms of prime search *)
+let%fixture test_key_pem = {|-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCmkek23p1esd5j
+HntoJDPspKtos8vffZ02W9LXa9qOVAvIyTNrG21ldgdIL/cFwp7AbAjhx+rX8G6d
+1En/rgCyEgXuL7XcEl8nmsfjEz5rl64LCpAMx6w7qSTnq4H7g0oPq4a6LnTBUmNJ
+h1RmBsZSdHbngZ92xakG5GJhZJJ3Lmyh+sK17EGuPOTl8JNUnGsTyAf1o39OftiK
+lfn/cj8GnYfW2Ia6u+AaNi1X7FgHoSR1twe6DjsSHvmDCnACj3mS1Wsia4ks20C6
+K1rYboGn1nhZ0GvKG5bQ61ZuAy2eOBNHnlI/ZxSXj5cvYYOwB0w9DPQdJLCmUEwn
+8A12vZKVAgMBAAECggEAGR+bN5RGfoYWdF3LIESMSQ5MmkC60y088qTRPX5o2xx7
+IIrpr1HWOL5KJThdf6gV+LudcAHkKTN8WQra1G54Grj+3aj4OvF8b6/3+THUXDcR
+tbGfU4YkXg/03zUuUvNqTshrduvTNBDLT/JSUlyFj4yTHfeeR979T8BPxGp+cEI5
+GemsdoMSYKwL2MtFXIyl6kUFZqp5cICb1mhTyTkBVMeO+6piDUG3fu2J/rPTOuUf
+DOqGScSeXguV5rhxnMKFjTxn07ax/EBP0EihZRGcD7CDC9Reu2Wwi5GJ14X6PN0o
+7pQdnJYIHUkbSDVYSUUdH8EQmiKAOVQYSltiCaQNqwKBgQDZPYxxamzymtAZr9ab
+C865bqhB6d26a62USdKltBFx5HstAaFTVPjI5Lqr60DF3bg4XV6iuF3FI0JAkw8D
++8/9nrPHPsll+V/BagazropQmBLKfSpr1U5uA4UNT4K4O58nRmzF7TECV8O2FYBx
++LGAKLSFqcHFtrkvfWfx/+h7jwKBgQDESf2FWZSrT396mTchr/pECGKank7hYQbt
+eeLP7nOybvkOu9E1MZ4bEGL4Dcm2xhoPsPhukGmn1+ivOe4TZJY8yixKl9zznUuF
+/yS8FHgVqX+2MTriDdnzRuLZljDjU87KjzxTVMNGv+04uD5nATm4zlMYhy/wzmgG
+noyadcONmwKBgQDIyuHn5qWiq8NTKrrifkxqCsTMf7wo1eQPnxhrfn9tVPEhDVOu
+sWhuTzPXOc+Z07C1sF+LaXuKfmd7RjHnzbVWR30F2ZvPfGqsXDKrm9VOXvFnZb9z
+AirG9svhHK/HV5xoceiSHQVik/pab49USLjPq1AIB3sKIzURlwkfnhilMwKBgEpK
+Rq2FrgL4X6MjAf65/9pn4gnrCKe8dUbD7tgLw7Yw0gqFgzTCxrgvh4WikkmeyJZP
+wHb4KUThLqvDHRwx4bq4OfMxbuq1CbR5UInupVRthmyKTWLpIyg0F/+KHI6tVYLM
+m2RenFnWog3pjZSmnhYX4NNTtw1I0Y5Py59aGt0pAoGBAKZCfp0cyf5GwGrvnCic
+/W7IBHvyTA+mo1+dDglp8vAj8teQ1svnfDAFhrKag7zyILEC6106Q5RV0ZGjRa1Q
+iUBe8nvo1Wxi/kB5kGU/uzPaPFGZWKBeKLFuNEkIuXKgd4i0RrQvsF/NjeuF4glE
+R3Ya8OtCk/wbe5qcqjjntJrN
+-----END PRIVATE KEY-----
+|}
 
-let test_jwks_and_key () =
-  Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
-  let pub = match X509.Private_key.public key with `RSA pub -> pub | _ -> assert false in
-  let jwks =
-    Printf.sprintf
-      {|{"keys":[{"kty":"RSA","kid":"main","alg":"RS256","n":"%s","e":"%s"}]}|}
-      (b64url (z_octets pub.Mirage_crypto_pk.Rsa.n))
-      (b64url (z_octets pub.Mirage_crypto_pk.Rsa.e))
-  in
-  (key, jwks)
+let%fixture test_jwks_and_key () =
+  Mirage_crypto_rng_unix.use_default (); (* the flows under test draw nonces/state *)
+  let key = match X509.Private_key.decode_pem test_key_pem with Ok k -> k | Error (`Msg m) -> failwith m in
+  (key, {|{"keys":[{"kty":"RSA","kid":"main","alg":"RS256","n":"ppHpNt6dXrHeYx57aCQz7KSraLPL332dNlvS12vajlQLyMkzaxttZXYHSC_3BcKewGwI4cfq1_BundRJ_64AshIF7i-13BJfJ5rH4xM-a5euCwqQDMesO6kk56uB-4NKD6uGui50wVJjSYdUZgbGUnR254GfdsWpBuRiYWSSdy5sofrCtexBrjzk5fCTVJxrE8gH9aN_Tn7YipX5_3I_Bp2H1tiGurvgGjYtV-xYB6EkdbcHug47Eh75gwpwAo95ktVrImuJLNtAuita2G6Bp9Z4WdBryhuW0OtWbgMtnjgTR55SP2cUl4-XL2GDsAdMPQz0HSSwplBMJ_ANdr2SlQ","e":"AQAB"}]}|})
 
-let sign_jwt key ~nonce =
+let%fixture sign_jwt key ~nonce =
   let header = {|{"alg":"RS256","kid":"main","typ":"JWT"}|} in
   let payload =
     Printf.sprintf

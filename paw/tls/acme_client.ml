@@ -279,11 +279,6 @@ let obtain ~net ~clock ?authenticator ?solve_dns01 ~directory ~account_key ~emai
 
 (* ──── acme_client crypto tests (pinned to known vectors) ──── *)
 
-let contains_sub ~sub s =
-  let n = String.length sub and m = String.length s in
-  let rec go i = i + n <= m && (String.sub s i n = sub || go (i + 1)) in
-  n = 0 || go 0
-
 (* z_octets + base64url: the standard RSA exponent 65537 encodes as "AQAB" — the universally-known
    JWK value (proves big-endian-minimal octets + base64url). *)
 let%test "base64url-uint of 65537 is AQAB" = b64url (z_octets (Z.of_int 65537)) = "AQAB"
@@ -291,22 +286,53 @@ let%test "base64url-uint of 65537 is AQAB" = b64url (z_octets (Z.of_int 65537)) 
 (* SHA-256 + base64url pinned to the empty-string digest (a known vector). *)
 let%test "sha256+base64url empty-string vector" = b64url (sha256 "") = "47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU"
 
-(* the JWK is exactly the RFC 7638 canonical form (members e, kty, n; no whitespace) and the
-   thumbprint is a 43-char base64url SHA-256. *)
-let%test "JWK is canonical + thumbprint shape" =
+(* a FIXED 2048-bit RSA account key (throwaway) with its RFC 7638 JWK and thumbprint computed
+   independently (Python hashlib): a generated key cost a random 20-90 ms of prime search per test and
+   could only be checked for SHAPE — the fixed one is checked for the exact bytes. *)
+let%fixture test_key_pem = {|-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCmkek23p1esd5j
+HntoJDPspKtos8vffZ02W9LXa9qOVAvIyTNrG21ldgdIL/cFwp7AbAjhx+rX8G6d
+1En/rgCyEgXuL7XcEl8nmsfjEz5rl64LCpAMx6w7qSTnq4H7g0oPq4a6LnTBUmNJ
+h1RmBsZSdHbngZ92xakG5GJhZJJ3Lmyh+sK17EGuPOTl8JNUnGsTyAf1o39OftiK
+lfn/cj8GnYfW2Ia6u+AaNi1X7FgHoSR1twe6DjsSHvmDCnACj3mS1Wsia4ks20C6
+K1rYboGn1nhZ0GvKG5bQ61ZuAy2eOBNHnlI/ZxSXj5cvYYOwB0w9DPQdJLCmUEwn
+8A12vZKVAgMBAAECggEAGR+bN5RGfoYWdF3LIESMSQ5MmkC60y088qTRPX5o2xx7
+IIrpr1HWOL5KJThdf6gV+LudcAHkKTN8WQra1G54Grj+3aj4OvF8b6/3+THUXDcR
+tbGfU4YkXg/03zUuUvNqTshrduvTNBDLT/JSUlyFj4yTHfeeR979T8BPxGp+cEI5
+GemsdoMSYKwL2MtFXIyl6kUFZqp5cICb1mhTyTkBVMeO+6piDUG3fu2J/rPTOuUf
+DOqGScSeXguV5rhxnMKFjTxn07ax/EBP0EihZRGcD7CDC9Reu2Wwi5GJ14X6PN0o
+7pQdnJYIHUkbSDVYSUUdH8EQmiKAOVQYSltiCaQNqwKBgQDZPYxxamzymtAZr9ab
+C865bqhB6d26a62USdKltBFx5HstAaFTVPjI5Lqr60DF3bg4XV6iuF3FI0JAkw8D
++8/9nrPHPsll+V/BagazropQmBLKfSpr1U5uA4UNT4K4O58nRmzF7TECV8O2FYBx
++LGAKLSFqcHFtrkvfWfx/+h7jwKBgQDESf2FWZSrT396mTchr/pECGKank7hYQbt
+eeLP7nOybvkOu9E1MZ4bEGL4Dcm2xhoPsPhukGmn1+ivOe4TZJY8yixKl9zznUuF
+/yS8FHgVqX+2MTriDdnzRuLZljDjU87KjzxTVMNGv+04uD5nATm4zlMYhy/wzmgG
+noyadcONmwKBgQDIyuHn5qWiq8NTKrrifkxqCsTMf7wo1eQPnxhrfn9tVPEhDVOu
+sWhuTzPXOc+Z07C1sF+LaXuKfmd7RjHnzbVWR30F2ZvPfGqsXDKrm9VOXvFnZb9z
+AirG9svhHK/HV5xoceiSHQVik/pab49USLjPq1AIB3sKIzURlwkfnhilMwKBgEpK
+Rq2FrgL4X6MjAf65/9pn4gnrCKe8dUbD7tgLw7Yw0gqFgzTCxrgvh4WikkmeyJZP
+wHb4KUThLqvDHRwx4bq4OfMxbuq1CbR5UInupVRthmyKTWLpIyg0F/+KHI6tVYLM
+m2RenFnWog3pjZSmnhYX4NNTtw1I0Y5Py59aGt0pAoGBAKZCfp0cyf5GwGrvnCic
+/W7IBHvyTA+mo1+dDglp8vAj8teQ1svnfDAFhrKag7zyILEC6106Q5RV0ZGjRa1Q
+iUBe8nvo1Wxi/kB5kGU/uzPaPFGZWKBeKLFuNEkIuXKgd4i0RrQvsF/NjeuF4glE
+R3Ya8OtCk/wbe5qcqjjntJrN
+-----END PRIVATE KEY-----
+|}
+
+let%fixture test_key () =
   Mirage_crypto_rng_unix.use_default ();
-  let k = X509.Private_key.generate ~bits:2048 `RSA in
-  let j = jwk_json k in
-  String.length j > 12
-  && String.sub j 0 6 = {|{"e":"|}
-  && contains_sub ~sub:{|","kty":"RSA","n":"|} j
-  && j.[String.length j - 2] = '"'
-  && String.length (thumbprint k) = 43
+  match X509.Private_key.decode_pem test_key_pem with Ok k -> k | Error (`Msg m) -> failwith m
+
+(* the JWK is exactly the RFC 7638 canonical form (members e, kty, n in order; no whitespace), and the
+   thumbprint is base64url(SHA-256(that)) *)
+let%test "JWK is canonical + thumbprint matches an independent computation" =
+  let k = test_key () in
+  jwk_json k = {|{"e":"AQAB","kty":"RSA","n":"ppHpNt6dXrHeYx57aCQz7KSraLPL332dNlvS12vajlQLyMkzaxttZXYHSC_3BcKewGwI4cfq1_BundRJ_64AshIF7i-13BJfJ5rH4xM-a5euCwqQDMesO6kk56uB-4NKD6uGui50wVJjSYdUZgbGUnR254GfdsWpBuRiYWSSdy5sofrCtexBrjzk5fCTVJxrE8gH9aN_Tn7YipX5_3I_Bp2H1tiGurvgGjYtV-xYB6EkdbcHug47Eh75gwpwAo95ktVrImuJLNtAuita2G6Bp9Z4WdBryhuW0OtWbgMtnjgTR55SP2cUl4-XL2GDsAdMPQz0HSSwplBMJ_ANdr2SlQ"}|}
+  && thumbprint k = "I5mYrilbT6DWo0DKBiAQzC7BaAIswZL93_F2XnhWQaI"
 
 (* the JWS we assemble is a valid RS256 signature over protected.payload (decode + verify). *)
 let%test "JWS RS256 signature verifies against the account public key" =
-  Mirage_crypto_rng_unix.use_default ();
-  let k = X509.Private_key.generate ~bits:2048 `RSA in
+  let k = test_key () in
   let input = "eyJhbGciOiJSUzI1NiJ9.eyJ0ZXN0IjoxfQ" in
   match X509.Private_key.sign `SHA256 ~scheme:`RSA_PKCS1 k (`Message input) with
   | Error _ -> false
@@ -315,8 +341,7 @@ let%test "JWS RS256 signature verifies against the account public key" =
 (* dns-01 (RFC 8555 §8.4): the TXT value is base64url(SHA-256(keyAuthorization)) — a 43-char
    base64url SHA-256. The crypto underneath is the same vector-proven b64url+sha256. *)
 let%test "dns-01 TXT digest is a 43-char base64url SHA-256 of the key authorization" =
-  Mirage_crypto_rng_unix.use_default ();
-  let k = X509.Private_key.generate ~bits:2048 `RSA in
+  let k = test_key () in
   String.length (b64url (sha256 ("a-token" ^ "." ^ thumbprint k))) = 43
 
 (* ──── JSON reader (hand-rolled, no yojson) ──── *)

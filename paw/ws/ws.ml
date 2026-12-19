@@ -155,22 +155,20 @@ let write_masked_frame ?(mask = "\x12\x34\x56\x78") (w : Eio.Buf_write.t) (f : f
     f.payload
 
 (* ══════════════════════════════════════════════════════════════════════════ *)
-(*  Inline tests — Eio_main.run wraps each test (Buf_write needs an effect     *)
-(*  handler). Each test gets its own fresh event loop; no nesting.             *)
+(*  Inline tests — pure: frames serialize to a string and parse from one, with  *)
+(*  no event loop (one Eio_main.run per generated case cost ~1 ms apiece).     *)
 (* ══════════════════════════════════════════════════════════════════════════ *)
 
-let roundtrip_ f = Eio_main.run @@ fun _env ->
-  let buf = Buffer.create 256 in
-  Eio.Buf_write.with_flow (Eio.Flow.buffer_sink buf) (fun w -> write_masked_frame w f);
-  let s = Buffer.contents buf in
-  let r = Eio.Buf_read.of_flow (Eio.Flow.string_source s) ~max_size:(64 * 1024 * 1024) in
-  read_frame r
+let%fixture serialize_ write f =
+  let w = Eio.Buf_write.create 256 in
+  write w f;
+  Eio.Buf_write.serialize_to_string w
 
-let read_bytes_ s = Eio_main.run @@ fun _env ->
-  let r = Eio.Buf_read.of_flow (Eio.Flow.string_source s) ~max_size:(64 * 1024 * 1024) in
-  read_frame r
+let%fixture read_bytes_ s = read_frame (Eio.Buf_read.of_string s)
 
-let mk_ ?(fin = true) ?(rsv1 = false) opcode payload = { fin; rsv1; opcode; payload }
+let%fixture roundtrip_ f = read_bytes_ (serialize_ write_masked_frame f)
+
+let%fixture mk_ ?(fin = true) ?(rsv1 = false) opcode payload = { fin; rsv1; opcode; payload }
 
 (* ──── accept_key ──── *)
 
@@ -199,10 +197,7 @@ let%test_unit "round-trip: 70000 (64-bit len)" =
 (* ──── hardening ──── *)
 
 let%test "unmasked frame → protocol error" =
-  Eio_main.run @@ fun _env ->
-  let buf = Buffer.create 16 in
-  Eio.Buf_write.with_flow (Eio.Flow.buffer_sink buf) (fun w -> write_frame w (mk_ Text "hi"));
-  match read_bytes_ (Buffer.contents buf) with Protocol_error _ -> true | _ -> false
+  match read_bytes_ (serialize_ write_frame (mk_ Text "hi")) with Protocol_error _ -> true | _ -> false
 
 let%test "huge 64-bit length → protocol error" =
   match read_bytes_ "\x81\xff\x80\x00\x00\x00\x00\x00\x00\x01\x00\x00\x00\x00" with Protocol_error _ -> true | _ -> false

@@ -901,9 +901,74 @@ let%test "connection rejects blank required fields" =
   Result.is_error (connection ~id:"" ~issuer:"i" ~sso_url:"s" ~entity_id:"e" ~acs_url:"a" ())
   && Result.is_error (connection ~id:"x" ~issuer:"" ~sso_url:"s" ~entity_id:"e" ~acs_url:"a" ())
 
+(* Two FIXED 2048-bit RSA test keys (throwaway, never trusted anywhere): generating fresh ones per test
+   costs a random 20-90 ms of prime search each — slow and unpredictable; a written-out PEM parses in
+   microseconds and makes every signature below deterministic. *)
+let%fixture test_key_a_pem = {|-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCmkek23p1esd5j
+HntoJDPspKtos8vffZ02W9LXa9qOVAvIyTNrG21ldgdIL/cFwp7AbAjhx+rX8G6d
+1En/rgCyEgXuL7XcEl8nmsfjEz5rl64LCpAMx6w7qSTnq4H7g0oPq4a6LnTBUmNJ
+h1RmBsZSdHbngZ92xakG5GJhZJJ3Lmyh+sK17EGuPOTl8JNUnGsTyAf1o39OftiK
+lfn/cj8GnYfW2Ia6u+AaNi1X7FgHoSR1twe6DjsSHvmDCnACj3mS1Wsia4ks20C6
+K1rYboGn1nhZ0GvKG5bQ61ZuAy2eOBNHnlI/ZxSXj5cvYYOwB0w9DPQdJLCmUEwn
+8A12vZKVAgMBAAECggEAGR+bN5RGfoYWdF3LIESMSQ5MmkC60y088qTRPX5o2xx7
+IIrpr1HWOL5KJThdf6gV+LudcAHkKTN8WQra1G54Grj+3aj4OvF8b6/3+THUXDcR
+tbGfU4YkXg/03zUuUvNqTshrduvTNBDLT/JSUlyFj4yTHfeeR979T8BPxGp+cEI5
+GemsdoMSYKwL2MtFXIyl6kUFZqp5cICb1mhTyTkBVMeO+6piDUG3fu2J/rPTOuUf
+DOqGScSeXguV5rhxnMKFjTxn07ax/EBP0EihZRGcD7CDC9Reu2Wwi5GJ14X6PN0o
+7pQdnJYIHUkbSDVYSUUdH8EQmiKAOVQYSltiCaQNqwKBgQDZPYxxamzymtAZr9ab
+C865bqhB6d26a62USdKltBFx5HstAaFTVPjI5Lqr60DF3bg4XV6iuF3FI0JAkw8D
++8/9nrPHPsll+V/BagazropQmBLKfSpr1U5uA4UNT4K4O58nRmzF7TECV8O2FYBx
++LGAKLSFqcHFtrkvfWfx/+h7jwKBgQDESf2FWZSrT396mTchr/pECGKank7hYQbt
+eeLP7nOybvkOu9E1MZ4bEGL4Dcm2xhoPsPhukGmn1+ivOe4TZJY8yixKl9zznUuF
+/yS8FHgVqX+2MTriDdnzRuLZljDjU87KjzxTVMNGv+04uD5nATm4zlMYhy/wzmgG
+noyadcONmwKBgQDIyuHn5qWiq8NTKrrifkxqCsTMf7wo1eQPnxhrfn9tVPEhDVOu
+sWhuTzPXOc+Z07C1sF+LaXuKfmd7RjHnzbVWR30F2ZvPfGqsXDKrm9VOXvFnZb9z
+AirG9svhHK/HV5xoceiSHQVik/pab49USLjPq1AIB3sKIzURlwkfnhilMwKBgEpK
+Rq2FrgL4X6MjAf65/9pn4gnrCKe8dUbD7tgLw7Yw0gqFgzTCxrgvh4WikkmeyJZP
+wHb4KUThLqvDHRwx4bq4OfMxbuq1CbR5UInupVRthmyKTWLpIyg0F/+KHI6tVYLM
+m2RenFnWog3pjZSmnhYX4NNTtw1I0Y5Py59aGt0pAoGBAKZCfp0cyf5GwGrvnCic
+/W7IBHvyTA+mo1+dDglp8vAj8teQ1svnfDAFhrKag7zyILEC6106Q5RV0ZGjRa1Q
+iUBe8nvo1Wxi/kB5kGU/uzPaPFGZWKBeKLFuNEkIuXKgd4i0RrQvsF/NjeuF4glE
+R3Ya8OtCk/wbe5qcqjjntJrN
+-----END PRIVATE KEY-----
+|}
+
+let%fixture test_key_b_pem = {|-----BEGIN PRIVATE KEY-----
+MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCuBJGbselwit2N
+bbdt2GLvjTFfAx+1+LxuTYEyQ8E6PAKYwAux146TYrQNKa6843kd8Kdul9mhob7w
+239QyMYf9ByV6t8b3ovfzkMQwaEX+PfP1ZFWXC4eGFmoZZbK4YcVt5TeuYTzV9PM
+FLUlN05SJebTY2RXhMaphDzF1TSngzVhNYbr/nSSzyXV5uFHU3paFa9Ef62fWw17
+VHHGWmR3J1v4v1595MGy0I2D9VIhLmxNkOM8SVe/4zHpioJSeFvtdh5GVA4AkObY
+9H5WctkQKGyvkESFuahUVjS2yKz5kqWXnnVZrpFwMyhA/cqwOE8S/KbHCQOrXnMW
+bF+kynpjAgMBAAECggEACAuiB8bD+jYRZDaMYoG8oUKv46qrTqh/XcIrlP1Y865O
+mG1YnRJQPzQzCuDAeW8y7FVyCETxBO4Le+tKCZwevN92at//DLTPVruckivBnPAf
+1PYU0B9W6oFJs+VugVbH/hMMyPde1DldS3Qxo9TYxCeIcoGH5Bv5a2D3xlXDJ3Nv
+8zNPu1uXRIf4e/W5r0JSshGhtn/xkHQ8HjH67LpI/QmTfWft03C1eFZ23IH8s/xm
+2cEFzo3vD/AGiM6FOD0xspbkggok7Om/r7niIP5LfRrPX+NiEwRNBIgXfNzAZQ6Q
+fOmtP5g08vpUwgfy2ATLOhu4hbq0tbExDrKIB63YMQKBgQDj+j9MakVDnEfJldwZ
+Z/vPS84OQiWPAp/KkiSscvH0cK2nxjs4pxNl+4y2ZFznfzaP18N79tdHgh0SIy+5
+5QgHY+t9TNce+pcixOYg9l1Xf8OYeNDqBmF7kQr0izqTpCbVSvGH6O2pFeq4YTj2
+XEQwRi3Is90qEHzZIyl3pT3HXQKBgQDDaGBEa3nFpwFGoIKdi4d+EycI6zsw/0MS
+Ckw7uAQW3NwA/7QIfY2FiKIHMyAAr7sgtrM/xDM8hixQtTLm8roCbssV0+uIMjDN
+P1m9njtQ8w0W5paiHB+QjtE/aeMoOEatXY8sh8fKLLhScQeAWWQ3ObfVVaT4J/w8
+g/C41f3svwKBgFAJKu/I30g9NXawBfVlbCH6mvymfEkYwsB7TiS8tfT7Gfwsu93H
+yiejiGMAGR2sq5sURKzgm/Oe2lXjxH2eypLNoX772wolL6olNiWcWGi/kguVXsLK
+Oq8G3LG9r3LlzjxTczgjrkwORbk1aKoU+lt4R9qOSrbZ0vroPUaj3GyBAoGAVhFp
+JXm5PweaFkOohD/qw+snrFP/1Er6fb2vajZZBsDs3jvCTmMOrJxL0aQBGoxMfdI7
+DYEbmDL43euRqguLRnsKVGjtOyXwPNcEbfJ96d/ECiwyeOCuPnvJSocXGKYA62dk
+IpcDttcPsLA8P5of+/seL4bzjKIABZ+PrboDh/0CgYEAhvADbXVoh2YrvcYYRRUq
+xyIcQyXnwBsh4ZceA1mHWs6XTyd7cU8Bp6PhvVTjFoH2OpLshaaRg52/57as9jAl
+3YO2BXnWPOxsoitlr4ZrOXDKZRX/eIY63SyD0RYBaidtfubPLR/2RyldryB6NaJK
+m0t/Ej5/Mm36jNampNKhk5k=
+-----END PRIVATE KEY-----
+|}
+
+let%fixture test_key pem = match X509.Private_key.decode_pem pem with Ok k -> k | Error (`Msg m) -> failwith m
+
 let%test "trusted_keys_of_pem accepts public key PEM" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   match trusted_keys_of_pem (X509.Public_key.encode_pem (X509.Private_key.public key)) with
   | Ok [ parsed ] -> hex (X509.Public_key.fingerprint parsed) = hex (X509.Public_key.fingerprint (X509.Private_key.public key))
   | _ -> false
@@ -1083,7 +1148,7 @@ let%test "authn_request_xml and redirect_url carry request and relay state" =
 
 let%test "signed_redirect_url signs redirect binding query" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let t, _ = test_service () in
   let c = test_connection () in
   match issue_request t c with
@@ -1112,7 +1177,7 @@ let%test "signed_redirect_url signs redirect binding query" =
 
 let%test "verify_response accepts signed assertion end to end" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   let c = { c with external_id_attribute = Some "employee_id" } in
   match verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ] ~saml_response:(signed_response ~key ~state ()) with
@@ -1127,7 +1192,7 @@ let%test "verify_response accepts signed assertion end to end" =
 
 let%test "verify_response rejects tampered signed assertion" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   Result.is_error
     (verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
@@ -1139,7 +1204,7 @@ let%test "verify_response rejects tampered signed assertion" =
    gate. Pre-fix this assertion validated. *)
 let%test "verify_response rejects an assertion with no bearer SubjectConfirmation" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
     ~saml_response:(signed_response ~omit_bearer:true ~key ~state ())
@@ -1150,7 +1215,7 @@ let%test "verify_response rejects an assertion with no bearer SubjectConfirmatio
    (unbounded assertion lifetime). Pre-fix this assertion validated. *)
 let%test "verify_response rejects a bearer assertion with no NotOnOrAfter (unbounded lifetime)" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
     ~saml_response:(signed_response ~omit_not_on_or_after:true ~key ~state ())
@@ -1158,8 +1223,8 @@ let%test "verify_response rejects a bearer assertion with no NotOnOrAfter (unbou
 
 let%test "verify_response rejects wrong signing key" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
-  let wrong = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
+  let wrong = test_key test_key_b_pem in
   let c, state = valid_state () in
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public wrong ] ~saml_response:(signed_response ~key ~state ())
   = Error (Assertion_mismatch "signature")
@@ -1177,7 +1242,7 @@ let%test "verify_response rejects oversized responses before XML parsing" =
 
 let%test "verify_response rejects duplicate ids" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
     ~saml_response:(signed_response ~response_id:"assert1" ~key ~state ())
@@ -1185,7 +1250,7 @@ let%test "verify_response rejects duplicate ids" =
 
 let%test "verify_response rejects multiple signatures" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   let xml =
     signed_response_xml ~key ~state ()
@@ -1198,7 +1263,7 @@ let%test "verify_response rejects multiple signatures" =
 
 let%test "verify_response rejects non-success status" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
     ~saml_response:(signed_response ~response_status:"urn:oasis:names:tc:SAML:2.0:status:Responder" ~key ~state ())
@@ -1206,7 +1271,7 @@ let%test "verify_response rejects non-success status" =
 
 let%test "verify_response rejects encrypted assertions even with another valid signature" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
   let c, state = valid_state () in
   let xml =
     signed_response_xml ~key ~state ()
@@ -1219,8 +1284,8 @@ let%test "verify_response rejects encrypted assertions even with another valid s
 
 let%test "consume_response leaves relay state usable after invalid response and consumes valid response" =
   Mirage_crypto_rng_unix.use_default ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
-  let wrong = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = test_key test_key_a_pem in
+  let wrong = test_key test_key_b_pem in
   let t, c, request = valid_request () in
   let state = ok (state_of_record request.record) in
   let bad =
