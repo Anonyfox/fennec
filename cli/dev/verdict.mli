@@ -1,0 +1,61 @@
+(** The ONE dev-loop outcome as a sum type: what the server did (restart / reload / css / nothing),
+    whether tests ran and how, or a build failure with parsed diagnostics. {!agent_event} encodes it
+    for the agent journal, and the human UI renders the same value — so the two can never disagree
+    about what just happened. *)
+
+type served_change = Backend_restart | Full_reload | Css_only | No_served_change
+
+type warm_timing = { dynlink_ms : float; run_ms : float }
+(** The warm worker's cost, summed across libs: Dynlink of the chain + the test run. *)
+
+(** HOW the re-run tests ran — always stated. [Warm] when every lib took the resident worker; else
+    [Cold] with one ["lib: reason"] per cold lib (a cold run is 10–100× slower, so the cause must show). *)
+type test_via = Warm of warm_timing | Cold of string list
+
+type test_verdict =
+  | Tests_not_wired
+  | Tests_not_changed
+  | Tests_passed of { passed : int; libs : int; ms : float; via : test_via }
+  | Tests_failed of { passed : int; failed : int; libs : int; ms : float; failures : (string * string) list; via : test_via }
+      (** [failures] = [(lib, runner output)]; the verdict text keeps only the failing lines *)
+
+type ready = { url : string; dir : string }
+
+type build_ok = {
+  trigger : string list;  (** dune's trigger phrases (["<path> changed"]) *)
+  served : served_change;
+  build_ms : float option;
+  tests : test_verdict;
+  affected : Affected.t;
+}
+
+type build_failed = {
+  trigger : string list;
+  diagnostics : Diagnostics.problem list;
+  raw : string;  (** the raw compiler output, for when nothing parsed *)
+  last_good_serving : bool;  (** the previous build keeps serving *)
+  affected : Affected.t;
+}
+
+type t =
+  | Ready of ready
+  | Build_ok of build_ok
+  | Build_failed of build_failed
+  | Watcher_restart
+  | Watcher_exit
+  | Server_crash of string
+  | Server_restart of string
+  | Stopped
+
+val agent_event : t -> string * string * string list * float option * (string * string) list
+(** The journal encoding: [(kind, summary, trigger, build_ms, fields)]. The summary is the text an
+    agent hook injects (served change, affected surface, tests line with warm/cold, first diagnostic);
+    the fields are the machine-readable twin ([tests], [test_via], [test_cold], …). *)
+
+val is_churn : is_dir:(string -> bool) -> t -> bool
+(** A settle that answers NO edit: nothing served, no tests, and every trigger a DIRECTORY change
+    (a file created or deleted somewhere — e.g. the fastlane's own sync cookie). The supervisor tags it
+    ["churn"] so a hook never reports it as an edit's verdict. *)
+
+val tests_of_summary : Dev_tests.summary option -> test_verdict
+(** The test verdict of a run ([None] = no lib re-ran): passed/failed tallies + {!test_via}. *)

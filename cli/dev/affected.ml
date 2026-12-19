@@ -14,9 +14,6 @@ type t = {
   config : bool;
 }
 
-let empty =
-  { paths = []; components = []; apps = []; routes = []; styles = false; assets = false; tests = []; backend = false; config = false }
-
 let find_sub = Dune_watch.find_sub
 
 let starts_with s pfx =
