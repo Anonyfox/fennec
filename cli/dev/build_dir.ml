@@ -15,7 +15,8 @@
      dev / default  ->  _build/default/…        (DUNE_BUILD_DIR unset: dune's own default; shared with
                                                   `dune build` so they never rebuild each other)
      fastdev        ->  _build/fastdev/default/… (isolated; an ABSOLUTE DUNE_BUILD_DIR — dune rejects a
-                                                  RELATIVE build dir nested under `_build`) *)
+                                                  RELATIVE build dir nested under `_build`)
+     release        ->  _build/release/default/… (`fennec release`; isolated the same way) *)
 
 (* The active build profile, from FENNEC_DEV_PROFILE. Default is `dev` — the STANDARD `_build/default`
    that `dune build` / `dune runtest` / `fennec test` use. Only `fennec dev` opts into `fastdev` (it
@@ -51,15 +52,17 @@ let dune_build_dir ~root =
 let context_dir ~root =
   match dune_build_dir ~root with Some d -> Filename.concat d "default" | None -> Filename.concat (Filename.concat root "_build") "default"
 
-(* `fennec release` builds the native production artifact under `--profile release`. Per the build
-   ladder (see the .mli) release SHARES `_build/default` with `dev` / `fennec test` — it is a ship-time
-   one-shot, not an interactive loop, so unlike `fastdev` it gets no isolated build root. These two are
-   deliberately env-INDEPENDENT (they do NOT read FENNEC_DEV_PROFILE): a `fennec release` must locate
-   its artifact in `_build/default` even when invoked from inside a dev session whose environment still
-   carries a fastdev DUNE_BUILD_DIR. *)
+(* `fennec release` builds the native production artifact under `--profile release`, in its OWN build
+   root `_build/release` (cargo's target/release). A build dir is bound to one profile: sharing
+   `_build/default` with `dev` made every release flip it, so the next `dune build` / `fennec test`
+   re-ran every ppx and rebuilt the workspace (and the next release rebuilt it back). These are
+   deliberately env-INDEPENDENT (they do NOT read FENNEC_DEV_PROFILE): a `fennec release` must locate its
+   artifact even when invoked from inside a dev session whose environment carries a fastdev
+   DUNE_BUILD_DIR. *)
 let release_profile = "release"
 
-let release_context_dir ~root = Filename.concat (Filename.concat root "_build") "default"
+let release_build_dir ~root = Filename.concat (Filename.concat root "_build") "release"
+let release_context_dir ~root = Filename.concat (release_build_dir ~root) "default"
 
 (* the prefix to strip off a [dune describe] [source_dir] to recover the workspace-relative path.
    describe echoes paths in the SAME form as DUNE_BUILD_DIR: absolute when we set it (fastdev), or the

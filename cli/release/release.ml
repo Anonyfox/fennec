@@ -35,6 +35,14 @@ let gate (t : Target.t) : (int option, string) result =
          \  depends on `fennec-hunt` (directly or transitively)."
          (String.concat ", " needles))
   | Ok Lean.Clean -> (
+    (* deployability: a non-system shared library must exist on the deploy box — say which, loudly
+       (not fatal: a Debian box has libgmp; a distroless/macOS one without Homebrew does not) *)
+    (match Portable.foreign ~exe:t.Target.built_exe with
+     | [] -> ()
+     | libs ->
+       Printf.eprintf
+         "fennec release: warning: the binary links non-system shared libraries the deploy box must have: %s\n%!"
+         (String.concat ", " libs));
     match Verify.assets t with
     | Verify.Embedded n -> Ok (Some n)
     | Verify.No_webroot -> Ok None
@@ -67,7 +75,12 @@ let run_host opts : int =
   | Error e -> err "%s" e
   | Ok t -> (
     Printf.printf "fennec release: building %s (profile %s)…\n%!" t.Target.name Fennec_dev.Build_dir.release_profile;
-    match Build.run ~root:t.Target.root ~target:t.Target.exe_target with
+    let workspace =
+      match Static_link.prepare ~root:t.Target.root with
+      | Static_link.Workspace w -> Some w
+      | Static_link.Skipped why -> Printf.eprintf "fennec release: not linking GMP statically — %s\n%!" why; None
+    in
+    match Build.run ?workspace ~root:t.Target.root ~target:t.Target.exe_target () with
     | Error e -> err "%s" e
     | Ok () -> (
       match gate t with

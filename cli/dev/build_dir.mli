@@ -2,7 +2,7 @@
     constructs [_build/…] build paths (the build-layout authority).
 
     The build ladder (see docs/internal/CLI-INTEROP.md § The build ladder for the full table):
-    - [release] — prod/CI/install: native, optimized, tests stripped → [_build/default].
+    - [release] — prod/CI/install: native, optimized, tests stripped → [_build/release/default].
     - [dev] (default) — [dune build] / [dune runtest] / [fennec test]: native, tests present → [_build/default].
     - [fastdev] — [fennec dev] ONLY: bytecode, no -g, jsoo separate + no source-map → [_build/fastdev] (isolated).
     There is NO separate "test" profile: tests run under [dev]/[fastdev] and are stripped under [release].
@@ -37,11 +37,13 @@ val context_dir : root:string -> string
 (** The profile [fennec release] builds under: ["release"] (native, optimized, inline tests stripped). *)
 val release_profile : string
 
-(** The absolute build context for a [fennec release] build: [<root>/_build/default]. Per the build
-    ladder, release shares [_build/default] with [dev]/[fennec test] — it is a ship-time one-shot, not
-    an interactive loop, so unlike [fastdev] it gets no isolated root. Deliberately env-INDEPENDENT
-    (does {e not} read [FENNEC_DEV_PROFILE]) so the artifact is located correctly even when invoked
-    from inside a dev session whose environment still carries a fastdev [DUNE_BUILD_DIR]. *)
+(** The absolute build root of a [fennec release] build: [<root>/_build/release] (its own, like
+    cargo's [target/release]: sharing [_build/default] with [dev] flipped that dir's profile on every
+    release, costing a full rebuild both ways). Deliberately env-INDEPENDENT (does {e not} read
+    [FENNEC_DEV_PROFILE]) so it is right even inside a dev session carrying a fastdev [DUNE_BUILD_DIR]. *)
+val release_build_dir : root:string -> string
+
+(** The release build context: [<root>/_build/release/default] — where the artifact lands. *)
 val release_context_dir : root:string -> string
 
 (** The prefix to strip off a [dune describe] [source_dir] to recover a workspace-relative path. Tracks
