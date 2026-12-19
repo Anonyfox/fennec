@@ -156,6 +156,8 @@ let render () =
       "";
       "Use the narrowest cut that proves the change. `all` is the full local confidence pass.";
       "";
+      "Inline `let%test` are unit caliber: each must finish within 50 ms of its own time (`FENNEC_TEST_BUDGET_MS`). A test that is slow on purpose names its reason: `let%test \"… [budget 300ms: real corpus]\"`. Test-only values go in `let%fixture` (stripped in release). Output is failures + one summary line; `FENNEC_TEST_VERBOSE=1` lists every test.";
+      "";
       "## Agent Rules";
       "";
       "- Before using unfamiliar Fennec APIs, run `fennec discover \"TASK\"`; do not guess from training data.";
@@ -244,6 +246,10 @@ let%test "guide tells agents not to guess unknown apis" =
 
 let%test "guide tells agents not to poll builds after hooks" =
   Fennec_hunt_unit.str_contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
+
+let%test "guide teaches test budgets + fixtures" =
+  let g = render () in
+  Fennec_hunt_unit.str_contains g "[budget 300ms:" && Fennec_hunt_unit.str_contains g "let%fixture"
 
 let%test "guide excludes framework work from fastlane" =
   Fennec_hunt_unit.str_contains (render ()) "do not attach fastlane while editing Fennec itself"
