@@ -391,6 +391,20 @@ let%test "Sim.insert_t: validates with the server's checks; valid values mint th
       id = predicted
       && match Fur.peek (Live.find_c (Live.create ()) item_def ()) with [||] -> true | _ -> false)
 
+(* an optimistic slot READS what the server body reads, and must see its OWN predicted writes — "find
+   the room, bump it" — or it predicts from a stale world (pre-fix, any read in a slot was refused) *)
+let%test "read_now: a one-shot typed read of the cache, the sim's own writes included" =
+  let lv = Live.create () in
+  MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"1" ~fields:[ ("label", B.str "Alpha") ];
+  MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"junk" ~fields:[ ("label", B.int 9) ];
+  let before = Live.read_now lv item_def () in
+  let w = Fennec_pulse_live.Sim.writes (Live.store lv) ~sim:"sim:r" ~seed:"sr" in
+  let id = Fennec_pulse_live.Sim.insert_t w item_def { id = ""; label = "Beta" } in
+  let after = Live.read_now lv item_def ~where:[ Filter.eq item_label "Beta" ] () in
+  (match before with [ { id = "1"; label = "Alpha" } ] -> true | _ -> false)
+  && (match after with [ x ] -> x.id = id && x.label = "Beta" | _ -> false)
+  && List.length (Live.read_now lv item_def ~limit:1 ()) = 1
+
 (* ── server-wins under BUGGY stubs: the reveal (sub_stopped) is the arbiter, whatever the stub did ── *)
 let%test "server-wins: a PHANTOM optimistic insert (server never created it) vanishes at reveal" =
   let s = MS.create () in

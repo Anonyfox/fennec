@@ -36,6 +36,12 @@ val set_scheduler : ((unit -> unit) -> unit) -> unit
 val find_c :
   t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a array Fur.signal
 
+(** The typed read ONCE, not reactive: the matching documents as the cache holds them right now — a
+    method's optimistic slot sees its own predicted writes. Backs a model's one-shot client reads
+    ([find_one], [where], [all], [count]), Meteor's client [findOne]. Malformed rows are skipped. *)
+val read_now :
+  t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
+
 (** The PROJECTED typed live read — the projection's inferred object type, decoded from the cache
     slice (malformed rows skipped, warned once). [name] is the collection (use [Def.name def]). *)
 val find_p :

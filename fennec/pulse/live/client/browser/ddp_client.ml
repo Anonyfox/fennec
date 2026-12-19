@@ -677,8 +677,11 @@ end
    the same model verbs the handler does (Task.create …); on the client those resolve to [Coll_writer],
    which while a stub runs has the call's sim bound (via [Coll_writer.with_sim] — the ppx wraps the slot
    in it). So [create] predicts via [Sim.insert_t] (instant UI; the id mints from the seed and converges
-   on the server's reveal). save/delete/read prediction in a slot isn't supported yet. Installed at
-   module init, before any [call] runs a stub. *)
+   on the server's reveal); save/delete predict the same way. READS ([find_one]/[where]/[all]/[count])
+   answer from the local cache — inside a slot that includes the slot's own predicted writes, so "read
+   the room, bump it" predicts exactly as the server body runs it (Meteor's stubs read minimongo). Outside
+   a slot a read is a plain one-shot cache read, like Meteor's client [findOne]. Installed at module
+   init, before any [call] runs a stub. *)
 let () =
   Coll_writer.install
     {
@@ -701,6 +704,8 @@ let () =
           match Coll_writer.current_sim () with
           | Some w -> Fennec_pulse_live.Sim.remove_t w def v
           | None -> failwith "Fennec: a collection write ran on the client outside a method's optimistic slot");
-      read = (fun _ _ -> failwith "Fennec: an optimistic slot predicts writes, not reads");
-      count = (fun _ _ -> failwith "Fennec: an optimistic slot predicts writes, not reads");
+      read =
+        (fun def (q : Coll_writer.query) ->
+          Live.read_now (default ()).live def ~where:q.where ?sort:q.sort ?skip:q.skip ?limit:q.limit ());
+      count = (fun def where -> List.length (Live.read_now (default ()).live def ~where ()));
     }

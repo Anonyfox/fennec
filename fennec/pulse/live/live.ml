@@ -99,6 +99,23 @@ let find_c t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a array Fur
   Fur.on_cleanup stop;
   result
 
+(* the same typed read, ONCE and not reactive — what a method's optimistic slot (or a one-shot client
+   read) sees: the cache as it stands, the slot's own predicted writes included. Malformed rows are
+   skipped (warned once), like the live read. *)
+let read_now t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a list =
+  let name = Def.name def and codec = Def.codec def in
+  let selector = match Filter.all where with [] -> None | q -> Some (Filter.to_bson q) in
+  let sort = Option.map Sort.to_bson sort in
+  Merge_store.fetch t.store name ?selector ?sort ?skip ?limit ()
+  |> Array.to_list
+  |> List.filter_map (fun d ->
+         match Sift.decode codec d with
+         | Ok x -> Some x
+         | Error es ->
+             let key = name ^ ":" ^ (match Bson.get d "_id" with Some (Bson.String s) -> s | _ -> "?") in
+             warn_once t key ("fennec/typed: skipping malformed doc " ^ key ^ " — " ^ Sift.errors_to_string es);
+             None)
+
 (* the PROJECTED typed live read: the projection's object type, decoded from the cache slice;
    malformed rows skipped + warned once (same policy as find_c). [name] is the collection. *)
 let find_p t (name : string) (p : 'o Projection.t) ?(where = []) ?sort ?skip ?limit () : 'o array Fur.signal =
