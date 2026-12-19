@@ -66,22 +66,6 @@ let realtime_ddp = Pulse.serve_ddp ~path:"/ddp" ()
    already booted by Fennec.serve (ambient switch + any mongosh endpoint, all from MONGO_URL), so there
    is no app config branch here. Writes validate against Task.collection (an invalid value cannot reach
    the database); [Pulse.publish] is ONE call that wires both the live DDP publication AND the SSR seed. *)
-(* dev mailbox: the pure shape conversion from a sent message to an _fennec_outbox document — what was
-   sent (Mail.t) → what the inbox renders (Outbox.t), stamped with a fixed-width UTC time so it sorts. *)
-let outbox_doc (m : Fennec.Mail.t) : Outbox.t =
-  let stamp =
-    let tm = Unix.gmtime (Unix.gettimeofday ()) in
-    Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d" (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday
-      tm.Unix.tm_hour tm.Unix.tm_min tm.Unix.tm_sec
-  in
-  { Outbox.id = "";
-    sender = Fennec.Mail.Address.to_header m.from;
-    recipients = Fennec.Mail.Address.header_list (m.to_ @ m.cc);
-    subject = m.subject;
-    text = Option.value m.text ~default:"";
-    html = Option.value m.html ~default:"";
-    received = stamp }
-
 (* a demo user so /me (and the reactive user_badge) work end-to-end the moment the example boots with a
    backend present. Idempotent: on a re-run [create_user] just fails on the duplicate, which we ignore.
    Needs auth ON (~accounts below) and a backend — with MONGO_URL unset and no mongod this no-ops and
@@ -111,15 +95,7 @@ let setup_realtime () =
     ignore (Tickets.open_ticket "Coffee machine down")
   end;
   Pulse.publish Ticket.collection;
-  Pulse.publish Ticket_event.collection;
-  (* --- dev mailbox (dev only): publish the captured-mail collection the inbox SPA subscribes to, and tee
-     every send into it. In production this block is skipped — nothing is captured, published, or retained.
-     This is the whole server-side assembly: the framework ships the capture seam ([Mail.set_dev_capture])
-     and the reactive collection; the app picks the document shape and the route. --- *)
-  if Fennec.is_dev then begin
-    Pulse.publish Outbox.collection;
-    Fennec.Mail.set_dev_capture (fun m -> ignore (Pulse.insert Outbox.collection (outbox_doc m)))
-  end
+  Pulse.publish Ticket_event.collection
 
 (* shared pipeline: logging, security headers, the custom paw, and ONE static web
    root (public/ + every app's bundle, assembled together) served to all apps. *)
@@ -203,11 +179,10 @@ let main =
      renders the user's dashboard server-side, and seeds that payload so the client hydrates already
      personalized (no snap). Anonymous ⇒ it redirects to /login. See web/handlers/me.mlx. *)
   |> Paw.get "/me" Site_handlers.Me.serve
-  (* the dev mailbox — mounted ONLY in dev (Fennec.dev_only); in production these routes do not exist.
-     "/dev/send-test-mail" is a demo trigger: hit it and the email shows up at /dev/mailbox live. *)
+  (* a dev-only demo trigger (Fennec.dev_only — in production the route does not exist): hit it and the
+     email shows up in the framework's dev mailbox, /_fennec/mailbox, live. *)
   |> Fennec.dev_only (fun e ->
          e
-         |> Paw.get "/dev/mailbox" Site_handlers.Dev_mailbox.serve
          |> Paw.get "/dev/send-test-mail" (fun c ->
                 (* the body is a [%%style] component, rendered for email by Fur_email — authored exactly
                    like a web component, minus the JS. No stylesheet, no tokens: the ambient styles are
@@ -219,7 +194,7 @@ let main =
                      (make ~from:(Address.v ~name:"Fennec" "no-reply@fennec.dev")
                         ~to_:[ Address.v ~name:"You" "you@example.com" ] ~subject:"Welcome to Fennec"
                         ~text:"Welcome aboard — confirm your email to get started." ~html ()));
-                c |> Paw.text "sent — open /dev/mailbox"))
+                c |> Paw.text "sent — open /_fennec/mailbox"))
   |> Paw.app
        (Fur_ssr.handler ~styles:Site_styles.css ~head_extra:(Pwa.head_html main_pwa)
           ~source:api_source ~mounts:[ Main_app.Routes.mount ])

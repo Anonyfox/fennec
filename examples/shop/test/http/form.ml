@@ -23,3 +23,9 @@ let add_to_pack ?(qty = 1) slug =
 let buyer email =
   [ ("email", email); ("name", "Rumi Fennec"); ("address", "3 Burrow Lane"); ("postcode", "84100");
     ("city", "Dune Town"); ("country", "Sahara") ]
+
+(* the framework's dev mailbox doubles as the test oracle: every mail this instance DELIVERED (the outbox
+   worker sends a workflow's mail within a second, hence [eventually]) *)
+let mailed fragments =
+  eventually (fun () ->
+      get "/_fennec/mailbox/messages.json" ~expect:(status 200 :: List.map body_contains fragments))

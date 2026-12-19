@@ -20,6 +20,8 @@
   fennec-mongo.driver
   fennec-mongo.dynamic
   fennec-mongo.bson
+  fennec-mongo.bson_json
+  fennec-mongo.backend
   mirage-crypto-rng.unix
   unix
   eio

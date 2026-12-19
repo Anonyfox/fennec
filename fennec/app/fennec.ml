@@ -231,7 +231,7 @@ let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
      delivered exactly-once by the worker (a direct send stays inline) *)
   let mail_transport = Fennec_mail.transport_of_env ~sw ~net () in
   Fennec_mail.set_transport mail_transport;
-  Mail_outbox.install ~transport:mail_transport ();
+  Mail_outbox.install ();
   (* the ambient outbound-HTTPS transport the Accounts SSO presets use for token-exchange / JWKS calls *)
   Accounts.set_http_transport (Accounts.Http_transport.default ~net ());
   (* eager accounts: build the (memoized) store now so indexes are ensured at boot, not first request *)
@@ -321,6 +321,12 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
     else endpoints
   in
   if livereload_on then dev_control ~sw ~net lr;
+  (* the dev mailbox: every mail delivered in dev, readable at /_fennec/mailbox on each endpoint (answered
+     before the app's pipeline). Production never installs it — nothing captured, stored or mounted. *)
+  let endpoints =
+    if is_dev then (Dev_mailbox.install (); List.map (fun e -> Endpoint.prepend Dev_mailbox.paw e) endpoints)
+    else endpoints
+  in
   (* app startup hook — runs once in the server's Eio context (the long-lived switch + a clock-backed
      sleep), after the switch is live and BEFORE any connection is served. This is where an app
      creates resources that need the runtime — e.g. a real-mongo backend's collections and their

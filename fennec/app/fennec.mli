@@ -74,7 +74,9 @@ val is_dev : bool
 
 (** [dev_only f e] applies the endpoint transform [f] only when {!is_dev}; in production [e] is returned
     untouched, so any routes [f] would add simply do not exist (no bundle served, no handler reachable).
-    The clean dev-only mount for tooling, e.g. [... |> dev_only (Endpoint.get "/dev/mailbox" Mailbox.serve)]. *)
+    The clean dev-only mount for an app's own tooling, e.g. [... |> dev_only (Paw.get "/dev/fixtures" load)].
+    (The framework's own dev tools need no mount: the dev MAILBOX — every mail delivered in development —
+    is always at [/_fennec/mailbox] on each endpoint, with [/_fennec/mailbox/messages.json] for tests.) *)
 val dev_only : (Paw.Endpoint.t -> Paw.Endpoint.t) -> Paw.Endpoint.t -> Paw.Endpoint.t
 
 (** A web root source: dev reads the assembled webroot dir next to the exe; prod serves the

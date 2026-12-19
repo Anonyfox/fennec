@@ -52,7 +52,8 @@ let%http "checkout: an order is placed, the pack empties, the stock drops" =
       Form.add_to_pack "ember-stove";
       Form.submit "/checkout" (Form.buyer "rumi@dunes.example") ~expect:[ status 302; header_contains "location" "/orders/" ];
       get (header "location") ~expect:[ status 200; body_contains "FSC-"; body_contains "Awaiting payment"; body_contains "$138.00" ];
-      get "/cart" ~expect:[ body_contains "Find some gear" ]);
+      get "/cart" ~expect:[ body_contains "Find some gear" ];
+      Form.mailed [ {|"to":"Rumi Fennec <rumi@dunes.example>"|}; "we've got it"; "1 × Ember Stove"; "/orders/" ]);
   check "…and the stove is now sold out" (fun () ->
       get "/gear/ember-stove" ~expect:[ body_contains "Sold out"; body_contains "OutOfStock" ]);
   check "a bad email comes back to the form with the error, nothing placed" (fun () ->

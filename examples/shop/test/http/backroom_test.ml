@@ -39,6 +39,7 @@ let%http "an order walks the state machine; illegal moves are refused" =
       move path "paid" ~expect:[ status 303; header_contains "location" "done=" ];
       move path "ship" ~expect:[ status 303; header_contains "location" "done=" ];
       get path ~expect:[ status 200; body_contains "On its way"; body_contains "Tracking number: DSRT" ];
+      Form.mailed [ "payment received"; "is on its way"; "DSRT-" ];
       move path "cancel" ~expect:[ status 303; header_contains "location" "error=" ];
       move path "deliver" ~expect:[ status 303; header_contains "location" "done=" ];
       move path "nonsense" ~expect:[ status 303; header_contains "location" "error=Unknown" ];
@@ -46,7 +47,8 @@ let%http "an order walks the state machine; illegal moves are refused" =
       let stove = place_order "ember-stove" in
       get "/gear/ember-stove" ~expect:[ body_contains "Sold out" ];
       move stove "cancel" ~expect:[ status 303; header_contains "location" "done=" ];
-      get "/gear/ember-stove" ~expect:[ body_contains "Only 1 left" ])
+      get "/gear/ember-stove" ~expect:[ body_contains "Only 1 left" ];
+      Form.mailed [ "was cancelled" ])
 
 let%http "stock and products" =
  fun () ->
