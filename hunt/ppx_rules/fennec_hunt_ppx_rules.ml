@@ -44,6 +44,13 @@ let noop ~loc = [%stri let () = ()]
 let loc_file (loc : Location.t) = loc.loc_start.Lexing.pos_fname
 let loc_line (loc : Location.t) = loc.loc_start.Lexing.pos_lnum
 
+(* Dune passes this cookie to each PPX invocation. Its generated inline runner belongs
+   to the same local library, even when dependencies also register tests. *)
+let library = ref None
+let () = Driver.Cookies.add_simple_handler "library-name" Ast_pattern.(estring __)
+  ~f:(fun name -> library := name)
+let owner ~loc = Ast_builder.Default.estring ~loc (Option.value !library ~default:"")
+
 (* extract the test name from the pattern: let%test "name" = ... → the string constant *)
 let extract_name (vb : value_binding) : string option =
   match vb.pvb_pat.ppat_desc with
@@ -71,7 +78,7 @@ let expand_test ~ctxt payload =
             user has `open Fennec_hunt` or the library is unwrapped). The fully-qualified
             Fennec_hunt.Fennec_hunt_unit.test_loc would create a cycle inside the library. *)
          [%stri let () =
-           Fennec_hunt_unit.test_loc ~name:[%e ename] ~file:[%e file] ~line:[%e line]
+           Fennec_hunt_unit.test_loc ~library:[%e owner ~loc] ~name:[%e ename] ~file:[%e file] ~line:[%e line]
              (fun () -> [%e expr])]
        | None ->
          Location.raise_errorf ~loc "let%%test requires a string literal name: let%%test \"name\" = ...")
@@ -101,7 +108,7 @@ let expand_test_unit ~ctxt payload =
          let line = Ast_builder.Default.eint ~loc (loc_line loc) in
          let ename = Ast_builder.Default.estring ~loc name in
          [%stri let () =
-           Fennec_hunt_unit.test_unit_loc ~name:[%e ename] ~file:[%e file] ~line:[%e line]
+           Fennec_hunt_unit.test_unit_loc ~library:[%e owner ~loc] ~name:[%e ename] ~file:[%e file] ~line:[%e line]
              (fun () -> [%e expr])]
        | None ->
          Location.raise_errorf ~loc "let%%test_unit requires a string literal name: let%%test_unit \"name\" = ...")
@@ -178,7 +185,7 @@ let expand_prop ~ctxt payload =
         let ename = Ast_builder.Default.estring ~loc name in
         let register body =
           [%stri let () =
-            Fennec_hunt_unit.test_unit_loc ~name:[%e ename] ~file:[%e file] ~line:[%e line]
+            Fennec_hunt_unit.test_unit_loc ~library:[%e owner ~loc] ~name:[%e ename] ~file:[%e file] ~line:[%e line]
               (fun () -> [%e body])]
         in
         let expr = vb.pvb_expr in
@@ -411,7 +418,7 @@ let doctest_item ~loc ~code : structure_item option =
     let name = Ast_builder.Default.estring ~loc (Printf.sprintf "doc example (%s:%d)" (Filename.basename (loc_file loc)) (loc_line loc)) in
     let file = Ast_builder.Default.estring ~loc (loc_file loc) in
     let line = Ast_builder.Default.eint ~loc (loc_line loc) in
-    Some [%stri let () = Fennec_hunt_unit.test_unit_loc ~name:[%e name] ~file:[%e file] ~line:[%e line] (fun () -> [%e body])]
+    Some [%stri let () = Fennec_hunt_unit.test_unit_loc ~library:[%e owner ~loc] ~name:[%e name] ~file:[%e file] ~line:[%e line] (fun () -> [%e body])]
 
 (* whole-structure pass: append a registration for every executable doc block. Appended at the END
    so a doctest sees the whole module. Stripped (emits nothing) in a production build. Registered by

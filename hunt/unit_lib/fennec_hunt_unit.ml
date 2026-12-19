@@ -38,6 +38,7 @@ let glyph uni ascii = if (Lazy.force caps).unicode then uni else ascii
 (* ═══════════════════════════════════════════════════════════════════════════════════════ *)
 
 type entry = {
+  library : string;
   name : string;
   file : string;  (* "" when registered without location *)
   line : int;     (* 0 when unknown *)
@@ -49,16 +50,16 @@ let registered : entry list ref = ref []
 let add e = registered := e :: !registered
 
 let test name body =
-  add { name; file = ""; line = 0; body = (fun () -> if not (body ()) then failwith ("test failed: " ^ name)) }
+  add { library = ""; name; file = ""; line = 0; body = (fun () -> if not (body ()) then failwith ("test failed: " ^ name)) }
 
 let test_unit name body =
-  add { name; file = ""; line = 0; body }
+  add { library = ""; name; file = ""; line = 0; body }
 
-let test_loc ~name ~file ~line body =
-  add { name; file; line; body = (fun () -> if not (body ()) then failwith ("test failed: " ^ name)) }
+let test_loc ?(library = "") ~name ~file ~line body =
+  add { library; name; file; line; body = (fun () -> if not (body ()) then failwith ("test failed: " ^ name)) }
 
-let test_unit_loc ~name ~file ~line body =
-  add { name; file; line; body }
+let test_unit_loc ?(library = "") ~name ~file ~line body =
+  add { library; name; file; line; body }
 
 (* ═══════════════════════════════════════════════════════════════════════════════════════ *)
 (*  Assertion helpers (for use inside test bodies)                                         *)
@@ -120,7 +121,15 @@ let loc_str e =
    scope under any non-empty roots — scoped runs are for located inline tests. *)
 let in_roots roots file = match roots with [] -> true | rs -> List.exists (contains file) rs
 
-let run ?(roots = []) () =
+(* Dune compiles each generated main in .<local library name>.inline-tests.
+   __FILE__ also identifies that main when a resident worker dynlinks it. *)
+let inline_library file =
+  let dir = Filename.basename (Filename.dirname file) and suffix = ".inline-tests" in
+  if String.length dir > String.length suffix + 1 && dir.[0] = '.' && String.ends_with ~suffix dir then
+    Some (String.sub dir 1 (String.length dir - 1 - String.length suffix))
+  else None
+
+let run ?library ?(roots = []) () =
   (* A test run is a DEVELOPMENT context, never production — declare it once, before any test body
      runs. The framework decides dev-vs-prod from how the binary was built (Paw.Dev_proto.is_dev), but
      a test runner can be NATIVE just like a release, so the build alone can't tell them apart; this is
@@ -129,7 +138,9 @@ let run ?(roots = []) () =
      production behaviour sets it itself. ([FENNEC_ENV] is the framework's env name; hard-coded here so
      this minimal runtime keeps its dependency-free footprint.) *)
   (match Sys.getenv_opt "FENNEC_ENV" with Some s when s <> "" -> () | _ -> Unix.putenv "FENNEC_ENV" "development");
-  let tests = List.rev !registered |> List.filter (fun (e : entry) -> in_roots roots e.file) in
+  let tests = List.rev !registered |> List.filter (fun (e : entry) ->
+    (e.library = "" || Option.fold ~none:true ~some:(String.equal e.library) library)
+    && in_roots roots e.file) in
   let n = List.length tests in
   let passed = ref 0 and failed = ref 0 and skipped = ref 0 in
   List.iter (fun (e : entry) ->

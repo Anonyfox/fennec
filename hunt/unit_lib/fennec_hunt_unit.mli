@@ -28,10 +28,10 @@ val test : string -> (unit -> bool) -> unit
 val test_unit : string -> (unit -> unit) -> unit
 
 (** Register a boolean test with source location (ppx-generated; prefer {!test} by hand). *)
-val test_loc : name:string -> file:string -> line:int -> (unit -> bool) -> unit
+val test_loc : ?library:string -> name:string -> file:string -> line:int -> (unit -> bool) -> unit
 
 (** Register a unit test with source location (ppx-generated). *)
-val test_unit_loc : name:string -> file:string -> line:int -> (unit -> unit) -> unit
+val test_unit_loc : ?library:string -> name:string -> file:string -> line:int -> (unit -> unit) -> unit
 
 (** {2 Assertion helpers (for use inside [test_unit] / [let%test_unit] bodies)} *)
 
@@ -51,18 +51,18 @@ val str_contains : string -> string -> bool
 
 (** {2 Execution} *)
 
+(** Library owning a Dune-generated inline runner source file. *)
+val inline_library : string -> string option
+
 (** Run every registered test. Returns [0] if all passed, [1] otherwise. Filters by
     [--grep] from [Sys.argv] (substring match on the test name, same semantics as
     {!Http} and {!Live}).
 
-    [?roots] scopes the run to tests whose source file matches one of the given path
-    fragments (substring, so it tolerates absolute vs workspace-relative paths). The
-    default [[]] runs everything — the right choice for a per-library runner, whose
-    registry only holds its own (+ its deps') tests. An APP runner built in a monorepo
-    where the framework is compiled from source (so its inline tests are present, not
-    dropped) passes its own roots (e.g. [["examples/site/"]]) to run ONLY the app's
-    tests, never the framework's — the same way a released/opam build never sees them. *)
-val run : ?roots:string list -> unit -> int
+    Dune-generated runners pass their owning library to select the tests its PPX
+    registered. Explicit registrations without library metadata stay eligible.
+    Handwritten runners can omit [library] to run the full registry or supply
+    [roots] to select tests by source path fragment. *)
+val run : ?library:string -> ?roots:string list -> unit -> int
 
 (** How many tests are registered (for diagnostics / dry-run). *)
 val count : unit -> int
