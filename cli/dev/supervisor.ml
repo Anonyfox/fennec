@@ -103,9 +103,6 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     targets |> List.filter_map root_of_target |> List.filter (fun s -> s <> "." && s <> "")
   in
   let dev_tests = Dev_tests.create ~root:(Sys.getcwd ()) ~watch_roots () in
-  let initial_test_targets = Dev_tests.targets dev_tests in
-  Dev_tests.prime dev_tests;
-  let tests_wired = ref (initial_test_targets <> []) in
 
   (* The WARM TEST WORKER: a resident bytecode process that Dynlinks the freshly compiled app objects
      per edit instead of cold-launching a relinked native test exe. Stublibs.ensure ran above, so the
@@ -137,16 +134,34 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   mark "worker-build";
   start_test_worker ();
   mark "worker-spawn";
-  (* with a worker active, the watch must also build the bytecode test targets (.bc → the test .cmo +
-     app .cma's) so a settle has them ready for the worker to load *)
-  let warm_targets () = if !test_worker <> None then Dev_tests.byte_targets dev_tests else [] in
-
   (* prime `dune describe` NOW — the last lock-free moment. Once the watch (next line) holds the build
      lock, `dune describe` errors ("build directory is locked"), so the warm worker could never derive
      a test's app chain and every test would fall back to cold. Best-effort; safe if it fails. *)
   Dev_tests.prime_describe dev_tests;
   mark "describe";
-  let dw = ref (Dune_watch.start (targets @ initial_test_targets @ warm_targets ())) in
+  (* plan the test targets only now: what a runner needs built depends on the worker (warm ⇒ just the
+     bytecode objects it loads, never the native runner exe) and on the describe just primed *)
+  let initial_test_targets = Dev_tests.targets dev_tests in
+  Dev_tests.prime dev_tests;
+  let tests_wired = ref (initial_test_targets <> []) in
+  let watched_tests = ref initial_test_targets in
+  let dw = ref (Dune_watch.start (targets @ initial_test_targets)) in
+  (* settles to DROP: builds Dev_tests asked the watcher for (a native runner after a warm-path
+     failure) report as settles with no edit behind them. Reset by any real settle or watcher restart,
+     so a stale count can never swallow a genuine one. *)
+  let rpc_settles = ref 0 in
+  (* restart the watch with the current test plan when it differs (the worker restarted, chains
+     re-derived) — e.g. a runner that lost its warm chain needs its native exe in the watch again *)
+  let replan_watch () =
+    if !tests_wired then begin
+      let fresh = Dev_tests.targets dev_tests in
+      if fresh <> !watched_tests then begin
+        watched_tests := fresh;
+        Dune_watch.stop !dw;
+        dw := Dune_watch.start (targets @ fresh)
+      end
+    end
+  in
   mark "watch-start";
   let control_path = tmp_socket "fennec-lr" in
   (* the dev port base: --port if given, else 4000 (the server's own default). Set FENNEC_PORT
@@ -331,7 +346,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     last_build_ms := dur;
     (* a framework edit invalidates the worker's once-linked image: restart it so the next test run is
        warm again (a stale worker would otherwise just fall back via a Dynlink digest mismatch). *)
-    if framework_changed triggers then restart_test_worker ();
+    if framework_changed triggers then (restart_test_worker (); replan_watch ());
     let agent_success = ref None in
     let just_wired_tests = ref false in
     let remember_agent served =
@@ -381,16 +396,19 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
         if test_targets <> [] then begin
           tests_wired := true;
           just_wired_tests := true;
-          (* restart the watcher with the expanded target list — dune now builds the runner
-             exes alongside the server, without running them (+ the .bc's the worker loads) *)
+          (* restart the watcher with the expanded target list — dune now builds what each runner
+             needs (the worker's bytecode objects, or a native exe) alongside the server *)
+          watched_tests := test_targets;
           Dune_watch.stop !dw;
-          dw := Dune_watch.start (targets @ test_targets @ warm_targets ());
+          dw := Dune_watch.start (targets @ test_targets);
           record_pids ()
         end
       end;
       (* run inline test runners whose exe mtime advanced since the last settle *)
       let tests =
-        match Dev_tests.run_changed dev_tests with
+        let ran = Dev_tests.run_changed dev_tests in
+        rpc_settles := !rpc_settles + Dev_tests.take_rpc_settles dev_tests;
+        match ran with
         | None -> None
         | Some s ->
           Ui.tested ui ~passed:s.Dev_tests.total_passed ~failed:s.Dev_tests.total_failed
@@ -448,7 +466,9 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
       Ui.notice ui Ui.Warn "dune watcher exited — restarting";
       emit_verdict Verdict.Watcher_restart;
       Unix.sleepf 0.5;
-      dw := Dune_watch.start (targets @ (if !tests_wired then Dev_tests.targets dev_tests @ warm_targets () else []));
+      rpc_settles := 0;
+      watched_tests := (if !tests_wired then Dev_tests.targets dev_tests else []);
+      dw := Dune_watch.start (targets @ !watched_tests);
       record_pids ())
   in
 
@@ -499,10 +519,19 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
 
   (* ═══════════ the loop: drain → check the child → poll the watcher → handle (total) ═══════════ *)
 
+  let dispatch_settle outcome triggers duration_ms messages =
+    match outcome with
+    | Dune_watch.Ok -> on_build_ok triggers duration_ms
+    | Dune_watch.Errors n -> on_build_failed n triggers messages
+  in
   let handle = function
     | Dune_watch.Build_started -> emit_building ()
-    | Dune_watch.Settled_build { outcome = Dune_watch.Ok; triggers; duration_ms; _ } -> on_build_ok triggers duration_ms
-    | Dune_watch.Settled_build { outcome = Dune_watch.Errors n; triggers; messages; _ } -> on_build_failed n triggers messages
+    (* a build WE asked the watcher for (no edit behind it): not a cycle — drop it *)
+    | Dune_watch.Settled_build { triggers = []; _ } when !rpc_settles > 0 -> decr rpc_settles
+    | Dune_watch.Settled_build { outcome; triggers; duration_ms; messages } ->
+      (* a real cycle supersedes any outstanding drop count (the burst collapse may have eaten it) *)
+      if triggers <> [] then rpc_settles := 0;
+      dispatch_settle outcome triggers duration_ms messages
     | Dune_watch.Exited -> on_dune_exit ()
   in
   (* collapse to the NEWEST buffered event (zero wait): a burst yields many settles; act on the

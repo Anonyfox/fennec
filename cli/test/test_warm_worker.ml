@@ -133,12 +133,15 @@ let () =
         check "C: v2 body actually ran (fresh bytes, not the cached v1)" (str_contains r.output "v2"));
 
      (* ── E. INTEGRATED dev-loop edit: Dev_tests.run_changed through the worker ──────────────────
-        The end-to-end path the supervisor uses: an edit rebuilds the inline-test runner → run_changed
-        sees its mtime advance → derives the chain (for an (inline_tests) runner: the tested lib + its
+        The end-to-end path the supervisor uses: an edit rebuilds the tested library's .cma (the watch
+        builds a warm runner's bytecode objects, never its native exe) → run_changed sees the newest
+        chain object advance → derives the chain (for an (inline_tests) runner: the tested lib + its
         app-local deps + the generated runner .cmo, via Test_chain.derive_inline) → runs it via the
         worker → parses the tally. We inject a hand-built describe (mirroring the real example graph;
-        spawning `dune describe` here would deadlock under dune runtest) and simulate the edit by
-        bumping the runner exe's mtime. Asserts a WARM, scoped summary of the component tests. *)
+        spawning `dune describe` here would deadlock under dune runtest) and simulate an implementation-
+        only edit by bumping the library .cma's mtime (the runner .cmo and the native exe are untouched).
+        Asserts a WARM, scoped summary of the component tests — and that the native exe is never the
+        trigger for a warm runner. *)
      (* source_dirs use the real _build/default-relative form describe emits (Test_chain strips that
         prefix to workspace-relative, then run_via_worker re-roots under <src_root>/_build/default).
         site_components requires site_store + site_styles + site_methods + fennec.fur.server (its real deps). *)
@@ -160,13 +163,19 @@ let () =
      Fennec_dev.Dev_tests.set_worker dt (Some w);
      Fennec_dev.Dev_tests.set_describe_for_test dt describe;
      (* register exactly the real site_components inline-test runner (skip filesystem discovery so the
-        test is hermetic), prime its mtime as "seen", then bump it to simulate an edit-triggered rebuild *)
+        test is hermetic), prime its inputs as "seen", then bump the tested library's .cma — exactly what
+        an implementation-only edit rebuilds *)
      let runner_target = "examples/site/web/components/.site_components.inline-tests/inline-test-runner.exe" in
      let exe_abs = bp runner_target in
      Fennec_dev.Dev_tests.set_runners_for_test dt
        [ { Fennec_dev.Dev_tests.lib = "site_components"; exe = exe_abs; target = runner_target } ];
      Fennec_dev.Dev_tests.prime dt;
-     (let st = Unix.stat exe_abs in Unix.utimes exe_abs st.Unix.st_atime (st.Unix.st_mtime +. 5.0));
+     let bump path = let st = Unix.stat path in Unix.utimes path st.Unix.st_atime (st.Unix.st_mtime +. 5.0) in
+     (* the converse first: touching ONLY the native exe is no reason to re-run a warm runner *)
+     bump exe_abs;
+     check "E: a warm runner ignores its native exe (never built in the warm loop)"
+       (Fennec_dev.Dev_tests.run_changed dt = None);
+     bump (bp "examples/site/web/components/site_components.cma");
      (match Fennec_dev.Dev_tests.run_changed dt with
       | None -> check "E: integrated run_changed produced a result" false
       | Some s ->

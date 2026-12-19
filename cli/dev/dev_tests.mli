@@ -1,7 +1,7 @@
 (** Discover and run inline test runners in the dev loop.
 
     After a green settle from [dune build --watch], the supervisor calls {!run_changed}
-    to re-execute only the runners whose exe mtime advanced. Test results are captured
+    to re-execute only the runners whose inputs changed. Test results are captured
     (not streamed to stdout) so the supervisor can render them in its own UI. Tests run
     AFTER the server restart/livereload — they never gate the page. *)
 
@@ -19,18 +19,22 @@ type t
     falling back to existing runner artifacts on older Dune versions. Returns build targets to add to [dune build --watch]. *)
 val create : ?watch_roots:string list -> root:string -> unit -> t
 
-(** The dune build targets for the discovered runners — add these to the watch command. *)
+(** What the watch must build for the tests. With a warm worker attached, a runner whose chain derives
+    contributes exactly the bytecode objects the worker loads (its local libraries' [.cma]s + the runner
+    [.cmo]) — never its native exe, whose relink is the single largest per-edit cost and which the warm
+    path never runs. Any other runner (or all of them, with no worker) contributes its native exe.
+    Depends on the worker and the primed describe: call after both, and re-plan the watch when either
+    changes. *)
 val targets : t -> string list
 
-(** The BYTECODE targets ([<name>.bc]) the warm worker needs built next to the native runners — one
-    per conventional [(test)] runner (inline-test runners have no [.bc] and are skipped). A [.bc]
-    transitively pulls the test's [.cmo] and the app libs' [.cma]s, so adding these to the watch means
-    a green settle has the byte artifacts ready. Merge into the watch only when a worker is active. *)
-val byte_targets : t -> string list
-
-(** Seed last-seen mtimes before the watch loop starts. Missing executables are seeded at [0.0],
-    so their first build after a test edit is still considered changed. *)
+(** Seed each runner's last-seen input time (the newest of its warm objects, else its native exe) before
+    the watch loop starts. A missing input reads [0.0], so its first build still counts as a change. *)
 val prime : t -> unit
+
+(** How many builds this module requested THROUGH the running watcher ([dune rpc build] of a native
+    runner, after a warm-path failure) since the last call. The watcher reports each as a settle with no
+    edit behind it; the supervisor drops that many. Resets the count. *)
+val take_rpc_settles : t -> int
 
 (** Attach (or detach with [None]) the resident warm test worker. While set, {!run_changed} tries the
     worker first per runner and falls back to the cold native exe on any miss. *)
@@ -65,9 +69,10 @@ type result = {
 (** Aggregated result across all re-run libraries: per-lib {!result} list plus total tallies. *)
 type summary = { results : result list; total_passed : int; total_failed : int; ms : float }
 
-(** Re-run every runner whose exe mtime advanced since the last call (warm via the worker when
-    attached + derivable, else cold). Returns [None] if nothing changed. Captures output so the dev UI
-    can display it without interleaving stdout. *)
+(** Re-run every runner whose inputs advanced since the last call (warm via the worker when attached +
+    derivable, else cold — a warm runner whose worker run fails gets its native exe built on demand
+    through the watcher). Returns [None] if nothing changed. Captures output so the dev UI can display
+    it without interleaving stdout. *)
 val run_changed : t -> summary option
 
 (**/**)

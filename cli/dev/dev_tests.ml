@@ -12,7 +12,8 @@ type t = {
   root : string;
   watch_roots : string list;
   mutable runners : runner list option;  (* None = not yet discovered *)
-  mtimes : (string, float) Hashtbl.t;
+  mtimes : (string, float) Hashtbl.t;  (* per runner TARGET: the newest mtime of what it runs from *)
+  mutable rpc_settles : int;  (* native builds requested through the watcher, whose settles aren't edits *)
   (* warm-path state (all optional; absence ⇒ the cold path is used, unchanged) *)
   mutable worker : Test_worker.t option;       (* set by the supervisor after it spawns the worker *)
   mutable describe : string option;            (* cached `dune describe workspace`; refreshed lazily *)
@@ -198,6 +199,7 @@ let create ?(watch_roots = []) ~root () =
     watch_roots = List.map normalize_rel watch_roots |> uniq;
     runners = None;
     mtimes = Hashtbl.create 8;
+    rpc_settles = 0;
     worker = None;
     describe = None;
     chains = Hashtbl.create 16 }
@@ -210,9 +212,6 @@ let ensure t =
 
 let mtime path = try (Unix.stat path).Unix.st_mtime with _ -> 0.0
 
-(* the targets to add to dune --watch, discovered lazily after the first build *)
-let targets t = List.map (fun (r : runner) -> r.target) (ensure t)
-
 (* The warm worker loads a BYTECODE build of the test, which a native-only [(test)] stanza doesn't
    produce. The convention: a conventional test [<dir>/<name>.exe] has a byte MIRROR exe at
    [<dir>/byte/<name>.exe] (the same source compiled byte-only into a sibling dir — the byte-mirror
@@ -223,29 +222,6 @@ let byte_mirror_target tg =
   (* <dir>/<name>.exe → <dir>/byte/<name>.exe *)
   let dir = Filename.dirname tg and base = Filename.basename tg in
   Filename.concat (Filename.concat dir "byte") base
-
-(* the BYTECODE targets the warm worker needs built alongside the native runners. Two shapes:
-   - a conventional [(test)] runner ⇒ its byte-mirror [.bc] ([<dir>/byte/<name>.bc]), which transitively
-     pulls the test's own .cmo AND the app libs' .cma's;
-   - an [(inline_tests)] runner ⇒ the dune-generated runner's byte [.cmo]
-     ({!Test_chain.inline_runner_cmo}), which pulls the tested lib's byte [.cma] (carrying its
-     registrations) and that lib's deps.
-   Adding these to the watch means a green settle has the byte artifacts ready when the worker loads
-   them. Only meaningful when a worker is active; the supervisor merges them into the watch only then. *)
-let byte_targets t =
-  ensure t
-  |> List.filter_map (fun (r : runner) ->
-         let tg = r.target in
-         if ends_with "/inline-test-runner.exe" tg || tg = "inline-test-runner.exe" then
-           Some (Test_chain.inline_runner_cmo ~runner_target:tg)
-         else if ends_with ".exe" tg then
-           let m = byte_mirror_target tg in
-           Some (String.sub m 0 (String.length m - 4) ^ ".bc")
-         else None)
-
-let prime t =
-  ensure t
-  |> List.iter (fun (r : runner) -> Hashtbl.replace t.mtimes r.exe (mtime r.exe))
 
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 (*  Execution                                                                *)
@@ -433,8 +409,8 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
         else (
           (* a conventional [(test)]: libs come from its dune's (test … (libraries …)) stanza; the test
              .cmo comes from the BYTE MIRROR (<dir>/byte/<name>.exe → its eobjs), since the native test
-             has no bytecode object. The mirror must exist (built via byte_targets) or the worker run
-             fails → cold fallback. *)
+             has no bytecode object. The mirror's objects are what the watch builds for this runner
+             ({!targets}); a miss fails the worker load → cold fallback. *)
           let dune_path = Filename.concat (Filename.concat t.root (Filename.dirname r.target)) "dune" in
           let dune_text = try In_channel.with_open_text dune_path In_channel.input_all with _ -> "" in
           match libraries_from_dune dune_text ~exe:(Filename.remove_extension (Filename.basename r.target)) with
@@ -450,10 +426,56 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
     (* breadcrumb: when a worker is up but a runner can't warm-path, say why ONCE (cached ⇒ once per
        target). Makes "why did my test run cold?" debuggable instead of silent. *)
     (match result with
-     | Error why -> Printf.eprintf "[fennec dev] %s: warm worker declined, ran cold (%s)\n%!" r.lib why
+     | Error why -> Printf.eprintf "[fennec dev] %s: no warm chain, tests run cold (%s)\n%!" r.lib why
      | Ok _ -> ());
     Hashtbl.replace t.chains r.target result;
     result
+
+(* ═══════════════════════════════════════════════════════════════════════════ *)
+(*  What the watch builds, and how a runner is seen to change                *)
+(* ═══════════════════════════════════════════════════════════════════════════ *)
+
+(* With a warm worker, a runner whose chain derives is built as EXACTLY the bytecode objects the worker
+   loads — its local libraries' .cma's + the runner's .cmo — never its native exe: that ~30 MB link
+   alone cost 0.4–0.5 s on every edit, plus a native compile of every changed module, for a binary the
+   warm path never runs. A runner with no warm chain (or every runner, with no worker) keeps its native
+   exe as target and probe. *)
+let warm_chain t (r : runner) =
+  match t.worker with None -> None | Some _ -> ( match chain_for t r with Ok chain -> Some chain | Error _ -> None)
+
+let built t rel = if Filename.is_relative rel then build_dir t.root rel else rel
+
+(* the policy, pure: a runner contributes its warm objects when it has them, else its native exe *)
+let plan_targets (warm_objects : runner -> string list option) runners =
+  runners
+  |> List.concat_map (fun (r : runner) -> match warm_objects r with Some objs -> objs | None -> [ r.target ])
+  |> uniq
+
+let targets t = plan_targets (fun r -> Option.map Test_chain.objects (warm_chain t r)) (ensure t)
+
+(* A runner's input stamp: it is stale when ANY object it loads changed. An implementation-only edit
+   rebuilds a library .cma without touching the runner .cmo, so probing the .cmo alone would miss it;
+   and the newest-of-all would miss an object that changed while still older than another. So the
+   stamp combines EVERY object's mtime, and a runner reruns when its stamp differs at all. *)
+let probe t (r : runner) =
+  match warm_chain t r with
+  | Some chain -> List.fold_left (fun acc o -> acc +. mtime (built t o)) 0.0 (Test_chain.objects chain)
+  | None -> mtime r.exe
+
+let prime t = ensure t |> List.iter (fun (r : runner) -> Hashtbl.replace t.mtimes r.target (probe t r))
+
+(* A warm runner that fails at RUNTIME (a stale worker image, a missing object) needs its native exe,
+   which the watch no longer builds. The watcher holds dune's build lock, so the one way in is to ask IT
+   ([dune rpc build], blocking until built). The watcher reports that build as a settle with no edit
+   behind it; [rpc_settles] tells the supervisor to drop it. *)
+let build_native t (r : runner) =
+  t.rpc_settles <- t.rpc_settles + 1;
+  Sys.command (Printf.sprintf "dune rpc build %s >/dev/null 2>&1" (Filename.quote r.target)) = 0
+
+let take_rpc_settles t =
+  let n = t.rpc_settles in
+  t.rpc_settles <- 0;
+  n
 
 (* run one runner via the warm worker, or [None] to signal the caller to fall back to run_one.
    Object paths are made absolute against the build root so the worker (whatever its cwd) resolves
@@ -491,16 +513,23 @@ let run_via_worker t (r : runner) : result option =
 (* run one runner: warm if the worker can take it, else cold. NEVER fails — cold is always available,
    and ANY unexpected exception on the warm path drops to cold (the feature must never break the loop). *)
 let run_one_smart t (r : runner) : result =
-  match (try run_via_worker t r with _ -> None) with Some res -> res | None -> run_one r
+  match (try run_via_worker t r with _ -> None) with
+  | Some res -> res
+  | None when warm_chain t r = None -> run_one r (* the watch keeps its native exe current *)
+  | None ->
+    if build_native t r then run_one r
+    else
+      { lib = r.lib; passed = 0; failed = 1; ms = 0.; via = Cold; dynlink_ms = 0.; run_ms = 0.;
+        output = "the warm worker could not run this suite and its native test runner failed to build" }
 
 let run_changed t =
   let runners = ensure t in
   let changed = List.filter (fun (r : runner) ->
-    let cur = mtime r.exe in
-    let seen = Hashtbl.mem t.mtimes r.exe in
-    let prev = try Hashtbl.find t.mtimes r.exe with Not_found -> 0.0 in
-    Hashtbl.replace t.mtimes r.exe cur;
-    cur > prev && seen (* skip an unprimed first observation; primed missing exes are allowed to appear *)
+    let cur = probe t r in
+    let seen = Hashtbl.mem t.mtimes r.target in
+    let prev = try Hashtbl.find t.mtimes r.target with Not_found -> 0.0 in
+    Hashtbl.replace t.mtimes r.target cur;
+    cur <> prev && seen (* skip an unprimed first observation; primed missing exes are allowed to appear *)
   ) runners in
   if changed = [] then None
   else begin
@@ -563,15 +592,31 @@ let%test "libraries_from_dune handles a (tests (names …)) plural stanza" =
 let%test "libraries_from_dune returns [] for an unknown exe (⇒ cold fallback)" =
   libraries_from_dune "(test (name a) (libraries z))" ~exe:"nope" = []
 
-let%test "byte_targets: conventional .exe → byte-mirror .bc; (inline_tests) runner → its generated byte .cmo" =
+let plan_runners_ =
+  [ { lib = "widget_test"; exe = "/r/_build/default/x/wt/widget_test.exe"; target = "x/wt/widget_test.exe" };
+    { lib = "some_lib"; exe = "/r/_build/default/x/.some_lib.inline-tests/inline-test-runner.exe";
+      target = "x/.some_lib.inline-tests/inline-test-runner.exe" } ]
+
+let%test "plan_targets: a warm runner is built as exactly its loaded objects — never its native exe" =
+  let warm (r : runner) =
+    if r.lib = "some_lib" then Some [ "x/some_lib.cma"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
+    else None
+  in
+  plan_targets warm plan_runners_
+  = [ "x/wt/widget_test.exe"; "x/some_lib.cma"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
+
+let%test "plan_targets: shared chain objects are built once" =
+  plan_targets (fun _ -> Some [ "x/shared.cma"; "x/own.cmo" ]) plan_runners_ = [ "x/shared.cma"; "x/own.cmo" ]
+
+let%test "targets with no worker: every runner keeps its native exe (the cold path, unchanged)" =
   let t = create ~watch_roots:[ "x" ] ~root:"/r" () in
-  t.runners <-
-    Some
-      [ { lib = "widget_test"; exe = "/r/_build/default/x/wt/widget_test.exe"; target = "x/wt/widget_test.exe" };
-        { lib = "some_lib"; exe = "/r/_build/default/x/.some_lib.inline-tests/inline-test-runner.exe";
-          target = "x/.some_lib.inline-tests/inline-test-runner.exe" } ];
-  byte_targets t
-  = [ "x/wt/byte/widget_test.bc"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
+  t.runners <- Some plan_runners_;
+  targets t = [ "x/wt/widget_test.exe"; "x/.some_lib.inline-tests/inline-test-runner.exe" ]
+
+let%test "take_rpc_settles hands over the count of watcher builds that weren't edits, once" =
+  let t = create ~root:"/r" () in
+  t.rpc_settles <- 2;
+  take_rpc_settles t = 2 && take_rpc_settles t = 0
 
 let%test "byte_mirror_target puts the byte exe in a sibling byte/ dir" =
   byte_mirror_target "examples/site/widget_test/widget_test.exe"
