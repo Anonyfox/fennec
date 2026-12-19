@@ -28,8 +28,14 @@ type problem = {
     A problem in a generated client mirror (the [copy_files#] twin of an authored [web/…] file,
     under [client/…/<app>_client/…]) is dropped when the SAME error is reported for its authored
     source — the dev edits one file, so the panel shows one problem, not the source-plus-copy echo.
-    A mirror problem with no authored twin (a genuinely client-only failure) is kept. *)
-val parse : string -> problem list
+    A mirror problem with no authored twin (a genuinely client-only failure) is kept.
+
+    A route file is a module of its app, so a page [web/apps/<app>/pack.mlx] shadows a library module
+    [Pack] for the whole app — and the compiler reports it as "Unbound value Pack.price". An error in an
+    app's file that names a module [M], where the app has a page [m.mlx] / [m.ml] or route folder [m/],
+    gains a [related] hint naming that page. [exists] probes the filesystem (default [Sys.file_exists],
+    paths as dune printed them). *)
+val parse : ?exists:(string -> bool) -> string -> problem list
 
 (** [(errors, warnings)] counts — one per primary problem. *)
 val count : problem list -> int * int

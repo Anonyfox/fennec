@@ -68,7 +68,72 @@ let dedup_mirror_echoes problems =
   in
   List.filter (fun p -> not (is_client_mirror p.file && List.exists (same_error p) authored)) problems
 
-let parse (raw : string) : problem list =
+(* A route file IS a module of its app (dune's [include_subdirs qualified]): [web/apps/supply/pack.mlx] is
+   the module [Pack] inside the app, so it SHADOWS a library module [Pack] for every file of that app.
+   The compiler then says something true but baffling — "Unbound value Pack.price" about a function that
+   plainly exists, or "Pack is an alias for … the current compilation unit". [shadow_hint] recognises the
+   pattern and names the culprit: when an error in an app's file mentions module [M], and that app has a
+   page [m.mlx]/[m.ml] or a route folder [m/] at its root, the problem gains a hint saying so. [exists] is
+   the filesystem probe (paths as dune printed them, relative to the build root). *)
+let module_in_message msg =
+  let ident_from s i =
+    let n = String.length s and j = ref i in
+    while !j < n && (match s.[!j] with 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '_' | '\'' -> true | _ -> false) do incr j done;
+    String.sub s i (!j - i)
+  in
+  let dotted prefix =
+    match find_sub msg prefix with
+    | Some k ->
+      let start = k + String.length prefix in
+      let m = ident_from msg start in
+      let after = start + String.length m in
+      if m <> "" && m.[0] >= 'A' && m.[0] <= 'Z' && after < String.length msg && msg.[after] = '.' then Some m else None
+    | None -> None
+  in
+  let candidates =
+    [ dotted "Unbound value "; dotted "Unbound module "; dotted "Unbound type constructor "; dotted "Unbound constructor ";
+      dotted "Unbound record field " ]
+  in
+  match List.find_map Fun.id candidates with
+  | Some m -> Some m
+  | None -> (
+    match (find_sub msg "The module ", find_sub msg "which is the current compilation unit") with
+    | Some k, Some _ ->
+      let m = ident_from msg (k + String.length "The module ") in
+      if m <> "" then Some m else None
+    | _ -> None)
+
+(* the app root of a file under [<…>/web/apps/<app>/…], if it is one *)
+let app_root file =
+  match find_sub file "web/apps/" with
+  | None -> None
+  | Some k -> (
+    let start = k + String.length "web/apps/" in
+    match String.index_from_opt file start '/' with Some j -> Some (String.sub file 0 j) | None -> None)
+
+let shadow_hint ~exists (p : problem) =
+  if p.severity <> Error then p
+  else
+    match (module_in_message p.message, app_root p.file) with
+    | Some m, Some root -> (
+      let base = String.uncapitalize_ascii m in
+      let page =
+        List.find_opt (fun f -> exists (Filename.concat root f)) [ base ^ ".mlx"; base ^ ".ml"; base ]
+      in
+      match page with
+      | Some f ->
+        let page = Filename.concat root f in
+        let hint =
+          Printf.sprintf
+            "hint: %s is a route of this app, so inside the app the name %s means that page — it shadows any \
+             library module %s. Rename the page (or the library module)."
+            page m m
+        in
+        { p with related = p.related @ [ hint ] }
+      | None -> p)
+    | _ -> p
+
+let parse_raw (raw : string) : problem list =
   let lines = String.split_on_char '\n' (strip_ansi raw) |> Array.of_list in
   let n = Array.length lines in
   let problems = ref [] (* reversed *) and i = ref 0 in
@@ -118,6 +183,8 @@ let parse (raw : string) : problem list =
     else incr i
   done;
   dedup_mirror_echoes (List.rev !problems)
+
+let parse ?(exists = Sys.file_exists) (raw : string) : problem list = List.map (shadow_hint ~exists) (parse_raw raw)
 
 let count problems =
   List.fold_left (fun (e, w) p -> match p.severity with Error -> (e + 1, w) | Warning -> (e, w + 1)) (0, 0) problems
@@ -246,3 +313,21 @@ let%test "a message ends where another tool's unindented output begins; a Hint s
     p.message = "Error: The value make has type tagline:string -> unit but an expression was expected of type unit Hint: Did you mean make_?"
   | _ -> false
 
+
+let%test_unit "a page that shadows a library module gets a hint naming it" =
+  let chk = Fennec_hunt_unit.check in
+  let exists f = f = "examples/shop/web/apps/supply/pack.mlx" || f = "examples/shop/web/apps/supply/orders" in
+  let hinted raw =
+    match parse ~exists raw with [ p ] -> List.exists (fun r -> Fennec_hunt_unit.str_contains r "shadows") p.related | _ -> false
+  in
+  chk "Unbound value Pack.price in a sibling file"
+    (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Pack.price\n");
+  chk "the page referencing its namesake"
+    (hinted
+       "File \"examples/shop/web/apps/supply/pack.mlx\", line 1, characters 15-25:\nError: The module Pack is an alias for module Supply_app__Pack, which is the current compilation unit\n");
+  chk "a route FOLDER shadows too"
+    (hinted "File \"examples/shop/web/apps/supply/cart.mlx\", line 3, characters 0-5:\nError: Unbound value Orders.recent\n");
+  chk "no page of that name: no hint"
+    (not (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Money.formatx\n"));
+  chk "outside an app: no hint"
+    (not (hinted "File \"examples/shop/workflows/pack.ml\", line 1, characters 0-1:\nError: Unbound value Pack.price\n"))
