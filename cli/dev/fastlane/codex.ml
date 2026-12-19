@@ -73,12 +73,18 @@ let adapter : Harness.t =
         let mark_cmd = Harness.mark_command () and hook_cmd = Harness.agent_command ~harness_id:"codex" in
         let pre = Harness.install_json_file ~harness_id:"codex" ~path ~event:"PreToolUse" ~matcher ~command:mark_cmd () in
         let post = Harness.install_json_file ~harness_id:"codex" ~path ~event:"PostToolUse" ~matcher ~command:hook_cmd () in
+        (* the turn-end gate. Codex ignores a Stop matcher, so the group carries the same one: its trust
+           identity then has exactly the pre/post shape, only the event differs *)
+        let stop_cmd = Harness.stop_command ~harness_id:"codex" in
+        let stop = Harness.install_json_file ~harness_id:"codex" ~path ~event:"Stop" ~matcher ~command:stop_cmd () in
         install_trust ~event:"pre_tool_use" ~command:mark_cmd;
         install_trust ~event:"post_tool_use" ~command:hook_cmd;
-        { post with changed = pre.changed || post.changed });
+        install_trust ~event:"stop" ~command:stop_cmd;
+        { post with changed = pre.changed || post.changed || stop.changed });
     uninstall = (fun () -> Harness.uninstall_json_file ~harness_id:"codex" ~path:(hooks_path ()));
     render_feedback = Harness.render_camel;
-    render_stop = None
+    (* Codex's Stop: {"decision":"block","reason":…} continues the turn with the reason as the next prompt *)
+    render_stop = Some (fun reason -> Yojson.Basic.to_string (`Assoc [ ("decision", `String "block"); ("reason", `String reason) ]))
   }
 
 (* ── tests ──────────────────────────────────────────────────────────────────────────────────────*)
@@ -89,6 +95,21 @@ let%test "trust hash is stable for a fixed command identity, and pre ≠ post" =
   let post = trust_hash_identity ~event:"post_tool_use" ~command:"x # fennec-fastlane" in
   let pre = trust_hash_identity ~event:"pre_tool_use" ~command:"x # fennec-fastlane" in
   String.length post = 7 + 64 && post <> pre
+
+let%test "install adds a trusted Stop gate next to pre + post; its output is Codex's block decision" =
+  let home = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-codex-%d-%d" (Unix.getpid ()) (Random.bits ())) in
+  Fun.protect ~finally:(fun () -> Dirs.remove_tree home) @@ fun () ->
+  Dirs.with_home home @@ fun () ->
+  ignore (adapter.install ());
+  let hooks = Option.value (Harness.read_file (hooks_path ())) ~default:"" in
+  let config = Option.value (Harness.read_file (config_path ())) ~default:"" in
+  let stop_hash = trust_hash_identity ~event:"stop" ~command:(Harness.stop_command ~harness_id:"codex") in
+  ignore (adapter.uninstall ());
+  let after = Option.value (Harness.read_file (hooks_path ())) ~default:"" in
+  Harness.contains hooks "\"Stop\"" && Harness.contains hooks "agent stop --harness codex"
+  && Harness.contains config (trust_table ~hooks_path:(hooks_path ()) ~event:"stop") && Harness.contains config stop_hash
+  && (not (Harness.contains after "fennec-fastlane"))
+  && (match adapter.render_stop with Some r -> r "fix a.ml" = {|{"decision":"block","reason":"fix a.ml"}|} | None -> false)
 
 let%test "trust insertion appends the hook state table" =
   let table = trust_table ~hooks_path:"/tmp/hooks.json" ~event:"post_tool_use" in

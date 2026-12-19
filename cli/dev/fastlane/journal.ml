@@ -781,7 +781,10 @@ let feedback_text ?(harness = "unknown") ~dir ~timeout ~input () =
 (* The stop gate (a harness's turn-end hook): with a live dev server, block the session's stop ONCE per
    verdict while that verdict holds problems its own edits introduced. Silent everywhere else. *)
 let stop_reason ~dir ~input =
+  (* a turn the user aborted (or that errored) ends there: never auto-continue it (Cursor's [status]) *)
+  let ended_by_user = match payload_string input "status" with Some ("aborted" | "error") -> true | _ -> false in
   match session_key input, liveness ~dir with
+  | _ when ended_by_user -> None
   | Some session, `Alive -> (
     match latest_verdict_line ~dir with
     | None -> None

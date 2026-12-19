@@ -138,11 +138,18 @@ already heard come as one `still failing, reported before` line; ones that went 
 files. A payload without a session id is the anonymous session, which owns everything (single-agent
 behaviour).
 
-**The stop gate.** `fennec agent stop`, Claude Code's `Stop` hook, blocks a session's turn end once
-per verdict while that verdict holds problems its own edits introduced
-(`{"decision":"block","reason":…}`). It never blocks for an unclaimed or another session's problem,
-and a repeated stop on the same verdict goes through. Other harnesses get no stop gate until their
-turn-end contract is confirmed.
+**The stop gate.** `fennec agent stop`, installed as the turn-end hook, keeps a session going once
+per verdict while that verdict holds problems its own edits introduced. It never does so for an
+unclaimed or another session's problem, a repeated stop on the same verdict goes through, and a turn
+the user aborted (or that errored) is never continued. Each harness speaks its own contract:
+
+| harness | hook | "keep going" output |
+|---|---|---|
+| Claude Code | `Stop` (no matcher) | `{"decision":"block","reason":…}` |
+| Codex | `Stop` (matcher ignored by Codex; carried so the trust hash has the pre/post shape) | `{"decision":"block","reason":…}` — the reason becomes the next prompt |
+| Cursor | `stop` (matched against `Stop`) | `{"followup_message":…}` — submitted as the next user message; Cursor's `loop_limit` (5) caps it too |
+
+Gemini and Vibe get no stop gate.
 
 ## Recovery
 

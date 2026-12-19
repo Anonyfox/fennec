@@ -25,8 +25,25 @@ let adapter : Harness.t =
         let path = hooks_path () in
         let pre = Harness.install_cursor_json ~harness_id:"cursor" ~path ~event:"preToolUse" ~matcher ~command:(Harness.mark_command ()) in
         let post = Harness.install_cursor_json ~harness_id:"cursor" ~path ~event:"postToolUse" ~matcher ~command:(Harness.agent_command ~harness_id:"cursor") in
-        { post with changed = pre.changed || post.changed });
+        (* the turn-end gate: Cursor matches a stop hook against the value "Stop" *)
+        let stop = Harness.install_cursor_json ~harness_id:"cursor" ~path ~event:"stop" ~matcher:"Stop" ~command:(Harness.stop_command ~harness_id:"cursor") in
+        { post with changed = pre.changed || post.changed || stop.changed });
     uninstall = (fun () -> Harness.uninstall_json_file ~harness_id:"cursor" ~path:(hooks_path ()));
     render_feedback = Harness.render_cursor;
-    render_stop = None
+    (* Cursor's stop: a non-empty [followup_message] is submitted as the next user message (Cursor's own
+       loop_limit, default 5, caps it on top of our once-per-verdict gate) *)
+    render_stop = Some (fun reason -> Yojson.Basic.to_string (`Assoc [ ("followup_message", `String reason) ]))
   }
+
+let%test "install adds a stop gate next to pre + post; uninstall leaves nothing; output is a followup_message" =
+  let home = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-cursor-%d-%d" (Unix.getpid ()) (Random.bits ())) in
+  Fun.protect ~finally:(fun () -> Dirs.remove_tree home) @@ fun () ->
+  Dirs.with_home home @@ fun () ->
+  ignore (adapter.install ());
+  let hooks = Option.value (Harness.read_file (hooks_path ())) ~default:"" in
+  ignore (adapter.uninstall ());
+  let after = Option.value (Harness.read_file (hooks_path ())) ~default:"" in
+  Harness.contains hooks "\"stop\"" && Harness.contains hooks "agent stop --harness cursor"
+  && Harness.contains hooks "preToolUse" && Harness.contains hooks "postToolUse"
+  && (not (Harness.contains after "fennec-fastlane"))
+  && (match adapter.render_stop with Some r -> r "fix a.ml" = {|{"followup_message":"fix a.ml"}|} | None -> false)

@@ -122,5 +122,7 @@ let%test "two sessions on one dev: each hears its own break; the stop gate holds
   let b = Journal.feedback_text ~dir ~timeout:0.5 ~input:(edit "B" "/ws/b.ml") () in
   let stop s = Journal.stop_reason ~dir ~input:(Printf.sprintf {|{"session_id":"%s"}|} s) in
   has a "Unbound value x" && has b "not yours (another session's edits): 1 problem in a.ml" && not (has b "Unbound value x")
+  (* a turn the user aborted is never continued — and that doesn't spend the session's one gate *)
+  && Journal.stop_reason ~dir ~input:{|{"conversation_id":"A","status":"aborted"}|} = None
   && (match stop "A" with Some r -> has r "Unbound value x" | None -> false)
   && stop "A" = None && stop "B" = None
