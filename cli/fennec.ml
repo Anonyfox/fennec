@@ -17,7 +17,7 @@
    worker `fennec dev` spawns, and [gen-doctests], codegen a dune rule calls so .mli examples run
    under `fennec test`. *)
 
-let version = "0.0.1"
+let version = Fennec_build_version.describe
 
 module Discover = Fennec_dev.Discover (* server discovery now lives in the (tested) dev library *)
 

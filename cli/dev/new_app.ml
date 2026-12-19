@@ -612,6 +612,8 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
       1
     end
     else begin
+      (* a stale CLI scaffolds code the installed libraries reject — say so BEFORE writing anything *)
+      Option.iter (fun m -> Printf.eprintf "fennec new: warning: %s\n%!" m) (Version_skew.check ~root:in_dir ());
       let fs = files ~name in
       List.iter (fun (rel, contents) -> write_file (Filename.concat target rel) contents) fs;
       Printf.printf "Created %s/ — a full isomorphic Fennec app (SSR + a hydrated island):\n" name;

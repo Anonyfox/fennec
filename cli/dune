@@ -11,6 +11,7 @@
  ; the `fennec` binary self-contained while enabling `dev --mongo` / `test --mongo`.
  (libraries
   fennec_buildkit
+  fennec_build_version
   cmdliner
   unix
   fennec-paw

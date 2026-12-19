@@ -1,0 +1,16 @@
+; The CLI's build identity: `git describe --tags --always` of the tree it was built from (commit-level,
+; never "-dirty", so it changes once per commit — never during the edit loop). (universe) reruns the
+; one-line probe each build; dune only relinks dependents when its output actually changes. Outside a
+; git checkout (a source tarball) it is "unknown", and the skew check stands down.
+(library
+ (name fennec_build_version)
+ (modules fennec_build_version))
+
+(rule
+ (target fennec_build_version.ml)
+ (deps (universe))
+ (action
+  (with-stdout-to
+   %{target}
+   (system
+    "v=$(git -C \"%{workspace_root}\" describe --tags --always 2>/dev/null) || v=unknown; printf 'let describe = \"%s\"\\n' \"$v\""))))

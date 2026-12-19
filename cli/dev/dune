@@ -12,6 +12,7 @@
  ; adapters); the supervisor plugs in via Journal.{start,emit,emit_error}.
  (libraries
   unix
+  fennec_build_version
   fennec_tty
   fennec_console
   fennec.console.protocol
