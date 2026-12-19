@@ -29,7 +29,8 @@ let store t = t.store
 
 (* The recompute SCHEDULER: how a store change reaches the Fur signals. Default = immediate (native,
    SSR, tests — synchronous semantics unchanged). The browser client installs a frame-batched
-   scheduler (requestAnimationFrame), so a BURST of deltas — a subscription replay, a reconnect
+   scheduler (requestAnimationFrame, raced against a short timer so a hidden/occluded page — where
+   browsers pause rAF — still applies its data), so a BURST of deltas — a subscription replay, a reconnect
    resync, a hot feed — costs ONE recompute/re-render per collection per frame instead of one per
    delta. The per-signal [pending] flag dedups within a batch window. *)
 let _scheduler : ((unit -> unit) -> unit) ref = ref (fun k -> k ())

@@ -358,15 +358,28 @@ let mount_chrome t =
    (replay, resync, hot feed) is ONE re-render per collection per frame. Installed once. *)
 let _raf_installed = ref false
 
+(* live-data flushes coalesce to one per animation frame — but a frame is not guaranteed: browsers
+   PAUSE requestAnimationFrame for a background tab AND for an occluded/minimized window (while
+   [document.visibilityState] still reads "visible"). Riding rAF alone, a covered chat window applied
+   no live data at all — logins rendered (they flush on a microtask) while every collection view
+   stayed empty. So each flush races rAF against a short timer and runs ONCE, whichever fires first:
+   a visible page keeps per-frame coalescing; a hidden one still applies its data. *)
+let raf_fallback_ms = 100
+
 let install_raf_scheduler () =
   if not !_raf_installed then begin
     _raf_installed := true;
     Live.set_scheduler (fun k ->
+        let ran = ref false in
+        let once = Js.wrap_callback (fun _ -> if not !ran then (ran := true; k ())) in
         ignore
           (Js.Unsafe.fun_call
              (Js.Unsafe.pure_js_expr
                 "(window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : function(f){setTimeout(f,16)})")
-             [| Js.Unsafe.inject (Js.wrap_callback (fun _ -> k ())) |]))
+             [| Js.Unsafe.inject once |]);
+        ignore
+          (Js.Unsafe.fun_call (Js.Unsafe.pure_js_expr "setTimeout")
+             [| Js.Unsafe.inject once; Js.Unsafe.inject raf_fallback_ms |]))
   end
 
 (* the ONE page connection — a browser page talks to one server, so [connect] records it as the
