@@ -1,4 +1,4 @@
-(** Full-featured, deterministic HTTP endpoint testing.
+(** Write HTTP tests: full-featured, deterministic endpoint testing.
 
     Every request is ONE call → ONE response → immediate pass or fail.
     Works against any URL — local, remote, spawned or pre-existing.

@@ -9,6 +9,7 @@
   discover_model
   normalize
   doc_extract
+  cli_commands
   route_facts
   snapshot
   snapshot_codec

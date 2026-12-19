@@ -30,6 +30,11 @@ let tasks =
       uses_include = [ "Conn.stream" ]; evidence_include = [ "conn.ml" ] };
     { query = "add a dynamic route and typed path link"; card = "plan";
       uses_include = [ "Fur.Router" ]; evidence_include = [ "id_.mlx" ] };
+    (* tool tasks are answered by the `fennec` command that does them, read off the CLI's own source *)
+    { query = "resize an image"; card = "plan"; uses_include = [ "fennec image" ]; evidence_include = [ "cli/fennec.ml" ] };
+    { query = "create a new app"; card = "plan"; uses_include = [ "fennec new" ]; evidence_include = [ "cli/fennec.ml" ] };
+    { query = "deploy to production"; card = "plan"; uses_include = [ "fennec release" ]; evidence_include = [ "cli/fennec.ml" ] };
+    { query = "reset the dev database"; card = "plan"; uses_include = [ "fennec clean" ]; evidence_include = [ "cli/fennec.ml" ] };
     { query = "choose Pulse live data vs local Fur state"; card = "compare";
       (* both sides proven by the example APP, not framework internals: a component for local state, the
          server's publication for live data *)

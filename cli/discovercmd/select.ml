@@ -1,8 +1,5 @@
 open Discover_model
 
-let starts_with s prefix =
-  String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
-
 let contains_sub ~needle haystack =
   let n = String.length needle and h = String.length haystack in
   let rec go i =
@@ -49,14 +46,13 @@ let item_text (i : public_item) =
 
 let token_hits terms text =
   let ws = Normalize.words text in
-  List.fold_left (fun acc term -> if List.mem term ws then acc + 1 else acc) 0 terms
+  List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
 
 let phrase_hits terms path =
   let words = Normalize.words path in
-  List.fold_left (fun acc term -> if List.mem term words then acc + 1 else acc) 0 terms
+  List.fold_left (fun acc term -> if Normalize.mem term words then acc + 1 else acc) 0 terms
 
-let is_facade_path path =
-  starts_with path "Fennec." || starts_with path "Paw." || starts_with path "Fur." || starts_with path "Pulse." || starts_with path "Fennec_hunt."
+let is_facade_path = is_entry_point
 
 let helper_leaf leaf =
   List.mem (String.lowercase_ascii leaf)
@@ -72,10 +68,29 @@ let module_name path =
    sessions" surface [Paw.Session(.make)] and "basic auth" surface [Paw.Basic_auth] from the path
    alone — derived from the indexed `.mli` structure, nothing per-task baked in. *)
 let name_match_score terms path =
-  let count ws = List.fold_left (fun acc term -> if List.mem term ws then acc + 1 else acc) 0 terms in
+  let count ws = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms in
   let leaf_hits = count (Normalize.words (leaf path)) in
   let mod_hits = count (Normalize.words (module_name path)) in
   (float_of_int leaf_hits *. 26.0) +. (float_of_int mod_hits *. 22.0)
+
+(* A command is named by a word or two ("fennec image") but IDENTIFIED by its one-line doc ("Convert,
+   resize, and optimize images — and build favicons") — the line `fennec --help` lists it by. So that
+   line counts toward its name: "generate favicons" names [fennec image] the way "set a cookie" names
+   [Paw.Conn.set_cookie]. A hit on the command word itself weighs as a leaf hit; a hit only in the
+   purpose line — a description, broader than a name — weighs half. *)
+let purpose_line (i : public_item) =
+  match i.doc with Some d -> (match String.split_on_char '\n' d with l :: _ -> l | [] -> "") | None -> ""
+
+(* what a command IS, for the structural bonuses an API reads off its path: its words + purpose line *)
+let identity (i : public_item) = match i.kind with Command -> i.path ^ " " ^ purpose_line i | _ -> leaf i.path
+
+let command_name_score terms (i : public_item) =
+  let named = Normalize.words i.path and described = Normalize.words (purpose_line i) in
+  List.fold_left
+    (fun acc term -> if Normalize.mem term named then acc +. 26.0 else if Normalize.mem term described then acc +. 13.0 else acc)
+    0.0 terms
+
+let name_score terms (i : public_item) = match i.kind with Command -> command_name_score terms i | _ -> name_match_score terms i.path
 
 (* PURPOSE match: query terms found in the API's `.mli` doc. This is what disambiguates a coincidental
    name collision from the real intent — "local counter" hits [Fur.Data.local] by leaf but [Fur.signal]
@@ -85,17 +100,17 @@ let doc_match_score terms (i : public_item) =
   let hits = token_hits terms (Option.value i.doc ~default:"") in
   float_of_int (min hits 4) *. 11.0
 
-let first_leaf_term_position terms path =
-  let leaf_words = Normalize.words (leaf path) in
+let first_leaf_term_position terms ident =
+  let leaf_words = Normalize.words ident in
   let rec go index = function
     | [] -> None
     | term :: rest ->
-      if List.mem term leaf_words then Some index else go (index + 1) rest
+      if Normalize.mem term leaf_words then Some index else go (index + 1) rest
   in
   go 0 terms
 
-let task_order_bonus terms path =
-  match first_leaf_term_position terms path with
+let task_order_bonus terms (i : public_item) =
+  match first_leaf_term_position terms (identity i) with
   | None -> 0.0
   | Some index -> max 0.0 (32.0 -. (float_of_int index *. 4.0))
 
@@ -105,9 +120,12 @@ let kind_bonus = function
   | Type -> -.4.0
   | Module_type -> -.2.0
   | Exception -> -.8.0
+  | Command -> 5.0
 
+(* a module — or a command, the CLI's top-level entry point — that the task names twice anchors the card *)
 let module_anchor_bonus terms (i : public_item) =
   match i.kind with
+  | Command when token_hits terms (item_text i) >= 2 -> 16.0
   | Module when depth i.path <= 3 && token_hits terms (item_text i) >= 2 -> 16.0
   | Module when depth i.path <= 2 && token_hits terms (item_text i) >= 1 -> 8.0
   | _ -> 0.0
@@ -120,9 +138,13 @@ let internal_doc_penalty (i : public_item) =
     let text =
       String.lowercase_ascii doc |> String.split_on_char '\n' |> List.map String.trim |> String.concat " "
     in
+    (* the bare word counts only in the LEAD sentence — where a doc declares its item internal ("Internal:
+       …", "(internal) …"); further in, "internal" describes something else (Http's doc pointing past
+       [For_test] at "this package's pure internals" must not sink the module the doc recommends) *)
+    let lead = match String.index_opt text '.' with Some i -> String.sub text 0 i | None -> text in
     if
       starts_with text "{1 internal"
-      || token_hits [ "internal" ] text > 0
+      || token_hits [ "internal" ] lead > 0
       || contains_sub ~needle:"not stable" text
       || contains_sub ~needle:"do not depend" text
       || contains_sub ~needle:"subject to change" text
@@ -133,7 +155,7 @@ let internal_doc_penalty (i : public_item) =
 (* test-intent terms: when the task is about TESTING, the test library is exactly what you want;
    otherwise it is for proving a feature, not building one, so it should not crowd the recommendation. *)
 let test_intent terms =
-  List.exists (fun t -> List.mem t terms) [ "test"; "tests"; "testing"; "assert"; "assertion"; "expect"; "spec"; "suite" ]
+  List.exists (fun t -> Normalize.mem t terms) [ "test"; "tests"; "testing"; "assert"; "assertion"; "expect"; "spec"; "suite" ]
 
 let score_item terms seed_ids api_rank (i : public_item) =
   let rank_bonus =
@@ -151,12 +173,12 @@ let score_item terms seed_ids api_rank (i : public_item) =
   (* the test package (fennec-hunt) answers test tasks, not build tasks — one library-role rule. Strong
      enough to sink a test assertion that lexically matches a build query ("response body" → response_body). *)
   let test_tool_penalty = if i.package = "fennec-hunt" && not (test_intent terms) then -.75.0 else 0.0 in
-  name_match_score terms i.path
+  name_score terms i
   +. doc_match_score terms i
   +. test_tool_penalty
   +. seed_bonus
   +. rank_bonus
-  +. task_order_bonus terms i.path
+  +. task_order_bonus terms i
   +. (float_of_int (token_hits terms (item_text i)) *. 7.0)
   +. (float_of_int (phrase_hits terms i.path) *. 9.0)
   +. kind_bonus i.kind
@@ -209,10 +231,19 @@ let plan_uses ~terms ~more ~api_results ~evidence_seed_items ~public_items =
       (fun (o : public_item) -> o.id <> i.id && depth o.path < depth i.path && top o.path = top i.path && leaf o.path = leaf i.path && o.kind = i.kind)
       candidates
   in
-  candidates
-  |> List.map (fun i -> (i, score_item terms seed_ids api_rank i -. if shadowed i then 60.0 else 0.0))
-  |> List.sort (fun (_, a) (_, b) -> compare b a)
-  |> select_diverse terms (if more then 8 else 4)
+  let scored =
+    candidates
+    |> List.map (fun i -> (i, score_item terms seed_ids api_rank i -. if shadowed i then 60.0 else 0.0))
+    |> List.sort (fun (_, a) (_, b) -> compare b a)
+  in
+  (* a relevance floor relative to the headline: what scores under a third of it matched a stray word
+     ("image" in a mailbox comment), not the task — it would only dilute the card. --more lifts it. *)
+  let scored =
+    match scored with
+    | (_, top) :: _ when (not more) && top > 0.0 -> List.filter (fun (_, sc) -> sc >= top /. 3.0) scored
+    | _ -> scored
+  in
+  select_diverse terms (if more then 8 else 4) scored
 
 let words_of s = Normalize.query s
 
@@ -248,7 +279,7 @@ let best_for_terms terms items =
   |> List.map fst
 
 let prefer_compare_order terms a b =
-  let has x = List.mem x terms in
+  let has x = Normalize.mem x terms in
   if (has "local" || has "state") && family a.path = "Fur" then (a, b)
   else if (has "local" || has "state") && family b.path = "Fur" then (b, a)
   else (a, b)

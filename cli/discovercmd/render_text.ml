@@ -57,9 +57,10 @@ let render_list title lines =
   | [] -> []
   | xs -> (title ^ ":") :: xs
 
-let render_starter = function
+(* a command's starter is a shell line, an API's is OCaml *)
+let render_starter ?(lang = "ocaml") = function
   | None -> []
-  | Some code -> [ "Starter:"; "```ocaml" ] @ String.split_on_char '\n' code @ [ "```" ]
+  | Some code -> [ "Starter:"; "```" ^ lang ] @ String.split_on_char '\n' code @ [ "```" ]
 
 let render = function
   | Plan { task; answer; steps; uses; evidence; avoid; confidence; reason; next } ->
@@ -74,7 +75,7 @@ let render = function
       @ [ "" ]
       @ render_list "Why" (List.map (fun s -> "  - " ^ s) answer.why)
       @ [ "" ]
-      @ render_starter answer.starter
+      @ render_starter answer.starter ~lang:(match uses with { kind = Command; _ } :: _ -> "sh" | _ -> "ocaml")
       @ [ "" ]
       @ [
          "Recommended path:";

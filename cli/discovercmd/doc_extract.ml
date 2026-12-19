@@ -124,13 +124,40 @@ let rec signature_items ~package ~library ~root ~path file (sg : signature) =
       | _ -> [])
     sg
 
+(* A file's leading floating doc — [(** … *)] then a blank line, so OCaml keeps it as [ocaml.text]
+   instead of attaching it to the first item — documents the MODULE the file is. *)
+let leading_doc (sg : signature) =
+  match sg with
+  | { psig_desc = Psig_attribute ({ attr_name = { txt = "ocaml.text"; _ }; _ } as a); _ } :: _ -> doc_text [ { a with attr_name = { a.attr_name with txt = "ocaml.doc" } } ]
+  | _ -> None
+
 let parse_interface ~package ~library ~root ~file ~contents =
   let lexbuf = Lexing.from_string contents in
   Lexing.set_filename lexbuf file;
-  try signature_items ~package ~library ~root ~path:[] file (Parse.interface lexbuf) with _ -> []
+  match Parse.interface lexbuf with
+  | exception _ -> []
+  | sg ->
+    let self =
+      match leading_doc sg with
+      | Some doc when String.trim doc <> "" ->
+        [ { id = "api:" ^ root; package; library; path = root; kind = Module; signature = Some "module : sig ...";
+            doc = Some doc; source = Source_ref.make ~path:file ~line:1 () } ]
+      | _ -> []
+    in
+    self @ (try signature_items ~package ~library ~root ~path:[] file sg with _ -> [])
 
 let root_module_of_file file =
   Filename.basename file |> Filename.remove_extension |> String.capitalize_ascii
+
+let%test "a file's leading doc documents the module the file is" =
+  let src = "(** Deterministic HTTP testing. *)\n\n(** A response. *)\ntype response\n" in
+  match parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src with
+  | m :: _ -> m.path = "Hunt.Http" && m.kind = Module && m.doc = Some "Deterministic HTTP testing."
+  | [] -> false
+
+let%test "a doc attached to the first item is that item's, not the module's" =
+  let src = "(** A response. *)\ntype response\n" in
+  not (List.exists (fun i -> i.path = "Hunt.Http") (parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src))
 
 let%test "extracts nested facade values" =
   let src = "module Paw : sig\n  module Basic_auth : sig\n    val make : unit -> int\n  end\nend\n" in

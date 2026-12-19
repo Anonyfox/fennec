@@ -12,9 +12,7 @@ type evidence_result = {
   coverage : float;
 }
 
-type doc = {
-  text : string;
-}
+type doc = { words : string list }  (* a search document's normalized words *)
 
 type runtime = {
   snapshot : snapshot;
@@ -40,9 +38,6 @@ let contains_sub ~needle haystack =
     i + n <= h && (String.sub haystack i n = needle || go (i + 1))
   in
   n = 0 || go 0
-
-let starts_with s prefix =
-  String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
 
 let take n xs =
   let rec go n acc = function
@@ -70,20 +65,22 @@ let table_of_postings postings =
   List.iter (fun p -> Hashtbl.replace table p.term p.refs) postings;
   table
 
+(* the words of an item's / evidence's search text, tokenized once per process and found again by id —
+   re-tokenizing them on every query was most of discover's time *)
+let item_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 4096
+let evidence_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 8192
+
+let memo table key text =
+  match Normalize.Cache.find_opt table key with
+  | Some ws -> ws
+  | None -> let ws = Normalize.words_uncached (text ()) in Normalize.Cache.add table key ws; ws
+
 let item_doc (i : public_item) =
-  {
-    text =
-      String.concat " "
-        [
-          i.path;
-          kind_to_string i.kind;
-          i.package;
-          i.library;
-          Option.value i.signature ~default:"";
-          Option.value i.doc ~default:"";
-          i.source.path;
-        ];
-  }
+  { words =
+      memo item_words_memo i.id (fun () ->
+          String.concat " "
+            [ i.path; kind_to_string i.kind; i.package; i.library; Option.value i.signature ~default:"";
+              Option.value i.doc ~default:""; i.source.path ]) }
 
 let split_sentences text =
   text
@@ -121,10 +118,14 @@ let advisory_sentences doc =
          let raw = sentence |> String.lowercase_ascii |> String.split_on_char ' ' in
          List.mem "prefer" ws || List.mem "instead" ws || List.mem "use" raw)
 
+(* an odoc reference names an identifier, so it matches at a path-SEGMENT boundary: [{!Conn.set_cookie}]
+   is [Paw.Conn.set_cookie], and [{!cookie}] is not [set_cookie] *)
 let suffix_match ~suffix path =
-  path = suffix
-  || (String.length path > String.length suffix
-     && String.sub path (String.length path - String.length suffix) (String.length suffix) = suffix)
+  String.equal path suffix
+  || (let n = String.length suffix and m = String.length path in
+      m > n && path.[m - n - 1] = '.' && String.equal (String.sub path (m - n) n) suffix)
+
+let leaf_of path = match String.rindex_opt path '.' with Some i -> String.sub path (i + 1) (String.length path - i - 1) | None -> path
 
 let root_of_path path =
   match String.split_on_char '.' path with
@@ -139,10 +140,11 @@ let family_of path =
   | a :: _ -> a
   | [] -> path
 
-let resolve_ref public_items ~(source : public_item) target =
+(* [by_leaf]: items by their last path segment — a reference can only resolve to an item sharing its leaf *)
+let resolve_ref by_leaf ~(source : public_item) target =
   let source_root = root_of_path source.path in
   let qualified = contains_sub ~needle:"." target in
-  public_items
+  Option.value (Hashtbl.find_opt by_leaf (leaf_of target)) ~default:[]
   |> List.filter (fun (i : public_item) -> suffix_match ~suffix:target i.path)
   |> List.sort (fun (a : public_item) (b : public_item) ->
          let score i =
@@ -150,7 +152,7 @@ let resolve_ref public_items ~(source : public_item) target =
             else if starts_with i.path "Fennec_" then -2.0
             else 0.0)
            +. (if (not qualified) && root_of_path i.path = source_root then 12.0 else 0.0)
-           +. match i.kind with Module -> 2.0 | Value -> 1.0 | Type -> 0.4 | Exception -> 0.0 | Module_type -> 0.2
+           +. match i.kind with Module -> 2.0 | Value -> 1.0 | Type -> 0.4 | Exception -> 0.0 | Module_type -> 0.2 | Command -> 1.0
          in
          compare (score b) (score a))
   |> function
@@ -158,6 +160,9 @@ let resolve_ref public_items ~(source : public_item) target =
   | [] -> None
 
 let advisory_edges public_items =
+  let by_leaf = Hashtbl.create 4096 in
+  (* built back to front so each bucket keeps index order — ties in the stable sort below resolve as before *)
+  List.iter (fun (i : public_item) -> let l = leaf_of i.path in Hashtbl.replace by_leaf l (i :: Option.value (Hashtbl.find_opt by_leaf l) ~default:[])) (List.rev public_items);
   public_items
   |> List.concat_map (fun (source : public_item) ->
          match source.doc with
@@ -167,7 +172,7 @@ let advisory_edges public_items =
            |> List.concat_map (fun sentence ->
                   extract_doc_refs sentence
                   |> List.filter_map (fun target ->
-                         resolve_ref public_items ~source target
+                         resolve_ref by_leaf ~source target
                          |> Option.map (fun item -> (source, item, sentence)))))
 
 let runtime_cache : runtime option ref = ref None
@@ -228,25 +233,17 @@ let owner_items rt prefix =
     items
 
 let evidence_doc (e : evidence) =
-  {
-    text =
-      String.concat " "
-        [
-          e.label;
-          e.text;
-          e.package;
-          evidence_kind_to_string e.kind;
-          e.source.path;
-          String.concat " " e.apis;
-        ];
-  }
+  { words =
+      memo evidence_words_memo e.id (fun () ->
+          String.concat " "
+            [ e.label; e.text; e.package; evidence_kind_to_string e.kind; e.source.path; String.concat " " e.apis ]) }
 
 let coverage terms doc_words doc_text =
   ignore doc_text;
   let matched =
     List.fold_left
       (fun acc term ->
-        if List.mem term doc_words then acc + 1
+        if Normalize.mem term doc_words then acc + 1
         else acc)
       0 terms
   in
@@ -256,7 +253,7 @@ let path_coverage terms path = coverage terms (words path) path
 
 let token_hits terms text =
   let ws = words text in
-  List.fold_left (fun acc term -> if List.mem term ws then acc + 1 else acc) 0 terms
+  List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
 
 let leaf path =
   match List.rev (String.split_on_char '.' path) with
@@ -287,7 +284,7 @@ let inferred_source_apis rt terms (ev : evidence) =
              (token_hits terms (leaf i.path) * 4)
              + (token_hits terms i.path * 2)
              + if List.mem i.path prefixes then 5 else 0
-             + match i.kind with Module -> 3 | Value -> 1 | Type -> 0 | Exception -> -1 | Module_type -> 0
+             + match i.kind with Module -> 3 | Value -> 1 | Type -> 0 | Exception -> -1 | Module_type -> 0 | Command -> 1
            in
            compare (score b) (score a))
     |> take 12
@@ -300,20 +297,20 @@ let field_score terms ~path ~doc ~signature ~kind =
   List.fold_left
     (fun acc term ->
       acc
-      +. (if List.mem term path_words then 4.0 else 0.0)
-      +. (if List.mem term doc_words then 2.0 else 0.0)
-      +. (if List.mem term sig_words then 0.8 else 0.0)
-      +. (if List.mem term kind_words then 0.4 else 0.0)
+      +. (if Normalize.mem term path_words then 4.0 else 0.0)
+      +. (if Normalize.mem term doc_words then 2.0 else 0.0)
+      +. (if Normalize.mem term sig_words then 0.8 else 0.0)
+      +. (if Normalize.mem term kind_words then 0.4 else 0.0)
       +. if contains_sub ~needle:term path then 1.5 else 0.0)
     0.0 terms
 
 let doc_score terms doc =
-  let doc_words = words doc.text in
+  let doc_words = doc.words in
   let lexical =
     List.fold_left
       (fun acc term ->
         acc
-        +. if List.mem term doc_words then 1.5 else 0.0)
+        +. if Normalize.mem term doc_words then 1.5 else 0.0)
       0.0 terms
   in
   lexical
@@ -336,6 +333,7 @@ let public_prior path =
     else if starts_with path "Fur." then 2.2
     else if starts_with path "Pulse." then 2.0
     else if starts_with path "Fennec_hunt." then 1.8
+    else if starts_with path "fennec " then 2.4
     else if starts_with path "Fennec_" then -1.8
     else if starts_with path "Query." then -1.2
     else 0.0
@@ -344,8 +342,7 @@ let public_prior path =
   let shallow = if depth <= 2 then 1.2 else if depth = 3 then 0.3 else -.2.5 in
   facade +. shallow
 
-let is_facade path =
-  starts_with path "Fennec." || starts_with path "Paw." || starts_with path "Fur." || starts_with path "Pulse." || starts_with path "Fennec_hunt."
+let is_facade = is_entry_point
 
 let posting_refs table term =
   match Hashtbl.find_opt table term with
@@ -405,7 +402,7 @@ let evidence_channel_uncached (snapshot : snapshot) terms : evidence_result list
   indexed_evidence rt terms
   |> List.map (fun ev ->
          let d = evidence_doc ev in
-         let cov = coverage terms (words d.text) d.text in
+         let cov = coverage terms d.words "" in
          let source_cov = path_coverage terms ev.source.path in
          let score = (doc_score terms d +. source_kind_boost ev.kind +. evidence_kind_match terms ev.kind +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
          ({ ev; score; coverage = cov } : evidence_result))
@@ -415,28 +412,24 @@ let evidence_channel_uncached (snapshot : snapshot) terms : evidence_result list
   |> List.filter (fun (r : evidence_result) -> r.score > 0.6)
   |> List.sort (fun (a : evidence_result) (b : evidence_result) -> compare b.score a.score)
 
-let evidence_cache : (string * evidence_result list) option ref = ref None
-
-let evidence_cache_key (snapshot : snapshot) terms =
-  String.concat "\000"
-    (string_of_int (List.length snapshot.public_items) :: string_of_int (List.length snapshot.evidence) :: terms)
+(* one entry: the last (snapshot, terms) — a card asks for the same channel several times *)
+let evidence_cache : (snapshot * string list * evidence_result list) option ref = ref None
 
 let evidence_channel (snapshot : snapshot) terms : evidence_result list =
-  let key = evidence_cache_key snapshot terms in
   match !evidence_cache with
-  | Some (cached_key, results) when cached_key = key -> results
+  | Some (s, t, results) when s == snapshot && List.equal String.equal t terms -> results
   | _ ->
     let results = evidence_channel_uncached snapshot terms in
-    evidence_cache := Some (key, results);
+    evidence_cache := Some (snapshot, terms, results);
     results
 
 let direct_api_channel rt terms : api_result list =
   indexed_public_items rt terms
   |> List.map (fun item ->
          let d = item_doc item in
-         let cov = coverage terms (words d.text) d.text in
+         let cov = coverage terms d.words "" in
          let path_cov = path_coverage terms item.path in
-         let kind_prior = match item.kind with Module -> 1.0 | Value -> 0.3 | Type -> 0.0 | Exception -> -0.2 | Module_type -> 0.0 in
+         let kind_prior = match item.kind with Module -> 1.0 | Value -> 0.3 | Type -> 0.0 | Exception -> -0.2 | Module_type -> 0.0 | Command -> 0.3 in
          let score =
            ((field_score terms ~path:item.path
                ~doc:(Option.value item.doc ~default:"")
@@ -510,8 +503,10 @@ let apis snapshot terms =
       let specificity = 0.45 +. (coverage *. 0.8) +. (path_cov *. 1.4) in
       let weak_single_match = List.length terms >= 3 && coverage < 0.40 && path_cov < 0.40 in
       let broad_accessor = List.length terms >= 3 && leaf_hits = 1 && path_hits <= 2 in
+      (* module ownership aligns an API with the source the matching evidence lives in; a command has no
+         module owner, so the alignment test cannot speak for or against it *)
       let owner_aligned =
-        evidence_owners = [] || List.exists (fun prefix -> starts_with item.path prefix) evidence_owners
+        evidence_owners = [] || item.kind = Command || List.exists (fun prefix -> starts_with item.path prefix) evidence_owners
       in
       let exact_owner = List.exists (fun prefix -> item.path = prefix) evidence_owners in
       let score =
@@ -555,7 +550,7 @@ let evidence snapshot terms api_results =
   in
   let score_ev ev =
     let d = evidence_doc ev in
-    let cov = coverage terms (words d.text) d.text in
+    let cov = coverage terms d.words "" in
     let source_cov = path_coverage terms ev.source.path in
     let score = (doc_score terms d +. source_kind_boost ev.kind +. evidence_kind_match terms ev.kind +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
     ({ ev; score; coverage = cov } : evidence_result)

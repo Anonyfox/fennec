@@ -884,6 +884,7 @@ let new_cmd =
          deps — no external $(b,mlx), the parser is vendored), and the complete default layout — \
          file-routed SSR pages ($(b,web/apps/main)), a shared components library with one hydrated \
          island (the Counter), a document shell, always-on $(b,web/methods)/$(b,web/handlers) folders, \
+         $(b,collections/) for the data and $(b,workflows/) for the business logic, \
          and the dual-compile plumbing that mirrors $(b,web/) for the browser bundle, folded into the \
          root $(b,dune) as a phantom $(b,_client) block (no $(b,_client/) source files — outputs \
          materialise under $(b,_build)).";

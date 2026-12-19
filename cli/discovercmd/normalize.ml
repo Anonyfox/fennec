@@ -24,47 +24,42 @@ let normalize_char = function
   | c when is_word c -> Char.lowercase_ascii c
   | _ -> ' '
 
+(* words that carry no task meaning; a string match compiles to a decision tree, not a list scan *)
+let stop_word = function
+  | "a" | "an" | "and" | "the" | "to" | "for" | "of" | "in" | "on" | "with" | "from" | "my" | "do" | "i" | "how"
+  | "where" | "what" | "build" | "make" | "add" | "use" ->
+    true
+  | _ -> false
+
 let words_uncached s =
   s |> split_camel |> String.map normalize_char |> String.split_on_char ' '
-  |> List.filter (fun s -> s <> "")
-  |> List.map (fun s ->
+  |> List.filter_map (fun s ->
          let len = String.length s in
-         if len > 4 && s.[len - 1] = 's' then String.sub s 0 (len - 1) else s)
-  |> List.filter (fun s ->
-         not
-           (List.mem s
-              [
-                "a";
-                "an";
-                "and";
-                "the";
-                "to";
-                "for";
-                "of";
-                "in";
-                "on";
-                "with";
-                "from";
-                "my";
-                "do";
-                "i";
-                "how";
-                "where";
-                "what";
-                "build";
-                "make";
-                "add";
-                "use";
-              ]))
+         if len = 0 then None
+         else
+           let s = if len > 4 && s.[len - 1] = 's' then String.sub s 0 (len - 1) else s in
+           if stop_word s then None else Some s)
 
-let words_cache : (string, string list) Hashtbl.t = Hashtbl.create 4096
+(* string-keyed: lookups compare with String.equal (a memcmp), not polymorphic compare — the cache
+   is hit for every doc and evidence text on every query, so this is the discover hot path *)
+module Cache = Hashtbl.Make (struct
+  type t = string
+
+  let equal = String.equal
+  let hash = Hashtbl.hash
+end)
+
+let words_cache : string list Cache.t = Cache.create 4096
+
+(* [mem w ws] — is word [w] among [ws]: List.mem without polymorphic compare *)
+let rec mem w = function [] -> false | x :: xs -> String.equal w x || mem w xs
 
 let words s =
-  match Hashtbl.find_opt words_cache s with
+  match Cache.find_opt words_cache s with
   | Some words -> words
   | None ->
     let words = words_uncached s in
-    if Hashtbl.length words_cache < 20000 then Hashtbl.add words_cache s words;
+    if Cache.length words_cache < 20000 then Cache.add words_cache s words;
     words
 
 let uniq xs = List.sort_uniq String.compare xs

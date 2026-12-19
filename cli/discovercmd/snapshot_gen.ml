@@ -534,6 +534,7 @@ let item_preference (i : public_item) =
     | Value -> 5
     | Module -> 4
     | Module_type -> 3
+    | Command -> 5
     | Type -> 2
     | Exception -> 1
   in
@@ -601,6 +602,13 @@ let build ~root =
   let public_items =
     public_items @ parent_module_items public_items |> dedupe_public_items
   in
+  (* the `fennec` commands: a task like "resize an image" is answered by a tool, not an API *)
+  let command_items, command_evidence =
+    match read_file (Filename.concat root "cli/fennec.ml") with
+    | Some contents -> Cli_commands.extract ~file:"cli/fennec.ml" ~contents
+    | None -> ([], [])
+  in
+  let public_items = public_items @ command_items in
   let example_files =
     List.concat
       [
@@ -612,11 +620,15 @@ let build ~root =
         collect [] (Filename.concat root "paw") ".ml";
       ]
   in
-  let mention_index = build_mention_index public_items in
+  (* source windows MENTION APIs; a command is not called from OCaml, and its words ("fennec build"
+     normalizes to just "fennec" — build/add/make are stop-words) would credit every window naming the
+     framework as using it. Commands carry their own evidence: their man-page examples. *)
+  let mention_index = build_mention_index (List.filter (fun (i : public_item) -> i.kind <> Command) public_items) in
   let evidence =
     List.concat_map (evidence_of_file ~root mention_index) example_files
     @ List.filter_map (route_evidence ~root) (collect [] (Filename.concat root "examples/site/web/apps") ".mlx")
     @ doc_evidence public_items
+    @ command_evidence
   in
   let evidence = List.sort_uniq (fun (a : evidence) (b : evidence) -> compare a.id b.id) evidence in
   {

@@ -12,7 +12,10 @@ let confidence_of_string = function
   | "low" -> Low
   | _ -> Conf_insufficient
 
-type item_kind = Module | Value | Type | Exception | Module_type
+(* [Command]: a `fennec` CLI command — its path is the command line ("fennec image"), read off
+   cli/fennec.ml's cmdliner tree by {!Cli_commands}, so "resize an image" can answer with a tool, not
+   only with an OCaml API. *)
+type item_kind = Module | Value | Type | Exception | Module_type | Command
 
 let kind_to_string = function
   | Module -> "module"
@@ -20,6 +23,7 @@ let kind_to_string = function
   | Type -> "type"
   | Exception -> "exception"
   | Module_type -> "module type"
+  | Command -> "command"
 
 let kind_of_string = function
   | "module" -> Module
@@ -27,6 +31,7 @@ let kind_of_string = function
   | "type" -> Type
   | "exception" -> Exception
   | "module type" -> Module_type
+  | "command" -> Command
   | _ -> Value
 
 type public_item = {
@@ -39,6 +44,18 @@ type public_item = {
   doc : string option;
   source : Source_ref.t;
 }
+
+let starts_with s prefix = String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
+
+(* The public ENTRY POINTS an answer may recommend: the facades userland opens (Fennec / Paw / Fur /
+   Pulse / Fennec_hunt) and the `fennec` commands. Internals (Fennec_*, Query.*, …) stay reachable via
+   --browse, never the headline. The one definition retrieval, selection and presentation share. *)
+let is_entry_point path =
+  List.exists (starts_with path) [ "Fennec."; "Paw."; "Fur."; "Pulse."; "Fennec_hunt."; "fennec " ]
+
+(* a command item's id: the command line with dashes, so `fennec discover --why cmd:fennec-image` needs
+   no quoting *)
+let command_id path = "cmd:" ^ String.map (function ' ' -> '-' | c -> c) path
 
 type evidence_kind = Example | Test | Doctest | Route | Hazard
 

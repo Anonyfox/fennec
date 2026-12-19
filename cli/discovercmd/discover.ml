@@ -52,3 +52,10 @@ let%test "bare discover (no task) teaches the tool, not a browse card" =
   && Fennec_hunt_unit.str_contains u "--browse"
   && Fennec_hunt_unit.str_contains u "--why"
   && not (Fennec_hunt_unit.str_contains u "Public surface")
+
+(* the golden task set is the ranker's regression oracle — it gates every commit, not only
+   `fennec test docs --discover` *)
+let%test "the golden tasks land in their area with their receipts [budget 6000ms: two cards per task, first-touch tokenization of the index]" =
+  match check () with
+  | [] -> true
+  | failures -> List.iter prerr_endline failures; false

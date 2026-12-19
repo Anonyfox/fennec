@@ -49,17 +49,13 @@ let leaf path =
   | x :: _ -> x
   | [] -> path
 
-let starts_with s prefix =
-  String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
-
-let is_facade path =
-  starts_with path "Fennec." || starts_with path "Paw." || starts_with path "Fur." || starts_with path "Pulse." || starts_with path "Fennec_hunt."
+let is_facade = is_entry_point
 
 let depth path = List.length (String.split_on_char '.' path)
 
 let token_hits terms text =
   let ws = Normalize.words text in
-  List.fold_left (fun acc term -> if List.mem term ws then acc + 1 else acc) 0 terms
+  List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
 
 let item_text (i : public_item) =
   String.concat " " [ i.path; Option.value i.signature ~default:""; Option.value i.doc ~default:"" ]
@@ -70,7 +66,7 @@ let presentation_score terms seed_ids api_rank (i : public_item) =
     | None -> 0.0
     | Some rank -> max 0.0 (8.0 -. (float_of_int rank *. 0.25))
   in
-  let kind_bonus = match i.kind with Value -> 4.0 | Module -> 3.0 | Type -> 0.5 | Module_type -> 1.0 | Exception -> 0.0 in
+  let kind_bonus = match i.kind with Value -> 4.0 | Module -> 3.0 | Type -> 0.5 | Module_type -> 1.0 | Exception -> 0.0 | Command -> 4.0 in
   (float_of_int (token_hits terms (item_text i)) *. 10.0)
   +. (float_of_int (token_hits terms i.path) *. 14.0)
   +. (if List.mem i.id seed_ids then 50.0 else 0.0)
@@ -81,7 +77,7 @@ let evidence_text (e : evidence) =
 
 let evidence_coverage terms e =
   let ws = Normalize.words (evidence_text e) in
-  let hits = List.fold_left (fun acc term -> if List.mem term ws then acc + 1 else acc) 0 terms in
+  let hits = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms in
   match terms with [] -> 0.0 | _ -> float_of_int hits /. float_of_int (List.length terms)
 
 let evidence_has_proof evidence =
@@ -109,7 +105,7 @@ let confidence_reason = function
   | Low -> "some public evidence matched, but confidence is limited"
   | Conf_insufficient -> "no public Fennec API matched strongly enough"
 
-let mentions terms xs = List.exists (fun x -> List.mem x terms) xs
+let mentions terms xs = List.exists (fun x -> Normalize.mem x terms) xs
 
 (* ── generic answer / steps / evidence synthesis ───────────────────────────────────────────────
    There is NO task taxonomy. A card's prose is synthesized from the selected public APIs, their own
@@ -142,16 +138,29 @@ let constructor_of snapshot (m : public_item) =
   [ "make"; "create"; "v"; "init"; "default"; "empty" ]
   |> List.find_map (fun c -> Retrieve.find_api snapshot ("api:" ^ m.path ^ "." ^ c))
 
+(* A command's starter: its man-page example lines that speak to the task (most term hits first, at
+   most two), else its first example — the line to copy is the one doing what was asked. *)
+let command_examples terms examples =
+  let lines = String.split_on_char '\n' examples |> List.filter (fun l -> String.trim l <> "") in
+  let hits l = token_hits terms l in
+  match List.filter (fun l -> hits l > 0) lines |> List.stable_sort (fun a b -> compare (hits b) (hits a)) with
+  | [] -> (match lines with l :: _ -> l | [] -> examples)
+  | best -> String.concat "\n" (take 2 best)
+
+(* how a recommendation reads: an API is reached for, a command is run *)
+let reach (i : public_item) = match i.kind with Command -> Printf.sprintf "Run `%s`" i.path | _ -> "Reach for " ^ i.path
+
 (* the starter snippet is a REAL signature from the index — the anchor's own when it's a callable, or
    its module's constructor when the anchor is a module. Source-truthful; no hand-written code templates
    to keep in sync with the framework. *)
-let starter_for snapshot uses =
+let starter_for ?(terms = []) snapshot uses =
   let sig_of (i : public_item) = match i.signature with Some s when String.trim s <> "" -> Some s | _ -> None in
   match uses with
   | (i : public_item) :: _ -> (
     match i.kind with
     | Value | Type | Exception -> sig_of i
-    | Module | Module_type -> Option.bind (constructor_of snapshot i) sig_of)
+    | Module | Module_type -> Option.bind (constructor_of snapshot i) sig_of
+    | Command -> Option.map (command_examples terms) (sig_of i))
   | [] -> None
 
 let evidence_proof_note evidence =
@@ -164,7 +173,7 @@ let answer_for_plan snapshot task uses evidence =
   let summary =
     match uses with
     | (i : public_item) :: _ -> (
-      match anchor_lead with "" -> Printf.sprintf "Reach for %s for %s." i.path task | lead -> Printf.sprintf "Reach for %s — %s" i.path lead)
+      match anchor_lead with "" -> Printf.sprintf "%s for %s." (reach i) task | lead -> Printf.sprintf "%s — %s" (reach i) lead)
     | [] -> Printf.sprintf "No strong public API matched %s." task
   in
   let why =
@@ -176,11 +185,11 @@ let answer_for_plan snapshot task uses evidence =
     in
     take 3 (docs @ evidence_proof_note evidence)
   in
-  { summary; why; starter = starter_for snapshot uses; copy_next = next_for_query task uses }
+  { summary; why; starter = starter_for ~terms:(Normalize.query task) snapshot uses; copy_next = next_for_query task uses }
 
 let plan_steps uses evidence =
   let api_step (i : public_item) =
-    match doc_lead i.doc with "" -> Printf.sprintf "Reach for %s." i.path | lead -> Printf.sprintf "Reach for %s — %s" i.path lead
+    match doc_lead i.doc with "" -> Printf.sprintf "%s." (reach i) | lead -> Printf.sprintf "%s — %s" (reach i) lead
   in
   let api_steps = uses |> take 2 |> List.map api_step in
   let proof_step =
@@ -211,10 +220,24 @@ let avoid_notes evidence =
 
 (* evidence ranking for the card: linkage to a selected API + query token overlap + retrieval score +
    a kind prior. No per-file or per-task constants. *)
+(* an evidence's card words (label, text, file), tokenized once per process — keyed by id *)
+let card_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 8192
+
+let card_overlap terms (e : evidence) =
+  let ws =
+    match Normalize.Cache.find_opt card_words_memo e.id with
+    | Some ws -> ws
+    | None ->
+      let ws = Normalize.words_uncached (String.concat " " [ e.label; e.text; e.source.path ]) in
+      Normalize.Cache.add card_words_memo e.id ws;
+      ws
+  in
+  List.fold_left (fun acc t -> if Normalize.mem t ws then acc + 1 else acc) 0 terms
+
 let evidence_card_score terms selected_ids (r : Retrieve.evidence_result) =
   let e = r.Retrieve.ev in
   let linked = List.exists (fun api -> Hashtbl.mem selected_ids api) e.apis in
-  let overlap = token_hits terms (String.concat " " [ e.label; e.text; e.source.path ]) in
+  let overlap = card_overlap terms e in
   (if linked then 24.0 else 0.0)
   +. (float_of_int overlap *. 8.0)
   +. (r.score *. 3.0)
@@ -224,7 +247,7 @@ let evidence_card_score terms selected_ids (r : Retrieve.evidence_result) =
    query — generic, no per-task gate. *)
 let evidence_presentable terms selected_ids (e : evidence) =
   let linked = List.exists (fun api -> Hashtbl.mem selected_ids api) e.apis in
-  linked || token_hits terms (String.concat " " [ e.label; e.text; e.source.path ]) >= 2
+  linked || card_overlap terms e >= 2
 
 let find_api = Retrieve.find_api
 
@@ -342,10 +365,50 @@ let why snapshot id =
           inspect = [];
         })
 
+(* The command channel. A `fennec` command is never USED in OCaml source, so the evidence channel —
+   which ranks code windows — cannot surface it however exactly it fits. Commands are few, so each is
+   checked against the task directly: one whose own text (purpose, man page, flags) covers EVERY task term
+   and whose captioned examples cover at least half is backed by a query-matching example of its own —
+   the same seed an API earns from an example that uses it. Best identity match (name + purpose line)
+   first. *)
+(* the commands and their own evidence, indexed once per snapshot (the evidence list is large) *)
+let command_index : (snapshot * (public_item * evidence list) list) option ref = ref None
+
+let commands_of snapshot =
+  match !command_index with
+  | Some (s, idx) when s == snapshot -> idx
+  | _ ->
+    let commands = List.filter (fun (i : public_item) -> i.kind = Command) snapshot.public_items in
+    let own = Hashtbl.create 64 in
+    List.iter
+      (fun (e : evidence) ->
+        List.iter (fun id -> if starts_with id "cmd:" then Hashtbl.replace own id (e :: Option.value (Hashtbl.find_opt own id) ~default:[])) e.apis)
+      snapshot.evidence;
+    let idx = List.map (fun (i : public_item) -> (i, List.rev (Option.value (Hashtbl.find_opt own i.id) ~default:[]))) commands in
+    command_index := Some (snapshot, idx);
+    idx
+
+let command_matches snapshot terms : (public_item * evidence list) list =
+  if terms = [] then []
+  else
+    let cov text = let ws = Normalize.words text in float_of_int (List.length (List.filter (fun t -> Normalize.mem t ws) terms)) /. float_of_int (List.length terms) in
+    commands_of snapshot
+    |> List.filter_map (fun ((i : public_item), own) ->
+           begin
+             let ev_cov = List.fold_left (fun acc e -> max acc (cov (evidence_text e))) 0.0 own in
+             if cov (item_text i) >= 1.0 && ev_cov >= 0.5 then
+               let purpose = match i.doc with Some d -> (match String.split_on_char '\n' d with l :: _ -> l | [] -> "") | None -> "" in
+               Some ((i, own), (cov (i.path ^ " " ^ purpose), ev_cov))
+             else None
+           end)
+    |> List.stable_sort (fun (_, a) (_, b) -> compare b a)
+    |> List.map fst
+
 let query snapshot ~more task =
   let terms = Normalize.query task in
   let ordered_terms = Normalize.words task in
   let api_results = Retrieve.apis snapshot terms in
+  let commands = command_matches snapshot terms in
   let matched_seed_evidence =
     Retrieve.evidence snapshot terms []
     |> take 80
@@ -381,6 +444,7 @@ let query snapshot ~more task =
                   else None))
     |> List.sort (fun (_, a) (_, b) -> compare b a)
     |> List.map fst
+    |> (fun apis -> List.map fst commands @ apis)
     |> uniq_items_by_id
     |> take 4
   in
@@ -406,9 +470,32 @@ let query snapshot ~more task =
     |> limit_evidence_per_source max_per_source
     |> take (if more then 8 else if mentions terms [ "vs"; "versus"; "choose"; "when" ] then 2 else 3)
   in
+  (* a command at the head: its own examples are the receipt, and the confidence is ITS match — the
+     command channel's bar (all terms in its text, its examples on topic) is a high-confidence match *)
+  let headline_command = match uses with (i : public_item) :: _ when i.kind = Command -> List.assoc_opt i commands | _ -> None in
+  (* a command that answers the whole task heads a card of its peers: beside it, only what ALSO covers
+     every task term — an API or a receipt that shares one stray word ("image" in a mailbox comment)
+     would read as part of the answer *)
+  let covers_all text = let ws = Normalize.words text in List.for_all (fun t -> Normalize.mem t ws) terms in
+  let uses =
+    match (headline_command, uses) with
+    | Some _, head :: rest -> head :: List.filter (fun (i : public_item) -> covers_all (item_text i)) rest
+    | _ -> uses
+  in
+  let evidence =
+    match headline_command with
+    | Some own ->
+      take 3 (own @ List.filter (fun (e : evidence) -> covers_all (e.label ^ " " ^ e.text) && not (List.exists (fun (o : evidence) -> o.id = e.id) own)) evidence)
+    | None -> evidence
+  in
   let top = match api_results with x :: _ -> Some x | [] -> None in
   let second = match api_results with _ :: x :: _ -> Some x | _ -> None in
-  let conf = confidence top second evidence in
+  let conf = match headline_command with Some _ -> High | None -> confidence top second evidence in
+  let reason =
+    match headline_command with
+    | Some _ -> "a fennec command whose docs and examples cover the task"
+    | None -> confidence_reason conf
+  in
   if conf = Conf_insufficient then
     Insufficient
       {
@@ -433,7 +520,7 @@ let query snapshot ~more task =
           evidence;
           avoid = avoid_notes evidence;
           confidence = conf;
-          reason = confidence_reason conf;
+          reason;
           next = next_for_query task uses;
         })
   else
@@ -446,7 +533,7 @@ let query snapshot ~more task =
         evidence;
         avoid = avoid_notes evidence;
         confidence = conf;
-        reason = confidence_reason conf;
+        reason;
         next = next_for_query task uses;
       }
 
