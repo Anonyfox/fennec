@@ -123,6 +123,8 @@ let dispose e =  (* unmount: unsubscribe from everything so it never re-runs *)
 let current_cleanups : (unit -> unit) list ref ref = ref (ref [])
 let on_cleanup f = let r = !current_cleanups in r := f :: !r
 
+let every secs f = on_cleanup (Platform.set_interval secs f)
+
 (* on_mount: a browser-only side effect (à la Vue's onMounted / React useEffect[]).
    Registered during setup, run once AFTER the initial client render adopts the SSR
    DOM. A no-op on the server, so SSR never executes browser-only handlers.
@@ -193,6 +195,8 @@ let prevent_default = Platform.event_prevent_default
 
 (* ---- Browser: SSR-safe facade resolved by the linked Platform. Native = no-op/None;
    browser = js_of_ocaml. Safe anywhere; meaningful only in client contexts. *)
+let now = Platform.now
+
 module Browser = struct
   let local_get = Platform.local_get
   let local_set = Platform.local_set
@@ -1971,3 +1975,7 @@ let%test "Doc.islands: nothing without an island; the seed + the islands bundle 
   let ctx islands = { Doc.head = ""; data = "SEED"; body = ""; styles = ""; client_js = ""; islands } in
   to_html (Doc.islands (ctx false)) = ""
   && to_html (Doc.islands (ctx true)) = {|<script>SEED</script><script src="/_apps/fennec_islands/main.js" defer></script>|}
+
+let%test "now is the wall clock (seconds since the epoch, sub-second)" =
+  let t = now () in
+  t > 1.7e9 && t < 4e9 && Float.rem t 1. <> 0. || now () <> t

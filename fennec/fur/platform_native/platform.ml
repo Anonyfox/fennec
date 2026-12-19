@@ -53,3 +53,7 @@ let data_source () = (_data_current ()).source
 let set_data_source s = (_data_current ()).source <- s
 let slot_get key = Hashtbl.find_opt (_data_current ()).locals key
 let slot_set key o = Hashtbl.replace (_data_current ()).locals key o
+
+let now () = Unix.gettimeofday ()
+
+let set_interval (_ : float) (_ : unit -> unit) () = ()

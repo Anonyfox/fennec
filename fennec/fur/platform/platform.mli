@@ -47,7 +47,17 @@ val local_remove : string -> unit
     No-op in SSR (path changes are handled by the router's signal directly). *)
 val push_state : string -> unit
 
+(** {1 Time} *)
+
+(** Wall-clock seconds since the Unix epoch — [Unix.gettimeofday] natively, [Date.now () /. 1000.] in
+    the browser. *)
+val now : unit -> float
+
 (** {1 Scheduling} *)
+
+(** [set_interval secs f] runs [f] every [secs] seconds ([setInterval]) and returns its cancel. On
+    native it never runs and the cancel is a no-op: SSR renders once and never ticks. *)
+val set_interval : float -> (unit -> unit) -> unit -> unit
 
 (** [schedule f] runs [f] on the next microtask in the browser ([queueMicrotask]), so a whole
     event handler's signal writes coalesce into one effect flush. On native it runs [f]

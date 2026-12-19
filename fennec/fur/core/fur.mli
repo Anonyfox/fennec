@@ -201,6 +201,11 @@ val on_mount : (unit -> unit) -> unit
     structural teardown for subscriptions registered via {!on_mount} or {!watch}. *)
 val on_cleanup : (unit -> unit) -> unit
 
+(** [every secs f] — run [f] every [secs] seconds for as long as the enclosing component is mounted
+    (Meteor's [Meteor.setInterval], torn down on unmount). Call it in a component's setup. Browser-only:
+    SSR never ticks. A heartbeat, a clock, a poll of something that can't push. *)
+val every : float -> (unit -> unit) -> unit
+
 (** Flush all pending {!on_mount} callbacks — called by the reconciler after a batch of DOM
     mutations, before returning control to the app. Not for userland code. *)
 val flush_mounts : unit -> unit
@@ -312,6 +317,10 @@ val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string
 
 (** [document root] — serialize the full page: [<!doctype html>] followed by {!to_html root}. *)
 val document : vnode -> string
+
+(** Wall-clock seconds since the Unix epoch, on the server AND in the browser — for code that runs on
+    both, like an optimistic method stub stamping the row it predicts (the server's stamp replaces it). *)
+val now : unit -> float
 
 (** {1 Head} *)
 

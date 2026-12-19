@@ -45,3 +45,14 @@ let data_source () = !_source
 let set_data_source s = _source := s
 let slot_get key = Hashtbl.find_opt _locals key
 let slot_set key o = Hashtbl.replace _locals key o
+
+(* a JS number IS an OCaml float under js_of_ocaml *)
+let now () : float = Js.Unsafe.meth_call (Js.Unsafe.get Js.Unsafe.global (Js.string "Date")) "now" [||] /. 1000.
+
+let set_interval secs (f : unit -> unit) =
+  let g = Js.Unsafe.global in
+  let id =
+    Js.Unsafe.fun_call (Js.Unsafe.get g (Js.string "setInterval"))
+      [| Js.Unsafe.inject (Js.wrap_callback f); Js.Unsafe.inject (secs *. 1000.) |]
+  in
+  fun () -> ignore (Js.Unsafe.fun_call (Js.Unsafe.get g (Js.string "clearInterval")) [| Js.Unsafe.inject id |])
