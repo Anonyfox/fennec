@@ -22,7 +22,7 @@ let%test_unit "hook wraps the settled verdict in the harness injection shape" =
       ("fennec-hook-test-" ^ string_of_int (Unix.getpid ()) ^ "-" ^ string_of_float (Unix.gettimeofday ()))
   in
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir))))
+    ~finally:(fun () -> Dirs.remove_tree dir)
     (fun () ->
       let t = Journal.start ~dir ~root:"/tmp/fennec-hook-test" () in
       Journal.emit t ~kind:"ready" ~summary:"ready" ();

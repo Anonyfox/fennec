@@ -210,6 +210,9 @@ let () =
     | [| _; p |] -> p
     | _ -> prerr_endline "usage: fennec_test_worker <unix-socket-path>"; exit 64
   in
+  (* the dev loop runs one runner at a time: it must never queue behind a parallel build's runners on
+     hunt's shared budget-timing lock (inherited by every forked run) *)
+  Unix.putenv "FENNEC_TEST_TIMING_LOCK" "off";
   (* don't die when a client disconnects mid-write *)
   (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with _ -> ());
   (try Unix.unlink socket_path with _ -> ());

@@ -10,3 +10,6 @@ val state : unit -> string
 (** [with_home dir f] runs [f] with {!home} = [dir] (and {!state} beneath it), restoring afterwards
     even if [f] raises. Process-local: the real environment is never touched. *)
 val with_home : string -> (unit -> 'a) -> 'a
+
+(** Delete a directory tree in-process (symlinks removed, never followed; a missing path is fine). *)
+val remove_tree : string -> unit

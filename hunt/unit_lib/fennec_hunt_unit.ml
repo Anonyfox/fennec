@@ -141,6 +141,94 @@ let owned_by ~library ~roots (e : entry) =
   | None, (_ :: _) -> in_roots roots e.file
   | None, [] -> e.library = ""
 
+(* ── budgets ──────────────────────────────────────────────────────────────────────────────
+   An inline test is UNIT caliber (the testing ladder), and a slow unit test is a naive one: every
+   owned inline test has a time budget, FENNEC_TEST_BUDGET_MS (default 50 ms). A test that truly
+   needs more says so in its name, with a reason: [let%test "parses a real corpus [budget 300ms:
+   200 docs]" = …]. Unowned tests — a test/ executable's own, integration caliber — have no default
+   budget (a real mongod takes what it takes), only one they tag themselves.
+
+   A budget judges the test's OWN time: wall clock minus the time its threads waited, runnable, while
+   other processes held the CPUs (dune runs every library's runner at once) — never below the CPU it
+   used, never above the wall clock; sleeps still count. One sample is still noisy, so a passing test
+   over budget runs once more, ALONE (see [with_timing_lock]), after the rest of its library, and is
+   judged by its faster run: a test that is really slow is slow both times. (Upstreamed from lfm.) *)
+external runnable_ns : unit -> int = "fennec_runnable_ns" [@@noalloc]
+
+let default_budget_ms =
+  match getenv "FENNEC_TEST_BUDGET_MS" with
+  | Some v -> ( match float_of_string_opt v with Some f when f > 0. -> f | _ -> 50.)
+  | None -> 50.
+
+let index_of hay needle =
+  let hl = String.length hay and nl = String.length needle in
+  let rec go i = if i + nl > hl then None else if String.sub hay i nl = needle then Some i else go (i + 1) in
+  go 0
+
+(* [budget <n>ms: <reason>] anywhere in the name; the reason is required *)
+let tagged_budget name =
+  match index_of name "[budget " with
+  | None -> None
+  | Some i -> (
+    let tag = String.sub name i (String.length name - i) in
+    try Scanf.sscanf tag "[budget %fms:%s@]" (fun ms reason -> if ms > 0. && String.trim reason <> "" then Some ms else None)
+    with _ -> None)
+
+let budget_of (e : entry) =
+  match tagged_budget e.name with Some b -> Some b | None -> if e.library <> "" then Some default_budget_ms else None
+
+(* the test's own time, in ms (see above) *)
+let timed body =
+  let cpu () = let t = Unix.times () in t.Unix.tms_utime +. t.Unix.tms_stime in
+  let t0 = Unix.gettimeofday () and c0 = cpu () and r0 = runnable_ns () in
+  let outcome =
+    match body () with
+    | () -> Ok ()
+    | exception Check_failed m -> Error m
+    | exception Failure m -> Error m
+    | exception exn -> Error (Printexc.to_string exn)
+  in
+  let wall = (Unix.gettimeofday () -. t0) *. 1000.0 in
+  let used = (cpu () -. c0) *. 1000.0 in
+  let waited = float_of_int (runnable_ns () - r0) /. 1e6 in
+  (outcome, Float.min wall (Float.max (wall -. waited) used))
+
+(* The build root this runner runs under (dune runs it in _build/default/<dir>, or a sandbox below
+   _build/.sandbox/…; any `_build…` folder, as with --build-dir), or None outside a build. *)
+let build_root () =
+  let cwd = Sys.getcwd () in
+  match index_of cwd "/_build" with
+  | None -> None
+  | Some i -> (
+    match String.index_from_opt cwd (i + 1) '/' with Some stop -> Some (String.sub cwd 0 stop) | None -> Some cwd)
+
+(* Runnable-wait misses contention while a test IS running (e.g. moved to an efficiency core), so the
+   retry sample runs alone. Every runner of a build shares one lock file. Byte 0 admits FIRST samples
+   (shared); a retry closes byte 0 before waiting for the running tests to drain, so a stream of new
+   first samples cannot starve it; waiting happens outside the timer. Outside a build — or with
+   FENNEC_TEST_TIMING_LOCK=off, which the dev loop's warm worker sets — no lock. *)
+let with_timing_lock f =
+  let no_lock () = f (fun _mode test -> test ()) in
+  match build_root () with
+  | _ when getenv "FENNEC_TEST_TIMING_LOCK" = Some "off" -> no_lock () (* a lone runner: the dev loop's warm worker *)
+  | None -> no_lock ()
+  | Some root -> (
+    match Unix.openfile (Filename.concat root ".fennec-timing") [ Unix.O_CREAT; Unix.O_RDWR; Unix.O_CLOEXEC ] 0o600 with
+    | exception Unix.Unix_error _ -> no_lock ()
+    | fd ->
+      Fun.protect ~finally:(fun () -> try Unix.close fd with _ -> ()) @@ fun () ->
+      let lock cmd len = try Unix.lockf fd cmd len with Unix.Unix_error _ -> () in
+      let sample mode test =
+        (match mode with
+         | `First -> lock Unix.F_RLOCK 0; lock Unix.F_ULOCK 1
+         | `Retry -> lock Unix.F_LOCK 1; lock Unix.F_LOCK 0);
+        Fun.protect ~finally:(fun () -> lock Unix.F_ULOCK 0) test
+      in
+      f sample)
+
+(* every test is listed with --verbose / FENNEC_TEST_VERBOSE; by default only failures + the summary *)
+let verbose = lazy (Array.exists (String.equal "--verbose") Sys.argv || truthy (getenv "FENNEC_TEST_VERBOSE"))
+
 let run ?library ?(roots = []) () =
   (* A test run is a DEVELOPMENT context, never production — declare it once, before any test body
      runs. The framework decides dev-vs-prod from how the binary was built (Paw.Dev_proto.is_dev), but
@@ -151,39 +239,61 @@ let run ?library ?(roots = []) () =
      this minimal runtime keeps its dependency-free footprint.) *)
   (match Sys.getenv_opt "FENNEC_ENV" with Some s when s <> "" -> () | _ -> Unix.putenv "FENNEC_ENV" "development");
   let tests = List.rev !registered |> List.filter (fun (e : entry) -> owned_by ~library ~roots e) in
-  let n = List.length tests in
-  let passed = ref 0 and failed = ref 0 and skipped = ref 0 in
-  List.iter (fun (e : entry) ->
-    if not (selected e.name) then (
-      incr skipped;
-      Printf.printf "  %s  %s\n%!" (color "2" (glyph "–" "-")) (color "2" (e.name ^ " (skipped)")))
-    else begin
-      let t0 = Unix.gettimeofday () in
-      match e.body () with
-      | () ->
-        let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-        incr passed;
-        Printf.printf "  %s  %s %s%s\n%!" (color "32" (glyph "✓" "ok")) e.name
-          (color "2" (Printf.sprintf "(%.0fms)" ms)) (loc_str e)
-      | exception (Check_failed msg) ->
-        let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-        incr failed;
-        Printf.printf "  %s  %s %s%s\n%!" (color "31" (glyph "✗" "FAIL")) e.name
-          (color "2" (Printf.sprintf "(%.0fms)" ms)) (loc_str e);
-        String.split_on_char '\n' msg |> List.iter (fun line -> Printf.printf "     %s\n%!" line)
-      | exception exn ->
-        let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-        incr failed;
-        Printf.printf "  %s  %s %s%s\n%!" (color "31" (glyph "✗" "FAIL")) e.name
-          (color "2" (Printf.sprintf "(%.0fms)" ms)) (loc_str e);
-        let detail = match exn with Failure m -> m | other -> Printexc.to_string other in
-        String.split_on_char '\n' detail |> List.iter (fun line -> Printf.printf "     %s\n%!" line)
-    end)
+  with_timing_lock @@ fun sample ->
+  let passed = ref 0 and failed = ref 0 and skipped = ref 0 and printed = ref false in
+  let timings = ref [] in
+  let line glyph_s code (e : entry) ms =
+    printed := true;
+    Printf.printf "  %s  %s %s%s\n%!" (color code glyph_s) e.name (color "2" (Printf.sprintf "(%.1fms)" ms)) (loc_str e)
+  in
+  let fail e ms detail =
+    incr failed;
+    line (glyph "✗" "FAIL") "31" e ms;
+    String.split_on_char '\n' detail |> List.iter (fun l -> Printf.printf "     %s\n%!" l)
+  in
+  let record (e : entry) (outcome, ms) =
+    timings := (ms, e) :: !timings;
+    match outcome, budget_of e with
+    | Error m, _ -> fail e ms m
+    | Ok (), Some budget when ms > budget ->
+      fail e ms
+        (Printf.sprintf
+           "over its time budget: %.1f ms > %.0f ms (twice). Make it fast, or give it its own budget with a reason: \"… [budget <n>ms: <why>]\"."
+           ms budget)
+    | Ok (), _ ->
+      incr passed;
+      if Lazy.force verbose then line (glyph "✓" "ok") "32" e ms
+  in
+  (* the rest of the library first: two back-to-back samples can land in the same burst of load *)
+  let retries = Queue.create () in
+  List.iter
+    (fun (e : entry) ->
+      if not (selected e.name) then incr skipped
+      else
+        match sample `First (fun () -> timed e.body), budget_of e with
+        | (Ok (), ms), Some budget when ms > budget ->
+          Queue.add
+            (fun () ->
+              match sample `Retry (fun () -> timed e.body) with
+              | Ok (), again -> record e (Ok (), Float.min ms again)
+              | failed_again -> record e failed_again)
+            retries
+        | result, _ -> record e result)
     tests;
-  let skip_note = if !skipped > 0 then Printf.sprintf " (%d skipped)" !skipped else "" in
-  Printf.printf "\n";
+  Queue.iter (fun retry -> retry ()) retries;
+  let total = List.fold_left (fun a (ms, _) -> a +. ms) 0. !timings in
+  let slowest = List.sort (fun (a, _) (b, _) -> compare b a) !timings |> List.filteri (fun i _ -> i < 3) in
+  let slow_note =
+    match slowest with
+    | [] -> ""
+    | l -> " · slowest " ^ String.concat ", " (List.map (fun (ms, (e : entry)) -> Printf.sprintf "%s %.1fms" e.name ms) l)
+  in
+  let skip_note = if !skipped > 0 then Printf.sprintf " · %d skipped" !skipped else "" in
+  if !printed then print_newline ();
   if !failed > 0 then
-    Printf.printf "  %s%s\n%!" (color "31" (Printf.sprintf "%d of %d tests failed" !failed n)) (color "2" skip_note)
+    Printf.printf "  %s%s\n%!"
+      (color "31" (Printf.sprintf "%d of %d tests failed in %.1f ms" !failed (!failed + !passed) total))
+      (color "2" (skip_note ^ slow_note))
   else
-    Printf.printf "  %s%s\n%!" (color "32" (Printf.sprintf "%d tests passed" !passed)) (color "2" skip_note);
+    Printf.printf "  %s%s\n%!" (color "32" (Printf.sprintf "%d tests passed in %.1f ms" !passed total)) (color "2" (skip_note ^ slow_note));
   if !failed > 0 then 1 else 0

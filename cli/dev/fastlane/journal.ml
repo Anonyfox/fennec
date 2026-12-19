@@ -768,7 +768,7 @@ let contains_ hay needle =
 let with_temp_agent f =
   let dir = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-agent-test-" ^ string_of_int (Unix.getpid ()) ^ "-" ^ string_of_float (Unix.gettimeofday ())) in
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir))))
+    ~finally:(fun () -> Dirs.remove_tree dir)
     (fun () -> f dir)
 
 let%test_unit "wait_after ignores stale events already in the journal" =
@@ -807,7 +807,7 @@ let%test_unit "plain post-tool hook catches already-settled feedback without mar
       chk "a delivered verdict is not replayed" (not (contains_ text "settled before hook ran")))
 
 (* the always-on hook must be INVISIBLE unless there is a live server with a verdict to give. *)
-let%test_unit "feedback_text is silent when nothing settles within its timeout" =
+let%test_unit "feedback_text is silent when nothing settles within its timeout [budget 500ms: waits out its 50 ms timeout]" =
   let chk = Fennec_hunt_unit.check in
   with_temp_agent (fun dir ->
       let _t = start ~dir ~root:"/tmp/fennec-agent-test" () in (* status pid = us ⇒ Alive *)
@@ -844,12 +844,12 @@ let fake_watcher_ t ~root =
     Unix._exit 0
   | pid -> pid
 
-let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fast, cookie gone" =
+let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fast, cookie gone [budget 1000ms: a forked watcher answers]" =
   let chk = Fennec_hunt_unit.check in
   with_temp_agent (fun dir ->
       let root = dir ^ "-root" in
       Unix.mkdir root 0o755;
-      Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) @@ fun () ->
+      Fun.protect ~finally:(fun () -> Dirs.remove_tree root) @@ fun () ->
       let t = start ~dir ~root () in
       let watcher = fake_watcher_ t ~root in
       let t0 = Unix.gettimeofday () in
@@ -865,7 +865,7 @@ let%test_unit "a churn settle is never an edit's verdict: the real settle after 
   with_temp_agent (fun dir ->
       let root = dir ^ "-root" in
       Unix.mkdir root 0o755;
-      Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) @@ fun () ->
+      Fun.protect ~finally:(fun () -> Dirs.remove_tree root) @@ fun () ->
       let t = start ~dir ~root () in
       emit t ~kind:"building" ~summary:"building…" ();
       emit t ~kind:"churn" ~summary:"build ok · no served change" ~trigger:[ ". changed" ] ();
@@ -889,7 +889,7 @@ let%test_unit "feedback_text skips the building marker and returns the settle pa
 let with_temp_project f =
   let proj = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-proj-%d-%f" (Unix.getpid ()) (Unix.gettimeofday ())) in
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote proj))))
+    ~finally:(fun () -> Dirs.remove_tree proj)
     (fun () ->
       mkdir_p (Filename.concat proj "sub");
       write_file (Filename.concat proj "dune-project") "(lang dune 3.0)\n";
@@ -961,12 +961,12 @@ let%test_unit "tool_kind: edits, shell runs, and everything else" =
 
 (* a shell run gets the watcher's react window and never a sync: a read-only command (the norm) is
    silent at once — no cookie, no wait beyond the window *)
-let%test_unit "a shell run that changed nothing is silent within the react window, with no cookie" =
+let%test_unit "a shell run that changed nothing is silent within the react window, with no cookie [budget 1000ms: waits out the react window]" =
   let chk = Fennec_hunt_unit.check in
   with_temp_agent (fun dir ->
       let root = dir ^ "-root" in
       Unix.mkdir root 0o755;
-      Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) @@ fun () ->
+      Fun.protect ~finally:(fun () -> Dirs.remove_tree root) @@ fun () ->
       let _t = start ~dir ~root () in
       let t0 = Unix.gettimeofday () in
       let text = feedback_text ~dir ~timeout:5.0 ~input:{|{"tool_name":"Bash"}|} () in
@@ -1011,7 +1011,7 @@ let%test_unit "emit_error round-trips through errors_report" =
       chk "lists the path" (contains_ r "/api/login");
       chk "lists the error message" (contains_ r "kaboom"))
 
-let%test_unit "runtime errors do NOT enter the edit->verdict journal" =
+let%test_unit "runtime errors do NOT enter the edit->verdict journal [budget 500ms: waits out its 50 ms timeout]" =
   let chk = Fennec_hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
@@ -1068,7 +1068,7 @@ let%test_unit "Codex patch paths resolve the nested app for both mark and verdic
     Fennec_hunt_unit.check "uses the edited project's journal"
       (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))
 
-let%test_unit "every live answer is logged; status summarizes count + p50/p90 per kind.outcome" =
+let%test_unit "every live answer is logged; status summarizes count + p50/p90 per kind.outcome [budget 1500ms: waits out three hook timeouts]" =
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-answers-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();

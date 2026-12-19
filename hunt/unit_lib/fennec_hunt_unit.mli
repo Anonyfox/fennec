@@ -61,7 +61,16 @@ val inline_library : string -> string option
     Dune-generated runners pass their owning library: they run the tests its PPX registered, plus
     unowned ones. A handwritten runner (a [test/] executable) omits [library] and runs ONLY the
     unowned tests — its own; the inline tests of the libraries it links belong to those libraries'
-    runners, so they never run twice. [roots] selects tests by source path fragment instead. *)
+    runners, so they never run twice. [roots] selects tests by source path fragment instead.
+
+    {b Output}: failures and a one-line summary (count, total ms, the three slowest);
+    [--verbose] or [FENNEC_TEST_VERBOSE=1] lists every test.
+
+    {b Budgets}: each library-owned inline test (unit caliber) must finish within
+    [FENNEC_TEST_BUDGET_MS] (default 50 ms) of its OWN time — wall clock minus the time it waited
+    runnable for a CPU other processes held. A test needing more tags its name with a reason:
+    ["… [budget 300ms: a real corpus]"]; unowned tests (a [test/] executable's) are budgeted only
+    by such a tag. A passing test over budget runs once more, alone, and is judged by its faster run. *)
 val run : ?library:string -> ?roots:string list -> unit -> int
 
 (** How many tests are registered (for diagnostics / dry-run). *)

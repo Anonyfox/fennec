@@ -40,6 +40,28 @@ its own server instance. See the [`fennec-cli` README](../cli/README.md) for the
 **Standalone** (no Fennec app): a suite is still just an executable — register blocks and call the
 runner yourself (see [How it works](#how-it-works) for the spawn / URL / dune-lock details).
 
+## Inline tests
+
+One stanza wires a library: `(inline_tests (backend fennec-hunt.runner))` +
+`(preprocess (pps fennec-hunt.ppx))` (or `fennec.fur.ppx`). Then `let%test`, `let%test_unit` and
+`let%prop` sit beside the code they test, and a release build (`FENNEC_DROP_TESTS`) strips them.
+
+- **Each test runs once, in its own library's runner.** A test registers with its owning library;
+  a `test/` executable that links the library does not re-run it (it runs only its own tests).
+- **Quiet by default**: failures in full, then one line per runner — count, total time and the three
+  slowest. `FENNEC_TEST_VERBOSE=1` (or `--verbose`) lists every test; `--grep <text>` selects by name.
+- **Budgets**: an inline test is unit caliber, and a slow unit test is a naive one. Each
+  library-owned test must finish within `FENNEC_TEST_BUDGET_MS` (default 50 ms) of its *own* time:
+  wall clock minus the time it waited, runnable, while other processes held the CPUs, so a loaded
+  machine doesn't fail it. A test that truly needs more says why in its name:
+
+  ```ocaml
+  let%test "inflates the whole embedded index [budget 400ms: 9.5 MB of zlib]" = …
+  ```
+
+  A passing test over budget runs once more, alone, and is judged by its faster run. `test/`
+  executables (integration caliber) are budgeted only by such a tag.
+
 ## Http tests
 
 A typed HTTP/1.1 client (hand-written on Eio sockets — no cohttp) with deterministic

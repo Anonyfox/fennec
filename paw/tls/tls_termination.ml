@@ -67,7 +67,7 @@ let self_signed ?(hosts = [ "localhost" ]) () : t =
 
 (* a real, end-to-end load: generate a self-signed cert with openssl, then prove [of_files] decodes
    the PEM chain + key and builds a valid server config. Skips (passes) where openssl is absent. *)
-let%test "of_files loads a cert (Single) + server_of_chains SNI-selects among distinct certs (Multiple)" =
+let%test "of_files loads a cert (Single) + server_of_chains SNI-selects among distinct certs (Multiple) [budget 500ms: spawns openssl to mint real certs]" =
   if Sys.command "openssl version >/dev/null 2>&1" <> 0 then true
   else
     let dir = Filename.temp_dir "fennec_tls_" "" in

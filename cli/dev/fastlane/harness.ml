@@ -331,7 +331,7 @@ let%test "script-file install writes an exec wrapper + marker; refuses a non-our
   let dir = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-script-" ^ string_of_int (Unix.getpid ())) in
   mkdir_p dir;
   let p = Filename.concat dir "PostToolUse" in
-  Fun.protect ~finally:(fun () -> ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir))))
+  Fun.protect ~finally:(fun () -> Dirs.remove_tree dir)
     (fun () ->
       let r = install_script_file ~harness_id:"cline" ~path:p ~command:"x # fennec-fastlane" in
       let ours = match read_file p with Some b -> contains b marker && contains b "exec x" | None -> false in
@@ -408,7 +408,7 @@ let%test "render_camel wraps text as hookSpecificOutput.additionalContext" =
 let with_tmp_dir_ f =
   let d = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-hookexe-%d-%d" (Unix.getpid ()) (Random.bits ())) in
   Unix.mkdir d 0o755;
-  Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote d))) (fun () -> f d)
+  Fun.protect ~finally:(fun () -> Dirs.remove_tree d) (fun () -> f d)
 
 let%test "an installed fennec is used as it is (no copy)" =
   with_tmp_dir_ (fun d ->

@@ -42,7 +42,7 @@ let run opts =
 
 let check () = Fennec_discover_core.Golden.check (snapshot ())
 
-let%test "embedded snapshot parses" =
+let%test "embedded snapshot parses [budget 400ms: inflates + parses the whole embedded index]" =
   let s = snapshot () in
   s.schema_version = Fennec_discover_core.Snapshot.schema_version
 

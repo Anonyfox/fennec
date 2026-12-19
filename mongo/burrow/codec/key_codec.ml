@@ -92,7 +92,7 @@ let encode_fields (vs : Bson.t list) : string = String.concat "" (List.map encod
    The codec's law: byte order of encoded keys = [Bson.compare]'s value order, exactly — evidenced
    over 200k random scalar pairs (fixed seeds; counterexamples printed). *)
 
-let%test "memcomparable key codec is order-preserving vs Bson.compare (200k random scalar pairs)" =
+let%test "memcomparable key codec is order-preserving vs Bson.compare (200k random scalar pairs) [budget 300ms: 200k pairs is the evidence]" =
   let module B = Bson in
   let sign n = if n < 0 then -1 else if n > 0 then 1 else 0 in
   let rand_float () =

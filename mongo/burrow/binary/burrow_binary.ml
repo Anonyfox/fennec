@@ -263,7 +263,7 @@ let find_field (s : string) (target : string) : B.t option =
    zero-copy [find_field] agrees with a full decode. Generators live inside the test body so
    nothing test-only compiles into the library proper. *)
 
-let%test "record codec: 50k random docs round-trip losslessly + find_field agrees with full decode" =
+let%test "record codec: 50k random docs round-trip losslessly + find_field agrees with full decode [budget 250ms: 50k docs is the evidence]" =
   let rec bson_eq a b =
     match (a, b) with
     | B.Float x, B.Float y -> Int64.equal (Int64.bits_of_float x) (Int64.bits_of_float y)

@@ -78,6 +78,8 @@ let () =
   List.iter (fun rel -> add_stub_dir (bp rel)) [ "paw"; "mongo/ffi"; "mongo/burrow/lmdb" ];
   Fennec_dev.Stublibs.ensure ();  (* adds the opam switch's stublibs *)
   (* resolve the worker binary deterministically *)
+  (* the checks below count per-test lines, which the runner lists only in verbose mode *)
+  Unix.putenv "FENNEC_TEST_VERBOSE" "1";
   Unix.putenv "FENNEC_TEST_WORKER" (bp "cli/dev/worker/fennec_test_worker.bc");
 
   (match Fennec_dev.Test_worker.spawn ~root:bd () with

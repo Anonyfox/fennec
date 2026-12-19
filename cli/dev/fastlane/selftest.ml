@@ -11,7 +11,7 @@ let temp_dir () =
 let probe (h : Harness.t) =
   let dir = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote dir))))
+    ~finally:(fun () -> Dirs.remove_tree dir)
     (fun () ->
       let t = Journal.start ~dir ~root:"selftest" () in
       Journal.emit t ~kind:"reload" ~summary:"selftest verdict" ();

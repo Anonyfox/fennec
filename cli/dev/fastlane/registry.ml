@@ -44,7 +44,7 @@ let%test "no harness is detected under dune (the detection vars are blanked)" =
 let%test "gemini/cline/cursor install their documented config shapes (temp HOME)" =
   let th = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-adapter-" ^ string_of_int (Unix.getpid ())) in
   Fun.protect
-    ~finally:(fun () -> ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote th))))
+    ~finally:(fun () -> Dirs.remove_tree th)
     (fun () ->
       (* BOTH roots a hook install writes under — harness configs (home) and the stable hook binary
          (state) — point into the temp tree via the process-local override: the real environment is

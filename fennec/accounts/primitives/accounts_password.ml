@@ -230,7 +230,7 @@ let%test "password_hasher rejects invalid hashes and iterations" =
   && (not (h.verify ~password:"pw" ~hash:"pbkdf2-sha256$0$salt$derived"))
   && raises_invalid_arg (fun () -> password_hasher ~iterations:0 ())
 
-let%test "default hasher uses the OWASP-2023 iteration floor (600k)" =
+let%test "default hasher uses the OWASP-2023 iteration floor (600k) [budget 1500ms: running 600k PBKDF2 iterations is the point]" =
   let h = password_hasher () in
   let hash = h.hash ~password:"pw" in
   (match String.split_on_char '$' hash with [ "pbkdf2-sha256"; iters; _; _ ] -> iters = "600000" | _ -> false)

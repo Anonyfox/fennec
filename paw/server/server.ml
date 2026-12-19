@@ -452,7 +452,7 @@ let%test "normal handler → 200" =
   Eio_main.run @@ fun env ->
   status_of_ (run_handler ~clock:(Eio.Stdenv.clock env) ~on_error:default_on_error ~timeout:1.0 (fun c -> Conn.text c "ok") req_) = 200
 
-let%test "hung handler → 503" =
+let%test "hung handler → 503 [budget 250ms: waits out its 50 ms deadline]" =
   Eio_main.run @@ fun env ->
   status_of_ (run_handler ~clock:(Eio.Stdenv.clock env) ~on_error:default_on_error ~timeout:0.05 (fun _ -> Eio.Fiber.await_cancel ()) req_) = 503
 
@@ -460,7 +460,7 @@ let%test "throwing handler → 500" =
   Eio_main.run @@ fun env ->
   status_of_ (run_handler ~clock:(Eio.Stdenv.clock env) ~on_error:default_on_error ~timeout:1.0 (fun _ -> failwith "boom") req_) = 500
 
-let%test_unit "sub-fibers cancelled at deadline" =
+let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its deadline]" =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   let t0 = Eio.Time.now clock in

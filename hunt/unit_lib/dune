@@ -3,9 +3,16 @@
 ;    fennec-hunt self-hosts its own inline tests.
 ; 2. It stays reusable independently (the runtime has no ppx / browser / http deps).
 ; 3. The main fennec-hunt library re-exports it as Fennec_hunt.Unit.
+; The one C stub measures CPU-wait for the per-test budgets; its JS twin keeps the library
+; linkable into browser bundles (fur's core depends on it — test bodies are stripped there).
 
 (library
  (name fennec_hunt_unit)
  (public_name fennec-hunt.unit)
  (libraries unix)
+ (foreign_stubs
+  (language c)
+  (names fennec_runnable_stubs))
+ (js_of_ocaml
+  (javascript_files fennec_runnable_stubs.js))
  (modules fennec_hunt_unit))
