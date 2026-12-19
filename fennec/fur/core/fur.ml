@@ -1072,26 +1072,35 @@ module Reconcile (B : BACKEND) = struct
     | o :: os, [] -> unmount o; B.remove parent (mnode o); positional ~parent os []
     | [], [] -> []
   and keyed ~parent olds news =
-    (* index olds by key -> (mounted, old position) *)
+    (* every child gets an identity: its own key, or — for an unkeyed sibling of keyed ones (a static
+       sidebar beside a keyed panel) — its ordinal among the UNKEYED children, so it matches its old self
+       positionally (React's implicit index key). A user key can't collide: the implicit one starts with
+       a NUL. Without this an unkeyed child was re-created on every parent render and its old copy never
+       removed — the DOM grew a duplicate per render. *)
+    let identities key_of l =
+      let u = ref 0 in
+      List.map (fun x -> match key_of x with Some k -> k | None -> let i = !u in incr u; "\000" ^ string_of_int i) l
+    in
+    (* index olds by identity -> (mounted, old position) *)
     let map = Hashtbl.create 16 in
-    List.iteri (fun i m -> match key_of_m m with Some k -> Hashtbl.replace map k (m, i) | None -> ()) olds;
+    List.iteri (fun i (k, m) -> Hashtbl.replace map k (m, i)) (List.combine (identities key_of_m olds) olds);
     let used = Hashtbl.create 16 in
+    let ids = Array.of_list (identities key_of_v news) in
     let news = Array.of_list news in
     let n = Array.length news in
     let result = Array.make n (MText (B.create_text "")) in
     let old_idx = Array.make n (-1) in     (* previous position of each new child, -1 if fresh *)
     Array.iteri (fun i vn ->
-        match key_of_v vn with
-        | Some k when Hashtbl.mem map k ->
-          let (m, oi) = Hashtbl.find map k in
+        let k = ids.(i) in
+        match Hashtbl.find_opt map k with
+        | Some (m, oi) when not (Hashtbl.mem used k) ->
           Hashtbl.replace used k ();
           result.(i) <- reconcile ~parent m vn;
           old_idx.(i) <- oi
-        | _ -> result.(i) <- create vn (* fresh or unkeyed: old_idx stays -1 *)) news;
+        | _ -> result.(i) <- create vn (* fresh: old_idx stays -1 *)) news;
     (* remove the olds that no longer appear *)
-    List.iter (fun m -> match key_of_m m with
-        | Some k when not (Hashtbl.mem used k) -> unmount m; B.remove parent (mnode m)
-        | _ -> ()) olds;
+    List.iter2 (fun k m -> if not (Hashtbl.mem used k) then begin unmount m; B.remove parent (mnode m) end)
+      (identities key_of_m olds) olds;
     (* place into final order with MINIMAL moves: nodes whose old positions already form an
        increasing run (the LIS) are in correct relative order and stay put; everything else —
        fresh nodes and out-of-order kept nodes — is inserted before its right neighbour. Right to
@@ -1592,6 +1601,26 @@ let%test "no orphans after diff" =
   let _ = D.mount_root root render in
   set model [ 3; 1; 2 ]; set model [ 3; 2 ]; set model [ 3; 2; 4 ];
   List.length (List.hd root.Fake.kids).Fake.kids = 3
+
+(* an UNKEYED sibling of a keyed child (a sidebar beside a keyed room panel) keeps its one mounted
+   self across parent re-renders — it used to be re-created each render with the old copy left in
+   the DOM, growing a duplicate per render — and its setup runs once *)
+let%test "an unkeyed sibling of a keyed child is patched in place, never duplicated" =
+  let room = signal "a" and tick = signal 0 in
+  let setups = ref 0 in
+  let side = comp ~cid:"side" (fun () -> incr setups; fun () -> h "nav" [] [ text "side" ]) in
+  let render () =
+    ignore (get tick);
+    let r = get room in
+    h "div" [] [ side; h "p" [] [ text "static" ]; h ~key:r "section" [] [ text r ] ]
+  in
+  let root = Fake.create_element "" in
+  let _ = D.mount_root root render in
+  set tick 1; set tick 2; set room "b"; set tick 3;
+  let div = List.hd root.Fake.kids in
+  List.length div.Fake.kids = 3 && !setups = 1
+  && List.map (fun k -> k.Fake.tag) div.Fake.kids = [ Some "nav"; Some "p"; Some "section" ]
+  && texts_ div = "side,static,b"
 
 (* the STALE-msub regression: a component's re-render can REPLACE its root node (a Text -> Elem
    shape change goes through reconcile's swap arm); the enclosing mcomp.msub must track that, because
