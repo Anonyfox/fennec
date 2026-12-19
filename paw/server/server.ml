@@ -214,11 +214,6 @@ let serve_ws ~sw ~pmd (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : ws -> 
           Eio.Buf_write.flush w
         done
       with _ -> ());
-  (* deliver a complete (reassembled) data message to the app *)
-  let deliver ~rsv1 (payload : string) =
-    let payload = if rsv1 then (try Deflate.decompress payload with _ -> payload) else payload in
-    ws.on_text payload
-  in
   (* fire [on_close] EXACTLY once, however the read loop exits — a clean Close/EOF, OR an abrupt flow
      exception (TCP reset / a non-Eof IO error from the underlying flow) that would otherwise unwind
      the switch WITHOUT running on_close, leaking the session's subscriptions/observers forever. *)
@@ -229,6 +224,17 @@ let serve_ws ~sw ~pmd (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : ws -> 
      | Some c -> Eio.Stream.add outbox (Ws.close_frame ~code:c ())
      | None -> Eio.Stream.add outbox (Ws.close_frame ()));
     fire_close ()
+  in
+  (* deliver a complete (reassembled) data message to the app, then [k] (read on). A compressed one
+     inflates under the message limit (a bomb → 1009 Message Too Big); a corrupt stream fails the
+     connection (RFC 7692 §8: 1007) instead of reaching the app as raw bytes. *)
+  let deliver ~rsv1 (payload : string) k =
+    if not rsv1 then (ws.on_text payload; k ())
+    else
+      match Deflate.decompress ~limit:Ws.max_message_size payload with
+      | text -> ws.on_text text; k ()
+      | exception Deflate.Too_large -> close ~code:1009 ()
+      | exception Failure _ -> close ~code:1007 ()
   in
   (* read loop with fragmentation reassembly. [frag] is Some (opcode_rsv1, buf)
      while a fragmented message is in progress; control frames may interleave. *)
@@ -245,7 +251,7 @@ let serve_ws ~sw ~pmd (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : ws -> 
       match frag with
       | Some _ -> close ~code:1002 () (* new data frame mid-fragment: protocol error *)
       | None ->
-        if fin then (deliver ~rsv1 payload; loop None)
+        if fin then deliver ~rsv1 payload (fun () -> loop None)
         else (
           let buf = Buffer.create (String.length payload) in
           Buffer.add_string buf payload;
@@ -256,13 +262,42 @@ let serve_ws ~sw ~pmd (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : ws -> 
       | Some ((_, rsv1), buf) ->
         Buffer.add_string buf payload;
         if Buffer.length buf > Ws.max_message_size then close ~code:1009 ()
-        else if fin then (deliver ~rsv1 (Buffer.contents buf); loop None)
+        else if fin then deliver ~rsv1 (Buffer.contents buf) (fun () -> loop None)
         else loop frag)
     | Ws.Frame { Ws.opcode = Ws.Other _; _ } -> close ~code:1002 ()
   in
   (* whatever happens in the read loop (clean close or an abrupt flow exception), guarantee teardown *)
   (try loop None with _ -> ());
   fire_close ()
+
+(* one permessage-deflate session over in-memory flows: the client's masked [frames] in, what reached
+   the app and the server's raw output back. The writer fiber blocks on its outbox for good, so once
+   the read loop ends and the writer has drained, the session's switch is failed to end it. *)
+let%fixture pmd_session_ frames =
+  let input =
+    let w = Eio.Buf_write.create 1024 in
+    List.iter (fun (rsv1, payload) -> Ws.write_masked_frame w { Ws.fin = true; rsv1; opcode = Ws.Text; payload }) frames;
+    Eio.Buf_write.serialize_to_string w
+  in
+  Eio_main.run @@ fun _env ->
+  let got = ref [] and out = Buffer.create 64 in
+  Eio.Buf_write.with_flow (Eio.Flow.buffer_sink out) (fun w ->
+      try
+        Eio.Switch.run @@ fun sw ->
+        serve_ws ~sw ~pmd:true (Eio.Buf_read.of_string input) w (fun ws -> ws.on_text <- (fun t -> got := t :: !got));
+        for _ = 1 to 50 do Eio.Fiber.yield () done;
+        Eio.Switch.fail sw Exit
+      with Exit -> ());
+  (List.rev !got, Buffer.contents out)
+
+let%test "pmd: a compressed message reaches the app inflated; a corrupt one fails the connection (1007), never reaching it raw" =
+  let got, out = pmd_session_ [ (true, Deflate.compress "hello"); (true, "\xff\xff\xff"); (true, Deflate.compress "after") ] in
+  got = [ "hello" ] && contains out "\x88\x02\x03\xef"
+
+let%test "pmd: an inflate bomb closes with 1009 and is never materialised for the app [budget 400ms: deflates then inflates 16 MB of zeros]" =
+  let bomb = Deflate.compress (String.make (Ws.max_message_size + 1) '\000') in
+  let got, out = pmd_session_ [ (true, bomb); (true, Deflate.compress "after") ] in
+  String.length bomb < 64 * 1024 && got = [] && contains out "\x88\x02\x03\xf1"
 
 (* keep-alive decision honoring the protocol version (RFC 7230 §6.3):
    - HTTP/1.1 defaults to keep-alive unless "Connection: close"
