@@ -21,7 +21,9 @@ type t =
   | Identity
   | Project of { include_mode : bool; tree : (string * node) list; keep_id : bool }
 
-let truthy = function Int 0 | Bool false -> false | _ -> true
+(* a projection flag's truth: drivers send 0/1 as int32, int64 OR double ({name: 0} from a JS shell can
+   arrive as 0.0) — all three zeros, and false, mean "drop" *)
+let truthy = function Int 0 | Int64 0L | Bool false -> false | Float f when f = 0. -> false | _ -> true
 
 let rec drop n = function [] -> [] | _ :: tl when n > 0 -> drop (n - 1) tl | l -> l
 
@@ -63,13 +65,19 @@ let leaf_of v =
 
 (* a field whose value participates in include/exclude mode selection (a plain 0/1, not a $slice/
    $elemMatch operator document) *)
-let is_plain_flag = function Int _ | Bool _ -> true | _ -> false
+let is_plain_flag = function Int _ | Int64 _ | Float _ | Bool _ -> true | _ -> false
 
 let of_fields (spec : Bson.t) : t =
   match spec with
   | Document ((_ :: _) as kvs) ->
       let plain_non_id = List.filter (fun (k, v) -> k <> "_id" && is_plain_flag v) kvs in
-      let include_mode = match plain_non_id with (_, v) :: _ -> truthy v | [] -> true in
+      (* the first plain non-_id flag decides; a spec of ONLY _id decides by _id itself, as MongoDB:
+         {_id: 0} is exclusion (everything but _id — it used to project to {}), {_id: 1} inclusion *)
+      let include_mode =
+        match plain_non_id with
+        | (_, v) :: _ -> truthy v
+        | [] -> (match List.assoc_opt "_id" kvs with Some v when is_plain_flag v -> truthy v | _ -> true)
+      in
       let keep_id = match List.assoc_opt "_id" kvs with Some v -> truthy v | None -> true in
       let tree =
         List.fold_left

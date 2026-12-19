@@ -149,6 +149,14 @@ let%test "$push with $position inserts at an index" =
   Bson.get r "a" = Some (Bson.array [ i 9; i 1; i 2 ])
 
 (* ── Projection ── *)
+let%test "projection {_id: 0} alone excludes only _id (was: projected to an empty document)" =
+  let doc = d [ ("_id", Bson.str "x"); ("a", i 1); ("b", i 2) ] in
+  Projection.apply (Projection.of_fields (d [ ("_id", i 0) ])) doc = d [ ("a", i 1); ("b", i 2) ]
+  && Projection.apply (Projection.of_fields (d [ ("_id", i 1) ])) doc = d [ ("_id", Bson.str "x") ]
+let%test "projection flags may arrive as double or int64 (a shell's 0 is often 0.0)" =
+  let doc = d [ ("_id", Bson.str "x"); ("a", i 1); ("b", i 2) ] in
+  Projection.apply (Projection.of_fields (d [ ("b", Bson.Float 0.) ])) doc = d [ ("_id", Bson.str "x"); ("a", i 1) ]
+  && Projection.apply (Projection.of_fields (d [ ("a", Bson.Int64 1L) ])) doc = d [ ("_id", Bson.str "x"); ("a", i 1) ]
 let%test "include keeps the listed fields and _id" =
   let p = Projection.of_fields (d [ ("a", i 1) ]) in
   Projection.apply p (d [ ("_id", Bson.str "x"); ("a", i 1); ("b", i 2) ])
