@@ -5,16 +5,19 @@
 
 type served_change = Backend_restart | Full_reload | Css_only | No_served_change
 
-(* warm test worker timing, present when every re-run test took the warm path: the child's
-   framework-.cma Dynlink time + the test-run time, summed across libs. Surfaced in the agent verdict
-   so a hook/agent sees the fork/dynlink/run cost, not just the wall test_ms. *)
+(* warm test worker timing: the child's Dynlink time + the test-run time, summed across libs *)
 type warm_timing = { dynlink_ms : float; run_ms : float }
+
+(* HOW the re-run tests ran — always stated, never silent. Warm when every lib took the resident worker
+   (with its fork/dynlink/run cost); else Cold with WHY, per cold lib ("lib: reason") — a cold run is
+   10–100× slower, so the agent and the human must be able to see and fix the cause. *)
+type test_via = Warm of warm_timing | Cold of string list
 
 type test_verdict =
   | Tests_not_wired
   | Tests_not_changed
-  | Tests_passed of { passed : int; libs : int; ms : float; warm : warm_timing option }
-  | Tests_failed of { passed : int; failed : int; libs : int; ms : float; failures : (string * string) list; warm : warm_timing option }
+  | Tests_passed of { passed : int; libs : int; ms : float; via : test_via }
+  | Tests_failed of { passed : int; failed : int; libs : int; ms : float; failures : (string * string) list; via : test_via }
 
 type ready = {
   url : string;
@@ -64,11 +67,17 @@ let served_text = function
   | Css_only -> "css"
   | No_served_change -> "build ok · no served change"
 
+(* " · warm" or " · cold: <first reason>[ +N more]" — one short clause on the tests line *)
+let via_text = function
+  | Warm _ -> " · warm"
+  | Cold [] -> " · cold"
+  | Cold (why :: rest) -> " · cold: " ^ why ^ (match rest with [] -> "" | _ -> Printf.sprintf " (+%d more)" (List.length rest))
+
 let tests_text = function
   | Tests_not_wired | Tests_not_changed -> None
-  | Tests_passed { passed; libs; _ } ->
-    Some (Printf.sprintf "tests %d passed, 0 failed · %d lib%s" passed libs (if libs = 1 then "" else "s"))
-  | Tests_failed { passed; failed; libs; failures; _ } ->
+  | Tests_passed { passed; libs; via; _ } ->
+    Some (Printf.sprintf "tests %d passed, 0 failed · %d lib%s%s" passed libs (if libs = 1 then "" else "s") (via_text via))
+  | Tests_failed { passed; failed; libs; failures; via; _ } ->
     let details = failures |> List.concat_map (fun (lib, output) ->
       let lines = String.split_on_char '\n' (Dune_watch.strip_ansi output) |> List.map String.trim in
       let failed_lines = List.filter (fun line ->
@@ -76,8 +85,8 @@ let tests_text = function
       match failed_lines with
       | [] -> [lib ^ ": " ^ (List.find_opt (fun line -> line <> "") lines |> Option.value ~default:"runner failed")]
       | lines -> lines) |> List.sort_uniq String.compare |> List.filteri (fun i _ -> i < 3) in
-    Some (String.concat "\n" (Printf.sprintf "tests %d passed, %d failed · %d lib%s"
-      passed failed libs (if libs = 1 then "" else "s") :: details))
+    Some (String.concat "\n" (Printf.sprintf "tests %d passed, %d failed · %d lib%s%s"
+      passed failed libs (if libs = 1 then "" else "s") (via_text via) :: details))
 
 let diagnostic_text (p : Diagnostics.problem) =
   let loc = if p.col > 0 then Printf.sprintf "%s:%d:%d" p.file p.line p.col else Printf.sprintf "%s:%d" p.file p.line in
@@ -119,20 +128,20 @@ let summary = function
 
 (* warm-path fields: a "warm" marker + the child's dynlink/run split, so an agent/hook sees the worker
    engaged and at what cost. Absent ⇒ the cold path ran (or nothing changed). *)
-let warm_fields = function
-  | None -> []
-  | Some { dynlink_ms; run_ms } ->
+let via_fields = function
+  | Warm { dynlink_ms; run_ms } ->
     [ ("test_via", "warm"); ("test_dynlink_ms", Printf.sprintf "%.0f" dynlink_ms); ("test_run_ms", Printf.sprintf "%.0f" run_ms) ]
+  | Cold reasons -> [ ("test_via", "cold"); ("test_cold", String.concat "; " reasons) ]
 
 let test_fields = function
   | Tests_not_wired -> [ ("tests", "not_wired") ]
   | Tests_not_changed -> [ ("tests", "not_changed") ]
-  | Tests_passed { passed; libs; ms; warm } ->
+  | Tests_passed { passed; libs; ms; via } ->
     [ ("tests", "passed"); ("tests_passed", string_of_int passed); ("tests_failed", "0"); ("test_libs", string_of_int libs); ("test_ms", Printf.sprintf "%.0f" ms) ]
-    @ warm_fields warm
-  | Tests_failed { passed; failed; libs; ms; warm; _ } ->
+    @ via_fields via
+  | Tests_failed { passed; failed; libs; ms; via; _ } ->
     [ ("tests", "failed"); ("tests_passed", string_of_int passed); ("tests_failed", string_of_int failed); ("test_libs", string_of_int libs); ("test_ms", Printf.sprintf "%.0f" ms) ]
-    @ warm_fields warm
+    @ via_fields via
 
 let fields = function
   | Ready { url; _ } -> [ ("url", url) ]
@@ -170,27 +179,27 @@ let agent_event = function
   | Server_restart _ as v -> ("server_restart", summary v, [], None, [])
   | Stopped as v -> ("stopped", summary v, [], None, [])
 
-(* warm timing for the verdict iff EVERY re-run lib took the warm path (summed) — else None (a mix or
-   all-cold), so the field only appears when the worker truly handled the run *)
-let warm_of_summary (s : Dev_tests.summary) =
+(* Warm (summed timing) iff EVERY re-run lib took the worker; else Cold with each cold lib's reason *)
+let via_of_summary (s : Dev_tests.summary) =
   let rs = s.Dev_tests.results in
-  if rs <> [] && List.for_all (fun (r : Dev_tests.result) -> r.Dev_tests.via = Dev_tests.Warm) rs then
-    Some
+  let cold = List.filter_map (fun (r : Dev_tests.result) -> match r.Dev_tests.via with Dev_tests.Cold why -> Some (r.Dev_tests.lib ^ ": " ^ why) | Dev_tests.Warm -> None) rs in
+  if cold = [] then
+    Warm
       { dynlink_ms = List.fold_left (fun a (r : Dev_tests.result) -> a +. r.Dev_tests.dynlink_ms) 0. rs;
         run_ms = List.fold_left (fun a (r : Dev_tests.result) -> a +. r.Dev_tests.run_ms) 0. rs }
-  else None
+  else Cold (List.sort_uniq String.compare cold)
 
 let tests_of_summary = function
   | None -> Tests_not_changed
   | Some s when s.Dev_tests.total_failed = 0 ->
-    Tests_passed { passed = s.Dev_tests.total_passed; libs = List.length s.Dev_tests.results; ms = s.Dev_tests.ms; warm = warm_of_summary s }
+    Tests_passed { passed = s.Dev_tests.total_passed; libs = List.length s.Dev_tests.results; ms = s.Dev_tests.ms; via = via_of_summary s }
   | Some s ->
     Tests_failed
       { passed = s.Dev_tests.total_passed;
         failed = s.Dev_tests.total_failed;
         libs = List.length s.Dev_tests.results;
         ms = s.Dev_tests.ms;
-        warm = warm_of_summary s;
+        via = via_of_summary s;
         failures =
           List.filter_map
             (fun (r : Dev_tests.result) -> if r.Dev_tests.failed > 0 then Some (r.Dev_tests.lib, String.trim r.Dev_tests.output) else None)
@@ -209,7 +218,7 @@ let%test "is_churn: listing-only triggers, nothing served, no tests — the sync
 let%test "is_churn: a FILE trigger, served work, or tests make it a real verdict" =
   (not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ "examples/api/server.ml changed" ] ())))
   && (not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ ". changed" ] ~served:Full_reload ())))
-  && (not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ ". changed" ] ~tests:(Tests_passed { passed = 1; libs = 1; ms = 2.; warm = None }) ())))
+  && (not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ ". changed" ] ~tests:(Tests_passed { passed = 1; libs = 1; ms = 2.; via = Cold [] }) ())))
   && not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[] ()))
 
 let%test "is_churn: a phrase dune folds several paths into is never read as a directory" =
@@ -217,7 +226,7 @@ let%test "is_churn: a phrase dune folds several paths into is never read as a di
 
 let%test "build ok summary includes affected surface and tests" =
   let affected = Affected.classify [ "examples/site/web/components/nav.mlx changed" ] in
-  let v = Build_ok { trigger = [ "examples/site/web/components/nav.mlx changed" ]; served = Full_reload; build_ms = Some 12.; tests = Tests_passed { passed = 3; libs = 1; ms = 4.; warm = None }; affected } in
+  let v = Build_ok { trigger = [ "examples/site/web/components/nav.mlx changed" ]; served = Full_reload; build_ms = Some 12.; tests = Tests_passed { passed = 3; libs = 1; ms = 4.; via = Warm { dynlink_ms = 1.; run_ms = 1. } }; affected } in
   let s = summary v in
   Fennec_hunt_unit.str_contains s "reload" && Fennec_hunt_unit.str_contains s "affected: component nav"
   && Fennec_hunt_unit.str_contains s "tests 3 passed"
@@ -228,27 +237,33 @@ let%test "build failed summary carries focused diagnostic" =
   let s = summary v in
   Fennec_hunt_unit.str_contains s "last good build still serving" && Fennec_hunt_unit.str_contains s "a.ml:2:4"
 
-let%test "warm test fields surface dynlink/run ms only when the worker engaged" =
-  let warm = test_fields (Tests_passed { passed = 42; libs = 1; ms = 9.; warm = Some { dynlink_ms = 7.; run_ms = 2. } }) in
-  let cold = test_fields (Tests_passed { passed = 42; libs = 1; ms = 380.; warm = None }) in
+let%test "test fields always say how tests ran: warm with its timing, cold with why" =
+  let warm = test_fields (Tests_passed { passed = 42; libs = 1; ms = 9.; via = Warm { dynlink_ms = 7.; run_ms = 2. } }) in
+  let cold = test_fields (Tests_passed { passed = 42; libs = 1; ms = 380.; via = Cold [ "cards: no warm worker" ] }) in
   List.mem ("test_via", "warm") warm
   && List.mem ("test_dynlink_ms", "7") warm
   && List.mem ("test_run_ms", "2") warm
-  && not (List.mem_assoc "test_via" cold)
+  && List.mem ("test_via", "cold") cold
+  && List.mem ("test_cold", "cards: no warm worker") cold
 
-let%test "warm_of_summary is Some only when every re-run lib was warm" =
-  let mk via : Dev_tests.result =
-    { lib = "x"; passed = 1; failed = 0; output = ""; ms = 1.; via; dynlink_ms = 5.; run_ms = 3. }
+let%test "the tests line names the path: warm, or cold with the first reason and a count" =
+  let line via = Option.get (tests_text (Tests_passed { passed = 3; libs = 2; ms = 5.; via })) in
+  Fennec_hunt_unit.str_contains (line (Warm { dynlink_ms = 1.; run_ms = 1. })) "· warm"
+  && Fennec_hunt_unit.str_contains (line (Cold [ "a: no warm worker"; "b: no warm worker" ])) "· cold: a: no warm worker (+1 more)"
+
+let%test "via_of_summary: Warm only when every lib was warm; else each cold lib's reason" =
+  let mk lib via : Dev_tests.result =
+    { lib; passed = 1; failed = 0; output = ""; ms = 1.; via; dynlink_ms = 5.; run_ms = 3. }
   in
-  let all_warm : Dev_tests.summary = { results = [ mk Dev_tests.Warm; mk Dev_tests.Warm ]; total_passed = 2; total_failed = 0; ms = 2. } in
-  let mixed : Dev_tests.summary = { results = [ mk Dev_tests.Warm; mk Dev_tests.Cold ]; total_passed = 2; total_failed = 0; ms = 2. } in
-  (match warm_of_summary all_warm with Some { dynlink_ms; run_ms } -> dynlink_ms = 10. && run_ms = 6. | None -> false)
-  && warm_of_summary mixed = None
+  let all_warm : Dev_tests.summary = { results = [ mk "a" Dev_tests.Warm; mk "b" Dev_tests.Warm ]; total_passed = 2; total_failed = 0; ms = 2. } in
+  let mixed : Dev_tests.summary = { results = [ mk "a" Dev_tests.Warm; mk "b" (Dev_tests.Cold "no warm worker") ]; total_passed = 2; total_failed = 0; ms = 2. } in
+  (match via_of_summary all_warm with Warm { dynlink_ms; run_ms } -> dynlink_ms = 10. && run_ms = 6. | Cold _ -> false)
+  && via_of_summary mixed = Cold [ "b: no warm worker" ]
 
 
 let%test "the agent sees the failing test and source location" =
   let output = "  ok  another test\n  FAIL  empty note (0ms) (note.mlx:6)\n  1 of 2 tests failed" in
-  match tests_text (Tests_failed {passed=1; failed=1; libs=1; ms=2.; warm=None; failures=["cards",output]}) with
+  match tests_text (Tests_failed {passed=1; failed=1; libs=1; ms=2.; via=Cold [ "cards: no warm worker" ]; failures=["cards",output]}) with
   | Some s -> Fennec_hunt_unit.str_contains s "empty note (0ms) (note.mlx:6)" &&
               not (Fennec_hunt_unit.str_contains s "another test")
   | None -> false

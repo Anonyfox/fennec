@@ -228,7 +228,7 @@ let byte_mirror_target tg =
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 
 (* how a result was produced — for the UI/verdict + so the dev knows the warm path engaged *)
-type via = Cold | Warm
+type via = Warm | Cold of string (* why it could not run warm — for the verdict, never silent *)
 
 type result = {
   lib : string;
@@ -272,7 +272,7 @@ let%test "a failed Hunt run preserves the passing count" =
 
 (* run one runner the COLD way: exec its native exe, capture output, parse the tally. This is the
    always-available fallback; the warm worker path (run_via_worker) is tried first by run_changed. *)
-let run_one (r : runner) : result =
+let run_one ~why (r : runner) : result =
   let t0 = Unix.gettimeofday () in
   let tmp = Filename.temp_file "fennec-dev-test-" ".log" in
   let cmd = Printf.sprintf "%s >%s 2>&1" (Filename.quote r.exe) (Filename.quote tmp) in
@@ -281,7 +281,7 @@ let run_one (r : runner) : result =
   let output = try In_channel.with_open_bin tmp In_channel.input_all with _ -> "" in
   (try Sys.remove tmp with _ -> ());
   let passed, failed = parse_tally ~code ~output in
-  { lib = r.lib; passed; failed; output; ms; via = Cold; dynlink_ms = 0.; run_ms = 0. }
+  { lib = r.lib; passed; failed; output; ms; via = Cold why; dynlink_ms = 0.; run_ms = 0. }
 
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 (*  Warm path — try the resident worker, fall back to run_one on ANY miss       *)
@@ -477,30 +477,32 @@ let take_rpc_settles t =
   t.rpc_settles <- 0;
   n
 
-(* run one runner via the warm worker, or [None] to signal the caller to fall back to run_one.
-   Object paths are made absolute against the build root so the worker (whatever its cwd) resolves
-   them. A worker child exit_code <> 0 is a real test FAILURE (returned, not a fallback). *)
-let run_via_worker t (r : runner) : result option =
+(* run one runner via the warm worker, or [Error why] — the reason the caller falls back to cold and
+   the verdict reports. Object paths are made absolute against the build root so the worker
+   (whatever its cwd) resolves them. A worker child exit_code <> 0 is a real test FAILURE (returned,
+   not a fallback). *)
+let run_via_worker t (r : runner) : (result, string) Stdlib.result =
   match t.worker with
-  | None -> None
+  | None -> Error "no warm worker"
   | Some w -> (
-    if not (Test_worker.healthy w) then None
+    if not (Test_worker.healthy w) then Error "warm worker unavailable"
     else
       match chain_for t r with
-      | Error _ -> None
+      | Error why -> Error why
       | Ok chain ->
         let abs rel = if Filename.is_relative rel then Filename.concat (Build_dir.context_dir ~root:t.root) rel else rel in
         let objs = List.map abs (Test_chain.objects chain) in
         (match Test_worker.run w ~chain:objs with
-         | None -> None
+         | None -> Error "the warm worker did not answer"
          (* 75 = the worker's load-failed sentinel (chain couldn't Dynlink: framework CRC mismatch /
             missing dep). Fall back to the cold native exe — never surface it as a red test. *)
          | Some res when res.Test_worker.exit_code = 75 ->
-           Printf.eprintf "[fennec dev] %s: %s — running cold\n%!" r.lib (String.trim res.Test_worker.output);
-           None
+           let why = String.trim res.Test_worker.output in
+           Printf.eprintf "[fennec dev] %s: %s — running cold\n%!" r.lib why;
+           Error (if why = "" then "the chain did not load in the warm worker" else why)
          | Some res ->
            let passed, failed = parse_tally ~code:res.Test_worker.exit_code ~output:res.Test_worker.output in
-           Some
+           Ok
              { lib = r.lib;
                passed;
                failed;
@@ -513,14 +515,14 @@ let run_via_worker t (r : runner) : result option =
 (* run one runner: warm if the worker can take it, else cold. NEVER fails — cold is always available,
    and ANY unexpected exception on the warm path drops to cold (the feature must never break the loop). *)
 let run_one_smart t (r : runner) : result =
-  match (try run_via_worker t r with _ -> None) with
-  | Some res -> res
-  | None when warm_chain t r = None -> run_one r (* the watch keeps its native exe current *)
-  | None ->
-    if build_native t r then run_one r
+  match (try run_via_worker t r with e -> Error ("warm path raised " ^ Printexc.to_string e)) with
+  | Ok res -> res
+  | Error why when warm_chain t r = None -> run_one ~why r (* the watch keeps its native exe current *)
+  | Error why ->
+    if build_native t r then run_one ~why r
     else
-      { lib = r.lib; passed = 0; failed = 1; ms = 0.; via = Cold; dynlink_ms = 0.; run_ms = 0.;
-        output = "the warm worker could not run this suite and its native test runner failed to build" }
+      { lib = r.lib; passed = 0; failed = 1; ms = 0.; via = Cold why; dynlink_ms = 0.; run_ms = 0.;
+        output = "the warm worker could not run this suite (" ^ why ^ ") and its native test runner failed to build" }
 
 let run_changed t =
   let runners = ensure t in

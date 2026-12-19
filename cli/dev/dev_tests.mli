@@ -51,7 +51,7 @@ val invalidate_chains : t -> unit
 val prime_describe : t -> unit
 
 (** How a {!result} was produced: [Cold] = the native exe one-shot; [Warm] = the resident worker. *)
-type via = Cold | Warm
+type via = Warm | Cold of string (** why it could not run warm: no worker, no chain (and why), a load failure *)
 
 (** Per-library test result: pass/fail counts, captured output, wall time, and — for the warm path —
     the worker's Dynlink/run split ([dynlink_ms]/[run_ms] are 0 on the cold path). *)

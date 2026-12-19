@@ -204,7 +204,7 @@ let () =
          | r :: _ ->
            check "E: inline runner exit preserves both timing intervals" (r.dynlink_ms > 0. && r.run_ms > 0.);
            Printf.printf "    [measured] integrated run_changed: via=%s total=%.1fms dynlink=%.1fms run=%.1fms\n%!"
-             (match r.Fennec_dev.Dev_tests.via with Fennec_dev.Dev_tests.Warm -> "warm" | Cold -> "cold")
+             (match r.Fennec_dev.Dev_tests.via with Fennec_dev.Dev_tests.Warm -> "warm" | Cold why -> "cold: " ^ why)
              r.Fennec_dev.Dev_tests.ms r.Fennec_dev.Dev_tests.dynlink_ms r.Fennec_dev.Dev_tests.run_ms
          | [] -> ()));
 
