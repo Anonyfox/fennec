@@ -74,7 +74,7 @@ val mark : dir:string -> input:string -> int
 (** Snapshot the current latest id and, when possible, store it under the
     harness tool/session key found in [input]. *)
 
-val feedback_text : dir:string -> timeout:float -> input:string -> string
+val feedback_text : ?harness:string -> dir:string -> timeout:float -> input:string -> unit -> string
 (** The harness-AGNOSTIC post-tool feedback for one edit, and the heart of the always-on hook.
 
     Returns [""] — inject NOTHING — unless a dev server is live for [dir] AND it produced a settle
@@ -84,11 +84,15 @@ val feedback_text : dir:string -> timeout:float -> input:string -> string
     advances the read cursor (each reported once) and appends any new runtime-HTTP-error rows. The lower
     bound is an explicit override in [input] / the pre-tool mark / the read cursor. A "building" marker
     extends the wait to the full [timeout] so a slow build still lands on this edit. A harness adapter
-    wraps the text in its own injection JSON — see {!Harness.render_feedback}. *)
+    wraps the text in its own injection JSON — see {!Harness.render_feedback}.
+
+    With a live server, every answer is appended to [answers.jsonl] ([harness], tool, edit/shell,
+    verdict/silent/timeout, latency); {!status} summarizes the most recent ones. *)
 
 val status : dir:string -> string
-(** Render the current attach status JSON for [dir]. Missing files produce a
-    conservative detached/dead status instead of raising. *)
+(** Render the current attach status for [dir]. Missing files produce a
+    conservative detached/dead status instead of raising. Ends with the answer log's summary:
+    [answers=N] and one [answer.<kind>.<outcome>=n=… p50=…ms p90=…ms] line each. *)
 
 val errors_report : dir:string -> ?after:int -> unit -> string
 (** A terse human listing of recorded runtime HTTP errors for [dir] (one row per failure: status,

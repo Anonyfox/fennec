@@ -651,7 +651,57 @@ let tool_kind input =
     else if has "edit" || has "write" || has "patch" || has "replac" || has "apply" || has "new_file" || has "create" || has "modify" then `Edit
     else `Other
 
-let feedback_text ~dir ~timeout ~input =
+(* ──── the answer log ──── every hook answer (live server only) with its latency and outcome, so
+   "the hooks feel slow" is a measurement, not an impression: `fennec agent status` prints medians. *)
+let answers_path ~dir = Filename.concat dir "answers.jsonl"
+let answers_cap = 512 * 1024 (* bytes; then rotated to answers.jsonl.1 — bounded forever *)
+let answers_window = 500 (* the summary reads the most recent answers only *)
+
+let record_answer ~dir ~harness ~tool ~kind ~outcome ~ms =
+  try
+    let path = answers_path ~dir in
+    (match (Unix.stat path).Unix.st_size with n when n > answers_cap -> Unix.rename path (path ^ ".1") | _ -> () | exception _ -> ());
+    append_line path
+      (Printf.sprintf {|{"ts":%.3f,"harness":%s,"tool":%s,"kind":"%s","outcome":"%s","ms":%.1f}|} (Unix.gettimeofday ())
+         (json_escape harness) (json_escape tool) kind outcome ms)
+  with _ -> () (* measurement must never break the hook *)
+
+let percentile p sorted =
+  let n = Array.length sorted in
+  sorted.(min (n - 1) (int_of_float (Float.round (p *. float_of_int (n - 1)))))
+
+(* "answers=N" then one line per kind.outcome: count + p50/p90 latency *)
+let answers_summary ~dir =
+  let path = answers_path ~dir in
+  if not (Sys.file_exists path) then ""
+  else
+    let lines = try In_channel.with_open_text path In_channel.input_lines with _ -> [] in
+    let n_all = List.length lines in
+    let lines = List.filteri (fun i _ -> i >= n_all - answers_window) lines in
+    let rows =
+      List.filter_map (fun line ->
+          match Yojson.Safe.from_string line with
+          | `Assoc fs -> (
+            match (List.assoc_opt "kind" fs, List.assoc_opt "outcome" fs, List.assoc_opt "ms" fs) with
+            | Some (`String k), Some (`String o), Some ((`Float _ | `Int _) as m) ->
+              Some (k ^ "." ^ o, match m with `Float f -> f | `Int i -> float_of_int i | _ -> 0.)
+            | _ -> None)
+          | _ -> None
+          | exception _ -> None)
+        lines
+    in
+    if rows = [] then ""
+    else
+      let keys = List.sort_uniq compare (List.map fst rows) in
+      Printf.sprintf "answers=%d\n" (List.length rows)
+      ^ String.concat ""
+          (List.map (fun k ->
+               let ms = Array.of_list (List.filter_map (fun (k', m) -> if k' = k then Some m else None) rows) in
+               Array.sort compare ms;
+               Printf.sprintf "answer.%s=n=%d p50=%.0fms p90=%.0fms\n" k (Array.length ms) (percentile 0.5 ms) (percentile 0.9 ms))
+             keys)
+
+let feedback_text ?(harness = "unknown") ~dir ~timeout ~input () =
   (* The always-on hook fires on every edit and shell run in EVERY project; it must be SILENT unless a
      dev server is actually live for this one. A read/search tool (Cline fires us on every tool) → "".
      Then [`Unknown] (no journal here — a non-fennec edit) and [`Dead] (the server was stopped/killed —
@@ -668,8 +718,14 @@ let feedback_text ~dir ~timeout ~input =
       | Some id -> id
       | None -> ( match marked_after ~dir ~input with Some id -> id | None -> cursor_after ~dir)
     in
+    let t0 = Unix.gettimeofday () in
+    let settled = wait_settle ~sync_allowed:(kind = `Edit) ~after ~dir ~timeout () in
+    let ms = (Unix.gettimeofday () -. t0) *. 1000. in
+    let tool = Option.value ~default:"" (match payload_string input "tool_name" with Some t -> Some t | None -> payload_string input "toolName") in
+    let outcome = match settled with Some _ -> "verdict" | None when ms >= timeout *. 1000. -> "timeout" | None -> "silent" in
+    record_answer ~dir ~harness ~tool ~kind:(match kind with `Edit -> "edit" | `Shell -> "shell") ~outcome ~ms;
     let feedback =
-      match wait_settle ~sync_allowed:(kind = `Edit) ~after ~dir ~timeout () with
+      match settled with
       | Some (id, s) -> set_cursor ~dir id; "Fennec dev feedback after this tool:\n" ^ s ^ "\n"
       (* None = an inert edit (the watcher confirmed nothing rebuilds), or a build slower than [timeout];
          the cursor stays put, so the next hook picks the verdict up. Stay quiet rather than nag. *)
@@ -696,7 +752,7 @@ let status ~dir =
            let id = Option.value (event_id line) ~default:0 in
            Printf.sprintf "latest_id=%d\nlatest=%s\n" id (summarize_event line))
   in
-  base ^ alive ^ Option.value latest ~default:""
+  base ^ alive ^ Option.value latest ~default:"" ^ answers_summary ~dir
 
 (* inline tests *)
 let%test "json_escape quotes control characters" =
@@ -738,7 +794,7 @@ let%test_unit "mark plus hook catches an event that settled before post hook sta
       let input = {|{"session_id":"s1","tool_use_id":"t1","hook_event_name":"PostToolUse"}|} in
       chk "mark snapshots id 1" (mark ~dir ~input = 1);
       emit t ~kind:"reload" ~summary:"post-edit reload" ();
-      let text = feedback_text ~dir ~timeout:0.1 ~input in
+      let text = feedback_text ~dir ~timeout:0.1 ~input () in
       chk "feedback includes the post-edit verdict" (contains_ text "post-edit reload"))
 
 let%test_unit "plain post-tool hook catches already-settled feedback without mark" =
@@ -747,10 +803,10 @@ let%test_unit "plain post-tool hook catches already-settled feedback without mar
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();
       emit t ~kind:"reload" ~summary:"settled before hook ran" ();
-      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" () in
       chk "feedback skips ready and returns the settled verdict" (contains_ text "settled before hook ran");
       emit t ~kind:"idle" ~summary:"second feedback" ();
-      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" () in
       chk "the read cursor advances" (contains_ text "second feedback");
       chk "a delivered verdict is not replayed" (not (contains_ text "settled before hook ran")))
 
@@ -759,7 +815,7 @@ let%test_unit "feedback_text is silent when nothing settles within its timeout" 
   let chk = Fennec_hunt_unit.check in
   with_temp_agent (fun dir ->
       let _t = start ~dir ~root:"/tmp/fennec-agent-test" () in (* status pid = us ⇒ Alive *)
-      let text = feedback_text ~dir ~timeout:0.05 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:0.05 ~input:"{}" () in
       chk "no verdict ⇒ empty (no advisory, no crash)" (text = ""))
 
 let%test_unit "feedback_text is silent when the dev server is dead (functional detach on kill)" =
@@ -768,14 +824,14 @@ let%test_unit "feedback_text is silent when the dev server is dead (functional d
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"reload" ~summary:"a verdict from before the server died" ();
       write_file (status_path ~dir) "pid=999999\nroot=/tmp/x\n"; (* a pid that does not exist ⇒ Dead *)
-      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" () in
       chk "dead server ⇒ no injection" (text = ""))
 
 let%test_unit "feedback_text is silent with no journal at all (a non-fennec edit elsewhere)" =
   let chk = Fennec_hunt_unit.check in
   with_temp_agent (fun dir ->
       (* no [start] ⇒ no status file ⇒ liveness Unknown *)
-      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" () in
       chk "no server here ⇒ no injection" (text = ""))
 
 (* A fake watcher in a child process: waits for the hook's sync cookie in [root], then answers like
@@ -801,7 +857,7 @@ let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fa
       let t = start ~dir ~root () in
       let watcher = fake_watcher_ t ~root in
       let t0 = Unix.gettimeofday () in
-      let text = feedback_text ~dir ~timeout:5.0 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:5.0 ~input:"{}" () in
       let took = Unix.gettimeofday () -. t0 in
       ignore (Unix.waitpid [] watcher);
       chk "inert ⇒ silent" (text = "");
@@ -819,7 +875,7 @@ let%test_unit "a churn settle is never an edit's verdict: the real settle after 
       emit t ~kind:"churn" ~summary:"build ok · no served change" ~trigger:[ ". changed" ] ();
       emit t ~kind:"building" ~summary:"building…" ();
       emit t ~kind:"reload" ~summary:"index.mlx changed · reload" ();
-      let text = feedback_text ~dir ~timeout:2.0 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:2.0 ~input:"{}" () in
       chk "the churn cycle is skipped" (not (contains_ text "no served change"));
       chk "the edit's own verdict is delivered" (contains_ text "index.mlx changed · reload"))
 
@@ -829,7 +885,7 @@ let%test_unit "feedback_text skips the building marker and returns the settle pa
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"building" ~summary:"building…" ();
       emit t ~kind:"reload" ~summary:"index.mlx changed · backend restart" ();
-      let text = feedback_text ~dir ~timeout:0.2 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:0.2 ~input:"{}" () in
       chk "building marker not injected" (not (contains_ text "building"));
       chk "the settle past it is" (contains_ text "index.mlx changed"))
 
@@ -917,7 +973,7 @@ let%test_unit "a shell run that changed nothing is silent within the react windo
       Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) @@ fun () ->
       let _t = start ~dir ~root () in
       let t0 = Unix.gettimeofday () in
-      let text = feedback_text ~dir ~timeout:5.0 ~input:{|{"tool_name":"Bash"}|} in
+      let text = feedback_text ~dir ~timeout:5.0 ~input:{|{"tool_name":"Bash"}|} () in
       let took = Unix.gettimeofday () -. t0 in
       chk "silent" (text = "");
       chk (Printf.sprintf "within the react window, not the timeout (%.3fs)" took) (took < 0.5);
@@ -929,7 +985,7 @@ let%test_unit "a shell run that wrote a watched file gets that cycle's verdict" 
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"building" ~summary:"building…" ();
       emit t ~kind:"reload" ~summary:"index.mlx changed · reload" ();
-      let text = feedback_text ~dir ~timeout:2.0 ~input:{|{"tool_name":"Bash"}|} in
+      let text = feedback_text ~dir ~timeout:2.0 ~input:{|{"tool_name":"Bash"}|} () in
       chk "the shell-written edit's verdict" (contains_ text "index.mlx changed · reload"))
 
 let%test_unit "status reports latest id and liveness" =
@@ -991,7 +1047,7 @@ let%test_unit "feedback_text carries the runtime-error note alongside the edit v
       emit t ~kind:"ready" ~summary:"ready" ();
       emit t ~kind:"reload" ~summary:"rebuilt ok" ();
       emit_error t (err_access ~error:(Some "downstream 503") "/api");
-      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" in
+      let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" () in
       chk "the edit verdict is present" (contains_ text "rebuilt ok");
       chk "the runtime error is present" (contains_ text "downstream 503"))
 
@@ -1015,3 +1071,24 @@ let%test_unit "Codex patch paths resolve the nested app for both mark and verdic
       "tool_input", `Assoc ["command", `String patch]]) in
     Fennec_hunt_unit.check "uses the edited project's journal"
       (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))
+
+let%test_unit "every live answer is logged; status summarizes count + p50/p90 per kind.outcome" =
+  with_temp_agent (fun dir ->
+      let t = start ~dir ~root:"/tmp/fennec-answers-test" () in
+      emit t ~kind:"ready" ~summary:"ready" ();
+      emit t ~kind:"reload" ~summary:"post-edit reload" ();
+      ignore (feedback_text ~harness:"claude" ~dir ~timeout:0.1 ~input:{|{"tool_name":"Edit"}|} ());
+      ignore (feedback_text ~harness:"codex" ~dir ~timeout:0.5 ~input:{|{"tool_name":"Bash"}|} ());
+      ignore (feedback_text ~dir ~timeout:0.05 ~input:{|{"tool_name":"Read"}|} ()) (* not an answer: never logged *);
+      let log = In_channel.with_open_text (answers_path ~dir) In_channel.input_all in
+      let s = status ~dir in
+      let chk = Fennec_hunt_unit.check in
+      chk "two answers logged" (List.length (String.split_on_char '\n' (String.trim log)) = 2);
+      chk "the edit got its verdict" (contains_ log {|"harness":"claude","tool":"Edit","kind":"edit","outcome":"verdict"|});
+      chk "the shell run was silent" (contains_ log {|"harness":"codex","tool":"Bash","kind":"shell","outcome":"silent"|});
+      chk "status counts them" (contains_ s "answers=2\n");
+      chk "status prints a percentile line per kind.outcome" (contains_ s "answer.edit.verdict=n=1 p50=" && contains_ s "answer.shell.silent=n=1 p50="))
+
+let%test "percentile picks the nearest rank" =
+  let a = [| 1.; 2.; 3.; 4.; 5.; 6.; 7.; 8.; 9.; 10. |] in
+  percentile 0.5 a = 6. && percentile 0.9 a = 9. && percentile 0.5 [| 7. |] = 7.

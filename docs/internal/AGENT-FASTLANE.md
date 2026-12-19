@@ -239,3 +239,18 @@ Useful live checks:
 - separately verify the hook catches feedback that settled before the hook process started
 - make a unit-test-only edit and verify the verdict reports `affected: tests`
 - restore the files and confirm the devserver stops cleanly
+
+### Budgets (measured 2026-12-19, examples/api, M-series Mac, the installed hook binary)
+
+| path | median | max | guarded by |
+|---|---|---|---|
+| code edit → exact verdict | 68 ms | 317 ms | sync-cookie tests (journal.ml) |
+| inert edit (doc nothing builds) → silence | 435 ms | 441 ms | "inert edit … silent, fast" (< 0.5 s) |
+| read-only shell run → silence | 81 ms | 85 ms | "shell silent, no cookie" (< 0.5 s) |
+| hook outside any fennec project | 6.4 ms | — | process start |
+
+Every live answer is appended to `answers.jsonl` in the agent state dir (harness, tool, edit/shell,
+verdict/silent/timeout, latency; rotated at 512 KB). `fennec agent status` ends with the summary of
+the most recent 500: `answer.<kind>.<outcome>=n=… p50=…ms p90=…ms` — "the hooks feel slow" is
+something to read, not guess.
+

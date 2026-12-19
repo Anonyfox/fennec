@@ -13,7 +13,7 @@ let run ~(harness : Harness.t) ~dir ~timeout ~input =
   (* Each harness's [render_feedback] decides what EMPTY feedback (no live dev server / inert edit)
      looks like — "" for the ones that treat empty stdout as a no-op (Claude/Codex/Gemini/Vibe/Cursor),
      or "{}" for Cline which needs a JSON object. The always-on hook is invisible unless there's a verdict. *)
-  harness.render_feedback ~event:(event_of_input input) ~text:(Journal.feedback_text ~dir ~timeout ~input)
+  harness.render_feedback ~event:(event_of_input input) ~text:(Journal.feedback_text ~harness:harness.Harness.id ~dir ~timeout ~input ())
 
 let%test_unit "hook wraps the settled verdict in the harness injection shape" =
   let chk = Fennec_hunt_unit.check in
