@@ -58,7 +58,7 @@
   (ocamlc_flags (:standard \ -g))
   (js_of_ocaml
    (compilation_mode separate)
-   (flags (:standard \ --source-map-inline --source-map --sourcemap)))))
+   (sourcemap no))))
 
 ; ══════════════════════════════════════════════════════════════════════════════════════════════════
 ; GENERATED dual-compile plumbing — `fennec new` writes this block; you never edit it. It compiles the
