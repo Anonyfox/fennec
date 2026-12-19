@@ -394,7 +394,9 @@ let rec componentize str =
         | Pstr_value (rf, vbs) -> { item with pstr_desc = Pstr_value (rf, List.map wrap_make_binding vbs) }
         | _ -> item) str
     else str
-  else if not (List.exists (item_defines "view") str) then str
+  (* gated to [.mlx] like Transform B: the fur.ppx also preprocesses plain [.ml] libs (fennec.fur core
+     itself), where a module that merely has a [view] value must keep every binding above it *)
+  else if (not !in_mlx) || not (List.exists (item_defines "view") str) then str
   else begin
     (* Transform A: no [make], a [view] — fold the module-level setup [let]s that PRECEDE [view] into
        [make]'s body (run once per mount) and emit [make] AT [view]'s position. Every OTHER item —
