@@ -10,12 +10,26 @@
 (* ═══════════════════════════════════════════════════════════════════════════════════════ *)
 
 let getenv k = match Sys.getenv_opt k with Some "" | None -> None | s -> s
+
+(* System needs come from this library's own stubs, never [Unix]/[Filename]: the runtime is linked
+   into browser bundles (fur's core keeps inline tests), where those modules' initialisation would be
+   paid by every bundle (see fennec_runnable_stubs.c). *)
+external now_ns : unit -> int = "fennec_hunt_now_ns" [@@noalloc]
+external cpu_ns : unit -> int = "fennec_hunt_cpu_ns" [@@noalloc]
+external isatty_stdout : unit -> bool = "fennec_hunt_isatty_stdout"
+external setenv : string -> string -> unit = "fennec_hunt_setenv"
+external lock_open : string -> int = "fennec_hunt_lock_open"
+external lock_close : int -> unit = "fennec_hunt_lock_close"
+external lock : int -> int -> int -> unit = "fennec_hunt_lock"
+
+let basename p = match String.rindex_opt p '/' with Some i -> String.sub p (i + 1) (String.length p - i - 1) | None -> p
+let dirname p = match String.rindex_opt p '/' with Some 0 -> "/" | Some i -> String.sub p 0 i | None -> "."
 let truthy = function Some v -> v <> "0" && String.lowercase_ascii v <> "false" | None -> false
 
 type caps = { color : bool; unicode : bool }
 
 let detect_caps () : caps =
-  let isatty = try Unix.isatty Unix.stdout with _ -> false in
+  let isatty = isatty_stdout () in
   let term = Option.value ~default:"" (getenv "TERM") in
   let dumb = term = "dumb" in
   let color =
@@ -124,7 +138,7 @@ let in_roots roots file = match roots with [] -> true | rs -> List.exists (conta
 (* Dune compiles each generated main in .<local library name>.inline-tests.
    __FILE__ also identifies that main when a resident worker dynlinks it. *)
 let inline_library file =
-  let dir = Filename.basename (Filename.dirname file) and suffix = ".inline-tests" in
+  let dir = basename (dirname file) and suffix = ".inline-tests" in
   if String.length dir > String.length suffix + 1 && dir.[0] = '.' && String.ends_with ~suffix dir then
     Some (String.sub dir 1 (String.length dir - 1 - String.length suffix))
   else None
@@ -179,8 +193,7 @@ let budget_of (e : entry) =
 
 (* the test's own time, in ms (see above) *)
 let timed body =
-  let cpu () = let t = Unix.times () in t.Unix.tms_utime +. t.Unix.tms_stime in
-  let t0 = Unix.gettimeofday () and c0 = cpu () and r0 = runnable_ns () in
+  let t0 = now_ns () and c0 = cpu_ns () and r0 = runnable_ns () in
   let outcome =
     match body () with
     | () -> Ok ()
@@ -188,8 +201,8 @@ let timed body =
     | exception Failure m -> Error m
     | exception exn -> Error (Printexc.to_string exn)
   in
-  let wall = (Unix.gettimeofday () -. t0) *. 1000.0 in
-  let used = (cpu () -. c0) *. 1000.0 in
+  let wall = float_of_int (now_ns () - t0) /. 1e6 in
+  let used = float_of_int (cpu_ns () - c0) /. 1e6 in
   let waited = float_of_int (runnable_ns () - r0) /. 1e6 in
   (outcome, Float.min wall (Float.max (wall -. waited) used))
 
@@ -213,16 +226,16 @@ let with_timing_lock f =
   | _ when getenv "FENNEC_TEST_TIMING_LOCK" = Some "off" -> no_lock () (* a lone runner: the dev loop's warm worker *)
   | None -> no_lock ()
   | Some root -> (
-    match Unix.openfile (Filename.concat root ".fennec-timing") [ Unix.O_CREAT; Unix.O_RDWR; Unix.O_CLOEXEC ] 0o600 with
-    | exception Unix.Unix_error _ -> no_lock ()
+    match lock_open (root ^ "/.fennec-timing") with
+    | -1 -> no_lock ()
     | fd ->
-      Fun.protect ~finally:(fun () -> try Unix.close fd with _ -> ()) @@ fun () ->
-      let lock cmd len = try Unix.lockf fd cmd len with Unix.Unix_error _ -> () in
+      Fun.protect ~finally:(fun () -> lock_close fd) @@ fun () ->
+      let unlock = 0 and exclusive = 1 and shared = 2 in
       let sample mode test =
         (match mode with
-         | `First -> lock Unix.F_RLOCK 0; lock Unix.F_ULOCK 1
-         | `Retry -> lock Unix.F_LOCK 1; lock Unix.F_LOCK 0);
-        Fun.protect ~finally:(fun () -> lock Unix.F_ULOCK 0) test
+         | `First -> lock fd shared 0; lock fd unlock 1 (* shared on all but byte 0 *)
+         | `Retry -> lock fd exclusive 1; lock fd exclusive 0 (* close byte 0, then drain *));
+        Fun.protect ~finally:(fun () -> lock fd unlock 0) test
       in
       f sample)
 
@@ -237,7 +250,7 @@ let run ?library ?(roots = []) () =
      runner's name or backend). We never override an explicit FENNEC_ENV — a test that wants to exercise
      production behaviour sets it itself. ([FENNEC_ENV] is the framework's env name; hard-coded here so
      this minimal runtime keeps its dependency-free footprint.) *)
-  (match Sys.getenv_opt "FENNEC_ENV" with Some s when s <> "" -> () | _ -> Unix.putenv "FENNEC_ENV" "development");
+  (match Sys.getenv_opt "FENNEC_ENV" with Some s when s <> "" -> () | _ -> setenv "FENNEC_ENV" "development");
   let tests = List.rev !registered |> List.filter (fun (e : entry) -> owned_by ~library ~roots e) in
   with_timing_lock @@ fun sample ->
   let passed = ref 0 and failed = ref 0 and skipped = ref 0 and printed = ref false in

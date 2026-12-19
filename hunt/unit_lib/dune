@@ -9,7 +9,6 @@
 (library
  (name fennec_hunt_unit)
  (public_name fennec-hunt.unit)
- (libraries unix)
  (foreign_stubs
   (language c)
   (names fennec_runnable_stubs))

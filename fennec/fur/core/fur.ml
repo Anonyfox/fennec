@@ -400,16 +400,22 @@ module Head = struct
   let link ~rel ?attrs href = one (Tag.link ~rel ?attrs href)
   let json_ld j = one (Tag.json_ld j)
 
+  (* a content fingerprint for keys: rendered into the SSR head (data-fh) and recomputed in the
+     browser, so it must agree native ↔ jsoo — [Hashtbl.seeded_hash] on a string is specified to (the
+     stdlib's portable hash; jsoo's runtime mirrors it), and two seeds give 60 bits. (Digest/MD5 here
+     cost every client bundle the md5 runtime.) *)
+  let fingerprint s = Printf.sprintf "%08x%08x" (Hashtbl.seeded_hash 1 s) (Hashtbl.seeded_hash 2 s)
+
   (* the content-key that identifies a tag for dedupe + DOM reconciliation *)
   let tag_key = function
     | Title _ -> "title"
     | Meta a -> "meta:" ^ (match List.assoc_opt "name" a with
         | Some n -> n
         | None -> (match List.assoc_opt "property" a with
-            | Some p -> p | None -> Digest.to_hex (Digest.string (String.concat "|" (List.map (fun (k,v) -> k ^ "=" ^ v) a)))))
+            | Some p -> p | None -> fingerprint (String.concat "|" (List.map (fun (k,v) -> k ^ "=" ^ v) a))))
     | Link a -> "link:" ^ Option.value ~default:"" (List.assoc_opt "rel" a) ^ ":" ^ Option.value ~default:"" (List.assoc_opt "href" a)
-    | Script (a, b) -> "script:" ^ (match List.assoc_opt "src" a with Some s -> s | None -> Digest.to_hex (Digest.string b))
-    | Json_ld j -> "jsonld:" ^ Digest.to_hex (Digest.string j)
+    | Script (a, b) -> "script:" ^ (match List.assoc_opt "src" a with Some s -> s | None -> fingerprint b)
+    | Json_ld j -> "jsonld:" ^ fingerprint j
 
   (* flatten all contributions in order, then keep the LAST tag per key *)
   let resolve srcs =
@@ -820,7 +826,10 @@ module Island = struct
      instantiates it exactly as JSX does — [comp ~cid (fun () -> make p ())] — so it is a real
      component instance with its own reactive scope, on the server and in the browser alike *)
   let v file codec make =
-    let name = Filename.remove_extension (Filename.basename file) in
+    (* the module name from __FILE__ — by hand, not via [Filename] (its init, and the Random it keeps,
+       would be paid by every client bundle) *)
+    let base = match String.rindex_opt file '/' with Some i -> String.sub file (i + 1) (String.length file - i - 1) | None -> file in
+    let name = match String.index_opt base '.' with Some i -> String.sub base 0 i | None -> base in
     { name; codec; view = (fun p -> comp ~cid:("island:" ^ name) (fun () -> make p ())) }
   let plain file make = v file Sift.unit (fun () () -> make ())
   let name t = t.name
@@ -1226,8 +1235,12 @@ let%test "param accessor" =
 
 (* the documented invariant for ANY path: splitting yields only non-empty segments (so leading,
    trailing, and doubled slashes never produce an empty segment that would corrupt matching). *)
-let%prop "segments are always non-empty" = fun (path : string) ->
-  List.for_all (fun seg -> seg <> "") (Matcher.segments path)
+(* a table, not a let%prop: fur's core ships to the browser, and the property runtime's qcheck-core
+   drags unix.cma (force-linked) into every client bundle *)
+let%test "segments are always non-empty" =
+  List.for_all
+    (fun path -> List.for_all (fun seg -> seg <> "") (Matcher.segments path))
+    [ ""; "/"; "//"; "///"; "a"; "/a"; "a/"; "/a/"; "//a//b//"; "/a/b/c"; "?"; "/?x=1"; "/a?b"; "/#f"; "/a/#/b"; " "; "/ /"; "/é/日本" ]
 
 (* ──── head merge ──── *)
 
@@ -1257,6 +1270,13 @@ let%test_unit "non-conflicting kept" =
 let%test_unit "tag_key title" =
   Fennec_hunt_unit.check_eq "tag_key title"
     ~expected:"title" ~got:(Head.tag_key (Head.Tag.title "z"))
+
+(* pinned: these exact keys are what the SSR head carries and the browser recomputes (the jsoo side
+   was checked against node once; a change here is a change to every rendered page's data-fh) *)
+let%test "head fingerprints are pinned (a change re-keys every rendered head)" =
+  Head.tag_key (Head.Tag.json_ld {|{"@type":"Thing"}|}) = "jsonld:" ^ Head.fingerprint {|{"@type":"Thing"}|}
+  && String.length (Head.fingerprint "x") = 16
+  && Head.fingerprint "<script>a</script>" <> Head.fingerprint "<script>b</script>"
 
 let%test_unit "tag_key meta" =
   Fennec_hunt_unit.check_eq "tag_key meta"

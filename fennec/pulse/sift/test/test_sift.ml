@@ -450,3 +450,13 @@ let%test "enum: inside a record, the field path and the derived equal/compare wo
   && Sift.equal status_c Open Open && not (Sift.equal status_c Open Closed)
 
 let () = exit (Fennec_hunt_unit.run ())
+
+(* [size] counts a Binary's bytes arithmetically from its base64 (no decode): it must agree with the
+   real wire encoder for every padding case (0, 1, 2 '=') and lengths across the 3-byte boundary *)
+let%test "size of a binary matches the wire encoding for every base64 padding" =
+  List.for_all
+    (fun raw ->
+      let b = Bson.Binary { subtype = "00"; base64 = Base64.encode_string raw } in
+      (* a one-field document: 4 (length) + 1 (type) + 2 ("v\000") + the value + 1 (terminator) *)
+      Sift.size Sift.bson b + 8 = String.length (Mongo_wire.Bson_wire.encode_doc [ ("v", b) ]))
+    [ ""; "a"; "ab"; "abc"; "abcd"; "abcde"; String.make 1000 '\x00'; String.init 257 Char.chr ]

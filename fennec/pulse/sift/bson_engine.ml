@@ -211,10 +211,17 @@ let rec bson_size (b : Bson.t) : int =
   | Bson.Object_id _ -> 12
   | Bson.Document fields -> bson_doc_size fields
   | Bson.Array xs -> bson_doc_size (List.mapi (fun i x -> (string_of_int i, x)) xs)
-  | Bson.Binary { base64; _ } -> 5 + String.length (try Base64.decode_exn base64 with _ -> "")
+  | Bson.Binary { base64; _ } -> 5 + base64_decoded_length base64
   | Bson.Regex { pattern; options } -> String.length pattern + 1 + String.length options + 1
   | Bson.Code_with_scope (code, scope) -> 4 + (4 + String.length code + 1) + bson_doc_size scope
   | Bson.Decimal128 _ -> 16
+(* the decoded byte count of a padded base64 string — arithmetic, no decode (and no base64 library in
+   every client bundle): 3 bytes per 4 chars, minus the padding. A malformed string (length not a
+   multiple of 4) counts as empty, as the old decode-or-"" did. *)
+and base64_decoded_length s =
+  let n = String.length s in
+  if n = 0 || n mod 4 <> 0 then 0
+  else (n / 4 * 3) - (if s.[n - 1] = '=' then 1 else 0) - (if s.[n - 2] = '=' then 1 else 0)
 and bson_doc_size fields = List.fold_left (fun acc (k, v) -> acc + 1 + String.length k + 1 + bson_size v) 4 fields + 1
 
 let rec size : type a. a shape -> a -> int =

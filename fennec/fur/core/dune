@@ -10,7 +10,7 @@
  (name fennec_fur)
  (public_name fennec.fur)
  (wrapped false)
- (libraries fennec.fur.platform fennec.pulse.sift fennec-hunt.unit fennec-hunt.prop)
+ (libraries fennec.fur.platform fennec.pulse.sift fennec-hunt.unit)
  (inline_tests
   (backend fennec-hunt.runner))
  (preprocess
