@@ -8,7 +8,7 @@
 
 let hooks_path () = Filename.concat (Filename.concat (Harness.home ()) ".vibe") "hooks.toml"
 let config_path () = Filename.concat (Filename.concat (Harness.home ()) ".vibe") "config.toml"
-let edit_match = "re:^(edit|write_file)$"
+let edit_match = "re:^(edit|write_file|bash)$"
 
 (* ── tiny TOML line/block helpers (Vibe's flat array can't reuse the JSON kit) ──────────────────── *)
 
@@ -113,7 +113,7 @@ let adapter : Harness.t =
 let%test "block builds a flat [[hooks]] entry of the requested type with the edit matcher + marker" =
   let after = block ~name:"fennec-fastlane" ~hook_type:"after_tool" ~command:"c # fennec-fastlane" in
   let before = block ~name:"fennec-fastlane-mark" ~hook_type:"before_tool" ~command:"m # fennec-fastlane" in
-  Harness.contains after "[[hooks]]" && Harness.contains after "type = \"after_tool\"" && Harness.contains after "edit|write_file"
+  Harness.contains after "[[hooks]]" && Harness.contains after "type = \"after_tool\"" && Harness.contains after "edit|write_file|bash"
   && Harness.contains after "fennec-fastlane" && Harness.contains before "type = \"before_tool\""
 
 let%test "render uses snake_case hook_specific_output.additional_context" =

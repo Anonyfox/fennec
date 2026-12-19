@@ -9,8 +9,9 @@
 let hooks_path () = Filename.concat (Filename.concat (Harness.home ()) ".codex") "hooks.json"
 let config_path () = Filename.concat (Filename.concat (Harness.home ()) ".codex") "config.toml"
 
-(* match whatever edit verb Codex uses; apply_patch is the real one, the others are harmless *)
-let matcher = "^Edit$|^Write$|^apply_patch$"
+(* Codex's edit verb (apply_patch is the real one; the others are harmless) and its shell tools — a
+   shell run that writes gets its verdict, a read-only one is silent within the react window *)
+let matcher = "^Edit$|^Write$|^apply_patch$|^shell$|^exec_command$|^local_shell$|^Bash$"
 
 (* ── the trust hash: a SHA256 over the EXACT hook entry Codex sees, in Codex's canonical field order
    (the timeout + statusMessage must match {!Harness.hook_entry_json}). ── *)

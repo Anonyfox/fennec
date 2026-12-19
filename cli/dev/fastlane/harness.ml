@@ -62,6 +62,41 @@ let absolute_exe () =
   let exe = Sys.executable_name in
   if Filename.is_relative exe then Filename.concat (Sys.getcwd ()) exe else exe
 
+(* A dune build artifact: its path vanishes with the next [dune clean] (or a branch switch). *)
+let is_build_artifact path = find_sub path "/_build/" <> None
+
+(* where a build-artifact fennec is kept for the GLOBAL hooks: fennec's own state dir *)
+let stable_hook_path () =
+  let state = match getenv "XDG_STATE_HOME" with Some d -> d | None -> Filename.concat (home ()) ".local/state" in
+  Filename.concat (Filename.concat (Filename.concat state "fennec") "bin") "fennec"
+
+let rec mkdir_p dir =
+  if dir <> "" && dir <> "/" && not (Sys.file_exists dir) then (mkdir_p (Filename.dirname dir); try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
+
+(* The binary the GLOBAL hooks run. It must outlive this process: a global hook that names a missing
+   command breaks EVERY edit in EVERY repo. An installed fennec is stable as it is. A build artifact is
+   COPIED to fennec's state dir (atomically: a running hook never sees half a binary) and the hooks name
+   the copy — same version as the dev server that attached (no hook/journal skew, which a PATH fennec
+   from another install would bring), surviving `dune clean`. If the copy can't be made, the artifact
+   path is used as before. *)
+let resolve_hook_exe ~exe ~dest =
+  if not (is_build_artifact exe) then exe
+  else
+    let tmp = dest ^ ".tmp-" ^ string_of_int (Unix.getpid ()) in
+    try
+      mkdir_p (Filename.dirname dest);
+      In_channel.with_open_bin exe (fun ic ->
+          Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc; Open_binary ] 0o755 tmp (fun oc ->
+              let buf = Bytes.create 65536 in
+              let rec copy () = match In_channel.input ic buf 0 65536 with 0 -> () | n -> Out_channel.output oc buf 0 n; copy () in
+              copy ()));
+      Unix.rename tmp dest;
+      dest
+    with _ -> (try Sys.remove tmp with _ -> ()); exe
+
+(* resolved once per process: the copy happens at most once per attach *)
+let hook_exe = lazy (resolve_hook_exe ~exe:(absolute_exe ()) ~dest:(stable_hook_path ()))
+
 (* ONE stable marker, baked as a trailing comment into our hook command. Constant (not per-project)
    because the installed hook is now UNIVERSAL — a single entry per harness serves every fennec repo —
    so the marker just identifies "our entry" for idempotent install, merge-safe replace, precise
@@ -75,14 +110,14 @@ let marker = "fennec-fastlane"
    idle, and needs no `python3` on PATH. The trailing `# fennec-fastlane` is the marker; `--harness`
    selects the injection shape. *)
 let agent_command ~harness_id =
-  Filename.quote (absolute_exe ()) ^ " agent hook --harness " ^ harness_id ^ " # " ^ marker
+  Filename.quote (Lazy.force hook_exe) ^ " agent hook --harness " ^ harness_id ^ " # " ^ marker
 
 (* The PRE-tool mark command: snapshot the journal's latest id just BEFORE an edit, so the post-tool
    hook ({!agent_command}) reports exactly THAT edit's verdict and skips any leftover/background settle
    (a file-mutating Bash command between edits, a second agent on the same server). Project-agnostic
    and silent (no stdout), like the hook; `--quiet` keeps the pre-tool hook from emitting anything. *)
 let mark_command () =
-  Filename.quote (absolute_exe ()) ^ " agent mark --quiet # " ^ marker
+  Filename.quote (Lazy.force hook_exe) ^ " agent mark --quiet # " ^ marker
 
 (* ── the JSON-hooks kit: Claude Code + Codex both use a `hooks.PostToolUse[]` JSON file ─────────────
    (Codex's `hooks.json` mirrors Claude's `settings.json` shape; only the path, matcher and a trust
@@ -368,3 +403,34 @@ let%test "strip the ONLY hook leaves no empty hooks/PostToolUse residue" =
 let%test "render_camel wraps text as hookSpecificOutput.additionalContext" =
   let j = render_camel ~event:"PostToolUse" ~text:"build ok" in
   contains j "\"hookSpecificOutput\"" && contains j "\"additionalContext\":\"build ok\"" && contains j "\"PostToolUse\""
+
+(* ──── the hook binary ──── *)
+
+let with_tmp_dir_ f =
+  let d = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-hookexe-%d-%d" (Unix.getpid ()) (Random.bits ())) in
+  Unix.mkdir d 0o755;
+  Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote d))) (fun () -> f d)
+
+let%test "an installed fennec is used as it is (no copy)" =
+  with_tmp_dir_ (fun d ->
+      let dest = Filename.concat d "state/fennec" in
+      resolve_hook_exe ~exe:"/usr/local/bin/fennec" ~dest = "/usr/local/bin/fennec" && not (Sys.file_exists dest))
+
+let%test "a build artifact is copied to the stable path, executable and byte-identical" =
+  with_tmp_dir_ (fun d ->
+      let art_dir = Filename.concat d "_build/default/cli" in
+      ignore (Sys.command ("mkdir -p " ^ Filename.quote art_dir));
+      let exe = Filename.concat art_dir "fennec.exe" in
+      Out_channel.with_open_bin exe (fun oc -> output_string oc "#!/bin/sh\necho fennec\n");
+      Unix.chmod exe 0o755;
+      let dest = Filename.concat d "state/fennec/bin/fennec" in
+      let got = resolve_hook_exe ~exe ~dest in
+      got = dest
+      && In_channel.with_open_bin dest In_channel.input_all = "#!/bin/sh\necho fennec\n"
+      && (Unix.stat dest).Unix.st_perm land 0o111 <> 0
+      (* the copy survives the artifact going away (dune clean) *)
+      && (Sys.remove exe; Sys.file_exists dest))
+
+let%test "is_build_artifact: only a path inside a dune _build tree" =
+  is_build_artifact "/r/_build/default/cli/fennec.exe" && not (is_build_artifact "/home/u/.opam/5.4.1/bin/fennec")
+

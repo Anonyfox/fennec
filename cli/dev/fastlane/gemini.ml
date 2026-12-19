@@ -9,7 +9,7 @@
 let settings_path () = Filename.concat (Filename.concat (Harness.home ()) ".gemini") "settings.json"
 
 (* Gemini's built-in file-edit tools are `write_file` (whole file) and `replace` (in-place edit). *)
-let matcher = "write_file|replace"
+let matcher = "write_file|replace|run_shell_command"
 let timeout_ms = 15000
 
 let adapter : Harness.t =

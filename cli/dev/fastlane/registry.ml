@@ -37,22 +37,27 @@ let%test "each adapter wires its documented injection field" =
    HOME and assert it wrote the exact documented config (no harness needed). Pins the per-adapter wiring
    — events, matcher, timeout unit, command, file layout — that the kit tests don't cover by themselves. *)
 let%test "gemini/cline/cursor install their documented config shapes (temp HOME)" =
-  let old_home = Sys.getenv_opt "HOME" in
+  let old_home = Sys.getenv_opt "HOME" and old_state = Sys.getenv_opt "XDG_STATE_HOME" in
   let th = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-adapter-" ^ string_of_int (Unix.getpid ())) in
   Fun.protect
     ~finally:(fun () ->
       (match old_home with Some h -> Unix.putenv "HOME" h | None -> ());
+      (* an empty XDG_STATE_HOME reads as unset (Harness.getenv) *)
+      Unix.putenv "XDG_STATE_HOME" (Option.value old_state ~default:"");
       ignore (Sys.command (Printf.sprintf "rm -rf %s" (Filename.quote th))))
     (fun () ->
+      (* BOTH roots a hook install writes under — harness configs (HOME) and the stable hook binary
+         (XDG_STATE_HOME, else HOME) — point into the temp tree: a test never touches the real ones *)
       Unix.putenv "HOME" th;
+      Unix.putenv "XDG_STATE_HOME" "";
       List.iter (fun id -> match find id with Some h -> ignore (h.install ()) | None -> ()) [ "gemini"; "cline"; "cursor" ];
       let read p = Option.value (Harness.read_file (Filename.concat th p)) ~default:"" in
       let g = read ".gemini/settings.json" in
       let cpre = read "Documents/Cline/Hooks/PreToolUse" and cpost = read "Documents/Cline/Hooks/PostToolUse" in
       let cu = read ".cursor/hooks.json" in
       let c = Harness.contains in
-      (* Gemini: BeforeTool mark + AfterTool hook, ms timeout, write_file|replace matcher *)
-      c g "BeforeTool" && c g "AfterTool" && c g "15000" && c g "write_file|replace"
+      (* Gemini: BeforeTool mark + AfterTool hook, ms timeout, edit + shell matcher *)
+      c g "BeforeTool" && c g "AfterTool" && c g "15000" && c g "write_file|replace|run_shell_command"
       && c g "agent mark --quiet" && c g "agent hook --harness gemini"
       (* Cline: two exec script files (shebang) with the two commands *)
       && c cpre "#!/bin/sh" && c cpre "agent mark --quiet" && c cpost "agent hook --harness cline"

@@ -527,7 +527,7 @@ let classify ~after line =
    ever claims: churn is never a verdict). A churn settle seen before syncing (say, the edit created a
    file nothing builds from) triggers the sync too, so the answer is always the watcher's, not a guess.
    None also on [timeout] or a dead server; the cursor stays put, so a slow verdict is re-offered. *)
-let wait_settle ~after ~dir ~timeout () =
+let wait_settle ?(sync_allowed = true) ~after ~dir ~timeout () =
   let events = events_path ~dir in
   let t0 = Unix.gettimeofday () in
   let cookie = ref None and synced = ref false and reacted_to_sync = ref false and saw_building = ref false in
@@ -542,12 +542,15 @@ let wait_settle ~after ~dir ~timeout () =
   (* false ⇒ no root to sync in (no status): the caller falls back to answering None now *)
   let sync () =
     synced := true;
-    sync_mark := Option.value (latest_id ~dir) ~default:0;
-    match status_root ~dir with
-    | None -> false
-    | Some root -> (
-      let path = Filename.concat root (Printf.sprintf ".fennec-sync-%d" (Unix.getpid ())) in
-      match close_out (open_out path) with () -> cookie := Some path; true | exception Sys_error _ -> false)
+    if not sync_allowed then false
+    else begin
+      sync_mark := Option.value (latest_id ~dir) ~default:0;
+      match status_root ~dir with
+      | None -> false
+      | Some root -> (
+        let path = Filename.concat root (Printf.sprintf ".fennec-sync-%d" (Unix.getpid ())) in
+        match close_out (open_out path) with () -> cookie := Some path; true | exception Sys_error _ -> false)
+    end
   in
   (* advance on one line; [Some answer] ends the wait *)
   let step line =
@@ -630,26 +633,33 @@ let wait_settle ~after ~dir ~timeout () =
    explicit override in the payload, else the id we marked before the tool, else our read cursor; a
    delivered verdict advances the cursor so each is reported once. A harness adapter wraps this text in
    its own injection JSON ({!Harness.render_feedback}) — the ONLY per-harness step. *)
-(* Is this tool a file edit? Some harnesses (Cline) fire the post-tool hook on EVERY tool — reads,
-   greps, shell — so without this we'd grace-wait on each. The JSON harnesses already scope us via a
-   matcher, so their payload's tool name (if any) is an edit, and a payload with no tool name proceeds.
-   Heuristic over the tool name: most edit tools contain edit/write/patch/replace/apply/create. *)
-let is_edit_tool input =
+(* What kind of tool just ran. An EDIT tool names a file change: its verdict is awaited exactly (the
+   sync cookie settles even an inert edit). A SHELL tool may or may not have written anything — most
+   runs only read — so it gets the watcher's react window and no sync: a verdict if the watcher started
+   a cycle (a sed, a heredoc, a checkout), else silence at once, never a cookie per `ls`. Anything else
+   (a read, a search) is silent. A payload with no tool name is treated as an edit (the JSON harnesses
+   scope us by matcher). Shell names are exact; edit names by verb (edit/write/patch/replace/apply/…). *)
+let shell_tools = [ "bash"; "shell"; "exec_command"; "local_shell"; "run_shell_command"; "execute_command"; "run_terminal_cmd" ]
+
+let tool_kind input =
   match (match payload_string input "tool_name" with Some t -> Some t | None -> payload_string input "toolName") with
-  | None -> true
+  | None -> `Edit
   | Some t ->
     let n = String.lowercase_ascii t in
     let has s = find_sub n s <> None in
-    has "edit" || has "write" || has "patch" || has "replac" || has "apply" || has "new_file" || has "create" || has "modify"
+    if List.mem n shell_tools then `Shell
+    else if has "edit" || has "write" || has "patch" || has "replac" || has "apply" || has "new_file" || has "create" || has "modify" then `Edit
+    else `Other
 
 let feedback_text ~dir ~timeout ~input =
-  (* The always-on hook fires on EVERY edit in EVERY project; it must be SILENT unless a dev server is
-     actually live for this one. A non-file-edit tool (Cline fires us on reads/greps too) → "". Then
-     [`Unknown] (no journal here — a non-fennec edit) and [`Dead] (the server was stopped/killed — the
-     functional "detach") both return "" so the harness injects nothing. Only [`Alive] + a file edit
-     waits for + reports a verdict. *)
-  if not (is_edit_tool input) then ""
-  else
+  (* The always-on hook fires on every edit and shell run in EVERY project; it must be SILENT unless a
+     dev server is actually live for this one. A read/search tool (Cline fires us on every tool) → "".
+     Then [`Unknown] (no journal here — a non-fennec edit) and [`Dead] (the server was stopped/killed —
+     the functional "detach") both return "" so the harness injects nothing. Only [`Alive] waits:
+     exactly for an edit, within the react window for a shell run ({!tool_kind}). *)
+  match tool_kind input with
+  | `Other -> ""
+  | (`Edit | `Shell) as kind ->
   match liveness ~dir with
   | `Unknown | `Dead _ -> ""
   | `Alive ->
@@ -659,7 +669,7 @@ let feedback_text ~dir ~timeout ~input =
       | None -> ( match marked_after ~dir ~input with Some id -> id | None -> cursor_after ~dir)
     in
     let feedback =
-      match wait_settle ~after ~dir ~timeout () with
+      match wait_settle ~sync_allowed:(kind = `Edit) ~after ~dir ~timeout () with
       | Some (id, s) -> set_cursor ~dir id; "Fennec dev feedback after this tool:\n" ^ s ^ "\n"
       (* None = an inert edit (the watcher confirmed nothing rebuilds), or a build slower than [timeout];
          the cursor stays put, so the next hook picks the verdict up. Stay quiet rather than nag. *)
@@ -886,14 +896,41 @@ let%test_unit "payload fields are read structurally: any formatting, never from 
     (payload_string {|{"tool_input":{"cwd":"/nested"},"cwd":"/top"}|} "cwd" = Some "/top");
   chk "not JSON ⇒ no field (never a crash)" (payload_string "not json at all" "cwd" = None)
 
-let%test_unit "is_edit_tool: edits pass, reads/shell are filtered, no tool name proceeds" =
+let%test_unit "tool_kind: edits, shell runs, and everything else" =
   let chk = Fennec_hunt_unit.check in
-  let tool name = is_edit_tool (Printf.sprintf {|{"tool_name":%S}|} name) in
-  let tool2 name = is_edit_tool (Printf.sprintf {|{"toolName":%S}|} name) in
-  List.iter (fun n -> chk (n ^ " is an edit") (tool n)) [ "write_file"; "Write"; "apply_patch"; "Edit"; "MultiEdit"; "replace" ];
-  chk "Cline write_to_file (toolName) is an edit" (tool2 "write_to_file");
-  List.iter (fun n -> chk (n ^ " is NOT an edit") (not (tool n))) [ "read_files"; "run_commands"; "Grep"; "Shell" ];
-  chk "no tool name in payload → proceed (matcher already scoped us)" (is_edit_tool "{}")
+  let kind name = tool_kind (Printf.sprintf {|{"tool_name":%S}|} name) in
+  let kind2 name = tool_kind (Printf.sprintf {|{"toolName":%S}|} name) in
+  List.iter (fun n -> chk (n ^ " is an edit") (kind n = `Edit)) [ "write_file"; "Write"; "apply_patch"; "Edit"; "MultiEdit"; "replace" ];
+  chk "Cline write_to_file (toolName) is an edit" (kind2 "write_to_file" = `Edit);
+  List.iter (fun n -> chk (n ^ " is a shell run") (kind n = `Shell))
+    [ "Bash"; "shell"; "exec_command"; "run_shell_command"; "execute_command" ];
+  List.iter (fun n -> chk (n ^ " is neither") (kind n = `Other)) [ "read_files"; "run_commands"; "Grep"; "Read" ];
+  chk "no tool name in payload → treated as an edit (matcher already scoped us)" (tool_kind "{}" = `Edit)
+
+(* a shell run gets the watcher's react window and never a sync: a read-only command (the norm) is
+   silent at once — no cookie, no wait beyond the window *)
+let%test_unit "a shell run that changed nothing is silent within the react window, with no cookie" =
+  let chk = Fennec_hunt_unit.check in
+  with_temp_agent (fun dir ->
+      let root = dir ^ "-root" in
+      Unix.mkdir root 0o755;
+      Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) @@ fun () ->
+      let _t = start ~dir ~root () in
+      let t0 = Unix.gettimeofday () in
+      let text = feedback_text ~dir ~timeout:5.0 ~input:{|{"tool_name":"Bash"}|} in
+      let took = Unix.gettimeofday () -. t0 in
+      chk "silent" (text = "");
+      chk (Printf.sprintf "within the react window, not the timeout (%.3fs)" took) (took < 0.5);
+      chk "no sync cookie for a shell run" (not (Array.exists (fun f -> String.length f > 12 && String.sub f 0 12 = ".fennec-sync") (Sys.readdir root))))
+
+let%test_unit "a shell run that wrote a watched file gets that cycle's verdict" =
+  let chk = Fennec_hunt_unit.check in
+  with_temp_agent (fun dir ->
+      let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
+      emit t ~kind:"building" ~summary:"building…" ();
+      emit t ~kind:"reload" ~summary:"index.mlx changed · reload" ();
+      let text = feedback_text ~dir ~timeout:2.0 ~input:{|{"tool_name":"Bash"}|} in
+      chk "the shell-written edit's verdict" (contains_ text "index.mlx changed · reload"))
 
 let%test_unit "status reports latest id and liveness" =
   let chk = Fennec_hunt_unit.check in

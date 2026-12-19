@@ -75,6 +75,30 @@ Hook payloads are read structurally (parsed JSON, first matching key in the
 tree): indifferent to the harness's formatting and never fooled by key-like
 text inside a string value such as a Write's file content.
 
+### Shell runs
+
+Agents also write files from the shell (`sed -i`, heredocs, scripts, a branch
+checkout), so the matchers cover each harness's shell tool (Claude `Bash`,
+Codex `shell`/`exec_command`/`local_shell`, Gemini `run_shell_command`, Vibe
+`bash`; Cline fires on every tool and is classified by name; Cursor reports
+shell through its own `*ShellExecution` events, not covered). A shell run gets
+the react window but never a sync cookie — most runs only read: if the watcher
+starts a cycle the run gets that verdict, otherwise the hook is silent at once.
+Measured live: read-only `ls` 77–83 ms silent; `sed -i` on a source file, the
+exact verdict in 210 ms.
+
+### The hook binary
+
+The installed hooks name a binary that must outlive the dev server: a missing
+command would break every edit in every repo. An installed `fennec` is used as
+it is. A `_build/` artifact (running fennec from a checkout) is copied
+atomically to `$XDG_STATE_HOME/fennec/bin/fennec` (else
+`~/.local/state/fennec/bin/fennec`) and the hooks name the copy — the same
+version as the dev server that attached, surviving `dune clean`.
+
+Outside any fennec project a hook costs one process start: 6.4 ms measured
+(pure start 6.3 ms), so a pre-runtime fast exit is not worth a C shim.
+
 ## Verdicts
 
 Agent output is rendered from the same internal dev verdict each cycle. Green

@@ -13,6 +13,7 @@
 let hooks_path () = Filename.concat (Filename.concat (Harness.home ()) ".cursor") "hooks.json"
 
 (* Cursor's file-edit tool type is `Write`; the matcher is a regex over the tool type name. *)
+(* Cursor reports shell runs through its own before/afterShellExecution events, not this tool hook *)
 let matcher = "Write"
 
 let adapter : Harness.t =
