@@ -98,7 +98,8 @@ neither should have to parse the other's:
 **Shared**
 | File | Role |
 |------|------|
-| [`affected.ml`](affected.ml) | Infer the affected surface (backend / web / component / route) from the changed files. |
+| [`affected.ml`](affected.ml) | Infer the affected surface (backend / web / component / route, and the pages an edit **reaches**) from the changed files, wherever the app sits. |
+| [`depgraph.ml`](depgraph.ml) | The module dependency graph dune recorded (`.d` files): what a file reads, what reads it. Feeds `reaches` and session ownership. |
 | [`build_dir.ml`](build_dir.ml) | The one build-layout authority — which `_build/<profile>` dir the current command uses, and every path derived from it. |
 
 ## Build layout — one authority, cargo-style (`build_dir.ml`)

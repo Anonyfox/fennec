@@ -5,9 +5,11 @@
    for a short write). At every verdict the supervisor reads the writes that landed since the previous
    one and attributes:
    - a finding seen before keeps its owners (fixing something else nearby doesn't reassign it);
-   - a NEW finding goes to the sessions that wrote ITS file in this window — else to every session that
-     wrote anything in it (an .mli change breaks a caller elsewhere) — else to no one: an edit no session
-     claimed (a human's, a shell's), which every session then sees, exactly as before sessions existed.
+   - a NEW finding goes to the sessions that wrote ITS file in this window — else to those that wrote a
+     file it READS (the dependency graph dune recorded: an .mli change breaks a caller elsewhere, and
+     only the session that changed that .mli broke it) — else, when the graph can't place it, to every
+     session that wrote anything — else to no one: an edit no session claimed (a human's, a shell's),
+     which every session then sees, exactly as before sessions existed.
    The ledger keeps only the current findings: one fixed and later reintroduced is new again. *)
 
 type t = {
@@ -24,8 +26,8 @@ let relative ~root file =
   let prefix = if String.ends_with ~suffix:"/" root then root else root ^ "/" in
   if String.starts_with ~prefix file then String.sub file (String.length prefix) (String.length file - String.length prefix) else file
 
-(* the (session, file) writes appended since the last call *)
-let fresh_writes t =
+(* the (session, file) writes appended since [t.offset]; [~consume] moves the offset past them *)
+let read_writes ~consume t =
   match In_channel.with_open_bin t.writes (fun ic ->
     let len = In_channel.length ic |> Int64.to_int in
     if len <= t.offset then (t.offset, "")
@@ -33,7 +35,7 @@ let fresh_writes t =
   with
   | exception Sys_error _ -> []
   | len, text ->
-    t.offset <- len;
+    if consume then t.offset <- len;
     String.split_on_char '\n' text
     |> List.filter_map (fun line ->
            match Yojson.Safe.from_string line with
@@ -46,16 +48,26 @@ let fresh_writes t =
 
 let uniq l = List.sort_uniq String.compare l
 
-let attribute t (findings : Finding.t list) =
+let fresh_writes = read_writes ~consume:true
+let pending_files t = uniq (List.map snd (read_writes ~consume:false t))
+
+let attribute ?(reads = fun _ -> []) t (findings : Finding.t list) =
   let writes = fresh_writes t in
   let writers = uniq (List.map fst writes) in
   let wrote file = uniq (List.filter_map (fun (s, f) -> if f = file then Some s else None) writes) in
+  let wrote_read file =
+    match reads file with
+    | [] -> []
+    | rs -> uniq (List.filter_map (fun (s, f) -> if List.mem f rs then Some s else None) writes)
+  in
   let owned =
     List.map
       (fun (f : Finding.t) ->
         match Hashtbl.find_opt t.ledger f.key with
         | Some by -> { f with by }
-        | None -> { f with by = (match wrote f.file with [] -> writers | ws -> ws) })
+        | None ->
+          let by = match wrote f.file with [] -> (match wrote_read f.file with [] -> writers | ws -> ws) | ws -> ws in
+          { f with by })
       findings
   in
   Hashtbl.reset t.ledger;
@@ -94,6 +106,27 @@ let%test "a known error keeps its owner when another session's write comes next"
   ignore (attribute t [ finding "a.ml" "E" ]);
   write dir "B" "/ws/a.ml";
   by (attribute t [ finding "a.ml" "E" ]) "a.ml" = [ "A" ]
+
+let%test "an error in a file nobody wrote goes to the session that changed what it reads, not to a bystander" =
+  with_ledger @@ fun dir t ->
+  write dir "A" "/ws/web/components/link.mli";
+  write dir "B" "/ws/web/store/cart.ml";
+  let reads = function "web/apps/shop/index.mlx" -> [ "web/apps/shop/index.mlx"; "web/components/link.mli" ] | _ -> [] in
+  by (attribute ~reads t [ finding "web/apps/shop/index.mlx" "E" ]) "web/apps/shop/index.mlx" = [ "A" ]
+
+let%test "pending_files names the window's writes without consuming them" =
+  with_ledger @@ fun dir t ->
+  write dir "A" "/ws/web/a.mlx";
+  write dir "B" "/ws/web/a.mlx";
+  write dir "B" "/ws/b.ml";
+  pending_files t = [ "b.ml"; "web/a.mlx" ] && pending_files t = [ "b.ml"; "web/a.mlx" ]
+  && by (attribute t [ finding "b.ml" "E" ]) "b.ml" = [ "B" ] && pending_files t = []
+
+let%test "when the graph can't place an error, every writer still hears it" =
+  with_ledger @@ fun dir t ->
+  write dir "A" "/ws/a.mli";
+  write dir "B" "/ws/b.ml";
+  by (attribute ~reads:(fun _ -> []) t [ finding "c.ml" "E" ]) "c.ml" = [ "A"; "B" ]
 
 let%test "an edit no session claimed leaves the error unowned (everyone sees it)" =
   with_ledger @@ fun _dir t -> by (attribute t [ finding "a.ml" "E" ]) "a.ml" = []

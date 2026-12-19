@@ -129,7 +129,10 @@ line with its numbers blanked, so an error that moves because something above it
 - each session's pre-edit `mark` appends `{session, file}` to `writes.jsonl`;
 - a finding seen before keeps its owners;
 - a new one goes to the sessions that wrote its file since the last verdict;
-- failing that, it goes to every session that wrote anything (an `.mli` change breaks a caller);
+- failing that, to the sessions that wrote a file it **reads**: the module graph dune already
+  recorded (its ocamldep `.d` files, read in a few ms by `Depgraph`). If A changes `link.mli` and
+  `index.mlx` breaks, A owns the error, not B, who was editing the unrelated `cart.ml`;
+- failing that (the graph can't place it), it goes to every session that wrote anything;
 - failing that, it goes to no one: an unclaimed edit (a human's), which every session sees.
 
 Each hook answers its own session as a **delta** (`Session`). Its new findings come in full; ones it

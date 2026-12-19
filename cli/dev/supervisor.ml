@@ -180,6 +180,16 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
      scalar event so the fastlane lib stays free of the verdict type. *)
   (* who broke what: attributed here, in the journal's one writer, from the sessions' pre-edit marks *)
   let ownership = Option.map (fun a -> Fennec_fastlane.Ownership.create ~dir:(Fennec_fastlane.Journal.dir a) ~root) agent in
+  (* the module graph dune recorded (its ocamldep [.d] files) — read afresh for a verdict, and only when
+     a question needs it: which session's edit an error depends on, which pages an edit reaches *)
+  let graph () = lazy (Depgraph.load ~context:(Build_dir.context_dir ~root) ~roots:watch_roots) in
+  let classify ?backend triggers =
+    let g = graph () in
+    (* dune names only a burst's first change ("x changed, and 2 more changes"); the sessions' marks
+       name every file they wrote since the last verdict *)
+    let written = match ownership with Some o -> List.map (fun f -> f ^ " changed") (Fennec_fastlane.Ownership.pending_files o) | None -> [] in
+    Affected.classify ?backend ~dependents:(fun p -> Depgraph.dependents (Lazy.force g) p) (triggers @ written)
+  in
   let emit_verdict verdict =
     match agent with
     | None -> ()
@@ -198,7 +208,8 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
       let findings =
         match verdict, ownership with
         | (Verdict.Build_ok _ | Verdict.Build_failed _), Some o when kind <> "churn" ->
-          Fennec_fastlane.Ownership.attribute o (Verdict.findings verdict)
+          let g = graph () in
+          Fennec_fastlane.Ownership.attribute ~reads:(fun f -> Depgraph.reads (Lazy.force g) f) o (Verdict.findings verdict)
         | _ -> []
       in
       (match ms with
@@ -376,7 +387,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
                served;
                build_ms = dur;
                tests = Verdict.Tests_not_changed;
-               affected = Affected.classify ~backend:(served = Verdict.Backend_restart) triggers })
+               affected = classify ~backend:(served = Verdict.Backend_restart) triggers })
     in
     (* dune already rolling another build (a still-running edit burst): its artifact is being
        rewritten. Do nothing — the next settle restarts once, on a stable image. Coalesces the
@@ -468,7 +479,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
            diagnostics = Diagnostics.parse messages;
            raw = messages;
            last_good_serving = serving ();
-           affected = Affected.classify triggers })
+           affected = classify triggers })
   in
 
   (* ═══════════ failure recovery: watcher exit, code crash, a held dev port ═══════════ *)
