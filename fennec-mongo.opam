@@ -19,7 +19,7 @@ homepage: "https://github.com/Anonyfox/fennec"
 bug-reports: "https://github.com/Anonyfox/fennec/issues"
 depends: [
   "ocaml" {>= "5.2"}
-  "dune" {>= "3.16" & >= "3.16"}
+  "dune" {>= "3.17" & >= "3.16"}
   "re"
   "eio" {>= "1.0"}
   "dune-configurator"

@@ -93,13 +93,14 @@ let root_dune =
  (link_flags (-linkall))
  (libraries fennec fennec.console.engine fennec.fur fennec.fur.server main_app app_components app_documents app_styles app_methods app_handlers))
 
-; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks.
+; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks; without -g a
+; source map would map to nothing, so none is made.
 (env
  (fastdev
   (ocamlc_flags (:standard \ -g))
   (js_of_ocaml
    (compilation_mode separate)
-   (flags (:standard \ --source-map-inline --source-map --sourcemap)))))
+   (sourcemap no))))
 
 ; ══════════════════════════════════════════════════════════════════════════════════════════════════
 ; GENERATED dual-compile plumbing — do not edit. It compiles the SAME web/ tree a SECOND time for the
@@ -465,7 +466,7 @@ let robots_txt = "User-agent: *\nAllow: /\n"
 let subst = Scaffold.subst
 
 let dune_project ~name =
-  {tmpl|(lang dune 3.16)
+  {tmpl|(lang dune 3.17)
 
 ; the webroot + per-app served bundles are DIRECTORY targets (a rule producing a whole dir), which dune
 ; gates behind this extension.

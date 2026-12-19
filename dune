@@ -31,15 +31,15 @@
  ; No `-g`, so the bytecode carries no debug info — which means jsoo's source maps would map to
  ; nothing. dune still requests them in a dev-like profile, so jsoo warns ("--source-map enabled but
  ; compiled with no debugging information") and wastes time emitting useless maps on every client
- ; rebuild. Drop the source-map flags here so `fennec dev`'s client builds are clean + a touch faster.
+ ; rebuild. `(sourcemap no)` (dune lang 3.17) turns them off, so `fennec dev`'s client builds are clean
+ ; + a touch faster. (Stripping the flags from `flags` is not enough: dune adds them on its own.)
  ; (Source-mapped debugging is still available via `fennec dev --debug`, which uses the `dev` profile.)
  (fastdev
   (ocamlc_flags
    (:standard \ -g))
   (js_of_ocaml
    (compilation_mode separate)
-   (flags
-    (:standard \ --source-map-inline --source-map --sourcemap)))
+   (sourcemap no))
   (env-vars
    (CLAUDECODE "")
    (CLAUDE_CODE "")

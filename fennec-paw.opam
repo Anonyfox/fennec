@@ -16,7 +16,7 @@ homepage: "https://github.com/Anonyfox/fennec"
 bug-reports: "https://github.com/Anonyfox/fennec/issues"
 depends: [
   "ocaml" {>= "5.2"}
-  "dune" {>= "3.16"}
+  "dune" {>= "3.17"}
   "eio"
   "eio_main"
   "tls"
