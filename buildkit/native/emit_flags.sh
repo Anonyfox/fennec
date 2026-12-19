@@ -10,7 +10,17 @@ case "$(uname -s)" in
   Darwin)
     # Go: CoreFoundation + Security + resolv. Rust: iconv. notify (fs events):
     # CoreServices (FSEvents).
-    printf '(-framework CoreFoundation -framework CoreServices -framework Security -lresolv -liconv)\n'
+    # libmongoc needs -lresolv too, so a binary linking both names it twice — legitimately. ld64 from
+    # Xcode 15 on warns about every such duplicate; silence that one notice where the linker knows the
+    # switch (an older ld rejects it, so probe instead of assuming).
+    quiet=""
+    probe="$(mktemp -t fennec-ld-probe).c"
+    printf 'int main(void){return 0;}\n' > "$probe"
+    if cc "$probe" -Wl,-no_warn_duplicate_libraries -o /dev/null >/dev/null 2>&1; then
+      quiet=" -Wl,-no_warn_duplicate_libraries"
+    fi
+    rm -f "$probe"
+    printf '(-framework CoreFoundation -framework CoreServices -framework Security -lresolv -liconv%s)\n' "$quiet"
     ;;
   *)
     # Linux/glibc. Go: pthread + dl + resolv. Rust staticlib: gcc_s (unwind) +

@@ -109,6 +109,12 @@ let build_one ~outdir ~minify ~format ~global_name ~external_ ~sourcemap ~banner
   write_file out_path output;
   (out_path, String.length output)
 
+(* progress lines ("main.css -> ./supply.css 6.4 KB", "staged public -> webroot/") are for a human at a
+   shell. Under dune (which sets INSIDE_DUNE for its actions) a successful build is silent, as dune's own
+   rules are: dune prints an action's stdout on EVERY build, and the dev server would read the chatter as
+   part of the next compiler error. Failures still go to stderr either way. *)
+let say fmt = if Sys.getenv_opt "INSIDE_DUNE" <> None then Printf.ifprintf stdout fmt else Printf.printf fmt
+
 let run inputs outdir minify format global_name external_ sourcemap banner banner_file out_name
     public embed includes stage =
   match inputs with
@@ -137,14 +143,14 @@ let run inputs outdir minify format global_name external_ sourcemap banner banne
              build_one ~outdir ~minify ~format ~global_name ~external_ ~sourcemap ~banner ~out_name
                input
            in
-           Printf.printf "  %-28s -> %-32s %s\n" input out_path (human_size n))
+           say "  %-28s -> %-32s %s\n" input out_path (human_size n))
          inputs;
        (* 2a. copy pre-built bundle files (from sibling dune rules) into the web
           root, clash-checked *)
        List.iter
          (fun spec ->
            match Webroot.include_file ~outdir ~spec with
-           | Ok () -> Printf.printf "  include %-24s -> %s/\n" spec outdir
+           | Ok () -> say "  include %-24s -> %s/\n" spec outdir
            | Error msg -> failwith msg)
          includes;
        (* 2a′. stage the js_of_ocaml bundles in the CWD into <outdir>/<prefix>/<name>/main.{js,css}
@@ -152,21 +158,21 @@ let run inputs outdir minify format global_name external_ sourcemap banner banne
        List.iter
          (fun prefix ->
            Webroot.stage_bundles ~outdir ~prefix;
-           Printf.printf "  staged bundles           -> %s/%s/\n" outdir prefix)
+           say "  staged bundles           -> %s/%s/\n" outdir prefix)
          stage;
        (* 2b. stage public/ INTO the web root (after bundles, so clashes with a
           bundle output are caught and are hard errors) *)
        List.iter
          (fun dir ->
            match Webroot.stage_public ~outdir ~public_dir:dir with
-           | Ok () -> Printf.printf "  staged %-21s -> %s/\n" dir outdir
+           | Ok () -> say "  staged %-21s -> %s/\n" dir outdir
            | Error msg -> failwith msg)
          public;
        (* 3. optionally emit the prod embed module from the assembled web root *)
        (match embed with
        | Some file -> (
          match Webroot.emit_embed ~outdir ~out_file:file with
-         | Ok n -> Printf.printf "  embedded %d file(s) -> %s\n" n file
+         | Ok n -> say "  embedded %d file(s) -> %s\n" n file
          | Error msg -> failwith msg)
        | None -> ());
        flush stdout;
