@@ -59,23 +59,33 @@ let reentry_cap = 100             (* max re-runs of one reaction within a single
 let mark e =
   if e.alive && not e.dirty then (e.dirty <- true; Queue.add e pending)
 
+(* runs the [on_mount]s that components mounted during this flush queued (set below, once
+   [flush_mounts] exists); true if it ran any — their writes may have dirtied more reactions *)
+let run_queued_mounts : (unit -> bool) ref = ref (fun () -> false)
+
 let flush () =
   if not !flushing then begin
     flushing := true;
     incr flush_epoch;
     let ep = !flush_epoch in
     Fun.protect ~finally:(fun () -> flushing := false; flush_scheduled := false) (fun () ->
-      while not (Queue.is_empty pending) do
-        let e = Queue.pop pending in
-        e.dirty <- false;
-        if e.alive then begin
-          if e.epoch <> ep then (e.epoch <- ep; e.runs <- 0);
-          e.runs <- e.runs + 1;
-          (* a self-writing effect re-marks itself; stop re-running it past the cap so the
-             flush terminates (bounded), rather than spinning or overflowing the stack *)
-          if e.runs <= reentry_cap then run_effect e
-        end
-      done)
+      let rec drain () =
+        while not (Queue.is_empty pending) do
+          let e = Queue.pop pending in
+          e.dirty <- false;
+          if e.alive then begin
+            if e.epoch <> ep then (e.epoch <- ep; e.runs <- 0);
+            e.runs <- e.runs + 1;
+            (* a self-writing effect re-marks itself; stop re-running it past the cap so the
+               flush terminates (bounded), rather than spinning or overflowing the stack *)
+            if e.runs <= reentry_cap then run_effect e
+          end
+        done;
+        (* the DOM is patched: components this pass mounted get their on_mount now (and what those
+           write is drained in the same flush) *)
+        if !run_queued_mounts () then drain ()
+      in
+      drain ())
   end
 
 let request_flush () =
@@ -139,7 +149,15 @@ let every secs f = on_cleanup (Platform.set_interval secs f)
    page's life; over list/row churn that is unbounded. *)
 let mount_queue : ((unit -> unit) list ref * (unit -> unit)) list ref = ref []
 let on_mount f = if !is_browser then mount_queue := (!current_cleanups, f) :: !mount_queue
+(* AFTER BOOT, EVERY MOUNT: the boot (hydration, a navigation) calls [flush_mounts] itself, once the
+   page's DOM is adopted. From then on a component can also mount through a plain re-render — the
+   signed-in view replacing a sign-in form — and its on_mount must run then, like React's
+   useEffect/Vue's onMounted, not at some later navigation. So the first explicit flush arms the
+   scheduler, which then runs queued mounts at the end of each flush, once the DOM is patched. Before
+   boot nothing changes: hydration's mounts still wait for the explicit call. *)
+let mounts_armed = ref false
 let flush_mounts () =
+  mounts_armed := true;
   let q = List.rev !mount_queue in
   mount_queue := [];
   let saved = !current_cleanups in
@@ -147,6 +165,7 @@ let flush_mounts () =
       current_cleanups := owner;
       Fun.protect ~finally:(fun () -> current_cleanups := saved) f)
     q
+let () = run_queued_mounts := fun () -> !mounts_armed && !mount_queue <> [] && (flush_mounts (); true)
 
 (* reactive side-effect (à la Solid createEffect / MobX autorun): runs now, re-runs
    when a signal it read changes, auto-disposed on the owning component's unmount.
@@ -1757,6 +1776,24 @@ let%test "on_mount watch does not accumulate across N mount/unmount cycles" =
   for _ = 1 to 50 do cycle () done;
   is_browser := saved_browser;
   List.length s.subs = base
+
+(* a component that mounts through a RE-RENDER after boot (signed in → the room view replaces the join
+   form) gets its on_mount in that same flush — pre-fix it sat in the queue until the next navigation,
+   so a mount-time heartbeat/subscription/focus silently never happened. *)
+let%test "after boot, a component mounted by a re-render runs its on_mount in that flush" =
+  let saved_browser = !is_browser in
+  is_browser := true;
+  let shown = signal false and ran = ref 0 in
+  let child = comp ~cid:"late" (fun () -> on_mount (fun () -> incr ran); fun () -> text "in") in
+  let root = Fake.create_element "" in
+  let dispose_root = D.mount_root_disposable root (fun () -> if get shown then child else text "out") in
+  flush_mounts ();                                (* the boot *)
+  let before = !ran in
+  flush_sync (fun () -> set shown true);          (* a later re-render mounts the child *)
+  let after = !ran in
+  dispose_root ();
+  is_browser := saved_browser;
+  before = 0 && after = 1
 
 (* ──── batching / re-entrancy / flush_sync ──── *)
 
