@@ -15,7 +15,8 @@
     Same options as {!Ddp_client.connect}; returns unit (use {!Ddp_client.default} for [close]). *)
 val connect : ?path:string -> ?persist:string -> ?chrome:bool -> unit -> unit
 
-(** Subscribe for the calling component's lifetime — auto-stops on cleanup; returns the [ready]
+(** Subscribe to a server publication: its live data streams into the local cache (read it with the
+    model's [find]) for the calling component's lifetime — auto-stops on cleanup; returns the [ready]
     signal. Meteor's [Meteor.subscribe]. (For an explicit stoppable handle, {!Ddp_client.subscribe}.) *)
 val subscribe : name:string -> ?params:Bson.t list -> unit -> bool Fur.signal
 

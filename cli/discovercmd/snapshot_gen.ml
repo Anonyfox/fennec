@@ -102,11 +102,12 @@ let root_for_interface ~dune_text ~public_name ~file =
   else if public_name = "fennec.fur" then "Fur"
   else if public_name = "fennec.fur.platform" then "Fur.Platform"
   else if public_name = "fennec.fur.client" then file_root
-  else if public_name = "fennec.pulse" then "Pulse"
-  else if public_name = "fennec.pulse.live" then "Pulse.Live"
-  else if public_name = "fennec.pulse.live.client" then "Pulse.Live.Client"
-  else if public_name = "fennec.pulse.server" then "Pulse.Server"
-  else if public_name = "fennec.pulse.mongo" then "Pulse.Mongo"
+  (* index the names userland can actually WRITE. [Pulse] is the conventional alias on both sides: on
+     the server [module Pulse = Fennec_pulse_app] (publish / collection / Schedule …), in a component
+     the live client's top-level [Pulse] (connect / subscribe / call …) — both index as [Pulse]. The
+     layers beneath keep their real names ([Fennec_pulse.*], [Fennec_pulse_live.*], [Ddp_client.*]):
+     an invented [Pulse.Live.Client.x] path would be a name no user code can compile. *)
+  else if public_name = "fennec.pulse.app" then "Pulse"
   else if wrapped_false dune_text then file_root
   else
     let wrapper =

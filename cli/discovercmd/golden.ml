@@ -31,7 +31,9 @@ let tasks =
     { query = "add a dynamic route and typed path link"; card = "plan";
       uses_include = [ "Fur.Router" ]; evidence_include = [ "id_.mlx" ] };
     { query = "choose Pulse live data vs local Fur state"; card = "compare";
-      uses_include = [ "Fur"; "Pulse" ]; evidence_include = [ "task_list" ] };
+      (* both sides proven by the example APP, not framework internals: a component for local state, the
+         server's publication for live data *)
+      uses_include = [ "Fur"; "Pulse" ]; evidence_include = [ "examples/site/web/components"; "examples/site/server.ml" ] };
   ]
 
 let card_name = function

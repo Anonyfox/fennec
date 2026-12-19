@@ -116,13 +116,17 @@ let internal_doc_penalty (i : public_item) =
   match i.doc with
   | None -> 0.0
   | Some doc ->
-    let text = String.lowercase_ascii doc in
+    (* docs wrap: "NOT for\n      userland" — match the phrases over collapsed whitespace *)
+    let text =
+      String.lowercase_ascii doc |> String.split_on_char '\n' |> List.map String.trim |> String.concat " "
+    in
     if
       starts_with text "{1 internal"
       || token_hits [ "internal" ] text > 0
       || contains_sub ~needle:"not stable" text
       || contains_sub ~needle:"do not depend" text
       || contains_sub ~needle:"subject to change" text
+      || contains_sub ~needle:"not for userland" text
     then -.180.0
     else 0.0
 
@@ -196,8 +200,17 @@ let plan_uses ~terms ~more ~api_results ~evidence_seed_items ~public_items =
     |> uniq_items_by_id
     |> List.filter (fun i -> is_facade_path i.path)
   in
+  (* a SHADOWED API yields: when a shallower candidate in the same top namespace carries the same leaf
+     ([Pulse.publish] over [Pulse.Live.Client.publish]), the deeper one is the layer the facade wraps —
+     still reachable via --browse/--more, never the headline. Structural, read off the paths alone. *)
+  let shadowed (i : public_item) =
+    let top p = match String.split_on_char '.' p with t :: _ -> t | [] -> p in
+    List.exists
+      (fun (o : public_item) -> o.id <> i.id && depth o.path < depth i.path && top o.path = top i.path && leaf o.path = leaf i.path && o.kind = i.kind)
+      candidates
+  in
   candidates
-  |> List.map (fun i -> (i, score_item terms seed_ids api_rank i))
+  |> List.map (fun i -> (i, score_item terms seed_ids api_rank i -. if shadowed i then 60.0 else 0.0))
   |> List.sort (fun (_, a) (_, b) -> compare b a)
   |> select_diverse terms (if more then 8 else 4)
 

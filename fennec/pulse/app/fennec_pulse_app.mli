@@ -136,7 +136,7 @@ end
 (** [get def id] — the aggregate with [_id = id], or [None] (a one-shot read). *)
 val get : 'a Def.t -> string -> 'a option
 
-(** All aggregates (a one-shot read; live data is a {!publish}ed publication). *)
+(** All aggregates — a one-shot server read (what a browser sees reactively comes through a {!publish}ed publication). *)
 val all : 'a Def.t -> 'a list
 
 (** [find def ?where ?sort ?skip ?limit ()] — matching aggregates (a one-shot read), ordered and
