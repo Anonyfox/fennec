@@ -445,10 +445,14 @@ let warm_chain t (r : runner) =
 
 let built t rel = if Filename.is_relative rel then build_dir t.root rel else rel
 
-(* the policy, pure: a runner contributes its warm objects when it has them, else its native exe *)
+(* the policy, pure: a runner contributes its warm objects when it has them, else its native exe. Only
+   WORKSPACE objects (relative paths) are build targets: a chain also loads installed (opam) archives by
+   absolute path, which dune cannot build — asking it to fails the WHOLE watch build ("Don't know how to
+   build …/lib/…/x.cma") and the server never starts. Those are already on disk; the worker just loads them. *)
 let plan_targets (warm_objects : runner -> string list option) runners =
   runners
-  |> List.concat_map (fun (r : runner) -> match warm_objects r with Some objs -> objs | None -> [ r.target ])
+  |> List.concat_map (fun (r : runner) ->
+         match warm_objects r with Some objs -> List.filter Filename.is_relative objs | None -> [ r.target ])
   |> uniq
 
 let targets t = plan_targets (fun r -> Option.map Test_chain.objects (warm_chain t r)) (ensure t)
@@ -606,6 +610,10 @@ let%test "plan_targets: a warm runner is built as exactly its loaded objects —
   in
   plan_targets warm plan_runners_
   = [ "x/wt/widget_test.exe"; "x/some_lib.cma"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
+
+let%test "plan_targets: an installed archive in the chain is loaded, never asked of dune" =
+  plan_targets (fun _ -> Some [ "/opam/lib/fennec/pulse/fennec_pulse.cma"; "x/app.cma"; "x/own.cmo" ]) plan_runners_
+  = [ "x/app.cma"; "x/own.cmo" ]
 
 let%test "plan_targets: shared chain objects are built once" =
   plan_targets (fun _ -> Some [ "x/shared.cma"; "x/own.cmo" ]) plan_runners_ = [ "x/shared.cma"; "x/own.cmo" ]
