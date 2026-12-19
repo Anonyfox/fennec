@@ -5,12 +5,9 @@
    Code's shape, which Codex shares. *)
 
 let event_of_input input =
-  match Journal.find_string_field input "hook_event_name" with
-  | Some s -> Journal.unescape_json_string s
-  | None -> (
-    match Journal.find_string_field input "hookEventName" with
-    | Some s -> Journal.unescape_json_string s
-    | None -> "PostToolUse")
+  match Journal.payload_string input "hook_event_name" with
+  | Some s -> s
+  | None -> Option.value (Journal.payload_string input "hookEventName") ~default:"PostToolUse"
 
 let run ~(harness : Harness.t) ~dir ~timeout ~input =
   (* Each harness's [render_feedback] decides what EMPTY feedback (no live dev server / inert edit)

@@ -181,6 +181,13 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     | None -> ()
     | Some a ->
       let kind, summary, trigger, ms, fields = Verdict.agent_event verdict in
+      (* a cycle no edit stands behind (listing-only, nothing served, no tests) is tagged, so the
+         post-edit hook never mistakes it for an edit's verdict — see {!Verdict.is_churn} *)
+      let kind =
+        if Verdict.is_churn ~is_dir:(fun p -> try Sys.is_directory (Filename.concat root p) with _ -> false) verdict
+        then "churn"
+        else kind
+      in
       let trigger = match trigger with [] -> None | xs -> Some xs in
       (match ms with
        | None -> Fennec_fastlane.Journal.emit a ~kind ~summary ?trigger ~fields ()

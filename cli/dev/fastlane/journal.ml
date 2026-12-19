@@ -194,29 +194,29 @@ let project_root_of ~start =
   in
   go start
 
-(* first string element of a JSON array field, e.g. ["workspaceRoots":["/a","/b"]] -> "/a". Cline's
-   hook payload carries no "cwd"; its project root is the first workspaceRoots entry. *)
-let find_first_array_string text name =
-  match find_sub text ("\"" ^ name ^ "\"") with
-  | None -> None
-  | Some i ->
-    let n = String.length text in
-    let rec open_bracket j =
-      if j >= n then None
-      else match text.[j] with '[' -> Some (j + 1) | ':' | ' ' | '\t' | '\n' | '\r' -> open_bracket (j + 1) | _ -> None
-    in
-    (match open_bracket (i + String.length name + 2) with
-    | None -> None
-    | Some k ->
-      let rec to_quote j = if j >= n then None else match text.[j] with '"' -> Some (j + 1) | ']' -> None | _ -> to_quote (j + 1) in
-      (match to_quote k with
-      | None -> None
-      | Some s ->
-        let rec scan j esc =
-          if j >= n then None
-          else match (text.[j], esc) with '"', false -> Some (String.sub text s (j - s)) | '\\', false -> scan (j + 1) true | _ -> scan (j + 1) false
-        in
-        scan s false))
+(* ── harness payloads ──────────────────────────────────────────────────────────────────────────
+   A hook's stdin is the HARNESS's JSON: formatted however it pleases (spacing, key order, nesting) and
+   carrying arbitrary text (a Write's whole file content). So it is parsed, and a field is looked up
+   STRUCTURALLY: the first [name] key in the tree with the wanted kind of value, the current level before
+   deeper ones (a top-level [cwd] wins over a nested namesake). The shape-agnostic search is what lets one
+   reader serve every adapter (Claude nests [file_path] under [tool_input]; Cline has no [cwd], only
+   [workspaceRoots]). The string scanners above stay for the journal's OWN lines, which fennec writes. *)
+let rec first_field name pick (j : Yojson.Safe.t) =
+  match j with
+  | `Assoc kvs -> (
+    match List.find_map (fun (k, v) -> if k = name then pick v else None) kvs with
+    | Some _ as found -> found
+    | None -> List.find_map (fun (_, v) -> first_field name pick v) kvs)
+  | `List xs -> List.find_map (first_field name pick) xs
+  | _ -> None
+
+let parse_payload input = try Some (Yojson.Safe.from_string input) with Yojson.Json_error _ -> None
+let payload_field pick input name = Option.bind (parse_payload input) (first_field name pick)
+let payload_string = payload_field (function `String s -> Some s | _ -> None)
+let payload_int = payload_field (function `Int n -> Some n | `Intlit s -> int_of_string_opt s | _ -> None)
+
+(* the first entry of an array field — Cline's project root is [workspaceRoots][0] *)
+let payload_first_string = payload_field (function `List (`String s :: _) -> Some s | _ -> None)
 
 (* Codex supplies the complete apply_patch command, with paths relative to its
    session cwd. Read only patch headers, never source text or shell arguments. *)
@@ -249,15 +249,13 @@ let resolve_dir ?override ~input () =
   | Some d when d <> "" -> d
   | _ ->
     let abs_dir_of name =
-      match find_string_field input name with
-      | Some f -> let f = unescape_json_string f in if Filename.is_relative f then None else Some (Filename.dirname f)
-      | None -> None
+      match payload_string input name with
+      | Some f when not (Filename.is_relative f) -> Some (Filename.dirname f)
+      | _ -> None
     in
     let from_file = match abs_dir_of "file_path" with Some d -> Some d | None -> abs_dir_of "filePath" in
     let from_cwd =
-      match find_string_field input "cwd" with
-      | Some c -> Some (unescape_json_string c)
-      | None -> ( match find_first_array_string input "workspaceRoots" with Some c -> Some (unescape_json_string c) | None -> None)
+      match payload_string input "cwd" with Some c -> Some c | None -> payload_first_string input "workspaceRoots"
     in
     let cwd = Option.value from_cwd ~default:(Sys.getcwd ()) in
     let start = match from_file with
@@ -401,7 +399,7 @@ let dead_message pid =
    session is what correlates them. The pre-tool hook fires immediately before the edit, so the latest
    mark for a session is precisely that edit's lower bound. Falls back to a tool id, else nothing. *)
 let marker_key input =
-  let pick names = List.find_map (fun name -> find_string_field input name) names in
+  let pick names = List.find_map (fun name -> payload_string input name) names in
   match pick [ "session_id"; "sessionId"; "conversation_id"; "conversationId" ] with
   | Some s -> Some (sanitize s)
   | None -> ( match pick [ "tool_use_id"; "toolUseId"; "toolUseID"; "call_id"; "callId" ] with Some t -> Some (sanitize t) | None -> None)
@@ -428,7 +426,7 @@ let marked_after ~dir ~input =
     else In_channel.with_open_text path In_channel.input_all |> String.trim |> int_of_string_opt
 
 let explicit_after input =
-  List.find_map (fun name -> find_int_field input name)
+  List.find_map (fun name -> payload_int input name)
     [ "fennec_agent_after_id"; "fennecAgentAfterId"; "after_id"; "afterId" ]
 
 let cursor_after ~dir =
@@ -495,50 +493,96 @@ let wait_next ?after ~dir ~timeout () =
         in
         loop ()))
 
-(* MARKER kinds: progress signals, not settled results. "ready" is the startup line; "building" is the
-   watcher having started a rebuild. Skipped when scanning for a verdict, but their presence means the
-   watcher reacted — which gates how long the hook waits (see {!wait_settle}). *)
-let is_marker_kind = function Some "ready" | Some "building" -> true | _ -> false
+(* How long the watcher gets to react to an edit on its own before the hook asks it to (the sync
+   cookie, below). dune's watcher starts a cycle ~13 ms after a relevant change; this bounds only how
+   soon an INERT edit (a doc, a file nothing builds from) is recognized — never correctness. *)
+let react_window = 0.06
 
-let inert_grace = 2.5
+let status_root ~dir =
+  match In_channel.with_open_text (status_path ~dir) In_channel.input_all with
+  | text -> find_status_field text "root"
+  | exception Sys_error _ -> None
 
-(* The post-edit hook's wait. Returns the next SETTLE verdict with id > [after], or None. None means
-   one of two things, both of which the hook treats as "say nothing":
-     - INERT edit: no marker and no settle within [grace] — the watcher rebuilds nothing for this
-       change, so blocking the full [timeout] would be pure latency on every doc/test/foreign edit;
-     - a settle that outran [timeout] (rare — a build slower than the whole budget).
-   A "building" marker (the watcher started) flips the bound from [grace] to the full [timeout], so a
-   genuinely slow build's verdict still lands on THIS edit. The cursor only advances on a real settle,
-   so a missed slow build is re-offered to the next hook rather than lost. *)
-let wait_settle ~after ~dir ~grace ~timeout () =
+(* One journal line past [after], classified for the wait: the watcher started a cycle; a CHURN settle
+   (a cycle no edit stands behind: listing-only triggers, nothing served, no tests — see
+   {!Fennec_dev.Verdict.is_churn}); or a real verdict. Startup lines are neither. *)
+let classify ~after line =
+  match event_id line with
+  | Some id when id > after -> (
+    match event_kind line with
+    | Some "building" -> `Building id
+    | Some "ready" -> `Skip
+    | Some "churn" -> `Churn id
+    | _ -> `Verdict (id, summarize_event line))
+  | _ -> `Skip
+
+(* The post-edit hook's wait: the verdict of THIS edit, or None for silence — exact, no grace guess.
+
+   A relevant edit makes the watcher start a cycle within milliseconds; its settle is the answer. When
+   nothing starts within [react_window], the hook drops a SYNC COOKIE — a uniquely named file in the
+   workspace root, a directory the watcher watches, so it ALWAYS starts a cycle — and because the file-
+   event stream is ordered, the watcher has then seen this edit too. The cookie's cycle settles either
+   with real work (the edit was relevant after all: its verdict) or as churn: the edit is inert, None.
+   The cookie goes the moment the watcher reacts (its removal is one more churn cycle, which no edit
+   ever claims: churn is never a verdict). A churn settle seen before syncing (say, the edit created a
+   file nothing builds from) triggers the sync too, so the answer is always the watcher's, not a guess.
+   None also on [timeout] or a dead server; the cursor stays put, so a slow verdict is re-offered. *)
+let wait_settle ~after ~dir ~timeout () =
   let events = events_path ~dir in
   let t0 = Unix.gettimeofday () in
-  let saw_marker = ref false in
-  let verdict_of line =
-    match event_id line with
-    | Some id when id > after ->
-      if is_marker_kind (event_kind line) then (saw_marker := true; None) else Some (id, summarize_event line)
-    | _ -> None
+  let cookie = ref None and synced = ref false and reacted_to_sync = ref false and saw_building = ref false in
+  (* the journal's last id when the cookie was made: only LATER lines can be the watcher's reaction to
+     it — older ones (even unread ones past [after]) were written before it existed *)
+  let sync_mark = ref max_int in
+  let drop_cookie () =
+    match !cookie with
+    | Some path -> (try Sys.remove path with _ -> ()); cookie := None
+    | None -> ()
   in
-  (* 1) anything already on disk past [after]? (also primes [saw_marker] from an in-flight build) *)
-  let scan_existing () =
+  (* false ⇒ no root to sync in (no status): the caller falls back to answering None now *)
+  let sync () =
+    synced := true;
+    sync_mark := Option.value (latest_id ~dir) ~default:0;
+    match status_root ~dir with
+    | None -> false
+    | Some root -> (
+      let path = Filename.concat root (Printf.sprintf ".fennec-sync-%d" (Unix.getpid ())) in
+      match close_out (open_out path) with () -> cookie := Some path; true | exception Sys_error _ -> false)
+  in
+  (* advance on one line; [Some answer] ends the wait *)
+  let step line =
+    match classify ~after line with
+    | `Building id ->
+      saw_building := true;
+      if !synced && id > !sync_mark then (reacted_to_sync := true; drop_cookie ());
+      None
+    | `Churn id ->
+      if !synced && !reacted_to_sync && id > !sync_mark then Some None (* the cookie's own cycle: inert *)
+      else if !synced then None
+      else if sync () then None
+      else Some None
+    | `Verdict r -> Some (Some r)
+    | `Skip -> None
+  in
+  Fun.protect ~finally:drop_cookie @@ fun () ->
+  (* 1) what is already on disk past [after] (an in-flight build's marker primes [saw_building]).
+     Snapshot the size BEFORE scanning, so a line appended in between stays inside the follow range. *)
+  let start = (try (Unix.stat events).Unix.st_size with _ -> 0) in
+  let scanned =
     if not (Sys.file_exists events) then None
     else
       In_channel.with_open_text events (fun ic ->
         let rec loop () =
           match input_line ic with
-          | line -> ( match verdict_of line with Some r -> Some r | None -> loop ())
+          | line -> ( match step line with Some answer -> Some answer | None -> loop ())
           | exception End_of_file -> None
         in
         loop ())
   in
-  (* Snapshot before scanning. A settle appended between EOF and starting tail
-     must remain inside the follow range. Re-reading a marker is harmless. *)
-  let start = (try (Unix.stat events).Unix.st_size with _ -> 0) in
-  match scan_existing () with
-  | Some r -> Some r
+  match scanned with
+  | Some answer -> answer
   | None ->
-    (* 2) tail for newly-appended lines until a settle, the bound, or the server dying *)
+    (* 2) follow newly appended lines until an answer, the timeout, or the server dying *)
     let rd, wr = Unix.pipe () in
     let pid = Unix.create_process "tail" [| "tail"; "-c"; Printf.sprintf "+%d" (start + 1); "-f"; events |] Unix.stdin wr Unix.stderr in
     Unix.close wr;
@@ -549,8 +593,7 @@ let wait_settle ~after ~dir ~grace ~timeout () =
         (try Unix.close rd with _ -> ()))
       (fun () ->
         let buf = Bytes.create 4096 and pending = Buffer.create 256 in
-        let result = ref None and stop = ref false in
-        (* pull every COMPLETE line out of [pending]; set result + stop on the first settle *)
+        let answer = ref None in
         let drain () =
           let rec go () =
             let s = Buffer.contents pending in
@@ -560,22 +603,26 @@ let wait_settle ~after ~dir ~grace ~timeout () =
               let line = String.sub s 0 i in
               Buffer.clear pending;
               Buffer.add_string pending (String.sub s (i + 1) (String.length s - i - 1));
-              (match verdict_of line with Some r -> result := Some r; stop := true | None -> go ())
+              (match step line with Some a -> answer := Some a | None -> go ())
           in
           go ()
         in
-        while not !stop do
+        while !answer = None do
           let elapsed = Unix.gettimeofday () -. t0 in
-          let bound = if !saw_marker then timeout else grace in
-          if elapsed >= bound then stop := true
+          if elapsed >= timeout then answer := Some None
+          else if (not !saw_building) && (not !synced) && elapsed >= react_window then
+            (if not (sync ()) then answer := Some None)
           else
-            let readable, _, _ = (try Unix.select [ rd ] [] [] (min 0.2 (bound -. elapsed)) with _ -> ([], [], [])) in
-            if readable = [] then (match liveness ~dir with `Dead _ -> stop := true | _ -> ())
+            (* wake at the react window while it matters, else poll liveness every 0.2 s *)
+            let next = if !saw_building || !synced then 0.2 else react_window -. elapsed in
+            let wait = Float.max 0.001 (Float.min next (timeout -. elapsed)) in
+            let readable, _, _ = (try Unix.select [ rd ] [] [] wait with _ -> ([], [], [])) in
+            if readable = [] then (match liveness ~dir with `Dead _ -> answer := Some None | _ -> ())
             else
               let n = (try Unix.read rd buf 0 (Bytes.length buf) with _ -> 0) in
-              if n = 0 then stop := true else (Buffer.add_subbytes pending buf 0 n; drain ())
+              if n = 0 then answer := Some None else (Buffer.add_subbytes pending buf 0 n; drain ())
         done;
-        !result)
+        Option.join !answer)
 
 (* The harness-AGNOSTIC feedback an editing agent should see after one tool ran: the next settled
    verdict (or an advisory timeout / "dev not running" line), followed by any NEW runtime HTTP errors
@@ -588,10 +635,10 @@ let wait_settle ~after ~dir ~grace ~timeout () =
    matcher, so their payload's tool name (if any) is an edit, and a payload with no tool name proceeds.
    Heuristic over the tool name: most edit tools contain edit/write/patch/replace/apply/create. *)
 let is_edit_tool input =
-  match (match find_string_field input "tool_name" with Some t -> Some t | None -> find_string_field input "toolName") with
+  match (match payload_string input "tool_name" with Some t -> Some t | None -> payload_string input "toolName") with
   | None -> true
   | Some t ->
-    let n = String.lowercase_ascii (unescape_json_string t) in
+    let n = String.lowercase_ascii t in
     let has s = find_sub n s <> None in
     has "edit" || has "write" || has "patch" || has "replac" || has "apply" || has "new_file" || has "create" || has "modify"
 
@@ -612,10 +659,10 @@ let feedback_text ~dir ~timeout ~input =
       | None -> ( match marked_after ~dir ~input with Some id -> id | None -> cursor_after ~dir)
     in
     let feedback =
-      match wait_settle ~after ~dir ~grace:(Float.min inert_grace timeout) ~timeout () with
+      match wait_settle ~after ~dir ~timeout () with
       | Some (id, s) -> set_cursor ~dir id; "Fennec dev feedback after this tool:\n" ^ s ^ "\n"
-      (* None = an inert edit (nothing the watcher rebuilds), or a build slower than [timeout]; the
-         cursor stays put, so the next hook picks the verdict up. Stay quiet rather than nag. *)
+      (* None = an inert edit (the watcher confirmed nothing rebuilds), or a build slower than [timeout];
+         the cursor stays put, so the next hook picks the verdict up. Stay quiet rather than nag. *)
       | None -> ""
     in
     feedback ^ errors_note_for_hook ~dir
@@ -698,7 +745,7 @@ let%test_unit "plain post-tool hook catches already-settled feedback without mar
       chk "a delivered verdict is not replayed" (not (contains_ text "settled before hook ran")))
 
 (* the always-on hook must be INVISIBLE unless there is a live server with a verdict to give. *)
-let%test_unit "feedback_text is silent on an inert edit (alive, no verdict within grace)" =
+let%test_unit "feedback_text is silent when nothing settles within its timeout" =
   let chk = Fennec_hunt_unit.check in
   with_temp_agent (fun dir ->
       let _t = start ~dir ~root:"/tmp/fennec-agent-test" () in (* status pid = us ⇒ Alive *)
@@ -720,6 +767,51 @@ let%test_unit "feedback_text is silent with no journal at all (a non-fennec edit
       (* no [start] ⇒ no status file ⇒ liveness Unknown *)
       let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" in
       chk "no server here ⇒ no injection" (text = ""))
+
+(* A fake watcher in a child process: waits for the hook's sync cookie in [root], then answers like
+   dune does — a cycle starts ("building"), the hook removes the cookie, the cycle settles as churn. *)
+let fake_watcher_ t ~root =
+  match Unix.fork () with
+  | 0 ->
+    let cookie_present () = Array.exists (fun f -> String.length f > 13 && String.sub f 0 13 = ".fennec-sync-") (Sys.readdir root) in
+    let rec until p n = if n > 0 && not (p ()) then (Unix.sleepf 0.005; until p (n - 1)) in
+    until cookie_present 1000;
+    emit t ~kind:"building" ~summary:"building…" ();
+    until (fun () -> not (cookie_present ())) 1000;
+    emit t ~kind:"churn" ~summary:"build ok · no served change" ~trigger:[ ". changed" ] ();
+    Unix._exit 0
+  | pid -> pid
+
+let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fast, cookie gone" =
+  let chk = Fennec_hunt_unit.check in
+  with_temp_agent (fun dir ->
+      let root = dir ^ "-root" in
+      Unix.mkdir root 0o755;
+      Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) @@ fun () ->
+      let t = start ~dir ~root () in
+      let watcher = fake_watcher_ t ~root in
+      let t0 = Unix.gettimeofday () in
+      let text = feedback_text ~dir ~timeout:5.0 ~input:"{}" in
+      let took = Unix.gettimeofday () -. t0 in
+      ignore (Unix.waitpid [] watcher);
+      chk "inert ⇒ silent" (text = "");
+      chk (Printf.sprintf "answered by the watcher, not a grace guess or the timeout (%.2fs)" took) (took < 1.0);
+      chk "the cookie is gone" (not (Array.exists (fun f -> String.length f > 12 && String.sub f 0 12 = ".fennec-sync") (Sys.readdir root))))
+
+let%test_unit "a churn settle is never an edit's verdict: the real settle after it is" =
+  let chk = Fennec_hunt_unit.check in
+  with_temp_agent (fun dir ->
+      let root = dir ^ "-root" in
+      Unix.mkdir root 0o755;
+      Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) @@ fun () ->
+      let t = start ~dir ~root () in
+      emit t ~kind:"building" ~summary:"building…" ();
+      emit t ~kind:"churn" ~summary:"build ok · no served change" ~trigger:[ ". changed" ] ();
+      emit t ~kind:"building" ~summary:"building…" ();
+      emit t ~kind:"reload" ~summary:"index.mlx changed · reload" ();
+      let text = feedback_text ~dir ~timeout:2.0 ~input:"{}" in
+      chk "the churn cycle is skipped" (not (contains_ text "no served change"));
+      chk "the edit's own verdict is delivered" (contains_ text "index.mlx changed · reload"))
 
 let%test_unit "feedback_text skips the building marker and returns the settle past it" =
   let chk = Fennec_hunt_unit.check in
@@ -782,6 +874,17 @@ let%test_unit "resolve_dir: Cline-style filePath and workspaceRoots[0] resolve t
       chk "camelCase filePath resolves" (resolve_dir ~input:by_filepath () = want);
       let by_ws = Printf.sprintf {|{"workspaceRoots":[%S,"/other/x"]}|} (Filename.concat proj "sub") in
       chk "workspaceRoots[0] resolves" (resolve_dir ~input:by_ws () = want))
+
+let%test_unit "payload fields are read structurally: any formatting, never from inside a string value" =
+  let chk = Fennec_hunt_unit.check in
+  (* pretty-printed (spaces after colons, newlines) — the shape a formatter-happy harness sends *)
+  let spaced = "{\n  \"session_id\": \"real-session\",\n  \"tool_name\": \"Write\",\n  \"tool_input\": {\n    \"file_path\": \"/p/a.ml\",\n    \"content\": \"let x = {|{\\\"session_id\\\":\\\"evil\\\",\\\"file_path\\\":\\\"/evil\\\"}|}\"\n  }\n}" in
+  chk "spaced session id" (payload_string spaced "session_id" = Some "real-session");
+  chk "the nested file_path, not text inside the content" (payload_string spaced "file_path" = Some "/p/a.ml");
+  chk "the marker key comes from the real session" (marker_key spaced = Some "real-session");
+  chk "a top-level field wins over a nested namesake"
+    (payload_string {|{"tool_input":{"cwd":"/nested"},"cwd":"/top"}|} "cwd" = Some "/top");
+  chk "not JSON ⇒ no field (never a crash)" (payload_string "not json at all" "cwd" = None)
 
 let%test_unit "is_edit_tool: edits pass, reads/shell are filtered, no tool name proceeds" =
   let chk = Fennec_hunt_unit.check in

@@ -144,6 +144,22 @@ let fields = function
       ("diagnostics", string_of_int (List.length b.diagnostics)) ]
   | Watcher_restart | Watcher_exit | Server_crash _ | Server_restart _ | Stopped -> []
 
+(* A settle that answers no edit: every trigger is a DIRECTORY listing change (a file appeared or
+   vanished — the fastlane's sync cookie, an editor's swap file, a new file nothing builds from), nothing
+   was served differently, and no tests ran. The agent journal tags it ["churn"] so the post-edit hook
+   never hands it to an edit as that edit's verdict. [is_dir] resolves a trigger's path (workspace-
+   relative, as dune prints it). Anything else — a file trigger, several paths in one phrase, served
+   work, tests — is a real verdict. *)
+let is_churn ~is_dir = function
+  | Build_ok { served = No_served_change; tests = Tests_not_changed | Tests_not_wired; trigger; _ } ->
+    let dir_change t =
+      let suffix = " changed" in
+      let n = String.length t and k = String.length suffix in
+      n > k && String.sub t (n - k) k = suffix && is_dir (String.sub t 0 (n - k))
+    in
+    trigger <> [] && List.for_all dir_change trigger
+  | _ -> false
+
 let agent_event = function
   | Ready _ as v -> ("ready", summary v, [], None, fields v)
   | Build_ok b as v -> (served_kind b.served, summary v, b.trigger, b.build_ms, fields v)
@@ -179,6 +195,25 @@ let tests_of_summary = function
           List.filter_map
             (fun (r : Dev_tests.result) -> if r.Dev_tests.failed > 0 then Some (r.Dev_tests.lib, String.trim r.Dev_tests.output) else None)
             s.Dev_tests.results }
+
+let churn_ ~trigger ?(served = No_served_change) ?(tests = Tests_not_changed) () =
+  Build_ok { trigger; served; build_ms = Some 140.; tests; affected = Affected.classify trigger }
+
+let dirs_ = [ "."; "examples/api" ]
+let is_dir_ p = List.mem p dirs_
+
+let%test "is_churn: listing-only triggers, nothing served, no tests — the sync cookie's cycle" =
+  is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ ". changed" ] ())
+  && is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ "examples/api changed"; ". changed" ] ())
+
+let%test "is_churn: a FILE trigger, served work, or tests make it a real verdict" =
+  (not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ "examples/api/server.ml changed" ] ())))
+  && (not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ ". changed" ] ~served:Full_reload ())))
+  && (not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[ ". changed" ] ~tests:(Tests_passed { passed = 1; libs = 1; ms = 2.; warm = None }) ())))
+  && not (is_churn ~is_dir:is_dir_ (churn_ ~trigger:[] ()))
+
+let%test "is_churn: a phrase dune folds several paths into is never read as a directory" =
+  not (is_churn ~is_dir:(fun _ -> false) (churn_ ~trigger:[ "a changed and 3 other files changed" ] ()))
 
 let%test "build ok summary includes affected surface and tests" =
   let affected = Affected.classify [ "examples/site/web/components/nav.mlx changed" ] in

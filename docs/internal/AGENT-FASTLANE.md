@@ -50,6 +50,31 @@ implementation details. They are not the public agent workflow.
 Every hook wait is deadline-bounded. On timeout or dead devserver, the hook
 still returns model-visible context instead of hanging the agent.
 
+### Exact settle (no grace guess)
+
+The verdict for an edit is the watcher's, never a timing guess. A relevant edit
+makes dune's watcher start a cycle within ~13 ms; the hook returns that cycle's
+settle. When nothing starts within a short react window (60 ms), the hook drops
+a **sync cookie** — a uniquely named `.fennec-sync-<pid>` file in the workspace
+root, a directory dune watches, so it always starts a cycle — and because the
+file-event stream is ordered, dune has then seen the edit too. That cycle
+settles either with real work (the verdict) or as **churn**, and the edit is
+inert: the hook stays silent. The cookie is removed the moment the watcher
+reacts; only journal lines written after the cookie count as its reaction.
+
+`churn` is a journal event kind the supervisor assigns to a cycle no edit stands
+behind: every trigger is a directory-listing change, nothing was served
+differently, no tests ran (the cookie, an editor swap file, a new file nothing
+builds from). The hook never hands a churn cycle to an edit as its verdict.
+
+Measured on the API example (2026-12-19), editing a doc nothing builds from:
+the previously installed hook waited out its 12 s timeout; the exact sync
+answers in 427–463 ms. A code edit's verdict arrives in ~210 ms.
+
+Hook payloads are read structurally (parsed JSON, first matching key in the
+tree): indifferent to the harness's formatting and never fooled by key-like
+text inside a string value such as a Write's file content.
+
 ## Verdicts
 
 Agent output is rendered from the same internal dev verdict each cycle. Green
@@ -163,10 +188,12 @@ fastdev profile.
 
 ## Native Future
 
-The current native bridge is deliberately conservative: a JSONL journal plus a
-blocking hook reader with a persisted cursor. A later version can replace the
-file-following process with a socket API, but the product contract should stay
-the same:
+The native bridge is a JSONL journal plus a blocking hook reader with a
+persisted cursor and the exact sync above. Following the journal is event-driven
+(`tail -f`), so a socket would save only the follower's spawn — measured, the
+latency is the watcher's reaction and the build, not the transport. A socket
+stays the path for server-side answers (per-session ownership, a stop gate),
+and the product contract stays the same:
 
 - start `fennec dev --agent --attach`
 - prove the post-tool hook is live

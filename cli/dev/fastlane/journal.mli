@@ -98,13 +98,8 @@ val errors_report : dir:string -> ?after:int -> unit -> string
 val json_escape : string -> string
 (** Escape one string for the tiny JSON writer used by agent events. *)
 
-val find_string_field : string -> string -> string option
-(** Find a string field in a small flat JSON object. This intentionally supports
-    only the hook payload shape used by agent harnesses. *)
-
-val unescape_json_string : string -> string
-(** Decode the escape sequences emitted by {!json_escape}. *)
-
-val find_int_field : string -> string -> int option
-(** Find an integer field in a small flat JSON object. Used for event ids and
-    persisted hook markers. *)
+val payload_string : string -> string -> string option
+(** [payload_string input name] — a string field of a harness hook payload (its stdin JSON), looked up
+    structurally: the first [name] key in the parsed tree with a string value, the current level before
+    deeper ones. Indifferent to the harness's formatting, and never fooled by key-like text inside a
+    string value (a Write's file content). [None] for a missing field or a payload that isn't JSON. *)
