@@ -19,7 +19,9 @@ let () = [%index status]   (* declared indexes, reconciled at boot *)
 `[@@deriving collection]` turns the record into the codec, the typed `Fields` handles, the collection
 (+ its `$jsonSchema` validator), and the **methods on the module** — `Ticket.create` / `save` / `delete`
 / `find_one` / `where` / `all` / `count` (the server write+read verbs) next to `Ticket.find` / `project`
-(the client reactive readers). The codec **is the validation** (an invalid ticket cannot be written).
+(the client reactive readers). The server reads take the same `?sort ?skip ?limit` as `find`, run in the
+engine — `Ticket.(find_one [%q slug = s])`, `Ticket.(where ~sort:[%sort created desc] ~limit:20 [%q open_ = true])`
+— so a lookup never scans `all ()` in OCaml. The codec **is the validation** (an invalid ticket cannot be written).
 `[%index status]` declares an index, co-located, reconciled at boot.
 
 **Every collection is declared the same way** — there is no "server-only" variant. A ticket can become

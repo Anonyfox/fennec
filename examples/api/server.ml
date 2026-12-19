@@ -101,7 +101,7 @@ let list_keys c =
 
 let revoke_key c =
   let id = Option.value (Paw.param c "id") ~default:"" in
-  match List.find_opt (fun (k : Api_key.t) -> k.Api_key.id = id) (Api_key.all ()) with
+  match Api_key.(find_one [%q id = id]) with
   | None -> Respond.error ~status:404 c "no such key"
   | Some k ->
     ignore (Api_key.save { k with revoked = true });
@@ -123,9 +123,9 @@ let trail_json (t : Trail.t) : Bson.t =
 (* one slug, three fates: live / tombstoned (410 forever) / never existed (404). [%q] resolves the
    typed Fields through the local open — the multi-collection call-site idiom. *)
 let by_slug slug =
-  match Trail.(where [%q slug = slug]) with
-  | (t : Trail.t) :: _ -> if t.Trail.deleted then `Gone else `Live t
-  | [] -> `Missing
+  match Trail.(find_one [%q slug = slug]) with
+  | Some (t : Trail.t) -> if t.Trail.deleted then `Gone else `Live t
+  | None -> `Missing
 
 let create_trail c =
   with_json Trail_new.codec ~hint:{|send {"url": "https://…", "slug"?: "custom-slug"}|} c
@@ -255,7 +255,7 @@ let list_hooks c =
 let remove_hook c =
   let owner = (Conn.get_exn c current_key).Api_key.id in
   let id = Option.value (Paw.param c "id") ~default:"" in
-  match Hook.(where [%q key_id = owner]) |> List.find_opt (fun (h : Hook.t) -> h.Hook.id = id) with
+  match Hook.(find_one [%q key_id = owner && id = id]) with
   | None -> Respond.error ~status:404 c "no such webhook"
   | Some h ->
     Hook.delete h;

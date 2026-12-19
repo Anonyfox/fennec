@@ -4,15 +4,17 @@
     are stubs — a client changes data through a method, never the collection — that raise if called and
     are dead-code-eliminated when they aren't. *)
 
+(** One one-shot read: filter, order, window. {!where}, {!find_one} and {!all} are this query with
+    defaults, so they share the backend's one [read] op. *)
+type query = { where : Filter.t list; sort : Sort.t option; skip : int option; limit : int option }
+
 (** The installed backend — one polymorphic op per verb (a first-class-polymorphic record so one
     install covers every collection type). *)
 type backend = {
   create : 'a. 'a Def.t -> 'a -> 'a;
   save : 'a. 'a Def.t -> 'a -> 'a;
   delete : 'a. 'a Def.t -> 'a -> unit;
-  find_one : 'a. 'a Def.t -> Filter.t list -> 'a option;
-  where : 'a. 'a Def.t -> Filter.t list -> 'a list;
-  all : 'a. 'a Def.t -> 'a list;
+  read : 'a. 'a Def.t -> query -> 'a list;
   count : 'a. 'a Def.t -> Filter.t list -> int;
 }
 
@@ -22,9 +24,17 @@ val install : backend -> unit
 val create : 'a Def.t -> 'a -> 'a
 val save : 'a Def.t -> 'a -> 'a
 val delete : 'a Def.t -> 'a -> unit
-val find_one : 'a Def.t -> Filter.t list -> 'a option
-val where : 'a Def.t -> Filter.t list -> 'a list
-val all : 'a Def.t -> 'a list
+
+(** [where def ?sort ?skip ?limit sel] — the matching aggregates, ordered and windowed in the engine
+    (an index serves the sort; nothing is loaded to be dropped). *)
+val where : 'a Def.t -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> Filter.t list -> 'a list
+
+(** [find_one def ?sort sel] — the first match ([limit 1] in the engine), or [None]. *)
+val find_one : 'a Def.t -> ?sort:Sort.t -> Filter.t list -> 'a option
+
+(** [all def ?sort ?skip ?limit ()] — every aggregate, ordered and windowed. *)
+val all : 'a Def.t -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
+
 val count : 'a Def.t -> Filter.t list -> int
 
 (** The ambient sim for a method's optimistic slot. [with_sim w f] runs [f] (the slot body) with [w]

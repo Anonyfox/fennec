@@ -667,8 +667,6 @@ let () =
           match Coll_writer.current_sim () with
           | Some w -> Fennec_pulse_live.Sim.remove_t w def v
           | None -> failwith "Fennec: a collection write ran on the client outside a method's optimistic slot");
-      find_one = (fun _ _ -> failwith "Fennec: an optimistic slot predicts writes, not reads");
-      where = (fun _ _ -> failwith "Fennec: an optimistic slot predicts writes, not reads");
-      all = (fun _ -> failwith "Fennec: an optimistic slot predicts writes, not reads");
+      read = (fun _ _ -> failwith "Fennec: an optimistic slot predicts writes, not reads");
       count = (fun _ _ -> failwith "Fennec: an optimistic slot predicts writes, not reads");
     }

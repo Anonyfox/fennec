@@ -1,7 +1,7 @@
 (* delete_article — remove an article by its permanent slug. Server-only; the guard requires a signed-in
    author. The live publication pushes the removal to every open desk + press socket. *)
 let delete_article (slug : string) : bool =
-  (match List.find_opt (fun (a : Article.t) -> a.slug = slug) (Article.all ()) with
+  (match Article.(find_one [%q slug = slug]) with
    | Some (a : Article.t) -> Article.delete a
    | None -> ());
   true

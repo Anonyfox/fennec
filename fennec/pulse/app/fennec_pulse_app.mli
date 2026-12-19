@@ -123,8 +123,9 @@ val get : 'a Def.t -> string -> 'a option
 (** All aggregates (a one-shot read; live data is a {!publish}ed publication). *)
 val all : 'a Def.t -> 'a list
 
-(** [find def ~where] — aggregates matching [where] (a one-shot read). *)
-val find : 'a Def.t -> where:Filter.t list -> 'a list
+(** [find def ?where ?sort ?skip ?limit ()] — matching aggregates (a one-shot read), ordered and
+    windowed in the engine — the same shape as a model's [where] / [all]. *)
+val find : 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
     {!T.Invalid} on a bad value (rolling back the enclosing transaction). *)

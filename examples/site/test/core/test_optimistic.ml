@@ -21,9 +21,7 @@ let () =
           v);
       save = (fun _ v -> v);
       delete = (fun _ _ -> ());
-      find_one = (fun _ _ -> None);
-      where = (fun _ _ -> []);
-      all = (fun _ -> []);
+      read = (fun _ _ -> []);
       count = (fun _ _ -> 0);
     }
 

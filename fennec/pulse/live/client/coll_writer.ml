@@ -7,13 +7,14 @@
    plain OCaml over [Def]/[Filter], links into both the native binary and the JS bundle, and holds its
    own ref per build. *)
 
+(* one read shape for every one-shot read verb: where/find_one/all are this query with defaults *)
+type query = { where : Filter.t list; sort : Sort.t option; skip : int option; limit : int option }
+
 type backend = {
   create : 'a. 'a Def.t -> 'a -> 'a;
   save : 'a. 'a Def.t -> 'a -> 'a;
   delete : 'a. 'a Def.t -> 'a -> unit;
-  find_one : 'a. 'a Def.t -> Filter.t list -> 'a option;
-  where : 'a. 'a Def.t -> Filter.t list -> 'a list;
-  all : 'a. 'a Def.t -> 'a list;
+  read : 'a. 'a Def.t -> query -> 'a list;
   count : 'a. 'a Def.t -> Filter.t list -> int;
 }
 
@@ -34,9 +35,9 @@ let backend () =
 let create def v = (backend ()).create def v
 let save def v = (backend ()).save def v
 let delete def v = (backend ()).delete def v
-let find_one def sel = (backend ()).find_one def sel
-let where def sel = (backend ()).where def sel
-let all def = (backend ()).all def
+let where def ?sort ?skip ?limit sel = (backend ()).read def { where = sel; sort; skip; limit }
+let find_one def ?sort sel = match (backend ()).read def { where = sel; sort; skip = None; limit = Some 1 } with x :: _ -> Some x | [] -> None
+let all def ?sort ?skip ?limit () = (backend ()).read def { where = []; sort; skip; limit }
 let count def sel = (backend ()).count def sel
 
 (* The ambient sim for a method's OPTIMISTIC SLOT. While a stub runs on the client, [with_sim] binds the

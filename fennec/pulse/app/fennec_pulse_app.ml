@@ -105,8 +105,8 @@ let get (def : 'a Def.t) (id : string) : 'a option =
 (** All aggregates (a one-shot server read; live data is a publication). *)
 let all (def : 'a Def.t) : 'a list = T.find (collection def) ()
 
-(** [find def ~where] — aggregates matching [where]. *)
-let find (def : 'a Def.t) ~where : 'a list = T.find (collection def) ~where ()
+(** [find def ?where ?sort ?skip ?limit ()] — matching aggregates, ordered and windowed in the engine. *)
+let find (def : 'a Def.t) ?where ?sort ?skip ?limit () : 'a list = T.find (collection def) ?where ?sort ?skip ?limit ()
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
     {!T.Invalid} on a bad value (rolling back the enclosing transaction). *)
@@ -152,9 +152,7 @@ let () =
       Coll_writer.create = (fun def v -> create def v);
       save = (fun def v -> save def v);
       delete = (fun def v -> delete def v);
-      find_one = (fun def sel -> match T.find (collection def) ~where:sel ~limit:1 () with x :: _ -> Some x | [] -> None);
-      where = (fun def sel -> find def ~where:sel);
-      all = (fun def -> all def);
+      read = (fun def { where; sort; skip; limit } -> T.find (collection def) ~where ?sort ?skip ?limit ());
       count = (fun def sel -> T.count (collection def) ~where:sel ());
     }
 

@@ -31,9 +31,9 @@ let expand ~ctxt (_rec : rec_flag) (tds : type_declaration list) (cname : string
       let create = [%stri let create v = Coll_writer.create collection v] in
       let save = [%stri let save v = Coll_writer.save collection v] in
       let delete = [%stri let delete v = Coll_writer.delete collection v] in
-      let find_one = [%stri let find_one sel = Coll_writer.find_one collection sel] in
-      let where = [%stri let where sel = Coll_writer.where collection sel] in
-      let all = [%stri let all () = Coll_writer.all collection] in
+      let find_one = [%stri let find_one ?sort sel = Coll_writer.find_one collection ?sort sel] in
+      let where = [%stri let where ?sort ?skip ?limit sel = Coll_writer.where collection ?sort ?skip ?limit sel] in
+      let all = [%stri let all ?sort ?skip ?limit () = Coll_writer.all collection ?sort ?skip ?limit ()] in
       let count = [%stri let count sel = Coll_writer.count collection sel] in
       core @ [ coll; find; project; create; save; delete; find_one; where; all; count ]
   | _ ->

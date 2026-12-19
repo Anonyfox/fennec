@@ -40,6 +40,20 @@ let () =
   ignore (Pulse.create collection { id = ""; name = "x"; status = "new" });
   ignore (Pulse.create collection { id = ""; name = "y"; status = "active" });
   check "all returns every aggregate" (List.length (Pulse.all collection) = 2);
-  check "find ~where filters" (List.length (Pulse.find collection ~where:[ Filter.raw (Bson.doc [ ("status", Bson.str "new") ]) ]) = 1);
+  check "find ~where filters" (List.length (Pulse.find collection ~where:[ Filter.raw (Bson.doc [ ("status", Bson.str "new") ]) ] ()) = 1);
+
+  (* ordered + windowed one-shot reads, in the engine — the facade and the model verbs' seam alike *)
+  ignore (Pulse.create collection { id = ""; name = "z"; status = "new" });
+  let names xs = List.map (fun (w : t) -> w.name) xs in
+  let by_name_desc = Sort.(by [ desc Fields.name ]) in
+  check "find ~sort orders" (names (Pulse.find collection ~sort:by_name_desc ()) = [ "z"; "y"; "x" ]);
+  check "find ~skip ~limit windows the ordered result"
+    (names (Pulse.find collection ~sort:by_name_desc ~skip:1 ~limit:1 ()) = [ "y" ]);
+  let is_new = [ Filter.raw (Bson.doc [ ("status", Bson.str "new") ]) ] in
+  check "model where: filter + sort + limit" (names (Coll_writer.where collection ~sort:by_name_desc ~limit:1 is_new) = [ "z" ]);
+  check "model find_one honours ~sort (the first in order, not insertion)"
+    ((Option.map (fun (w : t) -> w.name)) (Coll_writer.find_one collection ~sort:Sort.(by [ asc Fields.name ]) is_new) = Some "x");
+  check "model find_one: no match is None" (Coll_writer.find_one collection [ Filter.raw (Bson.doc [ ("status", Bson.str "gone") ]) ] = None);
+  check "model all: ordered + windowed" (names (Coll_writer.all collection ~sort:by_name_desc ~skip:2 ()) = [ "x" ]);
 
   Printf.printf "all facade data-verb tests passed\n%!"

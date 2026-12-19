@@ -5,7 +5,7 @@
    cookie. The slug + timestamp derivations live in [Authoring] (a server-only .ml sibling). *)
 let save_article (d : Draft.t) : string =
   let existing =
-    if d.slug = "" then None else List.find_opt (fun (x : Article.t) -> x.slug = d.slug) (Article.all ())
+    if d.slug = "" then None else Article.(find_one [%q slug = d.slug])
   in
   let published_at =
     if d.draft then ""
