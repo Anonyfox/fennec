@@ -1,0 +1,13 @@
+; Http suites for `fennec test http`: each `*_test.ml` registers `let%http` blocks and runs against its own
+; freshly-booted shop on a fresh database (the catalog seeds itself). NOT @runtest (it needs a booted server).
+(library
+ (name fsc_http_suites)
+ (modules (:standard \ run))
+ (libraries fennec-hunt)
+ (library_flags (-linkall))
+ (preprocess (pps fennec-hunt.ppx)))
+
+(executable
+ (name run)
+ (modules run)
+ (libraries fsc_http_suites fennec-hunt))

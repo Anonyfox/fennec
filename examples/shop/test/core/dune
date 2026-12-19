@@ -1,0 +1,20 @@
+; The shop's core proofs as plain self-asserting executables:
+; - test_money: the money helpers (collections is isomorphic, so its tests live here, not inline);
+; - test_oversell: the oversell race — many buyers, one stove, real parallel domains, on the embedded
+;   engine the shop runs on (an inline let%test can't boot a backend).
+(executables
+ (names test_money test_oversell)
+ (libraries fennec.pulse.app fennec-mongo.dynamic fsc_collections fsc_workflows eio eio_main eio.unix unix)
+ (preprocess (pps fennec.pulse.sift.ppx)))
+
+(rule
+ (alias runtest)
+ (deps test_money.exe)
+ (action
+  (run ./test_money.exe)))
+
+(rule
+ (alias runtest)
+ (deps test_oversell.exe)
+ (action
+  (run ./test_oversell.exe)))
