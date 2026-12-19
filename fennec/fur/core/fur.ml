@@ -770,7 +770,8 @@ module Router = struct
       let rel = get t.current in
       match Matcher.find (List.map (fun r -> (r.pattern, r)) t.routes) rel with
       | Some (r, params) -> t.last_not_found <- false; t.cur_params <- params; comp ~cid:rel r.page
-      | None -> t.last_not_found <- true; t.cur_params <- [ ("*", rel) ];
+      (* the unmatched path binds as the tail, like a matched catch-all's: no leading slash *)
+      | None -> t.last_not_found <- true; t.cur_params <- [ ("*", String.concat "/" (Matcher.segments rel)) ];
         (match t.not_found with
          | Some pg -> comp ~cid:("__nf:" ^ rel) pg
          | None -> text ""))
@@ -1843,3 +1844,21 @@ let%test "Router active app + path are per-context — a fresh render does not i
         Router.current_path (Router.current ()))
   in
   fresh = "/"
+
+(* the tail a catch-all page reads as [rest] is the SAME shape whether the page is a matched nested
+   catch-all (/docs/* → "a/b") or the root not-found fallback: no leading slash, so a template's
+   "/{rest}" renders "/a/b", never "//a/b" *)
+let%test "Router: the not-found tail and a matched catch-all tail share one shape (no leading slash)" =
+  let tail_at path =
+    Platform.with_data_context (fun () ->
+        let r =
+          Router.make ~base:"" ~not_found:(fun () () -> text (Router.param_or "*" "?")) ()
+          |> Router.page "/docs/*" (fun () () -> text (Router.param_or "*" "?"))
+        in
+        let r = Router.clone_for_render r in
+        Router.activate r;
+        Router.set_path r path;
+        ignore (to_html (Router.outlet r));
+        (Router.param_or "*" "?", Router.rendered_not_found r))
+  in
+  tail_at "/docs/a/b" = ("a/b", false) && tail_at "/nope/x" = ("nope/x", true)

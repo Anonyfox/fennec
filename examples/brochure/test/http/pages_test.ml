@@ -22,7 +22,9 @@ let%http "public pages render, carry SEO, and 404 correctly" = fun () ->
             body_contains "CafeOrCoffeeShop" ]);
 
   check "an unmatched URL is a REAL 404 with the custom body (not a soft-404)" (fun () ->
-      get "/no-such-trail" ~expect:[ status 404; is_html; body_contains "Lost in the dunes" ]);
+      get "/no-such-trail" ~expect:[ status 404; is_html; body_contains "Lost in the dunes";
+                                     (* the tail binds without a leading slash: one "/", never "//" *)
+                                     body_contains "<code>/no-such-trail</code>" ]);
 
   check "the shared pipeline sets the security headers" (fun () ->
       get "/" ~expect:[ status 200; header_is "x-content-type-options" "nosniff"; header_is "x-frame-options" "SAMEORIGIN" ])

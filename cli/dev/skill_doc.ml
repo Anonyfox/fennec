@@ -39,7 +39,7 @@ let render () =
       "";
       "A web app lives under fixed `web/<part>/` folders. Almost everything is DROP-A-FILE — no dune or wiring edits:";
       "";
-      "- a **page**: drop a `.mlx` in `web/apps/<app>/` (file = route; `index`=`/`, `rest__`=404).";
+      "- a **page**: drop a `.mlx` in `web/apps/<app>/` (file = route; folder = segment; `index`=`/`; `id_.mlx`=`/:id`, `id` auto-bound). `rest__.mlx` at the app ROOT is the 404 page. A NESTED `rest__.mlx` (`docs/rest__.mlx` = `/docs/*`) is a real route for a data-driven page space (catalog, CMS, localized articles): look up `rest` (the tail, no leading slash) and on a miss call `Fur.not_found ()` for a real 404. Specific routes always win over catch-alls.";
       "- a **component**: drop a `.mlx` in `web/components/` (colocated `[%%style]` + inline `let%test`).";
       "- a **method** (typed server RPC): drop a `.mlx` in `web/methods/` — auto-registers at boot, callable from any component.";
       "- a **handler** (standalone form/SPA): drop a `.mlx` in `web/handlers/`, then mount it with one `Paw.form`/`Paw.get` line in `server.ml`.";

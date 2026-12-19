@@ -63,28 +63,76 @@ let rec walk dir prefix acc =
        else acc)
        acc
 
+(* ──── the route table ──── ONE planner for both emitters. From an app's route files it decides:
+   - routes, in match order (the router is first-match): every specific route in file order, THEN the
+     nested catch-alls deepest-first, so /docs/intro and /docs/api/* both win over /docs/*;
+   - the not_found page: a catch-all at the app ROOT ([rest__.mlx]) — rendered with a 404 for any
+     unmatched path. A NESTED catch-all — [docs/rest__.mlx] is route /docs/*, [lang_/rest__.mlx] is
+     /:lang/* — is a real route (200): a data-driven page space — a catalog, a CMS, localized docs — whose page
+     looks the tail up and calls [Fur.not_found ()] on a miss;
+   - the typed path builders: [let docs_rest ~rest = …] for a catch-all (the tail is its argument).
+   A catch-all that is not the last segment, or two catch-alls at the root, is an error — never a
+   silent pick. *)
+type planned = {
+  routes : (string * string) list;  (* (pattern, page ref), in match order *)
+  not_found : string option;        (* the root catch-all's page ref *)
+  paths : (string * string * string * string) list;  (* (fn name, ~args signature, format, args) *)
+}
+
+let plan ~(page_ref : string list -> string -> string) (pages : (string list * string * string) list) : planned =
+  let specific = ref [] and nested = ref [] and root_catch = ref [] and paths = ref [] in
+  List.iter (fun (prefix, basename, _full) ->
+    let url_segs = prefix @ (if basename = "index" then [] else [ basename ]) in
+    let segs = List.map classify url_segs in
+    let r = page_ref prefix basename in
+    let rec catch_last = function [] -> None | [ Catch c ] -> Some c | Catch c :: _ -> failwith (Printf.sprintf "route-gen: the catch-all %S must be the LAST segment of its route (%s)" c (String.concat "/" url_segs)) | _ :: tl -> catch_last tl in
+    let catch = catch_last segs in
+    let pattern = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param p -> ":" ^ p | Catch _ -> "*") segs) in
+    (match catch, segs with
+     | Some _, [ _ ] -> root_catch := r :: !root_catch
+     | Some _, _ -> nested := (List.length segs, pattern, r) :: !nested
+     | None, _ -> specific := (pattern, r) :: !specific);
+    if not (catch <> None && List.length segs = 1) then begin
+      let named = List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch c -> Some (mangle c)) segs in
+      let pname = safe_ident (match named with [] -> "root" | l -> String.concat "_" l) in
+      let args = List.filter_map (function Param p -> Some p | Catch c -> Some c | Lit _ -> None) segs in
+      let fmt = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param _ | Catch _ -> "%s") segs) in
+      let args_sig = if args = [] then "()" else String.concat " " (List.map (fun a -> "~" ^ a) args) in
+      paths := (pname, args_sig, fmt, String.concat " " args) :: !paths
+    end)
+    pages;
+  let not_found =
+    match !root_catch with
+    | [] -> None
+    | [ r ] -> Some r
+    | rs -> failwith ("route-gen: two catch-all pages at the app root (" ^ String.concat ", " (List.rev rs) ^ ") — keep one not-found page")
+  in
+  (* deepest catch-all first; ties keep file order *)
+  let nested = List.stable_sort (fun (a, _, _) (b, _, _) -> compare b a) (List.rev !nested) in
+  { routes = List.rev !specific @ List.map (fun (_, p, r) -> (p, r)) nested; not_found; paths = List.rev !paths }
+
+let%test "plan: a nested catch-all is a real route after its siblings, deepest first; the root one is not_found" =
+  let pages = [ ([], "index", ""); ([], "rest__", ""); ([ "docs" ], "rest__", ""); ([ "docs" ], "intro", ""); ([ "docs"; "api" ], "rest__", ""); ([ "lang_" ], "rest__", "") ] in
+  let p = plan ~page_ref:(fun pre b -> String.concat "." (pre @ [ b ])) pages in
+  p.routes = [ ("/", "index"); ("/docs/intro", "docs.intro"); ("/docs/api/*", "docs.api.rest__"); ("/docs/*", "docs.rest__"); ("/:lang/*", "lang_.rest__") ]
+  && p.not_found = Some "rest__"
+  && List.mem ("docs_rest", "~rest", "/docs/%s", "rest") p.paths
+  && List.mem ("lang_rest", "~lang ~rest", "/%s/%s", "lang rest") p.paths
+  && not (List.exists (fun (n, _, _, _) -> n = "rest") p.paths)
+
+let%test "plan: a catch-all mid-route, or two at the root, is an error — never a silent pick" =
+  let fails pages = match plan ~page_ref:(fun _ b -> b) pages with _ -> false | exception Failure _ -> true in
+  fails [ ([ "rest__" ], "x", "") ] && fails [ ([], "rest__", ""); ([], "[...all]", "") ]
+
 let gen_app dir name =
   let appmod = String.capitalize_ascii (mangle name) in
   let pages = List.rev (walk dir [] []) in
-  let route_lines = ref [] and path_lines = ref [] and page_mods = ref [] and catch = ref None in
-  List.iter (fun (prefix, basename, full) ->
-    let url_segs = prefix @ (if basename = "index" then [] else [ basename ]) in
-    let segs = List.map classify url_segs in
-    let modname = "Page_" ^ (match List.map (fun s -> mangle (clean s)) (prefix @ [ basename ]) with [] -> "root" | l -> String.concat "_" l) in
-    page_mods := Printf.sprintf "  module %s = struct\n%s\n  end" modname (read full) :: !page_mods;
-    let pattern = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param p -> ":" ^ p | Catch _ -> "*") segs) in
-    if List.exists (function Catch _ -> true | _ -> false) segs then catch := Some modname
-    else begin
-      route_lines := Printf.sprintf "    |> Router.page %S %s.make" pattern modname :: !route_lines;
-      let pname = safe_ident (match List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch _ -> None) segs with [] -> "root" | l -> String.concat "_" l) in
-      let params = List.filter_map (function Param p -> Some p | _ -> None) segs in
-      let fmt = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param _ -> "%s" | Catch _ -> "%s") segs) in
-      let args_sig = if params = [] then "()" else String.concat " " (List.map (fun p -> "~" ^ p) params) in
-      let args_app = String.concat " " params in
-      path_lines := Printf.sprintf "    let %s %s = Router.absolutize base (Printf.sprintf %S %s)" pname args_sig fmt args_app :: !path_lines
-    end)
-    pages;
-  let not_found = match !catch with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
+  let modname prefix basename = "Page_" ^ (match List.map (fun s -> mangle (clean s)) (prefix @ [ basename ]) with [] -> "root" | l -> String.concat "_" l) in
+  let page_mods = List.map (fun (prefix, basename, full) -> Printf.sprintf "  module %s = struct\n%s\n  end" (modname prefix basename) (read full)) pages in
+  let pl = plan ~page_ref:modname pages in
+  let route_lines = List.map (fun (pattern, m) -> Printf.sprintf "    |> Router.page %S %s.make" pattern m) pl.routes in
+  let path_lines = List.map (fun (n, sig_, fmt, args) -> Printf.sprintf "    let %s %s = Router.absolutize base (Printf.sprintf %S %s)" n sig_ fmt args) pl.paths in
+  let not_found = match pl.not_found with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
   let b = Buffer.create 4096 in
   (* The app is emitted as its OWN top-level module (file <app>_routes.mlx), NOT a
      submodule of a shared file. That separation is what lets a per-app client bundle
@@ -93,10 +141,10 @@ let gen_app dir name =
   ignore appmod;
   Buffer.add_string b (Printf.sprintf "%s\n" (read (Filename.concat dir "main.mlx")));   (* base, template *)
   Buffer.add_string b (Printf.sprintf "module Layout = struct\n%s\n  end\n" (read (Filename.concat dir "layout.mlx")));
-  Buffer.add_string b (Printf.sprintf "module Paths = struct\n%s\n  end\n" (String.concat "\n" (List.rev !path_lines)));
-  Buffer.add_string b (String.concat "\n\n" (List.rev !page_mods));
+  Buffer.add_string b (Printf.sprintf "module Paths = struct\n%s\n  end\n" (String.concat "\n" path_lines));
+  Buffer.add_string b (String.concat "\n\n" page_mods);
   Buffer.add_string b (Printf.sprintf "\nlet router =\n    Router.make ~base%s ()\n%s\n"
-                         not_found (String.concat "\n" (List.rev !route_lines)));
+                         not_found (String.concat "\n" route_lines));
   Buffer.add_string b "let mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template }\n";
   Buffer.contents b
 
@@ -117,32 +165,19 @@ let route_mod n = String.capitalize_ascii (mangle n ^ "_routes")
    -> module Products.Id_, route /products/:id). *)
 let emit_glue app_dir out_dir =
   let pages = List.rev (walk app_dir [] []) in
-  let route_lines = ref [] and path_lines = ref [] and catch = ref None in
-  List.iter (fun (prefix, basename, _full) ->
-    (* qualified module reference: prefix folders + the file, each capitalized as dune
-       names them under (include_subdirs qualified): products/id_.mlx -> Products.Id_ *)
-    let modref = String.concat "." (List.map String.capitalize_ascii (prefix @ [ basename ])) in
-    let url_segs = prefix @ (if basename = "index" then [] else [ basename ]) in
-    let segs = List.map classify url_segs in
-    let pattern = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param p -> ":" ^ p | Catch _ -> "*") segs) in
-    if List.exists (function Catch _ -> true | _ -> false) segs then catch := Some modref
-    else begin
-      route_lines := Printf.sprintf "  |> Router.page %S %s.make" pattern modref :: !route_lines;
-      let pname = safe_ident (match List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch _ -> None) segs with [] -> "root" | l -> String.concat "_" l) in
-      let params = List.filter_map (function Param p -> Some p | _ -> None) segs in
-      let fmt = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param _ -> "%s" | Catch _ -> "%s") segs) in
-      let args_sig = if params = [] then "()" else String.concat " " (List.map (fun p -> "~" ^ p) params) in
-      let args_app = String.concat " " params in
-      path_lines := Printf.sprintf "let %s %s = Router.absolutize Main.base (Printf.sprintf %S %s)" pname args_sig fmt args_app :: !path_lines
-    end)
-    pages;
-  let not_found = match !catch with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
+  (* qualified module reference: prefix folders + the file, each capitalized as dune names them under
+     (include_subdirs qualified): products/id_.mlx -> Products.Id_ *)
+  let modref prefix basename = String.concat "." (List.map String.capitalize_ascii (prefix @ [ basename ])) in
+  let pl = plan ~page_ref:modref pages in
+  let route_lines = List.map (fun (pattern, m) -> Printf.sprintf "  |> Router.page %S %s.make" pattern m) pl.routes in
+  let path_lines = List.map (fun (n, sig_, fmt, args) -> Printf.sprintf "let %s %s = Router.absolutize Main.base (Printf.sprintf %S %s)" n sig_ fmt args) pl.paths in
+  let not_found = match pl.not_found with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
   write (Filename.concat out_dir "routes.ml")
     (Printf.sprintf
        "(* GENERATED glue — do not edit. Wires the app's REAL page modules (Index, ...)\n   into a router + mount; the pages themselves are authored .mlx in this library. *)\nlet base = Main.base\nlet template = Main.template\nlet router =\n  Router.make ~base%s ()\n%s\nlet mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template }\n"
-       not_found (String.concat "\n" (List.rev !route_lines)));
+       not_found (String.concat "\n" route_lines));
   write (Filename.concat out_dir "paths.ml")
-    (Printf.sprintf "(* GENERATED typed paths — do not edit. *)\n%s\n" (String.concat "\n" (List.rev !path_lines)))
+    (Printf.sprintf "(* GENERATED typed paths — do not edit. *)\n%s\n" (String.concat "\n" path_lines))
 
 (* routes mode: emit ONE FILE PER APP — <app>_routes.mlx — each its OWN top-level
    module. The per-file separation (not shared submodules of one Routes_gen) is what
