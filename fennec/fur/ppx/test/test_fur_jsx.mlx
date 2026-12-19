@@ -140,4 +140,34 @@ let frag_empty () = fun () -> <div><></></div>
 
 let%test "empty fragment renders nothing" = has (html (frag_empty ())) "<div></div>"
 
+(* ---- 5. elements lower straight to Fur.h from the spec: the SAME vnode Fur_html builds ----
+   Differential: each JSX element renders byte-identically to the generated labeled function, across
+   every attribute kind — string, int, bool (literal and computed), event, an optional [?attr], the
+   data-/aria- extras and an [attrs=] spread (the tail, after the spec-ordered labeled ones), a key,
+   and a void element. *)
+
+let same jsx direct = String.equal (html jsx) (html direct)
+
+let%test "lowered <a> = Fur_html.a: strings in spec order whatever the source order" =
+  same (fun () -> <a target="_blank" href="/x" className="c" id="i">"go"</a>)
+    (fun () -> Fur_html.a ~href:"/x" ~target:"_blank" ~className:"c" ~id:"i" [ Fur.text "go" ])
+
+let%test "lowered bools: a literal true is present, a literal false absent, a computed one decided at render" =
+  let on = 1 > 0 and off = 1 < 0 in
+  same (fun () -> <input type_="checkbox" checked=on disabled=off required=true readonly=false tabindex=3 />)
+    (fun () -> Fur_html.input ~type_:"checkbox" ~checked:on ~disabled:off ~required:true ~readonly:false ~tabindex:3 [])
+
+let%test "lowered optional attrs: ?value present renders, None renders nothing" =
+  let v = Some "kept" and none = None in
+  same (fun () -> <input ?value=v ?placeholder=none />) (fun () -> Fur_html.input ?value:v ?placeholder:none [])
+
+let%test "lowered tail: data-/aria- extras and an attrs= spread come after the labeled attributes" =
+  let extra = [ Fur.attr "name" "spread" ] in
+  same (fun () -> <input data_role="x" aria_label="y" attrs=(extra) value="v" />)
+    (fun () -> Fur_html.input ~value:"v" ~attrs:([ Fur.attr "data-role" "x"; Fur.attr "aria-label" "y" ] @ extra) [])
+
+let%test "lowered events and keys build the same vnode as Fur_html (rendered: handlers are not attributes)" =
+  same (fun () -> <button key="k" onClick=(fun () -> ()) type_="button">"b"</button>)
+    (fun () -> Fur_html.button ~key:"k" ~onClick:(fun () -> ()) ~type_:"button" [ Fur.text "b" ])
+
 let () = exit (Fennec_hunt_unit.run ())

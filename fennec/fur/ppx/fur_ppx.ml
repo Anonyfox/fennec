@@ -51,6 +51,78 @@ let rec list_elements e = match e.pexp_desc with
     (match list_elements tl with Some r -> Some (hd :: r) | None -> None)
   | _ -> None
 
+(* ---- elements: lowered straight to [Fur.h] from the spec table ----
+   A JSX element's attributes are known at compile time, so it becomes [Fur.h tag [attrs] children]
+   with each attribute coerced for its kind (int -> decimal, bool -> present-or-absent, event ->
+   [Fur.on]) in the spec's canonical order, the data-/aria-/scope/spread tail last — the vnode
+   [Fur_html] would build, with no per-element function, no 50-way option match per render, and none
+   of its bytes in a client bundle. An attribute the element doesn't take is a compile error naming
+   the element and what it does take. *)
+(* edit distance, for "did you mean" on a mistyped attribute *)
+let distance a b =
+  let la = String.length a and lb = String.length b in
+  let d = Array.init (la + 1) (fun i -> Array.init (lb + 1) (fun j -> if i = 0 then j else if j = 0 then i else 0)) in
+  for i = 1 to la do
+    for j = 1 to lb do
+      let c = if Char.lowercase_ascii a.[i - 1] = Char.lowercase_ascii b.[j - 1] then 0 else 1 in
+      d.(i).(j) <- min (min (d.(i - 1).(j) + 1) (d.(i).(j - 1) + 1)) (d.(i - 1).(j - 1) + c)
+    done
+  done;
+  d.(la).(lb)
+
+let lower_element ~loc tag ~key ~labeled ~tail ~children =
+  let open Ast_builder.Default in
+  let spec =
+    match Fur_html_spec.find tag with
+    | Some s -> s
+    | None ->
+      Location.raise_errorf ~loc "<%s> is not an HTML element fennec knows. For a component, use its module (<My_widget />); for a custom element, call Fur.h %S [ ... ] [ ... ] directly." tag tag
+  in
+  let accepted = Fur_html_spec.attrs spec in
+  List.iter
+    (fun (label, (arg : expression)) ->
+      let name = match label with Labelled n | Optional n -> n | Nolabel -> "" in
+      if not (List.exists (fun (a : Fur_html_spec.attr) -> a.label = name) accepted) then begin
+        let near =
+          List.filter_map (fun (a : Fur_html_spec.attr) -> let d = distance name a.label in if d <= 2 then Some (d, a.label) else None) accepted
+          |> List.sort compare
+        in
+        let hint = match near with (_, l) :: _ -> Printf.sprintf " Did you mean %s?" l | [] -> "" in
+        Location.raise_errorf ~loc:arg.pexp_loc "<%s> has no attribute %s.%s Its own: %s (plus the global ones, the on* events, data_*/aria_* and attrs=)." tag name hint
+          (match spec.own with [] -> "none" | own -> String.concat ", " (List.map (fun (a : Fur_html_spec.attr) -> a.label) own))
+      end)
+    labeled;
+  (* cons each given attribute onto the tail, right to left, so the list reads in spec order *)
+  let attrs_e =
+    List.fold_right
+      (fun (a : Fur_html_spec.attr) tl ->
+        let given = List.find_opt (fun (l, _) -> (match l with Labelled n | Optional n -> n | Nolabel -> "") = a.label) labeled in
+        let name = estring ~loc a.name in
+        match given with
+        | None -> tl
+        | Some (label, v) -> (
+          let value x = match a.kind with
+            | Fur_html_spec.Str -> [%expr Fur.attr [%e name] [%e x]]
+            | Int -> [%expr Fur.attr [%e name] (string_of_int [%e x])]
+            | Event -> [%expr Fur.on [%e name] [%e x]]
+            | Bool -> [%expr Fur.attr [%e name] [%e name]]
+          in
+          match (label, a.kind) with
+          | Optional _, Fur_html_spec.Bool -> [%expr match [%e v] with Some true -> [%e value v] :: [%e tl] | _ -> [%e tl]]
+          | Optional _, _ -> [%expr match [%e v] with Some __fur_v -> [%e value [%expr __fur_v]] :: [%e tl] | None -> [%e tl]]
+          | _, Fur_html_spec.Bool -> (
+            match v.pexp_desc with
+            | Pexp_construct ({ txt = Lident "true"; _ }, None) -> [%expr [%e value v] :: [%e tl]]
+            | Pexp_construct ({ txt = Lident "false"; _ }, None) -> tl
+            | _ -> [%expr if [%e v] then [%e value v] :: [%e tl] else [%e tl]])
+          | _ -> [%expr [%e value v] :: [%e tl]]))
+      accepted tail
+  in
+  let children = if spec.void then [%expr []] else children in
+  match key with
+  | Some k -> [%expr Fur.h ~key:[%e k] [%e estring ~loc spec.tag] [%e attrs_e] [%e children]]
+  | None -> [%expr Fur.h [%e estring ~loc spec.tag] [%e attrs_e] [%e children]]
+
 let expand ~loc e =
   let open Ast_builder.Default in
   match e.pexp_desc with
@@ -60,8 +132,7 @@ let expand ~loc e =
     List.iter (fun (label, arg) -> match label with
       | (Labelled "children" | Optional "children") -> children := Some arg
       | (Labelled "key" | Optional "key") ->
-        let k = [%expr Fur.skey [%e arg]] in           (* auto-coerce int/string keys *)
-        if is_comp then key := Some k else labeled := (Labelled "key", k) :: !labeled
+        key := Some [%expr Fur.skey [%e arg]]         (* auto-coerce int/string keys *)
       (* attr-list SPREAD: [attrs=(expr)] on a plain element merges an [attr list] (e.g.
          [Form.input_attrs Fields.x] — codec-driven HTML5 attrs) into the element's attributes, like
          React's [{...spread}]. Last-wins is the DOM's own attribute semantics; we append AFTER the
@@ -100,8 +171,7 @@ let expand ~loc e =
        let attrs_e =
          List.fold_left (fun acc s -> [%expr [%e acc] @ [%e s]]) (elist ~loc (List.rev !extra)) (List.rev !spread)
        in
-       pexp_apply ~loc (evar ~loc ("Fur_html." ^ tag))
-         (List.rev !labeled @ [ (Labelled "attrs", attrs_e); (Nolabel, children_e) ])
+       lower_element ~loc tag ~key:!key ~labeled:(List.rev !labeled) ~tail:attrs_e ~children:children_e
      | _ -> e)
   | _ -> [%expr ()]
 

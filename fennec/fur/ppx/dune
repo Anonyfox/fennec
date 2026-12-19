@@ -1,4 +1,4 @@
-; The mlx -> Fur ppx: JSX -> Fur_html/Fur.comp, <script setup>, event/each/key sugar,
+; The mlx -> Fur ppx: JSX -> Fur.h (lowered from the fur_html_spec table)/Fur.comp, <script setup>, event/each/key sugar,
 ; auto-node for `(expr)` value children, frag-inference for list children, and the `!s`
 ; signal-read sugar (.mlx-only; on plain .ml `!` stays OCaml deref).
 ; Also registers the inline test rules (let%test / let%test_unit) from fennec-hunt.ppx.rules,
@@ -12,7 +12,7 @@
  ; its inline-test rules generate Fennec_hunt_unit calls: every .mlx library gets the runtime without
  ; listing it (fur's core already links it into client bundles; test bodies are stripped there)
  (ppx_runtime_libraries fennec-hunt.unit)
- (libraries ppxlib fennec-hunt.ppx.rules fennec.pulse.sift.ppx.rules)
+ (libraries ppxlib fennec-hunt.ppx.rules fennec.pulse.sift.ppx.rules fennec.fur.html_spec)
  (preprocess
   (pps ppxlib.metaquot))
  (flags

@@ -1,4 +1,12 @@
-; Generated typed HTML elements (per-element labeled attrs + value types).
+; Typed HTML elements (per-element labeled attrs + value types) for hand-written .ml, GENERATED from
+; spec/fur_html_spec.ml (the same table the fur ppx lowers .mlx JSX from).
+
+(rule
+ (target fur_html.ml)
+ (action
+  (with-stdout-to
+   %{target}
+   (run gen/gen.exe))))
 
 (library
  (name fennec_fur_html)
