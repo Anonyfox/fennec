@@ -1,1 +1,1 @@
-let () = Fennec_hunt.Run.main_cli ()
+let () = exit (Fennec_hunt.Http.run ())
