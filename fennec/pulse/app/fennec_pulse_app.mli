@@ -84,8 +84,24 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     Identity differs by design between the two sides: the LIVE cursor uses the connection's real
     [user_id]; the SSR seed runs as [~user_id:None] (anonymous), so a userId-scoped row is never embedded
     in the cacheable first-paint HTML — personalized/authed data fills in client-side once the socket
-    authenticates. A non-personalized [~where] (ignoring [~user_id]) behaves identically on both sides. *)
-val publish : ?where:(user_id:string option -> Bson.t list -> Filter.t list) -> 'a Def.t -> unit
+    authenticates. A non-personalized [~where] (ignoring [~user_id]) behaves identically on both sides.
+
+    A publication is a WINDOW when it needs to be — Meteor's [find(q, {sort, limit})]: [?sort] orders
+    it and [?limit params] caps it (the subscription's params choose the size, so "load older" is a
+    re-subscribe with a bigger number — pagination by subscription). [?name] (default: the collection's
+    name) lets one collection have several publications, e.g. ["rooms"] and ["rooms.mine"].
+
+    {[ Pulse.publish Message.collection ~name:"room.messages"
+         ~where:(fun ~user_id:_ -> function Bson.String r :: _ -> [%q room = r] | _ -> [%q room = ""])
+         ~sort:[%sort at desc]
+         ~limit:(function [ _; Bson.Int n ] -> min n 500 | _ -> 50) ]} *)
+val publish :
+  ?name:string ->
+  ?where:(user_id:string option -> Bson.t list -> Filter.t list) ->
+  ?sort:Sort.t ->
+  ?limit:(Bson.t list -> int) ->
+  'a Def.t ->
+  unit
 
 (** Register a typed method handler — the single client write path. The handler shares the method's
     declarations with the client stub, so a renamed field/method is a compile error in every file. *)

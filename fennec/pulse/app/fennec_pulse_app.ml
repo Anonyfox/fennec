@@ -63,14 +63,18 @@ let remove def ~where = T.remove (collection def) ~where
    embedded in the cacheable first-paint HTML — personalized data fills in client-side once the socket
    authenticates. (For a non-personalized [~where] the two are identical, so ordinary publications are
    unchanged and SSR-populated as before.) *)
-let publish ?(where = fun ~user_id:_ _ -> []) (def : 'a Def.t) =
-  let name = Def.name def in
+let publish ?name ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t) =
+  let coll = Def.name def in
+  let name = Option.value name ~default:coll in
   let h = collection def in
+  let limit_of params = Option.map (fun f -> f params) limit in
   R.publish name (fun (pub : R.publication) ->
-      R.Cursor (T.cursor h ~where:(where ~user_id:pub.user_id pub.params) ()));
+      R.Cursor (T.cursor h ~where:(where ~user_id:pub.user_id pub.params) ?sort ?limit:(limit_of pub.params) ()));
+  (* the SSR seed: the same window, grouped under the COLLECTION it fills *)
   Ddp_client.publish ~name (fun params ->
       let selector = Filter.to_bson (Filter.all (where ~user_id:None params)) in
-      [ (name, R.Collection.fetch (R.Collection.find ~selector (T.collection h) ())) ])
+      let sort = Option.map Sort.to_bson sort in
+      [ (coll, R.Collection.fetch (R.Collection.find ~selector ?sort ?limit:(limit_of params) (T.collection h) ())) ])
 
 (* register a typed method handler (the one client write path) *)
 let method_ m handler = R.handle m handler

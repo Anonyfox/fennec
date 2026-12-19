@@ -56,4 +56,24 @@ let () =
   check "model find_one: no match is None" (Coll_writer.find_one collection [ Filter.raw (Bson.doc [ ("status", Bson.str "gone") ]) ] = None);
   check "model all: ordered + windowed" (names (Coll_writer.all collection ~sort:by_name_desc ~skip:2 ()) = [ "x" ]);
 
+  (* a WINDOWED publication — Meteor's find(q, {sort, limit}), the size chosen by the subscription's
+     params: the subscriber gets the window, and a newer row pushes the oldest out of it *)
+  Pulse.publish collection ~name:"widgets.newest" ~sort:by_name_desc
+    ~limit:(function [ Bson.Int n ] -> n | _ -> 1)
+    ~where:(fun ~user_id:_ _ -> is_new);
+  let window : (string, string) Hashtbl.t = Hashtbl.create 4 in
+  let name_of fields = match List.assoc_opt "name" fields with Some (Bson.String s) -> s | _ -> "?" in
+  let _h =
+    Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.Int 2 ] ~on:(function
+      | Fennec_pulse.Reactive.Added { id; fields; _ } -> Hashtbl.replace window id (name_of fields)
+      | Fennec_pulse.Reactive.Removed { id; _ } -> Hashtbl.remove window id
+      | Fennec_pulse.Reactive.Changed _ -> ())
+  in
+  let shown () = List.sort compare (Hashtbl.fold (fun _ n acc -> n :: acc) window []) in
+  check "a windowed publication delivers its sorted window (2 newest by name)" (shown () = [ "x"; "z" ]);
+  ignore (Pulse.create collection { id = ""; name = "zz"; status = "new" });
+  check "a row entering the window pushes the last one out" (shown () = [ "z"; "zz" ]);
+  check "publish ?name: one collection, several publications"
+    (List.mem "widgets.newest" (Pulse.R.publications ()));
+
   Printf.printf "all facade data-verb tests passed\n%!"
