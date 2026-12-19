@@ -21,6 +21,28 @@ let between src d =
   else
     let j = find src c (i + String.length o) in
     if j < 0 then None else Some (String.sub src (i + String.length o) (j - (i + String.length o)))
+(* Delimiters in attribute values and functional pseudo-classes are part of
+   their selector. Only top-level commas separate subjects. *)
+let selector_bounds selectors =
+  let n = String.length selectors in
+  let rec scan start pseudo depth quote i acc =
+    let finish stop =
+      let subject = String.sub selectors start (stop - start) in
+      subject, Option.map (fun p -> p - start) pseudo
+    in
+    if i = n then List.rev (finish n :: acc)
+    else match selectors.[i], quote with
+      | '\\', _ -> scan start pseudo depth quote (min n (i + 2)) acc
+      | c, Some q -> scan start pseudo depth (if c = q then None else quote) (i+1) acc
+      | ('"' | '\'') as c, None -> scan start pseudo depth (Some c) (i+1) acc
+      | ('[' | '('), None -> scan start pseudo (depth+1) None (i+1) acc
+      | (']' | ')'), None -> scan start pseudo (max 0 (depth-1)) None (i+1) acc
+      | ',', None when depth = 0 -> scan (i+1) None 0 None (i+1) (finish i :: acc)
+      | ':', None when depth = 0 && pseudo = None && i+1 < n && selectors.[i+1] = ':' ->
+          scan start (Some i) depth None (i+2) acc
+      | _ -> scan start pseudo depth quote (i+1) acc
+  in scan 0 None 0 None 0 []
+
 (* suffix every selector with [data-fur="<scope>"] so a component's rules only hit its
    own elements. Flat rules only (no scss nesting) — matches the inline-styles contract. *)
 let scope_css scope css =
@@ -34,8 +56,13 @@ let scope_css scope css =
            else
              let decls = String.trim (String.sub rule (k + 1) (String.length rule - k - 1)) in
              let sels =
-               String.split_on_char ',' sel
-               |> List.map (fun s -> String.trim s ^ Printf.sprintf "[data-fur=\"%s\"]" scope)
+               selector_bounds sel
+               |> List.map (fun (selector, pseudo) ->
+                    let stamp = Printf.sprintf "[data-fur=\"%s\"]" scope in
+                    match pseudo with
+                    | None -> String.trim selector ^ stamp
+                    | Some i -> String.trim (String.sub selector 0 i ^ stamp ^
+                          String.sub selector i (String.length selector - i)))
                |> String.concat ", "
              in
              Some (Printf.sprintf "%s { %s }" sels decls))
@@ -70,8 +97,8 @@ let inline_rules scope css =
            let decls = String.trim (String.sub rule (k + 1) (String.length rule - k - 1)) in
            if String.trim sel = "" || decls = "" then []
            else
-             String.split_on_char ',' sel
-             |> List.filter_map (fun s ->
+             selector_bounds sel
+             |> List.filter_map (fun (s, _) ->
                     match simple_key s with Some key -> Some (scope, key, decls) | None -> None))
 
 (* replace [var(<name>)] / [var(<name>, fallback)] with [value] ([name] keeps its leading [--]). Email
@@ -168,3 +195,14 @@ let run ~out ~tokens_sheet ~dirs =
            \   then [Fur_email.to_email] needs nothing per render. Complex selectors live in [css] only. *)\n\
             let inline = [\n%s\n]\n"
            css inline))
+
+(* ──── tests ──── *)
+
+(* the scope stamp lands BEFORE a pseudo-element (Chrome ignores [::after[data-fur]]) and commas
+   inside an attribute value or a functional pseudo-class never split a selector *)
+let%test "scope_css: stamp before ::pseudo-element; nested commas stay in their selector" =
+  scope_css "x" "details[open] > summary::after, :is(.a, .b)[title='::'] { color:red }"
+  = "details[open] > summary[data-fur=\"x\"]::after, :is(.a, .b)[title='::'][data-fur=\"x\"] { color:red }"
+
+let%test "inline_rules: a complex :is() subject is skipped, a plain class is inlined" =
+  inline_rules "x" ":is(.a,.b,.c), .plain { color:red }" = [ ("x", "plain", "color:red") ]

@@ -11,4 +11,8 @@
 (library
  (name fennec_fur_tools)
  (modules route_gen_lib style_extract_lib)
- (libraries unix))
+ (libraries unix fennec-hunt.unit)
+ (inline_tests
+  (backend fennec-hunt.runner))
+ (preprocess
+  (pps fennec-hunt.ppx)))
