@@ -814,7 +814,7 @@ let ( -= ) s n = update s (fun x -> x - n)
 (* ---- Islands: partial hydration for server-rendered pages. A page of a STATIC app (its document
    loads no app bundle) is plain HTML; only the islands on it hydrate — each on its own, from its own
    props. An island is a component that declares itself ([let island = Island.v __FILE__ codec view]);
-   a page embeds it with [Island.render]. The server emits a <fennec-island> marker carrying the
+   a page embeds it as [<Oracle.island deck=(d) />] (the ppx lowers that to [Island.render]). The server emits a <fennec-island> marker carrying the
    name + the props JSON (through the props model's own Sift codec — wire shape = model shape) around
    the SSR'd view, and notes that this render used an island; the islands bundle (generated from
    every island in web/components) hydrates each marker in place. A page with no island ships no JS. *)

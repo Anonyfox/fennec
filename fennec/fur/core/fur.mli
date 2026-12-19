@@ -669,7 +669,12 @@ val not_found : unit -> unit
       let make () = …
       let island = Island.plain __FILE__ make
 
-      (* any page *)
+      (* any page: the attributes ARE the props record (a missing/unknown field is a compile error) *)
+      <Oracle.island deck=(deck) />
+      <Blend_builder.island />                 (* a plain island *)
+      <Echo.island props=(v) />                (* a whole, non-record props value *)
+
+      (* the same, spelled out — what the ppx lowers the element to *)
       {Island.render Oracle.island { deck }}
 
       (* the static app's document: no app bundle; the islands bundle only when the page used one *)

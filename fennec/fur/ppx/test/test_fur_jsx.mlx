@@ -170,4 +170,31 @@ let%test "lowered events and keys build the same vnode as Fur_html (rendered: ha
   same (fun () -> <button key="k" onClick=(fun () -> ()) type_="button">"b"</button>)
     (fun () -> Fur_html.button ~key:"k" ~onClick:(fun () -> ()) ~type_:"button" [ Fur.text "b" ])
 
+(* ---- 6. islands: <M.island … /> is Island.render with the attributes as the props record ---- *)
+
+module Greeter = struct
+  type t = { who : string; times : int } [@@deriving model]
+  let greet (p : t) () () = Fur.h "b" [] [ Fur.text ("hi " ^ p.who ^ " x" ^ string_of_int p.times) ]
+  let island = Island.v "web/components/greeter.mlx" codec greet
+end
+
+module Ping = struct
+  let island = Island.plain "web/components/ping.mlx" (fun () () -> Fur.h "i" [] [ Fur.text "ping" ])
+end
+
+module Echo = struct
+  let island = Island.v "web/components/echo.mlx" Sift.string (fun s () () -> Fur.h "u" [] [ Fur.text s ])
+end
+
+let%test "<M.island field=… /> = Island.render M.island M.{ field = … } (attributes are the props record)" =
+  same (fun () -> <div><Greeter.island times=2 who="ada" /></div>)
+    (fun () -> Fur.h "div" [] [ Island.render Greeter.island { Greeter.who = "ada"; times = 2 } ])
+  && has (html (fun () -> <Greeter.island who="ada" times=2 />)) "hi ada x2"
+
+let%test "<M.island /> with no attributes is a plain island (props ())" =
+  same (fun () -> <Ping.island />) (fun () -> Island.render Ping.island ())
+
+let%test "<M.island props=(v) /> passes a whole non-record props value" =
+  same (fun () -> <Echo.island props=("whole") />) (fun () -> Island.render Echo.island "whole")
+
 let () = exit (Fennec_hunt_unit.run ())

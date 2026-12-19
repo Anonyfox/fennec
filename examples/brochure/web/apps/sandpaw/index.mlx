@@ -33,6 +33,6 @@ let view =
   <main class="page">
     <Hero />
     <Roast_grid />
-    {Island.render Blend_builder.island ()}
+    <Blend_builder.island />
     <Visit_block />
   </main>

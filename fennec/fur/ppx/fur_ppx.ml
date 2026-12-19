@@ -123,9 +123,41 @@ let lower_element ~loc tag ~key ~labeled ~tail ~children =
   | Some k -> [%expr Fur.h ~key:[%e k] [%e estring ~loc spec.tag] [%e attrs_e] [%e children]]
   | None -> [%expr Fur.h [%e estring ~loc spec.tag] [%e attrs_e] [%e children]]
 
+(* ---- islands: <M.island … /> ----
+   A component that declared itself an island ([let island = Island.v __FILE__ codec make]) is embedded
+   like any element: [<Oracle.island deck=(d) />] is [Fur.Island.render Oracle.island Oracle.{ deck = d }]
+   — the attributes ARE the props record, so a missing or unknown field is OCaml's own record error.
+   [props=(v)] passes a whole props value (a non-record codec); no attributes means [()] (Island.plain). *)
+let lower_island ~loc modpath args =
+  let open Ast_builder.Default in
+  let fields =
+    List.filter_map
+      (fun (label, (arg : expression)) ->
+        match label with
+        | Labelled "children" | Optional "children" -> (
+          match arg.pexp_desc with
+          | Pexp_construct ({ txt = Lident "[]"; _ }, None) -> None
+          | _ -> Location.raise_errorf ~loc:arg.pexp_loc "an island takes no children: pass what it shows as props")
+        | Labelled n -> Some (n, arg)
+        | Optional n -> Location.raise_errorf ~loc:arg.pexp_loc "island props are a record: ?%s cannot be optional here (make the field an option and pass it)" n
+        | Nolabel -> None)
+      args
+  in
+  let island = pexp_ident ~loc { txt = Ldot (modpath, "island"); loc } in
+  let props =
+    match fields with
+    | [] -> [%expr ()]
+    | [ ("props", v) ] -> v
+    | fs when List.mem_assoc "props" fs ->
+      Location.raise_errorf ~loc "props=(…) passes the whole props value; it cannot be combined with field attributes"
+    | fs -> pexp_record ~loc (List.map (fun (n, v) -> ({ txt = Ldot (modpath, n); loc }, v)) fs) None
+  in
+  [%expr Fur.Island.render [%e island] [%e props]]
+
 let expand ~loc e =
   let open Ast_builder.Default in
   match e.pexp_desc with
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Ldot (modpath, "island"); _ }; _ }, args) -> lower_island ~loc modpath args
   | Pexp_apply (f, args) ->
     let is_comp = (match f.pexp_desc with Pexp_ident { txt = Ldot (_, "createElement"); _ } -> true | _ -> false) in
     let children = ref None and labeled = ref [] and extra = ref [] and key = ref None and spread = ref [] in
