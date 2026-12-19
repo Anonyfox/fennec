@@ -132,23 +132,19 @@ let run_chain (chain : string list) : run =
      | Dynlink.Error e -> Printf.eprintf "dynlink error (framework): %s\n%!" (Dynlink.error_message e); code := load_failed_exit
      | e -> Printf.eprintf "exception loading framework chain: %s\n%!" (Printexc.to_string e); code := load_failed_exit);
     let td1 = now_us () in
-    let tr1 =
-      if !code = 0 then (
-        (match test with
-         | Some p -> (
-           try load_one p
-           with
-           (* the test .cmo not loading is also a load problem ⇒ fall back cold, not a red test *)
-           | Dynlink.Error e -> Printf.eprintf "dynlink error (test): %s\n%!" (Dynlink.error_message e); code := load_failed_exit
-           (* the test LOADED but raised while running ⇒ a genuine test error (4), reported as failed *)
-           | e -> Printf.eprintf "exception running test: %s\n%!" (Printexc.to_string e); code := 4)
-         | None -> ());
-        now_us ())
-      else td1
-    in
-    (* emit the timing sentinel last, so the parent strips exactly this trailing line *)
-    Printf.printf "%sdynlink_us=%.0f run_us=%.0f\n%!" timing_prefix (td1 -. td0) (tr1 -. td1);
-    (try Unix.close Unix.stdout with _ -> ());
+    (* Dune's inline runner calls exit from its initializer. Record the split
+       for both that path and runners which return normally. *)
+    at_exit (fun () ->
+      Printf.printf "%sdynlink_us=%.0f run_us=%.0f\n%!" timing_prefix
+        (td1 -. td0) (now_us () -. td1));
+    if !code = 0 then Option.iter (fun p ->
+      try load_one p with
+      | Dynlink.Error e ->
+          Printf.eprintf "dynlink error (test): %s\n%!" (Dynlink.error_message e);
+          code := load_failed_exit
+      | e ->
+          Printf.eprintf "exception running test: %s\n%!" (Printexc.to_string e);
+          code := 4) test;
     exit !code
   | pid ->
     Unix.close w_out;

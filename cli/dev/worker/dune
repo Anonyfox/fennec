@@ -19,6 +19,10 @@
  (link_flags (-linkall))
  (libraries
   unix
+  ; preloaded so an app that links the stdlib-distributed [str] stays on the warm path: the
+  ; worker declines (runs cold) on ANY non-local lib it did not preload — the general fix is to
+  ; dynlink external archives too (docs/internal/PLAN-2026-12.md, P1.1)
+  str
   dynlink
   fennec
   fennec-paw
@@ -51,3 +55,9 @@
   fennec.pulse.method
   fennec.pulse.sift
   fennec.pulse.sift.mongo))
+
+; Downstream dev loops resolve the worker beside the installed CLI.
+(install
+ (package fennec-cli)
+ (section bin)
+ (files fennec_test_worker.bc))

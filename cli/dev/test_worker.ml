@@ -94,11 +94,11 @@ type t = {
 let pid t = t.pid
 
 (* ── locating the worker binary ──────────────────────────────────────────────────────────────────
-   dev-only + NOT installed (it is a 26 MB bytecode image), so resolve it without assuming an install:
+   Resolve the development worker in order:
      1. $FENNEC_TEST_WORKER (explicit override / tests),
      2. <build-context>/cli/dev/worker/fennec_test_worker.bc — the fennec repo dogfood, in the active
         per-profile build dir (so it matches, CRC-wise, the app .cma's the watch builds there),
-     3. next to the running fennec exe (if a build ever colocates it).
+     3. next to the running fennec exe for installed CLI users.
    None of these existing ⇒ no warm path; the caller stays on the cold path. *)
 let candidate_paths ~root =
   let by_env = match Sys.getenv_opt "FENNEC_TEST_WORKER" with Some p when p <> "" -> [ p ] | _ -> [] in

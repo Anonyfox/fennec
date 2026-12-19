@@ -216,7 +216,9 @@ let derive ?(build_prefix = default_build_prefix) ~describe ~watch_roots ~preloa
             l.requires;
           Hashtbl.remove visiting l.uid;
           Hashtbl.replace done_ l.uid ();
-          if under_watched ~build_prefix ~watch_roots l then ordered := l :: !ordered
+          if under_watched ~build_prefix ~watch_roots l
+             || (watch_roots = [] && l.local && not (Hashtbl.mem preloaded_set l.name))
+          then ordered := l :: !ordered
           else if l.local && not (Hashtbl.mem preloaded_set l.name) && !err = None then
             (* a PROJECT-LOCAL framework lib the worker did not link — pre-emptively refuse. (opam libs
                are not checked here: they ride into the worker transitively with the project framework
@@ -309,6 +311,13 @@ let%test "chain: local app libs in dep order, framework skipped, test cmo last" 
 let%test "chain: .cma path is <rel source_dir>/<name>.cma" =
   match derive ~describe:fixture ~watch_roots ~preloaded ~test_libs:[ "site_store" ] ~target:test_target () with
   | Ok t -> t.cmas = [ "examples/site/web/store/site_store.cma" ]
+  | Error _ -> false
+
+let%test "a root application loads its local libraries and reuses the worker framework" =
+  match derive ~describe:fixture ~watch_roots:[] ~preloaded
+      ~test_libs:["site_components"] ~target:test_target () with
+  | Ok chain -> List.mem "examples/site/web/components/site_components.cma" chain.cmas
+                && not (List.exists (fun path -> Filename.basename path = "fennec.fur.cma") chain.cmas)
   | Error _ -> false
 
 let%test "fallback: a framework dep the worker did NOT preload is refused" =

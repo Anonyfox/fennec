@@ -132,7 +132,8 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
      Best-effort + repo-only: downstream uses the prebuilt fennec-cli worker, and a mismatch there just
      falls back to cold via the worker's load-failed sentinel. (Same default as Dune_watch's profile.) *)
   let dev_profile = Build_dir.profile () in
-  (try ignore (Sys.command (Printf.sprintf "dune build --profile %s cli/dev/worker/fennec_test_worker.bc >/dev/null 2>&1" dev_profile)) with _ -> ());
+  if Sys.file_exists "cli/dev/worker/fennec_test_worker.ml" then
+    ignore (Sys.command (Printf.sprintf "dune build --profile %s cli/dev/worker/fennec_test_worker.bc >/dev/null 2>&1" (Filename.quote dev_profile)));
   mark "worker-build";
   start_test_worker ();
   mark "worker-spawn";
@@ -313,7 +314,8 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
      looks like "<path> changed"; we test path membership in a watch_root.) *)
   let trigger_under_watch_root trg =
     let path = match String.index_opt trg ' ' with Some i -> String.sub trg 0 i | None -> trg in
-    List.exists (fun root -> path = root || (String.length path > String.length root && String.sub path 0 (String.length root + 1) = root ^ "/")) watch_roots
+    (watch_roots = [] && Filename.is_relative path && not (String.starts_with ~prefix:"../" path))
+    || List.exists (fun root -> path = root || (String.length path > String.length root && String.sub path 0 (String.length root + 1) = root ^ "/")) watch_roots
   in
   let framework_changed triggers =
     (* only meaningful while a worker is up; and ignore the test targets themselves *)
