@@ -581,6 +581,30 @@ let%test "login_with_token refreshes a valid token" =
       | Ok (u', fresh) -> u'.id = u.id && Result.is_ok (verify_token a fresh)
       | Error _ -> false))
 
+(* the multi-tab case: tabs share ONE stored token and resume concurrently. The first resume rotates it;
+   a sibling's resume with the same (now rotated-away) token must still succeed inside the grace window
+   — an instant revoke logged every other tab out. The old row's deadline shrinks to the window and a
+   second resume never extends it. *)
+let%test "resume rotation keeps the presented token alive for the grace window (multi-tab)" =
+  let a = test_accounts () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u -> (
+    match login_with_password a (By_username "ada") ~password:"pw" with
+    | Error _ -> false
+    | Ok (_, shared) -> (
+      let old_deadline () =
+        match list_sessions a u.id with
+        | Ok rows -> List.fold_left (fun m (r : session_info) -> Float.min m r.expires_at) infinity rows
+        | Error _ -> nan
+      in
+      match (login_with_token a shared, login_with_token a shared) with
+      | Ok (_, t1), Ok (_, t2) ->
+        let horizon = Unix.gettimeofday () +. resume_grace +. 1. in
+        t1 <> t2 && Result.is_ok (verify_token a t1) && Result.is_ok (verify_token a t2)
+        && old_deadline () <= horizon
+      | _ -> false))
+
 let%test "login_with_token observes auth epoch revocation even on the zero-read cookie path" =
   let store = memory_store () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request:false () in

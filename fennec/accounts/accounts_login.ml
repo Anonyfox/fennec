@@ -436,14 +436,32 @@ let login_with_passkey_assertion t ?identity_store ?current_user_id ?allow_signu
     (login_with_passkey_assertion_completion t ?identity_store ?current_user_id ?allow_signup
        ?link_verified_email ?now assertion)
 
+(* How long a rotated-away resume token keeps working. The tabs of one browser share ONE stored token
+   and resume CONCURRENTLY (every page load, every reconnect): with an instant revoke, the first tab's
+   rotation turned each sibling's resume into "Invalid login token" — open two tabs, one is logged
+   out. Within the window a sibling's resume still succeeds (minting its own successor); after it the
+   old token is dead, so a leaked token's reuse window stays tiny. *)
+let resume_grace = 60.
+
+(* rotate [s]'s row away: shrink its expiry to the grace window (never extend it — a sibling resuming
+   inside the window leaves the original deadline). [record] is an insert, so revoke-then-record. *)
+let retire_after_grace t (s : session) token =
+  let hashed = sha256_hex token in
+  let now = now () in
+  match t.store.tokens.find_live ~sid:s.sid ~hashed ~now with
+  | Ok (Some info) when info.expires_at > now +. resume_grace ->
+    ignore (t.store.tokens.revoke ~sid:s.sid);
+    ignore (t.store.tokens.record { info with expires_at = now +. resume_grace } ~hashed)
+  | _ -> ()
+
 let login_with_token t token =
   match verify_session t token with
   | Error _ as e -> e
   | Ok s -> (
     (* The presented resume token must still have a live row (gate revocation/early-expiry), then we
-       mint + record the replacement and ROTATE: drop the old [sid] row so the active-sessions list
-       stays one-per-chain and the old resume token cannot be reused. Record-before-revoke = fail-open
-       on a crash (the user stays logged in via the new token rather than losing both). *)
+       mint + record the replacement and ROTATE: the old [sid] row is retired after {!resume_grace}
+       (the active-sessions list is one-per-chain again once it lapses). Record-before-retire =
+       fail-open on a crash (the user stays logged in via the new token rather than losing both). *)
     match Result.bind (token_live t s token) (fun () -> t.store.users.find_user_by_id s.uid) with
     | Error _ as e -> e
     | Ok None -> Error User_not_found
@@ -451,7 +469,7 @@ let login_with_token t token =
     | Ok (Some u) -> (
       match finish_login t ~strategy:"resume" u with
       | Ok _ as ok ->
-        ignore (t.store.tokens.revoke ~sid:s.sid);
+        retire_after_grace t s token;
         ok
       | Error _ as e -> e))
 
