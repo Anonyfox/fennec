@@ -10,7 +10,9 @@
  (targets (dir webroot))
  (deps
   (source_tree public)
-  (glob_files_rec _client/apps/run/served/*))
+  ; whole directory targets, not globs inside them: a glob into another rule's directory target goes
+  ; stale under `dune --watch` (fennec dev served the previous bundle after every client edit)
+  _client/apps/run/served)
  (action
   (run %{bin:fennec} build -o webroot --public public --public _client/apps/run/served)))
 

@@ -52,12 +52,15 @@ let root_dune =
 
 ; assemble the served web root: the shared public/ tree (favicons, images) + the staged app + handler
 ; bundles. Both served trees are always merged, so a standalone handler-page's bundle appears with no edit.
+; The served trees are DIRECTORY targets: depend on each WHOLE (a path), never on a glob inside one —
+; under `dune --watch` (fennec dev) a glob into another rule's directory target is not re-evaluated
+; when that directory is rebuilt, so the web root kept serving the previous bundle after every edit.
 (rule
  (targets (dir webroot))
  (deps
   (source_tree public)
-  (glob_files_rec _client/apps/run/served/*)
-  (glob_files_rec _client/handlers/run/served/*))
+  _client/apps/run/served
+  _client/handlers/run/served)
  (action
   (run %{bin:fennec} build -o webroot --public public
    --public _client/apps/run/served --public _client/handlers/run/served)))
