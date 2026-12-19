@@ -29,12 +29,22 @@ let xor_into acc block =
     Bytes.set acc i (Char.chr (Char.code (Bytes.get acc i) lxor Char.code block.[i]))
   done
 
+(* PBKDF2's PRF is HMAC keyed by the password, the SAME key for all 600k rounds. A plain [hmac ~key m]
+   re-derives both key pads every call (4 SHA-256 compressions a round); here the inner/outer states
+   are absorbed ONCE (digestif contexts are immutable values, so each round feeds a copy) and a round
+   costs 2 compressions — the same bytes (pinned by the known-answer test below), half the CPU for
+   every sign-in and sign-up. *)
 let pbkdf2_sha256 ~password ~salt ~iterations =
   if iterations <= 0 then invalid_arg "Fennec.Accounts.Password.password_hasher: iterations must be positive";
-  let u = ref (hmac_sha256 ~key:password (salt ^ int32_be 1)) in
+  let module H = Digestif.SHA256 in
+  let key = if String.length password > 64 then H.(to_raw_string (digest_string password)) else password in
+  let pad c = String.init 64 (fun i -> Char.chr ((if i < String.length key then Char.code key.[i] else 0) lxor c)) in
+  let inner = H.feed_string H.empty (pad 0x36) and outer = H.feed_string H.empty (pad 0x5c) in
+  let mac m = H.(to_raw_string (get (feed_string outer (to_raw_string (get (feed_string inner m)))))) in
+  let u = ref (mac (salt ^ int32_be 1)) in
   let acc = Bytes.of_string !u in
   for _ = 2 to iterations do
-    u := hmac_sha256 ~key:password !u;
+    u := mac !u;
     xor_into acc !u
   done;
   Bytes.unsafe_to_string acc
@@ -262,3 +272,16 @@ let%test "custom policy can disable email and username rejection" =
 let%test "describe_errors is stable and concise" =
   describe_errors [ Too_short 8; Missing_digit ] =
   "Password must be at least 8 characters; Password must contain a digit"
+
+(* PBKDF2-HMAC-SHA256 known answers (first 32-byte block): RFC 7914 §11 (c=1) and the widely published
+   "password"/"salt" vectors (c=2, c=4096) — pins the derivation itself, not just hash/verify symmetry *)
+let%test "pbkdf2_sha256 matches the published test vectors (and plain HMAC for a key over one block)" =
+  let hex s = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq s))) in
+  hex (pbkdf2_sha256 ~password:"passwd" ~salt:"salt" ~iterations:1)
+  = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+  && hex (pbkdf2_sha256 ~password:"password" ~salt:"salt" ~iterations:2)
+     = "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+  && hex (pbkdf2_sha256 ~password:"password" ~salt:"salt" ~iterations:4096)
+     = "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+  && (let long = String.make 100 'k' in
+      pbkdf2_sha256 ~password:long ~salt:"s" ~iterations:1 = hmac_sha256 ~key:long ("s" ^ int32_be 1))
