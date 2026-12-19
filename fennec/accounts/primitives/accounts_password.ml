@@ -49,11 +49,20 @@ let pbkdf2_sha256 ~password ~salt ~iterations =
   done;
   Bytes.unsafe_to_string acc
 
+(* WHERE the key stretch runs. ~230 ms of pure CPU per sign-in / sign-up: run inline on an Eio
+   domain, it stalls every other fiber that domain serves for that long (a sign-in burst = a stalled
+   server). [Fennec.serve] installs a runner that submits it to a worker-domain pool; the default —
+   tests, the operator CLI, any non-Eio caller — runs it inline. Only the stretch moves: the salt is
+   drawn and the result encoded/compared on the caller's domain. *)
+let runner : ((unit -> string) -> string) Atomic.t = Atomic.make (fun f -> f ())
+let set_runner r = Atomic.set runner r
+let stretch ~password ~salt ~iterations = (Atomic.get runner) (fun () -> pbkdf2_sha256 ~password ~salt ~iterations)
+
 let password_hasher ?(iterations = 600_000) () =
   if iterations <= 0 then invalid_arg "Fennec.Accounts.Password.password_hasher: iterations must be positive";
   let hash ~password =
     let salt = secure_random 16 in
-    let derived = pbkdf2_sha256 ~password ~salt ~iterations in
+    let derived = stretch ~password ~salt ~iterations in
     String.concat "$" [ "pbkdf2-sha256"; string_of_int iterations; b64e salt; b64e derived ]
   in
   let verify ~password ~hash =
@@ -61,7 +70,7 @@ let password_hasher ?(iterations = 600_000) () =
     | [ "pbkdf2-sha256"; iter_s; salt_s; derived_s ] -> (
       match (int_of_string_opt iter_s, b64d salt_s, b64d derived_s) with
       | Some iterations, Some salt, Some expected when iterations > 0 ->
-        constant_eq expected (pbkdf2_sha256 ~password ~salt ~iterations)
+        constant_eq expected (stretch ~password ~salt ~iterations)
       | _ -> false)
     | _ -> false
   in

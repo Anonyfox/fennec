@@ -172,6 +172,47 @@ let console_mode () =
    and the console (no HTTP) so the REPL boots byte-for-byte like the running app — same backend, same
    accounts, same ambient switch. The boot order is load-bearing: the ambient switch is installed before
    accounts so collections open by name; see the per-step notes that lived in [serve]. *)
+(* Password key stretching (~230 ms of pure CPU per sign-in / sign-up) runs on a worker-domain pool,
+   never on a request domain — inline, one sign-in stalls every connection that domain serves; a burst
+   stalls the server. The pool is STARTED BY THE FIRST HASH: an app that never hashes spawns no domain.
+   A switch is domain-bound, so the pool is created by a daemon fiber on the main domain, woken through
+   a promise (domain-safe) by whichever request domain hashes first. [weight:1.0]: each stretch holds a
+   whole worker. *)
+let install_hash_pool ~sw ~domain_mgr =
+  let wanted, want = Eio.Promise.create () in
+  let pool, set_pool = Eio.Promise.create () in
+  Eio.Fiber.fork_daemon ~sw (fun () ->
+      Eio.Promise.await wanted;
+      let domain_count = min 4 (max 1 (Domain.recommended_domain_count () / 2)) in
+      Eio.Promise.resolve set_pool (Eio.Executor_pool.create ~sw ~domain_count domain_mgr);
+      `Stop_daemon);
+  let requested = Atomic.make false in
+  Accounts.Password.set_runner (fun stretch ->
+      if not (Atomic.exchange requested true) then Eio.Promise.resolve want ();
+      (* a caller outside any Eio fiber (a systhread, a library's own thread) cannot await: inline *)
+      try Eio.Executor_pool.submit_exn (Eio.Promise.await pool) ~weight:1.0 stretch with Effect.Unhandled _ -> stretch ());
+  (* the pool dies with [sw]: never leave a runner pointing at it *)
+  Eio.Switch.on_release sw (fun () -> Accounts.Password.set_runner (fun stretch -> stretch ()))
+
+let%test "a password hash runs off the calling domain: its other fibers keep running; outside Eio it runs inline [budget 1500ms: one real 600k stretch]" =
+  let off_domain =
+    Eio_main.run @@ fun env ->
+    Eio.Switch.run @@ fun sw ->
+    install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
+    let clock = Eio.Stdenv.clock env in
+    let ticks = ref 0 in
+    let hashed =
+      Eio.Fiber.first
+        (fun () -> Some ((Accounts.Password.hasher ()).hash ~password:"pw"))
+        (fun () -> while true do incr ticks; Eio.Time.sleep clock 0.01 done; None)
+    in
+    (* inline, the stretch would hold this domain for its whole run — not a single tick in between *)
+    !ticks >= 5 && match hashed with Some hash -> String.starts_with ~prefix:"pbkdf2-sha256$600000$" hash | None -> false
+  in
+  (* the runtime is gone: the runner was reset, so a plain caller hashes inline (no dead pool, no effect) *)
+  let h = Accounts.Password.hasher ~iterations:1000 () in
+  off_domain && h.verify ~password:"pw" ~hash:(h.hash ~password:"pw")
+
 let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* the process CSPRNG, seeded from the OS — before anything (accounts, TLS, an app's own
      [Mirage_crypto_rng.generate]) can ask for randomness; never a userland chore *)
@@ -180,6 +221,7 @@ let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   Accounts.start ?config:accounts ();
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
+  install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
   let net = Eio.Stdenv.net env in
   (* install the ambient Eio switch (app + accounts collections open by name — no [sw] threading) and,
      for a burrow:// URL with an authority, front the embedded engine over the MongoDB wire protocol *)
