@@ -36,12 +36,22 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
+(* the data layer, server side: the live socket, publications, the collections' verbs *)
+module Pulse = Fennec_pulse_app
+
 let main =
   Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
   |> Paw.pipe common
+  |> Paw.use (Pulse.serve_ddp ~path:"/ddp" ())   (* the live socket: publications + methods *)
   |> Paw.app (Fur_ssr.handler ~styles:App_styles.css ~mounts:[ Main_app.Routes.mount ])
 
-let () = Fennec.serve [ main ]
+(* runs once at boot, inside the runtime: publish what clients may subscribe to, seed an empty
+   database. With a collections/note.ml:
+     Pulse.publish Note.collection;
+     if Pulse.all Note.collection = [] then Pulse.seed Note.collection [ … ] *)
+let setup () = ()
+
+let () = Fennec.serve ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ main ]
 |tmpl}
 
 let root_dune =
@@ -87,14 +97,16 @@ let root_dune =
  (modes byte exe)
  (modules server assets)
  (preprocess (pps fennec.fur.ppx))
- (libraries fennec fennec.fur fennec.fur.server main_app app_components app_documents app_styles app_methods app_handlers))
+ (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app main_app app_components app_documents app_styles app_methods
+   app_handlers app_collections))
 
 (executable
  (name console)
  (modes byte)
  (modules console)
  (link_flags (-linkall))
- (libraries fennec fennec.console.engine fennec.fur fennec.fur.server main_app app_components app_documents app_styles app_methods app_handlers))
+ (libraries fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app main_app app_components app_documents
+   app_styles app_methods app_handlers app_collections))
 
 ; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks; without -g a
 ; source map would map to nothing, so none is made.
@@ -124,7 +136,8 @@ let root_dune =
    ; components gain the client capabilities they commonly reach for — call a method, drive a form — so
    ; those are zero-touch too (drop a method, call it from a component, no wiring)
    (library (name app_components_client) (wrapped false)
-    (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods_client)
+    (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods_client fennec.pulse.live.client app_collections
+     fennec.accounts.client)
     (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -149,7 +162,7 @@ let root_dune =
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/web/apps/main/*.mlx))
    (library (name main_app_client)
-    (libraries fennec.fur fennec.fur.html app_components_client app_documents_client)
+    (libraries fennec.fur fennec.fur.html app_components_client app_documents_client fennec.pulse.live.client app_collections)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
@@ -168,7 +181,7 @@ let root_dune =
     (action (run %{bin:fennec} route-gen mirror %{project_root}/web/methods . web/methods))))
   (subdir run
    (library (name app_methods_client) (wrapped false)
-    (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client)
+    (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client app_collections)
     (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -217,7 +230,7 @@ let app_dune =
 (include_subdirs qualified)
 (library
  (name main_app)
- (libraries fennec.fur fennec.fur.html app_components app_documents)
+ (libraries fennec.fur fennec.fur.html app_components app_documents fennec.pulse.live.client app_collections)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))
 (rule
@@ -338,7 +351,8 @@ let components_dune =
  (wrapped false)
  ; fur.form + app_methods let a component drive a form or call a method with no extra wiring; fennec-hunt.unit
  ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -data-client mirror is in the root dune's _client block.
- (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods fennec-hunt.unit)
+ (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods fennec.pulse.live.client app_collections
+  fennec.accounts.client fennec-hunt.unit)
  (inline_tests (backend fennec-hunt.runner))
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))
@@ -397,6 +411,48 @@ let documents_dune =
  (flags (:standard -open Fur)))
 |tmpl}
 
+(* ── collections/ (starts EMPTY — drop a `[@@deriving collection]` record and it's a live model) ── *)
+
+let collections_dune =
+  {tmpl|; collections/ — the app's data, one collection per file. Isomorphic: the SAME lib links into the server
+; AND the browser bundle, so a method writes it and a component reads it live. Starts empty; drop a file
+; (see README.md) and every part of the app can use it — no dune edits. Nested folders fold into this one
+; flat-namespace lib.
+(include_subdirs unqualified)
+(library
+ (name app_collections)
+ (wrapped false)
+ (libraries fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson)
+ (preprocess (pps fennec.fur.ppx)))
+|tmpl}
+
+let collections_readme =
+  {tmpl|# collections/
+
+One collection per file — Meteor's `new Mongo.Collection`, typed. A plain record IS the model:
+
+```ocaml
+(* collections/note.ml *)
+type t = {
+  id : string;
+  text : string;  [@trim] [@non_empty] [@max_len 500]
+  at : float;
+}
+[@@deriving collection ~name:"notes"]
+```
+
+That derives the codec, typed field handles and the collection (with its validator). Then:
+
+- **write** in a method (`web/methods/`): `Note.create { Note.id = ""; text; at = Unix.gettimeofday () }`
+- **publish** in `server.ml`'s `setup`: `Pulse.publish Note.collection` (add `~where` to filter per
+  user or per subscription params)
+- **read live** in a component: `Pulse.connect ~path:"/ddp" ()` once, then
+  `let ready = Pulse.subscribe ~name:"notes" () in let notes = Note.find ~sort:[%sort at desc] () in`
+  and render `!notes` — it updates as the server pushes.
+
+`fennec discover "TASK"` finds the rest (queries `[%q …]`, indexes `[%index …]`, projections).
+|tmpl}
+
 (* ── web/methods (starts EMPTY — drop a typed `let f x = …` and it's a live RPC, auto-registered) ─── *)
 
 let methods_dune =
@@ -408,7 +464,8 @@ let methods_dune =
 (library
  (name app_methods)
  (wrapped false)
- (libraries fennec.fur fennec.pulse.method fennec.pulse.sift)
+ (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client app_collections
+  fennec.accounts)
  (preprocess (pps fennec.fur.ppx -method))
  (flags (:standard -w -a -open Fur)))
 |tmpl}
@@ -526,6 +583,7 @@ drop a file in the right folder and it's live:
 | `web/documents/` | the `<html>` **document shell(s)**; an app picks one in its `main.mlx` (`let template = Default.make`). |
 | `web/handlers/` | standalone `.mlx` **handlers** mounted by hand in `server.ml` — a form (`view` + `submit` over a Sift codec) or an SPA endpoint (`load` + `view`). |
 | `web/methods/` | typed server **methods** the client calls (RPC) — a plain `let add x = …`, no boilerplate. |
+| `collections/` | the app's **data**: one `[@@deriving collection]` record per file, isomorphic (server + browser). Publish it in `server.ml`'s `setup`, write it in a method, read it live in a component — see `collections/README.md`. |
 
 **Every folder above already exists** (handlers + methods start empty) and the `_client` plumbing block at
 the bottom of `dune` is complete — so you **never open it**. Just drop a file and it's live:
@@ -583,6 +641,8 @@ let files ~(name : string) : (string * string) list =
     (* methods + handlers start EMPTY (just the lib dune → the dir exists) — drop a file and it's live;
        the client plumbing for both is always-on in the root dune's _client block, so you never wire it. *)
     ("web/methods/dune", methods_dune);
+    ("collections/dune", collections_dune);
+    ("collections/README.md", collections_readme);
     ("web/handlers/dune", handlers_dune);
     (* the dual-compile plumbing is a phantom-subdir block IN the root dune (see [root_dune]) — no
        _client/ source files; dune materialises the mirrors + bundles under _build/…/_client/ *)
@@ -692,11 +752,20 @@ let%test "the build rules invoke the tools via %{bin:fennec}, not %{project_root
 let%test "methods + handlers are always-on: empty folders scaffolded, mirrors + server links present" =
   let root = find_file "demo" "dune" in
   contains root "(name app_methods_client)" && contains root "(name app_handlers_client)"
-  && contains root "main_app app_components app_documents app_styles app_methods app_handlers"  (* server links them *)
+  && contains root "main_app app_components app_documents app_styles app_methods\n   app_handlers"  (* server links them *)
   && List.mem_assoc "web/methods/dune" (files ~name:"demo")
   && List.mem_assoc "web/handlers/dune" (files ~name:"demo")
   && contains (find_file "demo" "web/methods/dune") "(name app_methods)"
   && contains (find_file "demo" "web/handlers/dune") "(name app_handlers)"
+
+let%test "collections/ is always-on: scaffolded empty, linked by every part that reads data, DDP served" =
+  let root = find_file "demo" "dune" and server = find_file "demo" "server.ml" in
+  contains (find_file "demo" "collections/dune") "(name app_collections)"
+  && List.for_all (fun rel -> contains (find_file "demo" rel) "app_collections")
+       [ "web/methods/dune"; "web/components/dune"; "web/apps/main/dune" ]
+  (* server, console, and the components / app / methods browser mirrors *)
+  && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_collections")) >= 5
+  && contains server "Pulse.serve_ddp" && contains server "~on_start"
 
 (* the dual-compile plumbing is a PHANTOM subdir block in the root dune — no _client/ source files *)
 let%test "the _client plumbing is phantom: no _client/ source file is emitted" =
