@@ -16,6 +16,14 @@
 type 'a t
 
 val v : ?indexes:Index.t list -> string -> 'a Sift.t -> 'a t
+
+(** A declaration with its document type hidden — for walking every declared collection. *)
+type declared = Declared : 'a t -> declared
+
+(** Every collection declared in the linked program ({!v}, i.e. every [@@deriving collection]), in
+    declaration order. The server opens all of them at boot — collection, indexes, validator — before
+    any request or workflow runs. *)
+val declared : unit -> declared list
 val name : 'a t -> string
 val codec : 'a t -> 'a Sift.t
 val indexes : 'a t -> Index.t list

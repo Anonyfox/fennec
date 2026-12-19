@@ -352,11 +352,28 @@ module Dynamic = struct
   (* the single MONGO_URL parser ({!Runtime.backend}) picks the engine: minimongo (:memory:), the
      embedded Burrow engine (burrow://, data dir = base/db from the URL path), or the native driver
      (mongodb://). The db comes from the URL, not from app code. *)
+  (* Creating a collection is DDL — a new LMDB sub-DB — and LMDB cannot open one while THIS fiber's
+     workflow holds its parent write txn (one writer per environment; nesting on one thread is
+     forbidden). An existing collection resolves lock-free, so only a FIRST touch inside the
+     transaction is impossible: refuse it with the fix in the message, never wait forever. Declared
+     collections open at boot, so a real app never reaches the refusal. *)
+  let embedded_outside_tx ~sw ~dir ~name =
+    let eng = embedded_engine ~sw dir in
+    match (Burrow_engine.collection_opt eng name, Tx.current ()) with
+    | None, Some { Tx.burrow = Some (e, _); _ } when e == eng ->
+      failwith
+        (Printf.sprintf
+           "Fennec: collection %S is used for the first time inside a transaction on the embedded (burrow) \
+            backend; creating a collection cannot join an open transaction. Declare it with [@@deriving \
+            collection] (declared collections open at boot), or touch it once before the workflow runs."
+           name)
+    | _ -> embedded_collection ~sw ~dir ~name
+
   let from_env ?poll ~sw ~name () =
     match Runtime.backend () with
     | Runtime.Missing -> missing (Runtime.unavailable_message ())
     | Runtime.Memory -> mem (mem_collection ~name)
-    | Runtime.Burrow { base; db; _ } -> Embedded (embedded_collection ~sw ~dir:(Filename.concat base db) ~name)
+    | Runtime.Burrow { base; db; _ } -> Embedded (embedded_outside_tx ~sw ~dir:(Filename.concat base db) ~name)
     | Runtime.Mongo { uri; db } -> real ?poll ~sw (connect uri) ~db ~name
 
   (* The ambient Eio switch the data layer forks its long-lived daemons into (Live's change-streams, the
@@ -655,6 +672,14 @@ let expose_from_env ~sw ~net () =
    served: install the ambient Eio switch (so app + accounts collections open by name, no [sw] threading)
    and — for a burrow:// URL with an authority — front the embedded engine over the MongoDB wire protocol
    so `mongosh` connects. MONGO_URL alone decides everything; there is no app-level "start". *)
+(* Boot steps registered by the layers above (the data facade opens every declared collection, the
+   outbox its intent collection), run once the backend is live and BEFORE the app's own on_start — so
+   schema work (collection creation, index + validator reconcile) never lands inside a workflow's
+   transaction, and never on a first request's path. Registration order is preserved. *)
+let _on_boot : (unit -> unit) list ref = ref []
+let on_boot f = _on_boot := f :: !_on_boot
+
 let boot ~sw ~net () =
   Dynamic.set_switch sw;
-  expose_from_env ~sw ~net ()
+  expose_from_env ~sw ~net ();
+  List.iter (fun f -> f ()) (List.rev !_on_boot)

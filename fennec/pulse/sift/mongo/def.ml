@@ -5,7 +5,19 @@
 
 type 'a t = { name : string; codec : 'a Sift.t; indexes : Index.t list }
 
-let v ?(indexes = []) name codec = { name; codec; indexes }
+(* every collection declared in the linked program, in declaration order — what the server opens at
+   boot (collection, indexes, validator) before any request or workflow runs. A declaration is a
+   module-init value, so the list is complete by the time anything reads it. *)
+type declared = Declared : 'a t -> declared
+
+let _declared : declared list ref = ref []
+
+let v ?(indexes = []) name codec =
+  let d = { name; codec; indexes } in
+  _declared := Declared d :: !_declared;
+  d
+
+let declared () = List.rev !_declared
 let name d = d.name
 let codec d = d.codec
 let indexes d = d.indexes

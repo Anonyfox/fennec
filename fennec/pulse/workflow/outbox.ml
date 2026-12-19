@@ -105,6 +105,10 @@ let tick_interval = 1.0
 let started = ref false
 let outbox_coll () = D.collection ~name:coll_name ()
 
+(* the intent collection exists from boot: [enqueue]'s home is INSIDE a workflow's transaction (a
+   Mail.send in a workflow body), where the embedded backend cannot create a collection *)
+let () = Fennec_mongo_dynamic.on_boot (fun () -> ignore (outbox_coll ()))
+
 (* fork the delivery worker into the server's switch at boot. A no-op when no effect handler is
    registered, so an app with no fire-and-forget effects pays nothing — exactly like the scheduler. *)
 let start ~sw ~clock =

@@ -109,8 +109,15 @@ val expose_from_env : sw:Eio.Switch.t -> net:'a Eio.Net.t -> unit -> unit
     endpoint. MONGO_URL alone decides. *)
 
 val boot : sw:Eio.Switch.t -> net:'a Eio.Net.t -> unit -> unit
-(** The one data-layer boot [Fennec.serve] runs: installs the ambient switch ({!Dynamic.set_switch})
-    and calls {!expose_from_env}. *)
+(** The one data-layer boot [Fennec.serve] runs: installs the ambient switch ({!Dynamic.set_switch}),
+    calls {!expose_from_env}, then runs every {!on_boot} step — all before the app's [on_start]. *)
+
+val on_boot : (unit -> unit) -> unit
+(** Register a step {!boot} runs once the backend is live, before the app's [on_start] (in
+    registration order). The layers above use it to do schema work up front — the data facade opens
+    every declared collection, the outbox its intent collection — so collection creation and index /
+    validator reconcile never happen inside a workflow's transaction (where the embedded backend
+    cannot create a collection) nor on a first request's path. Module-init registration is the norm. *)
 
 val command_access : string -> [ `Read | `Write | `Exempt ]
 (** Classify a wire command's per-database authorization requirement — the gate the endpoint enforces;

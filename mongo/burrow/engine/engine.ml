@@ -131,7 +131,14 @@ let oplog_lsn t = Oplog.current_lsn t.oplog
 let oplog_floor t = Store.read t.store (fun txn -> Oplog.oldest_lsn t.oplog txn)
 let oplog_tail t ~from_lsn ~limit = Store.read t.store (fun txn -> Oplog.tail t.oplog txn ~from_lsn ~limit)
 
-let collection t name = with_write t (fun () -> Catalog.collection t.cat name)
+(* An EXISTING collection resolves without the write lock (the catalog cache is lock-free): a workflow's
+   open transaction holds that lock, so a lookup inside it — the outbox resolving its collection per
+   enqueue, a workflow's second collection — would otherwise wait on itself forever. Only CREATING a
+   collection is DDL; it re-checks under the lock (another fiber may have just created it). *)
+let collection t name =
+  match Catalog.collection_opt t.cat name with
+  | Some c -> c
+  | None -> with_write t (fun () -> Catalog.collection t.cat name)
 let collection_opt t name = Catalog.collection_opt t.cat name
 let collection_names t = List.map (fun (c : Catalog.collection) -> c.Catalog.name) (Catalog.collections t.cat)
 
@@ -366,7 +373,10 @@ let ddl_set_validator v =
 (* the index build WITHOUT logging — shared by the public [ensure_index] and oplog replay. Returns whether
    it actually created the index (idempotent: an existing name is a no-op returning [false]). *)
 let ensure_index_core t (c : collection) ~name ~keys ~unique ~sparse =
-  if unique then
+  (* an index that already exists is a lock-free no-op (boot-time reconciliation re-ensures every declared
+     index, and may do so inside a workflow's transaction) — the paths below re-check under the lock *)
+  if List.mem name (Catalog.index_names c) then false
+  else if unique then
     (* unique: build SYNCHRONOUSLY under the write lock. A partial unique index can't validate concurrent
        writes (a not-yet-backfilled row's conflict would be missed), so it isn't exposed until fully
        built — the whole backfill runs in one held transaction. *)
@@ -422,10 +432,16 @@ let index_specs (c : collection) =
   List.map (fun (i : Catalog.index) -> (i.Catalog.iname, i.Catalog.keys, i.Catalog.unique)) c.Catalog.indexes
 let validator (c : collection) = Catalog.validator c
 
+(* an unchanged validator is a lock-free no-op — no write, and no oplog entry (boot-time reconciliation
+   installs every declared validator on every start, which must neither re-log the DDL nor wait on a
+   workflow's held write lock) *)
 let set_validator t (c : collection) v =
+  if Option.equal Bson.equal (Catalog.validator c) v then ()
+  else begin
   with_write t (fun () -> Catalog.set_validator t.cat c v);
   submit t ~coll:c.name (fun txn ->
       Oplog.append t.oplog txn ~op:Oplog.Command ~ns:c.name ~id:B.Null ~doc:(Some (ddl_set_validator v)))
+  end
 
 (* replay a DDL command entry on a replica: re-run the schema change via the NON-logging cores *)
 let apply_ddl t ~ns d =

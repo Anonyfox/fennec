@@ -77,6 +77,22 @@ let () =
   Eng.abort_txn engw s2;
   (* w3's entry was appended inside the aborted txn, so it is NOT in the log *)
   assert (List.length (Eng.oplog_tail engw ~from_lsn:0L ~limit:100) = 2);
+
+  (* idempotent DDL is a lock-free no-op: re-ensuring an existing collection / index / validator logs
+     NOTHING (boot reconciles every declared collection on every start — it must not re-log the DDL
+     each time) and never waits on the write lock — proven here WHILE a session holds it, which is
+     exactly a workflow resolving its collections inside its own transaction *)
+  let v = Some (doc [ ("$jsonSchema", doc [ ("required", B.Array [ s "_id" ]) ]) ]) in
+  Eng.ensure_index engw cw ~name:"n_1" ~keys:(doc [ ("n", i 1) ]) ~unique:false ~sparse:false;
+  Eng.set_validator engw cw v;
+  let before = Eng.oplog_lsn engw in
+  let s3 = Eng.begin_txn engw in
+  let again = Eng.collection engw "t" in
+  Eng.ensure_index engw again ~name:"n_1" ~keys:(doc [ ("n", i 1) ]) ~unique:false ~sparse:false;
+  Eng.set_validator engw again v;
+  Eng.commit_txn engw s3;
+  assert (again == cw);
+  assert (Eng.oplog_lsn engw = before);
   Eng.close engw;
 
   print_string "oplog: OK\n"

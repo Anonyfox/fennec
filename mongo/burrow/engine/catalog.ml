@@ -20,7 +20,18 @@ type collection = {
   mutable validator : B.t option;
 }
 
-type t = { store : Store.t; meta : Store.db; colls : (string, collection) Hashtbl.t }
+module Names = Map.Make (String)
+
+(* The collection cache is read LOCK-FREE and replaced copy-on-write. Lookups of an existing collection
+   run on any domain and must never wait on the engine's write lock — a workflow's open transaction holds
+   that lock for its whole duration, and a lookup inside the workflow would wait on itself. DDL (the only
+   writer) is serialized by the engine under that lock, so get-then-set below never races another writer;
+   an [Atomic] publishes each new map safely to every domain. *)
+type t = { store : Store.t; meta : Store.db; colls : collection Names.t Atomic.t }
+
+let find t name = Names.find_opt name (Atomic.get t.colls)
+let publish t name c = Atomic.set t.colls (Names.add name c (Atomic.get t.colls))
+let forget t name = Atomic.set t.colls (Names.remove name (Atomic.get t.colls))
 
 let store t = t.store
 
@@ -62,7 +73,7 @@ let persist_index txn (c : collection) (idx : index) =
 
 let open_ store =
   let meta = Store.db store "meta" in
-  let t = { store; meta; colls = Hashtbl.create 16 } in
+  let t = { store; meta; colls = Atomic.make Names.empty } in
   (* phase 1: scan meta into plain data (read txn; no sub-DB opens inside it) *)
   let coll_names = ref [] and idx_entries = ref [] and validators = ref [] in
   Store.read store (fun txn ->
@@ -87,14 +98,14 @@ let open_ store =
   List.iter
     (fun name ->
       let records = Record.make (Store.db store (rec_db_name name)) in
-      Hashtbl.replace t.colls name { name; records; meta; indexes = []; validator = None })
+      publish t name { name; records; meta; indexes = []; validator = None })
     !coll_names;
   (* phase 3: attach indexes. An index persisted [ready=false] was caught mid online-build by a crash —
      it's incomplete, so DROP it (clear its entries + forget it) rather than serve partial results; the
      caller re-creates it. A missing [ready] field (pre-online-build data) defaults to [true]. *)
   List.iter
     (fun (coll, iname, data) ->
-      match Hashtbl.find_opt t.colls coll with
+      match find t coll with
       | None -> ()
       | Some c ->
         let spec = Bin.decode data in
@@ -113,21 +124,21 @@ let open_ store =
   (* phase 4: validators *)
   List.iter
     (fun (coll, data) ->
-      match Hashtbl.find_opt t.colls coll with Some c -> c.validator <- Some (Bin.decode data) | None -> ())
+      match find t coll with Some c -> c.validator <- Some (Bin.decode data) | None -> ())
     !validators;
   t
 
-let collection_opt t name = Hashtbl.find_opt t.colls name
-let collections t = Hashtbl.fold (fun _ c acc -> c :: acc) t.colls []
+let collection_opt = find
+let collections t = Names.fold (fun _ c acc -> c :: acc) (Atomic.get t.colls) []
 
 let collection t name =
-  match Hashtbl.find_opt t.colls name with
+  match find t name with
   | Some c -> c
   | None ->
     let records = Record.make (Store.db t.store (rec_db_name name)) in
     Store.write t.store (fun txn -> Store.put txn t.meta (ckey name) "");
     let c = { name; records; meta = t.meta; indexes = []; validator = None } in
-    Hashtbl.replace t.colls name c;
+    publish t name c;
     c
 
 let index_names c = List.map (fun i -> i.iname) c.indexes
@@ -156,7 +167,7 @@ let drop_index t c ~name =
 (* drop a collection entirely: clear its record + index sub-DBs, remove ALL its metadata (each index, the
    validator, the collection entry), and forget the handle. Returns whether it existed. Idempotent. *)
 let drop_collection t name =
-  match Hashtbl.find_opt t.colls name with
+  match find t name with
   | None -> false
   | Some c ->
     Store.write t.store (fun txn ->
@@ -166,7 +177,7 @@ let drop_collection t name =
         Record.clear txn c.records;
         ignore (Store.del txn t.meta (vkey name));
         ignore (Store.del txn t.meta (ckey name)));
-    Hashtbl.remove t.colls name;
+    forget t name;
     true
 
 (* flip a freshly-backfilled online index to ready (query-visible) and persist the flag *)

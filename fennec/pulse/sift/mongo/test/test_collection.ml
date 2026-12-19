@@ -65,4 +65,11 @@ let%test "schema: the validator wraps as { $jsonSchema: … }; maps render addit
   get i18n "bsonType" = Some (B.String "object")
   && (match get (getd i18n "additionalProperties") "minLength" with Some (B.Int 1) -> true | _ -> false)
 
+(* the declared-collection registry: what the server opens at boot, before any request or workflow *)
+let%test "declared: every Def.v registers, in declaration order, types hidden" =
+  let first = Def.v "decl_first" codec and second = Def.v "decl_second" codec in
+  let names = List.map (fun (Def.Declared d) -> Def.name d) (Def.declared ()) in
+  let pos n = let rec go i = function [] -> -1 | x :: _ when x = n -> i | _ :: r -> go (i + 1) r in go 0 names in
+  pos (Def.name first) >= 0 && pos (Def.name first) < pos (Def.name second)
+
 let () = exit (Fennec_hunt_unit.run ())

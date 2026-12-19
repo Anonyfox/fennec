@@ -29,6 +29,13 @@ let collection (def : 'a Def.t) : 'a T.t =
   in
   T.of_reactive def coll
 
+(* Open every declared collection at boot — creation, index + validator reconcile — so that schema work
+   never lands on a first request's path, and never inside a workflow's transaction (where the embedded
+   backend cannot create a collection). Runs from the data layer's boot, before the app's on_start. *)
+let () =
+  Fennec_mongo_dynamic.on_boot (fun () ->
+      List.iter (fun (Def.Declared d) -> ignore (collection d)) (Def.declared ()))
+
 (* server writes (used inside method handlers): validating, ambient *)
 let insert def v = T.insert (collection def) v
 
