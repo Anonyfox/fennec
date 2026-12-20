@@ -59,7 +59,7 @@ let%test "a urlset of absolute, escaped URLs with their dates" =
   && contains x "<loc>http://localhost/job/a&amp;b</loc><lastmod>1970-01-01</lastmod>"
   && contains x "<loc>https://cdn.example/x</loc><changefreq>daily</changefreq><priority>1.0</priority>"
 
-let%test "capped at the protocol's 50 000 URLs" =
+let%test "capped at the protocol's 50 000 URLs [budget 250ms: renders the full 50 000-URL protocol cap]" =
   let x = render (List.init (max_urls + 3) (fun i -> page ("/p" ^ string_of_int i))) in
   let rec count i n = match String.index_from_opt x i '<' with
     | Some j when j + 5 <= String.length x && String.sub x j 5 = "<url>" -> count (j + 1) (n + 1)
