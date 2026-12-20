@@ -118,13 +118,35 @@ let paw t () : Paw.t =
       let ctx = auth_context_of_session s in
       (match assurance_of_auth_context ctx with Some assurance -> set_assurance c assurance | None -> c))
 
+(* where an anonymous visitor is sent to sign in: [location] (the login page) carrying [next] — the page
+   they were on, so {!password_login_paw} (which honours a local [next]) brings them straight back. Only
+   for a GET (a POST cannot be replayed by a redirect) and never twice. *)
+let sign_in_location c location =
+  let carries_next = List.exists (fun (k, _) -> k = "next") (Paw.Http.parse_query (match String.index_opt location '?' with Some i -> String.sub location (i + 1) (String.length location - i - 1) | None -> "")) in
+  match Conn.meth c with
+  | (Paw.Http.GET | Paw.Http.HEAD) when not carries_next ->
+    let here = match Conn.query_string c with "" -> Conn.path c | q -> Conn.path c ^ "?" ^ q in
+    location ^ (if String.contains location '?' then "&" else "?") ^ "next=" ^ Paw.Http.percent_encode here
+  | _ -> location
+
+let%test "the sign-in redirect carries the page to come back to (GET only, once)" =
+  let conn ?(meth = Paw.Http.GET) target =
+    let path, query_string = match String.index_opt target '?' with
+      | Some i -> (String.sub target 0 i, String.sub target (i + 1) (String.length target - i - 1)) | None -> (target, "") in
+    Conn.make (Paw.Http.make_request ~meth ~path ~query_string ())
+  in
+  sign_in_location (conn "/dashboard") "/login" = "/login?next=%2Fdashboard"
+  && sign_in_location (conn "/search?q=x") "/login?x=1" = "/login?x=1&next=%2Fsearch%3Fq%3Dx"
+  && sign_in_location (conn ~meth:Paw.Http.POST "/post") "/login" = "/login"
+  && sign_in_location (conn "/a") "/login?next=%2Fb" = "/login?next=%2Fb"
+
 let require_user ?redirect () : Paw.t =
  fun c ->
   match user_id c with
   | Some _ -> c
   | None -> (
     match redirect with
-    | Some location -> Conn.text ~status:302 (Conn.set_header c "location" location) ""
+    | Some location -> Conn.text ~status:302 (Conn.set_header c "location" (sign_in_location c location)) ""
     | None -> Conn.text ~status:401 c "Unauthorized")
 
 (* ---- app-wide role/permission queries + their route guards ---- *)
@@ -153,10 +175,15 @@ let can_in t uid ~scope permission =
 
 let can t uid permission = can_in t uid ~scope:Global permission
 
+(* the two refusals of a role/permission guard: an ANONYMOUS visitor is sent to sign in ([redirect], the
+   login page) or gets 403; a SIGNED-IN user without the grant always gets 403 — sending them to the login
+   page they just came through would be a loop that explains nothing *)
 let reject_authz c redirect =
   match redirect with
-  | Some location -> Conn.text ~status:302 (Conn.set_header c "location" location) ""
+  | Some location -> Conn.text ~status:302 (Conn.set_header c "location" (sign_in_location c location)) ""
   | None -> Conn.text ~status:403 c "Forbidden"
+
+let forbidden c = Conn.text ~status:403 c "Forbidden"
 
 let require_role t ?redirect role () : Paw.t =
  fun c ->
@@ -165,7 +192,7 @@ let require_role t ?redirect role () : Paw.t =
   | Some uid -> (
     match has_role t uid role with
     | Ok true -> c
-    | Ok false | Error _ -> reject_authz c redirect)
+    | Ok false | Error _ -> forbidden c)
 
 let require_permission t ?redirect permission () : Paw.t =
  fun c ->
@@ -174,4 +201,4 @@ let require_permission t ?redirect permission () : Paw.t =
   | Some uid -> (
     match can t uid permission with
     | Ok true -> c
-    | Ok false | Error _ -> reject_authz c redirect)
+    | Ok false | Error _ -> forbidden c)

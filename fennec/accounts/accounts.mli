@@ -903,8 +903,10 @@ val set_email_templates : t -> Mailer.templates -> unit
     [Error msg] on no-email-on-file / unset templates / transport failure. *)
 val send_verification_email : t -> ?link:(token:string -> string) -> user_id -> (unit, string) result
 
-(** Issue a password-reset challenge for [email] and send it. Non-enumerating: returns [Ok ()] even when
-    no account has that address. [?link] defaults to [Paw.Url.absolute "/reset-password?token=…"]. *)
+(** The "forgot your password?" email: reset a forgotten password by issuing a password-reset challenge
+    for [email] and sending its link. Non-enumerating: returns [Ok ()] even when no account has that
+    address. [?link] defaults to [Paw.Url.absolute "/reset-password?token=…"]; the page there finishes
+    with {!reset_password}. *)
 val send_reset_password_email : t -> ?link:(token:string -> string) -> string -> (unit, string) result
 
 (** Issue an enrollment (initial-password-setup) challenge for a user and send it. [?link] defaults to
@@ -1054,14 +1056,17 @@ type scope = Global | Org of string
 val can_in : t -> user_id -> scope:scope -> Roles.Permission.t -> (bool, error) result
 
 (** Restrict a route to a role: guard it by app-wide role, against the process-native instance
-    ([current ()]). The check is
+    ([current ()]). An anonymous visitor is sent to [redirect] (the login page, with [?next=] as for
+    {!require_user}) or gets [403]; a
+    signed-in user without the role always gets [403] (never bounced back to the login page). The check is
     server-side and reads the current request user record. No [t] argument: the instance is the one
     configured singleton — see {!require_org} for the rationale. Explicit-instance form: the deprecated
     {!Advanced.require_role}. *)
 val require_role : ?redirect:string -> Roles.Role.t -> unit -> Paw.t
 
 (** Guard a route by app-wide permission under the configured {!policy}, against the process-native
-    instance ([current ()]). Server-side; reads the current request user. No [t] argument (see
+    instance ([current ()]). Anonymous ⇒ [redirect] (the login page, with [?next=]) or [403]; signed in without the
+    permission ⇒ [403]. Server-side; reads the current request user. No [t] argument (see
     {!require_org}). Explicit-instance form: the deprecated {!Advanced.require_permission}. *)
 val require_permission : ?redirect:string -> Roles.Permission.t -> unit -> Paw.t
 
@@ -1096,7 +1101,9 @@ val session_paw : t -> path:string -> unit -> Paw.t
 val paw : t -> unit -> Paw.t
 
 (** Require login for a page: a matched-route guard. Anonymous requests get [401] by default or [302]
-    to [redirect] when provided (the login page). Scope it to the private paths with {!Paw.under}. *)
+    to [redirect] when provided (the login page) — a GET carrying [?next=<the page>], which
+    {!password_login_paw} honours, so the visitor lands back where they were headed (the login page's
+    form forwards it: [<input type="hidden" name="next" value=…>]). Scope it to the private paths with {!Paw.under}. *)
 val require_user : ?redirect:string -> unit -> Paw.t
 
 (** Look a user up by id, email or username (normalized like login: case-insensitive email/username) —
@@ -1657,7 +1664,8 @@ val logout : t -> Conn.t -> Conn.t
     [password_param] (default ["password"]). Charges the same IP + account throttle as the DDP login
     (a throttled attempt is indistinguishable from a wrong password). After a successful login it sets
     the login cookie and redirects to the [next_param] (default ["next"]) value when that is a local path
-    (never an open redirect), else to [success]; on failure it redirects to [error]. When active MFA exists it
+    (never an open redirect), else to [success]; on failure it redirects to [error] — still carrying that
+    [next], so the retry lands there too. When active MFA exists it
     redirects to [mfa_required] when supplied, else [error]; the target receives [mfaToken] and [userId]
     query params (pair with {!mfa_totp_paw}). CSRF: mount it behind [Paw.Csrf]. *)
 val password_login_paw :

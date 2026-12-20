@@ -106,6 +106,19 @@ let () =
   (* equivalence: the no-[t] form and the explicit-[t] shim resolve to the same decision *)
   if role_authed <> dep_role_authed then failf "no-t and explicit-t require_role disagree on an admin";
   if perm_anon <> dep_perm_anon then failf "no-t and explicit-t require_permission disagree on anonymous";
+  (* ~redirect sends only the ANONYMOUS to sign in; a signed-in user without the grant gets 403, never a
+     bounce back to the login page they just came through *)
+  let erin = ok "create_user(erin)" (A.create_user a ~username:"erin" ~password:"pw" ()) in
+  ignore erin;
+  let _, etok = ok "erin login" (A.login_with_password a (A.By_username "erin") ~password:"pw") in
+  let plain () = req "/admin" [ ("Cookie", cookie_name ^ "=" ^ A.token_to_string etok) ] |> A.paw a () in
+  let guarded g c = status_of (g c) in
+  let role_r = A.require_role ~redirect:"/login" A.Roles.Role.admin () in
+  let perm_r = A.require_permission ~redirect:"/login" guard_permission () in
+  if guarded role_r (anon ()) <> Some 302 then failf "require_role ~redirect did not send the anonymous to sign in";
+  if guarded perm_r (anon ()) <> Some 302 then failf "require_permission ~redirect did not send the anonymous to sign in";
+  if guarded role_r (plain ()) <> Some 403 then failf "require_role ~redirect bounced a signed-in non-admin to the login page";
+  if guarded perm_r (plain ()) <> Some 403 then failf "require_permission ~redirect bounced a signed-in user without the grant";
 
   Unix.putenv "MONGO_URL" "";
   print_endline

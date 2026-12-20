@@ -73,9 +73,22 @@ let%test "safe_next: local paths only (no open redirect)" =
 (* the login field is a username or an email — the one input a sign-in form has *)
 let login_selector login = if String.contains login '@' then By_email login else By_username login
 
+(* a failed sign-in goes back to [error] still carrying a safe [next], so the retry lands where the
+   visitor was headed too *)
+let keep_next ~next_param next error =
+  match next with
+  | None -> error
+  | Some n -> error ^ (if String.contains error '?' then "&" else "?") ^ next_param ^ "=" ^ Paw.Http.percent_encode n
+
+let%test "a failed sign-in keeps the safe next" =
+  keep_next ~next_param:"next" (Some "/post") "/login?error=1" = "/login?error=1&next=%2Fpost"
+  && keep_next ~next_param:"next" None "/login?error=1" = "/login?error=1"
+
 let password_login_paw t ?(login_param = "login") ?(password_param = "password") ?(next_param = "next") ?mfa_required
     ~path ~success ~error () =
   Paw.Route.post path (fun c ->
+      let next = safe_next (Conn.param c next_param) in
+      let error = keep_next ~next_param next error in
       match (Conn.param c login_param, Conn.param c password_param) with
       | Some login, Some password when login <> "" && password <> "" -> (
         let selector = login_selector (String.trim login) in
@@ -84,7 +97,7 @@ let password_login_paw t ?(login_param = "login") ?(password_param = "password")
         match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(selector_rate_key selector) with
         | Error _ -> Conn.redirect c error
         | Ok () ->
-          let success = Option.value (safe_next (Conn.param c next_param)) ~default:success in
+          let success = Option.value next ~default:success in
           redirect_login_completion t c ?mfa_required ~success ~error
             (login_with_password_completion t selector ~password))
       | _ -> Conn.redirect c error)
