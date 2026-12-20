@@ -47,8 +47,15 @@ let label = function
   | Take_down -> "Take down" | Expire -> "Expire" | Renew -> "Renew for 30 days" | Fill -> "Mark as filled"
 
 exception Illegal of Listing.status * action
-exception Forbidden of action
 exception Reason_required
+
+(* who may not make a move is told the shared way: an employer's move on a den that isn't theirs is not
+   found (another employer's den is nobody else's business); a moderator's move by anyone else is
+   forbidden, in words *)
+let refuse actor (l : Listing.t) a =
+  match actor with
+  | User uid when by_employer a && not (Access.owns uid l.org) -> Fennec.not_found ()
+  | _ -> Fennec.forbidden (if by_moderator a then "Only a moderator can do that" else "That is not yours to do")
 
 let needs_reason = function Reject | Take_down -> true | _ -> false
 
@@ -56,12 +63,12 @@ let needs_reason = function Reject | Take_down -> true | _ -> false
 let[@workflow] move ((actor : actor), (id : string), (a : action), (note : string)) : Listing.t =
   let note = String.trim note in
   match Listing.find_one Listing.([%q id = id]) with
-  | None -> raise Not_found
+  | None -> Fennec.not_found ()
   | Some l -> (
     match next l.status a with
     | None -> raise (Illegal (l.status, a))
     | Some status ->
-      if not (allowed actor l a) then raise (Forbidden a);
+      if not (allowed actor l a) then refuse actor l a;
       if needs_reason a && note = "" then raise Reason_required;
       let now = Fennec_pulse_app.Schedule.now () in
       let by, who = match actor with User uid -> (uid, Access.label_of uid) | System -> ("system", "Denhunt") in

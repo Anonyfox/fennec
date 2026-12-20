@@ -14,7 +14,7 @@ type profile = { name : string; about : string; website : string; contact : stri
 
 let[@workflow] update ((uid : string), (p : profile)) : Org.t =
   match Access.org_of uid with
-  | None -> raise Not_found
+  | None -> Fennec.not_found ()
   | Some o ->
     let o = Org.save { o with name = p.name; about = p.about; website = p.website; contact = p.contact } in
     let oid = o.id in

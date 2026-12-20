@@ -68,9 +68,9 @@ let () =
 
   (* ── the guarded door ─────────────────────────────────────────────────────────────────────────── *)
   let id = l.id in
-  check "the employer cannot approve their own den" (raises (fun () -> T.move (T.User boss, id, T.Approve, "")) = Some (T.Forbidden T.Approve));
-  check "a seeker cannot approve" (raises (fun () -> T.move (T.User rumi, id, T.Approve, "")) = Some (T.Forbidden T.Approve));
-  check "another employer cannot withdraw it" (raises (fun () -> T.move (T.User rival, id, T.Withdraw, "")) = Some (T.Forbidden T.Withdraw));
+  check "the employer cannot approve their own den" (raises (fun () -> T.move (T.User boss, id, T.Approve, "")) = Some (Fur.Forbidden "Only a moderator can do that"));
+  check "a seeker cannot approve" (raises (fun () -> T.move (T.User rumi, id, T.Approve, "")) = Some (Fur.Forbidden "Only a moderator can do that"));
+  check "another employer's den does not exist for them" (raises (fun () -> T.move (T.User rival, id, T.Withdraw, "")) = Some Fur.Missing);
   check "a pending den cannot be filled" (raises (fun () -> T.move (T.User boss, id, T.Fill, "")) = Some (T.Illegal (Pending, T.Fill)));
   check "sending back needs a reason" (raises (fun () -> T.move (T.User warden, id, T.Reject, "  ")) = Some T.Reason_required);
   let l = T.move (T.User warden, id, T.Reject, "Say what the lantern costs") in

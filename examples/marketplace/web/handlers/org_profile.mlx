@@ -40,4 +40,4 @@ let submit conn (t : t) =
     | Some uid -> (
       match Orgs.update (uid, { Orgs.name = t.name; about = t.about; website = t.website; contact = t.contact }) with
       | _ -> redirect ("/dashboard?done=" ^ Viewer.encode "Organization saved")
-      | exception Not_found -> redirect "/dashboard")
+      | exception Fur.Missing -> redirect "/dashboard")

@@ -24,7 +24,7 @@ let resolve_all lid ~resolution =
 
 (* keep the listing up; every open report on it is closed *)
 let[@workflow] dismiss ((uid : string), (listing : string)) : unit =
-  if not (Access.can uid Access.moderate) then raise (Transitions.Forbidden Transitions.Take_down);
+  if not (Access.can uid Access.moderate) then Fennec.forbidden "Only a moderator can do that";
   resolve_all listing ~resolution:("dismissed by " ^ Access.label_of uid)
 
 (* take the listing down (the state machine checks the moderator and demands a reason); its reports close *)

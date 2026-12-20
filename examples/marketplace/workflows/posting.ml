@@ -60,9 +60,7 @@ let[@workflow] create ((uid : string), (d : draft), (submit : bool)) : Listing.t
 (* edit the text of a draft or a sent-back listing; [submit] also sends it (back) to review *)
 let[@workflow] update ((uid : string), (id : string), (d : draft), (submit : bool)) : Listing.t =
   match Listing.find_one Listing.([%q id = id]) with
-  | None -> raise Not_found
-  | Some l ->
-    if not (Access.owns uid l.org) then raise (Transitions.Forbidden Transitions.Submit);
+  | Some l when Access.owns uid l.org ->
     if not (Listing.editable l) then raise Not_editable;
     let l =
       Listing.save
@@ -70,6 +68,7 @@ let[@workflow] update ((uid : string), (id : string), (d : draft), (submit : boo
           den_type = d.den_type; remote = d.remote; salary_min = d.salary_min; salary_max = d.salary_max }
     in
     if submit then Transitions.move (Transitions.User uid, l.id, Transitions.Submit, "") else l
+  | _ -> Fennec.not_found () (* none — or another employer's, which is the same thing to [uid] *)
 
 let%test "slugs are URL-safe, bounded, and never collide on a repeated title" =
   let a = slugify "Night Watch — Oasis Gate!" and b = slugify "Night Watch — Oasis Gate!" in

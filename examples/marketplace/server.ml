@@ -48,8 +48,7 @@ let move_listing c =
   | Some a when Transitions.by_employer a -> (
     match Transitions.move (Transitions.User (Accounts.signed_in ~conn:c ()), id, a, "") with
     | l -> back ("done=" ^ enc ("Done — it is now " ^ status_word l.status))
-    | exception Transitions.Illegal (s, _) -> back ("error=" ^ enc ("Not possible while it is " ^ status_word s))
-    | exception (Transitions.Forbidden _ | Not_found) -> Conn.text ~status:404 c "Not found")
+    | exception Transitions.Illegal (s, _) -> back ("error=" ^ enc ("Not possible while it is " ^ status_word s)))
   | _ -> back ("error=" ^ enc "Unknown action")
 
 (* editing is for the den's own employer — anyone else's den id is a 404 before the form ever renders *)
@@ -57,7 +56,7 @@ let own_den : Paw.t =
  fun c ->
   match Listing.find_one Listing.([%q id = param c "id"]) with
   | Some l when Access.owns (Accounts.signed_in ~conn:c ()) l.org -> c
-  | _ -> Conn.text ~status:404 c "Not found"
+  | _ -> Fennec.not_found ()
 
 (* ── the CV, back to the one employer who may read it (a 404 for everyone else) ──────────────────── *)
 
@@ -65,7 +64,7 @@ let cv c =
   match Applying.cv_for ~uid:(Accounts.signed_in ~conn:c ()) (param c "id") with
   | Some (a, bytes) ->
     Paw.download ~content_type:a.cv_type ~filename:a.cv_name bytes (Conn.set_header c "cache-control" "private, no-store")
-  | None -> Conn.text ~status:404 c "Not found"
+  | None -> Fennec.not_found ()
 
 (* ── reports: anyone may flag a live den; a honeypot and a per-IP limit keep it from being a spam pipe ─ *)
 
@@ -143,9 +142,8 @@ let web =
 (* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
 
 let dismiss c =
-  match Reports.dismiss (Accounts.signed_in ~conn:c (), param c "id") with
-  | () -> see_other c ("/?done=" ^ enc "Reports dismissed — the den stays up")
-  | exception Transitions.Forbidden _ -> Conn.text ~status:403 c "Forbidden"
+  Reports.dismiss (Accounts.signed_in ~conn:c (), param c "id");
+  see_other c ("/?done=" ^ enc "Reports dismissed — the den stays up")
 
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()

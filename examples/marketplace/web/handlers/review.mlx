@@ -77,4 +77,4 @@ let submit conn (t : t) =
     | exception Transitions.Reason_required -> again [ ("reason", "Say why — the employer gets this in an email") ]
     | exception Transitions.Illegal (s, _) ->
       redirect ("/?error=" ^ Viewer.encode ("“" ^ l.title ^ "” is already " ^ String.lowercase_ascii (Listing.status_label s) ^ " — another moderator got there first"))
-    | exception Transitions.Forbidden _ -> redirect "/login")
+    | exception Fur.Forbidden _ -> redirect "/login")
