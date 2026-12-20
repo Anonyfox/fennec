@@ -838,7 +838,8 @@ val default_config : password_config
     leave it [false] for the zero-read path, enable it for immediate per-request revocation/epoch
     enforcement. [rate_limit] throttles the [login] and [createUser] DDP methods against brute force
     (default: {!Accounts_rate_limit.make} — 5 attempts / 10 s per client IP and per account, à la
-    Meteor); pass a custom limiter to retune or a disabled one to turn it off. *)
+    Meteor; a development build never throttles a loopback caller — the browser tabs and test suites on
+    this machine); pass a custom limiter to retune or a disabled one to turn it off. *)
 val make :
   secret:string ->
   store:store ->
@@ -1772,6 +1773,31 @@ val password_login_paw :
 (** POST route helper for sign-out: {!logout} (expires the cookie, revokes this device's session row)
     and redirect to [success]. POST-only, so a cross-site link or image cannot sign a user out. *)
 val logout_paw : path:string -> success:string -> unit -> Paw.t
+
+(** The sign-in and sign-out POSTs, as one paw: [POST login] (default ["/login"]) signs in with the
+    form's [login] + [password] and lands on its [next] or [home] (default ["/"]), a miss going back to
+    [login ^ "?error=1"]; [POST logout] (default ["/logout"]) signs out to [after_logout] (default: the
+    sign-in page). The GET of [login] is the app's own page. For a public site where signing in is
+    optional; a site that is ALL behind sign-in uses {!gate}. Mount it behind [Paw.Csrf]. *)
+val sign_in_routes : ?login:string -> ?logout:string -> ?home:string -> ?after_logout:string -> unit -> Paw.t
+
+(** A whole endpoint behind sign-in, in one line: {!sign_in_routes}, plus a guard on every other request —
+    signed in (and holding [role] / [permission], when given) or sent to [login] with [?next=] (a signed-in
+    person without the role or permission gets [403]). The ways in stay open: [login], [logout],
+    [/robots.txt], and every path at or below one of [public] (segment prefixes, as {!Paw.under}).
+    {[
+      |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
+      |> Paw.use (Accounts.gate ~public:[ "/signup"; "/invite" ] ())
+    ]} *)
+val gate :
+  ?login:string ->
+  ?logout:string ->
+  ?home:string ->
+  ?public:string list ->
+  ?role:Roles.Role.t ->
+  ?permission:Roles.Permission.t ->
+  unit ->
+  Paw.t
 
 (** Bump the user's revocation epoch and remove all of the user's token-store rows. Existing signed
     sessions become invalid for configurations that validate epochs/rows and for any future session

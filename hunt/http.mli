@@ -106,6 +106,15 @@ val get : ?headers:(string * string) list -> ?host:string -> ?endpoint:string ->
 (** Send a POST request to [path] with an optional body and run assertions. *)
 val post : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
+(** Post a form the way a browser does: GET [page] (which starts the session and mints the CSRF token),
+    then POST [fields] — plus the page's [_csrf_token], when it has one — to [action] (default: [page]),
+    urlencoded, or multipart when [files] are attached ({!file}). The cookie jar is per check, so every
+    step of one check shares the session.
+    {[ submit ~endpoint:"admin" "/login" [ ("login", "mara"); ("password", "open-sesame") ] ~expect:[ status 302 ] ]} *)
+val submit :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?action:string -> ?files:part list ->
+  ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> (string * string) list -> unit
+
 (** Send a PUT request to [path] with an optional body and run assertions. *)
 val put : ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list -> ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float -> ?expect:assertion list -> string -> unit
 
@@ -299,6 +308,11 @@ val header_opt : string -> string option
 
 (** The raw body string of the last response. *)
 val response_body : unit -> string
+
+(** The CSRF token the last page embeds (its [_csrf_token] field) — for a request {!submit} doesn't
+    cover, e.g. a multipart upload: [get "/import"; post "/import" ~multipart:(field "_csrf_token" (csrf_token ()) :: …)].
+    Raises when the page has none. *)
+val csrf_token : unit -> string
 
 (** The status code of the last response. *)
 val response_status : unit -> int

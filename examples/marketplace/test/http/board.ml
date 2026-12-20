@@ -1,7 +1,7 @@
-(* The moves every suite makes, the way a browser makes them. Posting a form: GET the page first (which
-   starts the session and mints the CSRF token), lift the token out of its hidden field, then POST with
-   it. The cookie jar is per check, so every step of one check shares the session — and, on localhost,
-   the session is shared by both endpoints (the board and the desk), like one browser. *)
+(* The moves every suite makes, the way a browser makes them — [submit] (Fennec_hunt.Http) GETs the page
+   and posts its form with the page's CSRF token. The cookie jar is per check, so every step of one check
+   shares the session — and, on localhost, the session is shared by both endpoints (the board and the
+   desk), like one browser. *)
 open Fennec_hunt.Http
 
 (* a path as a [next] value carries it: percent-encoded slashes *)
@@ -11,12 +11,6 @@ let index_of ?(from = 0) body key =
   let n = String.length body and k = String.length key in
   let rec find i = if i + k > n then None else if String.sub body i k = key then Some i else find (i + 1) in
   find from
-
-let token_of body =
-  let key = {|name="_csrf_token" value="|} in
-  match index_of body key with
-  | Some i -> let start = i + String.length key in String.sub body start (String.index_from body start '"' - start)
-  | None -> failwith "no _csrf_token on the page"
 
 (* every value of [attr="…"] after [prefix] in [body], in order: hrefs, data-* ids … *)
 let all_after body prefix =
@@ -30,24 +24,13 @@ let all_after body prefix =
   in
   go 0 []
 
-(* GET [page], then POST [fields] (plus its token) to [action] (default: the page) — urlencoded, or
-   multipart when [files] are attached *)
-let submit ?endpoint ?action ?(files = []) ?(expect = []) page fields =
-  get ?endpoint page ~expect:[ status 200 ];
-  let token = token_of (response_body ()) in
-  let action = Option.value action ~default:page in
-  match files with
-  | [] -> post ?endpoint action ~form:(("_csrf_token", token) :: fields) ~expect
-  | files ->
-    post ?endpoint action ~multipart:(field "_csrf_token" token :: List.map (fun (k, v) -> field k v) fields @ files) ~expect
-
-(* the dev boot's accounts (seed/demo.ml) — one sign-in per check: the login throttle bites tests too *)
+(* the dev boot's accounts (seed/demo.ml) *)
 let sign_in ?(endpoint = "web") ?(next = "") ?(password = "open-sesame") who =
   let page = if next = "" then "/login" else "/login?next=" ^ next in
   submit ~endpoint page ~action:"/login" (("login", who) :: ("password", password) :: (if next = "" then [] else [ ("next", next) ]))
     ~expect:[ status 302 ]
 
-(* a fresh employer of our own (joining signs in — no login throttle spent) *)
+(* a fresh employer of our own *)
 let join_employer ~email ~org =
   submit "/join?as=employer" ~action:"/join"
     [ ("kind", "employer"); ("email", email); ("password", "dune-test-pass"); ("org_name", org) ]

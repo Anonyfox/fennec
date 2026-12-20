@@ -30,7 +30,6 @@ let common =
 
 let uid c = Option.value (Accounts.user_id c) ~default:""
 let param c k = Option.value (Conn.path_param c k) ~default:""
-let starts_with p s = String.length s >= String.length p && String.sub s 0 (String.length p) = p
 
 (* ── the marketing face ─────────────────────────────────────────────────────────────────────────── *)
 
@@ -45,15 +44,6 @@ let web =
   |> Paw.app (Fur_ssr.handler ~styles:Pb_styles.css ~mounts:[ Site_app.Routes.mount ])
 
 (* ── the app ────────────────────────────────────────────────────────────────────────────────────── *)
-
-(* everything but the ways in needs a signed-in person *)
-let signed_in =
-  let guard = Accounts.require_user ~redirect:"/login" () in
-  fun c ->
-    match Conn.path c with
-    | "/login" | "/signup" | "/robots.txt" -> c
-    | p when starts_with "/invite/" p -> c
-    | _ -> guard c
 
 (* the alpha's pages: the pack's profile, its plan, the danger zone *)
 let alpha_only =
@@ -115,7 +105,8 @@ let app =
   (* after static: a stylesheet never carries a session cookie *)
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
   |> Paw.get "/robots.txt" (fun c -> Conn.text c "User-agent: *\nDisallow: /\n")
-  |> Paw.use signed_in
+  (* everything but the ways in (signing up, an invite) needs a signed-in person *)
+  |> Paw.use (Accounts.gate ~public:[ "/signup"; "/invite" ] ())
   |> Paw.use Scoped.paw
   |> Paw.use alpha_only
   |> Paw.use (Pulse.serve_ddp ())
@@ -134,8 +125,6 @@ let app =
   |> Paw.post "/p/:pack/members/:user/remove" remove
   |> Paw.post "/p/:pack/invites/:id/revoke" revoke
   |> Paw.post "/p/:pack/invites/:id/resend" resend
-  |> Paw.use (Accounts.password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" ())
-  |> Paw.use (Accounts.logout_paw ~path:"/logout" ~success:"/login" ())
   |> Paw.app (Fur_ssr.handler ~styles:Pb_styles.css ~mounts:[ Tool_app.Routes.mount; Door_app.Routes.mount ])
 
 (* ── the live board's reads: every one pack-scoped, through the one accessor ───────────────────────── *)

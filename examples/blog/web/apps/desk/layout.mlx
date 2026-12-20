@@ -1,18 +1,23 @@
 (* the desk shell. It subscribes to "articles" over the page's socket — and because THAT socket carries
    the session cookie, the authorized publication feeds it drafts too (the public press socket,
-   anonymous, never sees them). The login gate is enforced on the endpoint, so every page here is
-   already the signed-in author. *)
+   anonymous, never sees them). The sign-in gate is enforced on the endpoint, so every page here but
+   /login is already the signed-in author. Signing out is a POST (a link or an image elsewhere can't). *)
 
 let view =
   let _ready = Pulse.subscribe ~name:"articles" () in
   <div id="desk-root">
     <header class="desk-bar">
       <a class="desk-brand" href="/">The Burrow Post · Desk</a>
-      <nav class="desk-nav">
-        <a href="/">Articles</a>
-        <a href="/new">Write</a>
-        <a href="/logout" class="desk-signout">Sign out</a>
-      </nav>
+      {if Fur.pathname () = "/login" then <></>
+       else
+         <nav class="desk-nav">
+           <a href="/">Articles</a>
+           <a href="/new">Write</a>
+           <form class="desk-signout-form" method="post" action="/logout">
+             {Fur.csrf_field ()}
+             <button class="desk-signout" type="submit">Sign out</button>
+           </form>
+         </nav>}
     </header>
     <div class="outlet">{outlet ()}</div>
   </div>

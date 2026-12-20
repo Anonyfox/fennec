@@ -20,11 +20,6 @@ module Accounts = Fennec.Accounts
 
 let uid c = Option.value (Accounts.user_id c) ~default:""
 
-(* every page but the way in needs a signed-in person *)
-let signed_in =
-  let guard = Accounts.require_user ~redirect:"/login" () in
-  fun c -> match Conn.path c with "/login" | "/robots.txt" -> c | _ -> guard c
-
 (* /dens/<id> and its edit page: a den this person can't see doesn't exist for them; one they can see but
    not change (a viewer) has no edit page for them *)
 let not_found_page =
@@ -58,7 +53,8 @@ let book =
   (* after static: a stylesheet never carries a session cookie *)
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
   |> Paw.get "/robots.txt" (fun c -> Conn.text c "User-agent: *\nDisallow: /\n")
-  |> Paw.use signed_in
+  (* every page but the way in needs a signed-in person; it also signs in (POST /login) and out *)
+  |> Paw.use (Accounts.gate ())
   |> Paw.use den_guard
   |> Paw.use (Paw.under [ "/import" ] (Accounts.require_permission Access.manage ()))
   |> Paw.use (Paw.under [ "/new" ] (Accounts.require_permission Access.write ()))
@@ -69,8 +65,6 @@ let book =
   |> Paw.form "/dens/:den/edit" Bb_handlers.Den_edit.serve
   |> Paw.form "/import" Bb_handlers.Import_upload.serve
   |> Paw.form "/import/:batch" Bb_handlers.Import_review.serve
-  |> Paw.use (Accounts.password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" ())
-  |> Paw.use (Accounts.logout_paw ~path:"/logout" ~success:"/login" ())
   |> Paw.app (Fur_ssr.handler ~styles:Bb_styles.css ~mounts:[ Porch_app.Routes.mount; Book_app.Routes.mount ])
 
 (* ── the reads: each one carries exactly the rows its subscriber may see ──────────────────────────── *)

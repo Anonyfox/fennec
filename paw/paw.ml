@@ -20,10 +20,21 @@ let covers prefix path =
      && (String.length path = n || path.[n] = '/' || prefix.[n - 1] = '/')
 
 let under prefixes paw c = if List.exists (fun p -> covers p (Conn.path c)) prefixes then paw c else c
+let except prefixes paw c = if List.exists (fun p -> covers p (Conn.path c)) prefixes then c else paw c
 
 let%test "under: a prefix covers itself and below, on segment boundaries only" =
   covers "/admin" "/admin" && covers "/admin" "/admin/x" && covers "/admin/" "/admin/x"
   && (not (covers "/admin" "/administrator")) && (not (covers "/admin" "/")) && covers "/" "/anything"
+let%test "except: everything but the named prefixes" =
+  let hits = ref 0 in
+  let tag : t = fun c -> incr hits; c in
+  let ran path =
+    let before = !hits in
+    ignore (except [ "/login"; "/invite" ] tag (Conn.make (Http.make_request ~meth:Http.GET ~path ())));
+    !hits > before
+  in
+  ran "/" && ran "/dens/7" && ran "/invitee" && (not (ran "/login")) && not (ran "/invite/abc")
+
 let run = Pipeline.run
 let run_conn = Pipeline.run_conn
 let fallthrough = Pipeline.fallthrough

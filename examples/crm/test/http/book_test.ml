@@ -46,10 +46,9 @@ let%http "the book, as each person sees it" =
   (* exactly what a rep's form posts: no owner — the picker is a manager's *)
   check "a den typed in by hand: refused at its field, then in the book with a flash" (fun () ->
       Bb.sign_in "rumi";
-      let t = Bb.token "/new" in
-      post "/new" ~form:[ ("_csrf_token", t); ("name", "Den of Thorns"); ("region", "North Rim"); ("size", "burrow"); ("tags", ""); ("phone", "") ]
+      submit "/new" [ ("name", "Den of Thorns"); ("region", "North Rim"); ("size", "burrow"); ("tags", ""); ("phone", "") ]
         ~expect:[ status 422; body_contains "already a den called Den of Thorns" ];
-      post "/new" ~form:[ ("_csrf_token", t); ("name", "Lantern Hollow"); ("region", "North Rim"); ("size", "burrow"); ("tags", "rope"); ("phone", "") ]
+      submit "/new" [ ("name", "Lantern Hollow"); ("region", "North Rim"); ("size", "burrow"); ("tags", "rope"); ("phone", "") ]
         ~expect:[ status 302; header_contains "location" "/dens/" ];
       get (header "location") ~expect:[ status 200; body_contains "Lantern Hollow is in the book" ];
       (* Rails' rule: the flash is for the page it lands on, and gone after *)

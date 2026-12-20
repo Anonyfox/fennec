@@ -1,7 +1,6 @@
 (* The moves every suite makes, the way a browser makes them — on the APP endpoint (the product; the
-   web endpoint is the marketing face). Posting a form: GET the page first (which starts the session
-   and mints the CSRF token), lift the token out of its hidden field, then POST with it. The cookie jar
-   is per check, so every step of one check shares one session. *)
+   web endpoint is the marketing face). [submit] (Fennec_hunt.Http) GETs the page and posts its form with
+   the page's CSRF token. The cookie jar is per check, so every step of one check shares one session. *)
 open Fennec_hunt.Http
 
 let get ?(endpoint = "app") ?expect path = get ~endpoint ?expect path
@@ -15,36 +14,18 @@ let index_of ?(from = 0) body key =
   let rec find i = if i + k > n then None else if String.sub body i k = key then Some i else find (i + 1) in
   find from
 
-let token_of body =
-  let key = {|name="_csrf_token" value="|} in
-  match index_of body key with
-  | Some i -> let start = i + String.length key in String.sub body start (String.index_from body start '"' - start)
-  | None -> failwith "no _csrf_token on the page"
+let submit ?(endpoint = "app") ?action ?expect page fields = submit ~endpoint ?action ?expect page fields
 
-(* GET [page], then POST [fields] (plus its token) to [action] (default: the page) *)
-let submit ?action ?(expect = []) page fields =
-  get page ~expect:[ status 200 ];
-  let token = token_of (response_body ()) in
-  post (Option.value action ~default:page) ~form:(("_csrf_token", token) :: fields) ~expect
-
-(* the dev boot's accounts (seed/demo.ml). The login throttle (5 attempts / 10 s per IP, refilling a
-   token every 2 s) bites tests too, and a throttled attempt looks exactly like a wrong password — with
-   the seed's known password, a bounce to [?error=1] IS the throttle: wait for a token, as a person would *)
+(* the dev boot's accounts (seed/demo.ml), all with the one dev password *)
 let sign_in ?(next = "") who =
   let page = if next = "" then "/login" else "/login?next=" ^ enc next in
-  let rec go tries =
-    submit page ~action:"/login" (("login", who) :: ("password", "open-sesame") :: (if next = "" then [] else [ ("next", next) ]))
-      ~expect:[ status 302 ];
-    if index_of (header "location") "error=1" <> None then
-      if tries = 0 then failwith ("signing in as " ^ who ^ " kept bouncing — throttled for good?")
-      else (Unix.sleepf 2.1; go (tries - 1))
-  in
-  go 6
+  submit page ~action:"/login" (("login", who) :: ("password", "open-sesame") :: (if next = "" then [] else [ ("next", next) ]))
+    ~expect:[ status 302; header_is "location" (if next = "" then "/" else next) ]
 
 (* sign out, the way the app's own button does (POST /logout with the token) *)
 let sign_out () =
   get "/me" ~expect:[ status 200 ];
-  post "/logout" ~form:[ ("_csrf_token", token_of (response_body ())) ] ~expect:[ status 302; header_is "location" "/login" ]
+  post "/logout" ~form:[ ("_csrf_token", csrf_token ()) ] ~expect:[ status 302; header_is "location" "/login" ]
 
 (* the signed-in person's first pack, as the front door sends them there *)
 let my_pack () =
@@ -62,7 +43,7 @@ let crew () =
 (* signed in as the pack's alpha, in this check *)
 let as_alpha () = let pack = crew () in sign_in "sable"; pack
 
-(* sign up a brand-new account (signing up signs in — no login throttle spent) *)
+(* sign up a brand-new account (signing up signs in) *)
 let sign_up ?(invite = "") ~handle ~email () =
   submit (if invite = "" then "/signup" else "/signup?invite=" ^ invite) ~action:"/signup"
     [ ("handle", handle); ("email", email); ("password", "dune-test-pass"); ("invite", invite) ]

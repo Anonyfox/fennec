@@ -11,7 +11,7 @@ let review () = "/listings/" ^ Board.id_of !manage
 
 (* the desk's decision form: GET the review page for its token, POST the decision to it *)
 let decide ?(reason = "") decision ~expect =
-  Board.submit ~endpoint:"admin" (review ()) [ ("decision", decision); ("reason", reason) ] ~expect
+  submit ~endpoint:"admin" (review ()) [ ("decision", decision); ("reason", reason) ] ~expect
 
 let%http "post → review → send back → fix → approve → live" =
  fun () ->
@@ -31,7 +31,7 @@ let%http "post → review → send back → fix → approve → live" =
   check "the employer reads the reason, edits, resubmits" (fun () ->
       Board.sign_in "jobs@mirage.example" ~password:"dune-test-pass";
       get !manage ~expect:[ status 200; body_contains "Say what the lantern costs"; body_contains "/edit" ];
-      Board.submit (!manage ^ "/edit") (("intent", "submit") :: Board.den ~title:"Mirage keeper (lantern included)")
+      submit (!manage ^ "/edit") (("intent", "submit") :: Board.den ~title:"Mirage keeper (lantern included)")
         ~expect:[ status 302 ];
       get !manage ~expect:[ status 200; body_contains "In review"; body_contains "lantern included" ]);
   check "approved: live for everyone; a second approve is refused, not applied twice" (fun () ->
@@ -49,14 +49,14 @@ let%http "reports: the honeypot, the queue, the take-down" =
  fun () ->
   check "a bot filling the honeypot is thanked and nothing is filed" (fun () ->
       slug := Board.oasis_den ();
-      Board.submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report")
+      submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report")
         [ ("reason", "scam"); ("detail", "buy now"); ("website", "http://spam.example") ]
         ~expect:[ status 303; header_is "location" ("/job/" ^ !slug ^ "?reported=1") ]);
   check "the desk shows no report yet" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains {|data-reported="0"|} ]);
   check "a guest reports it; it lands in the queue" (fun () ->
-      Board.submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report") [ ("reason", "wrong-info"); ("detail", "pay is lower") ]
+      submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report") [ ("reason", "wrong-info"); ("detail", "pay is lower") ]
         ~expect:[ status 303 ];
       get ("/job/" ^ !slug ^ "?reported=1") ~expect:[ status 200; body_contains "a moderator will look at it" ]);
   check "the moderator takes it down with a reason; the reports close" (fun () ->

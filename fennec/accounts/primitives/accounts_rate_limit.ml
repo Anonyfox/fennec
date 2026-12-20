@@ -27,6 +27,7 @@ type bucket = { mutable tokens : float; mutable last : float; lim : limit }
 
 type t = {
   enabled : bool;
+  exempt : string -> bool;
   login : limit;
   create_user : limit;
   table : (string, bucket) Hashtbl.t;
@@ -35,9 +36,9 @@ type t = {
   mutable last_sweep : float;
 }
 
-let make ?(now = Unix.gettimeofday) ?(enabled = true) ?(login = default_login)
+let make ?(now = Unix.gettimeofday) ?(enabled = true) ?(exempt = fun _ -> false) ?(login = default_login)
     ?(create_user = default_create_user) () =
-  { enabled; login; create_user; table = Hashtbl.create 256; mu = Mutex.create (); now;
+  { enabled; exempt; login; create_user; table = Hashtbl.create 256; mu = Mutex.create (); now;
     last_sweep = neg_infinity }
 
 (* how often the per-request path may run the O(n) GC sweep (seconds) *)
@@ -94,12 +95,18 @@ let charge t (specs : (string * limit) list) : (unit, int) result =
           Error (List.fold_left (fun acc b -> if b.tokens >= 1.0 then acc else max acc (retry_after b)) 1 buckets))
   end
 
+let exempted t = function Some ip -> t.exempt ip | None -> false
+
 let login_allowed t ~ip ~account =
+  if exempted t ip then Ok ()
+  else
   charge t
     (("login\000account\000" ^ account, t.login)
     :: (match ip with Some ip -> [ ("login\000ip\000" ^ ip, t.login) ] | None -> []))
 
 let create_user_allowed t ~ip =
+  if exempted t ip then Ok ()
+  else
   (* unknown IP → one shared bucket, so a missing source address fails CLOSED (one shared limit) *)
   charge t [ ("createUser\000ip\000" ^ (match ip with Some ip -> ip | None -> "\000anon"), t.create_user) ]
 
@@ -107,6 +114,13 @@ let create_user_allowed t ~ip =
 
 let fixed c = make ~now:(fun () -> c) ()
 let ip = Some "1.2.3.4"
+
+let%test "an exempt caller is never charged, everyone else still is" =
+  let t = make ~now:(fun () -> 0.) ~exempt:(fun ip -> ip = "127.0.0.1") () in
+  let local () = login_allowed t ~ip:(Some "127.0.0.1") ~account:"email:ada@x" in
+  List.for_all (fun _ -> local () = Ok () && create_user_allowed t ~ip:(Some "127.0.0.1") = Ok ()) (List.init 20 Fun.id)
+  && List.for_all (fun _ -> login_allowed t ~ip ~account:"email:bo@x" = Ok ()) [ 1; 2; 3; 4; 5 ]
+  && Result.is_error (login_allowed t ~ip ~account:"email:bo@x")
 
 let%test "limit rejects non-positive configuration" =
   let bad f = match f () with exception Invalid_argument _ -> true | _ -> false in

@@ -60,7 +60,7 @@ let%http "another pack's member reaches nothing of this one" =
       Pb.get "/p/no-such-pack" ~expect:[ status 404; body_contains "Nothing here" ];
       (* the row actions too, token and all *)
       Pb.get "/me" ~expect:[ status 200 ];
-      let token = Pb.token_of (response_body ()) in
+      let token = csrf_token () in
       Pb.post ("/p/" ^ pack ^ "/members/anyone/remove") ~form:[ ("_csrf_token", token) ] ~expect:[ status 404 ];
       (* and their own front door is their own pack *)
       let mine = Pb.my_pack () in

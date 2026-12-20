@@ -81,9 +81,13 @@ let%http "my API" = fun () ->
       ~expect:[status 201; json_is_uuid "id"; json_path_is "name" "alice"]);
 
   check "auth flow" (fun () ->                                   (* cookies carry over *)
-    post "/login" ~form:[("user", "admin"); ("pass", "secret")] ~expect:[status 200];
+    submit "/login" [("login", "admin"); ("password", "secret")] ~expect:[status 302];
     get "/dashboard" ~expect:[status 200; body_contains "Welcome"])
 ```
+
+`submit page fields` posts a form the way a browser does: GET `page`, take its `_csrf_token`, POST
+`fields` plus the token to `~action` (default: the page itself) — multipart with `~files`. After any
+response, `csrf_token ()` reads the token off its body for a hand-built `post`.
 
 The target is the harness-assigned instance (`FENNEC_TEST_URL`). Standalone, use the explicit form
 `hunt "my API" ~url:"http://localhost:4000" ~spawn:["./server"] @@ fun () -> …` and call

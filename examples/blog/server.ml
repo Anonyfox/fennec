@@ -79,57 +79,24 @@ let web =
    delete_article methods (web/methods/) over the same DDP socket; each method's [let%authorize] guard
    requires the signed-in author (the ambient Pulse.user_id ()). So the DDP connection's identity — not a route guard —
    authorizes a write, and an anonymous socket can never mutate (nor can the public press's socket, which
-   is anonymous). [require_author] below still gates the desk PAGES so an anonymous browser is bounced to
+   is anonymous). [Accounts.gate] below still gates the desk PAGES so an anonymous browser is bounced to
    /login. Every write validates against Article's $jsonSchema on insert, so a bad edit can never land. *)
 
-(* The desk uses the Accounts SESSION login (not Basic auth): logging in sets the signed session cookie,
+(* The desk uses the Accounts SESSION login (not Basic auth): signing in sets the signed session cookie,
    which the DDP websocket paw threads into every method + publication as [user_id]. THAT is what makes
    the authorized `articles` publication send this socket the drafts — an anonymous socket only ever sees
-   published articles. Demo credentials: vera / correct-horse. *)
+   published articles. The sign-in page is the desk's own (web/apps/desk/login.mlx). Demo credentials:
+   vera / correct-horse. *)
 module Accounts = Fennec.Accounts
-
-let login_head =
-  {|<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in · Desk</title>
-<style>body{font:16px/1.6 system-ui;background:#f4f5f7;margin:0}
-.box{max-width:20rem;margin:5rem auto;background:#fff;padding:1.6rem 1.8rem;border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
-h1{font-size:1.2rem;margin:0 0 1rem}label{display:block;font-size:.85rem;color:#555;margin:.6rem 0 .2rem}
-input{width:100%;font:inherit;padding:.4rem .55rem;border:1px solid #ccc;border-radius:6px}
-button{margin-top:1rem;width:100%;font:inherit;padding:.45rem;border:0;border-radius:6px;background:#1f2933;color:#fff;cursor:pointer}
-.hint{color:#888;font-size:.8rem;margin-top:.8rem}.err{color:#c0392b;font-size:.85rem}</style></head>
-<body><form class="box" method="post" action="/login"><h1>The Burrow Post · Desk</h1>|}
-
-let login_tail =
-  {|
-<label>Username<input name="username" autofocus></label>
-<label>Password<input name="password" type="password"></label>
-<button type="submit">Sign in</button>
-<p class="hint">Demo: <code>vera</code> / <code>correct-horse</code></p></form></body></html>|}
-
-let login_page ?(error = false) c =
-  c |> Paw.html (login_head ^ (if error then {|<p class="err">Wrong username or password.</p>|} else "") ^ login_tail)
-
-let do_login c =
-  let username = Option.value (Conn.body_param c "username") ~default:"" in
-  let password = Option.value (Conn.body_param c "password") ~default:"" in
-  match Accounts.login_with_password (Accounts.current ()) (Accounts.By_username username) ~password with
-  | Ok (_user, token) -> Conn.redirect (Accounts.set_login_cookie (Accounts.current ()) c token) "/"
-  | Error _ -> login_page ~error:true c
-
-(* the login gate: redirect an anonymous request to /login (exempting /login|/logout so there is no loop) *)
-let require_author : Paw.t =
- fun c ->
-  match Conn.path c with
-  | "/login" | "/logout" -> c
-  | _ -> ( match Accounts.user_id c with Some _ -> c | None -> Conn.redirect c "/login")
 
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
+  (* after static: a stylesheet never carries a session cookie *)
+  |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
+  (* every desk page but the sign-in needs the author; it also signs in (POST /login) and out *)
+  |> Paw.use (Accounts.gate ())
   |> Paw.use realtime_ddp   (* the desk's OWN live socket — authenticated by the session cookie *)
-  |> Paw.use require_author
-  |> Paw.get "/login" (fun c -> login_page c)
-  |> Paw.post "/login" do_login
-  |> Paw.get "/logout" (fun c -> Conn.redirect (Accounts.logout (Accounts.current ()) c) "/login")
   |> Paw.app (Fur_ssr.handler ~styles:Paper_styles.css ~mounts:[ Desk_app.Routes.mount ])
 
 (* seed a living magazine on first boot (seed-if-empty; the dev DB is durable, so this runs once) + PUBLISH

@@ -39,7 +39,6 @@ let status_word s = String.lowercase_ascii (Listing.status_label s)
 let seekers = Accounts.require_permission ~redirect:"/login" Access.apply ()
 let savers = Accounts.require_permission ~redirect:"/login" Access.save_search ()
 let employers = Accounts.require_permission ~redirect:"/login" Access.post ()
-let moderators = Accounts.require_permission ~redirect:"/login" Access.moderate ()
 
 (* ── the employer's moves: one route, the state machine decides what is legal ─────────────────────── *)
 
@@ -138,14 +137,10 @@ let web =
   |> Paw.form "/post" Dh_handlers.Post_listing.serve
   |> Paw.form "/listings/:id/edit" (Paw.seq [ own_den; Dh_handlers.Post_listing.serve ])
   |> Paw.form "/apply/:slug" Dh_handlers.Apply.serve
-  |> Paw.use (Accounts.password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" ())
-  |> Paw.use (Accounts.logout_paw ~path:"/logout" ~success:"/" ())
+  |> Paw.use (Accounts.sign_in_routes ~after_logout:"/" ())
   |> Paw.app (Fur_ssr.handler ~styles:Dh_styles.css ~mounts:[ Board_app.Routes.mount ])
 
 (* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
-
-(* everything but the sign-in page is the moderators' *)
-let desk_only : Paw.t = fun c -> match Conn.path c with "/login" -> c | _ -> moderators c
 
 let dismiss c =
   match Reports.dismiss (uid c, param c "id") with
@@ -155,9 +150,8 @@ let dismiss c =
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
-  |> Paw.use desk_only
-  |> Paw.use (Accounts.password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" ())
-  |> Paw.use (Accounts.logout_paw ~path:"/logout" ~success:"/login" ())
+  (* everything but the sign-in page is the moderators' *)
+  |> Paw.use (Accounts.gate ~permission:Access.moderate ())
   |> Paw.post "/listings/:id/dismiss" dismiss
   |> Paw.form "/listings/:id" Dh_handlers.Review.serve
   |> Paw.app (Fur_ssr.handler ~styles:Dh_styles.css ~mounts:[ Moderation_app.Routes.mount ])

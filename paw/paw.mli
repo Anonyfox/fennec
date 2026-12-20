@@ -50,6 +50,13 @@ val pass : t
     ]} *)
 val under : string list -> t -> t
 
+(** [except prefixes paw] — the dual of {!under}: run [paw] for every request EXCEPT those at or below
+    one of [prefixes] (same segment-boundary rule). Guard a whole endpoint but its ways in:
+    {[
+      |> Paw.use (Paw.except [ "/login"; "/signup"; "/invite" ] (Accounts.require_user ~redirect:"/login" ()))
+    ]} *)
+val except : string list -> t -> t
+
 (** Run a pipeline to a response — an unanswered conn becomes a 404. Handy for pure tests. *)
 val run : t -> Http.request -> Http.response
 

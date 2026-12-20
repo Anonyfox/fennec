@@ -338,6 +338,30 @@ At boot `Fennec.serve` (and the console) hands the declared config to `Accounts.
 (`Accounts.current ()`) and folds it through `Accounts.Wiring` into a route table + a method gate.
 Outside a Fennec app (a bare test) call `Accounts.start ~config ()` directly.
 
+### Guarding an app — `Accounts.gate`
+
+The one middleware a signed-in app needs, after the session and CSRF paws:
+
+```ocaml
+Paw.endpoint ~name:"app" ()
+|> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
+|> Paw.use (Accounts.gate ~public:[ "/signup"; "/invite" ] ())
+|> Paw.app (Fur_ssr.handler ~mounts:[ App.Routes.mount ])
+```
+
+It mounts `POST /login` (password sign-in, back to `/login?error=1` on a miss, on to the `next` the
+visitor was headed for on success) and `POST /logout`, then guards **everything else**: an anonymous
+visit is redirected to `/login?next=<where they were going>`. The sign-in page itself is yours — an
+ordinary page at `/login` with a form posting `login`, `password`, `next` and `Fur.csrf_field ()`. The
+sign-in routes, `/robots.txt` and every `~public` prefix (segment-bounded: `/invite` opens
+`/invite/abc`, never `/invited`) stay open. `~role` / `~permission` narrow the gate further: a
+signed-in account without them gets a plain **403**, never a bounce back to the sign-in page. A
+mostly-public endpoint that only needs the ways in and out mounts `Accounts.sign_in_routes ()` and
+guards its private pages itself.
+
+Development builds never throttle sign-ins from this machine (loopback): every tab, test suite and
+console shares that address. Production throttles loopback like anyone.
+
 ### Configuration ordering
 
 The umbrella `config` is applied to the process-native singleton on the **first** access — the

@@ -18,14 +18,14 @@ let%http "a seeker applies with a CV; only the den's employer reads it" =
       let page = "/apply/" ^ !den in
       Board.sign_in "rumi";
       get page ~expect:[ status 200; body_contains {|enctype="multipart/form-data"|}; body_contains {|value="rumi@dunes.example"|} ];
-      Board.submit page fields ~files:[ file "cv.pdf" "MZ\x90\x00 this is an exe" ] ~expect:[ status 422; body_contains "isn't really a PDF" ];
-      Board.submit page fields ~files:[ file ~content_type:"application/msword" "cv.doc" "words" ] ~expect:[ status 422; body_contains "PDF or a .txt" ];
-      Board.submit page fields ~expect:[ status 422; body_contains "Attach your CV" ];
-      Board.submit page fields ~files:[ file "cv.pdf" ("%PDF-1.7\n" ^ String.make (3 * 1024 * 1024) 'x') ] ~expect:[ status 413 ];
-      Board.submit page fields ~files:[ file "C:\\Users\\rumi\\cv.pdf" Board.pdf ]
+      submit page fields ~files:[ file "cv.pdf" "MZ\x90\x00 this is an exe" ] ~expect:[ status 422; body_contains "isn't really a PDF" ];
+      submit page fields ~files:[ file ~content_type:"application/msword" "cv.doc" "words" ] ~expect:[ status 422; body_contains "PDF or a .txt" ];
+      submit page fields ~expect:[ status 422; body_contains "Attach your CV" ];
+      submit page fields ~files:[ file "cv.pdf" ("%PDF-1.7\n" ^ String.make (3 * 1024 * 1024) 'x') ] ~expect:[ status 413 ];
+      submit page fields ~files:[ file "C:\\Users\\rumi\\cv.pdf" Board.pdf ]
         ~expect:[ status 302; header_is "location" ("/job/" ^ !den ^ "?applied=1") ];
       get ("/job/" ^ !den ^ "?applied=1") ~expect:[ status 200; body_contains "Your application is in"; body_contains "You applied on" ];
-      Board.submit page fields ~files:[ file "cv.pdf" Board.pdf ] ~expect:[ status 302; header_is "location" ("/job/" ^ !den ^ "?applied=1") ];
+      submit page fields ~files:[ file "cv.pdf" Board.pdf ] ~expect:[ status 302; header_is "location" ("/job/" ^ !den ^ "?applied=1") ];
       get "/applications" ~expect:[ status 200; body_contains ("/job/" ^ !den) ];
       Board.mailed [ "hiring@oasis-works.example"; "New application" ]);
   check "the den's employer sees the application and downloads the CV" (fun () ->

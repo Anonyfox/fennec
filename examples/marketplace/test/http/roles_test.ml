@@ -19,7 +19,7 @@ let%http "a guest browses, and is sent to sign in for everything else" =
   check "a guest cannot POST past a guard either" (fun () ->
       post "/searches" ~form:[ ("query", "region=oasis") ] ~expect:[ status 403; body_contains "CSRF" ];
       (* a real session's token still doesn't get a guest past the guard *)
-      Board.submit "/login" ~action:"/searches" [ ("query", "region=oasis") ] ~expect:[ status 302; header_contains "location" "/login" ])
+      submit "/login" ~action:"/searches" [ ("query", "region=oasis") ] ~expect:[ status 302; header_contains "location" "/login" ])
 
 let%http "a seeker applies and saves searches — nothing of the employer's or the desk's" =
  fun () ->
@@ -44,7 +44,7 @@ let%http "an employer manages their own dens only" =
       get "/" ~endpoint:"admin" ~expect:[ status 403 ];
       get theirs ~expect:[ status 404 ];
       get (theirs ^ "/edit") ~expect:[ status 404 ];
-      Board.submit "/dashboard" ~action:(theirs ^ "/move") [ ("action", "withdraw") ] ~expect:[ status 404 ];
+      submit "/dashboard" ~action:(theirs ^ "/move") [ ("action", "withdraw") ] ~expect:[ status 404 ];
       get "/dashboard" ~expect:[ status 200; body_not_contains "Mirage keeper" ])
 
 let%http "a moderator works the desk, not the board's private pages" =
@@ -54,6 +54,6 @@ let%http "a moderator works the desk, not the board's private pages" =
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains "The queue" ];
       List.iter (fun p -> get p ~expect:[ status 403 ]) [ "/dashboard"; "/post"; "/apply/x"; "/applications"; "/searches"; "/cv/x" ]);
   check "a wrong password on the desk keeps the way back" (fun () ->
-      Board.submit ~endpoint:"admin" "/login?next=%2Flistings%2Fx" ~action:"/login"
+      submit ~endpoint:"admin" "/login?next=%2Flistings%2Fx" ~action:"/login"
         [ ("login", "warden"); ("password", "nope"); ("next", "/listings/x") ]
         ~expect:[ status 302; header_is "location" "/login?error=1&next=%2Flistings%2Fx" ])

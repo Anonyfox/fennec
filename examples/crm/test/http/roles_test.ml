@@ -12,13 +12,11 @@ let%http "the role matrix" =
       get "/login" ~expect:[ status 200; body_contains "Sign in" ]);
 
   check "signing in brings you to where you were headed" (fun () ->
-      let t = Bb.token "/login?next=%2Fdeals" in
-      post "/login" ~form:[ ("_csrf_token", t); ("login", "kit"); ("password", "open-sesame"); ("next", "/deals") ]
+      submit "/login?next=%2Fdeals" ~action:"/login" [ ("login", "kit"); ("password", "open-sesame"); ("next", "/deals") ]
         ~expect:[ status 302; header_is "location" "/deals" ]);
 
   check "a wrong password goes back to the door" (fun () ->
-      let t = Bb.token "/login" in
-      post "/login" ~form:[ ("_csrf_token", t); ("login", "kit"); ("password", "nope") ]
+      submit "/login" [ ("login", "kit"); ("password", "nope") ]
         ~expect:[ status 302; header_contains "location" "/login?error=1" ];
       get "/login?error=1" ~expect:[ body_contains "didn't match anyone" ]);
 

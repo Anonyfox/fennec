@@ -32,10 +32,11 @@ val default_create_user : limit
 (** [make ?now ?enabled ?login ?create_user ()] builds the limiter. [enabled] (default [true]) gates
     the whole thing — [false] makes every check pass (an escape hatch / "off" switch). [login] and
     [create_user] default to {!default_login} / {!default_create_user}. [now] overrides the clock
-    (for tests). *)
+    (for tests). A caller whose IP [exempt] approves is never charged (default: none is). *)
 val make :
   ?now:(unit -> float) ->
   ?enabled:bool ->
+  ?exempt:(string -> bool) ->
   ?login:limit ->
   ?create_user:limit ->
   unit ->

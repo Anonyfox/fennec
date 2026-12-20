@@ -1,4 +1,4 @@
-(* file login.mlx → /login (admin). Moderators sign in; the POST goes to Accounts.password_login_paw. *)
+(* file login.mlx → /login (admin). Moderators sign in; the POST goes to Accounts.gate. *)
 
 let view =
   let () = Head.title "Sign in — Denhunt desk" in

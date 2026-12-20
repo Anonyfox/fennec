@@ -1,5 +1,5 @@
 (* The author's desk over a LIVE server. The desk PAGES are gated by the Accounts SESSION login
-   (require_author redirects an anonymous browser to /login; the same session cookie authenticates the
+   (Accounts.gate redirects an anonymous browser to /login; the same session cookie authenticates the
    DDP socket, so the authorized `articles` publication feeds the desk its drafts). The WRITES are now
    authorized DDP methods (web/methods/), so there are no write routes to POST — the write path is proven
    at the method level in ../core/test_writes.ml. Here we pin the page gate + that a signed-in desk renders
@@ -9,18 +9,35 @@
 open Fennec_hunt.Http
 
 let login () =
-  post "/login" ~endpoint:"admin"
-    ~form:[ ("username", "vera"); ("password", "correct-horse") ]
-    ~expect:[ status 302; header_contains "location" "/" ]
+  submit "/login" ~endpoint:"admin" [ ("login", "vera"); ("password", "correct-horse") ]
+    ~expect:[ status 302; header_is "location" "/" ]
 
 let%http "the desk pages are session-gated behind the login" =
  fun () ->
   check "an anonymous desk request redirects to /login" (fun () ->
       get "/" ~endpoint:"admin" ~expect:[ status 302; header_contains "location" "/login" ]);
 
+  check "the sign-in page is the desk's own, CSRF-tokened, and remembers where you were headed" (fun () ->
+      get "/new" ~endpoint:"admin" ~expect:[ status 302; header_is "location" "/login?next=%2Fnew" ];
+      get "/login?next=%2Fnew" ~endpoint:"admin"
+        ~expect:[ status 200; body_contains {|name="login"|}; body_contains "_csrf_token"; body_contains {|value="/new"|};
+                  body_not_contains "Sign out" ]);
+
+  check "a sign-in without the page's token is refused" (fun () ->
+      post "/login" ~endpoint:"admin" ~form:[ ("login", "vera"); ("password", "correct-horse") ] ~expect:[ status 403 ]);
+
+  check "a wrong password comes back to the sign-in with the error" (fun () ->
+      submit "/login" ~endpoint:"admin" [ ("login", "vera"); ("password", "nope") ] ~follow:true
+        ~expect:[ status 200; body_contains "Wrong username or password" ]);
+
   check "after login the desk renders the article list" (fun () ->
       login ();
-      get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains "Articles" ])
+      get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains "Articles"; body_contains "Sign out" ]);
+
+  check "signing out is a POST that ends the session" (fun () ->
+      login ();
+      submit "/" ~endpoint:"admin" ~action:"/logout" [] ~expect:[ status 302; header_is "location" "/login" ];
+      get "/" ~endpoint:"admin" ~expect:[ status 302; header_contains "location" "/login" ])
 
 (* The press is declared [Fennec.anonymous], and both endpoints share this localhost cookie: a signed-in
    author reading the PUBLIC site is a stranger there. The draft stays a 404, and the press pages are not

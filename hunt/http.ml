@@ -550,6 +550,42 @@ let header name =
 
 let header_opt name = Http_client.header_value name (last ())
 let response_body () = (last ()).body
+
+(* the CSRF token a page embeds — Paw.Csrf's hidden [_csrf_token] field, as Fur.csrf_field renders it *)
+let csrf_field = "_csrf_token"
+
+let csrf_token_in body =
+  let index_from s i needle =
+    let n = String.length s and k = String.length needle in
+    let rec go i = if i + k > n then None else if String.sub s i k = needle then Some i else go (i + 1) in
+    go i
+  in
+  (* the input carrying the name, whatever order its attributes were rendered in *)
+  Option.bind (index_from body 0 (Printf.sprintf {|name="%s"|} csrf_field)) (fun i ->
+      match (String.rindex_from_opt body i '<', String.index_from_opt body i '>') with
+      | Some lt, Some gt ->
+        let tag = String.sub body lt (gt - lt) in
+        Option.bind (index_from tag 0 {|value="|}) (fun j ->
+            let start = j + 7 in
+            Option.map (fun stop -> String.sub tag start (stop - start)) (String.index_from_opt tag start '"'))
+      | _ -> None)
+
+let csrf_token () =
+  match csrf_token_in (response_body ()) with
+  | Some t -> t
+  | None -> failwith "csrf_token: the last page carries no _csrf_token field (is Paw.Csrf on for it, and does the form render Fur.csrf_field?)"
+
+let submit ?headers ?host ?endpoint ?action ?(files = []) ?follow ?timeout ?expect page fields =
+  get ?headers ?host ?endpoint ?timeout page ~expect:[ status 200 ];
+  let fields =
+    match csrf_token_in (response_body ()) with
+    | Some t when not (List.mem_assoc csrf_field fields) -> (csrf_field, t) :: fields
+    | _ -> fields
+  in
+  let action = Option.value action ~default:page in
+  match files with
+  | [] -> post ?headers ?host ?endpoint ?follow ?timeout ?expect action ~form:fields
+  | files -> post ?headers ?host ?endpoint ?follow ?timeout ?expect action ~multipart:(List.map (fun (k, v) -> field k v) fields @ files)
 let response_status () = (last ()).status
 let elapsed_ms () = !last_elapsed
 

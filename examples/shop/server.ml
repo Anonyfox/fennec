@@ -47,22 +47,12 @@ let web =
   |> Paw.form "/checkout" Fsc_handlers.Checkout.serve
   (* buyer accounts are optional: an account only gathers the orders under /account *)
   |> Paw.form "/signup" Fsc_handlers.Signup.serve
-  |> Paw.use (Accounts.password_login_paw ~path:"/login" ~success:"/account" ~error:"/login?error=1" ())
-  |> Paw.use (Accounts.logout_paw ~path:"/logout" ~success:"/" ())
+  |> Paw.use (Accounts.sign_in_routes ~home:"/account" ~after_logout:"/" ())
   |> Paw.app (Fur_ssr.handler ~styles:Fsc_styles.css ~mounts:[ Supply_app.Routes.mount ])
 
 (* ── the back room ───────────────────────────────────────────────────────────────────────────────── *)
 
 let shopkeeper = Accounts.Roles.Role.admin
-
-let is_shopkeeper c =
-  match Accounts.user_id c with
-  | Some uid -> Accounts.has_role (Accounts.current ()) uid shopkeeper = Ok true
-  | None -> false
-
-(* everything but the sign-in page is the shopkeeper's *)
-let shopkeeper_only : Paw.t =
- fun c -> match Conn.path c with "/login" -> c | _ when is_shopkeeper c -> c | _ -> Conn.redirect c "/login"
 
 (* one route runs every order move: the state machine (Transitions.next) decides what is legal *)
 let move_order c =
@@ -85,9 +75,8 @@ let restock c =
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
-  |> Paw.use shopkeeper_only
-  |> Paw.use (Accounts.password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" ())
-  |> Paw.use (Accounts.logout_paw ~path:"/logout" ~success:"/login" ())
+  (* everything but the sign-in page is the shopkeeper's *)
+  |> Paw.use (Accounts.gate ~role:shopkeeper ())
   |> Paw.post "/orders/:id/move" move_order
   |> Paw.post "/stock/restock" restock
   |> Paw.form "/products/new" Fsc_handlers.Product_editor.serve

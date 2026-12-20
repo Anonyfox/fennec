@@ -8,6 +8,11 @@
 open Accounts_types
 open Accounts_secrets
 
+(* A development build never throttles this machine's own sign-ins: every tab, test suite and console
+   shares the loopback address, and nothing on the machine is guessing passwords. Production charges
+   loopback like anyone (behind a proxy, every request may arrive from it). *)
+let dev_loopback ip = Paw.Dev_proto.is_dev () && (ip = "127.0.0.1" || ip = "::1" || ip = "::ffff:127.0.0.1")
+
 (* [make_lazy] takes the secret as a thunk (the native singleton's: resolved on first use, see
    {!Accounts_native}); [make] is the eager, validated public form *)
 let make_lazy ~secret ~store ?password_hasher ?password_policy ?(policy = Roles.policy []) ?(cookie = "_fennec_login")
@@ -34,7 +39,7 @@ let make_lazy ~secret ~store ?password_hasher ?password_policy ?(policy = Roles.
     before_external_login_hooks = [];
     strategies = Hashtbl.create 8;
     (* default: Meteor's 5 attempts / 10 s, keyed by IP and account for login and by IP for createUser *)
-    rate_limit = (match rate_limit with Some r -> r | None -> Throttle.make ());
+    rate_limit = (match rate_limit with Some r -> r | None -> Throttle.make ~exempt:dev_loopback ());
   }
 
 let make ~secret =

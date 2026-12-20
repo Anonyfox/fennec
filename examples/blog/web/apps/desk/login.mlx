@@ -1,0 +1,19 @@
+(* file login.mlx → /login. The author signs in; the POST goes to Accounts.gate (server.ml), which lands
+   them where they were headed — the [next] the gate sent them here with. *)
+let () = Head.title "Sign in · Desk"
+
+let view =
+  let next = Option.value (Fur.query "next") ~default:"" in
+  <main class="desk-wrap desk-signin">
+    <h1>"Sign in"</h1>
+    {if Fur.query "error" <> None then <p class="desk-error">"Wrong username or password."</p> else <></>}
+    <form method="post" action="/login">
+      {Fur.csrf_field ()}
+      {if next = "" then <></> else <input type="hidden" name="next" value=(next) />}
+      <label>"Username"<input name="login" autocomplete="username" autofocus=true /></label>
+      <label>"Password"<input name="password" type="password" autocomplete="current-password" /></label>
+      <button type="submit">"Sign in"</button>
+    </form>
+    <p class="desk-hint">"Demo: " <code>"vera"</code> " / " <code>"correct-horse"</code></p>
+  </main>
+

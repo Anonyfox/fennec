@@ -4,27 +4,7 @@
    an open-redirect attempt ignored, and a POST-only sign-out. The demo user alice is seeded at boot. *)
 open Fennec_hunt.Http
 
-let find_sub hay needle =
-  let nh = String.length hay and nn = String.length needle in
-  let rec go i = if i + nn > nh then None else if String.sub hay i nn = needle then Some i else go (i + 1) in
-  go 0
-
-(* the [_csrf_token] input's value, whatever order the renderer put the attributes in *)
-let csrf_token () =
-  let b = response_body () in
-  match find_sub b {|name="_csrf_token"|} with
-  | None -> failwith "no _csrf_token in the page"
-  | Some i ->
-    let open_ = String.rindex_from b i '<' and close = String.index_from b i '>' in
-    let tag = String.sub b open_ (close - open_) in
-    (match find_sub tag {|value="|} with
-     | None -> failwith "the _csrf_token input has no value"
-     | Some j -> let start = j + 7 in String.sub tag start (String.index_from tag start '"' - start))
-
-let sign_in ?(extra = []) ?expect login password =
-  get "/login";
-  let tok = csrf_token () in
-  post "/login" ?expect ~form:([ ("login", login); ("password", password); ("_csrf_token", tok) ] @ extra)
+let sign_in ?(extra = []) ?expect login password = submit "/login" ?expect ([ ("login", login); ("password", password) ] @ extra)
 
 let%http "password sign-in: page, CSRF, wrong password, cookie, /me, sign-out" = fun () ->
   check "the login page is the app's own form, CSRF-tokened" (fun () ->
@@ -51,7 +31,5 @@ let%http "password sign-in: page, CSRF, wrong password, cookie, /me, sign-out" =
 
   check "sign-out is a POST: it expires the session and /me bounces to /login" (fun () ->
       sign_in "alice" "correct-horse";
-      get "/me";
-      let tok = csrf_token () in
-      post "/logout" ~form:[ ("_csrf_token", tok) ] ~expect:[ status 302; header_is "location" "/" ];
+      submit "/me" ~action:"/logout" [] ~expect:[ status 302; header_is "location" "/" ];
       get "/me" ~expect:[ status 302; header_is "location" "/login" ])

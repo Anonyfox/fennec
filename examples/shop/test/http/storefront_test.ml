@@ -35,47 +35,47 @@ let%http "the pack: adding, merging, totals, shipping" =
  fun () ->
   check "an empty pack says so" (fun () -> get "/cart" ~expect:[ status 200; body_contains "Find some gear" ]);
   check "adding twice merges into one line; flat shipping under the threshold" (fun () ->
-      Form.add_to_pack "signal-mirror";
-      Form.add_to_pack "signal-mirror";
+      Fsc.add_to_pack "signal-mirror";
+      Fsc.add_to_pack "signal-mirror";
       get "/cart" ~expect:[ status 200; body_matches {|data-cart-count="[^>]*>2<|}; body_contains "$9.00" ]);
   check "a POST without the CSRF token is refused" (fun () ->
       get "/" ~expect:[ status 200 ];
       post "/cart/add" ~form:[ ("slug", "signal-mirror") ] ~expect:[ status 403 ]);
   check "setting a line to 0 removes it" (fun () ->
-      Form.add_to_pack "signal-mirror";
-      Form.submit "/cart" ~action:"/cart/set" [ ("slug", "signal-mirror"); ("qty", "0") ] ~expect:[ status 303 ];
+      Fsc.add_to_pack "signal-mirror";
+      submit "/cart" ~action:"/cart/set" [ ("slug", "signal-mirror"); ("qty", "0") ] ~expect:[ status 303 ];
       get "/cart" ~expect:[ body_contains "Find some gear" ])
 
 let%http "checkout: an order is placed, the pack empties, the stock drops" =
  fun () ->
   check "a guest checks out the last stove" (fun () ->
-      Form.add_to_pack "ember-stove";
-      Form.submit "/checkout" (Form.buyer "rumi@dunes.example") ~expect:[ status 302; header_contains "location" "/orders/" ];
+      Fsc.add_to_pack "ember-stove";
+      submit "/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status 302; header_contains "location" "/orders/" ];
       get (header "location") ~expect:[ status 200; body_contains "FSC-"; body_contains "Awaiting payment"; body_contains "$138.00" ];
       get "/cart" ~expect:[ body_contains "Find some gear" ];
-      Form.mailed [ {|"to":"Rumi Fennec <rumi@dunes.example>"|}; "we've got it"; "1 × Ember Stove"; "/orders/" ]);
+      Fsc.mailed [ {|"to":"Rumi Fennec <rumi@dunes.example>"|}; "we've got it"; "1 × Ember Stove"; "/orders/" ]);
   check "…and the stove is now sold out" (fun () ->
       get "/gear/ember-stove" ~expect:[ body_contains "Sold out"; body_contains "OutOfStock" ]);
   check "a bad email comes back to the form with the error, nothing placed" (fun () ->
-      Form.add_to_pack "den-bivvy";
-      Form.submit "/checkout" (("email", "not-an-email") :: List.tl (Form.buyer "")) ~expect:[ status 422 ];
+      Fsc.add_to_pack "den-bivvy";
+      submit "/checkout" (("email", "not-an-email") :: List.tl (Fsc.buyer "")) ~expect:[ status 422 ];
       get "/cart" ~expect:[ body_contains "Den Bivvy" ]);
   check "an empty pack has nothing to check out, and a forced POST is refused" (fun () ->
       get "/checkout" ~expect:[ status 200; body_contains "Your pack is empty" ];
-      Form.submit "/gear/den-bivvy" ~action:"/checkout" (Form.buyer "rumi@dunes.example") ~expect:[ status 422 ])
+      submit "/gear/den-bivvy" ~action:"/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status 422 ])
 
 let%http "accounts are optional and gather a buyer's orders" =
  fun () ->
   check "a guest's /account asks them to sign in" (fun () -> get "/account" ~expect:[ status 200; body_contains "Sign in to see" ]);
   check "sign up, order while signed in, and the order is on the account" (fun () ->
-      Form.submit "/signup" [ ("email", "sand@dunes.example"); ("password", "sandstorm-test-1") ]
+      submit "/signup" [ ("email", "sand@dunes.example"); ("password", "sandstorm-test-1") ]
         ~expect:[ status 302; header_contains "location" "/account" ];
-      Form.add_to_pack "signal-mirror";
-      Form.submit "/checkout" (Form.buyer "sand@dunes.example") ~expect:[ status 302 ];
+      Fsc.add_to_pack "signal-mirror";
+      submit "/checkout" (Fsc.buyer "sand@dunes.example") ~expect:[ status 302 ];
       get "/account" ~expect:[ status 200; body_contains {|data-order="FSC-|} ]);
   check "the same email can't open a second account" (fun () ->
-      Form.submit "/signup" [ ("email", "sand@dunes.example"); ("password", "sandstorm-test-1") ]
+      submit "/signup" [ ("email", "sand@dunes.example"); ("password", "sandstorm-test-1") ]
         ~expect:[ status 422; body_contains "already an account" ]);
   check "a wrong password comes back with the error flag" (fun () ->
-      Form.submit "/login" [ ("login", "sand@dunes.example"); ("password", "wrong-wrong") ]
+      submit "/login" [ ("login", "sand@dunes.example"); ("password", "wrong-wrong") ]
         ~expect:[ status 302; header_contains "location" "/login?error=1" ])

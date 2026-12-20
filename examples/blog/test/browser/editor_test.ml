@@ -12,7 +12,7 @@ open Fennec_hunt.Live
 let sign_in page =
   page
   |> goto ~endpoint:"admin" "/login"
-  |> fill "input[name=username]" "vera"
+  |> fill "input[name=login]" "vera"
   |> fill "input[name=password]" "correct-horse"
   |> click "button[type=submit]"
   |> expect_text ".desk-head h1" "Articles" (* redirected to the signed-in desk home *)
