@@ -743,6 +743,17 @@ let examples_digest ~root =
 let build ~root =
   let src = source_root ~root in
   let inputs = interface_inputs ~root |> reroot_aliased in
+  (* every functor's result signature, per library: an [include module type of Driver.Make (X)] in one of
+     the library's interfaces expands to it *)
+  let functors =
+    List.concat_map
+      (fun (i : interface_input) ->
+        match read_file i.file with
+        | None -> []
+        | Some contents ->
+          List.map (fun (name, r) -> ((i.library, name), r)) (Doc_extract.functor_results ~file:(rel ~root i.file) ~contents))
+      inputs
+  in
   let public_items : public_item list =
     inputs
     |> List.concat_map (fun (i : interface_input) ->
@@ -750,7 +761,8 @@ let build ~root =
            | None -> []
            | Some contents ->
              let file = rel ~root i.file in
-             Doc_extract.parse_interface ~package:i.package ~library:i.library ~root:i.root ~file ~contents)
+             let functors name = List.assoc_opt (i.library, name) functors in
+             Doc_extract.parse_interface ~functors ~package:i.package ~library:i.library ~root:i.root ~file ~contents ())
     |> dedupe_public_items
   in
   let public_items =

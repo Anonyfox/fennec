@@ -32,7 +32,13 @@ let module_type_summary = function
   | Pmty_ident lid -> Some (Format.asprintf "module : %a" Pprintast.longident lid.txt)
   | _ -> Some "module"
 
-let rec signature_items ~package ~library ~root ~path file (sg : signature) =
+(* A functor's result, by the name the library's own interfaces use for it ([Driver.Make]): the file it
+   is declared in (its docs live there) and its [sig … end]. *)
+type functors = string -> (string * signature) option
+
+let no_functors : functors = fun _ -> None
+
+let rec signature_items ?(functors = no_functors) ~package ~library ~root ~path file (sg : signature) =
   List.concat_map
     (fun (it : signature_item) ->
       match it.psig_desc with
@@ -103,7 +109,7 @@ let rec signature_items ~package ~library ~root ~path file (sg : signature) =
         in
         let nested =
           match md.pmd_type.pmty_desc with
-          | Pmty_signature nested -> signature_items ~package ~library ~root ~path:(path @ [ name ]) file nested
+          | Pmty_signature nested -> signature_items ~functors ~package ~library ~root ~path:(path @ [ name ]) file nested
           | _ -> []
         in
         self :: nested
@@ -135,6 +141,13 @@ let rec signature_items ~package ~library ~root ~path file (sg : signature) =
                 vbs
             | _ -> [])
           str
+      (* [include module type of Driver.Make (Cdp_backend)]: the module IS that functor's result — index its
+         items here, as members of this module, with the docs (and sources) of the functor's own
+         signature. *)
+      | Psig_include { pincl_mod = { pmty_desc = Pmty_typeof { pmod_desc = Pmod_apply ({ pmod_desc = Pmod_ident { txt = f; _ }; _ }, _); _ }; _ }; _ } -> (
+        match functors (String.concat "." (Longident.flatten_exn f)) with
+        | Some (ffile, result) -> signature_items ~functors ~package ~library ~root ~path ffile result
+        | None -> [])
       | Psig_modtype mtd ->
         let full = String.concat "." (root :: path @ [ mtd.pmtd_name.txt ]) in
         [
@@ -159,7 +172,7 @@ let leading_doc (sg : signature) =
   | { psig_desc = Psig_attribute ({ attr_name = { txt = "ocaml.text"; _ }; _ } as a); _ } :: _ -> doc_text [ { a with attr_name = { a.attr_name with txt = "ocaml.doc" } } ]
   | _ -> None
 
-let parse_interface ~package ~library ~root ~file ~contents =
+let parse_interface ?(functors = no_functors) ~package ~library ~root ~file ~contents () =
   let lexbuf = Lexing.from_string contents in
   Lexing.set_filename lexbuf file;
   match Parse.interface lexbuf with
@@ -172,24 +185,55 @@ let parse_interface ~package ~library ~root ~file ~contents =
             doc = Some doc; source = Source_ref.make ~path:file ~line:1 () } ]
       | _ -> []
     in
-    self @ (try signature_items ~package ~library ~root ~path:[] file sg with _ -> [])
+    self @ (try signature_items ~functors ~package ~library ~root ~path:[] file sg with _ -> [])
 
 let root_module_of_file file =
   Filename.basename file |> Filename.remove_extension |> String.capitalize_ascii
 
+(* [functor_results ~file ~contents] — the functors an interface declares, each by its in-library name
+   ([driver.mli]'s [module Make (B : …) : sig … end] → ["Driver.Make"]) with its result signature *)
+let functor_results ~file ~contents : (string * (string * signature)) list =
+  let lexbuf = Lexing.from_string contents in
+  Lexing.set_filename lexbuf file;
+  match Parse.interface lexbuf with
+  | exception _ -> []
+  | sg ->
+    let rec result = function
+      | Pmty_functor (_, body) -> result body.pmty_desc
+      | Pmty_signature res -> Some res
+      | _ -> None
+    in
+    List.filter_map
+      (fun (it : signature_item) ->
+        match it.psig_desc with
+        | Psig_module { pmd_name = { txt = Some name; _ }; pmd_type = { pmty_desc = Pmty_functor _ as f; _ }; _ } ->
+          Option.map (fun res -> (root_module_of_file file ^ "." ^ name, (file, res))) (result f)
+        | _ -> None)
+      sg
+
+let%test "an include of a functor's result is that module's surface, documented by the functor" =
+  let driver = "module Make (B : sig type t end) : sig\n  (** Click it. *)\n  val click : string -> unit\nend\n" in
+  let fs = functor_results ~file:"hunt/driver.mli" ~contents:driver in
+  let functors name = List.assoc_opt name fs in
+  match parse_interface ~functors ~package:"p" ~library:"l" ~root:"Hunt.Live" ~file:"hunt/live.mli"
+          ~contents:"include module type of Driver.Make (Cdp)\nval hydrated : int\n" () with
+  | items ->
+    List.exists (fun i -> i.path = "Hunt.Live.click" && i.doc = Some "Click it." && i.source.path = "hunt/driver.mli") items
+    && List.exists (fun i -> i.path = "Hunt.Live.hydrated") items
+
 let%test "a file's leading doc documents the module the file is" =
   let src = "(** Deterministic HTTP testing. *)\n\n(** A response. *)\ntype response\n" in
-  match parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src with
+  match parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src () with
   | m :: _ -> m.path = "Hunt.Http" && m.kind = Module && m.doc = Some "Deterministic HTTP testing."
   | [] -> false
 
 let%test "a doc attached to the first item is that item's, not the module's" =
   let src = "(** A response. *)\ntype response\n" in
-  not (List.exists (fun i -> i.path = "Hunt.Http") (parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src))
+  not (List.exists (fun i -> i.path = "Hunt.Http") (parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src ()))
 
 let%test "extracts nested facade values" =
   let src = "module Paw : sig\n  module Basic_auth : sig\n    val make : unit -> int\n  end\nend\n" in
-  match parse_interface ~package:"fennec" ~library:"fennec" ~root:"Fennec" ~file:"x.mli" ~contents:src with
+  match parse_interface ~package:"fennec" ~library:"fennec" ~root:"Fennec" ~file:"x.mli" ~contents:src () with
   | items -> List.exists (fun i -> i.path = "Fennec.Paw.Basic_auth.make") items
 
 (** [alias_target item] — for a point-free alias item ([val cookie = Conn.cookie]), the path it names. *)
@@ -205,7 +249,7 @@ let%test "an include-of-struct alias is a public value naming its target" =
   let contents =
     "(** Reads. *)\ninclude module type of struct\n  let cookie = Conn.cookie\n  let param = Conn.param\nend\n"
   in
-  match parse_interface ~package:"p" ~library:"l" ~root:"Paw" ~file:"paw.mli" ~contents with
+  match parse_interface ~package:"p" ~library:"l" ~root:"Paw" ~file:"paw.mli" ~contents () with
   | [ c; p ] ->
     c.path = "Paw.cookie" && alias_target c = Some "Conn.cookie" && p.path = "Paw.param" && c.doc = Some "Reads."
   | _ -> false
