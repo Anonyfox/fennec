@@ -529,6 +529,10 @@ let direct_api_channel rt terms : api_result list =
   |> List.filter (fun (r : api_result) -> r.score > 0.8)
   |> List.sort (fun (a : api_result) (b : api_result) -> compare b.score a.score)
 
+(** [test_intent terms] — is the task about testing ("write a browser test", "assert …")? Test windows
+    seed only such a task. *)
+let test_intent terms = Normalize.has_any terms [ "test"; "assert"; "assertion"; "expect"; "spec"; "suite" ]
+
 let rrf ?(k = 60.0) rank = 1.0 /. (k +. float_of_int rank)
 
 (* an advisory sentence ("for X use Y instead") applies to a task that matches it *)

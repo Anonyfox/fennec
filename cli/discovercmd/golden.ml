@@ -149,7 +149,7 @@ let answers =
     ("serve static files", [ "Paw.Static"; "Fennec.static" ]);
     ("websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
     ("server sent events", [ "Paw.sse"; "Paw.Sse" ]);
-    ("upload a file", [ "Paw.file"; "Conn.file"; "Paw.Multipart" ]);
+    ("upload a file", [ "Paw.file"; "Conn.file"; "Paw.Multipart"; "Pulse.Files" ]);
     ("publish live data", [ "Pulse.publish" ]);
     ("subscribe to live data", [ "Pulse.subscribe" ]);
     ("call a method from the client", [ "Pulse.call" ]);
@@ -252,6 +252,10 @@ let answers =
     ("run code periodically on the client", [ "Fur.interval"; "every"; "setInterval"; "Platform" ]);
     ("throttle login attempts", [ "password_login_paw"; "Accounts.make"; "login_with_password" ]);
     ("audit who changed what", [ "Accounts.Audit" ]);
+    ("store a file upload", [ "Pulse.Files" ]);
+    ("accept a file upload", [ "Paw.file"; "Conn.file"; "Pulse.Files" ]);
+    ("serve a stored file for download", [ "Paw.download"; "Conn.download" ]);
+    ("restrict a route to a role", [ "require_role" ]);
   ]
 
 let check_answers snapshot =

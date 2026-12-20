@@ -46,3 +46,7 @@ val rarest_term : snapshot -> string list -> string option
 val linked_evidence : snapshot -> string -> evidence list
 (** Rank examples, tests, doctests, and generated route facts for the current
     query and selected API candidates. *)
+
+(** [test_intent terms] — is the task about testing ("write a browser test", "assert …")? Test windows
+    seed only such a task. *)
+val test_intent : string list -> bool

@@ -190,8 +190,7 @@ let internal_doc_penalty (i : public_item) =
 
 (* test-intent terms: when the task is about TESTING, the test library is exactly what you want;
    otherwise it is for proving a feature, not building one, so it should not crowd the recommendation. *)
-let test_intent terms =
-  Normalize.has_any terms [ "test"; "assert"; "assertion"; "expect"; "spec"; "suite" ]
+let test_intent = Retrieve.test_intent
 
 let score_item ?(surface_rank = Hashtbl.create 1) ?(bridged = false) terms seed_ids api_rank (i : public_item) =
   (* retrieval ranks what code windows USE; a command is never used in code, so a surface item — command
