@@ -128,6 +128,16 @@ let test_dsl () =
     (raises (fun () -> mkpage (Fake.world ()) |> D.upload "input[name=cv]" ~filename:"cv.pdf" "x"));
   check "upload defaults the content type" (match w.uploaded with [ (_, _, ct, _) ] -> ct = "application/octet-stream" | _ -> false);
 
+  (* drag: the source must be actionable and the target visible, then the pair is dragged *)
+  let w = Fake.world () in
+  w.visible <- [ "[data-card=a]"; "[data-column=done]" ];
+  ignore (mkpage w |> D.drag "[data-card=a]" "[data-column=done]");
+  check "drag drops the source on the target" (w.dragged = [ ("[data-card=a]", "[data-column=done]") ]);
+  let w = Fake.world () in
+  w.visible <- [ "[data-card=a]" ];
+  check "drag waits for its drop zone: absent, the step fails"
+    (raises (fun () -> mkpage w |> D.drag "[data-card=a]" "[data-column=done]") && w.dragged = []);
+
   (* the failure report is self-explanatory: names the step, the selector, and a diagnostic *)
   let w = Fake.world () in
   w.visible <- [ ".title" ]; w.texts <- [ (".title", "Loading...") ];

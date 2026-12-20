@@ -84,7 +84,11 @@ module Make (B : Backend.S) : sig
   (** [fill selector value] *)
   val fill : string -> string -> page -> page
 
-  (** [press selector key] *)
+  (** [press selector key] — focus the element and press [key] as a person would, through the
+      browser's real input pipeline: ["Enter"], ["Tab"], ["Escape"], ["Space"] / [" "], ["Backspace"],
+      ["Delete"], the arrows (["ArrowUp"] …), ["Home"] / ["End"] / ["PageUp"] / ["PageDown"], or one
+      character. The browser's default actions follow — Enter activates a focused button and submits
+      its form, Space toggles a checkbox, a character is typed — exactly as for a keyboard user. *)
   val press : string -> string -> page -> page
 
   (** Upload a file in a browser test: [upload selector ~filename ?content_type data] attaches it to the
@@ -92,6 +96,14 @@ module Make (B : Backend.S) : sig
       for the input to be present, not visible: a styled upload button usually hides the real input.
       {[ page |> upload "input[name=cv]" ~filename:"cv.pdf" ~content_type:"application/pdf" pdf_bytes ]} *)
   val upload : string -> filename:string -> ?content_type:string -> string -> page -> page
+
+  (** Drag and drop in a browser test: [drag source target] picks up the element at [source] and drops
+      it on [target] — the HTML drag-and-drop events a user's drag fires ([dragstart], [dragenter],
+      [dragover], [drop], [dragend]) sharing one [DataTransfer], so what the page puts in on dragstart
+      ({!Fur.set_drag_data}) is what its drop handler reads. Waits for the source to be actionable and
+      the target to be visible.
+      {[ page |> drag "[data-card=dig]" "[data-column=done]" |> expect_text "[data-column=done]" "Dig" ]} *)
+  val drag : string -> string -> page -> page
 
   (** [type_enter selector value]: {!fill} then {!press} ["Enter"]. *)
   val type_enter : string -> string -> page -> page

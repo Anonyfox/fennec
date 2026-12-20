@@ -117,6 +117,15 @@ module Make (B : Backend.S) = struct
         match B.wait p.backend (Cond.Present s) ~timeout:p.timeout with
         | Ok () -> B.upload p.backend ~selector:s ~filename ~content_type ~data; Ok ()
         | Error _ as e -> e)
+  let drag src dst p =
+    let s = scoped p src and d = scoped p dst in
+    record p ~cond:(Cond.Actionable s) ~label:(Printf.sprintf "drag %s onto %s" (q s) (q d)) (fun () ->
+        match B.wait p.backend (Cond.Actionable s) ~timeout:p.timeout with
+        | Error _ as e -> e
+        | Ok () -> (
+          match B.wait p.backend (Cond.Visible d) ~timeout:p.timeout with
+          | Ok () -> B.drag p.backend ~source:s ~target:d; Ok ()
+          | Error _ as e -> e))
   let type_enter sel v p = p |> fill sel v |> press sel "Enter"
 
   (* ---- scoping ---- *)

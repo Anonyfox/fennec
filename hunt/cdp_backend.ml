@@ -195,9 +195,51 @@ let upload t ~selector ~filename ~content_type ~data =
   act t (on_first selector
     (Printf.sprintf "(e&&(function(){var b=atob(%s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);var d=new DataTransfer();d.items.add(new File([u],%s,{type:%s}));e.files=d.files;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})())"
        (lit (Base64.encode_string data)) (lit filename) (lit content_type)))
+(* a user's drag, as the events it fires: one DataTransfer travels from dragstart to drop, so whatever the
+   page stored on pickup is there on drop; dragover is cancelable (a drop zone says yes by preventing it) *)
+let drag t ~source ~target =
+  act t
+    (Printf.sprintf
+       "(function(){var s=document.querySelector(%s),d=document.querySelector(%s);if(!s||!d)return false;s.scrollIntoView({behavior:'instant',block:'center'});var x=new DataTransfer();function f(el,ty){el.dispatchEvent(new DragEvent(ty,{bubbles:true,cancelable:true,dataTransfer:x}))}f(s,'dragstart');f(d,'dragenter');f(d,'dragover');f(d,'drop');f(s,'dragend');return true})()"
+       (lit source) (lit target))
+(* a REAL keypress: focus the element, then the key through the browser's input pipeline
+   (Input.dispatchKeyEvent) — so the browser's own default actions happen, as for a person: Enter
+   activates a focused button and submits a form, Space toggles a checkbox, a character types. (A
+   synthetic [KeyboardEvent] is untrusted: listeners see it, the browser acts on none of it.) *)
+let key_spec key =
+  (* key name → (code, windowsVirtualKeyCode, text it types) *)
+  match key with
+  | "Enter" -> ("Enter", 13, "\r")
+  | "Tab" -> ("Tab", 9, "")
+  | "Escape" -> ("Escape", 27, "")
+  | " " | "Space" -> ("Space", 32, " ")
+  | "Backspace" -> ("Backspace", 8, "")
+  | "Delete" -> ("Delete", 46, "")
+  | "ArrowUp" -> ("ArrowUp", 38, "")
+  | "ArrowDown" -> ("ArrowDown", 40, "")
+  | "ArrowLeft" -> ("ArrowLeft", 37, "")
+  | "ArrowRight" -> ("ArrowRight", 39, "")
+  | "Home" -> ("Home", 36, "")
+  | "End" -> ("End", 35, "")
+  | "PageUp" -> ("PageUp", 33, "")
+  | "PageDown" -> ("PageDown", 34, "")
+  | k when String.length k = 1 ->
+    let c = k.[0] in
+    let up = Char.uppercase_ascii c in
+    let code = if up >= 'A' && up <= 'Z' then "Key" ^ String.make 1 up else if c >= '0' && c <= '9' then "Digit" ^ k else "" in
+    (code, (if (up >= 'A' && up <= 'Z') || (c >= '0' && c <= '9') then Char.code up else 0), k)
+  | k -> (k, 0, "")
+
 let press t ~selector ~key =
-  act t (on_first selector
-    (Printf.sprintf "(e&&(['keydown','keypress','keyup'].forEach(function(ty){e.dispatchEvent(new KeyboardEvent(ty,{key:%s,bubbles:true}))}),true))" (lit key)))
+  act t (on_first selector "(e&&(e.scrollIntoView({behavior:'instant',block:'center'}),e.focus(),true))");
+  let code, vk, text = key_spec key in
+  let ev ty extra =
+    `Assoc ([ ("type", `String ty); ("key", `String (if key = "Space" then " " else key)); ("code", `String code); ("windowsVirtualKeyCode", `Int vk) ] @ extra)
+  in
+  try
+    ignore (Cdp.call t.page "Input.dispatchKeyEvent" (ev (if text = "" then "rawKeyDown" else "keyDown") (if text = "" then [] else [ ("text", `String text); ("unmodifiedText", `String text) ])));
+    ignore (Cdp.call t.page "Input.dispatchKeyEvent" (ev "keyUp" []))
+  with _ -> ()
 
 (* ---- condition → harness spec ---- *)
 let spec = function

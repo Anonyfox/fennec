@@ -125,6 +125,10 @@ module type S = sig
       [selector], exactly as if the user picked it, then fire [input] + [change]. *)
   val upload : t -> selector:string -> filename:string -> content_type:string -> data:string -> unit
 
+  (** Drag the element at [source] onto the one at [target]: [dragstart] on the source, [dragenter] +
+      [dragover] + [drop] on the target, [dragend] on the source — all over one [DataTransfer]. *)
+  val drag : t -> source:string -> target:string -> unit
+
   (** One-shot reads (no wait) backing the [read_*] pipe terminals. *)
 
   val read_text : t -> selector:string -> string option
