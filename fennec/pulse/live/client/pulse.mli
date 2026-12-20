@@ -20,7 +20,10 @@ val connect : ?path:string -> ?persist:string -> ?chrome:bool -> unit -> unit
     signal. Meteor's [Meteor.subscribe]. (For an explicit stoppable handle, {!Ddp_client.subscribe}.) *)
 val subscribe : name:string -> ?params:Bson.t list -> unit -> bool Fur.signal
 
-(** Call a typed method (Meteor's [Meteor.call]) — optimistic if it declares a stub. *)
+(** Call a method from the client (Meteor's [Meteor.call]), typed by its {!Method.t} contract —
+    optimistic if it declares a stub.
+    The result arrives in the returned signal: [None] while in flight (show a loading state while the
+    method runs), then [Some (Ok r)] or [Some (Error (code, reason))]. *)
 val call : ('a, 'r) Method.t -> 'a -> ('r, string * string) result option Fur.signal
 
 (** Connection state / buffered-write count, for offline affordances (ambient). *)
@@ -30,7 +33,9 @@ val pending_writes : unit -> int Fur.signal
 
 (** The per-model client view (Meteor's collection object): bind once, then call verbs with no
     handle. [module Tasks = Pulse.Collection (Task)] then [Tasks.find ~where:[%q …] ()] /
-    [Tasks.project [%fields …] ()]. Reads only (writes go through methods). *)
+    [Tasks.project [%fields …] ()]. Reads only (writes go through methods), and live: [find] returns a
+    signal that re-renders its readers when the subscribed documents change — watch a collection for
+    changes with no polling. *)
 module Collection (M : sig
   type doc
   val collection : doc Def.t
@@ -69,7 +74,8 @@ val method_ :
   unit ->
   ('a, 'r) Method.t
 
-(** The AMBIENT caller of the executing method — Meteor's [this.userId]. No [inv] parameter: call it inside
+(** Read the current user's id inside a method: the AMBIENT caller of the executing method — Meteor's
+    [this.userId]. No [inv] parameter: call it inside
     a handler body or a [let%authorize] guard. [None] for an anonymous call — or outside a method entirely
     (e.g. on the client, where a ~server body never runs; a component's logged-in user is [Accounts.user],
     not this). *)
@@ -84,3 +90,15 @@ val forbidden : ?reason:string -> unit -> 'a
 
 (** Raised by {!forbidden} to deny a method call. *)
 exception Forbidden of string
+
+(** Random ids — Meteor's [Random]: generate an id for a document, an invite code, a slug suffix, the
+    same on the server and in the browser. It includes [Stdlib.Random], so [open Pulse] never shadows
+    [Random.int]. Not for secrets: a token that must be unguessable comes from the server's
+    [Random.secret] (the server facade [Fennec_pulse_app.Random]). *)
+module Random : sig
+  include module type of Stdlib.Random
+
+  (** [id ()] — a 17-character id from the unmistakable alphabet (no 0/O, 1/l look-alikes), the
+      kind an insert mints for [_id]; [~n] sets the length. *)
+  val id : ?n:int -> unit -> string
+end

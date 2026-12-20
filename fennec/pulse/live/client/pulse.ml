@@ -23,3 +23,10 @@ let remote_ip = Rpc.remote_ip
 let forbidden = Rpc.forbidden
 
 exception Forbidden = Rpc.Forbidden
+
+(* Meteor's [Random], over the engine's own id minting; [Stdlib.Random] stays reachable through it *)
+module Random = struct
+  include Stdlib.Random
+
+  let id ?(n = 17) () = Query.Id.random_id ~n ()
+end

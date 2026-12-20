@@ -14,6 +14,7 @@
   fennec.fur
   fennec-mongo.bson
   fennec-mongo.bson_json
+  fennec-mongo.query
   fennec.pulse.method fennec.pulse.sift.mongo fennec.pulse.sift)
  (flags
   (:standard)))

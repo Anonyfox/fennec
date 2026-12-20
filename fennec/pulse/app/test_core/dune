@@ -1,7 +1,8 @@
-; The Collections write-API (create / transition / delete + reads) end to end over the ambient
-; in-memory backend under a real Eio switch. A standalone Eio exe run via a runtest rule.
-(executable
- (name test_collection)
+; test_collection: the Collections write-API (create / transition / delete + reads) end to end over the
+; ambient in-memory backend under a real Eio switch. test_random: Pulse.Random (ids + CSPRNG secrets).
+; Standalone exes, each run via a runtest rule.
+(executables
+ (names test_collection test_random)
  (libraries fennec.pulse fennec.pulse.app fennec.pulse.sift fennec.pulse.sift.mongo fennec-mongo.dynamic
    fennec-mongo.bson eio eio_main eio.unix unix)
  (preprocess
@@ -12,3 +13,9 @@
  (deps test_collection.exe)
  (action
   (run ./test_collection.exe)))
+
+(rule
+ (alias runtest)
+ (deps test_random.exe)
+ (action
+  (run ./test_random.exe)))

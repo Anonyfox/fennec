@@ -59,18 +59,27 @@ val collection : 'a Def.t -> 'a T.t
 (** {1 Server writes} — used inside method handlers (the one client write path). Each validates
     against the declaration and raises {!T.Make.Invalid} on a bad value rather than writing it. *)
 
-(** Validating insert; returns the new [_id]. *)
+(** Insert a document, validated; returns the new [_id] (minted when the value's is empty). *)
 val insert : 'a Def.t -> 'a -> string
 
-(** Seed-if-empty: insert the bootstrap documents, but ONLY when the collection is currently empty.
+(** Seed the database: insert the bootstrap documents, but ONLY when the collection is currently empty.
     Idempotent, so it is safe to call unconditionally from [on_start] on every boot. A durable dev DB
     (burrow) is seeded once and survives `fennec dev` restarts without accumulating duplicates; a fresh
     [:memory:] / temp e2e DB is always empty, so it re-seeds every run for a clean slate. To force a
     re-seed of a durable dev DB, reset it first with `fennec clean --db`. *)
 val seed : 'a Def.t -> 'a list -> unit
 
+(** [update def ~where m] — apply the modifier [m] (written with [[%set]], [[%inc]], …) to the matching
+    documents and return how many changed. Updates MANY at once by default ([?multi] is [true]; pass
+    [~multi:false] for the first match only). *)
 val update : 'a Def.t -> ?multi:bool -> where:Filter.t list -> Update.t -> int
+
+(** [upsert def ~where m] — update the match, or insert one when nothing matches ([Update.set_on_insert]
+    covers insert-only fields). Returns (documents affected, the minted [_id] if it inserted). *)
 val upsert : 'a Def.t -> ?multi:bool -> where:Filter.t list -> Update.t -> int * string option
+
+(** [remove def ~where] — delete every matching document; returns how many were removed. To delete one
+    document you hold, {!delete} it. *)
 val remove : 'a Def.t -> where:Filter.t list -> int
 
 (** {1 Publications and methods} *)
@@ -78,8 +87,9 @@ val remove : 'a Def.t -> where:Filter.t list -> int
 (** [publish ?where def] registers, in ONE call, both the live DDP publication (the server→client
     cursor) AND the flicker-free SSR seed, keyed by the collection's name. [?where] maps the connection's
     identity ([~user_id], Meteor's [this.userId]) and the subscription [params] to typed clauses (read as
-    AND) — so a publication can be AUTHORIZED: return the full set to an authed admin, a subset to
-    anonymous. The default publishes the whole collection to everyone.
+    AND) — so a publication can be AUTHORIZED: restrict it to the current user's own documents, return
+    the full set to an authed admin, a subset to anonymous. The default publishes the whole collection to
+    everyone.
 
     Identity differs by design between the two sides: the LIVE cursor uses the connection's real
     [user_id]; the SSR seed runs as [~user_id:None] (anonymous), so a userId-scoped row is never embedded
@@ -133,14 +143,19 @@ end
     transparent transaction (a raise anywhere rolls them all back), validate against the model, and need
     no [db] threaded. A "transition" is just a [@workflow] that reads, changes, and {!save}s. *)
 
-(** [get def id] — the aggregate with [_id = id], or [None] (a one-shot read). *)
+(** [get def id] — find one document by its id: the aggregate with [_id = id], or [None] (a one-shot read). *)
 val get : 'a Def.t -> string -> 'a option
+
+(** [count def ?where ()] — count the documents in a collection (all, or those matching [where]),
+    without decoding them. *)
+val count : 'a Def.t -> ?where:Filter.t list -> unit -> int
 
 (** All aggregates — a one-shot server read (what a browser sees reactively comes through a {!publish}ed publication). *)
 val all : 'a Def.t -> 'a list
 
-(** [find def ?where ?sort ?skip ?limit ()] — matching aggregates (a one-shot read), ordered and
-    windowed in the engine — the same shape as a model's [where] / [all]. *)
+(** [find def ?where ?sort ?skip ?limit ()] — the matching documents (a one-shot read), ordered and
+    windowed in the engine — the same shape as a model's [where] / [all]. To paginate a list, page [n]
+    of size [k] is [~sort ~skip:(n * k) ~limit:k]; a live list pages with {!publish}'s [?limit]. *)
 val find : 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
@@ -153,3 +168,13 @@ val save : 'a Def.t -> 'a -> 'a
 
 (** [delete def v] — remove the aggregate by its [_id]. *)
 val delete : 'a Def.t -> 'a -> unit
+
+(** Random ids and secrets — Meteor's [Random], server side: everything the isomorphic [Pulse.Random]
+    has (generate an id with [Random.id ()]; [Stdlib.Random] included), plus [secret]. *)
+module Random : sig
+  include module type of Pulse.Random
+
+  (** [secret ()] — an unguessable 43-character token (256 bits from the OS CSPRNG,
+      URL-safe alphabet) for an API key, an invite link, a one-time code; [~n] sets the length. *)
+  val secret : ?n:int -> unit -> string
+end

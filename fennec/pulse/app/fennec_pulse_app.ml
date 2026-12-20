@@ -109,6 +109,8 @@ let get (def : 'a Def.t) (id : string) : 'a option =
 (** All aggregates (a one-shot server read; live data is a publication). *)
 let all (def : 'a Def.t) : 'a list = T.find (collection def) ()
 
+let count (def : 'a Def.t) ?where () : int = T.count (collection def) ?where ()
+
 (** [find def ?where ?sort ?skip ?limit ()] — matching aggregates, ordered and windowed in the engine. *)
 let find (def : 'a Def.t) ?where ?sort ?skip ?limit () : 'a list = T.find (collection def) ?where ?sort ?skip ?limit ()
 
@@ -254,3 +256,19 @@ let () =
 
 (* the DDP websocket paw for the endpoint pipeline *)
 let serve_ddp ?path () = RT.paw ?path ()
+
+(* Meteor's [Random] on the server: the isomorphic id + a CSPRNG secret. Each byte picks one of 64
+   symbols (256 = 4 x 64, so the draw is uniform). *)
+module Random = struct
+  include Pulse.Random
+
+  let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+  let secret ?(n = 43) () =
+    let bytes =
+      match open_in_bin "/dev/urandom" with
+      | ic -> Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () -> really_input_string ic n)
+      | exception Sys_error msg -> failwith ("Pulse.Random.secret: secure randomness unavailable (/dev/urandom): " ^ msg)
+    in
+    String.map (fun c -> alphabet.[Char.code c land 63]) bytes
+end
