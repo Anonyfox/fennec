@@ -14,6 +14,12 @@
       derive-once values.
     - {b RENDER re-runs} whenever a signal it {!get}s changes — and the render is the {b trailing
       expression of the body}. The same code drives SSR and post-hydration interactivity.
+    - {b PROPS stay live} (React/Vue-identical): when a parent re-renders [<Lane cards=(…)/>], the
+      kept [Lane] instance gets the new [cards] — its render re-runs with them and every function
+      its setup defined sees them — while its setup (state, subscriptions, timers) does NOT re-run.
+      A plain value the setup derives from a prop ([let n = List.length cards in]) is the mount-time
+      snapshot, exactly like Vue's destructured props: derive it in the markup or a {!memo}. To
+      start a child over (fresh setup) when something changes, give it a [key] that changes.
 
     In a [.mlx] file the author writes the render as that trailing expression and the fur ppx
     emits the [fun () ->] wrapper — there is NO manual render-thunk split:
@@ -288,6 +294,16 @@ val h : ?key:string -> string -> attr list -> vnode list -> vnode
     reconciler to match across renders. [f ()] is called once; it returns the render thunk
     that re-runs on signal changes. *)
 val comp : cid:string -> ?key:string -> (unit -> (unit -> vnode)) -> vnode
+
+(** [props ~eq p k] — what the fur ppx makes a component [make] with props call first (userland
+    never writes it): [p] (the props, a tuple) lives in a per-instance cell handed to [k], the
+    component's setup. Setup still runs ONCE per mounted instance; when the parent re-renders and
+    the reconciler KEEPS the instance, the new props land in the cell instead of a second setup — so
+    the render, and every function the setup defines, see the props the parent passes NOW (the
+    React/Vue expectation). A plain value the setup derives from a prop ([let n = List.length cards])
+    is computed once, at mount — derive it in the markup or a {!memo} to follow the prop. [eq]
+    decides "unchanged" (the ppx emits field-wise [==]), skipping a needless re-render. *)
+val props : eq:('p -> 'p -> bool) -> 'p -> ('p signal -> unit -> vnode) -> unit -> vnode
 
 (** [on event handler] — an event-listener attribute. [event] is the DOM event name
     (e.g. ["click"]); [handler] is called synchronously on each event. *)

@@ -477,15 +477,145 @@ let param_is_unit = function
    wrap its trailing expr as [fun () -> …], keeping the setup prelude once. A non-unit final
    param ([make ctx = <html>…]) or a [Pfunction_cases] body falls through unwrapped — a
    server-only shell / explicit escape hatch, not a component instance. *)
+(* ---- live props (see {!Fur.props}) ----
+   A component [make] with props becomes
+     make <params> () = Fur.props ~eq (p1, …, pn) (fun __fur_props ->
+                          <setup, each function in it re-reading the props on entry>;
+                          fun () -> let (p1, …, pn) = Fur.get __fur_props in <render>)
+   so a KEPT instance fed new props by the reconciler renders them, and the setup's handlers and
+   helpers act on them — setup itself still runs once. A non-function setup value derived from a
+   prop stays the mount-time snapshot (derive it in the markup, or a memo, to follow the prop).
+   Rebinding is SCOPE-CORRECT: a prop name shadowed by a setup [let], a function parameter, a match
+   case or a [for] index keeps its own meaning — only free references to the prop are redirected. *)
+let pat_vars p =
+  (object
+     inherit [string list] Ast_traverse.fold as super
+     method! pattern p acc =
+       match p.ppat_desc with
+       | Ppat_var { txt; _ } -> super#pattern p (txt :: acc)
+       | Ppat_alias (_, { txt; _ }) -> super#pattern p (txt :: acc)
+       | _ -> super#pattern p acc
+   end)#pattern p []
+let minus xs ys = List.filter (fun x -> not (List.mem x ys)) xs
+let mentions names e =
+  (object
+     inherit [string list] Ast_traverse.fold as super
+     method! expression e acc =
+       match e.pexp_desc with
+       | Pexp_ident { txt = Lident n; _ } when List.mem n names && not (List.mem n acc) -> n :: acc
+       | _ -> super#expression e acc
+   end)#expression e []
+let param_vars params =
+  List.concat_map (fun p -> match p.pparam_desc with Pparam_val (_, _, pat) -> pat_vars pat | Pparam_newtype _ -> []) params
+
+(* [let (p1, _, p3) = Fur.get __fur_props in e] — the props [e] references among [active] *)
+let rebind ~props active e =
+  let loc = e.pexp_loc in
+  let open Ast_builder.Default in
+  match mentions active e with
+  | [] -> e
+  | used ->
+    let pat =
+      match props with
+      | [ n ] -> pvar ~loc n
+      | _ -> ppat_tuple ~loc (List.map (fun n -> if List.mem n used then pvar ~loc n else ppat_any ~loc) props)
+    in
+    let silence = attribute ~loc ~name:{ txt = "ocaml.warning"; loc } ~payload:(PStr [ pstr_eval ~loc (estring ~loc "-26-27") [] ]) in
+    pexp_let ~loc Nonrecursive [ { (value_binding ~loc ~pat ~expr:[%expr Fur.get __fur_props]) with pvb_attributes = [ silence ] } ] e
+
+(* every function in a setup expression re-reads the props on entry (outermost functions only: an
+   inner one already sees the outer rebinding lexically) *)
+let rebind_funs ~props =
+  object (self)
+    inherit [string list] Ast_traverse.map_with_context as super
+    method! expression active e =
+      if active = [] then e
+      else
+        match e.pexp_desc with
+        | Pexp_function (params, c, body) ->
+          let act = minus active (param_vars params) in
+          let body =
+            match body with
+            | Pfunction_body b -> Pfunction_body (rebind ~props act b)
+            | Pfunction_cases (cases, l, a) ->
+              Pfunction_cases (List.map (fun (cs : case) -> { cs with pc_rhs = rebind ~props (minus act (pat_vars cs.pc_lhs)) cs.pc_rhs }) cases, l, a)
+          in
+          { e with pexp_desc = Pexp_function (params, c, body) }
+        | Pexp_let (rf, vbs, body) ->
+          let bound = List.concat_map (fun vb -> pat_vars vb.pvb_pat) vbs in
+          let rhs = if rf = Recursive then minus active bound else active in
+          { e with pexp_desc = Pexp_let (rf, List.map (fun vb -> { vb with pvb_expr = self#expression rhs vb.pvb_expr }) vbs, self#expression (minus active bound) body) }
+        | Pexp_match (x, cases) -> { e with pexp_desc = Pexp_match (self#expression active x, List.map (self#case_in active) cases) }
+        | Pexp_try (x, cases) -> { e with pexp_desc = Pexp_try (self#expression active x, List.map (self#case_in active) cases) }
+        | Pexp_for (pat, a, b, d, body) ->
+          { e with pexp_desc = Pexp_for (pat, self#expression active a, self#expression active b, d, self#expression (minus active (pat_vars pat)) body) }
+        | Pexp_letop _ -> e
+        | _ -> super#expression active e
+    method case_in active (cs : case) =
+      let act = minus active (pat_vars cs.pc_lhs) in
+      { cs with pc_guard = Option.map (self#expression act) cs.pc_guard; pc_rhs = self#expression act cs.pc_rhs }
+  end
+
+(* the setup prelude → [Fur.props] form: walk the prelude (tracking the prop names its lets shadow),
+   rewrite its functions, and close with the render thunk rebinding the props still in scope *)
+let live_props_body ~props prelude ~render_of =
+  let loc = prelude.pexp_loc in
+  let open Ast_builder.Default in
+  let m = rebind_funs ~props in
+  let rec go active e =
+    match e.pexp_desc with
+    | Pexp_let (rf, vbs, b) ->
+      let bound = List.concat_map (fun vb -> pat_vars vb.pvb_pat) vbs in
+      let rhs = if rf = Recursive then minus active bound else active in
+      let vbs = List.map (fun vb -> lint_setup_binding { vb with pvb_expr = m#expression rhs vb.pvb_expr }) vbs in
+      { e with pexp_desc = Pexp_let (rf, vbs, go (minus active bound) b) }
+    | Pexp_open (o, b) -> { e with pexp_desc = Pexp_open (o, go active b) }
+    | Pexp_letmodule (n, me, b) -> { e with pexp_desc = Pexp_letmodule (n, me, go active b) }
+    | Pexp_sequence (a, b) -> { e with pexp_desc = Pexp_sequence (m#expression active a, go active b) }
+    | Pexp_constraint (inner, t) -> { e with pexp_desc = Pexp_constraint (go active inner, t) }
+    | _ ->
+      let r = render_of e in
+      [%expr fun () -> [%e rebind ~props active r]]
+  in
+  let tuple = match props with [ n ] -> evar ~loc n | ns -> pexp_tuple ~loc (List.map (evar ~loc) ns) in
+  let eq =
+    match props with
+    | [ _ ] -> [%expr fun a b -> a == b]
+    | ns ->
+      let a i = "__fur_a" ^ string_of_int i and b i = "__fur_b" ^ string_of_int i in
+      let pa = ppat_tuple ~loc (List.mapi (fun i _ -> pvar ~loc (a i)) ns) and pb = ppat_tuple ~loc (List.mapi (fun i _ -> pvar ~loc (b i)) ns) in
+      let conj = List.mapi (fun i _ -> [%expr [%e evar ~loc (a i)] == [%e evar ~loc (b i)]]) ns in
+      let body = List.fold_left (fun acc c -> [%expr [%e acc] && [%e c]]) (List.hd conj) (List.tl conj) in
+      [%expr fun [%p pa] [%p pb] -> [%e body]]
+  in
+  [%expr Fur.props ~eq:[%e eq] [%e tuple] (fun __fur_props -> [%e go props prelude])]
+
+let dedup l = List.fold_left (fun acc x -> if List.mem x acc then acc else acc @ [ x ]) [] l
+
 let wrap_make_expr e =
   match e.pexp_desc with
   | Pexp_function (params, constr, Pfunction_body body) ->
     let last_two_unit = match List.rev params with
       | a :: b :: _ -> param_is_unit a && param_is_unit b | _ -> false in
     let final_unit = match List.rev params with p :: _ -> param_is_unit p | [] -> false in
-    if final_unit && not last_two_unit && not (is_fun_expr (trailing body)) then
-      { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (wrap_render_body body)) }
-    else e
+    let props = dedup (param_vars (List.filter (fun p -> not (param_is_unit p)) params)) in
+    let explicit_thunk = match (trailing body).pexp_desc with
+      | Pexp_function ([ p ], None, Pfunction_body _) -> param_is_unit p | _ -> false in
+    if not final_unit then e
+    else if props = [] then
+      (if (not last_two_unit) && not (is_fun_expr (trailing body)) then
+         { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (wrap_render_body body)) }
+       else e)
+    else if last_two_unit then
+      (* [make ~props () = fun () -> jsx] (the parser merged the thunk's [()]): no setup *)
+      let params = List.rev (List.tl (List.rev params)) in
+      { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (live_props_body ~props body ~render_of:Fun.id)) }
+    else if explicit_thunk then
+      (* [make ~props () = <setup> in fun () -> jsx] *)
+      let render_of r = match r.pexp_desc with Pexp_function (_, _, Pfunction_body r) -> r | _ -> r in
+      { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (live_props_body ~props body ~render_of)) }
+    else if is_fun_expr (trailing body) then e
+    else { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (live_props_body ~props body ~render_of:Fun.id)) }
   | _ -> e
 let wrap_make_binding vb =
   if pat_name vb.pvb_pat = Some "make"

@@ -223,4 +223,93 @@ let%test "on_mount in setup fires once per mount and its watch disposes on unmou
   Fur.is_browser.contents <- saved;
   mounts.contents = 10 && leaked = 0
 
+(* =====================================================================================
+   LIVE PROPS. A parent re-renders and re-describes a KEPT child with new props: the child's
+   setup must NOT re-run (its state survives), yet its render AND the functions its setup
+   defined must see the new props. Shadowing stays lexical: a setup binding or a function
+   parameter named like a prop keeps its own meaning.
+   ===================================================================================== *)
+let lane_setups = ref 0
+let lane_clicked : (unit -> unit) option ref = ref None
+let lane_seen = ref ""
+
+module Lane = struct
+  let make ~(title : string) ~(cards : string list) ?(tag = "?") () =
+    incr lane_setups;                                        (* SETUP — once *)
+    let draft = signal "kept" in                             (* local state that must survive *)
+    let count () = List.length cards in                      (* a setup helper over a prop *)
+    lane_clicked.contents <- Some (fun () -> lane_seen.contents <- title ^ "/" ^ string_of_int (count ()));
+    let echo title = title in                                (* a parameter shadowing a prop *)
+    <section>
+      {title ^ ":" ^ String.concat "," cards ^ ":" ^ tag ^ ":" ^ !draft ^ ":" ^ echo "param"}
+    </section>
+end
+
+let lane_cards = signal [ "a" ]
+let lane_title = signal "Dig"
+
+module Board = struct
+  let make () =
+    <div>
+      <Lane key="l1" title=(!lane_title) cards=(!lane_cards) tag="t" />
+    </div>
+end
+
+let%test "a kept child gets its parent's new props: render + setup helpers follow, setup runs once" =
+  lane_setups.contents <- 0;
+  let root = Fake.create_element "" in
+  let _ = D.mount_root root (fun () -> <Board />) in
+  let before = text_of root in
+  flush_sync (fun () -> set lane_cards [ "a"; "b"; "c" ]);
+  let after_cards = text_of root in
+  flush_sync (fun () -> set lane_title "Done");
+  let after_title = text_of root in
+  (match lane_clicked.contents with Some f -> f () | None -> ());
+  before = "Dig:a:t:kept:param"
+  && after_cards = "Dig:a,b,c:t:kept:param"
+  && after_title = "Done:a,b,c:t:kept:param"
+  && lane_seen.contents = "Done/3"
+  && lane_setups.contents = 1
+
+let shadow_seen = ref ""
+
+module Shadow = struct
+  let make ~(name : string) () =
+    let name = String.uppercase_ascii name in                (* setup shadows the prop: a snapshot *)
+    shadow_seen.contents <- name;
+    <i>{name}</i>
+end
+
+let shadow_name = signal "x"
+
+module Shadow_host = struct
+  let make () = <p><Shadow name=(!shadow_name) /></p>
+end
+
+let%test "a setup let shadowing a prop keeps its meaning (the mount-time value, as written)" =
+  let root = Fake.create_element "" in
+  let _ = D.mount_root root (fun () -> <Shadow_host />) in
+  flush_sync (fun () -> set shadow_name "y");
+  text_of root = "X"
+
+let unchanged_renders = ref 0
+let other = signal 0
+
+module Pure = struct
+  let make ~(label : string) () = <u>{incr unchanged_renders; label}</u>
+end
+
+module Pure_host = struct
+  let fixed = "same"
+  let make () = <p>{string_of_int !other}<Pure label=(fixed) /></p>
+end
+
+let%test "props physically unchanged by a parent re-render skip the child's re-render" =
+  unchanged_renders.contents <- 0;
+  let root = Fake.create_element "" in
+  let _ = D.mount_root root (fun () -> <Pure_host />) in
+  flush_sync (fun () -> set other 1);
+  flush_sync (fun () -> set other 2);
+  text_of root = "2" && unchanged_renders.contents = 1
+
 let () = exit (Fennec_hunt_unit.run ())

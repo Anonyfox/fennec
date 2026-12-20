@@ -240,6 +240,33 @@ let raw s = Raw s
 let frag l = Fragment l
 let h ?key tag attrs children = Elem { tag; key; attrs; children }
 let comp ~cid ?key setup = Comp { cid; ckey = key; setup }
+
+(* ---- live props: setup runs once, the props stay current ----
+   A parent's render re-runs and re-describes its children ([<Lane cards=(…)/>] → a fresh [Comp]
+   whose setup thunk is [fun () -> Lane.make ~cards:… ()]). A KEPT child instance (same cid + key)
+   must not re-run its setup (its signals, subscriptions and timers live there), yet it must see the
+   new props — the React/Vue expectation. The fur ppx makes a component [make] with props call
+   {!props} first: the props live in a per-instance cell; the render (and every function the setup
+   defines) reads them from it. When the reconciler keeps an instance it re-evaluates the new
+   [Comp]'s setup thunk in FEED mode: the arguments are evaluated (in the parent's render, which
+   tracks them — the parent owns its prop expressions) and {!props} hands them to the kept instance's
+   cell instead of running a second setup. [eq] (ppx-generated: field-wise [==]) skips a re-render
+   when nothing the parent passed changed physically. *)
+let feeding : (Obj.t -> unit) option ref = ref None        (* reconcile → props: deliver, don't set up *)
+let feed_slot : (Obj.t -> unit) option ref option ref = ref None   (* instantiate ← props: the cell's setter *)
+
+let props ~eq p k =
+  match !feeding with
+  | Some deliver ->
+    feeding := None;
+    deliver (Obj.repr p);
+    fun () -> Fragment []
+  | None ->
+    let cell = signal ~eq p in
+    (match !feed_slot with
+     | Some slot -> feed_slot := None; slot := Some (fun x -> set cell (Obj.obj x))
+     | None -> ());
+    k cell
 let on ev f = Handler (ev, f)
 let attr k v = Attr (k, v)
 let class_ v = Attr ("class", v)
@@ -1077,7 +1104,8 @@ module Reconcile (B : BACKEND) = struct
                  mutable attrs : attr list; mutable children : mounted list;
                  handlers : (string, (unit -> unit) ref) Hashtbl.t }
   and mcomp = { mcid : string; mckey : string option; mutable msub : mounted;
-                meff : reaction; cleanups : (unit -> unit) list ref }
+                meff : reaction; cleanups : (unit -> unit) list ref;
+                mfeed : (Obj.t -> unit) option   (* the props cell's setter, if [make] has props *) }
   and mounted = MText of B.node | MElem of melem | MComp of mcomp
 
   let rec mnode = function MText n -> n | MElem e -> e.node | MComp mc -> mnode mc.msub
@@ -1113,7 +1141,12 @@ module Reconcile (B : BACKEND) = struct
     let cleanups = ref [] in
     let saved = !current_cleanups in
     current_cleanups := cleanups;
-    let render = c.setup () in
+    (* the slot {!props} fills with this instance's props-cell setter (a [make] without props leaves
+       it empty); same cid ⇒ same [make] ⇒ same props type, which is what makes the setter sound *)
+    let slot = ref None in
+    let saved_slot = !feed_slot in
+    feed_slot := Some slot;
+    let render = Fun.protect ~finally:(fun () -> feed_slot := saved_slot) c.setup in
     let sub = ref (`R (render, None)) in
     (* the enclosing mcomp, once built — the re-render effect must write the fresh mounted BACK into
        it (not only into [sub]): [mnode]/[unmount]/keyed moves all read [mcomp.msub], and a re-render
@@ -1135,7 +1168,7 @@ module Reconcile (B : BACKEND) = struct
     run_effect eff;
     current_cleanups := saved;
     let m = (match !sub with `R (_, Some m) -> m | _ -> failwith "comp produced nothing") in
-    let mc = { mcid = c.cid; mckey = c.ckey; msub = m; meff = eff; cleanups } in
+    let mc = { mcid = c.cid; mckey = c.ckey; msub = m; meff = eff; cleanups; mfeed = !slot } in
     mc_ref := Some mc;
     MComp mc
   and mount_comp c = instantiate ~first:create c
@@ -1194,7 +1227,15 @@ module Reconcile (B : BACKEND) = struct
     | MElem e, Elem { tag; attrs; children; _ } when e.tag = tag ->
       patch_attrs e attrs; e.attrs <- attrs;
       e.children <- reconcile_children ~parent:e.node e.children (flatten children); m
-    | MComp mc, Comp c when mc.mcid = c.cid && mc.mckey = c.ckey -> m
+    | MComp mc, Comp c when mc.mcid = c.cid && mc.mckey = c.ckey ->
+      (* kept: no second setup — but the parent re-described it, so feed it the new props *)
+      (match mc.mfeed with
+       | Some deliver ->
+         let saved = !feeding in
+         feeding := Some deliver;
+         Fun.protect ~finally:(fun () -> feeding := saved) (fun () -> let (_ : unit -> vnode) = c.setup () in ())
+       | None -> ());
+      m
     | _ -> unmount m; let m' = create vnode in B.replace parent (mnode m') (mnode m); m'
 
   and reconcile_children ~parent olds news =
