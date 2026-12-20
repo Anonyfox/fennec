@@ -2125,6 +2125,15 @@ let%test "Per_render: each render has its own value — one request never sees a
   let b = Data.with_context (fun () -> Per_render.get k) in
   a = 2 && b = None
 
+let%test "a render's context is its own: nothing it seeds or sets outlives it, and a nested one restores the outer" =
+  let k : string Per_render.key = Per_render.key () in
+  Data.with_context (fun () ->
+      Per_render.set k "outer";
+      Data.put_seed "page" "1";
+      let inner = Data.with_context (fun () -> Per_render.set k "inner"; Data.put_seed "page" "2"; Per_render.get k) in
+      inner = Some "inner" && Per_render.get k = Some "outer" && Hashtbl.find_opt (Data.seed_table ()) "page" = Some "1")
+  && Data.with_context (fun () -> Per_render.get k = None)
+
 let%test "on_key / Browser.focus are inert on the server: no shortcut ever fires during SSR" =
   let fired = ref false in
   Browser.focus "[data-search]";

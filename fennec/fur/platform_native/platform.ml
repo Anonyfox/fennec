@@ -34,27 +34,27 @@ type _data_ctx = {
 
 let _fresh () = { seed = Hashtbl.create 16; source = (fun _ _ -> ()); locals = Hashtbl.create 4 }
 let _data_key : _data_ctx Eio.Fiber.key = Eio.Fiber.create_key ()
-let _data_fallback = _fresh ()
+let _data_fallback = ref (_fresh ())
 
 let _data_current () =
   (* outside an Eio run (one-shot SSR / tests) Fiber.get's effect is unhandled — catch ONLY that and
      fall back to the global; any other exception is a real bug and must propagate, not be hidden *)
   match (try Eio.Fiber.get _data_key with Stdlib.Effect.Unhandled _ -> None) with
   | Some c -> c
-  | None -> _data_fallback
+  | None -> !_data_fallback
 
-(* Establish a fresh per-request context. In an Eio run -> a FIBER-LOCAL binding, so simultaneous renders
-   across fibers AND domains are isolated. Outside one (one-shot SSR / unit tests) there is no fiber to
-   bind -> reset and reuse the global fallback (single-threaded there, so safe), so repeated one-shot
-   renders still start clean. *)
+(* Establish a fresh per-request context for [f]'s extent. In an Eio run -> a FIBER-LOCAL binding, so
+   simultaneous renders across fibers AND domains are isolated. Outside one (one-shot SSR / unit tests)
+   there is no fiber to bind -> the global fallback is swapped for a fresh context and RESTORED after
+   (single-threaded there): the same scoping as the fiber binding, so nothing a render seeds or sets
+   (its router, its per-render slots) outlives it, and a render nested in another leaves the outer intact. *)
 let with_data_context f =
   let in_eio = try ignore (Eio.Fiber.get _data_key); true with Stdlib.Effect.Unhandled _ -> false in
   if in_eio then Eio.Fiber.with_binding _data_key (_fresh ()) f
   else begin
-    Hashtbl.reset _data_fallback.seed;
-    _data_fallback.source <- (fun _ _ -> ());
-    Hashtbl.reset _data_fallback.locals;
-    f ()
+    let outer = !_data_fallback in
+    _data_fallback := _fresh ();
+    Fun.protect ~finally:(fun () -> _data_fallback := outer) f
   end
 
 let seed_table () = (_data_current ()).seed
