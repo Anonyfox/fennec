@@ -1,0 +1,15 @@
+; The BOARD app (board_app) — the public side, the seeker's pages and the employer's dashboard, one app
+; with a role-aware nav. Static: its pages run on the server only (no bundle, no client copy), so it
+; links the server-side data layer directly — the workflows (search, access) and Paw (the request).
+(include_subdirs qualified)
+(library
+ (name board_app)
+ (libraries fennec fennec.fur fennec.fur.html fennec-paw dh_components dh_documents dh_collections dh_workflows
+   fennec.pulse.live.client unix)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
+
+(rule
+ (deps (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run %{bin:fennec} route-gen glue . .)))

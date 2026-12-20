@@ -1,0 +1,63 @@
+(* /apply/:slug — a seeker applies to a live den: name, email, a note, and the CV (multipart). The CV is
+   refused unless it is really a PDF or a text file under 2 MB (Applying.check: extension, declared type
+   AND the bytes); the route itself sits behind a Body_limit (server.ml), so a huge upload is cut off
+   before it is ever parsed. One application per den: applying twice just shows the first. *)
+type t = Apply_form.t = { name : string; email : string; note : string }
+
+let codec = Apply_form.codec
+let template = Default.make
+let styles = Dh_styles.css
+
+let listing () =
+  match Fur.param "slug" with
+  | Some slug -> ( match Listing.find_one Listing.([%q slug = slug]) with Some ({ status = Published; _ } as l) -> Some l | _ -> None)
+  | None -> None
+
+let view (f : Form.ctx) =
+  let () = Head.meta ~name:"robots" "noindex" in
+  <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
+    <main class="wrap narrow">
+      {match listing () with
+       | None ->
+         let () = Head.title "Not taking applications — Denhunt" in
+         <><h1 class="page-title">This den isn't taking applications</h1><p><a href="/search">See the dens that are</a>.</p></>
+       | Some l ->
+         let () = Head.title ("Apply: " ^ l.title ^ " — Denhunt") in
+         let email = match Viewer.user_id () with Some u -> Access.email_of u | None -> "" in
+         <>
+           <p class="crumbs"><a href={"/job/" ^ l.slug}>{l.title}</a> / Apply</p>
+           <h1 class="page-title">{"Apply: " ^ l.title}</h1>
+           <p class="lead">{l.org_name ^ " · " ^ Listing.salary_label l}</p>
+           <form class="form" method="post" enctype="multipart/form-data" data_apply_form="">
+             {Form.csrf f}
+             <label class="field"><span class="field-label">Your name</span>
+               <input name="name" attrs=(Form.input_attrs Apply_form.Fields.name) value=(Form.value f "name") autocomplete="name" />{Form.error f "name"}</label>
+             <label class="field"><span class="field-label">Email the employer can answer</span>
+               <input name="email" attrs=(Form.input_attrs Apply_form.Fields.email) value=(Viewer.value f "email" email) autocomplete="email" />{Form.error f "email"}</label>
+             <label class="field"><span class="field-label">A note (optional)</span>
+               <textarea name="note" rows=5 maxlength=2000>{Form.value f "note"}</textarea>{Form.error f "note"}</label>
+             <label class="field"><span class="field-label">Your CV — a PDF or a .txt file, up to 2 MB</span>
+               <input name="cv" type="file" accept=".pdf,.txt,application/pdf,text/plain" required=true />{Form.error f "cv"}</label>
+             <button class="button" type="submit">Send my application</button>
+           </form>
+         </>}
+    </main>
+  </Chrome>
+
+let submit conn (t : t) =
+  match (listing (), Fennec.Accounts.user_id conn) with
+  | None, _ | _, None -> redirect "/search"
+  | Some l, Some uid -> (
+    match Paw.Conn.file conn "cv" with
+    | None -> again [ ("cv", "Attach your CV — a PDF or a .txt file") ]
+    | Some p -> (
+      let cv = { Applying.filename = Option.value p.filename ~default:""; content_type = p.content_type; data = p.data } in
+      match Applying.check cv with
+      | Some why -> again [ ("cv", why) ]
+      | None -> (
+        let back = "/job/" ^ l.slug in
+        match Applying.apply { uid; slug = l.slug; name = t.name; email = t.email; note = t.note; cv } with
+        | _ -> redirect (back ^ "?applied=1")
+        | exception Applying.Already_applied -> redirect (back ^ "?applied=1")
+        | exception Applying.Not_open -> redirect back
+        | exception Applying.Bad_cv why -> again [ ("cv", why) ])))

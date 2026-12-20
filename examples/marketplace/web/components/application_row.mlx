@@ -1,0 +1,40 @@
+(* One application, as the listing's employer sees it: who, how to reach them, their note, and the CV —
+   a link to the download route, which checks again that the reader owns the listing (the link alone
+   proves nothing). *)
+[%%style {scss|
+.app { border-top: 1px solid var(--sand-deep); padding: 1rem 0 }
+.app:first-child { border-top: 0 }
+.app-head { display: flex; gap: .8rem; align-items: baseline; flex-wrap: wrap }
+.app-head b { font-size: 1.05rem }
+.app-head time { margin-left: auto; color: var(--muted); font-size: .85rem }
+.app-note { white-space: pre-line; margin: .4rem 0 .5rem; color: #3a362f }
+.app-cv { font-size: .92rem }
+|scss}]
+
+let day t =
+  let tm = Unix.gmtime t in
+  Printf.sprintf "%04d-%02d-%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday
+
+let make ~(app : Application.t) () =
+  let a = app in
+  <article class="app" data_application=a.id>
+    <div class="app-head">
+      <b>{a.name}</b>
+      <a href={"mailto:" ^ a.email}>{a.email}</a>
+      <time datetime=(day a.applied_at)>{day a.applied_at}</time>
+    </div>
+    {if a.note = "" then <></> else <p class="app-note">{a.note}</p>}
+    <p class="app-cv">
+      <a href={"/cv/" ^ a.id} download="">{"CV: " ^ a.cv_name}</a>{" (" ^ Application.size_label a.cv_size ^ ")"}
+    </p>
+  </article>
+
+let%test "a row links the CV through the guarded route, never a public file" =
+  let a =
+    { Application.id = "a9"; listing = "l"; org = "o"; applicant = "u"; name = "Rumi"; email = "rumi@dunes.example";
+      note = "I know the wells."; cv = "f1"; cv_name = "rumi.pdf"; cv_type = "application/pdf"; cv_size = 18_842;
+      applied_at = 0. }
+  in
+  let h = Fur.to_html (make ~app:a () ()) in
+  let has = Fennec_hunt_unit.str_contains h in
+  has {|href="/cv/a9"|} && has "rumi.pdf" && has "18.4 KB" && has "I know the wells." && has "1970-01-01"

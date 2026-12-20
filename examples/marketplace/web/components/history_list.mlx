@@ -1,0 +1,32 @@
+(* A listing's audit trail — every move, who made it, when, and why. The moderators read it before they
+   decide; the employer reads it to see why a den was sent back. *)
+[%%style {scss|
+.history { list-style: none; margin: 0; padding: 0; font-size: .9rem }
+.history li { display: grid; grid-template-columns: 9.5rem auto 1fr; gap: .7rem; padding: .35rem 0; border-top: 1px dashed var(--sand-deep); align-items: baseline }
+.history li:first-child { border-top: 0 }
+.history time { color: var(--muted); font-variant-numeric: tabular-nums }
+.history .note { color: var(--bad) }
+|scss}]
+
+let stamp t =
+  let tm = Unix.gmtime t in
+  Printf.sprintf "%04d-%02d-%02d %02d:%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour tm.tm_min
+
+let make ~(events : Listing.Event.t list) () =
+  <ol class="history" data_history="">
+    {each (List.rev events) (fun (e : Listing.Event.t) ->
+       <li key=(stamp e.at ^ Listing.status_slug e.status)>
+         <time>{stamp e.at}</time>
+         <Status_chip status=e.status />
+         <span>{"by " ^ e.who}{if e.note = "" then <></> else <span class="note">{" — “" ^ e.note ^ "”"}</span>}</span>
+       </li>)}
+  </ol>
+
+let%test "the trail lists the newest move first, with who and why" =
+  let ev status who at note = { Listing.Event.status; by = who; who; at; note } in
+  let h = Fur.to_html (make ~events:[ ev Pending "oasis" 0. ""; ev Rejected "warden" 60. "No salary range" ] () ()) in
+  let has = Fennec_hunt_unit.str_contains h in
+  has "by warden" && has "No salary range" && has "1970-01-01 00:01"
+  && (let pos s = let n = String.length s in
+        let rec go i = if String.sub h i n = s then i else go (i + 1) in go 0 in
+      pos "by warden" < pos "by oasis")

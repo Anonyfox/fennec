@@ -1,0 +1,98 @@
+(* file job/slug_.mlx → /job/:slug. One den: the salary band up front, what and where, the description,
+   and the one action that fits the reader — a seeker applies (or sees they already did), a guest is
+   sent to sign in first, an employer previews their own den even before it is live. A live den also
+   carries the report form (anyone may flag it — a honeypot keeps bots out). The SEO half done right:
+   canonical URL, Open Graph, and schema.org JobPosting JSON-LD. Anything not live is a real 404 to
+   everyone but its employer and the moderators. *)
+
+let employment_type : Listing.den_type -> string = function
+  | Full_time -> "FULL_TIME" | Part_time -> "PART_TIME" | Contract -> "CONTRACTOR" | Seasonal -> "TEMPORARY"
+
+let json_ld (l : Listing.t) url =
+  let s = Here.json_string in
+  Printf.sprintf
+    {|{"@context":"https://schema.org","@type":"JobPosting","title":%s,"description":%s,"datePosted":%s,"validThrough":%s,"employmentType":%s,"hiringOrganization":{"@type":"Organization","name":%s},%s"baseSalary":{"@type":"MonetaryAmount","currency":"XXX","value":{"@type":"QuantitativeValue","minValue":%d,"maxValue":%d,"unitText":"YEAR"}},"url":%s}|}
+    (s l.title) (s l.description) (s (Here.day l.published_at)) (s (Here.day (Listing.expires_at l)))
+    (s (employment_type l.den_type)) (s l.org_name)
+    (if l.remote then {|"jobLocationType":"TELECOMMUTE",|} else "")
+    l.salary_min l.salary_max (s url)
+
+let may_see (l : Listing.t) =
+  l.status = Published
+  || match Here.user_id () with Some uid -> Access.owns uid l.org || Access.can uid Access.moderate | None -> false
+
+let view =
+  match Listing.find_one Listing.([%q slug = slug]) with
+  | Some l when may_see l ->
+    let url = Here.site () ^ "/job/" ^ l.slug in
+    let () = Head.title (l.title ^ " at " ^ l.org_name ^ " — Denhunt") in
+    let () = Head.description (l.summary ^ " " ^ Listing.salary_label l ^ ".") in
+    let () = Head.link ~rel:"canonical" url in
+    let () = Head.meta ~property:"og:title" (l.title ^ " — " ^ l.org_name) in
+    let () = Head.meta ~property:"og:description" l.summary in
+    let () = if l.status = Published then Head.json_ld (json_ld l url) else Head.meta ~name:"robots" "noindex" in
+    let org = Org.find_one Org.([%q id = l.org]) in
+    let lid = l.id in
+    let applied =
+      match Here.user_id () with
+      | Some uid -> Application.find_one Application.([%q listing = lid && applicant = uid])
+      | None -> None
+    in
+    <main class="wrap job">
+      {if l.status <> Published then
+         <p class="notice" data_preview="">{"Preview — this den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ ", so only you can see it."}</p>
+       else <></>}
+      {if Fur.query "reported" <> None then <p class="notice ok" data_notice="reported">Thanks — a moderator will look at it.</p> else <></>}
+      {if Fur.query "applied" <> None then <p class="notice ok" data_notice="applied">Your application is in. The employer has been told.</p> else <></>}
+      <p class="crumbs"><a href="/search">Dens</a> / <a href=(Finder.href { Finder.empty with region = Some l.region })>{Listing.region_label l.region}</a></p>
+      <article class="job-main">
+        <header>
+          <h1>{l.title}</h1>
+          <p class="job-org">
+            {match org with Some o -> <a href={"/orgs/" ^ o.slug}>{l.org_name}</a> | None -> <span>{l.org_name}</span>}
+          </p>
+          <p class="job-pay" data_salary="">{Listing.salary_label l}</p>
+          <p class="card-tags">
+            <span>{Listing.region_label l.region}</span>
+            <span>{Listing.den_type_label l.den_type}</span>
+            {if l.remote then <span class="remote">Remote-friendly</span> else <></>}
+          </p>
+        </header>
+        <p class="job-summary">{l.summary}</p>
+        {each (Here.paragraphs l.description) (fun p -> <p key=p>{p}</p>)}
+        <aside class="job-apply" data_apply="">
+          {match (Here.face (), applied) with
+           | _, Some a -> <p class="applied">{"You applied on " ^ Here.day a.applied_at ^ " — good luck."}</p>
+           | (Seeker | Guest), None when l.status = Published -> <a class="button" href={"/apply/" ^ l.slug}>Apply for this den</a>
+           | Employer, None when (match Here.user_id () with Some u -> Access.owns u l.org | None -> false) ->
+             <a class="button ghost" href={"/listings/" ^ l.id}>Manage this den</a>
+           | _ -> <></>}
+          {if l.status = Published then <p class="fine">{"Live until " ^ Here.day (Listing.expires_at l) ^ "."}</p> else <></>}
+        </aside>
+      </article>
+      {if l.status = Published then
+         <details class="report">
+           <summary>Report this den</summary>
+           <form method="post" action={"/job/" ^ l.slug ^ "/report"} data_report="">
+             {Here.csrf ()}
+             <label class="field"><span class="field-label">What's wrong?</span>
+               <select name="reason">
+                 {each Report.reasons (fun r -> <option key=(Report.reason_slug r) value=(Report.reason_slug r)>{Report.reason_label r}</option>)}
+               </select>
+             </label>
+             <label class="field"><span class="field-label">Anything the moderators should know (optional)</span>
+               <textarea name="detail" maxlength=600 rows=3></textarea>
+             </label>
+             <label class="honey" aria_hidden="true">Leave this empty<input name="website" tabindex=(-1) autocomplete="off" /></label>
+             <button class="button ghost" type="submit">Send report</button>
+           </form>
+         </details>
+       else <></>}
+    </main>
+  | _ ->
+    let () = not_found () in
+    let () = Head.title "No such den — Denhunt" in
+    <main class="wrap notfound">
+      <h1>That den isn't on the board</h1>
+      <p>It may have been filled or expired. <a href="/search">See the dens that are</a>.</p>
+    </main>

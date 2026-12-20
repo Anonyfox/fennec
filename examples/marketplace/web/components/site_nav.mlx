@@ -1,0 +1,55 @@
+(* The top bar of the board — role-aware: one board, four faces. A guest is offered sign-in and posting;
+   a seeker their applications and saved searches; an employer their dashboard; a moderator the desk.
+   The layout decides the face (from the signed-in user's roles) and passes it in. *)
+[%%style {scss|
+.nav { background: var(--night); color: var(--sand) }
+.nav-in { display: flex; align-items: center; gap: 1.4rem; max-width: var(--wrap); margin: 0 auto; padding: .85rem 1.25rem; flex-wrap: wrap }
+.nav-brand { font-family: var(--font-display); font-size: 1.35rem; font-weight: 700; color: #fff; text-decoration: none; letter-spacing: .01em }
+.nav-brand span { color: var(--sun) }
+.nav-links { display: flex; gap: 1.1rem; align-items: center; margin-left: auto; flex-wrap: wrap }
+.nav-links a { color: var(--sand); text-decoration: none; font-size: .95rem }
+.nav-links a:hover { color: #fff }
+.nav-links form { margin: 0 }
+.nav-links button { background: none; border: 0; color: var(--sand); font: inherit; font-size: .95rem; cursor: pointer; padding: 0 }
+.nav-cta { background: var(--clay); color: #fff !important; padding: .4rem .9rem; border-radius: 999px; font-weight: 600 }
+.nav-who { font-size: .8rem; color: #aab3c9 }
+|scss}]
+
+type face = Guest | Seeker | Employer | Moderator
+
+let make ~(face : face) ~(who : string) ~(csrf : vnode) () =
+  <header class="nav">
+    <div class="nav-in">
+      <a class="nav-brand" href="/">Den<span>hunt</span></a>
+      <nav class="nav-links" aria_label="Main" data_face=(match face with Guest -> "guest" | Seeker -> "seeker" | Employer -> "employer" | Moderator -> "moderator")>
+        <a href="/search">Find a den</a>
+        {match face with
+         | Guest -> <><a href="/login">Sign in</a><a class="nav-cta" href="/join?as=employer">Post a den</a></>
+         | Seeker -> <><a href="/applications">My applications</a><a href="/searches">Saved searches</a></>
+         | Employer -> <><a href="/dashboard">Dashboard</a><a class="nav-cta" href="/post">Post a den</a></>
+         | Moderator -> <span class="nav-who">Moderators work on the desk</span>}
+        {match face with
+         | Guest -> <></>
+         | _ ->
+           <form method="post" action="/logout">
+             {csrf}
+             <span class="nav-who">{who}</span> <button type="submit">Sign out</button>
+           </form>}
+      </nav>
+    </div>
+  </header>
+
+let has html s = Fennec_hunt_unit.str_contains html s
+let render face = Fur.to_html (make ~face ~who:"rumi" ~csrf:(Fur.text "") () ())
+
+let%test "a guest is offered sign-in and posting, never a dashboard" =
+  let h = render Guest in
+  has h {|href="/login"|} && has h {|href="/join?as=employer"|} && (not (has h "/dashboard")) && not (has h "Sign out")
+
+let%test "each signed-in face gets its own links and a sign-out" =
+  has (render Seeker) {|href="/applications"|} && has (render Seeker) {|href="/searches"|}
+  && has (render Employer) {|href="/dashboard"|} && has (render Employer) {|href="/post"|}
+  && (not (has (render Seeker) "/dashboard")) && has (render Moderator) "Sign out"
+
+let%test "the name and the sign-out stand a space apart" =
+  has (render Seeker) ">rumi</span> <button"

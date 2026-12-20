@@ -1,0 +1,40 @@
+(* file dashboard.mlx → /dashboard. The employer's desk: their org, every den they posted with where it
+   stands, how many applied, and the buttons the state machine allows from there (the same table that
+   guards the POST — a button the table forbids is never rendered). Employers only (server.ml). *)
+
+let view =
+  let () = Head.title "Dashboard — Denhunt" in
+  match Here.my_org () with
+  | None ->
+    <main class="wrap"><h1 class="page-title">Dashboard</h1><p>Your account has no organization yet. <a href="/org">Set it up</a>.</p></main>
+  | Some (o : Org.t) ->
+    let oid = o.id in
+    let dens = Listing.where ~sort:Listing.([%sort created_at desc]) Listing.([%q org = oid]) in
+    let applied (l : Listing.t) = let lid = l.id in Application.count Application.([%q listing = lid]) in
+    <main class="wrap">
+      <h1 class="page-title">{o.name}</h1>
+      <p class="lead"><a href="/org">Edit your organization</a> · <a href={"/orgs/" ^ o.slug}>See its public page</a></p>
+      {Here.notices ()}
+      <p><a class="button" href="/post">Post a new den</a></p>
+      {match dens with
+       | [] -> <p class="empty" data_dens="0">No dens yet — post your first one.</p>
+       | _ ->
+         <table class="table" data_dens=(string_of_int (List.length dens))>
+           <thead><tr><th>Den</th><th>Status</th><th>Applications</th><th></th></tr></thead>
+           <tbody>
+             {each dens (fun (l : Listing.t) ->
+                <tr key=l.id data_den=l.slug>
+                  <td><a href={"/listings/" ^ l.id}>{l.title}</a></td>
+                  <td><Status_chip status=l.status /></td>
+                  <td>{string_of_int (applied l)}</td>
+                  <td class="actions">
+                    {each (Transitions.employer_actions l.status) (fun a ->
+                       <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
+                         {Here.csrf ()}
+                         <button class="button small ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
+                       </form>)}
+                  </td>
+                </tr>)}
+           </tbody>
+         </table>}
+    </main>

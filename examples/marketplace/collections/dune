@@ -1,0 +1,9 @@
+; collections/ — Denhunt's data, one collection per file: listings (with their lifecycle + audit trail),
+; applications, orgs (the employer profiles), saved searches, and reports. Isomorphic like any
+; collections lib, so its tests live in test/core, not inline (the js-physics rule).
+(include_subdirs unqualified)
+(library
+ (name dh_collections)
+ (wrapped false)
+ (libraries fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson)
+ (preprocess (pps fennec.fur.ppx)))

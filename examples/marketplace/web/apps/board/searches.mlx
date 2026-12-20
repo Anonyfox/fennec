@@ -1,0 +1,26 @@
+(* file searches.mlx → /searches. A seeker's saved searches — each one a bookmarked /search URL the daily
+   digest runs again — with a way to forget one. Seekers only (server.ml). *)
+
+let view =
+  let () = Head.title "Saved searches — Denhunt" in
+  let uid = Option.value (Here.user_id ()) ~default:"" in
+  let mine = Saved_search.where ~sort:Saved_search.([%sort created_at asc]) Saved_search.([%q user = uid]) in
+  <main class="wrap">
+    <h1 class="page-title">Saved searches</h1>
+    {Here.notices ()}
+    <p class="lead">New dens matching these come by email, at most once a day — and only when there is something new.</p>
+    {match mine with
+     | [] -> <p class="empty" data_searches="0">None saved. Run a <a href="/search">search</a> and choose “Email me new matches”.</p>
+     | _ ->
+       <ul class="saved" data_searches=(string_of_int (List.length mine))>
+         {each mine (fun (x : Saved_search.t) ->
+            <li key=x.id>
+              <a href=(Finder.href (Finder.of_query x.query))>{x.label}</a>
+              <span class="fine">{if x.last_sent = 0. then "no email yet" else "last emailed " ^ Here.day x.last_sent}</span>
+              <form method="post" action={"/searches/" ^ x.id ^ "/delete"}>
+                {Here.csrf ()}
+                <button class="link" type="submit">Forget</button>
+              </form>
+            </li>)}
+       </ul>}
+  </main>

@@ -1,0 +1,5 @@
+(* The desk frame around every page — except the sign-in page, the one page the guard lets through. *)
+
+let view =
+  if Mod_here.on_login () then outlet ()
+  else <Desk_frame who=(Mod_here.who ()) csrf=(Mod_here.csrf ())>{outlet ()}</Desk_frame>

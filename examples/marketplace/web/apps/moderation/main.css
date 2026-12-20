@@ -1,0 +1,30 @@
+/* The desk stylesheet — the board's tokens, a plainer office around them. */
+@layer theme, app;
+
+@import url("../board/styles/theme.css") layer(theme);
+
+@layer app {
+  html { background: #f7f4ee; }
+  h1 { font-size: 2rem; margin: 0 0 1rem; }
+  h2 { font-size: 1.25rem; margin: 2rem 0 .7rem; }
+  .muted { color: var(--muted); }
+  .meta { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; font-weight: 600; }
+  .table { width: 100%; border-collapse: collapse; background: #fff; border-radius: var(--radius); overflow: hidden; }
+  .table th { text-align: left; font-size: .78rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: .55rem .7rem; background: var(--sand); }
+  .table td { padding: .65rem .7rem; border-top: 1px solid var(--sand-deep); }
+  .notice { background: #fbe7c2; border-left: 4px solid var(--sun); padding: .7rem 1rem; border-radius: 6px; }
+  .notice.ok { background: #dcebdf; border-color: var(--ok); }
+  .notice.bad { background: #f5dcd5; border-color: var(--bad); }
+  .review-text { background: #fff; border: 1px solid var(--sand-deep); border-radius: var(--radius); padding: .4rem 1.2rem; max-width: 46rem; }
+  .reports { background: #fff4ef; border: 1px solid #efc7b9; border-radius: var(--radius); padding: .2rem 1.2rem 1rem; margin: 1.4rem 0; }
+  .decide { display: grid; gap: .8rem; max-width: 40rem; margin-top: 1.6rem; }
+  .field { display: grid; gap: .3rem; }
+  .field-label { font-weight: 600; font-size: .9rem; }
+  .field textarea, .field input { padding: .55rem .7rem; border: 1px solid var(--sand-deep); border-radius: 8px; font: inherit; }
+  .field .error, .field-error { color: var(--bad); font-size: .88rem; }
+  .row-btns { display: flex; gap: .6rem; }
+  .btn { background: var(--night); color: #fff; border: 0; border-radius: 999px; padding: .55rem 1.2rem; font: inherit; font-weight: 700; cursor: pointer; }
+  .btn.bad { background: var(--bad); }
+  .btn.quiet { background: transparent; color: var(--night); border: 1px solid var(--night); }
+  .signin { max-width: 22rem; margin: 6rem auto; display: grid; gap: .9rem; background: #fff; padding: 2rem; border-radius: var(--radius); border: 1px solid var(--sand-deep); }
+}

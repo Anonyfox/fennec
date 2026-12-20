@@ -1,0 +1,82 @@
+; Denhunt — the web root, the server, and (at the bottom) the client plumbing. Both apps are STATIC
+; (server-rendered pages, zero JS), so the client side is small: each app's stylesheet and the
+; components' extracted styles. No page or component is compiled for the browser.
+(dirs :standard _client)
+
+; the served web root: public/ (the favicon) + each app's stylesheet
+(rule
+ (targets (dir webroot))
+ (deps
+  (source_tree public)
+  _client/apps/run/served)
+ (action
+  (run %{bin:fennec} build -o webroot --public public --public _client/apps/run/served)))
+
+; prod embed (release bakes the web root into assets.ml; dev = an empty stub read from disk instead)
+(rule
+ (target assets.ml)
+ (enabled_if (= %{profile} release))
+ (deps webroot)
+ (action (run %{bin:fennec} build -o webroot --embed assets.ml)))
+(rule
+ (target assets.ml)
+ (enabled_if (<> %{profile} release))
+ (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
+
+(alias (name all) (deps webroot))
+(alias (name default) (deps webroot))
+(alias (name dev) (deps server.bc webroot))
+
+(executable
+ (name server)
+ (modes byte exe)
+ (modules server assets)
+ (preprocess (pps fennec.fur.ppx))
+ (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app fennec-paw board_app moderation_app dh_components
+   dh_documents dh_styles dh_handlers dh_collections dh_workflows dh_seed))
+
+(executable
+ (name console)
+ (modes byte)
+ (modules console)
+ (link_flags (-linkall))
+ (libraries fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app board_app moderation_app
+   dh_components dh_documents dh_styles dh_handlers dh_collections dh_workflows dh_seed))
+
+(env
+ (fastdev
+  (ocamlc_flags (:standard \ -g))
+  (js_of_ocaml
+   (compilation_mode separate)
+   (sourcemap no))))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED client plumbing — the stylesheet of each app (main.css → Lightning CSS) staged under
+; /_apps/<app>/, and the components' [%%style] blocks extracted into Dh_styles. Static apps emit no
+; bundle, so there are no client mirrors here.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+(subdir _client
+
+ (subdir apps
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/marketplace/web/apps) (source_tree %{project_root}/examples/marketplace/web/components))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen app-bundles --components-lib dh_components_client %{project_root}/examples/marketplace/web/apps . examples/marketplace/web))))
+  (subdir run
+   (dynamic_include ../gen/dune.inc)
+   (rule
+    (deps (glob_files_rec *.bc.js) (glob_files_rec *.css) (glob_files_rec *.vendor.js))
+    (targets (dir served))
+    (action (run %{bin:fennec} build --stage _apps -o served)))))
+
+ (subdir styles
+  (library (name dh_styles) (modules dh_styles))
+  (rule
+   (target dh_styles.ml)
+   (deps
+    (glob_files_rec %{project_root}/examples/marketplace/web/components/*.mlx)
+    %{project_root}/examples/marketplace/web/apps/board/styles/theme.css)
+   (action (run %{bin:fennec} style-extract dh_styles.ml
+     --tokens %{project_root}/examples/marketplace/web/apps/board/styles/theme.css
+     %{project_root}/examples/marketplace/web/components)))))

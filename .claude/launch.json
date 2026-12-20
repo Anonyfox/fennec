@@ -63,6 +63,19 @@
         "_build/default/examples/shop/server.bc"
       ],
       "port": 9164
+    },
+    {
+      "name": "marketplace",
+      "runtimeExecutable": "./_build/default/cli/fennec.exe",
+      "runtimeArgs": [
+        "dev",
+        "--port",
+        "9173",
+        "--target",
+        "@examples/marketplace/dev",
+        "_build/default/examples/marketplace/server.bc"
+      ],
+      "port": 9174
     }
   ]
 }

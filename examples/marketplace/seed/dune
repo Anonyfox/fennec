@@ -1,0 +1,9 @@
+; seed/ — the demo board for development: three local accounts (a moderator, an employer, a seeker), two
+; employer orgs, and a dozen dens at different ages. Dev-only by design (server.ml): a real job board
+; never ships made-up jobs, so production starts empty and its moderator is created by the operator.
+(library
+ (name dh_seed)
+ (wrapped false)
+ (modules demo)
+ (libraries fennec dh_collections dh_workflows fennec.pulse.app fennec.pulse.live.client)
+ (preprocess (pps fennec.pulse.sift.ppx)))

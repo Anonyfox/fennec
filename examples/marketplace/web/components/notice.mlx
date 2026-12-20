@@ -1,0 +1,12 @@
+(* The one-line outcome of the last POST — every form redirects back with ?done=… or ?error=… (POST →
+   redirect → GET), and the page shows it here. *)
+
+let make ~(done_ : string option) ~(error : string option) () =
+  match (done_, error) with
+  | Some m, _ -> <p class="notice ok" data_notice="done">{m}</p>
+  | _, Some m -> <p class="notice bad" data_notice="error">{m}</p>
+  | None, None -> <></>
+
+let%test "a done message wins; nothing to say renders nothing" =
+  Fennec_hunt_unit.str_contains (Fur.to_html (make ~done_:(Some "Saved") ~error:None () ())) {|data-notice="done"|}
+  && Fur.to_html (make ~done_:None ~error:None () ()) = ""

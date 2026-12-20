@@ -1,0 +1,55 @@
+(* The facets beside the results. Every option is a LINK to the search with that facet toggled — so the
+   facet state is the URL (shareable, back-button-friendly, works with JavaScript off) — and carries its
+   count: how many dens that click would show, computed by the server over every other filter. An
+   option that would show nothing is still listed (greyed), so the shape of the board stays visible. *)
+[%%style {scss|
+.facets { font-size: .92rem }
+.facets h2 { font-family: var(--font-ui); font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 1.3rem 0 .4rem }
+.facets h2:first-child { margin-top: 0 }
+.facets ul { list-style: none; margin: 0; padding: 0 }
+.facets li a { display: flex; justify-content: space-between; gap: .6rem; padding: .28rem .55rem; border-radius: 6px; text-decoration: none; color: var(--ink) }
+.facets li a:hover { background: var(--sand) }
+.facets li a.on { background: var(--night); color: #fff; font-weight: 600 }
+.facets li a.none { color: #b0a894 }
+.facets .n { font-variant-numeric: tabular-nums; color: inherit; opacity: .75 }
+.facets .clear { display: inline-block; margin-top: 1.2rem }
+|scss}]
+
+(* one option: its label, the URL that toggles it, the count that URL would show, whether it is active *)
+type option_ = { label : string; href : string; count : int; on : bool }
+
+let make ~(groups : (string * option_ list) list) ~(clear : string option) () =
+  <aside class="facets" data_facets="">
+    {each groups (fun (title, options) ->
+       <section key=title>
+         <h2>{title}</h2>
+         <ul>
+           {each options (fun o ->
+              <li key=o.label>
+                <a href=o.href class=(if o.on then "on" else if o.count = 0 then "none" else "")
+                   aria_current=(if o.on then "true" else "false") data_facet=o.label>
+                  <span>{o.label}</span><span class="n">{o.count}</span>
+                </a>
+              </li>)}
+         </ul>
+       </section>)}
+    {match clear with Some href -> <a class="clear" href=href>Clear every filter</a> | None -> <></>}
+  </aside>
+
+let%test "options link their toggled search and show the count a click gives" =
+  let h =
+    Fur.to_html
+      (make
+         ~groups:[ ("Region", [ { label = "Oasis towns"; href = "/search?region=oasis"; count = 4; on = false };
+                                { label = "Coast"; href = "/search?region=coast"; count = 0; on = false } ]) ]
+         ~clear:None () ())
+  in
+  let has = Fennec_hunt_unit.str_contains h in
+  has {|href="/search?region=oasis"|} && has ">4</span>" && has {|class="none"|} && not (has "Clear every filter")
+
+let%test "the active option is marked, and clearing is offered" =
+  let h =
+    Fur.to_html
+      (make ~groups:[ ("Type", [ { label = "Contract"; href = "/search"; count = 2; on = true } ]) ] ~clear:(Some "/search") () ())
+  in
+  Fennec_hunt_unit.str_contains h {|class="on"|} && Fennec_hunt_unit.str_contains h "Clear every filter"

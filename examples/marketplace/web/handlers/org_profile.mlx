@@ -1,0 +1,43 @@
+(* /org — the employer edits their organization: its name (re-snapshotted onto its dens), the about text
+   and website on its public page, and the contact address applications are emailed to. *)
+type t = Org_form.t = { name : string; about : string; website : string; contact : string }
+
+let codec = Org_form.codec
+let template = Default.make
+let styles = Dh_styles.css
+
+let mine () = Option.bind (Viewer.user_id ()) Access.org_of
+
+let view (f : Form.ctx) =
+  let () = Head.title "Your organization — Denhunt" in
+  let stored g = match mine () with Some o -> g o | None -> "" in
+  let v name g = Viewer.value f name (stored g) in
+  <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
+    <main class="wrap narrow">
+      <p class="crumbs"><a href="/dashboard">Dashboard</a> / Organization</p>
+      <h1 class="page-title">Your organization</h1>
+      {Form.flash f}
+      <form class="form" method="post" action="/org" data_org="">
+        {Form.csrf f}
+        <label class="field"><span class="field-label">Name</span>
+          <input name="name" attrs=(Form.input_attrs Org_form.Fields.name) value=(v "name" (fun (o : Org.t) -> o.name)) />{Form.error f "name"}</label>
+        <label class="field"><span class="field-label">About — on your public page</span>
+          <textarea name="about" rows=5>{v "about" (fun (o : Org.t) -> o.about)}</textarea>{Form.error f "about"}</label>
+        <label class="field"><span class="field-label">Website</span>
+          <input name="website" type="url" value=(v "website" (fun (o : Org.t) -> o.website)) placeholder="https://" />{Form.error f "website"}</label>
+        <label class="field"><span class="field-label">Where applications are emailed</span>
+          <input name="contact" attrs=(Form.input_attrs Org_form.Fields.contact) value=(v "contact" (fun (o : Org.t) -> o.contact)) />{Form.error f "contact"}</label>
+        <button class="button" type="submit">Save</button>
+      </form>
+    </main>
+  </Chrome>
+
+let submit conn (t : t) =
+  if not (Org_form.web_url t.website) then again [ ("website", "Start it with https:// (or leave it empty)") ]
+  else
+    match Fennec.Accounts.user_id conn with
+    | None -> redirect "/login"
+    | Some uid -> (
+      match Orgs.update (uid, { Orgs.name = t.name; about = t.about; website = t.website; contact = t.contact }) with
+      | _ -> redirect ("/dashboard?done=" ^ Viewer.encode "Organization saved")
+      | exception Not_found -> redirect "/dashboard")

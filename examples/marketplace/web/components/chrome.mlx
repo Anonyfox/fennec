@@ -1,0 +1,25 @@
+(* The board's frame around a page: the role-aware nav, the page, the footer. The board's layout wraps
+   every routed page in it, and the form handlers (join, post, apply …) wrap their own views in the very
+   same frame — so a handler page is indistinguishable from a routed one. *)
+[%%style {scss|
+.foot { background: var(--night); color: #aab3c9; padding: 2rem 0; font-size: .9rem; margin-top: 2rem }
+.foot b { color: #fff }
+.foot-in { max-width: var(--wrap); margin: 0 auto; padding: 0 1.25rem }
+|scss}]
+
+let make ~(face : Site_nav.face) ~(who : string) ~(csrf : vnode) ~(children : vnode list) () =
+  <div id="app-root">
+    <Site_nav face=face who=who csrf=csrf />
+    {Fur.frag children}
+    <footer class="foot">
+      <div class="foot-in">
+        <b>Denhunt</b> — find your next burrow. Every den is checked by a moderator before it goes live, and
+        comes down after 30 days unless its employer renews it.
+      </div>
+    </footer>
+  </div>
+
+let%test "the frame puts the page between the nav and the footer" =
+  let h = Fur.to_html (make ~face:Guest ~who:"" ~csrf:(Fur.text "") ~children:[ Fur.text "THE PAGE" ] () ()) in
+  let pos s = let n = String.length s in let rec go i = if String.sub h i n = s then i else go (i + 1) in go 0 in
+  pos "nav-brand" < pos "THE PAGE" && pos "THE PAGE" < pos "find your next burrow"

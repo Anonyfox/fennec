@@ -1,0 +1,5 @@
+(* The moderators' desk — on its own host (admin.localhost in dev, its own port under `fennec dev`).
+   STATIC: server-rendered pages and plain forms. *)
+let base = ""
+let template = Moderation.make
+let static = true

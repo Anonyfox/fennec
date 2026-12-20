@@ -1,0 +1,95 @@
+/* The board stylesheet — an ordering manifest: the theme layer, then page-level structure. The look of
+   each piece (nav, card, facets, chips, rows) lives in its component's [%%style] and always wins. */
+@layer theme, app;
+
+@import url("styles/theme.css") layer(theme);
+
+@layer app {
+  .wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 1.25rem; }
+  .wrap.narrow { max-width: 28rem; }
+  main { min-height: 62vh; padding-bottom: 4rem; }
+
+  .page-title { font-size: clamp(1.9rem, 4vw, 2.7rem); margin: 2.2rem 0 .5rem; }
+  .lead { color: var(--muted); font-size: 1.05rem; margin: 0 0 1.4rem; }
+  .fine { color: var(--muted); font-size: .88rem; }
+  .crumbs { font-size: .9rem; color: var(--muted); margin: 1.6rem 0 0; }
+  .empty { background: var(--sand); border-radius: var(--radius); padding: 1.2rem 1.4rem; }
+  .empty h2 { margin-top: 0; }
+
+  .button { display: inline-block; background: var(--clay); color: #fff; border: 0; border-radius: 999px; padding: .62rem 1.3rem; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+  .button:hover { background: var(--clay-deep); }
+  .button.ghost { background: transparent; color: var(--night); border: 1.5px solid var(--night); }
+  .button.ghost:hover { background: var(--sand); }
+  .button.small { padding: .3rem .8rem; font-size: .85rem; }
+  button.link { background: none; border: 0; color: var(--clay-deep); text-decoration: underline; cursor: pointer; font: inherit; padding: 0; }
+
+  .notice { background: #fbe7c2; border-left: 4px solid var(--sun); padding: .7rem 1rem; border-radius: 6px; }
+  .notice.ok { background: #dcebdf; border-color: var(--ok); }
+  .notice.bad { background: #f5dcd5; border-color: var(--bad); }
+
+  /* the front door */
+  .hero { background: var(--night); color: var(--sand); padding: 4.2rem 0 3.6rem; background-image: radial-gradient(circle at 85% 20%, rgba(233, 162, 59, .35) 0 6rem, transparent 6.1rem), radial-gradient(1px 1px at 20% 30%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 60% 15%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 40% 70%, #fff 50%, transparent 51%); }
+  .hero h1 { color: #fff; font-size: clamp(2.4rem, 6vw, 4.2rem); margin: 0 0 .6rem; }
+  .hero p { max-width: 36rem; font-size: 1.1rem; }
+  .hero-search { display: flex; gap: .5rem; flex-wrap: wrap; margin-top: 1.6rem; max-width: 42rem; }
+  .hero-search input, .hero-search select { padding: .7rem 1rem; border-radius: 999px; border: 0; font: inherit; }
+  .hero-search input { flex: 1; min-width: 14rem; }
+  .section-title { display: flex; justify-content: space-between; align-items: baseline; margin: 2.6rem 0 1rem; }
+  .section-title a { font-family: var(--font-ui); font-size: .92rem; font-weight: 400; }
+  .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(19rem, 1fr)); gap: 1rem; }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: .7rem; }
+  .tile { background: var(--sand); border-radius: var(--radius); padding: 1rem; text-decoration: none; color: var(--night); font-family: var(--font-display); font-weight: 700; font-size: 1.1rem; }
+  .tile:hover { background: var(--sand-deep); }
+  .tile small { display: block; font-family: var(--font-ui); font-weight: 400; font-size: .85rem; color: var(--muted); }
+  .pitch { margin-top: 3rem; background: var(--sand); border-radius: var(--radius); padding: 1.6rem 1.8rem; }
+  .pitch h2 { margin-top: 0; }
+
+  /* search */
+  .search-box { display: flex; gap: .5rem; margin: 0 0 1.6rem; max-width: 36rem; }
+  .search-box input { flex: 1; padding: .6rem .9rem; border: 1px solid var(--sand-deep); border-radius: 999px; font: inherit; }
+  .search-layout { display: grid; grid-template-columns: 15rem minmax(0, 1fr); gap: 2rem; align-items: start; }
+  .loosen { padding-left: 1.2rem; }
+  .save-search { display: flex; gap: 1rem; align-items: center; flex-wrap: wrap; margin-top: 1.8rem; padding: 1rem 1.2rem; border: 1px dashed var(--sand-deep); border-radius: var(--radius); }
+  @media (max-width: 760px) { .search-layout { grid-template-columns: 1fr; } }
+
+  /* one den */
+  .job-main { max-width: 46rem; }
+  .job-main h1 { font-size: clamp(2rem, 4.5vw, 3rem); margin: .4rem 0 .2rem; }
+  .job-org { font-size: 1.1rem; margin: 0 0 .7rem; }
+  .job-pay { font-size: 1.45rem; font-weight: 800; color: var(--cactus); margin: 0 0 .6rem; }
+  .job-summary { font-size: 1.15rem; font-family: var(--font-display); }
+  .job-apply { margin: 2rem 0; padding: 1.2rem 1.4rem; background: var(--sand); border-radius: var(--radius); }
+  .card-tags { display: flex; gap: .4rem; flex-wrap: wrap; font-size: .85rem; }
+  .card-tags span { background: var(--sand); padding: .1rem .6rem; border-radius: 999px; }
+  .card-tags .remote { background: var(--night); color: #fff; }
+  .report { max-width: 46rem; margin-top: 2.4rem; color: var(--muted); }
+  .report summary { cursor: pointer; }
+  /* the honeypot: off-screen for people, a tempting field for bots */
+  .honey { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+  /* forms */
+  .form { display: grid; gap: 1rem; max-width: 40rem; }
+  .field { display: grid; gap: .3rem; }
+  .field-label { font-weight: 600; font-size: .92rem; }
+  .field input, .field select, .field textarea { padding: .6rem .75rem; border: 1px solid var(--sand-deep); border-radius: 8px; font: inherit; background: #fff; }
+  .field .error, .field-error { color: var(--bad); font-size: .88rem; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  .check { display: flex; gap: .5rem; align-items: center; }
+  .choices { display: flex; gap: 1rem; flex-wrap: wrap; }
+  .choice { flex: 1; min-width: 12rem; border: 1.5px solid var(--sand-deep); border-radius: var(--radius); padding: .9rem 1rem; display: flex; gap: .6rem; cursor: pointer; }
+  .choice:has(input:checked) { border-color: var(--clay); background: #fff4ef; }
+
+  /* tables (dashboard, applications) */
+  .table { width: 100%; border-collapse: collapse; }
+  .table th { text-align: left; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: .5rem; border-bottom: 2px solid var(--sand-deep); }
+  .table td { padding: .7rem .5rem; border-bottom: 1px solid var(--sand-deep); vertical-align: middle; }
+  .actions { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 1rem 0; }
+  .table .actions { margin: 0; }
+  .actions form { margin: 0; }
+  .manage-status { display: flex; gap: .8rem; align-items: center; font-weight: 700; color: var(--cactus); }
+  .saved { list-style: none; padding: 0; }
+  .saved li { display: flex; gap: 1rem; align-items: center; padding: .7rem 0; border-bottom: 1px solid var(--sand-deep); }
+  .saved li form { margin-left: auto; }
+
+  .notfound { padding-top: 3rem; }
+}

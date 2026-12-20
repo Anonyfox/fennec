@@ -1,0 +1,29 @@
+(* The moderators' desk frame: the side menu (the queue, sign-out) around the page. The moderation app's
+   layout and its review handler both use it. *)
+[%%style {scss|
+.desk { display: grid; grid-template-columns: 14rem minmax(0, 1fr); min-height: 100vh }
+.desk-side { background: var(--night); color: var(--sand); padding: 1.4rem 1.1rem; display: flex; flex-direction: column; gap: .7rem }
+.desk-side b { font-family: var(--font-display); font-size: 1.2rem; color: #fff }
+.desk-side a { color: var(--sand); text-decoration: none }
+.desk-side a:hover { color: #fff }
+.desk-side form { margin-top: auto }
+.desk-side button { background: none; border: 1px solid #56617f; color: var(--sand); border-radius: 999px; padding: .3rem .9rem; cursor: pointer; font: inherit }
+.desk-who { font-size: .82rem; color: #aab3c9 }
+.desk-main { padding: 1.6rem 2.2rem 4rem; max-width: 60rem }
+@media (max-width: 760px) { .desk { grid-template-columns: 1fr } }
+|scss}]
+
+let make ~(who : string) ~(csrf : vnode) ~(children : vnode list) () =
+  <div class="desk">
+    <nav class="desk-side" aria_label="Desk">
+      <b>Denhunt desk</b>
+      <a href="/">The queue</a>
+      <span class="desk-who">{"Signed in as " ^ who}</span>
+      <form method="post" action="/logout">{csrf}<button type="submit">Sign out</button></form>
+    </nav>
+    <main class="desk-main">{Fur.frag children}</main>
+  </div>
+
+let%test "the desk names who is moderating and offers sign-out" =
+  let h = Fur.to_html (make ~who:"warden" ~csrf:(Fur.text "") ~children:[ Fur.text "Q" ] () ()) in
+  Fennec_hunt_unit.str_contains h "Signed in as warden" && Fennec_hunt_unit.str_contains h {|action="/logout"|}

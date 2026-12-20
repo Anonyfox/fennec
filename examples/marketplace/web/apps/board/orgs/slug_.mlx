@@ -1,0 +1,21 @@
+(* file orgs/slug_.mlx → /orgs/:slug. An employer's public page: who they are and every den they have
+   live right now. *)
+
+let view =
+  match Org.find_one Org.([%q slug = slug]) with
+  | Some (o : Org.t) ->
+    let () = Head.title (o.name ^ " — Denhunt") in
+    let () = Head.description (if o.about = "" then o.name ^ " is hiring on Denhunt." else o.about) in
+    let oid = o.id in
+    let live = Listing.where ~sort:Listing.([%sort published_at desc]) Listing.([%q org = oid && status = Published]) in
+    let now = Here.now () in
+    <main class="wrap">
+      <h1 class="page-title">{o.name}</h1>
+      {if o.about = "" then <></> else <p class="lead">{o.about}</p>}
+      {if o.website = "" then <></> else <p><a href=o.website rel="nofollow noopener">{o.website}</a></p>}
+      <h2 class="section-title">{Printf.sprintf "Live dens (%d)" (List.length live)}</h2>
+      <div class="cards">{each live (fun (l : Listing.t) -> <Listing_card key=l.slug listing=l now=now />)}</div>
+    </main>
+  | None ->
+    let () = not_found () in
+    <main class="wrap notfound"><h1>No such employer</h1><p><a href="/search">See every den</a></p></main>

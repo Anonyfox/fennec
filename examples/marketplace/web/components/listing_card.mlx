@@ -1,0 +1,46 @@
+(* One den in a list — the title, the org, where and what kind, and the salary band up front (pay
+   transparency: the number a seeker decides on is never hidden behind a click). [now] comes from the page
+   so the card stays a pure function ("posted 3 days ago"). *)
+[%%style {scss|
+.card { display: block; background: #fff; border: 1px solid var(--sand-deep); border-radius: var(--radius); padding: 1.1rem 1.2rem; text-decoration: none; color: var(--ink); transition: border-color .15s, transform .15s }
+.card:hover { border-color: var(--clay); transform: translateY(-1px) }
+.card h3 { margin: 0 0 .2rem; font-size: 1.2rem }
+.card-org { color: var(--muted); font-size: .92rem; margin: 0 0 .55rem }
+.card-pay { font-weight: 700; color: var(--cactus); margin: 0 0 .45rem }
+.card-tags { display: flex; gap: .4rem; flex-wrap: wrap; font-size: .8rem }
+.card-tags span { background: var(--sand); padding: .08rem .55rem; border-radius: 999px }
+.card-tags .remote { background: var(--night); color: #fff }
+.card-age { margin-left: auto; color: var(--muted) }
+|scss}]
+
+(* "today" / "yesterday" / "5 days ago" *)
+let ago ~now t =
+  match int_of_float ((now -. t) /. 86_400.) with
+  | n when n <= 0 -> "today" | 1 -> "yesterday" | n -> Printf.sprintf "%d days ago" n
+
+let make ~(listing : Listing.t) ~(now : float) () =
+  let l = listing in
+  <a class="card" href={"/job/" ^ l.slug} data_listing=l.slug>
+    <h3>{l.title}</h3>
+    <p class="card-org">{l.org_name}</p>
+    <p class="card-pay">{Listing.salary_label l}</p>
+    <div class="card-tags">
+      <span>{Listing.region_label l.region}</span>
+      <span>{Listing.den_type_label l.den_type}</span>
+      {if l.remote then <span class="remote">Remote-friendly</span> else <></>}
+      <span class="card-age">{ago ~now l.published_at}</span>
+    </div>
+  </a>
+
+let%fixture den =
+  { Listing.id = "l1"; slug = "night-watch-x1"; org = "o"; org_name = "Oasis Works"; title = "Night watch";
+    summary = "s"; description = "d"; region = Oasis; den_type = Contract; remote = true; salary_min = 38_000;
+    salary_max = 46_000; status = Published; reason = ""; posted_by = "u"; created_at = 0.; published_at = 0.;
+    renew_mailed = false; history = [] }
+
+let%test "a card links the den and shows the salary band up front" =
+  let h = Fur.to_html (make ~listing:den ~now:(3. *. 86_400.) () ()) in
+  let has = Fennec_hunt_unit.str_contains h in
+  has {|href="/job/night-watch-x1"|} && has "38k–46k acorns a year" && has "Remote-friendly" && has "3 days ago"
+
+let%test "ages read like people talk" = ago ~now:100. 50. = "today" && ago ~now:90_000. 0. = "yesterday"

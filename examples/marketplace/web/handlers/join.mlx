@@ -1,0 +1,59 @@
+(* Joining the board, as a seeker or as an employer. A seeker gets the seeker role (apply, save
+   searches); an employer gets the employer role AND opens their organization in the same step — every
+   den they post carries it. The new account is signed in straight away. *)
+type t = Join_form.t = { email : string; password : string; kind : string; org_name : string }
+
+let codec = Join_form.codec
+let template = Default.make
+let styles = Dh_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Join Denhunt" in
+  let () = Head.meta ~name:"robots" "noindex" in
+  let kind = Viewer.value f "kind" (if Fur.query "as" = Some "employer" then "employer" else "seeker") in
+  <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
+    <main class="wrap narrow">
+      <h1 class="page-title">Join Denhunt</h1>
+      <form class="form" method="post" action="/join" data_join="">
+        {Form.csrf f}
+        <div class="choices">
+          <label class="choice"><input type="radio" name="kind" value="seeker" checked=(kind = "seeker") /><span><b>I'm looking</b><br />Apply to dens, save searches</span></label>
+          <label class="choice"><input type="radio" name="kind" value="employer" checked=(kind = "employer") /><span><b>I'm hiring</b><br />Post dens, read applications</span></label>
+        </div>
+        <label class="field">
+          <span class="field-label">Email</span>
+          <input name="email" attrs=(Form.input_attrs Join_form.Fields.email) value=(Form.value f "email") autocomplete="email" />
+          {Form.error f "email"}
+        </label>
+        <label class="field">
+          <span class="field-label">Password — eight characters or more</span>
+          <input name="password" type="password" attrs=(Form.input_attrs Join_form.Fields.password) autocomplete="new-password" />
+          {Form.error f "password"}
+        </label>
+        <label class="field">
+          <span class="field-label">Your organization — if you're hiring</span>
+          <input name="org_name" value=(Form.value f "org_name") autocomplete="organization" />
+          {Form.error f "org_name"}
+        </label>
+        <button class="button" type="submit">Join</button>
+        <p class="fine">Already have an account? <a href="/login">Sign in</a></p>
+      </form>
+    </main>
+  </Chrome>
+
+let submit conn (t : t) =
+  let employer = t.kind = "employer" in
+  if employer && t.org_name = "" then again [ ("org_name", "Name your organization — it's on every den you post") ]
+  else
+    let acc = Accounts.current () in
+    match Accounts.create_user acc ~email:t.email ~password:t.password () with
+    | Error (Accounts.Duplicate_email _) -> again [ ("email", "There's already an account for that email — sign in instead") ]
+    | Error e -> again [ ("email", Accounts.string_of_error e) ]
+    | Ok u -> (
+      ignore (Accounts.grant_role acc u.id (if employer then Access.employer else Access.seeker));
+      if employer then ignore (Orgs.open_ (u.id, t.org_name, t.email));
+      match Accounts.login_with_password acc (Accounts.By_email t.email) ~password:t.password with
+      | Ok (_, token) ->
+        ignore (Accounts.set_login_cookie acc conn token);
+        redirect (if employer then "/dashboard" else "/search")
+      | Error _ -> redirect "/login")

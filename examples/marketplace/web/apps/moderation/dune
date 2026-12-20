@@ -1,0 +1,15 @@
+; The MODERATION app (moderation_app) — the moderators' desk on the admin endpoint: the queue of new dens
+; and reported ones. Static (server-rendered, zero JS); every page sits behind the moderator guard in
+; server.ml, and every decision POSTs through the state machine.
+(include_subdirs qualified)
+(library
+ (name moderation_app)
+ (libraries fennec fennec.fur fennec.fur.html fennec-paw dh_components dh_documents dh_collections dh_workflows
+   fennec.pulse.live.client unix)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
+
+(rule
+ (deps (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run %{bin:fennec} route-gen glue . .)))

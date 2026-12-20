@@ -1,0 +1,47 @@
+(* file index.mlx → / (admin). The queue: new dens waiting for a decision (the longest-waiting first —
+   fair to employers), then live dens that readers reported. Each row opens the review. *)
+
+let view =
+  let () = Head.title "The queue — Denhunt desk" in
+  let now = Unix.gettimeofday () in
+  let pending = Listing.where ~sort:Listing.([%sort created_at asc]) Listing.([%q status = Pending]) in
+  let reported = Reports.queue () in
+  <>
+    <h1>The queue</h1>
+    {match (Fur.query "done", Fur.query "error") with
+     | Some m, _ -> <p class="notice ok" data_notice="done">{m}</p>
+     | _, Some m -> <p class="notice bad" data_notice="error">{m}</p>
+     | _ -> <></>}
+    <h2>{Printf.sprintf "New dens (%d)" (List.length pending)}</h2>
+    {match pending with
+     | [] -> <p class="muted" data_pending="0">Nothing waiting. The desert is quiet.</p>
+     | _ ->
+       <table class="table" data_pending=(string_of_int (List.length pending))>
+         <thead><tr><th>Den</th><th>Employer</th><th>Salary</th><th>Waiting</th></tr></thead>
+         <tbody>
+           {each pending (fun (l : Listing.t) ->
+              <tr key=l.id data_queue=l.slug>
+                <td><a href={"/listings/" ^ l.id}>{l.title}</a></td>
+                <td>{l.org_name}</td>
+                <td>{Listing.salary_label l}</td>
+                <td>{Mod_here.waited ~now l.created_at}</td>
+              </tr>)}
+         </tbody>
+       </table>}
+    <h2>{Printf.sprintf "Reported (%d)" (List.length reported)}</h2>
+    {match reported with
+     | [] -> <p class="muted" data_reported="0">No open reports.</p>
+     | _ ->
+       <table class="table" data_reported=(string_of_int (List.length reported))>
+         <thead><tr><th>Den</th><th>Reports</th><th>Why</th><th>Waiting</th></tr></thead>
+         <tbody>
+           {each reported (fun ((l : Listing.t), (rs : Report.t list)) ->
+              <tr key=l.id data_reported_den=l.slug>
+                <td><a href={"/listings/" ^ l.id}>{l.title}</a></td>
+                <td>{string_of_int (List.length rs)}</td>
+                <td>{String.concat ", " (List.sort_uniq compare (List.map (fun (r : Report.t) -> Report.reason_label r.reason) rs))}</td>
+                <td>{Mod_here.waited ~now (List.hd rs).created_at}</td>
+              </tr>)}
+         </tbody>
+       </table>}
+  </>

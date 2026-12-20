@@ -1,0 +1,43 @@
+(* file index.mlx → /. The front door: a search box (q + region, a GET to /search), the freshest dens,
+   and the regions with how many dens each holds right now. *)
+
+let view =
+  let () = Head.title "Denhunt — find your next burrow" in
+  let () = Head.description "Dens with benefits across the desert: every listing moderated, every salary shown." in
+  let now = Here.now () in
+  let fresh = Finder.run Finder.empty in
+  let f = Finder.facets Finder.empty in
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <h1>Find your next burrow.</h1>
+        <p>{string_of_int (List.length fresh) ^ " dens across the desert — every one checked by a moderator, every salary on the card."}</p>
+        <form class="hero-search" method="get" action="/search" role="search">
+          <input type="search" name="q" placeholder="night watch, scout, cook…" aria_label="What kind of den" />
+          <select name="region" aria_label="Region">
+            <option value="">Anywhere</option>
+            {each Listing.regions (fun r -> <option key=(Listing.region_slug r) value=(Listing.region_slug r)>{Listing.region_label r}</option>)}
+          </select>
+          <button class="button" type="submit">Search</button>
+        </form>
+      </div>
+    </section>
+    <div class="wrap">
+      <h2 class="section-title">Fresh dens <a href="/search">See all →</a></h2>
+      <div class="cards" data_fresh="">
+        {each (List.filteri (fun i _ -> i < 6) fresh) (fun (l : Listing.t) -> <Listing_card key=l.slug listing=l now=now />)}
+      </div>
+      <h2 class="section-title">By region</h2>
+      <div class="tiles">
+        {each f.regions (fun (r, n) ->
+           <a key=(Listing.region_slug r) class="tile" href=(Finder.href { Finder.empty with region = Some r })>
+             {Listing.region_label r}<small>{Printf.sprintf "%d den%s" n (if n = 1 then "" else "s")}</small>
+           </a>)}
+      </div>
+      <section class="pitch">
+        <h2>Hiring?</h2>
+        <p>Post a den in two minutes. A moderator reviews it (usually within a day), it stays up for 30 days, and every application lands in your dashboard with the CV attached.</p>
+        <a class="button ghost" href="/join?as=employer">Post a den</a>
+      </section>
+    </div>
+  </main>

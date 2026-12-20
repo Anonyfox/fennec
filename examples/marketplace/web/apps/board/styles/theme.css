@@ -1,0 +1,46 @@
+/* Denhunt's design tokens — a desert night: indigo sky, sand, terracotta, cactus. Every component's
+   [%%style] and both app stylesheets speak these names. */
+:root {
+  --night: #1f2a44;
+  --night-soft: #2c3a5c;
+  --sand: #f4ead7;
+  --sand-deep: #e6d6b5;
+  --paper: #fffaf1;
+  --clay: #c8553d;
+  --clay-deep: #a2402c;
+  --cactus: #4f7a5a;
+  --sun: #e9a23b;
+  --ink: #1d1b18;
+  --muted: #6b6457;
+  --ok: #3f7a4e;
+  --warn: #9a6512;
+  --bad: #a2402c;
+  --radius: 10px;
+  --wrap: 72rem;
+  --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  line-height: 1.55;
+}
+body {
+  margin: 0;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  line-height: 1.15;
+  color: var(--night);
+}
+a {
+  color: var(--clay-deep);
+}
+:focus-visible {
+  outline: 3px solid var(--sun);
+  outline-offset: 2px;
+}

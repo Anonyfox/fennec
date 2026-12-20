@@ -1,0 +1,24 @@
+; workflows/ — Denhunt's business logic over the collections: who may do what (access.ml, the RBAC
+; policy), the listing state machine (transitions.ml — every move guarded and audited), posting with
+; its anti-spam floor, applying with a CV, search + facets, reports, the cron pair (expiry.ml,
+; alerts.ml) and the emails. Server-only, so the pure rules test inline. The wiring manifest links
+; every module (so the [@cron] jobs register even though nothing calls them).
+(include_subdirs unqualified)
+
+(rule
+ (deps
+  (source_tree .)
+  %{bin:fennec})
+ (target wiring.ml)
+ (action
+  (run %{bin:fennec} wiring-gen . wiring.ml)))
+
+(library
+ (name dh_workflows)
+ (wrapped false)
+ (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
+   dh_collections fennec-paw unix fennec-hunt.unit)
+ (inline_tests
+  (backend fennec-hunt.runner))
+ (preprocess
+  (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))

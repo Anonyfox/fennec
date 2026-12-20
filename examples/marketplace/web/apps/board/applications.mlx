@@ -1,0 +1,28 @@
+(* file applications.mlx → /applications. A seeker's applications, newest first, each with where its den
+   stands now (a den can fill or expire after you applied). Seekers only — the guard is in server.ml. *)
+
+let view =
+  let () = Head.title "My applications — Denhunt" in
+  let uid = Option.value (Here.user_id ()) ~default:"" in
+  let mine =
+    Application.where ~sort:Application.([%sort applied_at desc]) Application.([%q applicant = uid])
+    |> List.map (fun (a : Application.t) -> let lid = a.listing in (a, Listing.find_one Listing.([%q id = lid])))
+  in
+  <main class="wrap">
+    <h1 class="page-title">My applications</h1>
+    {match mine with
+     | [] -> <p class="empty" data_applications="0">None yet. <a href="/search">Find a den worth applying for</a>.</p>
+     | _ ->
+       <table class="table" data_applications=(string_of_int (List.length mine))>
+         <thead><tr><th>Den</th><th>Applied</th><th>CV sent</th><th>The den now</th></tr></thead>
+         <tbody>
+           {each mine (fun ((a : Application.t), l) ->
+              <tr key=a.id>
+                <td>{match l with Some l -> <a href={"/job/" ^ l.slug}>{l.title ^ " — " ^ l.org_name}</a> | None -> <span>(removed)</span>}</td>
+                <td>{Here.day a.applied_at}</td>
+                <td>{a.cv_name}</td>
+                <td>{match l with Some l -> <Status_chip status=l.status /> | None -> <></>}</td>
+              </tr>)}
+         </tbody>
+       </table>}
+  </main>

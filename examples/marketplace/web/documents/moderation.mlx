@@ -1,0 +1,17 @@
+(* The moderators' desk shell — its own stylesheet, never indexed. *)
+
+let make ctx =
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="robots" content="noindex" />
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      {Doc.head ctx}
+      <link rel="stylesheet" href="/_apps/moderation/main.css" />
+      <style>{Doc.styles ctx}</style>
+    </head>
+    <body>
+      {Doc.outlet ctx}
+    </body>
+  </html>
