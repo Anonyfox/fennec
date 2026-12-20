@@ -106,4 +106,4 @@ let setup () =
     | Error _ -> () (* already there *)
 
 let () =
-  Fennec.serve ~accounts:Accounts.defaults ~on_start:setup [ web; admin ]
+  Fennec.serve ~on_start:setup [ web; admin ]

@@ -204,10 +204,6 @@ let admin =
 (* serve the assembled web root. Livereload is fully handled by the CLI in dev: it
    watches the served bundles and pings the server's dev control socket, which relays
    a CSS hot-swap or full reload to the browser. The server watches nothing. *)
-(* ~accounts turns the framework-native identity ON (password login + sessions + the always-on
-   __currentUser publication that drives the reactive user_badge) so /me and the badge go live. With
-   no backend (MONGO_URL unset, no mongod) identity is simply None and /me redirects to /login. *)
-let () =
-  Fennec.serve ~accounts:Accounts.defaults
-    ~on_start:setup_realtime
-    [ main; admin ]
+(* the framework-native identity is always on (password login + sessions + the always-on
+   __currentUser publication that drives the reactive user_badge), so /me and the badge are live *)
+let () = Fennec.serve ~on_start:setup_realtime [ main; admin ]

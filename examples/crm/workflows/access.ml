@@ -30,13 +30,14 @@ let policy =
   R.policy
     [ R.role manager [ read; read_all; write; manage ]; R.role rep [ read; write ]; R.role viewer [ read; read_all ] ]
 
-(* Burrowbook's accounts setup — the ONE value both entry points boot with: the server and the console,
-   so an operator's phrase is authorized exactly as a request is *)
-let accounts =
-  { Accounts.defaults with
-    rbac = Some policy;
-    (* staff come and go: a revoked session or a removed account stops working on the NEXT request *)
-    session = { Accounts.defaults.session with validate_every_request = true } }
+(* Burrowbook's accounts setup, declared once: the server and the console both boot with it, so an
+   operator's phrase is authorized exactly as a request is *)
+let () =
+  Accounts.declare
+    { Accounts.defaults with
+      rbac = Some policy;
+      (* staff come and go: a revoked session or a removed account stops working on the NEXT request *)
+      session = { Accounts.defaults.session with validate_every_request = true } }
 
 let role_of_staff = function Staff.Manager -> manager | Staff.Rep -> rep | Staff.Viewer -> viewer
 

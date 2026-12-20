@@ -22,14 +22,15 @@ let manage = R.Permission.v_exn "pack.manage"
 
 let policy = R.policy [ R.role alpha [ view; build; manage ]; R.role builder [ view; build ]; R.role scout [ view ] ]
 
-(* Packboard's accounts setup — the ONE value both entry points boot with: the server (server.ml) and the
-   console (console.ml), so an operator's phrase is authorized exactly as a request is. *)
-let accounts =
-  { Accounts.defaults with
-    rbac = Some policy;
-    (* a team tool: signing out, a revoked session, a deleted account stop working on the NEXT request —
-       one indexed read per request instead of the signed cookie's zero-read fast path *)
-    session = { Accounts.defaults.session with validate_every_request = true } }
+(* Packboard's accounts setup, declared once: the server and the console both boot with it, so an
+   operator's phrase is authorized exactly as a request is. *)
+let () =
+  Accounts.declare
+    { Accounts.defaults with
+      rbac = Some policy;
+      (* a team tool: signing out, a revoked session, a deleted account stop working on the NEXT request —
+         one indexed read per request instead of the signed cookie's zero-read fast path *)
+      session = { Accounts.defaults.session with validate_every_request = true } }
 
 (* the accounts membership role for a roster role, and back *)
 let role_name (r : Mate.role) = Mate.role_slug r

@@ -153,4 +153,4 @@ let setup () =
        ~password:"correct-horse" ())
 
 let () =
-  Fennec.serve ~accounts:Accounts.defaults ~on_start:setup [ web; admin ]
+  Fennec.serve ~on_start:setup [ web; admin ]

@@ -265,7 +265,7 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
       Printf.printf
         "\n\
          It compiles now (`dune build`). Two edits serve it \xe2\x80\x94 fennec never rewrites your files:\n\
-        \  1. dune       add `%s` to the server + console `(libraries \xe2\x80\xa6)`\n\
+        \  1. dune       add `%s` to the app's server library `(libraries \xe2\x80\xa6)`\n\
         \  2. server.ml  add %s.Routes.mount to the app endpoint's `~mounts:[ \xe2\x80\xa6 ]`\n\n\
          Then `fennec dev` \xe2\x86\x92 /%s.  Its own subdomain instead? See `fennec add app --help`.\n\
          `fennec doctor` reminds you until it's mounted.\n"

@@ -860,9 +860,18 @@ val make :
     For the full umbrella config (routes, providers, …) prefer {!start}. *)
 val configure : t -> password_config -> unit
 
-(** Apply the umbrella {!config} to the process-native instance (the same one {!current} returns) and
-    auto-wire the routes + DDP methods it implies. Idempotent-ish: the last call wins. Called by
-    {!Fennec.serve} when [?accounts] is given; an app may also call it directly in startup.
+(** Declare the app's accounts setup — once, at module init, in a [workflows/] module (that library
+    links whole, so the server AND [fennec console] both boot with it; an operator's phrase is
+    authorized exactly as a request is). Meteor's [Accounts.config]:
+    {[ (* workflows/access.ml *)
+       let () = Accounts.declare { Accounts.defaults with rbac = Some policy } ]}
+    An app that declares nothing runs on {!defaults}.
+    @raise Invalid_argument on a second declaration. *)
+val declare : config -> unit
+
+(** Apply the umbrella {!config} — the given one, else the {!declare}d one — to the process-native
+    instance (the same one {!current} returns) and auto-wire the routes + DDP methods it implies.
+    {!Fennec.serve} and the console call it at boot; apps {!declare} instead.
 
     With no config (the default {!defaults}), this is a no-op over today's behaviour — Accounts stays
     hard-wired, anonymous identity is [None], and the full route/method set is present. *)

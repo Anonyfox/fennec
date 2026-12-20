@@ -25,9 +25,9 @@ let moderate = R.Permission.v_exn "jobs.moderate"
 let policy =
   R.policy [ R.role seeker [ apply; save_search ]; R.role employer [ post ]; R.role moderator [ moderate ] ]
 
-(* Denhunt's accounts setup — the ONE value both entry points boot with (server.ml and console.ml), so a
-   console phrase is authorized exactly as a request is *)
-let accounts = { Accounts.defaults with rbac = Some policy }
+(* Denhunt's accounts setup, declared once: the server and the console both boot with it, so a console
+   phrase is authorized exactly as a request is *)
+let () = Accounts.declare { Accounts.defaults with rbac = Some policy }
 
 let can uid permission = Accounts.can (Accounts.current ()) uid permission = Ok true
 

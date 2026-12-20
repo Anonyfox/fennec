@@ -113,4 +113,4 @@ let setup () =
   publications ();
   if Fennec.is_dev then Demo.seed ()
 
-let () = Fennec.serve ~accounts:Access.accounts ~on_start:setup [ book ]
+let () = Fennec.serve ~on_start:setup [ book ]

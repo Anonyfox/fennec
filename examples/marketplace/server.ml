@@ -171,6 +171,5 @@ let setup () =
 
 let () =
   Fennec.serve
-    ~accounts:Access.accounts
     ~on_start:setup
     [ web; admin ]

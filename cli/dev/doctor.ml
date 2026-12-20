@@ -203,7 +203,7 @@ let render_apps (tty : Tty.t) (reports : app_report list) : string option =
           line "  %s %s %s" (yellow "•") r.app (dim "— built, but not mounted (nothing serves it)");
           line "      %s"
             (Printf.sprintf
-               "add %s.Routes.mount to server.ml, and `%s_app` to the server/console (libraries …) in dune"
+               "add %s.Routes.mount to server.ml, and `%s_app` to the server's (libraries …) in dune"
                (String.capitalize_ascii (r.app ^ "_app")) r.app)
         end)
       issues;

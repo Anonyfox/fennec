@@ -175,7 +175,8 @@ personalized SSR frame is asserted by the inline `let%test_unit` in that same fi
 ## The DX: one declarative config object
 
 A whole app is configured from a single value. Start at `Accounts.defaults` and override one field
-at a time; hand it to `Fennec.serve ~accounts`. `defaults` reproduces today's behaviour exactly —
+at a time; declare it once with `Accounts.declare` in a `workflows/` module (that library links whole,
+so the server and `fennec console` both boot with it — Meteor's `Accounts.config`). `defaults` reproduces today's behaviour exactly —
 every optional feature off, secure password defaults, framework session/route defaults, no
 providers — so the config only ever turns features *on*.
 
@@ -197,7 +198,7 @@ type config = {
 ### Step 0 — zero config
 
 Accounts is on, anonymous identity is `None`, password login + sessions work, the DDP methods are
-registered. Nothing to write — just don't pass `~accounts`.
+registered. Nothing to write — just don't declare anything.
 
 ```ocaml
 let () = Fennec.serve [ web ]
@@ -206,11 +207,11 @@ let () = Fennec.serve [ web ]
 ### Step 1 — require a verified email before any session
 
 ```ocaml
-let accounts =
-  { Accounts.defaults with
-    password = { Accounts.defaults.password with require_verified_email = true } }
-
-let () = Fennec.serve ~accounts [ web ]
+(* workflows/access.ml *)
+let () =
+  Accounts.declare
+    { Accounts.defaults with
+      password = { Accounts.defaults.password with require_verified_email = true } }
 ```
 
 To actually send the verification / reset / enrollment emails, set `mail` — this also mounts the
@@ -330,17 +331,17 @@ let accounts =
     routes    = { auth_prefix = "/auth"; me_path = Some "/me" };
     providers = [ github; google ] }
 
-let () = Fennec.serve ~accounts [ web; admin ]
+let () = Accounts.declare accounts
 ```
 
-`Fennec.serve` hands the config to `Accounts.start`, which applies it to the process-native instance
+At boot `Fennec.serve` (and the console) hands the declared config to `Accounts.start`, which applies it to the process-native instance
 (`Accounts.current ()`) and folds it through `Accounts.Wiring` into a route table + a method gate.
-You can also call `Accounts.start ~config ()` directly outside `serve`.
+Outside a Fennec app (a bare test) call `Accounts.start ~config ()` directly.
 
 ### Configuration ordering
 
-The umbrella `config` is applied to the process-native singleton on the **first** access — `Fennec.serve
-~accounts` / `Accounts.start ~config` must run **before** the first `Accounts.current ()`. The
+The umbrella `config` is applied to the process-native singleton on the **first** access — the
+declaration is read by `Accounts.start` at boot, which must run **before** the first `Accounts.current ()`. The
 singleton's session fields (`cookie` / `path` / `lifetime` / `validate_every_request`) and its `policy`
 are construction-time: they are frozen when the instance is first built, so a later `start` cannot
 change them on an already-materialised singleton. Hooks (below) and the mutable password policy
@@ -353,7 +354,7 @@ configure once, at startup, before any route handler or hook registration runs.
 
 Meteor-style extensibility points, registered on the process-native instance (`Accounts.current ()`)
 in startup. They are observe/veto callbacks, not config fields, so register them after `start` /
-`Fennec.serve ~accounts` (see ordering, above).
+the boot (see ordering, above).
 
 ```ocaml
 let accounts = Accounts.current ()

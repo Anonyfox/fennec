@@ -54,6 +54,4 @@ let setup () =
       ignore (Pulse.remove Presence.collection ~where:Presence.([%q seen < cutoff])))
 
 let () =
-  Fennec.serve ~accounts:Fennec.Accounts.defaults
-    ~on_start:setup
-    [ main ]
+  Fennec.serve ~on_start:setup [ main ]

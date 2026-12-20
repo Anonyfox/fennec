@@ -37,9 +37,9 @@ behaviour, not an error. (`FENNEC_CONSOLE_CMIDIRS`, a colon list, overrides the 
 ignored, so the dev server's URL and a bare one for the same files agree): `fennec console` attaches to
 a running console on the same data, and never to one on other data (a test's sandbox, another port).
 
-**Boot it like the server.** `Fennec.console_run ?accounts` must get the same accounts config as
-`Fennec.serve ~accounts` — keep it as one value in an app module both entry points read — or the
-console runs with the defaults (no RBAC policy: every permission check in a phrase denies).
+**It boots like the server.** The app's accounts setup is declared once (`Accounts.declare` in
+`workflows/`, a library that links whole), so `Fennec.console_run ()` and `Fennec.serve` boot with the
+same RBAC policy — a phrase is authorized exactly as a request is.
 
 ## The pieces (one socket protocol, swappable frontends)
 

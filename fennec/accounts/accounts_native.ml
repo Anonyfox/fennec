@@ -498,7 +498,7 @@ let current () =
    pending config so a not-yet-built singleton is constructed from it; if the singleton is ALREADY
    built, applies the mutable parts in place (cookie/path/lifetime/policy can no longer change — those
    are construction-time). With the default {!defaults} this is a no-op over today's behaviour. *)
-(* an app that DECLARES accounts ([start ~config], i.e. [Fennec.serve ~accounts]) resolves its secret at
+(* an app that DECLARES accounts ([Accounts.declare], applied by [start] at boot) resolves its secret at
    boot, so a production deploy missing [FENNEC_ACCOUNTS_SECRET] fails at once, not on a first login *)
 let declared = Atomic.make false
 

@@ -3,6 +3,25 @@
 ; (the live board, an SPA) on the app endpoint. Only the tool ships a bundle.
 (dirs :standard _client)
 
+; the server links pb_methods (linked = every method registered at boot) and the handlers it mounts
+; the app: every library the server links, listed ONCE — the generated `fennec console` links this same set
+(library
+ (name pb_server)
+ (modules)
+ (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app fennec-paw site_app door_app tool_app
+   pb_components pb_documents pb_styles pb_methods pb_handlers pb_collections pb_workflows pb_seed))
+
+(executable
+ (name server)
+ (modes byte exe)
+ (modules server assets)
+ (preprocess (pps fennec.fur.ppx))
+ (libraries pb_server))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED — do not edit. The served web root, the prod asset embed, the console, the fast dev profile,
+; and the client plumbing that compiles web/ a second time for the browser.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
 ; the served web root: public/ (the favicon) + each app's stylesheet + the tool's bundle
 (rule
  (targets (dir webroot))
@@ -27,22 +46,15 @@
 (alias (name default) (deps webroot))
 (alias (name dev) (deps server.bc webroot))
 
-; the server links pb_methods (linked = every method registered at boot) and the handlers it mounts
-(executable
- (name server)
- (modes byte exe)
- (modules server assets)
- (preprocess (pps fennec.fur.ppx))
- (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app fennec-paw site_app door_app tool_app pb_components
-   pb_documents pb_styles pb_methods pb_handlers pb_collections pb_workflows pb_seed))
-
+; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
+(rule (target console.ml) (action (with-stdout-to console.ml (echo "let () = Fennec.console_run ()\n"))))
 (executable
  (name console)
  (modes byte)
  (modules console)
  (link_flags (-linkall))
- (libraries fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app site_app door_app tool_app
-   pb_components pb_documents pb_styles pb_methods pb_handlers pb_collections pb_workflows pb_seed))
+ (libraries pb_server fennec.console.engine))
+
 
 (env
  (fastdev
@@ -51,11 +63,10 @@
    (compilation_mode separate)
    (sourcemap no))))
 
-; ══════════════════════════════════════════════════════════════════════════════════════════════════
-; GENERATED dual-compile plumbing — do not edit. The tool app, its components and its methods compile a
+
+; The dual-compile plumbing: The tool app, its components and its methods compile a
 ; SECOND time for the browser (js_of_ocaml) as -data-client mirrors; every app's stylesheet is staged
 ; under /_apps/<app>/. Phantom subdirs of `_client`: nothing lives there in your source tree.
-; ══════════════════════════════════════════════════════════════════════════════════════════════════
 (subdir _client
 
  (subdir components

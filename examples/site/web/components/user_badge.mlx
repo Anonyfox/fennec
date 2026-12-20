@@ -14,8 +14,7 @@
    layout shift — the snap is a fill-in, not a reflow. See fennec/accounts/README.md, the section
    "SSR + the reactive user (the anonymous, cacheable frame)".
 
-   NOTE — to see the snap live end-to-end you turn auth on once, in server.ml:
-     let () = Fennec.serve ~accounts:Fennec.Accounts.defaults ~on_start [ web; admin ]
+   NOTE — to see the snap live end-to-end, run the app (identity is always on)
    with MONGO_URL set (`:memory:` in dev), then sign a user in (a tiny [login_with_password] form,
    or the built-in /auth routes). With auth off the component still renders correctly — it just
    stays on the anonymous frame, because [current_user ()] is always [None]. *)

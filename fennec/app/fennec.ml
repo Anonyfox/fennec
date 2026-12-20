@@ -232,12 +232,13 @@ let not_running what =
 let net () = match !ambient_net with Some n -> n | None -> not_running "net"
 let sleep s = match !ambient_sleep with Some f -> f s | None -> not_running "sleep"
 
-let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
+let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* the process CSPRNG, seeded from the OS — before anything (accounts, TLS, an app's own
      [Mirage_crypto_rng.generate]) can ask for randomness; never a userland chore *)
   Mirage_crypto_rng_unix.use_default ();
-  (* apply the declarative Accounts config (if any) BEFORE [Accounts.boot] forces the store below *)
-  Accounts.start ?config:accounts ();
+  (* apply the app's declared Accounts setup (Accounts.declare, if any) BEFORE [Accounts.boot] forces
+     the store below *)
+  Accounts.start ();
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
@@ -291,8 +292,8 @@ let start_console_engine ~env ~sw ~endpoints =
    discovery ignores it, so adding a console build never disturbs the app's single real server. It boots
    the SAME data layer as [serve] (same backend — the persistent burrow in dev — same accounts), so the
    REPL behaves like the app; with the burrow shared on disk it sees the running server's data too. *)
-let console_run ?accounts () =
-  with_runtime ?accounts @@ fun ~env ~sw ->
+let console_run () =
+  with_runtime @@ fun ~env ~sw ->
   match !console_hook with
   | Some start ->
     start ~sw ~net:(Eio.Stdenv.net env) ~sleep:(Eio.Time.sleep (Eio.Stdenv.clock env)) ~endpoints:[];
@@ -307,18 +308,18 @@ let anonymous_names : string list ref = ref []
 let anonymous e = anonymous_names := Endpoint.name e :: !anonymous_names; e
 let is_anonymous e = List.mem (Endpoint.name e) !anonymous_names
 
-let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error ?on_start
+let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
     failwith "Fennec.serve: a server is already running in this process — start the server in exactly one place";
   match Accounts_cli.requested () with
   | Some args ->
     (* `<server> accounts …`: an operator command against the app's own runtime; no port is opened *)
-    with_runtime ?accounts @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
+    with_runtime @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
   | None ->
   if console_mode () then
     (* a pure console (no HTTP): boot the runtime, run the eval engine, and block on the live switch. *)
-    with_runtime ?accounts @@ fun ~env ~sw ->
+    with_runtime @@ fun ~env ~sw ->
     (match !console_hook with
      | Some _ -> start_console_engine ~env ~sw ~endpoints; Eio.Fiber.await_cancel ()
      | None ->
@@ -326,7 +327,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
          Dev_proto.env_console;
        exit 1)
   else
-  with_runtime ?accounts @@ fun ~env ~sw ->
+  with_runtime @@ fun ~env ~sw ->
   let net = Eio.Stdenv.net env in
   (* the engine sees the user's declared endpoints (so `Console.routes ()` can list them); start it
      before the route-wiring transforms below so it captures the app as authored, not the paw-wrapped form *)

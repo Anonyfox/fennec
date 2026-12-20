@@ -84,7 +84,16 @@ module Methods = Accounts_methods.Methods
 module Store = Accounts_native.Store
 
 let current = Accounts_native.current
-let start = Accounts_native.start
+(* the app's ONE accounts setup, declared at module init (workflows/, which links whole) so the server
+   and the console both boot with it — never two values to keep in step *)
+let declared : config option ref = ref None
+
+let declare (c : config) =
+  if Option.is_some !declared then
+    invalid_arg "Accounts.declare: the accounts setup is declared twice — declare it once (workflows/access.ml)";
+  declared := Some c
+
+let start ?config () = Accounts_native.start ?config:(match config with Some _ -> config | None -> !declared) ()
 
 (* the config -> auto-wire seam: native_paw/boot already consult [Wiring.routes (current ())]; the
    pulse server consults [Wiring.method_enabled] for the DDP method gate. *)
@@ -108,7 +117,7 @@ let boot = Accounts_native.boot
    [require_assurance] never took a [t]/policy, so they are unchanged at the top level. *)
 
 (* Each resolves [current ()] PER REQUEST (an Atomic read once built), never when the paw is built: an
-   app builds its endpoints at module init, BEFORE [Fennec.serve ~accounts] applies the config, and
+   app builds its endpoints at module init, BEFORE the boot applies the declared config, and
    forcing the singleton there would freeze it with the defaults (cookie name, lifetime, policy are
    immutable on [t]) — a silent misconfiguration. *)
 let per_request build : Paw.t = fun c -> build (current ()) c

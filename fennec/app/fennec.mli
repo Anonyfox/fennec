@@ -209,10 +209,9 @@ val anonymous : Paw.Endpoint.t -> Paw.Endpoint.t
     With no login, identity remains anonymous ([None]) and ["currentUser"] returns the anonymous
     session payload.
 
-    [~accounts] is the one declarative Accounts config (start from {!Accounts.defaults} and override a
-    field at a time): it parameterizes the native instance and auto-wires the routes + DDP methods it
-    implies ({!Accounts.start} / {!Accounts.Wiring}). {b Omitting it leaves Accounts at today's
-    defaults} — hard-wired, every optional feature off, all methods on, anonymous identity [None].
+    The Accounts setup is the app's {!Accounts.declare}d config (in [workflows/]) — it parameterizes
+    the native instance and auto-wires the routes + DDP methods it implies. {b Declaring nothing leaves
+    Accounts at its defaults} — every optional feature off, all methods on, anonymous identity [None].
 
     This is the single place that starts the server — a second call is a runtime error.
     The CLI's discovery ([fennec discover]) finds this call site automatically. *)
@@ -221,7 +220,6 @@ val serve :
   ?max_conns:int ->
   ?tls:Tls.t ->
   ?acme:Acme.config ->
-  ?accounts:Accounts.config ->
   ?on_error:(request_error -> Paw.Http.response) ->
   ?on_start:(unit -> unit) ->
   Paw.Endpoint.t list ->
@@ -256,9 +254,6 @@ val set_console_hook : console_start -> unit
     {!Fennec_console_engine} and runs [let () = Fennec.console_run ()]. Because it never calls {!serve},
     the CLI's server discovery ignores it — adding a console build never disturbs the app's one real
     server. [fennec console] builds and runs such a target. Exits with a message if the engine isn't
-    linked (a non-console build).
-
-    Pass the SAME [?accounts] your {!serve} call does — keep it as one value in an app module both
-    entry points read ([let accounts = { Accounts.defaults with rbac = Some policy }]) — or the console
-    boots with the defaults: no RBAC policy, so every permission check in a phrase is a denial. *)
-val console_run : ?accounts:Accounts.config -> unit -> unit
+    linked (a non-console build). It boots with the app's {!Accounts.declare}d setup, exactly as
+    {!serve} does — an operator's phrase is authorized like a request. *)
+val console_run : unit -> unit

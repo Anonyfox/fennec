@@ -1106,10 +1106,10 @@ let console_cmd =
         (* build from the workspace root so the root-relative target resolves regardless of the cwd *)
         if Sys.command (Printf.sprintf "cd %s && dune build %s" (Filename.quote d.Fennec_dev.Discover.root) (Filename.quote console_target)) <> 0 then begin
           Printf.eprintf
-            "fennec console: could not build %s — the app needs a `console` target:\n\
+            "fennec console: could not build %s — the app needs a `console` target (a scaffold has one):\n\
+            \  (rule (target console.ml) (action (with-stdout-to console.ml (echo \"let () = Fennec.console_run ()\\n\"))))\n\
             \  (executable (name console) (modes byte) (modules console) (link_flags (-linkall))\n\
-            \   (libraries fennec fennec.console.engine <your app libs>))\n\
-             with console.ml = `let () = Fennec.console_run ()`\n%!"
+            \   (libraries <your server's libraries> fennec.console.engine))\n%!"
             console_target;
           1
         end

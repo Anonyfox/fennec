@@ -35,7 +35,7 @@ let () =
   Eio.Switch.run @@ fun sw ->
   Mirage_crypto_rng_unix.use_default ();
   Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
-  Accounts.start ~config:Access.accounts ();
+  Accounts.start () (* the declared setup: workflows/access.ml *);
   Accounts.boot ();
   let transport, sent = Mail.capture () in
   Mail.set_transport transport;

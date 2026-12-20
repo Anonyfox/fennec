@@ -21,8 +21,6 @@ let lib_name_of = Scaffold.lib_name_of
 
 (* ── the file templates (constant unless they carry the project name) ─────────────────────────────── *)
 
-let console_ml = "let () = Fennec.console_run ()\n"
-
 let gitignore = "_build/\n.fennec/\ndist/\n*.install\n.merlin\nwebroot/\n"
 
 let server_ml =
@@ -55,16 +53,35 @@ let () = Fennec.serve ~on_start:setup [ main ]
 |tmpl}
 
 let root_dune =
-  {tmpl|; The web root, the executables, and — at the bottom — the dual-compile plumbing as a PHANTOM `_client`
-; subdir block (nothing lives under _client in your source; dune materialises it under _build). This line
-; un-ignores the _-prefixed output dir so those outputs (the served bundle) are reachable.
+  {tmpl|; The server, and — below the line — the generated build plumbing you never edit. This line un-ignores
+; the _-prefixed output dir the plumbing builds into (nothing lives under _client in your source).
 (dirs :standard _client)
 
-; assemble the served web root: the shared public/ tree (favicons, images) + the staged app + handler
-; bundles. Both served trees are always merged, so a standalone handler-page's bundle appears with no edit.
-; The served trees are DIRECTORY targets: depend on each WHOLE (a path), never on a glob inside one —
-; under `dune --watch` (fennec dev) a glob into another rule's directory target is not re-evaluated
-; when that directory is rebuilt, so the web root kept serving the previous bundle after every edit.
+; your app: every library the server links, listed ONCE — `fennec console` links this same set. Methods
+; register by being linked, workflows link whole (every [@cron]/[@after] is live at boot), handlers are
+; one `Paw.form` line away in server.ml. All start empty — dead weight until you use them. A library
+; you add (or `fennec add app`) goes here.
+(library
+ (name app_server)
+ (modules)
+ (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app main_app app_components app_documents app_styles
+   app_methods app_handlers app_collections app_workflows))
+
+(executable
+ (name server)
+ (modes byte exe)
+ (modules server assets)
+ (preprocess (pps fennec.fur.ppx))
+ (libraries app_server))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED — do not edit. The served web root, the prod asset embed, the console, the fast dev profile,
+; and the dual-compile plumbing that compiles the SAME web/ tree a SECOND time for the browser.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+
+; the served web root: public/ + the staged app and handler bundles (merged; a standalone handler page's
+; bundle appears with no edit). The served trees are DIRECTORY targets — depend on each WHOLE, never on a
+; glob inside one: under `dune --watch` such a glob goes stale and the previous bundle kept being served.
 (rule
  (targets (dir webroot))
  (deps
@@ -90,24 +107,14 @@ let root_dune =
 (alias (name default) (deps webroot))
 (alias (name dev) (deps server.bc webroot))
 
-; the server links app_methods (linked = every method auto-registered at boot) + app_handlers (so a
-; handler is one `Paw.form`/`Paw.get` line away) + app_workflows (business logic; it links whole, so every
-; [@cron]/[@after] registers at boot). All start empty — dead weight until you use them.
-(executable
- (name server)
- (modes byte exe)
- (modules server assets)
- (preprocess (pps fennec.fur.ppx))
- (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app main_app app_components app_documents app_styles app_methods
-   app_handlers app_collections app_workflows))
-
+; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
+(rule (target console.ml) (action (with-stdout-to console.ml (echo "let () = Fennec.console_run ()\n"))))
 (executable
  (name console)
  (modes byte)
  (modules console)
  (link_flags (-linkall))
- (libraries fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app main_app app_components app_documents
-   app_styles app_methods app_handlers app_collections app_workflows))
+ (libraries app_server fennec.console.engine))
 
 ; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks; without -g a
 ; source map would map to nothing, so none is made.
@@ -118,13 +125,10 @@ let root_dune =
    (compilation_mode separate)
    (sourcemap no))))
 
-; ══════════════════════════════════════════════════════════════════════════════════════════════════
-; GENERATED dual-compile plumbing — do not edit. It compiles the SAME web/ tree a SECOND time for the
-; browser (js_of_ocaml): each lib is mirrored with -data-client (every server-only Data fetcher stripped),
-; and the per-app bundle is staged into the served web root. It lives as PHANTOM subdirs of `_client` (no
-; source files in your tree — outputs materialise under _build/…/_client/), so the project you read is just
-; web/ + server + tests + this one file. Every rule globs web/, so adding a page/component/app needs no edit.
-; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; the dual-compile plumbing: each web/ lib is mirrored for the browser (js_of_ocaml) with -data-client
+; (every server-only Data fetcher stripped), and each app's bundle is staged into the served web root.
+; PHANTOM subdirs of `_client` — no source files in your tree, outputs materialise under _build/…/_client/.
+; Every rule globs web/, so adding a page/component/app needs no edit here.
 (subdir _client
 
  (subdir components
@@ -657,7 +661,7 @@ the bottom of `dune` is complete — so you **never open it**. Just drop a file 
 Adding a whole new **app** is the one structural step — run `fennec add app <name>`. A page-app needs its
 own browser-bundle mirror library, which dune can't generate at build time, so it isn't pure drop-a-file:
 the command writes the app + that mirror + its own document shell (create-only — it never edits this `dune`
-or `server.ml`), then prints the two edits that mount it (link the app in the server/console `(libraries …)`,
+or `server.ml`), then prints the two edits that mount it (link the app in the `app_server` library's `(libraries …)`,
 add its `Routes.mount` in `server.ml`). `server.ml` stays the one hand-written wiring point. (The "dead
 weight" of the always-on handler/method plumbing when unused is a few empty archives, tree-shaken out of the
 shipped JS — the price of never touching the plumbing.)
@@ -690,7 +694,6 @@ let files ~(name : string) : (string * string) list =
   [ ("dune-project", dune_project ~name);
     ("dune", root_dune);
     ("server.ml", server_ml);
-    ("console.ml", console_ml);
     (".gitignore", gitignore);
     ("README.md", readme ~name);
     ("web/apps/main/dune", app_dune);
@@ -821,7 +824,7 @@ let%test "the build rules invoke the tools via %{bin:fennec}, not %{project_root
 let%test "methods + handlers are always-on: empty folders scaffolded, mirrors + server links present" =
   let root = find_file "demo" "dune" in
   contains root "(name app_methods_client)" && contains root "(name app_handlers_client)"
-  && contains root "main_app app_components app_documents app_styles app_methods\n   app_handlers"  (* server links them *)
+  && contains root "app_styles\n   app_methods app_handlers"  (* the server library links them *)
   && List.mem_assoc "web/methods/dune" (files ~name:"demo")
   && List.mem_assoc "web/handlers/dune" (files ~name:"demo")
   && contains (find_file "demo" "web/methods/dune") "(name app_methods)"
@@ -832,11 +835,17 @@ let%test "collections/ is always-on: scaffolded empty, linked by every part that
   contains (find_file "demo" "collections/dune") "(name app_collections)"
   && List.for_all (fun rel -> contains (find_file "demo" rel) "app_collections")
        [ "web/methods/dune"; "web/components/dune"; "web/apps/main/dune" ]
-  (* server, console, and the components / app / methods browser mirrors *)
-  && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_collections")) >= 5
+  (* the app's one library list (server + console link it), and the components / app / methods mirrors *)
+  && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_collections")) >= 4
   && contains server "Pulse.serve_ddp" && contains server "~on_start"
 
 (* the dual-compile plumbing is a PHANTOM subdir block in the root dune — no _client/ source files *)
+let%test "the library list is written ONCE: the server and the generated console both link app_server" =
+  let root = find_file "demo" "dune" in
+  contains root "(name app_server)" && contains root "(libraries app_server))"
+  && contains root "(libraries app_server fennec.console.engine))"
+  && contains root "Fennec.console_run ()" && not (List.mem_assoc "console.ml" (files ~name:"demo"))
+
 let%test "the _client plumbing is phantom: no _client/ source file is emitted" =
   not (List.exists (fun (p, _) -> String.length p >= 8 && String.sub p 0 8 = "_client/") (files ~name:"demo"))
 
@@ -855,6 +864,6 @@ let%test "no -w -a on the AUTHORED web libs (real warnings on); only the generat
 let%test "workflows/ is always-on: scaffolded empty, linked whole by server + console" =
   let root = find_file "demo" "dune" and wf = find_file "demo" "workflows/dune" in
   contains wf "(name app_workflows)" && contains wf "(library_flags (-linkall))"
-  && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_workflows" && not (contains l ";"))) = 2
+  && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_workflows" && not (contains l ";"))) = 1
   && contains (find_file "demo" "server.ml") "~on_start:setup"
   && contains (find_file "demo" "workflows/README.md") "let[@workflow]"

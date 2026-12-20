@@ -20,6 +20,26 @@
 ; reachable by the webroot rule below.
 (dirs :standard _client)
 
+; the app: every library the server links, listed ONCE — the generated `fennec console` links this same set
+(library
+ (name site_server)
+ (modules)
+ (libraries fennec fennec.fur fennec.fur.server fennec.pulse.sift main_app site_handlers admin_app
+   site_components site_styles site_store site_collections site_workflows fennec.pwa fennec.pulse.app))
+
+(executable
+ ; dev builds the bytecode server (server.bc); release builds native server.exe.
+ (name server)
+ (modes byte exe)
+ (modules server assets)
+ (preprocess
+  (pps fennec.fur.ppx))
+ (libraries site_server))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED — do not edit. The served web root, the prod asset embed, the console, the fast dev profile,
+; and the client plumbing that compiles web/ a second time for the browser.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
 ; ---- assemble the SERVED web root: just merge the staged trees. Apps and handlers each generate
 ; their own isolated bundles (+ app css) into served/_apps|_handlers/<name>/main.{js,css} via
 ; route-gen + dynamic_include (_client/apps, _client/handlers); here we only --public them next to the
@@ -81,68 +101,24 @@
  (name dev)
  (deps server.bc webroot))
 
-(executable
- ; dev builds the bytecode server (server.bc); release builds native server.exe.
- (name server)
- (modes byte exe)
- (modules server assets)
- (preprocess
-  (pps fennec.fur.ppx))
- (libraries
-  fennec
-  fennec.fur
-  fennec.fur.server
-  fennec.pulse.sift
-  main_app
-  site_handlers
-  admin_app
-  site_components
-  site_styles
-  site_store
-  site_collections
-  site_workflows
-  fennec.pwa
-  fennec.pulse.app))
-
-; the CONSOLE target (`fennec console`) — a bytecode toplevel that boots the SAME runtime as the server
-; (no HTTP) and drops into a REPL with the whole app + framework in scope. It links the dev-only
-; `fennec.console.engine` (which links the compiler) and uses -linkall so the toplevel can resolve EVERY
-; linked module against its live runtime symbols. It calls `Fennec.console_run`, never `Fennec.serve`, so
-; the CLI's server discovery ignores it — adding it leaves `server.bc`/`server.exe` untouched. Bytecode
-; only (the toplevel is bytecode); it never reaches a release build.
+; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
+(rule (target console.ml) (action (with-stdout-to console.ml (echo "let () = Fennec.console_run ()\n"))))
 (executable
  (name console)
  (modes byte)
  (modules console)
  (link_flags (-linkall))
- (libraries
-  fennec
-  fennec.console.engine
-  fennec.fur
-  fennec.fur.server
-  fennec.pulse.sift
-  main_app
-  site_handlers
-  admin_app
-  site_components
-  site_styles
-  site_store
-  site_collections
-  site_workflows
-  fennec.pwa
-  fennec.pulse.app))
+ (libraries site_server fennec.console.engine))
 
 ; The prod-lean guarantee (the server.exe must not link the e2e/CDP test machinery) is enforced by a
 ; `dune runtest` guard in test/lean/ — kept beside the other tests, not loose in the app root.
 
-; ══════════════════════════════════════════════════════════════════════════════════════════════════
-; GENERATED dual-compile plumbing — do not edit. The SECOND, browser-side compile of web/ (js_of_ocaml):
+; The dual-compile plumbing: the SECOND, browser-side compile of web/ (js_of_ocaml):
 ; each part is mirrored with -data-client / -conn-client (server-only bodies stripped), and the app +
 ; handler bundles are staged into the served web root. It lives as PHANTOM subdirs of `_client` (no source
 ; files in the tree — outputs materialise under _build/…/_client/). The parts mirror the canonical web/
 ; folders — apps · components · documents · handlers · methods · styles. Add a component/page/method and it
 ; appears (glob-driven); add an APP and add its one `apps/<app>_client` mirror subdir below.
-; ══════════════════════════════════════════════════════════════════════════════════════════════════
 (subdir _client
  (subdir apps
    (subdir admin_client
