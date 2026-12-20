@@ -276,6 +276,8 @@ let answers =
     ("drag an element onto another in a browser test", [ "let%browser"; "Live.drag" ]);
     ("press a key on a focused element in a browser test", [ "let%browser"; "Live.press" ]);
     ("add a csrf token to a form in a component", [ "csrf_field"; "Fur.Csrf" ]);
+    ("parse an uploaded CSV", [ "Csv" ]);
+    ("export rows as a CSV file", [ "Csv.to_string"; "Csv" ]);
   ]
 
 let check_answers snapshot =

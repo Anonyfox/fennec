@@ -76,7 +76,7 @@ let%test "the golden tasks land in their area with their receipts [budget 10000m
   | failures -> List.iter prerr_endline failures; false
 
 (* the answer suite: everyday phrasings, each judged by the card's headline *)
-let%test "everyday tasks headline their answer [budget 90000ms: one card for each of 162 tasks]" =
+let%test "everyday tasks headline their answer [budget 90000ms: one card for each of 164 tasks]" =
   match Fennec_discover_core.Golden.check_answers (snapshot ()) with
   | [] -> true
   | failures -> List.iter prerr_endline failures; false

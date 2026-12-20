@@ -206,6 +206,7 @@ module Headers = Headers
 module Cookie = Cookie
 module Mime = Mime
 module Multipart = Multipart
+module Csv = Csv
 module Http_date = Http_date
 module Http_semantics = Http_semantics
 module Http_parse = Http_parse

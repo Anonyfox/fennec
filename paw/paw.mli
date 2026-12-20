@@ -282,6 +282,9 @@ module Mime = Mime
 (** [multipart/form-data] parsing (file uploads). *)
 module Multipart = Multipart
 
+(** CSV (RFC 4180): read an uploaded spreadsheet by header name with line numbers, write an export. *)
+module Csv = Csv
+
 (** RFC 1123 / asctime HTTP date formatting and parsing. *)
 module Http_date = Http_date
 
