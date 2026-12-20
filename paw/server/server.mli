@@ -50,6 +50,12 @@ val default_on_error : request_error -> Http.response
 (** Plain-text renderings (500 / 503 / 404 / 405 + [Allow]); handler exceptions also log one stderr line. *)
 
 val json_on_error : request_error -> Http.response
+(** The (endpoint name, url) pairs {!run} will announce in dev — each endpoint at its forced port
+    (base+1+i, base from FENNEC_PORT or 4000) — known BEFORE the bind, so boot code (seeding, mailing
+    a link) can resolve {!Url.absolute} to the ports the server is about to listen on. [[]] for an
+    impossible port plan ({!run} reports that one). *)
+val dev_urls : ?tls:bool -> Endpoint.t Host_router.t -> (string * string) list
+
 (** The same, as [{"error", "status"}] JSON bodies — a drop-in [~on_error] for an API
     ([Paw.serve ~on_error:Paw.Server.json_on_error apps]). The 405 keeps its [Allow] header. *)
 

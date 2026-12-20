@@ -393,9 +393,24 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
   (* in TLS-mode production the app is on :443; a :80 front does the HTTP→HTTPS redirect (+ serves
      the ACME challenge from the shared table). Dev keeps a single plain/forced port — no :80. *)
   if Option.is_some tls_source && not is_dev then Paw.Acme.serve_http_front ~sw ~net:(Eio.Stdenv.net env) ~lock:tls_lock ~challenges;
-  (* the app's absolute URLs (Paw.Url): in production each endpoint's exact host, known now — so an
-     on_start that mails or seeds links already resolves; in dev the real ports, once bound (announce) *)
-  if not is_dev then
+  (* fail at boot on an ambiguous route table — a (method, exact path) declared twice — rather than
+     silently shadowing the second handler at runtime *)
+  (match List.concat_map Endpoint.conflicts endpoints with [] -> () | cs -> List.iter (fun c -> Printf.eprintf "fennec: %s\n%!" c) cs; exit 1);
+  (* the routing table is the single source of truth for which domains we answer. Build it from the
+     endpoints (name + host patterns); an invalid config (clashing domains, two catch-alls, a bad
+     pattern, …) fails loudly here — before on_start seeds or mails anything — rather than mis-routing. *)
+  let router =
+    match Paw.Host_router.build (List.map (fun e -> (Endpoint.name e, Endpoint.hosts e, e)) endpoints) with
+    | Ok router -> router
+    | Error errs ->
+      Printf.eprintf "fennec: invalid endpoint configuration —\n%s\n%!" (Paw.Host_router.describe_errors errs);
+      exit 1
+  in
+  (* the app's absolute URLs (Paw.Url), registered BEFORE on_start so a seed or a boot-time mail links
+     right: in production each endpoint's exact host; in dev the ports the server is about to bind (the
+     port plan is deterministic — announce re-registers what actually bound) *)
+  if is_dev then Paw.Url.register (Paw.Server.dev_urls ?tls:(Option.map (fun _ -> true) tls_source) router)
+  else
     Paw.Url.register
       (List.filter_map
          (fun e ->
@@ -420,22 +435,11 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
     | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line named)
     | _ -> Printf.eprintf "%s serving %d endpoint(s)%s\n%!" Dev_proto.chatter_prefix (List.length named) (if livereload_on then " (dev: livereload on)" else "")
   in
-  (* fail at boot on an ambiguous route table — a (method, exact path) declared twice — rather than
-     silently shadowing the second handler at runtime *)
-  (match List.concat_map Endpoint.conflicts endpoints with [] -> () | cs -> List.iter (fun c -> Printf.eprintf "fennec: %s\n%!" c) cs; exit 1);
-  (* the routing table is the single source of truth for which domains we answer. Build it from the
-     endpoints (name + host patterns); an invalid config (clashing domains, two catch-alls, a bad
-     pattern, …) fails loudly here rather than mis-routing at runtime. *)
-  match Paw.Host_router.build (List.map (fun e -> (Endpoint.name e, Endpoint.hosts e, e)) endpoints) with
-  | Error errs ->
-    Printf.eprintf "fennec: invalid endpoint configuration —\n%s\n%!" (Paw.Host_router.describe_errors errs);
+  match Paw.Server.run ~timeout ~max_conns ?tls:tls_source ?on_demand ?on_error ~dev:is_dev ~on_listen:announce ~env router with
+  | Ok () -> ()
+  | Error (`Port_in_use port) ->
+    Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);
+    exit Dev_proto.port_in_use_exit
+  | Error (`Bad_plan msg) ->
+    Printf.eprintf "fennec: %s\n%!" msg;
     exit 1
-  | Ok router -> (
-    match Paw.Server.run ~timeout ~max_conns ?tls:tls_source ?on_demand ?on_error ~dev:is_dev ~on_listen:announce ~env router with
-    | Ok () -> ()
-    | Error (`Port_in_use port) ->
-      Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);
-      exit Dev_proto.port_in_use_exit
-    | Error (`Bad_plan msg) ->
-      Printf.eprintf "fennec: %s\n%!" msg;
-      exit 1)

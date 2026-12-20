@@ -825,6 +825,27 @@ let%test_unit "back-compat: a mounted Logger paw logs (post-finalize) with no on
           status, µs duration, post-gzip body bytes, ip, request id, error). The structured seam the
           access log / a metrics shipper hangs off; default = a no-op (nothing logged). Effect-only.
    @param on_listen       called post-bind with the (endpoint name, url) pairs for the banner. *)
+(* base port, by precedence: explicit FENNEC_PORT; else dev 4000; else (prod) the PaaS-injected
+   $PORT (Heroku/Render/Fly/… — you're behind their router, serving plain HTTP on the assigned
+   port); else 443 when terminating TLS in-process (HTTPS, with :80 doing redirect + ACME), else 80. *)
+let base_port ~dev ~tls =
+  match Option.bind (Sys.getenv_opt Dev_proto.env_port) int_of_string_opt with
+  | Some p -> p
+  | None ->
+    if dev then 4000
+    else (match Option.bind (Sys.getenv_opt "PORT") int_of_string_opt with Some p -> p | None -> if tls then 443 else 80)
+
+(* each endpoint at its own contiguous forced port (base+1+i); the gateway (base) is the supervisor's *)
+let named_urls ~tls plan entries =
+  let url p = Printf.sprintf "%s://localhost:%d" (if tls then "https" else "http") p in
+  List.mapi (fun i (e : Endpoint.t Host_router.entry) -> (e.Host_router.name, url (Port_plan.endpoint_port plan ~index:i))) entries
+
+let dev_urls ?(tls = false) router =
+  let entries = Host_router.entries router in
+  match Port_plan.of_base ~base:(base_port ~dev:true ~tls) ~count:(List.length entries) with
+  | Ok plan -> named_urls ~tls plan entries
+  | Error _ -> []
+
 (* peek the SNI host from a connection without consuming it (MSG_PEEK), so an on-demand handler can
    ensure that host's cert before the TLS handshake reads the same ClientHello. Fail-safe → None. *)
 let peek_sni flow =
@@ -855,19 +876,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(max_conns = 10_000) ?parall
   let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) timeout in
   let slots = Eio.Semaphore.make max_conns in
   let entries = Host_router.entries router in
-  (* base port, by precedence: explicit FENNEC_PORT; else dev 4000; else (prod) the PaaS-injected
-     $PORT (Heroku/Render/Fly/… — you're behind their router, serving plain HTTP on the assigned
-     port); else 443 when terminating TLS in-process (HTTPS, with :80 doing redirect + ACME), else 80. *)
-  let base =
-    match Option.bind (Sys.getenv_opt Dev_proto.env_port) int_of_string_opt with
-    | Some p -> p
-    | None ->
-      if dev then 4000
-      else (
-        match Option.bind (Sys.getenv_opt "PORT") int_of_string_opt with
-        | Some p -> p
-        | None -> if tls <> None then 443 else 80)
-  in
+  let base = base_port ~dev ~tls:(tls <> None) in
   match Port_plan.of_base ~base ~count:(List.length entries) with
   | Error msg -> Error (`Bad_plan msg)
   | Ok plan ->
@@ -973,8 +982,17 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(max_conns = 10_000) ?parall
   (* every port is now bound — announce ONLY here (a failed bind exit 98'd above). Each endpoint is
      announced at its own contiguous forced port (base+1+i); the gateway (base) is the supervisor's
      to show, since it owns the banner and knows the base. *)
-  let url p = Printf.sprintf "%s://localhost:%d" (if tls <> None then "https" else "http") p in
-  let named = List.mapi (fun i (e : Endpoint.t Host_router.entry) -> (e.Host_router.name, url (Port_plan.endpoint_port plan ~index:i))) entries in
-  on_listen named;
+  on_listen (named_urls ~tls:(tls <> None) plan entries);
   Ok ()
   with Port_in_use port -> Error (`Port_in_use port))
+
+let%test "dev_urls: the ports run will bind, in declaration order, known before the bind" =
+  let ep name hosts = Endpoint.make ~name ~hosts () in
+  match Host_router.build [ ("web", [ "*" ], ep "web" [ "*" ]); ("app", [ "app.localhost" ], ep "app" [ "app.localhost" ]) ] with
+  | Error _ -> false
+  | Ok router ->
+    let saved = Sys.getenv_opt Dev_proto.env_port in
+    Unix.putenv Dev_proto.env_port "9183";
+    let urls = dev_urls router in
+    Unix.putenv Dev_proto.env_port (Option.value saved ~default:"");
+    List.sort compare urls = [ ("app", "http://localhost:9185"); ("web", "http://localhost:9184") ]
