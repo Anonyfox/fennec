@@ -4,7 +4,7 @@
 open Fur_html_spec
 
 (* helper names end in "_": the elements <s>, <i>, <b> would shadow bare ones *)
-let helper = function Str -> "s_" | Int -> "i_" | Bool -> "b_" | Booleanish -> "bb_" | Event -> "e_"
+let helper = function Str -> "s_" | Int -> "i_" | Num -> "n_" | Bool -> "b_" | Booleanish -> "bb_" | Event -> "e_"
 let shared = globals @ events
 
 let chain attrs tail =
@@ -19,6 +19,8 @@ let () =
 
 let s_ n v tl = match v with Some v -> Fur.attr n v :: tl | None -> tl
 let i_ n v tl = match v with Some v -> Fur.attr n (string_of_int v) :: tl | None -> tl
+(* an SVG number or length: int, float or string *)
+let n_ n v tl = match v with Some v -> Fur.attr n (Fur.num v) :: tl | None -> tl
 
 (* a boolean attribute present == true renders as [name="name"] (checked="checked") and is absent when
    false: the value MUST be non-empty, since the reconciler sets [checked]/[value] as live DOM
@@ -34,6 +36,8 @@ let e_ ev v tl = match v with Some f -> Fur.on ev f :: tl | None -> tl
   List.iter
     (fun el ->
       let labels = String.concat " " (List.map (fun a -> "?" ^ a.label) (shared @ el.own)) in
+      (* an SVG element's function is svg_<tag> ([svg_text], [svg_use]): bare, they'd shadow everyday names *)
+      let fn = if is_svg el.tag && el.tag <> "svg" then "svg_" ^ el.tag else el.tag in
       Printf.printf "let %s ?key %s ?(attrs = []) (%s : Fur.vnode list) : Fur.vnode =\n  Fur.h ?key %S (shared %s (%sattrs)) %s\n\n"
-        el.tag labels (if el.void then "_" else "children") el.tag params (chain el.own "") (if el.void then "[]" else "children"))
-    elements
+        fn labels (if el.void then "_" else "children") el.tag params (chain el.own "") (if el.void then "[]" else "children"))
+    (elements @ svg_elements)

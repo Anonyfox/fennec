@@ -9,6 +9,12 @@ module Jsoo : Fur.BACKEND with type node = Dom.node Js.t = struct
   let doc = Dom_html.document
   let create_text s = (doc##createTextNode (Js.string s) :> Dom.node Js.t)
   let create_element tag = (doc##createElement (Js.string tag) :> Dom.node Js.t)
+  let svg_ns = "http://www.w3.org/2000/svg"
+  let create_svg_element tag =
+    (Js.Unsafe.meth_call doc "createElementNS" [| u (Js.string svg_ns); u (Js.string tag) |] : Dom.node Js.t)
+  let svg_parent n =
+    (try Js.to_string (Js.Unsafe.get n (Js.string "namespaceURI")) = svg_ns with _ -> false)
+    && (try Js.to_string (Js.Unsafe.get n (Js.string "localName")) <> "foreignObject" with _ -> true)
   let get_text n = (try Js.to_string (Js.Unsafe.get n (Js.string "data")) with _ -> "")
   let set_text n s = Js.Unsafe.set n (Js.string "data") (Js.string s)
   let get_attr n k =

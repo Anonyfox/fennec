@@ -5,6 +5,7 @@
 type kind =
   | Str  (** a string value *)
   | Int  (** an [int], rendered decimal *)
+  | Num  (** an SVG number or length: an [int], a [float] or a [string] (["50%"]), rendered by [Fur.num] *)
   | Bool  (** present ([name="name"]) when true, absent when false *)
   | Booleanish  (** an enumerated true/false attribute, always written out: ["true"] or ["false"] ([draggable]) *)
   | Event  (** a [unit -> unit] handler for the DOM event [name] *)
@@ -16,6 +17,15 @@ type element = { tag : string; void : bool;  (** takes no children *) own : attr
 val globals : attr list
 val events : attr list
 val elements : element list
+
+(** The SVG elements ([svg], [g], [path], [rect], [text] …): created in the SVG namespace by the
+    reconciler; [Fur_html] names their functions [svg_<tag>] (except [svg] itself), since [text], [use]
+    and [set] would shadow everyday names. *)
+val svg_elements : element list
+
+val is_svg : string -> bool
+
+(** An element of either table, by tag. *)
 val find : string -> element option
 
 (** Every attribute [e] accepts, in render order: globals, events, its own. *)

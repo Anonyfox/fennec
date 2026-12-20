@@ -81,8 +81,18 @@ let lower_element ~loc tag ~key ~labeled ~tail ~children =
   let accepted = Fur_html_spec.attrs spec in
   (* React spells events in camelCase (onKeyDown, onMouseEnter, onDoubleClick); the table's labels are
      onKeydown / onMouseenter / onDblclick. Accept an event under any casing, and React's onDoubleClick. *)
+  let accepts n = List.exists (fun (a : Fur_html_spec.attr) -> a.label = n) accepted in
+  (* React's camelCase for a dashed attribute: strokeWidth → stroke_width (the table's label) *)
+  let snake n =
+    let b = Buffer.create (String.length n + 4) in
+    String.iter (fun c -> if Char.uppercase_ascii c = c && Char.lowercase_ascii c <> c then (Buffer.add_char b '_'; Buffer.add_char b (Char.lowercase_ascii c)) else Buffer.add_char b c) n;
+    Buffer.contents b
+  in
   let canonical name =
-    if List.exists (fun (a : Fur_html_spec.attr) -> a.label = name) accepted then name
+    if accepts name then name
+    else if String.length name > 2 && String.sub name 0 2 <> "on" && accepts (snake name) then snake name
+    (* …and for a one-word one: inputMode, tabIndex, readOnly, maxLength → the table's lowercase *)
+    else if String.length name > 2 && String.sub name 0 2 <> "on" && accepts (String.lowercase_ascii name) then String.lowercase_ascii name
     else if String.length name > 2 && String.sub name 0 2 = "on" then
       let l = match String.lowercase_ascii name with "ondoubleclick" -> "ondblclick" | l -> l in
       match List.find_opt (fun (a : Fur_html_spec.attr) -> a.kind = Fur_html_spec.Event && String.lowercase_ascii a.label = l) accepted with
@@ -120,6 +130,7 @@ let lower_element ~loc tag ~key ~labeled ~tail ~children =
           let value x = match a.kind with
             | Fur_html_spec.Str -> [%expr Fur.attr [%e name] [%e x]]
             | Int -> [%expr Fur.attr [%e name] (string_of_int [%e x])]
+            | Num -> [%expr Fur.attr [%e name] (Fur.num [%e x])]
             | Event -> [%expr Fur.on [%e name] [%e x]]
             | Bool -> [%expr Fur.attr [%e name] [%e name]]
             | Booleanish -> [%expr Fur.attr [%e name] (if [%e x] then "true" else "false")]

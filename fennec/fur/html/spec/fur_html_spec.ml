@@ -6,10 +6,11 @@
    Order matters: an element renders its attributes as [globals], then [events], then its own, then
    the spread tail — byte-identical SSR whichever path built it. *)
 
-(* [Bool]: a boolean attribute — present means true ([disabled], [checked]). [Booleanish]: an ENUMERATED
+(* [Num]: an SVG length or number — an int, a float or a string ("50%"), rendered by [Fur.num].
+   [Bool]: a boolean attribute — present means true ([disabled], [checked]). [Booleanish]: an ENUMERATED
    true/false attribute, always written out as "true" or "false" ([draggable]: a bare [draggable] means
    "auto", not true — React spells these the same way). *)
-type kind = Str | Int | Bool | Booleanish | Event
+type kind = Str | Int | Num | Bool | Booleanish | Event
 type attr = { label : string; name : string; kind : kind }
 type element = { tag : string; void : bool; own : attr list }
 
@@ -27,7 +28,15 @@ let globals = [
   { label = "contenteditable"; name = "contenteditable"; kind = Str };
   { label = "spellcheck"; name = "spellcheck"; kind = Str };
   { label = "tabindex"; name = "tabindex"; kind = Int };
-  { label = "accesskey"; name = "accesskey"; kind = Str } ]
+  { label = "accesskey"; name = "accesskey"; kind = Str };
+  (* the virtual keyboard a phone shows ("numeric", "email", "search" …) and its Enter key's label *)
+  { label = "inputmode"; name = "inputmode"; kind = Str };
+  { label = "enterkeyhint"; name = "enterkeyhint"; kind = Str };
+  { label = "autocapitalize"; name = "autocapitalize"; kind = Str };
+  { label = "autofocus"; name = "autofocus"; kind = Bool };
+  { label = "inert"; name = "inert"; kind = Bool };
+  { label = "translate"; name = "translate"; kind = Str };
+  { label = "popover"; name = "popover"; kind = Str } ]
 
 let events = [
   { label = "onClick"; name = "click"; kind = Event };
@@ -163,6 +172,70 @@ let elements = [
   { tag = "meta"; void = true; own = [ { label = "charset"; name = "charset"; kind = Str }; { label = "name"; name = "name"; kind = Str }; { label = "content"; name = "content"; kind = Str }; { label = "property"; name = "property"; kind = Str }; { label = "http_equiv"; name = "http-equiv"; kind = Str }; { label = "media"; name = "media"; kind = Str } ] };
   { tag = "link"; void = true; own = [ { label = "rel"; name = "rel"; kind = Str }; { label = "href"; name = "href"; kind = Str }; { label = "type_"; name = "type"; kind = Str }; { label = "as_"; name = "as"; kind = Str }; { label = "crossorigin"; name = "crossorigin"; kind = Str }; { label = "sizes"; name = "sizes"; kind = Str }; { label = "media"; name = "media"; kind = Str }; { label = "hreflang"; name = "hreflang"; kind = Str }; { label = "integrity"; name = "integrity"; kind = Str }; { label = "referrerpolicy"; name = "referrerpolicy"; kind = Str }; { label = "fetchpriority"; name = "fetchpriority"; kind = Str }; { label = "imagesrcset"; name = "imagesrcset"; kind = Str }; { label = "imagesizes"; name = "imagesizes"; kind = Str }; { label = "blocking"; name = "blocking"; kind = Str }; { label = "disabled"; name = "disabled"; kind = Bool } ] } ]
 
-let table = lazy (let t = Hashtbl.create 128 in List.iter (fun e -> Hashtbl.replace t e.tag e) elements; t)
+(* ── SVG ───────────────────────────────────────────────────────────────────────────────────────────
+   The drawing vocabulary of inline SVG — charts, icons, diagrams — written in .mlx like any element:
+   <svg viewBox="0 0 100 20"><rect x=(4) width=(w) height=(12) fill="currentColor" /></svg>. The
+   reconciler creates them in the SVG namespace (and <foreignObject>'s children back in HTML). Multi-word
+   attributes take React's camelCase or the underscore spelling ([strokeWidth] or [stroke_width] →
+   stroke-width); SVG's own camelCase names stay as they are ([viewBox], [gradientUnits]). *)
+
+let a label name kind = { label; name; kind }
+let str l = a l l Str
+let num l = a l l Num
+(* a dashed SVG name under its underscore label: stroke_width -> stroke-width *)
+let dashed kind l = a l (String.map (function '_' -> '-' | c -> c) l) kind
+
+(* presentation attributes: every shape, group and text takes them *)
+let presentation =
+  [ str "fill"; dashed Num "fill_opacity"; dashed Str "fill_rule"; str "stroke"; dashed Num "stroke_width";
+    dashed Num "stroke_opacity"; dashed Str "stroke_linecap"; dashed Str "stroke_linejoin"; dashed Str "stroke_dasharray";
+    dashed Num "stroke_dashoffset"; dashed Num "stroke_miterlimit"; num "opacity"; str "transform"; dashed Str "transform_origin";
+    dashed Str "clip_path"; dashed Str "clip_rule"; str "mask"; str "filter"; dashed Str "marker_start"; dashed Str "marker_mid";
+    dashed Str "marker_end"; dashed Str "vector_effect"; dashed Str "pointer_events"; str "visibility"; str "display";
+    str "cursor"; str "color"; dashed Str "shape_rendering" ]
+
+let font =
+  [ dashed Str "font_family"; dashed Num "font_size"; dashed Str "font_weight"; dashed Str "font_style";
+    dashed Str "text_anchor"; dashed Str "dominant_baseline"; dashed Str "alignment_baseline"; dashed Num "letter_spacing";
+    dashed Str "text_decoration"; dashed Str "paint_order" ]
+
+let box = [ num "x"; num "y"; num "width"; num "height" ]
+let shape own = presentation @ own @ [ num "pathLength" ]
+let el tag own = { tag; void = false; own }
+
+let svg_elements =
+  [ el "svg" ([ str "viewBox"; str "xmlns"; str "preserveAspectRatio" ] @ box @ presentation @ font);
+    el "g" (presentation @ font);
+    el "defs" [];
+    el "symbol" ([ str "viewBox"; str "preserveAspectRatio" ] @ box @ presentation);
+    el "use" ([ str "href" ] @ box @ presentation);
+    el "path" (shape [ str "d" ]);
+    el "rect" (shape (box @ [ num "rx"; num "ry" ]));
+    el "circle" (shape [ num "cx"; num "cy"; num "r" ]);
+    el "ellipse" (shape [ num "cx"; num "cy"; num "rx"; num "ry" ]);
+    el "line" (shape [ num "x1"; num "y1"; num "x2"; num "y2" ]);
+    el "polyline" (shape [ str "points" ]);
+    el "polygon" (shape [ str "points" ]);
+    el "text" (presentation @ font @ [ num "x"; num "y"; num "dx"; num "dy"; str "rotate"; num "textLength"; str "lengthAdjust" ]);
+    el "tspan" (presentation @ font @ [ num "x"; num "y"; num "dx"; num "dy"; str "rotate"; num "textLength"; str "lengthAdjust" ]);
+    el "textPath" (presentation @ font @ [ str "href"; num "startOffset"; a "method_" "method" Str; str "spacing"; str "side" ]);
+    el "desc" [];
+    el "image" ([ str "href"; str "preserveAspectRatio" ] @ box @ presentation);
+    el "foreignObject" box;
+    el "linearGradient" [ num "x1"; num "y1"; num "x2"; num "y2"; str "gradientUnits"; str "gradientTransform"; str "spreadMethod"; str "href" ];
+    el "radialGradient" [ num "cx"; num "cy"; num "r"; num "fx"; num "fy"; num "fr"; str "gradientUnits"; str "gradientTransform"; str "spreadMethod"; str "href" ];
+    el "stop" [ num "offset"; dashed Str "stop_color"; dashed Num "stop_opacity" ];
+    el "clipPath" (str "clipPathUnits" :: presentation);
+    el "mask" ([ str "maskUnits"; str "maskContentUnits" ] @ box);
+    el "pattern" ([ str "viewBox"; str "patternUnits"; str "patternContentUnits"; str "patternTransform"; str "href" ] @ box);
+    el "marker" ([ str "viewBox"; num "refX"; num "refY"; num "markerWidth"; num "markerHeight"; str "markerUnits"; str "orient" ] @ presentation) ]
+
+let is_svg tag = List.exists (fun e -> e.tag = tag) svg_elements
+
+let table =
+  lazy
+    (let t = Hashtbl.create 160 in
+     List.iter (fun e -> Hashtbl.replace t e.tag e) (elements @ svg_elements);
+     t)
 let find tag = Hashtbl.find_opt (Lazy.force table) tag
 let attrs e = globals @ events @ e.own

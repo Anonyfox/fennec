@@ -322,6 +322,15 @@ val class_ : string -> attr
     an explicit [{node x}] is not re-wrapped. *)
 val node : 'a -> vnode
 
+(** Draw SVG in a component — a chart, an icon, a diagram: write [<svg>], [<g>], [<rect>], [<path>],
+    [<circle>], [<line>], [<text>] … in [.mlx] like any element ([stroke-width] or [strokeWidth] alike),
+    created in the SVG namespace and server-rendered in the first frame:
+    [<svg viewBox="0 0 100 20"><rect x=(i * 24) width=(w) height=(12) fill="currentColor" /></svg>].
+    [num v] is what a geometry attribute's value becomes: an [int] ([12]), a [float] ([0.5]; [40.] is
+    ["40"]) or a [string] (["50%"]) — so numbers need no [string_of_*]. Floats render as markup writes
+    them in {!node} too: a child [{3.}] is ["3"], never OCaml's ["3."]. *)
+val num : 'a -> string
+
 (** [skey v] — coerce a stable key to a string ([int] or [string]). *)
 val skey : 'a -> string
 
@@ -899,6 +908,14 @@ module type BACKEND = sig
 
   val create_text : string -> node
   val create_element : string -> node
+
+  (** An element in the SVG namespace — used for [<svg>] and everything inside it, so an inline chart a
+      re-render adds draws instead of becoming an unknown HTML element. *)
+  val create_svg_element : string -> node
+
+  (** Are [node]'s children SVG? (an SVG-namespace element other than [<foreignObject>]) *)
+  val svg_parent : node -> bool
+
   val get_text : node -> string
   val set_text : node -> string -> unit
   val get_attr : node -> string -> string option

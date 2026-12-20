@@ -157,6 +157,25 @@ let%test "lowered bools: a literal true is present, a literal false absent, a co
   same (fun () -> <input type_="checkbox" checked=on disabled=off required=true readonly=false tabindex=3 />)
     (fun () -> Fur_html.input ~type_:"checkbox" ~checked:on ~disabled:off ~required:true ~readonly:false ~tabindex:3 [])
 
+let%test "lowered SVG = Fur_html.svg_*: numbers need no conversion, dashed and camelCase names both work" =
+  let w = 2.5 in
+  same
+    (fun () ->
+      <svg viewBox="0 0 10 10" width="100%">
+        <g stroke-linecap="round"><rect x=(1) y=(0.5) width=(w) height=(4.) strokeWidth=(2) fill="red" /></g>
+        <text x=(3) text-anchor="end">"5 coins"</text>
+      </svg>)
+    (fun () ->
+      Fur_html.svg ~viewBox:"0 0 10 10" ~width:"100%"
+        [ Fur_html.svg_g ~stroke_linecap:"round" [ Fur_html.svg_rect ~x:1 ~y:0.5 ~width:w ~height:4. ~stroke_width:2 ~fill:"red" [] ];
+          Fur_html.svg_text ~x:3 ~text_anchor:"end" [ Fur.text "5 coins" ] ])
+  && Fennec_hunt_unit.str_contains (Fur.to_html (<svg viewBox="0 0 4 4"><rect x=(1) width=(2.5) height=(4.) strokeWidth=(2) /></svg>))
+       {|<rect stroke-width="2" x="1" width="2.5" height="4"|}
+
+let%test "React's one-word camelCase lands on the table's name: inputMode, tabIndex, readOnly, maxLength" =
+  same (fun () -> <input inputMode="numeric" tabIndex=2 readOnly=true maxLength=4 />)
+    (fun () -> Fur_html.input ~inputmode:"numeric" ~tabindex:2 ~readonly:true ~maxlength:4 [])
+
 let%test "lowered optional attrs: ?value present renders, None renders nothing" =
   let v = Some "kept" and none = None in
   same (fun () -> <input ?value=v ?placeholder=none />) (fun () -> Fur_html.input ?value:v ?placeholder:none [])

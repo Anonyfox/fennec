@@ -271,6 +271,22 @@ let on ev f = Handler (ev, f)
 let attr k v = Attr (k, v)
 let class_ v = Attr ("class", v)
 
+(* a number as markup writes it: 3 → "3", 2.5 → "2.5", 3. → "3" (never OCaml's "3."), nan/inf as JS *)
+let number_text (f : float) =
+  if Float.is_integer f && Float.abs f < 1e15 then Printf.sprintf "%.0f" f
+  else if Float.is_nan f then "NaN"
+  else if f = Float.infinity then "Infinity"
+  else if f = Float.neg_infinity then "-Infinity"
+  else Printf.sprintf "%.12g" f
+
+(* an SVG number or length attribute — int | float | string, the same total coercion as [node] *)
+let num (x : 'a) : string =
+  let r = Obj.repr x in
+  if Obj.is_int r then string_of_int (Obj.magic x)
+  else if Obj.tag r = Obj.string_tag then (Obj.magic x : string)
+  else if Obj.tag r = Obj.double_tag then number_text (Obj.magic x)
+  else invalid_arg "Fur.num: an SVG number is an int, a float or a string"
+
 (* ---- THE sanctioned unsafe primitive ----
    JSX child/key slots accept int | float | string | vnode | vnode list in the same position —
    ad-hoc polymorphism OCaml can't express in the type system. This is the ONE place
@@ -292,7 +308,7 @@ let node (x : 'a) : vnode =
   let r = Obj.repr x in
   if Obj.is_int r then Text (string_of_int (Obj.magic x))
   else if Obj.tag r = Obj.string_tag then Text (Obj.magic x)
-  else if Obj.tag r = Obj.double_tag then Text (string_of_float (Obj.magic x))
+  else if Obj.tag r = Obj.double_tag then Text (number_text (Obj.magic x))
   else if Obj.tag r = 0 && Obj.size r = 2 then Fragment (Obj.magic x : vnode list)
   else (Obj.magic x : vnode)
 (* key coercion (same contract, int|string) so key=t.id works as well as key="x" *)
@@ -1052,6 +1068,12 @@ module type BACKEND = sig
   type node
   val create_text : string -> node
   val create_element : string -> node
+  (* an element in the SVG namespace ([<svg>] and everything drawn inside it): a DOM element made by the
+     plain [create_element] would be an unknown HTML element that draws nothing *)
+  val create_svg_element : string -> node
+  (* do [node]'s children belong to the SVG namespace? (an SVG element other than [<foreignObject>],
+     whose children are HTML again) — where a re-render that starts at an existing node learns it *)
+  val svg_parent : node -> bool
   val get_text : node -> string
   val set_text : node -> string -> unit
   val get_attr : node -> string -> string option
@@ -1134,6 +1156,16 @@ module Reconcile (B : BACKEND) = struct
   let key_of_v = function Elem { key; _ } -> key | Comp { ckey; _ } -> ckey | _ -> None
   let has_key v = key_of_v v <> None
 
+  (* the namespace new elements are created in: inside an [<svg>] everything is SVG until a
+     [<foreignObject>]. Creation is synchronous and depth-first (a component's first render included),
+     so a dynamic flag carries it down; wherever creation starts from an EXISTING node — a component
+     re-rendering, a replaced child, hydration recovery — the flag is re-read from that DOM parent. *)
+  let in_svg = ref false
+  let under parent f =
+    let saved = !in_svg in
+    in_svg := B.svg_parent parent;
+    Fun.protect ~finally:(fun () -> in_svg := saved) f
+
   let rec create = function
     | Text s -> MText (B.create_text s)
     | Comp c -> mount_comp c
@@ -1143,10 +1175,16 @@ module Reconcile (B : BACKEND) = struct
        text node showing the markup source — visible and debuggable, never executed. *)
     | Raw s -> MText (B.create_text s)
     | Elem { tag; key; attrs; children } ->
-      let node = B.create_element tag in
+      let svg = !in_svg || tag = "svg" in
+      let node = if svg then B.create_svg_element tag else B.create_element tag in
       let handlers = Hashtbl.create 4 in
       List.iter (put_attr node handlers) attrs;
-      let children = List.map (fun ch -> let m = create ch in B.append node (mnode m); m) (flatten children) in
+      let saved = !in_svg in
+      in_svg := svg && tag <> "foreignObject";
+      let children =
+        Fun.protect ~finally:(fun () -> in_svg := saved) (fun () ->
+            List.map (fun ch -> let m = create ch in B.append node (mnode m); m) (flatten children))
+      in
       MElem { tag; key; node; attrs; children; handlers }
 
   and instantiate ~first (c : comp) =
@@ -1174,7 +1212,7 @@ module Reconcile (B : BACKEND) = struct
           (match m with
            | None -> update (first v)
            | Some old -> (match B.parent (mnode old) with
-               | Some p -> update (reconcile ~parent:p old v)
+               | Some p -> update (under p (fun () -> reconcile ~parent:p old v))
                | None -> ())))
     in
     run_effect eff;
@@ -1189,7 +1227,7 @@ module Reconcile (B : BACKEND) = struct
      node fresh and swap it in over the wrong one, so a [<div>] vnode never silently adopts a
      [<span>] and patches the wrong node. *)
   and hydrate_recover dom vnode =
-    let m = create vnode in
+    let m = match B.parent dom with Some p -> under p (fun () -> create vnode) | None -> create vnode in
     (match B.parent dom with Some p -> B.replace p (mnode m) dom | None -> ());
     m
 
@@ -1210,7 +1248,7 @@ module Reconcile (B : BACKEND) = struct
         let children = List.mapi (fun i ch ->
           match B.child dom i with
           | Some d -> hydrate d ch
-          | None -> let m = create ch in B.append dom (mnode m); m) (flatten children) in
+          | None -> let m = under dom (fun () -> create ch) in B.append dom (mnode m); m) (flatten children) in
         MElem { tag; key; node = dom; attrs; children; handlers }
       end
 
@@ -1248,10 +1286,10 @@ module Reconcile (B : BACKEND) = struct
          Fun.protect ~finally:(fun () -> feeding := saved) (fun () -> let (_ : unit -> vnode) = c.setup () in ())
        | None -> ());
       m
-    | _ -> unmount m; let m' = create vnode in B.replace parent (mnode m') (mnode m); m'
+    | _ -> unmount m; let m' = under parent (fun () -> create vnode) in B.replace parent (mnode m') (mnode m); m'
 
   and reconcile_children ~parent olds news =
-    if List.exists has_key news then keyed ~parent olds news else positional ~parent olds news
+    under parent (fun () -> if List.exists has_key news then keyed ~parent olds news else positional ~parent olds news)
   and positional ~parent olds news = match olds, news with
     | o :: os, n :: ns -> let m = reconcile ~parent o n in m :: positional ~parent os ns
     | [], n :: ns -> let m = create n in B.append parent (mnode m); m :: positional ~parent [] ns
@@ -1717,10 +1755,12 @@ module Fake = struct
   (* [tag = None] models a text node, [Some t] an element — so the fake backend can answer the
      hydration-validation queries ([node_tag]/[is_text]) the way the real DOM does. *)
   type node = { mutable text : string; mutable attrs : (string * string) list;
-                mutable kids : node list; mutable par : node option; tag : string option }
-  let mk () = { text = ""; attrs = []; kids = []; par = None; tag = None }
+                mutable kids : node list; mutable par : node option; tag : string option; svg : bool }
+  let mk () = { text = ""; attrs = []; kids = []; par = None; tag = None; svg = false }
   let create_text s = let n = mk () in n.text <- s; n
   let create_element t = { (mk ()) with tag = Some t }
+  let create_svg_element t = { (mk ()) with tag = Some t; svg = true }
+  let svg_parent n = n.svg && n.tag <> Some "foreignObject"
   let get_text n = n.text
   let set_text n s = n.text <- s
   let get_attr n k = List.assoc_opt k n.attrs
@@ -1768,6 +1808,36 @@ let%test_unit "keyed initial" =
   let _ = D.mount_root root render in
   let ul () = List.hd root.Fake.kids in
   Fennec_hunt_unit.check_eq "keyed initial" ~expected:"1,2,3" ~got:(texts_ (ul ()))
+
+let%test "svg: everything inside <svg> is created in the SVG namespace, HTML again inside <foreignObject>" =
+  let root = Fake.create_element "" in
+  let render () =
+    h "div" []
+      [ h "svg" [ attr "viewBox" "0 0 10 10" ]
+          [ h "g" [] [ h "rect" [ attr "width" "4" ] [] ];
+            h "foreignObject" [] [ h "p" [] [ text "label" ] ] ];
+        h "p" [] [ text "after" ] ]
+  in
+  let _ = D.mount_root root render in
+  let div = List.hd root.Fake.kids in
+  match div.Fake.kids with
+  | [ svg; after ] -> (
+    match svg.Fake.kids with
+    | [ g; fo ] ->
+      svg.Fake.svg && g.Fake.svg && (List.hd g.Fake.kids).Fake.svg && fo.Fake.svg
+      && (not (List.hd fo.Fake.kids).Fake.svg) && (not div.Fake.svg) && not after.Fake.svg
+    | _ -> false)
+  | _ -> false
+
+let%test "svg: a bar added by a re-render — inside a component — is still SVG" =
+  let bars = signal [ 1 ] in
+  let bar_comp n = comp ~cid:"bar" ~key:(string_of_int n) (fun () () -> h "rect" [ attr "height" (string_of_int n) ] []) in
+  let chart = comp ~cid:"chart" (fun () () -> h "svg" [] (List.map bar_comp (get bars))) in
+  let root = Fake.create_element "" in
+  let _ = D.mount_root root (fun () -> h "div" [] [ chart ]) in
+  flush_sync (fun () -> set bars [ 1; 2; 3 ]);
+  let svg = List.hd (List.hd root.Fake.kids).Fake.kids in
+  List.length svg.Fake.kids = 3 && List.for_all (fun (r : Fake.node) -> r.Fake.svg && r.Fake.tag = Some "rect") svg.Fake.kids
 
 let%test_unit "keyed reorder" =
   let model = signal [ 1; 2; 3 ] in
@@ -1976,6 +2046,11 @@ let%test "after boot, a component mounted by a re-render runs its on_mount in th
 let%test "target_number / Browser.scroll_to are inert on the server" =
   Browser.scroll_to ".feed" 0.;
   target_number "scrollTop" = 0.
+
+let%test "numbers render as markup writes them: in text and in an SVG attribute" =
+  let t = function Text s -> s | _ -> "?" in
+  t (node 3.) = "3" && t (node 2.5) = "2.5" && t (node 7) = "7" && t (node (-0.125)) = "-0.125"
+  && num 12 = "12" && num 0.5 = "0.5" && num 40. = "40" && num "50%" = "50%" && num (1. /. 3.) = "0.333333333333"
 
 let%test "Per_render: each render has its own value — one request never sees another's" =
   let k : int ref Per_render.key = Per_render.key () in

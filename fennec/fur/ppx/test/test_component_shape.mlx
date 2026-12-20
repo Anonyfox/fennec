@@ -18,6 +18,8 @@ module Fake = struct
   let mk () = { text = ""; attrs = []; kids = []; par = None; tag = None }
   let create_text s = let n = mk () in n.text <- s; n
   let create_element t = { (mk ()) with tag = Some t }
+  let create_svg_element = create_element
+  let svg_parent _ = false
   let get_text n = n.text
   let set_text n s = n.text <- s
   let get_attr n k = List.assoc_opt k n.attrs
