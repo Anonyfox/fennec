@@ -27,6 +27,24 @@ let forbidden = Rpc.forbidden
 
 exception Forbidden = Rpc.Forbidden
 let signed_in () = match user_id () with Some u -> u | None -> raise (Forbidden "Sign in first")
+
+(* per-(name, caller) token buckets: (tokens, last refill) — one table behind a mutex, since methods run
+   on several worker domains *)
+let buckets : (string, float * float) Hashtbl.t = Hashtbl.create 64
+let buckets_lock = Mutex.create ()
+
+let take ~now ~key ~burst ~per_second =
+  let burst = float_of_int burst in
+  Mutex.protect buckets_lock (fun () ->
+      let tokens, last = Option.value (Hashtbl.find_opt buckets key) ~default:(burst, now) in
+      let tokens = Float.min burst (tokens +. ((now -. last) *. per_second)) in
+      if tokens >= 1. then (Hashtbl.replace buckets key (tokens -. 1., now); true)
+      else (Hashtbl.replace buckets key (tokens, now); false))
+
+let limit ~name ~burst ~per_second () =
+  let caller = match (user_id (), remote_ip ()) with Some u, _ -> u | None, Some ip -> "ip:" ^ ip | None, None -> "" in
+  if not (take ~now:(Fur.now ()) ~key:(name ^ "\000" ^ caller) ~burst ~per_second) then
+    raise (Forbidden "Slow down — try again in a moment")
 exception Missing = Rpc.Missing
 let not_found = Rpc.not_found
 

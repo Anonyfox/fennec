@@ -106,6 +106,14 @@ val forbidden : ?reason:string -> unit -> 'a
 (** Raised by {!forbidden} to deny a method call ([Fur.Forbidden]). *)
 exception Forbidden of string
 
+(** [limit ~name ~burst ~per_second ()] — charge the ambient caller one token from [name]'s bucket
+    (Meteor's [DDPRateLimiter] rule): each caller — the signed-in user, else the peer IP — holds up to
+    [burst] tokens, refilled at [per_second]; an empty bucket denies the call with {!Forbidden}
+    ["Slow down — try again in a moment"]. A method file says it in one attribute instead:
+    [let[@limit 10, 1.] send_message (room : string) (body : string) : Message.t = …] (10 at once, then
+    one a second, per caller). Server-side; process-wide across the worker domains. *)
+val limit : name:string -> burst:int -> per_second:float -> unit -> unit
+
 (** Answer the executing method "Not found" — what the caller may not see reads as what doesn't exist.
     Raises {!Missing}; the client sees a ["404"] method error. *)
 val not_found : unit -> 'a

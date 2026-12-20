@@ -13,22 +13,3 @@ let handle () : string =
    never the domain. *)
 let dev_delay_secs = 1.5
 let dev_delay slow = if slow && Fennec.is_dev then Fennec.sleep dev_delay_secs
-
-(* send_message's per-fox throttle: a token bucket of 10 messages, refilling over 10 s — a burst is
-   fine, a flood is refused (the accounts login throttle, keyed on the account instead of the IP).
-   One process-wide table behind a mutex: methods run on several worker domains. *)
-let buckets : (string, float * float) Hashtbl.t = Hashtbl.create 64
-let lock = Mutex.create ()
-let burst = 10. and per_sec = 1.
-
-let throttle_send () =
-  let user = Option.value (Pulse.user_id ()) ~default:"" in
-  let now = Unix.gettimeofday () in
-  let ok =
-    Mutex.protect lock (fun () ->
-        let tokens, last = Option.value (Hashtbl.find_opt buckets user) ~default:(burst, now) in
-        let tokens = Float.min burst (tokens +. ((now -. last) *. per_sec)) in
-        if tokens >= 1. then (Hashtbl.replace buckets user (tokens -. 1., now); true)
-        else (Hashtbl.replace buckets user (tokens, now); false))
-  in
-  if not ok then Pulse.forbidden ~reason:"slow down — too many messages" ()

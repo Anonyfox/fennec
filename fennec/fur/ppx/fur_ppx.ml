@@ -969,6 +969,26 @@ let method_args_ctor ~loc (codecs : expression list) : expression =
     runs on the server before the handler, with the method's own arguments, and denies the call by
     raising [Pulse.forbidden]; the caller is ambient: [Pulse.user_id ()]. *)
 
+(** [let[@limit 10, 1.] send_message … = …] rate-limits a method per caller: a burst of 10, then one a
+    second (Meteor's DDPRateLimiter rule, in one attribute). Server-side, charged before the
+    [let%authorize] guard and the body; an empty bucket denies the call ([Pulse.limit]). *)
+let method_limit ~name (vb : value_binding) : expression option =
+  List.find_map
+    (fun a ->
+      if a.attr_name.txt <> "limit" then None
+      else
+        let loc = a.attr_loc in
+        match a.attr_payload with
+        | PStr [ { pstr_desc = Pstr_eval ([%expr [%e? burst], [%e? per_second]], _); _ } ] ->
+            Some
+              [%expr
+                Pulse.limit ~name:[%e Ast_builder.Default.estring ~loc name] ~burst:[%e burst]
+                  ~per_second:[%e per_second] ()]
+        | _ ->
+            Location.raise_errorf ~loc
+              "fennec: write a method's rate limit as [@limit burst, per_second] — e.g. [@limit 10, 1.] (10 at once, then one a second, per caller)")
+    vb.pvb_attributes
+
 let desugar_method str =
   let open Ast_builder.Default in
   let name = handler_name str in
@@ -1046,6 +1066,14 @@ let desugar_method str =
                     [%e guard_app];
                     [%e body]]
             in
+            let server_body =
+              match method_limit ~name vb with
+              | None -> server_body
+              | Some charge ->
+                  [%expr
+                    [%e charge];
+                    [%e server_body]]
+            in
             (* the handler + its [let%authorize] guard take ONLY the method's params — the caller is ambient
                (Pulse.user_id (), Meteor's [this.userId]), bound around the handler by the server facade. *)
             let server_fn = [%expr fun _inv [%p argpat] -> [%e server_body]] in
@@ -1075,7 +1103,8 @@ let desugar_method str =
                     Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
                       ~stub:[%e stub] ~server:[%e server_fn] ()]
             in
-            { item with pstr_desc = Pstr_value (rf, [ { vb with pvb_expr = call } ]) }
+            let pvb_attributes = List.filter (fun a -> a.attr_name.txt <> "limit") vb.pvb_attributes in
+            { item with pstr_desc = Pstr_value (rf, [ { vb with pvb_expr = call; pvb_attributes } ]) }
         | _ -> item (* already a value (e.g. a hand-written Pulse.method_ combinator) — leave it *))
       | _ -> item)
     str

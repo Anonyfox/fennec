@@ -19,7 +19,7 @@ fennec test browser        # THE proof: two isolated browsers, two foxes, one li
 | the data — four collections, one record each | `collections/room.ml`, `message.ml`, `presence.ml` (ephemeral, `ttl`), `read.ml` (last-read per user × room) |
 | publications, seed, the presence sweep | `server.ml` `setup` — `room.messages` is **windowed** and **typed**: `Message.in_room` (`collections/message.ml`) declares its params once, `Pulse.publish_with` takes `(room, n)` for `~where`/`~limit`, the feed subscribes with `Pulse.subscribe_with Message.in_room (room, n)` — "older messages" re-keys the feed with a bigger n |
 | writes, each optimistic | `web/methods/` — `send_message` (length-checked, rate-limited per user), `create_room`, `heartbeat`, `mark_read` |
-| who is calling (server-only) | `web/methods/who.ml` — the caller's handle from `Accounts.current ()`, and the send throttle |
+| who is calling (server-only) | `web/methods/who.ml` — the caller's handle from `Accounts.current ()` (the send throttle is `[@limit 10, 1.]` on `send_message`) |
 | the one live SPA | `web/components/chat.mlx` (one socket; signed out → `join.mlx`, signed in → `room_list.mlx` + `room_view.mlx`) |
 | the feed, pending state, "older messages" | `web/components/feed.mlx` |
 | presence + typing | `web/components/room_view.mlx` — a heartbeat on mount and every 15 s (`Fur.every`), typing beats as keys go down, a 1 s clock so "is typing…" expires by itself, grey after a missed beat |

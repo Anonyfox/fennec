@@ -85,7 +85,7 @@ examples/chat/
   collection, updated on room focus; presence dots go stale-grey after a missed heartbeat, swept by
   the `[@every]` job (both intervals as named constants with the why).
 - **Security basics still apply**: methods validate room membership… which rooms are open here —
-  so validate body length + rate-limit `send_message` per user (the accounts throttle pattern);
+  so validate body length + rate-limit `send_message` per user (`let[@limit 10, 1.] send_message …`);
   escape everything (message bodies are text nodes, never raw).
 - **PWA overlay**: manifest + icons (via `fennec image`), the offline shell caching the app bundle
   + last room list, visible connection state (a reconnecting banner driven by the DDP client's
