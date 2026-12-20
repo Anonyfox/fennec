@@ -978,6 +978,13 @@ val register_strategy : t -> strategy -> unit
 (** Current request user id, if {!paw} accepted a signed login cookie. *)
 val user_id : Conn.t -> user_id option
 
+(** The identity paw of an endpoint where nobody is signed in — installed by [Fennec.anonymous]: every
+    request is anonymous whatever cookie it carries, and so is the live socket opened from it. *)
+val anonymous : Paw.t
+
+(** Whether this request came through {!anonymous} (the DDP socket checks it before reading a cookie). *)
+val anonymous_here : Conn.t -> bool
+
 (** Current request auth context, if {!paw} accepted a signed login cookie. This is the typed
     request-local form of the signed session and does not perform a store read. *)
 val auth_context : Conn.t -> auth_context option

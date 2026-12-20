@@ -150,8 +150,10 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     ch.Ws.on_close <- (fun () -> Session.close session)
 
   let accounts_user_id c =
-    let c = Accounts.paw (Accounts.current ()) () c in
-    Accounts.user_id c
+    if Accounts.anonymous_here c then None
+    else
+      let c = Accounts.paw (Accounts.current ()) () c in
+      Accounts.user_id c
 
   let paw ?(path = "/websocket") ?user_id () =
     fun c ->

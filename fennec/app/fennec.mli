@@ -165,6 +165,13 @@ end
 
 (** {1 Entry point} *)
 
+(** Declare an endpoint where nobody is signed in — the public site beside an authenticated one:
+    [Paw.endpoint ~name:"web" () |> … |> Fennec.anonymous]. Every request there is anonymous whatever
+    cookie it carries (two endpoints on one cookie domain share the cookie), so its SSR renders and its
+    live socket see exactly what a stranger sees, and its responses are never marked [private] — a
+    shared cache may keep them. No accounts routes mount there. By the endpoint's name. *)
+val anonymous : Paw.Endpoint.t -> Paw.Endpoint.t
+
 (** Start the server with the given endpoints, blocking. In dev mode, livereload is
     automatically wired (unless [FENNEC_DEV_LIVERELOAD=0]). In prod, one port is bound and
     endpoints are selected by Host header — serve multiple domains from one process by giving each
@@ -185,7 +192,7 @@ end
     [~acme] instead obtains + auto-renews Let's Encrypt certificates for the concrete domains — see
     {!Acme}. (Give one or the other; [~acme] takes precedence.)
 
-    Accounts is native: Fennec prepends the identity paw to every endpoint and live/DDP wiring
+    Accounts is native: Fennec prepends the identity paw to every endpoint ({!anonymous} ones excepted) and live/DDP wiring
     exposes [user_id] plus built-in Accounts methods without manual paws or method registration.
     With no login, identity remains anonymous ([None]) and ["currentUser"] returns the anonymous
     session payload.

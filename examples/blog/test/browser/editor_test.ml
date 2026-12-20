@@ -4,8 +4,8 @@
    desk) and [web] (the press) — so [goto ~endpoint:"admin"] / [~endpoint:"web"] address each by NAME,
    straight at its own port (the harness maps the names from the running server; no host, no ports here).
    Drafts-never-leak is pinned too: a piece kept as a draft shows on the desk but 404s on the press — and
-   because both endpoints share a localhost cookie here, that also proves the press SSR stays anonymous
-   even with a valid author cookie in hand (the cacheable HTML always seeds as user_id=None). *)
+   because both endpoints share a localhost cookie here, that also proves the press stays anonymous even
+   with a valid author cookie in hand (it is declared [Fennec.anonymous]: its HTML and its socket). *)
 open Fennec_hunt.Live
 
 (* sign in to the desk — a plain server-rendered form, no JS needed to authenticate *)

@@ -62,13 +62,16 @@ let feed_xml c =
     (Paw.Http.respond ~content_type:"application/rss+xml; charset=utf-8" ~headers:[ ("cache-control", "max-age=1800") ] xml)
     c
 
-(* ── the public magazine (press) — anonymous, every page server-rendered from the collection ────────── *)
+(* ── the public magazine (press) — anonymous, every page server-rendered from the collection ──────────
+   Declared anonymous: the author's cookie may well reach it (one cookie domain), yet every page, and the
+   socket each page opens, sees exactly what a stranger sees — and stays cacheable. *)
 let web =
   Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
   |> Paw.pipe common
   |> Paw.use realtime_ddp
   |> Paw.get "/feed.xml" feed_xml
   |> Paw.app (Fur_ssr.handler ~styles:Paper_styles.css ~mounts:[ Press_app.Routes.mount ])
+  |> Fennec.anonymous
 
 (* ── the author's desk (admin) — login-gated; writes go through AUTHORIZED METHODS ───────────────────
 
@@ -138,8 +141,9 @@ let setup () =
     List.iter (fun a -> ignore (Pulse.insert Article.collection a)) Seed.articles;
   (* ONE authorized publication. The desk author's authenticated socket (user_id = Some) receives EVERY
      article — drafts included, live; an anonymous press reader (user_id = None) receives ONLY published
-     ones. So drafts are live on the desk yet can never reach a public client (nor the cacheable SSR HTML,
-     which always seeds as anonymous). This is the drafts-never-leak boundary — enforced by identity. *)
+     ones. So drafts are live on the desk yet can never reach a public client — the press is declared
+     anonymous, so neither its HTML nor its socket is ever the author's. The drafts-never-leak boundary,
+     enforced by identity. *)
   Pulse.publish Article.collection
     ~where:(fun ~user_id _params ->
       match user_id with Some _ -> [] | None -> Article.([%q draft = false]));

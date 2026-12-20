@@ -10,6 +10,13 @@ open Accounts_secrets
 (* ---- request-local identity / auth-context / assurance / org-context ---- *)
 let user_id c = match Conn.get c user_id_key with Some u -> u | None -> None
 
+(* an endpoint where nobody is signed in (a public site beside an authenticated one, sharing a cookie
+   domain): the request is anonymous by decree — no cookie is read, and the live socket opened from it
+   is anonymous too ({!anonymous_here}) *)
+let anonymous_key : bool Assigns.key = Assigns.key "fennec.accounts.anonymous"
+let anonymous : Paw.t = fun c -> Conn.assign (Conn.assign (Conn.assign c user_id_key None) session_key None) anonymous_key true
+let anonymous_here c = Conn.get c anonymous_key = Some true
+
 let auth_context_of_session s =
   {
     user_id = s.uid;

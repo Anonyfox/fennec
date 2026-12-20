@@ -22,3 +22,19 @@ let%http "the desk pages are session-gated behind the login" =
       login ();
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains "Articles" ])
 
+(* The press is declared [Fennec.anonymous], and both endpoints share this localhost cookie: a signed-in
+   author reading the PUBLIC site is a stranger there. The draft stays a 404, and the press pages are not
+   marked private — they are the same for everyone, so a shared cache may keep them. *)
+let%http "the author's cookie on the public press changes nothing" =
+ fun () ->
+  check "signed in, a draft is still a 404 on the press" (fun () ->
+      login ();
+      get "/post/draft-notes-on-the-flood-chamber" ~endpoint:"web" ~expect:[ status 404; body_contains "No such dispatch" ]);
+
+  check "signed in, the press front page is the public one — not marked private" (fun () ->
+      login ();
+      get "/" ~endpoint:"web" ~expect:[ status 200; body_not_contains "Notes on the flood chamber"; no_header "cache-control" ]);
+
+  check "the desk, by contrast, is personal: marked private" (fun () ->
+      login ();
+      get "/" ~endpoint:"admin" ~expect:[ status 200; header_is "cache-control" "private" ])

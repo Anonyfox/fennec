@@ -288,6 +288,12 @@ let console_run ?accounts () =
     Printf.eprintf "fennec: this console build is missing the engine — link fennec.console.engine\n%!";
     exit 1
 
+(* the endpoints declared anonymous ({!anonymous}), by name — an endpoint value is rebuilt by every
+   pipe, its name is what stays *)
+let anonymous_names : string list ref = ref []
+let anonymous e = anonymous_names := Endpoint.name e :: !anonymous_names; e
+let is_anonymous e = List.mem (Endpoint.name e) !anonymous_names
+
 let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error ?on_start
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
@@ -318,7 +324,9 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
     is_dev && (match Sys.getenv_opt Dev_proto.env_dev_livereload with Some ("0" | "off" | "false" | "no") -> false | _ -> true)
   in
   let endpoints =
-    List.map (fun e -> Endpoint.prepend (Accounts.native_paw ()) e) endpoints
+    List.map
+      (fun e -> Endpoint.prepend (if is_anonymous e then Accounts.anonymous else Accounts.native_paw ()) e)
+      endpoints
   in
   (* auto-mount the co-located data refetch routes (Fur.Data.local / model_local) on every endpoint *)
   let endpoints =
