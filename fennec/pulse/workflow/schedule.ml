@@ -135,6 +135,18 @@ let prune coll ~now =
   try ignore (D.remove coll (B.doc [ ("at", B.doc [ ("$lt", B.int (int_of_float (now -. retain_seconds))) ]) ]))
   with _ -> ()
 
+(* the time of the tick a job is running for — the job's "now". A job that compares against it (expire
+   what is older than 30 days, mail what is new since the last run) is exact for its slot and
+   deterministic under a test-driven [tick ~now]. Domain-local: a tick runs its jobs on its own domain. *)
+let tick_now : float option Domain.DLS.key = Domain.DLS.new_key (fun () -> None)
+
+let now () = match Domain.DLS.get tick_now with Some t -> t | None -> Unix.gettimeofday ()
+
+let run_at now body =
+  let prev = Domain.DLS.get tick_now in
+  Domain.DLS.set tick_now (Some now);
+  Fun.protect ~finally:(fun () -> Domain.DLS.set tick_now prev) body
+
 (* a single due-check pass at [now] over [coll] — the scheduler loop body, factored out so tests can
    drive it deterministically. A claimed job runs in its own transaction, isolated. *)
 let tick coll ~now =
@@ -148,11 +160,15 @@ let tick coll ~now =
             match claim_in coll ~job:job.jname ~slot:s ~at:(int_of_float now) with
             | Claimed ->
                 job.last_slot <- Some s;
-                (try Fennec_mongo_dynamic.Tx.run job.body
+                (try run_at now (fun () -> Fennec_mongo_dynamic.Tx.run job.body)
                  with e -> Printf.eprintf "fennec: scheduled job %s raised: %s\n%!" job.jname (Printexc.to_string e))
             | Taken -> job.last_slot <- Some s (* another replica owns this slot *)
             | Failed -> () (* transient — retry next tick *)))
     !jobs
+
+(* one pass over the app's own claim collection — what the resident loop runs each second, callable
+   from a test with a frozen [now] *)
+let run_due ~now = tick (cron_coll ()) ~now
 
 (* ---- the resident scheduler fiber ------------------------------------------------------------- *)
 

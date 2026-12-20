@@ -57,6 +57,17 @@ let () =
   S.tick coll ~now:900.;
   check "cron ran at the next matching minute" (!ran = 2);
 
+  (* a job sees its TICK's time as now — frozen in a test, exact for its slot in production *)
+  S.reset ();
+  let seen = ref [] in
+  S.cron "0 3 * * *" ~name:"daily" (fun () -> seen := S.now () :: !seen);
+  let coll = D.mem (Minimongo.create ()) in
+  uniq coll;
+  let day n = float_of_int (n * 86400) in
+  S.tick coll ~now:(day 30 +. 10800.);
+  check "the job's now is its tick's time, not the wall clock" (!seen = [ day 30 +. 10800. ]);
+  check "outside a job, now is the wall clock" (abs_float (S.now () -. Unix.gettimeofday ()) < 5.);
+
   Unix.putenv "MONGO_URL" ":memory:";
   S.reset ();
   let ran = ref false in
@@ -68,5 +79,17 @@ let () =
               D.set_switch sw;
               S.start ~sw ~clock)));
   check "scheduled job runs and releases the switch" !ran;
+
+  (* run_due: one pass over the app's own claim collection with a frozen now (what an app test calls) *)
+  S.reset ();
+  let seen = ref [] in
+  S.cron "0 7 * * *" ~name:"digest" (fun () -> seen := S.now () :: !seen);
+  Eio_main.run (fun _env ->
+      Eio.Switch.run (fun sw ->
+          D.set_switch sw;
+          S.run_due ~now:(day 2 +. 25200.);
+          S.run_due ~now:(day 2 +. 25230.);
+          S.run_due ~now:(day 2 +. 28800.)));
+  check "run_due runs a due job once per slot, at its tick's time" (!seen = [ day 2 +. 25200. ]);
 
   Printf.printf "all schedule tests passed\n%!"

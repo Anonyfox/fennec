@@ -63,6 +63,8 @@ end
 module Schedule : sig
   val every : float  -> name:string -> (unit -> unit) -> unit
   val cron  : string -> name:string -> (unit -> unit) -> unit   (* 5-field UTC crontab *)
+  val now   : unit -> float                    (* inside a job: its tick's time; else the clock *)
+  val run_due : now:float -> unit              (* one pass at a frozen [now] — for tests *)
 end
 ```
 
@@ -107,6 +109,11 @@ Three layers, so a cycle is caught as early as possible:
 replica's insert wins per slot. Lock-free (no lease → no deadlock, no orphan if a replica dies),
 self-pruning by timestamp, UTC slots, and "always succeeds" on a single server. The scheduler fiber is
 forked by `Fennec.serve` at boot (a no-op when there are no jobs; never in the console).
+
+**Time is an argument.** Inside a job, `Schedule.now ()` is the time of the tick that started it, so a
+job compares against *that* ("expire what was published 30 days before now"), never the wall clock. A
+test then drives the job deterministically: boot the data layer, seed, `Schedule.run_due ~now:(day 30)`,
+assert — no fiber, no sleeping, and the boundary (29 d 23 h vs 30 d) is exact.
 
 ## Tests
 

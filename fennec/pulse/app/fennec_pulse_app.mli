@@ -137,6 +137,16 @@ module Schedule : sig
 
   (** [cron_matches expr t] — does [expr] fire at unix time [t] (UTC)? (Exposed for tests.) *)
   val cron_matches : string -> float -> bool
+
+  (** [now ()] — the time a job runs FOR: inside a job, its tick's time; elsewhere the wall clock.
+      Compare against this in a [@cron] body (expire what's older than 30 days), never the wall clock,
+      and a test that drives {!run_due} freezes time for the job too. *)
+  val now : unit -> float
+
+  (** Test a cron job at a given time: [run_due ~now] runs every job due at [now] once, exactly as the
+      server would at that instant (at-most-once claims included) — deterministic, time is an argument:
+      {[ Pulse.Schedule.run_due ~now:(day 0 +. 7. *. 3600.)   (* the 07:00 digest fires *) ]} *)
+  val run_due : now:float -> unit
 end
 
 (** {2 The data verbs} — ordinary functions you call inside a [@workflow]. They run in that workflow's
@@ -201,6 +211,12 @@ module Files : sig
     length : int;  (** bytes *)
     uploaded_at : float;  (** epoch seconds *)
   }
+
+  (** [declare bucket] — open [bucket]'s collections at boot, like a declared collection. Call it once at
+      module level for every bucket a WORKFLOW writes to ([let () = Pulse.Files.declare "cvs"]): the
+      embedded engine cannot create a collection inside a transaction, so a bucket first touched inside
+      one is refused with this fix in the message. (Outside a workflow a bucket opens on first use.) *)
+  val declare : string -> unit
 
   (** [put ~filename bytes] stores a file and returns its id. [?bucket] (default ["fs"]) names the
       collection pair, to keep kinds of files apart. Chunks are written before the metadata, so a

@@ -60,8 +60,10 @@ let open_ones = where [%q status = Open]          (* a typo is a compile error *
 
 `[@@deriving model]` on a variant of constant constructors emits `Sift.enum` — strings on the wire
 (the constructor in snake_case, or its `[@name]`), the `one_of` hint in `$jsonSchema` and forms, an
-exhaustive `match` in OCaml. A field typed `status` picks up `status_codec`; inside a module,
-`type t = A | B [@@deriving model]` gives `M.codec` like an embedded record.
+exhaustive `match` in OCaml. A field typed `status` picks up `status_codec`; one typed `Listing.region`
+picks up `Listing.region_codec` (a form model reusing a collection's closed set — the `<select>` values
+are the wire names, and `Form.read` coerces them); inside a module, `type t = A | B [@@deriving model]`
+gives `M.codec` like an embedded record.
 
 ## Internal module map (for contributors)
 

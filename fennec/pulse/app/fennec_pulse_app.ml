@@ -292,14 +292,37 @@ module Files = struct
   let buckets : (string, G.bucket) Hashtbl.t = Hashtbl.create 4
   let buckets_lock = Mutex.create ()
 
+  let open_bucket name =
+    G.bucket ~files:(D.collection ~name:(name ^ ".files") ()) ~chunks:(D.collection ~name:(name ^ ".chunks") ()) ()
+
   let bucket_of name =
     Mutex.protect buckets_lock (fun () ->
         match Hashtbl.find_opt buckets name with
         | Some b -> b
         | None ->
-          let b = G.bucket ~files:(D.collection ~name:(name ^ ".files") ()) ~chunks:(D.collection ~name:(name ^ ".chunks") ()) () in
+          let b =
+            try open_bucket name
+            with Failure _ when Fennec_mongo_dynamic.Tx.current () <> None ->
+              failwith
+                (Printf.sprintf
+                   "Pulse.Files: bucket %S is used for the first time inside a workflow, and its collections                     cannot be created inside a transaction on the embedded engine. Declare it once at module                     level so it opens at boot: let () = Pulse.Files.declare %S"
+                   name name)
+          in
           Hashtbl.replace buckets name b;
           b)
+
+  (* buckets the app declared: opened (collections + chunk index) at boot, before any workflow runs *)
+  let declared : string list ref = ref []
+  let booted = Atomic.make false
+
+  let () =
+    Fennec_mongo_dynamic.on_boot (fun () ->
+        Atomic.set booted true;
+        List.iter (fun name -> ignore (bucket_of name)) (List.rev !declared))
+
+  let declare name =
+    if not (List.mem name !declared) then declared := name :: !declared;
+    if Atomic.get booted then ignore (bucket_of name)
 
   let default_type = "application/octet-stream"
 

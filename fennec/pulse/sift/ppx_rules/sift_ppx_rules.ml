@@ -136,6 +136,9 @@ let rec base_codec ~loc (ct : core_type) : expression option =
   (* a derived enum in scope: a field typed [status] (with [type status = … [@@deriving model]]) →
      [status_codec] *)
   | Ptyp_constr ({ txt = Lident name; _ }, []) -> Some (Ast_builder.Default.evar ~loc (name ^ "_codec"))
+  (* another module's derived enum: a field typed [Listing.region] → [Listing.region_codec] (a form
+     model reusing the collection's closed sets, so the select's values ARE the wire names) *)
+  | Ptyp_constr ({ txt = Ldot (m, name); _ }, []) -> Some (Ast_builder.Default.pexp_ident ~loc { txt = Ldot (m, name ^ "_codec"); loc })
   | _ -> None
 
 (* the embedded model's module (for [M.t], [M.t list], [M.t option]) — drives Fields re-export
@@ -158,7 +161,7 @@ let field_spec ~loc (ld : label_declaration) : expression =
         Location.raise_errorf ~loc:ld.pld_loc
           "fennec.collection: unsupported field type for %s (primitives, list/option of those, an \
            embedded M.t whose module M also derives model, or an enum [type x = A | B \
-           [@@deriving model]] — else use the hand-written builder)"
+           [@@deriving model]] in scope or as M.x — else use the hand-written builder)"
           fname
   in
   (* wrap the base codec with the field's validation attributes (innermost-first chain) *)

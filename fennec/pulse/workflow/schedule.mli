@@ -21,6 +21,16 @@ val tick : Fennec_mongo_dynamic.Dynamic.collection -> now:float -> unit
 (** One due-check pass at [now] over the claim collection — the loop body, exposed so tests drive the
     scheduler deterministically (time is an argument, no fiber needed). *)
 
+val run_due : now:float -> unit
+(** Test a cron job at a given time: {!tick} over the app's own claim collection (the one the resident
+    loop uses) — run every job due at [now], exactly as the server would at that instant. A test freezes time with it — boot the data
+    layer, then [run_due ~now:(day 30)] — no fiber, no sleeping. *)
+
+val now : unit -> float
+(** The current time AS THE JOB SEES IT: inside a job, the time of the tick that started it (so a
+    test-driven {!run_due} [~now] freezes the clock for the job's own comparisons too); anywhere else,
+    the wall clock. Write a job's time comparisons against this, never [Unix.gettimeofday]. *)
+
 (** The outcome of one claim attempt — the at-most-once primitive, exposed with {!claim_in} so tests
     exercise the protocol directly. *)
 type claim = Claimed | Taken | Failed
