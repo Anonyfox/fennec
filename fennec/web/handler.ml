@@ -43,8 +43,9 @@ let scope (conn : Conn.t) (f : unit -> 'a) : 'a =
   Fur.Router.activate router;
   f ()
 
-let html ?status ?(styles = "") ?(head = "") ?(template = default_template) (conn : Conn.t) (view : Fur.vnode) : Conn.t =
+let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
   let body = Fur.to_html view in
+  let body = match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body in
   (* a view that found no record ([Fur.not_found ()] — /import/<a batch that isn't there>) is a real 404,
      as a routed page is; an explicit [~status] wins *)
   let status =

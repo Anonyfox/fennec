@@ -26,9 +26,17 @@ val scope : Conn.t -> (unit -> 'a) -> 'a
 (** Render a component tree to a full HTML response, STATIC (no JS/hydration). [~head] appends to the
     resolved Head metadata; [~styles] inlines scoped CSS; [~template] overrides the document shell.
     Inside {!scope}, a view that called [Fur.not_found ()] (its record isn't there) answers 404, like a
-    routed page; an explicit [~status] wins. *)
+    routed page; an explicit [~status] wins. [~lead] is rendered AFTER the view and placed before it —
+    a notice that depends on what the view did (see [Form.again_html]). *)
 val html :
-  ?status:int -> ?styles:string -> ?head:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> Conn.t -> Fur.vnode -> Conn.t
+  ?status:int ->
+  ?styles:string ->
+  ?head:string ->
+  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  ?lead:(unit -> Fur.vnode) ->
+  Conn.t ->
+  Fur.vnode ->
+  Conn.t
 
 (** Answer a vnode FRAGMENT (no document shell) — partials / progressive swaps. *)
 val fragment : ?status:int -> Conn.t -> Fur.vnode -> Conn.t

@@ -150,12 +150,41 @@ let value (c : ctx) (name : string) : string = submitted c.conn name
 
 (* the inline validation error(s) for ONE field by wire name (empty when it validated) — same path-head
    match as {!field_errors}/{!summary}, but keyed by the plain wire string the [view] writes. *)
+(* the fields this render placed an error slot for — so {!unshown} can find the errors with nowhere to go *)
+let placed : string list ref Fur.Per_render.key = Fur.Per_render.key ()
+
 let error (c : ctx) (name : string) : Fur.vnode =
+  let p = Fur.Per_render.get_or placed (fun () -> ref []) in
+  p := name :: !p;
   match
     List.filter_map (fun (e : Sift.error) -> match e.path with x :: _ when x = name -> Some e.msg | _ -> None) c.errors
   with
   | [] -> Fur.frag []
   | msgs -> Fur.h "ul" [ Fur.attr "class" "errors" ] (List.map (fun m -> Fur.h "li" [] [ Fur.text m ]) msgs)
+
+(* The errors this render had no slot for: a field the page never called {!error} for (a rep's form has
+   no owner picker, yet the model asked for an owner), or the form as a whole. Read AFTER the view
+   rendered — a component places its slots as it renders. *)
+let unshown (c : ctx) : Sift.error list =
+  let p = match Fur.Per_render.get placed with Some p -> !p | None -> [] in
+  List.filter (fun (e : Sift.error) -> match e.path with x :: _ -> not (List.mem x p) | [] -> true) c.errors
+
+(* the 422 re-render of a form handler: [view] over the errors, and every error the page had no slot for
+   listed above it — a refusal is never silent *)
+let again_html ?styles ?template (conn : Conn.t) (errors : Sift.error list) (view : ctx -> Fur.vnode) : Conn.t =
+  let c = ctx ~conn ~flash:None ~errors in
+  let lead () =
+    match unshown c with
+    | [] -> Fur.frag []
+    | errs ->
+      Fur.h "ul"
+        [ Fur.attr "class" "errors form-errors"; Fur.attr "role" "alert" ]
+        (List.map
+           (fun (e : Sift.error) ->
+             Fur.h "li" [] [ Fur.text (match e.path with [] -> e.msg | path -> String.concat "." path ^ ": " ^ e.msg) ])
+           errs)
+  in
+  Handler.html ~status:422 ?styles ?template ~lead conn (view c)
 
 (* What a form handler's [submit] returns — the framework renders it. The author chooses per case, so
    re-rendering HTML (error states, awaiting data corrections) is first-class, not a fixed branch:
@@ -259,3 +288,19 @@ let%test "value repopulates an input from the submitted body (awaiting correctio
          ~body:"name=Ada" ())
   in
   value (ctx ~conn:c ~flash:None ~errors:[]) "name" = "Ada"
+
+let%test "a refusal is never silent: an error the page has no slot for is listed above it" =
+  let post () = Conn.make (H.make_request ~meth:H.POST ~path:"/new" ()) in
+  let errs = [ Sift.err [ "name" ] "A den needs a name"; Sift.err [ "owner" ] "missing" ] in
+  let body conn = match Conn.resp conn with Some r -> r.H.body | None -> "" in
+  let status conn = match Conn.resp conn with Some r -> r.H.status | None -> 0 in
+  (* a view (as a component: its slots are placed while it renders) showing only the name *)
+  let only_name f = Fur.h "form" [] [ Fur.comp ~cid:"only-name" (fun () () -> error f "name") ] in
+  let both f = Fur.h "form" [] [ error f "name"; error f "owner" ] in
+  let a = let c = post () in Handler.scope c (fun () -> again_html c errs only_name) in
+  let b = let c = post () in Handler.scope c (fun () -> again_html c errs both) in
+  status a = 422
+  && has (body a) {|role="alert"><li>owner: missing</li></ul>|}
+  && (not (has (body a) "<li>name: "))
+  && has (body a) "A den needs a name"
+  && not (has (body b) "form-errors")

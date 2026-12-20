@@ -870,10 +870,7 @@ let desugar_form_handler str =
             [%e html [%expr conn] [%expr view (Fennec.Fur.Form.ctx ~conn ~flash ~errors:[])]]];
         [%stri
           let post conn =
-            let rerender errs =
-              [%e html ~status:[ (Labelled "status", [%expr 422]) ] [%expr conn]
-                    [%expr view (Fennec.Fur.Form.ctx ~conn ~flash:None ~errors:errs)]]
-            in
+            let rerender errs = [%e pexp_apply ~loc [%expr Fennec.Fur.Form.again_html] (chrome @ [ (Nolabel, [%expr conn]); (Nolabel, [%expr errs]); (Nolabel, [%expr view]) ])] in
             match Fennec.Fur.Form.read codec conn with
             | Error errs -> rerender errs
             | Ok t -> (

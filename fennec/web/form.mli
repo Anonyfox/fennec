@@ -94,6 +94,21 @@ val value : ctx -> string -> string
 (** The inline validation error(s) for one field, by wire name (empty when it validated). *)
 val error : ctx -> string -> Fur.vnode
 
+(** The errors the current render placed no {!error} slot for — a field the page doesn't show, or the
+    form as a whole. Meaningful after the view rendered. *)
+val unshown : ctx -> Sift.error list
+
+(** The 422 re-render a form handler answers on [Again] / invalid input: the view over the errors, with
+    every error it had no slot for listed in a [role="alert"] list ([ul.errors.form-errors]) before it —
+    so a refusal is never silent. Generated for every [.mlx] form handler. *)
+val again_html :
+  ?styles:string ->
+  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  Conn.t ->
+  Sift.error list ->
+  (ctx -> Fur.vnode) ->
+  Conn.t
+
 (** What a form handler's [submit] returns — the framework renders it, so re-rendering HTML (error
     states, awaiting corrections) is first-class: re-show the form with errors ([Again] — input
     preserved; codec-invalid input auto-does this), [Redirect] (post-redirect-get), or an arbitrary
