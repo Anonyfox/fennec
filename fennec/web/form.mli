@@ -43,7 +43,9 @@ type source = Body | Query
     absent checkbox reads [false]; an absent non-bool field defers to the codec's
     required/optional/default rule; a coercion failure is a per-field error (its redundant "missing"
     decode error suppressed). [~inject] supplies server-controlled fields that OVERRIDE any
-    client-submitted value (mass-assignment safety); [~ignore] drops named keys from user input. *)
+    client-submitted value (mass-assignment safety); [~ignore] drops named keys from user input.
+    A form with no fields of its own — a file upload (read with [Paw.Conn.file]), a confirm button —
+    takes [Sift.unit] as its codec. *)
 val read :
   ?from:source ->
   ?inject:(string * string) list ->

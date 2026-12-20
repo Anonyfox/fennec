@@ -89,7 +89,9 @@ let parse_assoc (c : 'a Sift.t) (data : (string * string) list) : ('a, Sift.erro
       | Error es ->
           let es' = List.filter (fun (e : Sift.error) -> not (List.mem e.path !failed)) es in
           Error (List.rev !coerce_errs @ es'))
-  | _ -> Error [ Sift.err [] "form codec must be a record" ]
+  (* a form with no fields of its own — a file upload, a confirm button: [let codec = Sift.unit] *)
+  | Sift.V_unit -> Sift.decode c Bson.Null
+  | _ -> Error [ Sift.err [] "form codec must be a record (or Sift.unit, for a form with no fields)" ]
 
 (* where to read the submitted pairs from *)
 type source = Body | Query
@@ -189,6 +191,9 @@ let%test "read/parse_assoc: valid form coerces strings to typed values" =
   match parse_assoc signup_codec [ ("email", "a@b.com"); ("age", "30"); ("tags", "x"); ("tags", "y"); ("subscribe", "on") ] with
   | Ok s -> s.email = "a@b.com" && s.age = 30 && s.tags = [ "x"; "y" ] && s.subscribe = true
   | Error _ -> false
+
+let%test "read: Sift.unit is the codec of a form with no fields (an upload, a confirm button)" =
+  parse_assoc Sift.unit [] = Ok () && parse_assoc Sift.unit [ ("_csrf", "t"); ("action", "go") ] = Ok ()
 
 let%test "read: an absent checkbox reads as false; missing required reports by name" =
   (match parse_assoc signup_codec [ ("email", "a@b.com"); ("age", "30") ] with Ok s -> not s.subscribe && s.tags = [] | Error _ -> false)
