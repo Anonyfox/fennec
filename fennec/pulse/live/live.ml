@@ -61,10 +61,10 @@ let version_signal t name =
   Mutex.unlock t.vlock;
   s
 
-let find t name ?selector ?sort ?skip ?limit ?fields () : Bson.t array Fur.signal =
+let find t name ?selector ?sort ?skip ?limit ?fields () : Bson.t list Fur.signal =
   let v = version_signal t name in
-  let snap () = Merge_store.fetch t.store name ?selector ?sort ?skip ?limit ?fields () in
-  let result = Fur.signal [||] in
+  let snap () = Array.to_list (Merge_store.fetch t.store name ?selector ?sort ?skip ?limit ?fields ()) in
+  let result = Fur.signal [] in
   (* re-fetch whenever the collection version changes; the watch runs once now to populate, and is
      torn down on the enclosing component's cleanup *)
   let stop = Fur.watch (fun () -> ignore (Fur.get v); Fur.set result (snap ())) in
@@ -75,13 +75,13 @@ let find t name ?selector ?sort ?skip ?limit ?fields () : Bson.t array Fur.signa
    at the boundary with the skip policy — documents that no longer match the declared shape are
    skipped (foreign garbage, legacy docs), warned ONCE per doc id so dev sees it without the UI
    ever crashing on it. *)
-let find_c t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a array Fur.signal =
+let find_c t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a list Fur.signal =
   let name = Def.name def in
   let codec = Def.codec def in
   let selector = match Filter.all where with [] -> None | q -> Some (Filter.to_bson q) in
   let sort = Option.map Sort.to_bson sort in
   let v = version_signal t name in
-  (* single pass over the fetched array (was array→list→array, two extra allocations per recompute) *)
+  (* single pass over the fetched array, straight into the list a component renders *)
   let snap () =
     Merge_store.fetch t.store name ?selector ?sort ?skip ?limit ()
     |> Array.to_seq
@@ -92,9 +92,9 @@ let find_c t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a array Fur
                let key = name ^ ":" ^ (match Bson.get d "_id" with Some (Bson.String s) -> s | _ -> "?") in
                warn_once t key ("fennec/typed: skipping malformed doc " ^ key ^ " — " ^ Sift.errors_to_string es);
                None)
-    |> Array.of_seq
+    |> List.of_seq
   in
-  let result = Fur.signal [||] in
+  let result = Fur.signal [] in
   let stop = Fur.watch (fun () -> ignore (Fur.get v); Fur.set result (snap ())) in
   Fur.on_cleanup stop;
   result
@@ -118,7 +118,7 @@ let read_now t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a list =
 
 (* the PROJECTED typed live read: the projection's object type, decoded from the cache slice;
    malformed rows skipped + warned once (same policy as find_c). [name] is the collection. *)
-let find_p t (name : string) (p : 'o Projection.t) ?(where = []) ?sort ?skip ?limit () : 'o array Fur.signal =
+let find_p t (name : string) (p : 'o Projection.t) ?(where = []) ?sort ?skip ?limit () : 'o list Fur.signal =
   let selector = match Filter.all where with [] -> None | q -> Some (Filter.to_bson q) in
   let sort = Option.map Sort.to_bson sort in
   let v = version_signal t name in
@@ -133,9 +133,9 @@ let find_p t (name : string) (p : 'o Projection.t) ?(where = []) ?sort ?skip ?li
                warn_once t key
                  ("fennec/typed: skipping malformed projection " ^ key ^ " — " ^ Sift.errors_to_string es);
                None)
-    |> Array.of_seq
+    |> List.of_seq
   in
-  let result = Fur.signal [||] in
+  let result = Fur.signal [] in
   let stop = Fur.watch (fun () -> ignore (Fur.get v); Fur.set result (snap ())) in
   Fur.on_cleanup stop;
   result
@@ -154,11 +154,11 @@ let foreign_collections (pipeline : Bson.t list) : string list =
       | _ -> None)
     pipeline
 
-let aggregate t name (pipeline : Bson.t list) : Bson.t array Fur.signal =
+let aggregate t name (pipeline : Bson.t list) : Bson.t list Fur.signal =
   let primary = version_signal t name in
   let foreigns = List.map (version_signal t) (foreign_collections pipeline) in
-  let snap () = Merge_store.aggregate t.store name pipeline in
-  let result = Fur.signal [||] in
+  let snap () = Array.to_list (Merge_store.aggregate t.store name pipeline) in
+  let result = Fur.signal [] in
   (* recompute when the primary OR any referenced foreign ($lookup/$unionWith) collection changes *)
   let stop =
     Fur.watch (fun () ->

@@ -12,7 +12,7 @@
     {[ let live = Live.create () in
        (* the socket layer routes deltas into [Live.store live] (a Merge_store) *)
        let tasks = Live.find_c live Task.collection ~sort:[%sort title asc] () in
-       (* [tasks : Task.t array Fur.signal] — recomputes as the collection changes *) ]} *)
+       (* [tasks : Task.t list Fur.signal] — recomputes as the collection changes *) ]} *)
 
 (** A reactive client cache: a merge store plus the per-collection Fur signals that drive
     {!find} and {!aggregate}. *)
@@ -34,7 +34,7 @@ val set_scheduler : ((unit -> unit) -> unit) -> unit
     decoded at the boundary with the skip policy (malformed docs skipped, warned once per id; the
     UI never crashes on foreign garbage). [~where] is a clause list read as AND. *)
 val find_c :
-  t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a array Fur.signal
+  t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list Fur.signal
 
 (** The typed read ONCE, not reactive: the matching documents as the cache holds them right now — a
     method's optimistic slot sees its own predicted writes. Backs a model's one-shot client reads
@@ -45,7 +45,7 @@ val read_now :
 (** The PROJECTED typed live read — the projection's inferred object type, decoded from the cache
     slice (malformed rows skipped, warned once). [name] is the collection (use [Def.name def]). *)
 val find_p :
-  t -> string -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o array Fur.signal
+  t -> string -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 
 (** [find t name ?selector ?sort ?skip ?limit ?fields ()] is a Fur signal of the matching documents
     that recomputes whenever collection [name] changes. Read it with {!Fur.get} inside a component;
@@ -66,7 +66,7 @@ val find :
   ?limit:int ->
   ?fields:Bson.t ->
   unit ->
-  Bson.t array Fur.signal
+  Bson.t list Fur.signal
 [@@deprecated
   "Use the typed find_c/find_p with the [%q] selector DSL + Filter/Sort (Filter.raw is the \
    sanctioned escape). The raw Bson.t selector bypasses field-name/type checking and returns untyped \
@@ -78,4 +78,4 @@ val find :
     asymmetry with the server: the client joins over the {e subscribed subset} of a foreign collection
     (what's in the local cache), whereas the server joins over the full collection — so a client-side
     join sees only the foreign documents the client has also subscribed to. *)
-val aggregate : t -> string -> Bson.t list -> Bson.t array Fur.signal
+val aggregate : t -> string -> Bson.t list -> Bson.t list Fur.signal

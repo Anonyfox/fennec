@@ -14,7 +14,7 @@ let make () =
   let all_for = signal "" in
   let view = memo (fun () -> View.current ()) in
   let role = who.role and owners = who.owners in
-  let window = memo (fun () -> View.window !view (View.Dens.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) !view (Array.to_list !dens))) in
+  let window = memo (fun () -> View.window !view (View.Dens.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) !view (!dens))) in
   let columns =
     Data_table.
       [ col "name" "Den" (fun (d : Den.t) -> <a class="open" href=("/dens/" ^ d.id)>{text d.name}</a>);

@@ -40,7 +40,7 @@ let make () =
   let clock = signal (Fur.now ()) in
   let () = every 60. (fun () -> clock := Fur.now ()) in
   let complaint : string option signal signal = signal (signal None) in
-  let shown = memo (fun () -> View.Deals.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) { !view with stage = "" } (Array.to_list !deals)) in
+  let shown = memo (fun () -> View.Deals.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) { !view with stage = "" } (!deals)) in
   let move id stage =
     let r = Pulse.call Move_deal.move_deal (id, Deal.stage_slug stage) in
     complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None)

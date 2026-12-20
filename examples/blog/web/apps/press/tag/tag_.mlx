@@ -7,7 +7,7 @@ let view =
   (* [tags] is an array field; rather than an array-membership selector, take the live published set and
      filter by tag in OCaml — the reactive signal keeps it live all the same. *)
   let posts = find ~where:[%q draft = false] ~sort:[%sort published_at desc] () in
-  let items = List.filter (fun (a : Article.t) -> List.mem tag a.tags) (Array.to_list !posts) in
+  let items = List.filter (fun (a : Article.t) -> List.mem tag a.tags) (!posts) in
   <main class="wrap">
     <h1 class="listing-title">{"#" ^ tag}</h1>
     {match items with

@@ -5,7 +5,7 @@ open Article
 
 let view =
   let matches = find ~where:[%q slug = slug] () in
-  match Array.to_list !matches with
+  match !matches with
   | (a : Article.t) :: _ ->
     let () = Head.title (a.title ^ " — The Burrow Post") in
     let () = Head.description (Markdown.excerpt ~words:30 a.body) in

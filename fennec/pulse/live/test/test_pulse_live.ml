@@ -13,6 +13,8 @@ module Live = Fennec_pulse_live.Live
 module B = Bson
 
 let one = function [| doc |] -> Some doc | _ -> None
+(* the same, over a live read (a list) *)
+let only = function [ doc ] -> Some doc | _ -> None
 
 (* ── merge store ── *)
 let%test "added then fetch finds the merged doc" =
@@ -57,11 +59,11 @@ let%test "changed updates a field; sub_stopped drops the subscription's docs" =
 let%test "Live.find signal recomputes reactively as the store changes" =
   let lv = Live.create () in
   let result = Live.find lv "items" () in
-  let empty = Array.length (Fur.peek result) = 0 in
+  let empty = List.length (Fur.peek result) = 0 in
   MS.added (Live.store lv) ~sub:"a" ~collection:"items" ~id:"1" ~fields:[ ("n", B.int 1) ];
-  let one_doc = match one (Fur.peek result) with Some d -> B.get d "n" = Some (B.Int 1) | None -> false in
+  let one_doc = match Fur.peek result with [ d ] -> B.get d "n" = Some (B.Int 1) | _ -> false in
   MS.added (Live.store lv) ~sub:"a" ~collection:"items" ~id:"2" ~fields:[ ("n", B.int 2) ];
-  empty && one_doc && Array.length (Fur.peek result) = 2
+  empty && one_doc && List.length (Fur.peek result) = 2
 
 (* ── wire→cache routing (DDP delta → merge store), including the ordered deltas ── *)
 module WR = Fennec_pulse_live.Wire_route
@@ -134,9 +136,9 @@ let%test "client aggregate: $lookup joins across the client's collections" =
 let%test "Live.aggregate recomputes reactively as the primary collection changes" =
   let lv = Live.create () in
   let r = Live.aggregate lv "nums" [ B.doc [ ("$match", B.doc []) ] ] in
-  let before = Array.length (Fur.peek r) in
+  let before = List.length (Fur.peek r) in
   MS.added (Live.store lv) ~sub:"a" ~collection:"nums" ~id:"1" ~fields:[ ("v", B.int 1) ];
-  before = 0 && Array.length (Fur.peek r) = 1
+  before = 0 && List.length (Fur.peek r) = 1
 
 (* ── seed↔live quiescence: SSR-seeded docs the live snapshot doesn't re-confirm are dropped ── *)
 let%test "quiesce: a seeded doc the live snapshot doesn't re-confirm is dropped on ready" =
@@ -287,7 +289,7 @@ let%test "scheduler: a 5-delta burst is ONE coalesced recompute under a batched 
   let during = !recomputes = 0 (* nothing recomputed yet: all five deltas pended one thunk *) in
   let batched = List.length !queue = 1 in
   List.iter (fun k -> k ()) !queue;
-  let after = !recomputes >= 1 && Array.length (Fur.get sig_) = 5 in
+  let after = !recomputes >= 1 && List.length (Fur.get sig_) = 5 in
   stop ();
   Fennec_pulse_live.Live.set_scheduler (fun k -> k ());
   during && batched && after
@@ -351,9 +353,9 @@ let%test "find_c: typed live signal decodes the cache, skips foreign garbage, re
   let r = Live.find_c lv item_def () in
   MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"1" ~fields:[ ("label", B.str "Alpha") ];
   MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"junk" ~fields:[ ("label", B.int 9) ];
-  (match Fur.peek r with [| { id = "1"; label = "Alpha" } |] -> true | _ -> false)
+  (match Fur.peek r with [ { id = "1"; label = "Alpha" } ] -> true | _ -> false)
   && (MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"2" ~fields:[ ("label", B.str "Beta") ];
-      Array.length (Fur.peek r) = 2)
+      List.length (Fur.peek r) = 2)
 
 (* the TYPED path is the replacement for the deprecated raw [Live.find]: [find_c ~where:[…]] takes a
    typed Filter.t clause list and STILL returns the typed [item array]. And [Filter.raw bson] — the
@@ -369,7 +371,7 @@ let%test "find_c ~where: the typed Filter clause filters AND keeps the typed res
   MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"2" ~fields:[ ("label", B.str "Beta") ];
   let only_beta = Live.find_c lv item_def ~where:[ Filter.eq item_label "Beta" ] () in
   (* the result is [item array] (typed records), filtered to the one matching doc *)
-  match Fur.peek only_beta with [| { id = "2"; label = "Beta" } |] -> true | _ -> false
+  match Fur.peek only_beta with [ { id = "2"; label = "Beta" } ] -> true | _ -> false
 
 let%test "find_c ~where:[Filter.raw …]: the sanctioned escape keeps the result typed" =
   let lv = Live.create () in
@@ -378,7 +380,7 @@ let%test "find_c ~where:[Filter.raw …]: the sanctioned escape keeps the result
   (* a hand-built Bson selector wrapped by Filter.raw — the blessed escape, threaded through find_c *)
   let raw = Filter.raw (B.doc [ ("label", B.str "Alpha") ]) in
   let r = Live.find_c lv item_def ~where:[ raw ] () in
-  match Fur.peek r with [| { id = "1"; label = "Alpha" } |] -> true | _ -> false
+  match Fur.peek r with [ { id = "1"; label = "Alpha" } ] -> true | _ -> false
 
 let%test "Sim.insert_t: validates with the server's checks; valid values mint the seeded id" =
   let s = MS.create () in
@@ -389,7 +391,7 @@ let%test "Sim.insert_t: validates with the server's checks; valid values mint th
   && (let id = Fennec_pulse_live.Sim.insert_t w item_def { id = ""; label = "Good" } in
       let predicted = Query.Id.random_id ~rng:(Method.Seed.stream ~seed:"sd" ~scope:"items_t") () in
       id = predicted
-      && match Fur.peek (Live.find_c (Live.create ()) item_def ()) with [||] -> true | _ -> false)
+      && match Fur.peek (Live.find_c (Live.create ()) item_def ()) with [] -> true | _ -> false)
 
 let%test "Sim.save_t: a doc the cache holds is updated; one it doesn't is predicted as an insert under its id" =
   let lv = Live.create () in
@@ -522,11 +524,11 @@ let%test "Live.aggregate recomputes when a FOREIGN $lookup collection changes (n
       [ B.doc [ ("$lookup", B.doc [ ("from", B.str "customers"); ("localField", B.str "cust");
                                     ("foreignField", B.str "_id"); ("as", B.str "c") ]) ] ]
   in
-  let before = match one (Fur.peek r) with Some row -> B.get row "c" = Some (B.Array []) | None -> false in
+  let before = match only (Fur.peek r) with Some row -> B.get row "c" = Some (B.Array []) | None -> false in
   (* a change to the FOREIGN collection must retrigger the join *)
   MS.added (Live.store lv) ~sub:"a" ~collection:"customers" ~id:"c1" ~fields:[ ("name", B.str "Ada") ];
   let after =
-    match one (Fur.peek r) with
+    match only (Fur.peek r) with
     | Some row -> ( match B.get row "c" with Some (B.Array [ cust ]) -> B.get cust "name" = Some (B.String "Ada") | _ -> false)
     | None -> false
   in

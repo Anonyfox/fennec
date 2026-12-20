@@ -23,9 +23,9 @@ let make ~(pack : string) () =
   let me = Accounts.current_user_id () in
   let name = signal "" in
   let oops = signal "" in
-  let role () = Option.map (fun (m : Mate.t) -> m.role) (Array.find_opt (fun (m : Mate.t) -> Some m.user = !me) !mates) in
+  let role () = Option.map (fun (m : Mate.t) -> m.role) (List.find_opt (fun (m : Mate.t) -> Some m.user = !me) !mates) in
   let gate () =
-    match !packs with [| x |] -> (match Plan.can_add_board x ~boards:(Array.length !boards) with Ok () -> None | Error why -> Some why) | _ -> None
+    match !packs with [ x ] -> (match Plan.can_add_board x ~boards:(List.length !boards) with Ok () -> None | Error why -> Some why) | _ -> None
   in
   let open_board () =
     let n = String.trim !name in
@@ -44,7 +44,7 @@ let make ~(pack : string) () =
   <main class="boards-home">
     <h1>"Boards"</h1>
     <div class="grid">
-      {each (Array.to_list !boards) (fun (x : Board.t) -> <a class="tile" href=("/p/" ^ pack ^ "/b/" ^ x.id) data_board_link=(x.id)>{text x.name}</a>)}
+      {each (!boards) (fun (x : Board.t) -> <a class="tile" href=("/p/" ^ pack ^ "/b/" ^ x.id) data_board_link=(x.id)>{text x.name}</a>)}
     </div>
     {match role () with
      | Some r when Mate.builds r -> (

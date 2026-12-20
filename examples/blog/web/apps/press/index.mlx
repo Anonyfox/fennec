@@ -9,4 +9,4 @@ let () = Head.description "A desert magazine: dispatches from the dunes, burrow 
 
 let view =
   let posts = find ~where:[%q draft = false] ~sort:[%sort published_at desc] ~limit:(page_size + 1) () in
-  <main class="wrap"><Feed page=1 items=(Array.to_list !posts) /></main>
+  <main class="wrap"><Feed page=1 items=(!posts) /></main>

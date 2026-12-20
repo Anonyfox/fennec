@@ -8,7 +8,7 @@ open Article
 let () = Head.title "Articles · Desk"
 
 let view =
-  let all = Array.to_list !(find ~sort:[%sort published_at desc] ()) in
+  let all = !(find ~sort:[%sort published_at desc] ()) in
   let drafts, live = List.partition (fun (a : Article.t) -> a.draft) all in
   <main class="desk-wrap">
     <div class="desk-head">

@@ -3,7 +3,7 @@
 open Article
 
 let view =
-  match Array.to_list !(find ~where:[%q slug = slug] ()) with
+  match !(find ~where:[%q slug = slug] ()) with
   | (a : Article.t) :: _ ->
     let () = Head.title ("Editing: " ^ a.title) in
     <main class="desk-wrap">

@@ -295,9 +295,9 @@ let live_back_user t =
   let (_ : unit -> unit) =
     Fur.watch (fun () ->
         match Fur.get live with
-        | [||] -> () (* loading / logged out / no DDP — do not clobber what the verbs set *)
-        | docs -> (
-          match decode_user docs.(0) with
+        | [] -> () (* loading / logged out / no DDP — do not clobber what the verbs set *)
+        | doc :: _ -> (
+          match decode_user doc with
           | Ok user ->
             Fur.set t.user_sig (Some user);
             Fur.set t.user_id_sig (Some user.id)

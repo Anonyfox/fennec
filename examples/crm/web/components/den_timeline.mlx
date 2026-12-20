@@ -47,7 +47,7 @@ let make ~(den : string) ~(writes : bool) () =
         </div>
       </div>}
     <ol>
-      {each (Array.to_list !entries) (fun (e : Entry.t) ->
+      {each (!entries) (fun (e : Entry.t) ->
          <li key=(e.id) class=(Entry.kind_slug e.kind) data_entry=(Entry.kind_slug e.kind)>
            <span class="dot" aria_hidden="true">{text (glyph e.kind)}</span>
            <div class="body">

@@ -10,4 +10,4 @@ let view =
     find ~where:[%q draft = false] ~sort:[%sort published_at desc]
       ~skip:((page_num - 1) * page_size) ~limit:(page_size + 1) ()
   in
-  <main class="wrap"><Feed page=page_num items=(Array.to_list !posts) /></main>
+  <main class="wrap"><Feed page=page_num items=(!posts) /></main>

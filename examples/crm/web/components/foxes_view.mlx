@@ -13,11 +13,11 @@ let make () =
   let view = memo (fun () -> View.current ()) in
   let den_of = memo (fun () ->
     let by_id = Hashtbl.create 64 in
-    Array.iter (fun (d : Den.t) -> Hashtbl.replace by_id d.id d) !dens;
+    List.iter (fun (d : Den.t) -> Hashtbl.replace by_id d.id d) !dens;
     Hashtbl.find_opt by_id) in
   let window =
     memo (fun () ->
-        View.window !view (View.Foxes.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) ~den_of:!den_of !view (Array.to_list !foxes)))
+        View.window !view (View.Foxes.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) ~den_of:!den_of !view (!foxes)))
   in
   let on (f : Fox.t) pick = match !den_of f.den with Some d -> pick d | None -> "" in
   let columns =

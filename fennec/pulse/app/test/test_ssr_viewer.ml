@@ -40,7 +40,7 @@ let () =
   let who () =
     ignore (Ddp_client.subscribe (Ddp_client.default ()) ~name:"__currentUser" ());
     ( Fur.peek (Client.current_user_id ()),
-      Array.to_list (Fur.peek ((Ddp_client.find [@alert "-deprecated"]) (Ddp_client.default ()) "accounts_users" ()))
+      (Fur.peek ((Ddp_client.find [@alert "-deprecated"]) (Ddp_client.default ()) "accounts_users" ()))
       |> List.filter_map (fun d -> Bson.get_string d "_id") )
   in
   let ada_conn = conn (Some ada_token) and bob_conn = conn (Some bob_token) and anon = conn None in

@@ -50,9 +50,9 @@ module Collection (M : sig
   type doc
   val collection : doc Def.t
 end) : sig
-  val find : ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> M.doc array Fur.signal
+  val find : ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> M.doc list Fur.signal
   val project :
-    'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o array Fur.signal
+    'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 end
 
 (** {2 Declaring a method + reading its caller — the [web/methods/] side}

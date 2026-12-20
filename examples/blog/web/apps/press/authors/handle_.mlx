@@ -18,7 +18,7 @@ let view =
       <h1 class="listing-title">{author.name}</h1>
       <p class="author-bio">{author.bio}</p>
       <h2 class="author-sub">Dispatches</h2>
-      {match Array.to_list !posts with
+      {match !posts with
        | [] -> <p class="feed-empty">No published dispatches yet.</p>
        | items -> <>{each items (fun (a : Article.t) -> <Article_card key=a.slug article=a />)}</>}
     </main>

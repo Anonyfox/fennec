@@ -22,12 +22,12 @@ let make ~(pack : string) () =
   let packs = Pack.find ~sort:Pack.([%sort name asc]) () in
   let mates = Mate.find ~where:Mate.([%q pack = pack]) () in
   let me = Accounts.current_user_id () in
-  let alpha () = Array.exists (fun (m : Mate.t) -> Some m.user = !me && m.role = Alpha) !mates in
-  let this () = Array.find_opt (fun (x : Pack.t) -> x.id = pack) !packs in
+  let alpha () = List.exists (fun (m : Mate.t) -> Some m.user = !me && m.role = Alpha) !mates in
+  let this () = List.find_opt (fun (x : Pack.t) -> x.id = pack) !packs in
   <header class="topbar">
     <a class="brand" href=("/p/" ^ pack)><span class="mark"></span>"Packboard"</a>
     <select title="Switch pack" data_switcher="" onChange=(match target_value () with "+new" -> navigate "/new" | id -> navigate ("/p/" ^ id))>
-      {each (Array.to_list !packs) (fun (x : Pack.t) -> <option value=(x.id) selected=(x.id = pack)>{text x.name}</option>)}
+      {each (!packs) (fun (x : Pack.t) -> <option value=(x.id) selected=(x.id = pack)>{text x.name}</option>)}
       <option value="+new">"+ New pack"</option>
     </select>
     {match this () with Some { plan = Pro; _ } -> <span class="plan">"Pro"</span> | _ -> <></>}

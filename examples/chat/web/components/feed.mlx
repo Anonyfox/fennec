@@ -30,9 +30,9 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
     on_cleanup
       (watch (fun () ->
            match !msgs with
-           | [||] -> ()
-           | a ->
-             let top = a.(0).Message.id in
+           | [] -> ()
+           | m :: _ ->
+             let top = m.Message.id in
              if newest.contents <> "" && top <> newest.contents && peek away then update unseen succ;
              newest.contents <- top))
   in
@@ -44,7 +44,7 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
   let jump () = Browser.scroll_to ".feed" 0.; unseen := 0 in
   <div class="feed-wrap">
   <ol class="feed" onScroll=(scrolled ())>
-    {each (Array.to_list !msgs) (fun (m : Message.t) ->
+    {each (!msgs) (fun (m : Message.t) ->
        let author = if m.author = "" then me else m.author in
        <li key=(m.id) class=(if m.author = "" then "msg pending" else "msg")>
          <Avatar name=(author) />
@@ -53,8 +53,8 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
            <p class="body">{m.body}</p>
          </div>
        </li>)}
-    {if !ready && Array.length !msgs = 0 then <li class="empty">"No howls yet — say hi."</li> else text ""}
-    {if Array.length !msgs >= limit then <button class="older" onClick=(more ())>"older messages"</button> else text ""}
+    {if !ready && List.length !msgs = 0 then <li class="empty">"No howls yet — say hi."</li> else text ""}
+    {if List.length !msgs >= limit then <button class="older" onClick=(more ())>"older messages"</button> else text ""}
   </ol>
   {match !unseen with
    | 0 -> text ""

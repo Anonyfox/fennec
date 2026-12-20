@@ -28,7 +28,7 @@ let make ~(room : string) ~(me : string) () =
     on_cleanup
       (watch (fun () ->
            match !this_room with
-           | [| rm |] when rm.Room.last_at > marked.contents ->
+           | [ rm ] when rm.Room.last_at > marked.contents ->
              marked.contents <- rm.Room.last_at;
              ignore (Pulse.call Mark_read.mark_read (room, rm.Room.last_at))
            | _ -> ()))
@@ -60,14 +60,14 @@ let make ~(room : string) ~(me : string) () =
       {match !status with `Connected -> text "" | _ -> <span class="status">"reconnecting…"</span>}
       <div class="here">
         {(* a missed heartbeat (> 20 s) greys the fox out before the sweep removes the row *)
-         each (Array.to_list !here) (fun (p : Presence.t) ->
+         each (!here) (fun (p : Presence.t) ->
            <span class=(if !clock -. p.seen > 20. then "away" else "")><Avatar name=(p.user) /></span>)}
       </div>
     </header>
     {let n = !limit in <Feed key=(string_of_int n) room=(room) limit=(n) me=(me) more=(fun () -> limit := n + 50) />}
     <div class="typing">
       {let now = !clock in
-       match List.filter (fun (p : Presence.t) -> p.user <> me && p.typing_until > now) (Array.to_list !here) with
+       match List.filter (fun (p : Presence.t) -> p.user <> me && p.typing_until > now) (!here) with
        | [] -> text ""
        | [ p ] -> text (p.user ^ " is typing…")
        | ps -> text (String.concat ", " (List.map (fun (p : Presence.t) -> p.user) ps) ^ " are typing…")}

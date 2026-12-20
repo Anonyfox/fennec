@@ -42,8 +42,8 @@ let make ~(pack : string) ~(board : string) () =
   (* the newest call's refusal, if any — a signal of the call's own result, read in render *)
   let complaint : string option signal signal = signal (signal None) in
   let report r = complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None) in
-  let builds () = Array.exists (fun (m : Mate.t) -> Some m.user = !me && Mate.builds m.role) !mates in
-  let handle_of uid = match Array.find_opt (fun (m : Mate.t) -> m.user = uid) !mates with Some m -> m.handle | None -> "someone" in
+  let builds () = List.exists (fun (m : Mate.t) -> Some m.user = !me && Mate.builds m.role) !mates in
+  let handle_of uid = match List.find_opt (fun (m : Mate.t) -> m.user = uid) !mates with Some m -> m.handle | None -> "someone" in
   let beat () = ignore (Pulse.call Heartbeat.heartbeat (pack, board)) in
   let () = on_mount beat in
   let () = every 15. beat in
@@ -58,17 +58,17 @@ let make ~(pack : string) ~(board : string) () =
   <section class="board" data_board=(board)>
     <div class="main">
       <div class="head">
-        <h1>{text (match !this with [| x |] -> x.name | _ -> "")}</h1>
+        <h1>{text (match !this with [ x ] -> x.name | _ -> "")}</h1>
         {match !status with `Connected -> <></> | _ -> <span class="offline">"reconnecting…"</span>}
         <div class="here" data_here="">
           {let now = !clock in
-           let live = List.filter (fun (x : Presence.t) -> now -. x.seen < 40.) (Array.to_list !here) in
+           let live = List.filter (fun (x : Presence.t) -> now -. x.seen < 40.) (!here) in
            <span>{each live (fun (x : Presence.t) -> <Avatar small=true name=(x.handle) />)}</span>}
         </div>
       </div>
       {match !(!complaint) with Some why -> <p class="oops" role="alert" data_oops="">{text why}</p> | None -> <></>}
       <div class="lanes">
-        {let cols = Array.to_list !columns and all = Array.to_list !cards and today = Fur.Time.date !clock and builds = builds () in
+        {let cols = !columns and all = !cards and today = Fur.Time.date !clock and builds = builds () in
          let id_at i = match List.nth_opt cols i with Some (c : Column.t) -> c.id | None -> "" in
          each (List.mapi (fun i c -> (i, c)) cols) (fun (i, (col : Column.t)) ->
            <Lane key=(col.id) column=(col) cards=(List.filter (fun (c : Card.t) -> c.column = col.id) all)
@@ -82,17 +82,17 @@ let make ~(pack : string) ~(board : string) () =
       </div>
     </div>
     <div class="side">
-      {match Array.find_opt (fun (c : Card.t) -> c.id = !opened) !cards with
+      {match List.find_opt (fun (c : Card.t) -> c.id = !opened) !cards with
        | None -> <></>
        | Some c ->
-         <Card_editor key=(c.id) card=(c) mates=(Array.to_list !mates) builds=(builds ())
+         <Card_editor key=(c.id) card=(c) mates=(!mates) builds=(builds ())
            on_save=(fun title notes assignee due -> report (Pulse.call Edit_card.edit_card { Card_edit.card = c.id; title; notes; assignee; due }))
            on_remove=(fun () -> opened := ""; report (Pulse.call Remove_card.remove_card c.id))
            on_close=(fun () -> opened := "") />}
       <section class="feed" data_feed="">
         <h2>"Lately"</h2>
         <ol>
-          {each (Array.to_list !feed) (fun (a : Activity.t) -> <li><b>{text a.who}</b> {text a.what}</li>)}
+          {each (!feed) (fun (a : Activity.t) -> <li><b>{text a.who}</b> {text a.what}</li>)}
         </ol>
       </section>
     </div>

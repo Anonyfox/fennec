@@ -99,14 +99,14 @@ val call_m : t -> ('a, 'r) Method.t -> 'a -> ('r, string * string) result option
     garbage); [~where] is a typed clause list read as AND. The component-facing read of the typed
     collection layer. *)
 val find_c :
-  t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a array Fur.signal
+  t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list Fur.signal
 
 (** The PROJECTED typed live query: [find_p client Task.collection [%fields title; body] ()] yields
     [< title : string; body : string > array] — Meteor's [{ fields: {…} }], type-checked. The
     projected object exposes ONLY the chosen fields (a projected-away field is a compile error, not
     [undefined]); the server ships only those fields too. *)
 val find_p :
-  t -> 'a Def.t -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o array Fur.signal
+  t -> 'a Def.t -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 
 (** The ambient page connection — the per-model {!Collection} views read through it so day-to-day code
     threads no [client]. Opened on first use at the default path (Meteor's client connects to its own
@@ -129,9 +129,9 @@ module Collection (M : sig
   val collection : doc Def.t
 end) : sig
   val find :
-    ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> M.doc array Fur.signal
+    ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> M.doc list Fur.signal
   val project :
-    'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o array Fur.signal
+    'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 end
 
 (** [find t name ?selector ?sort ?skip ?limit ?fields ()] is a Fur signal of the matching documents
@@ -152,7 +152,7 @@ val find :
   ?limit:int ->
   ?fields:Bson.t ->
   unit ->
-  Bson.t array Fur.signal
+  Bson.t list Fur.signal
 [@@deprecated
   "Use the typed find_c/find_p (or Collection.find/project) with the [%q] selector DSL + \
    Filter/Sort/Projection (Filter.raw is the sanctioned escape). The raw Bson.t selector bypasses \
@@ -162,4 +162,4 @@ val find :
     recomputing as the server pushes changes; [$lookup] / [$unionWith] join across the client's other
     subscribed collections (the local cache is a real multi-collection store). Read it with
     {!Fur.get} inside a component. *)
-val aggregate : t -> string -> Bson.t list -> Bson.t array Fur.signal
+val aggregate : t -> string -> Bson.t list -> Bson.t list Fur.signal

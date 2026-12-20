@@ -16,12 +16,12 @@ let watch () : t =
   let staff = Staff.find ~sort:Staff.([%sort handle asc]) () in
   let me = Accounts.current_user_id () in
   let uid () = Option.value !me ~default:"" in
-  let mine () = Array.find_opt (fun (s : Staff.t) -> s.id = uid ()) !staff in
+  let mine () = List.find_opt (fun (s : Staff.t) -> s.id = uid ()) !staff in
   { uid;
     role = (fun () -> Option.map (fun (s : Staff.t) -> s.role) (mine ()));
     handle = (fun () -> match mine () with Some s -> s.handle | None -> "");
-    staff = (fun () -> Array.to_list !staff);
-    owners = (fun () -> List.filter (fun (s : Staff.t) -> Staff.owns s.role) (Array.to_list !staff)) }
+    staff = (fun () -> !staff);
+    owners = (fun () -> List.filter (fun (s : Staff.t) -> Staff.owns s.role) (!staff)) }
 
 (* may this person change a den (and its deals, people, notes)? a manager any, a rep their own *)
 let writes (v : t) ~owner = match v.role () with Some Manager -> true | Some Rep -> owner = v.uid () | _ -> false

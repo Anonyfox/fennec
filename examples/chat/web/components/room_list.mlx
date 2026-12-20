@@ -24,7 +24,7 @@ let make ~(me : string) () =
   (* unread: the room has a message newer than my stamp for it (the open room marks itself read) *)
   let unread (r : Room.t) =
     r.last_at > 0. && r.name <> !Current.room
-    && not (Array.exists (fun (rd : Read.t) -> rd.room = r.name && rd.at >= r.last_at) !reads)
+    && not (List.exists (fun (rd : Read.t) -> rd.room = r.name && rd.at >= r.last_at) !reads)
   in
   let draft = signal "" in
   let create () =
@@ -38,7 +38,7 @@ let make ~(me : string) () =
   <nav class="rooms">
     <h2>"Dens"</h2>
     <ul>
-      {each (Array.to_list !rooms) (fun (r : Room.t) ->
+      {each (!rooms) (fun (r : Room.t) ->
          let cls = if !Current.room = r.name then "room on" else if unread r then "room unread" else "room" in
          <li><button class=(cls) data-room=(r.name) onClick=(Current.room := r.name)>
            {text ("# " ^ r.name)}

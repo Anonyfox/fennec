@@ -43,7 +43,7 @@ let make () =
   let clock = signal (Fur.now ()) in
   let () = every 60. (fun () -> clock := Fur.now ()) in
   let mine () =
-    List.filter (fun (d : Deal.t) -> who.role () <> Some Rep || d.owner = who.uid ()) (Array.to_list !deals)
+    List.filter (fun (d : Deal.t) -> who.role () <> Some Rep || d.owner = who.uid ()) (!deals)
   in
   let open_ () = List.filter (fun (d : Deal.t) -> Deal.is_open d.stage) (mine ()) in
   let quiet () =
@@ -58,7 +58,7 @@ let make () =
     </div>
     <div class="panels">
       <div class="panel"><h2>"Pipeline by stage"</h2><Svg_bars title="Pipeline by stage" bars=(pipeline (mine ())) /></div>
-      <div class="panel"><h2>"This week"</h2><Svg_bars title="Activity this week" bars=(week ~now:!clock (Array.to_list !entries)) /></div>
+      <div class="panel"><h2>"This week"</h2><Svg_bars title="Activity this week" bars=(week ~now:!clock (!entries)) /></div>
       <div class="panel">
         <h2>"Gone quiet"</h2>
         {match quiet () with

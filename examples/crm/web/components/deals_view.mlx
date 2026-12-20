@@ -7,7 +7,7 @@ let make () =
   let selected = signal [] in
   let view = memo (fun () -> View.current ()) in
   let role = who.role and owners = who.owners in
-  let window = memo (fun () -> View.window !view (View.Deals.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) !view (Array.to_list !deals))) in
+  let window = memo (fun () -> View.window !view (View.Deals.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) !view (!deals))) in
   (* "how long quiet" ticks on its own: a page left open overnight still says the truth *)
   let clock = signal (Fur.now ()) in
   let () = every 60. (fun () -> clock := Fur.now ()) in
