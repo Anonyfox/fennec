@@ -50,3 +50,12 @@ val linked_evidence : snapshot -> string -> evidence list
 (** [test_intent terms] — is the task about testing ("write a browser test", "assert …")? Test windows
     seed only such a task. *)
 val test_intent : string list -> bool
+
+(** [proves_own ~testing ev item] — for a testing task ([~testing]), does [ev] sit in [item]'s own
+    library, showing it as the SUBJECT under test rather than a tool for writing tests? Such a window
+    earns [item] no rank there. *)
+val proves_own : testing:bool -> Discover_model.evidence -> Discover_model.public_item -> bool
+
+(** [ranked_kind ev] — the kind [ev] RANKS as: an inline test ranks as the example it also is; only a
+    test file ranks as a test. *)
+val ranked_kind : Discover_model.evidence -> Discover_model.evidence_kind

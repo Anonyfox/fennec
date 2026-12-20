@@ -355,6 +355,10 @@ let doc_score terms doc =
   in
   lexical
 
+(* an inline test is a test AND its library's worked example: it ranks as the example it also is — only
+   a test FILE ranks as a test. (Which windows seed a testing task is decided by [kind] itself.) *)
+let ranked_kind (ev : evidence) = if ev.kind = Test && not (Snapshot_gen.is_test_path ev.source.path) then Example else ev.kind
+
 let source_kind_boost = function
   | Test -> 1.4
   | Example -> 1.2
@@ -490,7 +494,7 @@ let evidence_channel_uncached (snapshot : snapshot) terms : evidence_result list
          let d = evidence_doc ev in
          let cov = coverage terms d.words "" in
          let source_cov = path_coverage terms ev.source.path in
-         let score = (doc_score terms d +. source_kind_boost ev.kind +. evidence_kind_match terms ev.kind +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
+         let score = (doc_score terms d +. source_kind_boost (ranked_kind ev) +. evidence_kind_match terms (ranked_kind ev) +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
          ({ ev; score; coverage = cov } : evidence_result))
   |> List.filter (fun (r : evidence_result) ->
          let source_cov = path_coverage terms r.ev.source.path in
@@ -535,6 +539,13 @@ let test_intent terms = Normalize.has_any terms [ "test"; "assert"; "assertion";
 
 let rrf ?(k = 60.0) rank = 1.0 /. (k +. float_of_int rank)
 
+(* for a TESTING task, a window in the library an API lives in shows that API as its subject — its own
+   inline tests, its plumbing — not as a tool for writing tests: Fur's test of [Browser.focus] says
+   nothing about how to press a key in a browser test. (For a building task the same window is the
+   library's worked example, and counts.) *)
+let proves_own ~testing (ev : evidence) (i : public_item) =
+  testing && Filename.dirname i.source.path = Filename.dirname ev.source.path
+
 (* an advisory sentence ("for X use Y instead") applies to a task that matches it *)
 let advises terms (source : public_item) (target : public_item) sentence =
   source.id <> target.id && (coverage terms (words sentence) sentence >= 0.34 || token_hits terms sentence >= 2)
@@ -553,6 +564,7 @@ let apis snapshot terms =
   let direct = direct_api_channel rt terms in
   let evs = evidence_channel snapshot terms |> take 80 in
   let advisory = rt.advisory in
+  let testing = test_intent terms in
   let evidence_owners =
     evs |> take 20 |> List.concat_map (fun (r : evidence_result) -> source_owner_prefixes rt r.ev) |> uniq_by Fun.id
   in
@@ -586,6 +598,7 @@ let apis snapshot terms =
       let propagate weight api_id =
           match find_item rt api_id with
           | None -> ()
+          | Some item when proves_own ~testing r.ev item -> ()
           | Some item ->
             let old_score, old_cov =
               match Hashtbl.find_opt by_api api_id with
@@ -664,7 +677,7 @@ let evidence snapshot terms api_results =
     let d = evidence_doc ev in
     let cov = coverage terms d.words "" in
     let source_cov = path_coverage terms ev.source.path in
-    let score = (doc_score terms d +. source_kind_boost ev.kind +. evidence_kind_match terms ev.kind +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
+    let score = (doc_score terms d +. source_kind_boost (ranked_kind ev) +. evidence_kind_match terms (ranked_kind ev) +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
     ({ ev; score; coverage = cov } : evidence_result)
   in
   let graph_evidence =

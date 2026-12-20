@@ -259,7 +259,7 @@ let evidence_card_score terms selected_ids (r : Retrieve.evidence_result) =
   +. (float_of_int overlap *. 8.0)
   +. (float_of_int label_hits *. 4.0)
   +. (r.score *. 3.0)
-  +. (match e.kind with Test -> 8.0 | Example -> 6.0 | Route -> 5.0 | Doctest -> 4.0 | Hazard -> -.20.0)
+  +. (match Retrieve.ranked_kind e with Test -> 8.0 | Example -> 6.0 | Route -> 5.0 | Doctest -> 4.0 | Hazard -> -.20.0)
 
 (* keep an evidence item on the default card if it proves a selected API or genuinely overlaps the
    query — generic, no per-task gate. *)
@@ -415,7 +415,7 @@ let compare_card snapshot task terms uses evidence =
         + (if identifier_at ~applied:true ~owner ~id:leaf code then 25 else 0)
         + (if identifier_at ~owner ~id:leaf code then 20 else 0)
         + (if contains_sub ~needle:leaf (String.lowercase_ascii (e.label ^ " " ^ e.text)) then 10 else 0)
-        + (match e.kind with
+        + (match Retrieve.ranked_kind e with
            | Example ->
              (* an app calling it is what the user will write — it outranks any framework internal *)
              if starts_with e.source.path "examples/site/web/components" then 18
@@ -573,13 +573,18 @@ let plan_for snapshot ~more task =
     |> List.rev
   in
   let evidence_seed_items : public_item list =
-    (* a test window shows how to PROVE a feature: it seeds a testing task, never a building one *)
+    (* a test FILE shows how to PROVE a feature: it seeds a testing task, never a building one. An inline
+       test is the library's own worked example too (the repo's default caliber): it seeds either. For a
+       testing task, though, only tests do — app code shows how the feature is BUILT, not how to test it. *)
     seed_evidence
-    |> List.filter (fun (e : evidence) -> e.kind <> Test || Select.test_intent terms)
+    |> List.filter (fun (e : evidence) ->
+           if Select.test_intent terms then e.kind = Test || e.kind = Doctest
+           else e.kind <> Test || not (Snapshot_gen.is_test_path e.source.path))
     |> List.map (fun (e : evidence) -> (e, evidence_coverage terms e))
     |> List.concat_map (fun ((ev : evidence), cov) ->
            ev.apis
            |> List.filter_map (find_api snapshot)
+           |> List.filter (fun (i : public_item) -> not (Retrieve.proves_own ~testing:(Select.test_intent terms) ev i))
            |> List.filter_map (fun (i : public_item) ->
                   if
                     is_facade i.path
@@ -748,7 +753,7 @@ let tiny_snapshot =
     api_index = [];
     evidence =
       [
-        { id = "test:auth"; kind = Test; package = "fennec"; label = "protect admin route with matched auth"; text = "protect admin route using pipe_matched Basic_auth.make returns 401 while unmatched stays 404"; apis = [ "api:Paw.Basic_auth.make"; "api:Paw.Endpoint.pipe_matched" ]; source = Source_ref.make ~path:"t.ml" ~line:3 () };
+        { id = "test:auth"; kind = Test; package = "fennec"; label = "protect admin route with matched auth"; text = "protect admin route using pipe_matched Basic_auth.make returns 401 while unmatched stays 404"; apis = [ "api:Paw.Basic_auth.make"; "api:Paw.Endpoint.pipe_matched" ]; source = Source_ref.make ~path:"test/t.ml" ~line:3 () };
       ];
     evidence_index = [];
     api_evidence_index = [];

@@ -398,6 +398,20 @@ let%test "test files are told by their folder or their name" =
   && is_test_path "examples/site/test/http/greet_test.ml" && is_test_path "examples/shop/web/cart_test.ml"
   && (not (is_test_path "cli/dev/test_worker.ml")) && not (is_test_path "fennec/pulse/app/fennec_pulse_app.ml")
 
+(* an INLINE test (the repo's default caliber): the line sits in a top-level [let%test] / [let%prop] /
+   [let%expect_test] — the nearest column-0 binding above it (or on it) is one *)
+let inline_test_lines (lines : string array) =
+  let opens l = List.exists (fun p -> starts_with l p) [ "let%test"; "let%prop"; "let%expect_test" ] in
+  let binding l =
+    List.exists (fun p -> starts_with l p) [ "let"; "and "; "module "; "type "; "open "; "external "; "exception "; "include " ]
+  in
+  let inside = ref false in
+  Array.map (fun l -> (if binding l then inside := opens l); !inside) lines
+
+let%test "a window inside a let%test is a test, the code around it isn't" =
+  inline_test_lines [| "let make () ="; "  on_key f"; ""; "let%test \"keys\" ="; "  on_key g;"; "  true"; "let other = 1" |]
+  = [| false; false; false; true; true; true; false |]
+
 let evidence_of_file ?(syntax = []) ~root mention_index file =
   match read_file file with
   | None -> []
@@ -413,14 +427,16 @@ let evidence_of_file ?(syntax = []) ~root mention_index file =
     then []
     else
     let package = package_of_path rel_path in
-    let kind = if is_test_path rel_path then Test else Example in
+    let test_file = is_test_path rel_path in
     let lines = String.split_on_char '\n' text |> Array.of_list in
+    let inline_test = inline_test_lines lines in
     let code = if syntax = [] then lines else code_lines lines in
     let rec loop line_no acc = function
       | idx when idx >= Array.length lines -> List.rev acc
       | idx ->
         let line = Array.get lines idx in
         let window = window_text lines idx in
+        let kind = if test_file || inline_test.(idx) then Test else Example in
         let syntax_hit = syntax_mentions syntax (Array.get code idx) in
         let scope = if starts_with rel_path "examples/" then None else Some package in
         let apis_hit = syntax_hit @ first_api_mentions ?scope mention_index window in

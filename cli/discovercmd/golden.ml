@@ -278,6 +278,14 @@ let answers =
     ("add a csrf token to a form in a component", [ "csrf_field"; "Fur.Csrf" ]);
     ("parse an uploaded CSV", [ "Csv" ]);
     ("export rows as a CSV file", [ "Csv.to_string"; "Csv" ]);
+    ("keyboard shortcut for the page", [ "on_key" ]);
+    ("focus an input from code", [ "Browser.focus" ]);
+    ("ctrl enter submits a textarea", [ "chord" ]);
+    ("highlight the active nav link", [ "pathname" ]);
+    ("read the url path in a component", [ "pathname" ]);
+    ("draw an svg chart in a component", [ "Fur.num" ]);
+    ("per-request singleton state for a library", [ "Per_render" ]);
+    ("paginate a query with skip and limit", [ "Pulse.find" ]);
   ]
 
 let check_answers snapshot =
