@@ -144,6 +144,10 @@ module Schedule : sig
   (** [cron expr ~name body] runs [body] on a 5-field UTC crontab schedule. *)
   val cron : string -> name:string -> (unit -> unit) -> unit
 
+  (** The names of every registered job ([let[@cron …] digest () = …] registers ["digest"]) — to check
+      in a test that a schedule is wired. *)
+  val job_names : unit -> string list
+
   (** [cron_matches expr t] — does [expr] fire at unix time [t] (UTC)? (Exposed for tests.) *)
   val cron_matches : string -> float -> bool
 
@@ -249,4 +253,34 @@ module Files : sig
 
   (** [delete id] removes a file and its chunks (a no-op for an unknown id). *)
   val delete : ?bucket:string -> string -> unit
+end
+
+(** Effects that ESCAPE the system — a webhook POST, a push, an analytics write you never want on the
+    response path — owed through the transactional outbox, typed. Register one at module level with
+    the payload's codec and its deliverer; [send] it from anywhere:
+
+    {[
+      type click = { slug : string; referrer : string; at : string } [@@deriving model]
+
+      let click = Pulse.Outbox.define "click" codec (fun ~id c -> … record it, keyed by [id] …)
+      …
+      Pulse.Outbox.send click { slug; referrer; at }
+    ]}
+
+    [send] joins the enclosing workflow's transaction (a workflow that raises owes nothing) and is
+    one local insert otherwise — never awaited. A resident worker delivers off every request path,
+    at least once: [id] is the intent's stable id, the idempotency key that makes a redelivery
+    harmless. A deliverer that raises is retried next tick, up to the poison cap, then dead-lettered
+    to the log; so is a stored payload its codec no longer reads. ({!Fennec.Mail.send} rides the
+    same outbox.) *)
+module Outbox : sig
+  (** An effect carrying a ['a] payload. *)
+  type 'a t
+
+  (** [define kind codec deliver] — register the deliverer for effect [kind] (once, at module level;
+      a second registration of the same kind is refused at boot). *)
+  val define : string -> 'a Sift.t -> (id:string -> 'a -> unit) -> 'a t
+
+  (** [send effect v] — owe one delivery of [v]. *)
+  val send : 'a t -> 'a -> unit
 end

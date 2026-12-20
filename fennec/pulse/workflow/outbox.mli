@@ -3,7 +3,7 @@
    workflow sends nothing); a resident worker claims (atomic pending -> sending) and delivers; the
    intent [_id] is the idempotency key, so exactly-once-effect = at-least-once-delivery +
    idempotent-handler. Full protocol in the .ml header. Userland never sees this — effect verbs
-   ([Mail.send]) call {!enqueue}. *)
+   ([Mail.send]) and the typed [Fennec.Pulse.Outbox] (an app's own effects) call {!enqueue}. *)
 
 val coll_name : string
 (** The internal collection ([_fennec_outbox]) — exposed for tests/diagnostics that inspect intents. *)

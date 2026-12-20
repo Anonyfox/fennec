@@ -70,7 +70,7 @@ end
     only to type a raw {!method_} [~server] handler (the sugar uses the ambient accessors instead). *)
 type invocation
 
-(** Declare a method. The fur ppx emits this for a [web/methods/] file (contract derived from the
+(** Define (declare) a method. The fur ppx emits this for a [web/methods/] file (contract derived from the
     signature); it also stands alone as a hand-written escape hatch. The [~server] handler runs
     server-side only — the client build strips it — and reads its caller through {!user_id}. Invoke the
     result from a component with {!call}. *)

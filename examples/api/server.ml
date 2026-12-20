@@ -9,7 +9,6 @@ module Conn = Paw.Conn
 module Respond = Fennec.Fur.Respond
 module Action = Fennec.Fur.Action
 module Pulse = Fennec.Pulse
-module Outbox = Fennec_pulse_workflow.Outbox
 module Bson_json = Fennec_mongo_bson_json.Bson_json
 
 (* ── errors: everything answers in the ONE envelope ─────────────────────────────────────────────
@@ -181,17 +180,19 @@ let delete_trail c =
    handler (the intent id IS the click's _id: a replay finds it and stops) = the exactly-once
    effect the outbox contract promises. *)
 
-let () =
-  Outbox.register ~kind:"click" (fun ~id payload ->
-      let g k = Option.value (Bson.get_string payload k) ~default:"" in
-      let slug = g "slug" in
+module Hop = struct
+  type t = { slug : string; referrer : string; at : string } [@@deriving model]
+end
+
+let click =
+  Pulse.Outbox.define "click" Hop.codec (fun ~id { Hop.slug; referrer; at } ->
       match Click.(where [%q id = id]) with
       | _ :: _ -> () (* a redelivery — the click is already recorded, the counter already moved *)
       | [] ->
-        ignore (Click.create { Click.id; slug; referrer = g "referrer"; at = g "at" });
+        ignore (Click.create { Click.id; slug; referrer; at });
         (match Trail.(where [%q slug = slug]) with
         | (t : Trail.t) :: _ when not t.Trail.deleted ->
-          let t = { t with Trail.clicks = t.Trail.clicks + 1; last_click = g "at" } in
+          let t = { t with Trail.clicks = t.Trail.clicks + 1; last_click = at } in
           ignore (Trail.save t);
           (* the click event fans out to the owner's registered webhooks — every Nth click each.
              [emit] only ENQUEUES (a further intent); the deliverer signs + POSTs on later ticks. *)
@@ -199,7 +200,7 @@ let () =
           Hook.(where [%q key_id = key_id])
           |> List.iter (fun (h : Hook.t) ->
                  if h.Hook.every_n > 0 && t.Trail.clicks mod h.Hook.every_n = 0 then
-                   Webhooks.emit ~hook:h ~body:(Webhooks.event_body ~trail:t ~referrer:(g "referrer") ~at:(g "at")))
+                   Webhooks.emit ~hook:h ~body:(Webhooks.event_body ~trail:t ~referrer ~at))
         | _ -> () (* deleted mid-flight: keep the raw click, skip the counter *)))
 
 (* one indexed point-read decides; the enqueue is one local insert — the 301 never waits on stats.
@@ -211,11 +212,7 @@ let follow_trail c =
   | `Missing -> Respond.error ~status:404 c "no such trail"
   | `Gone -> Respond.error ~status:410 c "trail deleted"
   | `Live t ->
-    Outbox.enqueue ~kind:"click"
-      ~payload:
-        (Bson.doc
-           [ ("slug", Bson.str slug); ("referrer", Bson.str (Option.value (Paw.header c "referer") ~default:""));
-             ("at", Bson.str (Stamp.now ())) ]);
+    Pulse.Outbox.send click { Hop.slug; referrer = Option.value (Paw.header c "referer") ~default:""; at = Stamp.now () };
     Paw.redirect ~status:301 t.Trail.url c
 
 (* ── webhooks: register / list / remove / test-fire (all under the caller's API key) ────────────

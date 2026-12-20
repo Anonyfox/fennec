@@ -384,3 +384,20 @@ module Files = struct
 
   let delete ?(bucket = "fs") id = G.delete (bucket_of bucket) id
 end
+
+module Outbox = struct
+  type 'a t = { kind : string; codec : 'a Sift.t }
+
+  let defined : (string, unit) Hashtbl.t = Hashtbl.create 8
+
+  let define kind codec deliver =
+    if Hashtbl.mem defined kind then invalid_arg (Printf.sprintf "Pulse.Outbox.define: %S is defined twice" kind);
+    Hashtbl.replace defined kind ();
+    Fennec_pulse_workflow.Outbox.register ~kind (fun ~id payload ->
+        match Sift.decode codec payload with
+        | Ok v -> deliver ~id v
+        | Error es -> failwith (Printf.sprintf "outbox %S: the stored payload no longer reads: %s" kind (Sift.errors_to_string es)));
+    { kind; codec }
+
+  let send t v = Fennec_pulse_workflow.Outbox.enqueue ~kind:t.kind ~payload:(Sift.to_bson t.codec v)
+end

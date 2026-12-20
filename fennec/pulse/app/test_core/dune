@@ -2,10 +2,11 @@
 ; ambient in-memory backend under a real Eio switch. test_random: Pulse.Random (ids + CSPRNG secrets).
 ; test_files: Pulse.Files (GridFS over the ambient backend, transaction-aware); test_files_burrow: a
 ; declared bucket inside a workflow on the embedded engine, and the refusal that names the fix.
+; test_outbox_typed: Pulse.Outbox (a typed effect over the transactional outbox).
 ; Standalone exes, each run via a runtest rule.
 (executables
- (names test_collection test_random test_files test_files_burrow)
- (libraries fennec.pulse fennec.pulse.app fennec.pulse.sift fennec.pulse.sift.mongo fennec-mongo.dynamic
+ (names test_collection test_random test_files test_files_burrow test_outbox_typed)
+ (libraries fennec.pulse fennec.pulse.app fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.workflow fennec-mongo.dynamic
    fennec-mongo.bson eio eio_main eio.unix unix)
  (preprocess
   (pps fennec.pulse.sift.ppx)))
@@ -33,3 +34,9 @@
  (deps test_files_burrow.exe)
  (action
   (run ./test_files_burrow.exe)))
+
+(rule
+ (alias runtest)
+ (deps test_outbox_typed.exe)
+ (action
+  (run ./test_outbox_typed.exe)))

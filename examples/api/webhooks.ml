@@ -7,7 +7,6 @@
    The signature is Paw.Webhook.sign over the RAW body — the exact counterpart of the
    Paw.Webhook.verify a consumer runs, so the two ends can never drift. *)
 
-module Outbox = Fennec_pulse_workflow.Outbox
 module Bson_json = Fennec_mongo_bson_json.Bson_json
 
 (* one click event, as the consumer receives it (the raw body the signature covers) *)
@@ -17,27 +16,25 @@ let event_body ~(trail : Trail.t) ~(referrer : string) ~(at : string) : string =
        [ ("event", Bson.str "click"); ("slug", Bson.str trail.Trail.slug); ("url", Bson.str trail.url);
          ("clicks", Bson.int trail.clicks); ("referrer", Bson.str referrer); ("at", Bson.str at) ])
 
-(* owe one signed delivery to [hook] — never awaited, never on a request path *)
-let emit ~(hook : Hook.t) ~(body : string) : unit =
-  Outbox.enqueue ~kind:"webhook"
-    ~payload:
-      (Bson.doc
-         [ ("url", Bson.str hook.Hook.url); ("secret", Bson.str hook.secret); ("body", Bson.str body);
-           ("at", Bson.str (Stamp.now ())) ])
+(* one owed delivery: where, signed with what, the raw body, when *)
+module Delivery = struct
+  type t = { url : string; secret : string; body : string; at : string } [@@deriving model]
+end
 
 (* the deliverer: sign over the raw body, POST, and let the outbox's retry/poison protocol handle the
    rest — any non-2xx (and any transport error) is a raise, i.e. "retry me next tick". *)
-let () =
-  Outbox.register ~kind:"webhook" (fun ~id payload ->
-      let g k = Option.value (Bson.get_string payload k) ~default:"" in
+let delivery =
+  Fennec.Pulse.Outbox.define "webhook" Delivery.codec (fun ~id { Delivery.url; secret; body; at } ->
       let net = Fennec.net () in
-      let body = g "body" in
       let headers =
         [ ("content-type", "application/json");
-          ("x-trails-signature", Paw.Webhook.sign ~secret:(g "secret") body);
+          ("x-trails-signature", Paw.Webhook.sign ~secret body);
           ("x-trails-delivery", id); (* the consumer's idempotency key — at-least-once made harmless *)
-          ("x-trails-timestamp", g "at") ]
+          ("x-trails-timestamp", at) ]
       in
-      let r = Paw.Https_client.request ~net ~meth:"POST" ~headers ~body (g "url") in
-      if r.Paw.Https_client.status < 200 || r.status >= 300 then
-        failwith (Printf.sprintf "webhook %s answered %d" (g "url") r.status))
+      let r = Paw.Https_client.request ~net ~meth:"POST" ~headers ~body url in
+      if r.Paw.Https_client.status < 200 || r.status >= 300 then failwith (Printf.sprintf "webhook %s answered %d" url r.status))
+
+(* owe one signed delivery to [hook] — never awaited, never on a request path *)
+let emit ~(hook : Hook.t) ~(body : string) : unit =
+  Fennec.Pulse.Outbox.send delivery { Delivery.url = hook.Hook.url; secret = hook.secret; body; at = Stamp.now () }

@@ -2,7 +2,7 @@
    references no workflow module at all — yet the job registers, because the workflows library links
    whole ([library_flags -linkall]). We check the Schedule registry (registration, not execution). *)
 
-module Schedule = Fennec_pulse_workflow.Schedule
+module Schedule = Fennec.Pulse.Schedule
 
 open Fennec_testing
 
