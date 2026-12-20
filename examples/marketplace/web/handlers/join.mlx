@@ -52,7 +52,7 @@ let submit conn (t : t) =
     | Ok u -> (
       ignore (Accounts.grant_role acc u.id (if employer then Access.employer else Access.seeker));
       if employer then ignore (Orgs.open_ (u.id, t.org_name, t.email));
-      match Accounts.login_with_password acc (Accounts.By_email t.email) ~password:t.password with
+      match Accounts.login_new_user acc u with
       | Ok (_, token) ->
         ignore (Accounts.set_login_cookie acc conn token);
         redirect (if employer then "/dashboard" else "/search")

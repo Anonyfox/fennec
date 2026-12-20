@@ -389,13 +389,16 @@ module Codec = Accounts_codec
             (c.org_memberships.find_one (id_selector (org_membership_id ~org_id ~user_id)))
             (fun doc -> Result.to_option (Codec.membership_of_doc doc)))
     in
+    (* the filter is the SELECTOR (indexed by_org / by_user), never a scan filtered in OCaml *)
     let list_memberships ?org_id ?user_id () =
+      let selector =
+        Bson.doc
+          (List.filter_map Fun.id
+             [ Option.map (fun id -> ("orgId", Bson.str id)) org_id; Option.map (fun id -> ("userId", Bson.str id)) user_id ])
+      in
       with_lock mutex (fun () ->
-          c.org_memberships.find (Bson.doc [])
+          c.org_memberships.find selector
           |> List.filter_map (fun doc -> Result.to_option (Codec.membership_of_doc doc))
-          |> List.filter (fun (m : Org.membership) ->
-                 Option.fold ~none:true ~some:(String.equal m.org_id) org_id
-                 && Option.fold ~none:true ~some:(String.equal m.user_id) user_id)
           |> List.sort (fun (a : Org.membership) (b : Org.membership) ->
                  String.compare (org_membership_id ~org_id:a.org_id ~user_id:a.user_id)
                    (org_membership_id ~org_id:b.org_id ~user_id:b.user_id)))
@@ -411,14 +414,23 @@ module Codec = Accounts_codec
     let find_invite id =
       with_lock mutex (fun () -> Option.bind (c.org_invites.find_one (id_selector id)) (fun doc -> Result.to_option (Codec.invite_of_doc doc)))
     in
-    let list_invites ?org_id ?email () =
-      let email = Option.map normalize_email email in
+    let find_invite_by_token_hash hash =
       with_lock mutex (fun () ->
-          c.org_invites.find (Bson.doc [])
+          Option.bind
+            (c.org_invites.find_one (Bson.doc [ ("tokenHash", Bson.str hash) ]))
+            (fun doc -> Result.to_option (Codec.invite_of_doc doc)))
+    in
+    (* indexed by_org / by_email, like the memberships *)
+    let list_invites ?org_id ?email () =
+      let selector =
+        Bson.doc
+          (List.filter_map Fun.id
+             [ Option.map (fun id -> ("orgId", Bson.str id)) org_id;
+               Option.map (fun e -> ("email", Bson.str (normalize_email e))) email ])
+      in
+      with_lock mutex (fun () ->
+          c.org_invites.find selector
           |> List.filter_map (fun doc -> Result.to_option (Codec.invite_of_doc doc))
-          |> List.filter (fun (invite : Org.invite) ->
-                 Option.fold ~none:true ~some:(String.equal invite.org_id) org_id
-                 && Option.fold ~none:true ~some:(String.equal invite.email) email)
           |> List.sort (fun (a : Org.invite) (b : Org.invite) -> String.compare a.id b.id))
     in
     let upsert_invite (invite : Org.invite) =
@@ -427,7 +439,7 @@ module Codec = Accounts_codec
     let delete_invite id =
       with_lock mutex (fun () -> Result.map (fun n -> n > 0) (c.org_invites.delete_many (id_selector id)))
     in
-    ({ find_org; list_orgs; upsert_org; delete_org; find_membership; list_memberships; upsert_membership; delete_membership; find_invite; list_invites; upsert_invite; delete_invite } : Org.store)
+    ({ find_org; list_orgs; upsert_org; delete_org; find_membership; list_memberships; upsert_membership; delete_membership; find_invite; find_invite_by_token_hash; list_invites; upsert_invite; delete_invite } : Org.store)
 
   let mfa_store mutex c =
     let mfa_current_filter (e : Mfa.enrollment) =

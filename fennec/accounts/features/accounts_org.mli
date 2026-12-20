@@ -241,6 +241,9 @@ type store = {
   upsert_membership : membership -> (unit, string) result;
   delete_membership : org_id:string -> user_id:string -> (bool, string) result;
   find_invite : string -> invite option;
+  find_invite_by_token_hash : string -> invite option;
+      (** The invite whose stored [token_hash] is this one — an indexed point lookup, so accepting an
+          invite never scans the invites of every organization. *)
   list_invites : ?org_id:string -> ?email:string -> unit -> invite list;
   upsert_invite : invite -> (unit, string) result;
   delete_invite : string -> (bool, string) result;

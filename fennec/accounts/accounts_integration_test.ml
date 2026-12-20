@@ -1181,6 +1181,83 @@ let%test "organization invite helper stores only hashes and binds acceptance to 
              ((Store.orgs store).find_invite issued.invite.id))
   | _ -> false
 
+let%test "re-inviting an address replaces its pending invite: one row, only the newest link works" =
+  List.for_all
+    (fun store ->
+      let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+      match (create_user a ~email:"ada@example.com" (), create_org a ~id:"acme" ~name:"Acme" ()) with
+      | Ok ada, Ok _ -> (
+        match
+          ( issue_org_invite a ~org_id:"acme" ~email:"ada@example.com" ~role:"member" (),
+            issue_org_invite a ~org_id:"acme" ~email:"ADA@example.com" ~role:"admin" () )
+        with
+        | Ok first, Ok second ->
+          first.invite.id = second.invite.id
+          && List.length (org_invites a "acme") = 1
+          && find_org_invite a first.token = None
+          && Option.map (fun (i : Org.invite) -> (i.role, org_invite_open i)) (find_org_invite a second.token) = Some ("admin", true)
+          && accept_org_invite a first.token ~user_id:ada.id = Error (Login_rejected "Invite not found")
+          && Result.is_ok (accept_org_invite a second.token ~user_id:ada.id)
+          && Option.map (fun (i : Org.invite) -> (i.status, org_invite_open i)) (find_org_invite a second.token)
+             = Some (Org.Invite_accepted, false)
+          && org_invites a "acme" = []
+        | _ -> false)
+      | _ -> false)
+    [ Store.memory (); Store.minimongo () ]
+
+let%test "an invite can be revoked, and an expired one is no longer open" =
+  let a = make ~secret:"accounts-test-secret" ~store:(Store.minimongo ()) ~password_hasher:test_hasher () in
+  match (create_org a ~id:"acme" ~name:"Acme" (), create_org a ~id:"dune" ~name:"Dune" ()) with
+  | Ok _, Ok _ -> (
+    match
+      ( issue_org_invite a ~org_id:"acme" ~email:"kit@example.com" ~role:"member" (),
+        issue_org_invite a ~now:(fun () -> 0.) ~ttl:10. ~org_id:"dune" ~email:"kit@example.com" ~role:"member" () )
+    with
+    | Ok live, Ok old ->
+      Option.map (org_invite_open ~now:(fun () -> 20.)) (find_org_invite a old.token) = Some false
+      && Option.map (org_invite_open ~now:(fun () -> 5.)) (find_org_invite a old.token) = Some true
+      && Result.is_ok (revoke_org_invite a live.invite.id)
+      && Option.map (fun (i : Org.invite) -> (i.status, org_invite_open i)) (find_org_invite a live.token) = Some (Org.Invite_revoked, false)
+      && find_org_invite a "never-issued" = None
+      && revoke_org_invite a live.invite.id = Error (Login_rejected "Invite is not pending")
+    | _ -> false)
+  | _ -> false
+
+let%test "members: list, a user's orgs, change a role, remove; deleting the org takes its members and invites" =
+  let store = Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+  match
+    ( create_user a ~email:"ada@example.com" (),
+      create_user a ~email:"grace@example.com" (),
+      create_org a ~id:"acme" ~name:"Acme" (),
+      create_org a ~id:"dune" ~name:"Dune" () )
+  with
+  | Ok ada, Ok grace, Ok _, Ok _ ->
+    let _ = add_org_member a ~role:"owner" ~org_id:"acme" ~user_id:ada.id () in
+    let _ = add_org_member a ~role:"member" ~org_id:"acme" ~user_id:grace.id () in
+    let _ = add_org_member a ~role:"member" ~org_id:"dune" ~user_id:ada.id () in
+    let _ = issue_org_invite a ~org_id:"acme" ~email:"kit@example.com" ~role:"member" () in
+    let roles org = List.map (fun (m : Org.membership) -> (m.user_id, m.role)) (org_members a org) |> List.sort compare in
+    let orgs_of u = List.map (fun (m : Org.membership) -> m.org_id) (user_orgs a u) |> List.sort compare in
+    roles "acme" = List.sort compare [ (ada.id, "owner"); (grace.id, "member") ]
+    && orgs_of ada.id = [ "acme"; "dune" ]
+    && Option.map (fun (m : Org.membership) -> m.role) (org_membership a ~org_id:"acme" grace.id) = Some "member"
+    && org_membership a ~org_id:"dune" grace.id = None
+    && Result.is_ok (set_org_member_role a ~org_id:"acme" ~user_id:grace.id "owner")
+    && roles "acme" = List.sort compare [ (ada.id, "owner"); (grace.id, "owner") ]
+    && set_org_member_role a ~org_id:"dune" ~user_id:grace.id "owner" = Error (Login_rejected "Not a member of this organization")
+    && Result.is_ok (remove_org_member a ~org_id:"acme" ~user_id:grace.id ())
+    && roles "acme" = [ (ada.id, "owner") ]
+    && Result.is_ok (delete_org a ~actor:(Audit.User ada.id) "acme")
+    && List.exists
+         (fun (e : Audit.event) -> e.org_id = Some "acme" && e.actor = Audit.User ada.id && List.mem ("action", "delete_org") e.metadata)
+         (Audit.list (Store.audit store))
+    && find_org a "acme" = None
+    && org_members a "acme" = []
+    && (Store.orgs store).list_invites ~org_id:"acme" () = []
+    && orgs_of ada.id = [ "dune" ]
+  | _ -> false
+
 let%test "helper audit events never include raw invite tokens or MFA backup codes" =
   let store = Store.minimongo () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
@@ -1204,6 +1281,17 @@ let%test "helper audit events never include raw invite tokens or MFA backup code
       List.for_all (fun raw -> not (List.exists (String.equal raw) metadata_values)) raw_values
     | _ -> false)
   | _ -> false
+
+let%test "signing up then in hashes the password once, and the session is the new user's" =
+  let hashes = ref 0 in
+  let hasher = Password.{ hash = (fun ~password -> incr hashes; "h$" ^ password); verify = (fun ~password:_ ~hash:_ -> true) } in
+  let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:hasher () in
+  match create_user a ~email:"new@example.com" ~password:"correct horse battery" () with
+  | Error _ -> false
+  | Ok u -> (
+    match login_new_user a u with
+    | Ok (_, token) -> !hashes = 1 && verify_token a token = Ok u.id
+    | Error _ -> false)
 
 let%test "login on an unknown account is indistinguishable from a wrong password (enumeration defense)" =
   let verifies = ref 0 in

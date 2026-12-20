@@ -286,6 +286,7 @@ module Store = struct
         upsert_membership = (fun _ -> string_error);
         delete_membership = (fun ~org_id:_ ~user_id:_ -> string_error);
         find_invite = (fun _ -> None);
+        find_invite_by_token_hash = (fun _ -> None);
         list_invites = (fun ?org_id:_ ?email:_ () -> []);
         upsert_invite = (fun _ -> string_error);
         delete_invite = (fun _ -> string_error);
@@ -386,6 +387,7 @@ module Store = struct
       idx org_memberships_c ~iname:"by_user" ~keys:(k1 "userId") ();
       idx org_invites_c ~iname:"by_org" ~keys:(k1 "orgId") ();
       idx org_invites_c ~iname:"by_email" ~keys:(k1 "email") ();
+      idx org_invites_c ~iname:"by_token" ~keys:(k1 "tokenHash") ~unique:true ();
       idx org_invites_c ~iname:"by_expiry" ~keys:(k1 "expiresAt") ();
       idx mfa_enrollments_c ~iname:"by_user" ~keys:(k1 "userId") ();
       idx scim_connections_c ~iname:"by_org" ~keys:(k1 "orgId") ();

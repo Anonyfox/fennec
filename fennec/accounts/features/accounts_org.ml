@@ -325,6 +325,7 @@ type store = {
   upsert_membership : membership -> (unit, string) result;
   delete_membership : org_id:string -> user_id:string -> (bool, string) result;
   find_invite : string -> invite option;
+  find_invite_by_token_hash : string -> invite option;
   list_invites : ?org_id:string -> ?email:string -> unit -> invite list;
   upsert_invite : invite -> (unit, string) result;
   delete_invite : string -> (bool, string) result;
@@ -379,6 +380,9 @@ let memory_store () =
         Ok existed)
   in
   let find_invite id = locked (fun () -> Hashtbl.find_opt invites id) in
+  let find_invite_by_token_hash hash =
+    locked (fun () -> Hashtbl.to_seq_values invites |> Seq.find (fun (i : invite) -> String.equal i.token_hash hash))
+  in
   let list_invites ?org_id ?email () =
     let email = Option.map String.lowercase_ascii email in
     locked (fun () ->
@@ -410,6 +414,7 @@ let memory_store () =
     upsert_membership;
     delete_membership;
     find_invite;
+    find_invite_by_token_hash;
     list_invites;
     upsert_invite;
     delete_invite;

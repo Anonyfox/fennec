@@ -54,6 +54,10 @@ let finish_login t ?factors ~strategy (u : user) =
         (login_audit_kind strategy) (Audit.User u.id) Audit.Success;
       Ok (u, token))
 
+(* the session for an account the app just created — the password was hashed once, on create; hashing it
+   again to "log in" would double the signup's cost for nothing *)
+let login_new_user t (u : user) = finish_login t ~strategy:"password" u
+
 let has_active_mfa t user =
   t.store.mfa.Mfa.list ~user_id:user.id ()
   |> List.exists (fun (enrollment : Mfa.enrollment) -> enrollment.status = Mfa.Active)

@@ -1365,11 +1365,15 @@ val add_org_member :
   unit ->
   (Org.membership, error) result
 
-(** Issue an organization invite. The raw token is returned once for delivery; only a hash is
-    persisted. *)
+(** Invite a member to an organization by email: issue the invite and get its raw token back, once, to
+    put in the accept link you mail ({!accept_org_invite} takes it back). Only a hash is persisted. Inviting
+    an address that already has a pending invite REPLACES that invite — same row, a fresh token and expiry,
+    the latest role — so "resend" never piles up duplicates and only the newest link works. *)
 val issue_org_invite :
   t ->
   ?now:(unit -> float) ->
+  ?actor:Audit.actor ->
+  ?request:Audit.request ->
   ?ttl:float ->
   org_id:string ->
   email:string ->
@@ -1381,6 +1385,64 @@ val issue_org_invite :
     accepted. The target user must already carry the invited email address, preventing a logged-in
     browser from accidentally accepting an invite into the wrong account. *)
 val accept_org_invite : t -> ?now:(unit -> float) -> string -> user_id:user_id -> (Org.membership, error) result
+
+(** Look up an invite link before accepting it: the invite this raw token belongs to, in whatever state
+    (an indexed lookup by its hash), or [None] for a link that never existed. What an accept page renders
+    from — which organization, which address, which role — and, from [status] / [expires_at], the right
+    words: open ({!org_invite_open}: offer sign-in, sign-up, or "this invite is for another account"),
+    already used (the member who clicks twice belongs in the org), withdrawn, or expired. *)
+val find_org_invite : t -> string -> Org.invite option
+
+(** Can this invite still be accepted — pending and not yet expired? *)
+val org_invite_open : ?now:(unit -> float) -> Org.invite -> bool
+
+(** Revoke a pending invite by its id: its link stops working at once. *)
+val revoke_org_invite :
+  t -> ?now:(unit -> float) -> ?actor:Audit.actor -> ?request:Audit.request -> string -> (Org.invite, error) result
+
+(** An organization by id. *)
+val find_org : t -> string -> Org.org option
+
+(** Read the audit log — who changed what: the recorded events (sign-ins, role changes, membership and
+    invite changes, a deleted organization …), filtered to one user ([target_user_id]), one organization
+    ([org_id]) or one [kind]. Each event carries its [actor] ({!Audit.User} id when attributed), when, and
+    its redacted metadata — raw tokens and secrets are never recorded. *)
+val audit_log :
+  t -> ?target_user_id:string -> ?org_id:string -> ?kind:Audit.kind -> unit -> Audit.event list
+
+(** List the members of an organization: every membership, with its role and status. *)
+val org_members : t -> string -> Org.membership list
+
+(** Is this user a member of this organization, and with which role? Their ACTIVE membership, or [None]
+    — one point lookup, the check a tenant-scoped route or method makes on every call. *)
+val org_membership : t -> org_id:string -> user_id -> Org.membership option
+
+(** The organizations a user belongs to: their active memberships. *)
+val user_orgs : t -> user_id -> Org.membership list
+
+(** An organization's outstanding invites: pending and not yet expired. *)
+val org_invites : t -> ?now:(unit -> float) -> string -> Org.invite list
+
+(** Change a member's role in an organization (keeps when they joined). Appends [Audit.Role_change]. *)
+val set_org_member_role :
+  t ->
+  ?now:(unit -> float) ->
+  ?actor:Audit.actor ->
+  ?request:Audit.request ->
+  org_id:string ->
+  user_id:user_id ->
+  string ->
+  (Org.membership, error) result
+
+(** Remove a member from an organization. *)
+val remove_org_member :
+  t -> ?now:(unit -> float) -> ?actor:Audit.actor -> ?request:Audit.request -> org_id:string -> user_id:user_id -> unit -> (unit, error) result
+
+(** Delete an organization with everything that hangs off it in accounts: its memberships and its invites,
+    so no member can still resolve it and no link still joins it. Inside a workflow it is one atomic unit
+    with the app's own cascade. [actor]/[request] attribute the audit event (who deleted it), as for every
+    org verb here. *)
+val delete_org : t -> ?now:(unit -> float) -> ?actor:Audit.actor -> ?request:Audit.request -> string -> (unit, error) result
 
 (** Log in a user with a password: authenticate with the password strategy and return the user plus a
     signed session token.
@@ -1639,6 +1701,18 @@ val finish_passkey_assertion_completion :
     the replacement is recorded and the presented session's row is dropped, so the old resume token
     cannot be used again and the active-sessions list stays one row per resume chain. *)
 val login_with_token : t -> token -> (user * token, error) result
+
+(** Sign a new user in right after signing them up: issue the session for the account a signup form just
+    created ({!create_user}), then {!set_login_cookie} — without hashing the password a second time (a
+    {!login_with_password} here would pay the deliberately slow PBKDF2 twice per signup). The same checks
+    and hooks as any login run (an inactive account, a required verified email, {!validate_login_attempt}).
+    Only for a user this request just created: it proves nothing about who is asking.
+    {[ match Accounts.create_user acc ~email ~password () with
+       | Ok u -> (match Accounts.login_new_user acc u with
+                  | Ok (_, token) -> Accounts.set_login_cookie acc conn token |> …
+                  | Error e -> again ~error:(Accounts.string_of_error e) t)
+       | Error e -> … ]} *)
+val login_new_user : t -> user -> (user * token, error) result
 
 (** Attach a freshly issued login cookie to the response. *)
 val set_login_cookie :

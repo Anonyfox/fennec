@@ -645,29 +645,44 @@ let add_org_member t ?(now = now) ?status ?role ?external_id ~org_id ~user_id ()
 
 let invite_hash t token = sha256_hex (signing_secret t ^ "\000accounts-invite\000" ^ token)
 
-let issue_org_invite t ?(now = now) ?ttl ~org_id ~email ~role () =
+(* the outstanding invite for [email] in [org_id], if one is still pending and unexpired *)
+let pending_invite t ~now ~org_id email =
+  t.store.orgs.Org.list_invites ~org_id ~email ()
+  |> List.find_opt (fun (i : Org.invite) -> i.status = Org.Invite_pending && i.expires_at > now ())
+
+let org_audit t ~now ~org_id ?(actor = Audit.Anonymous) ?request ?target_user_id action =
+  record_audit ~at:(now ()) ?target_user_id ~org_id ?request ~mechanism:Audit.Org t Audit.Org_policy_change actor
+    Audit.Success ~metadata:[ ("action", action) ]
+
+(* Re-inviting the same address while an invite is pending REPLACES it — same row, fresh token, fresh expiry,
+   the latest role — so "resend" never piles up duplicates and only the newest link works. *)
+let issue_org_invite t ?(now = now) ?actor ?request ?ttl ~org_id ~email ~role () =
   match t.store.orgs.Org.find_org org_id with
   | None -> Error (Login_rejected "Organization not found")
   | Some _ ->
     let token = random_id ~bytes:24 () in
+    let id =
+      match pending_invite t ~now ~org_id (String.lowercase_ascii (String.trim email)) with
+      | Some prior -> prior.id
+      | None -> random_id ()
+    in
     Result.bind
       (Result.map_error (fun e -> Login_rejected (Org.string_of_error e))
-         (Org.invite ~now ?ttl ~id:(random_id ()) ~org_id ~email ~role ~token_hash:(invite_hash t token) ()))
+         (Org.invite ~now ?ttl ~id ~org_id ~email ~role ~token_hash:(invite_hash t token) ()))
       (fun invite ->
         Result.bind
           (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_invite invite))
           (fun () ->
-            record_audit ~at:(now ()) ~org_id ~mechanism:Audit.Org t Audit.Org_policy_change Audit.Anonymous Audit.Success
-              ~metadata:[ ("action", "issue_invite") ];
+            org_audit t ~now ?actor ?request ~org_id "issue_invite";
             Ok { invite; token }))
+
+let find_org_invite t token = t.store.orgs.Org.find_invite_by_token_hash (invite_hash t token)
+
+let org_invite_open ?(now = now) (i : Org.invite) = i.status = Org.Invite_pending && i.expires_at > now ()
 
 let accept_org_invite t ?(now = now) token ~user_id =
   Result.bind (find_required_user t user_id) (fun user ->
-      let token_hash = invite_hash t token in
-      match
-        t.store.orgs.Org.list_invites ()
-        |> List.find_opt (fun (invite : Org.invite) -> constant_eq invite.token_hash token_hash)
-      with
+      match t.store.orgs.Org.find_invite_by_token_hash (invite_hash t token) with
       | None -> Error (Login_rejected "Invite not found")
       | Some invite when invite.status <> Org.Invite_pending -> Error (Login_rejected "Invite is not pending")
       | Some invite when invite.expires_at <= now () -> Error (Login_rejected "Invite has expired")
@@ -682,6 +697,67 @@ let accept_org_invite t ?(now = now) token ~user_id =
             Result.bind
               (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_invite invite))
               (fun () -> Ok membership)))
+
+let revoke_org_invite t ?(now = now) ?actor ?request id =
+  match t.store.orgs.Org.find_invite id with
+  | Some invite when invite.status = Org.Invite_pending ->
+    let invite = { invite with status = Org.Invite_revoked; revoked_at = Some (now ()) } in
+    Result.bind (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_invite invite)) (fun () ->
+        org_audit t ~now ?actor ?request ~org_id:invite.org_id "revoke_invite";
+        Ok invite)
+  | Some _ -> Error (Login_rejected "Invite is not pending")
+  | None -> Error (Login_rejected "Invite not found")
+
+let audit_log t ?target_user_id ?org_id ?kind () = Audit.list ?target_user_id ?org_id ?kind t.store.audit
+
+let find_org t id = t.store.orgs.Org.find_org id
+let org_members t org_id = t.store.orgs.Org.list_memberships ~org_id ()
+
+let org_membership t ~org_id user_id =
+  match t.store.orgs.Org.find_membership ~org_id ~user_id with
+  | Some m when Org.is_active_membership m -> Some m
+  | _ -> None
+let user_orgs t user_id = Org.active_memberships ~user_id (t.store.orgs.Org.list_memberships ~user_id ())
+
+let org_invites t ?(now = now) org_id =
+  t.store.orgs.Org.list_invites ~org_id ()
+  |> List.filter (fun (i : Org.invite) -> i.status = Org.Invite_pending && i.expires_at > now ())
+
+let set_org_member_role t ?(now = now) ?(actor = Audit.Anonymous) ?request ~org_id ~user_id role =
+  match t.store.orgs.Org.find_membership ~org_id ~user_id with
+  | None -> Error (Login_rejected "Not a member of this organization")
+  | Some m ->
+    Result.bind (Result.map_error (fun e -> Login_rejected (Org.string_of_error e)) (Org.normalize_role role)) (fun role ->
+        let m = { m with role; updated_at = Some (now ()) } in
+        Result.bind (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_membership m)) (fun () ->
+            record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ?request ~mechanism:Audit.Org t Audit.Role_change
+              actor Audit.Success ~metadata:[ ("role", role) ];
+            Ok m))
+
+let remove_org_member t ?(now = now) ?actor ?request ~org_id ~user_id () =
+  match t.store.orgs.Org.delete_membership ~org_id ~user_id with
+  | Ok true -> org_audit t ~now ?actor ?request ~org_id ~target_user_id:user_id "remove_member"; Ok ()
+  | Ok false -> Error (Login_rejected "Not a member of this organization")
+  | Error e -> Error (Store_error e)
+
+(* the org, its memberships and every invite (pending or not) — one call, so a deleted tenant leaves no
+   member who can still resolve it, nor a link that still joins it. Inside a workflow it is one atomic unit
+   with the app's own cascade. *)
+let delete_org t ?(now = now) ?actor ?request id =
+  let orgs = t.store.orgs in
+  match orgs.Org.find_org id with
+  | None -> Error (Login_rejected "Organization not found")
+  | Some _ ->
+    let rec each f = function [] -> Ok () | x :: rest -> Result.bind (f x) (fun _ -> each f rest) in
+    let removed =
+      Result.bind (each (fun (m : Org.membership) -> orgs.Org.delete_membership ~org_id:id ~user_id:m.user_id) (orgs.Org.list_memberships ~org_id:id ()))
+        (fun () ->
+          Result.bind (each (fun (i : Org.invite) -> orgs.Org.delete_invite i.id) (orgs.Org.list_invites ~org_id:id ()))
+            (fun () -> orgs.Org.delete_org id))
+    in
+    match removed with
+    | Ok _ -> org_audit t ~now ?actor ?request ~org_id:id "delete_org"; Ok ()
+    | Error e -> Error (Store_error e)
 
 let user_has_email user address =
   let address = Email.address_to_string address in

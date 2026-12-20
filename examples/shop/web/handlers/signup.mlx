@@ -40,7 +40,7 @@ let submit conn (t : t) =
   match Accounts.create_user acc ~email:t.email ~password:t.password () with
   | Error (Accounts.Duplicate_email _) -> again [ ("email", "There's already an account for that email — sign in instead") ]
   | Error e -> again [ ("email", Accounts.string_of_error e) ]
-  | Ok _ -> (
-    match Accounts.login_with_password acc (Accounts.By_email t.email) ~password:t.password with
+  | Ok u -> (
+    match Accounts.login_new_user acc u with
     | Ok (_, token) -> ignore (Accounts.set_login_cookie acc conn token); redirect "/account"
     | Error _ -> redirect "/login")
