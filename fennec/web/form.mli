@@ -80,9 +80,10 @@ val summary : Sift.error list -> error_summary
     [view] only reads it (a plain value — concurrency-safe). *)
 type ctx
 
-val ctx : conn:Conn.t -> flash:string option -> errors:Sift.error list -> ctx
+val ctx : conn:Conn.t -> flash:string option -> ?alert:string -> errors:Sift.error list -> unit -> ctx
 
-(** The flash banner (empty without a message). *)
+(** The flash banner: the notice ([p.flash]) and the alert ([p.flash.alert], [role="alert"]); empty
+    without a message. *)
 val flash : ctx -> Fur.vnode
 
 (** This form's CSRF hidden field (= {!Handler.csrf_field}; empty without the Csrf paw). *)
@@ -122,13 +123,17 @@ val again_html :
     states, awaiting corrections) is first-class: re-show the form with errors ([Again] — input
     preserved; codec-invalid input auto-does this), [Redirect] (post-redirect-get), or an arbitrary
     [Page]. Build with {!again}/{!redirect}/{!page}. *)
-type outcome = Again of Sift.error list | Redirect of string * string option | Page of Fur.vnode
+type outcome =
+  | Again of Sift.error list
+  | Redirect of { url : string; flash : string option; alert : string option }
+  | Page of Fur.vnode
 
 (** Re-render the form with these per-field errors (wire-name, message), 422. *)
 val again : (string * string) list -> outcome
 
-(** Post-redirect-get, optionally flashing a message onto the next page. *)
-val redirect : ?flash:string -> string -> outcome
+(** Post-redirect-get, optionally carrying the notice [~flash:"Saved"] or the alert [~alert:"Not
+    possible"] to the next page ([Fur.flash ()] / [Fur.alert ()]). *)
+val redirect : ?flash:string -> ?alert:string -> string -> outcome
 
 (** Render an arbitrary result page (200). *)
 val page : Fur.vnode -> outcome

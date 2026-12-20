@@ -53,8 +53,7 @@ let den ~title =
 (* post a den as the signed-in employer; its manage path (/listings/<id>) *)
 let post_den ?(intent = "submit") title =
   submit "/post" (("intent", intent) :: den ~title) ~expect:[ status 302; header_contains "location" "/listings/" ];
-  let loc = header "location" in
-  String.sub loc 0 (String.index loc '?')
+  header "location"
 
 (* the framework's dev mailbox doubles as the oracle: every mail this instance delivered (the outbox
    worker sends a workflow's mail within a second, hence [eventually]) *)

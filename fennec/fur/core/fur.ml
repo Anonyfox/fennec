@@ -1012,34 +1012,45 @@ let pathname () =
 (* the flash: the one-line message a redirect carried to the page it lands on ("Saved"). Rails' rule —
    it is for exactly the next page, whichever renders it: the server takes it out of the session on
    first read (and seeds it for the browser); the browser shows it until the first navigation away. *)
+(* Two slots, Rails' pair: the notice ([flash]: "Saved") and the alert ([alert]: what went wrong) — each
+   its own session key on the server, its own seed key for the browser. *)
 module Flash = struct
   let seed_key = "__fur_flash"
-  let provider : (unit -> string option) ref = ref (fun () -> None)
-  let set_provider f = provider := f
-  let kept : (string * string) option ref = ref None  (* browser: the message and the path it landed on *)
-  let taken = ref false
+  let alert_seed_key = "__fur_alert"
 
-  let current () =
+  (* the server seam: take the named slot ("flash" | "alert") out of the request's session *)
+  let provider : (string -> string option) ref = ref (fun _ -> None)
+  let set_provider f = provider := f
+
+  type slot = { session_key : string; seed : string; mutable kept : (string * string) option; mutable taken : bool }
+
+  let slot session_key seed = { session_key; seed; kept = None; taken = false }
+
+  let current s () =
     if !is_browser then begin
-      if not !taken then (
-        taken := true;
-        match Data.take_seed seed_key with
-        | Some m -> kept := Some (m, Router.current_path (Router.current ()))
+      if not s.taken then (
+        s.taken <- true;
+        match Data.take_seed s.seed with
+        | Some m -> s.kept <- Some (m, Router.current_path (Router.current ()))
         | None -> ());
-      match !kept with
-      | Some (m, at) -> if Router.current_path (Router.current ()) = at then Some m else (kept := None; None)
+      match s.kept with
+      | Some (m, at) -> if Router.current_path (Router.current ()) = at then Some m else (s.kept <- None; None)
       | None -> None
     end
     else
-      match Hashtbl.find_opt (Data.seed_table ()) seed_key with
+      match Hashtbl.find_opt (Data.seed_table ()) s.seed with
       | Some m -> Some m
       | None -> (
-        match !provider () with
-        | Some m -> Data.put_seed seed_key m; Some m
+        match !provider s.session_key with
+        | Some m -> Data.put_seed s.seed m; Some m
         | None -> None)
+
+  let notice = slot "flash" seed_key
+  let alert = slot "alert" alert_seed_key
 end
 
-let flash = Flash.current
+let flash = Flash.current Flash.notice
+let alert = Flash.current Flash.alert
 
 (* ---- bare, ambient userland helpers (with -open Iso these need no prefix) ---- *)
 
@@ -2129,14 +2140,15 @@ let%test "numbers render as markup writes them: in text and in an SVG attribute"
 
 let%test "flash: the server takes it once per render (seeding it), and a render without one shows none" =
   Data.clear_seed ();
-  let pending = ref (Some "Saved") in
-  Flash.set_provider (fun () -> let m = !pending in pending := None; m);
-  let first = flash () and again = flash () in
+  let pending = ref [ ("flash", "Saved"); ("alert", "Not possible") ] in
+  Flash.set_provider (fun k -> let m = List.assoc_opt k !pending in pending := List.remove_assoc k !pending; m);
+  let first = flash () and again = flash () and wrong = alert () in
   let seeded = Hashtbl.find_opt (Data.seed_table ()) Flash.seed_key = Some "Saved" in
   Data.clear_seed ();
-  let next_page = flash () in
-  Flash.set_provider (fun () -> None);
-  first = Some "Saved" && again = Some "Saved" && seeded && next_page = None
+  let next_page = flash () and no_alert = alert () in
+  Flash.set_provider (fun _ -> None);
+  first = Some "Saved" && again = Some "Saved" && wrong = Some "Not possible" && seeded && next_page = None
+  && no_alert = None
 
 let%test "pathname: the current path, absolute, without its query" =
   let r = Router.make ~base:"/p" () in

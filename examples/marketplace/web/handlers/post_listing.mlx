@@ -84,7 +84,7 @@ let view (f : Form.ctx) =
     </main>
   </Chrome>
 
-let done_ (l : Listing.t) msg = Form.redirect ("/listings/" ^ l.id ^ "?done=" ^ Viewer.encode msg)
+let done_ (l : Listing.t) msg = Form.redirect ~flash:msg ("/listings/" ^ l.id)
 
 let submit conn (t : t) =
   let uid = Option.value (Fennec.Accounts.user_id conn) ~default:"" in
@@ -92,7 +92,7 @@ let submit conn (t : t) =
   let said = if to_review then "Sent to review — a moderator will look at it soon" else "Saved as a draft" in
   if Option.value (Paw.Conn.body_param conn "website") ~default:"" <> "" then
     (* the honeypot: only a bot fills a field no person can see — tell it what it wants to hear *)
-    redirect ("/dashboard?done=" ^ Viewer.encode said)
+    redirect ~flash:said "/dashboard"
   else if t.salary_max < t.salary_min then again [ ("salary_max", "The top of the band can't be below the bottom") ]
   else
     let d =
@@ -110,4 +110,4 @@ let submit conn (t : t) =
       match Posting.update (uid, l.id, d, to_review) with
       | l -> done_ l said
       | exception (Posting.Not_editable | Transitions.Illegal _) ->
-        redirect ("/listings/" ^ l.id ^ "?error=" ^ Viewer.encode "This den can't be edited any more"))
+        redirect ~alert:"This den can't be edited any more" ("/listings/" ^ l.id))

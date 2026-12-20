@@ -8,10 +8,7 @@ let view =
   let reported = Reports.queue () in
   <>
     <h1>The queue</h1>
-    {match (Fur.query "done", Fur.query "error") with
-     | Some m, _ -> <p class="notice ok" data_notice="done">{m}</p>
-     | _, Some m -> <p class="notice bad" data_notice="error">{m}</p>
-     | _ -> <></>}
+    <Notice />
     <h2>{Printf.sprintf "New dens (%d)" (List.length pending)}</h2>
     {match pending with
      | [] -> <p class="muted" data_pending="0">Nothing waiting. The desert is quiet.</p>

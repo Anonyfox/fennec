@@ -23,8 +23,8 @@ let here () =
 
 let sign_in_href () = "/login?next=" ^ Paw.Http.percent_encode (here ())
 
-(* the one-line notice a POST redirected back with (?done= / ?error=) *)
-let notices () = Notice.make ~done_:(Fur.query "done") ~error:(Fur.query "error") () ()
+(* the one-line notice a POST redirected back with (its flash) *)
+let notices () = Notice.make () ()
 
 (* a JSON string literal for the JobPosting JSON-LD — never closes the <script> early *)
 let json_string s =

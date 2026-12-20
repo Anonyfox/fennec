@@ -70,13 +70,15 @@ let missing_view () =
 let fragment ?(status = 200) (conn : Conn.t) (view : Fur.vnode) : Conn.t = Conn.html ~status conn (Fur.to_html view)
 
 (* redirect, optionally flashing a message into the session for the next page (post-redirect-get) *)
-let redirect ?flash (conn : Conn.t) (url : string) : Conn.t =
-  let conn = match flash with Some m -> Session.set conn "flash" m | None -> conn in
-  Conn.redirect conn url
+let redirect ?status ?flash ?alert (conn : Conn.t) (url : string) : Conn.t =
+  let put key m conn = match m with Some m -> Session.set conn key m | None -> conn in
+  Conn.redirect ?status (conn |> put "flash" flash |> put "alert" alert) url
 
-(* read + clear the flash set by a prior {!redirect} *)
-let flash (conn : Conn.t) : Conn.t * string option =
-  match Session.get conn "flash" with Some m -> (Session.delete conn "flash", Some m) | None -> (conn, None)
+(* read + clear one slot ("flash" | "alert") a prior {!redirect} set *)
+let take (conn : Conn.t) key : Conn.t * string option =
+  match Session.get conn key with Some m -> (Session.delete conn key, Some m) | None -> (conn, None)
+
+let flash conn = take conn "flash"
 
 (* a CSRF hidden field for a hand-authored form — the token comes from the conn (pair with
    [Paw.Csrf.make]); empty when CSRF isn't active so it's harmless to include *)

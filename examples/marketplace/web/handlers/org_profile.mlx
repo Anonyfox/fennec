@@ -52,5 +52,5 @@ let submit conn (t : t) =
     | None -> redirect "/login"
     | Some uid -> (
       match Orgs.update (uid, { Orgs.name = t.name; about = t.about; website = t.website; contact = t.contact }) with
-      | _ -> redirect ("/dashboard?done=" ^ Viewer.encode "Organization saved")
+      | _ -> redirect ~flash:"Organization saved" "/dashboard"
       | exception Fur.Missing -> redirect "/dashboard")

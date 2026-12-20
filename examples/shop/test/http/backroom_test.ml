@@ -13,7 +13,11 @@ let place_order slug =
   submit "/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status 302 ];
   header "location"
 
-let move path action ~expect = submit ~endpoint:"admin" path ~action:(path ^ "/move") [ ("action", action) ] ~expect
+let move path action ~expect = submit ~endpoint:"admin" path ~action:(path ^ "/move") [ ("action", action) ] ~follow:true ~expect
+
+(* the outcome a move lands back on its order with — the flash's notice, or its alert *)
+let said msg = [ status 200; body_contains ({|<p class="notice">|} ^ msg) ]
+let refused msg = [ status 200; body_contains ({|<p class="notice bad">|} ^ msg) ]
 
 let%http "the back room is the shopkeeper's" =
  fun () ->
@@ -35,17 +39,17 @@ let%http "an order walks the state machine; illegal moves are refused" =
       let path = place_order "den-bivvy" in
       sign_in ();
       get path ~endpoint:"admin" ~expect:[ status 200; body_contains "Awaiting payment"; body_contains "Mark paid" ];
-      move path "paid" ~expect:[ status 303; header_contains "location" "done=" ];
-      move path "ship" ~expect:[ status 303; header_contains "location" "done=" ];
+      move path "paid" ~expect:(said "Now ");
+      move path "ship" ~expect:(said "Now ");
       get path ~expect:[ status 200; body_contains "On its way"; body_contains "Tracking number: DSRT" ];
       Fsc.mailed [ "payment received"; "is on its way"; "DSRT-" ];
-      move path "cancel" ~expect:[ status 303; header_contains "location" "error=" ];
-      move path "deliver" ~expect:[ status 303; header_contains "location" "done=" ];
-      move path "nonsense" ~expect:[ status 303; header_contains "location" "error=Unknown" ];
+      move path "cancel" ~expect:(refused "Not possible from");
+      move path "deliver" ~expect:(said "Now ");
+      move path "nonsense" ~expect:(refused "Unknown action");
       (* an unpaid order cancelled: its gear goes back on the shelf *)
       let stove = place_order "ember-stove" in
       get "/gear/ember-stove" ~expect:[ body_contains "Sold out" ];
-      move stove "cancel" ~expect:[ status 303; header_contains "location" "done=" ];
+      move stove "cancel" ~expect:(said "Now ");
       get "/gear/ember-stove" ~expect:[ body_contains "Only 1 left" ];
       Fsc.mailed [ "was cancelled" ])
 
@@ -54,7 +58,7 @@ let%http "stock and products" =
   check "restock, add a product, refuse a taken slug" (fun () ->
       sign_in ();
       submit ~endpoint:"admin" "/stock" ~action:"/stock/restock" [ ("slug", "signal-mirror"); ("n", "20") ]
-        ~expect:[ status 303; header_contains "location" "done=" ];
+        ~follow:true ~expect:[ status 200; body_contains {|<p class="notice">Signal Mirror: |} ];
       get "/gear/signal-mirror" ~expect:[ body_not_contains "Only " ];
       submit ~endpoint:"admin" "/products/new"
         [ ("slug", "sand-flute"); ("name", "Sand Flute"); ("tagline", "Sings in the wind."); ("description", "A flute.");

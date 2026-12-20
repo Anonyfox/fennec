@@ -29,8 +29,8 @@ let common =
     Paw.Csrf.make () ]
 
 let param c k = Option.value (Conn.path_param c k) ~default:""
-let enc = Paw.Http.percent_encode
-let see_other c path = Conn.redirect ~status:303 c path
+(* POST → redirect → GET, the outcome riding in the flash: the notice, or the alert *)
+let see_other ?flash ?alert c path = Fennec.Fur.Handler.redirect ~status:303 ?flash ?alert c path
 let status_word s = String.lowercase_ascii (Listing.status_label s)
 
 (* ── the guards: one per face, all asking the same policy ────────────────────────────────────────── *)
@@ -43,13 +43,13 @@ let employers = Accounts.require_permission ~redirect:"/login" Access.post ()
 
 let move_listing c =
   let id = param c "id" in
-  let back q = see_other c ("/listings/" ^ id ^ "?" ^ q) in
+  let back ?flash ?alert () = see_other ?flash ?alert c ("/listings/" ^ id) in
   match Option.bind (Conn.body_param c "action") Transitions.of_slug with
   | Some a when Transitions.by_employer a -> (
     match Transitions.move (Transitions.User (Accounts.signed_in ~conn:c ()), id, a, "") with
-    | l -> back ("done=" ^ enc ("Done — it is now " ^ status_word l.status))
-    | exception Transitions.Illegal (s, _) -> back ("error=" ^ enc ("Not possible while it is " ^ status_word s)))
-  | _ -> back ("error=" ^ enc "Unknown action")
+    | l -> back ~flash:("Done — it is now " ^ status_word l.status) ()
+    | exception Transitions.Illegal (s, _) -> back ~alert:("Not possible while it is " ^ status_word s) ())
+  | _ -> back ~alert:"Unknown action" ()
 
 (* editing is for the den's own employer — anyone else's den id is a 404 before the form ever renders *)
 let own_den : Paw.t =
@@ -90,13 +90,13 @@ let save_search c =
   if Finder.is_empty s then see_other c "/search"
   else
     match Alerts.save (Accounts.signed_in ~conn:c (), s) with
-    | _ -> see_other c ("/searches?done=" ^ enc "Saved — new matches come by email, once a day at most")
+    | _ -> see_other ~flash:"Saved — new matches come by email, once a day at most" c "/searches"
     | exception Alerts.Too_many_searches ->
-      see_other c ("/searches?error=" ^ enc (Printf.sprintf "That's %d saved searches — forget one first" Alerts.max_per_seeker))
+      see_other ~alert:(Printf.sprintf "That's %d saved searches — forget one first" Alerts.max_per_seeker) c "/searches"
 
 let forget_search c =
   Alerts.forget (Accounts.signed_in ~conn:c (), param c "id");
-  see_other c ("/searches?done=" ^ enc "Forgotten")
+  see_other ~flash:"Forgotten" c "/searches"
 
 (* ── for search engines: every live den and every employer with one, dated; robots points at it ──── *)
 
@@ -143,7 +143,7 @@ let web =
 
 let dismiss c =
   Reports.dismiss (Accounts.signed_in ~conn:c (), param c "id");
-  see_other c ("/?done=" ^ enc "Reports dismissed — the den stays up")
+  see_other ~flash:"Reports dismissed — the den stays up" c "/"
 
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()

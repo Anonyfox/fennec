@@ -76,8 +76,8 @@ let submit conn (t : t) =
       | _ -> Reports.take_down (uid, l.id, t.reason)
     in
     match decide () with
-    | m -> redirect ("/?done=" ^ Viewer.encode ("“" ^ m.title ^ "” is now " ^ String.lowercase_ascii (Listing.status_label m.status)))
+    | m -> redirect ~flash:("“" ^ m.title ^ "” is now " ^ String.lowercase_ascii (Listing.status_label m.status)) "/"
     | exception Transitions.Reason_required -> again [ ("reason", "Say why — the employer gets this in an email") ]
     | exception Transitions.Illegal (s, _) ->
-      redirect ("/?error=" ^ Viewer.encode ("“" ^ l.title ^ "” is already " ^ String.lowercase_ascii (Listing.status_label s) ^ " — another moderator got there first"))
+      redirect ~alert:("“" ^ l.title ^ "” is already " ^ String.lowercase_ascii (Listing.status_label s) ^ " — another moderator got there first") "/"
     | exception Fur.Forbidden _ -> redirect "/login")

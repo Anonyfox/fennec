@@ -11,7 +11,11 @@ let review () = "/listings/" ^ Board.id_of !manage
 
 (* the desk's decision form: GET the review page for its token, POST the decision to it *)
 let decide ?(reason = "") decision ~expect =
-  submit ~endpoint:"admin" (review ()) [ ("decision", decision); ("reason", reason) ] ~expect
+  submit ~endpoint:"admin" (review ()) [ ("decision", decision); ("reason", reason) ] ~follow:true ~expect
+
+(* the outcome the desk lands back on, in its flash: what happened, or what went wrong *)
+let said msg = [ status 200; body_contains {|data-notice="done"|}; body_contains msg ]
+let refused msg = [ status 200; body_contains {|data-notice="error"|}; body_contains msg ]
 
 let%http "post → review → send back → fix → approve → live" =
  fun () ->
@@ -26,7 +30,7 @@ let%http "post → review → send back → fix → approve → live" =
       Board.sign_in ~endpoint:"admin" "warden";
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains ({|data-queue="|} ^ !slug) ];
       decide "reject" ~expect:[ status 422; body_contains "Say why" ];
-      decide "reject" ~reason:"Say what the lantern costs" ~expect:[ status 302; header_contains "location" "is%20now%20rejected" ];
+      decide "reject" ~reason:"Say what the lantern costs" ~expect:(said "is now rejected");
       Board.mailed [ "jobs@mirage.example"; "needs changes"; "lantern costs" ]);
   check "the employer reads the reason, edits, resubmits" (fun () ->
       Board.sign_in "jobs@mirage.example" ~password:"dune-test-pass";
@@ -36,10 +40,10 @@ let%http "post → review → send back → fix → approve → live" =
       get !manage ~expect:[ status 200; body_contains "In review"; body_contains "lantern included" ]);
   check "approved: live for everyone; a second approve is refused, not applied twice" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";
-      decide "approve" ~expect:[ status 302; header_contains "location" "is%20now%20live" ];
+      decide "approve" ~expect:(said "is now live");
       get ("/job/" ^ !slug) ~expect:[ status 200; body_not_contains "data-preview"; body_contains {|"@type":"JobPosting"|} ];
       (* the button a second moderator still had on screen *)
-      decide "approve" ~expect:[ status 302; header_contains "location" "already%20live" ];
+      decide "approve" ~expect:(refused "already live");
       Board.mailed [ "jobs@mirage.example"; "is live" ]);
   check "the trail names every hand" (fun () ->
       Board.sign_in "jobs@mirage.example" ~password:"dune-test-pass";
@@ -67,6 +71,6 @@ let%http "reports: the honeypot, the queue, the take-down" =
       manage := "/listings/" ^ href;
       get (review ()) ~endpoint:"admin" ~expect:[ status 200; body_contains {|data-reports="1"|}; body_contains "pay is lower" ];
       decide "take-down" ~expect:[ status 422; body_contains "Say why" ];
-      decide "take-down" ~reason:"Salary misstated" ~expect:[ status 302; header_contains "location" "is%20now%20rejected" ];
+      decide "take-down" ~reason:"Salary misstated" ~expect:(said "is now rejected");
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains {|data-reported="0"|} ]);
   check "the den is off the board" (fun () -> get ("/job/" ^ !slug) ~expect:[ status 404 ])

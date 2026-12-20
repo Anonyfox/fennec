@@ -134,13 +134,15 @@ let summary (errs : Sift.error list) : error_summary =
    submitted values, to repopulate inputs), the flash from a prior redirect, and the validation errors
    from a failed [read]. [view] only READS it — a plain value, so it is concurrency-safe (no globals,
    unlike the still-racy Head). The ppx builds it in the generated get/post; userland never does. *)
-type ctx = { conn : Conn.t; flash : string option; errors : Sift.error list }
+type ctx = { conn : Conn.t; flash : string option; alert : string option; errors : Sift.error list }
 
-let ctx ~conn ~flash ~errors = { conn; flash; errors }
+let ctx ~conn ~flash ?alert ~errors () = { conn; flash; alert; errors }
 
-(* the flash banner (empty without a message — harmless to always place near the form top) *)
+(* the flash banner — the notice, and the alert as an error (role="alert") — empty without a message,
+   so it is harmless to always place near the form top *)
 let flash (c : ctx) : Fur.vnode =
-  match c.flash with Some m -> Fur.h "p" [ Fur.attr "class" "flash" ] [ Fur.text m ] | None -> Fur.frag []
+  let line cls attrs = function Some m -> [ Fur.h "p" (Fur.attr "class" cls :: attrs) [ Fur.text m ] ] | None -> [] in
+  Fur.frag (line "flash" [] c.flash @ line "flash alert" [ Fur.attr "role" "alert" ] c.alert)
 
 (* this form's CSRF hidden field (token from the conn; empty without the Csrf paw) *)
 let csrf (c : ctx) : Fur.vnode = Handler.csrf_field c.conn
@@ -180,7 +182,7 @@ let unshown (c : ctx) : Sift.error list =
 (* the 422 re-render of a form handler: [view] over the errors, and every error the page had no slot for
    listed above it — a refusal is never silent *)
 let again_html ?styles ?template (conn : Conn.t) (errors : Sift.error list) (view : ctx -> Fur.vnode) : Conn.t =
-  let c = ctx ~conn ~flash:None ~errors in
+  let c = ctx ~conn ~flash:None ~errors () in
   let lead () =
     match unshown c with
     | [] -> Fur.frag []
@@ -199,11 +201,11 @@ let again_html ?styles ?template (conn : Conn.t) (errors : Sift.error list) (vie
    re-show the form with errors (input preserved), post-redirect-get, or an arbitrary result page. *)
 type outcome =
   | Again of Sift.error list  (** re-render [view] with these field errors, 422 — codec-invalid input auto-does this *)
-  | Redirect of string * string option  (** post-redirect-get: (url, optional flash) *)
+  | Redirect of { url : string; flash : string option; alert : string option }  (** post-redirect-get *)
   | Page of Fur.vnode  (** render an arbitrary result page (200) *)
 
 let again (fields : (string * string) list) : outcome = Again (List.map (fun (f, m) -> Sift.err [ f ] m) fields)
-let redirect ?flash (url : string) : outcome = Redirect (url, flash)
+let redirect ?flash ?alert (url : string) : outcome = Redirect { url; flash; alert }
 let page (v : Fur.vnode) : outcome = Page v
 
 (* ──────────────────────────── tests ──────────────────────────── *)
@@ -277,16 +279,19 @@ let has hay needle =
 
 let%test "flash renders a banner when set, empty when not; error keys by field name" =
   let c0 = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
-  let fa = ctx ~conn:c0 ~flash:(Some "saved!") ~errors:[] in
-  let fe = ctx ~conn:c0 ~flash:None ~errors:[ Sift.err [ "name" ] "must not be empty" ] in
+  let fa = ctx ~conn:c0 ~flash:(Some "saved!") ~errors:[] () in
+  let fe = ctx ~conn:c0 ~flash:None ~errors:[ Sift.err [ "name" ] "must not be empty" ] () in
+  let fw = ctx ~conn:c0 ~flash:None ~alert:"Not possible" ~errors:[] () in
   has (Fur.to_html (flash fa)) "saved!"
+  && has (Fur.to_html (flash fw)) {|class="flash alert" role="alert">Not possible|}
   && Fur.to_html (flash fe) = ""
   && has (Fur.to_html (error fe "name")) "must not be empty"
   && Fur.to_html (error fe "other") = ""
 
 let%test "again/redirect/page carry their payload at the right path" =
   (match again [ ("name", "taken") ] with Again [ e ] -> e.Sift.path = [ "name" ] && e.Sift.msg = "taken" | _ -> false)
-  && (match redirect "/x" ~flash:"hi" with Redirect ("/x", Some "hi") -> true | _ -> false)
+  && (match redirect "/x" ~flash:"hi" with Redirect { url = "/x"; flash = Some "hi"; alert = None } -> true | _ -> false)
+  && (match redirect "/x" ~alert:"no" with Redirect { alert = Some "no"; flash = None; _ } -> true | _ -> false)
   && (match page (Fur.h "p" [] [ Fur.text "ok" ]) with Page _ -> true | _ -> false)
 
 let%test "value repopulates an input from the submitted body (awaiting corrections)" =
@@ -295,12 +300,12 @@ let%test "value repopulates an input from the submitted body (awaiting correctio
       (H.make_request ~meth:H.POST ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ]
          ~body:"name=Ada" ())
   in
-  value (ctx ~conn:c ~flash:None ~errors:[]) "name" = "Ada"
+  value (ctx ~conn:c ~flash:None ~errors:[] ()) "name" = "Ada"
 
 let%test "an edit form shows the stored value first, then exactly what was submitted — a cleared field stays cleared" =
   let form meth body =
     ctx ~flash:None ~errors:[]
-      ~conn:(Conn.make (H.make_request ~meth ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ()))
+      ~conn:(Conn.make (H.make_request ~meth ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ())) ()
   in
   let fresh = form H.GET "" and cleared = form H.POST "name=&remote=1" and unticked = form H.POST "name=Ada" in
   value ~initial:"Den" fresh "name" = "Den" && value ~initial:"Den" cleared "name" = ""

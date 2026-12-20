@@ -632,15 +632,22 @@ val csrf_field : unit -> vnode
     navigation away). [None] without one. *)
 val flash : unit -> string option
 
-(** The {!flash}'s plumbing. *)
+(** The alert — the flash's other slot, for what went wrong ("Not possible while it is pending"):
+    [Handler.redirect ~alert:"…"], [Form.redirect ~alert:"…"]. Same lifetime as {!flash}; style it as
+    an error. Never carry a message in the URL ([?error=…]): anyone could link your page saying
+    anything. *)
+val alert : unit -> string option
+
+(** The {!flash} / {!alert} plumbing. *)
 module Flash : sig
-  (** Framework seam: how the server takes the current request's flash out of its session (installed by
-      Fennec over Paw.Session). *)
-  val set_provider : (unit -> string option) -> unit
+  (** Framework seam: how the server takes a slot (["flash"] | ["alert"]) of the current request's
+      flash out of its session (installed by Fennec over Paw.Session). *)
+  val set_provider : (string -> string option) -> unit
 
   (**/**)
 
   val seed_key : string
+  val alert_seed_key : string
 end
 
 module Csrf : sig

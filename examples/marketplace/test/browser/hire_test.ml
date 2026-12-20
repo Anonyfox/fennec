@@ -28,11 +28,8 @@ let%browser "post → approve → find → apply with a CV → the employer read
     |> expect_text ".manage-status" "In review"
   in
   let manage = read_url page in
-  (* …/listings/<id>?done=… → <id> *)
-  let id =
-    let path = List.hd (String.split_on_char '?' manage) in
-    List.nth (String.split_on_char '/' path) (List.length (String.split_on_char '/' path) - 1)
-  in
+  (* …/listings/<id> → <id> *)
+  let id = List.nth (String.split_on_char '/' manage) (List.length (String.split_on_char '/' manage) - 1) in
   page
   |> sign_in ~endpoint:"admin" "warden"
   |> expect_text "[data-pending]" "Lantern keeper"

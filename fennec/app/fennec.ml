@@ -40,7 +40,7 @@ let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf
 
 (* Fur.flash takes the flash a redirect left in the session of the request being rendered — the page
    it lands on shows it, whether a live page or a form page, and it is gone after *)
-let () = Fur.Flash.set_provider (fun () -> Option.bind (Conn.current ()) (fun c -> snd (Fennec_web.Handler.flash c)))
+let () = Fur.Flash.set_provider (fun key -> Option.bind (Conn.current ()) (fun c -> snd (Fennec_web.Handler.take c key)))
 
 type request_error = Paw.Server.request_error =
   | Handler_exception of exn * Http.request

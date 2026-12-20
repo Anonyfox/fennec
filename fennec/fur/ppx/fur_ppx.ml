@@ -881,7 +881,7 @@ let desugar_form_handler str =
           let get conn =
             (* the same flash every page reads ([Fur.flash]): taken out of the session as this page renders *)
             let flash = Fur.flash () in
-            [%e html [%expr conn] [%expr view (Fennec.Fur.Form.ctx ~conn ~flash ~errors:[])]]];
+            [%e html [%expr conn] [%expr view (Fennec.Fur.Form.ctx ~conn ~flash ?alert:(Fur.alert ()) ~errors:[] ())]]];
         [%stri
           let post conn =
             let rerender errs = [%e pexp_apply ~loc [%expr Fennec.Fur.Form.again_html] (chrome @ [ (Nolabel, [%expr conn]); (Nolabel, [%expr errs]); (Nolabel, [%expr view]) ])] in
@@ -890,7 +890,7 @@ let desugar_form_handler str =
             | Ok t -> (
               match submit conn t with
               | Fennec.Fur.Form.Again errs -> rerender errs
-              | Fennec.Fur.Form.Redirect (u, f) -> Fennec.Fur.Handler.redirect conn u ?flash:f
+              | Fennec.Fur.Form.Redirect { url; flash; alert } -> Fennec.Fur.Handler.redirect conn url ?flash ?alert
               | Fennec.Fur.Form.Page v -> [%e html [%expr conn] [%expr v]])];
         [%stri
           let serve conn =

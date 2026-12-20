@@ -41,11 +41,15 @@ val html :
 (** Answer a vnode FRAGMENT (no document shell) — partials / progressive swaps. *)
 val fragment : ?status:int -> Conn.t -> Fur.vnode -> Conn.t
 
-(** Redirect, optionally flashing a message into the session for the next page (post-redirect-get). *)
-val redirect : ?flash:string -> Conn.t -> string -> Conn.t
+(** Redirect (post-redirect-get), optionally carrying a message to the next page in the session: the
+    notice [~flash:"Saved"] ([Fur.flash ()]) or the alert [~alert:"Not possible"] ([Fur.alert ()]). *)
+val redirect : ?status:int -> ?flash:string -> ?alert:string -> Conn.t -> string -> Conn.t
 
-(** Read + clear the flash set by a prior {!redirect}. *)
+(** Read + clear the notice a prior {!redirect} set. *)
 val flash : Conn.t -> Conn.t * string option
+
+(** Read + clear one slot — ["flash"] or ["alert"] — a prior {!redirect} set. *)
+val take : Conn.t -> string -> Conn.t * string option
 
 (** A CSRF hidden field for a hand-authored form (token from the conn; pair with [Paw.Csrf.make]).
     Empty when CSRF isn't active, so it's harmless to always include. *)

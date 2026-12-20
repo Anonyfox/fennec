@@ -101,8 +101,8 @@ let submit _conn (t : t) =
     | Some p ->
       ignore (Product.save { p with name = t.name; slug = t.slug; tagline = t.tagline; description = t.description; price;
                                     category; stock = t.stock; featured = t.featured });
-      redirect "/products?done=Saved"
+      redirect ~flash:"Saved" "/products"
     | None ->
       ignore (Product.create { Product.id = ""; name = t.name; slug = t.slug; tagline = t.tagline; description = t.description;
                                price; category; stock = t.stock; featured = t.featured });
-      redirect "/products?done=Created")
+      redirect ~flash:"Created" "/products")

@@ -8,6 +8,7 @@
 module Pulse = Fennec_pulse_app
 module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
+module Handler = Fennec.Fur.Handler
 
 let common =
   [ Paw.Logger.make ();
@@ -57,19 +58,19 @@ let shopkeeper = Accounts.Roles.Role.admin
 (* one route runs every order move: the state machine (Transitions.next) decides what is legal *)
 let move_order c =
   let id = Option.value (Conn.path_param c "id") ~default:"" in
-  let back q = Conn.redirect ~status:303 c ("/orders/" ^ id ^ "?" ^ q) in
+  let back ?flash ?alert () = Handler.redirect ~status:303 ?flash ?alert c ("/orders/" ^ id) in
   match Option.bind (Conn.body_param c "action") Transitions.action_of_slug with
-  | None -> back "error=Unknown+action"
+  | None -> back ~alert:"Unknown action" ()
   | Some a -> (
     match Transitions.apply id a with
-    | o -> back ("done=" ^ Paw.Http.percent_encode ("Now " ^ Order.status_label o.status))
+    | o -> back ~flash:("Now " ^ Order.status_label o.status) ()
     | exception Transitions.Illegal (s, _) ->
-      back ("error=" ^ Paw.Http.percent_encode ("Not possible from " ^ Order.status_label s ^ " — someone got there first?")))
+      back ~alert:("Not possible from " ^ Order.status_label s ^ " — someone got there first?") ())
 
 let restock c =
   let slug = Option.value (Conn.body_param c "slug") ~default:"" and n = int_param c "n" ~default:0 in
   match Shelf.restock (slug, n) with
-  | p -> Conn.redirect ~status:303 c ("/stock?done=" ^ Paw.Http.percent_encode (Printf.sprintf "%s: %d on the shelf" p.name p.stock))
+  | p -> Handler.redirect ~status:303 ~flash:(Printf.sprintf "%s: %d on the shelf" p.name p.stock) c "/stock"
   | exception Failure _ -> Conn.redirect ~status:303 c "/stock"
 
 let admin =
