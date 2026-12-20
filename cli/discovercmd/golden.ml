@@ -263,6 +263,12 @@ let answers =
     ("test a cron job at a given time", [ "run_due"; "Schedule.now" ]);
     ("store a file from inside a workflow", [ "Files.declare"; "Pulse.Files" ]);
     ("read a url query parameter in a form handler's view", [ "Fur.query" ]);
+    ("invite a member to an organization by email", [ "issue_org_invite" ]);
+    ("list the members of an organization", [ "org_members" ]);
+    ("sign a user in right after signup", [ "login_new_user" ]);
+    ("drag and drop a card between columns", [ "set_drag_data"; "drag_data"; "onDrop" ]);
+    ("read the audit log", [ "audit_log"; "Audit" ]);
+    ("upsert a document by its id", [ "Pulse.save"; "Pulse.upsert" ]);
   ]
 
 let check_answers snapshot =
