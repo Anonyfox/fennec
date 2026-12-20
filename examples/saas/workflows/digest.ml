@@ -4,7 +4,7 @@
    its own workflow — its bookmark and its emails commit together — so a failure in one pack never
    re-sends another's. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 (* a calendar day, "YYYY-MM-DD", in UTC — what a card's [due] is compared to *)
 let day_of = Fur.Time.date

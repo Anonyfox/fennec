@@ -17,7 +17,7 @@ let next_7am t =
 
 let mailbox () = (S.request book "/_fennec/mailbox/messages.json").S.body
 let nudge_mails () = S.count_of (mailbox ()) "gone quiet\""
-let run_due sb at = ignore (S.console sb (Printf.sprintf "Fennec_pulse_app.Schedule.run_due ~now:%.1f" at))
+let run_due sb at = ignore (S.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" at))
 let outbox_empty sb =
   S.contains (S.console sb {|let module D = Fennec_mongo_dynamic.Dynamic in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}) "= 0"
 let nudge_lines sb = S.console sb {|List.length (Entry.where Entry.([%q kind = Nudge]))|}

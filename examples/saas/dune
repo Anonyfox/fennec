@@ -8,7 +8,7 @@
 (library
  (name pb_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app fennec-paw site_app door_app tool_app
+ (libraries fennec fennec.fur fennec.fur.server fennec-paw site_app door_app tool_app
    pb_components pb_documents pb_styles pb_methods pb_handlers pb_collections pb_workflows pb_seed))
 
 (executable

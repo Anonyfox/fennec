@@ -2,7 +2,7 @@
    access.ml (a rep acts on their own patch, a manager on any, a viewer on nothing) and returns what the
    timeline needs to tell it (timeline.ml reacts to them [@after] they commit). *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 (* a value the book won't take: which field, and why, in words — a form shows it at that field, a method
    answers it as the refusal's reason *)

@@ -1,7 +1,7 @@
 (* The tool's writes, part one: boards and columns. Every one starts by proving the caller may build in
    the pack (scoped.ml) — the pack is read from the record being changed, never trusted from the caller. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 exception Limit of string
 exception Invalid of string

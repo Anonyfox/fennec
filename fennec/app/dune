@@ -17,6 +17,7 @@
   fennec.web
   fennec.pulse.sift
   fennec.pulse.workflow
+  fennec.pulse.app
   fennec-mongo.driver
   fennec-mongo.dynamic
   fennec-mongo.bson

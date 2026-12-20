@@ -37,7 +37,7 @@ let slugify title =
   let s = Buffer.contents b in
   let s = if String.length s > 0 && s.[String.length s - 1] = '-' then String.sub s 0 (String.length s - 1) else s in
   let s = if String.length s > 48 then String.sub s 0 48 else s in
-  (if s = "" then "den" else s) ^ "-" ^ String.lowercase_ascii (Fennec_pulse_app.Random.id ~n:5 ())
+  (if s = "" then "den" else s) ^ "-" ^ String.lowercase_ascii (Fennec.Pulse.Random.id ~n:5 ())
 
 let posted_today uid ~now =
   let since = now -. Fur.Time.days 1 in
@@ -47,7 +47,7 @@ let audit uid status ~now = { Listing.Event.status; by = uid; who = Access.label
 
 let[@workflow] create (uid : string) (d : draft) (submit : bool) : Listing.t =
   let org = match Access.org_of uid with Some o -> o | None -> raise No_org in
-  let now = Fennec_pulse_app.Schedule.now () in
+  let now = Fennec.Pulse.Schedule.now () in
   if posted_today uid ~now >= daily_limit then raise Too_many_today;
   let status = if submit then Listing.Pending else Listing.Draft in
   Listing.create

@@ -4,7 +4,7 @@
    (and a raise rolls BOTH back), close is a guarded transition, and the @after effect rides along. A
    standalone Eio exe over MONGO_URL=:memory:, run via a runtest rule. *)
 
-module Pulse = Fennec_pulse_app (* referenced (transaction) so the facade's module-init installs the write seam *)
+module Pulse = Fennec.Pulse (* referenced (transaction) so the facade's module-init installs the write seam *)
 
 open Fennec_testing
 let tickets () = List.length (Ticket.all ())

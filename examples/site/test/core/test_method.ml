@@ -3,7 +3,7 @@
    signature and registers the body as the server handler (via the method seam the facade installs);
    invoking it runs the handler + writes. Over MONGO_URL=:memory: under an Eio switch. *)
 
-module Pulse = Fennec_pulse_app (* its module-init installs the method registrar *)
+module Pulse = Fennec.Pulse (* its module-init installs the method registrar *)
 
 open Fennec_testing
 

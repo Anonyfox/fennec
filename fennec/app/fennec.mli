@@ -41,6 +41,12 @@ module Accounts = Fennec_accounts.Accounts
     mailbox at [/_fennec/mailbox], zero wiring. *)
 module Mail = Fennec_mail
 
+(** The server's data layer — publications ([Pulse.publish] / [publish_with]), the scheduler
+    ([Pulse.Schedule]: [now], [as_of], [run_due]), stored files ([Pulse.Files]), transactions and the
+    ambient caller. Server code names it once: [module Pulse = Fennec.Pulse]. (In a component, the
+    isomorphic client [Pulse] — [subscribe], [call], [status] — is already in scope.) *)
+module Pulse = Fennec_pulse_app
+
 (** Sift — the shape language: one codec per model drives validation, BSON/JSON, typed filters, and
     the [$jsonSchema] the database enforces (see [fennec/pulse/sift/README.md]). Re-exported so
     hand-written codecs and form/resource signatures need no second dep. *)

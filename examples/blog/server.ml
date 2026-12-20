@@ -5,7 +5,7 @@
    `fennec dev` discovers THIS file because it calls Fennec.serve. In dev each endpoint gets its own port
    (web → 9134, admin → 9135); in prod they are selected by Host. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 module Conn = Paw.Conn
 
 let common =

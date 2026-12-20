@@ -4,5 +4,5 @@
  (name pb_seed)
  (wrapped false)
  (modules demo)
- (libraries fennec pb_collections pb_workflows fennec.pulse.app fennec.pulse.live.client)
+ (libraries fennec pb_collections pb_workflows fennec.pulse.live.client)
  (preprocess (pps fennec.pulse.sift.ppx)))

@@ -70,7 +70,7 @@ let[@workflow] move (actor : actor) (id : string) (a : action) (note : string) :
     | Some status ->
       if not (allowed actor l a) then refuse actor l a;
       if needs_reason a && note = "" then raise Reason_required;
-      let now = Fennec_pulse_app.Schedule.now () in
+      let now = Fennec.Pulse.Schedule.now () in
       let by, who = match actor with User uid -> (uid, Access.label_of uid) | System -> ("system", "Denhunt") in
       let published_at, renew_mailed =
         match a with Approve | Renew -> (now, false) | _ -> (l.published_at, l.renew_mailed)

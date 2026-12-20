@@ -12,7 +12,7 @@
    permission is [Fennec.forbidden], in words they can act on. *)
 
 module Accounts = Fennec.Accounts
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 let membership ~uid pack = if uid = "" || pack = "" then None else Accounts.org_membership (Accounts.current ()) ~org_id:pack uid
 

@@ -51,9 +51,9 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
     S.console sb
       (Printf.sprintf
          {|let m = %s and csv = %s in
-           Fennec_pulse_app.transaction (fun () ->
+           Fennec.Pulse.transaction (fun () ->
                List.iter (fun d -> ignore (Den.delete d)) (Den.where []);
-               ignore (Fennec_pulse_app.remove Fox.collection ~where:[]));
+               ignore (Fennec.Pulse.remove Fox.collection ~where:[]));
            let empty = Den.count [] in
            let b = Sheet.stage_import m "burrowbook-dens.csv" csv in
            let b, _ = Sheet.apply_import m b.id in

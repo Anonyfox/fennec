@@ -8,7 +8,7 @@
    in, then accept), or brand new (sign up with that address, then accept). *)
 
 module Accounts = Fennec.Accounts
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 exception Invalid of string
 exception Limit of string

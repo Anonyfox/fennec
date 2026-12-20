@@ -48,7 +48,7 @@ let%system "the Monday digest: fired by the cron at 07:00, one mail per member, 
   let monday = next_monday_7 (Unix.gettimeofday ()) in
 
   (* 07:00 on the next Monday: the scheduler's own pass at that instant *)
-  ignore (S.console sb (Printf.sprintf "Fennec_pulse_app.Schedule.run_due ~now:%.1f" monday));
+  ignore (S.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" monday));
   (* the console's reaction wrote the mails to the outbox; the dev server's worker sends them *)
   let digests = "Sandstone Crew — your Monday digest" in
   S.wait_until ~timeout:15.0 (fun () -> S.count_of (mailbox ()) digests >= 3);
@@ -63,7 +63,7 @@ let%system "the Monday digest: fired by the cron at 07:00, one mail per member, 
     (S.contains (S.console sb (Printf.sprintf {|(Packs.get %s).digest_at = %.1f|} crew monday)) "true");
 
   (* a week later, nothing has happened: the job runs and sends nothing *)
-  ignore (S.console sb (Printf.sprintf "Fennec_pulse_app.Schedule.run_due ~now:%.1f" (monday +. (7. *. 86_400.))));
+  ignore (S.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" (monday +. (7. *. 86_400.))));
   S.wait_until ~timeout:15.0 (fun () -> S.contains (S.console sb outbox_pending) "= 0");
   S.check "an empty week sends no digest" (S.count_of (mailbox ()) digests = 3);
   S.check "but the bookmark still moved"

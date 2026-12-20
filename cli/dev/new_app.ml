@@ -35,7 +35,7 @@ let common =
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
 (* the data layer, server side: the live socket, publications, the collections' verbs *)
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 let main =
   Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()

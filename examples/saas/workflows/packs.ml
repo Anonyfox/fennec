@@ -3,7 +3,7 @@
    id, so membership, roles and invites (team.ml) hang off the same key. *)
 
 module Accounts = Fennec.Accounts
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 exception Name_mismatch
 exception Invalid of string

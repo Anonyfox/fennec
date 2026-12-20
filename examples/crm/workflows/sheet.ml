@@ -17,7 +17,7 @@
      - [undo_import] takes exactly that batch back out (and anything added to its dens since).
    Only a manager imports. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 module Csv = Paw.Csv
 
 let columns = [ "name"; "region"; "size"; "owner"; "tags"; "phone"; "contact"; "email"; "title" ]

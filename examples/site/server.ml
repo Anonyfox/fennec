@@ -53,12 +53,12 @@ let powered_by : Paw.t =
    DDP websocket. The browser (Task_list) subscribes and renders it live; addTask inserts and the
    new doc is pushed back through the open subscription — server→client push, no refetch.
 
-   The whole data surface is the ambient [Fennec_pulse_app] facade ([Pulse] below): it wraps the
+   The whole data surface is the ambient [Fennec.Pulse] facade ([Pulse] below): it wraps the
    Reactive/server/Typed functors over the runtime-selectable Dynamic backend (real MongoDB for a
    real global Mongo URL — `fennec dev` auto-starts one when mongod is available; `fennec test
    --mongo` supplies one per suite — or the in-memory engine for MONGO_URL=:memory:), so the app
    threads no functors and no backend instances. *)
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 let realtime_ddp = Pulse.serve_ddp ()
 

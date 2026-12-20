@@ -247,7 +247,7 @@ over `Bson.t` + a shared `query = {selector; sort; skip; limit; fields}` + `obse
   (bsonType widened for ints per EJSON reality; `opt` = absence from `required`, not a union;
   variants → `oneOf` with a tag enum; deliberately **no `additionalProperties`** so legacy docs stay
   writable). `Def.validator` exposes it.
-- **`Fennec_pulse_app`** (`pulse/app/`) — the ambient facade an app actually uses: there is NO `start`
+- **`Fennec_pulse_app`** (`pulse/app/`, reached by apps as `Fennec.Pulse`) — the ambient facade an app actually uses: there is NO `start`
   (the data layer is auto-booted by `Fennec.serve`); `collection def` memoizes one `R.Collection` per
   name (over `Dynamic.collection ~name`) and reconciles its indexes once; `publish def` is **one call**
   that wires *both* the live DDP publication *and* the SSR seed; `method_` registers a typed handler;

@@ -5,7 +5,7 @@
    is their own workflow — the stamps, the timeline lines and the mail commit together — so a failure for
    one owner never re-sends another's. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 type nudge = { owner : string; deals : Deal.t list; now : float }
 

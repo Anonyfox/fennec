@@ -1,7 +1,7 @@
 (* The tool's writes, part two: cards. Each returns what the activity feed needs (feed.ml reacts to them
    [@after] they commit) — the card, and the actor's handle. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 exception Invalid of string
 

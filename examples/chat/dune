@@ -9,7 +9,7 @@
 (library
  (name yip_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app fennec.pwa den_app yip_components
+ (libraries fennec fennec.fur fennec.fur.server fennec.pwa den_app yip_components
    yip_documents yip_styles yip_methods yip_handlers yip_collections))
 
 (executable

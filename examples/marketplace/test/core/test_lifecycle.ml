@@ -2,7 +2,7 @@
    with TIME AS AN ARGUMENT: the cron jobs are driven through Schedule.run_due at chosen instants, so the
    30-day boundary is exact and nothing sleeps. [FENNEC_TEST_DB=:memory:] runs the same story in memory. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 module Accounts = Fennec.Accounts
 module Mail = Fennec.Mail
 module T = Transitions

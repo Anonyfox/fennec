@@ -8,7 +8,7 @@ let[@workflow] open_ (uid : string) (name : string) (contact : string) : Org.t =
   | None ->
     Org.create
       { id = ""; slug = Posting.slugify name (* a short random tail too: names repeat *); name; about = ""; website = ""; contact; owner = uid;
-        created_at = Fennec_pulse_app.Schedule.now () }
+        created_at = Fennec.Pulse.Schedule.now () }
 
 type profile = { name : string; about : string; website : string; contact : string }
 

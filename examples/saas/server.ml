@@ -18,7 +18,7 @@
 
    `fennec dev` discovers THIS file because it calls Fennec.serve (web → its port, app → the next). *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
 module Handler = Fennec.Fur.Handler

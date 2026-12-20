@@ -7,7 +7,7 @@
 let max_cv = 2 * 1024 * 1024
 
 (* the CVs' bucket opens at boot: [apply] writes to it inside its workflow's transaction *)
-let () = Fennec_pulse_app.Files.declare "cvs"
+let () = Fennec.Pulse.Files.declare "cvs"
 
 type cv = { filename : string; content_type : string; data : string }
 
@@ -60,12 +60,12 @@ let[@workflow] apply (f : form) : Listing.t * Application.t =
     let uid = f.uid and lid = l.id in
     if Application.find_one Application.([%q listing = lid && applicant = uid]) <> None then raise Already_applied;
     let filename = clean_name f.cv.filename and content_type = media_type f.cv.content_type in
-    let file = Fennec_pulse_app.Files.put ~bucket:"cvs" ~content_type ~filename f.cv.data in
+    let file = Fennec.Pulse.Files.put ~bucket:"cvs" ~content_type ~filename f.cv.data in
     let a =
       Application.create
         { id = ""; listing = l.id; org = l.org; applicant = f.uid; name = f.name; email = f.email; note = f.note;
           cv = file; cv_name = filename; cv_type = content_type; cv_size = String.length f.cv.data;
-          applied_at = Fennec_pulse_app.Schedule.now () }
+          applied_at = Fennec.Pulse.Schedule.now () }
     in
     (l, a)
   | _ -> raise Not_open
@@ -76,7 +76,7 @@ let[@after apply] tell_employer ((l : Listing.t), (a : Application.t)) = Mails.a
    application's existence is nobody else's business) *)
 let cv_for ~uid id =
   match Application.find_one Application.([%q id = id]) with
-  | Some a when Access.owns uid a.org -> Option.map (fun (_, bytes) -> (a, bytes)) (Fennec_pulse_app.Files.get ~bucket:"cvs" a.cv)
+  | Some a when Access.owns uid a.org -> Option.map (fun (_, bytes) -> (a, bytes)) (Fennec.Pulse.Files.get ~bucket:"cvs" a.cv)
   | _ -> None
 
 let cv ?(content_type = "application/pdf") filename data = { filename; content_type; data }

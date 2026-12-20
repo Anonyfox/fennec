@@ -14,7 +14,7 @@ let[@workflow] file (slug : string) (reason : Report.reason) (detail : string) (
     | Some r -> r
     | None ->
       Report.create
-        { id = ""; listing = l.id; reason; detail; reporter; created_at = Fennec_pulse_app.Schedule.now ();
+        { id = ""; listing = l.id; reason; detail; reporter; created_at = Fennec.Pulse.Schedule.now ();
           resolved = false; resolution = "" })
   | _ -> raise Not_reportable
 

@@ -5,7 +5,7 @@
    `fennec dev` discovers THIS file because it calls Fennec.serve. In dev each endpoint gets its own port
    (web → 9134, admin → 9135); in production they are told apart by Host. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
 module Handler = Fennec.Fur.Handler

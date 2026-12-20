@@ -13,4 +13,4 @@ let sweep ~now =
            Mails.renew_reminder l
          end)
 
-let[@cron "0 3 * * *"] expire_listings () = sweep ~now:(Fennec_pulse_app.Schedule.now ())
+let[@cron "0 3 * * *"] expire_listings () = sweep ~now:(Fennec.Pulse.Schedule.now ())

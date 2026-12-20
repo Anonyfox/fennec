@@ -17,7 +17,7 @@ let[@workflow] save (uid : string) (s : Finder.t) : Saved_search.t =
     if List.length mine >= max_per_seeker then raise Too_many_searches;
     Saved_search.create
       { id = ""; user = uid; email = Access.email_of uid; query; label = Finder.describe s;
-        created_at = Fennec_pulse_app.Schedule.now (); last_sent = 0. }
+        created_at = Fennec.Pulse.Schedule.now (); last_sent = 0. }
 
 let[@workflow] forget (uid : string) (id : string) : unit =
   match Saved_search.find_one Saved_search.([%q id = id && user = uid]) with
@@ -49,4 +49,4 @@ let digest_at ~now =
       end)
     by_user
 
-let[@cron "0 7 * * *"] daily_digest () = digest_at ~now:(Fennec_pulse_app.Schedule.now ())
+let[@cron "0 7 * * *"] daily_digest () = digest_at ~now:(Fennec.Pulse.Schedule.now ())

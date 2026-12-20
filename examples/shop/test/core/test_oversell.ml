@@ -6,7 +6,7 @@
 
 (* burrow by default; [FENNEC_TEST_DB=:memory:] runs the same race on the in-memory backend *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 open Fennec_testing
 

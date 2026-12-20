@@ -8,7 +8,7 @@
 ;   danger zone's cascade down to the accounts org and its audit log.
 (executables
  (names test_rules test_packs)
- (libraries fennec.testing fennec fennec.mail fennec.pulse.app fennec.pulse.sift fennec-mongo.dynamic pb_collections pb_workflows
+ (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec-mongo.dynamic pb_collections pb_workflows
    eio eio_main eio.unix unix mirage-crypto-rng.unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
 

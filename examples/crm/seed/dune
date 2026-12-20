@@ -6,5 +6,5 @@
  (name bb_seed)
  (wrapped false)
  (modules demo)
- (libraries fennec bb_collections bb_workflows fennec.pulse.app fennec.pulse.live.client)
+ (libraries fennec bb_collections bb_workflows fennec.pulse.live.client)
  (preprocess (pps fennec.pulse.sift.ppx)))

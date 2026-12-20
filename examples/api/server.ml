@@ -8,7 +8,7 @@
 module Conn = Paw.Conn
 module Respond = Fennec.Fur.Respond
 module Action = Fennec.Fur.Action
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 module Outbox = Fennec_pulse_workflow.Outbox
 module Bson_json = Fennec_mongo_bson_json.Bson_json
 

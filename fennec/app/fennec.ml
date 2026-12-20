@@ -15,6 +15,7 @@ module Tls = Paw.Tls_termination (* in-process HTTPS termination: load a cert+ke
 module Acme = Paw.Acme (* automatic HTTPS (Let's Encrypt): serve ~acme:(Acme.auto ~email ()) *)
 module Accounts = Fennec_accounts.Accounts
 module Mail = Fennec_mail (* outbound email: one MAIL_URL knob (unset ⇒ logged to stdout in dev) *)
+module Pulse = Fennec_pulse_app (* the server's data layer: publish, Schedule, Files, transactions *)
 module Sift = Sift (* the shape language — for hand-written codecs + the resource/form signatures *)
 
 (* The presentation layer — Fur. ONE namespace ([open Fennec.Fur]) for everything that turns data

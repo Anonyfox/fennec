@@ -11,7 +11,7 @@
    the same workflows the app runs — so the seed is also a smoke test of them. Deterministic: the same book
    every time. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 let password = "open-sesame"
 let day = Fur.Time.days 1

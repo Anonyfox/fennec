@@ -4,7 +4,7 @@
    can't boot the ambient backend). This is the "methods need userId" proof, in the app: an authenticated
    call writes, an anonymous one is DENIED before the body runs. *)
 
-module Pulse = Fennec_pulse_app (* its module-init installs the method registrar *)
+module Pulse = Fennec.Pulse (* its module-init installs the method registrar *)
 
 open Fennec_testing
 

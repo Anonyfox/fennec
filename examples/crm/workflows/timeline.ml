@@ -2,7 +2,7 @@
    workflow has committed (never for one that rolled back) and writes one entry on the den, "<who> <what>".
    The record page streams them live. Notes are the one kind people write (Book.add_note). *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 let write ?(batch = "") ~den ~who kind text =
   ignore (Entry.create { id = ""; den; at = Pulse.Schedule.now (); who; kind; text; batch })

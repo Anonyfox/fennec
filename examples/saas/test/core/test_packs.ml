@@ -2,7 +2,7 @@
    with TIME AS AN ARGUMENT for the digest: the cron job is driven through Schedule.run_due at a chosen
    Monday morning. [FENNEC_TEST_DB=:memory:] runs the same story in memory. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 module Accounts = Fennec.Accounts
 module Mail = Fennec.Mail
 

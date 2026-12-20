@@ -3,7 +3,7 @@
    streams them live; the Monday digest reads them back. Re-ordering a card inside its own column is not
    news, so it writes nothing. *)
 
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 let note ~pack ~board ~who what = ignore (Activity.create { id = ""; pack; board; who; what; at = Pulse.Schedule.now () })
 

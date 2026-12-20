@@ -8,7 +8,7 @@ let common =
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
 (* the data layer, server side: the live socket, publications, the collections' verbs *)
-module Pulse = Fennec_pulse_app
+module Pulse = Fennec.Pulse
 
 (* installable: the generated manifest + service worker. The SW precaches the app's bundle and icons
    (content-addressed: a deploy with any changed asset rolls the cache), serves navigations
