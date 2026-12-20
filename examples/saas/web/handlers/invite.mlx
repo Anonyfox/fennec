@@ -7,11 +7,8 @@
    a withdrawn or expired one, a pack that is full. *)
 module Accounts = Fennec.Accounts
 
-type t = Accept_form.t = { accept : string }
-
-let codec = Accept_form.codec
-let template = Default.make
-let styles = Pb_styles.css
+(* Accepting an invite asks nothing — the token is in the URL, the person is the session. *)
+type t = { accept : string } [@@deriving model]
 
 let token () = Option.value (Fur.param "token") ~default:""
 

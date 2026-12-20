@@ -1,11 +1,8 @@
 (* /p/<pack>/danger — delete the pack. Type its name to confirm; the workflow then removes everything —
    boards, cards, activity, members, invites, the accounts org — in one transaction, and the audit log
    records who did it. *)
-type t = Confirm_form.t = { confirm : string }
-
-let codec = Confirm_form.codec
-let template = Default.make
-let styles = Pb_styles.css
+(* The danger zone's one field: the pack's name, typed out. *)
+type t = { confirm : string [@trim] } [@@deriving model]
 
 let view (f : Form.ctx) =
   let () = Head.title "Danger zone — Packboard" in

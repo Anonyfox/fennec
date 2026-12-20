@@ -2,11 +2,8 @@
    it's refused and EXACTLY why (which column, what's wrong) — then one button that lands every ready
    row in a single transaction. A confirmed import can be undone: its dens, and everything on them,
    come back out. *)
-type t = Import_action.t
-
-let codec = Import_action.codec
-let template = Default.make
-let styles = Bb_styles.css
+(* What the review page posts: confirm the import, or (once confirmed) undo it. *)
+type t = { action : string [@one_of ([ "confirm"; "undo" ], "Confirm or undo")] } [@@deriving model]
 
 let batch () = Sheet.batch ~uid:(Fennec.Accounts.signed_in ()) (Here.param "batch")
 let missing () = <Page section="/import"><h1>"Not found"</h1></Page>

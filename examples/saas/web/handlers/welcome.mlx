@@ -1,9 +1,10 @@
 (* /p/<pack>/welcome — onboarding, step two: invite two packmates (as builders) — or skip. Then the board. *)
-type t = Welcome_form.t = { first : string; second : string }
-
-let codec = Welcome_form.codec
-let template = Default.make
-let styles = Pb_styles.css
+(* Step two of onboarding: up to two packmates' addresses — both optional. *)
+type t = {
+  first : string; [@trim] [@max_len 120]
+  second : string; [@trim] [@max_len 120]
+}
+[@@deriving model]
 
 let first_board pack =
   match Board.where ~sort:Board.([%sort created_at asc]) ~limit:1 Board.([%q pack = pack]) with

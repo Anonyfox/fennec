@@ -3,11 +3,12 @@
    next to the form, the same words the server answers with if the form is bypassed. *)
 module Accounts = Fennec.Accounts
 
-type t = Invite_form.t = { email : string; role : string }
-
-let codec = Invite_form.codec
-let template = Default.make
-let styles = Pb_styles.css
+(* Inviting someone: their address and the role they join with. *)
+type t = {
+  email : string; [@trim] [@non_empty "Whose email?"] [@email "That doesn't look like an email address"] [@max_len 120]
+  role : string; [@one_of [ "alpha"; "builder"; "scout" ]]
+}
+[@@deriving model]
 
 let view (f : Form.ctx) =
   let () = Head.title "Members — Packboard" in
@@ -33,7 +34,7 @@ let view (f : Form.ctx) =
              {Fur.csrf_field ()}
              <div class="inline">
                <label class="field"><span class="field-label">"Email"</span>
-                 <input name="email" attrs=(Form.input_attrs Invite_form.Fields.email) value=(Form.value f "email") />{Form.error f "email"}</label>
+                 <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") />{Form.error f "email"}</label>
                <label class="field"><span class="field-label">"Joins as"</span>
                  <select name="role">
                    {each Mate.roles (fun r -> <option value=(Mate.role_slug r) selected=(Mate.role_slug r = Form.value ~initial:"builder" f "role")>{text (Mate.role_label r ^ " — " ^ Mate.role_blurb r)}</option>)}

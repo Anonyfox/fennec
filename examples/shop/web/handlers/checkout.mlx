@@ -6,11 +6,18 @@
    If a line sold out while the buyer typed (someone else won the race for the last ember stove), the
    workflow raises, NOTHING was written, and the form comes back with that honest news above the summary
    — the pack is left as it was, so they can adjust it. Mounted in server.ml with [Paw.form "/checkout"]. *)
-type t = Checkout_form.t = { email : string; name : string; address : string; city : string; postcode : string; country : string }
-
-let codec = Checkout_form.codec
-let template = Default.make
-let styles = Fsc_styles.css (* the components' scoped styles, like every page gets *)
+(* What the checkout form asks — ONE Sift model. Its refinements are the server's validation AND the
+   inputs' HTML5 constraints (Form.input_attrs reads them), so the two can never disagree. No card fields:
+   payment happens after placement, through the seam (workflows/payments.ml). *)
+type t = {
+  email : string; [@trim] [@non_empty] [@email] [@max_len 120]
+  name : string; [@trim] [@non_empty] [@max_len 80]
+  address : string; [@trim] [@non_empty] [@max_len 200]
+  city : string; [@trim] [@non_empty] [@max_len 80]
+  postcode : string; [@trim] [@non_empty] [@max_len 16]
+  country : string; [@trim] [@non_empty] [@max_len 60]
+}
+[@@deriving model]
 
 let field (f : Form.ctx) name label fld =
   <label class="field">
@@ -34,14 +41,14 @@ let view (f : Form.ctx) =
          <div class="checkout">
            <form class="form" method="post" action="/checkout" data_checkout="">
              {Form.csrf f}
-             {field f "email" "Email — your confirmation goes here" Checkout_form.Fields.email}
-             {field f "name" "Full name" Checkout_form.Fields.name}
-             {field f "address" "Street address" Checkout_form.Fields.address}
+             {field f "email" "Email — your confirmation goes here" Fields.email}
+             {field f "name" "Full name" Fields.name}
+             {field f "address" "Street address" Fields.address}
              <div class="row">
-               {field f "postcode" "Postcode" Checkout_form.Fields.postcode}
-               {field f "city" "City" Checkout_form.Fields.city}
+               {field f "postcode" "Postcode" Fields.postcode}
+               {field f "city" "City" Fields.city}
              </div>
-             {field f "country" "Country" Checkout_form.Fields.country}
+             {field f "country" "Country" Fields.country}
              <button class="button" type="submit">{"Place order · " ^ Money.format cart.total}</button>
              <p class="fine">No card needed now — we hold your gear and send payment details by email.</p>
            </form>

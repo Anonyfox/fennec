@@ -35,6 +35,12 @@ a secret un-encodable, so a leak is a compile error. (See `fennec/fur/handler/ha
 
 ## How the ppx fuses one file (Eliom's section split, one flag)
 
+A handlers library declares the chrome every form handler renders in ONCE, on its ppx line:
+`(pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles App_styles.css)` — the
+app's document shell and scoped styles, so a handler needs no `let template` / `let styles` (one that
+declares its own still wins: a back-office form in another shell). The form's model lives in the handler
+itself — `type t = { … } [@@deriving model]` — unless another file shares it.
+
 `fur.ppx -handler` derives `key` (`handler:<name>`) and `bundle` (`/_handlers/<name>/main.js`) from the
 filename and:
 - **server** (`-handler`): wraps `load` with the facade opened locally (so `Conn`/`render`/`redirect`/

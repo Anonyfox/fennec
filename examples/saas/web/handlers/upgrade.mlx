@@ -1,11 +1,8 @@
 (* /p/<pack>/upgrade — the plan. Free shows its limits and how close the pack is to them; asking for Pro
    hands the pack to the payment provider (billing.ml — the documented seam): until the provider confirms,
    the pack is "awaiting the provider" and keeps the Free limits. *)
-type t = Upgrade_form.t = { plan : string }
-
-let codec = Upgrade_form.codec
-let template = Default.make
-let styles = Pb_styles.css
+(* Asking for Pro asks nothing more — the pack is in the URL. *)
+type t = { plan : string [@one_of [ "pro" ]] } [@@deriving model]
 
 let view (f : Form.ctx) =
   let () = Head.title "Plan — Packboard" in

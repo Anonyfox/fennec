@@ -1,11 +1,15 @@
 (* Joining the board, as a seeker or as an employer. A seeker gets the seeker role (apply, save
    searches); an employer gets the employer role AND opens their organization in the same step — every
    den they post carries it. The new account is signed in straight away. *)
-type t = Join_form.t = { email : string; password : string; kind : string; org_name : string }
-
-let codec = Join_form.codec
-let template = Default.make
-let styles = Dh_styles.css
+(* What joining asks: an email and a password, which side of the board you are on, and — for an
+   employer — the organization's name (checked in [submit]: required only for that side). *)
+type t = {
+  email : string; [@trim] [@non_empty] [@email] [@max_len 120]
+  password : string; [@min_len 8] [@max_len 200]
+  kind : string; [@one_of [ "seeker"; "employer" ]]
+  org_name : string; [@trim] [@max_len 80]
+}
+[@@deriving model]
 
 let view (f : Form.ctx) =
   let () = Head.title "Join Denhunt" in
@@ -22,12 +26,12 @@ let view (f : Form.ctx) =
         </div>
         <label class="field">
           <span class="field-label">Email</span>
-          <input name="email" attrs=(Form.input_attrs Join_form.Fields.email) value=(Form.value f "email") autocomplete="email" />
+          <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") autocomplete="email" />
           {Form.error f "email"}
         </label>
         <label class="field">
           <span class="field-label">Password — eight characters or more</span>
-          <input name="password" type="password" attrs=(Form.input_attrs Join_form.Fields.password) autocomplete="new-password" />
+          <input name="password" type="password" attrs=(Form.input_attrs Fields.password) autocomplete="new-password" />
           {Form.error f "password"}
         </label>
         <label class="field">

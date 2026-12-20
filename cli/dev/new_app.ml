@@ -544,8 +544,11 @@ let handlers_dune =
 (include_subdirs unqualified)
 (library
  (name app_handlers)
- (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift app_components)
- (preprocess (pps fennec.fur.ppx -handler))
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift app_components app_documents
+   app_styles)
+ ; the chrome every form handler renders in — the app's document shell + scoped styles, declared once (a
+ ; handler may still declare its own [let template] / [let styles])
+ (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles App_styles.css))
  (flags (:standard -w -a -open Fur)))
 |tmpl}
 

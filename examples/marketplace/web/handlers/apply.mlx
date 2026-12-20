@@ -2,11 +2,14 @@
    refused unless it is really a PDF or a text file under 2 MB (Applying.check: extension, declared type
    AND the bytes); the route itself sits behind a Body_limit (server.ml), so a huge upload is cut off
    before it is ever parsed. One application per den: applying twice just shows the first. *)
-type t = Apply_form.t = { name : string; email : string; note : string }
-
-let codec = Apply_form.codec
-let template = Default.make
-let styles = Dh_styles.css
+(* What applying asks besides the CV (a file part, checked by Applying.check): a name, an email the
+   employer can answer, and a note. *)
+type t = {
+  name : string; [@trim] [@non_empty] [@max_len 80]
+  email : string; [@trim] [@non_empty] [@email] [@max_len 120]
+  note : string; [@trim] [@max_len 2000]
+}
+[@@deriving model]
 
 let listing () =
   match Fur.param "slug" with
@@ -31,9 +34,9 @@ let view (f : Form.ctx) =
            <form class="form" method="post" enctype="multipart/form-data" data_apply_form="">
              {Form.csrf f}
              <label class="field"><span class="field-label">Your name</span>
-               <input name="name" attrs=(Form.input_attrs Apply_form.Fields.name) value=(Form.value f "name") autocomplete="name" />{Form.error f "name"}</label>
+               <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") autocomplete="name" />{Form.error f "name"}</label>
              <label class="field"><span class="field-label">Email the employer can answer</span>
-               <input name="email" attrs=(Form.input_attrs Apply_form.Fields.email) value=(Form.value ~initial:email f "email") autocomplete="email" />{Form.error f "email"}</label>
+               <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value ~initial:email f "email") autocomplete="email" />{Form.error f "email"}</label>
              <label class="field"><span class="field-label">A note (optional)</span>
                <textarea name="note" rows=5 maxlength=2000>{Form.value f "note"}</textarea>{Form.error f "note"}</label>
              <label class="field"><span class="field-label">Your CV — a PDF or a .txt file, up to 2 MB</span>

@@ -1,9 +1,10 @@
 (* /me — your own settings: the handle every pack sees, and the Monday digest (on unless you switch it off). *)
-type t = Me_form.t = { handle : string; weekly_digest : bool }
-
-let codec = Me_form.codec
-let template = Default.make
-let styles = Pb_styles.css
+(* Your profile: your handle, and whether the Monday digest comes. *)
+type t = {
+  handle : string; [@trim] [@min_len (2, "Pick a handle of at least 2 characters")] [@max_len (24, "Keep your handle under 24 characters")]
+  weekly_digest : bool;
+}
+[@@deriving model]
 
 let view (f : Form.ctx) =
   let () = Head.title "You — Packboard" in
@@ -20,7 +21,7 @@ let view (f : Form.ctx) =
       {Fur.csrf_field ()}
       <label class="field">
         <span class="field-label">"Your handle"</span>
-        <input name="handle" attrs=(Form.input_attrs Me_form.Fields.handle) value=(Form.value ~initial:(Access.handle_of uid) f "handle") />
+        <input name="handle" attrs=(Form.input_attrs Fields.handle) value=(Form.value ~initial:(Access.handle_of uid) f "handle") />
         {Form.error f "handle"}
       </label>
       <label class="check"><input type="checkbox" name="weekly_digest" value="true" checked=(Form.checked ~initial:(Digest.wants_digest uid) f "weekly_digest") />

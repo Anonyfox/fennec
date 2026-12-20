@@ -760,6 +760,17 @@ let conn_client = ref false
 let () = Driver.add_arg "-conn-client" (Stdlib.Arg.Set conn_client)
     ~doc:"strip the server `load` (the client/jsoo build of a handler)"
 
+(* the app's chrome for every form handler of a library, declared ONCE on its ppx line
+   ([-handler-template Default.make -handler-styles Pb_styles.css]) instead of two lines per file; a
+   handler that declares its own [let template] / [let styles] still wins *)
+let handler_template = ref ""
+let handler_styles = ref ""
+let () =
+  Driver.add_arg "-handler-template" (Stdlib.Arg.Set_string handler_template)
+    ~doc:"PATH the document shell every form handler renders in (unless it declares [let template])";
+  Driver.add_arg "-handler-styles" (Stdlib.Arg.Set_string handler_styles)
+    ~doc:"PATH the scoped CSS every form handler inlines (unless it declares [let styles])"
+
 let handler_name str =
   let f = input_fname str in
   let base = (try Filename.basename f with _ -> f) in
@@ -855,10 +866,13 @@ let desugar_form_handler str =
         | _ -> false) str
     in
     let open Ast_builder.Default in
-    let chrome =
-      (if declares "styles" then [ (Labelled "styles", [%expr styles]) ] else [])
-      @ (if declares "template" then [ (Labelled "template", [%expr template]) ] else [])
+    let ident path = pexp_ident ~loc { txt = Longident.parse path; loc } in
+    let slot name default =
+      if declares name then [ (Labelled name, pexp_ident ~loc { txt = Lident name; loc }) ]
+      else if default <> "" then [ (Labelled name, ident default) ]
+      else []
     in
+    let chrome = slot "styles" !handler_styles @ slot "template" !handler_template in
     let html ?(status = []) conn_e view_e =
       pexp_apply ~loc [%expr Fennec.Fur.Handler.html] (status @ chrome @ [ (Nolabel, conn_e); (Nolabel, view_e) ])
     in

@@ -1,9 +1,7 @@
 (* /p/<pack>/settings — the pack's profile (the alpha's page; the server guard turns everyone else away). *)
-type t = Pack_form.t = { name : string }
+type t = { name : string [@trim] [@non_empty "Give the pack a name"] [@max_len (120, "Keep the pack under 120 characters")] }
+[@@deriving model]
 
-let codec = Pack_form.codec
-let template = Default.make
-let styles = Pb_styles.css
 
 let view (f : Form.ctx) =
   let () = Head.title "Pack settings — Packboard" in
@@ -14,7 +12,7 @@ let view (f : Form.ctx) =
       {Fur.csrf_field ()}
       <label class="field">
         <span class="field-label">"Pack name"</span>
-        <input name="name" attrs=(Form.input_attrs Pack_form.Fields.name) value=(Form.value ~initial:p.name f "name") />
+        <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value ~initial:p.name f "name") />
         {Form.error f "name"}
       </label>
       <button class="button" type="submit">"Save"</button>

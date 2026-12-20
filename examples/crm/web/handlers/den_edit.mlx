@@ -3,8 +3,6 @@
 type t = Den_form.t
 
 let codec = Den_form.codec
-let template = Default.make
-let styles = Bb_styles.css
 
 let missing () = <Page section="/dens"><h1>"Not found"</h1></Page>
 

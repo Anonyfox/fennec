@@ -2,11 +2,14 @@
    decide — the den as it will read, its org, its audit trail, the open reports against it — and the
    decision itself, through the one guarded door (Transitions.move; a take-down also closes the reports).
    A decision on a den someone else already decided is refused by the state machine, not double-applied. *)
-type t = Decision_form.t = { decision : string; reason : string }
-
-let codec = Decision_form.codec
+(* A moderator's decision on one den, and the reason (required to send back or take down — the state
+   machine refuses a move without one, and the reason is emailed to the employer). *)
+type t = {
+  decision : string; [@one_of [ "approve"; "reject"; "take-down" ]]
+  reason : string; [@trim] [@max_len 600]
+}
+[@@deriving model]
 let template = Moderation.make
-let styles = Dh_styles.css
 
 let listing () = match Fur.param "id" with Some id -> Listing.find_one Listing.([%q id = id]) | None -> None
 

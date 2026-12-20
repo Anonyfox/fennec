@@ -10,5 +10,6 @@
  (name sandpaw_handlers)
  (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift sandpaw_documents fennec-hunt.unit)
  (inline_tests (backend fennec-hunt.runner))
- (preprocess (pps fennec.fur.ppx -handler))
+ ; the chrome every form handler renders in, declared once (a handler may still declare its own)
+ (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make))
  (flags (:standard -open Fur)))

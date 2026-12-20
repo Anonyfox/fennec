@@ -1,11 +1,12 @@
 (* Opening an account — optional (guests check out with just an email). An account keeps the order
    history: an order placed while signed in is stamped with the buyer, and /account lists them. The pack
    is untouched by signing up or in (it rides in its own session cookie — see workflows/pack.ml). *)
-type t = Signup_form.t = { email : string; password : string }
-
-let codec = Signup_form.codec
-let template = Default.make
-let styles = Fsc_styles.css
+(* What signing up asks: an email (the address orders are confirmed to) and a password. *)
+type t = {
+  email : string; [@trim] [@non_empty] [@email] [@max_len 120]
+  password : string; [@min_len 8] [@max_len 200]
+}
+[@@deriving model]
 
 let view (f : Form.ctx) =
   let () = Head.title "Open an account — Fennec Supply Co." in
@@ -20,12 +21,12 @@ let view (f : Form.ctx) =
         {Form.csrf f}
         <label class="field">
           <span class="field-label">Email</span>
-          <input name="email" attrs=(Form.input_attrs Signup_form.Fields.email) value=(Form.value f "email") autocomplete="email" />
+          <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") autocomplete="email" />
           {Form.error f "email"}
         </label>
         <label class="field">
           <span class="field-label">Password — eight characters or more</span>
-          <input name="password" type="password" attrs=(Form.input_attrs Signup_form.Fields.password) autocomplete="new-password" />
+          <input name="password" type="password" attrs=(Form.input_attrs Fields.password) autocomplete="new-password" />
           {Form.error f "password"}
         </label>
         <button class="button" type="submit">Open my account</button>

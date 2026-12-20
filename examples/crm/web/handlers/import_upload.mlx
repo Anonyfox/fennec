@@ -4,8 +4,6 @@
 type t = unit
 
 let codec = Sift.unit
-let template = Default.make
-let styles = Bb_styles.css
 
 (* the settled imports, newest first — a draft nobody confirmed isn't history *)
 let recent () =

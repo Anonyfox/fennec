@@ -1,10 +1,12 @@
 (* /new — onboarding, step one: name the pack and its first board. The founder becomes its alpha and lands
    on step two (inviting the crew) — a real first run, never a blank screen. *)
-type t = Found_form.t = { name : string; first_board : string }
-
-let codec = Found_form.codec
-let template = Default.make
-let styles = Pb_styles.css
+(* Founding a pack asks two names: the pack's and its first board's — refused in the words the
+   workflows use (collections/names.ml), so the form and the server say the same thing. *)
+type t = {
+  name : string; [@trim] [@non_empty "Give the pack a name"] [@max_len (120, "Keep the pack under 120 characters")]
+  first_board : string; [@trim] [@non_empty "Give the board a name"] [@max_len (120, "Keep the board under 120 characters")]
+}
+[@@deriving model]
 
 let view (f : Form.ctx) =
   let () = Head.title "Name your pack — Packboard" in
@@ -18,12 +20,12 @@ let view (f : Form.ctx) =
       {Fur.csrf_field ()}
       <label class="field">
         <span class="field-label">"Pack name"</span>
-        <input name="name" attrs=(Form.input_attrs Found_form.Fields.name) value=(Form.value f "name") placeholder="Sandstone Crew" />
+        <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") placeholder="Sandstone Crew" />
         {Form.error f "name"}
       </label>
       <label class="field">
         <span class="field-label">"First board — what's the crew working on?"</span>
-        <input name="first_board" attrs=(Form.input_attrs Found_form.Fields.first_board) value=(Form.value f "first_board") placeholder="Vent works" />
+        <input name="first_board" attrs=(Form.input_attrs Fields.first_board) value=(Form.value f "first_board") placeholder="Vent works" />
         {Form.error f "first_board"}
       </label>
       <button class="button" type="submit">"Create the pack"</button>
