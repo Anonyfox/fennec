@@ -108,12 +108,56 @@ let code_words s =
 let%test "code keeps the words prose drops" =
   code_words "Paw.use (Paw.Logger.make ())" = [ "paw"; "use"; "paw"; "logger"; "mak" ]
 
+(* the raw tokens of [s], in order, in ONE pass: the runs of ASCII letters and digits, lowercased, also
+   split where a capital follows a lowercase letter or a digit ([setCookie] → set cookie). Exactly what
+   [split_camel] → [normalize_char] → split on spaces yields, without copying the text three times — the
+   whole index is tokenized on every query, so this is discover's hot path. *)
+let raw_tokens s =
+  let n = String.length s in
+  let alnum = function 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' -> true | _ -> false in
+  let token i j =
+    let b = Bytes.create (j - i) in
+    for k = i to j - 1 do Bytes.unsafe_set b (k - i) (Char.lowercase_ascii (String.unsafe_get s k)) done;
+    Bytes.unsafe_to_string b
+  in
+  let camel_break k = match String.unsafe_get s k with
+    | 'A' .. 'Z' -> (match String.unsafe_get s (k - 1) with 'a' .. 'z' | '0' .. '9' -> true | _ -> false)
+    | _ -> false
+  in
+  (* backwards, so the list comes out in order with no reversal *)
+  let rec go j acc =
+    (* [j] is one past a token's last char (or a gap) *)
+    if j <= 0 then acc
+    else if not (alnum (String.unsafe_get s (j - 1))) then go (j - 1) acc
+    else
+      let rec start i = if i > 0 && alnum (String.unsafe_get s (i - 1)) && not (camel_break i) then start (i - 1) else i in
+      let i = start (j - 1) in
+      go i (token i j :: acc)
+  in
+  go n []
+
+(* the stem of a word, computed once per process: the index repeats its vocabulary millions of times *)
+let stem_memo : (string, string) Hashtbl.t = Hashtbl.create 16384
+let stem_once w =
+  match Hashtbl.find_opt stem_memo w with
+  | Some x -> x
+  | None -> let x = stem w in if Hashtbl.length stem_memo < 200_000 then Hashtbl.replace stem_memo w x; x
+
 let words_uncached s =
-  s |> split_camel |> String.map normalize_char |> String.split_on_char ' ' |> List.filter (( <> ) "")
-  |> fold_phrasal
-  |> List.filter (fun w -> not (stop_word w))
-  |> List.map stem |> fold_synonyms
-  |> List.filter (fun w -> w <> "" && not (stop_word w))
+  let rec stems = function
+    | [] -> []
+    | w :: rest -> if stop_word w then stems rest else stem_once w :: stems rest
+  in
+  raw_tokens s |> fold_phrasal |> stems |> fold_synonyms |> List.filter (fun w -> w <> "" && not (stop_word w))
+
+let%test "the one-pass tokenizer splits like camel-split + char-map + split" =
+  let reference s = s |> split_camel |> String.map normalize_char |> String.split_on_char ' ' |> List.filter (( <> ) "") in
+  List.for_all (fun s -> raw_tokens s = reference s)
+    [ ""; "   "; "a"; "setCookie"; "Paw.Session.make ()"; "HTTPServer"; "x1Y"; "a_b-c/d:e"; "caf\xc3\xa9 ok";
+      "ABC"; "aB"; "1A"; "_Leading"; "trailing_"; "{!Conn.set_cookie}"; "e-mail sign-in"; "MixedCASEWords9x" ]
+
+let%test "words: phrasal, stop words, stems and synonyms hold through the fast path" =
+  words_uncached "Sign in with your e-mail, then log a user in" = [ "login"; "your"; "mail"; "then"; "login"; "user" ]
 
 (* string-keyed: lookups compare with String.equal (a memcmp), not polymorphic compare — the cache
    is hit for every doc and evidence text on every query, so this is the discover hot path *)

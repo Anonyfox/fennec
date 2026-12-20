@@ -365,7 +365,11 @@ let with_install_tree (layout : (string * string list) list) (f : string -> bool
       Unix.mkdir d 0o755;
       List.iter (fun file -> Out_channel.with_open_bin (Filename.concat d file) (fun _ -> ())) files)
     layout;
-  Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote root))) (fun () -> f root)
+  (* removed in-process: spawning a shell for [rm -rf] was most of these tests' time *)
+  let rec remove p =
+    if Sys.is_directory p then (Array.iter (fun e -> remove (Filename.concat p e)) (Sys.readdir p); Sys.rmdir p) else Sys.remove p
+  in
+  Fun.protect ~finally:(fun () -> remove root) (fun () -> f root)
 
 let%test "an installed lib the worker lacks is loaded from its install dir; one it carries is skipped" =
   with_install_tree [ ("fmt", [ "fmt.cma" ]); ("ext", [ "other.cma"; "sub.cma" ]) ] (fun root ->

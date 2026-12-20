@@ -637,7 +637,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
    TLS handshake on loopback — no openssl, no proxy — this locks BOTH that scheme=https propagates
    (so Secure cookies / force-https work over in-process HTTPS) AND that {!Tls_termination.self_signed}
    produces a server a real client can talk to. *)
-let%test "in-process TLS: real handshake + the handler sees scheme=https" =
+let%test "in-process TLS: real handshake + the handler sees scheme=https [budget 300ms: a real TLS handshake over loopback]" =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env and fs = Eio.Stdenv.fs env in

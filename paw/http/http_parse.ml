@@ -91,7 +91,7 @@ let%test "too many headers -> too_many (never overflows the out array)" =
 
 (* the parser must NEVER fault on arbitrary bytes — only ever return a code. Property over random
    byte strings (incl. NULs, high bytes, lone CR/LF, colons) + a few adversarial fixtures. *)
-let%test "crash-safe on arbitrary bytes (incl. NULs, lone CR/LF, high bytes)" =
+let%test "crash-safe on arbitrary bytes (incl. NULs, lone CR/LF, high bytes) [budget 250ms: fuzzes thousands of random requests]" =
   Random.self_init ();
   let ok = ref true in
   for _ = 1 to 20000 do
