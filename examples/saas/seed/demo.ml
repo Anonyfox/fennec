@@ -32,7 +32,7 @@ let seed () =
     join ~alpha:sable ~pack:crew.id kit Scout;
     let cols = Column.where ~sort:Column.([%sort rank asc]) Column.([%q board = board.id]) in
     let col i = (List.nth cols i).Column.id in
-    let day n = Card.day_of (Unix.gettimeofday () +. (float_of_int n *. 86_400.)) in
+    let day n = Fur.Time.date (Unix.gettimeofday () +. Fur.Time.days n) in
     let card who i title ?(assignee = "") ?(due = "") () =
       let c, _ = Cards.add_card (who, col i, title) in
       if assignee <> "" || due <> "" then ignore (Cards.edit_card (who, c.id, title, "", assignee, due))

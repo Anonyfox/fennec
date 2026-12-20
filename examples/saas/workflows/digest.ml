@@ -6,10 +6,8 @@
 
 module Pulse = Fennec_pulse_app
 
-let day = 86_400.
-
 (* a calendar day, "YYYY-MM-DD", in UTC — what a card's [due] is compared to *)
-let day_of = Card.day_of
+let day_of = Fur.Time.date
 
 let wants_digest uid = match Prefs.find_one Prefs.([%q id = uid]) with Some p -> p.weekly_digest | None -> true
 
@@ -32,7 +30,7 @@ let[@workflow] digest_pack ((pack : string), (now : float)) : digest option =
   ignore (Pack.save { p with digest_at = now });
   if news = [] then None
   else
-    let today = day_of now and horizon = day_of (now +. (7. *. day)) in
+    let today = day_of now and horizon = day_of (now +. Fur.Time.days 7) in
     let due =
       Card.where ~sort:Card.([%sort due asc]) Card.([%q pack = pack && due <> "" && due <= horizon])
       |> List.map (due_line ~today)

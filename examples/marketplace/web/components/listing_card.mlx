@@ -13,11 +13,6 @@
 .card-age { margin-left: auto; color: var(--muted) }
 |scss}]
 
-(* "today" / "yesterday" / "5 days ago" *)
-let ago ~now t =
-  match int_of_float ((now -. t) /. 86_400.) with
-  | n when n <= 0 -> "today" | 1 -> "yesterday" | n -> Printf.sprintf "%d days ago" n
-
 let make ~(listing : Listing.t) ~(now : float) () =
   let l = listing in
   <a class="card" href={"/job/" ^ l.slug} data_listing=l.slug>
@@ -28,7 +23,7 @@ let make ~(listing : Listing.t) ~(now : float) () =
       <span>{Listing.region_label l.region}</span>
       <span>{Listing.den_type_label l.den_type}</span>
       {if l.remote then <span class="remote">Remote-friendly</span> else <></>}
-      <span class="card-age">{ago ~now l.published_at}</span>
+      <span class="card-age">{Fur.Time.ago ~now l.published_at}</span>
     </div>
   </a>
 
@@ -43,4 +38,4 @@ let%test "a card links the den and shows the salary band up front" =
   let has = Fennec_hunt_unit.str_contains h in
   has {|href="/job/night-watch-x1"|} && has "38k–46k acorns a year" && has "Remote-friendly" && has "3 days ago"
 
-let%test "ages read like people talk" = ago ~now:100. 50. = "today" && ago ~now:90_000. 0. = "yesterday"
+let%test "ages read like people talk" = Fur.Time.ago ~now:100. 50. = "today" && Fur.Time.ago ~now:90_000. 0. = "yesterday"

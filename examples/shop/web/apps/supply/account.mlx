@@ -23,7 +23,7 @@ let view =
              {each orders (fun (o : Order.t) ->
                 <tr key=o.id data_order=o.number>
                   <td><a href={"/orders/" ^ o.id}>{o.number}</a></td>
-                  <td>{Here.day o.placed_at}</td>
+                  <td>{Fur.Time.date o.placed_at}</td>
                   <td>{Order.item_count o}</td>
                   <td><Status_pill status=o.status /></td>
                   <td class="num">{Money.format o.total}</td>

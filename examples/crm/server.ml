@@ -79,7 +79,7 @@ let publications () =
   (* the week's activity across the dens this person reads — the dashboard's bars *)
   Pulse.publish Entry.collection ~name:"book.activity" ~where:(fun ~user_id _ ->
       let u = me user_id in
-      let since = Pulse.Schedule.now () -. (7. *. Deal.day) in
+      let since = Pulse.Schedule.now () -. Fur.Time.days 7 in
       if Access.can u Access.read_all then Entry.([%q at > since])
       else if Access.can u Access.read then Entry.([%q at > since && List.mem den (visible_ids u)])
       else Access.nothing)

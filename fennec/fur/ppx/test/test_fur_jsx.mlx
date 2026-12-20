@@ -262,3 +262,8 @@ let laid_out () =
   </p>
 let%test "a one-line space between elements is kept" = Fur.to_html (spaced "rumi") = "<p><span>rumi</span> <button>Sign out</button></p>"
 let%test "indentation between elements drops" = Fur.to_html (laid_out ()) = "<p><b>a</b><i>b</i></p>"
+
+(* a Fur submodule's function is an ordinary value (here a string), a top-level Fur combinator a vnode *)
+let stamped at = <p><time datetime=(Fur.Time.iso at)>{Fur.Time.date at}</time>{Fur.frag []}</p>
+let%test "{Fur.Time.date t} renders as text" =
+  Fur.to_html (stamped 0.) = {|<p><time datetime="1970-01-01T00:00:00Z">1970-01-01</time></p>|}

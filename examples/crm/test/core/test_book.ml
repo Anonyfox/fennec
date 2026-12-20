@@ -20,7 +20,7 @@ let denied f = match raises f with Some (Fur.Forbidden _) -> true | _ -> false
 let invalid_at field f = match raises f with Some (Book.Invalid (f', _)) -> f' = field | _ -> false
 let refused f = match raises f with Some (Sheet.Refused _) -> true | _ -> false
 
-let day = Deal.day
+let day = Fur.Time.days 1
 let hour = 3600.
 
 (* 2026-11-02, a Monday, 09:00 UTC — the book's first morning *)

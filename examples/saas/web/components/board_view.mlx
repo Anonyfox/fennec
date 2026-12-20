@@ -70,7 +70,7 @@ let make ~(pack : string) ~(board : string) () =
       </div>
       {match !(!complaint) with Some why -> <p class="oops" role="alert" data_oops="">{text why}</p> | None -> <></>}
       <div class="lanes">
-        {let cols = Array.to_list !columns and all = Array.to_list !cards and today = Card.day_of !clock and builds = builds () in
+        {let cols = Array.to_list !columns and all = Array.to_list !cards and today = Fur.Time.date !clock and builds = builds () in
          let id_at i = match List.nth_opt cols i with Some (c : Column.t) -> c.id | None -> "" in
          each (List.mapi (fun i c -> (i, c)) cols) (fun (i, (col : Column.t)) ->
            <Lane key=(col.id) column=(col) cards=(List.filter (fun (c : Card.t) -> c.column = col.id) all)

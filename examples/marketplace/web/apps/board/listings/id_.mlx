@@ -18,7 +18,7 @@ let view =
       {if l.status = Rejected && l.reason <> "" then
          <p class="notice bad" data_reason="">{"Sent back by a moderator: “" ^ l.reason ^ "”"}</p>
        else <></>}
-      {if l.status = Published then <p class="fine">{"Live until " ^ Here.day (Listing.expires_at l) ^ " · "}<a href={"/job/" ^ l.slug}>see it on the board</a></p>
+      {if l.status = Published then <p class="fine">{"Live until " ^ Fur.Time.date (Listing.expires_at l) ^ " · "}<a href={"/job/" ^ l.slug}>see it on the board</a></p>
        else <p class="fine"><a href={"/job/" ^ l.slug}>Preview it as seekers will see it</a></p>}
       <div class="actions">
         {if Listing.editable l then <a class="button ghost" href={"/listings/" ^ l.id ^ "/edit"}>Edit</a> else <></>}

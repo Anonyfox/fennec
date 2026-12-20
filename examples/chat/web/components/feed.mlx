@@ -17,11 +17,6 @@
 .feed .empty { color: #9a8775; text-align: center; margin: auto }
 |scss}]
 
-(* HH:MM in UTC — pure arithmetic, so the server and the browser render the same text *)
-let clock at =
-  let s = int_of_float at in
-  Printf.sprintf "%02d:%02d UTC" (s / 3600 mod 24) (s / 60 mod 60)
-
 (* how far up (px) still counts as "at the bottom" — a few px of slack for sub-pixel scroll offsets *)
 let pinned_slack = 80.
 
@@ -55,7 +50,7 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
        <li key=(m.id) class=(if m.author = "" then "msg pending" else "msg")>
          <Avatar name=(author) />
          <div>
-           <span class="who">{author}</span><span class="when">{clock m.at}</span>
+           <span class="who">{author}</span><span class="when">{Fur.Time.clock m.at ^ " UTC"}</span>
            <p class="body">{m.body}</p>
          </div>
        </li>)}
@@ -68,4 +63,3 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
    | n -> <button class="jump" onClick=(jump ())>{string_of_int n ^ " new messages ↓"}</button>}
   </div>
 
-let%test "clock: HH:MM UTC from epoch seconds" = clock 0. = "00:00 UTC" && clock 45_296. = "12:34 UTC"

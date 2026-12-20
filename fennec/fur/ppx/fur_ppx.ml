@@ -21,8 +21,12 @@ let is_event name = String.length name > 2 && name.[0]='o' && name.[1]='n' && na
 let wrap_handler ~loc arg = match arg.pexp_desc with
   | Pexp_function _ | Pexp_ident _ -> arg   (* already a function / function reference *)
   | _ -> [%expr fun () -> [%e arg]]
+(* Fur's own top-level combinators (Fur.frag, Fur.csrf_field, …) build vnodes; a submodule's function
+   (Fur.Time.date, Fur.Router.path, …) returns whatever it returns, so it takes the coercion like any
+   other expression — {Fur.Time.date t} renders as text. *)
 let is_vnode_head h =
-  starts_with "Fur_html." h || starts_with "Fur." h
+  starts_with "Fur_html." h
+  || (starts_with "Fur." h && String.length h > 4 && h.[4] >= 'a' && h.[4] <= 'z' && not (String.contains_from h 4 '.'))
   || (let n = String.length h in n >= 5 && String.sub h (n-5) 5 = ".make")
 (* a child whose head is one of our own combinators is ALREADY a vnode: pass it through
    verbatim. This makes the desugar IDEMPOTENT — an explicit (node …) / (frag …) is not

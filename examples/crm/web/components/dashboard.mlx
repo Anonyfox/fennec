@@ -31,7 +31,7 @@ let pipeline (deals : Deal.t list) : Svg_bars.bar list =
 
 let week ~now (entries : Entry.t list) : Svg_bars.bar list =
   let counts = Array.make 7 0 in
-  List.iter (fun (e : Entry.t) -> if now -. e.at < 7. *. Deal.day then let w = Stamp.weekday e.at in counts.(w) <- counts.(w) + 1) entries;
+  List.iter (fun (e : Entry.t) -> if now -. e.at < Fur.Time.days 7 then let w = Fur.Time.weekday e.at in counts.(w) <- counts.(w) + 1) entries;
   Array.to_list (Array.mapi (fun i n -> { Svg_bars.label = days.(i); value = n; caption = string_of_int n; tone = "" }) counts)
 
 let make () =
@@ -81,6 +81,6 @@ let%test "the pipeline sums each stage; the week counts by weekday and forgets l
   let p = pipeline [ deal Offer 40; deal Offer 2; deal Won 9 ] in
   let entry at : Entry.t = { id = ""; den = ""; at; who = ""; kind = Note; text = ""; batch = "" } in
   (* 1970-01-05 was a Monday *)
-  let monday = 4. *. Deal.day and now = 13. *. Deal.day in
-  let w = week ~now [ entry (monday +. 7. *. Deal.day); entry (monday +. 7. *. Deal.day +. 60.); entry monday ] in
+  let monday = Fur.Time.days 4 and now = Fur.Time.days 13 in
+  let w = week ~now [ entry (monday +. Fur.Time.days 7); entry (monday +. Fur.Time.days 7 +. 60.); entry monday ] in
   (List.nth p 2).value = 42 && (List.nth p 3).value = 9 && (List.hd w).value = 2 && List.length w = 7

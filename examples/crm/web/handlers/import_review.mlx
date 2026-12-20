@@ -30,11 +30,11 @@ let view (f : Form.ctx) =
       {match b.status with
        | Applied ->
          <div class="notice ok" data_import_status="applied">
-           <p>{text (Printf.sprintf "Imported %d dens (%d with a contact), by %s on %s." b.dens b.foxes b.by_handle (Stamp.short b.settled_at))}</p>
+           <p>{text (Printf.sprintf "Imported %d dens (%d with a contact), by %s on %s." b.dens b.foxes b.by_handle (Fur.Time.short b.settled_at))}</p>
            <form method="post" action=("/import/" ^ b.id)>{Fur.csrf_field ()}
              <button class="button danger" name="action" value="undo" data_undo="">"Undo this import"</button></form>
          </div>
-       | Undone -> <p class="notice" data_import_status="undone">{text ("Undone on " ^ Stamp.short b.settled_at ^ " — its dens are out of the book.")}</p>
+       | Undone -> <p class="notice" data_import_status="undone">{text ("Undone on " ^ Fur.Time.short b.settled_at ^ " — its dens are out of the book.")}</p>
        | Draft -> (
          match Sheet.judge ~uid:(Fennec.Accounts.signed_in ()) ~batch:b with
          | Error why -> <p class="notice bad" data_import_status="unreadable">{text why}</p>

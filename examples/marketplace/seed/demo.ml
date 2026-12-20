@@ -55,7 +55,7 @@ let seed () =
     List.iteri
       (fun i ((title, summary, region, den_type, remote, salary_min, salary_max, age) : den) ->
         let (o : Org.t) = if i mod 2 = 0 then oasis else dune in
-        let at = now -. (age *. Listing.days) in
+        let at = now -. (age *. Fur.Time.days 1) in
         let ev status who = { Listing.Event.status; by = o.owner; who; at; note = "" } in
         ignore
           (Listing.create

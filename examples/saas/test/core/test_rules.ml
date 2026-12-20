@@ -39,7 +39,7 @@ let () =
     (List.for_all
        (fun t ->
          let tm = Unix.gmtime t in
-         Card.day_of t = Printf.sprintf "%04d-%02d-%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday)
+         Fur.Time.date t = Printf.sprintf "%04d-%02d-%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday)
        [ 0.; 86_399.; 86_400.; 951_782_400. (* 2000-02-29 *); 1_797_736_962.; 4_107_542_400. (* 2100-03-01 *); -86_400. ]);
   check "a due day is a real day" (Card.valid_due "2028-02-29" && not (Card.valid_due "2027-02-29") && not (Card.valid_due "2026-04-31"));
   check "urgency reads a due day against today"

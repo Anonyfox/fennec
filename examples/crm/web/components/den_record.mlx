@@ -72,7 +72,7 @@ let make ~(den : string) () =
           <dt>"Owner"</dt><dd data_owner=(d.owner_handle)>{text d.owner_handle}</dd>
           <dt>"Phone"</dt><dd>{text (if d.phone = "" then "—" else d.phone)}</dd>
           <dt>"Tags"</dt><dd>{if d.tags = [] then text "—" else <span>{each d.tags (fun t -> <span key=(t) class="chip">{text t}</span>)}</span>}</dd>
-          <dt>"Since"</dt><dd>{text (Stamp.day d.created_at)}</dd>
+          <dt>"Since"</dt><dd>{text (Fur.Time.date d.created_at)}</dd>
         </dl>
         <h2>"Deals"</h2>
         <ul class="list" data_deals="">

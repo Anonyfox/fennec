@@ -74,9 +74,8 @@ let salary_label (l : t) =
 (* the text a listing can still be edited in — a live, expired or filled listing is history *)
 let editable (l : t) = match l.status with Draft | Rejected -> true | _ -> false
 
-let days = 86_400.
 
 (* a listing is live for 30 days after (re)publishing; the renew reminder goes out 3 days before *)
-let lifetime = 30. *. days
-let reminder_at = 27. *. days
+let lifetime = Fur.Time.days 30
+let reminder_at = Fur.Time.days 27
 let expires_at (l : t) = l.published_at +. lifetime

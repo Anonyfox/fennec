@@ -40,7 +40,7 @@ let slugify title =
   (if s = "" then "den" else s) ^ "-" ^ String.lowercase_ascii (Fennec_pulse_app.Random.id ~n:5 ())
 
 let posted_today uid ~now =
-  let since = now -. Listing.days in
+  let since = now -. Fur.Time.days 1 in
   Listing.count Listing.([%q posted_by = uid && created_at > since])
 
 let audit uid status ~now = { Listing.Event.status; by = uid; who = Access.label_of uid; at = now; note = "" }

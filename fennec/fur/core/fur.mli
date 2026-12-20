@@ -270,7 +270,8 @@ val drag_data : unit -> string
     only inside a DOM event handler. *)
 val target_number : string -> float
 
-(** Browser-only side-effecting APIs. SSR stubs are no-ops or return safe defaults. *)
+(** Browser-only side effects, like storing data in the browser ([localStorage]: {!Browser.local_get} /
+    [local_set] / [local_remove]). SSR stubs are no-ops or return safe defaults. *)
 module Browser : sig
   (** [focus selector] focuses the first element matching [selector] and selects an input's text — the
       ["/"] that jumps to search. No-op in SSR or when nothing matches. *)
@@ -394,6 +395,10 @@ val document : vnode -> string
 (** Wall-clock seconds since the Unix epoch, on the server AND in the browser — for code that runs on
     both, like an optimistic method stub stamping the row it predicts (the server's stamp replaces it). *)
 val now : unit -> float
+
+(** Format a timestamp as a date or "3 days ago", and parse one, in UTC and the same on both sides: [Fur.Time.date],
+    [clock], [short], [long], [iso], [rfc822], [ago ~now], [parse], [days n]. See {!Fur_time}. *)
+module Time = Fur_time
 
 (** {1 Head} *)
 

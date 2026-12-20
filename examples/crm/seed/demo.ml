@@ -14,7 +14,7 @@
 module Pulse = Fennec_pulse_app
 
 let password = "open-sesame"
-let day = Deal.day
+let day = Fur.Time.days 1
 
 let hire handle role = (Staffing.hire (handle, handle ^ "@burrowbook.example", password, role)).id
 

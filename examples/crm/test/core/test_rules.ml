@@ -78,11 +78,6 @@ let () =
   print_endline "regions, dates, the pipeline";
   check "a region is matched whatever its case and spacing" (Region.canonical "  red canyon " = Some "Red Canyon" && Region.canonical "Moon Basin" = None);
   check "every region round-trips through its slug" (List.for_all (fun r -> Region.of_slug (Region.slug r) = Some r) Region.all);
-  let t = 1797746400. (* 2026-12-20 06:00 UTC, a Sunday *) in
-  check "the civil date" (Stamp.civil t = (2026, 12, 20) && Stamp.day t = "2026-12-20" && Stamp.civil 0. = (1970, 1, 1));
-  check "the short stamp" (Stamp.short t = "Dec 20, 06:00");
-  check "weekdays count from Monday" (Stamp.weekday t = 6 && Stamp.weekday 0. = 3);
-  check "how long ago, in whole days" (Stamp.ago ~now:t t = "today" && Stamp.ago ~now:t (t -. 86_400.) = "yesterday" && Stamp.ago ~now:t (t -. (5. *. 86_400.)) = "5 days ago");
   check "coins read with thousands" (Deal.coins 72543 = "72,543" && Deal.coins 400 = "400");
   check "the pipeline's order, and which stages are still open"
     (List.map Deal.stage_slug Deal.stages = [ "sniffing"; "visited"; "offer"; "won"; "lost" ]

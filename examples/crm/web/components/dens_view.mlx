@@ -22,7 +22,7 @@ let make () =
         col "size" "Size" (fun (d : Den.t) -> text (Den.size_label d.size));
         col ~sortable:false "tags" "Tags" (fun (d : Den.t) -> <span>{each d.tags (fun t -> <span key=(t) class="chip">{text t}</span>)}</span>);
         col "owner" "Owner" (fun (d : Den.t) -> text d.owner_handle);
-        col "updated" "Updated" (fun (d : Den.t) -> <span class="muted">{text (Stamp.short d.updated_at)}</span>) ]
+        col "updated" "Updated" (fun (d : Den.t) -> <span class="muted">{text (Fur.Time.short d.updated_at)}</span>) ]
   in
   <section class="table-page" data_view="dens">
     <div class="head">

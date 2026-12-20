@@ -6,8 +6,8 @@
 
 open Ticket
 
-(* illustrative timestamp — a real app would format the clock *)
-let stamp () = "2026-06-25"
+(* today, "2026-06-25" (UTC) *)
+let stamp () = Fur.Time.date (Fur.now ())
 
 (* Open a ticket AND record its first audit event — in ONE transaction. If either step raises (e.g. an
    invalid subject), NEITHER is written: the transparent transaction rolls back. *)

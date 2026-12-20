@@ -23,8 +23,3 @@ let json_string s =
 
 (* where the shop lives, for canonical / Open Graph / JSON-LD URLs *)
 let site () = Paw.Url.base ()
-
-(* a timestamp as its calendar day, "2026-12-19" (UTC) *)
-let day t =
-  let tm = Unix.gmtime t in
-  Printf.sprintf "%04d-%02d-%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday

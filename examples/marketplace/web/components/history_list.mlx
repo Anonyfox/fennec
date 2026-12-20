@@ -8,15 +8,11 @@
 .history .note { color: var(--bad) }
 |scss}]
 
-let stamp t =
-  let tm = Unix.gmtime t in
-  Printf.sprintf "%04d-%02d-%02d %02d:%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday tm.tm_hour tm.tm_min
-
 let make ~(events : Listing.Event.t list) () =
   <ol class="history" data_history="">
     {each (List.rev events) (fun (e : Listing.Event.t) ->
-       <li key=(stamp e.at ^ Listing.status_slug e.status)>
-         <time>{stamp e.at}</time>
+       <li key=(Fur.Time.datetime e.at ^ Listing.status_slug e.status)>
+         <time>{Fur.Time.datetime e.at}</time>
          <Status_chip status=e.status />
          <span>{"by " ^ e.who}{if e.note = "" then <></> else <span class="note">{" — “" ^ e.note ^ "”"}</span>}</span>
        </li>)}

@@ -19,7 +19,7 @@ let view =
            {each mine (fun ((a : Application.t), l) ->
               <tr key=a.id>
                 <td>{match l with Some l -> <a href={"/job/" ^ l.slug}>{l.title ^ " — " ^ l.org_name}</a> | None -> <span>(removed)</span>}</td>
-                <td>{Here.day a.applied_at}</td>
+                <td>{Fur.Time.date a.applied_at}</td>
                 <td>{a.cv_name}</td>
                 <td>{match l with Some l -> <Status_chip status=l.status /> | None -> <></>}</td>
               </tr>)}

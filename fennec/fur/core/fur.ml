@@ -230,6 +230,8 @@ let drag_data = Platform.event_drag_get
    browser = js_of_ocaml. Safe anywhere; meaningful only in client contexts. *)
 let now = Platform.now
 
+module Time = Fur_time
+
 module Browser = struct
   let focus = Platform.focus
   let scroll_to = Platform.scroll_to

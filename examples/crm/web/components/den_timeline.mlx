@@ -51,7 +51,7 @@ let make ~(den : string) ~(writes : bool) () =
          <li key=(e.id) class=(Entry.kind_slug e.kind) data_entry=(Entry.kind_slug e.kind)>
            <span class="dot" aria_hidden="true">{text (glyph e.kind)}</span>
            <div class="body">
-             <div class="meta">{text (e.who ^ " · " ^ Stamp.short e.at)}</div>
+             <div class="meta">{text (e.who ^ " · " ^ Fur.Time.short e.at)}</div>
              {if e.kind = Note then <Note_text source=(e.text) /> else text e.text}
            </div>
          </li>)}

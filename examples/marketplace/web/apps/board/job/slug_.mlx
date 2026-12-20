@@ -12,7 +12,7 @@ let json_ld (l : Listing.t) url =
   let s = Here.json_string in
   Printf.sprintf
     {|{"@context":"https://schema.org","@type":"JobPosting","title":%s,"description":%s,"datePosted":%s,"validThrough":%s,"employmentType":%s,"hiringOrganization":{"@type":"Organization","name":%s},%s"baseSalary":{"@type":"MonetaryAmount","currency":"XXX","value":{"@type":"QuantitativeValue","minValue":%d,"maxValue":%d,"unitText":"YEAR"}},"url":%s}|}
-    (s l.title) (s l.description) (s (Here.day l.published_at)) (s (Here.day (Listing.expires_at l)))
+    (s l.title) (s l.description) (s (Fur.Time.date l.published_at)) (s (Fur.Time.date (Listing.expires_at l)))
     (s (employment_type l.den_type)) (s l.org_name)
     (if l.remote then {|"jobLocationType":"TELECOMMUTE",|} else "")
     l.salary_min l.salary_max (s url)
@@ -62,12 +62,12 @@ let view =
         {each (Here.paragraphs l.description) (fun p -> <p key=p>{p}</p>)}
         <aside class="job-apply" data_apply="">
           {match (Here.face (), applied) with
-           | _, Some a -> <p class="applied">{"You applied on " ^ Here.day a.applied_at ^ " — good luck."}</p>
+           | _, Some a -> <p class="applied">{"You applied on " ^ Fur.Time.date a.applied_at ^ " — good luck."}</p>
            | (Seeker | Guest), None when l.status = Published -> <a class="button" href={"/apply/" ^ l.slug}>Apply for this den</a>
            | Employer, None when (match Fennec.Accounts.me () with Some u -> Access.owns u l.org | None -> false) ->
              <a class="button ghost" href={"/listings/" ^ l.id}>Manage this den</a>
            | _ -> <></>}
-          {if l.status = Published then <p class="fine">{"Live until " ^ Here.day (Listing.expires_at l) ^ "."}</p> else <></>}
+          {if l.status = Published then <p class="fine">{"Live until " ^ Fur.Time.date (Listing.expires_at l) ^ "."}</p> else <></>}
         </aside>
       </article>
       {if l.status = Published then

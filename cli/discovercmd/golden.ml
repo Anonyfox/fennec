@@ -217,6 +217,8 @@ let answers =
     ("add a click handler", [ "onClick"; "Fur.on" ]);
     ("show a loading state while a method runs", [ "Pulse.call" ]);
     ("store data in the browser", [ "Fur.Browser" ]);
+    ("format a timestamp as a date", [ "Fur.Time"; "Fur.Time.date" ]);
+    ("show how long ago something happened", [ "Fur.Time"; "Fur.Time.ago" ]);
     ("navigate to another page from code", [ "Fur.navigate"; "Fur.Router" ]);
     ("read a request header", [ "req_header" ]);
     ("set the response status code", [ "set_status" ]);

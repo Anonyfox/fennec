@@ -42,10 +42,5 @@ let json_string s =
 
 let site () = Paw.Url.base ()
 
-(* "2026-12-20" (UTC) *)
-let day t =
-  let tm = Unix.gmtime t in
-  Printf.sprintf "%04d-%02d-%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday
-
 (* a description's paragraphs *)
 let paragraphs s = String.split_on_char '\n' s |> List.map String.trim |> List.filter (( <> ) "")

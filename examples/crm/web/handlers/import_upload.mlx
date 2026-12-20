@@ -38,7 +38,7 @@ let view (f : Form.ctx) =
                   <td><a href=("/import/" ^ b.id)>{text b.filename}</a></td>
                   <td>{text (Printf.sprintf "%d dens" b.dens)}</td>
                   <td>{text (Import_batch.status_label b.status)}</td>
-                  <td class="muted">{text (b.by_handle ^ " · " ^ Stamp.short b.at)}</td>
+                  <td class="muted">{text (b.by_handle ^ " · " ^ Fur.Time.short b.at)}</td>
                 </tr>)}
            </tbody>
          </table>

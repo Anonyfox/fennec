@@ -38,7 +38,7 @@ let%test "stale means open, quiet 14 days, and not nudged since it went quiet" =
     { id = "d"; den = "x"; den_name = "X"; title = "T"; stage = Offer; value = 1; owner = "o"; owner_handle = "o";
       touched_at = 0.; nudged_at = 0.; created_at = 0. }
   in
-  let day = Deal.day in
+  let day = Fur.Time.days 1 in
   (not (Deal.wants_nudge ~now:(13. *. day) d))
   && Deal.wants_nudge ~now:(15. *. day) { d with touched_at = 1. }
   && (not (Deal.wants_nudge ~now:(15. *. day) { d with touched_at = 1.; nudged_at = 14.5 *. day }))

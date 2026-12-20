@@ -28,16 +28,14 @@ let () = [%index den; owner; stage; touched_at]
 
 let is_open = function Won | Lost -> false | Sniffing | Visited | Offer -> true
 
-let day = 86_400.
-
 (* fourteen days without a touch, still open *)
-let stale_after = 14. *. day
+let stale_after = Fur.Time.days 14
 let is_stale ~now d = is_open d.stage && now -. d.touched_at > stale_after
 
 (* stale AND not nudged since it went quiet — the ones the morning mail is about *)
 let wants_nudge ~now d = is_stale ~now d && d.nudged_at < d.touched_at
 
-let days_quiet ~now d = int_of_float ((now -. d.touched_at) /. day)
+let days_quiet ~now d = int_of_float ((now -. d.touched_at) /. Fur.Time.days 1)
 
 (* 12500 → "12,500" *)
 let coins n =

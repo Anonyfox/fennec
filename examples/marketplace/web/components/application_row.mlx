@@ -11,17 +11,13 @@
 .app-cv { font-size: .92rem }
 |scss}]
 
-let day t =
-  let tm = Unix.gmtime t in
-  Printf.sprintf "%04d-%02d-%02d" (tm.tm_year + 1900) (tm.tm_mon + 1) tm.tm_mday
-
 let make ~(app : Application.t) () =
   let a = app in
   <article class="app" data_application=a.id>
     <div class="app-head">
       <b>{a.name}</b>
       <a href={"mailto:" ^ a.email}>{a.email}</a>
-      <time datetime=(day a.applied_at)>{day a.applied_at}</time>
+      <time datetime=(Fur.Time.date a.applied_at)>{Fur.Time.date a.applied_at}</time>
     </div>
     {if a.note = "" then <></> else <p class="app-note">{a.note}</p>}
     <p class="app-cv">

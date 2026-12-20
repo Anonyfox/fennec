@@ -21,7 +21,7 @@ let make () =
         col "owner" "Owner" (fun (d : Deal.t) -> text d.owner_handle);
         col "touched" "Last touched" (fun (d : Deal.t) ->
             let now = now () in
-            <span class=(if Deal.is_stale ~now d then "stale" else "muted") data_stale=(if Deal.is_stale ~now d then "1" else "")>{text (Stamp.ago ~now d.touched_at)}</span>) ]
+            <span class=(if Deal.is_stale ~now d then "stale" else "muted") data_stale=(if Deal.is_stale ~now d then "1" else "")>{text (Fur.Time.ago ~now d.touched_at)}</span>) ]
   in
   <section class="table-page" data_view="deals">
     <div class="head">

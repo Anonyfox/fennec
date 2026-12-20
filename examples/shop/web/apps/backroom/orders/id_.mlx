@@ -32,7 +32,7 @@ let view =
           <p>{o.name}<br />{o.address}<br />{o.postcode ^ " " ^ o.city}<br />{o.country}</p>
           <p class="muted">{o.email}{if o.user = "" then " · guest" else " · has an account"}</p>
           {if o.tracking <> "" then <p>{"Tracking: " ^ o.tracking}</p> else <></>}
-          <p class="muted">{"Placed " ^ Desk.ago o.placed_at ^ " UTC"}</p>
+          <p class="muted">{"Placed " ^ Fur.Time.datetime o.placed_at ^ " UTC"}</p>
         </section>
       </div>
     </>
