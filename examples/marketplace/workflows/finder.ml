@@ -30,7 +30,7 @@ let of_lookup (get : string -> string option) =
     remote = s "remote" = "1";
     min_k = (match int_of_string_opt (s "min") with Some k when List.mem k floors -> Some k | _ -> None) }
 
-let of_query qs = let pairs = Paw.Http.parse_query qs in of_lookup (fun k -> List.assoc_opt k pairs)
+let of_query qs = let pairs = Fur.Url.parse qs in of_lookup (fun k -> List.assoc_opt k pairs)
 
 (* canonical: fixed key order, empty filters left out — so equal searches have equal strings *)
 let to_pairs t =
@@ -41,8 +41,8 @@ let to_pairs t =
       (if t.remote then Some ("remote", "1") else None);
       Option.map (fun k -> ("min", string_of_int k)) t.min_k ]
 
-let to_query t = to_pairs t |> List.map (fun (k, v) -> k ^ "=" ^ Paw.Http.percent_encode v) |> String.concat "&"
-let href t = match to_query t with "" -> "/search" | q -> "/search?" ^ q
+let to_query t = Fur.Url.query (to_pairs t)
+let href t = Fur.Url.with_query "/search" (to_pairs t)
 
 (* a search in words — the saved-search label and the digest's headings *)
 let describe t =

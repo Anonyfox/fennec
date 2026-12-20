@@ -400,6 +400,10 @@ val now : unit -> float
     [clock], [short], [long], [iso], [rfc822], [ago ~now], [parse], [days n]. See {!Fur_time}. *)
 module Time = Fur_time
 
+(** Query strings, built and parsed the same on both sides: [Fur.Url.with_query "/search" [ ("q", q) ]],
+    [Fur.Url.encode], [query], [parse]. See {!Fur_url}. *)
+module Url = Fur_url
+
 (** {1 Head} *)
 
 (** Document [<head>] management: components set metadata (title, OG tags, links) at any
@@ -783,11 +787,12 @@ module Router : sig
       view). *)
   val mark_not_found : unit -> unit
 
-  (** [build t path params] — build a URL with query params. *)
+  (** [build t name params] — reverse routing: the relative path of the route named [name], its
+      [:segment]s filled from [params]. *)
   val build : t -> string -> (string * string) list -> string
 
-  (** [href t path params] — build a URL string, including query parameters, for links inside
-      the app. *)
+  (** [href t name params] — {!build}, prefixed with the app's mount base: a link to a named route.
+      For a query string use {!Fur.Url.with_query}. *)
   val href : t -> string -> (string * string) list -> string
 
   (** [path t fmt ...] — build an in-app path using a format string. Generated typed path helpers
@@ -835,7 +840,8 @@ val p : ('a, unit, string) format -> 'a
 (** [ext fmt ...] — build a raw URL (including external ones) without the active router's base. *)
 val ext : ('a, unit, string) format -> 'a
 
-(** [href path params] — build a URL with query params using the active router. *)
+(** [href name params] — a link to the route named [name], its [:segment]s filled from [params]
+    (reverse routing, active router). For a query string use {!Url.with_query}. *)
 val href : string -> (string * string) list -> string
 
 (** Look up a named segment from the currently matched route, using the active router. *)

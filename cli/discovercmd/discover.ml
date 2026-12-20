@@ -64,6 +64,10 @@ let%test "every item and evidence id in the index is unique [budget 400ms: hashe
   List.iter (fun id -> prerr_endline ("duplicate id: " ^ id)) d;
   d = []
 
+let%test "a file fur.mli re-exports indexes at the path an app writes (Fur.Time.date, not Fur.date)" =
+  let ids = List.map (fun (i : Fennec_discover_core.Discover_model.public_item) -> i.id) (snapshot ()).public_items in
+  List.mem "api:Fur.Time.date" ids && List.mem "api:Fur.Url.with_query" ids && not (List.mem "api:Fur.date" ids)
+
 let%test "bare discover (no task) teaches the tool, not a browse card" =
   let u = run { json = false; more = false; query = None; why = None; browse = None } in
   Fennec_hunt_unit.str_contains u "find the Fennec way for a task"
@@ -79,7 +83,7 @@ let%test "the golden tasks land in their area with their receipts [budget 10000m
   | failures -> List.iter prerr_endline failures; false
 
 (* the answer suite: everyday phrasings, each judged by the card's headline *)
-let%test "everyday tasks headline their answer [budget 90000ms: one card for each of 176 tasks]" =
+let%test "everyday tasks headline their answer [budget 90000ms: one card for each of 177 tasks]" =
   match Fennec_discover_core.Golden.check_answers (snapshot ()) with
   | [] -> true
   | failures -> List.iter prerr_endline failures; false

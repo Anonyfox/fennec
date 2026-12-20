@@ -4,7 +4,7 @@
 let view =
   let () = Head.title "Sign in — Packboard" in
   let next = Option.value (Fur.query "next") ~default:"" in
-  let signup = if next = "" then "/signup" else "/signup?next=" ^ Paw.Http.percent_encode next in
+  let signup = Fur.Url.with_query "/signup" [ ("next", next) ] in
   <main class="card-page">
     <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>"Packboard"</a>
     <h1>"Sign in"</h1>

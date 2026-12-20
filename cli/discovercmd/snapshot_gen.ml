@@ -96,10 +96,19 @@ let public_name_of_dune text =
 
 let library_name_of_dune text = stanza_atom "name" text
 
+(* [fur.mli] re-exports its sibling files as submodules ([module Time = Fur_time]): such a file is indexed
+   at the name an app writes ([Fur.Time.date]), read off fur.mli's own alias lines *)
+let fur_submodule ~file file_root =
+  let sibling = Filename.concat (Filename.dirname file) "fur.mli" in
+  match In_channel.with_open_bin sibling In_channel.input_all with
+  | exception Sys_error _ -> None
+  | text -> List.find_map (fun (alias, target) -> if target = file_root then Some ("Fur." ^ alias) else None) (Doc_extract.module_aliases text)
+
 let root_for_interface ~dune_text ~public_name ~file =
   let file_root = Doc_extract.root_module_of_file file in
   if public_name = "fennec" then "Fennec"
-  else if public_name = "fennec.fur" then "Fur"
+  else if public_name = "fennec.fur" then (
+    if file_root = "Fur" then "Fur" else match fur_submodule ~file file_root with Some r -> r | None -> file_root)
   else if public_name = "fennec.fur.platform" then "Fur.Platform"
   else if public_name = "fennec.fur.client" then file_root
   (* index the names userland can actually WRITE. [Pulse] is the conventional alias on both sides: on

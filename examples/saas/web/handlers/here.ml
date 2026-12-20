@@ -6,5 +6,4 @@ let pack_id () = Option.value (Fur.param "pack") ~default:""
 let pack () = Packs.get (pack_id ())
 let role () = Scoped.role ~uid:(Accounts.signed_in ()) (pack_id ())
 let alpha () = role () = Some Mate.Alpha
-let enc = Paw.Http.percent_encode
 

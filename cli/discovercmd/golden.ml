@@ -219,6 +219,7 @@ let answers =
     ("store data in the browser", [ "Fur.Browser" ]);
     ("format a timestamp as a date", [ "Fur.Time"; "Fur.Time.date" ]);
     ("show how long ago something happened", [ "Fur.Time"; "Fur.Time.ago" ]);
+    ("build a link with query parameters", [ "Fur.Url"; "Fur.Url.with_query" ]);
     ("navigate to another page from code", [ "Fur.navigate"; "Fur.Router" ]);
     ("read a request header", [ "req_header" ]);
     ("set the response status code", [ "set_status" ]);

@@ -33,26 +33,14 @@ let of_query (pairs : (string * string) list) : t =
   let page = match int_of_string_opt (get "page") with Some n when n >= 1 -> n | _ -> 1 in
   { q = get "q"; region = get "region"; stage = get "stage"; owner = get "owner"; sort; dir; page }
 
-(* percent-encode a query value (RFC 3986 unreserved stays as is) *)
-let encode s =
-  let b = Buffer.create (String.length s) in
-  String.iter
-    (fun c ->
-      match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' -> Buffer.add_char b c
-      | c -> Buffer.add_string b (Printf.sprintf "%%%02X" (Char.code c)))
-    s;
-  Buffer.contents b
-
-let to_query (v : t) : string =
+(* the view as query pairs — what is at its default ("") stays out of the URL *)
+let pairs (v : t) =
   [ ("q", v.q); ("region", v.region); ("stage", v.stage); ("owner", v.owner);
     ("sort", if v.sort = "" then "" else (if v.dir = Desc then "-" else "") ^ v.sort);
     ("page", if v.page <= 1 then "" else string_of_int v.page) ]
-  |> List.filter (fun (_, x) -> x <> "")
-  |> List.map (fun (k, x) -> k ^ "=" ^ encode x)
-  |> String.concat "&"
 
-let href base v = match to_query v with "" -> base | q -> base ^ "?" ^ q
+let to_query v = Fur.Url.query (pairs v)
+let href base v = Fur.Url.with_query base (pairs v)
 
 let params = [ "q"; "region"; "stage"; "owner"; "sort"; "page" ]
 

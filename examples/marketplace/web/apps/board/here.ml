@@ -21,7 +21,7 @@ let here () =
   | Some c -> ( match Paw.Conn.query_string c with "" -> Paw.Conn.path c | q -> Paw.Conn.path c ^ "?" ^ q)
   | None -> "/"
 
-let sign_in_href () = "/login?next=" ^ Paw.Http.percent_encode (here ())
+let sign_in_href () = "/login?next=" ^ Fur.Url.encode (here ())
 
 (* the one-line notice a POST redirected back with (its flash) *)
 let notices () = Notice.make () ()

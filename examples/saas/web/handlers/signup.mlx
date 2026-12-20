@@ -43,7 +43,7 @@ let view (f : Form.ctx) =
         {Form.error f "password"}
       </label>
       <button class="button" type="submit">"Create account"</button>
-      <p class="fine">"Already have one?" <a href=(if token = "" then "/login" else "/login?next=" ^ Here.enc ("/invite/" ^ token))>"Sign in"</a></p>
+      <p class="fine">"Already have one?" <a href=(Fur.Url.with_query "/login" [ ("next", if token = "" then "" else "/invite/" ^ token) ])>"Sign in"</a></p>
     </form>
   </main>
 
