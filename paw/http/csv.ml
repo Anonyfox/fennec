@@ -11,6 +11,25 @@ let content_type = "text/csv; charset=utf-8"
 let strip_bom s =
   if String.length s >= 3 && String.sub s 0 3 = bom then String.sub s 3 (String.length s - 3) else s
 
+(* a spreadsheet formula a cell could smuggle: = @ or a leading tab/CR, or + - that isn't a number (-5 and
+   +3.2 are data) *)
+let formula v =
+  String.length v > 0
+  && (match v.[0] with
+      | '=' | '@' | '\t' | '\r' -> true
+      | '+' | '-' -> Float.of_string_opt v = None
+      | _ -> false)
+
+(* guarded: a formula behind any number of guard quotes. [neutralize] adds one quote exactly to these,
+   [restore] removes one exactly from these — so the two are inverse on every string *)
+let guarded v =
+  let n = String.length v in
+  let rec quotes i = if i < n && v.[i] = '\'' then quotes (i + 1) else i in
+  let k = quotes 0 in
+  formula (String.sub v k (n - k))
+
+let restore v = if String.length v > 0 && v.[0] = '\'' && guarded v then String.sub v 1 (String.length v - 1) else v
+
 (* every row with the line it starts on *)
 let rows_with_lines ~sep s : ((int * string list) list, error) result =
   let s = strip_bom s in
@@ -59,10 +78,12 @@ let rows_with_lines ~sep s : ((int * string list) list, error) result =
     if !started || Buffer.length cell > 0 || !cells <> [] then end_row ();
     Ok (List.rev !rows)
 
-let parse ?(sep = ',') s = Result.map (List.map snd) (rows_with_lines ~sep s)
+let restoring neutralized rows = if neutralized then List.map (fun (l, cells) -> (l, List.map restore cells)) rows else rows
 
-let records ?(sep = ',') s =
-  match rows_with_lines ~sep s with
+let parse ?(sep = ',') ?(neutralized = false) s = Result.map (fun rows -> List.map snd (restoring neutralized rows)) (rows_with_lines ~sep s)
+
+let records ?(sep = ',') ?(neutralized = false) s =
+  match Result.map (restoring neutralized) (rows_with_lines ~sep s) with
   | Error e -> Error e
   | Ok [] -> Error { line = 1; msg = "no header row" }
   | Ok ((_, header) :: rows) ->
@@ -79,21 +100,12 @@ let records ?(sep = ',') s =
 let get (r : record) column = match List.assoc_opt column r.cells with Some v -> v | None -> ""
 let is_blank (r : record) = List.for_all (fun (_, v) -> String.trim v = "") r.cells
 
-(* a spreadsheet formula a cell could smuggle: = + - @ or a leading tab/CR — but a plain number such
-   as -5 or +3.2 is data, not a formula *)
-let formula v =
-  String.length v > 0
-  && (match v.[0] with
-      | '=' | '@' | '\t' | '\r' -> true
-      | '+' | '-' -> Float.of_string_opt v = None
-      | _ -> false)
-
 let needs_quotes ~sep v =
   String.exists (fun c -> c = sep || c = '"' || c = '\r' || c = '\n') v
   || (String.length v > 0 && (v.[0] = ' ' || v.[String.length v - 1] = ' '))
 
 let cell ~sep ~neutralize v =
-  let v = if neutralize && formula v then "'" ^ v else v in
+  let v = if neutralize && guarded v then "'" ^ v else v in
   if needs_quotes ~sep v then
     let b = Buffer.create (String.length v + 2) in
     Buffer.add_char b '"';
@@ -157,6 +169,16 @@ let%test "writing quotes only what needs it, CRLF lines, optional BOM" =
 let%test "neutralize defuses formulas but leaves numbers alone" =
   to_string ~neutralize:true [ [ "=HYPERLINK(\"x\")"; "+49 30 1234"; "-5"; "+3.5"; "@sum"; "-cmd|x"; "ok" ] ]
   = "\"'=HYPERLINK(\"\"x\"\")\",'+49 30 1234,-5,+3.5,'@sum,'-cmd|x,ok\r\n"
+
+let%test "a guard is unambiguous: restore undoes neutralize, even on cells that look guarded already" =
+  List.for_all
+    (fun v -> restore (match parse ~neutralized:false (to_string ~neutralize:true [ [ v ] ]) with Ok [ [ c ] ] -> c | _ -> "?") = v)
+    [ "=x"; "'=x"; "''=x"; "'tis"; "-5"; "+cmd"; "plain"; "'"; "" ]
+  && parse ~neutralized:true (to_string ~neutralize:true [ [ "=1+1"; "'=2"; "ok" ] ]) = Ok [ [ "=1+1"; "'=2"; "ok" ] ]
+
+let%prop "neutralize then restore is the identity on any cell" = fun (v : string) ->
+  let g = if guarded v then "'" ^ v else v in
+  restore g = v
 
 let%prop "what to_string writes, parse reads back exactly" =
   let open Fennec_hunt_prop in
