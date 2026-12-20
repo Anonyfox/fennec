@@ -16,6 +16,3 @@ type t = {
 [@@deriving collection ~name:"timeline"]
 
 let () = [%index den; at; batch]
-
-let kind_slug = function
-  | Note -> "note" | Created -> "created" | Stage -> "stage" | Assign -> "assign" | Import -> "import" | Nudge -> "nudge"

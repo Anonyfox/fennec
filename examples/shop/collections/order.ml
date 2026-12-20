@@ -3,7 +3,8 @@
    copied onto the order at placement, so a later price change or a renamed product never rewrites what
    a customer bought. [user] is the signed-in buyer's id, "" for a guest (guests check out with an email). *)
 
-(* the lifecycle — the state machine itself lives in Transitions.next, as a match *)
+(* the lifecycle — the state machine itself lives in Transitions.next, as a match. The enum derives
+   [statuses], [status_slug] / [status_of_slug] (the wire name) and [status_label]. *)
 type status = Awaiting_payment | Paid | Shipped | Delivered | Cancelled [@@deriving model]
 
 (* one line of the snapshot *)
@@ -40,17 +41,6 @@ type t = {
 let () = [%index unique number]
 let () = [%index user]
 let () = [%index status]
-
-let status_label = function
-  | Awaiting_payment -> "Awaiting payment" | Paid -> "Paid" | Shipped -> "Shipped"
-  | Delivered -> "Delivered" | Cancelled -> "Cancelled"
-
-let status_slug = function
-  | Awaiting_payment -> "awaiting_payment" | Paid -> "paid" | Shipped -> "shipped"
-  | Delivered -> "delivered" | Cancelled -> "cancelled"
-
-let statuses = [ Awaiting_payment; Paid; Shipped; Delivered; Cancelled ]
-let status_of_slug s = List.find_opt (fun st -> status_slug st = s) statuses
 
 (* how many items the order holds *)
 let item_count (o : t) = List.fold_left (fun n (l : Line.t) -> n + l.qty) 0 o.lines

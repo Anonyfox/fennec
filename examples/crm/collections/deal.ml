@@ -26,10 +26,6 @@ type t = {
 
 let () = [%index den; owner; stage; touched_at]
 
-let stages = [ Sniffing; Visited; Offer; Won; Lost ]
-let stage_slug = function Sniffing -> "sniffing" | Visited -> "visited" | Offer -> "offer" | Won -> "won" | Lost -> "lost"
-let stage_of_slug s = List.find_opt (fun x -> stage_slug x = s) stages
-let stage_label = function Sniffing -> "Sniffing" | Visited -> "Visited" | Offer -> "Offer" | Won -> "Won" | Lost -> "Lost"
 let is_open = function Won | Lost -> false | Sniffing | Visited | Offer -> true
 
 let day = 86_400.

@@ -7,7 +7,7 @@
 
    Server-only — the import pages are server-rendered, so a batch is never published. *)
 
-type status = Draft | Applied | Undone [@@deriving model]
+type status = Draft [@label "Not confirmed"] | Applied [@label "Imported"] | Undone [@@deriving model]
 
 type t = {
   id : string;
@@ -24,5 +24,3 @@ type t = {
 [@@deriving collection ~name:"import_batches"]
 
 let () = [%index status; at]
-
-let status_label = function Draft -> "Not confirmed" | Applied -> "Imported" | Undone -> "Undone"

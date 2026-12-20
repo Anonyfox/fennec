@@ -11,9 +11,26 @@
    Salary is in acorns a year and REQUIRED (a band, min–max): pay transparency is the modern norm, so
    the board renders it on every card and lets seekers filter by it. *)
 
-type status = Draft | Pending | Published | Rejected | Expired | Filled [@@deriving model]
-type region = Erg | Oasis | Wadi | Plateau | Coast [@@deriving model]
-type den_type = Full_time [@name "full-time"] | Part_time [@name "part-time"] | Contract | Seasonal [@@deriving model]
+(* each enum derives its everyday surface beside the codec: [statuses] / [status_slug] (the wire name —
+   the URL word in /search?region=oasis&type=contract, so a form's <select> submits it as-is) /
+   [status_of_slug] / [status_label] (the [@label], else the constructor) *)
+type status = Draft | Pending [@label "In review"] | Published [@label "Live"] | Rejected | Expired | Filled
+[@@deriving model]
+
+type region =
+  | Erg [@label "The Erg"]
+  | Oasis [@label "Oasis towns"]
+  | Wadi [@label "Wadi country"]
+  | Plateau [@label "The Plateau"]
+  | Coast
+[@@deriving model]
+
+type den_type =
+  | Full_time [@name "full-time"] [@label "Full-time"]
+  | Part_time [@name "part-time"] [@label "Part-time"]
+  | Contract
+  | Seasonal
+[@@deriving model]
 
 (* one line of the audit trail: the status a move produced, by whom ([by] = user id, "system" for the
    clock), shown as [who], when, and the note (a rejection reason) *)
@@ -45,31 +62,6 @@ type t = {
 [@@deriving collection ~name:"listings"]
 
 let () = [%index unique slug; status; org; posted_by; desc published_at]
-
-let statuses = [ Draft; Pending; Published; Rejected; Expired; Filled ]
-let regions = [ Erg; Oasis; Wadi; Plateau; Coast ]
-let den_types = [ Full_time; Part_time; Contract; Seasonal ]
-
-let status_slug = function
-  | Draft -> "draft" | Pending -> "pending" | Published -> "published" | Rejected -> "rejected"
-  | Expired -> "expired" | Filled -> "filled"
-
-let status_label = function
-  | Draft -> "Draft" | Pending -> "In review" | Published -> "Live" | Rejected -> "Rejected"
-  | Expired -> "Expired" | Filled -> "Filled"
-
-(* the URL word for a region / den type — the facet values in /search?region=oasis&type=contract, and the
-   very wire names the codec stores (test/core pins that), so a form's <select> submits them as-is *)
-let region_slug = function Erg -> "erg" | Oasis -> "oasis" | Wadi -> "wadi" | Plateau -> "plateau" | Coast -> "coast"
-
-let region_label = function
-  | Erg -> "The Erg" | Oasis -> "Oasis towns" | Wadi -> "Wadi country" | Plateau -> "The Plateau" | Coast -> "Coast"
-
-let region_of_slug s = List.find_opt (fun r -> region_slug r = s) regions
-
-let den_type_slug = function Full_time -> "full-time" | Part_time -> "part-time" | Contract -> "contract" | Seasonal -> "seasonal"
-let den_type_label = function Full_time -> "Full-time" | Part_time -> "Part-time" | Contract -> "Contract" | Seasonal -> "Seasonal"
-let den_type_of_slug s = List.find_opt (fun d -> den_type_slug d = s) den_types
 
 (* 42000 → "42k" — salaries are whole acorns a year; the board talks in thousands *)
 let acorns n = if n mod 1000 = 0 then Printf.sprintf "%dk" (n / 1000) else Printf.sprintf "%.1fk" (float_of_int n /. 1000.)

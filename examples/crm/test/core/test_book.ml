@@ -47,18 +47,18 @@ let () =
   check "four staff, three of whom own dens" (Staff.count [] = 4 && List.length (Staffing.owners ()) = 3);
 
   print_endline "a patch of one's own";
-  let thorns, _ = on 0. (fun () -> Book.add_den (mara, "Den of Thorns", "north rim", "warren", "rope; lamps", "+1 555 1000", rumi)) in
-  let arch, _ = on 0. ~at:10. (fun () -> Book.add_den (rumi, "Rust Arch", "Red Canyon", "warren", "rope", "", kit)) in
-  let cellar, _ = on 0. ~at:11. (fun () -> Book.add_den (kit, "Salt Cellar", "Salt Flats", "colony", "salt", "", "")) in
+  let thorns, _ = on 0. (fun () -> Book.add_den (mara, "Den of Thorns", "north rim", Den.Warren, "rope; lamps", "+1 555 1000", rumi)) in
+  let arch, _ = on 0. ~at:10. (fun () -> Book.add_den (rumi, "Rust Arch", "Red Canyon", Den.Warren, "rope", "", kit)) in
+  let cellar, _ = on 0. ~at:11. (fun () -> Book.add_den (kit, "Salt Cellar", "Salt Flats", Den.Colony, "salt", "", "")) in
   check "a manager hands a new den to a rep; the region is matched whatever its case" (thorns.owner = rumi && thorns.region = "North Rim");
   check "a rep's new den is their own, whatever owner they ask for" (arch.owner = rumi && cellar.owner = kit);
   check "the den is stamped on the day it was added" (thorns.created_at = t0 && arch.created_at = t0 +. hour);
-  check "a viewer adds nothing" (denied (fun () -> Book.add_den (ash, "Owl Crag", "North Rim", "burrow", "", "", "")));
+  check "a viewer adds nothing" (denied (fun () -> Book.add_den (ash, "Owl Crag", "North Rim", Den.Burrow, "", "", "")));
   check "refusals name their field"
-    (invalid_at "name" (fun () -> Book.add_den (mara, "den of thorns", "North Rim", "burrow", "", "", rumi))
-     && invalid_at "region" (fun () -> Book.add_den (mara, "Owl Crag", "Moon Basin", "burrow", "", "", rumi))
-     && invalid_at "owner" (fun () -> Book.add_den (mara, "Owl Crag", "North Rim", "burrow", "", "", ash))
-     && invalid_at "name" (fun () -> Book.add_den (mara, "   ", "North Rim", "burrow", "", "", rumi)));
+    (invalid_at "name" (fun () -> Book.add_den (mara, "den of thorns", "North Rim", Den.Burrow, "", "", rumi))
+     && invalid_at "region" (fun () -> Book.add_den (mara, "Owl Crag", "Moon Basin", Den.Burrow, "", "", rumi))
+     && invalid_at "owner" (fun () -> Book.add_den (mara, "Owl Crag", "North Rim", Den.Burrow, "", "", ash))
+     && invalid_at "name" (fun () -> Book.add_den (mara, "   ", "North Rim", Den.Burrow, "", "", rumi)));
   let sees uid = List.map (fun (d : Den.t) -> d.name) (Den.where ~sort:Den.([%sort name asc]) (Access.visible uid)) in
   check "a rep sees their own patch" (sees rumi = [ "Den of Thorns"; "Rust Arch" ] && sees kit = [ "Salt Cellar" ]);
   check "a manager and a viewer read the whole book" (List.length (sees mara) = 3 && List.length (sees ash) = 3);
@@ -145,7 +145,7 @@ let () =
   check "undoing twice is refused" (refused (fun () -> Sheet.undo_import (mara, b.id)));
 
   print_endline "the spreadsheet round trip";
-  let _ = on 46. (fun () -> Book.add_den (mara, "=HYPERLINK(\"x\")", "Dune Sea", "burrow", "", "", kit)) in
+  let _ = on 46. (fun () -> Book.add_den (mara, "=HYPERLINK(\"x\")", "Dune Sea", Den.Burrow, "", "", kit)) in
   let export () =
     let dens = View.Dens.all ~me:mara ~default:"all" View.empty (Den.where []) in
     Sheet.export ~foxes_of:(fun den -> Fox.where ~sort:Fox.([%sort name asc]) Fox.([%q den = den])) dens

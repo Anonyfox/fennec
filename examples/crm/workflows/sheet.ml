@@ -31,7 +31,7 @@ let export ~(foxes_of : string -> Fox.t list) (dens : Den.t list) : string =
     let contact, email, title =
       match foxes_of d.id with f :: _ -> (f.name, f.email, f.title) | [] -> ("", "", "")
     in
-    [ d.name; d.region; d.size; d.owner_handle; Den.tags_to_string d.tags; d.phone; contact; email; title ]
+    [ d.name; d.region; Den.size_slug d.size; d.owner_handle; Den.tags_to_string d.tags; d.phone; contact; email; title ]
   in
   (* bom: Excel reads the accents right; neutralize: a den called "=HYPERLINK(…)" stays text *)
   Csv.to_string ~bom:true ~neutralize:true (columns :: List.map row dens)
@@ -48,7 +48,6 @@ let complaint ~column ~cell (e : Sift.error) =
   match (column, e.code) with
   | "region", _ -> (column, Printf.sprintf "“%s” isn't a region on the route (%s)" cell (String.concat ", " Region.all))
   | "email", _ when cell <> "" -> (column, Printf.sprintf "“%s” isn't an email address" cell)
-  | "size", _ -> (column, Printf.sprintf "“%s” isn't a size — a den is a burrow, a warren or a colony" cell)
   | _ -> (column, e.msg)
 
 let violations codec v ~column_of ~cell_of =
@@ -91,9 +90,17 @@ let preview ~(book : string -> bool) ~(owner_of : string -> (string * string, st
             | "" -> (importer, [])
             | h -> ( match owner_of h with Ok o -> (o, []) | Error why -> (importer, [ ("owner", why) ]))
           in
+          let size, size_problem =
+            match String.lowercase_ascii (get "size") with
+            | "" -> (Den.Burrow, [])
+            | w -> (
+              match Den.size_of_slug w with
+              | Some s -> (s, [])
+              | None -> (Den.Burrow, [ ("size", Printf.sprintf "“%s” isn't a size — a den is a burrow, a warren or a colony" (get "size")) ]))
+          in
           let den : Den.t =
             { id = ""; name; region = Option.value (Region.canonical (get "region")) ~default:(get "region");
-              size = (match String.lowercase_ascii (get "size") with "" -> "burrow" | s -> s);
+              size;
               tags = Den.tags_of_string (get "tags"); phone = get "phone"; owner = fst owner; owner_handle = snd owner;
               batch; created_at = at; updated_at = at }
           in
@@ -115,7 +122,7 @@ let preview ~(book : string -> bool) ~(owner_of : string -> (string * string, st
               | Some first -> [ ("name", Printf.sprintf "“%s” is in this file twice — line %d has it too" name first) ]
               | None -> []
           in
-          match den_problems @ duplicate @ owner_problem @ fox_problems with
+          match size_problem @ den_problems @ duplicate @ owner_problem @ fox_problems with
           | [] ->
             Hashtbl.replace seen (String.lowercase_ascii name) r.line;
             { line = r.line; name; outcome = Ready { den; fox } }
@@ -244,7 +251,7 @@ let%test "columns the importer doesn't know are reported, not silently dropped" 
 
 let%test "what export writes, the importer reads back to the same dens" =
   let den name region tags : Den.t =
-    { id = name; name; region; size = "colony"; tags; phone = "+1 555"; owner = "u-rumi"; owner_handle = "rumi"; batch = "";
+    { id = name; name; region; size = Colony; tags; phone = "+1 555"; owner = "u-rumi"; owner_handle = "rumi"; batch = "";
       created_at = 0.; updated_at = 0. }
   in
   let dens = [ den "Den, of \"Quotes\"" "North Rim" [ "a"; "b" ]; den "=Formula Den" "Dune Sea" [] ] in

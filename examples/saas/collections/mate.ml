@@ -21,11 +21,6 @@ type t = {
 
 let () = [%index pack; user]
 
-let roles = [ Alpha; Builder; Scout ]
-let role_slug = function Alpha -> "alpha" | Builder -> "builder" | Scout -> "scout"
-let role_of_slug s = List.find_opt (fun r -> role_slug r = s) roles
-let role_label = function Alpha -> "Alpha" | Builder -> "Builder" | Scout -> "Scout"
-
 let role_blurb = function
   | Alpha -> "runs the pack: members, plan, settings"
   | Builder -> "builds: boards, columns, cards"

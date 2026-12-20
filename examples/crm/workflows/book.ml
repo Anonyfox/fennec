@@ -27,14 +27,14 @@ let owner_for ~uid wanted =
 let region_of s = match Region.canonical s with Some r -> r | None -> raise (Invalid ("region", "Pick one of the route's regions"))
 
 let[@workflow] add_den
-    ((uid : string), (name : string), (region : string), (size : string), (tags : string), (phone : string), (owner : string)) :
+    ((uid : string), (name : string), (region : string), (size : Den.size), (tags : string), (phone : string), (owner : string)) :
     Den.t * string =
   Access.require uid Access.write;
   let owner, owner_handle = owner_for ~uid owner in
   let t = now () in
   let den =
     checked Den.codec
-      { id = ""; name = String.trim name; region = region_of region; size = (if size = "" then "burrow" else size);
+      { id = ""; name = String.trim name; region = region_of region; size;
         tags = Den.tags_of_string tags; phone = String.trim phone; owner; owner_handle; batch = ""; created_at = t;
         updated_at = t }
   in
@@ -43,7 +43,7 @@ let[@workflow] add_den
   (Den.create den, Access.handle_of uid)
 
 let[@workflow] edit_den
-    ((uid : string), (id : string), (name : string), (region : string), (size : string), (tags : string), (phone : string)) :
+    ((uid : string), (id : string), (name : string), (region : string), (size : Den.size), (tags : string), (phone : string)) :
     Den.t =
   let d = Access.writable ~uid id in
   let d' =

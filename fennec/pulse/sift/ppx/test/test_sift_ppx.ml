@@ -3,7 +3,7 @@
 
 (* enums: a constant-constructor variant derives a string codec — in scope as [x_codec], or as
    [M.codec] (+ an empty [M.Fields]) inside a module *)
-type status = Open | In_progress | ReviewNeeded | Closed [@name "done"] [@@deriving model]
+type status = Open | In_progress | ReviewNeeded [@label "Needs review"] | Closed [@name "done"] [@@deriving model]
 
 module Priority = struct
   type t = Low | High [@@deriving model]
@@ -87,3 +87,24 @@ let () =
     List.iter (fun (c, m) -> prerr_endline (c ^ ": " ^ m)) (got @ long);
     prerr_endline "deriving model: attribute messages FAILED";
     exit 1)
+
+(* the enum's everyday surface: its cases (named by the English plural), wire-name slugs both ways,
+   human labels *)
+type category = Gear | Food [@@deriving model]
+type box = Crate [@@deriving model]
+type day = Dawn [@@deriving model]
+
+let () =
+  let ok =
+    statuses = [ Open; In_progress; ReviewNeeded; Closed ]
+    && List.map status_slug statuses = [ "open"; "in_progress"; "review_needed"; "done" ]
+    && List.for_all (fun s -> status_of_slug (status_slug s) = Some s) statuses
+    && status_of_slug "Closed" = None
+    && List.map status_label statuses = [ "Open"; "In progress"; "Needs review"; "Closed" ]
+    && Priority.all = [ Priority.Low; Priority.High ] && Priority.slug Priority.High = "high"
+    && Priority.of_slug "low" = Some Priority.Low && Priority.label Priority.Low = "Low"
+    && Shelf.zones = [ Shelf.Front; Shelf.Back_room ] && Shelf.zone_of_slug "back-room" = Some Shelf.Back_room
+    && categories = [ Gear; Food ] && boxes = [ Crate ] && days = [ Dawn ]
+  in
+  if ok then print_endline "deriving model: enum surface OK"
+  else (prerr_endline "deriving model: enum surface FAILED"; exit 1)

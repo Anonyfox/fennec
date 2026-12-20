@@ -24,24 +24,24 @@ let titles = [| "Quartermaster"; "Buyer"; "Den mother"; "Stores"; "Owner"; "Trai
 
 (* name, region, size, tags *)
 let book =
-  [ ("Den of Thorns", "North Rim", "warren", "rope; lamps"); ("Cinder Burrow", "North Rim", "burrow", "lamps");
-    ("High Ledge Lodge", "North Rim", "colony", "water; rope"); ("Owl Crag", "North Rim", "burrow", "");
-    ("Frost Gap", "North Rim", "warren", "blankets"); ("Pinewind Hollow", "North Rim", "colony", "lamps; oil");
-    ("Rust Arch", "Red Canyon", "warren", "rope"); ("Ochre Steps", "Red Canyon", "burrow", "water");
-    ("Canyon Hearth", "Red Canyon", "colony", "oil; lamps"); ("Redrock Rest", "Red Canyon", "burrow", "");
-    ("Ember Notch", "Red Canyon", "warren", "blankets; water"); ("Bluff Kitchen", "Red Canyon", "colony", "spice");
-    ("Salt Cellar", "Salt Flats", "warren", "salt; water"); ("White Mile", "Salt Flats", "burrow", "salt");
-    ("Crystal Pan", "Salt Flats", "colony", "glass"); ("Brine Well", "Salt Flats", "burrow", "water");
-    ("Flatline Depot", "Salt Flats", "warren", "rope; salt"); ("Glare House", "Salt Flats", "colony", "lamps");
-    ("Mirage Inn", "Oasis Belt", "colony", "water; spice"); ("Palm Hollow", "Oasis Belt", "warren", "water");
-    ("Green Spring", "Oasis Belt", "burrow", "seeds"); ("Datewood Den", "Oasis Belt", "warren", "spice; oil");
-    ("Shade Court", "Oasis Belt", "colony", "blankets"); ("Reed Hollow", "Oasis Belt", "burrow", "");
-    ("Dune Sea Post", "Dune Sea", "colony", "rope; water"); ("Shifting Hall", "Dune Sea", "warren", "lamps");
-    ("Windscour Den", "Dune Sea", "burrow", "blankets"); ("Crest Burrow", "Dune Sea", "burrow", "water");
-    ("Long Shadow", "Dune Sea", "warren", "oil"); ("Sandglass Keep", "Dune Sea", "colony", "glass; lamps");
-    ("Twin Hollows", "North Rim", "warren", "rope"); ("Copperback", "Red Canyon", "burrow", "lamps");
-    ("Lowsun Camp", "Salt Flats", "burrow", "water"); ("Moonwell", "Oasis Belt", "colony", "water; seeds");
-    ("Drift Lodge", "Dune Sea", "warren", "blankets"); ("Hearthstone", "North Rim", "colony", "oil; spice") ]
+  [ ("Den of Thorns", "North Rim", Den.Warren, "rope; lamps"); ("Cinder Burrow", "North Rim", Den.Burrow, "lamps");
+    ("High Ledge Lodge", "North Rim", Den.Colony, "water; rope"); ("Owl Crag", "North Rim", Den.Burrow, "");
+    ("Frost Gap", "North Rim", Den.Warren, "blankets"); ("Pinewind Hollow", "North Rim", Den.Colony, "lamps; oil");
+    ("Rust Arch", "Red Canyon", Den.Warren, "rope"); ("Ochre Steps", "Red Canyon", Den.Burrow, "water");
+    ("Canyon Hearth", "Red Canyon", Den.Colony, "oil; lamps"); ("Redrock Rest", "Red Canyon", Den.Burrow, "");
+    ("Ember Notch", "Red Canyon", Den.Warren, "blankets; water"); ("Bluff Kitchen", "Red Canyon", Den.Colony, "spice");
+    ("Salt Cellar", "Salt Flats", Den.Warren, "salt; water"); ("White Mile", "Salt Flats", Den.Burrow, "salt");
+    ("Crystal Pan", "Salt Flats", Den.Colony, "glass"); ("Brine Well", "Salt Flats", Den.Burrow, "water");
+    ("Flatline Depot", "Salt Flats", Den.Warren, "rope; salt"); ("Glare House", "Salt Flats", Den.Colony, "lamps");
+    ("Mirage Inn", "Oasis Belt", Den.Colony, "water; spice"); ("Palm Hollow", "Oasis Belt", Den.Warren, "water");
+    ("Green Spring", "Oasis Belt", Den.Burrow, "seeds"); ("Datewood Den", "Oasis Belt", Den.Warren, "spice; oil");
+    ("Shade Court", "Oasis Belt", Den.Colony, "blankets"); ("Reed Hollow", "Oasis Belt", Den.Burrow, "");
+    ("Dune Sea Post", "Dune Sea", Den.Colony, "rope; water"); ("Shifting Hall", "Dune Sea", Den.Warren, "lamps");
+    ("Windscour Den", "Dune Sea", Den.Burrow, "blankets"); ("Crest Burrow", "Dune Sea", Den.Burrow, "water");
+    ("Long Shadow", "Dune Sea", Den.Warren, "oil"); ("Sandglass Keep", "Dune Sea", Den.Colony, "glass; lamps");
+    ("Twin Hollows", "North Rim", Den.Warren, "rope"); ("Copperback", "Red Canyon", Den.Burrow, "lamps");
+    ("Lowsun Camp", "Salt Flats", Den.Burrow, "water"); ("Moonwell", "Oasis Belt", Den.Colony, "water; seeds");
+    ("Drift Lodge", "Dune Sea", Den.Warren, "blankets"); ("Hearthstone", "North Rim", Den.Colony, "oil; spice") ]
 
 let deal_titles = [| "Lamp oil, winter run"; "Rope & pitons"; "Water casks"; "Blanket bales"; "Spice crate"; "Glass panes" |]
 

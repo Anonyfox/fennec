@@ -10,10 +10,6 @@ type role = Manager | Rep | Viewer [@@deriving model]
 
 type t = { id : string; handle : string; role : role } [@@deriving collection ~name:"staff"]
 
-let roles = [ Manager; Rep; Viewer ]
-let role_slug = function Manager -> "manager" | Rep -> "rep" | Viewer -> "viewer"
-let role_of_slug s = List.find_opt (fun r -> role_slug r = s) roles
-let role_label = function Manager -> "Manager" | Rep -> "Rep" | Viewer -> "Viewer"
 
 (* who sees the whole book (the rest see their own patch) *)
 let sees_all = function Manager | Viewer -> true | Rep -> false

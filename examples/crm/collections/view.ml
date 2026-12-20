@@ -107,11 +107,6 @@ let ci a b = compare (String.lowercase_ascii a) (String.lowercase_ascii b)
 module Dens = struct
   let keys = [ "name"; "region"; "size"; "owner"; "updated" ]
 
-  (* burrow < warren < colony *)
-  let size_rank s =
-    let rec find i = function [] -> i | x :: rest -> if x = s then i else find (i + 1) rest in
-    find 0 Den.sizes
-
   let matches ~me ~default v (d : Den.t) =
     text_matches v (d.name :: d.region :: d.owner_handle :: d.tags)
     && (v.region = "" || Region.slug d.region = v.region)
@@ -122,7 +117,7 @@ module Dens = struct
     let c =
       match key with
       | "region" -> ci a.region b.region
-      | "size" -> compare (size_rank a.size) (size_rank b.size)
+      | "size" -> compare a.size b.size (* burrow < warren < colony: the enum's order *)
       | "owner" -> ci a.owner_handle b.owner_handle
       | "updated" -> compare a.updated_at b.updated_at
       | _ -> 0

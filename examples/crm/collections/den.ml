@@ -4,13 +4,15 @@
    lookup. [batch] is the import that brought the den in ("" = typed in by hand): undoing an import
    removes exactly the dens it stamped. *)
 
-let sizes = [ "burrow"; "warren"; "colony" ]
+(* smallest first — the order the size column sorts by; [sizes], [size_slug] (the wire word), [size_of_slug]
+   and [size_label] are derived *)
+type size = Burrow | Warren | Colony [@@deriving model]
 
 type t = {
   id : string;
   name : string; [@trim] [@non_empty "A den needs a name"] [@max_len (80, "Keep the name under 80 characters")]
   region : string; [@one_of (Region.all, "Not a region on the route")]
-  size : string; [@one_of (sizes, "A den is a burrow, a warren or a colony")]
+  size : size;
   tags : string list;
   phone : string; [@trim] [@max_len (40, "That phone number is too long")]
   owner : string;
@@ -22,8 +24,6 @@ type t = {
 [@@deriving collection ~name:"dens"]
 
 let () = [%index owner; region; updated_at; batch]
-
-let size_label = function "burrow" -> "Burrow" | "warren" -> "Warren" | "colony" -> "Colony" | s -> s
 
 (* "Den of Thorns" and "den of thorns " are the same den: what the importer compares *)
 let same_name a b = String.lowercase_ascii (String.trim a) = String.lowercase_ascii (String.trim b)

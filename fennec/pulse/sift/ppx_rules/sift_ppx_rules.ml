@@ -275,13 +275,36 @@ let model_core ~loc (labels : label_declaration list) : structure =
    (wire name, constructor). The wire name is the constructor in snake_case ("In_progress" and
    "InProgress" → "in_progress"), or its [@name "…"]. Named [t] (inside a module, like an embedded
    record) it emits [codec] + an empty [Fields] (so an embedding record's path re-export still works);
-   any other name [x] emits [x_codec], which a record field typed [x] picks up. *)
+   any other name [x] emits [x_codec], which a record field typed [x] picks up.
+
+   Beside the codec, the enum's everyday surface — what every app otherwise hand-rolls per enum:
+     [xs]         every constructor in declaration order (the English plural of x: stages, statuses,
+                  den_types, categories) — [all] when the type is [t]
+     [x_slug]     its wire name: the URL word and a <select>'s value, exactly what the codec stores
+     [x_of_slug]  back from a wire name ([None] for anything else)
+     [x_label]    the human name: its [@label "…"], else the constructor with _ as spaces *)
 (** [type status = Open | In_progress [@name "in-progress"] [@@deriving model]] sets an enum
     constructor's wire name (default: the constructor in snake_case). *)
 let enum_name_attr =
   Attribute.declare "sift.name" Attribute.Context.constructor_declaration
     Ast_pattern.(single_expr_payload (estring __))
     (fun s -> s)
+
+(** [type status = Draft | Pending [@label "In review"] [@@deriving model]] sets an enum constructor's
+    human name, [status_label Pending] = ["In review"] (default: the constructor with _ as spaces). *)
+let enum_label_attr =
+  Attribute.declare "sift.label" Attribute.Context.constructor_declaration
+    Ast_pattern.(single_expr_payload (estring __))
+    (fun s -> s)
+
+(* the English plural an enum's case list is named by: stage → stages, status → statuses, category →
+   categories, den_type → den_types *)
+let plural w =
+  let n = String.length w in
+  let ends s = n >= String.length s && String.sub w (n - String.length s) (String.length s) = s in
+  if ends "s" || ends "x" || ends "z" || ends "ch" || ends "sh" then w ^ "es"
+  else if n >= 2 && w.[n - 1] = 'y' && not (String.contains "aeiou" w.[n - 2]) then String.sub w 0 (n - 1) ^ "ies"
+  else w ^ "s"
 
 let snake_case c =
   let b = Buffer.create (String.length c + 4) in
@@ -307,14 +330,39 @@ let enum_core ~loc ~name (cds : constructor_declaration list) : structure =
             use Sift.variant)"
            cd.pcd_name.txt);
     let wire = match Attribute.get enum_name_attr cd with Some w -> w | None -> snake_case cd.pcd_name.txt in
-    B.pexp_tuple ~loc [ B.estring ~loc wire; B.pexp_construct ~loc { txt = Lident cd.pcd_name.txt; loc } None ]
+    let label =
+      match Attribute.get enum_label_attr cd with
+      | Some l -> l
+      | None -> String.map (fun c -> if c = '_' then ' ' else c) cd.pcd_name.txt
+    in
+    (cd.pcd_name.txt, wire, label)
   in
-  let codec = [%expr Sift.enum [%e B.elist ~loc (List.map case cds)]] in
+  let cases = List.map case cds in
+  let ctor c = B.pexp_construct ~loc { txt = Lident c; loc } None in
+  let pctor c = B.ppat_construct ~loc { txt = Lident c; loc } None in
+  let codec =
+    [%expr Sift.enum [%e B.elist ~loc (List.map (fun (c, w, _) -> B.pexp_tuple ~loc [ B.estring ~loc w; ctor c ]) cases)]]
+  in
+  let str_of pick = B.pexp_function_cases ~loc (List.map (fun ((c, _, _) as x) -> B.case ~lhs:(pctor c) ~guard:None ~rhs:(B.estring ~loc (pick x))) cases) in
+  let of_slug =
+    B.pexp_function_cases ~loc
+      (List.map (fun (c, w, _) -> B.case ~lhs:(B.pstring ~loc w) ~guard:None ~rhs:[%expr Some [%e ctor c]]) cases
+      @ [ B.case ~lhs:(B.ppat_any ~loc) ~guard:None ~rhs:[%expr None] ])
+  in
+  let named n e = B.pstr_value ~loc Nonrecursive [ B.value_binding ~loc ~pat:(B.pvar ~loc n) ~expr:e ] in
+  let pre = if name = "t" then "" else name ^ "_" in
+  let surface =
+    [ named (if name = "t" then "all" else plural name) (B.elist ~loc (List.map (fun (c, _, _) -> ctor c) cases));
+      named (pre ^ "slug") (str_of (fun (_, w, _) -> w));
+      named (pre ^ "of_slug") of_slug;
+      named (pre ^ "label") (str_of (fun (_, _, l) -> l)) ]
+  in
   if name = "t" then
     [ [%stri let codec = [%e codec]];
       B.pstr_module ~loc
         (B.module_binding ~loc ~name:{ txt = Some "Fields"; loc } ~expr:(B.pmod_structure ~loc [])) ]
-  else [ B.pstr_value ~loc Nonrecursive [ B.value_binding ~loc ~pat:(B.pvar ~loc (name ^ "_codec")) ~expr:codec ] ]
+    @ surface
+  else named (name ^ "_codec") codec :: surface
 
 (* [@@deriving model]: the DB-agnostic model — just [Fields] + [codec], for forms / JSON APIs / any
    shape that isn't a Mongo collection. The collection deriver below is this plus the Mongo tail. *)

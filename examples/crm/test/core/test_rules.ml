@@ -4,7 +4,7 @@
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 
-let den ?(region = "North Rim") ?(size = "burrow") ?(tags = []) ?(owner = "u-rumi") ?(handle = "rumi") ?(updated = 0.) name : Den.t =
+let den ?(region = "North Rim") ?(size = Den.Burrow) ?(tags = []) ?(owner = "u-rumi") ?(handle = "rumi") ?(updated = 0.) name : Den.t =
   { id = "d-" ^ name; name; region; size; tags; phone = ""; owner; owner_handle = handle; batch = ""; created_at = 0.;
     updated_at = updated }
 
@@ -29,8 +29,8 @@ let () =
 
   print_endline "whose rows, and which";
   let book =
-    [ den "Den of Thorns" ~tags:[ "rope"; "lamps" ] ~updated:3.; den "Rust Arch" ~region:"Red Canyon" ~size:"warren" ~tags:[ "rope" ] ~updated:1.;
-      den "Salt Cellar" ~region:"Salt Flats" ~size:"colony" ~owner:"u-kit" ~handle:"kit" ~updated:2. ]
+    [ den "Den of Thorns" ~tags:[ "rope"; "lamps" ] ~updated:3.; den "Rust Arch" ~region:"Red Canyon" ~size:Den.Warren ~tags:[ "rope" ] ~updated:1.;
+      den "Salt Cellar" ~region:"Salt Flats" ~size:Den.Colony ~owner:"u-kit" ~handle:"kit" ~updated:2. ]
   in
   let rows ?(me = "u-rumi") ?(default = "me") v = names (View.Dens.all ~me ~default v book) in
   check "an empty owner means the person's own patch" (rows View.empty = [ "Den of Thorns"; "Rust Arch" ]);

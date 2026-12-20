@@ -14,7 +14,7 @@ let make ~(f : Form.ctx) ~(den : Den.t) ~(owners : Staff.t list) () =
         </select>{Form.error f "region"}</label>
       <label class="field"><span class="field-label">"Size"</span>
         <select name="size">
-          {each Den.sizes (fun s -> <option value=(s) selected=(v "size" den.size = s)>{text (Den.size_label s)}</option>)}
+          {each Den.sizes (fun s -> let w = Den.size_slug s in <option value=(w) selected=(v "size" (Den.size_slug den.size) = w)>{text (Den.size_label s)}</option>)}
         </select>{Form.error f "size"}</label>
     </div>
     <label class="field"><span class="field-label">"Tags"</span>

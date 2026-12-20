@@ -6,7 +6,7 @@
    [plan] moves Free → Awaiting_provider (the alpha asked to upgrade; the payment seam takes it from
    there — workflows/packs.ml) → Pro. Until a provider confirms, the pack keeps the Free limits. *)
 
-type plan = Free | Awaiting_provider [@name "awaiting-provider"] | Pro [@@deriving model]
+type plan = Free | Awaiting_provider [@name "awaiting-provider"] [@label "Free — upgrade pending"] | Pro [@@deriving model]
 
 type t = {
   id : string;
@@ -16,6 +16,3 @@ type t = {
   digest_at : float;  (* the last weekly digest covered everything up to here *)
 }
 [@@deriving collection ~name:"packs"]
-
-let plan_slug = function Free -> "free" | Awaiting_provider -> "awaiting-provider" | Pro -> "pro"
-let plan_label = function Free -> "Free" | Awaiting_provider -> "Free — upgrade pending" | Pro -> "Pro"

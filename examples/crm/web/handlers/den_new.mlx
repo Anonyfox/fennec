@@ -6,7 +6,7 @@ let codec = Den_form.codec
 let view (f : Form.ctx) =
   let () = Head.title "New den — Burrowbook" in
   let blank : Den.t =
-    { id = ""; name = ""; region = List.hd Region.all; size = "burrow"; tags = []; phone = ""; owner = Fennec.Accounts.signed_in ();
+    { id = ""; name = ""; region = List.hd Region.all; size = Den.Burrow; tags = []; phone = ""; owner = Fennec.Accounts.signed_in ();
       owner_handle = Here.handle (); batch = ""; created_at = 0.; updated_at = 0. }
   in
   <Page section="/dens">
