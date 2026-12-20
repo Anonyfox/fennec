@@ -33,6 +33,12 @@ val event_number : string -> float
 (** Call [event.preventDefault()] on the currently dispatched event. *)
 val event_prevent_default : unit -> unit
 
+(** Put a string on the drag event's [dataTransfer] (as [text/plain], effect "move"). *)
+val event_drag_set : string -> unit
+
+(** The [text/plain] string on the drop event's [dataTransfer] ([""] when none). *)
+val event_drag_get : unit -> string
+
 (** {1 localStorage} *)
 
 (** Read a value from [localStorage]; [None] when absent or in SSR. *)

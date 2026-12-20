@@ -14,6 +14,21 @@ let event_number name =
 let event_prevent_default () = match !Dispatch.cur with
   | Some e -> (try ignore (Js.Unsafe.meth_call e "preventDefault" [||]) with _ -> ()) | None -> ()
 
+let data_transfer () =
+  match !Dispatch.cur with
+  | None -> None
+  | Some e -> (try Js.Optdef.to_option (Js.Unsafe.get e (Js.string "dataTransfer")) with _ -> None)
+let event_drag_set v =
+  Option.iter
+    (fun dt ->
+      (try Js.Unsafe.set dt (Js.string "effectAllowed") (Js.string "move") with _ -> ());
+      try ignore (Js.Unsafe.meth_call dt "setData" [| Js.Unsafe.inject (Js.string "text/plain"); Js.Unsafe.inject (Js.string v) |]) with _ -> ())
+    (data_transfer ())
+let event_drag_get () =
+  match data_transfer () with
+  | Some dt -> (try Js.to_string (Js.Unsafe.meth_call dt "getData" [| Js.Unsafe.inject (Js.string "text/plain") |]) with _ -> "")
+  | None -> ""
+
 let local_get k =
   Js.Optdef.case (Dom_html.window##.localStorage) (fun () -> None)
     (fun s -> Js.Opt.case (s##getItem (Js.string k)) (fun () -> None) (fun v -> Some (Js.to_string v)))

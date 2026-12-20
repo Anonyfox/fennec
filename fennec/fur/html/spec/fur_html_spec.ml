@@ -6,7 +6,10 @@
    Order matters: an element renders its attributes as [globals], then [events], then its own, then
    the spread tail — byte-identical SSR whichever path built it. *)
 
-type kind = Str | Int | Bool | Event
+(* [Bool]: a boolean attribute — present means true ([disabled], [checked]). [Booleanish]: an ENUMERATED
+   true/false attribute, always written out as "true" or "false" ([draggable]: a bare [draggable] means
+   "auto", not true — React spells these the same way). *)
+type kind = Str | Int | Bool | Booleanish | Event
 type attr = { label : string; name : string; kind : kind }
 type element = { tag : string; void : bool; own : attr list }
 
@@ -20,7 +23,7 @@ let globals = [
   { label = "role"; name = "role"; kind = Str };
   { label = "slot"; name = "slot"; kind = Str };
   { label = "hidden"; name = "hidden"; kind = Bool };
-  { label = "draggable"; name = "draggable"; kind = Bool };
+  { label = "draggable"; name = "draggable"; kind = Booleanish };
   { label = "contenteditable"; name = "contenteditable"; kind = Str };
   { label = "spellcheck"; name = "spellcheck"; kind = Str };
   { label = "tabindex"; name = "tabindex"; kind = Int };
@@ -45,7 +48,14 @@ let events = [
   { label = "onBlur"; name = "blur"; kind = Event };
   { label = "onScroll"; name = "scroll"; kind = Event };
   { label = "onDblclick"; name = "dblclick"; kind = Event };
-  { label = "onContextmenu"; name = "contextmenu"; kind = Event } ]
+  { label = "onContextmenu"; name = "contextmenu"; kind = Event };
+  (* HTML5 drag and drop — React's onDragStart/onDragOver/onDrop … (any casing is accepted) *)
+  { label = "onDragstart"; name = "dragstart"; kind = Event };
+  { label = "onDragend"; name = "dragend"; kind = Event };
+  { label = "onDragenter"; name = "dragenter"; kind = Event };
+  { label = "onDragleave"; name = "dragleave"; kind = Event };
+  { label = "onDragover"; name = "dragover"; kind = Event };
+  { label = "onDrop"; name = "drop"; kind = Event } ]
 
 let elements = [
   { tag = "a"; void = false; own = [ { label = "href"; name = "href"; kind = Str }; { label = "target"; name = "target"; kind = Str }; { label = "rel"; name = "rel"; kind = Str }; { label = "download"; name = "download"; kind = Str }; { label = "type_"; name = "type"; kind = Str } ] };

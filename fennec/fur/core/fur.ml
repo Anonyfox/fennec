@@ -212,6 +212,8 @@ let target_checked = Platform.event_checked  (* a checkbox/radio's checked state
 let key = Platform.event_key                  (* a keyboard event's key, e.g. "Enter" *)
 let prevent_default = Platform.event_prevent_default
 let target_number = Platform.event_number    (* a numeric target property: scrollTop, selectionStart, … *)
+let set_drag_data = Platform.event_drag_set
+let drag_data = Platform.event_drag_get
 
 (* ---- Browser: SSR-safe facade resolved by the linked Platform. Native = no-op/None;
    browser = js_of_ocaml. Safe anywhere; meaningful only in client contexts. *)
@@ -739,6 +741,7 @@ module Router = struct
      false on each render pass when the route matches, so a page must call this on every render where the
      record is absent (the natural shape: it renders its not-found view AND calls this in the same branch). *)
   let mark_not_found () = (current ()).last_not_found <- true
+
   let page ?name pattern p t =
     t.routes <- t.routes @ [ { pattern; name = (match name with Some n -> n | None -> pattern); page = p } ];
     t
@@ -751,6 +754,18 @@ module Router = struct
     else abs
   let absolutize base rel =
     if base = "" || base = "/" then rel else if rel = "/" then base else base ^ rel
+
+  (* does one of this app's routes match [href] (an absolute path, query/hash ignored)? A miss is not
+     this app's page — a server form, a handler, another app on the host, a real 404 — so the client
+     router leaves it to a full page load instead of rendering its own not-found for it *)
+  let handles (t : t) (href : string) : bool =
+    let cut = match String.index_opt href '?', String.index_opt href '#' with
+      | Some i, Some j -> String.sub href 0 (min i j)
+      | Some i, None | None, Some i -> String.sub href 0 i
+      | None, None -> href
+    in
+    let path = relativize t.base cut in
+    List.exists (fun r -> Matcher.match_one ~pattern:r.pattern path <> None) t.routes
 
   (* a query string → decoded pairs: [%XX] escapes and ['+'] as space (form-urlencoded), a bare key binds
      to [""]; a malformed escape passes through literally. Pure — the browser and the server decode alike. *)
@@ -1579,6 +1594,16 @@ let%test_unit "typed path" =
   Router.activate t;
   Fennec_hunt_unit.check_eq "typed path"
     ~expected:"/shop/products/7" ~got:(Router.path t "/products/%d" 7)
+
+let%test "an app handles only its own routes: a server page on the same host is a full load" =
+  let dummy _ = fun () -> text "" in
+  let root = Router.make () |> Router.page "/p/:pack" dummy |> Router.page "/p/:pack/b/:board" dummy
+             |> Router.page "/docs/*" dummy in
+  let shop = Router.make ~base:"/shop" () |> Router.page "/" dummy |> Router.page "/products/:id" dummy in
+  Router.handles root "/p/sand" && Router.handles root "/p/sand/b/7?card=3#top" && Router.handles root "/docs/a/b"
+  && (not (Router.handles root "/p/sand/settings")) && (not (Router.handles root "/logout"))
+  && Router.handles shop "/shop" && Router.handles shop "/shop/products/7"
+  && not (Router.handles shop "/shop/cart")
 
 let%test_unit "ext raw" =
   Fennec_hunt_unit.check_eq "ext raw"

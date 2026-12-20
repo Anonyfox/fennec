@@ -4,7 +4,7 @@
 open Fur_html_spec
 
 (* helper names end in "_": the elements <s>, <i>, <b> would shadow bare ones *)
-let helper = function Str -> "s_" | Int -> "i_" | Bool -> "b_" | Event -> "e_"
+let helper = function Str -> "s_" | Int -> "i_" | Bool -> "b_" | Booleanish -> "bb_" | Event -> "e_"
 let shared = globals @ events
 
 let chain attrs tail =
@@ -24,6 +24,8 @@ let i_ n v tl = match v with Some v -> Fur.attr n (string_of_int v) :: tl | None
    false: the value MUST be non-empty, since the reconciler sets [checked]/[value] as live DOM
    properties via [x.checked = (v <> "")] *)
 let b_ n v tl = match v with Some true -> Fur.attr n n :: tl | _ -> tl
+(* an enumerated true/false attribute (draggable): always written out, "true" or "false" *)
+let bb_ n v tl = match v with Some v -> Fur.attr n (if v then "true" else "false") :: tl | None -> tl
 let e_ ev v tl = match v with Some f -> Fur.on ev f :: tl | None -> tl
 
 |};

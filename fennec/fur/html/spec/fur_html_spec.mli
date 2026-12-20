@@ -6,6 +6,7 @@ type kind =
   | Str  (** a string value *)
   | Int  (** an [int], rendered decimal *)
   | Bool  (** present ([name="name"]) when true, absent when false *)
+  | Booleanish  (** an enumerated true/false attribute, always written out: ["true"] or ["false"] ([draggable]) *)
   | Event  (** a [unit -> unit] handler for the DOM event [name] *)
 
 type attr = { label : string;  (** the OCaml label ([className], [type_], [onClick]) *) name : string;  (** the HTML name / event *) kind : kind }

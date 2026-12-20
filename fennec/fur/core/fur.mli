@@ -226,6 +226,16 @@ val key : unit -> string
 (** Call [event.preventDefault()] on the current event — suppress the browser's default action. *)
 val prevent_default : unit -> unit
 
+(** Drag and drop: in an [onDragStart] handler, put what is being dragged on the drag — an id, say
+    ([set_drag_data card.id]); the element needs [draggable=true]. A drop target's [onDragOver] calls
+    {!prevent_default} to accept the drop, and its [onDrop] reads the id back with {!drag_data}. (Firefox
+    starts no drag without data, so always set it.) *)
+val set_drag_data : string -> unit
+
+(** The dragged data inside an [onDrop] handler — what [onDragStart]'s {!set_drag_data} put there ([""]
+    when the drop carries none, e.g. a file dragged in from outside). *)
+val drag_data : unit -> string
+
 (** A numeric property of the event's target — [target_number "scrollTop"] in an [onScroll] handler
     (React's [e.currentTarget.scrollTop]), ["selectionStart"] in an input's. [0.] when absent; valid
     only inside a DOM event handler. *)
@@ -603,6 +613,12 @@ module Router : sig
       registered pattern matched the current path)? The SSR driver reads this after rendering to return a
       404 status for an unmatched page instead of a soft-404 (200). Per-request on the server. *)
   val rendered_not_found : t -> bool
+
+  (** [handles t href] — is [href] (an absolute path; query and hash ignored) one of this app's routes?
+      The client router navigates in place only to these: a link to anything else on the host — a
+      server-rendered form, a handler page, another app — is a full page load, so an SPA can share its
+      host with server pages and link to them with a plain [<a href>]. *)
+  val handles : t -> string -> bool
 
   (** [mark_not_found ()] — a MATCHED page declares itself a miss (e.g. [/post/:slug] where the slug has
       no article), so the SSR driver returns a real 404 rather than a soft-200. Sets the active router's

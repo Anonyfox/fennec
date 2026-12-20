@@ -181,6 +181,17 @@ let%test "events take React's camelCase too: onKeyDown = onKeydown, onDoubleClic
   same (fun () -> <input onKeyDown=(k ()) onMouseEnter=(k ()) />) (fun () -> <input onKeydown=(k ()) onMouseenter=(k ()) />)
   && same (fun () -> <p onDoubleClick=(k ())>"x"</p>) (fun () -> <p onDblclick=(k ())>"x"</p>)
 
+let%test "drag and drop: a draggable card and a drop zone, in React's spelling" =
+  let k () = () in
+  same (fun () -> <li draggable=true onDragStart=(k ()) onDragEnd=(k ())>"card"</li>)
+    (fun () -> <li draggable=true onDragstart=(k ()) onDragend=(k ())>"card"</li>)
+  && same (fun () -> <ul onDragOver=(k ()) onDragEnter=(k ()) onDragLeave=(k ()) onDrop=(k ())>"col"</ul>)
+       (fun () -> <ul onDragover=(k ()) onDragenter=(k ()) onDragleave=(k ()) onDrop=(k ())>"col"</ul>)
+  (* draggable is enumerated, not boolean: written out as "true"/"false" (a bare one would mean "auto") *)
+  && Fur.to_html (<li draggable=true onDragStart=(k ())>"card"</li>) = {|<li draggable="true">card</li>|}
+  && Fur.to_html (<li draggable=false>"pinned"</li>) = {|<li draggable="false">pinned</li>|}
+  && same (fun () -> <li draggable=true>"c"</li>) (fun () -> Fur_html.li ~draggable:true [ Fur.text "c" ])
+
 (* ---- 6. islands: <M.island … /> is Island.render with the attributes as the props record ---- *)
 
 module Greeter = struct

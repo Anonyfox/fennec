@@ -43,9 +43,12 @@ let install (t : Fur.Router.t) =
                          | Some i, None | None, Some i -> String.sub href 0 i
                          | None, None -> href
                        in
+                       (* in scope = under the mount AND one of its routes: a link to a server page on the
+                          same host (a form, a handler, another app) is left to a full page load *)
                        let in_scope =
                          starts_with ~prefix:"/" href && not (starts_with ~prefix:"//" href)
                          && (base = "" || path = base || starts_with ~prefix:(base ^ "/") path)
+                         && Fur.Router.handles t path
                        in
                        if in_scope then begin
                          ignore (Js.Unsafe.meth_call ev "preventDefault" [||]);

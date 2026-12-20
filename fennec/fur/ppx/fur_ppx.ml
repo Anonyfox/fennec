@@ -122,6 +122,7 @@ let lower_element ~loc tag ~key ~labeled ~tail ~children =
             | Int -> [%expr Fur.attr [%e name] (string_of_int [%e x])]
             | Event -> [%expr Fur.on [%e name] [%e x]]
             | Bool -> [%expr Fur.attr [%e name] [%e name]]
+            | Booleanish -> [%expr Fur.attr [%e name] (if [%e x] then "true" else "false")]
           in
           match (label, a.kind) with
           | Optional _, Fur_html_spec.Bool -> [%expr match [%e v] with Some true -> [%e value v] :: [%e tl] | _ -> [%e tl]]
