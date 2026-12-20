@@ -12,7 +12,6 @@ let make ctx =
     </head>
     <body class="desk">
       <div id="app">{Doc.outlet ctx}</div>
-      {Doc.data ctx}
-      <script src="/_apps/desk/main.js" defer=true></script>
+      {Doc.scripts ctx}
     </body>
   </html>

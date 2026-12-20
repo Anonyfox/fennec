@@ -1140,7 +1140,7 @@ let console_cmd =
         end
       end
   in
-  let doc = "Open a REPL with the app + framework loaded (no HTTP server)" in
+  let doc = "Open a REPL with the app + framework loaded (no HTTP server) — or run one expression against it with --eval" in
   let man =
     [ `S Manpage.s_description;
       `P

@@ -557,7 +557,8 @@ let handlers_dune =
 let default_document_mlx =
   {tmpl|(* Server-only document shell. The SSR driver fills the framework slots: (Doc.head) the resolved head
    metadata, (Doc.styles) the inlined scoped component [%%style], (Doc.outlet) the server-rendered body,
-   (Doc.data) the hydration seed the app bundle reads on boot. One external sheet carries theme + app CSS;
+   (Doc.scripts) the page's JS — the seed + the app's bundle (a form handler's page and a static app's
+   get none). One external sheet carries theme + app CSS;
    component styles ride inline. *)
 let make ctx =
   <html lang="en">
@@ -572,8 +573,7 @@ let make ctx =
     </head>
     <body>
       <div id="app">{Doc.outlet ctx}</div>
-      {Doc.data ctx}
-      <script src="/_apps/main/main.js" defer=true></script>
+      {Doc.scripts ctx}
     </body>
   </html>
 |tmpl}

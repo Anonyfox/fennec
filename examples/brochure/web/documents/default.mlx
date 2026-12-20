@@ -1,6 +1,6 @@
 (* Server-only document shell of a STATIC site. The SSR driver fills the framework slots: (Doc.head) the
    resolved head metadata (title/description set by each page), (Doc.styles) the inlined, scoped
-   component [%%style] blocks, (Doc.outlet) the server-rendered body, (Doc.islands) the islands bundle +
+   component [%%style] blocks, (Doc.outlet) the server-rendered body, (Doc.scripts) the islands bundle +
    its seed — emitted ONLY when the page rendered an island, so every other page ships zero JS. No #app
    root, no app bundle. One external sheet carries theme + app-level CSS; component styles ride inline
    alongside their markup. The /contact form handler uses this same shell.
@@ -24,6 +24,6 @@ let make ctx =
     <head>{head ctx}</head>
     <body>
       {Doc.outlet ctx}
-      {Doc.islands ctx}
+      {Doc.scripts ctx}
     </body>
   </html>

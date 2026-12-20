@@ -16,6 +16,6 @@ let make ctx =
     </head>
     <body>
       {Doc.outlet ctx}
-      {Doc.islands ctx}
+      {Doc.scripts ctx}
     </body>
   </html>

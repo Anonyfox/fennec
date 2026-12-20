@@ -57,9 +57,10 @@ let template = __SHELL__.make
    collides with the generated <App> app module. Mirrors examples/site's admin_shell.mlx. *)
 let shell_mlx =
   {tmpl|(* The __APP__ app's document shell — server-only. Distinct from other apps' shells because it references
-   THIS app's own bundle at /_apps/__APP__/main.{css,js} (each app ships its own hydrated bundle). The SSR
-   driver fills the framework slots: [Doc.head] resolved head metadata, [Doc.styles] the inlined scoped
-   component [%%style], [Doc.outlet] the server-rendered body, [Doc.data] the hydration seed. Named __SHELL__
+   THIS app's own sheet at /_apps/__APP__/main.css (each app ships its own bundle). The SSR driver fills the
+   framework slots: [Doc.head] resolved head metadata, [Doc.styles] the inlined scoped component
+   [%%style], [Doc.outlet] the server-rendered body, [Doc.scripts] the seed + the app's bundle (nothing
+   for a static app). Named __SHELL__
    (not the generated app module) so the two never collide. *)
 let make ctx =
   <html lang="en">
@@ -73,8 +74,7 @@ let make ctx =
     </head>
     <body>
       <div id="app">{Doc.outlet ctx}</div>
-      {Doc.data ctx}
-      <script src="/_apps/__APP__/main.js" defer=true></script>
+      {Doc.scripts ctx}
     </body>
   </html>
 |tmpl}
@@ -304,10 +304,11 @@ let%test "route-gen glue wires BOTH the server lib and the client mirror" =
   contains (find "web/apps/api/dune" "api") "route-gen glue"
   && contains (find "_client/apps/api_client/dune" "api") "route-gen glue"
 
-(* the crux: the app gets its OWN document, pointing at its OWN bundle — never the first app's. *)
+(* the crux: the app gets its OWN document, pointing at its OWN sheet — never the first app's; its bundle
+   is the mount's to name ([Doc.scripts]), so no shell can point at the wrong one. *)
 let%test "a per-app document shell is generated in web/documents/, pointing at /_apps/<app>/" =
   let s = find "web/documents/blog_shell.mlx" "blog" in
-  contains s "/_apps/blog/main.css" && contains s "/_apps/blog/main.js"
+  contains s "/_apps/blog/main.css" && contains s "{Doc.scripts ctx}" && not (contains s "main.js")
 
 let%test "the app's main.mlx binds its own shell (Blog_shell), not the shared Default" =
   let m = find "web/apps/blog/main.mlx" "blog" in

@@ -916,8 +916,8 @@ val not_found : unit -> unit
       (* the same, spelled out — what the ppx lowers the element to *)
       {Island.render Oracle.island { deck }}
 
-      (* the static app's document: no app bundle; the islands bundle only when the page used one *)
-      <body>{Doc.outlet ctx}{Doc.islands ctx}</body>
+      (* every document's script slot: for a static app's page, the islands bundle only when it used one *)
+      <body>{Doc.outlet ctx}{Doc.scripts ctx}</body>
     ]}
 
     The server wraps the view in a [<fennec-island>] marker (name + props JSON through the props
@@ -956,8 +956,9 @@ module Island : sig
 end
 
 module Doc : sig
-  (** The collected SSR context for one render pass. [islands]: the page rendered at least one island. *)
-  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; islands : bool }
+  (** The collected SSR context for one render pass. [bundle]: the JavaScript the page boots ([""] = none);
+      [islands]: the page rendered at least one island. *)
+  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; bundle : string; islands : bool }
 
   (** Emit the [<head>] vnode from the context's pre-rendered head string. *)
   val head : ctx -> vnode
@@ -965,19 +966,14 @@ module Doc : sig
   (** Emit the stylesheet [<link>] tags from the context. *)
   val styles : ctx -> vnode
 
-  (** Emit the fast-render seed [<script>] tag only (no client bundle). *)
-  val data : ctx -> vnode
-
   (** Emit the app body [<div>] (or whatever the document root is). *)
   val outlet : ctx -> vnode
 
-  (** Emit both the fast-render seed and the client bundle [<script>] tags. *)
+  (** The page's JavaScript — the one slot every document writes, last in [<body>]. A SPA page: the
+      hydration seed + its bundle. A static page or a form handler's: nothing, unless it rendered an
+      island (then the seed + the islands bundle). So [let static = true] is the one switch; the
+      document never changes. *)
   val scripts : ctx -> vnode
-
-  (** A STATIC app's script slot: the seed + the islands bundle when the page rendered an island,
-      NOTHING otherwise (a page without islands ships no JavaScript). Never in a SPA document — its
-      whole-page hydration already covers the islands. *)
-  val islands : ctx -> vnode
 end
 
 (** {1 Mount} *)
@@ -989,7 +985,12 @@ type mount = {
   root : unit -> (unit -> vnode);
   router : Router.t;
   document : Doc.ctx -> vnode;
+  app : string;  (** its [web/apps/<app>] name *)
+  static : bool;  (** [let static = true] in its [main.mlx]: no app bundle *)
 }
+
+(** The JavaScript a page of this app boots: [/_apps/<app>/main.js], or [""] for a static app. *)
+val mount_bundle : mount -> string
 
 (** {1 Reconciler} *)
 

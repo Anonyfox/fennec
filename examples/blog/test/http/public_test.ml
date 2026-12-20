@@ -10,7 +10,9 @@ let%http "the public read side renders — and drafts never leak" =
       get "/"
         ~expect:
           [ status 200; is_html; body_contains "The Burrow Post"; body_contains "The morning the dunes moved";
-            body_contains "Vera Swift" ]);
+            body_contains "Vera Swift";
+            (* reading needs no bundle: the press is a static app — the articles are in the HTML, no script *)
+            body_not_contains "<script" ]);
 
   check "a published article renders its Markdown body (an ordered list → <ol>)" (fun () ->
       get "/post/shoring-a-tunnel-that-wants-to-close"

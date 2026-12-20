@@ -75,13 +75,13 @@ let payload (codec : 'a Sift.t) ~key : 'a =
 
 (* The default handler document shell: head + scoped styles + the #app hydration root (the SSR'd
    body), then the seed + the handler's OWN bundle <script>. No app shell, no router. *)
-let default_template (bundle : string) (ctx : Fur.Doc.ctx) : Fur.vnode =
+let default_template (ctx : Fur.Doc.ctx) : Fur.vnode =
   Fur.h "html"
     [ Fur.attr "lang" "en" ]
     [ Fur.h "head" [] [ Fur.Doc.head ctx; Fur.Doc.styles ctx ];
       Fur.h "body" []
         [ Fur.h "div" [ Fur.attr "id" "app" ] [ Fur.Doc.outlet ctx ] (* the hydration root start_page adopts *);
-          Fur.Doc.data ctx; Fur.h "script" [ Fur.attr "src" bundle; Fur.attr "defer" "true" ] [] ] ]
+          Fur.Doc.scripts ctx ] ]
 
 (* PURE render (no Conn): seed ONLY [codec.enc value], SSR [view value], wrap it in the shell -> the
    HTML document string. The ppx-generated [serve] runs [load], then calls this on [render]. *)
@@ -89,14 +89,14 @@ let render_doc ~key ~(codec : 'p Sift.t) ~bundle ?(styles = "") ?template (value
   Fur.Data.clear_seed ();
   Fur.Data.put_seed key (Sift.encode_json codec value);
   let body = Fur.to_html (view value) in
-  let ctx = { Fur.Doc.head = Fur.Head.to_ssr (); data = Fur.Data.to_script (); body; styles; client_js = ""; islands = Fur.Island.used () } in
-  Fur.document ((Option.value template ~default:(default_template bundle)) ctx)
+  let ctx = { Fur.Doc.head = Fur.Head.to_ssr (); data = Fur.Data.to_script (); body; styles; client_js = ""; bundle; islands = Fur.Island.used () } in
+  Fur.document ((Option.value template ~default:default_template) ctx)
 
 (* STATIC render — SSR a vnode into a plain document: head + styles + body, but NO #app root, NO seed,
    NO bundle <script>. The output is final HTML with no JS (the [Static] outcome / no-JS + SEO). *)
 let render_static ?(styles = "") (body : Fur.vnode) : string =
   let body_html = Fur.to_html body (* runs the view first, so Fur.Head is populated before to_ssr *) in
-  let ctx = { Fur.Doc.head = Fur.Head.to_ssr (); data = ""; body = body_html; styles; client_js = ""; islands = Fur.Island.used () } in
+  let ctx = { Fur.Doc.head = Fur.Head.to_ssr (); data = ""; body = body_html; styles; client_js = ""; bundle = ""; islands = Fur.Island.used () } in
   Fur.document
     (Fur.h "html" [ Fur.attr "lang" "en" ]
        [ Fur.h "head" [] [ Fur.Doc.head ctx; Fur.Doc.styles ctx ]; Fur.h "body" [] [ Fur.Doc.outlet ctx ] ])

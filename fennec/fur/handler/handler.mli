@@ -57,8 +57,8 @@ end
     rendered handler the seed is always present, so a missing/garbled seed raises (corrupt page). *)
 val payload : 'a Sift.t -> key:string -> 'a
 
-(** The default handler document shell (head + styles + #app hydration root + seed + bundle script). *)
-val default_template : string -> Fur.Doc.ctx -> Fur.vnode
+(** The default handler document shell (head + styles + #app hydration root + {!Fur.Doc.scripts}: the seed + the handler's bundle). *)
+val default_template : Fur.Doc.ctx -> Fur.vnode
 
 (** PURE render: seed ONLY [codec.enc value], SSR [view value], wrap in the shell -> the HTML string. *)
 val render_doc :

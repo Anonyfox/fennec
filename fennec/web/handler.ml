@@ -13,7 +13,8 @@ module Csrf = Paw.Csrf
    styles + body, NO seed, NO client bundle (so the page is server-rendered HTML with zero JS). charset +
    viewport are baseline-correct for ANY page (without a viewport a page renders desktop-width, zoomed out,
    on a phone), so they belong in the default. A handler that wants the app's fuller look passes its own
-   template (an .mlx [Doc.ctx -> vnode]) that simply omits [Doc.data]/[Doc.scripts]. *)
+   template (an .mlx [Doc.ctx -> vnode]) — the app's own document: its [Doc.scripts] slot stays empty here
+   (a form handler boots no bundle), unless the page rendered an island. *)
 let default_template (ctx : Fur.Doc.ctx) : Fur.vnode =
   Fur.h "html"
     [ Fur.attr "lang" "en" ]
@@ -54,7 +55,7 @@ let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lea
     | None -> (
       match Fur.Per_render.get scoped_router with Some r when Fur.Router.rendered_not_found r -> 404 | _ -> 200)
   in
-  let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = ""; islands = Fur.Island.used () } in
+  let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = ""; bundle = ""; islands = Fur.Island.used () } in
   Conn.html ~status conn (Fur.document (template ctx))
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's

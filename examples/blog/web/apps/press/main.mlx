@@ -1,3 +1,7 @@
 (* per-app config: the public magazine mounts at its host root ("") and renders into the Default shell *)
 let base = ""
 let template = Default.make
+
+(* a STATIC app: reading needs no bundle — every page is server-rendered HTML (the publication seeds it
+   as the request's reader, so drafts never reach it), no app JS is built or loaded, no socket opens *)
+let static = true

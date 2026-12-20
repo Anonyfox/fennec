@@ -1,8 +1,7 @@
 (* Server-only document shell for the web app. References the app's external GLOBAL
-   stylesheet + bundle (served at /_apps/main/main.{css,js}), while the SSR driver fills
-   the framework slots: (Doc.head) resolved head metadata, (Doc.styles) the inlined,
-   scoped component [%%style], (Doc.outlet) the body to hydrate, (Doc.data) the
-   fast-render seed. So: one external sheet for global/base + tokens, component styles
+   stylesheet (served at /_apps/main/main.css), while the SSR driver fills the framework
+   slots: (Doc.head) resolved head metadata, (Doc.styles) the inlined, scoped component
+   [%%style], (Doc.outlet) the body to hydrate, (Doc.scripts) the seed + the app's bundle. So: one external sheet for global/base + tokens, component styles
    inlined alongside the markup they belong to. *)
 let make ctx =
   <html lang="en">
@@ -19,7 +18,6 @@ let make ctx =
     </head>
     <body className="main">
       <div id="app">{Doc.outlet ctx}</div>
-      {Doc.data ctx}
-      <script src="/_apps/main/main.js" defer=true></script>
+      {Doc.scripts ctx}
     </body>
   </html>

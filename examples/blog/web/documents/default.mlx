@@ -1,6 +1,6 @@
-(* The public PRESS document shell — references /_apps/press/ (its own bundle). The SSR driver fills the
-   framework slots: (Doc.head) resolved head metadata, (Doc.styles) inlined scoped component [%%style],
-   (Doc.outlet) the server-rendered body, (Doc.data) the hydration seed. *)
+(* The public PRESS document shell — references /_apps/press/main.css. The SSR driver fills the framework
+   slots: (Doc.head) resolved head metadata, (Doc.styles) inlined scoped component [%%style], (Doc.outlet)
+   the server-rendered body, (Doc.scripts) the page's JS — none: the press is a static app. *)
 let make ctx =
   <html lang="en">
     <head>
@@ -15,7 +15,6 @@ let make ctx =
     </head>
     <body>
       <div id="app">{Doc.outlet ctx}</div>
-      {Doc.data ctx}
-      <script src="/_apps/press/main.js" defer=true></script>
+      {Doc.scripts ctx}
     </body>
   </html>

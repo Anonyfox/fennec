@@ -11,7 +11,8 @@
      end
      ...
      let apps : Fur.mount list = [ { base = Shop.base; root = Shop.Layout.make;
-                                     router = Shop.router; document = Shop.template }; ... ]
+                                     router = Shop.router; document = Shop.template;
+                                     app = "shop"; static = false }; ... ]
 
    so the client/server entries are fully generic. usage: route_gen <apps_dir> <out> *)
 
@@ -132,6 +133,28 @@ let%test "plan: a catch-all mid-route, or two at the root, is an error — never
   let fails pages = match plan ~page_ref:(fun _ b -> b) pages with _ -> false | exception Failure _ -> true in
   fails [ ([ "rest__" ], "x", "") ] && fails [ ([], "rest__", ""); ([], "[...all]", "") ]
 
+(* A STATIC app — [let static = true] in its main.mlx (column 0) — is server-rendered pages whose
+   only JS is the islands bundle: its app bundle is never emitted, so it is never built (no jsoo link,
+   no client-mirror compile on any edit). Its CSS / vendor.js are emitted as for any app. *)
+let static_app main_src = List.exists (fun l -> starts "let static = true" l) (String.split_on_char '\n' main_src)
+
+(* the app's name — its folder's — even when the generator runs inside it ([dir] = ".", as dune does) *)
+let app_name dir =
+  let dir = if String.length dir > 1 && Filename.check_suffix dir "/" then Filename.chop_suffix dir "/" else dir in
+  match Filename.basename dir with "." | "" -> Filename.basename (Sys.getcwd ()) | n -> n
+
+let%test "app_name: the folder's name, with or without a slash, and from inside it" =
+  app_name "web/apps/press" = "press" && app_name "web/apps/press/" = "press"
+  && app_name "." = Filename.basename (Sys.getcwd ())
+
+(* is the app in [dir] static? (read off its main.mlx) *)
+let is_static dir = let main = Filename.concat dir "main.mlx" in Sys.file_exists main && static_app (read main)
+
+let%test "static_app: only a top-level [let static = true]" =
+  static_app "let base = \"\"\nlet static = true\nlet template = Default.make"
+  && not (static_app "let base = \"\"\nlet template = Default.make")
+  && not (static_app "let f () =\n  let static = true in ()")
+
 let gen_app dir name =
   let appmod = String.capitalize_ascii (mangle name) in
   let pages = List.rev (walk dir [] []) in
@@ -153,7 +176,9 @@ let gen_app dir name =
   Buffer.add_string b (String.concat "\n\n" page_mods);
   Buffer.add_string b (Printf.sprintf "\nlet router =\n    Router.make ~base%s ()\n%s\n"
                          not_found (String.concat "\n" route_lines));
-  Buffer.add_string b "let mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template }\n";
+  Buffer.add_string b
+    (Printf.sprintf "let mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template; app = %S; static = %b }\n"
+       name (is_static dir));
   Buffer.contents b
 
 let app_dirs apps_dir =
@@ -182,8 +207,9 @@ let emit_glue app_dir out_dir =
   let not_found = match pl.not_found with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
   write (Filename.concat out_dir "routes.ml")
     (Printf.sprintf
-       "(* GENERATED glue — do not edit. Wires the app's REAL page modules (Index, ...)\n   into a router + mount; the pages themselves are authored .mlx in this library. *)\nlet base = Main.base\nlet template = Main.template\nlet router =\n  Router.make ~base%s ()\n%s\nlet mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template }\n"
-       not_found (String.concat "\n" route_lines));
+       "(* GENERATED glue — do not edit. Wires the app's REAL page modules (Index, ...)\n   into a router + mount; the pages themselves are authored .mlx in this library. *)\nlet base = Main.base\nlet template = Main.template\nlet router =\n  Router.make ~base%s ()\n%s\nlet mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template; app = %S; static = %b }\n"
+       not_found (String.concat "\n" route_lines)
+       (app_name app_dir) (is_static app_dir));
   write (Filename.concat out_dir "paths.ml")
     (Printf.sprintf "(* GENERATED typed paths — do not edit. *)\n%s\n" (String.concat "\n" path_lines))
 
@@ -252,16 +278,6 @@ let islands_stanza ~components_lib mods =
     (String.concat "; " (List.map (fun m -> "Fur.Island.pack " ^ m ^ ".island") mods))
     island_bundle island_bundle components_lib
 
-(* A STATIC app — [let static = true] in its main.mlx (column 0) — is server-rendered pages whose
-   only JS is the islands bundle: its app bundle is never emitted, so it is never built (no jsoo link,
-   no client-mirror compile on any edit). Its CSS / vendor.js are emitted as for any app. *)
-let static_app main_src = List.exists (fun l -> starts "let static = true" l) (String.split_on_char '\n' main_src)
-
-let%test "static_app: only a top-level [let static = true]" =
-  static_app "let base = \"\"\nlet static = true\nlet template = Default.make"
-  && not (static_app "let base = \"\"\nlet template = Default.make")
-  && not (static_app "let f () =\n  let static = true in ()")
-
 let emit_app_bundles ?(components_lib = "app_components_client") apps_dir out_dir rel_src =
   let b = Buffer.create 2048 in
   Buffer.add_string b "; GENERATED — do not edit. One isolated jsoo bundle (+ css) per web/apps/<app>/.\n";
@@ -279,8 +295,7 @@ let emit_app_bundles ?(components_lib = "app_components_client") apps_dir out_di
             server links the un-stripped <app>_app. *)
          let lib = mangle n ^ "_app_client" in
          let lib_mod = String.capitalize_ascii (mangle n) ^ "_app_client" in
-         let main = Filename.concat (Filename.concat apps_dir n) "main.mlx" in
-         if not (Sys.file_exists main && static_app (read main)) then
+         if not (is_static (Filename.concat apps_dir n)) then
            Buffer.add_string b
              (Printf.sprintf
                 "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_csr.start [ %s.Routes.mount ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fennec.fur.client fennec.pulse.live.client.browser)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"

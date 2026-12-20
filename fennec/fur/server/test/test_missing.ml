@@ -12,7 +12,7 @@ let () =
   in
   let mount =
     { Fur.base = ""; root = (fun () () -> Fur.h "main" [] [ Fur.outlet () ]); router;
-      document = (fun (ctx : Fur.Doc.ctx) -> Fur.raw ctx.body) }
+      document = (fun (ctx : Fur.Doc.ctx) -> Fur.raw ctx.body); app = "book"; static = false }
   in
   let handle = Fur_ssr.handler ~mounts:[ mount ] in
   let answer path = Option.get (handle path) in

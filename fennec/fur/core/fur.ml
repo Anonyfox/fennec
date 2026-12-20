@@ -1097,14 +1097,18 @@ module Island = struct
 end
 
 module Doc = struct
-  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; islands : bool }
+  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; bundle : string; islands : bool }
   let head c = raw c.head                                   (* resolved <head> metadata *)
   let styles c = raw c.styles                               (* collected CSS *)
-  let data c = raw (Printf.sprintf "<script>%s</script>" c.data)  (* fast-render seed only *)
   let outlet c = raw c.body                                 (* the SSR'd app body *)
-  let scripts c = raw (Printf.sprintf "<script>%s</script><script>%s</script>" c.data c.client_js)
-  let islands c =
-    if c.islands then raw (Printf.sprintf "<script>%s</script><script src=\"%s\" defer></script>" c.data Island.bundle)
+  let seed c = Printf.sprintf "<script>%s</script>" c.data
+  (* the page's JavaScript, whatever the page is: an inlined client (dev tooling), the app's bundle
+     (a SPA — its hydration covers any island too), the islands bundle (a static page that rendered an
+     island), or nothing at all *)
+  let scripts c =
+    if c.client_js <> "" then raw (seed c ^ Printf.sprintf "<script>%s</script>" c.client_js)
+    else if c.bundle <> "" then raw (seed c ^ Printf.sprintf "<script src=\"%s\" defer></script>" c.bundle)
+    else if c.islands then raw (seed c ^ Printf.sprintf "<script src=\"%s\" defer></script>" Island.bundle)
     else raw ""
 end
 
@@ -1116,7 +1120,12 @@ type mount = {
   root : unit -> (unit -> vnode);   (* the app's layout/shell make *)
   router : Router.t;
   document : Doc.ctx -> vnode;       (* the app's chosen template *)
+  app : string;                      (* its web/apps/<app> name — the bundle at /_apps/<app>/main.js *)
+  static : bool;                     (* [let static = true]: no app bundle, islands only *)
 }
+
+(* the JavaScript a page of [m] boots: its app bundle, or none for a static app *)
+let mount_bundle m = if m.static || m.app = "" then "" else "/_apps/" ^ m.app ^ "/main.js"
 
 (* ---- Reconcile: the create / hydrate / keyed-diff algorithm, parameterized over a
    DOM BACKEND. The browser instantiates it with js_of_ocaml; tests instantiate it
@@ -2400,10 +2409,11 @@ let%test "Island.used is per render: set by a render, fresh in the next context"
   let fresh = Platform.with_data_context (fun () -> Island.used ()) in
   used_after_render && not fresh
 
-let%test "Doc.islands: nothing without an island; the seed + the islands bundle with one" =
-  let ctx islands = { Doc.head = ""; data = "SEED"; body = ""; styles = ""; client_js = ""; islands } in
-  to_html (Doc.islands (ctx false)) = ""
-  && to_html (Doc.islands (ctx true)) = {|<script>SEED</script><script src="/_apps/fennec_islands/main.js" defer></script>|}
+let%test "Doc.scripts: a SPA boots its bundle; a static page ships nothing, or the islands bundle with an island" =
+  let ctx ?(bundle = "") islands = { Doc.head = ""; data = "SEED"; body = ""; styles = ""; client_js = ""; bundle; islands } in
+  to_html (Doc.scripts (ctx false)) = ""
+  && to_html (Doc.scripts (ctx true)) = {|<script>SEED</script><script src="/_apps/fennec_islands/main.js" defer></script>|}
+  && to_html (Doc.scripts (ctx ~bundle:"/_apps/den/main.js" true)) = {|<script>SEED</script><script src="/_apps/den/main.js" defer></script>|}
 
 let%test "now is the wall clock (seconds since the epoch, sub-second)" =
   let t = now () in
