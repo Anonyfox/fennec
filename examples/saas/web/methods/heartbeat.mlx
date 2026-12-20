@@ -1,8 +1,8 @@
 (* heartbeat — "I'm looking at this board": every 15 s while a board is open. One presence row per person
    per board (keyed by both, so a beat is one upsert); the server sweeps rows nobody refreshed. *)
 let heartbeat (pack : string) (board : string) : unit =
-  Guard.run (fun uid ->
-      ignore (Scoped.require ~uid pack Access.view);
-      if (Boards.get board).pack <> pack then Fennec.not_found ();
-      let handle = match Team.mate pack uid with Some m -> m.handle | None -> Access.handle_of uid in
-      ignore (Presence.save { id = uid ^ "@" ^ board; pack; board; user = uid; handle; seen = Fur.now () }))
+  let uid = Pulse.signed_in () in
+  ignore (Scoped.require ~uid pack Access.view);
+  if (Boards.get board).pack <> pack then Fennec.not_found ();
+  let handle = match Team.mate pack uid with Some m -> m.handle | None -> Access.handle_of uid in
+  ignore (Presence.save { id = uid ^ "@" ^ board; pack; board; user = uid; handle; seen = Fur.now () })

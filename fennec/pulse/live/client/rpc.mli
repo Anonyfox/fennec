@@ -44,6 +44,12 @@ val forbidden : ?reason:string -> unit -> 'a
 (** [not_found ()] answers the current call "Not found" by raising {!Missing}. *)
 val not_found : unit -> 'a
 
+(** Raised by {!invalid} ([Fur.Invalid]): the call's input can't be taken as given. *)
+exception Invalid of { field : string option; reason : string }
+
+(** [invalid ?field reason] refuses the current call's input by raising {!Invalid}. *)
+val invalid : ?field:string -> string -> 'a
+
 (** The registrar the server installs (its real one bridges to [Reactive.handle]); a first-class
     polymorphic field so one install serves every method's types. *)
 type registrar = { reg : 'a 'r. ('a, 'r) Method.t -> (invocation -> 'a -> 'r) -> unit }

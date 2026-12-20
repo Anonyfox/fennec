@@ -46,6 +46,8 @@ let limit ~name ~burst ~per_second () =
   if not (take ~now:(Fur.now ()) ~key:(name ^ "\000" ^ caller) ~burst ~per_second) then
     raise (Forbidden "Slow down — try again in a moment")
 exception Missing = Rpc.Missing
+exception Invalid = Rpc.Invalid
+let invalid = Rpc.invalid
 let not_found = Rpc.not_found
 
 (* Meteor's [Random], over the engine's own id minting; [Stdlib.Random] stays reachable through it *)

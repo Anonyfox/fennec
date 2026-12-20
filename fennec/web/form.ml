@@ -264,6 +264,22 @@ type outcome =
   | Page of Fur.vnode  (** render an arbitrary result page (200) *)
 
 let again (fields : (string * string) list) : outcome = Again (List.map (fun (f, m) -> Sift.err [ f ] m) fields)
+
+let submitting (f : unit -> outcome) : outcome =
+  match f () with
+  | o -> o
+  | exception Fur.Invalid { field; reason } -> Again [ Sift.err (Option.to_list field) reason ]
+  | exception Fur.Forbidden reason -> Again [ Sift.err [] reason ]
+
+let%test "a refused submit is the form again, the reason on its field or above the form" =
+  (match submitting (fun () -> raise (Fur.Invalid { field = Some "name"; reason = "Give it a name" })) with
+   | Again [ e ] -> e.Sift.path = [ "name" ] && e.Sift.msg = "Give it a name"
+   | _ -> false)
+  && (match submitting (fun () -> raise (Fur.Forbidden "Upgrade first")) with
+     | Again [ e ] -> e.Sift.path = [] && e.Sift.msg = "Upgrade first"
+     | _ -> false)
+  && (match submitting (fun () -> Page (Fur.text "done")) with Page _ -> true | _ -> false)
+  && (try ignore (submitting (fun () -> raise Fur.Missing)); false with Fur.Missing -> true)
 let redirect ?flash ?alert (url : string) : outcome = Redirect { url; flash; alert }
 let page (v : Fur.vnode) : outcome = Page v
 

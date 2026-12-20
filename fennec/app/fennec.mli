@@ -197,6 +197,12 @@ val not_found : unit -> 'a
     error). Raises {!Fur.Forbidden}. *)
 val forbidden : string -> 'a
 
+(** [invalid ?field reason] — throw a validation error from a workflow: the input can't be taken as
+    given, and the caller is told [reason] — [Fennec.invalid ~field:"name" "Give the den a name"]. A form's submit re-renders the form with it
+    beside [field] (or above the form); a method answers a ["422"] error, a route a 422. Raise it from
+    the workflow that checks the rule, so every caller refuses alike. Raises {!Fur.Invalid}. *)
+val invalid : ?field:string -> string -> 'a
+
 (** Start the server with the given endpoints, blocking. In dev mode, livereload is
     automatically wired (unless [FENNEC_DEV_LIVERELOAD=0]). In prod, one port is bound and
     endpoints are selected by Host header — serve multiple domains from one process by giving each

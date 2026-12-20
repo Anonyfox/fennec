@@ -22,6 +22,5 @@ let view (f : Form.ctx) =
 
 let submit _conn (t : t) =
   let pack = Here.pack_id () in
-  match Packs.rename (Fennec.Accounts.signed_in ()) pack t.name with
-  | _ -> redirect ~flash:"Saved" ("/p/" ^ pack ^ "/settings")
-  | exception Packs.Invalid why -> again [ ("name", why) ]
+  ignore (Packs.rename (Fennec.Accounts.signed_in ()) pack t.name);
+  redirect ~flash:"Saved" ("/p/" ^ pack ^ "/settings")

@@ -49,14 +49,13 @@ let clean_name name =
 
 exception Not_open
 exception Already_applied
-exception Bad_cv of string
 
 type form = { uid : string; slug : string; name : string; email : string; note : string; cv : cv }
 
 let[@workflow] apply (f : form) : Listing.t * Application.t =
   match Listing.find_one Listing.([%q slug = f.slug]) with
   | Some ({ status = Published; _ } as l) ->
-    (match check f.cv with Some why -> raise (Bad_cv why) | None -> ());
+    (match check f.cv with Some why -> Fennec.invalid ~field:"cv" why | None -> ());
     let uid = f.uid and lid = l.id in
     if Application.find_one Application.([%q listing = lid && applicant = uid]) <> None then raise Already_applied;
     let filename = clean_name f.cv.filename and content_type = media_type f.cv.content_type in

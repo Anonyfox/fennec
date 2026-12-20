@@ -805,12 +805,14 @@ end
      [current] signal; [navigate]/click-interception pushState within scope.
    - [href]/[build] do REVERSE routing (named route + params -> URL), so links are
      derived from the route table, not fragile hardcoded strings. *)
-(* the two refusals every layer shares — a record that isn't there (or isn't there FOR YOU: hidden reads
-   the same as absent) and an action you may not take. Declared here, at the bottom of the stack, so a
-   page render, a method, a publication and a plain route all answer them alike: the app's not-found
-   page with a 404, a 403 with the reason. *)
+(* the three refusals every layer shares — a record that isn't there (or isn't there FOR YOU: hidden reads
+   the same as absent), an action you may not take, and input that can't be taken as given. Declared
+   here, at the bottom of the stack, so a page render, a method, a form, a publication and a plain route
+   all answer them alike: the app's not-found page with a 404, a 403 with the reason, a 422 with the
+   reason (a form shows it on its field). *)
 exception Missing
 exception Forbidden of string
+exception Invalid of { field : string option; reason : string }
 
 module Router = struct
   open Matcher

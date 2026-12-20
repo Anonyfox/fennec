@@ -2,10 +2,10 @@
    card the instant it's dropped; every colleague who can see the deal sees it move when the server
    commits — and the den's timeline gets the line. *)
 let move_deal (deal : string) (stage : string) : unit =
-  Guard.run (fun uid ->
-      match Deal.stage_of_slug stage with
-      | None -> Pulse.forbidden ~reason:"No such stage" ()
-      | Some s -> ignore (Book.move_deal uid deal s))
+  let uid = Pulse.signed_in () in
+  match Deal.stage_of_slug stage with
+  | None -> Pulse.invalid "No such stage"
+  | Some s -> ignore (Book.move_deal uid deal s)
 
 let%optimistic move_deal deal stage =
   match (Deal.find_one Deal.([%q id = deal]), Deal.stage_of_slug stage) with

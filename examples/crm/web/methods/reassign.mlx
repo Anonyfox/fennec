@@ -2,4 +2,5 @@
    a view's query string — every den that view matches, re-evaluated on the server (Book.targets). Answers
    how many changed hands. *)
 let reassign (ids : string list) (matching : string) (to_ : string) : int =
-  Guard.run (fun uid -> List.length (Book.reassign uid ids matching to_))
+  let uid = Pulse.signed_in () in
+  List.length (Book.reassign uid ids matching to_)

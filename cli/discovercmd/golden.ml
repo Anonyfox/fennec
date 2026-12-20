@@ -206,6 +206,8 @@ let answers =
     ("set a session value", [ "Paw.Session" ]);
     ("read the current user in a method", [ "Pulse.user_id" ]);
     ("deny a method call", [ "let%authorize"; "Pulse.forbidden"; "Pulse.Forbidden" ]);
+    ("reject invalid input with a message", [ "Fennec.invalid"; "Pulse.invalid"; "Fur.Invalid" ]);
+    ("throw a validation error from a workflow", [ "Fennec.invalid"; "Fur.Invalid" ]);
     ("send json from a handler", [ "Paw.json" ]);
     ("run a background job", [ "let[@every]"; "let[@cron]"; "Pulse.Schedule" ]);
     ("schedule a job for later", [ "let[@cron]"; "Pulse.Schedule"; "let[@every]" ]);

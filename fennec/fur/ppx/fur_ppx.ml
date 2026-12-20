@@ -892,7 +892,7 @@ let desugar_form_handler str =
             match Fennec.Fur.Form.read codec conn with
             | Error errs -> rerender errs
             | Ok t -> (
-              match submit conn t with
+              match Fennec.Fur.Form.submitting (fun () -> submit conn t) with
               | Fennec.Fur.Form.Again errs -> rerender errs
               | Fennec.Fur.Form.Redirect { url; flash; alert } -> Fennec.Fur.Handler.redirect conn url ?flash ?alert
               | Fennec.Fur.Form.Page v -> [%e html [%expr conn] [%expr v]])];

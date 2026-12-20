@@ -3,9 +3,8 @@
 
 module Pulse = Fennec.Pulse
 
-exception Invalid of string
 
-let titled s = match Names.check ~what:"card" s with Ok s -> s | Error why -> raise (Invalid why)
+let titled s = match Names.check ~what:"card" s with Ok s -> s | Error why -> Fennec.invalid ~field:"title" why
 let max_notes = 4000
 
 let get id = match Card.find_one Card.([%q id = id]) with Some c -> c | None -> Fennec.not_found ()
@@ -52,7 +51,7 @@ let[@workflow] move_card (uid : string) (card : string) (to_column : string) (be
   ignore (Scoped.require ~uid c.pack Access.build);
   let target = column to_column in
   if target.board <> c.board then Fennec.not_found ();
-  if before <> "" && (get before).column <> to_column then raise (Invalid "That spot is in another column");
+  if before <> "" && (get before).column <> to_column then Fennec.invalid "That spot is in another column";
   let from = (column c.column).name in
   let moved = Card.save { c with column = to_column; rank = rank_for to_column ~before ~except:card } in
   (moved, from, target.name, Access.handle_of uid)
@@ -64,9 +63,9 @@ let[@workflow] edit_card (uid : string) (card : string) (title : string) (notes 
   let c = get card in
   ignore (Scoped.require ~uid c.pack Access.build);
   let title = titled title in
-  if String.length notes > max_notes then raise (Invalid (Printf.sprintf "Keep the notes under %d characters" max_notes));
-  if assignee <> "" && Scoped.role ~uid:assignee c.pack = None then raise (Invalid "Only a packmate can take a card");
-  if not (Card.valid_due due) then raise (Invalid "A due date is a day, like 2026-12-24");
+  if String.length notes > max_notes then Fennec.invalid (Printf.sprintf "Keep the notes under %d characters" max_notes);
+  if assignee <> "" && Scoped.role ~uid:assignee c.pack = None then Fennec.invalid "Only a packmate can take a card";
+  if not (Card.valid_due due) then Fennec.invalid "A due date is a day, like 2026-12-24";
   let after = Card.save { c with title; notes; assignee; due } in
   (c, after, Access.handle_of uid)
 

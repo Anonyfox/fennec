@@ -39,6 +39,13 @@ val missing : (unit -> 'a) -> bool
 (** [forbidden f] — [f ()] refused with [Fur.Forbidden]. *)
 val forbidden : (unit -> 'a) -> bool
 
+(** [invalid f] — [f ()] refused its input with [Fur.Invalid] ([Fennec.invalid]). *)
+val invalid : (unit -> 'a) -> bool
+
+(** [refusal f] — the reason [f ()] was refused with, [Fur.Forbidden] or [Fur.Invalid]:
+    [refusal (fun () -> Packs.found sable "  ") = Some "Give the pack a name"]. *)
+val refusal : (unit -> 'a) -> string option
+
 (** [contains], [count_of], [index_of], [all_after], [url_encode] — reading a mail body or a rendered
     page, the same helpers as every hunt caliber. *)
 include module type of Fennec_hunt_text

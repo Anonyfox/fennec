@@ -74,6 +74,23 @@ let%test "a method error reaches the client with its code, not a generic 500" =
   ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "rt_boom"; params = []; id = "m2"; random_seed = None }));
   List.exists (function Msg.Result { error = Some e; _ } -> e.Msg.code = "403" | _ -> false) (emitted out)
 
+let%test "a refusal raised in a method reaches the client as its code with the reason" =
+  R.methods
+    [ ("rt_invalid", fun _ _ -> raise (Fur.Invalid { field = Some "name"; reason = "Give it a name" }));
+      ("rt_forbidden", fun _ _ -> raise (Fur.Forbidden "Not yours")) ];
+  let ch, out = fake_channel () in
+  D.serve ~session_id:"S-refusals" ch;
+  ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "rt_invalid"; params = []; id = "m-inv"; random_seed = None }));
+  ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "rt_forbidden"; params = []; id = "m-forb"; random_seed = None }));
+  let answered id code reason =
+    List.exists
+      (function
+        | Msg.Result { id = i; error = Some e; _ } -> i = id && e.Msg.code = code && e.Msg.reason = Some reason
+        | _ -> false)
+      (emitted out)
+  in
+  answered "m-inv" "422" "Give it a name" && answered "m-forb" "403" "Not yours"
+
 let%test "write fence: a method's data delta reaches the channel BEFORE its updated (the sim-reveal order)" =
   let feed = C.create ~name:"feed_fence" (Minimongo.create ()) in
   R.publish "rt_feed_fence" (fun _ -> R.Cursor (R.cursor feed ()));

@@ -139,8 +139,6 @@ let preview ~(book : string -> bool) ~(owner_of : string -> (string * string, st
 
 (* ── import: the workflows ───────────────────────────────────────────────────────────────────────── *)
 
-exception Refused of string
-
 let owner_of h =
   match Staffing.owner_by_handle h with
   | Some s -> Ok (s.id, s.handle)
@@ -159,8 +157,8 @@ let max_bytes = 2 * 1024 * 1024
 (* step 1: keep the uploaded file as a draft batch — the preview page reads it back *)
 let[@workflow] stage_import (uid : string) (filename : string) (csv : string) : Import_batch.t =
   Access.require uid Access.manage;
-  if String.length csv > max_bytes then raise (Refused "That file is over 2 MB — split it and import the parts");
-  if String.trim csv = "" then raise (Refused "That file is empty");
+  if String.length csv > max_bytes then Fennec.invalid ~field:"sheet" "That file is over 2 MB — split it and import the parts";
+  if String.trim csv = "" then Fennec.invalid ~field:"sheet" "That file is empty";
   Import_batch.create
     { id = ""; by = uid; by_handle = Access.handle_of uid; filename; csv; status = Draft; dens = 0; foxes = 0;
       at = Pulse.Schedule.now (); settled_at = 0. }
@@ -172,9 +170,9 @@ let batch ~uid id =
 (* step 2: confirm — every ready row lands, in one transaction, stamped with the batch *)
 let[@workflow] apply_import (uid : string) (id : string) : Import_batch.t * Den.t list =
   let b = batch ~uid id in
-  if b.status <> Draft then raise (Refused "This import was already confirmed");
+  if b.status <> Draft then Fennec.invalid ~field:"action" "This import was already confirmed";
   match judge ~uid ~batch:b with
-  | Error why -> raise (Refused why)
+  | Error why -> Fennec.invalid ~field:"action" why
   | Ok p ->
     let landed =
       List.filter_map
@@ -198,7 +196,7 @@ let[@workflow] apply_import (uid : string) (id : string) : Import_batch.t * Den.
 (* step 3 (if it was a mistake): take the batch back out — its dens, and everything on them *)
 let[@workflow] undo_import (uid : string) (id : string) : Import_batch.t =
   let b = batch ~uid id in
-  if b.status <> Applied then raise (Refused "Only a confirmed import can be undone");
+  if b.status <> Applied then Fennec.invalid ~field:"action" "Only a confirmed import can be undone";
   let dens = Den.where Den.([%q batch = id]) in
   List.iter
     (fun (d : Den.t) ->

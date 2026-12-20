@@ -62,5 +62,4 @@ let submit conn (t : t) =
         match Applying.apply { uid; slug = l.slug; name = t.name; email = t.email; note = t.note; cv } with
         | _ -> redirect (back ^ "?applied=1")
         | exception Applying.Already_applied -> redirect (back ^ "?applied=1")
-        | exception Applying.Not_open -> redirect back
-        | exception Applying.Bad_cv why -> again [ ("cv", why) ])))
+        | exception Applying.Not_open -> redirect back)))

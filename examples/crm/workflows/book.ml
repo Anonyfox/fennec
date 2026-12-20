@@ -4,17 +4,14 @@
 
 module Pulse = Fennec.Pulse
 
-(* a value the book won't take: which field, and why, in words — a form shows it at that field, a method
-   answers it as the refusal's reason *)
-exception Invalid of string * string
-
 let now () = Pulse.Schedule.now ()
 
-(* Sift says what's wrong with a value, field by field — the first violation, at its field, in words *)
+(* Sift says what's wrong with a value, field by field — the first violation, refused at its field in
+   words (a form shows it there, a method answers it as the error's reason) *)
 let checked codec v =
   match Sift.validate codec v with
   | Ok () | Error [] -> v
-  | Error (e :: _) -> raise (Invalid ((match e.Sift.path with f :: _ -> f | [] -> ""), e.Sift.msg))
+  | Error (e :: _) -> Fennec.invalid ?field:(List.nth_opt e.Sift.path 0) e.Sift.msg
 
 (* who will own a new den: a manager may hand it to anyone who owns dens; a rep keeps their own *)
 let owner_for ~uid wanted =
@@ -22,9 +19,9 @@ let owner_for ~uid wanted =
   else
     match Access.staff wanted with
     | Some s when Staff.owns s.role -> (s.id, s.handle)
-    | _ -> raise (Invalid ("owner", "Pick someone who owns dens — a rep or a manager"))
+    | _ -> Fennec.invalid ~field:"owner" "Pick someone who owns dens — a rep or a manager"
 
-let region_of s = match Region.canonical s with Some r -> r | None -> raise (Invalid ("region", "Pick one of the route's regions"))
+let region_of s = match Region.canonical s with Some r -> r | None -> Fennec.invalid ~field:"region" "Pick one of the route's regions"
 
 let[@workflow] add_den (uid : string) (name : string) (region : string) (size : Den.size) (tags : string) (phone : string) (owner : string) :
     Den.t * string =
@@ -38,7 +35,7 @@ let[@workflow] add_den (uid : string) (name : string) (region : string) (size : 
         updated_at = t }
   in
   if List.exists (fun (x : Den.t) -> Den.same_name x.name den.name) (Den.where []) then
-    raise (Invalid ("name", "There's already a den called " ^ den.name));
+    Fennec.invalid ~field:"name" ("There's already a den called " ^ den.name);
   (Den.create den, Access.handle_of uid)
 
 let[@workflow] edit_den (uid : string) (id : string) (name : string) (region : string) (size : Den.size) (tags : string) (phone : string) :
@@ -118,7 +115,7 @@ type handover = { den : Den.t; from : string; to_ : string; by : string }
    owner's: that is what lets a rep see exactly their own patch). One handover per den that changed hands. *)
 let[@workflow] reassign (uid : string) (ids : string list) (matching : string) (to_ : string) : handover list =
   Access.require uid Access.manage;
-  let target = match Access.staff to_ with Some s when Staff.owns s.role -> s | _ -> raise (Invalid ("to", "Pick a rep or a manager to hand them to")) in
+  let target = match Access.staff to_ with Some s when Staff.owns s.role -> s | _ -> Fennec.invalid ~field:"to" "Pick a rep or a manager to hand them to" in
   let t = now () and by = Access.handle_of uid in
   targets ~uid ~ids ~matching
   |> List.filter (fun (d : Den.t) -> d.owner <> target.id)

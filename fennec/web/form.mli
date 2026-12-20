@@ -146,6 +146,15 @@ type outcome =
 (** Re-render the form with these per-field errors (wire-name, message), 422. *)
 val again : (string * string) list -> outcome
 
+(**/**)
+
+(* the generated [post]'s seam, never called by hand: run a [submit], a workflow's refusal becoming
+   [Again] — [Fur.Invalid] with the reason beside its field (or listed above), [Fur.Forbidden] listed
+   above — so a handler never catches a refusal itself; [Fur.Missing] still answers 404 *)
+val submitting : (unit -> outcome) -> outcome
+
+(**/**)
+
 (** Post-redirect-get, optionally carrying the notice [~flash:"Saved"] or the alert [~alert:"Not
     possible"] to the next page ([Fur.flash ()] / [Fur.alert ()]). *)
 val redirect : ?flash:string -> ?alert:string -> string -> outcome

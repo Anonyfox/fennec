@@ -12,6 +12,10 @@ let state token expected = Pb.get ("/invite/" ^ token) ~expect:[ status 200; bod
 
 let%http "the wrong account, resend, withdraw, and the plan's seats" =
  fun () ->
+  check "a packmate can't be invited again: the form comes back, the reason at the email field" (fun () ->
+      let pack = Pb.as_alpha () in
+      Pb.submit ("/p/" ^ pack ^ "/members") [ ("email", "rumi@dens.example"); ("role", "builder") ]
+        ~expect:[ status 422; body_contains "re already in the pack"; body_contains {|value="rumi@dens.example"|} ]);
   check "signed in as the wrong account: told so, with the way out" (fun () ->
       let pack = Pb.as_alpha () in
       invite pack "somebody@dens.example" "builder";

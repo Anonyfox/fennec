@@ -33,7 +33,5 @@ let view (f : Form.ctx) =
   </main>
 
 let submit _conn (t : t) =
-  match Packs.found (Fennec.Accounts.signed_in ()) t.name t.first_board with
-  | p, _ -> redirect ("/p/" ^ p.id ^ "/welcome")
-  | exception Packs.Invalid why -> again [ ("name", why) ]
-  | exception Boards.Invalid why -> again [ ("first_board", why) ]
+  let p, _ = Packs.found (Fennec.Accounts.signed_in ()) t.name t.first_board in
+  redirect ("/p/" ^ p.id ^ "/welcome")

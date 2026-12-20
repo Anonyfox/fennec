@@ -3,10 +3,7 @@
 
 module Pulse = Fennec.Pulse
 
-exception Limit of string
-exception Invalid of string
-
-let named ~what s = match Names.check ~what s with Ok s -> s | Error why -> raise (Invalid why)
+let named ?(field = "name") ~what s = match Names.check ~what s with Ok s -> s | Error why -> Fennec.invalid ~field why
 
 let default_columns = [ "To dig"; "Digging"; "Done" ]
 
@@ -19,7 +16,7 @@ let[@workflow] open_board (uid : string) (pack : string) (name : string) : Board
   let name = named ~what:"board" name in
   let p = match Pack.find_one Pack.([%q id = pack]) with Some p -> p | None -> Fennec.not_found () in
   let boards = Pulse.count Board.collection ~where:Board.([%q pack = pack]) () in
-  (match Plan.can_add_board p ~boards with Ok () -> () | Error why -> raise (Limit why));
+  (match Plan.can_add_board p ~boards with Ok () -> () | Error why -> Fennec.forbidden why);
   let b = Board.create { id = ""; pack; name; created_at = Pulse.Schedule.now () } in
   List.iteri
     (fun i name -> ignore (Column.create { id = ""; pack; board = b.id; name; rank = float_of_int (i + 1) *. Rank.step }))

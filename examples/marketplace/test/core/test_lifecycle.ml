@@ -84,8 +84,8 @@ let () =
   check "the application is stored with a clean CV name" (a.cv_name = "rumi.pdf" && a.cv_size = String.length pdf && a.org = org.id);
   check "applying twice is refused" (raises (fun () -> Applying.apply form) = Some Applying.Already_applied);
   check "a lying CV never reaches storage"
-    (raises (fun () -> Applying.apply { form with uid = warden; cv = { form.cv with data = "MZ not a pdf" } })
-     = Some (Applying.Bad_cv "That file isn't really a PDF or text file."));
+    (refusal (fun () -> Applying.apply { form with uid = warden; cv = { form.cv with data = "MZ not a pdf" } })
+     = Some "That file isn't really a PDF or text file.");
   check "the employer gets the CV back, byte for byte"
     (match Applying.cv_for ~uid:boss a.id with Some (_, bytes) -> bytes = pdf | None -> false);
   check "another employer gets nothing" (Applying.cv_for ~uid:rival a.id = None);

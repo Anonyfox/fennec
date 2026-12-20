@@ -708,8 +708,10 @@ end
 
 (** {1 Refusals}
 
-    The two refusals every layer answers alike. Raise them from a workflow, a method, a page or a route
-    ([Fennec.not_found ()] / [Pulse.not_found ()], [Fennec.forbidden why] / [Pulse.forbidden]): *)
+    The three refusals every layer answers alike — Meteor's [throw new Meteor.Error(…)], typed. Raise them
+    from a workflow, a method, a form's submit, a page or a route ([Fennec.not_found ()] /
+    [Pulse.not_found ()], [Fennec.forbidden why] / [Pulse.forbidden], [Fennec.invalid why] /
+    [Pulse.invalid why]); never declare an app exception per workflow and map it by hand: *)
 
 (** The record isn't there — or isn't there {e for the caller}: what you may not see reads exactly as
     what doesn't exist. A page render answers with the app's not-found page and a 404; a method with a
@@ -717,8 +719,13 @@ end
 exception Missing
 
 (** The caller may not do this; the reason is said to them. A 403 on a route or a render, a ["403"]
-    method error. *)
+    method error; a form's submit re-renders the form with the reason above it. *)
 exception Forbidden of string
+
+(** The input can't be taken as given — a blank name, a taken email, a date that isn't one — and the
+    reason is said to them, on [field] when it names one. A 422 on a route, a ["422"] method error; a
+    form's submit re-renders the form with the reason beside [field] (or above the form). *)
+exception Invalid of { field : string option; reason : string }
 
 (** SPA client-side router: declares pages as pattern → render-thunk pairs, tracks the
     current path as a reactive signal, and renders the matching page at {!Router.outlet}.

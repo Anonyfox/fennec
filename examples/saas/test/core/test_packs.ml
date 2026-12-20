@@ -46,13 +46,13 @@ let () =
   check "the roster shows the founder" (List.map (fun (m : Mate.t) -> (m.handle, m.role)) (Team.roster pack.id) = [ ("sable", Mate.Alpha) ]);
   let columns = Column.where ~sort:Column.([%sort rank asc]) Column.([%q board = board.id]) in
   check "a blank name is refused in words"
-    (raises (fun () -> Packs.found sable "   " "x") = Some (Packs.Invalid "Give the pack a name")
-     && raises (fun () -> Boards.add_column sable board.id "") = Some (Boards.Invalid "Give the column a name"));
+    (refusal (fun () -> Packs.found sable "   " "x") = Some "Give the pack a name"
+     && refusal (fun () -> Boards.add_column sable board.id "") = Some "Give the column a name");
   check "the first board starts with the three columns" (List.map (fun (c : Column.t) -> c.name) columns = Boards.default_columns);
   check "the feed says the board was opened"
     (List.map (fun (a : Activity.t) -> (a.who, a.what)) (Activity.where Activity.([%q board = board.id])) = [ ("sable", "opened the board") ]);
   check "free packs get one board, refused in the plan's own words"
-    (raises (fun () -> Boards.open_board sable pack.id "Second") = Some (Boards.Limit Plan.board_limit_reached));
+    (refusal (fun () -> Boards.open_board sable pack.id "Second") = Some Plan.board_limit_reached);
   let other, other_board = Packs.found vex "Dune Diggers" "Ridge" in
   check "a second founder gets their own pack" (other.id <> pack.id && Scoped.role ~uid:vex pack.id = None);
 
@@ -75,14 +75,14 @@ let () =
   check "…but nobody else can use it again" (raises (fun () -> Team.accept kit link) = Some Team.Invite_gone);
   check "the pack's news says who joined"
     (List.exists (fun (a : Activity.t) -> a.who = "rumi" && a.what = "joined as builder") (Activity.where Activity.([%q pack = pack.id])));
-  check "a member can't be invited again" (raises (fun () -> Team.invite sable pack.id "rumi@dens.example" Scout) = Some (Team.Invalid "They're already in the pack"));
+  check "a member can't be invited again" (refusal (fun () -> Team.invite sable pack.id "rumi@dens.example" Scout) = Some "They're already in the pack");
   check "a builder can't invite" (raises (fun () -> Team.invite rumi pack.id "x@dens.example" Scout) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
   let _ = Team.invite sable pack.id "kit@dens.example" Scout in
   let _, _ = Team.accept kit (token_for "kit@dens.example") in
   let _ = Team.invite sable pack.id "a@dens.example" Scout in
   let _ = Team.invite sable pack.id "b@dens.example" Scout in
   check "pending invites hold seats: 3 members + 2 pending is a full free pack"
-    (raises (fun () -> Team.invite sable pack.id "c@dens.example" Scout) = Some (Team.Limit Plan.member_limit_reached));
+    (refusal (fun () -> Team.invite sable pack.id "c@dens.example" Scout) = Some Plan.member_limit_reached);
   let a_invite = List.find (fun (i : Accounts.Org.invite) -> i.email = "a@dens.example") (Team.pending pack.id) in
   Team.revoke sable pack.id a_invite.id;
   check "revoking frees the seat" (Result.is_ok (Result.map ignore (Ok (Team.invite sable pack.id "c@dens.example" Scout))));
@@ -139,9 +139,9 @@ let () =
   ignore c4;
   check "sixty moves into one gap re-space the column, and the order is exact" (!respaced && order dig.id = start);
   check "…and every rank is distinct" (let r = List.map (fun (c : Card.t) -> c.rank) (Card.where Card.([%q column = dig.id])) in List.length (List.sort_uniq compare r) = 3);
-  check "a card needs a title" (raises (fun () -> Cards.add_card rumi dig.id " ") = Some (Cards.Invalid "Give the card a name"));
-  check "only a packmate can take a card" (raises (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" vex "") = Some (Cards.Invalid "Only a packmate can take a card"));
-  check "a due date is a day" (raises (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" "" "soon") = Some (Cards.Invalid "A due date is a day, like 2026-12-24"));
+  check "a card needs a title" (refusal (fun () -> Cards.add_card rumi dig.id " ") = Some "Give the card a name");
+  check "only a packmate can take a card" (refusal (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" vex "") = Some "Only a packmate can take a card");
+  check "a due date is a day" (refusal (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" "" "soon") = Some "A due date is a day, like 2026-12-24");
   let _ = Cards.edit_card rumi c2.id "Line the walls" "" kit (Digest.day_of (Unix.gettimeofday () +. day)) in
   check "the feed says who got it and when it's due"
     (let whats = List.map (fun (a : Activity.t) -> a.what) (Activity.where Activity.([%q board = board.id])) in

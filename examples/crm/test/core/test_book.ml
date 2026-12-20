@@ -10,8 +10,7 @@ module Accounts = Fennec.Accounts
 module Mail = Fennec.Mail
 
 open Fennec_testing
-let invalid_at field f = match raises f with Some (Book.Invalid (f', _)) -> f' = field | _ -> false
-let refused f = match raises f with Some (Sheet.Refused _) -> true | _ -> false
+let invalid_at field f = match raises f with Some (Fur.Invalid { field = Some f'; _ }) -> f' = field | _ -> false
 
 let day = Fur.Time.days 1
 let hour = 3600.
@@ -106,7 +105,7 @@ let () =
   print_endline "the import wizard";
   let legacy = read_file "legacy.csv" in
   check "only a manager imports" (forbidden (fun () -> Sheet.stage_import rumi "legacy.csv" legacy));
-  check "an empty file is refused up front" (refused (fun () -> Sheet.stage_import mara "empty.csv" "  \n"));
+  check "an empty file is refused up front" (invalid_at "sheet" (fun () -> Sheet.stage_import mara "empty.csv" "  \n"));
   let dens_before = Den.count [] in
   let b = on 43. (fun () -> Sheet.stage_import mara "legacy.csv" legacy) in
   check "staging writes nothing to the book" (Den.count [] = dens_before && b.status = Import_batch.Draft);
@@ -122,14 +121,14 @@ let () =
   let b, landed = on 43. ~at:10. (fun () -> Sheet.apply_import mara b.id) in
   check "confirm lands every ready row, stamped with the batch"
     (List.length landed = 4 && b.dens = 4 && b.status = Applied && Den.count Den.([%q batch = b.id]) = 4 && Den.count [] = dens_before + 4);
-  check "confirming twice is refused" (refused (fun () -> Sheet.apply_import mara b.id));
+  check "confirming twice is refused" (invalid_at "action" (fun () -> Sheet.apply_import mara b.id));
   let imported = List.hd landed in
   let _ = on 44. (fun () -> Book.add_deal mara imported.id "Spice crate" 300) in
   let b = on 45. (fun () -> Sheet.undo_import mara b.id) in
   check "undo takes the batch back out — its dens and what was added to them since"
     (b.status = Undone && Den.count [] = dens_before && Deal.count Deal.([%q den = imported.id]) = 0
      && Fox.count Fox.([%q den = imported.id]) = 0 && Entry.count Entry.([%q den = imported.id]) = 0);
-  check "undoing twice is refused" (refused (fun () -> Sheet.undo_import mara b.id));
+  check "undoing twice is refused" (invalid_at "action" (fun () -> Sheet.undo_import mara b.id));
 
   print_endline "the spreadsheet round trip";
   let _ = on 46. (fun () -> Book.add_den mara "=HYPERLINK(\"x\")" "Dune Sea" Den.Burrow "" "" kit) in

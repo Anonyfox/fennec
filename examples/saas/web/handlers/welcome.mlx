@@ -37,7 +37,7 @@ let submit _conn (t : t) =
     else
       match Team.invite uid pack email Builder with
       | _ -> Ok ()
-      | exception (Team.Invalid why | Team.Limit why) -> Error (field, why)
+      | exception (Fur.Invalid { reason = why; _ } | Fur.Forbidden why) -> Error (field, why)
   in
   match (send "first" t.first, send "second" t.second) with
   | Ok (), Ok () ->

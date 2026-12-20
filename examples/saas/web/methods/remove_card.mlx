@@ -1,5 +1,7 @@
 (* remove_card — take a card off the board. *)
-let remove_card (card : string) : unit = Guard.run (fun uid -> ignore (Cards.remove_card uid card))
+let remove_card (card : string) : unit =
+  let uid = Pulse.signed_in () in
+  ignore (Cards.remove_card uid card)
 
 let%optimistic remove_card card =
   match Card.find_one Card.([%q id = card]) with Some c -> Card.delete c | None -> ()

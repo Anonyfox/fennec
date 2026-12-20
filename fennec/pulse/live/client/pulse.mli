@@ -121,6 +121,13 @@ val not_found : unit -> 'a
 (** Raised by {!not_found} ([Fur.Missing]). *)
 exception Missing
 
+(** Refuse the executing method's input, telling the caller [reason]: the client sees a ["422"] method
+    error with it. Raises {!Invalid} — {!Fennec.invalid} from a workflow is the same refusal. *)
+val invalid : ?field:string -> string -> 'a
+
+(** Raised by {!invalid} ([Fur.Invalid]). *)
+exception Invalid of { field : string option; reason : string }
+
 (** Random ids — Meteor's [Random]: generate an id for a document, an invite code, a slug suffix, the
     same on the server and in the browser. It includes [Stdlib.Random], so [open Pulse] never shadows
     [Random.int]. Not for secrets: a token that must be unguessable comes from the server's

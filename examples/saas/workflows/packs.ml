@@ -6,9 +6,7 @@ module Accounts = Fennec.Accounts
 module Pulse = Fennec.Pulse
 
 exception Name_mismatch
-exception Invalid of string
-
-let named ~what s = match Names.check ~what s with Ok s -> s | Error why -> raise (Invalid why)
+let named ~what s = match Names.check ~what s with Ok s -> s | Error why -> Fennec.invalid ~field:"name" why
 
 let now () = Pulse.Schedule.now ()
 
@@ -35,6 +33,7 @@ let ok_or_fail = function Ok x -> x | Error e -> failwith (Accounts.string_of_er
 let[@workflow] found (uid : string) (name : string) (first_board : string) : Pack.t * Board.t =
   let acc = Accounts.current () in
   let name = named ~what:"pack" name in
+  let first_board = Boards.named ~field:"first_board" ~what:"board" first_board in
   let id = fresh_id name in
   let pack = Pack.create { id; name; plan = Free; created_at = now (); digest_at = now () } in
   ignore (ok_or_fail (Accounts.create_org acc ~id ~name:pack.name ()));

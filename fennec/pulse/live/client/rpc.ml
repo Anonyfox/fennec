@@ -31,9 +31,11 @@ let remote_ip () = !_ctx_remote_ip ()
    runs a ~server handler). *)
 exception Forbidden = Fur.Forbidden
 exception Missing = Fur.Missing
+exception Invalid = Fur.Invalid
 
 let forbidden ?(reason = "not authorized") () = raise (Forbidden reason)
 let not_found () = raise Missing
+let invalid ?field reason = raise (Invalid { field; reason })
 
 (* the install seam: the server provides the real registrar (R.handle, bridged); the client leaves it
    None (a no-op). A first-class-polymorphic field so one install covers every method's types. *)

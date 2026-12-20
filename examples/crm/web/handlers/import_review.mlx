@@ -64,11 +64,9 @@ let view (f : Form.ctx) =
 let submit _conn (t : t) =
   let id = Here.param "batch" in
   match t.action with
-  | "undo" -> (
-    match Sheet.undo_import (Fennec.Accounts.signed_in ()) id with
-    | b -> redirect ~flash:(Printf.sprintf "Undone — %d dens are out of the book" b.dens) ("/import/" ^ id)
-    | exception Sheet.Refused why -> again [ ("action", why) ])
-  | _ -> (
-    match Sheet.apply_import (Fennec.Accounts.signed_in ()) id with
-    | b, _ -> redirect ~flash:(Printf.sprintf "Imported %d dens" b.dens) ("/import/" ^ id)
-    | exception Sheet.Refused why -> again [ ("action", why) ])
+  | "undo" ->
+    let b = Sheet.undo_import (Fennec.Accounts.signed_in ()) id in
+    redirect ~flash:(Printf.sprintf "Undone — %d dens are out of the book" b.dens) ("/import/" ^ id)
+  | _ ->
+    let b, _ = Sheet.apply_import (Fennec.Accounts.signed_in ()) id in
+    redirect ~flash:(Printf.sprintf "Imported %d dens" b.dens) ("/import/" ^ id)

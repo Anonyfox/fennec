@@ -61,4 +61,4 @@ let submit conn (t : t) =
     else
       match Team.accept u.id t.invite with
       | p, _ -> redirect ("/p/" ^ p.id)
-      | exception (Team.Invite_gone | Team.Invite_expired | Team.Wrong_account _ | Team.Limit _) -> redirect ("/invite/" ^ t.invite))
+      | exception (Team.Invite_gone | Team.Invite_expired | Team.Wrong_account _ | Fur.Forbidden _) -> redirect ("/invite/" ^ t.invite))

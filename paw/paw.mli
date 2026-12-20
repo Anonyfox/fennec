@@ -372,7 +372,8 @@ module Session = Session
     derived from it — the default secret of {!Session} and {!Csrf}. *)
 module Secret = Secret
 
-(** CSRF protection: a per-session signed, BREACH-masked token. *)
+(** Protect every POST against CSRF: [Paw.Csrf.make ()] refuses an unsafe request without the
+    session's signed, BREACH-masked token. *)
 module Csrf = Csrf
 
 (** Cross-Origin Resource Sharing, including preflight. *)

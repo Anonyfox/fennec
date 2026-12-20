@@ -10,8 +10,6 @@
 module Accounts = Fennec.Accounts
 module Pulse = Fennec.Pulse
 
-exception Invalid of string
-exception Limit of string
 exception Last_alpha
 exception Invite_gone  (* never issued, already used, withdrawn, or its pack is gone *)
 exception Invite_expired
@@ -41,15 +39,15 @@ type sent = { pack : Pack.t; email : string; role : Mate.role; token : string; b
 let[@workflow] invite (uid : string) (pack : string) (email : string) (role : Mate.role) : sent =
   ignore (Scoped.require ~uid pack Access.manage);
   let email = normalize_email email in
-  if not (plausible_email email) then raise (Invalid "That doesn't look like an email address");
+  if not (plausible_email email) then Fennec.invalid ~field:"email" "That doesn't look like an email address";
   if List.exists (fun (m : Mate.t) -> Access.email_of m.user = email) (roster pack) then
-    raise (Invalid "They're already in the pack");
+    Fennec.invalid ~field:"email" "They're already in the pack";
   let p = Packs.get pack in
   (* a resend reuses its own seat *)
   let others = List.filter (fun (i : Accounts.Org.invite) -> i.email <> email) (pending pack) in
   (match Plan.can_invite p ~members:(List.length (roster pack)) ~pending:(List.length others) with
    | Ok () -> ()
-   | Error why -> raise (Limit why));
+   | Error why -> Fennec.forbidden why);
   let issued =
     ok_or_fail
       (Accounts.issue_org_invite (Accounts.current ()) ~now ~actor:(Accounts.Audit.User uid) ~ttl:invite_ttl ~org_id:pack
@@ -71,7 +69,7 @@ let[@workflow] accept (uid : string) (token : string) : Pack.t * Mate.t =
     | None -> (
       if invite.status = Accounts.Org.Invite_pending && invite.expires_at <= now () then raise Invite_expired;
       if not (Accounts.org_invite_open ~now invite) then raise Invite_gone;
-      (match Plan.can_join p ~members:(List.length (roster p.id)) with Ok () -> () | Error why -> raise (Limit why));
+      (match Plan.can_join p ~members:(List.length (roster p.id)) with Ok () -> () | Error why -> Fennec.forbidden why);
       match Accounts.accept_org_invite acc ~now token ~user_id:uid with
       | Error _ when Access.email_of uid <> invite.email -> raise (Wrong_account invite.email)
       | Error e -> failwith (Accounts.string_of_error e)

@@ -25,7 +25,5 @@ let view (f : Form.ctx) =
 
 let submit _conn (t : t) =
   let id = Here.param "den" in
-  match Book.edit_den (Fennec.Accounts.signed_in ()) id t.name t.region t.size t.tags t.phone with
-  | d -> redirect ~flash:"Saved" ("/dens/" ^ d.id)
-  | exception Book.Invalid (field, why) -> again [ ((if field = "" then "name" else field), why) ]
-  | exception Fur.Forbidden why -> again [ ("name", why) ]
+  let d = Book.edit_den (Fennec.Accounts.signed_in ()) id t.name t.region t.size t.tags t.phone in
+  redirect ~flash:"Saved" ("/dens/" ^ d.id)

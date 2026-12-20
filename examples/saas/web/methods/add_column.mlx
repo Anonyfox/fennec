@@ -1,3 +1,4 @@
 (* add_column — a new column at the right end of a board. *)
 let add_column (board : string) (name : string) : unit =
-  Guard.run (fun uid -> ignore (Boards.add_column uid board name))
+  let uid = Pulse.signed_in () in
+  ignore (Boards.add_column uid board name)

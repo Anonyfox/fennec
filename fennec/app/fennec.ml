@@ -315,17 +315,20 @@ let is_anonymous e = List.mem (Endpoint.name e) !anonymous_names
    not-found page. *)
 let not_found () = raise Fur.Missing
 let forbidden reason = raise (Fur.Forbidden reason)
+let invalid ?field reason = raise (Fur.Invalid { field; reason })
 
 let answer_refusals (fallback : request_error -> Paw.Http.response) : request_error -> Paw.Http.response = function
   | Handler_exception (Fur.Missing, req) -> fallback (No_route req)
   | Handler_exception (Fur.Forbidden why, _) -> Paw.Http.text ~status:403 why
+  | Handler_exception (Fur.Invalid { reason; _ }, _) -> Paw.Http.text ~status:422 reason
   | e -> fallback e
 
 let%test "a refusal raised by a route is its status, the rest is the app's" =
   let req = Paw.Http.make_request ~meth:Paw.Http.GET ~path:"/" () in
   let answer e = (answer_refusals Paw.Server.default_on_error (Handler_exception (e, req))).Paw.Http.status in
   let branded = function No_route _ -> Paw.Http.html ~status:404 "<h1>Lost</h1>" | e -> Paw.Server.default_on_error e in
-  answer Fur.Missing = 404 && answer (Fur.Forbidden "no") = 403 && answer Exit = 500
+  answer Fur.Missing = 404 && answer (Fur.Forbidden "no") = 403
+  && answer (Fur.Invalid { field = None; reason = "no" }) = 422 && answer Exit = 500
   && (answer_refusals branded (Handler_exception (Fur.Missing, req))).Paw.Http.body = "<h1>Lost</h1>"
 
 let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
