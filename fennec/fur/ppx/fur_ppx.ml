@@ -865,7 +865,8 @@ let desugar_form_handler str =
     let extra =
       [ [%stri
           let get conn =
-            let conn, flash = Fennec.Fur.Handler.flash conn in
+            (* the same flash every page reads ([Fur.flash]): taken out of the session as this page renders *)
+            let flash = Fur.flash () in
             [%e html [%expr conn] [%expr view (Fennec.Fur.Form.ctx ~conn ~flash ~errors:[])]]];
         [%stri
           let post conn =

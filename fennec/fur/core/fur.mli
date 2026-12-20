@@ -623,6 +623,25 @@ end
 val csrf_field : unit -> vnode
 
 (** The CSRF seam behind {!csrf_field}. *)
+(** The flash — the one-line message a redirect carried to the page it lands on:
+    [Handler.redirect ~flash:"Saved" conn "/dens/7"] then, in that page's view,
+    [{match Fur.flash () with Some m -> <p class="flash">{text m}</p> | None -> <></>}]. Rails' rule:
+    it is for exactly the next page, whichever renders it — a live page or a form page — and gone after
+    (the server takes it out of the session as it renders; the browser shows it until the first
+    navigation away). [None] without one. *)
+val flash : unit -> string option
+
+(** The {!flash}'s plumbing. *)
+module Flash : sig
+  (** Framework seam: how the server takes the current request's flash out of its session (installed by
+      Fennec over Paw.Session). *)
+  val set_provider : (unit -> string option) -> unit
+
+  (**/**)
+
+  val seed_key : string
+end
+
 module Csrf : sig
   (** The body field the token posts as ([_csrf_token], Paw.Csrf's default). *)
   val field_name : string

@@ -741,6 +741,7 @@ end
 
 let csrf_field = Csrf.field
 
+
 let%test "csrf_field: empty without a provider; with one, the token rides the field AND the render's seed" =
   let empty = to_html (csrf_field ()) = "" in
   Data.clear_seed ();
@@ -990,6 +991,38 @@ let query name = List.assoc_opt name (query_params ())
 let pathname () =
   let r = Router.current () in
   Router.absolutize (Router.base r) (Router.current_path r)
+
+(* the flash: the one-line message a redirect carried to the page it lands on ("Saved"). Rails' rule —
+   it is for exactly the next page, whichever renders it: the server takes it out of the session on
+   first read (and seeds it for the browser); the browser shows it until the first navigation away. *)
+module Flash = struct
+  let seed_key = "__fur_flash"
+  let provider : (unit -> string option) ref = ref (fun () -> None)
+  let set_provider f = provider := f
+  let kept : (string * string) option ref = ref None  (* browser: the message and the path it landed on *)
+  let taken = ref false
+
+  let current () =
+    if !is_browser then begin
+      if not !taken then (
+        taken := true;
+        match Data.take_seed seed_key with
+        | Some m -> kept := Some (m, Router.current_path (Router.current ()))
+        | None -> ());
+      match !kept with
+      | Some (m, at) -> if Router.current_path (Router.current ()) = at then Some m else (kept := None; None)
+      | None -> None
+    end
+    else
+      match Hashtbl.find_opt (Data.seed_table ()) seed_key with
+      | Some m -> Some m
+      | None -> (
+        match !provider () with
+        | Some m -> Data.put_seed seed_key m; Some m
+        | None -> None)
+end
+
+let flash = Flash.current
 
 (* ---- bare, ambient userland helpers (with -open Iso these need no prefix) ---- *)
 
@@ -2066,6 +2099,17 @@ let%test "numbers render as markup writes them: in text and in an SVG attribute"
   let t = function Text s -> s | _ -> "?" in
   t (node 3.) = "3" && t (node 2.5) = "2.5" && t (node 7) = "7" && t (node (-0.125)) = "-0.125"
   && num 12 = "12" && num 0.5 = "0.5" && num 40. = "40" && num "50%" = "50%" && num (1. /. 3.) = "0.333333333333"
+
+let%test "flash: the server takes it once per render (seeding it), and a render without one shows none" =
+  Data.clear_seed ();
+  let pending = ref (Some "Saved") in
+  Flash.set_provider (fun () -> let m = !pending in pending := None; m);
+  let first = flash () and again = flash () in
+  let seeded = Hashtbl.find_opt (Data.seed_table ()) Flash.seed_key = Some "Saved" in
+  Data.clear_seed ();
+  let next_page = flash () in
+  Flash.set_provider (fun () -> None);
+  first = Some "Saved" && again = Some "Saved" && seeded && next_page = None
 
 let%test "pathname: the current path, absolute, without its query" =
   let r = Router.make ~base:"/p" () in

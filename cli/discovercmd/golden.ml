@@ -237,7 +237,8 @@ let answers =
     ("change a user's password", [ "change_password"; "set_password" ]);
     ("log in with google", [ "Oidc.google"; "OAuth" ]);
     ("upload an image and resize it", [ "fennec image"; "Paw.file" ]);
-    ("show a flash message after a redirect", [ "Handler.redirect"; "Form.redirect" ]);
+    ("show a flash message after a redirect", [ "Fur.flash"; "Handler.redirect"; "Form.redirect" ]);
+    ("redirect with a flash message", [ "Form.redirect"; "Handler.redirect" ]);
     ("define a typed form", [ "Fur.Form"; "[@@deriving model]" ]);
     ("run a function on the server only", [ "Server_only"; "server" ]);
     ("hydrate a component in the browser", [ "Fur.Island" ]);
@@ -286,6 +287,7 @@ let answers =
     ("draw an svg chart in a component", [ "Fur.num" ]);
     ("per-request singleton state for a library", [ "Per_render" ]);
     ("paginate a query with skip and limit", [ "Pulse.find" ]);
+    ("a form that only uploads a file", [ "Form.read"; "Fennec.Fur.Form" ]);
   ]
 
 let check_answers snapshot =
