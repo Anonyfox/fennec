@@ -92,4 +92,20 @@ let () =
           S.run_due ~now:(day 2 +. 28800.)));
   check "run_due runs a due job once per slot, at its tick's time" (!seen = [ day 2 +. 25200. ]);
 
+  (* as_of: a block replayed at a moment sees it — nested, restored after, and (under Eio) per fiber: a
+     pinned fiber that yields never lends its time to a sibling served meanwhile *)
+  check "as_of pins now for its block (plain)" (S.as_of (day 3) S.now = day 3);
+  check "as_of nests and restores" (S.as_of (day 3) (fun () -> (S.as_of (day 4) S.now, S.now ())) = (day 4, day 3));
+  check "after as_of, now is the wall clock again" (abs_float (S.now () -. Unix.gettimeofday ()) < 5.);
+  let sibling = ref 0. and inner = ref 0. in
+  Eio_main.run (fun _env ->
+      Eio.Fiber.both
+        (fun () -> S.as_of (day 5) (fun () -> Eio.Fiber.yield (); Eio.Fiber.yield (); inner := S.now ()))
+        (fun () -> Eio.Fiber.yield (); sibling := S.now ()));
+  check "a pinned fiber's time stays its own across yields" (!inner = day 5);
+  check "a sibling fiber meanwhile sees the wall clock" (abs_float (!sibling -. Unix.gettimeofday ()) < 5.);
+  let forked = ref 0. in
+  Eio_main.run (fun _env -> S.as_of (day 6) (fun () -> Eio.Fiber.both (fun () -> forked := S.now ()) ignore));
+  check "a fiber forked inside as_of inherits the moment" (!forked = day 6);
+
   Printf.printf "all schedule tests passed\n%!"

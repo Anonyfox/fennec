@@ -27,9 +27,16 @@ val run_due : now:float -> unit
     layer, then [run_due ~now:(day 30)] — no fiber, no sleeping. *)
 
 val now : unit -> float
-(** The current time AS THE JOB SEES IT: inside a job, the time of the tick that started it (so a
-    test-driven {!run_due} [~now] freezes the clock for the job's own comparisons too); anywhere else,
-    the wall clock. Write a job's time comparisons against this, never [Unix.gettimeofday]. *)
+(** The current time AS THE CODE RUNNING SEES IT: inside a job, the time of the tick that started it (so
+    a test-driven {!run_due} [~now] freezes the clock for the job's own comparisons too); inside {!as_of},
+    that moment; anywhere else, the wall clock. Stamp records and compare times with this, never
+    [Unix.gettimeofday] — then a job, a replay and a test all agree on when things happened. *)
+
+val as_of : float -> (unit -> 'a) -> 'a
+(** [as_of t f] runs [f] as of the moment [t]: everything inside that asks {!now} — the workflows it
+    calls, the reactions they trigger, the timestamps they write — sees [t]. Write a believable history
+    (a demo seed whose notes are spread over the past weeks), backfill, or set a test's scene at a given
+    day. Per fiber: nothing served meanwhile sees the pinned time. *)
 
 (** The outcome of one claim attempt — the at-most-once primitive, exposed with {!claim_in} so tests
     exercise the protocol directly. *)

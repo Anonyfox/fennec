@@ -144,6 +144,12 @@ module Schedule : sig
       and a test that drives {!run_due} freezes time for the job too. *)
   val now : unit -> float
 
+  (** [as_of t f] runs [f] as of the moment [t]: everything inside that asks {!now} — the workflows it
+      calls, the reactions they trigger, the timestamps they write — sees [t]. A believable demo history
+      (notes spread over the past weeks), a backfill, a test's scene set on a given day. Per fiber:
+      nothing served meanwhile sees the pinned time. *)
+  val as_of : float -> (unit -> 'a) -> 'a
+
   (** Test a cron job at a given time: [run_due ~now] runs every job due at [now] once, exactly as the
       server would at that instant (at-most-once claims included) — deterministic, time is an argument:
       {[ Pulse.Schedule.run_due ~now:(day 0 +. 7. *. 3600.)   (* the 07:00 digest fires *) ]} *)

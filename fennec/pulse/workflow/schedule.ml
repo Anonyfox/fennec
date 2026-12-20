@@ -135,17 +135,26 @@ let prune coll ~now =
   try ignore (D.remove coll (B.doc [ ("at", B.doc [ ("$lt", B.int (int_of_float (now -. retain_seconds))) ]) ]))
   with _ -> ()
 
-(* the time of the tick a job is running for — the job's "now". A job that compares against it (expire
-   what is older than 30 days, mail what is new since the last run) is exact for its slot and
-   deterministic under a test-driven [tick ~now]. Domain-local: a tick runs its jobs on its own domain. *)
-let tick_now : float option Domain.DLS.key = Domain.DLS.new_key (fun () -> None)
+(* the pinned "now" — the time of the tick a job is running for, or the moment {!as_of} replays. A job
+   that compares against it (expire what is older than 30 days, mail what is new since the last run) is
+   exact for its slot and deterministic under a test-driven [tick ~now]. FIBER-local (inherited by the
+   fibers it forks): a job that yields on IO never lends its frozen time to a request served meanwhile on
+   the same domain. Outside a scheduler (a plain unit test), a plain ref. *)
+let pinned_key : float Eio.Fiber.key = Eio.Fiber.create_key ()
+let pinned_fallback : float option ref = ref None
 
-let now () = match Domain.DLS.get tick_now with Some t -> t | None -> Unix.gettimeofday ()
+let pinned () = match (try Eio.Fiber.get pinned_key with Stdlib.Effect.Unhandled _ -> None) with Some _ as t -> t | None -> !pinned_fallback
 
-let run_at now body =
-  let prev = Domain.DLS.get tick_now in
-  Domain.DLS.set tick_now (Some now);
-  Fun.protect ~finally:(fun () -> Domain.DLS.set tick_now prev) body
+let now () = match pinned () with Some t -> t | None -> Unix.gettimeofday ()
+
+let as_of t body =
+  match (try `Eio (ignore (Eio.Fiber.get pinned_key : float option)) with Stdlib.Effect.Unhandled _ -> `Plain) with
+  | `Eio () -> Eio.Fiber.with_binding pinned_key t body
+  | `Plain ->
+    let prev = !pinned_fallback in
+    pinned_fallback := Some t;
+    Fun.protect ~finally:(fun () -> pinned_fallback := prev) body
+
 
 (* a single due-check pass at [now] over [coll] — the scheduler loop body, factored out so tests can
    drive it deterministically. A claimed job runs in its own transaction, isolated. *)
@@ -160,7 +169,7 @@ let tick coll ~now =
             match claim_in coll ~job:job.jname ~slot:s ~at:(int_of_float now) with
             | Claimed ->
                 job.last_slot <- Some s;
-                (try run_at now (fun () -> Fennec_mongo_dynamic.Tx.run job.body)
+                (try as_of now (fun () -> Fennec_mongo_dynamic.Tx.run job.body)
                  with e -> Printf.eprintf "fennec: scheduled job %s raised: %s\n%!" job.jname (Printexc.to_string e))
             | Taken -> job.last_slot <- Some s (* another replica owns this slot *)
             | Failed -> () (* transient — retry next tick *)))
