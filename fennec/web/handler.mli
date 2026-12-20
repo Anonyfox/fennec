@@ -24,7 +24,9 @@ val default_template : Fur.Doc.ctx -> Fur.vnode
 val scope : Conn.t -> (unit -> 'a) -> 'a
 
 (** Render a component tree to a full HTML response, STATIC (no JS/hydration). [~head] appends to the
-    resolved Head metadata; [~styles] inlines scoped CSS; [~template] overrides the document shell. *)
+    resolved Head metadata; [~styles] inlines scoped CSS; [~template] overrides the document shell.
+    Inside {!scope}, a view that called [Fur.not_found ()] (its record isn't there) answers 404, like a
+    routed page; an explicit [~status] wins. *)
 val html :
   ?status:int -> ?styles:string -> ?head:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> Conn.t -> Fur.vnode -> Conn.t
 

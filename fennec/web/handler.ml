@@ -30,17 +30,29 @@ let default_template (ctx : Fur.Doc.ctx) : Fur.vnode =
    with the request's URL state as ambient — the SAME a page reads during SSR: [Fur.query]
    / [Fur.query_params] see this request's query, [Fur.param] its path params, [Fur.Router.current_path]
    its path. A route-less router (a handler is not a routed app), activated per render (fiber-local). *)
+(* the router [scope] made for this render — [html] reads its not-found mark, and only ever this one *)
+let scoped_router : Fur.Router.t Fur.Per_render.key = Fur.Per_render.key ()
+
 let scope (conn : Conn.t) (f : unit -> 'a) : 'a =
   Fur.Data.with_context @@ fun () ->
   let router = Fur.Router.make () in
+  Fur.Per_render.set scoped_router router;
   let q = Conn.query_string conn in
   Fur.Router.set_path router (if q = "" then Conn.path conn else Conn.path conn ^ "?" ^ q);
   Fur.Router.set_params router (Conn.path_params conn);
   Fur.Router.activate router;
   f ()
 
-let html ?(status = 200) ?(styles = "") ?(head = "") ?(template = default_template) (conn : Conn.t) (view : Fur.vnode) : Conn.t =
+let html ?status ?(styles = "") ?(head = "") ?(template = default_template) (conn : Conn.t) (view : Fur.vnode) : Conn.t =
   let body = Fur.to_html view in
+  (* a view that found no record ([Fur.not_found ()] — /import/<a batch that isn't there>) is a real 404,
+     as a routed page is; an explicit [~status] wins *)
+  let status =
+    match status with
+    | Some s -> s
+    | None -> (
+      match Fur.Per_render.get scoped_router with Some r when Fur.Router.rendered_not_found r -> 404 | _ -> 200)
+  in
   let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = ""; islands = Fur.Island.used () } in
   Conn.html ~status conn (Fur.document (template ctx))
 
@@ -104,6 +116,16 @@ let%test "a handler's view reads the request's query and path params, like a pag
   in
   html c view in
   contains out "<p>employer|acme|/join/acme</p>"
+
+let%test "a view that found no record answers 404 — only inside its own scope, and ~status wins" =
+  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/import/nope" ()) in
+  let status_of conn = match Conn.resp conn with Some r -> r.H.status | None -> 0 in
+  let missing () = Fur.not_found (); Fur.text "Not found" in
+  let a = status_of (scope c (fun () -> html c (missing ()))) in
+  let b = status_of (scope c (fun () -> html c (Fur.text "here"))) in
+  let d = status_of (scope c (fun () -> html ~status:410 c (missing ()))) in
+  let e = status_of (html c (Fur.text "outside any scope")) in
+  a = 404 && b = 200 && d = 410 && e = 200
 
 let%test "method_field emits the override input; csrf_field is empty without the paw" =
   contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}
