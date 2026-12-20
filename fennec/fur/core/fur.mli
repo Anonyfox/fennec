@@ -203,9 +203,9 @@ val on_mount : (unit -> unit) -> unit
     structural teardown for subscriptions registered via {!on_mount} or {!watch}. *)
 val on_cleanup : (unit -> unit) -> unit
 
-(** [every secs f] — run [f] every [secs] seconds for as long as the enclosing component is mounted
-    (Meteor's [Meteor.setInterval], torn down on unmount). Call it in a component's setup. Browser-only:
-    SSR never ticks. A heartbeat, a clock, a poll of something that can't push. *)
+(** [every secs f] — run code periodically on the client: [f] every [secs] seconds for as long as the
+    enclosing component is mounted (Meteor's [Meteor.setInterval], torn down on unmount). Call it in a
+    component's setup. Browser-only: SSR never ticks. A heartbeat, a clock, a poll of something that can't push. *)
 val every : float -> (unit -> unit) -> unit
 
 (** Flush all pending {!on_mount} callbacks — called by the reconciler after a batch of DOM

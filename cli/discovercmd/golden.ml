@@ -257,6 +257,8 @@ let answers =
     ("serve a stored file for download", [ "Paw.download"; "Conn.download" ]);
     ("restrict a route to a role", [ "require_role" ]);
     ("add a sitemap for search engines", [ "Sitemap" ]);
+    ("declare an RBAC policy", [ "Roles.policy"; "rbac" ]);
+    ("optimistic method with client simulation", [ "let%optimistic" ]);
     ("upload a file in a browser test", [ "upload" ]);
     ("test a cron job at a given time", [ "run_due"; "Schedule.now" ]);
     ("store a file from inside a workflow", [ "Files.declare"; "Pulse.Files" ]);

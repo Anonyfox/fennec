@@ -606,12 +606,41 @@ let item_preference (i : public_item) =
   in
   kind + documented + facade
 
+(* a facade's documented alias of a module ([(** … *) module Audit = Accounts_audit]) — the line written
+   for the PUBLIC path *)
+let documented_alias (i : public_item) =
+  i.kind = Module && i.signature = Some "module" && (match i.doc with Some d -> String.trim d <> "" | None -> false)
+
 let dedupe_public_items items =
   items
   |> List.sort (fun (a : public_item) (b : public_item) ->
          let by_id = compare a.id b.id in
          if by_id <> 0 then by_id else compare (item_preference b) (item_preference a))
-  |> List.sort_uniq (fun (a : public_item) (b : public_item) -> compare a.id b.id)
+  |> (* one id, one item: the preferred one — but a module re-rooted under the facade that aliases it is
+        the same module twice, and the facade's own doc line says what it is FOR userland; the file's
+        header describes it from inside ("this module defines the shared vocabulary…") *)
+  let rec merge = function
+    | (a : public_item) :: (b : public_item) :: rest when a.id = b.id ->
+      let kept =
+        match (documented_alias a, documented_alias b) with
+        | false, true -> { a with doc = b.doc }
+        | true, false -> { b with doc = a.doc }
+        | _ -> a
+      in
+      merge (kept :: rest)
+    | a :: rest -> a :: merge rest
+    | [] -> []
+  in
+  merge
+
+let%test "a facade's alias doc names the re-rooted module it re-exports" =
+  let item signature doc =
+    { id = "api:Fennec.Accounts.Audit"; package = "fennec"; library = "l"; path = "Fennec.Accounts.Audit"; kind = Module;
+      signature = Some signature; doc = Some doc; source = Source_ref.make ~path:"x.mli" ~line:1 () }
+  in
+  match dedupe_public_items [ item "module" "Who changed what."; item "module : sig ..." "This module defines events." ] with
+  | [ i ] -> i.doc = Some "Who changed what." && i.signature = Some "module : sig ..."
+  | _ -> false
 
 let parent_paths path =
   match String.split_on_char '.' path with
@@ -697,7 +726,7 @@ let%test "an alias takes its target's signature and doc" =
   | a :: _ -> a.signature = Some "val cookie : t -> string -> string option" && a.doc = Some "Read a request cookie."
   | [] -> false
 
-let reroot_aliased (inputs : interface_input list) =
+let reroot_aliased_once (inputs : interface_input list) =
   let aliases =
     List.concat_map
       (fun (i : interface_input) ->
@@ -707,7 +736,11 @@ let reroot_aliased (inputs : interface_input list) =
           | Some text ->
             List.filter_map
               (fun (a, b) ->
-                let target (j : interface_input) = j.library <> i.library && (j.root = b || starts_with j.root (b ^ ".")) in
+                (* another library of the SAME package: a facade re-exporting another package's module
+                   ([module Bson = Bson] in accounts.mli) doesn't own it — it keeps its package's home *)
+                let target (j : interface_input) =
+                  j.library <> i.library && j.package = i.package && (j.root = b || starts_with j.root (b ^ "."))
+                in
                 if List.exists target inputs then Some (b, i.root ^ "." ^ a) else None)
               (Doc_extract.module_aliases text)
           | None -> [])
@@ -715,10 +748,24 @@ let reroot_aliased (inputs : interface_input list) =
   in
   List.map
     (fun (i : interface_input) ->
-      match List.find_opt (fun (b, _) -> i.root = b || starts_with i.root (b ^ ".")) aliases with
+      (* an input already under a public entry point ([Paw.…]) keeps its home: a facade that aliases it
+         ([module Paw = Paw] inside accounts.mli) re-exports it, it doesn't move it *)
+      match if is_entry_point (i.root ^ ".") then None else List.find_opt (fun (b, _) -> i.root = b || starts_with i.root (b ^ ".")) aliases with
       | Some (b, facade) -> { i with root = facade ^ String.sub i.root (String.length b) (String.length i.root - String.length b) }
       | None -> i)
     inputs
+
+(* to a fixpoint: a facade re-rooted under another ([Fennec.Accounts = Fennec_accounts]) is an entry
+   point in its own right, and its own aliases ([Roles = Accounts_roles]) re-root the next level down —
+   so [Fennec.Accounts.Roles.policy], never the internal [Accounts_roles.policy]. Bounded: a cycle of
+   aliases cannot spin. *)
+let reroot_aliased inputs =
+  let rec go n inputs =
+    let next = reroot_aliased_once inputs in
+    if n = 0 || List.for_all2 (fun (a : interface_input) (b : interface_input) -> a.root = b.root) inputs next then next
+    else go (n - 1) next
+  in
+  go 8 inputs
 
 (* The example apps are read from the SOURCE tree (dune's [DUNE_SOURCEROOT]), not the build tree: their
    build dirs hold generated modules ([wiring.ml], [routes.ml], the [_client] mirrors) whose rules run the

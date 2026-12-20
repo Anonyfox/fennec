@@ -794,11 +794,11 @@ let method_args_ctor ~loc (codecs : expression list) : expression =
         "fennec: a method takes at most 3 arguments; group extra ones into a [@@deriving model] record"
 
 (** [let%optimistic add_task title = Task.create { Task.id = ""; title; body = "" }] is a method's
-    optimistic update (latency compensation, Meteor's client stub): the browser applies this guess to its
-    reactive store instantly, before the server answers — the UI updates without waiting, and rolls back
-    if the server rejects the call. Written next to the method in web/methods/<name>.mlx; never runs on
-    the server. It only predicts a call's effect: to call a method from the client, use {!Pulse.call}
-    instead. *)
+    optimistic update (latency compensation, Meteor's client stub / method
+    simulation): the browser applies this guess to its reactive store instantly, before the server
+    answers — the UI updates without waiting, and rolls back if the server rejects the call. Written next
+    to the method in web/methods/<name>.mlx; never runs on the server. It only predicts a call's effect: to
+    call a method from the client, use {!Pulse.call} instead. *)
 
 (** [let%authorize echo message = if Pulse.user_id () = None then Pulse.forbidden ()] is a method's
     authorization guard: restrict who may call a method — only signed-in users, admins, the owner. It

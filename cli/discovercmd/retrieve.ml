@@ -539,6 +539,15 @@ let rrf ?(k = 60.0) rank = 1.0 /. (k +. float_of_int rank)
 let advises terms (source : public_item) (target : public_item) sentence =
   source.id <> target.id && (coverage terms (words sentence) sentence >= 0.34 || token_hits terms sentence >= 2)
 
+(* a "use Y instead" turns a task away from its item only where it speaks to the task at least as fully
+   as the item's own words do: [let%optimistic]'s "to call a method from the client, use Pulse.call
+   instead" sends "call a method from the client" on, but not "optimistic method with client simulation"
+   — a task its own doc says whole *)
+let redirects_task terms (source : public_item) target sentence =
+  advises terms source target sentence
+  && redirecting sentence
+  && token_hits terms sentence >= token_hits terms (source.path ^ " " ^ own_doc source)
+
 let apis snapshot terms =
   let rt = runtime snapshot in
   let direct = direct_api_channel rt terms in
@@ -567,7 +576,7 @@ let apis snapshot terms =
         let leaf_boost = if leaf_match terms target.path then 10.0 else 0.0 in
         let boost = (sentence_cov *. 180.0) +. float_of_int (target_hits * 16) +. (leaf_boost *. 2.0) in
         Hashtbl.replace by_api target.id (target, old_score +. boost, max old_cov sentence_cov);
-        if redirecting sentence then (
+        if redirects_task terms source target sentence then (
           let penalty = Option.value (Hashtbl.find_opt advisory_penalty source.id) ~default:1.0 in
           Hashtbl.replace advisory_penalty source.id (min penalty 0.30))))
     advisory;
@@ -630,7 +639,7 @@ let redirects snapshot terms =
   let rt = runtime snapshot in
   List.filter_map
     (fun ((source : public_item), (target : public_item), sentence) ->
-      if advises terms source target sentence && redirecting sentence then Some (source.id, target.id) else None)
+      if redirects_task terms source target sentence then Some (source.id, target.id) else None)
     rt.advisory
 
 let evidence snapshot terms api_results =

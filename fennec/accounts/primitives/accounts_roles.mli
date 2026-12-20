@@ -65,8 +65,10 @@ val role : Role.t -> Permission.t list -> definition
 (** Immutable authorization policy. Missing roles and permissions deny by default. *)
 type policy
 
-(** Build a policy from role definitions. Later definitions for the same role replace earlier ones,
-    which keeps generated/userland assembly deterministic. *)
+(** Declare an RBAC policy: the app's roles and the permissions each grants, once, in code —
+    [policy [ role admin [ manage ]; role member [ read; write ] ]], handed to the accounts config
+    ([rbac = Some policy]) so every guard and [can] check reads it. Later definitions for the same role
+    replace earlier ones, which keeps generated/userland assembly deterministic. *)
 val policy : definition list -> policy
 
 (** An empty policy grants no permissions. *)
