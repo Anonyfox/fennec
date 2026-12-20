@@ -449,7 +449,6 @@ let%test "enum: inside a record, the field path and the derived equal/compare wo
    | _ -> false)
   && Sift.equal status_c Open Open && not (Sift.equal status_c Open Closed)
 
-let () = exit (Fennec_hunt_unit.run ())
 
 (* [size] counts a Binary's bytes arithmetically from its base64 (no decode): it must agree with the
    real wire encoder for every padding case (0, 1, 2 '=') and lengths across the 3-byte boundary *)
@@ -459,4 +458,20 @@ let%test "size of a binary matches the wire encoding for every base64 padding" =
       let b = Bson.Binary { subtype = "00"; base64 = Base64.encode_string raw } in
       (* a one-field document: 4 (length) + 1 (type) + 2 ("v\000") + the value + 1 (terminator) *)
       Sift.size Sift.bson b + 8 = String.length (Mongo_wire.Bson_wire.encode_doc [ ("v", b) ]))
-    [ ""; "a"; "ab"; "abc"; "abcd"; "abcde"; String.make 1000 '\x00'; String.init 257 Char.chr ]
+    [ ""; "a"; "ab"; "abc"; "abcd"; "abcde"; String.make 1000 '\x00'; String.init 257 (fun i -> Char.chr (i land 255)) ]
+
+let%test "lengths count characters, not bytes: the form, the server and $jsonSchema agree" =
+  let c = Sift.(min_len 2 (max_len 4 string)) in
+  ok (Sift.decode c (B.str "Über")) (* 4 characters, 5 bytes *)
+  && ok (Sift.decode c (B.str "ñö"))
+  && err (Sift.decode c (B.str "Übers"))
+  && err (Sift.decode c (B.str "ü"))
+  && ok (Sift.decode Sift.(max_len 1 string) (B.str "🦊")) (* one code point, four bytes *)
+
+let%test "every refinement says it in the app's words when given ?msg" =
+  let said c v m = match Sift.decode c v with Error [ e ] -> e.Sift.msg = m | _ -> false in
+  said Sift.(multiple_of ~msg:"Whole cents only" 0.01 float) (B.float 0.005) "Whole cents only"
+  && said Sift.(unique_items ~msg:"Each tag once" (list string)) (B.Array [ B.str "a"; B.str "a" ]) "Each tag once"
+  && said Sift.(max_len ~msg:"Keep it short" 2 string) (B.str "abc") "Keep it short"
+
+let () = exit (Fennec_hunt_unit.run ())

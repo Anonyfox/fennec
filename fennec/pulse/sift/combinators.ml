@@ -41,8 +41,16 @@ let refine p msg hint c = of_shape (TCheck (p, msg, hint, c.shape))
    place of the default *)
 let said msg default = match msg with Some m -> m | None -> default
 
-let min_len ?msg n c = refine (fun s -> String.length s >= n) (said msg (Printf.sprintf "must be at least %d characters" n)) (H_min_len n) c
-let max_len ?msg n c = refine (fun s -> String.length s <= n) (said msg (Printf.sprintf "must be at most %d characters" n)) (H_max_len n) c
+(* a string's length in CHARACTERS (Unicode code points: every UTF-8 byte but a continuation byte) — what
+   the hint means to mongod's $jsonSchema minLength/maxLength and what a person counts, so "Über" is 4,
+   not 5, and a form, the server and the database agree on the limit *)
+let chars s =
+  let n = ref 0 in
+  String.iter (fun ch -> if Char.code ch land 0xC0 <> 0x80 then incr n) s;
+  !n
+
+let min_len ?msg n c = refine (fun s -> chars s >= n) (said msg (Printf.sprintf "must be at least %d characters" n)) (H_min_len n) c
+let max_len ?msg n c = refine (fun s -> chars s <= n) (said msg (Printf.sprintf "must be at most %d characters" n)) (H_max_len n) c
 let non_empty ?msg c = refine (fun s -> String.length s > 0) (said msg "must not be empty") (H_min_len 1) c
 let one_of ?msg vs c = refine (fun s -> List.mem s vs) (said msg ("must be one of: " ^ String.concat ", " vs)) (H_enum vs) c
 
@@ -129,13 +137,13 @@ let max_f ?msg x c = refine (fun v -> v <= x) (said msg (Printf.sprintf "must be
 let positive ?msg c = refine (fun v -> v > 0.0) (said msg "must be positive") (H_min epsilon_float) c
 let positive_i ?msg c = refine (fun v -> v > 0) (said msg "must be positive") (H_min 1.0) c
 let non_negative ?msg c = refine (fun v -> v >= 0.0) (said msg "must not be negative") (H_min 0.0) c
-let multiple_of n c =
-  refine (fun v -> Float.is_integer (v /. n)) (Printf.sprintf "must be a multiple of %g" n) (H_multiple_of n) c
+let multiple_of ?msg n c =
+  refine (fun v -> Float.is_integer (v /. n)) (said msg (Printf.sprintf "must be a multiple of %g" n)) (H_multiple_of n) c
 
 let min_items ?msg n c = refine (fun l -> List.length l >= n) (said msg (Printf.sprintf "must have at least %d items" n)) (H_min_items n) c
 let max_items ?msg n c = refine (fun l -> List.length l <= n) (said msg (Printf.sprintf "must have at most %d items" n)) (H_max_items n) c
-let unique_items c =
-  refine (fun l -> List.length (List.sort_uniq compare l) = List.length l) "duplicate items" H_unique_items c
+let unique_items ?msg c =
+  refine (fun l -> List.length (List.sort_uniq compare l) = List.length l) (said msg "duplicate items") H_unique_items c
 
 (* ---- records: the builder (the deriver's target) ------------------------------------ *)
 

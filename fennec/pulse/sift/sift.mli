@@ -220,16 +220,23 @@ val fix : ('a t -> 'a t) -> 'a t
     record the attribute carries it: [[@non_empty "Give the pack a name"]],
     [[@max_len (120, "Keep it under 120 characters")]], [[@one_of (["a"; "b"], "Pick a or b")]]. *)
 
+(** [check ?msg ok c] — an arbitrary rule: a value [ok] rejects is a violation (["invalid value"], or [msg]). App-side only (no schema hint). *)
 val check : ?msg:string -> ('a -> bool) -> 'a t -> 'a t
 
+(** [min_len n] — a string of at least [n] characters. Characters are Unicode code points ("Über" is 4), as mongod's [$jsonSchema] counts them. *)
 val min_len : ?msg:string -> int -> string t -> string t
+
+(** [max_len n] — a string of at most [n] characters (code points, like {!min_len}). *)
 val max_len : ?msg:string -> int -> string t -> string t
+
+(** [non_empty] — a required string: [""] is a violation ([non_empty ~msg:"Give it a name" string]). *)
 val non_empty : ?msg:string -> string t -> string t
 
 val pattern : ?msg:string -> string -> string t -> string t
 (** A deliberately PORTABLE matcher — anchors, classes, [+ * ? .], literals — the common subset
     that means the same here, in the browser, and in mongod's $jsonSchema dialect. *)
 
+(** [one_of allowed] — the value must be one of [allowed] (["must be one of: …"], or [msg]). *)
 val one_of : ?msg:string -> string list -> string t -> string t
 
 (** A closed set of OCaml values — a variant of constant constructors — encoded as strings:
@@ -239,22 +246,46 @@ val one_of : ?msg:string -> string list -> string t -> string t
     value's name. It carries the [one_of] hint, so a [$jsonSchema] / form sees the same allowed set.
     [[@@deriving model]] on such a variant generates this (snake_case names, [[@name "x"]] to override). *)
 val enum : (string * 'a) list -> 'a t
+
+(** [email] — an email address: a local part, [@], a dotted domain ending in a 2+ letter TLD. *)
 val email : ?msg:string -> string t -> string t
+
+(** [url] — an absolute [http://] or [https://] URL without spaces. *)
 val url : ?msg:string -> string t -> string t
+
+(** [slug] — a URL slug: lowercase letters, digits and dashes. *)
 val slug : ?msg:string -> string t -> string t
+
+(** [trim] — normalizer: strip surrounding whitespace before checks, on decode and encode. *)
 val trim : string t -> string t
+
+(** [lowercase] — normalizer: lowercase the value before checks, on decode and encode. *)
 val lowercase : string t -> string t
+
+(** [min_i n] / [max_i n] — an int bound, inclusive. *)
 val min_i : ?msg:string -> int -> int t -> int t
 val max_i : ?msg:string -> int -> int t -> int t
+
+(** [positive_i] — an int greater than zero. *)
 val positive_i : ?msg:string -> int t -> int t
+
+(** [min_f x] / [max_f x] — a float bound, inclusive. *)
 val min_f : ?msg:string -> float -> float t -> float t
 val max_f : ?msg:string -> float -> float t -> float t
+
+(** [positive] — a float greater than zero; [non_negative] — zero or more. *)
 val positive : ?msg:string -> float t -> float t
 val non_negative : ?msg:string -> float t -> float t
-val multiple_of : float -> float t -> float t
+
+(** [multiple_of step] — a float that is a whole multiple of [step] (prices in cents: [multiple_of 0.01]). *)
+val multiple_of : ?msg:string -> float -> float t -> float t
+
+(** [min_items n] / [max_items n] — a list length bound, inclusive. *)
 val min_items : ?msg:string -> int -> 'a list t -> 'a list t
 val max_items : ?msg:string -> int -> 'a list t -> 'a list t
-val unique_items : 'a list t -> 'a list t
+
+(** [unique_items] — a list without duplicates. *)
+val unique_items : ?msg:string -> 'a list t -> 'a list t
 
 (** {1 Records — the builder (what the [@@fennec.collection] deriver targets)}
 
