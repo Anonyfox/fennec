@@ -648,6 +648,45 @@ module Data = struct
     "window.__FUR_DATA__={" ^ String.concat "," pairs ^ "}"
 end
 
+(* ---- CSRF, isomorphic: a form in ANY page — a static one, a handler, a hydrated SPA — carries the token
+   the same way. On the server the provider (installed by the framework over the request's Csrf paw)
+   mints the token and puts it in this render's data seed; the browser reads it back from the seed (and
+   keeps it: a later client-side render of the same form needs it again). Only a page that renders a
+   field mints one, so pages without forms never start a session. *)
+module Csrf = struct
+  let field_name = "_csrf_token"  (* Paw.Csrf's default body field *)
+  let seed_key = "__fur_csrf"
+  let provider : (unit -> string option) ref = ref (fun () -> None)
+  let set_provider f = provider := f
+  let kept : string option ref = ref None  (* browser only: the token the page was served with *)
+
+  let token () =
+    if !is_browser then (
+      (match Data.take_seed seed_key with Some t -> kept := Some t | None -> ());
+      !kept)
+    else
+      match !provider () with
+      | Some t -> Data.put_seed seed_key t; Some t
+      | None -> None
+
+  let field () =
+    match token () with
+    | Some t -> h "input" [ attr "type" "hidden"; attr "name" field_name; attr "value" t ] []
+    | None -> text ""
+end
+
+let csrf_field = Csrf.field
+
+let%test "csrf_field: empty without a provider; with one, the token rides the field AND the render's seed" =
+  let empty = to_html (csrf_field ()) = "" in
+  Data.clear_seed ();
+  Csrf.set_provider (fun () -> Some "tok-1");
+  let html = to_html (csrf_field ()) in
+  let seeded = Hashtbl.find_opt (Data.seed_table ()) Csrf.seed_key = Some "tok-1" in
+  Csrf.set_provider (fun () -> None);
+  Data.clear_seed ();
+  empty && html = {|<input type="hidden" name="_csrf_token" value="tok-1"/>|} && seeded
+
 (* ---- Matcher: pure path-pattern matching (reused verbatim from fennec) ----
    Stdlib only, identical on server + client. Patterns: "/", "/about",
    "/users/:id" (named param), "/files/*" (greedy tail). *)
@@ -764,8 +803,11 @@ module Router = struct
       | Some i, None | None, Some i -> String.sub href 0 i
       | None, None -> href
     in
-    let path = relativize t.base cut in
-    List.exists (fun r -> Matcher.match_one ~pattern:r.pattern path <> None) t.routes
+    let under =
+      t.base = "" || t.base = "/" || cut = t.base
+      || (String.length cut > String.length t.base && String.sub cut 0 (String.length t.base + 1) = t.base ^ "/")
+    in
+    under && List.exists (fun r -> Matcher.match_one ~pattern:r.pattern (relativize t.base cut) <> None) t.routes
 
   (* a query string → decoded pairs: [%XX] escapes and ['+'] as space (form-urlencoded), a bare key binds
      to [""]; a malformed escape passes through literally. Pure — the browser and the server decode alike. *)
@@ -849,7 +891,11 @@ module Router = struct
      the batched scheduler a bare [set] would defer the re-render to a microtask, leaving the new
      mounts unflushed. *)
   let sync_path abs = flush_sync (fun () -> set_path (current ()) abs); flush_mounts ()
-  let navigate abs = Platform.push_state abs; sync_path abs
+  (* in the browser, a path this app has no page for (a server form, another app, a real 404) is a full
+     page load — the same rule a clicked link follows *)
+  let navigate abs =
+    if !is_browser && not (handles (current ()) abs) then Platform.location_assign abs
+    else (Platform.push_state abs; sync_path abs)
 
   (* the routed outlet: a component that reactively renders the matched page,
      keyed by the relative path so a path change swaps the page instance *)
@@ -1603,7 +1649,10 @@ let%test "an app handles only its own routes: a server page on the same host is 
   Router.handles root "/p/sand" && Router.handles root "/p/sand/b/7?card=3#top" && Router.handles root "/docs/a/b"
   && (not (Router.handles root "/p/sand/settings")) && (not (Router.handles root "/logout"))
   && Router.handles shop "/shop" && Router.handles shop "/shop/products/7"
-  && not (Router.handles shop "/shop/cart")
+  && (not (Router.handles shop "/shop/cart"))
+  (* only paths under the app's base: "/new" is not the tool's "/:pack" *)
+  && (let tool = Router.make ~base:"/p" () |> Router.page "/:pack" dummy in
+      Router.handles tool "/p/sand" && (not (Router.handles tool "/new")) && not (Router.handles tool "/px/sand"))
 
 let%test_unit "ext raw" =
   Fennec_hunt_unit.check_eq "ext raw"

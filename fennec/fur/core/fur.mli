@@ -535,6 +535,36 @@ module Data : sig
   val to_script : unit -> string
 end
 
+(** {1 CSRF} *)
+
+(** The CSRF hidden field for a POST form, in any page — a static page, a form handler, or a live SPA:
+    [<form method="post" action="/logout">{Fur.csrf_field ()}<button>"Sign out"</button></form>].
+    The server renders the request's token (empty when the endpoint runs no [Paw.Csrf]); a hydrated
+    page re-renders it in the browser from the token it was served with, so a single-page app posts
+    plain forms (sign out, a settings page) like any server page. Only a page that renders the field
+    mints a token: pages without forms start no session. *)
+val csrf_field : unit -> vnode
+
+(** The CSRF seam behind {!csrf_field}. *)
+module Csrf : sig
+  (** The body field the token posts as ([_csrf_token], Paw.Csrf's default). *)
+  val field_name : string
+
+  (** The current token: the request's on the server, the served page's in the browser. *)
+  val token : unit -> string option
+
+  (** Framework seam: how the server reads the current request's token (installed by Fennec over the
+      Csrf paw; [None] without one). *)
+  val set_provider : (unit -> string option) -> unit
+
+  (** {!csrf_field}. *)
+  val field : unit -> vnode
+
+  (**/**)
+
+  val seed_key : string
+end
+
 (** {1 Routing} *)
 
 (** Pure route-pattern matching utilities (used internally by {!Router} and exposed for
@@ -640,7 +670,9 @@ module Router : sig
   (** [ext fmt ...] — build a raw URL (external or absolute) without the router's base. *)
   val ext : ('a, unit, string) format -> 'a
 
-  (** Programmatic navigation: push to the browser history and re-render. *)
+  (** Programmatic navigation: push to the browser history and re-render — or, for a path this app has
+      no page for (a server form page, another app, a real 404), a full page load, the same rule a
+      clicked link follows. *)
   val navigate : string -> unit
 
   (** [sync_path path] — record a path change that already happened (e.g. after
@@ -695,7 +727,8 @@ val query : string -> string option
 (** Every search param of the current URL, decoded, in order (reactive, isomorphic — see {!query}). *)
 val query_params : unit -> (string * string) list
 
-(** Programmatic navigation using the active router. *)
+(** Go to a path from code, like a clicked link: [navigate ("/p/" ^ id)]. A page of this app renders in
+    place; any other path on the host (a server form page, another app) is a full page load. *)
 val navigate : string -> unit
 
 (** [sync_path path] — record a path change without a navigate side-effect. *)

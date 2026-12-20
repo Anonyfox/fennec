@@ -39,6 +39,9 @@ val event_drag_set : string -> unit
 (** The [text/plain] string on the drop event's [dataTransfer] ([""] when none). *)
 val event_drag_get : unit -> string
 
+(** A full page load of [url] ([window.location.assign]); no-op off the browser. *)
+val location_assign : string -> unit
+
 (** {1 localStorage} *)
 
 (** Read a value from [localStorage]; [None] when absent or in SSR. *)

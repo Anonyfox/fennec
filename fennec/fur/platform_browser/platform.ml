@@ -29,6 +29,9 @@ let event_drag_get () =
   | Some dt -> (try Js.to_string (Js.Unsafe.meth_call dt "getData" [| Js.Unsafe.inject (Js.string "text/plain") |]) with _ -> "")
   | None -> ""
 
+let location_assign url =
+  ignore (Js.Unsafe.meth_call (Js.Unsafe.get Dom_html.window (Js.string "location")) "assign" [| Js.Unsafe.inject (Js.string url) |])
+
 let local_get k =
   Js.Optdef.case (Dom_html.window##.localStorage) (fun () -> None)
     (fun s -> Js.Opt.case (s##getItem (Js.string k)) (fun () -> None) (fun v -> Some (Js.to_string v)))

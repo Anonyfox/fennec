@@ -7,6 +7,7 @@ let event_number _ = 0.
 let event_prevent_default () = ()
 let event_drag_set _ = ()
 let event_drag_get () = ""
+let location_assign _ = ()
 let scroll_to _ _ = ()
 let local_get _ = None
 let local_set _ _ = ()

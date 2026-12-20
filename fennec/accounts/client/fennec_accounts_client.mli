@@ -127,7 +127,11 @@ val create_user :
   unit ->
   (login_result, error) result option Fur.signal
 
-(** Clear the server-side DDP user binding and local resume token. *)
+(** Sign out of the socket: clear the server-side DDP user binding and the local resume token — the
+    whole sign-out for an app that signs in over the socket ({!login_with_password}). An app whose
+    sign-in is a server form holds a session COOKIE, which this call cannot clear: sign out there with a
+    plain POST to the logout route ([Accounts.logout_paw]) —
+    [<form method="post" action="/logout">{Fur.csrf_field ()}<button>"Sign out"</button></form>]. *)
 val logout : t -> (unit, error) result option Fur.signal
 
 (** Bump [auth_epoch] for other clients and install the replacement token on this client. *)

@@ -34,6 +34,10 @@ module Fur = struct
   module Respond = Fennec_web.Respond (* JSON output building blocks (hand-built APIs) *)
 end
 
+(* Fur.csrf_field reads the token of the request being rendered — through the Csrf paw when the
+   endpoint runs one (None otherwise: the field renders empty). *)
+let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf.token_opt)
+
 type request_error = Paw.Server.request_error =
   | Handler_exception of exn * Http.request
   | Handler_timeout of Http.request
