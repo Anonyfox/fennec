@@ -147,9 +147,10 @@ let field_handle ~loc segs =
   chain (Lident "Fields") segs
 
 (** [Order.where [%q status = Paid && total >= 100]] is a typed query: filter and find documents by
-    field with = <> < <= > >= combined by && and ||, checked against the record's fields at compile
-    time (a typo is a type error, not an empty result). For [where], [find_one], [count], [find] and a
-    publication's [~where]; in/has/regex use [Filter] directly. *)
+    field — checked against the record's fields at compile time (a typo is a type error, not an empty
+    result). For [where], [find_one], [count], [find] and a publication's [~where]. The grammar:
+    [f = v] / [<>] / [<] / [<=] / [>] / [>=]; [List.mem f vs] (f is one of vs); [has f v] (an array field
+    holds v); [f =~ "re"] (a string field matches); [not q]; [q && q]; [q || q]; [true]. *)
 let q_expander =
   Extension.declare "q" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
@@ -167,9 +168,17 @@ let q_expander =
             [%expr Filter.any [ [%e q_of l]; [%e q_of r] ]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident op; _ }; _ }, [ (_, l); (_, r) ]) when cmp op <> None ->
             [%expr [%e Option.get (cmp op)] [%e fld l] [%e r]]
+        | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Ldot (Lident "List", "mem"); _ }; _ }, [ (_, f); (_, vs) ]) ->
+            [%expr Filter.in_ [%e fld f] [%e vs]]
+        | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "has"; _ }; _ }, [ (_, f); (_, v) ]) ->
+            [%expr Filter.has [%e fld f] [%e v]]
+        | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "=~"; _ }; _ }, [ (_, f); (_, re) ]) ->
+            [%expr Filter.regex [%e fld f] [%e re]]
+        | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "not"; _ }; _ }, [ (_, inner) ]) ->
+            [%expr Filter.not_ [%e q_of inner]]
         | _ ->
             Location.raise_errorf ~loc:e.pexp_loc
-              "%%q: use comparisons (= <> < <= > >=) and && / ||; for in/has/regex use Filter directly"
+              "%%q: use f = v (<> < <= > >=), List.mem f vs, has f v, f =~ \"re\", not q, q && q, q || q"
       in
       [%expr [ [%e q_of e] ]])
 

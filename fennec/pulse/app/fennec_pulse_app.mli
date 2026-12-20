@@ -163,8 +163,8 @@ val all : 'a Def.t -> 'a list
 
 (** [find def ?where ?sort ?skip ?limit ()] — query a collection: the matching documents, sorted and
     windowed (skip, limit) in the engine, as a one-shot read — the same shape as a model's [where] /
-    [all]. To paginate, page [n] of size [k] is [~sort ~skip:(n * k) ~limit:k]; a live list pages with
-    {!publish}'s [?limit]. *)
+    [all]. To paginate a list of documents, page [n] of size [k] is [~sort ~skip:(n * k) ~limit:k]; a
+    live list pages with {!publish}'s [?limit]. *)
 val find : 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises

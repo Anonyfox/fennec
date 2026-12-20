@@ -54,8 +54,7 @@ let me = function Some u -> u | None -> ""
 let den_param = function Bson.String d :: _ -> d | _ -> ""
 
 (* the dens a person may read, as ids — what a per-den publication is scoped by *)
-let visible_ids uid = List.map (fun (d : Den.t) -> Bson.String d.id) (Den.where (Access.visible uid))
-let among ids = [ Filter.raw (Bson.doc [ ("den", Bson.doc [ ("$in", Bson.array ids) ]) ]) ]
+let visible_ids uid = List.map (fun (d : Den.t) -> d.id) (Den.where (Access.visible uid))
 
 (* one den's own data, if this person may read that den: a den they can't see is not found — the den
    page is a 404, a live subscription an empty one *)
@@ -81,8 +80,9 @@ let publications () =
   Pulse.publish Entry.collection ~name:"book.activity" ~where:(fun ~user_id _ ->
       let u = me user_id in
       let since = Pulse.Schedule.now () -. (7. *. Deal.day) in
-      let recent = Entry.([%q at > since]) in
-      if Access.can u Access.read_all then recent else if Access.can u Access.read then recent @ among (visible_ids u) else Access.nothing)
+      if Access.can u Access.read_all then Entry.([%q at > since])
+      else if Access.can u Access.read then Entry.([%q at > since && List.mem den (visible_ids u)])
+      else Access.nothing)
 
 (* runs once at boot: link every workflow (the timeline's reactions, the morning nudge), the reads —
    and, in development only, the demo book (seed/demo.ml) *)

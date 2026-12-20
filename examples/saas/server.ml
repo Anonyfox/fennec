@@ -134,8 +134,8 @@ let publications () =
       match user_id with
       | None -> [ Filter.none ]
       | Some uid ->
-        let ids = List.map (fun (p : Pack.t) -> Bson.String p.id) (Packs.of_user uid) in
-        [ Filter.raw (Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array ids) ]) ]) ]);
+        let ids = List.map (fun (p : Pack.t) -> p.id) (Packs.of_user uid) in
+        Pack.([%q List.mem id ids]));
   Scoped.publish ~name:"pack.mates" Mate.collection (fun ~pack _ -> Mate.([%q pack = pack]));
   Scoped.publish ~name:"pack.boards" Board.collection (fun ~pack _ -> Board.([%q pack = pack]));
   Scoped.publish ~name:"board.columns" Column.collection (fun ~pack rest -> let b = board_of rest in Column.([%q pack = pack && board = b]));

@@ -181,6 +181,24 @@ let%test "[%q] / [%sort] / [%set]: expressions expand to the typed Filter/Sort/M
      = Sort.to_bson Sort.(by [ desc Fields.priority; asc Fields.title ])
   && Update.to_bson [%set status = "done"] = Update.to_bson Update.(all [ set Fields.status "done" ])
 
+module Tagged = struct
+  type t = { id : string; title : string; status : string; tags : string list } [@@deriving collection ~name:"tagged"]
+end
+
+let%test "[%q] a variable may share its field's name: the left side is the field, the right the value" =
+  let status = "doing" and tags = "urgent" in
+  Filter.to_bson (Filter.all Tagged.([%q status = status && has tags tags]))
+  = Filter.to_bson (Filter.all Filter.[ eq Tagged.Fields.status "doing"; has Tagged.Fields.tags "urgent" ])
+
+let%test "[%q] membership, array contains, regex and not read as OCaml and match the explicit form" =
+  let open Tagged in
+  let same q explicit = Filter.to_bson (Filter.all q) = Filter.to_bson (Filter.all explicit) in
+  let ids = [ "a"; "b" ] in
+  same [%q List.mem id ids] Filter.[ in_ Fields.id ids ]
+  && same [%q has tags "urgent" && not (status = "done")] Filter.[ all [ has Fields.tags "urgent"; not_ (eq Fields.status "done") ] ]
+  && same [%q title =~ "^Den" || List.mem status [ "todo"; "doing" ]]
+       Filter.[ any [ regex Fields.title "^Den"; in_ Fields.status [ "todo"; "doing" ] ] ]
+
 (* ── [%index] DSL — Meteor's Tasks.createIndex, typed, no Def/Index/asc/Fields tokens ── *)
 module Indexed = struct
   type t = { id : string; email : string; team : string; rank : int } [@@deriving collection ~name:"indexed"]
