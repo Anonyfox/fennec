@@ -20,10 +20,10 @@ let view (f : Form.ctx) =
       {Fur.csrf_field ()}
       <label class="field">
         <span class="field-label">"Your handle"</span>
-        <input name="handle" attrs=(Form.input_attrs Me_form.Fields.handle) value=(Here.value f "handle" (Access.handle_of uid)) />
+        <input name="handle" attrs=(Form.input_attrs Me_form.Fields.handle) value=(Form.value ~initial:(Access.handle_of uid) f "handle") />
         {Form.error f "handle"}
       </label>
-      <label class="check"><input type="checkbox" name="weekly_digest" value="true" checked=(Digest.wants_digest uid) />
+      <label class="check"><input type="checkbox" name="weekly_digest" value="true" checked=(Form.checked ~initial:(Digest.wants_digest uid) f "weekly_digest") />
         "Email me the Monday digest — what moved last week, what's due this week"</label>
       <button class="button" type="submit">"Save"</button>
     </form>

@@ -23,7 +23,7 @@ let view (f : Form.ctx) =
       </label>
       <label class="field">
         <span class="field-label">"First board — what's the crew working on?"</span>
-        <input name="first_board" attrs=(Form.input_attrs Found_form.Fields.first_board) value=(Here.value f "first_board" "") placeholder="Vent works" />
+        <input name="first_board" attrs=(Form.input_attrs Found_form.Fields.first_board) value=(Form.value f "first_board") placeholder="Vent works" />
         {Form.error f "first_board"}
       </label>
       <button class="button" type="submit">"Create the pack"</button>

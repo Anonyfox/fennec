@@ -11,7 +11,7 @@ let mine () = Option.bind (Fennec.Accounts.me ()) Access.org_of
 let view (f : Form.ctx) =
   let () = Head.title "Your organization — Denhunt" in
   let stored g = match mine () with Some o -> g o | None -> "" in
-  let v name g = Viewer.value f name (stored g) in
+  let v name g = Form.value ~initial:(stored g) f name in
   <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
     <main class="wrap narrow">
       <p class="crumbs"><a href="/dashboard">Dashboard</a> / Organization</p>

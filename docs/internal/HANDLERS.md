@@ -103,8 +103,9 @@ let submit _conn (t : t) =                         (* on VALID input -> a form o
 
 - **`view : Form.ctx -> vnode`** — the `ctx` (built by the ppx, a plain value — concurrency-safe, unlike
   the still-racy `Head`) carries the conn, the flash, and the validation errors. Helpers: `Form.flash`,
-  `Form.csrf` (= `Handler.csrf_field`), `Form.value name` (repopulate from the submitted body — *awaiting
-  corrections*), `Form.error name` (the per-field codec message).
+  `Form.csrf` (= `Handler.csrf_field`), `Form.value ?initial f name` (an edit form's stored value first; after a refused
+  POST exactly what was submitted — a cleared field stays cleared), `Form.checked ?initial f name` (the
+  same for a checkbox), `Form.error f name` (the per-field codec message).
 - **`submit : conn -> t -> Form.outcome`** — runs on codec-VALID input and returns an outcome, so
   **re-rendering HTML is first-class** (not a fixed branch): `again [field,msg]` (re-show the form with
   errors, input preserved), `redirect url ~flash` (PRG), `page vnode` (an arbitrary result page).

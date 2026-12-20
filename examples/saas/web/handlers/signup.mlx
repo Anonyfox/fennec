@@ -11,9 +11,9 @@ let styles = Pb_styles.css
 
 let view (f : Form.ctx) =
   let () = Head.title "Start a pack — Packboard" in
-  let token = Here.value f "invite" (Option.value (Fur.query "invite") ~default:"") in
+  let token = Form.value ~initial:(Option.value (Fur.query "invite") ~default:"") f "invite" in
   let invite = if token = "" then None else Accounts.find_org_invite (Accounts.current ()) token in
-  let email = Here.value f "email" (match invite with Some i -> i.email | None -> "") in
+  let email = Form.value ~initial:(match invite with Some i -> i.email | None -> "") f "email" in
   <main class="card-page">
     <a class="brand" href="/"><span class="mark"></span>"Packboard"</a>
     <h1>{text (match invite with Some _ -> "Join your pack" | None -> "Start a pack")}</h1>

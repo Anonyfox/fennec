@@ -3,7 +3,7 @@
 module Form = Fennec.Fur.Form
 
 let make ~(f : Form.ctx) ~(den : Den.t) ~(owners : Staff.t list) () =
-  let v name stored = Here.value f name stored in
+  let v name initial = Form.value ~initial f name in
   <div class="form-fields">
     <label class="field"><span class="field-label">"Name"</span>
       <input name="name" attrs=(Form.input_attrs Den_form.Fields.name) value=(v "name" den.name) autofocus=true />{Form.error f "name"}</label>

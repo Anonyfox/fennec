@@ -18,8 +18,8 @@ let editing () = Option.bind (Option.bind (Paw.Conn.current ()) (fun c -> Paw.Co
 let view (f : Form.ctx) =
   let existing = editing () in
   let () = Head.title (match existing with Some p -> p.name ^ " — Back room" | None -> "New product — Back room") in
-  (* what an input shows: what was just typed, else the stored value, else nothing *)
-  let v name stored = match Form.value f name with "" -> stored | typed -> typed in
+  (* what an input shows: the stored value, then — after a refused save — exactly what was typed *)
+  let v name initial = Form.value ~initial f name in
   let stored g = match existing with Some p -> g p | None -> "" in
   let input name label ?(kind = "text") stored_value =
     <label class="field">
@@ -29,11 +29,7 @@ let view (f : Form.ctx) =
     </label>
   in
   let cat = v "category" (stored (fun p -> Product.category_slug p.category)) in
-  let featured =
-    match existing with
-    | _ when Form.value f "name" <> "" -> Form.value f "featured" <> ""
-    | Some p -> p.featured
-    | None -> false
+  let featured = Form.checked ~initial:(match existing with Some p -> p.featured | None -> false) f "featured"
   in
   <div class="office">
     <nav class="side"><b>Back room</b><a href="/">Orders</a><a href="/stock">Stock</a><a href="/products">Products</a></nav>

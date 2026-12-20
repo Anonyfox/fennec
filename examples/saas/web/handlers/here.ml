@@ -8,5 +8,3 @@ let role () = Scoped.role ~uid:(Accounts.signed_in ()) (pack_id ())
 let alpha () = role () = Some Mate.Alpha
 let enc = Paw.Http.percent_encode
 
-(* the value an input shows: what was just typed (a re-render after an error), else the stored value *)
-let value (f : Fennec.Fur.Form.ctx) name stored = match Fennec.Fur.Form.value f name with "" -> stored | typed -> typed

@@ -33,7 +33,7 @@ let view (f : Form.ctx) =
              <label class="field"><span class="field-label">Your name</span>
                <input name="name" attrs=(Form.input_attrs Apply_form.Fields.name) value=(Form.value f "name") autocomplete="name" />{Form.error f "name"}</label>
              <label class="field"><span class="field-label">Email the employer can answer</span>
-               <input name="email" attrs=(Form.input_attrs Apply_form.Fields.email) value=(Viewer.value f "email" email) autocomplete="email" />{Form.error f "email"}</label>
+               <input name="email" attrs=(Form.input_attrs Apply_form.Fields.email) value=(Form.value ~initial:email f "email") autocomplete="email" />{Form.error f "email"}</label>
              <label class="field"><span class="field-label">A note (optional)</span>
                <textarea name="note" rows=5 maxlength=2000>{Form.value f "note"}</textarea>{Form.error f "note"}</label>
              <label class="field"><span class="field-label">Your CV — a PDF or a .txt file, up to 2 MB</span>

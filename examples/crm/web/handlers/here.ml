@@ -7,5 +7,3 @@ let role () = Option.map (fun (s : Staff.t) -> s.role) (staff ())
 let handle () = match staff () with Some s -> s.handle | None -> ""
 let param k = Option.value (Fur.param k) ~default:""
 
-(* the value an input shows: what was just typed (a re-render after an error), else the stored value *)
-let value (f : Fennec.Fur.Form.ctx) name stored = match Fennec.Fur.Form.value f name with "" -> stored | typed -> typed

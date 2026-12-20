@@ -23,11 +23,10 @@ let view (f : Form.ctx) =
   let existing = editing () in
   let () = Head.title (match existing with Some l -> "Edit “" ^ l.title ^ "” — Denhunt" | None -> "Post a den — Denhunt") in
   let stored g = match existing with Some l -> g l | None -> "" in
-  let v name g = Viewer.value f name (stored g) in
-  let typed = Form.value f "title" <> "" in
+  let v name g = Form.value ~initial:(stored g) f name in
   let region = v "region" (fun (l : Listing.t) -> Listing.region_slug l.region) in
   let den_type = v "den_type" (fun (l : Listing.t) -> Listing.den_type_slug l.den_type) in
-  let remote = if typed then Form.value f "remote" <> "" else match existing with Some l -> l.remote | None -> false in
+  let remote = Form.checked ~initial:(match existing with Some l -> l.remote | None -> false) f "remote" in
   let input name label ?(kind = "text") g =
     <label class="field">
       <span class="field-label">{label}</span>

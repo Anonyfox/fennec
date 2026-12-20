@@ -36,7 +36,7 @@ let view (f : Form.ctx) =
                  <input name="email" attrs=(Form.input_attrs Invite_form.Fields.email) value=(Form.value f "email") />{Form.error f "email"}</label>
                <label class="field"><span class="field-label">"Joins as"</span>
                  <select name="role">
-                   {each Mate.roles (fun r -> <option value=(Mate.role_slug r) selected=(Mate.role_slug r = Here.value f "role" "builder")>{text (Mate.role_label r ^ " — " ^ Mate.role_blurb r)}</option>)}
+                   {each Mate.roles (fun r -> <option value=(Mate.role_slug r) selected=(Mate.role_slug r = Form.value ~initial:"builder" f "role")>{text (Mate.role_label r ^ " — " ^ Mate.role_blurb r)}</option>)}
                  </select></label>
                <button class="button" type="submit">"Send invite"</button>
              </div>

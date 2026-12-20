@@ -10,7 +10,7 @@ let styles = Dh_styles.css
 let view (f : Form.ctx) =
   let () = Head.title "Join Denhunt" in
   let () = Head.meta ~name:"robots" "noindex" in
-  let kind = Viewer.value f "kind" (if Fur.query "as" = Some "employer" then "employer" else "seeker") in
+  let kind = Form.value ~initial:(if Fur.query "as" = Some "employer" then "employer" else "seeker") f "kind" in
   <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
     <main class="wrap narrow">
       <h1 class="page-title">Join Denhunt</h1>

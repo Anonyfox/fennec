@@ -88,8 +88,17 @@ val flash : ctx -> Fur.vnode
 (** This form's CSRF hidden field (= {!Handler.csrf_field}; empty without the Csrf paw). *)
 val csrf : ctx -> Fur.vnode
 
-(** Repopulate an input with the value the user just submitted for [name] (empty on the first GET). *)
-val value : ctx -> string -> string
+(** What an input shows: on the re-render after a POST, exactly what was submitted for [name] (a field
+    the user cleared stays cleared); before any POST, [initial] — the stored value of an edit form
+    (default [""]): [value=(Form.value ~initial:den.name f "name")]. *)
+val value : ?initial:string -> ctx -> string -> string
+
+(** A checkbox's state, the same way: after a POST whether it was ticked (an unticked box sends
+    nothing), before it [initial] (default [false]): [checked=(Form.checked ~initial:l.remote f "remote")]. *)
+val checked : ?initial:bool -> ctx -> string -> bool
+
+(** Whether this render answers the form's own POST — a re-render after a refused submit. *)
+val posted : ctx -> bool
 
 (** The inline validation error(s) for one field, by wire name (empty when it validated). *)
 val error : ctx -> string -> Fur.vnode

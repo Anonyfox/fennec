@@ -7,7 +7,5 @@ let face () : Site_nav.face =
 
 let who () = match Fennec.Accounts.me () with Some u -> Access.label_of u | None -> ""
 
-(* the value an input shows: what was just typed (a re-render after an error), else the stored value *)
-let value (f : Fennec.Fur.Form.ctx) name stored = match Fennec.Fur.Form.value f name with "" -> stored | typed -> typed
 
 let encode = Paw.Http.percent_encode

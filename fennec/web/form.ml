@@ -145,8 +145,16 @@ let flash (c : ctx) : Fur.vnode =
 (* this form's CSRF hidden field (token from the conn; empty without the Csrf paw) *)
 let csrf (c : ctx) : Fur.vnode = Handler.csrf_field c.conn
 
-(* repopulate an input with what the user just submitted for [name] (empty on the first GET) *)
-let value (c : ctx) (name : string) : string = submitted c.conn name
+(* is this render answering the form's own POST (a re-render after a refused submit)? *)
+let posted (c : ctx) = Conn.meth c.conn = Paw.Http.POST
+
+(* what an input shows: after a POST exactly what was submitted (a cleared field stays cleared);
+   before it, [initial] — the stored value of an edit form *)
+let value ?(initial = "") (c : ctx) (name : string) : string = if posted c then submitted c.conn name else initial
+
+(* a checkbox: after a POST whether it was ticked (an unticked box sends nothing); before it, [initial] *)
+let checked ?(initial = false) (c : ctx) (name : string) : bool =
+  if posted c then (match Conn.body_param c.conn name with Some v -> v <> "" | None -> false) else initial
 
 (* the inline validation error(s) for ONE field by wire name (empty when it validated) — same path-head
    match as {!field_errors}/{!summary}, but keyed by the plain wire string the [view] writes. *)
@@ -289,6 +297,15 @@ let%test "value repopulates an input from the submitted body (awaiting correctio
   in
   value (ctx ~conn:c ~flash:None ~errors:[]) "name" = "Ada"
 
+let%test "an edit form shows the stored value first, then exactly what was submitted — a cleared field stays cleared" =
+  let form meth body =
+    ctx ~flash:None ~errors:[]
+      ~conn:(Conn.make (H.make_request ~meth ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ()))
+  in
+  let fresh = form H.GET "" and cleared = form H.POST "name=&remote=1" and unticked = form H.POST "name=Ada" in
+  value ~initial:"Den" fresh "name" = "Den" && value ~initial:"Den" cleared "name" = ""
+  && checked ~initial:true fresh "remote" && checked cleared "remote"
+  && (not (checked ~initial:true unticked "remote")) && posted cleared && not (posted fresh)
 let%test "a refusal is never silent: an error the page has no slot for is listed above it" =
   let post () = Conn.make (H.make_request ~meth:H.POST ~path:"/new" ()) in
   let errs = [ Sift.err [ "name" ] "A den needs a name"; Sift.err [ "owner" ] "missing" ] in
