@@ -12,11 +12,6 @@ module Pulse = Fennec_pulse_app
 module Outbox = Fennec_pulse_workflow.Outbox
 module Bson_json = Fennec_mongo_bson_json.Bson_json
 
-(* the facade's module-init wires the ambient data backend behind Trail.create/where/… — but ONLY
-   when the module is actually linked, and this service references none of its values (no DDP, no
-   publications). install () makes the reference real. *)
-let () = Pulse.install ()
-
 (* ── errors: everything answers in the ONE envelope ─────────────────────────────────────────────
    [Respond.error] speaks the exact shape the framework funnel does ({"error","status"} — the
    agreement is test-locked in the framework), and [Respond.errors] extends it with per-field
@@ -351,10 +346,5 @@ let api =
 
 (* ~on_error is the one funnel: EVERY error that escapes a handler — the framework's own 404/405/
    timeout/500 included — answers in the same machine-readable JSON envelope, {"error","status"}
-   (the 405 keeps its Allow header). An API never renders an HTML error page.
-   ~on_start captures the server's [net] for the webhook deliverer (capture-at-boot, the same seam
-   the framework's own Mail/Accounts transports use). *)
-let () =
-  Fennec.serve ~on_error:Paw.Server.json_on_error
-    ~on_start:(fun ~sw:_ ~sleep:_ ~net -> Webhooks.boot ~net)
-    [ api ]
+   (the 405 keeps its Allow header). An API never renders an HTML error page. *)
+let () = Fennec.serve ~on_error:Paw.Server.json_on_error [ api ]

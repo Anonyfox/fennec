@@ -5,19 +5,10 @@
 ; test/ (they need the ambient backend, which a let%test cannot boot).
 (include_subdirs unqualified)
 
-; Generate the WIRING MANIFEST: `fennec wiring-gen` scans this folder and emits wiring.ml, which references every
-; workflow module so a pure [@cron]/[@every] (one nothing else calls — e.g. maintenance.ml) still links
-; and registers at boot. The server references [Wiring.link] once; adding a workflow regenerates this.
-(rule
- (deps
-  (source_tree .)
-  %{bin:fennec})
- (target wiring.ml)
- (action
-  (run %{bin:fennec} wiring-gen . wiring.ml)))
-
 (library
  (name site_workflows)
+ ; linked WHOLE: a pure [@cron]/[@every] nothing calls (maintenance.ml) still links and registers at boot
+ (library_flags (-linkall))
  (wrapped false)
  (libraries fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
    site_collections fennec-hunt.unit)

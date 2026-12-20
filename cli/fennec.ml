@@ -1246,13 +1246,6 @@ let style_extract_cmd =
   let doc = "(internal) extract + scope component [%%style] into one module (run by dune)" in
   Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ out $ tokens $ dirs)
 
-let wiring_gen_cmd =
-  let src = Arg.(required & pos 0 (some string) None & info [] ~docv:"SRC" ~doc:"The workflows directory to scan.") in
-  let out = Arg.(required & pos 1 (some string) None & info [] ~docv:"OUT.ML" ~doc:"The wiring manifest to write.") in
-  let go src out = Fennec_workflow_tools.Wiring_gen_lib.run ~src ~out; 0 in
-  let doc = "(internal) emit the workflow wiring manifest that force-links every workflow module (run by dune)" in
-  Cmd.v (Cmd.info "wiring-gen" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ src $ out)
-
 (* Run + verify the app across five cuts. The default (no SUITE) is the fast unit gate;
    $(b,http) and $(b,browser) each boot a dedicated, isolated app instance per suite (its own
    port — and, later, its own database) so stateful suites run in parallel deterministically;
@@ -1421,6 +1414,6 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd; wiring_gen_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd ]
 
 let () = exit (Cmd.eval' main_cmd)

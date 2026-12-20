@@ -55,5 +55,5 @@ let setup () =
 
 let () =
   Fennec.serve ~accounts:Fennec.Accounts.defaults
-    ~on_start:(fun ~sw:_ ~sleep ~net:_ -> Who.sleep := sleep; setup ())
+    ~on_start:setup
     [ main ]

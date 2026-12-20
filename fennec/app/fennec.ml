@@ -221,6 +221,17 @@ let%test "a password hash runs off the calling domain: its other fibers keep run
   let h = Accounts.Password.hasher ~iterations:1000 () in
   off_domain && h.verify ~password:"pw" ~hash:(h.hash ~password:"pw")
 
+(* the runtime's capabilities, ambient once {!with_runtime} is up — so a method, a workflow, an outbox
+   handler or the boot hook reaches the clock and the network without threading them from [serve] *)
+let ambient_net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t option ref = ref None
+let ambient_sleep : (float -> unit) option ref = ref None
+
+let not_running what =
+  failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, on_start), or in a test inside Fennec_hunt.with_app" what)
+
+let net () = match !ambient_net with Some n -> n | None -> not_running "net"
+let sleep s = match !ambient_sleep with Some f -> f s | None -> not_running "sleep"
+
 let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* the process CSPRNG, seeded from the OS — before anything (accounts, TLS, an app's own
      [Mirage_crypto_rng.generate]) can ask for randomness; never a userland chore *)
@@ -231,6 +242,8 @@ let with_runtime ?accounts (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   Eio.Switch.run @@ fun sw ->
   install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
   let net = Eio.Stdenv.net env in
+  ambient_net := Some (net :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t);
+  ambient_sleep := Some (Eio.Time.sleep (Eio.Stdenv.clock env));
   (* install the ambient Eio switch (app + accounts collections open by name — no [sw] threading) and,
      for a burrow:// URL with an authority, front the embedded engine over the MongoDB wire protocol *)
   Fennec_mongo_dynamic.boot ~sw ~net ();
@@ -435,7 +448,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?accounts ?on_error
              (Endpoint.hosts e)
            |> Option.map (fun d -> (Endpoint.name e, (if Option.is_some tls_source then "https://" else "http://") ^ d)))
          endpoints);
-  (match on_start with Some f -> f ~sw ~sleep:(Eio.Time.sleep (Eio.Stdenv.clock env)) ~net:(Eio.Stdenv.net env) | None -> ());
+  (match on_start with Some f -> f () | None -> ());
   (* start the at-most-once scheduler for any [@cron]/[@every] jobs (a no-op when there are none, and
      only in the HTTP-serving server — never the console). After [on_start] so seeding runs first. *)
   Fennec_pulse_workflow.Schedule.start ~sw ~clock:(Eio.Stdenv.clock env);

@@ -1,6 +1,6 @@
-(* maintenance.ml — a PURE scheduled workflow: NOTHING in the app calls it. Without the wiring manifest
+(* maintenance.ml — a PURE scheduled workflow: NOTHING in the app calls it. Without whole-library linking
    its module would never be linked, so its [@every] would silently never register and the job would
-   never run. The generated [Wiring.link] (referenced once from the server) force-links it, so the job
+   never run. The workflows library links whole ([library_flags -linkall] in its dune), so the job
    registers at boot like any other. This file exists to prove that path. *)
 
 open Ticket

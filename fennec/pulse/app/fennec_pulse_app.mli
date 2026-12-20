@@ -19,7 +19,7 @@
          Pulse.method_ Site_methods.add_task (fun _inv title ->
              Pulse.insert Task.collection { Task.id = ""; title; body = "" })
 
-       let () = Fennec.serve ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ web ] ]} *)
+       let () = Fennec.serve ~on_start:setup [ web ] ]} *)
 
 (** The production backend (mem-or-mongo, chosen by the global Mongo env). *)
 module D = Fennec_mongo_dynamic.Dynamic
@@ -40,15 +40,6 @@ module T : module type of Fennec_pulse.Typed.Make (R)
     all decided by [MONGO_URL]. *)
 val serve_ddp : ?path:string -> unit -> Paw.t
 
-(** Make the facade's module-init (which wires the ambient data backend behind every model's generated
-    [create]/[save]/[where]/…) actually run. Referencing ANY of the facade's values does this implicitly
-    ({!serve_ddp}, {!publish}, …); a server that uses none of them — a pure JSON API driving everything
-    through the model methods — calls [install ()] once at top level, because a module {e alias} alone
-    does not link the module:
-
-    {[ module Pulse = Fennec_pulse_app
-       let () = Pulse.install ()  (* no DDP, no publications — just the collections *) ]} *)
-val install : unit -> unit
 
 (** {1 Collections} *)
 

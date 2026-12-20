@@ -167,12 +167,10 @@ let admin =
    board starts empty; its first moderator is made by the operator on the box:
      echo "$PW" | ./server accounts create warden --role moderator *)
 let setup () =
-  Pulse.install ();
-  Wiring.link ();
-  if Paw.Dev_proto.is_dev () then Demo.seed ()
+  if Fennec.is_dev then Demo.seed ()
 
 let () =
   Fennec.serve
     ~accounts:Access.accounts
-    ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ())
+    ~on_start:setup
     [ web; admin ]

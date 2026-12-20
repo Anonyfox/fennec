@@ -161,16 +161,14 @@ let publications () =
 (* runs once at boot: link every workflow (the feed's reactions, the Monday cron), the publications, the
    presence sweep — and, in development only, the demo packs (seed/demo.ml) *)
 let setup () =
-  Pulse.install ();
-  Wiring.link ();
   publications ();
   Pulse.Schedule.every 15. ~name:"presence.sweep" (fun () ->
       let cutoff = Pulse.Schedule.now () -. Presence.ttl in
       ignore (Pulse.remove Presence.collection ~where:Presence.([%q seen < cutoff])));
-  if Paw.Dev_proto.is_dev () then Demo.seed ()
+  if Fennec.is_dev then Demo.seed ()
 
 let () =
   Fennec.serve
     ~accounts:Access.accounts
-    ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ())
+    ~on_start:setup
     [ web; app ]

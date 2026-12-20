@@ -18,13 +18,13 @@
        open Paw
 
        let web =
-         Endpoint.make ~name:"web" ~hosts:[ "*" ] ()
-         |> Endpoint.pipe [ Logger.make (); Security_headers.make () ]
-         |> Endpoint.get "/api/health" (fun c -> Conn.json c {|{"ok":true}|})
-         |> Endpoint.app (Fur_ssr.handler ~styles:Site_styles.css ~mounts:[ Web_app.Routes.mount ])
+         Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
+         |> Paw.pipe [ Logger.make (); Security_headers.make () ]
+         |> Paw.get "/api/health" (fun c -> Conn.json c {|{"ok":true}|})
+         |> Paw.app (Fur_ssr.handler ~styles:Site_styles.css ~mounts:[ Web_app.Routes.mount ])
 
        let () = serve [ web ]                        (* plain HTTP *)
-       (* ~tls / ~acme for HTTPS; ~on_start:(fun ~sw ~sleep:_ -> …) for boot (e.g. Pulse setup) *) ]} *)
+       (* ~tls / ~acme for HTTPS; ~on_start:setup for boot (publications, a dev seed) *) ]} *)
 
 (** Accounts: the framework-native identity/session substrate. Password/email/OAuth/OIDC/SAML/
     passkey/MFA/org/SCIM batteries, passwordless route helpers, passkey JSON ceremonies, OIDC
@@ -88,6 +88,16 @@ val web_source :
 (** A static-serving paw for an app's web root. In dev, assets are served [no-cache] (the
     browser revalidates via ETag); in prod, content-aware caching applies. *)
 val static : name:string -> assets:(string -> string option) -> Paw.t
+
+(** Pause the current fiber for [s] seconds on the server's clock — only that fiber waits, never the
+    domain (a method rate-limiting a caller, a retry backoff). Works anywhere under {!serve}.
+    @raise Failure before the runtime is up. *)
+val sleep : float -> unit
+
+(** The server's network capability, for outbound connections (a webhook delivery, an HTTP client)
+    from a method, a workflow or an outbox handler — no capture-at-boot needed.
+    @raise Failure before the runtime is up. *)
+val net : unit -> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
 
 (** Run thunks concurrently (Eio fibers), returning results in order. *)
 val parallel : (unit -> 'a) list -> 'a list
@@ -183,10 +193,12 @@ val anonymous : Paw.Endpoint.t -> Paw.Endpoint.t
     renders plain text (500 / 503 / 404). Override to render JSON, branded error pages, or
     log to a structured sink — one function, one place.
 
-    [~on_start] runs once in the server's Eio context — after the runtime is live and before any
-    connection is served — receiving the server's long-lived switch and a clock-backed [sleep]. It
-    is where an app creates resources that need the runtime, e.g. a real-mongo backend's collections
-    and their observe loops (which fork into [sw]); the in-memory backend needs nothing here.
+    [~on_start] runs once at boot — after the data layer is live, before any connection is served and
+    before the [@cron] scheduler starts: the place to declare publications and seed a dev database.
+    Every workflow, reaction and method is already registered (their libraries link whole), and the
+    runtime's clock and network are ambient ({!sleep}, {!net}), so it takes nothing:
+    {[ let setup () = Pulse.publish Room.collection; if Fennec.is_dev then Demo.seed ()
+       let () = Fennec.serve ~on_start:setup [ web ] ]}
 
     [~tls] terminates HTTPS in-process with a BYO certificate (no reverse proxy) — see {!Tls}.
     [~acme] instead obtains + auto-renews Let's Encrypt certificates for the concrete domains — see
@@ -211,8 +223,7 @@ val serve :
   ?acme:Acme.config ->
   ?accounts:Accounts.config ->
   ?on_error:(request_error -> Paw.Http.response) ->
-  ?on_start:
-     (sw:Eio.Switch.t -> sleep:(float -> unit) -> net:[ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t -> unit) ->
+  ?on_start:(unit -> unit) ->
   Paw.Endpoint.t list ->
   unit
 

@@ -30,11 +30,9 @@ let () =
   Eio.Switch.run @@ fun sw ->
   Mirage_crypto_rng_unix.use_default ();
   (* the boot Fennec.serve runs: the data layer on this switch, accounts with the app's policy *)
-  Pulse.install ();
   Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
   Accounts.start ~config:{ Accounts.defaults with rbac = Some Access.policy } ();
   Accounts.boot ();
-  Wiring.link ();
   let transport, sent = Mail.capture () in
   Mail.set_transport transport;
   let mails_to who = List.filter (fun (m : Mail.t) -> List.exists (fun a -> Mail.Address.email a = who) m.to_) (sent ()) in

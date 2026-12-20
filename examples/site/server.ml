@@ -80,10 +80,6 @@ let setup_realtime () =
     [ { Task.id = ""; title = "Buy milk"; body = "" }; { Task.id = ""; title = "Walk the dog"; body = "" } ];
   Pulse.publish Task.collection;
   seed_demo_user ();
-  (* Force-link every workflow module through the generated wiring manifest, so a pure [@cron]/[@every]
-     that nothing else references (e.g. maintenance.ml's hourly sweep) still registers at boot. ONE call,
-     materialized from the workflows/ folder — no naming each workflow by hand. *)
-  Wiring.link ();
   (* the addTask method is now declared in web/methods/add_task.mlx — decl + stub + handler in ONE
      dual-compiled file, registered for free at boot (no Pulse.method_ wiring here anymore). *)
   (* --- the non-web core in action (collections/ + workflows/): [Tickets.open_ticket] is a [@workflow]
@@ -213,5 +209,5 @@ let admin =
    no backend (MONGO_URL unset, no mongod) identity is simply None and /me redirects to /login. *)
 let () =
   Fennec.serve ~accounts:Accounts.defaults
-    ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup_realtime ())
+    ~on_start:setup_realtime
     [ main; admin ]

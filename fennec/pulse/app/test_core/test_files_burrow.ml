@@ -21,7 +21,6 @@ let () = Pulse.Files.declare "cvs"
 let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  Pulse.install ();
   Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
   let id = Pulse.transaction (fun () -> Pulse.Files.put ~bucket:"cvs" ~filename:"cv.pdf" "%PDF-1.7 x") in
   check "a declared bucket takes a put inside a transaction" (match Pulse.Files.get ~bucket:"cvs" id with Some (_, b) -> b = "%PDF-1.7 x" | None -> false);

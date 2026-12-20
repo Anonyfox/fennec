@@ -10,12 +10,6 @@
 module Outbox = Fennec_pulse_workflow.Outbox
 module Bson_json = Fennec_mongo_bson_json.Bson_json
 
-(* the outbound network capability, captured ONCE at boot (Fennec.serve ~on_start hands the server's
-   [net]) — the same capture-at-boot seam the framework's Mail/Accounts transports use. Fail-closed
-   until then: a delivery before boot completes is a handler failure → retried next tick. *)
-let _net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t option ref = ref None
-let boot ~net = _net := Some (net :> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t)
-
 (* one click event, as the consumer receives it (the raw body the signature covers) *)
 let event_body ~(trail : Trail.t) ~(referrer : string) ~(at : string) : string =
   Bson_json.to_relaxed_string
@@ -36,7 +30,7 @@ let emit ~(hook : Hook.t) ~(body : string) : unit =
 let () =
   Outbox.register ~kind:"webhook" (fun ~id payload ->
       let g k = Option.value (Bson.get_string payload k) ~default:"" in
-      let net = match !_net with Some n -> n | None -> failwith "webhook transport not booted yet" in
+      let net = Fennec.net () in
       let body = g "body" in
       let headers =
         [ ("content-type", "application/json");

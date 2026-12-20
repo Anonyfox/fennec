@@ -38,13 +38,13 @@ let before_attr = Attribute.declare "before" Attribute.Context.value_binding Ast
 
 (** [let[@cron "0 3 * * *"] nightly_cleanup () = …] schedules a background job: run it on a cron expression
     (minute hour day month weekday — "0 3 * * *" is nightly at 03:00, "0 7 * * 1" Mondays at 07:00).
-    Registered at boot because server.ml calls [Wiring.link ()], even when nothing else calls it. A
+    Registered at boot because the workflows library links whole ([library_flags -linkall]), even when nothing else calls it. A
     failing job (one that raises) is logged and runs again at its next slot; to retry an effect that
     must not be lost, send it from a workflow or a [let[@after]] reaction, where the outbox retries it. *)
 let cron_attr = Attribute.declare "cron" Attribute.Context.value_binding Ast_pattern.(single_expr_payload (estring __)) (fun s -> s)
 
 (** [let[@every 60.] sweep () = …] runs a background job periodically, every N seconds — every minute, every hour
-    (60 or 3600 seconds) — an interval, for polling or recurring maintenance. Registered at boot through [Wiring.link ()] like a [@cron] job. *)
+    (60 or 3600 seconds) — an interval, for polling or recurring maintenance. Registered at boot like a [@cron] job. *)
 let every_attr = Attribute.declare "every" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
 
 let consumed = [ "workflow"; "after"; "before"; "cron"; "every" ]

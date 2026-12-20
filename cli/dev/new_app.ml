@@ -26,7 +26,7 @@ let console_ml = "let () = Fennec.console_run ()\n"
 let gitignore = "_build/\n.fennec/\ndist/\n*.install\n.merlin\nwebroot/\n"
 
 let server_ml =
-  {tmpl|(* Sandpaw-style server: ONE endpoint — a shared paw pipeline (logging + security headers + the
+  {tmpl|(* The server: ONE endpoint — a shared paw pipeline (logging + security headers + the
    assembled static web root) and the SSR-rendered app (Fur_ssr.handler), which the browser hydrates for
    the client islands. `fennec dev` discovers THIS file because it calls Fennec.serve. Paw is the HTTP
    toolkit, re-exported by fennec — used directly. *)
@@ -45,14 +45,13 @@ let main =
   |> Paw.use (Pulse.serve_ddp ())   (* the live socket: publications + methods *)
   |> Paw.app (Fur_ssr.handler ~styles:App_styles.css ~mounts:[ Main_app.Routes.mount ])
 
-(* runs once at boot, inside the runtime: link every workflow (so each [@cron] / [@after] registers —
-   see workflows/README.md), publish what clients may subscribe to, seed an empty database. With a
-   collections/note.ml:
+(* runs once at boot, inside the runtime (every workflow, reaction and method is already registered):
+   publish what clients may subscribe to, seed an empty database. With a collections/note.ml:
      Pulse.publish Note.collection;
-     if Pulse.all Note.collection = [] then Pulse.seed Note.collection [ … ] *)
-let setup () = Wiring.link ()
+     if Fennec.is_dev && Pulse.all Note.collection = [] then Pulse.seed Note.collection [ … ] *)
+let setup () = ()
 
-let () = Fennec.serve ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ main ]
+let () = Fennec.serve ~on_start:setup [ main ]
 |tmpl}
 
 let root_dune =
@@ -92,8 +91,8 @@ let root_dune =
 (alias (name dev) (deps server.bc webroot))
 
 ; the server links app_methods (linked = every method auto-registered at boot) + app_handlers (so a
-; handler is one `Paw.form`/`Paw.get` line away) + app_workflows (business logic; `Wiring.link ()` in
-; server.ml registers every [@cron]/[@after]). All start empty — dead weight until you use them.
+; handler is one `Paw.form`/`Paw.get` line away) + app_workflows (business logic; it links whole, so every
+; [@cron]/[@after] registers at boot). All start empty — dead weight until you use them.
 (executable
  (name server)
  (modes byte exe)
@@ -464,15 +463,10 @@ let workflows_dune =
 ; test inline with `let%test`. Starts empty; drop a file (see README.md) — no dune edits.
 (include_subdirs unqualified)
 
-; the WIRING MANIFEST: references every module here so a [@cron] nothing calls still links and
-; registers at boot (server.ml calls `Wiring.link ()` once)
-(rule
- (deps (source_tree .) %{bin:fennec})
- (target wiring.ml)
- (action (run %{bin:fennec} wiring-gen . wiring.ml)))
-
 (library
  (name app_workflows)
+ ; linked WHOLE, so a [@cron] or an [@after] nothing calls still registers at boot
+ (library_flags (-linkall))
  (wrapped false)
  (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
    app_collections fennec-hunt.unit)
@@ -512,8 +506,8 @@ let%test "the pure rules test right here" = …
   the outer transaction).
 - Concurrent callers are serialized: two buyers racing for the last item get one order and one
   `Sold_out`, never two.
-- `[@after]` reactions and `[@cron]` / `[@every]` schedules register at boot because `server.ml` calls
-  `Wiring.link ()` (the generated manifest references every module here).
+- `[@after]` reactions and `[@cron]` / `[@every]` schedules register at boot on their own: this library
+  links whole (`(library_flags (-linkall))` in its dune), so nothing has to reference them.
 - In development every mail a workflow delivers lands in the dev mailbox, `/_fennec/mailbox`.
 
 `fennec discover "TASK"` finds the rest.
@@ -858,9 +852,9 @@ let%test "no -w -a on the AUTHORED web libs (real warnings on); only the generat
   let root = find_file "demo" "dune" in   (* the _client mirror libs (with -w -a) live here now *)
   (not (contains authored "-w -a")) && contains root "-w -a"
 
-let%test "workflows/ is always-on: scaffolded empty with its wiring rule, linked by server + console, linked at boot" =
+let%test "workflows/ is always-on: scaffolded empty, linked whole by server + console" =
   let root = find_file "demo" "dune" and wf = find_file "demo" "workflows/dune" in
-  contains wf "(name app_workflows)" && contains wf "%{bin:fennec} wiring-gen . wiring.ml"
+  contains wf "(name app_workflows)" && contains wf "(library_flags (-linkall))"
   && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_workflows" && not (contains l ";"))) = 2
-  && contains (find_file "demo" "server.ml") "Wiring.link ()"
+  && contains (find_file "demo" "server.ml") "~on_start:setup"
   && contains (find_file "demo" "workflows/README.md") "let[@workflow]"

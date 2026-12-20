@@ -110,9 +110,7 @@ let publications () =
 (* runs once at boot: link every workflow (the timeline's reactions, the morning nudge), the reads —
    and, in development only, the demo book (seed/demo.ml) *)
 let setup () =
-  Pulse.install ();
-  Wiring.link ();
   publications ();
-  if Paw.Dev_proto.is_dev () then Demo.seed ()
+  if Fennec.is_dev then Demo.seed ()
 
-let () = Fennec.serve ~accounts:Access.accounts ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ book ]
+let () = Fennec.serve ~accounts:Access.accounts ~on_start:setup [ book ]

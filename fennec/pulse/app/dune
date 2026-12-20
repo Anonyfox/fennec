@@ -6,6 +6,10 @@
 (library
  (name fennec_pulse_app)
  (public_name fennec.pulse.app)
+ ; linked WHOLE wherever it is listed: its module-init wires the ambient data backend behind every
+ ; model's create/save/where, so a server that references none of the facade's values (a pure JSON API
+ ; on the model methods) still has a live data layer — no "install" call to remember
+ (library_flags (-linkall))
  (libraries fennec.pulse fennec.pulse.server fennec.accounts fennec-paw fennec.pulse.workflow fennec-mongo.dynamic
    fennec.pulse.sift.mongo fennec.pulse.sift fennec.pulse.method fennec.pulse.live.client
    fennec-mongo.bson fennec-mongo.backend fennec-mongo.gridfs eio unix))

@@ -23,8 +23,6 @@ let () =
   Fennec_mongo_dynamic.Dynamic.set_switch sw;
   A.start ~config:A.defaults ();
   A.boot ();
-  (* link the data facade as a server does (its module init registers the publications) *)
-  Fennec_pulse_app.install ();
   let a = A.current () in
   let person name =
     let u = ok "create_user" (A.create_user a ~username:name ~email:(name ^ "@viewer.example") ~password:"a-long-passphrase" ()) in

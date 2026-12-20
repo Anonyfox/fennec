@@ -98,14 +98,12 @@ let admin =
    boot, and — in development only — a shopkeeper to sign in with. A production shop creates its
    shopkeeper with the operator command: echo "$PW" | ./server accounts create alice --role admin *)
 let setup () =
-  Pulse.install ();
-  Wiring.link ();
   Catalog.seed ();
-  if Paw.Dev_proto.is_dev () then
+  if Fennec.is_dev then
     match Accounts.create_user (Accounts.current ()) ~username:"shopkeeper" ~email:"shopkeeper@fennec-supply.example"
             ~password:"open-sesame" () with
     | Ok u -> ignore (Accounts.grant_role (Accounts.current ()) u.id shopkeeper)
     | Error _ -> () (* already there *)
 
 let () =
-  Fennec.serve ~accounts:Accounts.defaults ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ()) [ web; admin ]
+  Fennec.serve ~accounts:Accounts.defaults ~on_start:setup [ web; admin ]

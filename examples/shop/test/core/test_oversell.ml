@@ -20,7 +20,6 @@ let () =
   Eio.Switch.run @@ fun sw ->
   (* the data layer's boot, as Fennec.serve runs it: the ambient switch, then every declared collection
      opened (a collection can't be created inside a workflow's transaction on burrow) *)
-  Pulse.install ();
   Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
   ignore
     (Product.create

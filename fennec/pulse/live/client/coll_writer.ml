@@ -28,9 +28,8 @@ let backend () =
       failwith
         "Fennec: a collection write/read ran with no backend installed. On a CLIENT that is by design \
          (data changes through a method, never the collection directly). On a SERVER it means the data \
-         facade never linked: reference it for real — any Fennec_pulse_app value does it (serve_ddp, \
-         publish, …), or call Fennec_pulse_app.install () once when you use none of them (a pure JSON \
-         API). A module alias alone does not link it."
+         facade is not linked: add fennec.pulse.app to the executable's (libraries …) — it links whole \
+         and wires the backend at load."
 
 let create def v = (backend ()).create def v
 let save def v = (backend ()).save def v
