@@ -1,5 +1,5 @@
 (* Realtime task list — the whole DDP loop in one component. On the SERVER it renders an empty list
-   (the native Ddp_client stub: no socket); in the BROWSER `connect` opens a real WebSocket to /ddp,
+   (the native Ddp_client stub: no socket); in the BROWSER the page opens a real WebSocket on first use,
    `on_mount` subscribes, and `find` is a Fur signal that recomputes as the server pushes deltas — so
    the list fills in after hydration and grows live. Clicking "Add task" calls the addTask method;
    the server inserts and the new doc returns through the open subscription (no refetch). Proof of
@@ -15,7 +15,6 @@
 
 open Task   (* the model: brings its fields into scope (queries read bare) AND its Tasks view *)
 
-let () = Pulse.connect ~path:"/ddp" ()   (* the one page connection (ambient) *)
 (* a plain non-reactive counter for naming added tasks. It stays a genuine OCaml [ref]; it is read
    with [added.contents], NOT [!added], because in a [.mlx] file [!s] is the signal-read sugar
    ([get s]) — so a real ref deref spells out [.contents] to stay clear of it. (The type checker

@@ -1,11 +1,7 @@
 (* The tool's top bar, on every page of a pack: the pack switcher, the way to its boards and members,
    settings for the alpha, your profile, and signing out — a plain POST (the session is a cookie), which
-   works in this live page like in any other thanks to Fur.csrf_field.
-
-   The tool's one socket opens here: every tool page has the bar. *)
+   works in this live page like in any other thanks to Fur.csrf_field. *)
 module Accounts = Fennec_accounts_client
-
-let () = Pulse.connect ~path:"/ddp" ()
 
 [%%style {scss|
 .topbar { display: flex; align-items: center; gap: 1rem; padding: .6rem 1.2rem; background: var(--pine); color: #fff; flex-wrap: wrap }

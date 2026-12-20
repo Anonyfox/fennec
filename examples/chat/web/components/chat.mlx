@@ -7,11 +7,10 @@ module Accounts = Fennec_accounts_client
 .chat { display: flex; height: 100vh }
 |scss}]
 
-(* one socket for the page. Because the server declares a PWA (server.ml), this connection persists
+(* the page's one socket opens on its own. Because the server declares a PWA (server.ml), it persists
    itself with no code here: every subscription snapshots locally and restores on the next boot — the
    rooms, recent howls and who you are paint at once, even offline — buffered sends survive a reload,
    and a small built-in chip says "offline" / "saving…" when that is the truth *)
-let () = Pulse.connect ~path:"/ddp" ()
 
 let make () =
   let user = Accounts.current_user () in

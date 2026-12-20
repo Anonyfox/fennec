@@ -5,14 +5,15 @@
 
     {[ (* the ambient client surface — Meteor's verbs, typed *)
        open Task                                            (* the model: brings fields + find/project into scope *)
-       let () = Pulse.connect ~path:"/ddp" ()              (* Meteor.connect *)
        let ready = Pulse.subscribe ~name:"tasks" ()        (* Meteor.subscribe (component-scoped) *)
        let live  = find ~where:[%q title <> ""] ~sort:[%sort title asc] ()          (* Task.find *)
        let _ = Pulse.call Site_methods.add_task "buy milk" (* Meteor.call (optimistic if ?stub) *) ]}
 *)
 
-(** Open the page connection (the one server a page talks to) and record it as the ambient default.
-    Same options as {!Ddp_client.connect}; returns unit (use {!Ddp_client.default} for [close]). *)
+(** Open the page connection with options — another path than the server's default, or PWA
+    persistence ([~persist:"app"]) — and record it as the ambient one. Rarely needed: the page connects
+    on its own, at the default path, the first time a component subscribes, queries or calls. Call it at
+    module init, before any of those. Same options as {!Ddp_client.connect}. *)
 val connect : ?path:string -> ?persist:string -> ?chrome:bool -> unit -> unit
 
 (** Subscribe to a server publication: its live data streams into the local cache (read it with the

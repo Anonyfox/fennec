@@ -50,7 +50,7 @@ let powered_by : Paw.t =
       { r with Paw.Http.headers = ("X-Powered-By", "fennec") :: r.Paw.Http.headers })
 
 (* the realtime backend: a published "tasks" collection + an addTask method, served as DDP over a
-   websocket at /ddp. The browser (Task_list) subscribes and renders it live; addTask inserts and the
+   DDP websocket. The browser (Task_list) subscribes and renders it live; addTask inserts and the
    new doc is pushed back through the open subscription — server→client push, no refetch.
 
    The whole data surface is the ambient [Fennec_pulse_app] facade ([Pulse] below): it wraps the
@@ -60,7 +60,7 @@ let powered_by : Paw.t =
    threads no functors and no backend instances. *)
 module Pulse = Fennec_pulse_app
 
-let realtime_ddp = Pulse.serve_ddp ~path:"/ddp" ()
+let realtime_ddp = Pulse.serve_ddp ()
 
 (* runs once in the server's Eio context (serve ~on_start): seed, publish, method. The data layer is
    already booted by Fennec.serve (ambient switch + any mongosh endpoint, all from MONGO_URL), so there

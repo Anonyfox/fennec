@@ -108,8 +108,10 @@ val find_c :
 val find_p :
   t -> 'a Def.t -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o array Fur.signal
 
-(** The ambient page connection recorded by {!connect} — the per-model {!Collection} views read
-    through it so day-to-day code threads no [client]. Raises if [connect] hasn't run. *)
+(** The ambient page connection — the per-model {!Collection} views read through it so day-to-day code
+    threads no [client]. Opened on first use at the default path (Meteor's client connects to its own
+    origin unasked); an explicit {!connect} that ran first (another path, PWA persistence) is the one
+    used. *)
 val default : unit -> t
 
 (** The page connection if {!connect} has run — for a library that should ride the page's one socket

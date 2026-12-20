@@ -10,7 +10,7 @@
     {[ module Ddp = Fennec_pulse_server.Make (R)   (* R : Fennec_pulse.Reactive.REACTIVE *)
 
        (* the websocket paw, dropped into an endpoint's pipeline; seeds user id from native Accounts *)
-       let ddp = Ddp.paw ~path:"/ddp" () ]} *)
+       let ddp = Ddp.paw () ]} *)
 
 (** [Make (R)] wires the reactive instance [R] to a DDP transport. *)
 module Make (R : Fennec_pulse.Reactive.REACTIVE) : sig

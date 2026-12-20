@@ -30,10 +30,9 @@ module Accounts = Fennec_accounts_client
 .ub-hello { color: var(--brand); font-weight: 600 }
 |scss}]
 
-(* the one page connection (ambient, same socket Task_list rides). The default Accounts client
-   ([current_user ()]) wraps this very DDP connection, so when a session exists in the browser the
-   live [__currentUser] sub feeds the [user] signal below. *)
-let () = Pulse.connect ~path:"/ddp" ()
+(* the default Accounts client ([current_user ()]) rides the page's one socket — the same one Task_list
+   reads through — so when a session exists in the browser the live [__currentUser] sub feeds the
+   [user] signal below. *)
 
 let make () =
   (* SETUP: [current_user ()] : user option Fur.signal — Meteor's Meteor.user(), live over the

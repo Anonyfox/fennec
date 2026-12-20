@@ -42,7 +42,7 @@ module Pulse = Fennec_pulse_app
 let main =
   Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
   |> Paw.pipe common
-  |> Paw.use (Pulse.serve_ddp ~path:"/ddp" ())   (* the live socket: publications + methods *)
+  |> Paw.use (Pulse.serve_ddp ())   (* the live socket: publications + methods *)
   |> Paw.app (Fur_ssr.handler ~styles:App_styles.css ~mounts:[ Main_app.Routes.mount ])
 
 (* runs once at boot, inside the runtime: link every workflow (so each [@cron] / [@after] registers —
@@ -448,7 +448,7 @@ That derives the codec, typed field handles and the collection (with its validat
 - **write** in a method (`web/methods/`): `Note.create { Note.id = ""; text; at = Unix.gettimeofday () }`
 - **publish** in `server.ml`'s `setup`: `Pulse.publish Note.collection` (add `~where` to filter per
   user or per subscription params)
-- **read live** in a component: `Pulse.connect ~path:"/ddp" ()` once, then
+- **read live** in a component (the page's socket opens on its own):
   `let ready = Pulse.subscribe ~name:"notes" () in let notes = Note.find ~sort:[%sort at desc] () in`
   and render `!notes` — it updates as the server pushes.
 

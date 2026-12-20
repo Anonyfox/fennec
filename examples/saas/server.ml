@@ -118,7 +118,7 @@ let app =
   |> Paw.use signed_in
   |> Paw.use Scoped.paw
   |> Paw.use alpha_only
-  |> Paw.use (Pulse.serve_ddp ~path:"/ddp" ())
+  |> Paw.use (Pulse.serve_ddp ())
   |> Paw.get "/" home
   |> Paw.get "/p" (fun c -> Conn.redirect c "/")
   |> Paw.form "/signup" Pb_handlers.Signup.serve

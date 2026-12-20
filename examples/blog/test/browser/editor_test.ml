@@ -1,6 +1,6 @@
 (* The author's desk, end to end in a real headless Chrome over CDP — the flow the CONCEPT pencils in:
    sign in → type → the live Markdown preview updates → publish → the dispatch lands on the desk list
-   (live, pushed over /ddp) AND serves on the public press. The app declares two endpoints — [admin] (the
+   (live, pushed over the DDP socket) AND serves on the public press. The app declares two endpoints — [admin] (the
    desk) and [web] (the press) — so [goto ~endpoint:"admin"] / [~endpoint:"web"] address each by NAME,
    straight at its own port (the harness maps the names from the running server; no host, no ports here).
    Drafts-never-leak is pinned too: a piece kept as a draft shows on the desk but 404s on the press — and
@@ -28,7 +28,7 @@ let%browser "sign in → type → preview → publish → live on the desk and t
   |> expect_text ".ed-preview .prose" "Filed"
   |> expect_text ".ed-preview .prose strong" "Chromium"
   (* a new article starts as a draft; uncheck "keep as draft" to publish (the controlled checkbox drives
-     the draft signal), then Save writes draft:false via the authorized method over /ddp *)
+     the draft signal), then Save writes draft:false via the authorized method over the DDP socket *)
   |> expect_checked ".ed-check input[type=checkbox]"
   |> click ".ed-check input[type=checkbox]"
   |> expect_unchecked ".ed-check input[type=checkbox]"

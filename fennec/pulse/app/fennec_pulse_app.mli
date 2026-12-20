@@ -11,7 +11,7 @@
 
     {[ module Pulse = Fennec_pulse_app
 
-       let ddp = Pulse.serve_ddp ~path:"/ddp" ()           (* the websocket paw, at module init *)
+       let ddp = Pulse.serve_ddp ()                        (* the websocket paw — the browser finds it unasked *)
 
        let setup () =                                       (* inside Fennec.serve ~on_start *)
          Pulse.seed Task.collection [ { Task.id = ""; title = "Buy milk"; body = "" } ];

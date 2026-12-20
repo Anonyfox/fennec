@@ -16,7 +16,7 @@
 
 include module type of Driver.Make (Cdp_backend)
 
-(** Wait for the Fur client to finish hydrating (signals live, handlers attached, the /ddp socket open)
+(** Wait for the Fur client to finish hydrating (signals live, handlers attached, the DDP socket open)
     — right after the first {!goto} of an interactive app page. A page that ships no JavaScript has
     nothing to wait for. *)
 val hydrated : page -> page

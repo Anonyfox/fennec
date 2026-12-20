@@ -13,9 +13,9 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
-(* the ONE realtime channel: a DDP websocket at /ddp. The press pages subscribe to the "articles"
+(* the ONE realtime channel: the DDP websocket (at Pulse's default path, where the browser looks). The press pages subscribe to the "articles"
    publication and read it live (SSR-populated for the first paint, then live over the socket). *)
-let realtime_ddp = Pulse.serve_ddp ~path:"/ddp" ()
+let realtime_ddp = Pulse.serve_ddp ()
 
 (* ── syndication: a hand-built RSS 2.0 feed at /feed.xml (≈30 lines, no dep) ─────────────────────────
    Absolute URLs (built from the request host, so it is correct behind any domain), RFC-822 dates, the
@@ -73,14 +73,14 @@ let web =
 (* ── the author's desk (admin) — login-gated; writes go through AUTHORIZED METHODS ───────────────────
 
    The desk is a client app. The editor and the row actions call the save_article / set_draft /
-   delete_article methods (web/methods/) over the same /ddp socket; each method's [let%authorize] guard
+   delete_article methods (web/methods/) over the same DDP socket; each method's [let%authorize] guard
    requires the signed-in author (the ambient Pulse.user_id ()). So the DDP connection's identity — not a route guard —
    authorizes a write, and an anonymous socket can never mutate (nor can the public press's socket, which
    is anonymous). [require_author] below still gates the desk PAGES so an anonymous browser is bounced to
    /login. Every write validates against Article's $jsonSchema on insert, so a bad edit can never land. *)
 
 (* The desk uses the Accounts SESSION login (not Basic auth): logging in sets the signed session cookie,
-   which the /ddp websocket paw threads into every method + publication as [user_id]. THAT is what makes
+   which the DDP websocket paw threads into every method + publication as [user_id]. THAT is what makes
    the authorized `articles` publication send this socket the drafts — an anonymous socket only ever sees
    published articles. Demo credentials: vera / correct-horse. *)
 module Accounts = Fennec.Accounts

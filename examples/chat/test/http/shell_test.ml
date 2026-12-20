@@ -1,6 +1,6 @@
 (* The server-rendered shell over a LIVE server. Yipchat is one live SPA: the SSR frame is the signed-out
    join form — the same for everyone, so it is cacheable and never personal — and everything past it rides
-   the /ddp socket (proven in ../browser/). Here: the shell renders, it carries no one's data, and an unknown
+   the DDP socket (proven in ../browser/). Here: the shell renders, it carries no one's data, and an unknown
    path is a real 404. *)
 open Fennec_hunt.Http
 

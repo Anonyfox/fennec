@@ -5,7 +5,7 @@
 include Driver.Make (Cdp_backend)
 
 (* Wait for the Fur client to finish hydrating: [window.__fur_hydrated] is set by the runtime once the page
-   is interactive (signals live, event handlers attached, the /ddp socket open). Every Fennec browser suite
+   is interactive (signals live, event handlers attached, the DDP socket open). Every Fennec browser suite
    needs this right after the first {!goto} of an app page — so it lives here, once, rather than being
    redefined at the top of each test file. *)
 let hydrated p = wait_for ~descr:"hydration" "window.__fur_hydrated === true" p

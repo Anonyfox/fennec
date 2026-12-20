@@ -385,7 +385,6 @@ let install_raf_scheduler () =
 (* the ONE page connection — a browser page talks to one server, so [connect] records it as the
    ambient default that the per-model [Collection] views read through (no [client] threading) *)
 let _default : t option ref = ref None
-let default () = match !_default with Some t -> t | None -> failwith "Ddp_client: call connect before querying"
 let default_opt () = !_default
 
 (* the DDP frame log — Meteor's DDP-inspector, built in: [localStorage["fennec.ddp.debug"] = "1"] (then
@@ -532,6 +531,11 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
 
 (* tear the client down: stop reconnecting, drop any running simulations (their methods can never
    resolve now), and shut the live socket. After this the client is inert. Idempotent. *)
+(* the ambient page connection — opened on first use at the default path, the way Meteor's client
+   connects to its own origin without being asked: a component just subscribes or calls. An explicit
+   [connect] (another path, PWA persistence) that runs first — at module init — is the one used. *)
+let default () = match !_default with Some t -> t | None -> connect ()
+
 let close t =
   t.closed <- true;
   Hashtbl.iter (fun _ simid -> MS.sub_stopped (Live.store t.live) simid) t.sims;

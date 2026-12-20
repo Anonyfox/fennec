@@ -1,7 +1,6 @@
-(* the public shell. It opens the ONE page connection and subscribes to the "articles" publication for the
-   app's lifetime; the pages then read it with `find [%q …]` — SSR-populated for the first paint, then live
+(* the public shell. It subscribes to the "articles" publication for the app's lifetime (the page's one
+   socket opens on its own); the pages then read it with `find [%q …]` — SSR-populated for the first paint, then live
    over the socket (a freshly published article appears without a refresh). *)
-let () = Pulse.connect ~path:"/ddp" ()
 
 let view =
   let _ready = Pulse.subscribe ~name:"articles" () in
