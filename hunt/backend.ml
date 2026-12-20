@@ -97,6 +97,9 @@ module type S = sig
   val fill : t -> selector:string -> value:string -> unit
   val press : t -> selector:string -> key:string -> unit
 
+  (* put one file into an <input type=file> (as if the user picked it), then fire input + change *)
+  val upload : t -> selector:string -> filename:string -> content_type:string -> data:string -> unit
+
   (* one-shot reads (no wait) for the read_* pipe terminals *)
   val read_text : t -> selector:string -> string option
   val read_value : t -> selector:string -> string option

@@ -26,6 +26,7 @@ type world = {
   mutable clicked : string list;
   mutable filled : (string * string) list;
   mutable pressed : (string * string) list;
+  mutable uploaded : (string * string * string * string) list; (* selector, filename, content type, data *)
   (* test fixtures for the rich diagnostics: a present-but-not-shown element's specific
      reason, an element's outerHTML, captured console lines, and a multi-part selector probe *)
   mutable hidden : (string * Diag.reason) list;
@@ -37,7 +38,7 @@ type world = {
 
 let world () =
   { url = "/"; visible = []; texts = []; values = []; checked = []; attrs = []; counts = [];
-    clicked = []; filled = []; pressed = []; hidden = []; outer = []; probe = [];
+    clicked = []; filled = []; pressed = []; uploaded = []; hidden = []; outer = []; probe = [];
     logs = []; on_action = (fun _ -> ()) }
 
 type t = world
@@ -98,6 +99,9 @@ let fill w ~selector ~value =
   w.values <- (selector, value) :: List.remove_assoc selector w.values;
   w.on_action w
 let press w ~selector ~key = w.pressed <- (selector, key) :: w.pressed; w.on_action w
+let upload w ~selector ~filename ~content_type ~data =
+  w.uploaded <- (selector, filename, content_type, data) :: w.uploaded;
+  w.on_action w
 
 let read_text w ~selector = List.assoc_opt selector w.texts
 let read_value w ~selector = List.assoc_opt selector w.values
@@ -111,7 +115,7 @@ let sibling (w : t) = { (world ()) with url = w.url }  (* an isolated page: a fr
 (* compile-time proof the fake honours the exact same contract as the real backend *)
 module _ : Fennec_hunt.Backend.S = struct
   type nonrec t = t
-  let navigate = navigate and wait = wait and click = click and fill = fill and press = press
+  let navigate = navigate and wait = wait and click = click and fill = fill and upload = upload and press = press
   and read_text = read_text and read_value = read_value and read_attr = read_attr
   and read_count = read_count and current_url = current_url and eval = eval and screenshot = screenshot
   and sibling = sibling

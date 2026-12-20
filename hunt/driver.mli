@@ -87,6 +87,12 @@ module Make (B : Backend.S) : sig
   (** [press selector key] *)
   val press : string -> string -> page -> page
 
+  (** Upload a file in a browser test: [upload selector ~filename ?content_type data] attaches it to the
+      [<input type=file>] at [selector], as if the user picked it (then submit its form as usual). Waits
+      for the input to be present, not visible: a styled upload button usually hides the real input.
+      {[ page |> upload "input[name=cv]" ~filename:"cv.pdf" ~content_type:"application/pdf" pdf_bytes ]} *)
+  val upload : string -> filename:string -> ?content_type:string -> string -> page -> page
+
   (** [type_enter selector value]: {!fill} then {!press} ["Enter"]. *)
   val type_enter : string -> string -> page -> page
 

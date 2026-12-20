@@ -1,7 +1,8 @@
 (* Discover + build the suite executables for a cut, by convention.
 
-   Suites live at [<cwd>/test/http/*.ml] and [<cwd>/test/browser/*.ml] — each a plain dune
-   executable using the fennec-hunt library. We glob the sources (so there's no list to
+   Suites live at [<cwd>/test/<cut>/*_test.ml] — the [_test] suffix is what makes a module a suite.
+   Any other module in the folder (a shared [form.ml] / [board.ml] of moves every suite makes) is a
+   helper compiled into the same runner, never booted as a suite of its own; [run.ml] is the runner. We glob the sources (so there's no list to
    maintain), build them with one `dune build` (fennec is the sole dune-aware process — no
    nested watcher, no lock deadlock), and resolve each to its built artifact.
 
@@ -68,6 +69,13 @@ let%test "build target in a subdir" =
   build_target ~reldir:"examples/site" ~dir:"test/http" ~name:"smoke"
   = "examples/site/test/http/smoke.exe"
 
+(* a suite is a [*_test.ml]; the runner [run.ml] and shared helpers are not *)
+let is_suite f = Filename.check_suffix f "_test.ml"
+
+let%test "a suite is a *_test.ml; the runner and helpers are not" =
+  is_suite "checkout_test.ml" && (not (is_suite "run.ml")) && (not (is_suite "form.ml"))
+  && (not (is_suite "checkout_test.mli")) && not (is_suite "_test.ml.bak")
+
 (* discover the suites in [<cwd>/<dir>] (sorted, deterministic); [] if the dir is absent *)
 let discover ~root ~cwd ~dir : t list =
   let src_dir = Filename.concat cwd dir in
@@ -75,8 +83,7 @@ let discover ~root ~cwd ~dir : t list =
   else
     let reldir = relativize ~root ~cwd in
     Sys.readdir src_dir |> Array.to_list
-    |> List.filter (fun f -> Filename.check_suffix f ".ml")
-    |> List.filter (fun f -> f <> "run.ml")  (* the shared runner entry, not a suite *)
+    |> List.filter is_suite
     |> List.sort compare
     |> List.map (fun f ->
            let name = Filename.chop_suffix f ".ml" in

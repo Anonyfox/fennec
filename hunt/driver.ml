@@ -110,6 +110,13 @@ module Make (B : Backend.S) = struct
         match B.wait p.backend (Cond.Present s) ~timeout:p.timeout with
         | Ok () -> B.press p.backend ~selector:s ~key; Ok ()
         | Error _ as e -> e)
+  let upload sel ~filename ?(content_type = "application/octet-stream") data p =
+    let s = scoped p sel in
+    record p ~cond:(Cond.Present s)
+      ~label:(Printf.sprintf "upload %s %s (%d bytes)" (q s) (q filename) (String.length data)) (fun () ->
+        match B.wait p.backend (Cond.Present s) ~timeout:p.timeout with
+        | Ok () -> B.upload p.backend ~selector:s ~filename ~content_type ~data; Ok ()
+        | Error _ as e -> e)
   let type_enter sel v p = p |> fill sel v |> press sel "Enter"
 
   (* ---- scoping ---- *)

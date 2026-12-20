@@ -189,6 +189,12 @@ let click t ~selector = act t (on_first selector "(e&&(e.scrollIntoView({behavio
 let fill t ~selector ~value =
   act t (on_first selector
     (Printf.sprintf "(e&&(e.focus(),e.value=%s,e.dispatchEvent(new Event('input',{bubbles:true})),e.dispatchEvent(new Event('change',{bubbles:true})),true))" (lit value)))
+(* a file the page could have picked itself: the bytes cross as base64 into a File, a DataTransfer carries it
+   into [input.files] (the one writable path to that list), then the same events a real pick fires *)
+let upload t ~selector ~filename ~content_type ~data =
+  act t (on_first selector
+    (Printf.sprintf "(e&&(function(){var b=atob(%s),u=new Uint8Array(b.length);for(var i=0;i<b.length;i++)u[i]=b.charCodeAt(i);var d=new DataTransfer();d.items.add(new File([u],%s,{type:%s}));e.files=d.files;e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})())"
+       (lit (Base64.encode_string data)) (lit filename) (lit content_type)))
 let press t ~selector ~key =
   act t (on_first selector
     (Printf.sprintf "(e&&(['keydown','keypress','keyup'].forEach(function(ty){e.dispatchEvent(new KeyboardEvent(ty,{key:%s,bubbles:true}))}),true))" (lit key)))

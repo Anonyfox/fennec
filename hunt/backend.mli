@@ -121,6 +121,10 @@ module type S = sig
   val fill : t -> selector:string -> value:string -> unit
   val press : t -> selector:string -> key:string -> unit
 
+  (** Put one file ([filename], [content_type], the bytes [data]) into the [<input type=file>] at
+      [selector], exactly as if the user picked it, then fire [input] + [change]. *)
+  val upload : t -> selector:string -> filename:string -> content_type:string -> data:string -> unit
+
   (** One-shot reads (no wait) backing the [read_*] pipe terminals. *)
 
   val read_text : t -> selector:string -> string option

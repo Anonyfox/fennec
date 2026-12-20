@@ -112,7 +112,7 @@ are typed ([status], [output], [ms]); [wait_ready] / [wait_output] / [wait_until
 
 - {b Http: a full assertion vocabulary} — status, body, headers, JSON-by-path, cookies,
   redirects, timing; request bodies as raw / form / JSON; an automatic per-check cookie jar.
-- {b Browser: an auto-waiting DSL} — [goto], [click], [fill], [press], [within], [expect_*],
+- {b Browser: an auto-waiting DSL} — [goto], [click], [fill], [upload], [press], [within], [expect_*],
   [read_*], [eval]; each step waits for its own precondition.
 - {b Self-explaining failures} — Http assertions report expected/actual/request/elapsed; Browser
   failures render a numbered pipeline trace, the captured [outerHTML] / selector probe / URL /

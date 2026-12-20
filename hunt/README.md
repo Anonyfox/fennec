@@ -35,7 +35,9 @@ let%http "checkout" = fun () ->
 
 Each cut dir is a `-linkall` library (so dropping a file auto-registers it) plus a one-line runner
 `let () = exit (Fennec_hunt.Http.run ())`; `fennec test` builds it and runs each suite file against
-its own server instance. See the [`fennec-cli` README](../cli/README.md) for the `fennec test` cuts.
+its own server instance. Only a `*_test.ml` is a suite: any other module in the folder (a `form.ml`
+of moves every suite shares — sign in, lift the CSRF token, post) is a helper linked into the same
+runner and never booted on its own. See the [`fennec-cli` README](../cli/README.md) for the `fennec test` cuts.
 
 **Standalone** (no Fennec app): a suite is still just an executable — register blocks and call the
 runner yourself (see [How it works](#how-it-works) for the spawn / URL / dune-lock details).
@@ -133,7 +135,7 @@ A step blocks until its condition holds or times out — you never write an expl
 On timeout the pipe short-circuits and the runner prints which step failed, the page's real
 state, and how to re-run just that test.
 
-- **Auto-waiting DSL** — `goto`, `click`, `fill`, `press`, `within`, `expect_*`, `read_*`,
+- **Auto-waiting DSL** — `goto`, `click`, `fill`, `upload`, `press`, `within`, `expect_*`, `read_*`,
   `eval`; each step waits for its own precondition (event-driven, no polling).
 - **Self-explaining failures** — a numbered trace, the captured `outerHTML` / selector probe
   / URL / console, a hint, and a rerun command. With `--screenshots DIR`, a PNG of the page

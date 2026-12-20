@@ -116,6 +116,18 @@ let test_dsl () =
   check "fill records the value" (List.assoc_opt ".inp" w.values = Some "milk");
   check "Enter keypress recorded" (List.mem (".inp", "Enter") w.pressed);
 
+  (* upload: a hidden-but-present file input (the usual styled upload button) still takes the file *)
+  let w = Fake.world () in
+  w.counts <- [ ("input[name=cv]", 1) ];
+  ignore (mkpage w |> D.upload "input[name=cv]" ~filename:"cv.pdf" ~content_type:"application/pdf" "%PDF-1.4");
+  check "upload hands the file to the input" (w.uploaded = [ ("input[name=cv]", "cv.pdf", "application/pdf", "%PDF-1.4") ]);
+  let w = Fake.world () in
+  w.counts <- [ ("input[name=cv]", 1) ];
+  ignore (mkpage w |> D.upload "input[name=cv]" ~filename:"notes.bin" "x");
+  check "upload waits for its input: absent, the step fails"
+    (raises (fun () -> mkpage (Fake.world ()) |> D.upload "input[name=cv]" ~filename:"cv.pdf" "x"));
+  check "upload defaults the content type" (match w.uploaded with [ (_, _, ct, _) ] -> ct = "application/octet-stream" | _ -> false);
+
   (* the failure report is self-explanatory: names the step, the selector, and a diagnostic *)
   let w = Fake.world () in
   w.visible <- [ ".title" ]; w.texts <- [ (".title", "Loading...") ];
