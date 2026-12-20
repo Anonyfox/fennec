@@ -1,0 +1,41 @@
+(* /dens — the book as a table. Live: the rows are the "book.dens" publication (a rep's own patch, the
+   whole book for a manager or a viewer), filtered, sorted and paged by the URL in the browser with the
+   SAME code the server runs for a bulk action or an export (view.ml) — so a colleague's edit or a
+   handover shows up in this table without a reload, and the first paint is already full (the SSR seed is
+   yours). A manager gets the selection and the bulk bar. *)
+[%%style {scss|
+|scss}]
+
+let make () =
+  let _ = Pulse.subscribe ~name:"book.dens" () in
+  let dens = Den.find () in
+  let who = Viewer.watch () in
+  let selected = signal [] in
+  let all_for = signal "" in
+  let view = memo (fun () -> View.current ()) in
+  let role = who.role and owners = who.owners in
+  let window = memo (fun () -> View.window !view (View.Dens.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) !view (Array.to_list !dens))) in
+  let columns =
+    Data_table.
+      [ col "name" "Den" (fun (d : Den.t) -> <a class="open" href=("/dens/" ^ d.id)>{text d.name}</a>);
+        col "region" "Region" (fun (d : Den.t) -> text d.region);
+        col "size" "Size" (fun (d : Den.t) -> text (Den.size_label d.size));
+        col ~sortable:false "tags" "Tags" (fun (d : Den.t) -> <span>{each d.tags (fun t -> <span key=(t) class="chip">{text t}</span>)}</span>);
+        col "owner" "Owner" (fun (d : Den.t) -> text d.owner_handle);
+        col "updated" "Updated" (fun (d : Den.t) -> <span class="muted">{text (Stamp.short d.updated_at)}</span>) ]
+  in
+  <section class="table-page" data_view="dens">
+    <div class="head">
+      <h1>"Dens"</h1>
+      <span class="count" data_count="">{text (string_of_int !window.total)}</span>
+      <span class="tools">
+        <a class="tool" data_export="" href=(View.href "/export.csv" !view)>"Export CSV"</a>
+        {if role () = Some Manager || role () = Some Rep then <a class="tool primary" href="/new">"New den"</a> else <></>}
+      </span>
+    </div>
+    <Filters base="/dens" searches="name, region, owner, tag" view=(!view) owners=(if role () = Some Rep then [] else owners ()) stages=false keys=(Data_table.keys ~selectable:(role () = Some Manager)) />
+    {if role () <> Some Manager then <></> else
+      <Bulk_bar view=(!view) total=(!window.total) page_ids=(List.map (fun (d : Den.t) -> d.id) !window.rows) selected=(selected) all_for=(all_for) owners=(owners ()) />}
+    <Data_table base="/dens" view=(!view) columns=(columns) window=(!window) id=(fun (d : Den.t) -> d.id) href=(fun (d : Den.t) -> "/dens/" ^ d.id)
+      selectable=(role () = Some Manager) selected=(selected) empty="No dens match this view." />
+  </section>

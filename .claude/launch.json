@@ -89,6 +89,19 @@
         "_build/default/examples/saas/server.bc"
       ],
       "port": 9185
+    },
+    {
+      "name": "crm",
+      "runtimeExecutable": "./_build/default/cli/fennec.exe",
+      "runtimeArgs": [
+        "dev",
+        "--port",
+        "9193",
+        "--target",
+        "@examples/crm/dev",
+        "_build/default/examples/crm/server.bc"
+      ],
+      "port": 9194
     }
   ]
 }

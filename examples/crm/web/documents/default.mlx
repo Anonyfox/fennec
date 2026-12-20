@@ -1,0 +1,19 @@
+(* Sign-in and the form pages — server-rendered, never indexed, no bundle: a form works before (and
+   without) any JavaScript. *)
+
+let make ctx =
+  <html lang="en">
+    <head>
+      <meta charset="utf-8" />
+      <meta name="viewport" content="width=device-width, initial-scale=1" />
+      <meta name="robots" content="noindex" />
+      <meta name="theme-color" content="#1f2a44" />
+      <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+      {Doc.head ctx}
+      <link rel="stylesheet" href="/_apps/porch/main.css" />
+      <style>{Doc.styles ctx}</style>
+    </head>
+    <body>
+      {Doc.outlet ctx}
+    </body>
+  </html>

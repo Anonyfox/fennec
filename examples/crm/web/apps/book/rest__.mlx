@@ -1,0 +1,9 @@
+(* No such page — a real 404. *)
+let () = Head.title "Not found — Burrowbook"
+
+let view =
+  <main class="notfound">
+    <h1>"Not found"</h1>
+    <p>"Nothing here — or nothing in your patch."</p>
+    <a href="/">"← back to the book"</a>
+  </main>

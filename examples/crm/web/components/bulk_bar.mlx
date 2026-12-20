@@ -1,0 +1,82 @@
+(* The bulk bar over the dens table — a manager's handover. It says EXACTLY what a click will act on, the
+   classic internal-tool betrayal avoided:
+
+     "3 dens selected"
+     "All 25 on this page selected — Select all 73 matching this view"
+     "All 73 dens matching this view selected"
+
+   Picked rows go to the server as ids; "all matching" goes as the VIEW itself (its query string), so the
+   server re-runs the filter over the book as it is now (Book.targets) — the count is the filter's, not
+   the page's, and nothing picked on a stale page sneaks in. *)
+
+[%%style {scss|
+.bulk { display: flex; align-items: center; gap: .8rem; flex-wrap: wrap; background: var(--night); color: var(--sand); border-radius: 12px; padding: .55rem .9rem; margin-bottom: .6rem; font-size: .92rem }
+.bulk b { color: #fff }
+.bulk .link { background: none; border: 0; color: var(--lamp); text-decoration: underline; cursor: pointer; font: inherit; padding: 0 }
+.bulk .act { margin-left: auto; display: flex; gap: .5rem; align-items: center }
+.bulk select { background: var(--night-soft); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: .3rem .5rem; font: inherit }
+.bulk .go { background: var(--lamp); color: var(--night); border: 0; border-radius: 8px; padding: .35rem .8rem; font-weight: 700; cursor: pointer }
+.bulk-done { margin: 0 0 .6rem; color: var(--ok); font-weight: 600 }
+.bulk-oops { margin: 0 0 .6rem; color: var(--bad); font-weight: 600 }
+|scss}]
+
+let plural n = if n = 1 then "1 den" else string_of_int n ^ " dens"
+
+let make ~(view : View.t) ~(total : int) ~(page_ids : string list) ~(selected : string list signal) ~(all_for : string signal)
+    ~(owners : Staff.t list) () =
+  let target = signal "" in
+  (* the newest handover's answer, read in render *)
+  let outcome : (int, string * string) result option signal signal = signal (signal None) in
+  let all_matching () = !all_for = View.matching view && !all_for <> "" in
+  let count () = if all_matching () then total else List.length !selected in
+  let hand () =
+    match !target with
+    | "" -> ()
+    | to_ ->
+      let r =
+        if all_matching () then Pulse.call Reassign.reassign ([], View.matching view, to_)
+        else Pulse.call Reassign.reassign (!selected, "", to_)
+      in
+      outcome := r;
+      selected := [];
+      all_for := ""
+  in
+  let to_handle () = match List.find_opt (fun (s : Staff.t) -> s.id = !target) owners with Some s -> s.handle | None -> "" in
+  <div>
+    {match !(!outcome) with
+     | Some (Ok n) -> <p class="bulk-done" data_bulk_done="">{text (Printf.sprintf "Handed %s over." (plural n))}</p>
+     | Some (Error (_, why)) -> <p class="bulk-oops" role="alert">{text why}</p>
+     | None -> <></>}
+    {if count () = 0 then <></> else
+      <div class="bulk" data_bulk="">
+        {if all_matching () then
+           <span data_bulk_scope="all"><b>{text ("All " ^ plural total)}</b>" matching this view selected"</span>
+         else if List.length page_ids > 0 && List.for_all (fun i -> List.mem i !selected) page_ids && total > List.length page_ids then
+           <span data_bulk_scope="page"><b>{text (Printf.sprintf "All %d on this page" (List.length page_ids))}</b>" selected — "
+             <button class="link" data_select_all="" onClick=(all_for := View.matching view)>{text (Printf.sprintf "Select all %d matching this view" total)}</button></span>
+         else <span data_bulk_scope="picked"><b>{text (plural (count ()))}</b>" selected"</span>}
+        <button class="link" onClick=(selected := []; all_for := "")>"Clear"</button>
+        <span class="act">
+          <select data_reassign_to="" onChange=(target := target_value ())>
+            <option value="" selected=(!target = "")>"Hand over to…"</option>
+            {each owners (fun (s : Staff.t) -> <option key=(s.id) value=(s.id) selected=(s.id = !target)>{text s.handle}</option>)}
+          </select>
+          <button class="go" data_reassign="" disabled=(!target = "") onClick=(hand ())>
+            {text (if !target = "" then "Hand over" else Printf.sprintf "Hand %s to %s" (plural (count ())) (to_handle ()))}
+          </button>
+        </span>
+      </div>}
+  </div>
+
+let%test "the bar says what a click acts on: picked rows, the page, or everything matching" =
+  let owners : Staff.t list = [ { id = "u-kit"; handle = "kit"; role = Rep } ] in
+  let bar ~selected ~all_for =
+    Fur.to_html_of (make ~view:{ View.empty with q = "salt" } ~total:73 ~page_ids:[ "a"; "b" ] ~selected:(signal selected) ~all_for:(signal all_for) ~owners)
+  in
+  let has h s = Fennec_hunt_unit.str_contains h s in
+  (not (has (bar ~selected:[] ~all_for:"") "data-bulk="))
+  && has (bar ~selected:[ "a" ] ~all_for:"") "1 den</b> selected"
+  && has (bar ~selected:[ "a"; "b" ] ~all_for:"") "Select all 73 matching this view"
+  && has (bar ~selected:[] ~all_for:"q=salt") "All 73 dens</b> matching this view selected"
+  (* a select-all made for another view doesn't count for this one *)
+  && not (has (bar ~selected:[] ~all_for:"q=lamp") "data-bulk=")

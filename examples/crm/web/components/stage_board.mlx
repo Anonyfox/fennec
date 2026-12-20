@@ -1,0 +1,90 @@
+(* /board — the pipeline as columns, one per stage. Drag a card to another column, or use ← → on it (the
+   same move without a mouse). The card moves at once (move_deal's optimistic slot) and every colleague who
+   can see the deal sees it move when the server commits. Only someone who may write to the deal gets
+   the handles: a manager any, a rep their own; a viewer watches. The search and owner filters are the
+   URL's, like the tables'. *)
+
+[%%style {scss|
+.board { padding: 1.2rem 1.4rem }
+.board .head { display: flex; align-items: baseline; gap: .8rem; margin-bottom: .8rem }
+.board h1 { margin: 0; font-size: 1.6rem; color: var(--night) }
+.board .cols { display: grid; grid-template-columns: repeat(5, minmax(12rem, 1fr)); gap: .8rem; align-items: start; overflow-x: auto }
+.board .col { background: var(--sand); border: 1px solid var(--sand-deep); border-radius: 12px; padding: .6rem; min-height: 12rem }
+.board .col.over { outline: 2px dashed var(--lamp-deep); outline-offset: -4px }
+.board .col h2 { display: flex; justify-content: space-between; font-size: .78rem; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin: .1rem .2rem .6rem }
+.board .col h2 b { color: var(--night) }
+.board .col ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .45rem }
+.board .card { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .5rem .6rem; font-size: .9rem }
+.board .card[draggable=true] { cursor: grab }
+.board .card a { color: var(--night); font-weight: 650; text-decoration: none }
+.board .card .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: .8rem; margin-top: .25rem }
+.board .card .moves { display: flex; gap: .3rem; margin-top: .35rem }
+.board .card .moves button { border: 1px solid var(--line); background: var(--sand); border-radius: 6px; padding: 0 .45rem; cursor: pointer }
+.board .oops { color: var(--bad); font-weight: 600 }
+|scss}]
+
+let neighbours stage =
+  let rec go prev = function
+    | s :: rest when s = stage -> (prev, match rest with n :: _ -> Some n | [] -> None)
+    | s :: rest -> go (Some s) rest
+    | [] -> (None, None)
+  in
+  go None Deal.stages
+
+let make () =
+  let _ = Pulse.subscribe ~name:"book.deals" () in
+  let deals = Deal.find () in
+  let who = Viewer.watch () in
+  let view = memo (fun () -> View.current ()) in
+  let over = signal "" in
+  let clock = signal (Fur.now ()) in
+  let () = every 60. (fun () -> clock := Fur.now ()) in
+  let complaint : string option signal signal = signal (signal None) in
+  let shown = memo (fun () -> View.Deals.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) { !view with stage = "" } (Array.to_list !deals)) in
+  let move id stage =
+    let r = Pulse.call Move_deal.move_deal (id, Deal.stage_slug stage) in
+    complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None)
+  in
+  let () = on_key (function "/" -> prevent_default (); Browser.focus "[data-search]" | _ -> ()) in
+  let drop stage =
+    prevent_default ();
+    over := "";
+    match drag_data () with "" -> () | id -> move id stage
+  in
+  <section class="board" data_view="board">
+    <div class="head">
+      <h1>"Board"</h1>
+      {match !(!complaint) with Some why -> <span class="oops" role="alert">{text why}</span> | None -> <></>}
+    </div>
+    <Filters base="/board" searches="deal, den, owner" view=(!view) owners=(if who.role () = Some Rep then [] else who.owners ()) stages=false keys=[ ("/", "search") ] />
+    <div class="cols">
+      {each Deal.stages (fun stage ->
+         let slug = Deal.stage_slug stage in
+         let here = List.filter (fun (d : Deal.t) -> d.stage = stage) !shown in
+         let prev, next = neighbours stage in
+         <div key=(slug) class=(if !over = slug then "col over" else "col") data_stage=(slug)
+           onDragOver=(prevent_default ()) onDragEnter=(over := slug) onDrop=(drop stage)>
+           <h2><span>{text (Deal.stage_label stage)}" · "{text (string_of_int (List.length here))}</span>
+             <b data_stage_total=(slug)>{text (Deal.coins (List.fold_left (fun a (d : Deal.t) -> a + d.value) 0 here))}</b></h2>
+           <ol>
+             {each here (fun (d : Deal.t) ->
+                let can = Viewer.writes who ~owner:d.owner in
+                <li key=(d.id) class="card" data_deal=(d.id) draggable=(can) onDragStart=(set_drag_data d.id)>
+                  <a href=("/dens/" ^ d.den)>{text d.title}</a>
+                  <div class="meta">
+                    <span>{text d.den_name}</span>
+                    <span class=(if Deal.is_stale ~now:!clock d then "stale" else "")>{text (Deal.coins d.value)}</span>
+                  </div>
+                  {if not can then <></> else
+                    <div class="moves">
+                      {match prev with Some p -> <button title=("Back to " ^ Deal.stage_label p) data_move="left" onClick=(move d.id p)>"←"</button> | None -> <></>}
+                      {match next with Some n -> <button title=("On to " ^ Deal.stage_label n) data_move="right" onClick=(move d.id n)>"→"</button> | None -> <></>}
+                    </div>}
+                </li>)}
+           </ol>
+         </div>)}
+    </div>
+  </section>
+
+let%test "a stage's neighbours are the pipeline's order" =
+  neighbours Deal.Sniffing = (None, Some Deal.Visited) && neighbours Deal.Lost = (Some Deal.Won, None)

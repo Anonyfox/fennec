@@ -1,0 +1,59 @@
+(* A den's timeline — newest first: notes people wrote and everything that happened to the den (created,
+   a deal moved, a handover, an import, a nudge). Live: a colleague's note appears while you read. The
+   note box is for anyone who may write to this den. *)
+
+[%%style {scss|
+.timeline { display: grid; gap: .5rem }
+.timeline .compose { display: grid; gap: .4rem; margin-bottom: .6rem }
+.timeline textarea { width: 100%; min-height: 4.5rem; border: 1px solid var(--line); border-radius: 10px; padding: .55rem .7rem; font: inherit; resize: vertical; box-sizing: border-box }
+.timeline .compose .row { display: flex; gap: .6rem; align-items: center }
+.timeline .compose .hint { color: var(--muted); font-size: .8rem }
+.timeline ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .55rem }
+.timeline li { display: grid; grid-template-columns: 1.6rem 1fr; gap: .5rem; align-items: start }
+.timeline .dot { width: 1.6rem; height: 1.6rem; border-radius: 50%; display: grid; place-items: center; font-size: .8rem; background: var(--sand); border: 1px solid var(--sand-deep) }
+.timeline li.note .dot { background: var(--lamp); border-color: var(--lamp-deep) }
+.timeline li.nudge .dot { background: #f6d7cf; border-color: #e5b4a6 }
+.timeline .body { background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: .45rem .7rem }
+.timeline li:not(.note) .body { background: transparent; border: 0; padding: .2rem 0; color: var(--muted) }
+.timeline .meta { font-size: .78rem; color: var(--muted); margin-bottom: .15rem }
+.timeline .oops { color: var(--bad); font-weight: 600 }
+|scss}]
+
+let glyph = function Entry.Note -> "✎" | Created -> "★" | Stage -> "→" | Assign -> "⇄" | Import -> "⇪" | Nudge -> "⏰"
+
+let make ~(den : string) ~(writes : bool) () =
+  let _ = Pulse.subscribe ~name:"den.timeline" ~params:[ Bson.String den ] () in
+  let entries = Entry.find ~where:Entry.([%q den = den]) ~sort:Entry.([%sort at desc]) () in
+  let draft = signal "" in
+  let complaint : string option signal signal = signal (signal None) in
+  let send () =
+    let t = String.trim !draft in
+    if t <> "" then begin
+      let r = Pulse.call Add_note.add_note (den, t) in
+      complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None);
+      draft := ""
+    end
+  in
+  <section class="timeline" data_timeline=(den)>
+    {if not writes then <></> else
+      <div class="compose">
+        <textarea data_note="" placeholder="Add a note — **bold**, *emphasis*, `code`, - lists, links" value=(!draft)
+          onInput=(draft := target_value ())
+          onKeyDown=(if key () = "Enter" && chord () then (prevent_default (); send ()))></textarea>
+        <div class="row">
+          <button class="button" data_add_note="" disabled=(String.trim !draft = "") onClick=(send ())>"Add note"</button>
+          <span class="hint">"⌘/Ctrl + Enter"</span>
+          {match !(!complaint) with Some why -> <span class="oops" role="alert">{text why}</span> | None -> <></>}
+        </div>
+      </div>}
+    <ol>
+      {each (Array.to_list !entries) (fun (e : Entry.t) ->
+         <li key=(e.id) class=(Entry.kind_slug e.kind) data_entry=(Entry.kind_slug e.kind)>
+           <span class="dot" aria_hidden="true">{text (glyph e.kind)}</span>
+           <div class="body">
+             <div class="meta">{text (e.who ^ " · " ^ Stamp.short e.at)}</div>
+             {if e.kind = Note then <Note_text source=(e.text) /> else text e.text}
+           </div>
+         </li>)}
+    </ol>
+  </section>

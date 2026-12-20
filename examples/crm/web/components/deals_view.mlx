@@ -1,0 +1,35 @@
+(* /deals — the pipeline as a table: filter by stage and owner, sort by value or by how long it's been
+   quiet (sort=touched puts the stalest first). Live, like the dens. *)
+let make () =
+  let _ = Pulse.subscribe ~name:"book.deals" () in
+  let deals = Deal.find () in
+  let who = Viewer.watch () in
+  let selected = signal [] in
+  let view = memo (fun () -> View.current ()) in
+  let role = who.role and owners = who.owners in
+  let window = memo (fun () -> View.window !view (View.Deals.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) !view (Array.to_list !deals))) in
+  (* "how long quiet" ticks on its own: a page left open overnight still says the truth *)
+  let clock = signal (Fur.now ()) in
+  let () = every 60. (fun () -> clock := Fur.now ()) in
+  let now () = !clock in
+  let columns =
+    Data_table.
+      [ col "title" "Deal" (fun (d : Deal.t) -> <a class="open" href=("/dens/" ^ d.den)>{text d.title}</a>);
+        col "den" "Den" (fun (d : Deal.t) -> text d.den_name);
+        col "stage" "Stage" (fun (d : Deal.t) -> <span class=("stage " ^ Deal.stage_slug d.stage)>{text (Deal.stage_label d.stage)}</span>);
+        col ~num:true "value" "Coins" (fun (d : Deal.t) -> text (Deal.coins d.value));
+        col "owner" "Owner" (fun (d : Deal.t) -> text d.owner_handle);
+        col "touched" "Last touched" (fun (d : Deal.t) ->
+            let now = now () in
+            <span class=(if Deal.is_stale ~now d then "stale" else "muted") data_stale=(if Deal.is_stale ~now d then "1" else "")>{text (Stamp.ago ~now d.touched_at)}</span>) ]
+  in
+  <section class="table-page" data_view="deals">
+    <div class="head">
+      <h1>"Deals"</h1>
+      <span class="count" data_count="">{text (string_of_int !window.total)}</span>
+      <span class="tools"><a class="tool" href=(View.href "/board" { View.empty with owner = !view.owner })>"Board view"</a></span>
+    </div>
+    <Filters base="/deals" searches="deal, den, owner" view=(!view) owners=(if role () = Some Rep then [] else owners ()) stages=true keys=(Data_table.keys ~selectable:false) />
+    <Data_table base="/deals" view=(!view) columns=(columns) window=(!window) id=(fun (d : Deal.t) -> d.id) href=(fun (d : Deal.t) -> "/dens/" ^ d.den)
+      selectable=false selected=(selected) empty="No deals match this view." />
+  </section>

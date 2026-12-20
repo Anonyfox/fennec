@@ -1,0 +1,3 @@
+(* /dens/<id> — one den's record. *)
+let () = Head.title "Den — Burrowbook"
+let view = <Den_record key=(den) den=(den) />

@@ -1,0 +1,78 @@
+(* /import/<batch> — step 2 and 3: every row of the sheet with its verdict — it lands, it's blank, or
+   it's refused and EXACTLY why (which column, what's wrong) — then one button that lands every ready
+   row in a single transaction. A confirmed import can be undone: its dens, and everything on them,
+   come back out. *)
+type t = Import_action.t
+
+let codec = Import_action.codec
+let template = Default.make
+let styles = Bb_styles.css
+
+let batch () = match Sheet.batch ~uid:(Here.uid ()) (Here.param "batch") with b -> Some b | exception (Access.Hidden | Access.Denied _) -> None
+
+let verdict (r : Sheet.row) =
+  match r.outcome with
+  | Ready { den; fox } ->
+    <td class="ok" data_verdict="ready">{text ("Ready — " ^ den.region ^ ", " ^ den.owner_handle ^ (match fox with Some f -> " · with " ^ f.name | None -> ""))}</td>
+  | Blank -> <td class="muted" data_verdict="blank">"Blank row — skipped"</td>
+  | Refused why ->
+    <td class="bad" data_verdict="refused">
+      <ul>{each why (fun (col, msg) -> <li key=(col)><code>{text col}</code>" "{text msg}</li>)}</ul>
+    </td>
+
+let view (f : Form.ctx) =
+  match batch () with
+  | None -> Fur.Router.mark_not_found (); <Page section="/import"><h1>"Not found"</h1></Page>
+  | Some b ->
+    let () = Head.title ("Import " ^ b.filename ^ " — Burrowbook") in
+    <Page section="/import">
+      <p class="crumbs"><a href="/import">"← Import"</a></p>
+      <h1>{text b.filename}</h1>
+      <ol class="steps"><li>"1 · Upload"</li><li class=(if b.status = Draft then "on" else "")>"2 · Review"</li><li class=(if b.status = Draft then "" else "on")>"3 · Confirm"</li></ol>
+      {Form.flash f}
+      {Form.error f "action"}
+      {match b.status with
+       | Applied ->
+         <div class="notice ok" data_import_status="applied">
+           <p>{text (Printf.sprintf "Imported %d dens (%d with a contact), by %s on %s." b.dens b.foxes b.by_handle (Stamp.short b.settled_at))}</p>
+           <form method="post" action=("/import/" ^ b.id)>{Fur.csrf_field ()}
+             <button class="button danger" name="action" value="undo" data_undo="">"Undo this import"</button></form>
+         </div>
+       | Undone -> <p class="notice" data_import_status="undone">{text ("Undone on " ^ Stamp.short b.settled_at ^ " — its dens are out of the book.")}</p>
+       | Draft -> (
+         match Sheet.judge ~uid:(Here.uid ()) ~batch:b with
+         | Error why -> <p class="notice bad" data_import_status="unreadable">{text why}</p>
+         | Ok p ->
+           <div>
+             <p class="summary" data_summary="">
+               <b data_count="ready">{text (Printf.sprintf "%d ready" p.ready)}</b>" · "
+               <span data_count="refused">{text (Printf.sprintf "%d refused" p.refused)}</span>" · "
+               <span data_count="blank">{text (Printf.sprintf "%d blank" p.blank)}</span>
+               {match p.ignored with [] -> <></> | cols -> <span class="muted" data_ignored="">{text (" · not read: " ^ String.concat ", " cols)}</span>}
+             </p>
+             <table class="table" data_preview="">
+               <thead><tr><th>"Line"</th><th>"Name"</th><th>"Verdict"</th></tr></thead>
+               <tbody>
+                 {each p.rows (fun (r : Sheet.row) ->
+                    <tr key=(string_of_int r.line) data_line=(string_of_int r.line)><td class="num">{text (string_of_int r.line)}</td><td>{text r.name}</td>{verdict r}</tr>)}
+               </tbody>
+             </table>
+             <form method="post" action=("/import/" ^ b.id) class="confirm">{Fur.csrf_field ()}
+               <button class="button" name="action" value="confirm" disabled=(p.ready = 0) data_confirm="">
+                 {text (Printf.sprintf "Import %d den%s" p.ready (if p.ready = 1 then "" else "s"))}</button>
+               {if p.refused > 0 then <span class="fine">" The refused rows stay out — fix them in the sheet and import it again."</span> else <></>}
+             </form>
+           </div>)}
+    </Page>
+
+let submit _conn (t : t) =
+  let id = Here.param "batch" in
+  match t.action with
+  | "undo" -> (
+    match Sheet.undo_import (Here.uid (), id) with
+    | b -> redirect ~flash:(Printf.sprintf "Undone — %d dens are out of the book" b.dens) ("/import/" ^ id)
+    | exception Sheet.Refused why -> again [ ("action", why) ])
+  | _ -> (
+    match Sheet.apply_import (Here.uid (), id) with
+    | b, _ -> redirect ~flash:(Printf.sprintf "Imported %d dens" b.dens) ("/import/" ^ id)
+    | exception Sheet.Refused why -> again [ ("action", why) ])

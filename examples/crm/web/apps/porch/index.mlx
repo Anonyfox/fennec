@@ -1,0 +1,25 @@
+(* /login. The POST goes to Accounts.password_login_paw, which honours the [next] the sign-in guard sent
+   the visitor here with — so they land where they were headed. *)
+let view =
+  let () = Head.title "Sign in — Burrowbook" in
+  let next = Option.value (Fur.query "next") ~default:"" in
+  <main class="card-page">
+    <a class="brand" href="/"><span class="mark" aria_hidden="true"></span>"Burrowbook"</a>
+    <h1>"Sign in"</h1>
+    {if Fur.query "error" <> None then <p class="notice bad" data_notice="error">"That didn't match anyone on the staff."</p> else <></>}
+    <form class="form" method="post" action="/login" data_login="">
+      {Fur.csrf_field ()}
+      {if next = "" then <></> else <input type="hidden" name="next" value=(next) />}
+      <label class="field"><span class="field-label">"Username or email"</span><input name="login" autocomplete="username" required=true autofocus=true /></label>
+      <label class="field"><span class="field-label">"Password"</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
+      <button class="button" type="submit">"Sign in"</button>
+    </form>
+    {if Paw.Dev_proto.is_dev () then <p class="fine" data_dev_hint="">"Dev: mara (manager), rumi and kit (reps), ash (viewer) — password open-sesame"</p> else <></>}
+  </main>
+
+let%test "sign-in keeps where the visitor was headed" =
+  let r = Fur.Router.make ~base:"/login" () in
+  Fur.Router.activate r;
+  Fur.Router.set_path r "/login?next=%2Fdens%2F7";
+  let html = Fur.to_html_of make in
+  Fennec_hunt_unit.str_contains html {|name="next"|} && Fennec_hunt_unit.str_contains html {|value="/dens/7"|}

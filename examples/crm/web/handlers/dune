@@ -1,0 +1,12 @@
+; Standalone FORM handlers — one .mlx each (view + submit), mounted in server.ml with Paw.form: a new den,
+; editing one, and the import wizard (upload a sheet → review every row's verdict → confirm, or undo a
+; confirmed batch). Server-rendered, no bundle: each reads and writes through the workflows, so the role
+; rules are the very ones the live pages obey.
+(include_subdirs unqualified)
+(library
+ (name bb_handlers)
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift fennec-paw bb_documents
+   bb_components bb_styles bb_collections bb_workflows fennec-hunt.unit)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec.fur.ppx -handler))
+ (flags (:standard -open Fur)))

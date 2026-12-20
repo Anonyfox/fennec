@@ -1,0 +1,58 @@
+(* /import — a manager brings a spreadsheet in. Step 1 of 3: the file is only KEPT here (a draft batch);
+   the next page shows what every row would become, and nothing lands until it is confirmed. The route
+   sits behind a Body_limit (server.ml), so an oversized upload is cut off before it is parsed. *)
+type t = unit
+
+let codec = Sift.unit
+let template = Default.make
+let styles = Bb_styles.css
+
+(* the settled imports, newest first — a draft nobody confirmed isn't history *)
+let recent () =
+  Import_batch.where ~sort:Import_batch.([%sort at desc]) []
+  |> List.filter (fun (b : Import_batch.t) -> b.status <> Draft)
+  |> List.filteri (fun i _ -> i < 8)
+
+let view (f : Form.ctx) =
+  let () = Head.title "Import — Burrowbook" in
+  <Page section="/import">
+    <h1>"Import a spreadsheet"</h1>
+    <ol class="steps"><li class="on">"1 · Upload"</li><li>"2 · Review"</li><li>"3 · Confirm"</li></ol>
+    {Form.flash f}
+    <p class="lead">"A CSV with a header row — what Excel, Numbers or Sheets save. The columns Burrowbook reads:"</p>
+    <p class="columns">{each Sheet.columns (fun c -> <code key=(c)>{text c}</code>)}</p>
+    <p class="fine">"Name and region are required; the rest may be blank. Nothing is added until you've seen the preview."</p>
+    <form class="form" method="post" action="/import" enctype="multipart/form-data" data_import_form="">
+      {Fur.csrf_field ()}
+      <label class="field"><span class="field-label">"The file (up to 2 MB)"</span>
+        <input name="sheet" type="file" accept=".csv,text/csv" required=true />{Form.error f "sheet"}</label>
+      <button class="button" type="submit">"Preview the import"</button>
+    </form>
+    {match recent () with
+     | [] -> <></>
+     | bs ->
+       <section class="recent">
+         <h2>"Recent imports"</h2>
+         <table class="table" data_recent_imports="">
+           <tbody>
+             {each bs (fun (b : Import_batch.t) ->
+                <tr key=(b.id)>
+                  <td><a href=("/import/" ^ b.id)>{text b.filename}</a></td>
+                  <td>{text (Printf.sprintf "%d dens" b.dens)}</td>
+                  <td>{text (Import_batch.status_label b.status)}</td>
+                  <td class="muted">{text (b.by_handle ^ " · " ^ Stamp.short b.at)}</td>
+                </tr>)}
+           </tbody>
+         </table>
+       </section>}
+  </Page>
+
+let submit conn () =
+  match Paw.Conn.file conn "sheet" with
+  | None -> again [ ("sheet", "Choose a CSV file") ]
+  | Some p -> (
+    let name = match p.filename with Some n when n <> "" -> Filename.basename n | _ -> "sheet.csv" in
+    match Sheet.stage_import (Here.uid (), name, p.data) with
+    | b -> redirect ("/import/" ^ b.id)
+    | exception Sheet.Refused why -> again [ ("sheet", why) ]
+    | exception Access.Denied why -> again [ ("sheet", why) ])

@@ -1,0 +1,34 @@
+/* Burrowbook's design tokens — a caravanserai ledger: night-blue ink, sand paper, lamp amber. Every
+   component's [%%style] and both app stylesheets speak these names. */
+:root {
+  --night: #1f2a44;
+  --night-soft: #2e3b5c;
+  --paper: #f8f4ec;
+  --sand: #f1e9d8;
+  --sand-deep: #e3d7bd;
+  --line: #d9ccb0;
+  --lamp: #f0b443;
+  --lamp-deep: #c88a14;
+  --ink: #1b1d24;
+  --muted: #6b6a66;
+  --ok: #2f7a4f;
+  --bad: #b0412b;
+  --font-body: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: ui-serif, "Iowan Old Style", "Palatino", Georgia, serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--paper); color: var(--ink); font-family: var(--font-body); line-height: 1.5; }
+body { margin: 0; }
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; }
+a { color: var(--night); }
+code { font-size: .88em; background: var(--sand); border-radius: 4px; padding: 0 .25rem; }
+:focus-visible { outline: 3px solid var(--lamp); outline-offset: 2px; }
+
+/* the atoms every page shares — a tag (the table, the record), quiet text, the one button */
+.chip { display: inline-block; font-size: .75rem; background: var(--sand); border: 1px solid var(--sand-deep); border-radius: 999px; padding: 0 .45rem; margin-right: .2rem; color: var(--night); }
+.muted { color: var(--muted); }
+.button { display: inline-block; background: var(--night); color: #fff; border: 0; border-radius: 999px; padding: .55rem 1.2rem; font: inherit; font-weight: 700; text-decoration: none; cursor: pointer; }
+.button:hover { background: var(--night-soft); }
+.button.danger { background: var(--bad); }
+.button[disabled] { opacity: .45; cursor: not-allowed; }

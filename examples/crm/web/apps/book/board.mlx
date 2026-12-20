@@ -1,0 +1,3 @@
+(* /board — the pipeline as columns. *)
+let () = Head.title "Board — Burrowbook"
+let view = <Stage_board />

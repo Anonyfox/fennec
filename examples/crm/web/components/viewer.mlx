@@ -1,0 +1,30 @@
+(* Who's looking — the signed-in person's staff record, read live from "book.staff" (handle and role):
+   what every page asks before it offers a write. The SERVER decides what you may do (workflows/access.ml);
+   this only decides what to offer, so a viewer never sees a button that would be refused. *)
+module Accounts = Fennec_accounts_client
+
+type t = {
+  uid : unit -> string;
+  role : unit -> Staff.role option;
+  handle : unit -> string;
+  staff : unit -> Staff.t list;
+  owners : unit -> Staff.t list;  (* who can own dens: managers and reps *)
+}
+
+let watch () : t =
+  let _ = Pulse.subscribe ~name:"book.staff" () in
+  let staff = Staff.find ~sort:Staff.([%sort handle asc]) () in
+  let me = Accounts.current_user_id () in
+  let uid () = Option.value !me ~default:"" in
+  let mine () = Array.find_opt (fun (s : Staff.t) -> s.id = uid ()) !staff in
+  { uid;
+    role = (fun () -> Option.map (fun (s : Staff.t) -> s.role) (mine ()));
+    handle = (fun () -> match mine () with Some s -> s.handle | None -> "");
+    staff = (fun () -> Array.to_list !staff);
+    owners = (fun () -> List.filter (fun (s : Staff.t) -> Staff.owns s.role) (Array.to_list !staff)) }
+
+(* may this person change a den (and its deals, people, notes)? a manager any, a rep their own *)
+let writes (v : t) ~owner = match v.role () with Some Manager -> true | Some Rep -> owner = v.uid () | _ -> false
+
+(* the owner filter a person starts with: a viewer sees everyone's, the rest their own *)
+let default_owner (v : t) = if v.role () = Some Viewer then "all" else "me"

@@ -1,0 +1,14 @@
+; Http suites for `fennec test http`: each `*_test.ml` registers `let%http` blocks and runs against its own
+; freshly-booted Burrowbook on a fresh database (the dev boot seeds the demo book + its four staff).
+; NOT @runtest (it needs a booted server).
+(library
+ (name bb_http_suites)
+ (modules (:standard \ run))
+ (libraries fennec-hunt unix)
+ (library_flags (-linkall))
+ (preprocess (pps fennec-hunt.ppx)))
+
+(executable
+ (name run)
+ (modules run)
+ (libraries bb_http_suites fennec-hunt))

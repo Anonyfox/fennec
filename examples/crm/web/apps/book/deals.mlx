@@ -1,0 +1,3 @@
+(* /deals — the pipeline as a table. *)
+let () = Head.title "Deals — Burrowbook"
+let view = <Deals_view />

@@ -1,0 +1,41 @@
+(* /foxes — the people on the route, as a table: everyone at the dens this person reads ("book.foxes": a
+   rep's own patch, the whole book for a manager or a viewer), each beside their den — found by the den's
+   name or region as well as their own, sorted by any of them, paged by the URL like the other tables. *)
+[%%style {scss|
+.table-page a.mail { color: inherit }
+|scss}]
+
+let make () =
+  let _ = Pulse.subscribe ~name:"book.foxes" () in
+  let _ = Pulse.subscribe ~name:"book.dens" () in
+  let foxes = Fox.find () and dens = Den.find () in
+  let who = Viewer.watch () in
+  let view = memo (fun () -> View.current ()) in
+  let den_of = memo (fun () ->
+    let by_id = Hashtbl.create 64 in
+    Array.iter (fun (d : Den.t) -> Hashtbl.replace by_id d.id d) !dens;
+    Hashtbl.find_opt by_id) in
+  let window =
+    memo (fun () ->
+        View.window !view (View.Foxes.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) ~den_of:!den_of !view (Array.to_list !foxes)))
+  in
+  let on (f : Fox.t) pick = match !den_of f.den with Some d -> pick d | None -> "" in
+  let columns =
+    Data_table.
+      [ col "name" "Name" (fun (f : Fox.t) -> <a class="open" href=("/dens/" ^ f.den)>{text f.name}</a>);
+        col "title" "Title" (fun (f : Fox.t) -> <span class="muted">{text f.title}</span>);
+        col ~sortable:false "email" "Email" (fun (f : Fox.t) ->
+          if f.email = "" then <span class="muted">"—"</span> else <a class="mail" href=("mailto:" ^ f.email)>{text f.email}</a>);
+        col "den" "Den" (fun (f : Fox.t) -> text (on f (fun d -> d.name)));
+        col "region" "Region" (fun (f : Fox.t) -> text (on f (fun d -> d.region)));
+        col "owner" "Owner" (fun (f : Fox.t) -> text (on f (fun d -> d.owner_handle))) ]
+  in
+  <section class="table-page" data_view="foxes">
+    <div class="head">
+      <h1>"Foxes"</h1>
+      <span class="count" data_count="">{text (string_of_int !window.total)}</span>
+    </div>
+    <Filters base="/foxes" searches="name, email, title, den" view=(!view) owners=(if who.role () = Some Rep then [] else who.owners ()) stages=false keys=(Data_table.keys ~selectable:false) />
+    <Data_table base="/foxes" view=(!view) columns=(columns) window=(!window) id=(fun (f : Fox.t) -> f.id) href=(fun (f : Fox.t) -> "/dens/" ^ f.den)
+      selectable=(false) selected=(signal []) empty="Nobody matches this view." />
+  </section>

@@ -1,0 +1,5 @@
+(* The way in: /login, static. Mounted under /login — the longest base wins, so the book (at the root)
+   never sees it. *)
+let base = "/login"
+let template = Default.make
+let static = true

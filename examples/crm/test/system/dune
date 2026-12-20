@@ -1,0 +1,14 @@
+; System suites for `fennec test system` — they drive the REAL `fennec dev` (its own sandbox database)
+; plus the app's own `fennec console --eval` on that same database, so they live on their own runner
+; (NOT @runtest): fennec builds it one-shot and runs the artifact directly, never nesting dune.
+(library
+ (name bb_system_suites)
+ (modules (:standard \ run))
+ (libraries fennec-hunt)
+ (library_flags (-linkall))
+ (preprocess (pps fennec-hunt.ppx)))
+
+(executable
+ (name run)
+ (modules run)
+ (libraries bb_system_suites fennec-hunt))

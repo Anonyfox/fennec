@@ -1,0 +1,3 @@
+(* / — the morning view. *)
+let () = Head.title "Burrowbook"
+let view = <Dashboard />

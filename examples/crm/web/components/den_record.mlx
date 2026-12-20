@@ -1,0 +1,120 @@
+(* /dens/<id> — one den: its facts, its deals, its people and its timeline, all live. Whoever may write
+   to the den (its owner, a manager) gets the edit link, the "new deal" and "someone new" rows and the
+   note box; a viewer reads. A den you can't see never reaches this page: the server 404s it first, and
+   the publications would carry nothing anyway. *)
+
+[%%style {scss|
+.record { padding: 1.2rem 1.4rem; max-width: 72rem; margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr); gap: 1.4rem }
+.record .crumbs { grid-column: 1 / -1; font-size: .88rem; color: var(--muted) }
+.record .crumbs a { color: var(--night) }
+.record header { grid-column: 1 / -1; display: flex; align-items: baseline; gap: .8rem; flex-wrap: wrap }
+.record h1 { margin: 0; font-size: 1.8rem; color: var(--night) }
+.record header .edit { margin-left: auto; border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: .35rem .8rem; color: var(--night); text-decoration: none }
+.record h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 1rem 0 .5rem }
+.record dl { display: grid; grid-template-columns: 7rem 1fr; gap: .35rem .8rem; margin: 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .8rem 1rem }
+.record dt { color: var(--muted) }
+.record dd { margin: 0 }
+.record .list { list-style: none; margin: 0; padding: 0; background: #fff; border: 1px solid var(--line); border-radius: 12px }
+.record .list li { display: flex; gap: .6rem; align-items: baseline; padding: .5rem .8rem; border-bottom: 1px solid var(--sand-deep) }
+.record .list li:last-child { border-bottom: 0 }
+.record .list .grow { flex: 1 }
+.record .list .empty { color: var(--muted) }
+.record .add { display: flex; gap: .4rem; margin-top: .5rem; flex-wrap: wrap }
+.record .add input { flex: 1; min-width: 7rem; border: 1px solid var(--line); border-radius: 8px; padding: .4rem .55rem; font: inherit }
+.record .add input.coins { flex: 0 0 6.5rem }
+.record .problems { color: var(--bad); font-size: .85rem; margin: .3rem 0 0; padding-left: 1.1rem }
+@media (max-width: 860px) { .record { grid-template-columns: 1fr } }
+|scss}]
+
+let make ~(den : string) () =
+  let _ = Pulse.subscribe ~name:"book.dens" () in
+  let _ = Pulse.subscribe ~name:"book.deals" () in
+  let _ = Pulse.subscribe ~name:"den.foxes" ~params:[ Bson.String den ] () in
+  let this = Den.find ~where:Den.([%q id = den]) () in
+  let deals = Deal.find ~where:Deal.([%q den = den]) ~sort:Deal.([%sort created_at desc]) () in
+  let foxes = Fox.find ~where:Fox.([%q den = den]) ~sort:Fox.([%sort name asc]) () in
+  let who = Viewer.watch () in
+  let deal_title = signal "" and deal_value = signal "" in
+  let person = signal { Person.name = ""; email = ""; title = "" } in
+  let tried = signal false in
+  let complaint : string option signal signal = signal (signal None) in
+  let report r = complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None) in
+  let add_deal () =
+    let t = String.trim !deal_title in
+    match int_of_string_opt (String.trim !deal_value) with
+    | Some v when t <> "" && v >= 0 -> report (Pulse.call Add_deal.add_deal (den, t, v)); deal_title := ""; deal_value := ""
+    | _ -> complaint := signal (Some "A deal needs a title and a value in whole coins")
+  in
+  let problems () = if not !tried then [] else match Sift.validate Person.codec !person with Ok () -> [] | Error es -> es in
+  let add_fox () =
+    tried := true;
+    if Sift.validate Person.codec !person = Ok () then begin
+      report (Pulse.call Add_fox.add_fox (den, !person));
+      person := { Person.name = ""; email = ""; title = "" };
+      tried := false
+    end
+  in
+  let now = Fur.now () in
+  match Array.to_list !this with
+  | [] -> <section class="record"><p class="crumbs"><a href="/dens">"← Dens"</a></p><p>"Loading…"</p></section>
+  | (d : Den.t) :: _ ->
+    let writes = Viewer.writes who ~owner:d.owner in
+    <article class="record" data_den=(d.id)>
+      <p class="crumbs"><a href="/dens">"← Dens"</a></p>
+      <header>
+        <h1>{text d.name}</h1>
+        <span class="muted">{text (d.region ^ " · " ^ Den.size_label d.size)}</span>
+        {if writes then <a class="edit" href=("/dens/" ^ d.id ^ "/edit")>"Edit"</a> else <></>}
+      </header>
+      <div>
+        <h2>"About"</h2>
+        <dl>
+          <dt>"Owner"</dt><dd data_owner=(d.owner_handle)>{text d.owner_handle}</dd>
+          <dt>"Phone"</dt><dd>{text (if d.phone = "" then "—" else d.phone)}</dd>
+          <dt>"Tags"</dt><dd>{if d.tags = [] then text "—" else <span>{each d.tags (fun t -> <span key=(t) class="chip">{text t}</span>)}</span>}</dd>
+          <dt>"Since"</dt><dd>{text (Stamp.day d.created_at)}</dd>
+        </dl>
+        <h2>"Deals"</h2>
+        <ul class="list" data_deals="">
+          {if Array.length !deals = 0 then <li class="empty">"No deals yet."</li> else
+            <>{each (Array.to_list !deals) (fun (x : Deal.t) ->
+              <li key=(x.id) data_deal=(x.id)>
+                <span class="grow">{text x.title}</span>
+                <span class=("stage " ^ Deal.stage_slug x.stage)>{text (Deal.stage_label x.stage)}</span>
+                <span class=(if Deal.is_stale ~now x then "stale" else "muted")>{text (Deal.coins x.value)}</span>
+              </li>)}</>}
+        </ul>
+        {if not writes then <></> else
+          <div class="add" data_add_deal="">
+            <input placeholder="New deal" value=(!deal_title) onInput=(deal_title := target_value ()) />
+            <input class="coins" placeholder="Coins" inputmode="numeric" value=(!deal_value) onInput=(deal_value := target_value ())
+              onKeyDown=(if key () = "Enter" then add_deal ()) />
+            <button class="button" onClick=(add_deal ())>"Open deal"</button>
+          </div>}
+        <h2>"People"</h2>
+        <ul class="list" data_foxes="">
+          {if Array.length !foxes = 0 then <li class="empty">"Nobody yet."</li> else
+            <>{each (Array.to_list !foxes) (fun (f : Fox.t) ->
+              <li key=(f.id) data_fox=(f.name)>
+                <span class="grow"><b>{text f.name}</b>{text (if f.title = "" then "" else " · " ^ f.title)}</span>
+                {if f.email = "" then <></> else <a href=("mailto:" ^ f.email)>{text f.email}</a>}
+              </li>)}</>}
+        </ul>
+        {if not writes then <></> else
+          <div>
+            <div class="add" data_add_fox="">
+              <input placeholder="Name" value=(!person.name) onInput=(person := { !person with name = target_value () }) />
+              <input placeholder="Email" type="email" value=(!person.email) onInput=(person := { !person with email = target_value () }) />
+              <input placeholder="Title" value=(!person.title) onInput=(person := { !person with title = target_value () })
+                onKeyDown=(if key () = "Enter" then add_fox ()) />
+              <button class="button" onClick=(add_fox ())>"Add"</button>
+            </div>
+            {match problems () with [] -> <></> | ps -> <ul class="problems" role="alert">{each ps (fun (e : Sift.error) -> <li>{text e.msg}</li>)}</ul>}
+          </div>}
+        {match !(!complaint) with Some why -> <p class="problems" role="alert">{text why}</p> | None -> <></>}
+      </div>
+      <div>
+        <h2>"Timeline"</h2>
+        <Den_timeline den=(d.id) writes=(writes) />
+      </div>
+    </article>

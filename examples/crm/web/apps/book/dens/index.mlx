@@ -1,0 +1,3 @@
+(* /dens — the book as a table. *)
+let () = Head.title "Dens — Burrowbook"
+let view = <Dens_view />

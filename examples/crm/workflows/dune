@@ -1,0 +1,25 @@
+; workflows/ — Burrowbook's business logic, server-only: who may do what (access.ml, the RBAC policy, and
+; the one rule of tenancy — a rep sees their own patch), the staff (staffing.ml), the book's writes
+; (book.ml: dens, deals, notes, the bulk reassign), the spreadsheet both ways (sheet.ml: the import's
+; verdicts, its apply and undo, the export), the timeline as reactions to all of it (timeline.ml), and the
+; stale-deal nudge (stale.ml, a [@cron]) with its mail. Pure rules test inline; the wiring manifest links
+; every module so the [@after] reactions and the [@cron] job register.
+(include_subdirs unqualified)
+
+(rule
+ (deps
+  (source_tree .)
+  %{bin:fennec})
+ (target wiring.ml)
+ (action
+  (run %{bin:fennec} wiring-gen . wiring.ml)))
+
+(library
+ (name bb_workflows)
+ (wrapped false)
+ (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift fennec.pulse.sift.mongo
+   fennec-mongo.bson bb_collections fennec-paw unix fennec-hunt.unit)
+ (inline_tests
+  (backend fennec-hunt.runner))
+ (preprocess
+  (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))

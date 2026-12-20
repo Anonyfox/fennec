@@ -1,0 +1,43 @@
+(* The chrome around every page of the book — the brand, the sections, who you are and in which role,
+   and signing out (a plain POST with the CSRF token: it works in the live pages and on the server-rendered
+   ones alike). Import is a manager's, so only a manager sees it. *)
+
+[%%style {scss|
+.chrome { display: flex; align-items: center; gap: 1.4rem; padding: .55rem 1.3rem; background: var(--night); color: var(--sand); flex-wrap: wrap }
+.chrome .brand { display: flex; align-items: center; gap: .5rem; color: #fff; text-decoration: none; font-family: var(--font-display); font-weight: 800; letter-spacing: .01em }
+.chrome .mark { width: 1.15rem; height: 1.15rem; border-radius: 50% 50% 4px 4px; background: radial-gradient(circle at 50% 90%, var(--sand) 0 28%, transparent 30%), var(--lamp) }
+.chrome nav { display: flex; gap: 1.1rem }
+.chrome nav a { color: var(--sand-deep); text-decoration: none; font-size: .95rem; padding: .2rem 0; border-bottom: 2px solid transparent }
+.chrome nav a:hover { color: #fff }
+.chrome nav a.on { color: #fff; border-bottom-color: var(--lamp) }
+.chrome .me { margin-left: auto; display: flex; align-items: center; gap: .7rem; font-size: .9rem }
+.chrome .role { font-size: .68rem; text-transform: uppercase; letter-spacing: .09em; background: var(--night-soft); border: 1px solid rgba(255,255,255,.18); border-radius: 999px; padding: .08rem .5rem }
+.chrome form { margin: 0 }
+.chrome .signout { background: none; border: 0; color: var(--sand-deep); font: inherit; cursor: pointer; padding: 0 }
+.chrome .signout:hover { color: #fff }
+|scss}]
+
+let sections role = [ ("/", "Dashboard"); ("/dens", "Dens"); ("/foxes", "Foxes"); ("/deals", "Deals"); ("/board", "Board") ] @ (if role = Some Staff.Manager then [ ("/import", "Import") ] else [])
+
+(* the section a path is in: "/" only itself, the rest by prefix (/dens/7 is in Dens) *)
+let lit ~section href =
+  href = section || (href <> "/" && String.length section > String.length href && String.sub section 0 (String.length href + 1) = href ^ "/")
+
+let make ~(section : string) ~(handle : string) ~(role : Staff.role option) () =
+  <header class="chrome">
+    <a class="brand" href="/"><span class="mark" aria_hidden="true"></span>"Burrowbook"</a>
+    <nav>
+      {each (sections role) (fun (href, label) -> <a key=(href) href=(href) class=(if lit ~section href then "on" else "")>{text label}</a>)}
+    </nav>
+    <div class="me" data_me=(handle)>
+      <span>{text handle}</span>
+      {match role with Some r -> <span class="role" data_role=(Staff.role_slug r)>{text (Staff.role_label r)}</span> | None -> <></>}
+      <form method="post" action="/logout">{Fur.csrf_field ()}<button class="signout" type="submit">"Sign out"</button></form>
+    </div>
+  </header>
+
+let%test "a manager sees Import, a rep doesn't; the section you're in is lit" =
+  let has h s = Fennec_hunt_unit.str_contains h s in
+  let m = Fur.to_html_of (make ~section:"/dens" ~handle:"mara" ~role:(Some Manager)) in
+  let r = Fur.to_html_of (make ~section:"/" ~handle:"rumi" ~role:(Some Rep)) in
+  has m {|href="/import"|} && (not (has r {|href="/import"|})) && has m {|class="on" href="/dens"|} && lit ~section:"/dens/7" "/dens" && (not (lit ~section:"/dens" "/")) && not (lit ~section:"/dealsx" "/deals") && has r {|data-role="rep"|}

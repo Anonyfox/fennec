@@ -1,0 +1,28 @@
+(* /new — a den typed in by hand. A rep's lands in their own patch; a manager picks whose. *)
+type t = Den_form.t
+
+let codec = Den_form.codec
+let template = Default.make
+let styles = Bb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "New den — Burrowbook" in
+  let blank : Den.t =
+    { id = ""; name = ""; region = List.hd Region.all; size = "burrow"; tags = []; phone = ""; owner = Here.uid ();
+      owner_handle = Here.handle (); batch = ""; created_at = 0.; updated_at = 0. }
+  in
+  <Page section="/dens">
+    <p class="crumbs"><a href="/dens">"← Dens"</a></p>
+    <h1>"New den"</h1>
+    <form class="form" method="post" action="/new" data_den_form="new">
+      {Fur.csrf_field ()}
+      <Den_fields f=(f) den=(blank) owners=(if Here.role () = Some Manager then Staffing.owners () else []) />
+      <button class="button" type="submit">"Add the den"</button>
+    </form>
+  </Page>
+
+let submit _conn (t : t) =
+  match Book.add_den (Here.uid (), t.name, t.region, t.size, t.tags, t.phone, Option.value t.owner ~default:"") with
+  | d, _ -> redirect ~flash:(d.name ^ " is in the book") ("/dens/" ^ d.id)
+  | exception Book.Invalid (field, why) -> again [ ((if field = "" then "name" else field), why) ]
+  | exception Access.Denied why -> again [ ("name", why) ]

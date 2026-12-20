@@ -1,0 +1,31 @@
+(* /dens/<id>/edit — change a den's facts. Its owner (or a manager) only: the server guard has already
+   404ed a den this person can't see, and the workflow refuses one they can't change. *)
+type t = Den_form.t
+
+let codec = Den_form.codec
+let template = Default.make
+let styles = Bb_styles.css
+
+let den () = match Access.den ~uid:(Here.uid ()) (Here.param "den") with d -> Some d | exception Access.Hidden -> None
+
+let view (f : Form.ctx) =
+  match den () with
+  | None -> Fur.Router.mark_not_found (); <Page section="/dens"><h1>"Not found"</h1></Page>
+  | Some d ->
+    let () = Head.title ("Edit " ^ d.name ^ " — Burrowbook") in
+    <Page section="/dens">
+      <p class="crumbs"><a href=("/dens/" ^ d.id)>{text ("← " ^ d.name)}</a></p>
+      <h1>{text ("Edit " ^ d.name)}</h1>
+      <form class="form" method="post" action=("/dens/" ^ d.id ^ "/edit") data_den_form="edit">
+        {Fur.csrf_field ()}
+        <Den_fields f=(f) den=(d) owners=([]) />
+        <button class="button" type="submit">"Save"</button>
+      </form>
+    </Page>
+
+let submit _conn (t : t) =
+  let id = Here.param "den" in
+  match Book.edit_den (Here.uid (), id, t.name, t.region, t.size, t.tags, t.phone) with
+  | d -> redirect ~flash:"Saved" ("/dens/" ^ d.id)
+  | exception Book.Invalid (field, why) -> again [ ((if field = "" then "name" else field), why) ]
+  | exception (Access.Hidden | Access.Denied _) -> again [ ("name", "You can't change this den") ]

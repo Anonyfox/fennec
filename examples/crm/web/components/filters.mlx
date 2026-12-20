@@ -1,0 +1,54 @@
+(* The filter row above a table — search, region or stage, and whose — all of it written into the URL, so a
+   filtered view is a link. Typing a search and pressing Enter (or changing a select) navigates to the new
+   view; with JavaScript off the same controls are a plain GET form that does the same. [keys] is the
+   keyboard the page below offers — stated by whatever handles it (Data_table.keys), so the hint never
+   promises a key nothing answers. *)
+
+[%%style {scss|
+.filters { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin-bottom: .8rem }
+.filters input[type=search] { flex: 1; min-width: 14rem; border: 1px solid var(--line); border-radius: 10px; padding: .5rem .75rem; font: inherit; background: #fff }
+.filters select { border: 1px solid var(--line); border-radius: 10px; padding: .45rem .6rem; font: inherit; background: #fff }
+.filters .hint { color: var(--muted); font-size: .8rem }
+.filters kbd { border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 .3rem; font-size: .75rem; background: #fff }
+.filters .hint .key + .key::before { content: " · " }
+|scss}]
+
+(* [searches]: what the search reads, said in its placeholder (the table's own words — view.ml is what it
+   matches); [owners]: whose rows to offer ([] = don't offer: a rep sees only their own anyway); [stages]:
+   offer the stage filter (deals) instead of the region one (dens); [keys]: (keys, what they do) — "j k" is
+   two keys *)
+let make ~(base : string) ~(searches : string) ~(view : View.t) ~(owners : Staff.t list) ~(stages : bool) ~(keys : (string * string) list) () =
+  let go v = navigate (View.href base (View.refined (fun _ -> v) view)) in
+  <form class="filters" method="get" action=(base) data_filters="">
+    <input type="search" name="q" data_search="" value=(view.q) placeholder=("Search — " ^ searches)
+      onKeyDown=(if key () = "Enter" then (prevent_default (); go { view with q = target_value () })) />
+    {if stages then
+       <select name="stage" data_filter="stage" onChange=(go { view with stage = target_value () })>
+         <option value="" selected=(view.stage = "")>"Any stage"</option>
+         {each Deal.stages (fun s -> let slug = Deal.stage_slug s in <option key=(slug) value=(slug) selected=(view.stage = slug)>{text (Deal.stage_label s)}</option>)}
+       </select>
+     else
+       <select name="region" data_filter="region" onChange=(go { view with region = target_value () })>
+         <option value="" selected=(view.region = "")>"Any region"</option>
+         {each Region.all (fun r -> let slug = Region.slug r in <option key=(slug) value=(slug) selected=(view.region = slug)>{text r}</option>)}
+       </select>}
+    {if owners = [] then <></> else
+      <select name="owner" data_filter="owner" onChange=(go { view with owner = target_value () })>
+        <option value="" selected=(view.owner = "" || view.owner = "me")>"Mine"</option>
+        <option value="all" selected=(view.owner = "all")>"Everyone's"</option>
+        {each owners (fun (s : Staff.t) -> <option key=(s.id) value=(s.id) selected=(view.owner = s.id)>{text s.handle}</option>)}
+      </select>}
+    {if view.sort = "" then <></> else <input type="hidden" name="sort" value=((if view.dir = Desc then "-" else "") ^ view.sort) />}
+    <span class="hint" data_keys="">
+      {each keys (fun (ks, what) ->
+         <span key=(ks) class="key">{each (String.split_on_char ' ' ks) (fun k -> <kbd key=(k)>{text k}</kbd>)}" "{text what}</span>)}
+    </span>
+  </form>
+
+let%test "the hint promises exactly the keys the page answers" =
+  let html keys = Fur.to_html (make ~base:"/board" ~searches:"deal, den, owner" ~view:(View.of_query []) ~owners:[] ~stages:false ~keys () ()) in
+  let board = html [ ("/", "search") ] and table = html (Data_table.keys ~selectable:false) in
+  Fennec_hunt_unit.str_contains board ">/</kbd> search"
+  && not (Fennec_hunt_unit.str_contains board "walk")
+  && Fennec_hunt_unit.str_contains table ">j</kbd><kbd" && Fennec_hunt_unit.str_contains table ">k</kbd> walk"
+  && not (Fennec_hunt_unit.str_contains table ">x</kbd>")

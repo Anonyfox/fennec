@@ -1,0 +1,86 @@
+(* / — the morning view: what's open, what's gone quiet, what moved this week. A rep sees their own
+   patch, a manager and a viewer the whole book (the publications decide; this page just counts). The
+   bars are hand-drawn SVG (svg_bars.mlx), in the server's first frame and live after. *)
+
+[%%style {scss|
+.dash { padding: 1.2rem 1.4rem; max-width: 72rem; margin: 0 auto; display: grid; gap: 1.2rem }
+.dash h1 { margin: 0; font-size: 1.6rem; color: var(--night) }
+.dash .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: .8rem }
+.dash .tile { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .8rem 1rem }
+.dash .tile b { display: block; font-size: 1.6rem; color: var(--night); font-variant-numeric: tabular-nums }
+.dash .tile span { color: var(--muted); font-size: .85rem }
+.dash .tile.warn b { color: var(--bad) }
+.dash .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(22rem, 1fr)); gap: 1.2rem }
+.dash .panel { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: .9rem 1rem }
+.dash .panel h2 { font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0 0 .6rem }
+.dash .quiet { list-style: none; margin: 0; padding: 0 }
+.dash .quiet li { display: flex; gap: .6rem; padding: .35rem 0; border-bottom: 1px solid var(--sand-deep) }
+.dash .quiet li:last-child { border-bottom: 0 }
+.dash .quiet a { color: var(--night); font-weight: 600; flex: 1 }
+|scss}]
+
+let days = [| "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat"; "Sun" |]
+
+(* pure, so it's tested without a page: the open pipeline per stage, and the week's activity per weekday *)
+let pipeline (deals : Deal.t list) : Svg_bars.bar list =
+  List.map
+    (fun s ->
+      let v = List.fold_left (fun a (d : Deal.t) -> if d.stage = s then a + d.value else a) 0 deals in
+      { Svg_bars.label = Deal.stage_label s; value = v; caption = Deal.coins v; tone = Deal.stage_slug s })
+    Deal.stages
+
+let week ~now (entries : Entry.t list) : Svg_bars.bar list =
+  let counts = Array.make 7 0 in
+  List.iter (fun (e : Entry.t) -> if now -. e.at < 7. *. Deal.day then let w = Stamp.weekday e.at in counts.(w) <- counts.(w) + 1) entries;
+  Array.to_list (Array.mapi (fun i n -> { Svg_bars.label = days.(i); value = n; caption = string_of_int n; tone = "" }) counts)
+
+let make () =
+  let _ = Pulse.subscribe ~name:"book.deals" () in
+  let _ = Pulse.subscribe ~name:"book.activity" () in
+  let deals = Deal.find () in
+  let entries = Entry.find ~sort:Entry.([%sort at desc]) () in
+  let who = Viewer.watch () in
+  let clock = signal (Fur.now ()) in
+  let () = every 60. (fun () -> clock := Fur.now ()) in
+  let mine () =
+    List.filter (fun (d : Deal.t) -> who.role () <> Some Rep || d.owner = who.uid ()) (Array.to_list !deals)
+  in
+  let open_ () = List.filter (fun (d : Deal.t) -> Deal.is_open d.stage) (mine ()) in
+  let quiet () =
+    List.sort (fun (a : Deal.t) b -> compare a.touched_at b.touched_at) (List.filter (Deal.is_stale ~now:!clock) (mine ()))
+  in
+  <section class="dash" data_view="dashboard">
+    <h1>{text (if who.handle () = "" then "Good morning" else "Good morning, " ^ who.handle ())}</h1>
+    <div class="tiles">
+      <div class="tile" data_tile="open"><b>{text (string_of_int (List.length (open_ ())))}</b><span>"open deals"</span></div>
+      <div class="tile" data_tile="pipeline"><b>{text (Deal.coins (List.fold_left (fun a (d : Deal.t) -> a + d.value) 0 (open_ ())))}</b><span>"in the open pipeline"</span></div>
+      <div class=(if quiet () = [] then "tile" else "tile warn") data_tile="quiet"><b>{text (string_of_int (List.length (quiet ())))}</b><span>"gone quiet (14+ days)"</span></div>
+    </div>
+    <div class="panels">
+      <div class="panel"><h2>"Pipeline by stage"</h2><Svg_bars title="Pipeline by stage" bars=(pipeline (mine ())) /></div>
+      <div class="panel"><h2>"This week"</h2><Svg_bars title="Activity this week" bars=(week ~now:!clock (Array.to_list !entries)) /></div>
+      <div class="panel">
+        <h2>"Gone quiet"</h2>
+        {match quiet () with
+         | [] -> <p class="muted">"Nothing's gone quiet. Nice."</p>
+         | qs ->
+           <ul class="quiet" data_quiet="">
+             {each qs (fun (d : Deal.t) ->
+                <li key=(d.id)><a href=("/dens/" ^ d.den)>{text d.title}</a>
+                  <span class="muted">{text d.den_name}</span>
+                  <span class="stale">{text (Printf.sprintf "%d days" (Deal.days_quiet ~now:!clock d))}</span></li>)}
+           </ul>}
+      </div>
+    </div>
+  </section>
+
+let%test "the pipeline sums each stage; the week counts by weekday and forgets last week" =
+  let deal stage value : Deal.t =
+    { id = ""; den = ""; den_name = ""; title = ""; stage; value; owner = ""; owner_handle = ""; touched_at = 0.; nudged_at = 0.; created_at = 0. }
+  in
+  let p = pipeline [ deal Offer 40; deal Offer 2; deal Won 9 ] in
+  let entry at : Entry.t = { id = ""; den = ""; at; who = ""; kind = Note; text = ""; batch = "" } in
+  (* 1970-01-05 was a Monday *)
+  let monday = 4. *. Deal.day and now = 13. *. Deal.day in
+  let w = week ~now [ entry (monday +. 7. *. Deal.day); entry (monday +. 7. *. Deal.day +. 60.); entry monday ] in
+  (List.nth p 2).value = 42 && (List.nth p 3).value = 9 && (List.hd w).value = 2 && List.length w = 7

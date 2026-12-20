@@ -1,0 +1,48 @@
+(* Bars, drawn by hand in SVG — no chart library, no JavaScript: the server paints them in the first frame
+   and the live page just re-renders them when the numbers move. One row per bar: a label, a bar scaled to
+   the largest value, and the value's own caption. *)
+
+[%%style {scss|
+.bars { width: 100%; height: auto; display: block }
+.bars text { font: 12px var(--font-body, system-ui); fill: var(--night) }
+.bars .value { fill: var(--muted) }
+.bars rect.track { fill: var(--sand) }
+.bars rect.bar { fill: var(--lamp) }
+.bars rect.bar.won { fill: var(--ok) }
+.bars rect.bar.lost { fill: #c9b9a6 }
+|scss}]
+
+type bar = { label : string; value : int; caption : string; tone : string }
+
+let row_h = 28
+let label_w = 110
+let width = 520
+
+let make ~(title : string) ~(bars : bar list) () =
+  let top = List.fold_left (fun a b -> max a b.value) 0 bars in
+  let span = width - label_w - 80 in
+  let len v = if top = 0 then 0 else max (if v > 0 then 2 else 0) (v * span / top) in
+  let h = (List.length bars * row_h) + 4 in
+  <svg class="bars" viewBox=(Printf.sprintf "0 0 %d %d" width h) role="img" aria_label=(title) data_bars=(title)>
+    <title>{text title}</title>
+    {each (List.mapi (fun i b -> (i, b)) bars) (fun (i, b) ->
+       let y = (i * row_h) + 4 in
+       <g key=(b.label) data_bar=(b.label) data_value=(string_of_int b.value)>
+         <title>{text (b.label ^ ": " ^ b.caption)}</title>
+         <text x=(0) y=(y + 15)>{text b.label}</text>
+         <rect class="track" x=(label_w) y=(y) width=(span) height=(20) rx=(5) />
+         <rect class=("bar " ^ b.tone) x=(label_w) y=(y) width=(len b.value) height=(20) rx=(5) />
+         <text class="value" x=(label_w + span + 8) y=(y + 15)>{text b.caption}</text>
+       </g>)}
+  </svg>
+
+let%test "bars scale to the largest, keep a sliver for a small value, and are real SVG — each with its number" =
+  let h =
+    Fur.to_html_of
+      (make ~title:"Pipeline"
+         ~bars:[ { label = "Offer"; value = 100; caption = "100"; tone = "" }; { label = "Won"; value = 1; caption = "1"; tone = "won" };
+                 { label = "Lost"; value = 0; caption = "0"; tone = "lost" } ])
+  in
+  let has s = Fennec_hunt_unit.str_contains h s in
+  has {|viewBox="0 0 520 88"|} && has {|width="330"|} && has {|width="3"|} && has {|width="0"|} && has "<title" && has {|aria-label="Pipeline"|}
+  && has ">Offer: 100</title>" && has ">Lost: 0</title>"

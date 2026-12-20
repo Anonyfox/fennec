@@ -1,0 +1,15 @@
+(* The frame of every live page: the chrome (the section you're in is lit from the URL, the person and
+   their role from "book.staff"), the flash a redirect brought, and the page. *)
+
+[%%style {scss|
+.flash { margin: .8rem 1.4rem 0; background: #e2efe3; color: var(--ok); border-left: 4px solid var(--ok); border-radius: 8px; padding: .55rem .9rem; font-weight: 600 }
+|scss}]
+
+let make ~(children : Fur.vnode list) () =
+  let who = Viewer.watch () in
+  (* the section you're in, read from the URL path in this component: /dens/7 lights Dens *)
+  <div class="book">
+    <Chrome section=(Fur.pathname ()) handle=(who.handle ()) role=(who.role ()) />
+    {match Fur.flash () with Some m -> <p class="flash" role="status" data_flash="">{text m}</p> | None -> <></>}
+    {Fur.frag children}
+  </div>

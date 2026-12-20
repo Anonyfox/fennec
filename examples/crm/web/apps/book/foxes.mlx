@@ -1,0 +1,3 @@
+(* /foxes — the people of the book as a table. *)
+let () = Head.title "Foxes — Burrowbook"
+let view = <Foxes_view />

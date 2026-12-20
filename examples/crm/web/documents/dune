@@ -1,0 +1,9 @@
+; The document shells: `ledger` (the live book — the one with a bundle) and `default` (sign-in and the form
+; pages: server-rendered, zero JS).
+(include_subdirs unqualified)
+(library
+ (name bb_documents)
+ (wrapped false)
+ (libraries fennec.fur fennec.fur.html)
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))

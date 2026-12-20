@@ -1,0 +1,124 @@
+(* THE table — one generic component for every list in the book (dens, deals): columns with sortable
+   headings, a page of rows, row selection, and paging, all of it carried in the URL ([view], view.ml) so
+   every state is a link. The rows arrive already filtered, sorted and windowed (View.window): the table
+   only draws them, so the SAME rows are what a bulk action or an export acts on.
+
+   Keyboard, for the people who live in it: [/] jumps to the search box, [j] / [k] walk the rows,
+   [x] selects the row you're on, [Enter] opens it, [Escape] lets go of the selection.
+
+   Selection is the parent's ([selected], the ids) — the bulk bar reads it too. *)
+
+[%%style {scss|
+.dtable { width: 100%; border-collapse: separate; border-spacing: 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; font-size: .93rem }
+.dtable th { text-align: left; font-size: .74rem; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); background: var(--sand); padding: .55rem .7rem; border-bottom: 1px solid var(--line); white-space: nowrap }
+.dtable th a { color: inherit; text-decoration: none }
+.dtable th a:hover { color: var(--night) }
+.dtable th .arrow { color: var(--lamp-deep); margin-left: .2rem }
+.dtable td { padding: .5rem .7rem; border-bottom: 1px solid var(--sand-deep); vertical-align: middle }
+.dtable tr:last-child td { border-bottom: 0 }
+.dtable .num { text-align: right; font-variant-numeric: tabular-nums }
+.dtable .pick { width: 2.2rem; text-align: center }
+.dtable tr.cursor td { background: #fbf3df }
+.dtable tr.cursor td:first-child { box-shadow: inset 3px 0 0 var(--lamp) }
+.dtable tr.picked td { background: #f3ead2 }
+.dtable td a.open { color: var(--night); font-weight: 650; text-decoration: none }
+.dtable td a.open:hover { text-decoration: underline }
+.dtable-empty { background: #fff; border: 1px dashed var(--line); border-radius: 12px; padding: 2rem; text-align: center; color: var(--muted) }
+.pager { display: flex; justify-content: space-between; align-items: center; margin-top: .6rem; color: var(--muted); font-size: .88rem }
+.pager nav { display: flex; gap: .8rem }
+.pager a { color: var(--night) }
+.pager .off { color: var(--line) }
+|scss}]
+
+type 'a column = { key : string; label : string; sortable : bool; num : bool; cell : 'a -> Fur.vnode }
+
+(* a column: [key] is its sort key in the URL (view.ml), [cell] draws one row's value *)
+let col ?(sortable = true) ?(num = false) key label cell = { key; label; sortable; num; cell }
+
+let toggle id ids = if List.mem id ids then List.filter (( <> ) id) ids else id :: ids
+
+(* the keyboard a table answers — what its filter row tells the reader *)
+let keys ~selectable = [ ("/", "search"); ("j k", "walk") ] @ (if selectable then [ ("x", "select") ] else []) @ [ ("↵", "open") ]
+
+let make ~(base : string) ~(view : View.t) ~(columns : 'a column list) ~(window : 'a View.window) ~(id : 'a -> string)
+    ~(href : 'a -> string) ~(selectable : bool) ~(selected : string list signal) ~(empty : string) () =
+  let cursor = signal (-1) in
+  let rows () = window.View.rows in
+  let at i = List.nth_opt (rows ()) i in
+  let walk d =
+    let n = List.length (rows ()) in
+    if n > 0 then cursor := max 0 (min (n - 1) (!cursor + d))
+  in
+  let () =
+    on_key (function
+      | "/" -> prevent_default (); Browser.focus "[data-search]"
+      | "j" -> walk 1
+      | "k" -> walk (-1)
+      | "x" -> if selectable then Option.iter (fun r -> selected := toggle (id r) !selected) (at !cursor)
+      | "Enter" -> Option.iter (fun r -> navigate (href r)) (at !cursor)
+      | "Escape" -> selected := []
+      | _ -> ())
+  in
+  let page_ids () = List.map id (rows ()) in
+  let whole_page () = page_ids () <> [] && List.for_all (fun i -> List.mem i !selected) (page_ids ()) in
+  let flip_page () =
+    if whole_page () then selected := List.filter (fun i -> not (List.mem i (page_ids ()))) !selected
+    else selected := List.sort_uniq compare (page_ids () @ !selected)
+  in
+  let page_href p = View.href base { view with page = p } in
+  if window.total = 0 then <p class="dtable-empty" data_table="" data_total="0">{text empty}</p>
+  else
+    <div>
+      <table class="dtable" data_table="" data_total=(string_of_int window.total)>
+        <thead>
+          <tr>
+            {if not selectable then <></> else
+              <th class="pick"><input type="checkbox" title="Select this page" data_pick_page="" checked=(whole_page ()) onChange=(flip_page ()) /></th>}
+            {each columns (fun c ->
+               <th key=(c.key) class=(if c.num then "num" else "")>
+                 {if not c.sortable then text c.label else
+                   <a href=(View.href base (View.sorted_by c.key view)) data_sort=(c.key)>
+                     {text c.label}
+                     {if view.View.sort = c.key then <span class="arrow">{text (if view.dir = Desc then "▼" else "▲")}</span> else <></>}
+                   </a>}
+               </th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {each (List.mapi (fun i r -> (i, r)) (rows ())) (fun (i, r) ->
+             let rid = id r in
+             let picked = List.mem rid !selected in
+             <tr key=(rid) data_row=(rid) class=(String.concat " " ((if i = !cursor then [ "cursor" ] else []) @ (if picked then [ "picked" ] else [])))>
+               {if not selectable then <></> else
+                 <td class="pick"><input type="checkbox" data_pick=(rid) checked=(picked) onChange=(selected := toggle rid !selected) /></td>}
+               {each columns (fun c -> <td key=(c.key) class=(if c.num then "num" else "")>{c.cell r}</td>)}
+             </tr>)}
+        </tbody>
+      </table>
+      <div class="pager" data_pager="">
+        <span>{text (Printf.sprintf "%d–%d of %d" (((window.page - 1) * View.page_size) + 1) (((window.page - 1) * View.page_size) + List.length (rows ())) window.total)}</span>
+        <nav>
+          {if window.page > 1 then <a href=(page_href (window.page - 1)) data_page="prev">"← Previous"</a> else <span class="off">"← Previous"</span>}
+          <span>{text (Printf.sprintf "Page %d of %d" window.page window.pages)}</span>
+          {if window.page < window.pages then <a href=(page_href (window.page + 1)) data_page="next">"Next →"</a> else <span class="off">"Next →"</span>}
+        </nav>
+      </div>
+    </div>
+
+let%test "a table draws its page, sorts by URL, pages by URL, and says when there's nothing" =
+  let rows = List.init 30 (fun i -> Printf.sprintf "row-%02d" i) in
+  let view = { View.empty with sort = "name" } in
+  let table v =
+    Fur.to_html_of
+      (make ~base:"/things" ~view:v ~columns:[ col "name" "Name" (fun r -> text r); col ~sortable:false "x" "Plain" (fun _ -> text "·") ]
+         ~window:(View.window v rows) ~id:Fun.id ~href:(fun r -> "/things/" ^ r) ~selectable:true ~selected:(signal [ "row-01" ])
+         ~empty:"Nothing here")
+  in
+  let has h s = Fennec_hunt_unit.str_contains h s in
+  let p1 = table view and p2 = table { view with page = 2 } in
+  has p1 {|data-total="30"|} && has p1 "row-00" && has p1 "row-24" && (not (has p1 "row-25"))
+  (* the sorted column links to its flip; the plain one isn't a link *)
+  && has p1 {|href="/things?sort=-name"|} && (not (has p1 {|data-sort="x"|}))
+  && has p1 {|href="/things?sort=name&amp;page=2"|} && has p2 "row-29" && has p2 "26–30 of 30"
+  && has p1 {|class="picked"|}
+  && has (Fur.to_html_of (make ~base:"/t" ~view ~columns:[] ~window:(View.window view []) ~id:Fun.id ~href:Fun.id ~selectable:false ~selected:(signal []) ~empty:"Nothing here")) "Nothing here"
