@@ -27,10 +27,14 @@ let key_attr =
 
 (** [quantity : int; [@check (fun n -> if n mod 6 = 0 then Ok n else Error "comes in sixes")]] adds a
     custom validation rule to a field: a function returning [Ok v] or [Error message]. Stackable. *)
-let check_attr =
-  Attribute.declare "check" Attribute.Context.label_declaration
-    Ast_pattern.(single_expr_payload __)
-    (fun e -> e)
+(* an expression payload, optionally paired with the app's own message: [e] or [(e, "msg")] *)
+let with_msg () =
+  Ast_pattern.(
+    alt
+      (single_expr_payload (pexp_tuple (__ ^:: estring __ ^:: nil)) |> map2 ~f:(fun e m -> (e, Some m)))
+      (single_expr_payload __ |> map1 ~f:(fun e -> (e, None))))
+
+let check_attr = Attribute.declare "check" Attribute.Context.label_declaration (with_msg ()) (fun x -> x)
 
 (* ---- validation attributes: the catalog inline on the record, so there is ONE model form -------
    Each present attribute wraps the field's base codec with its combinator. No-payload flags
@@ -38,9 +42,22 @@ let check_attr =
    [@min 1]). Numeric bounds pick min_i/min_f by the field's base type. *)
 let lc = Attribute.Context.label_declaration
 
-let flag name = Attribute.declare name lc Ast_pattern.(pstr nil) ()
-let inta name = Attribute.declare name lc Ast_pattern.(single_expr_payload (eint __)) (fun n -> n)
-let expra name = Attribute.declare name lc Ast_pattern.(single_expr_payload __) (fun e -> e)
+(* each validation attribute may carry the app's own message for the violation (see Sift's [?msg]):
+   a flag takes an optional string ([@non_empty] / [@non_empty "Give it a name"]); a sized one an int
+   or an (int, string) pair ([@max_len 120] / [@max_len (120, "Keep it short")]); an expression one
+   [e] or [(e, "msg")] ([@one_of ["a"; "b"]] / [@one_of (["a"; "b"], "Pick one")]) *)
+let flag name =
+  Attribute.declare name lc
+    Ast_pattern.(alt (pstr nil |> map0 ~f:None) (single_expr_payload (estring __) |> map1 ~f:(fun m -> Some m)))
+    (fun m -> m)
+let inta name =
+  Attribute.declare name lc
+    Ast_pattern.(
+      alt
+        (single_expr_payload (pexp_tuple (eint __ ^:: estring __ ^:: nil)) |> map2 ~f:(fun n m -> (n, Some m)))
+        (single_expr_payload (eint __) |> map1 ~f:(fun n -> (n, None))))
+    (fun x -> x)
+let expra name = Attribute.declare name lc (with_msg ()) (fun x -> x)
 
 (** [title : string; [@non_empty]] validates a required field: an empty string is rejected. *)
 let a_non_empty = flag "non_empty"
@@ -99,26 +116,33 @@ let rec base_kind (ct : core_type) =
 let validators ~loc (ld : label_declaration) : (expression -> expression) list =
   let kind = base_kind ld.pld_type in
   let opt a f = match Attribute.get a ld with Some v -> [ f v ] | None -> [] in
-  let num_bound which e =
+  let num_bound which =
     match kind with
-    | `Int -> [%expr [%e if which = `Min then [%expr Sift.min_i] else [%expr Sift.max_i]] [%e e]]
-    | _ -> [%expr [%e if which = `Min then [%expr Sift.min_f] else [%expr Sift.max_f]] [%e e]]
+    | `Int -> if which = `Min then [%expr Sift.min_i] else [%expr Sift.max_i]
+    | _ -> if which = `Min then [%expr Sift.min_f] else [%expr Sift.max_f]
   in
+  (* [f ?msg args… c]: the combinator applied with the attribute's own message, when it has one *)
+  let app f ?msg args c =
+    let open Ast_builder.Default in
+    let msg = match msg with Some m -> [ (Labelled "msg", estring ~loc m) ] | None -> [] in
+    pexp_apply ~loc f (msg @ List.map (fun a -> (Nolabel, a)) (args @ [ c ]))
+  in
+  let int n = Ast_builder.Default.eint ~loc n in
   List.concat
-    [ opt a_trim (fun () c -> [%expr Sift.trim [%e c]]);
-      opt a_lowercase (fun () c -> [%expr Sift.lowercase [%e c]]);
-      opt a_non_empty (fun () c -> [%expr Sift.non_empty [%e c]]);
-      opt a_min_len (fun n c -> [%expr Sift.min_len [%e Ast_builder.Default.eint ~loc n] [%e c]]);
-      opt a_max_len (fun n c -> [%expr Sift.max_len [%e Ast_builder.Default.eint ~loc n] [%e c]]);
-      opt a_email (fun () c -> [%expr Sift.email [%e c]]);
-      opt a_url (fun () c -> [%expr Sift.url [%e c]]);
-      opt a_slug (fun () c -> [%expr Sift.slug [%e c]]);
-      opt a_one_of (fun e c -> [%expr Sift.one_of [%e e] [%e c]]);
-      opt a_matches (fun e c -> [%expr Sift.pattern [%e e] [%e c]]);
-      opt a_positive (fun () c -> match kind with `Int -> [%expr Sift.positive_i [%e c]] | _ -> [%expr Sift.positive [%e c]]);
-      opt a_min (fun e c -> [%expr [%e num_bound `Min e] [%e c]]);
-      opt a_max (fun e c -> [%expr [%e num_bound `Max e] [%e c]]);
-      opt check_attr (fun e c -> [%expr Sift.check [%e e] [%e c]]) ]
+    [ opt a_trim (fun _ c -> [%expr Sift.trim [%e c]]);
+      opt a_lowercase (fun _ c -> [%expr Sift.lowercase [%e c]]);
+      opt a_non_empty (fun msg c -> app [%expr Sift.non_empty] ?msg [] c);
+      opt a_min_len (fun (n, msg) c -> app [%expr Sift.min_len] ?msg [ int n ] c);
+      opt a_max_len (fun (n, msg) c -> app [%expr Sift.max_len] ?msg [ int n ] c);
+      opt a_email (fun msg c -> app [%expr Sift.email] ?msg [] c);
+      opt a_url (fun msg c -> app [%expr Sift.url] ?msg [] c);
+      opt a_slug (fun msg c -> app [%expr Sift.slug] ?msg [] c);
+      opt a_one_of (fun (e, msg) c -> app [%expr Sift.one_of] ?msg [ e ] c);
+      opt a_matches (fun (e, msg) c -> app [%expr Sift.pattern] ?msg [ e ] c);
+      opt a_positive (fun msg c -> match kind with `Int -> app [%expr Sift.positive_i] ?msg [] c | _ -> app [%expr Sift.positive] ?msg [] c);
+      opt a_min (fun (e, msg) c -> app (num_bound `Min) ?msg [ e ] c);
+      opt a_max (fun (e, msg) c -> app (num_bound `Max) ?msg [ e ] c);
+      opt check_attr (fun (e, msg) c -> app [%expr Sift.check] ?msg [ e ] c) ]
 
 (* the base codec expression for a core type (primitives + list/option of primitives) *)
 let rec base_codec ~loc (ct : core_type) : expression option =

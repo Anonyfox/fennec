@@ -212,19 +212,25 @@ val fix : ('a t -> 'a t) -> 'a t
 
     Stackable — wrap as many as needed; violations collect. Named refinements carry a {!hint} a
     schema renderer translates (so mongod enforces them against foreign writers too); {!check} is
-    arbitrary and app-side-only. Normalizers run BEFORE checks, on decode and encode alike. *)
+    arbitrary and app-side-only. Normalizers run BEFORE checks, on decode and encode alike.
+
+    Every refinement takes [?msg] — the app's own words for a violation (its tone, its language) in
+    place of the default ["must not be empty"]-style one; a form shows it under the field and the
+    server refuses with it, so the UI and the server say the same thing. In a [[@@deriving model]]
+    record the attribute carries it: [[@non_empty "Give the pack a name"]],
+    [[@max_len (120, "Keep it under 120 characters")]], [[@one_of (["a"; "b"], "Pick a or b")]]. *)
 
 val check : ?msg:string -> ('a -> bool) -> 'a t -> 'a t
 
-val min_len : int -> string t -> string t
-val max_len : int -> string t -> string t
-val non_empty : string t -> string t
+val min_len : ?msg:string -> int -> string t -> string t
+val max_len : ?msg:string -> int -> string t -> string t
+val non_empty : ?msg:string -> string t -> string t
 
-val pattern : string -> string t -> string t
+val pattern : ?msg:string -> string -> string t -> string t
 (** A deliberately PORTABLE matcher — anchors, classes, [+ * ? .], literals — the common subset
     that means the same here, in the browser, and in mongod's $jsonSchema dialect. *)
 
-val one_of : string list -> string t -> string t
+val one_of : ?msg:string -> string list -> string t -> string t
 
 (** A closed set of OCaml values — a variant of constant constructors — encoded as strings:
     {[ type status = Open | Closed
@@ -233,21 +239,21 @@ val one_of : string list -> string t -> string t
     value's name. It carries the [one_of] hint, so a [$jsonSchema] / form sees the same allowed set.
     [[@@deriving model]] on such a variant generates this (snake_case names, [[@name "x"]] to override). *)
 val enum : (string * 'a) list -> 'a t
-val email : string t -> string t
-val url : string t -> string t
-val slug : string t -> string t
+val email : ?msg:string -> string t -> string t
+val url : ?msg:string -> string t -> string t
+val slug : ?msg:string -> string t -> string t
 val trim : string t -> string t
 val lowercase : string t -> string t
-val min_i : int -> int t -> int t
-val max_i : int -> int t -> int t
-val positive_i : int t -> int t
-val min_f : float -> float t -> float t
-val max_f : float -> float t -> float t
-val positive : float t -> float t
-val non_negative : float t -> float t
+val min_i : ?msg:string -> int -> int t -> int t
+val max_i : ?msg:string -> int -> int t -> int t
+val positive_i : ?msg:string -> int t -> int t
+val min_f : ?msg:string -> float -> float t -> float t
+val max_f : ?msg:string -> float -> float t -> float t
+val positive : ?msg:string -> float t -> float t
+val non_negative : ?msg:string -> float t -> float t
 val multiple_of : float -> float t -> float t
-val min_items : int -> 'a list t -> 'a list t
-val max_items : int -> 'a list t -> 'a list t
+val min_items : ?msg:string -> int -> 'a list t -> 'a list t
+val max_items : ?msg:string -> int -> 'a list t -> 'a list t
 val unique_items : 'a list t -> 'a list t
 
 (** {1 Records — the builder (what the [@@fennec.collection] deriver targets)}

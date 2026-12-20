@@ -37,10 +37,14 @@ let fix (f : 'a t -> 'a t) : 'a t =
 let check ?(msg = "invalid value") p c = of_shape (TCheck (p, msg, H_none, c.shape))
 let refine p msg hint c = of_shape (TCheck (p, msg, hint, c.shape))
 
-let min_len n c = refine (fun s -> String.length s >= n) (Printf.sprintf "must be at least %d characters" n) (H_min_len n) c
-let max_len n c = refine (fun s -> String.length s <= n) (Printf.sprintf "must be at most %d characters" n) (H_max_len n) c
-let non_empty c = refine (fun s -> String.length s > 0) "must not be empty" (H_min_len 1) c
-let one_of vs c = refine (fun s -> List.mem s vs) ("must be one of: " ^ String.concat ", " vs) (H_enum vs) c
+(* every refinement takes [?msg]: the app's own words for the violation (its language, its tone) in
+   place of the default *)
+let said msg default = match msg with Some m -> m | None -> default
+
+let min_len ?msg n c = refine (fun s -> String.length s >= n) (said msg (Printf.sprintf "must be at least %d characters" n)) (H_min_len n) c
+let max_len ?msg n c = refine (fun s -> String.length s <= n) (said msg (Printf.sprintf "must be at most %d characters" n)) (H_max_len n) c
+let non_empty ?msg c = refine (fun s -> String.length s > 0) (said msg "must not be empty") (H_min_len 1) c
+let one_of ?msg vs c = refine (fun s -> List.mem s vs) (said msg ("must be one of: " ^ String.concat ", " vs)) (H_enum vs) c
 
 (* a closed set of OCaml values (constant constructors) on the wire as strings: decode = the one_of
    check (so the enum hint reaches $jsonSchema / forms) then a lookup; encode = the value's name *)
@@ -103,33 +107,33 @@ let pattern_matches re s =
     let rec any si = mtch 0 si || (si < sl && any (si + 1)) in
     any 0
 
-let pattern re c = refine (fun s -> pattern_matches re s) (Printf.sprintf "must match %s" re) (H_pattern re) c
+let pattern ?msg re c = refine (fun s -> pattern_matches re s) (said msg (Printf.sprintf "must match %s" re)) (H_pattern re) c
 (* email/url keep [pattern]'s regex + [H_pattern] hint — so [Form.input_attrs] still reflects them to the
    native type=email/url input and a JSON-schema pattern — but carry a HUMAN message instead of the raw
    regex: a form field's error should read "must be a valid email address", never a character class. The
    regex strings stay byte-identical to the ones [fennec.fur.form] recognises for the semantic input. *)
-let email c =
+let email ?msg c =
   let re = "^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z][a-zA-Z]+$" in
-  refine (fun s -> pattern_matches re s) "must be a valid email address" (H_pattern re) c
-let url c =
+  refine (fun s -> pattern_matches re s) (said msg "must be a valid email address") (H_pattern re) c
+let url ?msg c =
   let re = "^https?://[^ ]+$" in
-  refine (fun s -> pattern_matches re s) "must be a valid URL" (H_pattern re) c
-let slug c = pattern "^[a-z0-9-]+$" c
+  refine (fun s -> pattern_matches re s) (said msg "must be a valid URL") (H_pattern re) c
+let slug ?msg c = pattern ?msg "^[a-z0-9-]+$" c
 let trim c = of_shape (TNorm (String.trim, c.shape))
 let lowercase c = of_shape (TNorm (String.lowercase_ascii, c.shape))
 
-let min_i n c = refine (fun v -> v >= n) (Printf.sprintf "must be ≥ %d" n) (H_min (float_of_int n)) c
-let max_i n c = refine (fun v -> v <= n) (Printf.sprintf "must be ≤ %d" n) (H_max (float_of_int n)) c
-let min_f x c = refine (fun v -> v >= x) (Printf.sprintf "must be ≥ %g" x) (H_min x) c
-let max_f x c = refine (fun v -> v <= x) (Printf.sprintf "must be ≤ %g" x) (H_max x) c
-let positive c = refine (fun v -> v > 0.0) "must be positive" (H_min epsilon_float) c
-let positive_i c = refine (fun v -> v > 0) "must be positive" (H_min 1.0) c
-let non_negative c = refine (fun v -> v >= 0.0) "must not be negative" (H_min 0.0) c
+let min_i ?msg n c = refine (fun v -> v >= n) (said msg (Printf.sprintf "must be ≥ %d" n)) (H_min (float_of_int n)) c
+let max_i ?msg n c = refine (fun v -> v <= n) (said msg (Printf.sprintf "must be ≤ %d" n)) (H_max (float_of_int n)) c
+let min_f ?msg x c = refine (fun v -> v >= x) (said msg (Printf.sprintf "must be ≥ %g" x)) (H_min x) c
+let max_f ?msg x c = refine (fun v -> v <= x) (said msg (Printf.sprintf "must be ≤ %g" x)) (H_max x) c
+let positive ?msg c = refine (fun v -> v > 0.0) (said msg "must be positive") (H_min epsilon_float) c
+let positive_i ?msg c = refine (fun v -> v > 0) (said msg "must be positive") (H_min 1.0) c
+let non_negative ?msg c = refine (fun v -> v >= 0.0) (said msg "must not be negative") (H_min 0.0) c
 let multiple_of n c =
   refine (fun v -> Float.is_integer (v /. n)) (Printf.sprintf "must be a multiple of %g" n) (H_multiple_of n) c
 
-let min_items n c = refine (fun l -> List.length l >= n) (Printf.sprintf "must have at least %d items" n) (H_min_items n) c
-let max_items n c = refine (fun l -> List.length l <= n) (Printf.sprintf "must have at most %d items" n) (H_max_items n) c
+let min_items ?msg n c = refine (fun l -> List.length l >= n) (said msg (Printf.sprintf "must have at least %d items" n)) (H_min_items n) c
+let max_items ?msg n c = refine (fun l -> List.length l <= n) (said msg (Printf.sprintf "must have at most %d items" n)) (H_max_items n) c
 let unique_items c =
   refine (fun l -> List.length (List.sort_uniq compare l) = List.length l) "duplicate items" H_unique_items c
 

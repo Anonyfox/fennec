@@ -58,3 +58,32 @@ let () =
   else (
     prerr_endline "deriving model: FAILED";
     exit 1)
+
+(* a validation attribute carries the app's own words: they are the error's [msg] (the [code] stays
+   the machine one, for an i18n catalog); without one, the default wording *)
+module Worded = struct
+  type t = {
+    name : string; [@trim] [@non_empty "Give the pack a name"] [@max_len (12, "Keep it under 12")]
+    plan : string; [@one_of ([ "free"; "pro" ], "Pick Free or Pro")]
+    seats : int; [@min (1, "A pack needs a seat")]
+    email : string; [@email]
+  }
+  [@@deriving model]
+end
+
+let () =
+  let errs json = match Sift.decode_json Worded.codec json with Error es -> List.map (fun (e : Sift.error) -> (e.code, e.msg)) es | Ok _ -> [] in
+  let got = errs {|{"name":"   ","plan":"gold","seats":0,"email":"nope"}|} in
+  let long = errs {|{"name":"Sandstone Crew Deluxe","plan":"pro","seats":3,"email":"a@b.co"}|} in
+  let ok =
+    List.mem ("min_len", "Give the pack a name") got
+    && List.mem ("one_of", "Pick Free or Pro") got
+    && List.mem ("min", "A pack needs a seat") got
+    && List.mem ("pattern", "must be a valid email address") got   (* no message given: the default *)
+    && long = [ ("max_len", "Keep it under 12") ]
+  in
+  if ok then print_endline "deriving model: attribute messages OK"
+  else (
+    List.iter (fun (c, m) -> prerr_endline (c ^ ": " ^ m)) (got @ long);
+    prerr_endline "deriving model: attribute messages FAILED";
+    exit 1)
