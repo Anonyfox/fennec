@@ -8,4 +8,4 @@
  (public_name fennec.pulse.app)
  (libraries fennec.pulse fennec.pulse.server fennec.pulse.workflow fennec-mongo.dynamic
    fennec.pulse.sift.mongo fennec.pulse.sift fennec.pulse.method fennec.pulse.live.client
-   fennec-mongo.bson eio))
+   fennec-mongo.bson fennec-mongo.backend fennec-mongo.gridfs eio unix))

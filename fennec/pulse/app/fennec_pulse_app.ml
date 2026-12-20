@@ -272,3 +272,56 @@ module Random = struct
     in
     String.map (fun c -> alphabet.[Char.code c land 63]) bytes
 end
+
+(* GridFS over the ambient backend: the D verbs are transaction-aware on every engine, so a put inside a
+   workflow commits or rolls back with it. One bucket handle per name (its chunk index ensured once). *)
+module Files = struct
+  module Store = struct
+    type collection = D.collection
+
+    let insert c d = ignore (D.insert c d)
+    let find c ~selector ~sort = D.find c (Fennec_mongo_backend.query ~selector ~sort ())
+    let remove c sel = D.remove c sel
+    let ensure_index c ~name ~keys ~unique = D.ensure_index c ~name ~keys ~unique ~sparse:false
+  end
+
+  module G = Gridfs.Make (Store)
+
+  type file = { id : string; filename : string; content_type : string; length : int; uploaded_at : float }
+
+  let buckets : (string, G.bucket) Hashtbl.t = Hashtbl.create 4
+  let buckets_lock = Mutex.create ()
+
+  let bucket_of name =
+    Mutex.protect buckets_lock (fun () ->
+        match Hashtbl.find_opt buckets name with
+        | Some b -> b
+        | None ->
+          let b = G.bucket ~files:(D.collection ~name:(name ^ ".files") ()) ~chunks:(D.collection ~name:(name ^ ".chunks") ()) () in
+          Hashtbl.replace buckets name b;
+          b)
+
+  let default_type = "application/octet-stream"
+
+  let file_of id doc =
+    let date = match Bson.get doc "uploadDate" with Some (Bson.Date ms) -> Int64.to_float ms /. 1000.0 | _ -> 0.0 in
+    let content_type =
+      match Bson.get doc "metadata" with Some m -> Option.value (Bson.get_string m "contentType") ~default:default_type | None -> default_type
+    in
+    { id; filename = Option.value (Bson.get_string doc "filename") ~default:""; content_type;
+      length = Option.value (Bson.get_int doc "length") ~default:0; uploaded_at = date }
+
+  let put ?(bucket = "fs") ?(content_type = default_type) ~filename bytes =
+    let now = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
+    G.upload (bucket_of bucket) ~now ~filename ~metadata:(Bson.doc [ ("contentType", Bson.str content_type) ]) bytes
+
+  let stat ?(bucket = "fs") id = Option.map (file_of id) (G.stat (bucket_of bucket) id)
+
+  let get ?(bucket = "fs") id =
+    let b = bucket_of bucket in
+    match G.stat b id with
+    | None -> None
+    | Some doc -> Option.map (fun bytes -> (file_of id doc, bytes)) (G.download b id)
+
+  let delete ?(bucket = "fs") id = G.delete (bucket_of bucket) id
+end

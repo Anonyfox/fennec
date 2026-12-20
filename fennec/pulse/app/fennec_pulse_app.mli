@@ -178,3 +178,41 @@ module Random : sig
       URL-safe alphabet) for an API key, an invite link, a one-time code; [~n] sets the length. *)
   val secret : ?n:int -> unit -> string
 end
+
+(** File storage in the app's own database: store an uploaded file (a CV, an avatar, an attachment)
+    and read it back, on every backend ([:memory:], burrow, mongod) and inside a workflow's transaction.
+    Standard MongoDB GridFS underneath ([<bucket>.files] + [<bucket>.chunks], 255 KiB chunks — past the
+    16 MB document limit, and visible to mongosh tools). Stored outside the webroot: the route that
+    reads one back decides who may.
+
+    {[
+      let id = Pulse.Files.put ~filename:"cv.pdf" ~content_type:"application/pdf" bytes in
+      …
+      match Pulse.Files.get id with
+      | Some (f, bytes) -> Paw.download ~content_type:f.content_type ~filename:f.filename bytes c
+      | None -> Paw.not_found c
+    ]} *)
+module Files : sig
+  (** A stored file's metadata. *)
+  type file = {
+    id : string;  (** the id {!put} returned *)
+    filename : string;
+    content_type : string;  (** as given to {!put}; ["application/octet-stream"] when not *)
+    length : int;  (** bytes *)
+    uploaded_at : float;  (** epoch seconds *)
+  }
+
+  (** [put ~filename bytes] stores a file and returns its id. [?bucket] (default ["fs"]) names the
+      collection pair, to keep kinds of files apart. Chunks are written before the metadata, so a
+      file is only visible once whole. *)
+  val put : ?bucket:string -> ?content_type:string -> filename:string -> string -> string
+
+  (** [get id] — the file's metadata and its bytes, or [None]. *)
+  val get : ?bucket:string -> string -> (file * string) option
+
+  (** [stat id] — the file's metadata alone, without reading its chunks. *)
+  val stat : ?bucket:string -> string -> file option
+
+  (** [delete id] removes a file and its chunks (a no-op for an unknown id). *)
+  val delete : ?bucket:string -> string -> unit
+end

@@ -189,7 +189,8 @@ val redirect : ?status:int -> string -> Conn.t -> Conn.t
 (** Stream a file from disk as the response. [download:name] serves it as a saved attachment. *)
 val send_file : ?content_type:string -> ?download:string -> path:string -> Conn.t -> Conn.t
 
-(** Answer with in-memory bytes as a downloadable attachment — a generated CSV / PDF / export. *)
+(** Serve bytes as a download: answer with in-memory bytes as a downloadable attachment — a generated
+    CSV / PDF / export, or a stored file read back. The filename is sanitized (no header injection). *)
 val download : ?content_type:string -> filename:string -> string -> Conn.t -> Conn.t
 
 (** Answer with a Server-Sent Events stream. [push data] sends a [data] event (optionally [~event]

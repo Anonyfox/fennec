@@ -1053,7 +1053,8 @@ type scope = Global | Org of string
     same code-declared {!policy} resolves org-scoped permissions, so there is no second RBAC model. *)
 val can_in : t -> user_id -> scope:scope -> Roles.Permission.t -> (bool, error) result
 
-(** Guard a route by app-wide role, against the process-native instance ([current ()]). The check is
+(** Restrict a route to a role: guard it by app-wide role, against the process-native instance
+    ([current ()]). The check is
     server-side and reads the current request user record. No [t] argument: the instance is the one
     configured singleton — see {!require_org} for the rationale. Explicit-instance form: the deprecated
     {!Advanced.require_role}. *)

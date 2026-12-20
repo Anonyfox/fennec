@@ -145,7 +145,8 @@ val body_param : t -> string -> string option
     [~multipart]. *)
 val files : t -> Multipart.part list
 
-(** An uploaded file part by form field name. *)
+(** Accept a file upload: the uploaded file part (a [multipart/form-data] field) by form field name —
+    its filename, content type and bytes. *)
 val file : t -> string -> Multipart.part option
 
 (** Path params captured by a [:name]/[*splat] route. *)
