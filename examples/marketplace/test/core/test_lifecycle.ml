@@ -30,9 +30,9 @@ let () =
   let rival = person "dunes" "jobs@dunes.example" Access.employer in
   let rumi = person "rumi" "rumi@dunes.example" Access.seeker in
   let warden = person "warden" "warden@denhunt.example" Access.moderator in
-  let org = Orgs.open_ (boss, "Oasis Works", "hiring@oasis.example") in
-  ignore (Orgs.open_ (rival, "Dune & Daughters", "jobs@dunes.example"));
-  check "joining twice keeps the one org" ((Orgs.open_ (boss, "Again", "x@y.example")).id = org.id);
+  let org = Orgs.open_ boss "Oasis Works" "hiring@oasis.example" in
+  ignore (Orgs.open_ rival "Dune & Daughters" "jobs@dunes.example");
+  check "joining twice keeps the one org" ((Orgs.open_ boss "Again" "x@y.example").id = org.id);
 
   let draft title =
     { Posting.title; summary = "Guard the east well."; description = "Dusk to dawn."; region = Listing.Oasis;
@@ -40,33 +40,33 @@ let () =
   in
 
   (* ── posting: never live directly; a daily limit per account ───────────────────────────────────── *)
-  let l = Posting.create (boss, draft "Night watch", true) in
+  let l = Posting.create boss (draft "Night watch") true in
   check "a new den is pending review, never live" (l.status = Pending && l.published_at = 0.);
   check "its trail records the draft and the submit, by its employer"
     (List.map (fun (e : Listing.Event.t) -> (e.status, e.who)) l.history = [ (Draft, "oasis"); (Pending, "oasis") ]);
-  check "a seeker cannot post" (raises (fun () -> Posting.create (rumi, draft "x", false)) = Some Posting.No_org);
-  for i = 2 to Posting.daily_limit do ignore (Posting.create (boss, draft (Printf.sprintf "Den %d" i), false)) done;
-  check "the sixth den of the day is refused" (raises (fun () -> Posting.create (boss, draft "One more", false)) = Some Posting.Too_many_today);
+  check "a seeker cannot post" (raises (fun () -> Posting.create rumi (draft "x") false) = Some Posting.No_org);
+  for i = 2 to Posting.daily_limit do ignore (Posting.create boss (draft (Printf.sprintf "Den %d" i)) false) done;
+  check "the sixth den of the day is refused" (raises (fun () -> Posting.create boss (draft "One more") false) = Some Posting.Too_many_today);
 
   (* ── the guarded door ─────────────────────────────────────────────────────────────────────────── *)
   let id = l.id in
-  check "the employer cannot approve their own den" (raises (fun () -> T.move (T.User boss, id, T.Approve, "")) = Some (Fur.Forbidden "Only a moderator can do that"));
-  check "a seeker cannot approve" (raises (fun () -> T.move (T.User rumi, id, T.Approve, "")) = Some (Fur.Forbidden "Only a moderator can do that"));
-  check "another employer's den does not exist for them" (raises (fun () -> T.move (T.User rival, id, T.Withdraw, "")) = Some Fur.Missing);
-  check "a pending den cannot be filled" (raises (fun () -> T.move (T.User boss, id, T.Fill, "")) = Some (T.Illegal (Pending, T.Fill)));
-  check "sending back needs a reason" (raises (fun () -> T.move (T.User warden, id, T.Reject, "  ")) = Some T.Reason_required);
-  let l = T.move (T.User warden, id, T.Reject, "Say what the lantern costs") in
+  check "the employer cannot approve their own den" (raises (fun () -> T.move (T.User boss) id T.Approve "") = Some (Fur.Forbidden "Only a moderator can do that"));
+  check "a seeker cannot approve" (raises (fun () -> T.move (T.User rumi) id T.Approve "") = Some (Fur.Forbidden "Only a moderator can do that"));
+  check "another employer's den does not exist for them" (raises (fun () -> T.move (T.User rival) id T.Withdraw "") = Some Fur.Missing);
+  check "a pending den cannot be filled" (raises (fun () -> T.move (T.User boss) id T.Fill "") = Some (T.Illegal (Pending, T.Fill)));
+  check "sending back needs a reason" (raises (fun () -> T.move (T.User warden) id T.Reject "  ") = Some T.Reason_required);
+  let l = T.move (T.User warden) id T.Reject "Say what the lantern costs" in
   check "sent back: rejected, the reason kept" (l.status = Rejected && l.reason = "Say what the lantern costs");
   check "the employer was emailed the reason"
     (List.exists (fun (m : Mail.t) -> contains m.subject "needs changes" && contains (Option.value m.text ~default:"") "lantern costs")
        (mails_to "hiring@oasis.example"));
-  let l = Posting.update (boss, id, { (draft "Night watch") with summary = "Guard the east well; lantern on us." }, true) in
+  let l = Posting.update boss id { (draft "Night watch") with summary = "Guard the east well; lantern on us." } true in
   check "edited and resubmitted" (l.status = Pending && l.summary = "Guard the east well; lantern on us.");
-  let l = T.move (T.User warden, id, T.Approve, "") in
+  let l = T.move (T.User warden) id T.Approve "" in
   check "approved: live, published now" (l.status = Published && l.published_at > 0.);
   check "approval emailed" (List.mem "“Night watch” is live" (subjects "hiring@oasis.example"));
-  check "a second approve is refused by the table (stale button)" (raises (fun () -> T.move (T.User warden, id, T.Approve, "")) = Some (T.Illegal (Published, T.Approve)));
-  check "a live den's text is frozen" (raises (fun () -> Posting.update (boss, id, draft "x", false)) = Some Posting.Not_editable);
+  check "a second approve is refused by the table (stale button)" (raises (fun () -> T.move (T.User warden) id T.Approve "") = Some (T.Illegal (Published, T.Approve)));
+  check "a live den's text is frozen" (raises (fun () -> Posting.update boss id (draft "x") false) = Some Posting.Not_editable);
   check "the trail names every hand"
     (List.map (fun (e : Listing.Event.t) -> e.who) l.history = [ "oasis"; "oasis"; "warden"; "oasis"; "warden" ]);
 
@@ -93,15 +93,15 @@ let () =
   check "the employer was told, by email" (List.mem "New application: Night watch" (subjects "hiring@oasis.example"));
 
   (* ── reports ──────────────────────────────────────────────────────────────────────────────────── *)
-  let r1 = Reports.file (l.slug, Report.Wrong_info, "salary seems off", rumi) in
-  let r2 = Reports.file (l.slug, Report.Scam, "again", rumi) in
-  ignore (Reports.file (l.slug, Report.Scam, "", ""));
+  let r1 = Reports.file l.slug Report.Wrong_info "salary seems off" rumi in
+  let r2 = Reports.file l.slug Report.Scam "again" rumi in
+  ignore (Reports.file l.slug Report.Scam "" "");
   check "one open report per reporter (a repeat is absorbed); guests may report" (r1.id = r2.id && List.length (Reports.open_on id) = 2);
   check "the queue shows the den with its reports" (match Reports.queue () with [ (x, rs) ] -> x.id = id && List.length rs = 2 | _ -> false);
-  check "only a moderator dismisses" (raises (fun () -> Reports.dismiss (boss, id)) <> None);
-  Reports.dismiss (warden, id);
+  check "only a moderator dismisses" (raises (fun () -> Reports.dismiss boss id) <> None);
+  Reports.dismiss warden id;
   check "dismissed: the den stays up, the queue is empty" (Reports.queue () = [] && (Option.get (Listing.find_one Listing.([%q id = id]))).status = Published);
-  check "a draft cannot be reported" (raises (fun () -> Reports.file ((List.hd (Listing.where Listing.([%q status = Draft]))).slug, Report.Other, "", "")) = Some Reports.Not_reportable);
+  check "a draft cannot be reported" (raises (fun () -> Reports.file ((List.hd (Listing.where Listing.([%q status = Draft]))).slug) Report.Other "" "") = Some Reports.Not_reportable);
 
   (* ── the expiry clock: time as an argument ────────────────────────────────────────────────────── *)
   let base = 1_767_225_600. (* 2026-01-01 00:00 UTC *) in
@@ -120,16 +120,16 @@ let () =
   check "day 30, 03:00 — the cron expired it, as the system" (l'.status = Expired && (List.nth l'.history (List.length l'.history - 1)).who = "Denhunt");
   check "the expiry was emailed" (List.mem "“Night watch” has expired" (subjects "hiring@oasis.example"));
   check "an expired den is off the board" (Finder.run Finder.empty = []);
-  let l' = T.move (T.User boss, id, T.Renew, "") in
+  let l' = T.move (T.User boss) id T.Renew "" in
   check "renewed: live again, the reminder re-armed" (l'.status = Published && (not l'.renew_mailed) && l'.published_at > base);
   ignore l;
 
   (* ── the daily digest: new matches only, at most one email a day ─────────────────────────────── *)
-  let saved = Alerts.save (rumi, { Finder.empty with region = Some Oasis }) in
-  check "saving the same search twice keeps one" ((Alerts.save (rumi, { Finder.empty with region = Some Oasis })).id = saved.id);
+  let saved = Alerts.save rumi { Finder.empty with region = Some Oasis } in
+  check "saving the same search twice keeps one" ((Alerts.save rumi { Finder.empty with region = Some Oasis }).id = saved.id);
   check "a saved search is labelled in words" (saved.label = "Oasis towns" && saved.query = "region=oasis");
-  let fresh title = let x = Posting.create (rival, { (draft title) with summary = "New." }, true) in T.move (T.User warden, x.id, T.Approve, "") in
-  ignore (Posting.create (rival, { (draft "Wadi cook") with region = Wadi }, true));
+  let fresh title = let x = Posting.create rival { (draft title) with summary = "New." } true in T.move (T.User warden) x.id T.Approve "" in
+  ignore (Posting.create rival { (draft "Wadi cook") with region = Wadi } true);
   let cook = fresh "Oasis cook" in
   let now = Unix.gettimeofday () in
   let seven = Float.of_int (int_of_float (now /. day) + 1) *. day +. (7. *. 3600.) in
@@ -151,7 +151,7 @@ let () =
      | [] -> false);
   Pulse.Schedule.run_due ~now:(seven +. (2. *. day));
   check "a morning with nothing new sends nothing" (List.length (digests ()) = 2);
-  Alerts.forget (rumi, saved.id);
+  Alerts.forget rumi saved.id;
   check "a forgotten search is gone" (Saved_search.where Saved_search.([%q user = rumi]) = []);
 
   print_endline "lifecycle: OK"

@@ -50,7 +50,7 @@ let submit conn () =
   | None -> again [ ("sheet", "Choose a CSV file") ]
   | Some p -> (
     let name = match p.filename with Some n when n <> "" -> Filename.basename n | _ -> "sheet.csv" in
-    match Sheet.stage_import (Fennec.Accounts.signed_in (), name, p.data) with
+    match Sheet.stage_import (Fennec.Accounts.signed_in ()) name p.data with
     | b -> redirect ("/import/" ^ b.id)
     | exception Sheet.Refused why -> again [ ("sheet", why) ]
     | exception Fur.Forbidden why -> again [ ("sheet", why) ])

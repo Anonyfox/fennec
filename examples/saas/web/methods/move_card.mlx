@@ -2,7 +2,7 @@
    the instant it's dropped (same Rank arithmetic as the server); every other packmate sees it move when
    the server commits. *)
 let move_card (card : string) (to_column : string) (before : string) : unit =
-  Guard.run (fun uid -> ignore (Cards.move_card (uid, card, to_column, before)))
+  Guard.run (fun uid -> ignore (Cards.move_card uid card to_column before))
 
 let%optimistic move_card card to_column before =
   match Card.find_one Card.([%q id = card]) with

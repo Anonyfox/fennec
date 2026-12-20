@@ -14,7 +14,7 @@ let get id = match Board.find_one Board.([%q id = id]) with Some b -> b | None -
 
 (* a new board, with the three columns every crew starts from. The plan decides whether there may be
    another (plan.ml — the same words the UI shows next to the disabled button) *)
-let[@workflow] open_board ((uid : string), (pack : string), (name : string)) : Board.t * string =
+let[@workflow] open_board (uid : string) (pack : string) (name : string) : Board.t * string =
   ignore (Scoped.require ~uid pack Access.build);
   let name = named ~what:"board" name in
   let p = match Pack.find_one Pack.([%q id = pack]) with Some p -> p | None -> Fennec.not_found () in
@@ -26,7 +26,7 @@ let[@workflow] open_board ((uid : string), (pack : string), (name : string)) : B
     default_columns;
   (b, Access.handle_of uid)
 
-let[@workflow] add_column ((uid : string), (board : string), (name : string)) : Column.t =
+let[@workflow] add_column (uid : string) (board : string) (name : string) : Column.t =
   let b = get board in
   ignore (Scoped.require ~uid b.pack Access.build);
   let name = named ~what:"column" name in

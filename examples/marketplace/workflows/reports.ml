@@ -5,7 +5,7 @@
 
 exception Not_reportable
 
-let[@workflow] file ((slug : string), (reason : Report.reason), (detail : string), (reporter : string)) : Report.t =
+let[@workflow] file (slug : string) (reason : Report.reason) (detail : string) (reporter : string) : Report.t =
   match Listing.find_one Listing.([%q slug = slug]) with
   | Some ({ status = Published; _ } as l) -> (
     let lid = l.id in
@@ -23,13 +23,13 @@ let resolve_all lid ~resolution =
   |> List.iter (fun (r : Report.t) -> ignore (Report.save { r with resolved = true; resolution }))
 
 (* keep the listing up; every open report on it is closed *)
-let[@workflow] dismiss ((uid : string), (listing : string)) : unit =
+let[@workflow] dismiss (uid : string) (listing : string) : unit =
   if not (Access.can uid Access.moderate) then Fennec.forbidden "Only a moderator can do that";
   resolve_all listing ~resolution:("dismissed by " ^ Access.label_of uid)
 
 (* take the listing down (the state machine checks the moderator and demands a reason); its reports close *)
-let[@workflow] take_down ((uid : string), (listing : string), (reason : string)) : Listing.t =
-  let l = Transitions.move (Transitions.User uid, listing, Transitions.Take_down, reason) in
+let[@workflow] take_down (uid : string) (listing : string) (reason : string) : Listing.t =
+  let l = Transitions.move (Transitions.User uid) listing Transitions.Take_down reason in
   resolve_all listing ~resolution:("taken down by " ^ Access.label_of uid);
   l
 

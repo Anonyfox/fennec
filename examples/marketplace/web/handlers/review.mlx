@@ -71,9 +71,9 @@ let submit conn (t : t) =
   | Some l, Some uid -> (
     let decide () =
       match t.decision with
-      | "approve" -> Transitions.move (Transitions.User uid, l.id, Transitions.Approve, t.reason)
-      | "reject" -> Transitions.move (Transitions.User uid, l.id, Transitions.Reject, t.reason)
-      | _ -> Reports.take_down (uid, l.id, t.reason)
+      | "approve" -> Transitions.move (Transitions.User uid) l.id Transitions.Approve t.reason
+      | "reject" -> Transitions.move (Transitions.User uid) l.id Transitions.Reject t.reason
+      | _ -> Reports.take_down uid l.id t.reason
     in
     match decide () with
     | m -> redirect ~flash:("“" ^ m.title ^ "” is now " ^ String.lowercase_ascii (Listing.status_label m.status)) "/"

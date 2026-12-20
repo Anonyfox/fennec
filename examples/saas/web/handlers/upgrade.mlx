@@ -32,7 +32,7 @@ let view (f : Form.ctx) =
 
 let submit _conn (_ : t) =
   let pack = Here.pack_id () in
-  let p = Packs.request_upgrade (Fennec.Accounts.signed_in (), pack) in
+  let p = Packs.request_upgrade (Fennec.Accounts.signed_in ()) pack in
   match Billing.start p with
   | Billing.Redirect url -> redirect url
   | Billing.Skip -> redirect ~flash:"Upgrade requested" ("/p/" ^ pack ^ "/upgrade")

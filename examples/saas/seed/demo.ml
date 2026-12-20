@@ -21,21 +21,21 @@ let account username =
   | Error _ -> ( match Accounts.find_user acc (Accounts.By_username username) with Ok (Some u) -> u.id | _ -> "")
 
 let join ~alpha ~pack uid role =
-  let sent = Team.invite (alpha, pack, uid |> Access.email_of, role) in
-  ignore (Team.accept (uid, sent.token))
+  let sent = Team.invite alpha pack (uid |> Access.email_of) role in
+  ignore (Team.accept uid sent.token)
 
 let seed () =
   if Pack.count [] = 0 then begin
     let sable = account "sable" and rumi = account "rumi" and kit = account "kit" and vex = account "vex" in
-    let crew, board = Packs.found (sable, "Sandstone Crew", "Vent works") in
+    let crew, board = Packs.found sable "Sandstone Crew" "Vent works" in
     join ~alpha:sable ~pack:crew.id rumi Builder;
     join ~alpha:sable ~pack:crew.id kit Scout;
     let cols = Column.where ~sort:Column.([%sort rank asc]) Column.([%q board = board.id]) in
     let col i = (List.nth cols i).Column.id in
     let day n = Fur.Time.date (Unix.gettimeofday () +. Fur.Time.days n) in
     let card who i title ?(assignee = "") ?(due = "") () =
-      let c, _ = Cards.add_card (who, col i, title) in
-      if assignee <> "" || due <> "" then ignore (Cards.edit_card (who, c.id, title, "", assignee, due))
+      let c, _ = Cards.add_card who (col i) title in
+      if assignee <> "" || due <> "" then ignore (Cards.edit_card who c.id title "" assignee due)
     in
     card sable 0 "Survey the north slope" ~due:(day 2) ();
     card rumi 0 "Order lantern oil" ();
@@ -44,5 +44,5 @@ let seed () =
     card rumi 1 "Line the nursery walls" ~assignee:sable ();
     card sable 2 "Clear the old tunnel" ();
     card rumi 2 "Fetch the shoring poles" ~assignee:rumi ();
-    ignore (Packs.found (vex, "Dune Diggers", "Ridge den"))
+    ignore (Packs.found vex "Dune Diggers" "Ridge den")
   end

@@ -29,7 +29,7 @@ let () =
     (List.init buyers (fun i () ->
          Eio.Domain_manager.run dm (fun () ->
              while not (Atomic.get gate) do Domain.cpu_relax () done;
-             match Placement.place_order (buyer i, [ { Pack.slug = "ember-stove"; qty = 1 } ]) with
+             match Placement.place_order (buyer i) [ { Pack.slug = "ember-stove"; qty = 1 } ] with
              | _ -> Atomic.incr won
              | exception Placement.Sold_out _ -> Atomic.incr sold_out
              | exception e -> Printf.printf "  unexpected: %s\n%!" (Printexc.to_string e); Atomic.incr other))

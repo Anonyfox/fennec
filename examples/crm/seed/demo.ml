@@ -16,7 +16,7 @@ module Pulse = Fennec_pulse_app
 let password = "open-sesame"
 let day = Fur.Time.days 1
 
-let hire handle role = (Staffing.hire (handle, handle ^ "@burrowbook.example", password, role)).id
+let hire handle role = (Staffing.hire handle (handle ^ "@burrowbook.example") password role).id
 
 let firsts = [| "Iska"; "Oren"; "Tamsin"; "Vash"; "Pell"; "Ysa"; "Corin"; "Lio"; "Mire"; "Sefa"; "Dunn"; "Arlo" |]
 let lasts = [| "Vell"; "Sabe"; "Rask"; "Marr"; "Quill"; "Tor"; "Ashby"; "Fenn"; "Kale"; "Drum" |]
@@ -67,16 +67,13 @@ let seed () =
         let opened = now -. (float_of_int (27 + (i * 7 mod 20)) *. day) +. (float_of_int (i * 5 mod 8) *. hour) in
         let den, _ =
           at opened (fun () ->
-              Book.add_den (mara, name, region, size, tags, Printf.sprintf "+1 555 %04d" (1000 + (i * 37 mod 9000)), owner))
+              Book.add_den mara name region size tags (Printf.sprintf "+1 555 %04d" (1000 + (i * 37 mod 9000))) owner)
         in
         let fox k =
           let first = firsts.((i + k) mod Array.length firsts) and last = lasts.((i * 3 + k) mod Array.length lasts) in
           at (opened +. (float_of_int (k + 1) *. hour)) (fun () ->
               ignore
-                (Book.add_fox
-                   (owner, den.id, first ^ " " ^ last,
-                    String.lowercase_ascii first ^ "@" ^ String.lowercase_ascii (String.concat "" (String.split_on_char ' ' name)) ^ ".example",
-                    titles.((i + k) mod Array.length titles))))
+                (Book.add_fox owner den.id (first ^ " " ^ last) (String.lowercase_ascii first ^ "@" ^ String.lowercase_ascii (String.concat "" (String.split_on_char ' ' name)) ^ ".example") (titles.((i + k) mod Array.length titles))))
         in
         fox 0;
         if i mod 3 = 0 then fox 1;
@@ -89,15 +86,15 @@ let seed () =
           let touched = now -. quiet -. (float_of_int ((i + k) * 3 mod 7) *. hour) in
           let d, _ =
             at (if stage = Sniffing then touched else touched -. (2. *. day)) (fun () ->
-                Book.add_deal (owner, den.id, deal_titles.((i + k) mod Array.length deal_titles), 400 + ((i * 137 + (k * 911)) mod 4800)))
+                Book.add_deal owner den.id (deal_titles.((i + k) mod Array.length deal_titles)) (400 + ((i * 137 + (k * 911)) mod 4800)))
           in
-          if stage <> Sniffing then at touched (fun () -> ignore (Book.move_deal (owner, d.id, stage)))
+          if stage <> Sniffing then at touched (fun () -> ignore (Book.move_deal owner d.id stage))
         done)
       book;
     let note handle den ago text =
       let uid = if handle = "rumi" then rumi else if handle = "kit" then kit else mara in
       match Den.find_one Den.([%q name = den]) with
-      | Some d -> at (now -. ago) (fun () -> ignore (Book.add_note (uid, d.id, text)))
+      | Some d -> at (now -. ago) (fun () -> ignore (Book.add_note uid d.id text))
       | None -> ()
     in
     note "rumi" "Den of Thorns" (3. *. day) "Visited with **Iska** — they want the *winter* lamp oil early.\n- 40 casks\n- delivery before the first frost";

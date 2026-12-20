@@ -9,7 +9,7 @@ module Pulse = Fennec_pulse_app
 
 type nudge = { owner : string; deals : Deal.t list; now : float }
 
-let[@workflow] nudge_owner ((owner : string), (now : float)) : nudge option =
+let[@workflow] nudge_owner (owner : string) (now : float) : nudge option =
   match List.filter (Deal.wants_nudge ~now) (Deal.where Deal.([%q owner = owner])) with
   | [] -> None
   | due ->
@@ -31,7 +31,7 @@ let[@after nudge_owner] tell = function
 
 let[@cron "0 7 * * *"] morning () =
   let now = Pulse.Schedule.now () in
-  List.iter (fun (s : Staff.t) -> ignore (nudge_owner (s.id, now))) (Staffing.owners ())
+  List.iter (fun (s : Staff.t) -> ignore (nudge_owner s.id now)) (Staffing.owners ())
 
 let%test "stale means open, quiet 14 days, and not nudged since it went quiet" =
   let d : Deal.t =

@@ -38,7 +38,7 @@ let pending pack = Accounts.org_invites (Accounts.current ()) ~now pack
 
 type sent = { pack : Pack.t; email : string; role : Mate.role; token : string; by : string }
 
-let[@workflow] invite ((uid : string), (pack : string), (email : string), (role : Mate.role)) : sent =
+let[@workflow] invite (uid : string) (pack : string) (email : string) (role : Mate.role) : sent =
   ignore (Scoped.require ~uid pack Access.manage);
   let email = normalize_email email in
   if not (plausible_email email) then raise (Invalid "That doesn't look like an email address");
@@ -61,7 +61,7 @@ let[@after invite] mail_invite (s : sent) = Mails.invite ~pack:s.pack.name ~by:s
 
 (* join the pack an invite link opens, as [uid] — who must be the invited address. A second click on a
    used link by someone already in the pack just lands them there. *)
-let[@workflow] accept ((uid : string), (token : string)) : Pack.t * Mate.t =
+let[@workflow] accept (uid : string) (token : string) : Pack.t * Mate.t =
   let acc = Accounts.current () in
   match Option.bind (Accounts.find_org_invite acc token) (fun (i : Accounts.Org.invite) -> Option.map (fun p -> (i, p)) (Packs.find i.org_id)) with
   | None -> raise Invite_gone
@@ -79,12 +79,12 @@ let[@workflow] accept ((uid : string), (token : string)) : Pack.t * Mate.t =
         let role = Option.value (Access.role_of_name membership.role) ~default:Mate.Scout in
         (p, Mate.create { id = ""; pack = p.id; user = uid; handle = Access.handle_of uid; role; joined_at = now () })))
 
-let[@workflow] revoke ((uid : string), (pack : string), (invite : string)) : unit =
+let[@workflow] revoke (uid : string) (pack : string) (invite : string) : unit =
   ignore (Scoped.require ~uid pack Access.manage);
   if not (List.exists (fun (i : Accounts.Org.invite) -> i.id = invite) (pending pack)) then raise Invite_gone;
   ignore (ok_or_fail (Accounts.revoke_org_invite (Accounts.current ()) ~now ~actor:(Accounts.Audit.User uid) invite))
 
-let[@workflow] set_role ((uid : string), (pack : string), (target : string), (role : Mate.role)) : Mate.t =
+let[@workflow] set_role (uid : string) (pack : string) (target : string) (role : Mate.role) : Mate.t =
   ignore (Scoped.require ~uid pack Access.manage);
   match mate pack target with
   | None -> Fennec.not_found ()
@@ -99,7 +99,7 @@ let[@workflow] set_role ((uid : string), (pack : string), (target : string), (ro
 (* the alpha removes someone — or anyone leaves ([target] = themselves). The last alpha can't go: a pack
    always has someone who can run it (hand the role on, or delete the pack). Their cards lose their
    assignee, so the board never points at someone who isn't there. *)
-let[@workflow] remove ((uid : string), (pack : string), (target : string)) : Mate.t =
+let[@workflow] remove (uid : string) (pack : string) (target : string) : Mate.t =
   ignore (Scoped.require ~uid pack (if target = uid then Access.view else Access.manage));
   match mate pack target with
   | None -> Fennec.not_found ()
@@ -114,7 +114,7 @@ let[@workflow] remove ((uid : string), (pack : string), (target : string)) : Mat
     m
 
 (* a person renames themselves: the account's username, and every roster row and presence that shows it *)
-let[@workflow] rename_self ((uid : string), (handle : string)) : unit =
+let[@workflow] rename_self (uid : string) (handle : string) : unit =
   ignore (ok_or_fail (Accounts.set_username (Accounts.current ()) uid (Some handle)));
   List.iter (fun (m : Mate.t) -> ignore (Mate.save { m with handle })) (Mate.where Mate.([%q user = uid]));
   List.iter (fun (p : Presence.t) -> ignore (Presence.save { p with handle })) (Presence.where Presence.([%q user = uid]))

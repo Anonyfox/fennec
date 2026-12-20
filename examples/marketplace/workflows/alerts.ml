@@ -8,7 +8,7 @@ exception Too_many_searches
 
 let max_per_seeker = 10
 
-let[@workflow] save ((uid : string), (s : Finder.t)) : Saved_search.t =
+let[@workflow] save (uid : string) (s : Finder.t) : Saved_search.t =
   let query = Finder.to_query s in
   let mine = Saved_search.where Saved_search.([%q user = uid]) in
   match List.find_opt (fun (x : Saved_search.t) -> x.query = query) mine with
@@ -19,7 +19,7 @@ let[@workflow] save ((uid : string), (s : Finder.t)) : Saved_search.t =
       { id = ""; user = uid; email = Access.email_of uid; query; label = Finder.describe s;
         created_at = Fennec_pulse_app.Schedule.now (); last_sent = 0. }
 
-let[@workflow] forget ((uid : string), (id : string)) : unit =
+let[@workflow] forget (uid : string) (id : string) : unit =
   match Saved_search.find_one Saved_search.([%q id = id && user = uid]) with
   | Some x -> Saved_search.delete x
   | None -> ()

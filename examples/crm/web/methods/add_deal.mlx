@@ -1,4 +1,4 @@
 (* add_deal — open a deal on a den: a title and what it's worth, in whole water-coins. It starts at
    "sniffing". *)
 let add_deal (den : string) (title : string) (value : int) : string =
-  Guard.run (fun uid -> (fst (Book.add_deal (uid, den, title, value))).id)
+  Guard.run (fun uid -> (fst (Book.add_deal uid den title value)).id)

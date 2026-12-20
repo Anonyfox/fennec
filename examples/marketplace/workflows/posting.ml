@@ -45,7 +45,7 @@ let posted_today uid ~now =
 
 let audit uid status ~now = { Listing.Event.status; by = uid; who = Access.label_of uid; at = now; note = "" }
 
-let[@workflow] create ((uid : string), (d : draft), (submit : bool)) : Listing.t =
+let[@workflow] create (uid : string) (d : draft) (submit : bool) : Listing.t =
   let org = match Access.org_of uid with Some o -> o | None -> raise No_org in
   let now = Fennec_pulse_app.Schedule.now () in
   if posted_today uid ~now >= daily_limit then raise Too_many_today;
@@ -58,7 +58,7 @@ let[@workflow] create ((uid : string), (d : draft), (submit : bool)) : Listing.t
       history = (Listing.Draft :: (if submit then [ Listing.Pending ] else [])) |> List.map (fun s -> audit uid s ~now) }
 
 (* edit the text of a draft or a sent-back listing; [submit] also sends it (back) to review *)
-let[@workflow] update ((uid : string), (id : string), (d : draft), (submit : bool)) : Listing.t =
+let[@workflow] update (uid : string) (id : string) (d : draft) (submit : bool) : Listing.t =
   match Listing.find_one Listing.([%q id = id]) with
   | Some l when Access.owns uid l.org ->
     if not (Listing.editable l) then raise Not_editable;
@@ -67,7 +67,7 @@ let[@workflow] update ((uid : string), (id : string), (d : draft), (submit : boo
         { l with title = d.title; summary = d.summary; description = d.description; region = d.region;
           den_type = d.den_type; remote = d.remote; salary_min = d.salary_min; salary_max = d.salary_max }
     in
-    if submit then Transitions.move (Transitions.User uid, l.id, Transitions.Submit, "") else l
+    if submit then Transitions.move (Transitions.User uid) l.id Transitions.Submit "" else l
   | _ -> Fennec.not_found () (* none — or another employer's, which is the same thing to [uid] *)
 
 let%test "slugs are URL-safe, bounded, and never collide on a repeated title" =

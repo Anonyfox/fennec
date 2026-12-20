@@ -5,7 +5,7 @@ let move_deal (deal : string) (stage : string) : unit =
   Guard.run (fun uid ->
       match Deal.stage_of_slug stage with
       | None -> Pulse.forbidden ~reason:"No such stage" ()
-      | Some s -> ignore (Book.move_deal (uid, deal, s)))
+      | Some s -> ignore (Book.move_deal uid deal s))
 
 let%optimistic move_deal deal stage =
   match (Deal.find_one Deal.([%q id = deal]), Deal.stage_of_slug stage) with

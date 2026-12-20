@@ -35,7 +35,7 @@ let submit _conn (t : t) =
   let send field email =
     if email = "" then Ok ()
     else
-      match Team.invite (uid, pack, email, Builder) with
+      match Team.invite uid pack email Builder with
       | _ -> Ok ()
       | exception (Team.Invalid why | Team.Limit why) -> Error (field, why)
   in

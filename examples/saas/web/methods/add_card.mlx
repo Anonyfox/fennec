@@ -1,7 +1,7 @@
 (* add_card — a new card at the bottom of a column. The optimistic slot puts it there at once, with the
    rank the server will give it. *)
 let add_card (column : string) (title : string) : string =
-  Guard.run (fun uid -> (fst (Cards.add_card (uid, column, title))).id)
+  Guard.run (fun uid -> (fst (Cards.add_card uid column title)).id)
 
 let%optimistic add_card column title =
   match (Column.find_one Column.([%q id = column]), Names.check ~what:"card" title) with

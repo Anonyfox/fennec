@@ -51,6 +51,6 @@ let submit conn (t : t) =
     match Fennec.Accounts.user_id conn with
     | None -> redirect "/login"
     | Some uid -> (
-      match Orgs.update (uid, { Orgs.name = t.name; about = t.about; website = t.website; contact = t.contact }) with
+      match Orgs.update uid { Orgs.name = t.name; about = t.about; website = t.website; contact = t.contact } with
       | _ -> redirect ~flash:"Organization saved" "/dashboard"
       | exception Fur.Missing -> redirect "/dashboard")

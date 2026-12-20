@@ -60,7 +60,7 @@ let refuse actor (l : Listing.t) a =
 let needs_reason = function Reject | Take_down -> true | _ -> false
 
 (* THE door. [note] is the reason (required to send back or take down — it is emailed). *)
-let[@workflow] move ((actor : actor), (id : string), (a : action), (note : string)) : Listing.t =
+let[@workflow] move (actor : actor) (id : string) (a : action) (note : string) : Listing.t =
   let note = String.trim note in
   match Listing.find_one Listing.([%q id = id]) with
   | None -> Fennec.not_found ()

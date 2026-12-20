@@ -32,7 +32,7 @@ let ok_or_fail = function Ok x -> x | Error e -> failwith (Accounts.string_of_er
 
 (* found a pack: the org, its first member as alpha, the pack record and the roster row — and the first
    board, so the founder lands on something to use, not a blank screen *)
-let[@workflow] found ((uid : string), (name : string), (first_board : string)) : Pack.t * Board.t =
+let[@workflow] found (uid : string) (name : string) (first_board : string) : Pack.t * Board.t =
   let acc = Accounts.current () in
   let name = named ~what:"pack" name in
   let id = fresh_id name in
@@ -40,13 +40,13 @@ let[@workflow] found ((uid : string), (name : string), (first_board : string)) :
   ignore (ok_or_fail (Accounts.create_org acc ~id ~name:pack.name ()));
   ignore (ok_or_fail (Accounts.add_org_member acc ~role:(Access.role_name Alpha) ~org_id:id ~user_id:uid ()));
   ignore (Mate.create { id = ""; pack = id; user = uid; handle = Access.handle_of uid; role = Alpha; joined_at = now () });
-  let board, _ = Boards.open_board (uid, id, first_board) in
+  let board, _ = Boards.open_board uid id first_board in
   (pack, board)
 
 let find id = Pack.find_one Pack.([%q id = id])
 let get id = match find id with Some p -> p | None -> Fennec.not_found ()
 
-let[@workflow] rename ((uid : string), (pack : string), (name : string)) : Pack.t =
+let[@workflow] rename (uid : string) (pack : string) (name : string) : Pack.t =
   ignore (Scoped.require ~uid pack Access.manage);
   let name = named ~what:"pack" name in
   let p = Pack.save { (get pack) with name } in
@@ -57,7 +57,7 @@ let[@workflow] rename ((uid : string), (pack : string), (name : string)) : Pack.
   p
 
 (* the alpha asks for Pro: the pack waits for the payment provider (billing.ml) — Free limits meanwhile *)
-let[@workflow] request_upgrade ((uid : string), (pack : string)) : Pack.t =
+let[@workflow] request_upgrade (uid : string) (pack : string) : Pack.t =
   ignore (Scoped.require ~uid pack Access.manage);
   match get pack with
   | { plan = Free; _ } as p -> Pack.save { p with plan = Awaiting_provider }
@@ -70,7 +70,7 @@ let[@workflow] confirm_pro (pack : string) : Pack.t = Pack.save { (get pack) wit
    cards, columns, boards, the activity, presence, the roster, the pack — and in accounts the org, its
    memberships and its invites (so no member can still open it and no invite link still joins it). The
    accounts audit log records who did it. *)
-let[@workflow] delete ((uid : string), (pack : string), (typed : string)) : Pack.t =
+let[@workflow] delete (uid : string) (pack : string) (typed : string) : Pack.t =
   ignore (Scoped.require ~uid pack Access.manage);
   let p = get pack in
   if String.trim typed <> p.name then raise Name_mismatch;

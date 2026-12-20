@@ -33,7 +33,7 @@ let rank_for col ~before ~except =
     Rank.between above below)
   else Rank.between above below
 
-let[@workflow] add_card ((uid : string), (col : string), (title : string)) : Card.t * string =
+let[@workflow] add_card (uid : string) (col : string) (title : string) : Card.t * string =
   let c = column col in
   ignore (Scoped.require ~uid c.pack Access.build);
   let title = titled title in
@@ -46,7 +46,7 @@ let[@workflow] add_card ((uid : string), (col : string), (title : string)) : Car
   (card, Access.handle_of uid)
 
 (* move a card to [to_column] (any column of the SAME board), just above [before] ("" = to the end) *)
-let[@workflow] move_card ((uid : string), (card : string), (to_column : string), (before : string)) :
+let[@workflow] move_card (uid : string) (card : string) (to_column : string) (before : string) :
     Card.t * string * string * string =
   let c = get card in
   ignore (Scoped.require ~uid c.pack Access.build);
@@ -59,8 +59,7 @@ let[@workflow] move_card ((uid : string), (card : string), (to_column : string),
 
 (* the card's details: title, notes, who's on it, when it's due. Returns the card before AND after, so the
    feed can say what changed *)
-let[@workflow] edit_card
-    ((uid : string), (card : string), (title : string), (notes : string), (assignee : string), (due : string)) :
+let[@workflow] edit_card (uid : string) (card : string) (title : string) (notes : string) (assignee : string) (due : string) :
     Card.t * Card.t * string =
   let c = get card in
   ignore (Scoped.require ~uid c.pack Access.build);
@@ -71,7 +70,7 @@ let[@workflow] edit_card
   let after = Card.save { c with title; notes; assignee; due } in
   (c, after, Access.handle_of uid)
 
-let[@workflow] remove_card ((uid : string), (card : string)) : Card.t * string =
+let[@workflow] remove_card (uid : string) (card : string) : Card.t * string =
   let c = get card in
   ignore (Scoped.require ~uid c.pack Access.build);
   ignore (Pulse.remove Card.collection ~where:Card.([%q id = card]));

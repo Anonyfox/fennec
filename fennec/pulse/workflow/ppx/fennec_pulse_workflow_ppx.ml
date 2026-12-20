@@ -17,12 +17,13 @@
 
 open Ppxlib
 
-(** [let[@workflow] place_order (email, slug) = …] makes a function one atomic transaction: every write
+(** [let[@workflow] place_order email slug = …] makes a function one atomic transaction: every write
     in it commits together when it returns, or none does when it raises (a rollback). Business logic
     lives in workflows/; call it like any function, from a handler, a method or another workflow (a
     nested one joins the outer transaction). Concurrent callers are serialized, so two buyers racing
-    for the last item get one order and one exception, never an oversell. One argument — a tuple for
-    several. *)
+    for the last item get one order and one exception, never an oversell. Parameters are a plain
+    function's — several curried ([let[@workflow] add_deal uid den title value]), ~labelled, or one
+    tuple. *)
 let workflow_attr = Attribute.declare "workflow" Attribute.Context.value_binding Ast_pattern.(pstr nil) ()
 
 (** [let[@after place_order] confirm (o : Order.t) = …] is a reaction: it runs after the workflow
@@ -31,9 +32,9 @@ let workflow_attr = Attribute.declare "workflow" Attribute.Context.value_binding
     checked: the reaction must take the workflow's result type. *)
 let after_attr = Attribute.declare "after" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
 
-(** [let[@before place_order] guard (email, slug) = …] runs inside the workflow's transaction before
-    its body, with its argument — a guard that validates or enforces a rule, and vetoes the whole
-    workflow by raising. *)
+(** [let[@before place_order] guard email slug = …] runs inside the workflow's transaction before
+    its body, with the workflow's own parameters in the same shape — a guard that validates or enforces
+    a rule, and vetoes the whole workflow by raising. *)
 let before_attr = Attribute.declare "before" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
 
 (** [let[@cron "0 3 * * *"] nightly_cleanup () = …] schedules a background job: run it on a cron expression
@@ -58,18 +59,24 @@ let rec binding_name vb =
   | Ppat_constraint (p, _) -> binding_name { vb with pvb_pat = p }
   | _ -> None
 
-(* the argument expression to hand the before-guards: the first parameter if it is a plain name,
-   else [()] (a tuple/wildcard parameter just means the guards receive unit) *)
-let rec arg_of_pat (p : pattern) : expression =
-  let loc = p.ppat_loc in
-  match p.ppat_desc with
-  | Ppat_var { txt; _ } -> B.evar ~loc txt
-  | Ppat_constraint (p', _) -> arg_of_pat p'
-  | _ -> [%expr ()]
-
-let arg_of_params loc = function
-  | { pparam_desc = Pparam_val (_, _, pat); _ } :: _ -> arg_of_pat pat
-  | _ -> [%expr ()]
+(* the before-guards take EXACTLY the workflow's parameters, in its own shape — curried, labelled or a
+   tuple — so a guard reads like the workflow it guards. Each value parameter is aliased to a fresh
+   name ([(pat as __wf_arg0)] — whatever the pattern: a name, a tuple, a constraint), and every guard
+   is applied to all of them, labels kept. *)
+let alias_params loc params =
+  List.mapi
+    (fun i p ->
+      match p.pparam_desc with
+      | Pparam_val (Optional _, _, _) ->
+        Location.raise_errorf ~loc:p.pparam_loc
+          "fennec reactions: a [@workflow] takes plain or ~labelled parameters, not ?optional ones"
+      | Pparam_val (lbl, def, pat) ->
+        let name = Printf.sprintf "__wf_arg%d" i in
+        ({ p with pparam_desc = Pparam_val (lbl, def, B.ppat_alias ~loc pat { txt = name; loc }) }, Some (lbl, B.evar ~loc name))
+      | Pparam_newtype _ -> (p, None))
+    params
+  |> List.split
+  |> fun (ps, args) -> (ps, List.filter_map Fun.id args)
 
 (* a target written as a bare name ([@after f]) is local; [@after M.f] is external (its cycle, if any,
    is caught by the module-dependency-cycle rule, not here) *)
@@ -100,11 +107,13 @@ let make_workflow vb : value_binding * structure * structure =
   let befores_ref = "__" ^ name ^ "_befores" and afters_ref = "__" ^ name ^ "_afters" in
   match vb.pvb_expr.pexp_desc with
   | Pexp_function (params, constr, Pfunction_body body) ->
-      let arg = arg_of_params loc params in
+      let params, args = alias_params loc params in
+      let guard_call = B.pexp_apply ~loc [%expr __g] args in
       let new_body =
         [%expr
           Fennec_pulse_workflow.Workflow.exec ~name:[%e B.estring ~loc name]
-            ~befores:![%e B.evar ~loc befores_ref] ~afters:![%e B.evar ~loc afters_ref] [%e arg]
+            ~befores:(List.map (fun __g () -> [%e guard_call]) ![%e B.evar ~loc befores_ref])
+            ~afters:![%e B.evar ~loc afters_ref] ()
             (fun () -> [%e body])]
       in
       let wrapped = { vb with pvb_expr = { vb.pvb_expr with pexp_desc = Pexp_function (params, constr, Pfunction_body new_body) } } in

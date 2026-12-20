@@ -46,7 +46,7 @@ let move_listing c =
   let back ?flash ?alert () = see_other ?flash ?alert c ("/listings/" ^ id) in
   match Option.bind (Conn.body_param c "action") Transitions.of_slug with
   | Some a when Transitions.by_employer a -> (
-    match Transitions.move (Transitions.User (Accounts.signed_in ~conn:c ()), id, a, "") with
+    match Transitions.move (Transitions.User (Accounts.signed_in ~conn:c ())) id a "" with
     | l -> back ~flash:("Done — it is now " ^ status_word l.status) ()
     | exception Transitions.Illegal (s, _) -> back ~alert:("Not possible while it is " ^ status_word s) ())
   | _ -> back ~alert:"Unknown action" ()
@@ -79,7 +79,7 @@ let report c =
     let detail = String.trim (Option.value (Conn.body_param c "detail") ~default:"") in
     let detail = if String.length detail > 600 then String.sub detail 0 600 else detail in
     (* a guest may report too: the report's reporter is then "" *)
-    match Reports.file (slug, reason, detail, Option.value (Accounts.me ~conn:c ()) ~default:"") with
+    match Reports.file slug reason detail (Option.value (Accounts.me ~conn:c ()) ~default:"") with
     | _ -> thanks
     | exception Reports.Not_reportable -> see_other c ("/job/" ^ slug)
 
@@ -89,13 +89,13 @@ let save_search c =
   let s = Finder.of_query (Option.value (Conn.body_param c "query") ~default:"") in
   if Finder.is_empty s then see_other c "/search"
   else
-    match Alerts.save (Accounts.signed_in ~conn:c (), s) with
+    match Alerts.save (Accounts.signed_in ~conn:c ()) s with
     | _ -> see_other ~flash:"Saved — new matches come by email, once a day at most" c "/searches"
     | exception Alerts.Too_many_searches ->
       see_other ~alert:(Printf.sprintf "That's %d saved searches — forget one first" Alerts.max_per_seeker) c "/searches"
 
 let forget_search c =
-  Alerts.forget (Accounts.signed_in ~conn:c (), param c "id");
+  Alerts.forget (Accounts.signed_in ~conn:c ()) (param c "id");
   see_other ~flash:"Forgotten" c "/searches"
 
 (* ── for search engines: every live den and every employer with one, dated; robots points at it ──── *)
@@ -142,7 +142,7 @@ let web =
 (* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
 
 let dismiss c =
-  Reports.dismiss (Accounts.signed_in ~conn:c (), param c "id");
+  Reports.dismiss (Accounts.signed_in ~conn:c ()) (param c "id");
   see_other ~flash:"Reports dismissed — the den stays up" c "/"
 
 let admin =

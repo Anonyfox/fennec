@@ -32,7 +32,7 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
   let landed =
     S.console sb
       (Printf.sprintf
-         {|let m = %s in let b = Sheet.stage_import (m, "legacy.csv", %S) in let b, _ = Sheet.apply_import (m, b.id) in (b.dens, Den.count [])|}
+         {|let m = %s in let b = Sheet.stage_import m "legacy.csv" (%S) in let b, _ = Sheet.apply_import m b.id in (b.dens, Den.count [])|}
          mara (legacy ()))
   in
   S.check "the four ready rows land, at once" (S.contains landed "(4, 40)");
@@ -40,7 +40,7 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
     S.console sb
       (Printf.sprintf
          {|let b = Option.get (Import_batch.find_one Import_batch.([%%q status = Applied])) in
-           let u = Sheet.undo_import (%s, b.id) in
+           let u = Sheet.undo_import (%s) b.id in
            (u.status = Import_batch.Undone, Den.count [], Den.count Den.([%%q batch = b.id]), Fox.count Fox.([%%q batch = b.id]))|}
          mara)
   in
@@ -55,8 +55,8 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
                List.iter (fun d -> ignore (Den.delete d)) (Den.where []);
                ignore (Fennec_pulse_app.remove Fox.collection ~where:[]));
            let empty = Den.count [] in
-           let b = Sheet.stage_import (m, "burrowbook-dens.csv", csv) in
-           let b, _ = Sheet.apply_import (m, b.id) in
+           let b = Sheet.stage_import m "burrowbook-dens.csv" csv in
+           let b, _ = Sheet.apply_import m b.id in
            (empty, b.dens)|}
          mara export)
   in

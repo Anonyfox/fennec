@@ -48,7 +48,7 @@ let view (f : Form.ctx) =
 let submit _conn (t : t) =
   let pack = Here.pack_id () in
   let role = Option.value (Mate.role_of_slug t.role) ~default:Mate.Builder in
-  match Team.invite (Accounts.signed_in (), pack, t.email, role) with
+  match Team.invite (Accounts.signed_in ()) pack t.email role with
   | s -> redirect ~flash:("Invite sent to " ^ s.email) ("/p/" ^ pack ^ "/members")
   | exception (Team.Invalid why | Team.Limit why) -> again [ ("email", why) ]
   | exception Fur.Forbidden why -> again [ ("email", why) ]

@@ -26,8 +26,7 @@ let owner_for ~uid wanted =
 
 let region_of s = match Region.canonical s with Some r -> r | None -> raise (Invalid ("region", "Pick one of the route's regions"))
 
-let[@workflow] add_den
-    ((uid : string), (name : string), (region : string), (size : Den.size), (tags : string), (phone : string), (owner : string)) :
+let[@workflow] add_den (uid : string) (name : string) (region : string) (size : Den.size) (tags : string) (phone : string) (owner : string) :
     Den.t * string =
   Access.require uid Access.write;
   let owner, owner_handle = owner_for ~uid owner in
@@ -42,8 +41,7 @@ let[@workflow] add_den
     raise (Invalid ("name", "There's already a den called " ^ den.name));
   (Den.create den, Access.handle_of uid)
 
-let[@workflow] edit_den
-    ((uid : string), (id : string), (name : string), (region : string), (size : Den.size), (tags : string), (phone : string)) :
+let[@workflow] edit_den (uid : string) (id : string) (name : string) (region : string) (size : Den.size) (tags : string) (phone : string) :
     Den.t =
   let d = Access.writable ~uid id in
   let d' =
@@ -55,7 +53,7 @@ let[@workflow] edit_den
     List.iter (fun (x : Deal.t) -> ignore (Deal.save { x with den_name = d'.name })) (Deal.where Deal.([%q den = id]));
   Den.save d'
 
-let[@workflow] add_fox ((uid : string), (den : string), (name : string), (email : string), (title : string)) : Fox.t =
+let[@workflow] add_fox (uid : string) (den : string) (name : string) (email : string) (title : string) : Fox.t =
   let d = Access.writable ~uid den in
   let fox =
     checked Fox.codec
@@ -72,7 +70,7 @@ let deal ~uid id =
   | Some d -> ignore (Access.writable ~uid d.den); d
   | None -> Fennec.not_found ()
 
-let[@workflow] add_deal ((uid : string), (den : string), (title : string), (value : int)) : Deal.t * string =
+let[@workflow] add_deal (uid : string) (den : string) (title : string) (value : int) : Deal.t * string =
   let d = Access.writable ~uid den in
   let t = now () in
   let deal =
@@ -84,7 +82,7 @@ let[@workflow] add_deal ((uid : string), (den : string), (title : string), (valu
   (Deal.create deal, Access.handle_of uid)
 
 (* move a deal along the pipeline (or back): the deal, the stage it left, and who moved it *)
-let[@workflow] move_deal ((uid : string), (id : string), (stage : Deal.stage)) : Deal.t * Deal.stage * string =
+let[@workflow] move_deal (uid : string) (id : string) (stage : Deal.stage) : Deal.t * Deal.stage * string =
   let d = deal ~uid id in
   if d.stage = stage then (d, stage, Access.handle_of uid)
   else (Deal.save { d with stage; touched_at = now () }, d.stage, Access.handle_of uid)
@@ -92,7 +90,7 @@ let[@workflow] move_deal ((uid : string), (id : string), (stage : Deal.stage)) :
 (* ── notes ───────────────────────────────────────────────────────────────────────────────────────── *)
 
 (* a note on a den — the timeline's one hand-written kind; it counts as touching the den's open deals *)
-let[@workflow] add_note ((uid : string), (den : string), (text : string)) : Entry.t =
+let[@workflow] add_note (uid : string) (den : string) (text : string) : Entry.t =
   let d = Access.writable ~uid den in
   let t = now () in
   let entry = checked Entry.codec { id = ""; den = d.id; at = t; who = Access.handle_of uid; kind = Note; text = String.trim text; batch = "" } in
@@ -118,7 +116,7 @@ type handover = { den : Den.t; from : string; to_ : string; by : string }
 
 (* hand dens to another owner — with all their deals and people (a deal, a fox, is always its den's
    owner's: that is what lets a rep see exactly their own patch). One handover per den that changed hands. *)
-let[@workflow] reassign ((uid : string), (ids : string list), (matching : string), (to_ : string)) : handover list =
+let[@workflow] reassign (uid : string) (ids : string list) (matching : string) (to_ : string) : handover list =
   Access.require uid Access.manage;
   let target = match Access.staff to_ with Some s when Staff.owns s.role -> s | _ -> raise (Invalid ("to", "Pick a rep or a manager to hand them to")) in
   let t = now () and by = Access.handle_of uid in

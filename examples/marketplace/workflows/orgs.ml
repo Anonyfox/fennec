@@ -2,7 +2,7 @@
    unique [owner] index enforces it); editing it re-snapshots the name onto the org's listings, so the
    cards and search never show a stale name. *)
 
-let[@workflow] open_ ((uid : string), (name : string), (contact : string)) : Org.t =
+let[@workflow] open_ (uid : string) (name : string) (contact : string) : Org.t =
   match Access.org_of uid with
   | Some o -> o
   | None ->
@@ -12,7 +12,7 @@ let[@workflow] open_ ((uid : string), (name : string), (contact : string)) : Org
 
 type profile = { name : string; about : string; website : string; contact : string }
 
-let[@workflow] update ((uid : string), (p : profile)) : Org.t =
+let[@workflow] update (uid : string) (p : profile) : Org.t =
   match Access.org_of uid with
   | None -> Fennec.not_found ()
   | Some o ->

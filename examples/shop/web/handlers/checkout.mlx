@@ -81,7 +81,7 @@ let submit conn (t : t) =
     { Placement.email = t.email; name = t.name; address = t.address; city = t.city; postcode = t.postcode;
       country = t.country; user = Option.value (Accounts.user_id conn) ~default:"" }
   in
-  match Placement.place_order (buyer, Pack.of_conn conn) with
+  match Placement.place_order buyer (Pack.of_conn conn) with
   | order -> (
     (* the order is committed (stock held, confirmation queued): empty the pack, then the payment seam *)
     let _ = Pack.clear conn in

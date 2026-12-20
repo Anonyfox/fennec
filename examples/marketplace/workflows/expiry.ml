@@ -7,7 +7,7 @@ let sweep ~now =
   Listing.where Listing.([%q status = Published])
   |> List.iter (fun (l : Listing.t) ->
          let age = now -. l.published_at in
-         if age >= Listing.lifetime then ignore (Transitions.move (Transitions.System, l.id, Transitions.Expire, ""))
+         if age >= Listing.lifetime then ignore (Transitions.move Transitions.System l.id Transitions.Expire "")
          else if age >= Listing.reminder_at && not l.renew_mailed then begin
            let l = Listing.save { l with renew_mailed = true } in
            Mails.renew_reminder l

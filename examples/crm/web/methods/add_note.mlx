@@ -1,4 +1,4 @@
 (* add_note — a note on a den's timeline (markdown-lite, collections/mdlite.ml). It touches the den's open
    deals, so a note is also how a rep tells the stale nudge "I'm on it". *)
 let add_note (den : string) (text : string) : string =
-  Guard.run (fun uid -> (Book.add_note (uid, den, text)).id)
+  Guard.run (fun uid -> (Book.add_note uid den text).id)

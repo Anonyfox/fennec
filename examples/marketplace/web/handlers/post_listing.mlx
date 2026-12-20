@@ -101,13 +101,13 @@ let submit conn (t : t) =
     in
     match editing () with
     | None -> (
-      match Posting.create (uid, d, to_review) with
+      match Posting.create uid d to_review with
       | l -> done_ l said
       | exception Posting.Too_many_today ->
         again [ ("title", Printf.sprintf "That's %d dens today — the daily limit. Post the next one tomorrow." Posting.daily_limit) ]
       | exception Posting.No_org -> redirect "/org")
     | Some l -> (
-      match Posting.update (uid, l.id, d, to_review) with
+      match Posting.update uid l.id d to_review with
       | l -> done_ l said
       | exception (Posting.Not_editable | Transitions.Illegal _) ->
         redirect ~alert:"This den can't be edited any more" ("/listings/" ^ l.id))

@@ -23,7 +23,7 @@ let due_line ~today (c : Card.t) =
 
 type digest = { pack : Pack.t; news : string list; due : string list; to_ : (string * string) list }
 
-let[@workflow] digest_pack ((pack : string), (now : float)) : digest option =
+let[@workflow] digest_pack (pack : string) (now : float) : digest option =
   let p = Packs.get pack in
   let since = p.digest_at in
   let news = Activity.where ~sort:Activity.([%sort at asc]) Activity.([%q pack = pack && at > since && at <= now]) in
@@ -48,6 +48,6 @@ let[@after digest_pack] send = function
 
 let[@cron "0 7 * * 1"] weekly_digest () =
   let now = Pulse.Schedule.now () in
-  List.iter (fun (p : Pack.t) -> ignore (digest_pack (p.id, now))) (Pulse.all Pack.collection)
+  List.iter (fun (p : Pack.t) -> ignore (digest_pack p.id now)) (Pulse.all Pack.collection)
 
 let%test "days are UTC calendar days" = day_of 0. = "1970-01-01" && day_of 1_766_275_200. = "2025-12-21"

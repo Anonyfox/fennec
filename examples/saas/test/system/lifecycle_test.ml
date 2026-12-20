@@ -80,7 +80,7 @@ let%system "the danger zone: deleting a pack takes everything it owned, and the 
      S.contains out "[7; 3; 1; " && S.contains out "; 3]");
   (* the alpha, typing the name, as the danger form does *)
   let sable = {|(match Fennec.Accounts.find_user (Fennec.Accounts.current ()) (Fennec.Accounts.By_username "sable") with Ok (Some u) -> u.id | _ -> "")|} in
-  ignore (S.console sb (Printf.sprintf {|ignore (Packs.delete (%s, %S, "Sandstone Crew"))|} sable id));
+  ignore (S.console sb (Printf.sprintf {|ignore (Packs.delete (%s) (%S) "Sandstone Crew")|} sable id));
   S.check "every collection the pack owned is empty"
     (S.contains (S.console sb (counts ~field:"pack" ~value:id (owned @ [ "presence" ]))) "[0; 0; 0; 0; 0; 0]"
      && S.contains (S.console sb (counts ~field:"_id" ~value:id [ "packs" ])) "[0]");

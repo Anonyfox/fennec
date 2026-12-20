@@ -39,94 +39,94 @@ let () =
   in
 
   print_endline "founding a pack";
-  let pack, board = Packs.found (sable, "Sandstone Crew", "Vent works") in
+  let pack, board = Packs.found sable "Sandstone Crew" "Vent works" in
   check "its id reads like its name" (String.length pack.id > 15 && String.sub pack.id 0 15 = "sandstone-crew-");
   check "it is an accounts org with its founder as alpha"
     (Accounts.find_org acc pack.id <> None && Scoped.role ~uid:sable pack.id = Some Mate.Alpha);
   check "the roster shows the founder" (List.map (fun (m : Mate.t) -> (m.handle, m.role)) (Team.roster pack.id) = [ ("sable", Mate.Alpha) ]);
   let columns = Column.where ~sort:Column.([%sort rank asc]) Column.([%q board = board.id]) in
   check "a blank name is refused in words"
-    (raises (fun () -> Packs.found (sable, "   ", "x")) = Some (Packs.Invalid "Give the pack a name")
-     && raises (fun () -> Boards.add_column (sable, board.id, "")) = Some (Boards.Invalid "Give the column a name"));
+    (raises (fun () -> Packs.found sable "   " "x") = Some (Packs.Invalid "Give the pack a name")
+     && raises (fun () -> Boards.add_column sable board.id "") = Some (Boards.Invalid "Give the column a name"));
   check "the first board starts with the three columns" (List.map (fun (c : Column.t) -> c.name) columns = Boards.default_columns);
   check "the feed says the board was opened"
     (List.map (fun (a : Activity.t) -> (a.who, a.what)) (Activity.where Activity.([%q board = board.id])) = [ ("sable", "opened the board") ]);
   check "free packs get one board, refused in the plan's own words"
-    (raises (fun () -> Boards.open_board (sable, pack.id, "Second")) = Some (Boards.Limit Plan.board_limit_reached));
-  let other, other_board = Packs.found (vex, "Dune Diggers", "Ridge") in
+    (raises (fun () -> Boards.open_board sable pack.id "Second") = Some (Boards.Limit Plan.board_limit_reached));
+  let other, other_board = Packs.found vex "Dune Diggers" "Ridge" in
   check "a second founder gets their own pack" (other.id <> pack.id && Scoped.role ~uid:vex pack.id = None);
 
   print_endline "inviting";
-  let _ = Team.invite (sable, pack.id, "Rumi@Dens.example", Builder) in
+  let _ = Team.invite sable pack.id "Rumi@Dens.example" Builder in
   let first = token_for "rumi@dens.example" in
-  let _ = Team.invite (sable, pack.id, "rumi@dens.example", Builder) in
+  let _ = Team.invite sable pack.id "rumi@dens.example" Builder in
   let link = token_for "rumi@dens.example" in
   check "a resend mails a fresh link" (first <> "" && link <> "" && first <> link && List.length (mails_to "rumi@dens.example") = 2);
   check "…and keeps ONE pending invite" (List.length (Team.pending pack.id) = 1);
-  check "the old link is dead" (raises (fun () -> Team.accept (rumi, first)) = Some Team.Invite_gone);
+  check "the old link is dead" (raises (fun () -> Team.accept rumi first) = Some Team.Invite_gone);
   check "the invite names the pack, the inviter and the role"
     (match List.rev (mails_to "rumi@dens.example") with
      | m :: _ -> m.subject = "sable invited you to Sandstone Crew on Packboard" && contains (Option.value m.text ~default:"") "as a builder"
      | [] -> false);
-  check "only the invited address can accept" (raises (fun () -> Team.accept (kit, link)) = Some (Team.Wrong_account "rumi@dens.example"));
-  let _, m = Team.accept (rumi, link) in
+  check "only the invited address can accept" (raises (fun () -> Team.accept kit link) = Some (Team.Wrong_account "rumi@dens.example"));
+  let _, m = Team.accept rumi link in
   check "accepting joins with the invited role" (m.role = Builder && Scoped.role ~uid:rumi pack.id = Some Builder);
-  check "a second click on the used link just lands them in the pack" ((snd (Team.accept (rumi, link))).id = m.id);
-  check "…but nobody else can use it again" (raises (fun () -> Team.accept (kit, link)) = Some Team.Invite_gone);
+  check "a second click on the used link just lands them in the pack" ((snd (Team.accept rumi link)).id = m.id);
+  check "…but nobody else can use it again" (raises (fun () -> Team.accept kit link) = Some Team.Invite_gone);
   check "the pack's news says who joined"
     (List.exists (fun (a : Activity.t) -> a.who = "rumi" && a.what = "joined as builder") (Activity.where Activity.([%q pack = pack.id])));
-  check "a member can't be invited again" (raises (fun () -> Team.invite (sable, pack.id, "rumi@dens.example", Scout)) = Some (Team.Invalid "They're already in the pack"));
-  check "a builder can't invite" (raises (fun () -> Team.invite (rumi, pack.id, "x@dens.example", Scout)) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
-  let _ = Team.invite (sable, pack.id, "kit@dens.example", Scout) in
-  let _, _ = Team.accept (kit, token_for "kit@dens.example") in
-  let _ = Team.invite (sable, pack.id, "a@dens.example", Scout) in
-  let _ = Team.invite (sable, pack.id, "b@dens.example", Scout) in
+  check "a member can't be invited again" (raises (fun () -> Team.invite sable pack.id "rumi@dens.example" Scout) = Some (Team.Invalid "They're already in the pack"));
+  check "a builder can't invite" (raises (fun () -> Team.invite rumi pack.id "x@dens.example" Scout) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
+  let _ = Team.invite sable pack.id "kit@dens.example" Scout in
+  let _, _ = Team.accept kit (token_for "kit@dens.example") in
+  let _ = Team.invite sable pack.id "a@dens.example" Scout in
+  let _ = Team.invite sable pack.id "b@dens.example" Scout in
   check "pending invites hold seats: 3 members + 2 pending is a full free pack"
-    (raises (fun () -> Team.invite (sable, pack.id, "c@dens.example", Scout)) = Some (Team.Limit Plan.member_limit_reached));
+    (raises (fun () -> Team.invite sable pack.id "c@dens.example" Scout) = Some (Team.Limit Plan.member_limit_reached));
   let a_invite = List.find (fun (i : Accounts.Org.invite) -> i.email = "a@dens.example") (Team.pending pack.id) in
-  Team.revoke (sable, pack.id, a_invite.id);
-  check "revoking frees the seat" (Result.is_ok (Result.map ignore (Ok (Team.invite (sable, pack.id, "c@dens.example", Scout)))));
-  check "another pack's alpha can't revoke here" (missing (fun () -> Team.revoke (vex, pack.id, a_invite.id)));
+  Team.revoke sable pack.id a_invite.id;
+  check "revoking frees the seat" (Result.is_ok (Result.map ignore (Ok (Team.invite sable pack.id "c@dens.example" Scout))));
+  check "another pack's alpha can't revoke here" (missing (fun () -> Team.revoke vex pack.id a_invite.id));
 
   print_endline "tenancy — another pack's member reaches nothing";
   let dig = List.hd columns and done_ = List.nth columns 2 in
-  let c1, _ = Cards.add_card (sable, dig.id, "Dig the vent") in
-  check "vex can't add a card to our column" (missing (fun () -> Cards.add_card (vex, dig.id, "sneaky")));
+  let c1, _ = Cards.add_card sable dig.id "Dig the vent" in
+  check "vex can't add a card to our column" (missing (fun () -> Cards.add_card vex dig.id "sneaky"));
   check "…nor move, edit or remove our card"
-    (missing (fun () -> Cards.move_card (vex, c1.id, done_.id, ""))
-     && missing (fun () -> Cards.edit_card (vex, c1.id, "x", "", "", ""))
-     && missing (fun () -> Cards.remove_card (vex, c1.id)));
+    (missing (fun () -> Cards.move_card vex c1.id done_.id "")
+     && missing (fun () -> Cards.edit_card vex c1.id "x" "" "" "")
+     && missing (fun () -> Cards.remove_card vex c1.id));
   let ridge = List.hd (Column.where Column.([%q board = other_board.id])) in
-  check "our card can't be moved onto their board, even by our own alpha" (missing (fun () -> Cards.move_card (sable, c1.id, ridge.id, "")));
+  check "our card can't be moved onto their board, even by our own alpha" (missing (fun () -> Cards.move_card sable c1.id ridge.id ""));
   check "vex can't open a board, add a column or rename us"
-    (missing (fun () -> Boards.open_board (vex, pack.id, "x")) && missing (fun () -> Boards.add_column (vex, board.id, "x"))
-     && missing (fun () -> Packs.rename (vex, pack.id, "Ours now")));
-  check "…nor touch our members" (missing (fun () -> Team.set_role (vex, pack.id, rumi, Scout)) && missing (fun () -> Team.remove (vex, pack.id, rumi)));
-  check "…nor delete us" (missing (fun () -> Packs.delete (vex, pack.id, "Sandstone Crew")));
-  check "a scout looks but doesn't build" (raises (fun () -> Cards.add_card (kit, dig.id, "x")) = Some (Fur.Forbidden (Scoped.denial Access.build)));
+    (missing (fun () -> Boards.open_board vex pack.id "x") && missing (fun () -> Boards.add_column vex board.id "x")
+     && missing (fun () -> Packs.rename vex pack.id "Ours now"));
+  check "…nor touch our members" (missing (fun () -> Team.set_role vex pack.id rumi Scout) && missing (fun () -> Team.remove vex pack.id rumi));
+  check "…nor delete us" (missing (fun () -> Packs.delete vex pack.id "Sandstone Crew"));
+  check "a scout looks but doesn't build" (raises (fun () -> Cards.add_card kit dig.id "x") = Some (Fur.Forbidden (Scoped.denial Access.build)));
 
   print_endline "cards";
-  let c2, _ = Cards.add_card (rumi, dig.id, "Line the walls") in
-  let c3, _ = Cards.add_card (rumi, dig.id, "Air the den") in
+  let c2, _ = Cards.add_card rumi dig.id "Line the walls" in
+  let c3, _ = Cards.add_card rumi dig.id "Air the den" in
   let order col = List.map (fun (c : Card.t) -> c.title) (Card.where ~sort:Card.([%sort rank asc]) Card.([%q column = col])) in
   check "new cards go to the end" (order dig.id = [ "Dig the vent"; "Line the walls"; "Air the den" ]);
-  let _ = Cards.move_card (rumi, c3.id, dig.id, c1.id) in
+  let _ = Cards.move_card rumi c3.id dig.id c1.id in
   check "a card moves above another" (order dig.id = [ "Air the den"; "Dig the vent"; "Line the walls" ]);
-  let _ = Cards.move_card (rumi, c1.id, done_.id, "") in
+  let _ = Cards.move_card rumi c1.id done_.id "" in
   check "a card moves to another column" (order done_.id = [ "Dig the vent" ] && order dig.id = [ "Air the den"; "Line the walls" ]);
   check "the feed says where it went" (List.exists (fun (a : Activity.t) -> a.what = "moved “Dig the vent” to Done") (Activity.where Activity.([%q board = board.id])));
   let before = List.length (Activity.where Activity.([%q board = board.id])) in
-  let _ = Cards.move_card (rumi, c2.id, dig.id, c3.id) in
+  let _ = Cards.move_card rumi c2.id dig.id c3.id in
   check "re-ordering within a column is not news" (List.length (Activity.where Activity.([%q board = board.id])) = before);
   (* squeeze ONE gap until it must be re-spaced: the bottom card goes between the top two, sixty times —
      each move halves the same gap, so the column is re-spaced on the way and the order stays exact *)
-  let c4, _ = Cards.add_card (rumi, dig.id, "Fetch water") in
+  let c4, _ = Cards.add_card rumi dig.id "Fetch water" in
   let start = order dig.id in
   let respaced = ref false and last_gap = ref infinity in
   for _ = 1 to 60 do
     match Card.where ~sort:Card.([%sort rank asc]) Card.([%q column = dig.id]) with
     | [ _; second; third ] -> (
-      ignore (Cards.move_card (rumi, third.id, dig.id, second.id));
+      ignore (Cards.move_card rumi third.id dig.id second.id);
       match Card.where ~sort:Card.([%sort rank asc]) Card.([%q column = dig.id]) with
       | first :: second :: _ ->
         let gap = second.rank -. first.rank in
@@ -139,33 +139,33 @@ let () =
   ignore c4;
   check "sixty moves into one gap re-space the column, and the order is exact" (!respaced && order dig.id = start);
   check "…and every rank is distinct" (let r = List.map (fun (c : Card.t) -> c.rank) (Card.where Card.([%q column = dig.id])) in List.length (List.sort_uniq compare r) = 3);
-  check "a card needs a title" (raises (fun () -> Cards.add_card (rumi, dig.id, " ")) = Some (Cards.Invalid "Give the card a name"));
-  check "only a packmate can take a card" (raises (fun () -> Cards.edit_card (rumi, c1.id, "Dig the vent", "", vex, "")) = Some (Cards.Invalid "Only a packmate can take a card"));
-  check "a due date is a day" (raises (fun () -> Cards.edit_card (rumi, c1.id, "Dig the vent", "", "", "soon")) = Some (Cards.Invalid "A due date is a day, like 2026-12-24"));
-  let _ = Cards.edit_card (rumi, c2.id, "Line the walls", "", kit, Digest.day_of (Unix.gettimeofday () +. day)) in
+  check "a card needs a title" (raises (fun () -> Cards.add_card rumi dig.id " ") = Some (Cards.Invalid "Give the card a name"));
+  check "only a packmate can take a card" (raises (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" vex "") = Some (Cards.Invalid "Only a packmate can take a card"));
+  check "a due date is a day" (raises (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" "" "soon") = Some (Cards.Invalid "A due date is a day, like 2026-12-24"));
+  let _ = Cards.edit_card rumi c2.id "Line the walls" "" kit (Digest.day_of (Unix.gettimeofday () +. day)) in
   check "the feed says who got it and when it's due"
     (let whats = List.map (fun (a : Activity.t) -> a.what) (Activity.where Activity.([%q board = board.id])) in
      List.mem "gave “Line the walls” to kit" whats && List.exists (fun w -> contains w "set “Line the walls” due") whats);
 
   print_endline "roles";
-  check "the last alpha can't step down" (raises (fun () -> Team.set_role (sable, pack.id, sable, Builder)) = Some Team.Last_alpha);
-  check "…nor leave" (raises (fun () -> Team.remove (sable, pack.id, sable)) = Some Team.Last_alpha);
-  let _ = Team.set_role (sable, pack.id, rumi, Alpha) in
+  check "the last alpha can't step down" (raises (fun () -> Team.set_role sable pack.id sable Builder) = Some Team.Last_alpha);
+  check "…nor leave" (raises (fun () -> Team.remove sable pack.id sable) = Some Team.Last_alpha);
+  let _ = Team.set_role sable pack.id rumi Alpha in
   check "a promotion reaches accounts and the roster alike" (Scoped.role ~uid:rumi pack.id = Some Alpha && (Option.get (Team.mate pack.id rumi)).role = Alpha);
-  let _ = Team.set_role (rumi, pack.id, rumi, Builder) in
+  let _ = Team.set_role rumi pack.id rumi Builder in
   check "with two alphas one can step down" (Scoped.role ~uid:rumi pack.id = Some Builder);
-  let _ = Team.remove (sable, pack.id, kit) in
+  let _ = Team.remove sable pack.id kit in
   check "a removed member is out everywhere" (Scoped.role ~uid:kit pack.id = None && Team.mate pack.id kit = None);
   check "…and their cards lose them" ((Cards.get c2.id).assignee = "");
-  check "a removed member reaches nothing" (missing (fun () -> Cards.add_card (kit, dig.id, "still here?")));
+  check "a removed member reaches nothing" (missing (fun () -> Cards.add_card kit dig.id "still here?"));
 
   print_endline "the plan";
-  let _ = Packs.request_upgrade (sable, pack.id) in
+  let _ = Packs.request_upgrade sable pack.id in
   check "asking for Pro waits for the provider, with the free limits"
-    ((Packs.get pack.id).plan = Awaiting_provider && raises (fun () -> Boards.open_board (sable, pack.id, "Second")) <> None);
-  check "a builder can't ask for Pro" (raises (fun () -> Packs.request_upgrade (rumi, pack.id)) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
+    ((Packs.get pack.id).plan = Awaiting_provider && raises (fun () -> Boards.open_board sable pack.id "Second") <> None);
+  check "a builder can't ask for Pro" (raises (fun () -> Packs.request_upgrade rumi pack.id) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
   let _ = Packs.confirm_pro pack.id in
-  let second, _ = Boards.open_board (sable, pack.id, "Second burrow") in
+  let second, _ = Boards.open_board sable pack.id "Second burrow" in
   check "a pro pack opens as many boards as it likes" (second.pack = pack.id);
 
   print_endline "the Monday digest";
@@ -188,9 +188,9 @@ let () =
 
   print_endline "the danger zone";
   let invite_left = token_for "c@dens.example" in
-  check "a typo in the name deletes nothing" (raises (fun () -> Packs.delete (sable, pack.id, "Sandstone crew")) = Some Packs.Name_mismatch && Packs.find pack.id <> None);
-  check "a builder can't delete the pack" (raises (fun () -> Packs.delete (rumi, pack.id, "Sandstone Crew")) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
-  let _ = Packs.delete (sable, pack.id, "Sandstone Crew") in
+  check "a typo in the name deletes nothing" (raises (fun () -> Packs.delete sable pack.id "Sandstone crew") = Some Packs.Name_mismatch && Packs.find pack.id <> None);
+  check "a builder can't delete the pack" (raises (fun () -> Packs.delete rumi pack.id "Sandstone Crew") = Some (Fur.Forbidden (Scoped.denial Access.manage)));
+  let _ = Packs.delete sable pack.id "Sandstone Crew" in
   let none def where = Pulse.count def ~where () = 0 in
   check "every card, column, board, line of activity and roster row is gone"
     (none Card.collection Card.([%q pack = pack.id]) && none Column.collection Column.([%q pack = pack.id])

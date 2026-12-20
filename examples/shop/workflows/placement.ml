@@ -15,7 +15,7 @@ exception Sold_out of string list
 
 let next_number () = Printf.sprintf "FSC-%d" (1001 + Order.count [])
 
-let[@workflow] place_order ((b : buyer), (items : Pack.item list)) =
+let[@workflow] place_order (b : buyer) (items : Pack.item list) =
   if items = [] then failwith "the cart is empty";
   (* read every line fresh INSIDE the transaction — the cart page's numbers may be minutes old *)
   let lines =
@@ -43,4 +43,4 @@ let[@after place_order] confirm (o : Order.t) = Mails.send (Mails.confirmation o
 
 let%test "an empty cart never reaches the database" =
   let b = { email = "a@b.example"; name = "A"; address = "x"; city = "y"; postcode = "1"; country = "z"; user = "" } in
-  try ignore (place_order (b, [])); false with Failure _ -> true
+  try ignore (place_order b []); false with Failure _ -> true

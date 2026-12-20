@@ -489,7 +489,7 @@ together on return, or none does if it raises. One file per concept:
 (* workflows/orders.ml *)
 exception Sold_out of string
 
-let[@workflow] place_order ((email : string), (slug : string)) =
+let[@workflow] place_order (email : string) (slug : string) =
   match Product.(find_one [%q slug = slug]) with
   | Some p when p.stock > 0 ->
     ignore (Product.save { p with stock = p.stock - 1 });
@@ -506,9 +506,10 @@ let[@cron "0 7 * * 1"] weekly_digest () = …
 let%test "the pure rules test right here" = …
 ```
 
-- A workflow takes ONE argument (a tuple for several) and is called like any function —
-  `Orders.place_order (email, slug)` — from a handler, a method or another workflow (nested ones join
-  the outer transaction).
+- A workflow is a plain function — parameters curried, ~labelled or a tuple, whatever reads best —
+  called like any function, `Orders.place_order email slug`, from a handler, a method or another
+  workflow (nested ones join the outer transaction). A `let[@before place_order] guard email slug`
+  takes the same parameters and vetoes by raising.
 - Concurrent callers are serialized: two buyers racing for the last item get one order and one
   `Sold_out`, never two.
 - `[@after]` reactions and `[@cron]` / `[@every]` schedules register at boot on their own: this library

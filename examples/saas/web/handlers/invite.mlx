@@ -84,7 +84,7 @@ let submit _conn (_ : t) =
   match Accounts.me () with
   | None -> redirect ("/login?next=" ^ Fur.Url.encode ("/invite/" ^ token ()))
   | Some uid ->
-    match Team.accept (uid, token ()) with
+    match Team.accept uid (token ()) with
     | p, _ -> redirect ~flash:("Welcome to " ^ p.name) ("/p/" ^ p.id)
     | exception Team.Limit why -> redirect ~flash:why ("/invite/" ^ token ())
     | exception (Team.Invite_gone | Team.Invite_expired | Team.Wrong_account _) -> redirect ("/invite/" ^ token ())

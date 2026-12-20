@@ -36,7 +36,7 @@ let view (f : Form.ctx) =
 
 let submit _conn (t : t) =
   let uid = Fennec.Accounts.signed_in () in
-  match Team.rename_self (uid, t.handle) with
+  match Team.rename_self uid t.handle with
   | () ->
     ignore (Prefs.save { id = uid; weekly_digest = t.weekly_digest });
     redirect ~flash:"Saved" "/me"

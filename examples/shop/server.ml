@@ -69,7 +69,7 @@ let move_order c =
 
 let restock c =
   let slug = Option.value (Conn.body_param c "slug") ~default:"" and n = int_param c "n" ~default:0 in
-  match Shelf.restock (slug, n) with
+  match Shelf.restock slug n with
   | p -> Handler.redirect ~status:303 ~flash:(Printf.sprintf "%s: %d on the shelf" p.name p.stock) c "/stock"
   | exception Failure _ -> Conn.redirect ~status:303 c "/stock"
 

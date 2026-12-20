@@ -60,13 +60,13 @@ let set_role c =
   match Option.bind (Conn.body_param c "role") Mate.role_of_slug with
   | None -> back c pack
   | Some role -> (
-    match Team.set_role (Accounts.signed_in ~conn:c (), pack, param c "user", role) with
+    match Team.set_role (Accounts.signed_in ~conn:c ()) pack (param c "user") role with
     | m -> Handler.redirect ~flash:(m.handle ^ " is now " ^ Mate.role_label role) c ("/p/" ^ pack ^ "/members")
     | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members"))
 
 let remove c =
   let pack = param c "pack" and target = param c "user" in
-  match Team.remove (Accounts.signed_in ~conn:c (), pack, target) with
+  match Team.remove (Accounts.signed_in ~conn:c ()) pack target with
   | _ when target = Accounts.signed_in ~conn:c () -> Handler.redirect ~flash:"You left the pack" c "/"
   | m -> Handler.redirect ~flash:(m.handle ^ " is out of the pack") c ("/p/" ^ pack ^ "/members")
   | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members")
@@ -77,13 +77,13 @@ let invite_action f c =
   | None -> back c pack
   | Some i -> Handler.redirect ~flash:(f (Accounts.signed_in ~conn:c ()) pack i) c ("/p/" ^ pack ^ "/members")
 
-let revoke = invite_action (fun uid pack i -> Team.revoke (uid, pack, i.id); "Invite to " ^ i.email ^ " withdrawn")
+let revoke = invite_action (fun uid pack i -> Team.revoke uid pack i.id; "Invite to " ^ i.email ^ " withdrawn")
 
 (* a resend IS an invite to the same address: the pending one is replaced — a fresh link, the old one dead *)
 let resend =
   invite_action (fun uid pack i ->
       let role = Option.value (Access.role_of_name i.role) ~default:Mate.Scout in
-      ignore (Team.invite (uid, pack, i.email, role));
+      ignore (Team.invite uid pack i.email role);
       "Invite sent to " ^ i.email ^ " again")
 
 (* what isn't there — a path, or a pack you aren't in (the same page, so a 404 never confirms a pack

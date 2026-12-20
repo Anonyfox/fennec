@@ -55,7 +55,7 @@ let submit conn (t : t) =
     | Error e -> again [ ("email", Accounts.string_of_error e) ]
     | Ok u -> (
       ignore (Accounts.grant_role acc u.id (if employer then Access.employer else Access.seeker));
-      if employer then ignore (Orgs.open_ (u.id, t.org_name, t.email));
+      if employer then ignore (Orgs.open_ u.id t.org_name t.email);
       match Accounts.login_new_user acc u with
       | Ok (_, token) ->
         ignore (Accounts.set_login_cookie acc conn token);

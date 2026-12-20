@@ -157,7 +157,7 @@ let judge ~uid ~(batch : Import_batch.t) =
 let max_bytes = 2 * 1024 * 1024
 
 (* step 1: keep the uploaded file as a draft batch — the preview page reads it back *)
-let[@workflow] stage_import ((uid : string), (filename : string), (csv : string)) : Import_batch.t =
+let[@workflow] stage_import (uid : string) (filename : string) (csv : string) : Import_batch.t =
   Access.require uid Access.manage;
   if String.length csv > max_bytes then raise (Refused "That file is over 2 MB — split it and import the parts");
   if String.trim csv = "" then raise (Refused "That file is empty");
@@ -170,7 +170,7 @@ let batch ~uid id =
   match Import_batch.find_one Import_batch.([%q id = id]) with Some b -> b | None -> Fennec.not_found ()
 
 (* step 2: confirm — every ready row lands, in one transaction, stamped with the batch *)
-let[@workflow] apply_import ((uid : string), (id : string)) : Import_batch.t * Den.t list =
+let[@workflow] apply_import (uid : string) (id : string) : Import_batch.t * Den.t list =
   let b = batch ~uid id in
   if b.status <> Draft then raise (Refused "This import was already confirmed");
   match judge ~uid ~batch:b with
@@ -196,7 +196,7 @@ let[@workflow] apply_import ((uid : string), (id : string)) : Import_batch.t * D
     (b, dens)
 
 (* step 3 (if it was a mistake): take the batch back out — its dens, and everything on them *)
-let[@workflow] undo_import ((uid : string), (id : string)) : Import_batch.t =
+let[@workflow] undo_import (uid : string) (id : string) : Import_batch.t =
   let b = batch ~uid id in
   if b.status <> Applied then raise (Refused "Only a confirmed import can be undone");
   let dens = Den.where Den.([%q batch = id]) in
