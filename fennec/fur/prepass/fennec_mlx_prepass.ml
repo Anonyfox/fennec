@@ -276,13 +276,19 @@ let strip_trailing_blanks s =
 
 let is_ws c = is_hblank c || c = '\n' || c = '\r'
 
-let collapse_text text =
+let collapse_text ?(beside_comment = false) text =
   (* A run with NO non-whitespace char is pure inter-child trivia — and mlx makes NO whitespace child
      (its lexer treats blanks/newlines purely as token separators, even a single space between two
      elements: `<a/> <b/>` lexes to [a; b], never [a; " "; b]). So drop it (the caller re-emits the
      bytes verbatim, which mlx then skips — preserving source positions). This also covers the blank
      line between elements. Only a run with real text survives the Babel collapse below. *)
-  if String.for_all is_ws text then None
+  if String.for_all is_ws text then
+    (* …unless it stays on ONE line: Babel keeps `<a/> <b/>`'s space as a child, so two inline elements
+       written a space apart render a space apart (`<span>{who}</span> <button>` must not glue). A run
+       that crosses a newline is layout (indentation), and drops; so does one beside a `(* … *)`
+       comment, which is trivia with its surrounding blanks. *)
+    if text = "" || beside_comment || String.exists (fun c -> c = '\n' || c = '\r') text then None
+    else Some ("\"" ^ text ^ "\"")
   else
   (* split on \n, tolerating a \r before it (CRLF) *)
   let raw_lines = String.split_on_char '\n' text in
@@ -407,11 +413,15 @@ let frag_is_value st =
 let rec scan_children st =
   (* pending bare-text accumulation (raw bytes, collapsed at flush time by the JSX algorithm) *)
   let pend = Buffer.create 32 in
-  let flush () =
+  (* did the previous child-position item end a comment? (its trailing blanks are trivia too) *)
+  let after_comment = ref false in
+  let flush ?(before_comment = false) () =
     let text = Buffer.contents pend in
     Buffer.clear pend;
+    let beside_comment = before_comment || !after_comment in
+    after_comment := false;
     if text = "" then ()
-    else match collapse_text text with
+    else match collapse_text ~beside_comment text with
       | Some lit ->
         (* the SOLE length-changing edit: a bare-text run [in_off,in_off+in_len) → a quoted/collapsed
            literal. Record the in↔out byte spans for {!Posmap}. Every byte added to [pend] in the loop
@@ -484,8 +494,9 @@ let rec scan_children st =
          dropped by mlx as inter-child whitespace would be). Only a paren-star opens a comment; a
          bare `(` falls through to the text branch below. Pathological-but-safe: nobody writes a
          block comment as a JSX child, but if they do it stays a comment, exactly like in OCaml. *)
-      flush ();
-      copy_comment st
+      flush ~before_comment:true ();
+      copy_comment st;
+      after_comment := true
     end
     else if c = '"' then begin
       (* explicit string child — verbatim escape hatch. *)

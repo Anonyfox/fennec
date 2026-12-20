@@ -221,3 +221,14 @@ let%test "head elements: <link sizes media>, <meta http-equiv>, <script nomodule
   && has h {|nomodule|}
 
 let () = exit (Fennec_hunt_unit.run ())
+
+(* JSX whitespace: a one-line space between children is kept (two inline elements a space apart render
+   a space apart); indentation across lines is layout and drops *)
+let spaced who = <p><span>{who}</span> <button>Sign out</button></p>
+let laid_out () =
+  <p>
+    <b>a</b>
+    <i>b</i>
+  </p>
+let%test "a one-line space between elements is kept" = Fur.to_html (spaced "rumi") = "<p><span>rumi</span> <button>Sign out</button></p>"
+let%test "indentation between elements drops" = Fur.to_html (laid_out ()) = "<p><b>a</b><i>b</i></p>"

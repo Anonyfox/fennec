@@ -236,11 +236,15 @@ let () =
   t ~name:"whitespace-only between elements is dropped (newlines re-emitted)"
     "let v =\n  <div>\n    <p>{a}</p>\n    <p>{b}</p>\n  </div>"
     "let v =\n  <div>\n    <p>(a)</p>\n    <p>(b)</p>\n  </div>";
-  (* mlx makes NO whitespace child — `<a/> <b/>` lexes to [a; b], the space is a mere token
-     separator. So the pre-pass leaves the inter-element space VERBATIM (mlx then drops it), never
-     quoting it into a `" "` child. *)
-  id ~name:"inter-element whitespace is left verbatim (mlx drops it, no space child)"
-    "let v = <div><a/> <b/></div>";
+  (* Babel keeps ONE-LINE whitespace between children as a text child — `<a/> <b/>` is [a; " "; b] — so
+     two inline elements written a space apart render a space apart. mlx itself would drop the blank
+     (a token separator), so the pre-pass quotes it into a `" "` child. *)
+  t ~name:"one-line inter-element whitespace is a space child, as in JSX"
+    "let v = <div><a/> <b/></div>"
+    ("let v = <div><a/>" ^ q ^ " " ^ q ^ "<b/></div>");
+  t ~name:"…between an escape and an element too"
+    "let v = <p><span>{who}</span>  <button>x</button></p>"
+    ("let v = <p><span>(who)</span>" ^ q ^ "  " ^ q ^ "<button>" ^ q ^ "x" ^ q ^ "</button></p>");
   t ~name:"inter-element whitespace before a comment is left verbatim"
     "let v = <span>{a}   (* trailing trivia *)</span>"
     "let v = <span>(a)   (* trailing trivia *)</span>";
