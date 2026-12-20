@@ -19,6 +19,6 @@ let%test "the feed shows page_size cards and flags a next page when given the pr
   let items = List.init (Article.page_size + 1) mk in
   let html = Fur.to_html (make ~page:1 ~items () ()) in
   (* the (page_size+1)th card is NOT shown, but "Older" is, because the probe item was present *)
-  Fennec_hunt_unit.str_contains html "Older"
-  && Fennec_hunt_unit.str_contains html (Printf.sprintf "Post %d" (Article.page_size - 1))
-  && not (Fennec_hunt_unit.str_contains html (Printf.sprintf "Post %d" Article.page_size))
+  Fennec_hunt_unit.contains html "Older"
+  && Fennec_hunt_unit.contains html (Printf.sprintf "Post %d" (Article.page_size - 1))
+  && not (Fennec_hunt_unit.contains html (Printf.sprintf "Post %d" Article.page_size))

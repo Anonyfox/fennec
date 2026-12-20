@@ -2,21 +2,14 @@
    every scene set on its own day with Schedule.as_of, and the morning nudge driven through
    Schedule.run_due at a chosen 07:00: who may see and do what (a den outside your patch does not exist
    for you), the timeline as reactions, the bulk handover, the stale-deal mail (once per silence), the
-   import wizard with its undo, and the spreadsheet round trip. [BB_TEST_URL=:memory:] runs the same story
+   import wizard with its undo, and the spreadsheet round trip. [FENNEC_TEST_DB=:memory:] runs the same story
    in memory. *)
-
-let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "bb-book-%d" (Unix.getpid ()))
-let () = Unix.putenv "MONGO_URL" (Option.value (Sys.getenv_opt "BB_TEST_URL") ~default:("burrow://" ^ dir))
-let () = Unix.putenv "FENNEC_ACCOUNTS_SECRET" "burrowbook-core-test-secret-0123456789"
 
 module Pulse = Fennec_pulse_app
 module Accounts = Fennec.Accounts
 module Mail = Fennec.Mail
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
-let raises f = match f () with _ -> None | exception e -> Some e
-let hidden f = raises f = Some Fur.Missing
-let denied f = match raises f with Some (Fur.Forbidden _) -> true | _ -> false
+open Fennec_testing
 let invalid_at field f = match raises f with Some (Book.Invalid (f', _)) -> f' = field | _ -> false
 let refused f = match raises f with Some (Sheet.Refused _) -> true | _ -> false
 
@@ -31,15 +24,9 @@ let morning d = t0 +. (d *. day) -. (2. *. hour) (* 07:00 that day — the nudge
 let read_file p = In_channel.with_open_bin p In_channel.input_all
 
 let () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  Mirage_crypto_rng_unix.use_default ();
-  Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
+  run @@ fun () ->
   Accounts.start () (* the declared setup: workflows/access.ml *);
   Accounts.boot ();
-  let transport, sent = Mail.capture () in
-  Mail.set_transport transport;
-  let mails_to who = List.filter (fun (m : Mail.t) -> List.exists (fun a -> Mail.Address.email a = who) m.to_) (sent ()) in
 
   print_endline "the staff";
   let hire h role = (Staffing.hire (h, h ^ "@burrowbook.example", "open-sesame", role)).id in
@@ -53,7 +40,7 @@ let () =
   check "a manager hands a new den to a rep; the region is matched whatever its case" (thorns.owner = rumi && thorns.region = "North Rim");
   check "a rep's new den is their own, whatever owner they ask for" (arch.owner = rumi && cellar.owner = kit);
   check "the den is stamped on the day it was added" (thorns.created_at = t0 && arch.created_at = t0 +. hour);
-  check "a viewer adds nothing" (denied (fun () -> Book.add_den (ash, "Owl Crag", "North Rim", Den.Burrow, "", "", "")));
+  check "a viewer adds nothing" (forbidden (fun () -> Book.add_den (ash, "Owl Crag", "North Rim", Den.Burrow, "", "", "")));
   check "refusals name their field"
     (invalid_at "name" (fun () -> Book.add_den (mara, "den of thorns", "North Rim", Den.Burrow, "", "", rumi))
      && invalid_at "region" (fun () -> Book.add_den (mara, "Owl Crag", "Moon Basin", Den.Burrow, "", "", rumi))
@@ -63,9 +50,9 @@ let () =
   check "a rep sees their own patch" (sees rumi = [ "Den of Thorns"; "Rust Arch" ] && sees kit = [ "Salt Cellar" ]);
   check "a manager and a viewer read the whole book" (List.length (sees mara) = 3 && List.length (sees ash) = 3);
   check "another rep's den does not exist for you — reading it or writing to it"
-    (hidden (fun () -> Access.den ~uid:kit thorns.id) && hidden (fun () -> Book.add_note (kit, thorns.id, "hi"))
-     && hidden (fun () -> Book.add_deal (kit, thorns.id, "Rope", 10)));
-  check "a viewer reads any den but writes to none" (Access.den ~uid:ash thorns.id = Access.den ~uid:mara thorns.id && denied (fun () -> Book.add_note (ash, thorns.id, "hi")));
+    (missing (fun () -> Access.den ~uid:kit thorns.id) && missing (fun () -> Book.add_note (kit, thorns.id, "hi"))
+     && missing (fun () -> Book.add_deal (kit, thorns.id, "Rope", 10)));
+  check "a viewer reads any den but writes to none" (Access.den ~uid:ash thorns.id = Access.den ~uid:mara thorns.id && forbidden (fun () -> Book.add_note (ash, thorns.id, "hi")));
 
   print_endline "deals and the timeline";
   let oil, _ = on 1. (fun () -> Book.add_deal (rumi, thorns.id, "Lamp oil, winter run", 4000)) in
@@ -86,7 +73,7 @@ let () =
   let pell = on 5. (fun () -> Book.add_fox (rumi, arch.id, "Pell", "pell@rustarch.example", "Buyer")) in
   check "a fox is its den's owner's" (pell.owner = rumi);
   let _ = on 6. (fun () -> Book.move_deal (rumi, rope.id, Deal.Won)) in
-  check "a rep hands nothing over" (denied (fun () -> Book.reassign (rumi, [ arch.id ], "", kit)));
+  check "a rep hands nothing over" (forbidden (fun () -> Book.reassign (rumi, [ arch.id ], "", kit)));
   check "nor to a viewer" (invalid_at "to" (fun () -> Book.reassign (mara, [ arch.id ], "", ash)));
   let moved = on 7. (fun () -> Book.reassign (mara, [], "region=red-canyon&owner=all", kit)) in
   check "'all matching' is the view the server finds now" (List.map (fun (h : Book.handover) -> h.den.name) moved = [ "Rust Arch" ]);
@@ -103,7 +90,7 @@ let () =
   Pulse.Schedule.run_due ~now:(morning 19.);
   (match mails_to "rumi@burrowbook.example" with
    | [ m ] ->
-     check "15 days quiet: one mail at 07:00, naming the deal" (m.subject = "A deal has gone quiet" && Fennec_hunt_unit.str_contains (Option.value m.text ~default:"") "Lamp oil, winter run")
+     check "15 days quiet: one mail at 07:00, naming the deal" (m.subject = "A deal has gone quiet" && contains (Option.value m.text ~default:"") "Lamp oil, winter run")
    | ms -> check (Printf.sprintf "15 days quiet: one mail (got %d)" (List.length ms)) false);
   check "a won deal never nags, nor does a rep with nothing quiet" (mails_to "kit@burrowbook.example" = []);
   check "the timeline notes the nudge" (List.exists (fun (k, at) -> k = Entry.Nudge && at = morning 19.) (timeline thorns.id));
@@ -118,7 +105,7 @@ let () =
 
   print_endline "the import wizard";
   let legacy = read_file "legacy.csv" in
-  check "only a manager imports" (denied (fun () -> Sheet.stage_import (rumi, "legacy.csv", legacy)));
+  check "only a manager imports" (forbidden (fun () -> Sheet.stage_import (rumi, "legacy.csv", legacy)));
   check "an empty file is refused up front" (refused (fun () -> Sheet.stage_import (mara, "empty.csv", "  \n")));
   let dens_before = Den.count [] in
   let b = on 43. (fun () -> Sheet.stage_import (mara, "legacy.csv", legacy)) in
@@ -151,7 +138,7 @@ let () =
     Sheet.export ~foxes_of:(fun den -> Fox.where ~sort:Fox.([%sort name asc]) Fox.([%q den = den])) dens
   in
   let before = export () in
-  check "a formula-looking name leaves neutralized" (Fennec_hunt_unit.str_contains before "'=HYPERLINK");
+  check "a formula-looking name leaves neutralized" (contains before "'=HYPERLINK");
   Pulse.transaction (fun () ->
       List.iter (fun (d : Den.t) -> ignore (Den.delete d)) (Den.where []);
       ignore (Pulse.remove Fox.collection ~where:[]));

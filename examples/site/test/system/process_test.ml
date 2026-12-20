@@ -6,7 +6,6 @@
    `fennec dev`, [S.server_bc] is the built server — so there are no FENNEC_* getenv lines. *)
 
 module S = Fennec_hunt.System
-let contains = Fennec_hunt.Unit.str_contains
 let port = 4000
 
 let%system "SIGKILL frees the port, restart binds, second reaps first, clean exit leaves nothing" = fun sb ->
@@ -61,4 +60,4 @@ let%system "a FOREIGN holder is named with a one-command fix, never killed" = fu
   let dev = S.dev sb in
   S.wait_output dev ~timeout:30.0 "held by another process";
   S.check "the foreign process was NOT killed" (S.alive foreign);
-  S.check "a one-command fix names the culprit" (contains (S.output dev) (Printf.sprintf "kill %d" foreign_pid))
+  S.check "a one-command fix names the culprit" (S.contains (S.output dev) (Printf.sprintf "kill %d" foreign_pid))

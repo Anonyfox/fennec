@@ -56,5 +56,5 @@ let view =
 
 let%test "the pricing table states the limits the server enforces" =
   let html = Fur.to_html_of make in
-  Fennec_hunt_unit.str_contains html (Printf.sprintf "%d board<" Plan.free_boards)
-  && Fennec_hunt_unit.str_contains html (Printf.sprintf "Up to %d packmates" Plan.free_members)
+  Fennec_hunt_unit.contains html (Printf.sprintf "%d board<" Plan.free_boards)
+  && Fennec_hunt_unit.contains html (Printf.sprintf "Up to %d packmates" Plan.free_members)

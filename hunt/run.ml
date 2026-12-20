@@ -94,6 +94,11 @@ let main_cli ?binary ?base_url () =
   (* a --grep that matches no test is never a silent green: exit 3 (the orchestrator aggregates
      this across the per-file fan-out into a "no tests matched" failure). Checked before launching
      a browser, so a typo'd filter doesn't even spin Chrome up. *)
+  (match !only_file with
+   | Some f when Live.select { config with grep = None } (Live.registered ()) = [] ->
+     Printf.eprintf "fennec_hunt: %s\n%!" (Fennec_hunt_util.unlinked f);
+     exit 1
+   | _ -> ());
   if !grep <> None && Live.select config (Live.registered ()) = [] then begin
     Printf.eprintf "fennec_hunt: no tests matched --grep %s\n%!" (Option.value !grep ~default:"");
     exit 3

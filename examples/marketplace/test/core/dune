@@ -7,7 +7,7 @@
 ;   and its once-a-day dedupe) driven through the scheduler's run_due.
 (executables
  (names test_wire test_lifecycle)
- (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.sift fennec-mongo.dynamic dh_collections dh_workflows
+ (libraries fennec.testing fennec fennec.mail fennec.pulse.app fennec.pulse.sift fennec-mongo.dynamic dh_collections dh_workflows
    eio eio_main eio.unix unix mirage-crypto-rng.unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
 

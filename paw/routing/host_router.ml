@@ -170,4 +170,4 @@ let describe_errors errs = String.concat "\n" (List.map describe_error errs)
 
 let%test "describe_errors lists all problems" =
   let msg = describe_errors [ Bad_name ""; Bad_pattern ("api", "bad host x.com") ] in
-  Fennec_hunt_unit.str_contains msg "empty" && Fennec_hunt_unit.str_contains msg "x.com"
+  Fennec_hunt_unit.contains msg "empty" && Fennec_hunt_unit.contains msg "x.com"

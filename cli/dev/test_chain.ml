@@ -315,7 +315,7 @@ let%test "chain: app libs in dep order, the worker's own libs skipped, test cmo 
   | Ok t ->
     (* store before components before handlers; styles present; the test cmo last; no framework cma *)
     let cmas = t.cmas in
-    let idx name = List.find_index (fun p -> Fennec_hunt_unit.str_contains p name) cmas in
+    let idx name = List.find_index (fun p -> Fennec_hunt_unit.contains p name) cmas in
     let i_store = idx "site_store" and i_comp = idx "site_components" and i_hand = idx "site_handlers" in
     let ordered =
       match (i_store, i_comp, i_hand) with
@@ -324,7 +324,7 @@ let%test "chain: app libs in dep order, the worker's own libs skipped, test cmo 
     in
     ordered
     && idx "site_styles" <> None
-    && not (List.exists (fun p -> Fennec_hunt_unit.str_contains p "fennec/fur") cmas)
+    && not (List.exists (fun p -> Fennec_hunt_unit.contains p "fennec/fur") cmas)
     && t.cmo = "examples/site/widget_test/.widget_test.eobjs/byte/dune__exe__Widget_test.cmo"
 
 let%test "chain: .cma path is <rel source_dir>/<name>.cma" =
@@ -405,7 +405,7 @@ let%test "an installed lib whose dir holds several archives, none named after it
 let%test "an installed lib with no archive at all (a meta package) has nothing to load" =
   (* fixture's fmt points at a dir that does not exist: nothing loadable, not an error *)
   match derive ~describe:fixture ~preloaded:[] ~test_libs:[ "site_store" ] ~target:test_target () with
-  | Ok t -> not (List.exists (fun p -> Fennec_hunt_unit.str_contains p "fmt") t.cmas)
+  | Ok t -> not (List.exists (fun p -> Fennec_hunt_unit.contains p "fmt") t.cmas)
   | Error _ -> false
 
 let%test "fallback: an undeclared test lib is reported" =
@@ -440,7 +440,7 @@ let%test "derive_inline: the lib's OWN .cma is in the chain (after its deps), ca
   match derive_inline ~describe:fixture ~preloaded ~lib:"site_components" ~runner_target:runner () with
   | Error _ -> false
   | Ok t ->
-    let idx name = List.find_index (fun p -> Fennec_hunt_unit.str_contains p name) t.cmas in
+    let idx name = List.find_index (fun p -> Fennec_hunt_unit.contains p name) t.cmas in
     (match (idx "site_store", idx "site_components") with Some a, Some b -> a < b | _ -> false)
     && t.cmo = "examples/site/web/components/.site_components.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo"
     && (match List.rev (objects t) with last :: _ -> last = t.cmo | [] -> false)

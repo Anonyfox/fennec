@@ -88,7 +88,7 @@ let with_dir f =
   Fun.protect ~finally:(fun () -> Dirs.remove_tree d) (fun () -> f d)
 
 let f ?(by = []) file msg = { (Finding.of_diagnostic ~file ~message:msg ~text:(file ^ ": " ^ msg)) with by }
-let has = Fennec_hunt_unit.str_contains
+let has = Fennec_hunt_unit.contains
 let failed = "build failed · a.ml · last good build still serving\n\na.ml:1\nE1"
 
 let%test "first verdict: my new error in full, another session's as one line" =

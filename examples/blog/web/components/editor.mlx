@@ -89,5 +89,5 @@ let%test "editor pre-fills the title + body and renders the live preview" =
   let a = { Article.id = ""; slug = "s"; title = "Draft Title"; body = "# Hi"; tags = [ "field" ]; author = "vera";
             hero = ""; published_at = ""; draft = true } in
   let html = Fur.to_html (make ~article:a () ()) in
-  let has = Fennec_hunt_unit.str_contains html in
+  let has = Fennec_hunt_unit.contains html in
   has {|value="Draft Title"|} && has "# Hi" && has "Live preview"

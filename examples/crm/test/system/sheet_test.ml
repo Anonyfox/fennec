@@ -7,7 +7,6 @@
 
 module S = Fennec_hunt.System
 
-let contains = Fennec_hunt_unit.str_contains
 let book = 4001
 
 let mara = {|(Option.get (Staff.find_one Staff.([%q handle = "mara"]))).id|}
@@ -27,7 +26,7 @@ let legacy () = In_channel.with_open_bin (Filename.concat (S.app_dir ()) "public
 let%system "an import and its undo; the export round-trips, byte for byte" = fun sb ->
   let dev = S.dev sb in
   S.wait_ready dev ~port:book ~timeout:180.0 ();
-  S.wait_until ~timeout:30.0 (fun () -> contains (S.console sb "Den.count []") "= 36");
+  S.wait_until ~timeout:30.0 (fun () -> S.contains (S.console sb "Den.count []") "= 36");
   let before = digest sb in
 
   let landed =
@@ -36,7 +35,7 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
          {|let m = %s in let b = Sheet.stage_import (m, "legacy.csv", %S) in let b, _ = Sheet.apply_import (m, b.id) in (b.dens, Den.count [])|}
          mara (legacy ()))
   in
-  S.check "the four ready rows land, at once" (contains landed "(4, 40)");
+  S.check "the four ready rows land, at once" (S.contains landed "(4, 40)");
   let undone =
     S.console sb
       (Printf.sprintf
@@ -45,7 +44,7 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
            (u.status = Import_batch.Undone, Den.count [], Den.count Den.([%%q batch = b.id]), Fox.count Fox.([%%q batch = b.id]))|}
          mara)
   in
-  S.check "undo takes exactly the batch back out" (contains undone "(true, 36, 0, 0)");
+  S.check "undo takes exactly the batch back out" (S.contains undone "(true, 36, 0, 0)");
   S.check "and the book is the book before, to the byte of its export" (digest sb = before);
 
   let reimported =
@@ -61,5 +60,5 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
            (empty, b.dens)|}
          mara export)
   in
-  S.check "wiped, the export imports whole" (contains reimported "(0, 36)");
+  S.check "wiped, the export imports whole" (S.contains reimported "(0, 36)");
   S.check "exported again, it is the same file" (digest sb = before)

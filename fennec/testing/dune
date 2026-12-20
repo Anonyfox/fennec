@@ -1,0 +1,7 @@
+; fennec.testing — the boot every integration test of an app's data layer needs (a fresh store, the
+; ambient switch, captured mail) plus its assertions. Its own library so a server never links it.
+(library
+ (name fennec_testing)
+ (public_name fennec.testing)
+ (libraries eio eio_main eio.unix unix mirage-crypto-rng.unix fennec-mongo.dynamic fennec-mongo.bson fennec.mail
+  fennec.pulse.app fennec.pulse.method fennec.pulse.sift fennec.fur fennec-hunt.unit))

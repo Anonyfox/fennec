@@ -13,10 +13,10 @@ type assets =
 (* The byte-exact opening line the real embed module carries — [cli/webroot.ml]'s `--embed` emitter
    prints it verbatim (the dev stub is just `let lookup _ = None`). A test below pins this literal so a
    reformat over there breaks here loudly instead of silently classifying every release as a Stub.
-   [Fennec_hunt_unit.str_contains] is the shared allocation-free substring search. *)
+   [Fennec_hunt_unit.contains] is the shared allocation-free substring search. *)
 let embed_marker = "let assets : (string * string) list"
 
-let is_embed_source (text : string) : bool = Fennec_hunt_unit.str_contains text embed_marker
+let is_embed_source (text : string) : bool = Fennec_hunt_unit.contains text embed_marker
 
 let assets (t : Target.t) : assets =
   if not (Sys.file_exists t.Target.assets_ml) then No_webroot

@@ -28,5 +28,5 @@ let%test_unit "hook wraps the settled verdict in the harness injection shape" =
       Journal.emit t ~kind:"ready" ~summary:"ready" ();
       Journal.emit t ~kind:"reload" ~summary:"post-edit reload" ();
       let json = run ~harness:Claude.adapter ~dir ~timeout:0.1 ~input:"{}" in
-      chk "carries the verdict" (Fennec_hunt_unit.str_contains json "post-edit reload");
-      chk "Claude shape is camelCase additionalContext" (Fennec_hunt_unit.str_contains json "\"additionalContext\""))
+      chk "carries the verdict" (Fennec_hunt_unit.contains json "post-edit reload");
+      chk "Claude shape is camelCase additionalContext" (Fennec_hunt_unit.contains json "\"additionalContext\""))

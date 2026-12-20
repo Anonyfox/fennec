@@ -4,23 +4,16 @@
    a second order for a stove that isn't there. Runs on burrow (the embedded engine `fennec dev` and a
    single-box deploy use) in a fresh temp dir. *)
 
-let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fsc-oversell-%d" (Unix.getpid ()))
-
-(* burrow by default; [FSC_OVERSELL_URL=:memory:] runs the same race on the in-memory backend *)
-let () = Unix.putenv "MONGO_URL" (Option.value (Sys.getenv_opt "FSC_OVERSELL_URL") ~default:("burrow://" ^ dir))
+(* burrow by default; [FENNEC_TEST_DB=:memory:] runs the same race on the in-memory backend *)
 
 module Pulse = Fennec_pulse_app
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
+open Fennec_testing
 
 let buyers = 8
 
 let () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  (* the data layer's boot, as Fennec.serve runs it: the ambient switch, then every declared collection
-     opened (a collection can't be created inside a workflow's transaction on burrow) *)
-  Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
+  run_env @@ fun env ->
   ignore
     (Product.create
        { Product.id = ""; slug = "ember-stove"; name = "Ember Stove"; tagline = ""; description = ""; price = 12_900;
@@ -49,5 +42,4 @@ let () =
   check "every other buyer was told it's sold out" (Atomic.get sold_out = buyers - 1);
   check "exactly one order exists" (List.length orders = 1);
   check "the shelf reads 0, never negative" (stock = 0);
-  ignore (Sys.command ("rm -rf " ^ Filename.quote dir));
   Printf.printf "oversell race: one stove, one order\n%!"

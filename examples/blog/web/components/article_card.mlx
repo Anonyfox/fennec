@@ -26,4 +26,4 @@ let%test "an article card links to its post and shows the title" =
   let a = { Article.id = ""; slug = "hello-dunes"; title = "Hello, Dunes"; body = "a body"; tags = [ "field" ];
             author = "vera"; hero = ""; published_at = "2026-03-14 07:20:00"; draft = false } in
   let html = Fur.to_html (make ~article:a () ()) in
-  Fennec_hunt_unit.str_contains html {|href="/post/hello-dunes"|} && Fennec_hunt_unit.str_contains html "Hello, Dunes"
+  Fennec_hunt_unit.contains html {|href="/post/hello-dunes"|} && Fennec_hunt_unit.contains html "Hello, Dunes"

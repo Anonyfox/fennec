@@ -12,5 +12,5 @@ let make ~(stock : int) () =
 
 let%test "the shelf note at zero, low, and plenty" =
   let h s = Fur.to_html (make ~stock:s () ()) in
-  Fennec_hunt_unit.str_contains (h 0) "Sold out" && Fennec_hunt_unit.str_contains (h 1) "Only 1 left"
-  && Fennec_hunt_unit.str_contains (h 12) "In stock"
+  Fennec_hunt_unit.contains (h 0) "Sold out" && Fennec_hunt_unit.contains (h 1) "Only 1 left"
+  && Fennec_hunt_unit.contains (h 12) "In stock"

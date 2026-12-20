@@ -31,6 +31,6 @@ let%http "saved searches: kept once, labelled, forgettable" =
   check "forget it" (fun () ->
       Board.sign_in "rumi";
       get "/searches" ~expect:[ status 200 ];
-      let id = List.hd (Board.all_after (response_body ()) {|action="/searches/|}) in
+      let id = List.hd (all_after (response_body ()) {|action="/searches/|}) in
       submit "/searches" ~action:("/searches/" ^ id) [] ~expect:[ status 303 ];
       get "/searches" ~expect:[ status 200; body_contains {|data-searches="0"|} ])

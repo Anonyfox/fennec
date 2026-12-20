@@ -66,8 +66,8 @@ let%http "reports: the honeypot, the queue, the take-down" =
   check "the moderator takes it down with a reason; the reports close" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains ({|data-reported-den="|} ^ !slug); body_contains "Wrong or misleading details" ];
-      let row = Board.index_of (response_body ()) ({|data-reported-den="|} ^ !slug) |> Option.get in
-      let href = List.hd (Board.all_after (String.sub (response_body ()) row (String.length (response_body ()) - row)) {|href="/listings/|}) in
+      let row = index_of (response_body ()) ({|data-reported-den="|} ^ !slug) |> Option.get in
+      let href = List.hd (all_after (String.sub (response_body ()) row (String.length (response_body ()) - row)) {|href="/listings/|}) in
       manage := "/listings/" ^ href;
       get (review ()) ~endpoint:"admin" ~expect:[ status 200; body_contains {|data-reports="1"|}; body_contains "pay is lower" ];
       decide "take-down" ~expect:[ status 422; body_contains "Say why" ];

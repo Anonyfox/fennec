@@ -3,11 +3,6 @@
    shares one session. *)
 open Fennec_hunt.Http
 
-let index_of ?(from = 0) body key =
-  let n = String.length body and k = String.length key in
-  let rec find i = if i + k > n then None else if String.sub body i k = key then Some i else find (i + 1) in
-  find from
-
 (* the demo staff (seed/demo.ml), all with the one dev password *)
 let sign_in who = submit "/login" [ ("login", who); ("password", "open-sesame") ] ~expect:[ status 302; header_is "location" "/" ]
 

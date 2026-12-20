@@ -12,7 +12,7 @@ let%http "a guest browses, and is sent to sign in for everything else" =
       let slug = Board.oasis_den () in
       List.iter (fun p -> get p ~expect:[ status 200 ]) [ "/"; "/search"; "/search?region=erg"; "/job/" ^ slug; "/orgs/oasis-works"; "/join"; "/login" ]);
   check "every private page sends a guest to sign in — and remembers where they were headed" (fun () ->
-      List.iter (fun p -> get p ~expect:[ status 302; header_contains "location" ("/login?next=" ^ Board.enc p) ]) protected_;
+      List.iter (fun p -> get p ~expect:[ status 302; header_contains "location" ("/login?next=" ^ url_encode p) ]) protected_;
       get "/apply/whatever" ~expect:[ status 302; header_is "location" "/login?next=%2Fapply%2Fwhatever" ]);
   check "the desk sends a guest to its sign-in" (fun () ->
       get "/" ~endpoint:"admin" ~expect:[ status 302; header_contains "location" "/login" ]);

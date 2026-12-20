@@ -1748,13 +1748,13 @@ let%test_unit "to_script assigns global" =
   Data.clear_seed (); Data.put_seed "u" "ok";
   let s = Data.to_script () in
   Fennec_hunt_unit.check "to_script assigns global"
-    (Fennec_hunt_unit.str_contains s "window.__FUR_DATA__={")
+    (Fennec_hunt_unit.contains s "window.__FUR_DATA__={")
 
 let%test_unit "to_script contains pair" =
   Data.clear_seed (); Data.put_seed "u" "ok";
   let s = Data.to_script () in
   Fennec_hunt_unit.check "to_script contains pair"
-    (Fennec_hunt_unit.str_contains s "\"u\":\"ok\"")
+    (Fennec_hunt_unit.contains s "\"u\":\"ok\"")
 
 let%test "to_script escapes <" =
   Data.js_string "<x>" = "\"\\u003cx>\""
@@ -2387,8 +2387,8 @@ let%test "Router: the not-found tail and a matched catch-all tail share one shap
 let%test "Island.render: the SSR'd view inside a marker carrying the name + the props JSON" =
   let island_ = Island.v "web/components/greeter.mlx" Sift.string (fun who () () -> h "b" [] [ text ("hi " ^ who) ]) in
   let html = Platform.with_data_context (fun () -> to_html (Island.render island_ "ana")) in
-  Fennec_hunt_unit.str_contains html {|<fennec-island data-island="greeter" data-props="&quot;ana&quot;"|}
-  && Fennec_hunt_unit.str_contains html "<b>hi ana</b></fennec-island>"
+  Fennec_hunt_unit.contains html {|<fennec-island data-island="greeter" data-props="&quot;ana&quot;"|}
+  && Fennec_hunt_unit.contains html "<b>hi ana</b></fennec-island>"
 
 let%test "Island: the props round-trip through the codec (what the browser decodes)" =
   let island_ = Island.v "web/components/greeter.mlx" Sift.string (fun _ () () -> text "") in

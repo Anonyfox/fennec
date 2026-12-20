@@ -19,4 +19,4 @@ let make ~(page : int) ~(has_next : bool) () =
 
 let%test "pagination shows Older when there is a next page, and links page 2" =
   let html = Fur.to_html (make ~page:1 ~has_next:true () ()) in
-  Fennec_hunt_unit.str_contains html "Older" && Fennec_hunt_unit.str_contains html {|href="/page/2"|}
+  Fennec_hunt_unit.contains html "Older" && Fennec_hunt_unit.contains html {|href="/page/2"|}

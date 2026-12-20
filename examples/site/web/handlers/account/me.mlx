@@ -91,7 +91,7 @@ let%test_unit "me (Mode B): the personalized server-render names the user, the r
       (view { username = "alice"; roles = [ "admin" ];
               emails = [ { Email.address = "alice@example.com"; verified = true } ]; csrf = "tok" })
   in
-  let has = Fennec_hunt_unit.str_contains html in
+  let has = Fennec_hunt_unit.contains html in
   check "names the user" (has "Signed in as alice");
   check "role rendered" (has "admin");
   check "verified email rendered" (has "alice@example.com");

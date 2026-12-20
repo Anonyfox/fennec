@@ -27,5 +27,5 @@ let%test "a card links to the product, prices it, and offers both image widths" 
   let p = { Product.id = ""; slug = "sand-goggles"; name = "Sand Goggles"; tagline = "t"; description = "";
             price = 4_800; category = Eyewear; stock = 2; featured = false } in
   let html = Fur.to_html (make ~product:p () ()) in
-  Fennec_hunt_unit.str_contains html {|href="/gear/sand-goggles"|} && Fennec_hunt_unit.str_contains html "$48.00"
-  && Fennec_hunt_unit.str_contains html "sand-goggles-800.webp 800w" && Fennec_hunt_unit.str_contains html "Only 2 left"
+  Fennec_hunt_unit.contains html {|href="/gear/sand-goggles"|} && Fennec_hunt_unit.contains html "$48.00"
+  && Fennec_hunt_unit.contains html "sand-goggles-800.webp 800w" && Fennec_hunt_unit.contains html "Only 2 left"

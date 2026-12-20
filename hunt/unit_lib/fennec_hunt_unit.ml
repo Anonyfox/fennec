@@ -95,15 +95,7 @@ let check_eq name ~expected ~got =
 (* substring search — self-contained, no fennec-hunt dep. Allocation-free (compares char-by-char rather
    than cutting a [String.sub] at every position), so it stays cheap even on a multi-MB haystack such as
    a release binary — which is why the `fennec release` prod-lean scan reuses it. *)
-let contains hay needle =
-  let hl = String.length hay and nl = String.length needle in
-  if nl = 0 then true
-  else
-    let rec matches i j = j = nl || (hay.[i + j] = needle.[j] && matches i (j + 1)) in
-    let rec go i = i + nl <= hl && (matches i 0 || go (i + 1)) in
-    go 0
-
-let str_contains = contains
+include Fennec_hunt_text
 
 (* ═══════════════════════════════════════════════════════════════════════════════════════ *)
 (*  --grep filter (same semantics as Http and Browser: substring on the test name)         *)
@@ -173,11 +165,6 @@ let default_budget_ms =
   match getenv "FENNEC_TEST_BUDGET_MS" with
   | Some v -> ( match float_of_string_opt v with Some f when f > 0. -> f | _ -> 50.)
   | None -> 50.
-
-let index_of hay needle =
-  let hl = String.length hay and nl = String.length needle in
-  let rec go i = if i + nl > hl then None else if String.sub hay i nl = needle then Some i else go (i + 1) in
-  go 0
 
 (* [budget <n>ms: <reason>] anywhere in the name; the reason is required *)
 let tagged_budget name =

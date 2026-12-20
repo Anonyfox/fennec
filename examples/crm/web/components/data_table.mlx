@@ -114,7 +114,7 @@ let%test "a table draws its page, sorts by URL, pages by URL, and says when ther
          ~window:(View.window v rows) ~id:Fun.id ~href:(fun r -> "/things/" ^ r) ~selectable:true ~selected:(signal [ "row-01" ])
          ~empty:"Nothing here")
   in
-  let has h s = Fennec_hunt_unit.str_contains h s in
+  let has h s = Fennec_hunt_unit.contains h s in
   let p1 = table view and p2 = table { view with page = 2 } in
   has p1 {|data-total="30"|} && has p1 "row-00" && has p1 "row-24" && (not (has p1 "row-25"))
   (* the sorted column links to its flip; the plain one isn't a link *)

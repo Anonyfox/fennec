@@ -45,9 +45,9 @@ val check_eq : string -> expected:string -> got:string -> unit
 
 (** {2 Test helpers} *)
 
-(** [str_contains hay needle] — substring search. Useful in [let%test] for checking a
-    string contains a fragment without pulling in a regex library. *)
-val str_contains : string -> string -> bool
+(** [contains html "<h1>"], [count_of], [index_of], [all_after], [url_encode] — reading a rendered
+    page or body the way a test does; see {!Fennec_hunt_text}. *)
+include module type of Fennec_hunt_text
 
 (** {2 Execution} *)
 

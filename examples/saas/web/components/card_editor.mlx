@@ -58,6 +58,6 @@ let%test "a builder gets the fields, a scout reads the card" =
   let ed builds =
     Fur.to_html_of (make ~card ~mates ~builds ~on_save:(fun _ _ _ _ -> ()) ~on_remove:ignore ~on_close:ignore)
   in
-  let has h s = Fennec_hunt_unit.str_contains h s in
+  let has h s = Fennec_hunt_unit.contains h s in
   has (ed true) {|name="assignee"|} && has (ed true) {|value="2026-12-24"|} && has (ed true) "rumi"
   && has (ed false) "On it: rumi" && has (ed false) "mind the roots" && not (has (ed false) "<select")

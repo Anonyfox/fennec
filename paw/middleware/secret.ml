@@ -49,7 +49,7 @@ let%test "a set secret is used; a short one is refused" =
 let%test "dev without one mints; production without one refuses, naming the variable" =
   resolve ~value:None ~dev:true ~mint:(fun () -> "minted-secret-xyz") = "minted-secret-xyz"
   && (try ignore (resolve ~value:None ~dev:false ~mint:ephemeral); false
-      with Invalid_argument m -> Fennec_hunt_unit.str_contains m "FENNEC_SECRET is required in production")
+      with Invalid_argument m -> Fennec_hunt_unit.contains m "FENNEC_SECRET is required in production")
 
 let%test "derived keys are per purpose, stable, and never the base" =
   let s = derive "session" and c = derive "csrf" in

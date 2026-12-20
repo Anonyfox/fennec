@@ -1,7 +1,7 @@
 (* Money (collections/money.ml) — the one place cents become text and the shipping rule lives. Its tests
    sit here, not inline, because collections is isomorphic (a component may render a price in the
    browser) — the js-physics rule. *)
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
+open Fennec_testing
 
 let () =
   check "zero, cents, dollars" (Money.format 0 = "$0.00" && Money.format 5 = "$0.05" && Money.format 1250 = "$12.50");

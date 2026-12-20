@@ -1,24 +1,13 @@
 (* A listing's whole life on the embedded engine (burrow — what `fennec dev` and a single-box deploy run),
    with TIME AS AN ARGUMENT: the cron jobs are driven through Schedule.run_due at chosen instants, so the
-   30-day boundary is exact and nothing sleeps. [DH_TEST_URL=:memory:] runs the same story in memory. *)
-
-let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "dh-lifecycle-%d" (Unix.getpid ()))
-let () = Unix.putenv "MONGO_URL" (Option.value (Sys.getenv_opt "DH_TEST_URL") ~default:("burrow://" ^ dir))
-let () = Unix.putenv "FENNEC_ACCOUNTS_SECRET" "denhunt-lifecycle-test-secret-0123456789"
+   30-day boundary is exact and nothing sleeps. [FENNEC_TEST_DB=:memory:] runs the same story in memory. *)
 
 module Pulse = Fennec_pulse_app
 module Accounts = Fennec.Accounts
 module Mail = Fennec.Mail
 module T = Transitions
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
-
-let raises f = match f () with _ -> None | exception e -> Some e
-
-let contains hay needle =
-  let n = String.length needle and h = String.length hay in
-  let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
-  go 0
+open Fennec_testing
 
 let day = 86_400.
 
@@ -26,16 +15,9 @@ let day = 86_400.
 let at base n hour = base +. (float_of_int n *. day) +. (float_of_int hour *. 3600.)
 
 let () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  Mirage_crypto_rng_unix.use_default ();
-  (* the boot Fennec.serve runs: the data layer on this switch, accounts with the app's policy *)
-  Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
+  run @@ fun () ->
   Accounts.start () (* the declared setup: workflows/access.ml *);
   Accounts.boot ();
-  let transport, sent = Mail.capture () in
-  Mail.set_transport transport;
-  let mails_to who = List.filter (fun (m : Mail.t) -> List.exists (fun a -> Mail.Address.email a = who) m.to_) (sent ()) in
   let subjects who = List.map (fun (m : Mail.t) -> m.subject) (mails_to who) in
 
   let acc = Accounts.current () in

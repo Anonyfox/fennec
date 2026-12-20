@@ -207,7 +207,7 @@ let%test_unit "parse: single error diagnostic" =
     chk "line" (p.line = 11);
     chk "col is 1-based (characters 8 -> col 9)" (p.col = 9);
     chk "severity Error" (p.severity = Error);
-    chk "message captured" (Fennec_hunt_unit.str_contains p.message "Unbound value greeting");
+    chk "message captured" (Fennec_hunt_unit.contains p.message "Unbound value greeting");
     chk "excerpt kept" (List.length p.excerpt >= 1)
   | _ -> chk "expected one problem" false
 
@@ -243,7 +243,7 @@ let%test_unit "multi-location syntax error is ONE problem" =
   | [ p ] ->
     chk "primary location is line 13" (p.line = 13);
     chk "the secondary location is folded into related"
-      (List.exists (fun s -> Fennec_hunt_unit.str_contains s "might be unmatched") p.related)
+      (List.exists (fun s -> Fennec_hunt_unit.contains s "might be unmatched") p.related)
   | _ -> chk "expected one problem" false
 
 let%test_unit "a web error and its byte-identical client mirror echo count as ONE" =
@@ -318,7 +318,7 @@ let%test_unit "a page that shadows a library module gets a hint naming it" =
   let chk = Fennec_hunt_unit.check in
   let exists f = f = "examples/shop/web/apps/supply/pack.mlx" || f = "examples/shop/web/apps/supply/orders" in
   let hinted raw =
-    match parse ~exists raw with [ p ] -> List.exists (fun r -> Fennec_hunt_unit.str_contains r "shadows") p.related | _ -> false
+    match parse ~exists raw with [ p ] -> List.exists (fun r -> Fennec_hunt_unit.contains r "shadows") p.related | _ -> false
   in
   chk "Unbound value Pack.price in a sibling file"
     (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Pack.price\n");

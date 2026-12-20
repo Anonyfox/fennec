@@ -321,14 +321,7 @@ let status_not code (r : response) =
 (*  URL + body encoding helpers                                               *)
 (* ════════════════════════════════════════════════════════════════════════════ *)
 
-let url_encode s =
-  let buf = Buffer.create (String.length s) in
-  String.iter (fun c ->
-      match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' -> Buffer.add_char buf c
-      | _ -> Buffer.add_string buf (Printf.sprintf "%%%02X" (Char.code c)))
-    s;
-  Buffer.contents buf
+include Fennec_hunt_text
 
 let encode_query pairs =
   String.concat "&" (List.map (fun (k, v) -> url_encode k ^ "=" ^ url_encode v) pairs)
@@ -729,15 +722,21 @@ let run_one (h : suite) =
    [let () = exit (Fennec_hunt.Http.run ())]. Userland writes only [let%http] blocks. *)
 let run () =
   executed := true;
-  let chosen =
+  let from_file =
     List.rev !suites
     |> List.filter (fun (h : suite) ->
-           (match Lazy.force only_file with None -> true | Some f -> h.file <> "" && Fennec_hunt_util.contains h.file f)
-           && suite_selected h.label)
+           match Lazy.force only_file with None -> true | Some f -> h.file <> "" && Fennec_hunt_util.contains h.file f)
   in
-  List.iter run_one chosen;
-  if chosen = [] && Lazy.force grep_given then 3
-  else if !any_failed then 1 else 0
+  let chosen = List.filter (fun (h : suite) -> suite_selected h.label) from_file in
+  match Lazy.force only_file with
+  | Some f when from_file = [] ->
+    (* the file exists (the orchestrator found it) but nothing in it registered: never a silent green *)
+    Printf.printf "  %s\n%!" (color "31" (Fennec_hunt_util.unlinked f));
+    1
+  | _ ->
+    List.iter run_one chosen;
+    if chosen = [] && Lazy.force grep_given then 3
+    else if !any_failed then 1 else 0
 
 (* Bare-usage safety net: a standalone suite that registered [hunt] blocks but never called [run]
    (the trailing [let () = exit (Http.run ())]) still executes on exit and fails the process if a

@@ -38,13 +38,14 @@ let%http "the wrong account, resend, withdraw, and the plan's seats" =
       let body = response_body () in
       let key = "/invites/" in
       let rec ids from acc =
-        match Pb.index_of ~from body key with
+        match index_of ~from body key with
         | None -> List.sort_uniq compare acc
         | Some i -> let s = i + String.length key in let e = String.index_from body s '/' in ids e (String.sub body s (e - s) :: acc)
       in
-      let token = csrf_token () in
-      (* withdraw every open invite (somebody@'s and late@'s) *)
-      List.iter (fun id -> Pb.post ("/p/" ^ pack ^ "/invites/" ^ id ^ "/revoke") ~form:[ ("_csrf_token", token) ] ~expect:[ status 302 ]) (ids 0 []);
+      (* withdraw every open invite (somebody@'s and late@'s), each from its row's button *)
+      List.iter
+        (fun id -> Pb.submit ("/p/" ^ pack ^ "/members") ~action:("/p/" ^ pack ^ "/invites/" ^ id ^ "/revoke") [] ~expect:[ status 302 ])
+        (ids 0 []);
       state t "gone";
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "Send invite"; body_not_contains "Invited" ]);
   check "Free holds five seats: the sixth is refused in the plan's words, by the page and by the server" (fun () ->
@@ -53,5 +54,5 @@ let%http "the wrong account, resend, withdraw, and the plan's seats" =
       invite pack "five@dens.example" "builder";
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "Free packs get 5 members"; body_not_contains "Send invite" ];
       (* the form is gone; posting it anyway gets the same words from the server *)
-      Pb.post ("/p/" ^ pack ^ "/members") ~form:[ ("_csrf_token", csrf_token ()); ("email", "six@dens.example"); ("role", "builder") ]
+      Pb.submit ("/p/" ^ pack ^ "/members") [ ("email", "six@dens.example"); ("role", "builder") ]
         ~expect:[ status 422; body_contains "Free packs get 5 members" ])

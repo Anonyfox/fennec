@@ -4,15 +4,16 @@
    half done right — JobPosting JSON-LD, canonical URL, a real 404 for anything not live. *)
 open Fennec_hunt.Http
 
-let count_of body = match Board.all_after body {|data-results="|} with n :: _ -> int_of_string n | [] -> -1
+(* the result count a page states ([data-results="…"]) *)
+let results body = match all_after body {|data-results="|} with n :: _ -> int_of_string n | [] -> -1
 
 let%http "search: facets, URL state, zero-result grace" =
  fun () ->
   check "every den, then narrowed by region: the facet's count IS the result count" (fun () ->
       get "/search" ~expect:[ status 200; body_contains "Every den"; body_contains {|data-facet="Oasis towns"|} ];
-      let all = count_of (response_body ()) in
+      let all = results (response_body ()) in
       get "/search?region=oasis" ~expect:[ status 200; body_contains "<h1 class=\"page-title\">Oasis towns</h1>" ];
-      let oasis = count_of (response_body ()) in
+      let oasis = results (response_body ()) in
       if not (all > oasis && oasis > 0) then failwith (Printf.sprintf "every=%d oasis=%d" all oasis));
   check "filters combine, and the page states them in words" (fun () ->
       get "/search?region=oasis&type=full-time" ~expect:[ status 200; body_contains "Full-time · Oasis towns" ]);

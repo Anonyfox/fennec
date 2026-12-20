@@ -10,10 +10,10 @@ type verdict =
   | Clean
   | Leaked of string list
 
-(* [Fennec_hunt_unit.str_contains] is the allocation-free substring search (it does not cut a
+(* [Fennec_hunt_unit.contains] is the allocation-free substring search (it does not cut a
    [String.sub] per position), so it stays cheap scanning the multi-MB binary here. *)
 let needles_in (bytes : string) : verdict =
-  match List.filter (Fennec_hunt_unit.str_contains bytes) forbidden with [] -> Clean | leaked -> Leaked leaked
+  match List.filter (Fennec_hunt_unit.contains bytes) forbidden with [] -> Clean | leaked -> Leaked leaked
 
 let scan ~exe : (verdict, string) result =
   match Util.read_file exe with bytes -> Ok (needles_in bytes) | exception Sys_error msg -> Error msg

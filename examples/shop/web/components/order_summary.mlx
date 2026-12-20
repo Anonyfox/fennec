@@ -32,5 +32,5 @@ let%test "the summary prices lines from the snapshot and shows free shipping" =
             subtotal = 25_800; shipping = 0; total = 25_800; status = Awaiting_payment; user = ""; tracking = "";
             placed_at = 0. } in
   let html = Fur.to_html (make ~order:o () ()) in
-  Fennec_hunt_unit.str_contains html "$258.00" && Fennec_hunt_unit.str_contains html "free"
-  && Fennec_hunt_unit.str_contains html "2 ×"
+  Fennec_hunt_unit.contains html "$258.00" && Fennec_hunt_unit.contains html "free"
+  && Fennec_hunt_unit.contains html "2 ×"

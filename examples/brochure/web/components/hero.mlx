@@ -37,4 +37,4 @@ let make () =
 
 let%test "hero shows the roastery name and a call to action" =
   let html = Fur.to_html_of make in
-  Fennec_hunt_unit.str_contains html "Sandpaw Coffee" && Fennec_hunt_unit.str_contains html "hero-cta"
+  Fennec_hunt_unit.contains html "Sandpaw Coffee" && Fennec_hunt_unit.contains html "hero-cta"

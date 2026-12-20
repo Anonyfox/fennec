@@ -346,6 +346,12 @@ val bearer : string -> string * string
 (** Content-Type header for JSON bodies. (Prefer [~json] on the request instead.) *)
 val json_content_type : string * string
 
+(** {2 Reading a body}
+
+    [contains], [count_of], [index_of], [all_after] (every [href="…"] after a marker), [url_encode]
+    — the same helpers in every caliber ({!Fennec_hunt_text}). *)
+include module type of Fennec_hunt_text
+
 (** {1 Internal — exposed for this package's own unit tests; not a stable API}
 
     Pure cores of the I/O features, with effects (clock, sleep) injected so they can be

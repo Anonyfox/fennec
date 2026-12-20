@@ -4,7 +4,7 @@
 ;   engine the shop runs on (an inline let%test can't boot a backend).
 (executables
  (names test_money test_oversell)
- (libraries fennec.pulse.app fennec-mongo.dynamic fsc_collections fsc_workflows eio eio_main eio.unix unix)
+ (libraries fennec.testing fennec.pulse.app fennec-mongo.dynamic fsc_collections fsc_workflows eio eio_main eio.unix unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
 
 (rule

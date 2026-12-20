@@ -32,4 +32,4 @@ let%test "the full article renders its body as HTML, headings and all" =
   let a = { Article.id = ""; slug = "s"; title = "Deep Dig"; body = "# Heading\n\nA **bold** claim."; tags = [];
             author = "dig"; hero = ""; published_at = "2026-03-14 07:20:00"; draft = false } in
   let html = Fur.to_html (make ~article:a () ()) in
-  Fennec_hunt_unit.str_contains html "<h1>Heading</h1>" && Fennec_hunt_unit.str_contains html "<strong>bold</strong>"
+  Fennec_hunt_unit.contains html "<h1>Heading</h1>" && Fennec_hunt_unit.contains html "<strong>bold</strong>"

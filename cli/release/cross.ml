@@ -129,12 +129,12 @@ let%test "comma-separated parses + dedups, order preserved" =
   parse_targets [ "linux/amd64,linux/arm64,linux/amd64" ] = Ok [ { os = "linux"; arch = "amd64" }; { os = "linux"; arch = "arm64" } ]
 
 let%test "darwin is rejected with macOS guidance" =
-  match parse_targets [ "darwin/arm64" ] with Error m -> Fennec_hunt_unit.str_contains m "macOS" | Ok _ -> false
+  match parse_targets [ "darwin/arm64" ] with Error m -> Fennec_hunt_unit.contains m "macOS" | Ok _ -> false
 
 let%test "windows is rejected" = (match parse_targets [ "windows/amd64" ] with Error _ -> true | Ok _ -> false)
 
 let%test "an unsupported arch is rejected, naming the supported set" =
-  match parse_targets [ "linux/riscv64" ] with Error m -> Fennec_hunt_unit.str_contains m "arch" | Ok _ -> false
+  match parse_targets [ "linux/riscv64" ] with Error m -> Fennec_hunt_unit.contains m "arch" | Ok _ -> false
 
 let%test "a malformed target is rejected" = (match parse_targets [ "linux" ] with Error _ -> true | Ok _ -> false)
 
@@ -144,21 +144,21 @@ let%test "slug + docker_platform forms" =
 
 let%test "build_dockerfile (binary): build + export stages, the release target, the binary copy" =
   let d = build_dockerfile ~base:default_base ~exe_target:"app/server.exe" ~name:"server" ~output:(To_dir "dist/linux-amd64") in
-  Fennec_hunt_unit.str_contains d "AS build"
-  && Fennec_hunt_unit.str_contains d "FROM scratch AS export"
-  && Fennec_hunt_unit.str_contains d "dune build --profile release app/server.exe"
-  && Fennec_hunt_unit.str_contains d "COPY --from=build /home/opam/app/_build/default/app/server.exe /server"
+  Fennec_hunt_unit.contains d "AS build"
+  && Fennec_hunt_unit.contains d "FROM scratch AS export"
+  && Fennec_hunt_unit.contains d "dune build --profile release app/server.exe"
+  && Fennec_hunt_unit.contains d "COPY --from=build /home/opam/app/_build/default/app/server.exe /server"
 
 let%test "build_dockerfile (image): a runtime stage + CMD" =
   let d = build_dockerfile ~base:default_base ~exe_target:"a/s.exe" ~name:"s" ~output:(To_image "myapp:1") in
-  Fennec_hunt_unit.str_contains d "AS runtime" && Fennec_hunt_unit.str_contains d {|CMD ["/app/s"]|}
+  Fennec_hunt_unit.contains d "AS runtime" && Fennec_hunt_unit.contains d {|CMD ["/app/s"]|}
 
 let%test "buildx_command (binary): platform, export target, local output" =
   let c = buildx_command ~platform:{ os = "linux"; arch = "amd64" } ~dockerfile:"/tmp/D" ~context:"." ~output:(To_dir "dist/x") in
-  Fennec_hunt_unit.str_contains c "--platform linux/amd64"
-  && Fennec_hunt_unit.str_contains c "--target export"
-  && Fennec_hunt_unit.str_contains c "type=local"
+  Fennec_hunt_unit.contains c "--platform linux/amd64"
+  && Fennec_hunt_unit.contains c "--target export"
+  && Fennec_hunt_unit.contains c "type=local"
 
 let%test "buildx_command (image): runtime target, tag, load" =
   let c = buildx_command ~platform:{ os = "linux"; arch = "arm64" } ~dockerfile:"/tmp/D" ~context:"." ~output:(To_image "app:1") in
-  Fennec_hunt_unit.str_contains c "--target runtime" && Fennec_hunt_unit.str_contains c "--tag" && Fennec_hunt_unit.str_contains c "--load"
+  Fennec_hunt_unit.contains c "--target runtime" && Fennec_hunt_unit.contains c "--tag" && Fennec_hunt_unit.contains c "--load"

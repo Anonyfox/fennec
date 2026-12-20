@@ -291,7 +291,7 @@ let () = Fennec.set_console_hook start
 let%test "eval of a stdlib phrase captures the result line" =
   init_toplevel ();
   let text, is_error = eval "1 + 1" in
-  (not is_error) && Fennec_hunt_unit.str_contains text "2"
+  (not is_error) && Fennec_hunt_unit.contains text "2"
 
 let%test "the query DSL reads at the prompt as in the app: [%q] expands before the phrase is typed" =
   init_toplevel ();
@@ -301,7 +301,7 @@ let%test "the query DSL reads at the prompt as in the app: [%q] expands before t
         let module Filter = struct let eq f v = f ^ "=" ^ v let gt f v = f ^ ">" ^ v let all l = String.concat " & " l end in
         [%q owner = "kit" && size > "3"]|}
   in
-  (not is_error) && Fennec_hunt_unit.str_contains text {|"owner=kit & size>3"|}
+  (not is_error) && Fennec_hunt_unit.contains text {|"owner=kit & size>3"|}
 
 let%test "eval of a type error reports it as an error, not a crash" =
   init_toplevel ();

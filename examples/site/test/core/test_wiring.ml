@@ -2,11 +2,9 @@
    references no workflow module at all — yet the job registers, because the workflows library links
    whole ([library_flags -linkall]). We check the Schedule registry (registration, not execution). *)
 
-let () = Unix.putenv "MONGO_URL" ":memory:"
-
 module Schedule = Fennec_pulse_workflow.Schedule
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
+open Fennec_testing
 
 let () =
   let names = Schedule.job_names () in

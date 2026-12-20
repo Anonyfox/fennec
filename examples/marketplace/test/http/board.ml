@@ -4,26 +4,6 @@
    desk), like one browser. *)
 open Fennec_hunt.Http
 
-(* a path as a [next] value carries it: percent-encoded slashes *)
-let enc p = String.concat "%2F" (String.split_on_char '/' p)
-
-let index_of ?(from = 0) body key =
-  let n = String.length body and k = String.length key in
-  let rec find i = if i + k > n then None else if String.sub body i k = key then Some i else find (i + 1) in
-  find from
-
-(* every value of [attr="…"] after [prefix] in [body], in order: hrefs, data-* ids … *)
-let all_after body prefix =
-  let rec go from acc =
-    match index_of ~from body prefix with
-    | None -> List.rev acc
-    | Some i ->
-      let start = i + String.length prefix in
-      let stop = String.index_from body start '"' in
-      go stop (String.sub body start (stop - start) :: acc)
-  in
-  go 0 []
-
 (* the dev boot's accounts (seed/demo.ml) *)
 let sign_in ?(endpoint = "web") ?(next = "") ?(password = "open-sesame") who =
   let page = if next = "" then "/login" else "/login?next=" ^ next in

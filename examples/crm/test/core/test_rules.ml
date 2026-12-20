@@ -2,7 +2,7 @@
    a bulk action and an export, so one answer is the only answer: the URL grammar of a view (view.ml), the
    note formatting (mdlite.ml), the regions (region.ml), the dates (stamp.ml), the pipeline (deal.ml). *)
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
+open Fennec_testing
 
 let den ?(region = "North Rim") ?(size = Den.Burrow) ?(tags = []) ?(owner = "u-rumi") ?(handle = "rumi") ?(updated = 0.) name : Den.t =
   { id = "d-" ^ name; name; region; size; tags; phone = ""; owner; owner_handle = handle; batch = ""; created_at = 0.;

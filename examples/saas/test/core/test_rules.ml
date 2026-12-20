@@ -1,7 +1,7 @@
 (* The pure rules the browser and the server both run (collections/ ships to the browser, so they are
    tested here rather than inline). *)
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
+open Fennec_testing
 
 let pack plan : Pack.t = { id = "p"; name = "Sandstone"; plan; created_at = 0.; digest_at = 0. }
 

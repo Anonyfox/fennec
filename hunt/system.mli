@@ -21,6 +21,10 @@
     The string payload describes what was being waited on. *)
 exception Timeout of string
 
+(** [contains], [count_of] (the mails in a mailbox dump), [index_of], [all_after], [url_encode] — the
+    same helpers in every caliber ({!Fennec_hunt_text}). *)
+include module type of Fennec_hunt_text
+
 (** {2 Authoring a scenario}
 
     Write scenarios with the [let%system] ppx — no entry point, no env wiring:

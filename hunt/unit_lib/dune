@@ -14,4 +14,5 @@
   (names fennec_runnable_stubs))
  (js_of_ocaml
   (javascript_files fennec_runnable_stubs.js))
- (modules fennec_hunt_unit))
+ (wrapped false)
+ (modules fennec_hunt_unit fennec_hunt_text))

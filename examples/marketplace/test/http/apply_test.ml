@@ -31,10 +31,10 @@ let%http "a seeker applies with a CV; only the den's employer reads it" =
   check "the den's employer sees the application and downloads the CV" (fun () ->
       Board.sign_in "oasis";
       get "/dashboard" ~expect:[ status 200 ];
-      let manage = List.find (fun p -> get ("/listings/" ^ p) ~expect:[ status 200 ]; Board.index_of (response_body ()) ("/job/" ^ !den) <> None)
-          (Board.all_after (response_body ()) {|href="/listings/|}) in
+      let manage = List.find (fun p -> get ("/listings/" ^ p) ~expect:[ status 200 ]; index_of (response_body ()) ("/job/" ^ !den) <> None)
+          (all_after (response_body ()) {|href="/listings/|}) in
       get ("/listings/" ^ manage) ~expect:[ status 200; body_contains {|data-apps="1"|}; body_contains "cv.pdf"; body_contains "Six seasons" ];
-      cv := List.hd (Board.all_after (response_body ()) {|href="/cv/|});
+      cv := List.hd (all_after (response_body ()) {|href="/cv/|});
       get ("/cv/" ^ !cv)
         ~expect:[ status 200; body_is Board.pdf; content_type "application/pdf"; header_contains "content-disposition" {|attachment; filename="cv.pdf"|};
                   header_contains "cache-control" "no-store" ]);

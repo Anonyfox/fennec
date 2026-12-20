@@ -37,7 +37,7 @@ let make ~(section : string) ~(handle : string) ~(role : Staff.role option) () =
   </header>
 
 let%test "a manager sees Import, a rep doesn't; the section you're in is lit" =
-  let has h s = Fennec_hunt_unit.str_contains h s in
+  let has h s = Fennec_hunt_unit.contains h s in
   let m = Fur.to_html_of (make ~section:"/dens" ~handle:"mara" ~role:(Some Manager)) in
   let r = Fur.to_html_of (make ~section:"/" ~handle:"rumi" ~role:(Some Rep)) in
   has m {|href="/import"|} && (not (has r {|href="/import"|})) && has m {|class="on" href="/dens"|} && lit ~section:"/dens/7" "/dens" && (not (lit ~section:"/dens" "/")) && not (lit ~section:"/dealsx" "/deals") && has r {|data-role="rep"|}

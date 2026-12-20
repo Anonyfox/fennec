@@ -130,7 +130,7 @@ let%test "system" = suite_of_string "system" = Ok System
 let%test "all" = suite_of_string "all" = Ok All
 let%test "case-insensitive" = suite_of_string "HTTP" = Ok Http
 let%test "unknown -> error naming the valid set" =
-  match suite_of_string "bogus" with Error m -> Fennec_hunt_unit.str_contains m "unit, http, browser, system, docs, all" | Ok _ -> false
+  match suite_of_string "bogus" with Error m -> Fennec_hunt_unit.contains m "unit, http, browser, system, docs, all" | Ok _ -> false
 let%test "round-trips" =
   List.for_all (fun s -> suite_of_string (suite_to_string s) = Ok s) [ Unit; Http; Browser; System; Docs; All ]
 

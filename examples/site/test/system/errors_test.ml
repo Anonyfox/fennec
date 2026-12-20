@@ -10,7 +10,6 @@
         supervisor must still notice the green build and print "resolved". *)
 
 module S = Fennec_hunt.System
-let contains = Fennec_hunt.Unit.str_contains
 
 let replace s ~old ~by =
   let n = String.length old and b = Buffer.create (String.length s) in
@@ -32,11 +31,11 @@ let%system "error panel counts correctly + carries a message, and a revert-to-id
   S.with_edit sb layout (fun s -> replace s ~old:"    ] />" ~by:"     />") (fun () ->
       S.wait_output dev ~timeout:30.0 "build failed";
       S.check "wrong error count (a multi-location syntax error must read as 1)"
-        (contains (S.output dev) "build failed · 1 error");
+        (S.contains (S.output dev) "build failed · 1 error");
       S.check "no error message shown for the syntax error"
-        (contains (S.output dev) "Syntax error"));
+        (S.contains (S.output dev) "Syntax error"));
 
   (* the supervisor must notice the green build (after a revert dune rebuilds without bumping the
      artifact mtime) and clear the stuck panel *)
   S.wait_output dev ~timeout:30.0 "resolved";
-  S.check "the revert-to-identical fix cleared the panel" (contains (S.output dev) "resolved")
+  S.check "the revert-to-identical fix cleared the panel" (S.contains (S.output dev) "resolved")

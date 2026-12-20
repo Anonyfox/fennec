@@ -108,7 +108,7 @@ let%test "static-only table takes the zero-alloc fast path" = (build [ { meth = 
 let%test "conflicts: clean run has none" = conflicts routes_ = []
 let%test "conflicts: duplicate method+path reported" =
   match conflicts [ { meth = H.GET; path = "/x"; handler = Fun.id }; { meth = H.GET; path = "/x"; handler = Fun.id } ] with
-  | [ msg ] -> Fennec_hunt_unit.str_contains msg "/x"
+  | [ msg ] -> Fennec_hunt_unit.contains msg "/x"
   | _ -> false
 let%test "conflicts: same path different methods is NOT a conflict" =
   conflicts [ { meth = H.GET; path = "/x"; handler = Fun.id }; { meth = H.POST; path = "/x"; handler = Fun.id } ] = []

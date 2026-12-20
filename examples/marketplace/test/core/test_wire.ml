@@ -2,7 +2,7 @@
    must BE the wire names the codecs store — that is what lets a form model reuse the collection's enums
    and Form.read coerce a submitted value with no mapping table. *)
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
+open Fennec_testing
 let wire codec v = Sift.encode_json codec v
 
 let () =

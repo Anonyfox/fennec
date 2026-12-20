@@ -30,7 +30,7 @@ let%test_unit "site_card: Data.model — the typed fields decode from the server
   Fur.Data.put_seed "/api/site-info"
     (Sift.encode_json Site_info.codec { Site_info.name = "Fennec"; tagline = "OCaml, end to end."; stars = 1280 });
   let html = Fur.to_html (make () ()) in
-  let has h = Fennec_hunt_unit.str_contains html h in
+  let has h = Fennec_hunt_unit.contains html h in
   check "typed name from the seed" (has ">Fennec<");
   check "typed tagline from the seed" (has "OCaml, end to end.");
   check "typed int field rendered" (has "1280");

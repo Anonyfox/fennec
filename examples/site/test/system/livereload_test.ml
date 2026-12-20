@@ -10,7 +10,6 @@
      5. REVERT PROPAGATION: undoing the edit (while dev is alive) leaves no stale _build. *)
 
 module S = Fennec_hunt.System
-let contains = Fennec_hunt.Unit.str_contains
 
 let replace s ~old ~by =
   let n = String.length old and b = Buffer.create (String.length s) in
@@ -29,9 +28,9 @@ let mark = "LIVERELOAD_MARK_XYZ"
 
 (* resilient probes: a request during a server restart raises Connection_refused — swallow it and
    report "not yet", so [wait_until] keeps polling instead of failing on a transient window *)
-let body_has port path needle = try contains (S.request port path).S.body needle with _ -> false
+let body_has port path needle = try S.contains (S.request port path).S.body needle with _ -> false
 let cache_no_cache port path =
-  try match S.header (S.request port path) "cache-control" with Some v -> contains (String.lowercase_ascii v) "no-cache" | None -> false
+  try match S.header (S.request port path) "cache-control" with Some v -> S.contains (String.lowercase_ascii v) "no-cache" | None -> false
   with _ -> false
 
 let%system "single instance, startup freshness, no-cache, edit+revert propagation" = fun sb ->
@@ -47,7 +46,7 @@ let%system "single instance, startup freshness, no-cache, edit+revert propagatio
   S.wait_until ~timeout:30.0 (fun () -> body_has page page_path disk);
 
   (* 2) startup freshness — served content matches the on-disk source (clean checkout) *)
-  S.check "test precondition: source is at a clean checkout" (contains (S.read sb src) disk);
+  S.check "test precondition: source is at a clean checkout" (S.contains (S.read sb src) disk);
   S.check "server serves the current on-disk source on startup" (body_has page page_path disk);
 
   (* 3) dev cache headers must be no-cache *)

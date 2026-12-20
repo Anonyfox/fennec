@@ -124,19 +124,19 @@ let create ~cwd ~cut ~name : (string list, string) result =
 let%test "library name" = library_name "http" = "http_suites"
 let%test "suite file" = suite_file "checkout" = "checkout_test.ml"
 let%test "run template per cut" =
-  Fennec_hunt_unit.str_contains (run_template "http") "Http.run"
-  && Fennec_hunt_unit.str_contains (run_template "system") "System.run"
-  && Fennec_hunt_unit.str_contains (run_template "browser") "main_cli"
+  Fennec_hunt_unit.contains (run_template "http") "Http.run"
+  && Fennec_hunt_unit.contains (run_template "system") "System.run"
+  && Fennec_hunt_unit.contains (run_template "browser") "main_cli"
 let%test "dune template names the library + run exe" =
   let d = dune_template "system" in
-  Fennec_hunt_unit.str_contains d "(name system_suites)" && Fennec_hunt_unit.str_contains d "(name run)"
-  && Fennec_hunt_unit.str_contains d "-linkall"
+  Fennec_hunt_unit.contains d "(name system_suites)" && Fennec_hunt_unit.contains d "(name run)"
+  && Fennec_hunt_unit.contains d "-linkall"
 let%test "starter uses the right ppx + the given name" =
-  Fennec_hunt_unit.str_contains (starter_template "http" "checkout") "let%http \"checkout\""
-  && Fennec_hunt_unit.str_contains (starter_template "system" "boots") "let%system \"boots\""
+  Fennec_hunt_unit.contains (starter_template "http" "checkout") "let%http \"checkout\""
+  && Fennec_hunt_unit.contains (starter_template "system" "boots") "let%system \"boots\""
 let%test "validate: good" = validate ~cut:"http" ~name:"checkout" = Ok ()
 let%test "validate: unknown cut names the set" =
-  match validate ~cut:"bogus" ~name:"x" with Error m -> Fennec_hunt_unit.str_contains m "http, browser, system" | Ok () -> false
+  match validate ~cut:"bogus" ~name:"x" with Error m -> Fennec_hunt_unit.contains m "http, browser, system" | Ok () -> false
 let%test "validate: empty name rejected" = (match validate ~cut:"http" ~name:"" with Error _ -> true | Ok () -> false)
 let%test "validate: bad chars rejected" = (match validate ~cut:"http" ~name:"Check-Out" with Error _ -> true | Ok () -> false)
 let%test "files: three of them, suite last" =

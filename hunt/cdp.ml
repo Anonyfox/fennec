@@ -12,11 +12,7 @@ exception Protocol_error of string
 
 let failf fmt = Printf.ksprintf (fun s -> raise (Protocol_error s)) fmt
 
-(* substring test, stdlib only — also used by callers for assertions *)
-let contains hay needle =
-  let nh = String.length hay and nn = String.length needle in
-  let rec go i = i + nn <= nh && (String.sub hay i nn = needle || go (i + 1)) in
-  nn = 0 || go 0
+let contains = Fennec_hunt_text.contains
 
 (* ----------------------------------------------------------------- WebSocket frames *)
 type ws = { sink : Eio.Flow.sink_ty Eio.Resource.t; r : Eio.Buf_read.t }

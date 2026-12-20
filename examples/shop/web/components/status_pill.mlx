@@ -13,4 +13,4 @@ let make ~(status : Order.status) () =
 
 let%test "a pill names the status and carries its class" =
   let html = Fur.to_html (make ~status:Shipped () ()) in
-  Fennec_hunt_unit.str_contains html "pill-shipped" && Fennec_hunt_unit.str_contains html "Shipped"
+  Fennec_hunt_unit.contains html "pill-shipped" && Fennec_hunt_unit.contains html "Shipped"

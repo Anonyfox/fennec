@@ -13,7 +13,7 @@ let%http "a guest gets the ways in, and is sent to sign in for everything else" 
       List.iter (fun p -> Pb.get p ~expect:[ status 200 ]) [ "/login"; "/signup"; "/invite/not-a-token" ]);
   check "every private page sends a guest to sign in — remembering where they were headed" (fun () ->
       List.iter
-        (fun p -> Pb.get p ~expect:[ status 302; header_is "location" ("/login?next=" ^ Pb.enc p) ])
+        (fun p -> Pb.get p ~expect:[ status 302; header_is "location" ("/login?next=" ^ url_encode p) ])
         [ "/"; "/new"; "/me"; "/p/anything"; "/p/anything/members"; "/p/anything/settings" ]);
   check "the marketing face is public and indexable; the app is not" (fun () ->
       Pb.get ~endpoint:"web" "/" ~expect:[ status 200; body_contains "Packboard" ];
@@ -59,9 +59,7 @@ let%http "another pack's member reaches nothing of this one" =
       List.iter (fun p -> Pb.get p ~expect:[ status 404 ]) (pack_pages pack @ alpha_pages pack @ [ "/p/" ^ pack ^ "/b/anything"; "/p/" ^ pack ^ "/welcome" ]);
       Pb.get "/p/no-such-pack" ~expect:[ status 404; body_contains "Nothing here" ];
       (* the row actions too, token and all *)
-      Pb.get "/me" ~expect:[ status 200 ];
-      let token = csrf_token () in
-      Pb.post ("/p/" ^ pack ^ "/members/anyone/remove") ~form:[ ("_csrf_token", token) ] ~expect:[ status 404 ];
+      Pb.submit "/me" ~action:("/p/" ^ pack ^ "/members/anyone/remove") [] ~expect:[ status 404 ];
       (* and their own front door is their own pack *)
       let mine = Pb.my_pack () in
       if mine = pack then failwith "vex was sent into Sandstone Crew")

@@ -1,15 +1,13 @@
-(* Substring search — allocation-free (no per-position String.sub). Naive O(n·m), which is
-   the right trade-off for the small strings test assertions deal with: no setup cost, no
-   allocation, predictable. *)
-let contains hay needle =
-  let lh = String.length hay and ln = String.length needle in
-  if ln = 0 then true
-  else if ln > lh then false
-  else begin
-    let rec matches_at i j = j = ln || (hay.[i + j] = needle.[j] && matches_at i (j + 1)) in
-    let rec scan i = i + ln <= lh && (matches_at i 0 || scan (i + 1)) in
-    scan 0
-  end
+(* hunt's own use of the text helpers every caliber exposes (Fennec_hunt_text, in fennec-hunt.unit —
+   which can't carry inline tests itself, the ppx depends on it): one implementation, tested here. *)
+include Fennec_hunt_text
+
+(* a suite file whose tests never registered: its module was not linked into the runner *)
+let unlinked file =
+  Printf.sprintf
+    "%s registered no tests — it isn't linked into the runner. A cut's dune keeps its suites in a library with \
+     (library_flags (-linkall)) beside the one-line run executable (`fennec test new <cut> <name>` writes it)."
+    file
 
 (* ──── contains ──── *)
 let%test "contains: empty needle"      = contains "anything" ""
@@ -20,3 +18,13 @@ let%test "contains: no match"          = not (contains "hello" "xyz")
 let%test "contains: at end"            = contains "foobar" "bar"
 let%test "contains: needle longer"     = not (contains "ab" "abc")
 let%test "contains: both empty"        = contains "" ""
+
+(* ──── count_of / index_of / all_after / url_encode ──── *)
+let%test "count_of: non-overlapping" = count_of "aaaa" "aa" = 2
+let%test "count_of: none, empty needle" = count_of "abc" "x" = 0 && count_of "abc" "" = 0
+let%test "index_of: from" = index_of "a.b.c" "." = Some 1 && index_of ~from:2 "a.b.c" "." = Some 3
+let%test "index_of: past the end" = index_of ~from:9 "abc" "c" = None
+let%test "all_after: every value, in order" =
+  all_after {|<a href="/x">x</a><a href="/y">y</a>|} {|href="|} = [ "/x"; "/y" ]
+let%test "all_after: an unterminated value is dropped" = all_after {|id="a" id="b|} {|id="|} = [ "a" ]
+let%test "url_encode: a path as one value" = url_encode "/dens/7 a" = "%2Fdens%2F7%20a"

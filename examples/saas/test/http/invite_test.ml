@@ -42,7 +42,7 @@ let%http "someone with an account signs in and comes straight back" =
       let pack = Pb.crew () in
       state !token "sign-in";
       let back = "/invite/" ^ !token in
-      Pb.get back ~expect:[ body_contains ("/login?next=" ^ Pb.enc back) ];
+      Pb.get back ~expect:[ body_contains ("/login?next=" ^ url_encode back) ];
       Pb.sign_in ~next:back "vex";
       if header "location" <> back then failwith ("sign-in went to " ^ header "location");
       state !token "join";

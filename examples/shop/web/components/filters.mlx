@@ -34,6 +34,6 @@ let make ~(q : string) ~(cat : string) ~(max : string) ~(in_stock : bool) () =
 
 let%test "the filter form echoes the URL's state back" =
   let html = Fur.to_html (make ~q:"stove" ~cat:"fire" ~max:"75" ~in_stock:true () ()) in
-  let has = Fennec_hunt_unit.str_contains html in
+  let has = Fennec_hunt_unit.contains html in
   has {|value="stove"|} && has {|<option value="fire" selected="selected"|} && has {|<option value="75" selected="selected"|}
   && has {|checked="checked"|}

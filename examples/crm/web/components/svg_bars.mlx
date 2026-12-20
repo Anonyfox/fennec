@@ -43,6 +43,6 @@ let%test "bars scale to the largest, keep a sliver for a small value, and are re
          ~bars:[ { label = "Offer"; value = 100; caption = "100"; tone = "" }; { label = "Won"; value = 1; caption = "1"; tone = "won" };
                  { label = "Lost"; value = 0; caption = "0"; tone = "lost" } ])
   in
-  let has s = Fennec_hunt_unit.str_contains h s in
+  let has s = Fennec_hunt_unit.contains h s in
   has {|viewBox="0 0 520 88"|} && has {|width="330"|} && has {|width="3"|} && has {|width="0"|} && has "<title" && has {|aria-label="Pipeline"|}
   && has ">Offer: 100</title>" && has ">Lost: 0</title>"

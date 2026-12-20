@@ -1,23 +1,12 @@
 (* A pack's whole life on the embedded engine (burrow — what `fennec dev` and a single-box deploy run),
    with TIME AS AN ARGUMENT for the digest: the cron job is driven through Schedule.run_due at a chosen
-   Monday morning. [PB_TEST_URL=:memory:] runs the same story in memory. *)
-
-let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "pb-packs-%d" (Unix.getpid ()))
-let () = Unix.putenv "MONGO_URL" (Option.value (Sys.getenv_opt "PB_TEST_URL") ~default:("burrow://" ^ dir))
-let () = Unix.putenv "FENNEC_ACCOUNTS_SECRET" "packboard-core-test-secret-0123456789"
+   Monday morning. [FENNEC_TEST_DB=:memory:] runs the same story in memory. *)
 
 module Pulse = Fennec_pulse_app
 module Accounts = Fennec.Accounts
 module Mail = Fennec.Mail
 
-let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
-let raises f = match f () with _ -> None | exception e -> Some e
-let hidden f = raises f = Some Fur.Missing
-
-let contains hay needle =
-  let n = String.length needle and h = String.length hay in
-  let rec go i = i + n <= h && (String.sub hay i n = needle || go (i + 1)) in
-  go 0
+open Fennec_testing
 
 let day = 86_400.
 
@@ -28,15 +17,9 @@ let next_monday_7 t =
   go 2
 
 let () =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  Mirage_crypto_rng_unix.use_default ();
-  Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
+  run @@ fun () ->
   Accounts.start () (* the declared setup: workflows/access.ml *);
   Accounts.boot ();
-  let transport, sent = Mail.capture () in
-  Mail.set_transport transport;
-  let mails_to who = List.filter (fun (m : Mail.t) -> List.exists (fun a -> Mail.Address.email a = who) m.to_) (sent ()) in
   let acc = Accounts.current () in
   let person name =
     match Accounts.create_user acc ~username:name ~email:(name ^ "@dens.example") ~password:"open-sesame" () with
@@ -103,23 +86,23 @@ let () =
   let a_invite = List.find (fun (i : Accounts.Org.invite) -> i.email = "a@dens.example") (Team.pending pack.id) in
   Team.revoke (sable, pack.id, a_invite.id);
   check "revoking frees the seat" (Result.is_ok (Result.map ignore (Ok (Team.invite (sable, pack.id, "c@dens.example", Scout)))));
-  check "another pack's alpha can't revoke here" (hidden (fun () -> Team.revoke (vex, pack.id, a_invite.id)));
+  check "another pack's alpha can't revoke here" (missing (fun () -> Team.revoke (vex, pack.id, a_invite.id)));
 
   print_endline "tenancy — another pack's member reaches nothing";
   let dig = List.hd columns and done_ = List.nth columns 2 in
   let c1, _ = Cards.add_card (sable, dig.id, "Dig the vent") in
-  check "vex can't add a card to our column" (hidden (fun () -> Cards.add_card (vex, dig.id, "sneaky")));
+  check "vex can't add a card to our column" (missing (fun () -> Cards.add_card (vex, dig.id, "sneaky")));
   check "…nor move, edit or remove our card"
-    (hidden (fun () -> Cards.move_card (vex, c1.id, done_.id, ""))
-     && hidden (fun () -> Cards.edit_card (vex, c1.id, "x", "", "", ""))
-     && hidden (fun () -> Cards.remove_card (vex, c1.id)));
+    (missing (fun () -> Cards.move_card (vex, c1.id, done_.id, ""))
+     && missing (fun () -> Cards.edit_card (vex, c1.id, "x", "", "", ""))
+     && missing (fun () -> Cards.remove_card (vex, c1.id)));
   let ridge = List.hd (Column.where Column.([%q board = other_board.id])) in
-  check "our card can't be moved onto their board, even by our own alpha" (hidden (fun () -> Cards.move_card (sable, c1.id, ridge.id, "")));
+  check "our card can't be moved onto their board, even by our own alpha" (missing (fun () -> Cards.move_card (sable, c1.id, ridge.id, "")));
   check "vex can't open a board, add a column or rename us"
-    (hidden (fun () -> Boards.open_board (vex, pack.id, "x")) && hidden (fun () -> Boards.add_column (vex, board.id, "x"))
-     && hidden (fun () -> Packs.rename (vex, pack.id, "Ours now")));
-  check "…nor touch our members" (hidden (fun () -> Team.set_role (vex, pack.id, rumi, Scout)) && hidden (fun () -> Team.remove (vex, pack.id, rumi)));
-  check "…nor delete us" (hidden (fun () -> Packs.delete (vex, pack.id, "Sandstone Crew")));
+    (missing (fun () -> Boards.open_board (vex, pack.id, "x")) && missing (fun () -> Boards.add_column (vex, board.id, "x"))
+     && missing (fun () -> Packs.rename (vex, pack.id, "Ours now")));
+  check "…nor touch our members" (missing (fun () -> Team.set_role (vex, pack.id, rumi, Scout)) && missing (fun () -> Team.remove (vex, pack.id, rumi)));
+  check "…nor delete us" (missing (fun () -> Packs.delete (vex, pack.id, "Sandstone Crew")));
   check "a scout looks but doesn't build" (raises (fun () -> Cards.add_card (kit, dig.id, "x")) = Some (Fur.Forbidden (Scoped.denial Access.build)));
 
   print_endline "cards";
@@ -174,7 +157,7 @@ let () =
   let _ = Team.remove (sable, pack.id, kit) in
   check "a removed member is out everywhere" (Scoped.role ~uid:kit pack.id = None && Team.mate pack.id kit = None);
   check "…and their cards lose them" ((Cards.get c2.id).assignee = "");
-  check "a removed member reaches nothing" (hidden (fun () -> Cards.add_card (kit, dig.id, "still here?")));
+  check "a removed member reaches nothing" (missing (fun () -> Cards.add_card (kit, dig.id, "still here?")));
 
   print_endline "the plan";
   let _ = Packs.request_upgrade (sable, pack.id) in

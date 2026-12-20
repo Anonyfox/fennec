@@ -379,7 +379,7 @@ let make ~name () =
   </section>
 
 let%test "welcome greets by name" =
-  Fennec_hunt_unit.str_contains (Fur.to_html_of (make ~name:"world")) "Hello, world"
+  Fennec_hunt_unit.contains (Fur.to_html_of (make ~name:"world")) "Hello, world"
 |tmpl}
 
 let counter_mlx =

@@ -669,21 +669,21 @@ let%test "send_file sets a File stream + answers" =
 
 let%test "send_file ~download adds an attachment Content-Disposition" =
   let c = send_file (make (req_ "/")) ~download:"report.csv" ~path:"/tmp/x.csv" () in
-  match Headers.get (resp_skeleton c).H.headers "content-disposition" with Some v -> Fennec_hunt_unit.str_contains v {|filename="report.csv"|} | None -> false
+  match Headers.get (resp_skeleton c).H.headers "content-disposition" with Some v -> Fennec_hunt_unit.contains v {|filename="report.csv"|} | None -> false
 
 let%test "download answers with the body + attachment header + MIME content-type" =
   let r = Option.get (resp (download (make (req_ "/")) ~filename:"export.csv" "a,b\n1,2\n")) in
-  r.H.body = "a,b\n1,2\n" && (match Headers.get r.H.headers "content-type" with Some ct -> Fennec_hunt_unit.str_contains ct "text/csv" | None -> false) && (match Headers.get r.H.headers "content-disposition" with Some v -> Fennec_hunt_unit.str_contains v {|filename="export.csv"|} | None -> false)
+  r.H.body = "a,b\n1,2\n" && (match Headers.get r.H.headers "content-type" with Some ct -> Fennec_hunt_unit.contains ct "text/csv" | None -> false) && (match Headers.get r.H.headers "content-disposition" with Some v -> Fennec_hunt_unit.contains v {|filename="export.csv"|} | None -> false)
 
 let%test "download sanitizes a quote in the filename (no header injection) + unicode filename*" =
   let r = Option.get (resp (download (make (req_ "/")) ~filename:"a\"b.txt" "x")) in
   match Headers.get r.H.headers "content-disposition" with
-  | Some v -> (not (Fennec_hunt_unit.str_contains v "\"a\"b.txt\"")) && Fennec_hunt_unit.str_contains v "filename*=UTF-8''"
+  | Some v -> (not (Fennec_hunt_unit.contains v "\"a\"b.txt\"")) && Fennec_hunt_unit.contains v "filename*=UTF-8''"
   | None -> false
 
 let%test "download strips a path to its basename" =
   let r = Option.get (resp (download (make (req_ "/")) ~filename:"/etc/passwd" "x")) in
-  match Headers.get r.H.headers "content-disposition" with Some v -> Fennec_hunt_unit.str_contains v {|filename="passwd"|} && not (Fennec_hunt_unit.str_contains v "/etc/") | None -> false
+  match Headers.get r.H.headers "content-disposition" with Some v -> Fennec_hunt_unit.contains v {|filename="passwd"|} && not (Fennec_hunt_unit.contains v "/etc/") | None -> false
 
 let%test_unit "send_chunked content-type" =
   let c = send_chunked (make (req_ "/")) ~content_type:"text/event-stream" (fun emit -> emit "a"; emit "b") in

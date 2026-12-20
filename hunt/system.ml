@@ -8,6 +8,8 @@
 
 exception Timeout of string
 
+include Fennec_hunt_text
+
 (* the internal re-exec sentinel: [main] intercepts argv [_; sentinel; prog; args…] *)
 let sentinel = "__fennec_hunt_exec__"
 
@@ -375,6 +377,9 @@ let run () =
                                              skipped_manual (if skipped_manual = 1 then "" else "s"))) in
   passed := 0; failed := 0;
   match grep, chosen with
+  | _ when all = [] ->
+    Printf.printf "\n  %s\n%!" (color "31" (Fennec_hunt_util.unlinked "this system cut"));
+    1
   | Some g, [] ->
     Printf.printf "\n  %s\n%!" (color "33" (Printf.sprintf "no scenarios matched --grep %s" g));
     manual_note (); 3
@@ -385,7 +390,7 @@ let run () =
     if !failed > 0 then (
       Printf.printf "  %s\n%!" (color "31" (Printf.sprintf "%d of %d scenarios failed" !failed (!passed + !failed)));
       1)
-    else (Printf.printf "  %s\n%!" (color "32" (Printf.sprintf "%d scenarios passed" !passed)); 0)
+    else (Printf.printf "  %s\n%!" (color "32" (Printf.sprintf "%d scenario%s passed" !passed (if !passed = 1 then "" else "s"))); 0)
 
 (* Back-compat / self-test entry: register via [f] (which calls [test]) then run. Userland uses
    the generated [run.ml] + [let%system] instead, with no [main] at all. *)

@@ -37,4 +37,4 @@ let make () =
 
 let%test "the join form asks for a handle and a password" =
   let html = Fur.to_html_of make in
-  Fennec_hunt_unit.str_contains html {|placeholder="handle"|} && Fennec_hunt_unit.str_contains html {|type="password"|}
+  Fennec_hunt_unit.contains html {|placeholder="handle"|} && Fennec_hunt_unit.contains html {|type="password"|}

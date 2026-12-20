@@ -5,8 +5,6 @@
 
 module S = Fennec_hunt.System
 
-let contains = Fennec_hunt.Unit.str_contains
-
 let%system "boot → mint → shorten → redirect → stats: one full round-trip on the dev server" = fun sb ->
   let dev = S.dev sb in
   (* generous: the FIRST `fennec dev` here cold-builds the app under the isolated fastdev profile
@@ -22,7 +20,7 @@ let%system "boot → mint → shorten → redirect → stats: one full round-tri
       ~headers:[ ("authorization", "Bearer trl_root_dev"); ("content-type", "application/json") ]
       ~body:{|{"name":"system-suite"}|}
   in
-  S.check "mint answers 201 with a trl_ key" (mint.S.status = 201 && contains mint.S.body "trl_");
+  S.check "mint answers 201 with a trl_ key" (mint.S.status = 201 && S.contains mint.S.body "trl_");
   let key = Option.value (S.json_field mint "key") ~default:"" in
   S.check "the minted key has the documented shape" (String.length key = 44 && String.sub key 0 4 = "trl_");
 
@@ -41,8 +39,8 @@ let%system "boot → mint → shorten → redirect → stats: one full round-tri
 
   (* the click rides the outbox (1s ticks) — wait on the CONDITION, bounded *)
   S.wait_until ~timeout:10.0 (fun () ->
-      contains (S.request 4000 "/v1/trails/sys-round" ~headers:[ auth ]).S.body {|"clicks":1|});
+      S.contains (S.request 4000 "/v1/trails/sys-round" ~headers:[ auth ]).S.body {|"clicks":1|});
   S.check "the click landed in the stats (async, via the outbox)" true;
 
   (* and the self-description names the whole surface *)
-  S.check "GET /v1 documents the service" (contains (S.request 4000 "/v1").S.body "/v1/trails")
+  S.check "GET /v1 documents the service" (S.contains (S.request 4000 "/v1").S.body "/v1/trails")

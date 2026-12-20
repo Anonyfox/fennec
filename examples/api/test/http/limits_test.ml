@@ -24,7 +24,7 @@ let%http "write and redirect bursts hit the bucket: 429 + Retry-After, in the en
         if response_status () = 429 then begin
           saw_429 := true;
           if header_opt "retry-after" = None then failwith "429 without Retry-After";
-          if not (Fennec_hunt.Unit.str_contains (response_body ()) {|"status":429|}) then
+          if not (Fennec_hunt.Unit.contains (response_body ()) {|"status":429|}) then
             failwith ("429 not in the envelope: " ^ response_body ())
         end
       done;

@@ -6,8 +6,6 @@
 
 module S = Fennec_hunt.System
 
-let contains = Fennec_hunt_unit.str_contains
-
 (* dev port model: gateway 4000, then the one endpoint, book, on 4001 (the mailbox lives there) *)
 let book = 4001
 
@@ -17,33 +15,28 @@ let next_7am t =
   let today = Float.of_int (Float.to_int (t /. day)) *. day +. (7. *. 3600.) in
   if today > t then today else today +. day
 
-let count_of s sub =
-  let n = String.length sub and m = String.length s in
-  let rec go i acc = if i + n > m then acc else if String.sub s i n = sub then go (i + n) (acc + 1) else go (i + 1) acc in
-  if n = 0 then 0 else go 0 0
-
 let mailbox () = (S.request book "/_fennec/mailbox/messages.json").S.body
-let nudge_mails () = count_of (mailbox ()) "gone quiet\""
+let nudge_mails () = S.count_of (mailbox ()) "gone quiet\""
 let run_due sb at = ignore (S.console sb (Printf.sprintf "Fennec_pulse_app.Schedule.run_due ~now:%.1f" at))
 let outbox_empty sb =
-  contains (S.console sb {|let module D = Fennec_mongo_dynamic.Dynamic in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}) "= 0"
+  S.contains (S.console sb {|let module D = Fennec_mongo_dynamic.Dynamic in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}) "= 0"
 let nudge_lines sb = S.console sb {|List.length (Entry.where Entry.([%q kind = Nudge]))|}
 
 let%system "the morning nudge: one mail per owner with quiet deals, and never twice for the same silence" = fun sb ->
   let dev = S.dev sb in
   S.wait_ready dev ~port:book ~timeout:180.0 ();
-  S.wait_until ~timeout:30.0 (fun () -> contains (S.console sb "Den.count []") "= 36");
+  S.wait_until ~timeout:30.0 (fun () -> S.contains (S.console sb "Den.count []") "= 36");
   let morning = next_7am (Unix.gettimeofday ()) in
 
   run_due sb morning;
   S.wait_until ~timeout:15.0 (fun () -> outbox_empty sb && nudge_mails () > 0);
   let box = mailbox () in
-  S.check "the four quiet deals are each in a mail, once" (count_of box "quiet 1" + count_of box "quiet 2" = 4);
-  S.check "a mail links its deals' dens" (contains box "/dens/");
-  S.check "each nudged deal says so on its den's timeline" (contains (nudge_lines sb) "= 4");
+  S.check "the four quiet deals are each in a mail, once" (S.count_of box "quiet 1" + S.count_of box "quiet 2" = 4);
+  S.check "a mail links its deals' dens" (S.contains box "/dens/");
+  S.check "each nudged deal says so on its den's timeline" (S.contains (nudge_lines sb) "= 4");
 
   (* the next morning: the same deals are still quiet, but they were nudged — nothing new *)
   let sent = nudge_mails () in
   run_due sb (morning +. 86_400.);
   S.wait_until ~timeout:15.0 (fun () -> outbox_empty sb);
-  S.check "the same silence is never nudged twice" (nudge_mails () = sent && contains (nudge_lines sb) "= 4")
+  S.check "the same silence is never nudged twice" (nudge_mails () = sent && S.contains (nudge_lines sb) "= 4")

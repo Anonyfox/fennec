@@ -22,4 +22,4 @@ let%test "sign-in keeps where the visitor was headed" =
   Fur.Router.activate r;
   Fur.Router.set_path r "/login?next=%2Fdens%2F7";
   let html = Fur.to_html_of make in
-  Fennec_hunt_unit.str_contains html {|name="next"|} && Fennec_hunt_unit.str_contains html {|value="/dens/7"|}
+  Fennec_hunt_unit.contains html {|name="next"|} && Fennec_hunt_unit.contains html {|value="/dens/7"|}

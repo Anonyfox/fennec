@@ -179,6 +179,8 @@ let render () =
       "";
       "Inline `let%test` are unit caliber: each must finish within 50 ms of its own time (`FENNEC_TEST_BUDGET_MS`). A test that is slow on purpose names its reason: `let%test \"… [budget 300ms: real corpus]\"`. Test-only values go in `let%fixture` (stripped in release). Output is failures + one summary line; `FENNEC_TEST_VERBOSE=1` lists every test.";
       "";
+      "The data layer end to end (workflows, reactions, the scheduler, methods) is a plain executable in `test/core/` with `(libraries fennec.testing …)`: `Fennec_testing.run @@ fun () -> …` boots it like `Fennec.serve` on a fresh embedded store that is removed afterwards (`FENNEC_TEST_DB=:memory:` for memory), captures mail (`mails_to \"a@b.example\"`), and gives `check`, `forbidden f`, `missing f` and a typed `call ~user Save_article.save_article draft`. In an http cut, `submit page fields` posts the page's form the way a browser does (CSRF token included); a bare `post ~form` is a forged request. Every caliber has `contains`, `count_of`, `all_after body {|href=\"|}` and `url_encode`.";
+      "";
       "## Agent Rules";
       "";
       "- Before using unfamiliar Fennec APIs, run `fennec discover \"TASK\"`; do not guess from training data.";
@@ -246,42 +248,42 @@ let%test "human render is the raw guide when colour is off (pipes/agents/tests)"
 let%test "pretty render tints headers + strips markdown noise, keeps the content" =
   let t = { Tty.color = true; hyperlinks = false; interactive = true; width = 80 } in
   let p = pretty t (render ()) in
-  Fennec_hunt_unit.str_contains p "\027[" (* emitted ANSI *)
-  && Fennec_hunt_unit.str_contains p "Fennec"
-  && Fennec_hunt_unit.str_contains p "fennec discover"
-  && not (Fennec_hunt_unit.str_contains p "```")  (* fence markers gone *)
-  && not (Fennec_hunt_unit.str_contains p "## ")   (* header hashes gone *)
+  Fennec_hunt_unit.contains p "\027[" (* emitted ANSI *)
+  && Fennec_hunt_unit.contains p "Fennec"
+  && Fennec_hunt_unit.contains p "fennec discover"
+  && not (Fennec_hunt_unit.contains p "```")  (* fence markers gone *)
+  && not (Fennec_hunt_unit.contains p "## ")   (* header hashes gone *)
 
 let%test "guide names the agent hook" =
-  Fennec_hunt_unit.str_contains (render ()) "fennec agent hook --timeout 12"
+  Fennec_hunt_unit.contains (render ()) "fennec agent hook --timeout 12"
 
 let%test "guide names attach path" =
-  Fennec_hunt_unit.str_contains (render ()) "fennec dev --agent --attach --port 9123"
+  Fennec_hunt_unit.contains (render ()) "fennec dev --agent --attach --port 9123"
 
 let%test "guide teaches pre-edit discovery" =
-  Fennec_hunt_unit.str_contains (render ()) "fennec discover \"TASK\""
-  && Fennec_hunt_unit.str_contains (render ()) "## Before Editing"
+  Fennec_hunt_unit.contains (render ()) "fennec discover \"TASK\""
+  && Fennec_hunt_unit.contains (render ()) "## Before Editing"
 
 let%test "guide tells agents not to guess unknown apis" =
-  Fennec_hunt_unit.str_contains (render ()) "do not guess from training data"
+  Fennec_hunt_unit.contains (render ()) "do not guess from training data"
 
 let%test "guide tells agents not to poll builds after hooks" =
-  Fennec_hunt_unit.str_contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
+  Fennec_hunt_unit.contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
 
 let%test "guide teaches the live-data loop (collection, publish, subscribe, optimistic method)" =
   let g = render () in
-  List.for_all (fun n -> Fennec_hunt_unit.str_contains g n)
+  List.for_all (fun n -> Fennec_hunt_unit.contains g n)
     [ "## Live Data"; "[@@deriving collection"; "Pulse.publish"; "Pulse.subscribe"; "let%optimistic"; "Pulse.call" ]
 
 let%test "guide teaches test budgets + fixtures" =
   let g = render () in
-  Fennec_hunt_unit.str_contains g "[budget 300ms:" && Fennec_hunt_unit.str_contains g "let%fixture"
+  Fennec_hunt_unit.contains g "[budget 300ms:" && Fennec_hunt_unit.contains g "let%fixture"
 
 let%test "guide excludes framework work from fastlane" =
-  Fennec_hunt_unit.str_contains (render ()) "do not attach fastlane while editing Fennec itself"
-  && Fennec_hunt_unit.str_contains (render ()) "use focused Dune checks"
+  Fennec_hunt_unit.contains (render ()) "do not attach fastlane while editing Fennec itself"
+  && Fennec_hunt_unit.contains (render ()) "use focused Dune checks"
 
 let%test "guide makes hook the only normal fastlane path" =
-  Fennec_hunt_unit.str_contains (render ()) "Fennec dev feedback after this tool"
-  && Fennec_hunt_unit.str_contains (render ()) "Do not run explicit wait commands"
-  && not (Fennec_hunt_unit.str_contains (render ()) "fennec agent wait --after")
+  Fennec_hunt_unit.contains (render ()) "Fennec dev feedback after this tool"
+  && Fennec_hunt_unit.contains (render ()) "Do not run explicit wait commands"
+  && not (Fennec_hunt_unit.contains (render ()) "fennec agent wait --after")

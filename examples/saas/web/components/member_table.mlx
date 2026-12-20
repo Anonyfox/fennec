@@ -78,7 +78,7 @@ let%test "the alpha gets the controls; a builder sees the pack and may leave; th
       { id = "2"; pack = "p"; user = "u2"; handle = "rumi"; role = Builder; joined_at = 1. } ]
   in
   let invites = [ { id = "i1"; email = "kit@dens.example"; role = Scout } ] in
-  let has h s = Fennec_hunt_unit.str_contains h s in
+  let has h s = Fennec_hunt_unit.contains h s in
   let as_alpha = Fur.to_html_of (make ~pack:"p" ~me:"u1" ~alpha:true ~mates ~invites) in
   let as_rumi = Fur.to_html_of (make ~pack:"p" ~me:"u2" ~alpha:false ~mates ~invites) in
   has as_alpha {|action="/p/p/members/u2/role"|} && has as_alpha {|action="/p/p/invites/i1/revoke"|}

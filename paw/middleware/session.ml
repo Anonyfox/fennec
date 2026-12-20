@@ -327,9 +327,9 @@ let%test_unit "Secure flag proxy-aware" =
     set_cookie_ (Conn.text (set c "user" "ada") "ok")
   in
   Fennec_hunt_unit.check "X-Forwarded-Proto=https -> Secure cookie"
-    (Fennec_hunt_unit.str_contains (cookie_for [ ("X-Forwarded-Proto", "https") ]) "Secure");
+    (Fennec_hunt_unit.contains (cookie_for [ ("X-Forwarded-Proto", "https") ]) "Secure");
   Fennec_hunt_unit.check "plain http -> cookie not Secure"
-    (not (Fennec_hunt_unit.str_contains (cookie_for []) "Secure"))
+    (not (Fennec_hunt_unit.contains (cookie_for []) "Secure"))
 
 (* ──── weak-secret guard tests ──── *)
 
@@ -367,4 +367,4 @@ let%test "store: data is in the server store" =
 let%test "plain http -> cookie not Secure" =
   let c = make ~secret:secret_ () (Conn.make (req_ "/")) in
   let sc = set_cookie_ (Conn.text (set c "user" "ada") "ok") in
-  not (Fennec_hunt_unit.str_contains sc "Secure")
+  not (Fennec_hunt_unit.contains sc "Secure")

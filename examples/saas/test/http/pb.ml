@@ -6,26 +6,17 @@ open Fennec_hunt.Http
 let get ?(endpoint = "app") ?expect path = get ~endpoint ?expect path
 let post ?(endpoint = "app") ?form ?expect path = post ~endpoint ?form ?expect path
 
-(* a path as a [next] value carries it: percent-encoded slashes *)
-let enc p = String.concat "%2F" (String.split_on_char '/' p)
-
-let index_of ?(from = 0) body key =
-  let n = String.length body and k = String.length key in
-  let rec find i = if i + k > n then None else if String.sub body i k = key then Some i else find (i + 1) in
-  find from
-
 let submit ?(endpoint = "app") ?action ?expect page fields = submit ~endpoint ?action ?expect page fields
 
 (* the dev boot's accounts (seed/demo.ml), all with the one dev password *)
 let sign_in ?(next = "") who =
-  let page = if next = "" then "/login" else "/login?next=" ^ enc next in
+  let page = if next = "" then "/login" else "/login?next=" ^ url_encode next in
   submit page ~action:"/login" (("login", who) :: ("password", "open-sesame") :: (if next = "" then [] else [ ("next", next) ]))
     ~expect:[ status 302; header_is "location" (if next = "" then "/" else next) ]
 
 (* sign out, the way the app's own button does (POST /logout with the token) *)
 let sign_out () =
-  get "/me" ~expect:[ status 200 ];
-  post "/logout" ~form:[ ("_csrf_token", csrf_token ()) ] ~expect:[ status 302; header_is "location" "/login" ]
+  submit "/me" ~action:"/logout" [] ~expect:[ status 302; header_is "location" "/login" ]
 
 (* the signed-in person's first pack, as the front door sends them there *)
 let my_pack () =

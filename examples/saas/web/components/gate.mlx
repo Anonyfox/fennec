@@ -11,7 +11,7 @@ let make ~(reason : string) ~(pack : string) ~(alpha : bool) () =
   </p>
 
 let%test "an alpha is shown the way to Pro; anyone else whom to ask" =
-  let has html s = Fennec_hunt_unit.str_contains html s in
+  let has html s = Fennec_hunt_unit.contains html s in
   let alpha = Fur.to_html_of (make ~reason:Plan.board_limit_reached ~pack:"crew" ~alpha:true) in
   let builder = Fur.to_html_of (make ~reason:Plan.board_limit_reached ~pack:"crew" ~alpha:false) in
   has alpha Plan.board_limit_reached && has alpha {|href="/p/crew/upgrade"|}
