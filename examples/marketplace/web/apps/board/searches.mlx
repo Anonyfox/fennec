@@ -3,7 +3,7 @@
 
 let view =
   let () = Head.title "Saved searches — Denhunt" in
-  let uid = Option.value (Here.user_id ()) ~default:"" in
+  let uid = Option.value (Fennec.Accounts.me ()) ~default:"" in
   let mine = Saved_search.where ~sort:Saved_search.([%sort created_at asc]) Saved_search.([%q user = uid]) in
   <main class="wrap">
     <h1 class="page-title">Saved searches</h1>
@@ -18,7 +18,7 @@ let view =
               <a href=(Finder.href (Finder.of_query x.query))>{x.label}</a>
               <span class="fine">{if x.last_sent = 0. then "no email yet" else "last emailed " ^ Here.day x.last_sent}</span>
               <form method="post" action={"/searches/" ^ x.id ^ "/delete"}>
-                {Here.csrf ()}
+                {Fur.csrf_field ()}
                 <button class="link" type="submit">Forget</button>
               </form>
             </li>)}

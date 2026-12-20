@@ -8,7 +8,7 @@ let styles = Pb_styles.css
 
 let view (f : Form.ctx) =
   let () = Head.title "Name your pack — Packboard" in
-  let first = Packs.of_user (Here.uid ()) = [] in
+  let first = Packs.of_user (Fennec.Accounts.signed_in ()) = [] in
   <main class="card-page">
     <a class="brand" href="/"><span class="mark"></span>"Packboard"</a>
     {if first then <p class="steps"><span class="on">"1 · Your pack"</span> "→ 2 · Your crew → 3 · Your board"</p> else <></>}
@@ -31,7 +31,7 @@ let view (f : Form.ctx) =
   </main>
 
 let submit _conn (t : t) =
-  match Packs.found (Here.uid (), t.name, t.first_board) with
+  match Packs.found (Fennec.Accounts.signed_in (), t.name, t.first_board) with
   | p, _ -> redirect ("/p/" ^ p.id ^ "/welcome")
   | exception Packs.Invalid why -> again [ ("name", why) ]
   | exception Boards.Invalid why -> again [ ("first_board", why) ]

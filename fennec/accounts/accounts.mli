@@ -988,6 +988,7 @@ val register_strategy : t -> strategy -> unit
 (** Current request user id, if {!paw} accepted a signed login cookie. *)
 val user_id : Conn.t -> user_id option
 
+
 (** The identity paw of an endpoint where nobody is signed in — installed by [Fennec.anonymous]: every
     request is anonymous whatever cookie it carries, and so is the live socket opened from it. *)
 val anonymous : Paw.t
@@ -1071,6 +1072,38 @@ type scope = Global | Org of string
 (** Like {!can} but in a [scope] — [can t uid permission] is [can_in t uid ~scope:Global permission]. The
     same code-declared {!policy} resolves org-scoped permissions, so there is no second RBAC model. *)
 val can_in : t -> user_id -> scope:scope -> Roles.Permission.t -> (bool, error) result
+
+(** {1 The caller — Meteor's [Meteor.userId()]}
+
+    Who is asking, wherever server code runs: a route handler, a page or handler render, a method, a
+    publication. In a method or publication it is the socket's caller (who may have signed in or out
+    over it since it opened); in a render, the request's signed-in user. A route handler passes its
+    [~conn:c] — the request is only ambient where something renders, so plain routes pay nothing for it.
+    [None] for an anonymous caller — and always on an endpoint declared [Fennec.anonymous]. *)
+val me : ?conn:Conn.t -> unit -> user_id option
+
+(** The signed-in caller, where there must be one: behind {!gate}, in a guarded method. Raises
+    [Invalid_argument] where nobody is signed in — a route the gate does not cover. *)
+val signed_in : ?conn:Conn.t -> unit -> user_id
+
+(** Does [uid] hold [permission] (in [scope], default [Global]) under the app's declared policy —
+    {!can_in} on [current ()], as a plain answer: a missing user, a store error and an unknown
+    permission all deny. *)
+val permits : ?scope:scope -> user_id -> Roles.Permission.t -> bool
+
+(** Does the caller hold [permission] (in [scope], default [Global]) under the declared policy? An
+    anonymous caller holds none. *)
+val allowed : ?conn:Conn.t -> ?scope:scope -> Roles.Permission.t -> bool
+
+(** Does the caller hold the app-wide [role]? An anonymous caller holds none. *)
+val in_role : ?conn:Conn.t -> Roles.Role.t -> bool
+
+(**/**)
+
+(* the live layer installs the method/publication caller here; userland reads {!me} *)
+val invocation_caller : (unit -> user_id option option) ref
+
+(**/**)
 
 (** Restrict a route to a role: guard it by app-wide role, against the process-native instance
     ([current ()]). An anonymous visitor is sent to [redirect] (the login page, with [?next=] as for

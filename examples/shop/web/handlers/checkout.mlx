@@ -23,7 +23,7 @@ let view (f : Form.ctx) =
   let () = Head.title "Checkout — Fennec Supply Co." in
   let () = Head.meta ~name:"robots" "noindex" in
   let cart = Pack.price (Pack.current ()) in
-  let signed_in = Option.bind (Paw.Conn.current ()) Fennec.Accounts.user_id <> None in
+  let signed_in = Fennec.Accounts.me () <> None in
   <div id="app-root">
     <Site_nav count=cart.count signed_in=signed_in />
     <main class="wrap">

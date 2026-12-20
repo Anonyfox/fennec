@@ -95,6 +95,43 @@ let declare (c : config) =
 
 let start ?config () = Accounts_native.start ?config:(match config with Some _ -> config | None -> !declared) ()
 
+(* the caller of the method / publication running on this fiber, when one is: [Some caller] (itself
+   [None] for an anonymous socket) — installed by the live layer, which this library does not see. A
+   socket's caller is the invocation's, never the conn's: the upgrade request stays current for the
+   socket's life, while its user can sign in and out over it. *)
+let invocation_caller : (unit -> user_id option option) ref = ref (fun () -> None)
+
+let me ?conn () =
+  match conn with
+  | Some c -> user_id c
+  | None -> (
+    match !invocation_caller () with
+    | Some caller -> caller
+    | None -> Option.bind (Paw.Conn.current ()) user_id)
+
+let signed_in ?conn () =
+  match me ?conn () with
+  | Some uid -> uid
+  | None ->
+    invalid_arg
+      "Accounts.signed_in: nobody is signed in here — call it behind Accounts.gate; in a route handler, pass \
+       ~conn:c (only a render, a method and a publication know their caller unasked)"
+
+let permits ?(scope = Global) uid permission = can_in (current ()) uid ~scope permission = Ok true
+
+let allowed ?conn ?scope permission = match me ?conn () with None -> false | Some uid -> permits ?scope uid permission
+
+let in_role ?conn role = match me ?conn () with None -> false | Some uid -> has_role (current ()) uid role = Ok true
+
+let%test "me: a method's caller wins over the request — even an anonymous one" =
+  let saved = !invocation_caller in
+  Fun.protect ~finally:(fun () -> invocation_caller := saved) (fun () ->
+      let outside = me () = None in
+      invocation_caller := (fun () -> Some (Some "u1"));
+      let caller = me () = Some "u1" in
+      invocation_caller := (fun () -> Some None);
+      outside && caller && me () = None && not (allowed (Roles.Permission.v_exn "anything")))
+
 (* the config -> auto-wire seam: native_paw/boot already consult [Wiring.routes (current ())]; the
    pulse server consults [Wiring.method_enabled] for the DDP method gate. *)
 module Wiring = Accounts_native.Wiring

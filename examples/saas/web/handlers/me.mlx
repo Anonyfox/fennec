@@ -7,7 +7,7 @@ let styles = Pb_styles.css
 
 let view (f : Form.ctx) =
   let () = Head.title "You — Packboard" in
-  let uid = Here.uid () in
+  let uid = Fennec.Accounts.signed_in () in
   let packs = Packs.of_user uid in
   <main class="card-page">
     <div class="settings-head">
@@ -34,7 +34,7 @@ let view (f : Form.ctx) =
   </main>
 
 let submit _conn (t : t) =
-  let uid = Here.uid () in
+  let uid = Fennec.Accounts.signed_in () in
   match Team.rename_self (uid, t.handle) with
   | () ->
     ignore (Prefs.save { id = uid; weekly_digest = t.weekly_digest });

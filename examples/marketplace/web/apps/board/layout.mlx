@@ -1,4 +1,4 @@
 (* The board's chrome on every page: the role-aware nav, the routed page, the footer — the same Chrome
    frame the form handlers wrap their views in. *)
 
-let view = <Chrome face=(Here.nav_face ()) who=(Here.who ()) csrf=(Here.csrf ())>{outlet ()}</Chrome>
+let view = <Chrome face=(Here.nav_face ()) who=(Here.who ()) csrf=(Fur.csrf_field ())>{outlet ()}</Chrome>

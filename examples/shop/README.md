@@ -36,7 +36,7 @@ creates one with `echo "$PW" | ./server accounts create alice --role admin`.
 
 - **Static pages read the request directly.** Both apps are `static = true`: they ship no bundle, so
   their pages run only on the server and read the session, the signed-in user and the database straight
-  away (`Here.conn ()` is `Paw.Conn.current ()`). Components stay prop-pure, so any of them can become
+  away (`Accounts.me ()` is who is asking, `Paw.Conn.current ()` the request). Components stay prop-pure, so any of them can become
   an island later.
 - **The oversell race is a test, not a hope.** `test/core/test_oversell.ml` lets eight buyers check out
   the last stove at once, each on its own domain: one order, stock 0, seven "sold out". The

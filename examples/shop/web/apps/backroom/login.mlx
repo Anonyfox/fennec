@@ -4,7 +4,7 @@ let () = Head.title "Sign in — Back room"
 let view =
   <form class="signin form" method="post" action="/login">
     <h1>Back room</h1>
-    {Desk.csrf ()}
+    {Fur.csrf_field ()}
     {if Fur.query "error" <> None then <p class="notice bad">That didn't match a shopkeeper.</p> else <></>}
     <label class="field"><span class="field-label">Username or email</span><input name="login" autocomplete="username" /></label>
     <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" /></label>

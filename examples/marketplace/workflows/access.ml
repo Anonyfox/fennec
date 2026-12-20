@@ -29,7 +29,7 @@ let policy =
    phrase is authorized exactly as a request is *)
 let () = Accounts.declare { Accounts.defaults with rbac = Some policy }
 
-let can uid permission = Accounts.can (Accounts.current ()) uid permission = Ok true
+let can uid permission = Accounts.permits uid permission
 
 (* the face a signed-in person sees — the board's nav and pages adapt to it *)
 type face = Guest | Seeker | Employer | Moderator

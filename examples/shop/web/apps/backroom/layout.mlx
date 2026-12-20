@@ -2,7 +2,7 @@
    sign-in page renders bare — it is the one page the gate lets through. *)
 
 let view =
-  if Fur.query "signin" <> None || Option.map Paw.Conn.path (Paw.Conn.current ()) = Some "/login" then outlet ()
+  if Fur.query "signin" <> None || Fur.pathname () = "/login" then outlet ()
   else
     <div class="office">
       <nav class="side">
@@ -12,7 +12,7 @@ let view =
         <a href="/products">Products</a>
         <a href="/products/new">New product</a>
         <form method="post" action="/logout">
-          {Desk.csrf ()}
+          {Fur.csrf_field ()}
           <button class="btn quiet" type="submit">Sign out</button>
         </form>
       </nav>

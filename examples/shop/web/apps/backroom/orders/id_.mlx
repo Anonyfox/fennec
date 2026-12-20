@@ -7,7 +7,7 @@ let view =
   | None -> let () = not_found () in <h1>No such order</h1>
   | Some (o : Order.t) ->
     let () = Head.title (o.number ^ " — Back room") in
-    let csrf = Desk.csrf () in
+    let csrf = Fur.csrf_field () in
     <>
       <p><a href="/">← Orders</a></p>
       <h1>{o.number ^ " "}<Status_pill status=o.status /></h1>

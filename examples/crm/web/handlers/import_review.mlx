@@ -8,7 +8,7 @@ let codec = Import_action.codec
 let template = Default.make
 let styles = Bb_styles.css
 
-let batch () = match Sheet.batch ~uid:(Here.uid ()) (Here.param "batch") with b -> Some b | exception (Access.Hidden | Access.Denied _) -> None
+let batch () = match Sheet.batch ~uid:(Fennec.Accounts.signed_in ()) (Here.param "batch") with b -> Some b | exception (Access.Hidden | Access.Denied _) -> None
 
 let verdict (r : Sheet.row) =
   match r.outcome with
@@ -40,7 +40,7 @@ let view (f : Form.ctx) =
          </div>
        | Undone -> <p class="notice" data_import_status="undone">{text ("Undone on " ^ Stamp.short b.settled_at ^ " — its dens are out of the book.")}</p>
        | Draft -> (
-         match Sheet.judge ~uid:(Here.uid ()) ~batch:b with
+         match Sheet.judge ~uid:(Fennec.Accounts.signed_in ()) ~batch:b with
          | Error why -> <p class="notice bad" data_import_status="unreadable">{text why}</p>
          | Ok p ->
            <div>
@@ -69,10 +69,10 @@ let submit _conn (t : t) =
   let id = Here.param "batch" in
   match t.action with
   | "undo" -> (
-    match Sheet.undo_import (Here.uid (), id) with
+    match Sheet.undo_import (Fennec.Accounts.signed_in (), id) with
     | b -> redirect ~flash:(Printf.sprintf "Undone — %d dens are out of the book" b.dens) ("/import/" ^ id)
     | exception Sheet.Refused why -> again [ ("action", why) ])
   | _ -> (
-    match Sheet.apply_import (Here.uid (), id) with
+    match Sheet.apply_import (Fennec.Accounts.signed_in (), id) with
     | b, _ -> redirect ~flash:(Printf.sprintf "Imported %d dens" b.dens) ("/import/" ^ id)
     | exception Sheet.Refused why -> again [ ("action", why) ])

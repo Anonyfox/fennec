@@ -27,6 +27,6 @@ let view (f : Form.ctx) =
   </Settings_frame>
 
 let submit _conn (t : t) =
-  match Packs.delete (Here.uid (), Here.pack_id (), t.confirm) with
+  match Packs.delete (Fennec.Accounts.signed_in (), Here.pack_id (), t.confirm) with
   | p -> redirect ~flash:(p.name ^ " is deleted") "/"
   | exception Packs.Name_mismatch -> again [ ("confirm", "That isn't the pack's name — nothing was deleted") ]

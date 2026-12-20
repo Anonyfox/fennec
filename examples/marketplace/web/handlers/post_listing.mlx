@@ -14,7 +14,7 @@ let styles = Dh_styles.css
 
 (* the den this URL edits (None on /post) — only one of the viewer's own *)
 let editing () =
-  match (Fur.param "id", Viewer.user_id ()) with
+  match (Fur.param "id", Fennec.Accounts.me ()) with
   | Some id, Some uid -> (
     match Listing.find_one Listing.([%q id = id]) with Some l when Access.owns uid l.org -> Some l | _ -> None)
   | _ -> None

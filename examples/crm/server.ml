@@ -18,7 +18,6 @@ module Pulse = Fennec_pulse_app
 module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
 
-let uid c = Option.value (Accounts.user_id c) ~default:""
 
 (* /dens/<id> and its edit page: a den this person can't see doesn't exist for them; one they can see but
    not change (a viewer) has no edit page for them *)
@@ -29,9 +28,9 @@ let not_found_page =
 let den_guard c =
   match String.split_on_char '/' (Conn.path c) with
   | [ ""; "dens"; id ] when id <> "" -> (
-    match Access.den ~uid:(uid c) id with _ -> c | exception Access.Hidden -> Conn.html ~status:404 c not_found_page)
+    match Access.den ~uid:(Accounts.signed_in ~conn:c ()) id with _ -> c | exception Access.Hidden -> Conn.html ~status:404 c not_found_page)
   | [ ""; "dens"; id; "edit" ] when id <> "" -> (
-    match Access.writable ~uid:(uid c) id with
+    match Access.writable ~uid:(Accounts.signed_in ~conn:c ()) id with
     | _ -> c
     | exception Access.Hidden -> Conn.html ~status:404 c not_found_page
     | exception Access.Denied why -> Conn.text ~status:403 c why)
@@ -41,7 +40,7 @@ let den_guard c =
    sorted, every page), as a spreadsheet; formula-looking cells are neutralized, and the importer reads
    them back exactly *)
 let export c =
-  let me = uid c in
+  let me = Accounts.signed_in ~conn:c () in
   let view = View.of_query (Conn.query_params c) in
   let dens = View.Dens.all ~me ~default:(Access.default_owner me) view (Den.where (Access.visible me)) in
   let foxes_of den = Fox.where ~sort:Fox.([%sort name asc]) Fox.([%q den = den]) in

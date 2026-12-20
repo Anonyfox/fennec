@@ -2,14 +2,7 @@
    [let static = true]): its pages run only on the server — no bundle, no client copy — so a page reads
    the session, the signed-in user and the database directly, like a PHP or Rails view. *)
 
-let conn () = Paw.Conn.current ()
-
-(* the CSRF hidden field every POST form on the page carries (the framework's own, so its name and
-   token always match what Paw.Csrf checks) *)
-let csrf () = match conn () with Some c -> Fennec.Fur.Handler.csrf_field c | None -> Fur.text ""
-
-let user_id () = Option.bind (conn ()) Fennec.Accounts.user_id
-let signed_in () = user_id () <> None
+let signed_in () = Fennec.Accounts.me () <> None
 
 (* the cart, priced against the live catalog *)
 let cart () = Pack.price (Pack.current ())

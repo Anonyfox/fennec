@@ -67,13 +67,21 @@ let remove def ~where = T.remove (collection def) ~where
    {!Fennec.serve} prepends has resolved it onto the ambient conn); [None] outside a request *)
 let ssr_viewer () = Option.bind (Paw.Conn.current ()) Fennec_accounts.Accounts.user_id
 
+(* a publication's caller, bound while its window is computed — so [Accounts.me ()] there is the
+   socket's user (who may have signed in since the socket opened), not the upgrade request's *)
+let _caller_key : string option Eio.Fiber.key = Eio.Fiber.create_key ()
+let _as_caller (u : string option) f =
+  match Eio.Fiber.with_binding _caller_key u f with v -> v | exception Stdlib.Effect.Unhandled _ -> f ()
+let _bound_caller () = try Eio.Fiber.get _caller_key with Stdlib.Effect.Unhandled _ -> None
+
 let publish ?name ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t) =
   let coll = Def.name def in
   let name = Option.value name ~default:coll in
   let h = collection def in
   let limit_of params = Option.map (fun f -> f params) limit in
   R.publish name (fun (pub : R.publication) ->
-      R.Cursor (T.cursor h ~where:(where ~user_id:pub.user_id pub.params) ?sort ?limit:(limit_of pub.params) ()));
+      let where = _as_caller pub.user_id (fun () -> where ~user_id:pub.user_id pub.params) in
+      R.Cursor (T.cursor h ~where ?sort ?limit:(limit_of pub.params) ()));
   (* the SSR seed: the same window, grouped under the COLLECTION it fills *)
   Ddp_client.publish ~name (fun params ->
       let selector = Filter.to_bson (Filter.all (where ~user_id:(ssr_viewer ()) params)) in
@@ -200,8 +208,11 @@ let () =
                     a)));
     };
   (* bridge the isomorphic [Rpc.user_id ()] / [Rpc.remote_ip ()] to the fiber-local invocation above *)
+  (* the one caller: a method's invocation, a publication's socket, else the request's signed-in user *)
+  (Fennec_accounts.Accounts.invocation_caller :=
+     fun () -> match _current_invocation () with Some i -> Some i.R.user_id | None -> _bound_caller ());
   Rpc.install_context
-    ~user_id:(fun () -> match _current_invocation () with Some i -> i.R.user_id | None -> None)
+    ~user_id:Fennec_accounts.Accounts.me
     ~remote_ip:(fun () -> match _current_invocation () with Some i -> i.R.remote_ip | None -> None)
 
 (* ---- the always-on current-user publication -------------------------------------------------

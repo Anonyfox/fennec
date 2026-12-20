@@ -4,7 +4,7 @@
    id exists is none of their business. *)
 
 let view =
-  let mine (l : Listing.t) = match Here.user_id () with Some u -> Access.owns u l.org | None -> false in
+  let mine (l : Listing.t) = match Fennec.Accounts.me () with Some u -> Access.owns u l.org | None -> false in
   match Listing.find_one Listing.([%q id = id]) with
   | Some l when mine l ->
     let () = Head.title (l.title ^ " — Dashboard — Denhunt") in
@@ -24,7 +24,7 @@ let view =
         {if Listing.editable l then <a class="button ghost" href={"/listings/" ^ l.id ^ "/edit"}>Edit</a> else <></>}
         {each (Transitions.employer_actions l.status) (fun a ->
            <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
-             {Here.csrf ()}
+             {Fur.csrf_field ()}
              <button class="button ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
            </form>)}
       </div>

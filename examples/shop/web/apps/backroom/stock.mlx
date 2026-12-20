@@ -3,7 +3,7 @@
 let () = Head.title "Stock — Back room"
 
 let view =
-  let csrf = Desk.csrf () in
+  let csrf = Fur.csrf_field () in
   let products = Product.all () |> List.sort (fun (a : Product.t) b -> compare (a.stock, a.name) (b.stock, b.name)) in
   <>
     <h1>Stock</h1>

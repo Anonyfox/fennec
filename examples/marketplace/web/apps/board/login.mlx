@@ -10,7 +10,7 @@ let view =
     <h1 class="page-title">Sign in</h1>
     {if Fur.query "error" <> None then <p class="notice bad" data_notice="error">That didn't match an account.</p> else <></>}
     <form class="form" method="post" action="/login" data_login="">
-      {Here.csrf ()}
+      {Fur.csrf_field ()}
       {if next = "" then <></> else <input type="hidden" name="next" value=next />}
       <label class="field"><span class="field-label">Username or email</span><input name="login" autocomplete="username" required=true /></label>
       <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" required=true /></label>

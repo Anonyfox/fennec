@@ -30,7 +30,7 @@ let view (f : Form.ctx) =
   </main>
 
 let submit _conn (t : t) =
-  let uid = Here.uid () and pack = Here.pack_id () in
+  let uid = Fennec.Accounts.signed_in () and pack = Here.pack_id () in
   let send field email =
     if email = "" then Ok ()
     else

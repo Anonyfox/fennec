@@ -30,7 +30,7 @@ let view =
                   <td class="actions">
                     {each (Transitions.employer_actions l.status) (fun a ->
                        <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
-                         {Here.csrf ()}
+                         {Fur.csrf_field ()}
                          <button class="button small ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
                        </form>)}
                   </td>

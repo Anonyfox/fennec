@@ -9,7 +9,7 @@ let view =
     <p class="lead">See your orders. No account needed to buy — the pack checks out as a guest, too.</p>
     {if Fur.query "error" <> None then <p class="notice bad">That email and password didn't match.</p> else <></>}
     <form class="form" method="post" action="/login" data_signin="">
-      {Here.csrf ()}
+      {Fur.csrf_field ()}
       <label class="field"><span class="field-label">Email</span><input name="login" type="email" autocomplete="email" required=true /></label>
       <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
       <button class="button" type="submit">Sign in</button>

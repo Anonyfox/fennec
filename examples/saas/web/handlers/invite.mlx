@@ -27,13 +27,13 @@ type state =
 (* "member" only for YOUR OWN invite, already used (clicking it twice just opens the pack); someone
    else's link is judged on its own: closed, or open but not for you *)
 let state () =
-  let acc = Accounts.current () and uid = Here.uid () in
-  let mine = if uid = "" then "" else String.lowercase_ascii (Access.email_of uid) in
+  let acc = Accounts.current () and me = Accounts.me () in
+  let mine = match me with Some uid -> String.lowercase_ascii (Access.email_of uid) | None -> "" in
   match Option.bind (Accounts.find_org_invite acc (token ())) (fun (i : Accounts.Org.invite) -> Option.map (fun p -> (i, p)) (Packs.find i.org_id)) with
   | None -> Gone
-  | Some (i, p) when mine = i.email && Team.mate p.id uid <> None -> Member p
+  | Some (i, p) when mine = i.email && Option.bind me (Team.mate p.id) <> None -> Member p
   | Some (i, _) when not (Accounts.org_invite_open i) -> if i.status = Accounts.Org.Invite_pending then Expired else Gone
-  | Some (i, p) when uid <> "" -> if mine = i.email then Join (p, i) else Other_account (p, i, mine)
+  | Some (i, p) when me <> None -> if mine = i.email then Join (p, i) else Other_account (p, i, mine)
   | Some (i, p) -> (
     match Accounts.find_user acc (Accounts.By_email i.email) with Ok (Some _) -> Sign_in (p, i) | _ -> Sign_up (p, i))
 
@@ -84,9 +84,9 @@ let view (f : Form.ctx) =
   </main>
 
 let submit _conn (_ : t) =
-  let uid = Here.uid () in
-  if uid = "" then redirect ("/login?next=" ^ Here.enc ("/invite/" ^ token ()))
-  else
+  match Accounts.me () with
+  | None -> redirect ("/login?next=" ^ Here.enc ("/invite/" ^ token ()))
+  | Some uid ->
     match Team.accept (uid, token ()) with
     | p, _ -> redirect ~flash:("Welcome to " ^ p.name) ("/p/" ^ p.id)
     | exception Team.Limit why -> redirect ~flash:why ("/invite/" ^ token ())

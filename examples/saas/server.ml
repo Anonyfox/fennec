@@ -28,7 +28,6 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
-let uid c = Option.value (Accounts.user_id c) ~default:""
 let param c k = Option.value (Conn.path_param c k) ~default:""
 
 (* ── the marketing face ─────────────────────────────────────────────────────────────────────────── *)
@@ -61,7 +60,7 @@ let set_role c =
   match Option.bind (Conn.body_param c "role") Mate.role_of_slug with
   | None -> back c pack
   | Some role -> (
-    match Team.set_role (uid c, pack, param c "user", role) with
+    match Team.set_role (Accounts.signed_in ~conn:c (), pack, param c "user", role) with
     | m -> Handler.redirect ~flash:(m.handle ^ " is now " ^ Mate.role_label role) c ("/p/" ^ pack ^ "/members")
     | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members")
     | exception Scoped.Denied why -> Conn.text ~status:403 c why
@@ -69,8 +68,8 @@ let set_role c =
 
 let remove c =
   let pack = param c "pack" and target = param c "user" in
-  match Team.remove (uid c, pack, target) with
-  | _ when target = uid c -> Handler.redirect ~flash:"You left the pack" c "/"
+  match Team.remove (Accounts.signed_in ~conn:c (), pack, target) with
+  | _ when target = Accounts.signed_in ~conn:c () -> Handler.redirect ~flash:"You left the pack" c "/"
   | m -> Handler.redirect ~flash:(m.handle ^ " is out of the pack") c ("/p/" ^ pack ^ "/members")
   | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members")
   | exception Scoped.Denied why -> Conn.text ~status:403 c why
@@ -81,7 +80,7 @@ let invite_action f c =
   match List.find_opt (fun (i : Accounts.Org.invite) -> i.id = param c "id") (Team.pending pack) with
   | None -> back c pack
   | Some i -> (
-    match f (uid c) pack i with
+    match f (Accounts.signed_in ~conn:c ()) pack i with
     | flash -> Handler.redirect ~flash c ("/p/" ^ pack ^ "/members")
     | exception Scoped.Denied why -> Conn.text ~status:403 c why
     | exception Scoped.Hidden -> Conn.html ~status:404 c Scoped.not_found_page)
@@ -97,7 +96,7 @@ let resend =
 
 (* the app's front door: your first pack, or founding one *)
 let home c =
-  match Packs.of_user (uid c) with p :: _ -> Conn.redirect c ("/p/" ^ p.id) | [] -> Conn.redirect c "/new"
+  match Packs.of_user (Accounts.signed_in ~conn:c ()) with p :: _ -> Conn.redirect c ("/p/" ^ p.id) | [] -> Conn.redirect c "/new"
 
 let app =
   Paw.endpoint ~name:"app" ~hosts:[ "app.localhost" ] ()

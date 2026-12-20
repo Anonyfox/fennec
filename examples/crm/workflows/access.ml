@@ -41,7 +41,7 @@ let () =
 
 let role_of_staff = function Staff.Manager -> manager | Staff.Rep -> rep | Staff.Viewer -> viewer
 
-let can uid p = uid <> "" && Accounts.can (Accounts.current ()) uid p = Ok true
+let can uid p = Accounts.permits uid p
 
 let denial p =
   if p == manage then "Only a manager can do that"

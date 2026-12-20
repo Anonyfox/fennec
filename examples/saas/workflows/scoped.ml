@@ -22,7 +22,7 @@ let membership ~uid pack = if uid = "" || pack = "" then None else Accounts.org_
 (* the caller's role in [pack], or None when they are not in it *)
 let role ~uid pack = Option.bind (membership ~uid pack) (fun (m : Accounts.Org.membership) -> Access.role_of_name m.role)
 
-let can ~uid pack permission = Accounts.can_in (Accounts.current ()) uid ~scope:(Accounts.Org pack) permission = Ok true
+let can ~uid pack permission = Accounts.permits ~scope:(Org pack) uid permission
 
 let denial permission =
   if permission = Access.manage then "Only the pack's alpha can do that"

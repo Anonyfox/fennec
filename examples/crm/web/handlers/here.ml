@@ -2,8 +2,7 @@
    den or batch the URL names. *)
 module Accounts = Fennec.Accounts
 
-let uid () = Option.value (Option.bind (Paw.Conn.current ()) Accounts.user_id) ~default:""
-let staff () = Access.staff (uid ())
+let staff () = Access.staff (Accounts.signed_in ())
 let role () = Option.map (fun (s : Staff.t) -> s.role) (staff ())
 let handle () = match staff () with Some s -> s.handle | None -> ""
 let param k = Option.value (Fur.param k) ~default:""

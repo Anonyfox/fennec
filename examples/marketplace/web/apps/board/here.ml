@@ -4,20 +4,16 @@
 
 let conn () = Paw.Conn.current ()
 
-(* the CSRF hidden field every POST form on the page carries (the framework's own) *)
-let csrf () = match conn () with Some c -> Fennec.Fur.Handler.csrf_field c | None -> Fur.text ""
-
-let user_id () = Option.bind (conn ()) Fennec.Accounts.user_id
-let face () = Access.face_of (user_id ())
+let face () = Access.face_of (Fennec.Accounts.me ())
 
 let nav_face () : Site_nav.face =
   match face () with Guest -> Guest | Seeker -> Seeker | Employer -> Employer | Moderator -> Moderator
 
-let who () = match user_id () with Some u -> Access.label_of u | None -> ""
+let who () = match Fennec.Accounts.me () with Some u -> Access.label_of u | None -> ""
 let now () = Unix.gettimeofday ()
 
 (* the org of the signed-in employer *)
-let my_org () = Option.bind (user_id ()) Access.org_of
+let my_org () = Option.bind (Fennec.Accounts.me ()) Access.org_of
 
 (* this page's own path + query — the [next] a sign-in link carries back *)
 let here () =

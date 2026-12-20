@@ -359,6 +359,14 @@ signed-in account without them gets a plain **403**, never a bounce back to the 
 mostly-public endpoint that only needs the ways in and out mounts `Accounts.sign_in_routes ()` and
 guards its private pages itself.
 
+Who is asking is one question everywhere on the server — a page or handler render, a method, a
+publication: `Accounts.me ()` (Meteor's `Meteor.userId()`; `None` when anonymous). A plain route
+handler passes its conn, `Accounts.me ~conn:c ()`: the request is ambient only where something
+renders, so routes pay nothing for it. Behind
+the gate `Accounts.signed_in ()` is the id itself. `Accounts.allowed ?scope permission` and
+`Accounts.in_role role` answer for the caller; `Accounts.permits ?scope uid permission` for anyone —
+plain booleans, where a missing user or a store error denies.
+
 Development builds never throttle sign-ins from this machine (loopback): every tab, test suite and
 console shares that address. Production throttles loopback like anyone.
 

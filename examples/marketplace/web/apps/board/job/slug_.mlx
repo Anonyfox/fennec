@@ -19,7 +19,7 @@ let json_ld (l : Listing.t) url =
 
 let may_see (l : Listing.t) =
   l.status = Published
-  || match Here.user_id () with Some uid -> Access.owns uid l.org || Access.can uid Access.moderate | None -> false
+  || match Fennec.Accounts.me () with Some uid -> Access.owns uid l.org || Access.can uid Access.moderate | None -> false
 
 let view =
   match Listing.find_one Listing.([%q slug = slug]) with
@@ -34,7 +34,7 @@ let view =
     let org = Org.find_one Org.([%q id = l.org]) in
     let lid = l.id in
     let applied =
-      match Here.user_id () with
+      match Fennec.Accounts.me () with
       | Some uid -> Application.find_one Application.([%q listing = lid && applicant = uid])
       | None -> None
     in
@@ -64,7 +64,7 @@ let view =
           {match (Here.face (), applied) with
            | _, Some a -> <p class="applied">{"You applied on " ^ Here.day a.applied_at ^ " — good luck."}</p>
            | (Seeker | Guest), None when l.status = Published -> <a class="button" href={"/apply/" ^ l.slug}>Apply for this den</a>
-           | Employer, None when (match Here.user_id () with Some u -> Access.owns u l.org | None -> false) ->
+           | Employer, None when (match Fennec.Accounts.me () with Some u -> Access.owns u l.org | None -> false) ->
              <a class="button ghost" href={"/listings/" ^ l.id}>Manage this den</a>
            | _ -> <></>}
           {if l.status = Published then <p class="fine">{"Live until " ^ Here.day (Listing.expires_at l) ^ "."}</p> else <></>}
@@ -74,7 +74,7 @@ let view =
          <details class="report">
            <summary>Report this den</summary>
            <form method="post" action={"/job/" ^ l.slug ^ "/report"} data_report="">
-             {Here.csrf ()}
+             {Fur.csrf_field ()}
              <label class="field"><span class="field-label">What's wrong?</span>
                <select name="reason">
                  {each Report.reasons (fun r -> <option key=(Report.reason_slug r) value=(Report.reason_slug r)>{Report.reason_label r}</option>)}

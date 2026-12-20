@@ -28,7 +28,6 @@ let common =
     Paw.Session.make ();
     Paw.Csrf.make () ]
 
-let uid c = Option.value (Accounts.user_id c) ~default:""
 let param c k = Option.value (Conn.path_param c k) ~default:""
 let enc = Paw.Http.percent_encode
 let see_other c path = Conn.redirect ~status:303 c path
@@ -47,7 +46,7 @@ let move_listing c =
   let back q = see_other c ("/listings/" ^ id ^ "?" ^ q) in
   match Option.bind (Conn.body_param c "action") Transitions.of_slug with
   | Some a when Transitions.by_employer a -> (
-    match Transitions.move (Transitions.User (uid c), id, a, "") with
+    match Transitions.move (Transitions.User (Accounts.signed_in ~conn:c ()), id, a, "") with
     | l -> back ("done=" ^ enc ("Done — it is now " ^ status_word l.status))
     | exception Transitions.Illegal (s, _) -> back ("error=" ^ enc ("Not possible while it is " ^ status_word s))
     | exception (Transitions.Forbidden _ | Not_found) -> Conn.text ~status:404 c "Not found")
@@ -57,13 +56,13 @@ let move_listing c =
 let own_den : Paw.t =
  fun c ->
   match Listing.find_one Listing.([%q id = param c "id"]) with
-  | Some l when Access.owns (uid c) l.org -> c
+  | Some l when Access.owns (Accounts.signed_in ~conn:c ()) l.org -> c
   | _ -> Conn.text ~status:404 c "Not found"
 
 (* ── the CV, back to the one employer who may read it (a 404 for everyone else) ──────────────────── *)
 
 let cv c =
-  match Applying.cv_for ~uid:(uid c) (param c "id") with
+  match Applying.cv_for ~uid:(Accounts.signed_in ~conn:c ()) (param c "id") with
   | Some (a, bytes) ->
     Paw.download ~content_type:a.cv_type ~filename:a.cv_name bytes (Conn.set_header c "cache-control" "private, no-store")
   | None -> Conn.text ~status:404 c "Not found"
@@ -80,7 +79,8 @@ let report c =
     let reason = Option.value (Option.bind (Conn.body_param c "reason") Report.reason_of_slug) ~default:Report.Other in
     let detail = String.trim (Option.value (Conn.body_param c "detail") ~default:"") in
     let detail = if String.length detail > 600 then String.sub detail 0 600 else detail in
-    match Reports.file (slug, reason, detail, uid c) with
+    (* a guest may report too: the report's reporter is then "" *)
+    match Reports.file (slug, reason, detail, Option.value (Accounts.me ~conn:c ()) ~default:"") with
     | _ -> thanks
     | exception Reports.Not_reportable -> see_other c ("/job/" ^ slug)
 
@@ -90,13 +90,13 @@ let save_search c =
   let s = Finder.of_query (Option.value (Conn.body_param c "query") ~default:"") in
   if Finder.is_empty s then see_other c "/search"
   else
-    match Alerts.save (uid c, s) with
+    match Alerts.save (Accounts.signed_in ~conn:c (), s) with
     | _ -> see_other c ("/searches?done=" ^ enc "Saved — new matches come by email, once a day at most")
     | exception Alerts.Too_many_searches ->
       see_other c ("/searches?error=" ^ enc (Printf.sprintf "That's %d saved searches — forget one first" Alerts.max_per_seeker))
 
 let forget_search c =
-  Alerts.forget (uid c, param c "id");
+  Alerts.forget (Accounts.signed_in ~conn:c (), param c "id");
   see_other c ("/searches?done=" ^ enc "Forgotten")
 
 (* ── for search engines: every live den and every employer with one, dated; robots points at it ──── *)
@@ -143,7 +143,7 @@ let web =
 (* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
 
 let dismiss c =
-  match Reports.dismiss (uid c, param c "id") with
+  match Reports.dismiss (Accounts.signed_in ~conn:c (), param c "id") with
   | () -> see_other c ("/?done=" ^ enc "Reports dismissed — the den stays up")
   | exception Transitions.Forbidden _ -> Conn.text ~status:403 c "Forbidden"
 

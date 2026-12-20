@@ -5,7 +5,7 @@ let view =
   let next = Option.value (Fur.query "next") ~default:"" in
   <form class="signin form" method="post" action="/login">
     <h1>Denhunt desk</h1>
-    {Mod_here.csrf ()}
+    {Fur.csrf_field ()}
     {if next = "" then <></> else <input type="hidden" name="next" value=next />}
     {if Fur.query "error" <> None then <p class="notice bad">That didn't match a moderator.</p> else <></>}
     <label class="field"><span class="field-label">Username or email</span><input name="login" autocomplete="username" /></label>

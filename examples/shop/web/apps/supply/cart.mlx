@@ -6,7 +6,7 @@ let () = Head.title "Your pack — Fennec Supply Co."
 let () = Head.meta ~name:"robots" "noindex"
 
 let view =
-  let cart = Here.cart () and csrf = Here.csrf () in
+  let cart = Here.cart () and csrf = Fur.csrf_field () in
   <main class="wrap">
     <h1 class="page-title">Your pack</h1>
     {match cart.lines with

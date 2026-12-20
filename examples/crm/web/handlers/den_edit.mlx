@@ -6,7 +6,7 @@ let codec = Den_form.codec
 let template = Default.make
 let styles = Bb_styles.css
 
-let den () = match Access.den ~uid:(Here.uid ()) (Here.param "den") with d -> Some d | exception Access.Hidden -> None
+let den () = match Access.den ~uid:(Fennec.Accounts.signed_in ()) (Here.param "den") with d -> Some d | exception Access.Hidden -> None
 
 let view (f : Form.ctx) =
   match den () with
@@ -25,7 +25,7 @@ let view (f : Form.ctx) =
 
 let submit _conn (t : t) =
   let id = Here.param "den" in
-  match Book.edit_den (Here.uid (), id, t.name, t.region, t.size, t.tags, t.phone) with
+  match Book.edit_den (Fennec.Accounts.signed_in (), id, t.name, t.region, t.size, t.tags, t.phone) with
   | d -> redirect ~flash:"Saved" ("/dens/" ^ d.id)
   | exception Book.Invalid (field, why) -> again [ ((if field = "" then "name" else field), why) ]
   | exception (Access.Hidden | Access.Denied _) -> again [ ("name", "You can't change this den") ]

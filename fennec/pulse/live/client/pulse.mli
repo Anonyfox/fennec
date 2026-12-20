@@ -77,9 +77,10 @@ val method_ :
 
 (** Read the current user's id inside a method: the AMBIENT caller of the executing method — Meteor's
     [this.userId]. No [inv] parameter: call it inside
-    a handler body or a [let%authorize] guard. [None] for an anonymous call — or outside a method entirely
-    (e.g. on the client, where a ~server body never runs; a component's logged-in user is [Accounts.user],
-    not this). *)
+    a handler body or a [let%authorize] guard. On the server it is [Accounts.me ()] — the same caller in
+    a publication, and the request's signed-in user in a route or render. [None] for an anonymous caller,
+    and always on the client (where a ~server body never runs; a component's signed-in user is the
+    [Accounts.current_user_id ()] signal). *)
 val user_id : unit -> string option
 
 (** The ambient caller's peer IP when the transport knows it ([None] off-connection). *)

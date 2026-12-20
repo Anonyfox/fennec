@@ -23,7 +23,7 @@ let view (f : Form.ctx) =
          <><h1 class="page-title">This den isn't taking applications</h1><p><a href="/search">See the dens that are</a>.</p></>
        | Some l ->
          let () = Head.title ("Apply: " ^ l.title ^ " — Denhunt") in
-         let email = match Viewer.user_id () with Some u -> Access.email_of u | None -> "" in
+         let email = match Fennec.Accounts.me () with Some u -> Access.email_of u | None -> "" in
          <>
            <p class="crumbs"><a href={"/job/" ^ l.slug}>{l.title}</a> / Apply</p>
            <h1 class="page-title">{"Apply: " ^ l.title}</h1>

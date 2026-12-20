@@ -3,7 +3,7 @@
 
 let view =
   let () = Head.title "My applications — Denhunt" in
-  let uid = Option.value (Here.user_id ()) ~default:"" in
+  let uid = Option.value (Fennec.Accounts.me ()) ~default:"" in
   let mine =
     Application.where ~sort:Application.([%sort applied_at desc]) Application.([%q applicant = uid])
     |> List.map (fun (a : Application.t) -> let lid = a.listing in (a, Listing.find_one Listing.([%q id = lid])))

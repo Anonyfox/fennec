@@ -4,7 +4,7 @@ let () = Head.title "Your orders — Fennec Supply Co."
 let () = Head.meta ~name:"robots" "noindex"
 
 let view =
-  match Here.user_id () with
+  match Fennec.Accounts.me () with
   | None ->
     <main class="wrap narrow">
       <h1 class="page-title">Your orders</h1>
@@ -30,5 +30,5 @@ let view =
                 </tr>)}
            </tbody>
          </table>}
-      <form method="post" action="/logout" class="signout">{Here.csrf ()}<button class="linkish" type="submit">Sign out</button></form>
+      <form method="post" action="/logout" class="signout">{Fur.csrf_field ()}<button class="linkish" type="submit">Sign out</button></form>
     </main>
