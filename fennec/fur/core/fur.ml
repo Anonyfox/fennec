@@ -21,10 +21,13 @@ let mk_reaction run = { run; deps = []; dirty = false; alive = true; epoch = 0; 
    here (above the scheduler) because the flush-timing decision reads it. *)
 let is_browser = ref false
 
-(* [eq] decides whether a [set] is a real change (and thus notifies). Defaults to
-   structural equality; pass ~eq:(fun _ _ -> false) to always notify, or a custom
-   one for values structural-compare can't handle (e.g. closures). *)
-let signal ?(eq = ( = )) v = { v; subs = []; eq }
+(* [eq] decides whether a [set] is a real change (and thus notifies). Defaults to structural equality —
+   and, for a value structural equality can't compare (one holding a closure, a JS object: [=] raises),
+   to physical equality, so a signal or memo of such a value is simply "changed when it is a new one"
+   instead of an uncaught [compare: functional value] that takes the page down. Pass
+   ~eq:(fun _ _ -> false) to always notify, or a custom one. *)
+let same a b = try a = b with Invalid_argument _ -> a == b
+let signal ?(eq = same) v = { v; subs = []; eq }
 let peek s = s.v
 let get s =
   (match !current with
@@ -196,7 +199,7 @@ let watch f =
    that was enqueued after it (glitch-free). Reading the memo many times between changes is free: a
    bare [get out], no recomputation. The tracker is seeded once at construction and, like {!watch},
    auto-disposed on the owning component's unmount. *)
-let memo (type a) ?(eq = (( = ) : a -> a -> bool)) (f : unit -> a) : a signal =
+let memo (type a) ?(eq = (same : a -> a -> bool)) (f : unit -> a) : a signal =
   let out : a signal = { v = Obj.magic (); subs = []; eq } in
   let seeded = ref false in
   let tracker =
@@ -1469,6 +1472,16 @@ let%test_unit "no longer tracks a after switch" =
   let (_ : unit -> unit) = watch (fun () -> last := if get pick then get a else get b) in
   set pick false; set a 5;
   Fennec_hunt_unit.check "no longer tracks a after switch" (!last = 10)
+
+let%test "a memo of a closure is fine: a new one is a change, the same one is not — never a crash" =
+  let n = signal 1 in
+  let runs = ref 0 in
+  let lookup = memo (fun () -> let k = get n in fun x -> x + k) in
+  let (_ : unit -> unit) = watch (fun () -> incr runs; ignore ((get lookup) 0)) in
+  set n 2;
+  let after_change = !runs in
+  set lookup (peek lookup);
+  get lookup 1 = 3 && after_change = 2 && !runs = 2
 
 let%test_unit "custom eq (always-notify) re-runs on equal set" =
   let no = signal 0 ~eq:(fun _ _ -> false) in

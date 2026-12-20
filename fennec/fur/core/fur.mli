@@ -135,7 +135,8 @@ type 'a signal
 (** [signal ?eq init] — create a local reactive signal with initial value [init]: a component's local
     state (a counter, a boolean toggle, a form field), re-rendering what reads it when it changes. An SSR page
     renders its initial value; it is live in the browser after hydration. [eq] is the
-    equality predicate used to suppress spurious re-runs (default: structural [=]). A typical
+    equality predicate used to suppress spurious re-runs (default: structural [=], falling back to
+    physical equality for a value [=] can't compare — one holding a closure — so it never raises). A typical
     interactive widget creates [let count = signal 0], renders [get count] (or [!count] in [.mlx]), and
     updates it from click handlers with {!set} (or [count := v] in [.mlx]), {!update}, [+=], or [-=]. *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
@@ -184,8 +185,8 @@ val batch : (unit -> unit) -> unit
     {!get} on the result returns its last value, recomputing lazily on first read after any
     dependency changed. Reading the memo many times between changes recomputes [f] at most once,
     and with batching it recomputes once per flush — so it is glitch-free and cheaper than a bare
-    [get] that re-derives every read. [eq] (default structural) suppresses downstream re-runs when
-    the recomputed value is unchanged. *)
+    [get] that re-derives every read. [eq] (default structural, physical for a value holding a
+    closure) suppresses downstream re-runs when the recomputed value is unchanged. *)
 val memo : ?eq:('a -> 'a -> bool) -> (unit -> 'a) -> 'a signal
 
 (** [s += n] — increment an int signal by [n]. Sugar for [update s (( + ) n)]. *)
@@ -823,8 +824,8 @@ val query : string -> string option
 (** Every search param of the current URL, decoded, in order (reactive, isomorphic — see {!query}). *)
 val query_params : unit -> (string * string) list
 
-(** The current URL path, in any view — a page, a component, a layout: ["/dens/7"], absolute (the app's
-    base included), without its query. Isomorphic
+(** Read the current URL path in any view — a page, a component, a layout: ["/dens/7"], absolute (the
+    app's base included), without its query. Isomorphic
     and reactive like {!query}: the request's path during SSR, [location.pathname] in the browser, and a
     navigation re-renders what read it. React Router's [useLocation().pathname] — what a nav bar reads
     to highlight the active link (the section you're in). *)
