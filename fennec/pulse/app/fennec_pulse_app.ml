@@ -121,7 +121,8 @@ let create (def : 'a Def.t) (v : 'a) : 'a =
   match get def id with Some stored -> stored | None -> v
 
 (** [save def v] — persist a full aggregate by its [_id] (the transition mechanism: read, change,
-    save) and return it. Validates; raises {!T.Invalid} on a bad value (rolling back the transaction). *)
+    save) and return it — inserted under that id when it isn't stored yet (an upsert: a save is never
+    silently dropped). Validates; raises {!T.Invalid} on a bad value (rolling back the transaction). *)
 let save (def : 'a Def.t) (v : 'a) : 'a =
   (match Sift.encode_checked (Def.codec def) v with
   | Error es -> raise (T.Invalid es)
@@ -133,7 +134,7 @@ let save (def : 'a Def.t) (v : 'a) : 'a =
         | x -> x
       in
       ignore
-        (update def ~multi:false
+        (upsert def ~multi:false
            ~where:[ Filter.raw (Bson.doc [ ("_id", id) ]) ]
            (Update.raw (Bson.doc [ ("$set", fields) ]))));
   v

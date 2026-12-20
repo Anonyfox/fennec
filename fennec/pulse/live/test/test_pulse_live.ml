@@ -391,6 +391,17 @@ let%test "Sim.insert_t: validates with the server's checks; valid values mint th
       id = predicted
       && match Fur.peek (Live.find_c (Live.create ()) item_def ()) with [||] -> true | _ -> false)
 
+let%test "Sim.save_t: a doc the cache holds is updated; one it doesn't is predicted as an insert under its id" =
+  let lv = Live.create () in
+  MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"1" ~fields:[ ("label", B.str "Alpha") ];
+  let w = Fennec_pulse_live.Sim.writes (Live.store lv) ~sim:"sim:s" ~seed:"ss" in
+  Fennec_pulse_live.Sim.save_t w item_def { id = "1"; label = "Alpha2" };
+  Fennec_pulse_live.Sim.save_t w item_def { id = "k9"; label = "Kept" };
+  let by id = List.find_opt (fun (x : item) -> x.id = id) (Live.read_now lv item_def ()) in
+  (match by "1" with Some x -> x.label = "Alpha2" | None -> false)
+  && (match by "k9" with Some x -> x.label = "Kept" | None -> false)
+  && List.length (Live.read_now lv item_def ()) = 2
+
 (* an optimistic slot READS what the server body reads, and must see its OWN predicted writes — "find
    the room, bump it" — or it predicts from a stale world (pre-fix, any read in a slot was refused) *)
 let%test "read_now: a one-shot typed read of the cache, the sim's own writes included" =

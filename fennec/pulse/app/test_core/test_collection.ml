@@ -26,6 +26,11 @@ let () =
   let w2 = Pulse.save collection { w with status = "active" } in
   check "save returns the new value" (w2.status = "active");
   check "save persisted by _id" (match Pulse.get collection w.id with Some x -> x.status = "active" | None -> false);
+  (* a value whose id isn't stored yet is inserted under that id — a save is never silently dropped *)
+  let keyed = Pulse.save collection { id = "user-42"; name = "prefs"; status = "on" } in
+  check "save of an unstored id inserts it under that id"
+    (keyed.id = "user-42" && match Pulse.get collection "user-42" with Some x -> x.status = "on" | None -> false);
+  ignore (Pulse.delete collection keyed);
 
   (* transaction rolls back on raise — the create inside vanishes (atomicity at the facade level) *)
   (try Pulse.transaction (fun () -> ignore (Pulse.create collection { id = ""; name = "ghost"; status = "x" }); failwith "boom")
