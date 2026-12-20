@@ -14,6 +14,8 @@
   fennec
   fennec.console.protocol
   compiler-libs.toplevel
+  ppxlib
+  fennec.pulse.sift.ppx.rules
   eio
   eio.unix
   unix

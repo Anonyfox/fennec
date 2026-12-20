@@ -40,8 +40,8 @@ let mailbox () = (S.request web "/_fennec/mailbox/messages.json").S.body
 let crew = {|(List.find (fun (p : Pack.t) -> p.name = "Sandstone Crew") (Pack.all ())).id|}
 let outbox_pending = {|let module D = Fennec_mongo_dynamic.Dynamic in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}
 
-(* how many documents of each named collection carry [field = value] — the raw data layer (no ppx at
-   the prompt), so the cascade is checked on what is STORED *)
+(* how many documents of each named collection carry [field = value] — the raw data layer, under every
+   typed model, so the cascade is checked on what is STORED *)
 let counts ~field ~value names =
   Printf.sprintf
     {|let module D = Fennec_mongo_dynamic.Dynamic in List.map (fun n -> D.count (D.collection ~name:n ()) (Bson.Document [ (%S, Bson.String %S) ])) [ %s ]|}

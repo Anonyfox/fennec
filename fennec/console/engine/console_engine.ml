@@ -113,6 +113,23 @@ let init_toplevel () =
     List.iter (fun d -> try Topdirs.dir_directory d with _ -> ()) (load_path_dirs ())
   end
 
+(* ── the app's own DX at the prompt ─────────────────────────────────────────────────────────────────
+
+   A phrase is expanded by the SAME rules the app's source went through — the query DSL ([%q] [%fields]
+   [%sort] [%set] [%index]) and the [@@deriving model] / [@@deriving collection] derivers — in-process,
+   through ppxlib, before it is typed. So [Deal.where Deal.([%q owner = me])] reads at the prompt exactly
+   as in the app. (.mlx sugar is the .mlx dialect's own, not OCaml's; it has no place at a prompt.) *)
+let () =
+  ignore Sift_ppx_rules.deriver_model;
+  ignore Collection_deriver.deriver;
+  Ppxlib.Driver.register_transformation "fennec_console" ~rules:Sift_mongo_ppx_rules.rules
+
+let expand : Parsetree.toplevel_phrase -> Parsetree.toplevel_phrase = function
+  | Ptop_def str ->
+    let open Ppxlib_ast.Selected_ast in
+    Ptop_def (To_ocaml.copy_structure (Ppxlib.Driver.map_structure (Of_ocaml.copy_structure str)))
+  | directive -> directive
+
 (* ── evaluate one phrase, capturing its result/type/errors ───────────────────────────────────────── *)
 
 (* The toplevel writes the result line ([- : t = v]) and type errors to the formatter we pass; the
@@ -132,7 +149,7 @@ let eval (src : string) : string * bool =
        match !Toploop.parse_toplevel_phrase lexbuf with
        | exception End_of_file -> ()
        | phrase ->
-         if not (Toploop.execute_phrase true fmt phrase) then is_error := true;
+         if not (Toploop.execute_phrase true fmt (expand phrase)) then is_error := true;
          run ()
      in
      run ()
@@ -275,6 +292,16 @@ let%test "eval of a stdlib phrase captures the result line" =
   init_toplevel ();
   let text, is_error = eval "1 + 1" in
   (not is_error) && Fennec_hunt_unit.str_contains text "2"
+
+let%test "the query DSL reads at the prompt as in the app: [%q] expands before the phrase is typed" =
+  init_toplevel ();
+  let text, is_error =
+    eval
+      {|let module Fields = struct let owner = "owner" let size = "size" end in
+        let module Filter = struct let eq f v = f ^ "=" ^ v let gt f v = f ^ ">" ^ v let all l = String.concat " & " l end in
+        [%q owner = "kit" && size > "3"]|}
+  in
+  (not is_error) && Fennec_hunt_unit.str_contains text {|"owner=kit & size>3"|}
 
 let%test "eval of a type error reports it as an error, not a crash" =
   init_toplevel ();
