@@ -25,8 +25,6 @@ let key_attr =
     Ast_pattern.(single_expr_payload (estring __))
     (fun s -> s)
 
-(** [quantity : int; [@check (fun n -> if n mod 6 = 0 then Ok n else Error "comes in sixes")]] adds a
-    custom validation rule to a field: a function returning [Ok v] or [Error message]. Stackable. *)
 (* an expression payload, optionally paired with the app's own message: [e] or [(e, "msg")] *)
 let with_msg () =
   Ast_pattern.(
@@ -34,6 +32,8 @@ let with_msg () =
       (single_expr_payload (pexp_tuple (__ ^:: estring __ ^:: nil)) |> map2 ~f:(fun e m -> (e, Some m)))
       (single_expr_payload __ |> map1 ~f:(fun e -> (e, None))))
 
+(** [quantity : int; [@check (fun n -> if n mod 6 = 0 then Ok n else Error "comes in sixes")]] adds a
+    custom validation rule to a field: a function returning [Ok v] or [Error message]. Stackable. *)
 let check_attr = Attribute.declare "check" Attribute.Context.label_declaration (with_msg ()) (fun x -> x)
 
 (* ---- validation attributes: the catalog inline on the record, so there is ONE model form -------
@@ -42,10 +42,10 @@ let check_attr = Attribute.declare "check" Attribute.Context.label_declaration (
    [@min 1]). Numeric bounds pick min_i/min_f by the field's base type. *)
 let lc = Attribute.Context.label_declaration
 
-(* each validation attribute may carry the app's own message for the violation (see Sift's [?msg]):
-   a flag takes an optional string ([@non_empty] / [@non_empty "Give it a name"]); a sized one an int
-   or an (int, string) pair ([@max_len 120] / [@max_len (120, "Keep it short")]); an expression one
-   [e] or [(e, "msg")] ([@one_of ["a"; "b"]] / [@one_of (["a"; "b"], "Pick one")]) *)
+(* each validation attribute may carry the app's own error message for the violation (Sift's [?msg]):
+   a flag takes an optional string ([@non_empty] / [@non_empty "msg"]); a sized one an int or an
+   (int, "msg") pair ([@max_len 120] / [@max_len (120, "msg")]); an expression one [e] or [(e, "msg")]
+   ([@one_of (["a"; "b"], "Pick one")]). The error's code stays the machine one. *)
 let flag name =
   Attribute.declare name lc
     Ast_pattern.(alt (pstr nil |> map0 ~f:None) (single_expr_payload (estring __) |> map1 ~f:(fun m -> Some m)))
@@ -59,7 +59,10 @@ let inta name =
     (fun x -> x)
 let expra name = Attribute.declare name lc (with_msg ()) (fun x -> x)
 
-(** [title : string; [@non_empty]] validates a required field: an empty string is rejected. *)
+(** [title : string; [@non_empty "Give it a title"]] validates a required field: an empty string is
+    rejected. The string is optional — the app's own error message for the field, what a form shows
+    instead of the generic one; every validation attribute takes one ([[@max_len (120, "Keep it short")]],
+    [[@one_of (["a"; "b"], "Pick one")]], [[@min (1, "At least one")]]). *)
 let a_non_empty = flag "non_empty"
 
 (** [email : string; [@email]] validates an email address field. *)
@@ -81,14 +84,16 @@ let a_lowercase = flag "lowercase"
 (** [price : int; [@positive]] validates a number greater than zero. *)
 let a_positive = flag "positive"
 
-(** [password : string; [@min_len 8]] validates a minimum string length. *)
+(** [password : string; [@min_len 8]] validates a minimum string length; [[@min_len (8, "msg")]] with
+    the app's own error message. *)
 let a_min_len = inta "min_len"
 
-(** [text : string; [@max_len 500]] validates a maximum string length. *)
+(** [text : string; [@max_len 500]] validates a maximum string length; [[@max_len (500, "Keep it under
+    500 characters")]] with the app's own error message. *)
 let a_max_len = inta "max_len"
 
 (** [plan : string; [@one_of [ "free"; "pro" ]]] validates the value is one of a fixed set of allowed
-    values. *)
+    values; [[@one_of ([ "free"; "pro" ], "Pick a plan")]] with the app's own error message. *)
 let a_one_of = expra "one_of"
 
 (** [code : string; [@matches "^[A-Z]{3}-[0-9]+$"]] validates the value against a regular expression

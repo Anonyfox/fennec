@@ -269,6 +269,13 @@ let answers =
     ("drag and drop a card between columns", [ "set_drag_data"; "drag_data"; "onDrop" ]);
     ("read the audit log", [ "audit_log"; "Audit" ]);
     ("upsert a document by its id", [ "Pulse.save"; "Pulse.upsert" ]);
+    ("my own error message when a field is empty", [ "non_empty" ]);
+    ("run one expression against the app from a script", [ "eval"; "console" ]);
+    (* a test-caliber task headlines its frame (the suite registration), the step is the card's next use *)
+    ("fire a cron job by hand in a system test", [ "Fennec_hunt.System"; "run_due" ]);
+    ("drag an element onto another in a browser test", [ "let%browser"; "Live.drag" ]);
+    ("press a key on a focused element in a browser test", [ "let%browser"; "Live.press" ]);
+    ("add a csrf token to a form in a component", [ "csrf_field"; "Fur.Csrf" ]);
   ]
 
 let check_answers snapshot =
