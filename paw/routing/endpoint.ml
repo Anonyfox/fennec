@@ -19,7 +19,12 @@ module H = Http
    (use / app / static / a guard) and DESCRIBED routes (the verbs). Keeping routes described — not
    pre-wrapped into opaque paws — lets {!handler} compile each contiguous run of them into one O(1)
    {!Route_table} at serve, instead of a per-request linear scan, with no change to the verb DX. *)
-type item = Mw of Pipeline.t | Route of Route_table.route
+type route_info = { meth : H.meth; path : string; doc : string }
+
+(* a route's [describe] builds its handler from the endpoint's whole route list, once, at compile *)
+type described = { route : Route_table.route; doc : string; describe : (route_info list -> Pipeline.t) option }
+
+type item = Mw of Pipeline.t | Route of described
 
 type t = {
   name : string;
@@ -39,12 +44,22 @@ let pipe (paws : Pipeline.t list) (t : t) : t = List.fold_left (Fun.flip use) t 
 let prepend (p : Pipeline.t) (t : t) : t = { t with items = Mw p :: t.items }
 
 (* a described route — recorded, not wrapped — so {!handler} can compile a run of them into a table *)
-let route meth path (h : Pipeline.t) (t : t) : t = { t with items = t.items @ [ Route { Route_table.meth; path; handler = h } ] }
-let get path h t = route H.GET path h t
-let post path h t = route H.POST path h t
-let put path h t = route H.PUT path h t
-let delete path h t = route H.DELETE path h t
-let patch path h t = route H.PATCH path h t
+let route ?(doc = "") ?describe meth path (h : Pipeline.t) (t : t) : t =
+  { t with items = t.items @ [ Route { route = { Route_table.meth; path; handler = h }; doc; describe } ] }
+let get ?doc path h t = route ?doc H.GET path h t
+let post ?doc path h t = route ?doc H.POST path h t
+let put ?doc path h t = route ?doc H.PUT path h t
+let delete ?doc path h t = route ?doc H.DELETE path h t
+let patch ?doc path h t = route ?doc H.PATCH path h t
+
+let routes_of items =
+  List.filter_map (function Route r -> Some { meth = r.route.Route_table.meth; path = r.route.path; doc = r.doc } | Mw _ -> None) items
+
+let routes (t : t) : route_info list = routes_of t.items
+
+(* the handler is a placeholder until compile: [describe] replaces it with [f (routes t)] *)
+let describe ?(doc = "this description") path (f : route_info list -> Pipeline.t) (t : t) : t =
+  route ~doc ~describe:f H.GET path (fun c -> c) t
 
 (* mount a server-rendered FORM handler at [path] in one call: its [serve] dispatches GET (render the
    form) vs POST (validate -> redirect or re-render) internally, so a single registration covers both
@@ -79,8 +94,10 @@ let pipe_matched (paws : Pipeline.t list) (t : t) : t = List.fold_left (Fun.flip
    dispatches in O(1). The common shape (all middleware, then all routes) becomes [mw; …; one table]. *)
 let compile_items (items : item list) : Pipeline.t =
   let paws = ref [] and run = ref [] in
+  let infos = lazy (routes_of items) in
   let flush () = match !run with [] -> () | rs -> paws := Route_table.dispatch (Route_table.build (List.rev rs)) :: !paws; run := [] in
-  List.iter (function Route r -> run := r :: !run | Mw p -> flush (); paws := p :: !paws) items;
+  let resolve r = match r.describe with None -> r.route | Some f -> { r.route with handler = f (Lazy.force infos) } in
+  List.iter (function Route r -> run := resolve r :: !run | Mw p -> flush (); paws := p :: !paws) items;
   flush ();
   Pipeline.seq (List.rev !paws)
 
@@ -94,7 +111,7 @@ let handler (t : t) : Pipeline.t =
 
 (* duplicate (method, exact path) route declarations anywhere in the endpoint — for fail-at-boot
    validation by {!Fennec.serve} / {!Paw.serve}; [] when the endpoint is clean *)
-let conflicts (t : t) : string list = Route_table.conflicts (List.filter_map (function Route r -> Some r | Mw _ -> None) t.items)
+let conflicts (t : t) : string list = Route_table.conflicts (List.filter_map (function Route r -> Some r.route | Mw _ -> None) t.items)
 
 (* the methods this endpoint DECLARES for [path] — a static exact route OR a [:param]/[*splat] pattern
    that matches — mirroring {!Route_table} matching exactly. The server unions this across every
@@ -104,7 +121,7 @@ let allowed_methods (t : t) ~(path : string) : H.meth list =
   let segs = Route_match.segments path in
   List.filter_map
     (function
-      | Route r ->
+      | Route { route = r; _ } ->
         let hit = if Route_match.has_params r.Route_table.path then Option.is_some (Route_match.match_segments (Route_match.segments r.Route_table.path) segs []) else r.Route_table.path = path in
         if hit then Some r.Route_table.meth else None
       | Mw _ -> None)
@@ -115,6 +132,15 @@ let name (t : t) : string = t.name
 let hosts (t : t) : string list = t.hosts
 
 (* ──── always-phase tests ──── *)
+
+let%test "describe: the endpoint's own routes and docs, itself included, computed once" =
+  let e = make ~name:"api" ()
+          |> describe "/v1" (fun rs c -> Conn.text c (String.concat ";" (List.map (fun r -> H.string_of_meth r.meth ^ " " ^ r.path ^ " " ^ r.doc) rs)))
+          |> get "/v1/things/:id" (fun c -> c) ~doc:"one thing"
+          |> use (fun c -> c)
+          |> post "/v1/things" (fun c -> c) in
+  (Pipeline.run (handler e) (req_ "/v1")).H.body = "GET /v1 this description;GET /v1/things/:id one thing;POST /v1/things "
+  && List.length (routes e) = 3 && conflicts e = []
 
 let%test "api route" =
   let e = make ~name:"app" ~hosts:[ "app.example.com" ] ()

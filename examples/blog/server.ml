@@ -57,10 +57,7 @@ let feed_xml c =
        <description>news from under the sand</description>\n%s\n</channel></rss>\n"
       base items
   in
-  (* Http.respond sets the content-type ONCE (Paw.text would leave its default text/plain in place too) *)
-  Paw.respond
-    (Paw.Http.respond ~content_type:"application/rss+xml; charset=utf-8" ~headers:[ ("cache-control", "max-age=1800") ] xml)
-    c
+  Paw.send ~content_type:"application/rss+xml; charset=utf-8" ~headers:[ ("cache-control", "max-age=1800") ] xml c
 
 (* ── the public magazine (press) — anonymous, every page server-rendered from the collection ──────────
    Declared anonymous: the author's cookie may well reach it (one cookie domain), yet every page, and the

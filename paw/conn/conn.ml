@@ -211,6 +211,22 @@ let file (c : t) (name : string) : Multipart.part option =
 let path_params (c : t) : (string * string) list = c.path_params
 let path_param (c : t) (k : string) : string option = List.assoc_opt k c.path_params
 
+(* a matched route's own segment is always there: asking for one it doesn't have is a typo *)
+let segment (c : t) (k : string) : string =
+  match List.assoc_opt k c.path_params with
+  | Some v -> v
+  | None ->
+    invalid_arg
+      (Printf.sprintf "Conn.segment: the matched route has no :%s (it has %s)" k
+         (match c.path_params with [] -> "none" | ps -> String.concat ", " (List.map (fun (n, _) -> ":" ^ n) ps)))
+
+(* the token of [Authorization: Bearer <token>] — the scheme is case-insensitive (RFC 7235) *)
+let bearer (c : t) : string option =
+  match req_header c "authorization" with
+  | Some v when String.length v >= 7 && String.lowercase_ascii (String.sub v 0 7) = "bearer " ->
+    Some (String.trim (String.sub v 7 (String.length v - 7)))
+  | _ -> None
+
 (* the value for [k], checked in order: path param, then query string, then form body *)
 let param (c : t) (k : string) : string option =
   match List.assoc_opt k c.path_params with
@@ -623,6 +639,11 @@ let%test "files (list, none)" =
 let%test "set_path_params + path_params" =
   let c = set_path_params (make (req_ "/")) [ ("id", "7") ] in
   path_params c = [ ("id", "7") ]
+
+let%test "segment: the matched route's own value; a name it lacks is a typo, named as such" =
+  let c = set_path_params (make (req_ "/")) [ ("slug", "dune-loop") ] in
+  segment c "slug" = "dune-loop"
+  && (match segment c "id" with _ -> false | exception Invalid_argument m -> m = "Conn.segment: the matched route has no :id (it has :slug)")
 
 let%test "get_exn returns the value" =
   let k : int Assigns.key = Assigns.key "n" in

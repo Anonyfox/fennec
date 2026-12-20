@@ -21,4 +21,6 @@ let%http "liveness + every framework error answers in the one JSON envelope" =
         ~expect:
           [ status 200; is_json; json_path_is "service" "trails"; json_is_array "routes";
             body_contains "/v1/trails"; body_contains "/v1/webhooks"; body_contains "/t/:slug";
-            body_contains "root token"; body_contains "api key" ])
+            body_contains "root token"; body_contains "api key";
+            (* each route's own ~doc, straight from the table it serves *)
+            body_contains "tombstone — 410 forever"; body_contains "this self-description" ])

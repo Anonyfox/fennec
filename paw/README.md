@@ -14,12 +14,12 @@ let app =
   |> Paw.use (Paw.Logger.make ())
   |> Paw.get "/" (fun c -> c |> Paw.html "<h1>hello</h1>")
   |> Paw.get "/users/:id" (fun c ->
-         c |> Paw.text (Option.value (Paw.param c "id") ~default:"?"))
+         c |> Paw.text ("user " ^ Paw.segment c "id"))
 
 let () = Paw.serve [ app ]
 ```
 
-Everything is one `Paw.` away. The endpoint verbs (`endpoint`/`use`/`use_matched`/`get`/`post`/`form`/`app`) take the endpoint last, so they chain with `|>`. Inside a handler, **reads** pull a value out (`Paw.param c "id"` — checks path, then query, then body) and **writes** thread the conn through, conn-last, so you *pipe* the response, Elixir/Plug style:
+Everything is one `Paw.` away. The endpoint verbs (`endpoint`/`use`/`use_matched`/`get`/`post`/`form`/`app`) take the endpoint last, so they chain with `|>`. Inside a handler, **reads** pull a value out (`Paw.segment c "id"` — the matched route's `:id`, a plain string; `Paw.param c "q"` — path, then query, then body, an option; `Paw.bearer c` — the `Authorization: Bearer` token) and **writes** thread the conn through, conn-last, so you *pipe* the response, Elixir/Plug style:
 
 ```ocaml
 let create c =
@@ -66,11 +66,11 @@ Each is a `make` returning a `Paw.t`, so it drops into any `seq` or `Endpoint`:
 
 The server already does the HTTP-correct thing on a miss: a path that exists for other methods returns **`405` with an `Allow` header** (not a blanket 404), and an **`OPTIONS`** probe with no explicit handler is auto-answered **`204` + `Allow`**. An explicit `OPTIONS` route or a `Cors` paw still wins.
 
-Building a JSON API? Pass the ready-made renderer — `Paw.serve ~on_error:Paw.json_errors apps` — and those framework errors come back as `{"error":…,"status":…}` instead of plain text.
+Building a JSON API? Pass the ready-made renderer — `Paw.serve ~on_error:Paw.json_errors apps` — and those framework errors come back as `{"error":…,"status":…}` instead of plain text. Give each route a `~doc:"…"` and `Paw.describe "/v1" (fun routes c -> …)` serves the endpoint's own route table (method, pattern, doc) — a self-documenting API that can't drift from the routes it serves.
 
 ## What a handler answers with
 
-All lifted to top-level `Paw.*` (conn-last, so they pipe): `Paw.text` · `Paw.html` · `Paw.json` (you bring the encoder — paw ships no JSON/template engine; that's your data model's job) · `Paw.redirect` · `Paw.send_file` (with `?download` for attachments) · `Paw.download` (in-memory bytes as a saved file — a generated CSV/PDF) · `Paw.sse` (Server-Sent Events: `c |> Paw.sse (fun ~push -> push ~event:"tick" data)`) · `Conn.send_chunked` (arbitrary streaming) · `Conn.upgrade` (WebSocket).
+All lifted to top-level `Paw.*` (conn-last, so they pipe): `Paw.text` · `Paw.html` · `Paw.json` (you bring the encoder — paw ships no JSON/template engine; that's your data model's job) · `Paw.send ~content_type` (any other body: an RSS feed, an image, a calendar) · `Paw.redirect` · `Paw.send_file` (with `?download` for attachments) · `Paw.download` (in-memory bytes as a saved file — a generated CSV/PDF) · `Paw.sse` (Server-Sent Events: `c |> Paw.sse (fun ~push -> push ~event:"tick" data)`) · `Conn.send_chunked` (arbitrary streaming) · `Conn.upgrade` (WebSocket).
 
 ## Batteries that usually need wiring
 

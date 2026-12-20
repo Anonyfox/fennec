@@ -14,7 +14,7 @@
         |> Paw.use (Paw.Logger.make ())
         |> Paw.get "/" (fun c -> c |> Paw.html "<h1>hello</h1>")
         |> Paw.get "/users/:id" (fun c ->
-               c |> Paw.text (Option.value (Paw.param c "id") ~default:"?"))
+               c |> Paw.text ("user " ^ Paw.segment c "id"))
 
       let () = Paw.serve [ app ]
     ]}
@@ -144,9 +144,13 @@ module Assigns = Assigns
     Reach for {!Conn} directly for the long tail (files, streaming, raw header lists, …). *)
 
 (** Reads — point-free aliases of {!Conn}; go-to-definition and stack traces land there. [param]
-    checks path, then query, then form body; [file]/[files] read uploaded multipart parts. *)
+    checks path, then query, then form body; [segment c "slug"] is the matched route's [:slug] as a
+    plain string; [bearer] the [Authorization: Bearer] token; [file]/[files] read uploaded multipart
+    parts. *)
 include module type of struct
   let param = Conn.param
+  let segment = Conn.segment
+  let bearer = Conn.bearer
   let query = Conn.query
   let cookie = Conn.cookie
   let header = Conn.req_header
@@ -189,6 +193,10 @@ val json : ?status:int -> ?headers:(string * string) list -> string -> Conn.t ->
 
 (** Send a plain-text response body — the handler's answer. *)
 val text : ?status:int -> ?headers:(string * string) list -> string -> Conn.t -> Conn.t
+
+(** Send a body of any other type — the handler's answer:
+    [Paw.send ~content_type:"application/rss+xml; charset=utf-8" xml], an image, a calendar file. *)
+val send : ?status:int -> ?headers:(string * string) list -> content_type:string -> string -> Conn.t -> Conn.t
 
 (** Answer with a redirect to a URL (302 by default). *)
 val redirect : ?status:int -> string -> Conn.t -> Conn.t
@@ -245,20 +253,25 @@ val pipe : t list -> Endpoint.t -> Endpoint.t
 val pipe_matched : t list -> Endpoint.t -> Endpoint.t
 
 (** Route a GET matching [pattern] to a handler ([:name] captures a segment, a trailing [*rest] the
-    tail — read them back with {!param}). *)
-val get : string -> t -> Endpoint.t -> Endpoint.t
+    tail — read them back with {!segment}). [?doc] says what it is for ({!describe}). *)
+val get : ?doc:string -> string -> t -> Endpoint.t -> Endpoint.t
 
 (** Route a POST. *)
-val post : string -> t -> Endpoint.t -> Endpoint.t
+val post : ?doc:string -> string -> t -> Endpoint.t -> Endpoint.t
 
 (** Route a PUT. *)
-val put : string -> t -> Endpoint.t -> Endpoint.t
+val put : ?doc:string -> string -> t -> Endpoint.t -> Endpoint.t
 
 (** Route a DELETE. *)
-val delete : string -> t -> Endpoint.t -> Endpoint.t
+val delete : ?doc:string -> string -> t -> Endpoint.t -> Endpoint.t
 
 (** Route a PATCH. *)
-val patch : string -> t -> Endpoint.t -> Endpoint.t
+val patch : ?doc:string -> string -> t -> Endpoint.t -> Endpoint.t
+
+(** [describe "/v1" (fun routes c -> …)] — a GET route answering with the endpoint's own declared
+    routes ({!Endpoint.route_info}: method, pattern, [?doc]): a self-documenting API built from the
+    table it serves, so the description never drifts from the routes. *)
+val describe : ?doc:string -> string -> (Endpoint.route_info list -> t) -> Endpoint.t -> Endpoint.t
 
 (** Register GET+POST for [pattern] to one handler (a form: render on GET, accept on POST). *)
 val form : string -> t -> Endpoint.t -> Endpoint.t

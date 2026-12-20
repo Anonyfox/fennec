@@ -34,16 +34,10 @@ let with_json codec ~hint (c : Conn.t) k =
 
 let current_key : Api_key.t Paw.Assigns.key = Paw.Assigns.key "api_key"
 
-let bearer (c : Conn.t) : string option =
-  match Paw.header c "authorization" with
-  | Some v when String.length v >= 7 && String.lowercase_ascii (String.sub v 0 7) = "bearer " ->
-    Some (String.trim (String.sub v 7 (String.length v - 7)))
-  | _ -> None
-
 let challenge = ("www-authenticate", {|Bearer realm="trails"|})
 
 let require_key (c : Conn.t) : Conn.t =
-  match bearer c with
+  match Paw.bearer c with
   | None -> Respond.error ~status:401 ~headers:[ challenge ] c "missing bearer token"
   | Some tok -> (
     match Api_key.authenticate tok with
@@ -51,12 +45,14 @@ let require_key (c : Conn.t) : Conn.t =
     | Some k when k.Api_key.revoked -> Respond.error ~status:403 c "API key revoked"
     | Some k -> Conn.assign c current_key k)
 
-(* everything under /v1/ needs a key, EXCEPT the key-management surface (its own root token below)
-   and the /v1 self-description; /healthz and /t/:slug stay public by design. *)
-let vault : Paw.t =
- fun c ->
-  let p = Conn.path c in
-  if String.starts_with ~prefix:"/v1/" p && not (String.starts_with ~prefix:"/v1/keys" p) then require_key c else c
+(* who may call a path — ONE answer, read by the gates below AND by the /v1 self-description: the
+   key-management surface needs the root token, everything else under /v1/ an API key, and the /v1
+   description, /healthz and /t/:slug stay public by design *)
+let needs_root p = String.starts_with ~prefix:"/v1/keys" p
+let needs_key p = String.starts_with ~prefix:"/v1/" p && not (needs_root p)
+let auth_of p = if needs_root p then "root token" else if needs_key p then "api key" else "none"
+
+let vault : Paw.t = fun c -> if needs_key (Conn.path c) then require_key c else c
 
 (* ── key management: mint/list/revoke, guarded by the ROOT token ────────────────────────────────
    The root token comes from the environment (TRAILS_ROOT_TOKEN); a dev build defaults it so the
@@ -68,12 +64,12 @@ let root_token =
   | _ -> if Paw.Dev_proto.is_dev () then Some "trl_root_dev" else None
 
 let require_root (c : Conn.t) : Conn.t =
-  match (root_token, bearer c) with
+  match (root_token, Paw.bearer c) with
   (* compare digests, not tokens: eqaf equality + no length oracle *)
   | Some rt, Some t when Digestif.SHA256.(equal (digest_string t) (digest_string rt)) -> c
   | _ -> Respond.error ~status:401 ~headers:[ ("www-authenticate", {|Bearer realm="trails-root"|}) ] c "root token required"
 
-let root_gate : Paw.t = fun c -> if String.starts_with ~prefix:"/v1/keys" (Conn.path c) then require_root c else c
+let root_gate : Paw.t = fun c -> if needs_root (Conn.path c) then require_root c else c
 
 let key_json (k : Api_key.t) : Bson.t =
   (* the listing view: identify by prefix — the hash never leaves the store, the key was shown once *)
@@ -95,7 +91,7 @@ let list_keys c =
   Respond.bson c (Bson.doc [ ("keys", Bson.Array (List.map key_json ks)) ])
 
 let revoke_key c =
-  let id = Option.value (Paw.param c "id") ~default:"" in
+  let id = Paw.segment c "id" in
   match Api_key.(find_one [%q id = id]) with
   | None -> Respond.error ~status:404 c "no such key"
   | Some k ->
@@ -160,7 +156,7 @@ let referrer_tally slug =
        []
 
 let show_trail c =
-  let slug = Option.value (Paw.param c "slug") ~default:"" in
+  let slug = Paw.segment c "slug" in
   match by_slug slug with
   | `Missing -> Respond.error ~status:404 c "no such trail"
   | `Gone -> Respond.error ~status:410 c "trail deleted"
@@ -170,7 +166,7 @@ let show_trail c =
     Respond.bson c (Bson.doc (base @ [ ("referrers", Bson.doc tally) ]))
 
 let delete_trail c =
-  let slug = Option.value (Paw.param c "slug") ~default:"" in
+  let slug = Paw.segment c "slug" in
   match by_slug slug with
   | `Missing -> Respond.error ~status:404 c "no such trail"
   | `Gone -> Respond.error ~status:410 c "trail deleted"
@@ -210,7 +206,7 @@ let () =
    301 (not 302) on purpose: the mapping is permanent, clients may cache the hop — which is exactly
    why a tombstoned slug answers 410 and can never be re-targeted. *)
 let follow_trail c =
-  let slug = Option.value (Paw.param c "slug") ~default:"" in
+  let slug = Paw.segment c "slug" in
   match by_slug slug with
   | `Missing -> Respond.error ~status:404 c "no such trail"
   | `Gone -> Respond.error ~status:410 c "trail deleted"
@@ -249,7 +245,7 @@ let list_hooks c =
 
 let remove_hook c =
   let owner = (Conn.get_exn c current_key).Api_key.id in
-  let id = Option.value (Paw.param c "id") ~default:"" in
+  let id = Paw.segment c "id" in
   match Hook.(find_one [%q key_id = owner && id = id]) with
   | None -> Respond.error ~status:404 c "no such webhook"
   | Some h ->
@@ -294,29 +290,17 @@ let limit_redirect : Paw.t = fun c -> if String.starts_with ~prefix:"/t/" (Conn.
    One line per route (method, path, auth, what) — explorable from curl alone, no docs site.
    KEEP IN STEP with the endpoint block below; it is the same list, written for machines. *)
 
-let describe c =
-  let r m p auth what =
-    Bson.doc [ ("method", Bson.str m); ("path", Bson.str p); ("auth", Bson.str auth); ("what", Bson.str what) ]
+(* the API documents itself from the routes it serves (their [~doc]) — the description can't drift *)
+let describe routes c =
+  let route (r : Paw.Endpoint.route_info) =
+    Bson.doc
+      [ ("method", Bson.str (Paw.Http.string_of_meth r.meth)); ("path", Bson.str r.path);
+        ("auth", Bson.str (auth_of r.path)); ("what", Bson.str r.doc) ]
   in
   Respond.bson c
     (Bson.doc
        [ ("service", Bson.str "trails"); ("version", Bson.str "v1");
-         ( "routes",
-           Bson.Array
-             [ r "GET" "/v1" "none" "this self-description";
-               r "GET" "/healthz" "none" "liveness probe";
-               r "POST" "/v1/keys" "root token" "mint an API key (shown once)";
-               r "GET" "/v1/keys" "root token" "list keys (prefixes only)";
-               r "DELETE" "/v1/keys/:id" "root token" "revoke a key (403 afterwards)";
-               r "POST" "/v1/trails" "api key" "shorten {url, slug?} — 201 + Location, 409 on collision";
-               r "GET" "/v1/trails" "api key" "list trails, newest first";
-               r "GET" "/v1/trails/:slug" "api key" "one trail + click stats + referrer tally";
-               r "DELETE" "/v1/trails/:slug" "api key" "tombstone — 410 forever, slug stays reserved";
-               r "POST" "/v1/webhooks" "api key" "register a click consumer {url, every_n?} — secret shown once";
-               r "GET" "/v1/webhooks" "api key" "list webhooks (secrets redacted)";
-               r "DELETE" "/v1/webhooks/:id" "api key" "remove a webhook";
-               r "POST" "/v1/webhooks/test" "api key" "fire a sample signed delivery";
-               r "GET" "/t/:slug" "none" "THE product: 301 to the target, click recorded async" ] ) ])
+         ("routes", Bson.Array (List.map route routes)) ])
 
 (* ── the endpoint ───────────────────────────────────────────────────────────────────────────────── *)
 
@@ -326,23 +310,23 @@ let api =
   |> Paw.prepend (Paw.Health.make ())
   |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 (); root_gate; vault; limit_writes; limit_redirect ]
   (* the API documents itself — open, it names routes and leaks no data *)
-  |> Paw.get "/v1" describe
+  |> Paw.describe "/v1" describe ~doc:"this self-description"
   (* key management (root token) *)
-  |> Paw.post "/v1/keys" mint_key
-  |> Paw.get "/v1/keys" list_keys
-  |> Paw.delete "/v1/keys/:id" revoke_key
+  |> Paw.post "/v1/keys" mint_key ~doc:"mint an API key (shown once)"
+  |> Paw.get "/v1/keys" list_keys ~doc:"list keys (prefixes only)"
+  |> Paw.delete "/v1/keys/:id" revoke_key ~doc:"revoke a key (403 afterwards)"
   (* trails (API key) *)
-  |> Paw.post "/v1/trails" create_trail
-  |> Paw.get "/v1/trails" list_trails
-  |> Paw.get "/v1/trails/:slug" show_trail
-  |> Paw.delete "/v1/trails/:slug" delete_trail
+  |> Paw.post "/v1/trails" create_trail ~doc:"shorten {url, slug?} — 201 + Location, 409 on collision"
+  |> Paw.get "/v1/trails" list_trails ~doc:"list trails, newest first"
+  |> Paw.get "/v1/trails/:slug" show_trail ~doc:"one trail + click stats + referrer tally"
+  |> Paw.delete "/v1/trails/:slug" delete_trail ~doc:"tombstone — 410 forever, slug stays reserved"
   (* webhooks (API key) *)
-  |> Paw.post "/v1/webhooks" register_hook
-  |> Paw.get "/v1/webhooks" list_hooks
-  |> Paw.delete "/v1/webhooks/:id" remove_hook
-  |> Paw.post "/v1/webhooks/test" test_hooks
+  |> Paw.post "/v1/webhooks" register_hook ~doc:"register a click consumer {url, every_n?} — secret shown once"
+  |> Paw.get "/v1/webhooks" list_hooks ~doc:"list webhooks (secrets redacted)"
+  |> Paw.delete "/v1/webhooks/:id" remove_hook ~doc:"remove a webhook"
+  |> Paw.post "/v1/webhooks/test" test_hooks ~doc:"fire a sample signed delivery"
   (* the redirect — the product; public by design *)
-  |> Paw.get "/t/:slug" follow_trail
+  |> Paw.get "/t/:slug" follow_trail ~doc:"THE product: 301 to the target, click recorded async"
 
 (* ~on_error is the one funnel: EVERY error that escapes a handler — the framework's own 404/405/
    timeout/500 included — answers in the same machine-readable JSON envelope, {"error","status"}

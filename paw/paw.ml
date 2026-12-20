@@ -160,6 +160,8 @@ module Assigns = Assigns
 
 (* reads — point-free aliases of {!Conn}, so go-to-definition + stack traces land there *)
 let param = Conn.param
+let segment = Conn.segment
+let bearer = Conn.bearer
 let query = Conn.query
 let cookie = Conn.cookie
 let header = Conn.req_header
@@ -179,6 +181,16 @@ let respond resp c = Conn.respond c resp
 let html ?status ?headers body c = Conn.html ?status ?headers c body
 let json ?status ?headers body c = Conn.json ?status ?headers c body
 let text ?status ?headers body c = Conn.text ?status ?headers c body
+let send ?status ?headers ~content_type body c = Conn.respond c (Http.respond ?status ?headers ~content_type body)
+
+let%test "send: the one content type it names, the headers beside it" =
+  let c = send ~content_type:"application/rss+xml" ~headers:[ ("cache-control", "max-age=60") ] "<rss/>"
+      (Conn.make (Http.make_request ~meth:Http.GET ~path:"/feed.xml" ())) in
+  match Conn.resp c with
+  | Some r ->
+    List.filter (fun (k, _) -> String.lowercase_ascii k = "content-type") r.Http.headers = [ ("content-type", "application/rss+xml") ]
+    && List.mem ("cache-control", "max-age=60") r.Http.headers && r.Http.body = "<rss/>" && r.Http.status = 200
+  | None -> false
 let redirect ?status url c = Conn.redirect ?status c url
 let send_file ?content_type ?download ~path c = Conn.send_file c ?content_type ?download ~path ()
 let download ?content_type ~filename body c = Conn.download c ?content_type ~filename body
@@ -207,6 +219,7 @@ let post = Endpoint.post
 let put = Endpoint.put
 let delete = Endpoint.delete
 let patch = Endpoint.patch
+let describe = Endpoint.describe
 let form = Endpoint.form
 let app = Endpoint.app
 

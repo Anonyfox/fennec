@@ -10,6 +10,6 @@ let app =
   |> Paw.use (Paw.Logger.make ())
   |> Paw.get "/" (fun c -> c |> Paw.html "<h1>hello from fennec-paw</h1>")
   |> Paw.get "/users/:id" (fun c ->
-         c |> Paw.text ("user " ^ Option.value (Paw.param c "id") ~default:"?"))
+         c |> Paw.text ("user " ^ Paw.segment c "id"))
 
 let () = Paw.serve [ app ]

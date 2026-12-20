@@ -158,6 +158,15 @@ val path_param : t -> string -> string option
 (** A value by name, checked in order: path param, query string, then form body. *)
 val param : t -> string -> string option
 
+(** [segment c "slug"] — the matched route's [:slug], as a plain string: a route only matches with
+    all its segments, so there is no [None] to handle. Raises [Invalid_argument] naming the route's
+    real segments when it has no such name (a typo). *)
+val segment : t -> string -> string
+
+(** [bearer c] — the token of an [Authorization: Bearer <token>] header (any case of the scheme), or
+    [None]. For a guard over many routes, {!Bearer_auth}. *)
+val bearer : t -> string option
+
 (** {1 Typed assigns} — request-scoped, type-safe key/value storage (see {!Assigns}). *)
 
 (** Store a typed value under a key for downstream paws to retrieve. *)
