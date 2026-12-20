@@ -3,15 +3,15 @@
    plus the errors. [submit] creates or saves through the collection — Product's own codec validates
    again on write, so the catalog can never hold a negative price or a blank name. *)
 (* The back room's product form — what a shopkeeper types. Close to Product.t but not the same: the price
-   is typed in dollars ("48.00") and becomes cents in [submit], the category arrives as its URL word, and
-   there is no id. Its own model, so the catalog's codec stays the single truth for what is STORED. *)
+   is typed in dollars ("48.00") and becomes cents in [submit], and there is no id. The category is the
+   catalog's own enum (its <select> submits the URL word). Its own model, so the catalog's codec stays the single truth for what is STORED. *)
 type t = {
   name : string; [@trim] [@non_empty] [@max_len 80]
   slug : string; [@trim] [@slug]
   tagline : string; [@trim] [@max_len 140]
   description : string; [@trim] [@max_len 4000]
   price : string; [@trim] [@non_empty] [@max_len 12]
-  category : string; [@one_of [ "eyewear"; "digging"; "fire"; "signals"; "water"; "shelter" ]]
+  category : Product.category;
   stock : int; [@min 0]
   featured : bool;
 }
@@ -44,19 +44,23 @@ let editing () = Option.bind (Option.bind (Paw.Conn.current ()) (fun c -> Paw.Co
 let view (f : Form.ctx) =
   let existing = editing () in
   let () = Head.title (match existing with Some p -> p.name ^ " — Back room" | None -> "New product — Back room") in
-  (* what an input shows: the stored value, then — after a refused save — exactly what was typed *)
-  let v name initial = Form.value ~initial f name in
-  let stored g = match existing with Some p -> g p | None -> "" in
-  let input name label ?(kind = "text") stored_value =
+  (* what an input shows: the stored product, then — after a refused save — exactly what was typed *)
+  let f =
+    match existing with
+    | Some p ->
+      Form.prefill f codec
+        { name = p.name; slug = p.slug; tagline = p.tagline; description = p.description; price = Money.decimal p.price;
+          category = p.category; stock = p.stock; featured = p.featured }
+    | None -> f
+  in
+  let input name label ?(kind = "text") () =
     <label class="field">
       <span class="field-label">{label}</span>
-      <input name=name type=kind value=(v name stored_value) />
+      <input name=name type=kind value=(Form.value f name) />
       {Form.error f name}
     </label>
   in
-  let cat = v "category" (stored (fun p -> Product.category_slug p.category)) in
-  let featured = Form.checked ~initial:(match existing with Some p -> p.featured | None -> false) f "featured"
-  in
+  let cat = Form.value f "category" in
   <div class="office">
     <nav class="side"><b>Back room</b><a href="/">Orders</a><a href="/stock">Stock</a><a href="/products">Products</a></nav>
     <main class="desk">
@@ -65,15 +69,15 @@ let view (f : Form.ctx) =
       {Form.flash f}
       <form class="form card" method="post" data_product_form="">
         {Form.csrf f}
-        {input "name" "Name" (stored (fun p -> p.name))}
-        {input "slug" "Slug — the URL (/gear/…) and the image name" (stored (fun p -> p.slug))}
-        {input "tagline" "Tagline" (stored (fun p -> p.tagline))}
+        {input "name" "Name" ()}
+        {input "slug" "Slug — the URL (/gear/…) and the image name" ()}
+        {input "tagline" "Tagline" ()}
         <label class="field">
           <span class="field-label">Description</span>
-          <textarea name="description">{v "description" (stored (fun p -> p.description))}</textarea>
+          <textarea name="description">{Form.value f "description"}</textarea>
           {Form.error f "description"}
         </label>
-        {input "price" "Price in dollars (e.g. 48.00)" (stored (fun p -> Money.decimal p.price))}
+        {input "price" "Price in dollars (e.g. 48.00)" ()}
         <label class="field">
           <span class="field-label">Category</span>
           <select name="category">
@@ -82,27 +86,26 @@ let view (f : Form.ctx) =
                <option key=s value=s selected=(cat = s)>{Product.category_label c}</option>)}
           </select>
         </label>
-        {input "stock" "On the shelf" ~kind:"number" (stored (fun p -> string_of_int p.stock))}
-        <label class="field"><span><input type="checkbox" name="featured" value="true" checked=featured /> Featured on the front page</span></label>
+        {input "stock" "On the shelf" ~kind:"number" ()}
+        <label class="field"><span><input type="checkbox" name="featured" value="true" checked=(Form.checked f "featured") /> Featured on the front page</span></label>
         <button class="btn" type="submit">{match existing with Some _ -> "Save" | None -> "Create"}</button>
       </form>
     </main>
   </div>
 
 let submit _conn (t : t) =
-  match (cents_of_string t.price, Product.category_of_slug t.category) with
-  | None, _ -> again [ ("price", "Write the price in dollars and cents, like 48.00") ]
-  | _, None -> again [ ("category", "Pick a category") ]
-  | Some price, Some category -> (
+  match cents_of_string t.price with
+  | None -> again [ ("price", "Write the price in dollars and cents, like 48.00") ]
+  | Some price -> (
     let taken = Product.find_one Product.([%q slug = t.slug]) in
     match editing () with
     | Some p when taken <> None && t.slug <> p.slug -> again [ ("slug", "Another product already uses that slug") ]
     | None when taken <> None -> again [ ("slug", "Another product already uses that slug") ]
     | Some p ->
       ignore (Product.save { p with name = t.name; slug = t.slug; tagline = t.tagline; description = t.description; price;
-                                    category; stock = t.stock; featured = t.featured });
+                                    category = t.category; stock = t.stock; featured = t.featured });
       redirect ~flash:"Saved" "/products"
     | None ->
       ignore (Product.create { Product.id = ""; name = t.name; slug = t.slug; tagline = t.tagline; description = t.description;
-                               price; category; stock = t.stock; featured = t.featured });
+                               price; category = t.category; stock = t.stock; featured = t.featured });
       redirect ~flash:"Created" "/products")

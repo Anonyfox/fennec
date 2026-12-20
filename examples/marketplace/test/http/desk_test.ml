@@ -35,6 +35,9 @@ let%http "post → review → send back → fix → approve → live" =
   check "the employer reads the reason, edits, resubmits" (fun () ->
       Board.sign_in "jobs@mirage.example" ~password:"dune-test-pass";
       get !manage ~expect:[ status 200; body_contains "Say what the lantern costs"; body_contains "/edit" ];
+      (* the editor opens on the stored den: its salary band, its region selected *)
+      get (!manage ^ "/edit")
+        ~expect:[ status 200; body_contains {|value="30000"|}; body_contains {|<option value="oasis" selected|} ];
       submit (!manage ^ "/edit") (("intent", "submit") :: Board.den ~title:"Mirage keeper (lantern included)")
         ~expect:[ status 302 ];
       get !manage ~expect:[ status 200; body_contains "In review"; body_contains "lantern included" ]);

@@ -28,7 +28,9 @@ let%http "the role matrix" =
       let thorns = Bb.den_id "Den of Thorns" and cellar = Bb.den_id "Salt Cellar" in
       Bb.sign_in "rumi";
       get ("/dens/" ^ thorns) ~expect:[ status 200 ];
-      get ("/dens/" ^ thorns ^ "/edit") ~expect:[ status 200; body_contains "Edit Den of Thorns" ];
+      get ("/dens/" ^ thorns ^ "/edit")
+        ~expect:[ status 200; body_contains "Edit Den of Thorns"; body_contains {|value="Den of Thorns"|};
+                  body_contains {|<option value="warren" selected|} ];
       get ("/dens/" ^ cellar) ~expect:[ status 404; body_contains "Not found"; body_not_contains "Salt Cellar" ];
       get ("/dens/" ^ cellar ^ "/edit") ~expect:[ status 404 ];
       get "/new" ~expect:[ status 200 ];

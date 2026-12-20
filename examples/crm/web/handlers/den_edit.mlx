@@ -9,12 +9,16 @@ let missing () = <Page section="/dens"><h1>"Not found"</h1></Page>
 let view (f : Form.ctx) =
     let d = Access.writable ~uid:(Fennec.Accounts.signed_in ()) (Here.param "den") in
     let () = Head.title ("Edit " ^ d.name ^ " — Burrowbook") in
+    let f =
+      Form.prefill f codec
+        { name = d.name; region = d.region; size = d.size; tags = Den.tags_to_string d.tags; phone = d.phone; owner = Some d.owner }
+    in
     <Page section="/dens">
       <p class="crumbs"><a href=("/dens/" ^ d.id)>{text ("← " ^ d.name)}</a></p>
       <h1>{text ("Edit " ^ d.name)}</h1>
       <form class="form" method="post" action=("/dens/" ^ d.id ^ "/edit") data_den_form="edit">
         {Fur.csrf_field ()}
-        <Den_fields f=(f) den=(d) owners=([]) />
+        <Den_fields f=(f) owners=([]) />
         <button class="button" type="submit">"Save"</button>
       </form>
     </Page>

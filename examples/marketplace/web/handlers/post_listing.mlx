@@ -28,15 +28,19 @@ let editing () =
 let view (f : Form.ctx) =
   let existing = editing () in
   let () = Head.title (match existing with Some l -> "Edit “" ^ l.title ^ "” — Denhunt" | None -> "Post a den — Denhunt") in
-  let stored g = match existing with Some l -> g l | None -> "" in
-  let v name g = Form.value ~initial:(stored g) f name in
-  let region = v "region" (fun (l : Listing.t) -> Listing.region_slug l.region) in
-  let den_type = v "den_type" (fun (l : Listing.t) -> Listing.den_type_slug l.den_type) in
-  let remote = Form.checked ~initial:(match existing with Some l -> l.remote | None -> false) f "remote" in
-  let input name label ?(kind = "text") g =
+  let f =
+    match existing with
+    | Some l ->
+      Form.prefill f codec
+        { title = l.title; summary = l.summary; description = l.description; region = l.region; den_type = l.den_type;
+          remote = l.remote; salary_min = l.salary_min; salary_max = l.salary_max }
+    | None -> f
+  in
+  let region = Form.value f "region" and den_type = Form.value f "den_type" in
+  let input name label ?(kind = "text") () =
     <label class="field">
       <span class="field-label">{label}</span>
-      <input name=name type=kind value=(v name g) />
+      <input name=name type=kind value=(Form.value f name) />
       {Form.error f name}
     </label>
   in
@@ -50,11 +54,11 @@ let view (f : Form.ctx) =
        | _ ->
          <form class="form" method="post" data_post_listing="">
            {Form.csrf f}
-           {input "title" "Title — what the den is" (fun l -> l.title)}
-           {input "summary" "One line for the card" (fun l -> l.summary)}
+           {input "title" "Title — what the den is" ()}
+           {input "summary" "One line for the card" ()}
            <label class="field">
              <span class="field-label">The full description</span>
-             <textarea name="description" rows=8>{v "description" (fun l -> l.description)}</textarea>
+             <textarea name="description" rows=8>{Form.value f "description"}</textarea>
              {Form.error f "description"}
            </label>
            <div class="row">
@@ -69,10 +73,10 @@ let view (f : Form.ctx) =
                </select>
              </label>
            </div>
-           <label class="check"><input type="checkbox" name="remote" value="1" checked=remote />Remote-friendly</label>
+           <label class="check"><input type="checkbox" name="remote" value="1" checked=(Form.checked f "remote") />Remote-friendly</label>
            <div class="row">
-             {input "salary_min" "Salary from (acorns a year)" ~kind:"number" (fun l -> string_of_int l.salary_min)}
-             {input "salary_max" "Salary to (acorns a year)" ~kind:"number" (fun l -> string_of_int l.salary_max)}
+             {input "salary_min" "Salary from (acorns a year)" ~kind:"number" ()}
+             {input "salary_max" "Salary to (acorns a year)" ~kind:"number" ()}
            </div>
            <p class="fine">The band is required and shown on every card — dens with a salary get more applications.</p>
            <label class="honey" aria_hidden="true">Leave this empty<input name="website" tabindex=(-1) autocomplete="off" /></label>

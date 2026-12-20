@@ -93,6 +93,54 @@ let parse_assoc (c : 'a Sift.t) (data : (string * string) list) : ('a, Sift.erro
   | Sift.V_unit -> Sift.decode c Bson.Null
   | _ -> Error [ Sift.err [] "form codec must be a record (or Sift.unit, for a form with no fields)" ]
 
+(* The inverse of [parse_assoc]: a typed value as the [(key, value)] pairs a form would submit for it —
+   through the codec's own encoding, so an enum is its wire slug, a number its digits, a ticked box
+   ["true"] (an unticked one sends nothing), a list repeated keys, a nested record dotted keys. *)
+let wire_pairs (c : 'a Sift.t) (v : 'a) : (string * string) list =
+  let num x = if Float.is_integer x && Float.abs x < 1e15 then Printf.sprintf "%.0f" x else Printf.sprintf "%.17g" x in
+  let rec scalar = function
+    | Bson.String s | Bson.Object_id s | Bson.Decimal128 s | Bson.Symbol s -> Some s
+    | Bson.Int n -> Some (string_of_int n)
+    | Bson.Int64 n | Bson.Date n -> Some (Int64.to_string n)
+    | Bson.Float x -> Some (num x)
+    | Bson.Bool b -> if b then Some "true" else None
+    | _ -> None
+  and pairs key (b : Bson.t) =
+    match b with
+    | Bson.Document kvs -> List.concat_map (fun (k, b) -> pairs (if key = "" then k else key ^ "." ^ k) b) kvs
+    | Bson.Array xs -> List.filter_map (fun x -> Option.map (fun s -> (key, s)) (scalar x)) xs
+    | b -> ( match scalar b with Some s -> [ (key, s) ] | None -> [])
+  in
+  pairs "" (Sift.to_bson c v)
+
+type round = { n : int; ratio : float; tags : string list; on : bool; note : string option }
+
+let round_codec =
+  Sift.(
+    record (fun n ratio tags on note -> { n; ratio; tags; on; note })
+    |> field (req "n" int) (fun r -> r.n)
+    |> field (req "ratio" float) (fun r -> r.ratio)
+    |> field (opt_list "tags" string) (fun r -> r.tags)
+    |> field (dft "on" bool false) (fun r -> r.on)
+    |> field (opt "note" string) (fun r -> r.note)
+    |> seal)
+
+let%test "wire_pairs is what a form would submit: numbers as digits, a ticked box, repeated list keys" =
+  wire_pairs round_codec { n = 3; ratio = 0.25; tags = [ "a"; "b" ]; on = true; note = None }
+  = [ ("n", "3"); ("ratio", "0.25"); ("tags", "a"); ("tags", "b"); ("on", "true") ]
+
+let%prop "parse_assoc reads back exactly what wire_pairs writes" =
+  Fennec_hunt_prop.(
+    forall
+      Gen.(
+        let word = string_size ~gen:printable (0 -- 8) in
+        tup4 (pair int float) (list_size (0 -- 4) word) bool (option word))
+      (fun ((n, ratio), tags, on, note) ->
+        let ratio = if Float.is_nan ratio then 0. else ratio in
+        let note = match note with Some s when String.trim s = "" -> None | x -> x (* a blank input is no value *) in
+        let r = { n; ratio; tags; on; note } in
+        parse_assoc round_codec (wire_pairs round_codec r) = Ok r))
+
 (* where to read the submitted pairs from *)
 type source = Body | Query
 
@@ -134,9 +182,12 @@ let summary (errs : Sift.error list) : error_summary =
    submitted values, to repopulate inputs), the flash from a prior redirect, and the validation errors
    from a failed [read]. [view] only READS it — a plain value, so it is concurrency-safe (no globals,
    unlike the still-racy Head). The ppx builds it in the generated get/post; userland never does. *)
-type ctx = { conn : Conn.t; flash : string option; alert : string option; errors : Sift.error list }
+type ctx = { conn : Conn.t; flash : string option; alert : string option; errors : Sift.error list; stored : (string * string) list }
 
-let ctx ~conn ~flash ?alert ~errors () = { conn; flash; alert; errors }
+let ctx ~conn ~flash ?alert ~errors () = { conn; flash; alert; errors; stored = [] }
+
+(* an edit form's stored record, as the pairs its inputs start from *)
+let prefill (c : ctx) (codec : 'a Sift.t) (v : 'a) : ctx = { c with stored = wire_pairs codec v }
 
 (* the flash banner — the notice, and the alert as an error (role="alert") — empty without a message,
    so it is harmless to always place near the form top *)
@@ -152,11 +203,19 @@ let posted (c : ctx) = Conn.meth c.conn = Paw.Http.POST
 
 (* what an input shows: after a POST exactly what was submitted (a cleared field stays cleared);
    before it, [initial] — the stored value of an edit form *)
-let value ?(initial = "") (c : ctx) (name : string) : string = if posted c then submitted c.conn name else initial
+let value ?initial (c : ctx) (name : string) : string =
+  if posted c then submitted c.conn name
+  else match initial with Some s -> s | None -> Option.value ~default:"" (List.assoc_opt name c.stored)
 
 (* a checkbox: after a POST whether it was ticked (an unticked box sends nothing); before it, [initial] *)
-let checked ?(initial = false) (c : ctx) (name : string) : bool =
-  if posted c then (match Conn.body_param c.conn name with Some v -> v <> "" | None -> false) else initial
+let checked ?initial (c : ctx) (name : string) : bool =
+  if posted c then (match Conn.body_param c.conn name with Some v -> v <> "" | None -> false)
+  else match initial with Some b -> b | None -> List.mem_assoc name c.stored
+
+(* every stored value of a multi-valued field (checkbox group, multi-select), the same way *)
+let values (c : ctx) (name : string) : string list =
+  let of_ pairs = List.filter_map (fun (k, v) -> if k = name then Some v else None) pairs in
+  if posted c then of_ (Conn.body_params c.conn) else of_ c.stored
 
 (* the inline validation error(s) for ONE field by wire name (empty when it validated) — same path-head
    match as {!field_errors}/{!summary}, but keyed by the plain wire string the [view] writes. *)

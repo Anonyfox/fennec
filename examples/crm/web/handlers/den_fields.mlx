@@ -2,28 +2,28 @@
    new den is their own, and a handover is the dens table's bulk action). *)
 module Form = Fennec.Fur.Form
 
-let make ~(f : Form.ctx) ~(den : Den.t) ~(owners : Staff.t list) () =
-  let v name initial = Form.value ~initial f name in
+let make ~(f : Form.ctx) ~(owners : Staff.t list) () =
+  let v = Form.value f in
   <div class="form-fields">
     <label class="field"><span class="field-label">"Name"</span>
-      <input name="name" attrs=(Form.input_attrs Den_form.Fields.name) value=(v "name" den.name) autofocus=true />{Form.error f "name"}</label>
+      <input name="name" attrs=(Form.input_attrs Den_form.Fields.name) value=(v "name") autofocus=true />{Form.error f "name"}</label>
     <div class="inline">
       <label class="field"><span class="field-label">"Region"</span>
         <select name="region" data_field="region">
-          {each Region.all (fun r -> <option value=(r) selected=(v "region" den.region = r)>{text r}</option>)}
+          {each Region.all (fun r -> <option value=(r) selected=(v "region" = r)>{text r}</option>)}
         </select>{Form.error f "region"}</label>
       <label class="field"><span class="field-label">"Size"</span>
         <select name="size">
-          {each Den.sizes (fun s -> let w = Den.size_slug s in <option value=(w) selected=(v "size" (Den.size_slug den.size) = w)>{text (Den.size_label s)}</option>)}
+          {each Den.sizes (fun s -> let w = Den.size_slug s in <option value=(w) selected=(v "size" = w)>{text (Den.size_label s)}</option>)}
         </select>{Form.error f "size"}</label>
     </div>
     <label class="field"><span class="field-label">"Tags"</span>
-      <input name="tags" placeholder="water, rope; lamps" value=(v "tags" (Den.tags_to_string den.tags)) />{Form.error f "tags"}</label>
+      <input name="tags" placeholder="water, rope; lamps" value=(v "tags") />{Form.error f "tags"}</label>
     <label class="field"><span class="field-label">"Phone"</span>
-      <input name="phone" type="tel" inputmode="tel" value=(v "phone" den.phone) />{Form.error f "phone"}</label>
+      <input name="phone" type="tel" inputmode="tel" value=(v "phone") />{Form.error f "phone"}</label>
     {if owners = [] then <></> else
       <label class="field"><span class="field-label">"Owner"</span>
         <select name="owner" data_field="owner">
-          {each owners (fun (s : Staff.t) -> <option key=(s.id) value=(s.id) selected=(v "owner" den.owner = s.id)>{text s.handle}</option>)}
+          {each owners (fun (s : Staff.t) -> <option key=(s.id) value=(s.id) selected=(v "owner" = s.id)>{text s.handle}</option>)}
         </select>{Form.error f "owner"}</label>}
   </div>

@@ -65,6 +65,9 @@ let%http "stock and products" =
           ("price", "19.50"); ("category", "signals"); ("stock", "5") ]
         ~expect:[ status_3xx ];
       get "/gear/sand-flute" ~expect:[ status 200; body_contains "$19.50" ];
+      (* the editor opens on the stored product: the price back in dollars, the category selected *)
+      get ~endpoint:"admin" "/products/sand-flute"
+        ~expect:[ status 200; body_contains {|value="19.50"|}; body_contains {|<option value="signals" selected|}; body_contains {|value="5"|} ];
       submit ~endpoint:"admin" "/products/new"
         [ ("slug", "ember-stove"); ("name", "Again"); ("tagline", "x"); ("description", "x"); ("price", "1");
           ("category", "fire"); ("stock", "1") ]

@@ -89,14 +89,29 @@ val flash : ctx -> Fur.vnode
 (** This form's CSRF hidden field (= {!Handler.csrf_field}; empty without the Csrf paw). *)
 val csrf : ctx -> Fur.vnode
 
+(** An edit form's stored record, typed: [let f = Form.prefill f codec { title = l.title; region = l.region; … }]
+    — the record literal is the form's own type (the compiler checks every field is given), and the
+    codec writes each one as its input would submit it (an enum as its slug, a number as digits, a
+    ticked box, a list as repeated values). {!value}/{!checked}/{!values} then start from it before
+    the first POST — no per-field [~initial], no [string_of_int]. *)
+val prefill : ctx -> 'a Sift.t -> 'a -> ctx
+
+(** A typed value as the [(name, value)] pairs a form would submit for it (the inverse of {!parse_assoc};
+    {!prefill} is built on it). *)
+val wire_pairs : 'a Sift.t -> 'a -> (string * string) list
+
 (** What an input shows: on the re-render after a POST, exactly what was submitted for [name] (a field
-    the user cleared stays cleared); before any POST, [initial] — the stored value of an edit form
-    (default [""]): [value=(Form.value ~initial:den.name f "name")]. *)
+    the user cleared stays cleared); before any POST, [initial] if given, else the {!prefill}ed value,
+    else [""]. *)
 val value : ?initial:string -> ctx -> string -> string
 
 (** A checkbox's state, the same way: after a POST whether it was ticked (an unticked box sends
-    nothing), before it [initial] (default [false]): [checked=(Form.checked ~initial:l.remote f "remote")]. *)
+    nothing), before it [initial] if given, else whether the {!prefill}ed record has it ticked. *)
 val checked : ?initial:bool -> ctx -> string -> bool
+
+(** Every value of a multi-valued field (a checkbox group, a multi-select), the same way: after a POST
+    the submitted ones, before it the {!prefill}ed list. *)
+val values : ctx -> string -> string list
 
 (** Whether this render answers the form's own POST — a re-render after a refused submit. *)
 val posted : ctx -> bool

@@ -5,16 +5,16 @@ let codec = Den_form.codec
 
 let view (f : Form.ctx) =
   let () = Head.title "New den — Burrowbook" in
-  let blank : Den.t =
-    { id = ""; name = ""; region = List.hd Region.all; size = Den.Burrow; tags = []; phone = ""; owner = Fennec.Accounts.signed_in ();
-      owner_handle = Here.handle (); batch = ""; created_at = 0.; updated_at = 0. }
+  let f =
+    Form.prefill f codec
+      { name = ""; region = List.hd Region.all; size = Den.Burrow; tags = ""; phone = ""; owner = Some (Fennec.Accounts.signed_in ()) }
   in
   <Page section="/dens">
     <p class="crumbs"><a href="/dens">"← Dens"</a></p>
     <h1>"New den"</h1>
     <form class="form" method="post" action="/new" data_den_form="new">
       {Fur.csrf_field ()}
-      <Den_fields f=(f) den=(blank) owners=(if Here.role () = Some Manager then Staffing.owners () else []) />
+      <Den_fields f=(f) owners=(if Here.role () = Some Manager then Staffing.owners () else []) />
       <button class="button" type="submit">"Add the den"</button>
     </form>
   </Page>
