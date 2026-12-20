@@ -55,4 +55,4 @@ let submit conn () =
     match Sheet.stage_import (Fennec.Accounts.signed_in (), name, p.data) with
     | b -> redirect ("/import/" ^ b.id)
     | exception Sheet.Refused why -> again [ ("sheet", why) ]
-    | exception Access.Denied why -> again [ ("sheet", why) ])
+    | exception Fur.Forbidden why -> again [ ("sheet", why) ])

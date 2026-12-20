@@ -55,8 +55,7 @@ end
 
     {[ (* web/methods/save_article.mlx *)
        let save_article (d : Draft.t) : string = ...
-       let%authorize save_article (_ : Draft.t) =
-         if Pulse.user_id () = None then Pulse.forbidden ~reason:"sign in" () ]} *)
+       let%authorize save_article (_ : Draft.t) = ignore (Pulse.signed_in ()) ]} *)
 
 (** The caller context of the executing method — opaque; read it through {!user_id} / {!remote_ip}. Named
     only to type a raw {!method_} [~server] handler (the sugar uses the ambient accessors instead). *)
@@ -83,6 +82,11 @@ val method_ :
     [Accounts.current_user_id ()] signal). *)
 val user_id : unit -> string option
 
+(** The signed-in caller, where there must be one — the sign-in guard itself: an anonymous caller is
+    refused with {!Forbidden} ["Sign in first"] (a ["403"] method error). On the server it is
+    [Accounts.signed_in ()]. *)
+val signed_in : unit -> string
+
 (** The ambient caller's peer IP when the transport knows it ([None] off-connection). *)
 val remote_ip : unit -> string option
 
@@ -90,8 +94,15 @@ val remote_ip : unit -> string option
     (not a generic failure) that reaches the client. Typically from a [let%authorize] guard. *)
 val forbidden : ?reason:string -> unit -> 'a
 
-(** Raised by {!forbidden} to deny a method call. *)
+(** Raised by {!forbidden} to deny a method call ([Fur.Forbidden]). *)
 exception Forbidden of string
+
+(** Answer the executing method "Not found" — what the caller may not see reads as what doesn't exist.
+    Raises {!Missing}; the client sees a ["404"] method error. *)
+val not_found : unit -> 'a
+
+(** Raised by {!not_found} ([Fur.Missing]). *)
+exception Missing
 
 (** Random ids — Meteor's [Random]: generate an id for a document, an invite code, a slug suffix, the
     same on the server and in the browser. It includes [Stdlib.Random], so [open Pulse] never shadows

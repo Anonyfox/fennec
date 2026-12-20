@@ -57,6 +57,15 @@ let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lea
   let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = ""; islands = Fur.Island.used () } in
   Conn.html ~status conn (Fur.document (template ctx))
 
+(* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
+   own template, with a 404 *)
+exception Missing = Fur.Missing
+
+let missing_view () =
+  Fur.h "main" [ Fur.class_ "notfound" ]
+    [ Fur.h "h1" [] [ Fur.text "Not found" ]; Fur.h "p" [] [ Fur.text "There is nothing here — or nothing for you." ];
+      Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
+
 (* answer a vnode FRAGMENT (no document shell) — partials / progressive swaps *)
 let fragment ?(status = 200) (conn : Conn.t) (view : Fur.vnode) : Conn.t = Conn.html ~status conn (Fur.to_html view)
 

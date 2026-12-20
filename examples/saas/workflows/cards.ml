@@ -8,8 +8,8 @@ exception Invalid of string
 let titled s = match Names.check ~what:"card" s with Ok s -> s | Error why -> raise (Invalid why)
 let max_notes = 4000
 
-let get id = match Card.find_one Card.([%q id = id]) with Some c -> c | None -> raise Scoped.Hidden
-let column id = match Column.find_one Column.([%q id = id]) with Some c -> c | None -> raise Scoped.Hidden
+let get id = match Card.find_one Card.([%q id = id]) with Some c -> c | None -> Fennec.not_found ()
+let column id = match Column.find_one Column.([%q id = id]) with Some c -> c | None -> Fennec.not_found ()
 
 (* the other cards of a column, in order *)
 let ranks_in col ~except =
@@ -51,7 +51,7 @@ let[@workflow] move_card ((uid : string), (card : string), (to_column : string),
   let c = get card in
   ignore (Scoped.require ~uid c.pack Access.build);
   let target = column to_column in
-  if target.board <> c.board then raise Scoped.Hidden;
+  if target.board <> c.board then Fennec.not_found ();
   if before <> "" && (get before).column <> to_column then raise (Invalid "That spot is in another column");
   let from = (column c.column).name in
   let moved = Card.save { c with column = to_column; rank = rank_for to_column ~before ~except:card } in

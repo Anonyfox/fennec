@@ -182,6 +182,15 @@ end
     shared cache may keep them. No accounts routes mount there. By the endpoint's name. *)
 val anonymous : Paw.Endpoint.t -> Paw.Endpoint.t
 
+(** [not_found ()] — the record isn't there, or isn't there for the caller (what you may not see reads
+    as what doesn't exist). Raise it from a workflow, a route, a page: a page render answers with the
+    app's not-found page, a route with a 404, a method with a ["404"] error. Raises {!Fur.Missing}. *)
+val not_found : unit -> 'a
+
+(** [forbidden reason] — the caller may not do this, and is told [reason]: a 403 (a ["403"] method
+    error). Raises {!Fur.Forbidden}. *)
+val forbidden : string -> 'a
+
 (** Start the server with the given endpoints, blocking. In dev mode, livereload is
     automatically wired (unless [FENNEC_DEV_LIVERELOAD=0]). In prod, one port is bound and
     endpoints are selected by Host header — serve multiple domains from one process by giving each
@@ -190,7 +199,9 @@ val anonymous : Paw.Endpoint.t -> Paw.Endpoint.t
     domains, two catch-alls, a bad host pattern) fails loudly at boot with a clear message.
 
     [~on_error] receives every request-scoped error and returns a response. The default
-    renders plain text (500 / 503 / 404). Override to render JSON, branded error pages, or
+    renders plain text (500 / 503 / 404). A route that raises {!not_found} is answered exactly as a
+    route that isn't there ([No_route]) — one branded 404 covers both; {!forbidden} is a 403 with its
+    reason. Override to render JSON, branded error pages, or
     log to a structured sink — one function, one place.
 
     [~on_start] runs once at boot — after the data layer is live, before any connection is served and

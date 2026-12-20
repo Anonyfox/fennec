@@ -12,7 +12,7 @@ module Mail = Fennec.Mail
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 let raises f = match f () with _ -> None | exception e -> Some e
-let hidden f = raises f = Some Scoped.Hidden
+let hidden f = raises f = Some Fur.Missing
 
 let contains hay needle =
   let n = String.length needle and h = String.length hay in
@@ -93,7 +93,7 @@ let () =
   check "the pack's news says who joined"
     (List.exists (fun (a : Activity.t) -> a.who = "rumi" && a.what = "joined as builder") (Activity.where Activity.([%q pack = pack.id])));
   check "a member can't be invited again" (raises (fun () -> Team.invite (sable, pack.id, "rumi@dens.example", Scout)) = Some (Team.Invalid "They're already in the pack"));
-  check "a builder can't invite" (raises (fun () -> Team.invite (rumi, pack.id, "x@dens.example", Scout)) = Some (Scoped.Denied (Scoped.denial Access.manage)));
+  check "a builder can't invite" (raises (fun () -> Team.invite (rumi, pack.id, "x@dens.example", Scout)) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
   let _ = Team.invite (sable, pack.id, "kit@dens.example", Scout) in
   let _, _ = Team.accept (kit, token_for "kit@dens.example") in
   let _ = Team.invite (sable, pack.id, "a@dens.example", Scout) in
@@ -120,7 +120,7 @@ let () =
      && hidden (fun () -> Packs.rename (vex, pack.id, "Ours now")));
   check "…nor touch our members" (hidden (fun () -> Team.set_role (vex, pack.id, rumi, Scout)) && hidden (fun () -> Team.remove (vex, pack.id, rumi)));
   check "…nor delete us" (hidden (fun () -> Packs.delete (vex, pack.id, "Sandstone Crew")));
-  check "a scout looks but doesn't build" (raises (fun () -> Cards.add_card (kit, dig.id, "x")) = Some (Scoped.Denied (Scoped.denial Access.build)));
+  check "a scout looks but doesn't build" (raises (fun () -> Cards.add_card (kit, dig.id, "x")) = Some (Fur.Forbidden (Scoped.denial Access.build)));
 
   print_endline "cards";
   let c2, _ = Cards.add_card (rumi, dig.id, "Line the walls") in
@@ -180,7 +180,7 @@ let () =
   let _ = Packs.request_upgrade (sable, pack.id) in
   check "asking for Pro waits for the provider, with the free limits"
     ((Packs.get pack.id).plan = Awaiting_provider && raises (fun () -> Boards.open_board (sable, pack.id, "Second")) <> None);
-  check "a builder can't ask for Pro" (raises (fun () -> Packs.request_upgrade (rumi, pack.id)) = Some (Scoped.Denied (Scoped.denial Access.manage)));
+  check "a builder can't ask for Pro" (raises (fun () -> Packs.request_upgrade (rumi, pack.id)) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
   let _ = Packs.confirm_pro pack.id in
   let second, _ = Boards.open_board (sable, pack.id, "Second burrow") in
   check "a pro pack opens as many boards as it likes" (second.pack = pack.id);
@@ -206,7 +206,7 @@ let () =
   print_endline "the danger zone";
   let invite_left = token_for "c@dens.example" in
   check "a typo in the name deletes nothing" (raises (fun () -> Packs.delete (sable, pack.id, "Sandstone crew")) = Some Packs.Name_mismatch && Packs.find pack.id <> None);
-  check "a builder can't delete the pack" (raises (fun () -> Packs.delete (rumi, pack.id, "Sandstone Crew")) = Some (Scoped.Denied (Scoped.denial Access.manage)));
+  check "a builder can't delete the pack" (raises (fun () -> Packs.delete (rumi, pack.id, "Sandstone Crew")) = Some (Fur.Forbidden (Scoped.denial Access.manage)));
   let _ = Packs.delete (sable, pack.id, "Sandstone Crew") in
   let none def where = Pulse.count def ~where () = 0 in
   check "every card, column, board, line of activity and roster row is gone"

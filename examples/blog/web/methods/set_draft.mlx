@@ -12,4 +12,4 @@ let set_draft (slug : string) (draft : bool) : bool =
   true
 
 let%authorize set_draft _slug _draft =
-  if Pulse.user_id () = None then Pulse.forbidden ~reason:"sign in" ()
+  ignore (Pulse.signed_in ())

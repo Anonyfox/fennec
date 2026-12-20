@@ -44,7 +44,7 @@ let[@workflow] found ((uid : string), (name : string), (first_board : string)) :
   (pack, board)
 
 let find id = Pack.find_one Pack.([%q id = id])
-let get id = match find id with Some p -> p | None -> raise Scoped.Hidden
+let get id = match find id with Some p -> p | None -> Fennec.not_found ()
 
 let[@workflow] rename ((uid : string), (pack : string), (name : string)) : Pack.t =
   ignore (Scoped.require ~uid pack Access.manage);

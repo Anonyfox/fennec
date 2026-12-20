@@ -25,4 +25,4 @@ let submit _conn (t : t) =
   match Book.add_den (Fennec.Accounts.signed_in (), t.name, t.region, t.size, t.tags, t.phone, Option.value t.owner ~default:"") with
   | d, _ -> redirect ~flash:(d.name ^ " is in the book") ("/dens/" ^ d.id)
   | exception Book.Invalid (field, why) -> again [ ((if field = "" then "name" else field), why) ]
-  | exception Access.Denied why -> again [ ("name", why) ]
+  | exception Fur.Forbidden why -> again [ ("name", why) ]

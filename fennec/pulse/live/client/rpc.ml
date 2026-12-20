@@ -29,9 +29,11 @@ let remote_ip () = !_ctx_remote_ip ()
    into a DDP method error (403) so the client sees a clean rejection. Declared here — beside the caller
    context it guards — and isomorphic (an exn compiles into the client build too, though the client never
    runs a ~server handler). *)
-exception Forbidden of string
+exception Forbidden = Fur.Forbidden
+exception Missing = Fur.Missing
 
 let forbidden ?(reason = "not authorized") () = raise (Forbidden reason)
+let not_found () = raise Missing
 
 (* the install seam: the server provides the real registrar (R.handle, bridged); the client leaves it
    None (a no-op). A first-class-polymorphic field so one install covers every method's types. *)

@@ -1,17 +1,15 @@
-(* /dens/<id>/edit — change a den's facts. Its owner (or a manager) only: the server guard has already
-   404ed a den this person can't see, and the workflow refuses one they can't change. *)
+(* /dens/<id>/edit — change a den's facts. Its owner (or a manager) only: a den this person can't see is
+   not found (a 404, [missing] below), one they can see but not change is refused in words (a 403). *)
 type t = Den_form.t
 
 let codec = Den_form.codec
 let template = Default.make
 let styles = Bb_styles.css
 
-let den () = match Access.den ~uid:(Fennec.Accounts.signed_in ()) (Here.param "den") with d -> Some d | exception Access.Hidden -> None
+let missing () = <Page section="/dens"><h1>"Not found"</h1></Page>
 
 let view (f : Form.ctx) =
-  match den () with
-  | None -> Fur.Router.mark_not_found (); <Page section="/dens"><h1>"Not found"</h1></Page>
-  | Some d ->
+    let d = Access.writable ~uid:(Fennec.Accounts.signed_in ()) (Here.param "den") in
     let () = Head.title ("Edit " ^ d.name ^ " — Burrowbook") in
     <Page section="/dens">
       <p class="crumbs"><a href=("/dens/" ^ d.id)>{text ("← " ^ d.name)}</a></p>
@@ -28,4 +26,4 @@ let submit _conn (t : t) =
   match Book.edit_den (Fennec.Accounts.signed_in (), id, t.name, t.region, t.size, t.tags, t.phone) with
   | d -> redirect ~flash:"Saved" ("/dens/" ^ d.id)
   | exception Book.Invalid (field, why) -> again [ ((if field = "" then "name" else field), why) ]
-  | exception (Access.Hidden | Access.Denied _) -> again [ ("name", "You can't change this den") ]
+  | exception Fur.Forbidden why -> again [ ("name", why) ]

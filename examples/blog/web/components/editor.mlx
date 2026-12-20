@@ -38,7 +38,7 @@ let make ~(article : Article.t) () =
   let () = on_cleanup (fun () -> cancel.contents ()) in
   (* Save calls the authorized method and WATCHES its result signal (Pulse.call is None until the reply
      lands): route to the desk on success, surface the server's OWN message on failure — e.g. the
-     let%authorize guard's "sign in to publish" — and lock the buttons for the round-trip. The result flips
+     let%authorize guard's "Sign in first" — and lock the buttons for the round-trip. The result flips
      None→Some exactly once, so the watcher fires once; no polling, no callback plumbing. *)
   let save () =
     if not !saving then begin

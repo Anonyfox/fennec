@@ -25,7 +25,9 @@ That is the whole method. The fur ppx reads the signature and does the rest:
   build simply doesn't include — so whatever it touches (workflows, secrets, C-backed libraries) can
   never reach the bundle. This isn't a per-line annotation you can forget; it's the whole function.
 - **No `inv` parameter.** The caller is ambient — `Pulse.user_id ()` (Meteor's `this.userId`) inside the
-  body or a `let%authorize` guard, `Pulse.forbidden ()` to deny — not a threaded argument. A method just
+  body or a `let%authorize` guard, `Pulse.signed_in ()` where there must be one (an anonymous caller is
+  refused "Sign in first"), `Pulse.forbidden ()` to deny, `Pulse.not_found ()` for what isn't there (or
+  isn't there for this caller) — not a threaded argument. A method just
   declares its real params. (Everything lives on the one `Pulse` facade — same module as `Pulse.call`.)
 
 A binding that is already a value (e.g. a hand-written `Pulse.method_ …`) is left untouched — the

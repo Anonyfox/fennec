@@ -87,7 +87,7 @@ let[@workflow] revoke ((uid : string), (pack : string), (invite : string)) : uni
 let[@workflow] set_role ((uid : string), (pack : string), (target : string), (role : Mate.role)) : Mate.t =
   ignore (Scoped.require ~uid pack Access.manage);
   match mate pack target with
-  | None -> raise Scoped.Hidden
+  | None -> Fennec.not_found ()
   | Some m ->
     if m.role = Alpha && role <> Alpha && List.length (alphas pack) = 1 then raise Last_alpha;
     ignore
@@ -102,7 +102,7 @@ let[@workflow] set_role ((uid : string), (pack : string), (target : string), (ro
 let[@workflow] remove ((uid : string), (pack : string), (target : string)) : Mate.t =
   ignore (Scoped.require ~uid pack (if target = uid then Access.view else Access.manage));
   match mate pack target with
-  | None -> raise Scoped.Hidden
+  | None -> Fennec.not_found ()
   | Some m ->
     if m.role = Alpha && List.length (alphas pack) = 1 then raise Last_alpha;
     ok_or_fail (Accounts.remove_org_member (Accounts.current ()) ~now ~actor:(Accounts.Audit.User uid) ~org_id:pack ~user_id:target ());

@@ -160,7 +160,7 @@ let[@workflow] stage_import ((uid : string), (filename : string), (csv : string)
 
 let batch ~uid id =
   Access.require uid Access.manage;
-  match Import_batch.find_one Import_batch.([%q id = id]) with Some b -> b | None -> raise Access.Hidden
+  match Import_batch.find_one Import_batch.([%q id = id]) with Some b -> b | None -> Fennec.not_found ()
 
 (* step 2: confirm — every ready row lands, in one transaction, stamped with the batch *)
 let[@workflow] apply_import ((uid : string), (id : string)) : Import_batch.t * Den.t list =

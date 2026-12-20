@@ -80,7 +80,12 @@ let publish ?name ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t
   let h = collection def in
   let limit_of params = Option.map (fun f -> f params) limit in
   R.publish name (fun (pub : R.publication) ->
-      let where = _as_caller pub.user_id (fun () -> where ~user_id:pub.user_id pub.params) in
+      (* live, a window the caller may not see is simply empty — hidden reads as absent *)
+      let where =
+        match _as_caller pub.user_id (fun () -> where ~user_id:pub.user_id pub.params) with
+        | w -> w
+        | exception Fur.Missing -> [ Filter.none ]
+      in
       R.Cursor (T.cursor h ~where ?sort ?limit:(limit_of pub.params) ()));
   (* the SSR seed: the same window, grouped under the COLLECTION it fills *)
   Ddp_client.publish ~name (fun params ->

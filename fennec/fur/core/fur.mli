@@ -685,6 +685,20 @@ module Matcher : sig
   val param : params -> string -> string option
 end
 
+(** {1 Refusals}
+
+    The two refusals every layer answers alike. Raise them from a workflow, a method, a page or a route
+    ([Fennec.not_found ()] / [Pulse.not_found ()], [Fennec.forbidden why] / [Pulse.forbidden]): *)
+
+(** The record isn't there — or isn't there {e for the caller}: what you may not see reads exactly as
+    what doesn't exist. A page render answers with the app's not-found page and a 404; a method with a
+    ["404"] error; a route with a 404. *)
+exception Missing
+
+(** The caller may not do this; the reason is said to them. A 403 on a route or a render, a ["403"]
+    method error. *)
+exception Forbidden of string
+
 (** SPA client-side router: declares pages as pattern → render-thunk pairs, tracks the
     current path as a reactive signal, and renders the matching page at {!Router.outlet}.
     On the server the path is the request URL; in the browser it syncs with [window.location]
@@ -740,6 +754,10 @@ module Router : sig
       registered pattern matched the current path)? The SSR driver reads this after rendering to return a
       404 status for an unmatched page instead of a soft-404 (200). Per-request on the server. *)
   val rendered_not_found : t -> bool
+
+  (** [render_missing t] — the matched page raised {!Missing}: from now on this (per-render) router's
+      outlet renders the not_found page in its place. The SSR driver calls it and renders again. *)
+  val render_missing : t -> unit
 
   (** [handles t href] — is [href] (an absolute path; query and hash ignored) one of this app's routes?
       The client router navigates in place only to these: a link to anything else on the host — a

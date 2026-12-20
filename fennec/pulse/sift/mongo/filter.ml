@@ -29,3 +29,6 @@ let all qs = List.concat qs
 let any qs = [ ("$or", Bson.Array (List.map (fun q -> Bson.Document q) qs)) ]
 let raw (b : Bson.t) : t = match b with Bson.Document kvs -> kvs | _ -> []
 let to_bson (q : t) : Bson.t = Bson.Document q
+
+(* every document has an _id: the clause no document matches *)
+let none : t = [ ("_id", Bson.Document [ ("$exists", Bson.Bool false) ]) ]

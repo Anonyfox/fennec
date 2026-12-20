@@ -3,6 +3,13 @@
 
 (test
  (name test_data_isolation)
+ (modules test_data_isolation)
  (libraries fennec.fur eio eio_main)
  (flags
   (:standard -w -a)))
+
+; a page that raises Fur.Missing is answered by the app's not-found page, with a 404
+(test
+ (name test_missing)
+ (modules test_missing)
+ (libraries fennec.fur fennec.fur.server eio eio_main))

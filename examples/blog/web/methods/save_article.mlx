@@ -34,4 +34,4 @@ let save_article (d : Draft.t) : string =
     slug
 
 let%authorize save_article (_ : Draft.t) =
-  if Pulse.user_id () = None then Pulse.forbidden ~reason:"sign in to publish" ()
+  ignore (Pulse.signed_in ())

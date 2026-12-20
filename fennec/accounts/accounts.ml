@@ -109,13 +109,17 @@ let me ?conn () =
     | Some caller -> caller
     | None -> Option.bind (Paw.Conn.current ()) user_id)
 
+(* an anonymous caller is refused, the shared way ({!Fur.Forbidden}: a 403, a "403" method error); asking
+   where there is no caller to know of at all is the programmer's mistake, said as one *)
 let signed_in ?conn () =
   match me ?conn () with
   | Some uid -> uid
+  | None when conn <> None || !invocation_caller () <> None || Paw.Conn.current () <> None ->
+    raise (Fur.Forbidden "Sign in first")
   | None ->
     invalid_arg
-      "Accounts.signed_in: nobody is signed in here — call it behind Accounts.gate; in a route handler, pass \
-       ~conn:c (only a render, a method and a publication know their caller unasked)"
+      "Accounts.signed_in: there is no caller here — in a route handler, pass ~conn:c (only a render, a \
+       method and a publication know their caller unasked)"
 
 let permits ?(scope = Global) uid permission = can_in (current ()) uid ~scope permission = Ok true
 
@@ -131,6 +135,16 @@ let%test "me: a method's caller wins over the request — even an anonymous one"
       let caller = me () = Some "u1" in
       invocation_caller := (fun () -> Some None);
       outside && caller && me () = None && not (allowed (Roles.Permission.v_exn "anything")))
+
+let%test "signed_in: an anonymous caller is refused the shared way; no caller at all is a mistake" =
+  let saved = !invocation_caller in
+  Fun.protect ~finally:(fun () -> invocation_caller := saved) (fun () ->
+      let raises f = match f () with _ -> None | exception e -> Some e in
+      let nobody = match raises (fun () -> signed_in ()) with Some (Invalid_argument _) -> true | _ -> false in
+      invocation_caller := (fun () -> Some None);
+      let anonymous = raises (fun () -> signed_in ()) = Some (Fur.Forbidden "Sign in first") in
+      invocation_caller := (fun () -> Some (Some "u1"));
+      nobody && anonymous && signed_in () = "u1")
 
 (* the config -> auto-wire seam: native_paw/boot already consult [Wiring.routes (current ())]; the
    pulse server consults [Wiring.method_enabled] for the DDP method gate. *)

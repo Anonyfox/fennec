@@ -1,14 +1,11 @@
 (* Server-only helpers for the methods. A plain .ml here is never mirrored into the browser bundle
    (the client mirror takes the .mlx method files only), so Accounts and the clock stay server-side. *)
 
-(* the calling fox's handle — or a clean "sign in" denial for an anonymous caller *)
+(* the calling fox's handle — an anonymous caller is refused ("Sign in first") *)
 let handle () : string =
-  match Pulse.user_id () with
-  | None -> Pulse.forbidden ~reason:"sign in" ()
-  | Some uid -> (
-    match Fennec_accounts.Accounts.(find_user (current ()) (By_id uid)) with
-    | Ok (Some { username = Some name; _ }) -> name
-    | _ -> Pulse.forbidden ~reason:"unknown account" ())
+  match Fennec_accounts.Accounts.(find_user (current ()) (By_id (Pulse.signed_in ()))) with
+  | Ok (Some { username = Some name; _ }) -> name
+  | _ -> Pulse.forbidden ~reason:"unknown account" ()
 
 (* The latency-compensation demo: open the app with ?slow=1 in a DEV build and every send holds its
    server reply for [dev_delay_secs] — the optimistic howl sits there pending (dimmed) the whole time,

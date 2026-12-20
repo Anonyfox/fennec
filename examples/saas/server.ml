@@ -62,9 +62,7 @@ let set_role c =
   | Some role -> (
     match Team.set_role (Accounts.signed_in ~conn:c (), pack, param c "user", role) with
     | m -> Handler.redirect ~flash:(m.handle ^ " is now " ^ Mate.role_label role) c ("/p/" ^ pack ^ "/members")
-    | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members")
-    | exception Scoped.Denied why -> Conn.text ~status:403 c why
-    | exception Scoped.Hidden -> Conn.html ~status:404 c Scoped.not_found_page)
+    | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members"))
 
 let remove c =
   let pack = param c "pack" and target = param c "user" in
@@ -72,18 +70,12 @@ let remove c =
   | _ when target = Accounts.signed_in ~conn:c () -> Handler.redirect ~flash:"You left the pack" c "/"
   | m -> Handler.redirect ~flash:(m.handle ^ " is out of the pack") c ("/p/" ^ pack ^ "/members")
   | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members")
-  | exception Scoped.Denied why -> Conn.text ~status:403 c why
-  | exception Scoped.Hidden -> Conn.html ~status:404 c Scoped.not_found_page
 
 let invite_action f c =
   let pack = param c "pack" in
   match List.find_opt (fun (i : Accounts.Org.invite) -> i.id = param c "id") (Team.pending pack) with
   | None -> back c pack
-  | Some i -> (
-    match f (Accounts.signed_in ~conn:c ()) pack i with
-    | flash -> Handler.redirect ~flash c ("/p/" ^ pack ^ "/members")
-    | exception Scoped.Denied why -> Conn.text ~status:403 c why
-    | exception Scoped.Hidden -> Conn.html ~status:404 c Scoped.not_found_page)
+  | Some i -> Handler.redirect ~flash:(f (Accounts.signed_in ~conn:c ()) pack i) c ("/p/" ^ pack ^ "/members")
 
 let revoke = invite_action (fun uid pack i -> Team.revoke (uid, pack, i.id); "Invite to " ^ i.email ^ " withdrawn")
 
@@ -93,6 +85,12 @@ let resend =
       let role = Option.value (Access.role_of_name i.role) ~default:Mate.Scout in
       ignore (Team.invite (uid, pack, i.email, role));
       "Invite sent to " ^ i.email ^ " again")
+
+(* what isn't there — a path, or a pack you aren't in (the same page, so a 404 never confirms a pack
+   exists): every Fennec.not_found a route or a workflow raises is answered with it *)
+let not_found_page =
+  Paw.Http.html ~status:404
+    {|<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found — Packboard</title><link rel="stylesheet" href="/_apps/door/main.css"></head><body><main class="card-page notfound"><h1>Not found</h1><p>Nothing here — or nothing you're part of.</p><a href="/">← back to your packs</a></main></body></html>|}
 
 (* the app's front door: your first pack, or founding one *)
 let home c =
@@ -134,7 +132,7 @@ let publications () =
   (* your own packs — the switcher; by membership, straight from accounts *)
   Pulse.publish Pack.collection ~name:"packs.mine" ~where:(fun ~user_id _ ->
       match user_id with
-      | None -> Scoped.nothing
+      | None -> [ Filter.none ]
       | Some uid ->
         let ids = List.map (fun (p : Pack.t) -> Bson.String p.id) (Packs.of_user uid) in
         [ Filter.raw (Bson.doc [ ("_id", Bson.doc [ ("$in", Bson.array ids) ]) ]) ]);
@@ -158,4 +156,5 @@ let setup () =
 let () =
   Fennec.serve
     ~on_start:setup
+    ~on_error:(function No_route _ -> not_found_page | e -> Paw.Server.default_on_error e)
     [ web; app ]

@@ -798,6 +798,13 @@ end
      [current] signal; [navigate]/click-interception pushState within scope.
    - [href]/[build] do REVERSE routing (named route + params -> URL), so links are
      derived from the route table, not fragile hardcoded strings. *)
+(* the two refusals every layer shares — a record that isn't there (or isn't there FOR YOU: hidden reads
+   the same as absent) and an action you may not take. Declared here, at the bottom of the stack, so a
+   page render, a method, a publication and a plain route all answer them alike: the app's not-found
+   page with a 404, a 403 with the reason. *)
+exception Missing
+exception Forbidden of string
+
 module Router = struct
   open Matcher
   (* a page is just a component (unit -> render). Its route params come from the
@@ -843,6 +850,13 @@ module Router = struct
      on the server (each render uses a [clone_for_render] with its own flag), so concurrent requests
      never share it; the browser keeps the single global, one document. *)
   let rendered_not_found (t : t) : bool = t.last_not_found
+
+  (* the path whose page raised {!Missing} rides in the render's seed: the SSR retry renders the
+     not_found page in its place, and so does the browser's first render of the SAME path (the SSR 404
+     and the hydrated page agree); navigating anywhere else renders as usual *)
+  let missing_key = "__fur_missing"
+  let render_missing (t : t) = Data.put_seed missing_key (peek t.current)
+  let is_missing rel = Hashtbl.find_opt (Data.seed_table ()) missing_key = Some rel
   (* let a MATCHED page declare itself a miss (e.g. /post/:slug where the slug has no article), so the SSR
      driver returns a real 404 instead of a soft-200. Sets the active router's flag; the outlet re-sets it
      false on each render pass when the route matches, so a page must call this on every render where the
@@ -970,7 +984,7 @@ module Router = struct
   let outlet t : vnode =
     comp ~cid:"__router_outlet" (fun () -> fun () ->
       let rel = get t.current in
-      match Matcher.find (List.map (fun r -> (r.pattern, r)) t.routes) rel with
+      match (if is_missing rel then None else Matcher.find (List.map (fun r -> (r.pattern, r)) t.routes) rel) with
       | Some (r, params) -> t.last_not_found <- false; t.cur_params <- params; comp ~cid:rel r.page
       (* the unmatched path binds as the tail, like a matched catch-all's: no leading slash *)
       | None -> t.last_not_found <- true; t.cur_params <- [ ("*", String.concat "/" (Matcher.segments rel)) ];

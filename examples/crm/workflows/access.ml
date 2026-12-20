@@ -8,14 +8,12 @@
      book.manage         ✓                   reassign, import, edit anyone's den
 
    Tenancy is ONE rule, applied everywhere through [visible] / [den]: a den a rep doesn't own does not
-   exist for them — the page is a 404, a method says "Not found" — never a 403, which would confirm it's
-   there. Someone who can see a thing but not change it gets [Denied], in words they can act on. *)
+   exist for them — [Fennec.not_found], so the page is a 404 and a method says "Not found" — never a 403,
+   which would confirm it's there. Someone who can see a thing but not change it is [Fennec.forbidden],
+   in words they can act on. *)
 
 module Accounts = Fennec.Accounts
 module R = Accounts.Roles
-
-exception Hidden
-exception Denied of string
 
 let manager = R.Role.v_exn "manager"
 let rep = R.Role.v_exn "rep"
@@ -48,7 +46,7 @@ let denial p =
   else if p == write then "Viewers can look but not change things — ask a manager for a rep's seat"
   else "You can't do that here"
 
-let require uid p = if not (can uid p) then raise (Denied (denial p))
+let require uid p = if not (can uid p) then Fennec.forbidden (denial p)
 
 (* the staff record of a signed-in person, if they are staff at all *)
 let staff uid = if uid = "" then None else Staff.find_one Staff.([%q id = uid])
@@ -60,20 +58,20 @@ let handle_of uid = match staff uid with Some s -> s.handle | None -> "someone"
 let default_owner uid = match staff uid with Some { role = Viewer; _ } -> "all" | _ -> "me"
 
 (* the dens [uid] may see, as a query: everything, their own, or (not staff) nothing *)
-let nothing = Den.([%q id = "" && id <> ""])
+let nothing = [ Filter.none ]
 let visible uid = if can uid read_all then [] else if can uid read then Den.([%q owner = uid]) else nothing
 
 let sees uid (d : Den.t) = can uid read_all || (can uid read && d.owner = uid)
 
-(* one den by id — or Hidden, if it doesn't exist FOR [uid] *)
+(* one den by id — or not found, if it doesn't exist FOR [uid] *)
 let den ~uid id =
-  match Den.find_one Den.([%q id = id]) with Some d when sees uid d -> d | _ -> raise Hidden
+  match Den.find_one Den.([%q id = id]) with Some d when sees uid d -> d | _ -> Fennec.not_found ()
 
-(* one den [uid] may change: a manager any, a rep their own (another's is Hidden to them anyway) *)
+(* one den [uid] may change: a manager any, a rep their own (another's doesn't exist for them anyway) *)
 let writable ~uid id =
   let d = den ~uid id in
   require uid write;
-  if not (can uid manage || d.owner = uid) then raise Hidden;
+  if not (can uid manage || d.owner = uid) then Fennec.not_found ();
   d
 
 let%test "the policy is the matrix" =

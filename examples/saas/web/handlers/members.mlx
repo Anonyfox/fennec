@@ -50,4 +50,4 @@ let submit _conn (t : t) =
   match Team.invite (Accounts.signed_in (), pack, t.email, role) with
   | s -> redirect ~flash:("Invite sent to " ^ s.email) ("/p/" ^ pack ^ "/members")
   | exception (Team.Invalid why | Team.Limit why) -> again [ ("email", why) ]
-  | exception Scoped.Denied why -> again [ ("email", why) ]
+  | exception Fur.Forbidden why -> again [ ("email", why) ]

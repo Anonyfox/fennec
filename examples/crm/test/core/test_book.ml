@@ -15,8 +15,8 @@ module Mail = Fennec.Mail
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 let raises f = match f () with _ -> None | exception e -> Some e
-let hidden f = raises f = Some Access.Hidden
-let denied f = match raises f with Some (Access.Denied _) -> true | _ -> false
+let hidden f = raises f = Some Fur.Missing
+let denied f = match raises f with Some (Fur.Forbidden _) -> true | _ -> false
 let invalid_at field f = match raises f with Some (Book.Invalid (f', _)) -> f' = field | _ -> false
 let refused f = match raises f with Some (Sheet.Refused _) -> true | _ -> false
 

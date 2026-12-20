@@ -8,7 +8,8 @@ let codec = Import_action.codec
 let template = Default.make
 let styles = Bb_styles.css
 
-let batch () = match Sheet.batch ~uid:(Fennec.Accounts.signed_in ()) (Here.param "batch") with b -> Some b | exception (Access.Hidden | Access.Denied _) -> None
+let batch () = Sheet.batch ~uid:(Fennec.Accounts.signed_in ()) (Here.param "batch")
+let missing () = <Page section="/import"><h1>"Not found"</h1></Page>
 
 let verdict (r : Sheet.row) =
   match r.outcome with
@@ -21,9 +22,7 @@ let verdict (r : Sheet.row) =
     </td>
 
 let view (f : Form.ctx) =
-  match batch () with
-  | None -> Fur.Router.mark_not_found (); <Page section="/import"><h1>"Not found"</h1></Page>
-  | Some b ->
+    let b = batch () in
     let () = Head.title ("Import " ^ b.filename ^ " — Burrowbook") in
     <Page section="/import">
       <p class="crumbs"><a href="/import">"← Import"</a></p>

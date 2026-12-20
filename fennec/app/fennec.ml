@@ -308,6 +308,25 @@ let anonymous_names : string list ref = ref []
 let anonymous e = anonymous_names := Endpoint.name e :: !anonymous_names; e
 let is_anonymous e = List.mem (Endpoint.name e) !anonymous_names
 
+(* the shared refusals ({!Fur.Missing} / {!Fur.Forbidden}), raised by a workflow or a route. Missing is
+   answered exactly as a route that isn't there ([No_route]) — so the app's own 404 (a branded page, JSON)
+   covers both; Forbidden is a 403 with its reason. A page render answers Missing itself, with the app's
+   not-found page. *)
+let not_found () = raise Fur.Missing
+let forbidden reason = raise (Fur.Forbidden reason)
+
+let answer_refusals (fallback : request_error -> Paw.Http.response) : request_error -> Paw.Http.response = function
+  | Handler_exception (Fur.Missing, req) -> fallback (No_route req)
+  | Handler_exception (Fur.Forbidden why, _) -> Paw.Http.text ~status:403 why
+  | e -> fallback e
+
+let%test "a refusal raised by a route is its status, the rest is the app's" =
+  let req = Paw.Http.make_request ~meth:Paw.Http.GET ~path:"/" () in
+  let answer e = (answer_refusals Paw.Server.default_on_error (Handler_exception (e, req))).Paw.Http.status in
+  let branded = function No_route _ -> Paw.Http.html ~status:404 "<h1>Lost</h1>" | e -> Paw.Server.default_on_error e in
+  answer Fur.Missing = 404 && answer (Fur.Forbidden "no") = 403 && answer Exit = 500
+  && (answer_refusals branded (Handler_exception (Fur.Missing, req))).Paw.Http.body = "<h1>Lost</h1>"
+
 let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
@@ -465,7 +484,8 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
     | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line named)
     | _ -> Printf.eprintf "%s serving %d endpoint(s)%s\n%!" Dev_proto.chatter_prefix (List.length named) (if livereload_on then " (dev: livereload on)" else "")
   in
-  match Paw.Server.run ~timeout ~max_conns ?tls:tls_source ?on_demand ?on_error ~dev:is_dev ~on_listen:announce ~env router with
+  let on_error = answer_refusals (Option.value on_error ~default:Paw.Server.default_on_error) in
+  match Paw.Server.run ~timeout ~max_conns ?tls:tls_source ?on_demand ~on_error ~dev:is_dev ~on_listen:announce ~env router with
   | Ok () -> ()
   | Error (`Port_in_use port) ->
     Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);

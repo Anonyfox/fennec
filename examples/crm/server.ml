@@ -19,23 +19,6 @@ module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
 
 
-(* /dens/<id> and its edit page: a den this person can't see doesn't exist for them; one they can see but
-   not change (a viewer) has no edit page for them *)
-let not_found_page =
-  Fur.to_html
-    (Fur.h "main" [ Fur.class_ "notfound" ] [ Fur.h "h1" [] [ Fur.text "Not found" ]; Fur.h "p" [] [ Fur.text "Nothing here — or nothing in your patch." ]; Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "← back to the book" ] ])
-
-let den_guard c =
-  match String.split_on_char '/' (Conn.path c) with
-  | [ ""; "dens"; id ] when id <> "" -> (
-    match Access.den ~uid:(Accounts.signed_in ~conn:c ()) id with _ -> c | exception Access.Hidden -> Conn.html ~status:404 c not_found_page)
-  | [ ""; "dens"; id; "edit" ] when id <> "" -> (
-    match Access.writable ~uid:(Accounts.signed_in ~conn:c ()) id with
-    | _ -> c
-    | exception Access.Hidden -> Conn.html ~status:404 c not_found_page
-    | exception Access.Denied why -> Conn.text ~status:403 c why)
-  | _ -> c
-
 (* /export.csv?<the table's own query> — exactly the rows the dens table shows for that URL (filtered,
    sorted, every page), as a spreadsheet; formula-looking cells are neutralized, and the importer reads
    them back exactly *)
@@ -54,7 +37,6 @@ let book =
   |> Paw.get "/robots.txt" (fun c -> Conn.text c "User-agent: *\nDisallow: /\n")
   (* every page but the way in needs a signed-in person; it also signs in (POST /login) and out *)
   |> Paw.use (Accounts.gate ())
-  |> Paw.use den_guard
   |> Paw.use (Paw.under [ "/import" ] (Accounts.require_permission Access.manage ()))
   |> Paw.use (Paw.under [ "/new" ] (Accounts.require_permission Access.write ()))
   |> Paw.use (Paw.under [ "/import" ] (Paw.Body_limit.make ~max_bytes:(Sheet.max_bytes + (512 * 1024)) ()))
@@ -75,10 +57,12 @@ let den_param = function Bson.String d :: _ -> d | _ -> ""
 let visible_ids uid = List.map (fun (d : Den.t) -> Bson.String d.id) (Den.where (Access.visible uid))
 let among ids = [ Filter.raw (Bson.doc [ ("den", Bson.doc [ ("$in", Bson.array ids) ]) ]) ]
 
-(* one den's own data, if this person may read that den *)
+(* one den's own data, if this person may read that den: a den they can't see is not found — the den
+   page is a 404, a live subscription an empty one *)
 let of_den f ~user_id params =
   let u = me user_id and d = den_param params in
-  match Access.den ~uid:u d with _ -> f d | exception Access.Hidden -> Access.nothing
+  ignore (Access.den ~uid:u d : Den.t);
+  f d
 
 let publications () =
   Pulse.publish Den.collection ~name:"book.dens" ~where:(fun ~user_id _ -> Access.visible (me user_id));

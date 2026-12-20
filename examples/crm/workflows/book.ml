@@ -70,7 +70,7 @@ let[@workflow] add_fox ((uid : string), (den : string), (name : string), (email 
 let deal ~uid id =
   match Deal.find_one Deal.([%q id = id]) with
   | Some d -> ignore (Access.writable ~uid d.den); d
-  | None -> raise Access.Hidden
+  | None -> Fennec.not_found ()
 
 let[@workflow] add_deal ((uid : string), (den : string), (title : string), (value : int)) : Deal.t * string =
   let d = Access.writable ~uid den in

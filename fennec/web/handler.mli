@@ -54,3 +54,10 @@ val csrf_field : Conn.t -> Fur.vnode
 (** A method-override hidden field so an HTML form can drive PUT/PATCH/DELETE (pair with
     [Paw.Method_override]). *)
 val method_field : string -> Fur.vnode
+
+(** {!Fur.Missing}, re-exported for the generated handler glue: a view or a submit that raises it is
+    answered with {!missing_view} in the handler's own template, status 404. *)
+exception Missing
+
+(** The body a handler answers [Missing] with: "Not found", and a way back. *)
+val missing_view : unit -> Fur.vnode

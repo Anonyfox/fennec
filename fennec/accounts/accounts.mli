@@ -1082,8 +1082,10 @@ val can_in : t -> user_id -> scope:scope -> Roles.Permission.t -> (bool, error) 
     [None] for an anonymous caller — and always on an endpoint declared [Fennec.anonymous]. *)
 val me : ?conn:Conn.t -> unit -> user_id option
 
-(** The signed-in caller, where there must be one: behind {!gate}, in a guarded method. Raises
-    [Invalid_argument] where nobody is signed in — a route the gate does not cover. *)
+(** The signed-in caller, where there must be one — the guard itself: an anonymous caller is refused
+    with [Fur.Forbidden "Sign in first"] (a 403; a ["403"] method error), so a method needs no
+    sign-in check of its own: [let uid = Accounts.signed_in () in …]. Raises [Invalid_argument] where
+    there is no caller to know of — a route handler that didn't pass [~conn:c]. *)
 val signed_in : ?conn:Conn.t -> unit -> user_id
 
 (** Does [uid] hold [permission] (in [scope], default [Global]) under the app's declared policy —

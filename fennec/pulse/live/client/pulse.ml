@@ -23,6 +23,9 @@ let remote_ip = Rpc.remote_ip
 let forbidden = Rpc.forbidden
 
 exception Forbidden = Rpc.Forbidden
+let signed_in () = match user_id () with Some u -> u | None -> raise (Forbidden "Sign in first")
+exception Missing = Rpc.Missing
+let not_found = Rpc.not_found
 
 (* Meteor's [Random], over the engine's own id minting; [Stdlib.Random] stays reachable through it *)
 module Random = struct

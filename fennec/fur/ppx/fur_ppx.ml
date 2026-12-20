@@ -882,7 +882,12 @@ let desugar_form_handler str =
           let serve conn =
             (* per-request seed + Head isolation, and the request's URL as the view's ambient router *)
             Fennec.Fur.Handler.scope conn @@ fun () ->
-            match Paw.Conn.meth conn with Paw.Http.POST -> post conn | _ -> get conn] ]
+            (* a record that isn't there (or isn't there for this caller) — raised by the view or by the
+               workflow a submit calls — is a 404 in the handler's own chrome, never a 500 *)
+            try match Paw.Conn.meth conn with Paw.Http.POST -> post conn | _ -> get conn
+            with Fennec.Fur.Handler.Missing ->
+              [%e html ~status:[ (Labelled "status", [%expr 404]) ] [%expr conn]
+                    (if declares "missing" then [%expr missing ()] else [%expr Fennec.Fur.Handler.missing_view ()])]] ]
     in
     (* alias Form so the view's `Form.ctx`/`Form.flash`/`Form.error`/… resolve: the handler lib opens
        CORE Fur (which has no Form — the client mirror needs core Fur, as Fennec.Fur.Form is native-only).

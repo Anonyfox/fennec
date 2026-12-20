@@ -125,11 +125,12 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list)
     in
     let pending : (string, unit) Hashtbl.t = Hashtbl.create 8 in
     let attempted : (string, unit) Hashtbl.t = Hashtbl.create 8 in
-    Fur.Data.set_source
-      (fun key _ ->
-        if (not (Hashtbl.mem pending key)) && (not (Hashtbl.mem attempted key))
-           && not (Hashtbl.mem (Fur.Data.seed_table ()) key)
-        then Hashtbl.replace pending key ());
+    let collect () =
+      Fur.Data.set_source (fun key _ ->
+          if (not (Hashtbl.mem pending key)) && (not (Hashtbl.mem attempted key))
+             && not (Hashtbl.mem (Fur.Data.seed_table ()) key)
+          then Hashtbl.replace pending key ())
+    in
     let rec passes n =
       ignore (Fur.to_html (render_root ()));
       if Hashtbl.length pending = 0 || n > 16 then ()
@@ -144,9 +145,22 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list)
         passes (n + 1)
       end
     in
-    passes 0;
-    Fur.Data.set_source (fun _ _ -> ());
-    let body = Fur.to_html (render_root ()) in
+    (* a page that raises [Missing] (its record isn't there, or isn't there for this caller) is answered
+       by the app's own not-found page, rendered in its place — a real 404, never a 500 *)
+    let render () =
+      collect ();
+      passes 0;
+      Fur.Data.set_source (fun _ _ -> ());
+      Fur.to_html (render_root ())
+    in
+    let body =
+      match render () with
+      | body -> body
+      | exception Fur.Missing ->
+        Fur.Router.render_missing router;
+        Hashtbl.clear pending;
+        render ()
+    in
     let ctx =
       { Fur.Doc.head = Fur.Head.to_ssr () ^ head_extra; data = Fur.Data.to_script ();
         body; styles; client_js = ""; islands = Fur.Island.used () }

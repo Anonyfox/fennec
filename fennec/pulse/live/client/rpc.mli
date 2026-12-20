@@ -34,8 +34,15 @@ val install_context : user_id:(unit -> string option) -> remote_ip:(unit -> stri
     generic failure. *)
 exception Forbidden of string
 
+(** Raised for a record that isn't there — or isn't there for the caller (hidden reads as absent). The
+    server answers a method with code ["404"], reason ["Not found"]. *)
+exception Missing
+
 (** [forbidden ?reason ()] denies the current call by raising {!Forbidden}. *)
 val forbidden : ?reason:string -> unit -> 'a
+
+(** [not_found ()] answers the current call "Not found" by raising {!Missing}. *)
+val not_found : unit -> 'a
 
 (** The registrar the server installs (its real one bridges to [Reactive.handle]); a first-class
     polymorphic field so one install serves every method's types. *)

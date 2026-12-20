@@ -49,7 +49,8 @@ let subscribe t ~name ?(params = []) () : subscription =
     match Hashtbl.find_opt _pubs name with
     | None -> false (* no SSR publication registered — the browser fills in after hydration *)
     | Some f -> (
-      match (try Some (f params) with _ -> None) with
+      (* a publication that says its record isn't there for this caller makes the page a 404 *)
+      match (try Some (f params) with Fur.Missing as e -> raise e | _ -> None) with
       | None -> false (* the fetch couldn't run synchronously (e.g. real mongo) — degrade to loading *)
       | Some groups ->
         let sub = Subkey.key name params in
