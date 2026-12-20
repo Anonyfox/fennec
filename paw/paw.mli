@@ -325,6 +325,10 @@ module Host_pattern = Host_pattern
     the real dev port under [fennec dev], the public host in production. *)
 module Url = Url
 
+(** [/sitemap.xml] for search engines: [Sitemap.serve (fun () -> [ Sitemap.page "/"; … ])] — absolute,
+    escaped, dated, live per request. *)
+module Sitemap = Sitemap
+
 (** {1 Middleware battery}
 
     Prebuilt paws — the lego blocks. Each module's [make] returns a plain {!t}, so they drop into any

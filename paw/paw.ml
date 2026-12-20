@@ -228,6 +228,7 @@ module Endpoint = Endpoint
 module Host_router = Host_router
 module Host_pattern = Host_pattern
 module Url = Url
+module Sitemap = Sitemap
 
 (** {1 Middleware battery}
 
