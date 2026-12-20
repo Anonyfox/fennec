@@ -15,7 +15,9 @@ let confidence_of_string = function
 (* [Command]: a `fennec` CLI command — its path is the command line ("fennec image"), read off
    cli/fennec.ml's cmdliner tree by {!Cli_commands}, so "resize an image" can answer with a tool, not
    only with an OCaml API. *)
-type item_kind = Module | Value | Type | Exception | Module_type | Command
+(* [Syntax]: a piece of ppx surface ([let[@cron]], [[%q]], [let%test], [[@@deriving collection]]) — its
+   path is the syntax head, read off the doc comment its ppx documents it with ({!Ppx_syntax}). *)
+type item_kind = Module | Value | Type | Exception | Module_type | Command | Syntax
 
 let kind_to_string = function
   | Module -> "module"
@@ -24,6 +26,7 @@ let kind_to_string = function
   | Exception -> "exception"
   | Module_type -> "module type"
   | Command -> "command"
+  | Syntax -> "syntax"
 
 let kind_of_string = function
   | "module" -> Module
@@ -32,6 +35,7 @@ let kind_of_string = function
   | "exception" -> Exception
   | "module type" -> Module_type
   | "command" -> Command
+  | "syntax" -> Syntax
   | _ -> Value
 
 type public_item = {
@@ -51,7 +55,20 @@ let starts_with s prefix = String.length s >= String.length prefix && String.sub
    Pulse / Fennec_hunt) and the `fennec` commands. Internals (Fennec_*, Query.*, …) stay reachable via
    --browse, never the headline. The one definition retrieval, selection and presentation share. *)
 let is_entry_point path =
-  List.exists (starts_with path) [ "Fennec."; "Paw."; "Fur."; "Pulse."; "Fennec_hunt."; "fennec " ]
+  List.exists (starts_with path) [ "Fennec."; "Paw."; "Fur."; "Pulse."; "Fennec_hunt."; "fennec "; "let%"; "let[@"; "[@"; "[%" ]
+
+(* commands and syntax are not module members: no module owns them, no source window "mentions" them by
+   name — they carry their own evidence *)
+let is_surface_item (kind : item_kind) = match kind with Command | Syntax -> true | _ -> false
+
+(* what a card tells the reader to do with a surface item — a command is run, syntax is written; part of
+   its purpose, so "write a browser test" prefers [let%browser] and "run the browser tests" [fennec test] *)
+let surface_verb (kind : item_kind) = match kind with Command -> "run" | Syntax -> "write" | _ -> ""
+
+(* an item's purpose: its doc's first line — for a surface item led by its verb *)
+let purpose_line (i : public_item) =
+  let line = match i.doc with Some d -> (match String.split_on_char '\n' d with l :: _ -> l | [] -> "") | None -> "" in
+  if is_surface_item i.kind then surface_verb i.kind ^ " " ^ line else line
 
 (* a command item's id: the command line with dashes, so `fennec discover --why cmd:fennec-image` needs
    no quoting *)

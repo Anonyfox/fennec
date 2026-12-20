@@ -27,14 +27,17 @@ let uniq_items_by_id xs =
         true))
     xs
 
+(* at most [max_per_source] receipts per file — and one per passage: overlapping windows of the same
+   lines share their label, and a second copy of a receipt proves nothing new *)
 let limit_evidence_per_source max_per_source xs =
-  let counts = Hashtbl.create 16 in
+  let counts = Hashtbl.create 16 and shown = Hashtbl.create 16 in
   List.filter
     (fun (e : evidence) ->
       let n = Option.value (Hashtbl.find_opt counts e.source.path) ~default:0 in
-      if n >= max_per_source then false
+      if n >= max_per_source || Hashtbl.mem shown (e.source.path, e.label) then false
       else (
         Hashtbl.replace counts e.source.path (n + 1);
+        Hashtbl.replace shown (e.source.path, e.label) ();
         true))
     xs
 
@@ -58,7 +61,7 @@ let token_hits terms text =
   List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
 
 let item_text (i : public_item) =
-  String.concat " " [ i.path; Option.value i.signature ~default:""; Option.value i.doc ~default:"" ]
+  String.concat " " [ surface_verb i.kind; i.path; Option.value i.signature ~default:""; Retrieve.own_doc i ]
 
 let presentation_score terms seed_ids api_rank (i : public_item) =
   let rank_bonus =
@@ -66,7 +69,7 @@ let presentation_score terms seed_ids api_rank (i : public_item) =
     | None -> 0.0
     | Some rank -> max 0.0 (8.0 -. (float_of_int rank *. 0.25))
   in
-  let kind_bonus = match i.kind with Value -> 4.0 | Module -> 3.0 | Type -> 0.5 | Module_type -> 1.0 | Exception -> 0.0 | Command -> 4.0 in
+  let kind_bonus = match i.kind with Value -> 4.0 | Module -> 3.0 | Type -> 0.5 | Module_type -> 1.0 | Exception -> 0.0 | Command | Syntax -> 4.0 in
   (float_of_int (token_hits terms (item_text i)) *. 10.0)
   +. (float_of_int (token_hits terms i.path) *. 14.0)
   +. (if List.mem i.id seed_ids then 50.0 else 0.0)
@@ -105,7 +108,7 @@ let confidence_reason = function
   | Low -> "some public evidence matched, but confidence is limited"
   | Conf_insufficient -> "no public Fennec API matched strongly enough"
 
-let mentions terms xs = List.exists (fun x -> Normalize.mem x terms) xs
+let mentions terms xs = Normalize.has_any terms xs
 
 (* ── generic answer / steps / evidence synthesis ───────────────────────────────────────────────
    There is NO task taxonomy. A card's prose is synthesized from the selected public APIs, their own
@@ -148,7 +151,11 @@ let command_examples terms examples =
   | best -> String.concat "\n" (take 2 best)
 
 (* how a recommendation reads: an API is reached for, a command is run *)
-let reach (i : public_item) = match i.kind with Command -> Printf.sprintf "Run `%s`" i.path | _ -> "Reach for " ^ i.path
+let reach (i : public_item) =
+  match i.kind with
+  | Command -> Printf.sprintf "Run `%s`" i.path
+  | Syntax -> Printf.sprintf "Write `%s`" i.path
+  | _ -> "Reach for " ^ i.path
 
 (* the starter snippet is a REAL signature from the index — the anchor's own when it's a callable, or
    its module's constructor when the anchor is a module. Source-truthful; no hand-written code templates
@@ -160,7 +167,8 @@ let starter_for ?(terms = []) snapshot uses =
     match i.kind with
     | Value | Type | Exception -> sig_of i
     | Module | Module_type -> Option.bind (constructor_of snapshot i) sig_of
-    | Command -> Option.map (command_examples terms) (sig_of i))
+    | Command -> Option.map (command_examples terms) (sig_of i)
+    | Syntax -> sig_of i)
   | [] -> None
 
 let evidence_proof_note evidence =
@@ -236,10 +244,20 @@ let card_overlap terms (e : evidence) =
 
 let evidence_card_score terms selected_ids (r : Retrieve.evidence_result) =
   let e = r.Retrieve.ev in
-  let linked = List.exists (fun api -> Hashtbl.mem selected_ids api) e.apis in
+  (* a receipt is worth what the use it proves is: proving the headline counts most, a tail use's
+     receipt least — so a weak use's windows never crowd out the headline's proof *)
+  let link_bonus =
+    List.fold_left (fun acc api -> match Hashtbl.find_opt selected_ids api with Some rank -> max acc (max 8.0 (24.0 -. (4.0 *. float_of_int rank))) | None -> acc) 0.0 e.apis
+  in
   let overlap = card_overlap terms e in
-  (if linked then 24.0 else 0.0)
+  (* among windows of one passage, the one whose OWN line says the task leads — the line a receipt shows *)
+  let label_hits = token_hits terms e.label in
+  (* a receipt shows how an APP writes it: an example app's window beats the framework's own internals *)
+  let app_bonus = if starts_with e.source.path "examples/" then 25.0 else 0.0 in
+  link_bonus
+  +. app_bonus
   +. (float_of_int overlap *. 8.0)
+  +. (float_of_int label_hits *. 4.0)
   +. (r.score *. 3.0)
   +. (match e.kind with Test -> 8.0 | Example -> 6.0 | Route -> 5.0 | Doctest -> 4.0 | Hazard -> -.20.0)
 
@@ -259,6 +277,121 @@ let uniq_evidence_by_id xs =
       if Hashtbl.mem seen e.id then false else (Hashtbl.add seen e.id (); true))
     xs
 
+(* the code of a source window — its OCaml comments blanked (nesting-aware), so a word that only a
+   comment says ("publish" in a note about a publish date) is not taken for a call. Line breaks stay,
+   so line k of the code is line k of the window. *)
+let code_of text =
+  let n = String.length text in
+  let blank i = if text.[i] = '\n' then '\n' else ' ' in
+  (* a window may open inside a comment begun above it: text before an unmatched leading "*)" is comment *)
+  let start =
+    let find sub = let m = String.length sub in
+      let rec f i = if i + m > n then None else if String.sub text i m = sub then Some i else f (i + 1) in f 0 in
+    match (find "*)", find "(*") with
+    | Some c, Some o when c < o -> c + 2
+    | Some c, None -> c + 2
+    | _ -> 0
+  in
+  let b = Buffer.create n in
+  for i = 0 to start - 1 do Buffer.add_char b (blank i) done;
+  let rec go i depth =
+    if i >= n then ()
+    else if i + 1 < n && text.[i] = '(' && text.[i + 1] = '*' then (Buffer.add_string b "  "; go (i + 2) (depth + 1))
+    else if depth > 0 && i + 1 < n && text.[i] = '*' && text.[i + 1] = ')' then (Buffer.add_string b "  "; go (i + 2) (depth - 1))
+    else (Buffer.add_char b (if depth = 0 then text.[i] else blank i); go (i + 1) depth)
+  in
+  go start 0;
+  Buffer.contents b
+
+
+
+(* source with every string literal's contents blanked: words inside quotes are data, not calls *)
+let without_strings s =
+  let b = Bytes.of_string s in
+  let in_str = ref false in
+  Bytes.iteri
+    (fun i c ->
+      if c = '"' && (i = 0 || Bytes.get b (i - 1) <> '\\') then in_str := not !in_str
+      else if !in_str then Bytes.set b i ' ')
+    b;
+  Bytes.to_string b
+
+let%test "string literals are data, not code" =
+  without_strings {|seed "do not publish yet" ; Pulse.publish c|} = "seed \"" ^ String.make 18 ' ' ^ "\" ; Pulse.publish c"
+
+(* [id] as a whole identifier in source — [publish] in [Pulse.publish c], not in [published_at] *)
+let identifier_occurrences ?(applied = false) ?owner ~id text =
+  let n = String.length text and m = String.length id in
+  let ident c = match c with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true | _ -> false in
+  (* applied: an argument follows ([signal 0], [publish c]) — a call, not a type ([string signal)]) *)
+  let arg_follows j =
+    j + 1 < n && text.[j] = ' '
+    && (match text.[j + 1] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '(' | '"' | '~' | '[' | '{' | '!' | '\'' -> true | _ -> false)
+  in
+  (* qualified by ANOTHER module ([Form.signal] is not [Fur.signal]): not this API *)
+  let owner_ok i =
+    match owner with
+    | Some o when i > 0 && text.[i - 1] = '.' ->
+      let j = ref (i - 1) in
+      while !j > 0 && ident text.[!j - 1] do decr j done;
+      String.equal (String.sub text !j (i - 1 - !j)) o
+    | _ -> true
+  in
+  let at i =
+    String.sub text i m = id
+    && (i = 0 || not (ident text.[i - 1]))
+    && owner_ok i
+    && (i + m = n || not (ident text.[i + m]))
+    && ((not applied) || arg_follows (i + m))
+  in
+  let rec go i acc = if i + m > n then acc else go (i + 1) (if at i then acc + 1 else acc) in
+  if m = 0 then 0 else go 0 0
+
+(* [id] occurs in source as a whole identifier ([applied]: as a call) *)
+let identifier_at ?applied ?owner ~id text = identifier_occurrences ?applied ?owner ~id text > 0
+
+let has_identifier ~id text = identifier_at ~id text
+
+(* a receipt shown for an API points at the line that CALLS it: the window's first line may be a
+   comment or a neighbouring call ([Pulse.insert] above the [Pulse.publish] it proves) *)
+let focus_on_call ?owner ~leaf (e : evidence) =
+  let code = String.split_on_char '\n' (String.lowercase_ascii (without_strings (code_of e.text))) in
+  let raw = String.split_on_char '\n' e.text in
+  let first = max 1 (e.source.line - 1) in
+  let rec find k = function
+    | [] -> None
+    | c :: rest -> if identifier_at ~applied:true ?owner ~id:leaf c then Some k else find (k + 1) rest
+  in
+  match find 0 code with
+  | Some k when k < List.length raw ->
+    let line = String.trim (List.nth raw k) in
+    { e with label = line; source = { e.source with line = first + k } }
+  | _ -> e
+
+let%test "a call qualified by another module is not this API" =
+  identifier_at ~applied:true ~owner:"fur" ~id:"signal" "let n = Fur.signal 0 and m = signal 1"
+  && not (identifier_at ~applied:true ~owner:"fur" ~id:"signal" "let form = Form.signal codec empty")
+
+let%test "an applied identifier is a call, not a type" =
+  identifier_at ~applied:true ~id:"signal" "let count = signal 0 in"
+  && not (identifier_at ~applied:true ~id:"signal" "~(body : string fur.signal) ()")
+
+let%test "an identifier matches whole, never inside a longer one" =
+  has_identifier ~id:"publish" "pulse.publish task" && not (has_identifier ~id:"publish" "a.published_at <> \"\"")
+
+let%test "code_of blanks comments, nested ones included, and keeps its lines" =
+  String.trim (code_of "(* the publish (* stamp *) date *) let x = Pulse.publish c") = "let x = Pulse.publish c"
+  && code_of "publish time, set once *)\nlet set_draft s = s" = String.make 25 ' ' ^ "\nlet set_draft s = s"
+
+let%test "a receipt points at the line that calls the API" =
+  let e : evidence =
+    { id = "x"; kind = Example; package = "p"; label = "(* seed *)"; apis = [];
+      text = "(* seed the store *)\nPulse.insert c a;\nPulse.publish c";
+      source = Source_ref.make ~path:"server.ml" ~line:11 () }
+  in
+  let f = focus_on_call ~leaf:"publish" e in
+  f.label = "Pulse.publish c" && f.source.line = 12
+
 let compare_card snapshot task terms uses evidence =
   match Select.compare_pair ~task ~terms ~uses ~public_items:snapshot.public_items with
   | None -> None
@@ -271,20 +404,32 @@ let compare_card snapshot task terms uses evidence =
        an example component — then put one of each FIRST, so the card always proves both alternatives. *)
     let best_linked (item : public_item) =
       let leaf = String.lowercase_ascii (leaf item.path) in
+      let segments = List.rev (String.split_on_char '.' (String.lowercase_ascii item.path)) in
+      let qualified = match segments with l :: m :: _ -> m ^ "." ^ l | _ -> leaf in
+      let owner = match segments with _ :: m :: _ -> m | _ -> "" in
       let canonical (e : evidence) =
-        (if contains_sub ~needle:leaf (String.lowercase_ascii (e.label ^ " " ^ e.text)) then 10 else 0)
+        (* a window that CALLS the API proves it — by its qualified name best; one that only shares its
+           leaf word ("publish" in a comment, or in seed text "do not publish yet") proves nothing *)
+        let code = String.lowercase_ascii (without_strings (code_of e.text)) in
+        (if contains_sub ~needle:qualified code then 10 else 0)
+        + (if identifier_at ~applied:true ~owner ~id:leaf code then 25 else 0)
+        + (if identifier_at ~owner ~id:leaf code then 20 else 0)
+        + (if contains_sub ~needle:leaf (String.lowercase_ascii (e.label ^ " " ^ e.text)) then 10 else 0)
         + (match e.kind with
            | Example ->
-             if starts_with e.source.path "examples/site/web/components" then 8
-             else if starts_with e.source.path "examples/" then 6 (* an app calling it beats framework internals *)
+             (* an app calling it is what the user will write — it outranks any framework internal *)
+             if starts_with e.source.path "examples/site/web/components" then 18
+             else if starts_with e.source.path "examples/" then 15
              else 4
            | Test -> 3
            | _ -> 0)
       in
-      Retrieve.evidence snapshot terms [ ({ item; score = 10.0; coverage = 1.0 } : Retrieve.api_result) ]
-      |> List.map (fun (r : Retrieve.evidence_result) -> r.ev)
+      (Retrieve.evidence snapshot terms [ ({ item; score = 10.0; coverage = 1.0 } : Retrieve.api_result) ]
+       |> List.map (fun (r : Retrieve.evidence_result) -> r.ev))
+      @ Retrieve.linked_evidence snapshot item.id
       |> List.stable_sort (fun a b -> compare (canonical b) (canonical a))
       |> take 1
+      |> List.map (focus_on_call ~owner ~leaf)
     in
     let evidence = uniq_evidence_by_id (best_linked left @ best_linked right @ evidence) in
     Some
@@ -378,11 +523,11 @@ let commands_of snapshot =
   match !command_index with
   | Some (s, idx) when s == snapshot -> idx
   | _ ->
-    let commands = List.filter (fun (i : public_item) -> i.kind = Command) snapshot.public_items in
+    let commands = List.filter (fun (i : public_item) -> is_surface_item i.kind) snapshot.public_items in
     let own = Hashtbl.create 64 in
     List.iter
       (fun (e : evidence) ->
-        List.iter (fun id -> if starts_with id "cmd:" then Hashtbl.replace own id (e :: Option.value (Hashtbl.find_opt own id) ~default:[])) e.apis)
+        List.iter (fun id -> if starts_with id "cmd:" || starts_with id "syn:" then Hashtbl.replace own id (e :: Option.value (Hashtbl.find_opt own id) ~default:[])) e.apis)
       snapshot.evidence;
     let idx = List.map (fun (i : public_item) -> (i, List.rev (Option.value (Hashtbl.find_opt own i.id) ~default:[]))) commands in
     command_index := Some (snapshot, idx);
@@ -396,15 +541,20 @@ let command_matches snapshot terms : (public_item * evidence list) list =
     |> List.filter_map (fun ((i : public_item), own) ->
            begin
              let ev_cov = List.fold_left (fun acc e -> max acc (cov (evidence_text e))) 0.0 own in
-             if cov (item_text i) >= 1.0 && ev_cov >= 0.5 then
-               let purpose = match i.doc with Some d -> (match String.split_on_char '\n' d with l :: _ -> l | [] -> "") | None -> "" in
-               Some ((i, own), (cov (i.path ^ " " ^ purpose), ev_cov))
+             (* what it IS — its name and purpose line, not the verb every command shares — must speak to
+                the task: a long manual covers any two words by accident ("run code" is not [fennec
+                doctor]'s "exit code") *)
+             let identity_cov = cov (i.path ^ " " ^ purpose_line i) in
+             if cov (item_text i) >= 1.0 && ev_cov >= 0.5 && identity_cov >= 0.5 then
+               Some ((i, own), (cov (i.path ^ " " ^ purpose_line i), ev_cov))
              else None
            end)
     |> List.stable_sort (fun (_, a) (_, b) -> compare b a)
     |> List.map fst
 
-let query snapshot ~more task =
+(* the plan for one task text: its terms, what retrieval found, the commands that answer it, and the
+   uses the card shows *)
+let plan_for snapshot ~more task =
   let terms = Normalize.query task in
   let ordered_terms = Normalize.words task in
   let api_results = Retrieve.apis snapshot terms in
@@ -423,7 +573,10 @@ let query snapshot ~more task =
     |> List.rev
   in
   let evidence_seed_items : public_item list =
-    (List.map (fun (e : evidence) -> (e, evidence_coverage terms e)) seed_evidence)
+    (* a test window shows how to PROVE a feature: it seeds a testing task, never a building one *)
+    seed_evidence
+    |> List.filter (fun (e : evidence) -> e.kind <> Test || Select.test_intent terms)
+    |> List.map (fun (e : evidence) -> (e, evidence_coverage terms e))
     |> List.concat_map (fun ((ev : evidence), cov) ->
            ev.apis
            |> List.filter_map (find_api snapshot)
@@ -432,12 +585,20 @@ let query snapshot ~more task =
                     is_facade i.path
                     && (token_hits terms i.path > 0 || (cov >= 0.45 && depth i.path <= 2))
                   then
-                    let leaf_hit = if Normalize.contains_word ~word:(String.lowercase_ascii (leaf i.path)) (evidence_text ev) then 1 else 0 in
+                    (* the window CALLS it by name — an identifier, so a stop-word leaf ([use]) counts too *)
+                    let calls = identifier_occurrences ~id:(String.lowercase_ascii (leaf i.path)) (String.lowercase_ascii (code_of ev.text)) in
+                    let leaf_hit = if calls > 0 then 1 else 0 in
                     let score =
                       (cov *. 10.0)
                       +. float_of_int (token_hits terms i.path * 20)
                       +. float_of_int (token_hits terms ev.source.path * 15)
-                      +. float_of_int (leaf_hit * 28)
+                      (* a one-word name ([signal], [use], [endpoint]) is a module's primary verb; a compound
+                         one ([local_remove]) a specific helper — the primary one is what an example teaches *)
+                      +. float_of_int (leaf_hit * if String.contains (leaf i.path) '_' then 6 else 28)
+                      (* what the window repeats is what it demonstrates ([Paw.use] four times in a pipeline) *)
+                      +. float_of_int (6 * (min calls 4 - 1 |> max 0))
+                      (* an app's window shows what a user writes; a framework internal shows its plumbing *)
+                      +. (if starts_with ev.source.path "examples/" then 15.0 else 0.0)
                       -. float_of_int (depth i.path)
                     in
                     Some (i, score)
@@ -449,7 +610,34 @@ let query snapshot ~more task =
     |> take 4
   in
   let uses : public_item list =
-    Select.plan_uses ~terms:ordered_terms ~more ~api_results ~evidence_seed_items ~public_items:snapshot.public_items
+    Select.plan_uses ~surface:(List.map fst commands) ~redirects:(Retrieve.redirects snapshot terms) ~verbatim:(Retrieve.verbatim snapshot ordered_terms) ?rarest:(Retrieve.rarest_term snapshot terms) ~terms:ordered_terms ~more ~api_results ~evidence_seed_items ~public_items:snapshot.public_items ()
+  in
+  (terms, ordered_terms, api_results, commands, uses)
+
+let query snapshot ~more task =
+  let terms, ordered_terms, api_results, commands, uses = plan_for snapshot ~more task in
+  (* a compound task — an action and the moment it happens ("send a welcome email when a user signs
+     up") — needs both parts answered: after the whole task's head come each clause's own head (the mail
+     to send, the signup hook), then the rest. The whole task leads: a clause alone ("run code") can be
+     too vague to answer. *)
+  let uses =
+    match (Select.clauses task, uses) with
+    | Some (action, trigger), lead :: _ ->
+      let head t = match plan_for snapshot ~more:false t with _, _, _, _, h :: _ -> [ h ] | _ -> [] in
+      (* a clause head counts when the whole task agrees: the whole plan found it too, or what it IS (its
+         name and lead sentence) speaks to two of the task's words — "run code" alone finds a vague answer *)
+      let relevant (h : public_item) =
+        List.exists (fun (u : public_item) -> u.id = h.id) uses || token_hits terms (h.path ^ " " ^ purpose_line h) >= 2
+      in
+      (* the heads in the order the whole task ranks them; one it never found comes after those it did *)
+      let rank (h : public_item) =
+        let rec go k = function [] -> max_int | (u : public_item) :: rest -> if u.id = h.id then k else go (k + 1) rest in
+        go 0 uses
+      in
+      let heads = List.filter relevant (head action @ head trigger) |> List.stable_sort (fun a b -> compare (rank a) (rank b)) in
+      let lead = match heads with h :: _ -> h | [] -> lead in
+      (lead :: heads) @ uses |> uniq_items_by_id |> take (List.length uses)
+    | _ -> uses
   in
   let evidence_uses = uses in
   let selected_results =
@@ -461,18 +649,18 @@ let query snapshot ~more task =
   let evidence : evidence list =
     let max_per_source = if more then 2 else 1 in
     let selected_ids = Hashtbl.create (List.length evidence_uses * 2) in
-    List.iter (fun (i : public_item) -> Hashtbl.replace selected_ids i.id ()) evidence_uses;
+    List.iteri (fun rank (i : public_item) -> Hashtbl.replace selected_ids i.id rank) evidence_uses;
     Retrieve.evidence snapshot terms selected_results
     |> List.map (fun r -> (r.Retrieve.ev, evidence_card_score terms selected_ids r))
     |> List.filter (fun (e, _) -> more || evidence_presentable terms selected_ids e)
     |> List.sort (fun (_, a) (_, b) -> compare b a)
     |> List.map fst
     |> limit_evidence_per_source max_per_source
-    |> take (if more then 8 else if mentions terms [ "vs"; "versus"; "choose"; "when" ] then 2 else 3)
+    |> take (if more then 8 else if Select.comparison_intent task then 2 else 3)
   in
   (* a command at the head: its own examples are the receipt, and the confidence is ITS match — the
      command channel's bar (all terms in its text, its examples on topic) is a high-confidence match *)
-  let headline_command = match uses with (i : public_item) :: _ when i.kind = Command -> List.assoc_opt i commands | _ -> None in
+  let headline_command = match uses with (i : public_item) :: _ when is_surface_item i.kind -> List.assoc_opt i commands | _ -> None in
   (* a command that answers the whole task heads a card of its peers: beside it, only what ALSO covers
      every task term — an API or a receipt that shares one stray word ("image" in a mailbox comment)
      would read as part of the answer *)
@@ -493,7 +681,10 @@ let query snapshot ~more task =
   let conf = match headline_command with Some _ -> High | None -> confidence top second evidence in
   let reason =
     match headline_command with
-    | Some _ -> "a fennec command whose docs and examples cover the task"
+    | Some _ -> (
+      match uses with
+      | { kind = Syntax; _ } :: _ -> "fennec syntax whose docs and examples cover the task"
+      | _ -> "a fennec command whose docs and examples cover the task")
     | None -> confidence_reason conf
   in
   if conf = Conf_insufficient then
@@ -507,7 +698,7 @@ let query snapshot ~more task =
           |> take 3
           |> List.map (fun r -> { id = r.Retrieve.ev.id; label = r.ev.label; source = r.ev.source }));
       }
-  else if mentions terms [ "vs"; "versus"; "choose"; "when" ] then (
+  else if Select.comparison_intent task then (
     match compare_card snapshot task ordered_terms uses evidence with
     | Some c -> c
     | None ->

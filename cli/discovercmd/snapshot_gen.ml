@@ -243,13 +243,14 @@ let build_mention_index apis =
     (fun (api : public_item) ->
       let candidate = api_candidate api in
       let depth = List.length (String.split_on_char '.' api.path) in
-      let short_words = Normalize.words candidate.short in
-      let suffix_words = Normalize.words candidate.suffix in
+      (* code words: an API whose name is a prose stop word ([Paw.use], [Fur.Router.make]) keeps it *)
+      let short_words = Normalize.code_words candidate.short in
+      let suffix_words = Normalize.code_words candidate.suffix in
       if candidate.short_ok || (api.kind = Module && String.length candidate.short >= 3) then
         add short_words (30 + candidate.facade - (depth * 2)) candidate;
       if suffix_words <> [] then
         add suffix_words (80 + String.length candidate.suffix + candidate.facade) candidate;
-      let path_words = Normalize.words api.path in
+      let path_words = Normalize.code_words api.path in
       let path_len = List.length path_words in
       if path_len > 1 && path_len <= 5 then
         add path_words (120 + String.length api.path + candidate.facade) candidate)
@@ -269,12 +270,20 @@ let ngram_keys ?(max_n = 5) words =
   done;
   !keys
 
-let first_api_mentions (index : mention_index) text =
+(* [?scope]: the package whose own source this is. There a BARE name ([cookie], unqualified) is that
+   package's own — a use of another package's [cookie] would be qualified — so a bare-name hit resolves
+   only within it. App code opens modules ([signal] is [Fur.signal]): it passes no scope. *)
+let first_api_mentions ?scope (index : mention_index) text =
   let best = Hashtbl.create 16 in
-  Normalize.words text
+  Normalize.code_words text
   |> ngram_keys
   |> List.iter (fun key ->
          Option.value (Hashtbl.find_opt index key) ~default:[]
+         |> List.filter (fun (candidate, _) ->
+                match scope with
+                | Some package when candidate.api.package <> package ->
+                  key <> String.concat "\000" (Normalize.code_words candidate.short)
+                | _ -> true)
          |> List.iter (fun (candidate, score) ->
                 match Hashtbl.find_opt best candidate.api.id with
                 | Some old when old >= score -> ()
@@ -342,17 +351,52 @@ let window_text lines idx =
   done;
   !acc |> List.rev |> String.concat "\n"
 
-let evidence_of_file ~root mention_index file =
+(* the syntax items' usage tokens ("[@cron", "[%q", "let%test"): a line using one is evidence for it.
+   A token counts only when the name ends there — "[%q" is not "[%query". *)
+let syntax_mentions tokens line =
+  List.filter_map
+    (fun (token, id) ->
+      let n = String.length token and m = String.length line in
+      let rec find i =
+        if i + n > m then false
+        else if String.sub line i n = token && (i + n = m || not (match line.[i + n] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false)) then true
+        else find (i + 1)
+      in
+      if find 0 then Some id else None)
+    tokens
+
+(* each line's CODE — OCaml comments blanked, their nesting tracked across lines — so a syntax token
+   that a comment only talks about ("the shape is forced by [@cron]") is not taken for a use *)
+let code_lines lines =
+  let depth = ref 0 in
+  Array.map
+    (fun line ->
+      let n = String.length line and b = Buffer.create (String.length line) in
+      let i = ref 0 in
+      while !i < n do
+        if !i + 1 < n && line.[!i] = '(' && line.[!i + 1] = '*' then (incr depth; i := !i + 2)
+        else if !depth > 0 && !i + 1 < n && line.[!i] = '*' && line.[!i + 1] = ')' then (decr depth; i := !i + 2)
+        else (if !depth = 0 then Buffer.add_char b line.[!i]; incr i)
+      done;
+      Buffer.contents b)
+    lines
+
+let%test "code_lines blanks comments across lines, nesting included" =
+  code_lines [| "let x = 1 (* a [@cron] (* nested *)"; "  still [@cron] *) let[@cron \"0 3 * * *\"] f () = ()" |]
+  = [| "let x = 1 "; " let[@cron \"0 3 * * *\"] f () = ()" |]
+
+let evidence_of_file ?(syntax = []) ~root mention_index file =
   match read_file file with
   | None -> []
   | Some text ->
     let rel_path = rel ~root file in
     if Filename.check_suffix rel_path ".pp.ml"
        || Filename.check_suffix rel_path ".mlx.ml"
-       || rel_path = "examples/site/assets.ml"
+       || Filename.basename rel_path = "assets.ml"
        || Filename.basename rel_path = "routes.ml"
        || Filename.basename rel_path = "paths.ml"
-       || (String.length rel_path >= 22 && String.sub rel_path 0 22 = "examples/site/_client/")
+       || Filename.basename rel_path = "wiring.ml"
+       || str_contains rel_path "/_client/"
     then []
     else
     let package = package_of_path rel_path in
@@ -361,12 +405,15 @@ let evidence_of_file ~root mention_index file =
       else Example
     in
     let lines = String.split_on_char '\n' text |> Array.of_list in
+    let code = if syntax = [] then lines else code_lines lines in
     let rec loop line_no acc = function
       | idx when idx >= Array.length lines -> List.rev acc
       | idx ->
         let line = Array.get lines idx in
         let window = window_text lines idx in
-        let apis_hit = first_api_mentions mention_index window in
+        let syntax_hit = syntax_mentions syntax (Array.get code idx) in
+        let scope = if starts_with rel_path "examples/" then None else Some package in
+        let apis_hit = syntax_hit @ first_api_mentions ?scope mention_index window in
         let interesting =
           apis_hit <> []
           || str_contains line "let%test"
@@ -378,7 +425,8 @@ let evidence_of_file ~root mention_index file =
         in
         let acc =
           if interesting && not (str_contains line "GENERATED") then
-            let label = label_from_window mention_index line window in
+            (* a syntax use is labelled by the line that uses it *)
+            let label = if syntax_hit <> [] then label_near line else label_from_window mention_index line window in
             {
               id = evidence_id (evidence_kind_to_string kind) rel_path label line;
               kind;
@@ -420,8 +468,11 @@ let route_evidence ~root file =
         package = "fennec";
         label = Printf.sprintf "%s -> %s" rel_path path;
         text =
+          (* a [:param] segment makes a dynamic route; a trailing [*rest] a catch-all one *)
           Printf.sprintf "%s builds typed path %s%s" path name
-            (if str_contains path ":" || str_contains path "*" then " for a dynamic route" else "");
+            (if str_contains path ":" then " for a dynamic route with a param"
+             else if str_contains path "*" then " for a catch-all route"
+             else "");
         apis = [ "api:Fur.Router" ];
         source = Source_ref.make ~path:rel_path ~line:1 ~generated:true ();
       }
@@ -534,7 +585,7 @@ let item_preference (i : public_item) =
     | Value -> 5
     | Module -> 4
     | Module_type -> 3
-    | Command -> 5
+    | Command | Syntax -> 5
     | Type -> 2
     | Exception -> 1
   in
@@ -587,8 +638,101 @@ let parent_module_items items =
     items;
   Hashtbl.fold (fun _ item acc -> item :: acc) parents []
 
+(* a ppx accepts syntax its source does not document — discover would not know it exists *)
+exception Undocumented_syntax of string list
+
+(* The module aliases an interface declares — [module Mail = Fennec_mail] → ("Mail", "Fennec_mail"),
+   [module Accounts = Fennec_accounts.Accounts] → ("Accounts", "Fennec_accounts.Accounts"). Only a plain
+   [module A = Path] line; a signature ([module A : …]) is indexed from the interface itself. *)
+(* index the names userland WRITES: a FACADE ([Fennec], [Paw], …) that aliases another library's module
+   ([module Mail = Fennec_mail], [module Sift = Sift]) re-roots that library's items under itself —
+   [Fennec.Mail.send], the path an app compiles, not [Fennec_mail.send]. Read off the facades' own alias
+   lines; no table to keep in sync. A same-library alias ([Paw]'s [module Conn = Conn]) is the wrapper's
+   own submodule, indexed as such already; an internal module's alias ([Accounts_mailer.Mail]) names
+   nothing userland writes. *)
+(* A point-free alias ([Paw.cookie = Conn.cookie]) IS its target: it takes the target's signature, and
+   the target's doc (keeping its own only when the target has none). The target is named relative to the
+   alias's module, so it is looked up from the innermost enclosing module outward. *)
+let resolve_value_aliases (items : public_item list) =
+  let by_path = Hashtbl.create 4096 in
+  List.iter (fun (i : public_item) -> Hashtbl.replace by_path i.path i) items;
+  List.map
+    (fun (i : public_item) ->
+      match Doc_extract.alias_target i with
+      | None -> i
+      | Some target ->
+        let rec scopes = function [] -> [ [] ] | segs -> segs :: scopes (List.rev (List.tl (List.rev segs))) in
+        let enclosing = match List.rev (String.split_on_char '.' i.path) with _ :: m -> List.rev m | [] -> [] in
+        let resolved =
+          List.find_map
+            (fun scope -> Hashtbl.find_opt by_path (String.concat "." (scope @ [ target ])))
+            (scopes enclosing)
+        in
+        (match resolved with
+         | Some (t : public_item) ->
+           { i with signature = t.signature; doc = (match t.doc with Some _ -> t.doc | None -> i.doc) }
+         | None -> i))
+    items
+
+let%test "an alias takes its target's signature and doc" =
+  let item path signature doc =
+    { id = "api:" ^ path; package = "p"; library = "l"; path; kind = Value; signature = Some signature; doc;
+      source = Source_ref.make ~path:"x.mli" ~line:1 () }
+  in
+  match
+    resolve_value_aliases
+      [ item "Paw.cookie" "val cookie = Conn.cookie" (Some "Reads.");
+        item "Paw.Conn.cookie" "val cookie : t -> string -> string option" (Some "Read a request cookie.") ]
+  with
+  | a :: _ -> a.signature = Some "val cookie : t -> string -> string option" && a.doc = Some "Read a request cookie."
+  | [] -> false
+
+let reroot_aliased (inputs : interface_input list) =
+  let aliases =
+    List.concat_map
+      (fun (i : interface_input) ->
+        if not (is_entry_point (i.root ^ ".")) then []
+        else
+          match read_file i.file with
+          | Some text ->
+            List.filter_map
+              (fun (a, b) ->
+                let target (j : interface_input) = j.library <> i.library && (j.root = b || starts_with j.root (b ^ ".")) in
+                if List.exists target inputs then Some (b, i.root ^ "." ^ a) else None)
+              (Doc_extract.module_aliases text)
+          | None -> [])
+      inputs
+  in
+  List.map
+    (fun (i : interface_input) ->
+      match List.find_opt (fun (b, _) -> i.root = b || starts_with i.root (b ^ ".")) aliases with
+      | Some (b, facade) -> { i with root = facade ^ String.sub i.root (String.length b) (String.length i.root - String.length b) }
+      | None -> i)
+    inputs
+
+(* The example apps are read from the SOURCE tree (dune's [DUNE_SOURCEROOT]), not the build tree: their
+   build dirs hold generated modules ([wiring.ml], [routes.ml], the [_client] mirrors) whose rules run the
+   fennec binary this snapshot is linked into — depending on them is a cycle, and reading them unasked is
+   staleness. {!examples_digest} is what the snapshot rule depends on instead: a cheap always-run stage
+   whose unchanged output lets dune skip this generator (early cutoff), while any example edit reruns it. *)
+let source_root ~root =
+  match Sys.getenv_opt "DUNE_SOURCEROOT" with
+  | Some s when Sys.file_exists (Filename.concat s "examples") -> s
+  | _ -> root
+
+let example_sources ~src =
+  List.sort compare (collect [] (Filename.concat src "examples") ".ml" @ collect [] (Filename.concat src "examples") ".mlx")
+
+(** [examples_digest ~root] — one digest over every example source (path + contents) *)
+let examples_digest ~root =
+  let src = source_root ~root in
+  example_sources ~src
+  |> List.map (fun f -> rel ~root:src f ^ "\000" ^ Option.value (read_file f) ~default:"")
+  |> String.concat "\001" |> Digest.string |> Digest.to_hex
+
 let build ~root =
-  let inputs = interface_inputs ~root in
+  let src = source_root ~root in
+  let inputs = interface_inputs ~root |> reroot_aliased in
   let public_items : public_item list =
     inputs
     |> List.concat_map (fun (i : interface_input) ->
@@ -600,7 +744,7 @@ let build ~root =
     |> dedupe_public_items
   in
   let public_items =
-    public_items @ parent_module_items public_items |> dedupe_public_items
+    public_items @ parent_module_items public_items |> dedupe_public_items |> resolve_value_aliases
   in
   (* the `fennec` commands: a task like "resize an image" is answered by a tool, not an API *)
   let command_items, command_evidence =
@@ -609,11 +753,36 @@ let build ~root =
     | None -> ([], [])
   in
   let public_items = public_items @ command_items in
+  (* the ppx surface: what each [.ppx] library documents, failing the build on what it accepts undocumented *)
+  let syntax_items, syntax_evidence, undocumented =
+    collect [] root "dune"
+    |> List.filter_map (fun dune ->
+           match read_file dune with
+           | Some text -> (
+             match public_name_of_dune text with
+             | Some pub when str_contains pub ".ppx" -> Some (Filename.dirname dune, pub)
+             | _ -> None)
+           | None -> None)
+    |> List.concat_map (fun (dir, pub) ->
+           collect_direct dir ".ml"
+           |> List.sort compare
+           |> List.map (fun file ->
+                  let rel_file = rel ~root file in
+                  match read_file file with
+                  | None -> ([], [], [])
+                  | Some contents ->
+                    let items, evidence, missing =
+                      Ppx_syntax.extract ~package:(package_of_path rel_file) ~library:pub ~file:rel_file ~contents
+                    in
+                    (items, evidence, List.map (fun n -> rel_file ^ ": " ^ n) missing)))
+    |> List.fold_left (fun (i, e, m) (i', e', m') -> (i @ i', e @ e', m @ m')) ([], [], [])
+  in
+  if undocumented <> [] then raise (Undocumented_syntax undocumented);
+  let public_items = public_items @ syntax_items in
+  let syntax_tokens = List.map (fun (i : public_item) -> (Ppx_syntax.usage_token i.path, i.id)) syntax_items in
   let example_files =
     List.concat
       [
-        collect [] (Filename.concat root "examples/site") ".ml";
-        collect [] (Filename.concat root "examples/site") ".mlx";
         collect [] (Filename.concat root "fennec") ".ml";
         (* paw is its own top-level package now (not under fennec/): scan its impl + inline [let%test]
            blocks too, so [Paw.Conn]/[Paw.Session]/[Paw.Multipart]/… have source-backed evidence. *)
@@ -623,12 +792,14 @@ let build ~root =
   (* source windows MENTION APIs; a command is not called from OCaml, and its words ("fennec build"
      normalizes to just "fennec" — build/add/make are stop-words) would credit every window naming the
      framework as using it. Commands carry their own evidence: their man-page examples. *)
-  let mention_index = build_mention_index (List.filter (fun (i : public_item) -> i.kind <> Command) public_items) in
+  let mention_index = build_mention_index (List.filter (fun (i : public_item) -> not (is_surface_item i.kind)) public_items) in
   let evidence =
-    List.concat_map (evidence_of_file ~root mention_index) example_files
-    @ List.filter_map (route_evidence ~root) (collect [] (Filename.concat root "examples/site/web/apps") ".mlx")
+    List.concat_map (evidence_of_file ~syntax:syntax_tokens ~root mention_index) example_files
+    @ List.concat_map (evidence_of_file ~syntax:syntax_tokens ~root:src mention_index) (example_sources ~src)
+    @ List.filter_map (route_evidence ~root:src) (collect [] (Filename.concat src "examples/site/web/apps") ".mlx")
     @ doc_evidence public_items
     @ command_evidence
+    @ syntax_evidence
   in
   let evidence = List.sort_uniq (fun (a : evidence) (b : evidence) -> compare a.id b.id) evidence in
   {

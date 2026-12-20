@@ -27,18 +27,93 @@ let normalize_char = function
 (* words that carry no task meaning; a string match compiles to a decision tree, not a list scan *)
 let stop_word = function
   | "a" | "an" | "and" | "the" | "to" | "for" | "of" | "in" | "on" | "with" | "from" | "my" | "do" | "i" | "how"
-  | "where" | "what" | "build" | "make" | "add" | "use" ->
+  | "where" | "what" | "build" | "make" | "add" | "use" | "when" | "is" | "are" | "be" | "it" | "its" | "this"
+  | "that" | "by" ->
     true
   | _ -> false
 
+(* English phrasal verbs of identity fold to the one word identifiers spell: "log in" / "sign in" /
+   "sign-in" / "signin" → login, "log out" / "sign out" → logout, "sign up" → signup, "set up" → setup
+   (configure — never the verb [set] of a value) — so "log a user in"
+   meets [password_login_paw] and a doc's "sign-in" alike. Folded before stop words drop the particle. *)
+let rec fold_phrasal = function
+  (* the participle is a STATE ("only signed-in users"), the verb an ACTION ("log a user in") *)
+  | ("logged" | "signed") :: "in" :: rest -> "signedin" :: fold_phrasal rest
+  | ("log" | "logs" | "logging" | "sign" | "signs" | "signing") :: "in" :: rest -> "login" :: fold_phrasal rest
+  | ("log" | "logs" | "logged" | "logging" | "sign" | "signs" | "signed" | "signing") :: "out" :: rest -> "logout" :: fold_phrasal rest
+  | ("sign" | "signs" | "signed" | "signing") :: "up" :: rest -> "signup" :: fold_phrasal rest
+  | ("set" | "sets" | "setting") :: "up" :: rest -> "setup" :: fold_phrasal rest
+  (* the separable form, particle last: "log a user in", "sign them out" *)
+  | ("log" | "sign") :: x :: [ ("in" | "out") as p ] -> (if p = "in" then "login" else "logout") :: [ x ]
+  | ("log" | "sign") :: x :: y :: [ ("in" | "out") as p ] -> (if p = "in" then "login" else "logout") :: [ x; y ]
+  | "signin" :: rest -> "login" :: fold_phrasal rest
+  | "signout" :: rest -> "logout" :: fold_phrasal rest
+  | x :: rest -> x :: fold_phrasal rest
+  | [] -> []
+
+(* A light suffix stemmer, applied alike to tasks and to the index, so inflections meet: "placed" and
+   [place_order], "runs" and "run", "queries" and "query", "scheduling" and [schedule]. Suffixes come off
+   (-ing, -ied/-ies, -ed, a plural -s), a doubled final consonant left by them is undoubled ("running"),
+   a final silent -e goes ("place" / "placed" → "plac") and a final -y turns -i ("query" / "queries" →
+   "queri", as "cookie" / "cookies" → "cooki"). Words of four letters or fewer keep their
+   form beyond a plural -s, so short identifiers stay recognizable. *)
+let stem w =
+  let n = String.length w in
+  let ends suf = let l = String.length suf in n >= l && String.sub w (n - l) l = suf in
+  let cut k = String.sub w 0 (n - k) in
+  let undouble s =
+    let m = String.length s in
+    if m > 3 && s.[m - 1] = s.[m - 2] && (match s.[m - 1] with 'b' | 'd' | 'g' | 'm' | 'n' | 'p' | 'r' | 't' -> true | _ -> false)
+    then String.sub s 0 (m - 1) else s
+  in
+  (* a suffix comes off only a stem that keeps a vowel: "string" and "bring" are words, not inflections,
+     and "https" is not the plural of "http" *)
+  let has_vowel s = String.exists (function 'a' | 'e' | 'i' | 'o' | 'u' | 'y' -> true | _ -> false) s in
+  let w =
+    if n > 5 && ends "ing" && has_vowel (cut 3) then undouble (cut 3)
+    else if n > 4 && (ends "ies" || ends "ied") then cut 3 ^ "i"
+    else if n > 4 && ends "ed" && (not (ends "eed")) && has_vowel (cut 2) then undouble (cut 2)
+    else if n > 3 && ends "s" && not (ends "ss" || ends "us" || ends "is") && has_vowel (cut 1) then cut 1
+    else w
+  in
+  let m = String.length w in
+  if m > 3 && w.[m - 1] = 'e' then String.sub w 0 (m - 1)
+  else if m > 3 && w.[m - 1] = 'y' then String.sub w 0 (m - 1) ^ "i"
+  else w
+
+(* one concept, one token: "email" / "e-mail" and [Mail] name the same thing, as "parameter" and [param] *)
+let rec fold_synonyms = function
+  | "e" :: "mail" :: rest -> "mail" :: fold_synonyms rest
+  | "email" :: rest -> "mail" :: fold_synonyms rest
+  (* "parameter" is spelled [param] in every identifier: "query parameter" names [Paw.query]'s params *)
+  | "parameter" :: rest -> "param" :: fold_synonyms rest
+  (* the noun names what the verb registers: a publication is what [publish] declares *)
+  | "publication" :: rest -> "publish" :: fold_synonyms rest
+  | "subscription" :: rest -> "subscrib" :: fold_synonyms rest
+  (* "enforce HTTPS" is what [Force_https] does: identifiers say force *)
+  | "enforc" :: rest -> "forc" :: fold_synonyms rest
+  (* identifiers abbreviate: [req_header] is the request header *)
+  | "req" :: rest -> "request" :: fold_synonyms rest
+  | x :: rest -> x :: fold_synonyms rest
+  | [] -> []
+
+(** [code_words s] — the words of CODE: split and stemmed like {!words}, but no word dropped and no
+    phrase folded. An identifier's every word names it: [Paw.use] is "paw use", where task prose drops
+    "use" as filler. *)
+let code_words s =
+  s |> split_camel |> String.map normalize_char |> String.split_on_char ' ' |> List.filter (( <> ) "")
+  |> List.map stem
+  |> List.filter (( <> ) "")
+
+let%test "code keeps the words prose drops" =
+  code_words "Paw.use (Paw.Logger.make ())" = [ "paw"; "use"; "paw"; "logger"; "mak" ]
+
 let words_uncached s =
-  s |> split_camel |> String.map normalize_char |> String.split_on_char ' '
-  |> List.filter_map (fun s ->
-         let len = String.length s in
-         if len = 0 then None
-         else
-           let s = if len > 4 && s.[len - 1] = 's' then String.sub s 0 (len - 1) else s in
-           if stop_word s then None else Some s)
+  s |> split_camel |> String.map normalize_char |> String.split_on_char ' ' |> List.filter (( <> ) "")
+  |> fold_phrasal
+  |> List.filter (fun w -> not (stop_word w))
+  |> List.map stem |> fold_synonyms
+  |> List.filter (fun w -> w <> "" && not (stop_word w))
 
 (* string-keyed: lookups compare with String.equal (a memcmp), not polymorphic compare — the cache
    is hit for every doc and evidence text on every query, so this is the discover hot path *)
@@ -64,12 +139,33 @@ let words s =
 
 let uniq xs = List.sort_uniq String.compare xs
 
+(** [has_any ws literals] — does any of [literals] (plain English words, normalized here the way [ws]
+    were: stemmed, folded) occur among [ws]. Code that asks "does the task say choose?" compares through
+    this, never against a raw literal a stem would never equal. *)
+let has_any ws literals = List.exists (fun l -> List.exists (fun w -> mem w ws) (words l)) literals
+
 let query s = uniq (words s)
 
 let contains_word ~word text = List.exists (( = ) word) (words text)
 
 let%test "normalizes camel and snake" =
-  words "Basic_auth SessionCookie" = [ "basic"; "auth"; "session"; "cookie" ]
+  words "Basic_auth SessionCookie" = [ "basic"; "auth"; "session"; "cooki" ]
+
+let%test "enforce means force" = words "enforce https" = words "force https"
+let%test "req is request" = words "req_header" = words "request header"
+
+let%test "identity phrasal verbs fold to the word identifiers spell" =
+  words "log a user in" = [ "login"; "user" ] && words "log the request in json" = [ "log"; "request"; "json" ] && words "sign-in page" = [ "login"; "pag" ]
+  && words "password_login_paw" = [ "password"; "login"; "paw" ] && words "sign out, then sign up" = [ "logout"; "then"; "signup" ]
+  && words "signed-in users" = [ "signedin"; "user" ] && words "a logged in user" = [ "signedin"; "user" ]
+  && words "when a user signs up" = [ "user"; "signup" ] && words "logs in" = [ "login" ]
+  && words "set up https" = [ "setup"; "https" ] && words "setting up TLS" = [ "setup"; "tls" ]
+
+let%test "inflections meet at one stem" =
+  let same a b = words a = words b in
+  same "placed" "place" && same "runs" "run" && same "queries" "query" && same "scheduling" "schedule"
+  && same "running" "run" && same "cookies" "cookie" && words "string" = [ "string" ] && words "speed" = [ "speed" ] && words "https" = [ "https" ] && same "sending" "send" && same "status" "status"
+  && same "class" "class" && same "e-mail" "mail" && same "emails" "mail" && same "parameters" "params" && same "publications" "publish" && same "subscription" "subscribe" && same "type" "typed" && same "types" "type"
 
 let%test "keeps acronyms as words" =
   words "HTTP SSR DDP" = [ "http"; "ssr"; "ddp" ]

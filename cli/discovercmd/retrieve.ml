@@ -65,6 +65,53 @@ let table_of_postings postings =
   List.iter (fun p -> Hashtbl.replace table p.term p.refs) postings;
   table
 
+(* sentences of a doc: a '.' ends one only before whitespace or the end (so [{!Paw.set_cookie}] and
+   [Fur.Data] stay whole), a blank line ends one, and a wrapped line break is just a space *)
+let split_sentences text =
+  let n = String.length text in
+  let b = Buffer.create 80 and out = ref [] in
+  let flush () = (match String.trim (Buffer.contents b) with "" -> () | x -> out := x :: !out); Buffer.clear b in
+  let is_space c = c = ' ' || c = '\n' || c = '\t' in
+  (* only spaces up to the next newline: the line after this one is blank *)
+  let rec blank_line_follows j = j < n && (match text.[j] with '\n' -> true | ' ' | '\t' -> blank_line_follows (j + 1) | _ -> false) in
+  let rec go i =
+    if i >= n then flush ()
+    else
+      match text.[i] with
+      | '.' when i + 1 >= n || is_space text.[i + 1] -> flush (); go (i + 1)
+      | '\n' when blank_line_follows (i + 1) -> flush (); go (i + 1)
+      | '\n' | '\t' -> Buffer.add_char b ' '; go (i + 1)
+      | c -> Buffer.add_char b c; go (i + 1)
+  in
+  go 0;
+  List.rev !out
+
+let%test "sentences keep qualified refs and wrapped lines whole" =
+  split_sentences "Set it.  For local UI state (a counter, a\n    toggle) use {!Paw.set_cookie} instead. Next"
+  = [ "Set it"; "For local UI state (a counter, a     toggle) use {!Paw.set_cookie} instead"; "Next" ]
+
+(* a REDIRECT says to use the other one in this one's place ("use {!signal} instead"); a plain "use {!x}"
+   points at a companion, and leaves the one it is written on standing *)
+let redirecting sentence = Normalize.has_any (words sentence) [ "instead"; "prefer"; "rather" ]
+
+(* an item's OWN doc: its doc minus the sentences that redirect to another item ("for a counter use
+   {!signal} instead") — those words describe the other one, and must not make this one match *)
+let own_doc_memo : string Normalize.Cache.t = Normalize.Cache.create 4096
+
+let own_doc (i : public_item) =
+  match i.doc with
+  | None -> ""
+  | Some doc -> (
+    match Normalize.Cache.find_opt own_doc_memo i.id with
+    | Some d -> d
+    | None ->
+      let d =
+        if not (Normalize.has_any (words doc) [ "instead"; "prefer"; "rather" ]) then doc
+        else split_sentences doc |> List.filter (fun s -> not (redirecting s)) |> String.concat ". "
+      in
+      Normalize.Cache.add own_doc_memo i.id d;
+      d)
+
 (* the words of an item's / evidence's search text, tokenized once per process and found again by id —
    re-tokenizing them on every query was most of discover's time *)
 let item_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 4096
@@ -80,14 +127,7 @@ let item_doc (i : public_item) =
       memo item_words_memo i.id (fun () ->
           String.concat " "
             [ i.path; kind_to_string i.kind; i.package; i.library; Option.value i.signature ~default:"";
-              Option.value i.doc ~default:""; i.source.path ]) }
-
-let split_sentences text =
-  text
-  |> String.map (function '.' | '\n' -> '\n' | c -> c)
-  |> String.split_on_char '\n'
-  |> List.map String.trim
-  |> List.filter (( <> ) "")
+              own_doc i; i.source.path ]) }
 
 let extract_doc_refs text =
   let len = String.length text in
@@ -116,7 +156,7 @@ let advisory_sentences doc =
   |> List.filter (fun sentence ->
          let ws = words sentence in
          let raw = sentence |> String.lowercase_ascii |> String.split_on_char ' ' in
-         List.mem "prefer" ws || List.mem "instead" ws || List.mem "use" raw)
+         Normalize.has_any ws [ "prefer"; "instead" ] || List.mem "use" raw)
 
 (* an odoc reference names an identifier, so it matches at a path-SEGMENT boundary: [{!Conn.set_cookie}]
    is [Paw.Conn.set_cookie], and [{!cookie}] is not [set_cookie] *)
@@ -152,7 +192,7 @@ let resolve_ref by_leaf ~(source : public_item) target =
             else if starts_with i.path "Fennec_" then -2.0
             else 0.0)
            +. (if (not qualified) && root_of_path i.path = source_root then 12.0 else 0.0)
-           +. match i.kind with Module -> 2.0 | Value -> 1.0 | Type -> 0.4 | Exception -> 0.0 | Module_type -> 0.2 | Command -> 1.0
+           +. match i.kind with Module -> 2.0 | Value -> 1.0 | Type -> 0.4 | Exception -> 0.0 | Module_type -> 0.2 | Command | Syntax -> 1.0
          in
          compare (score b) (score a))
   |> function
@@ -284,7 +324,7 @@ let inferred_source_apis rt terms (ev : evidence) =
              (token_hits terms (leaf i.path) * 4)
              + (token_hits terms i.path * 2)
              + if List.mem i.path prefixes then 5 else 0
-             + match i.kind with Module -> 3 | Value -> 1 | Type -> 0 | Exception -> -1 | Module_type -> 0 | Command -> 1
+             + match i.kind with Module -> 3 | Value -> 1 | Type -> 0 | Exception -> -1 | Module_type -> 0 | Command | Syntax -> 1
            in
            compare (score b) (score a))
     |> take 12
@@ -334,6 +374,7 @@ let public_prior path =
     else if starts_with path "Pulse." then 2.0
     else if starts_with path "Fennec_hunt." then 1.8
     else if starts_with path "fennec " then 2.4
+    else if starts_with path "let" || starts_with path "[" then 2.4
     else if starts_with path "Fennec_" then -1.8
     else if starts_with path "Query." then -1.2
     else 0.0
@@ -368,10 +409,27 @@ let indexed_refs table terms =
            Hashtbl.add seen idx ();
            true))
 
+(* items several of the task's words name, however common each word is alone: the two rarest words'
+   postings miss [Fur.each] for "render a list of items in a component" ("item", "component" — each
+   says "render" and "list"). A count over the postings: cheap, and it only ADDS candidates. *)
+let multi_term_refs table terms =
+  let terms = List.sort_uniq String.compare terms in
+  let need = max 2 ((List.length terms + 1) / 2) in
+  if List.length terms < 2 then []
+  else
+    let counts = Hashtbl.create 256 in
+    List.iter
+      (fun t -> Array.iter (fun idx -> Hashtbl.replace counts idx (1 + Option.value (Hashtbl.find_opt counts idx) ~default:0)) (posting_refs table t))
+      terms;
+    Hashtbl.fold (fun idx n acc -> if n >= need then idx :: acc else acc) counts [] |> List.sort compare
+
 let indexed_public_items rt terms =
   if Hashtbl.length rt.api_by_term = 0 then Array.to_list rt.public_items
   else
-    indexed_refs rt.api_by_term terms
+    let rare = indexed_refs rt.api_by_term terms in
+    let seen = Hashtbl.create 64 in
+    List.iter (fun i -> Hashtbl.replace seen i ()) rare;
+    rare @ List.filter (fun i -> not (Hashtbl.mem seen i)) (multi_term_refs rt.api_by_term terms)
     |> List.filter_map (fun idx ->
            if idx >= 0 && idx < Array.length rt.public_items then Some rt.public_items.(idx) else None)
 
@@ -393,6 +451,34 @@ let api_linked_evidence rt api_ids =
            else (
              Hashtbl.add seen idx ();
              if idx >= 0 && idx < Array.length rt.evidence then Some rt.evidence.(idx) else None))
+
+(* [words] holds [phrase] as consecutive words *)
+let rec has_phrase phrase words =
+  let rec prefix p w = match (p, w) with [], _ -> true | _, [] -> false | x :: p', y :: w' -> String.equal x y && prefix p' w' in
+  match words with [] -> false | _ :: rest -> prefix phrase words || has_phrase phrase rest
+
+let%test "a phrase is consecutive words" =
+  has_phrase [ "server"; "sent"; "event" ] [ "answer"; "with"; "server"; "sent"; "event"; "stream" ]
+  && not (has_phrase [ "server"; "event" ] [ "server"; "sent"; "event" ])
+
+let verbatim snapshot phrase =
+  if List.length phrase < 2 then []
+  else
+    let rt = runtime snapshot in
+    Array.fold_right
+      (fun (i : public_item) acc -> if has_phrase phrase (words (own_doc i)) then i :: acc else acc)
+      rt.public_items []
+
+(* the task's most SPECIFIC word: the one the fewest APIs mention ("mount" in "run code when a component
+   mounts", "html" in "send html"). A word no API mentions says nothing about which API to pick. *)
+let rarest_term snapshot terms =
+  let rt = runtime snapshot in
+  terms
+  |> List.filter_map (fun t -> match Array.length (posting_refs rt.api_by_term t) with 0 -> None | n -> Some (t, n))
+  |> List.sort (fun (_, a) (_, b) -> compare a b)
+  |> function (t, _) :: _ when List.length terms >= 2 -> Some t | _ -> None
+
+let linked_evidence snapshot api_id = api_linked_evidence (runtime snapshot) [ api_id ]
 
 let evidence_channel_uncached (snapshot : snapshot) terms : evidence_result list =
   let rt = runtime snapshot in
@@ -429,10 +515,10 @@ let direct_api_channel rt terms : api_result list =
          let d = item_doc item in
          let cov = coverage terms d.words "" in
          let path_cov = path_coverage terms item.path in
-         let kind_prior = match item.kind with Module -> 1.0 | Value -> 0.3 | Type -> 0.0 | Exception -> -0.2 | Module_type -> 0.0 | Command -> 0.3 in
+         let kind_prior = match item.kind with Module -> 1.0 | Value -> 0.3 | Type -> 0.0 | Exception -> -0.2 | Module_type -> 0.0 | Command | Syntax -> 0.3 in
          let score =
            ((field_score terms ~path:item.path
-               ~doc:(Option.value item.doc ~default:"")
+               ~doc:(own_doc item)
                ~signature:(Option.value item.signature ~default:"")
                ~kind:(kind_to_string item.kind)
              +. doc_score terms d)
@@ -444,6 +530,10 @@ let direct_api_channel rt terms : api_result list =
   |> List.sort (fun (a : api_result) (b : api_result) -> compare b.score a.score)
 
 let rrf ?(k = 60.0) rank = 1.0 /. (k +. float_of_int rank)
+
+(* an advisory sentence ("for X use Y instead") applies to a task that matches it *)
+let advises terms (source : public_item) (target : public_item) sentence =
+  source.id <> target.id && (coverage terms (words sentence) sentence >= 0.34 || token_hits terms sentence >= 2)
 
 let apis snapshot terms =
   let rt = runtime snapshot in
@@ -463,8 +553,7 @@ let apis snapshot terms =
   List.iter
     (fun ((source : public_item), (target : public_item), sentence) ->
       let sentence_cov = coverage terms (words sentence) sentence in
-      let sentence_hits = token_hits terms sentence in
-      if source.id <> target.id && (sentence_cov >= 0.34 || sentence_hits >= 2) then (
+      if advises terms source target sentence then (
         let old_score, old_cov =
           match Hashtbl.find_opt by_api target.id with
           | Some (_, s, c) -> (s, c)
@@ -474,8 +563,9 @@ let apis snapshot terms =
         let leaf_boost = if leaf_match terms target.path then 10.0 else 0.0 in
         let boost = (sentence_cov *. 180.0) +. float_of_int (target_hits * 16) +. (leaf_boost *. 2.0) in
         Hashtbl.replace by_api target.id (target, old_score +. boost, max old_cov sentence_cov);
-        let penalty = Option.value (Hashtbl.find_opt advisory_penalty source.id) ~default:1.0 in
-        Hashtbl.replace advisory_penalty source.id (min penalty 0.30)))
+        if redirecting sentence then (
+          let penalty = Option.value (Hashtbl.find_opt advisory_penalty source.id) ~default:1.0 in
+          Hashtbl.replace advisory_penalty source.id (min penalty 0.30))))
     advisory;
   List.iteri
     (fun rank (r : evidence_result) ->
@@ -506,7 +596,7 @@ let apis snapshot terms =
       (* module ownership aligns an API with the source the matching evidence lives in; a command has no
          module owner, so the alignment test cannot speak for or against it *)
       let owner_aligned =
-        evidence_owners = [] || item.kind = Command || List.exists (fun prefix -> starts_with item.path prefix) evidence_owners
+        evidence_owners = [] || is_surface_item item.kind || List.exists (fun prefix -> starts_with item.path prefix) evidence_owners
       in
       let exact_owner = List.exists (fun prefix -> item.path = prefix) evidence_owners in
       let score =
@@ -529,6 +619,15 @@ let apis snapshot terms =
   let facade_results = List.filter (fun r -> is_facade r.item.path) results in
   (if List.length facade_results >= 4 then facade_results else results)
   |> List.sort (fun (a : api_result) (b : api_result) -> compare b.score a.score)
+
+(** [redirects snapshot terms] — the redirects that apply to this task: (item, the item its own doc says
+    to use instead), wherever that sentence matches the task. *)
+let redirects snapshot terms =
+  let rt = runtime snapshot in
+  List.filter_map
+    (fun ((source : public_item), (target : public_item), sentence) ->
+      if advises terms source target sentence && redirecting sentence then Some (source.id, target.id) else None)
+    rt.advisory
 
 let evidence snapshot terms api_results =
   let rt = runtime snapshot in

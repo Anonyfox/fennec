@@ -35,10 +35,22 @@ let tasks =
     { query = "create a new app"; card = "plan"; uses_include = [ "fennec new" ]; evidence_include = [ "cli/fennec.ml" ] };
     { query = "deploy to production"; card = "plan"; uses_include = [ "fennec release" ]; evidence_include = [ "cli/fennec.ml" ] };
     { query = "reset the dev database"; card = "plan"; uses_include = [ "fennec clean" ]; evidence_include = [ "cli/fennec.ml" ] };
+    (* syntax tasks are answered by the ppx surface that does them (read off the doc each ppx gives it),
+       backed by an example app that writes it *)
+    { query = "schedule a nightly job"; card = "plan"; uses_include = [ "let[@cron]" ]; evidence_include = [ "examples/"; "workflows/" ] };
+    { query = "run code after an order is placed"; card = "plan"; uses_include = [ "let[@after]" ]; evidence_include = [ "examples/"; "workflows/" ] };
+    { query = "query documents by field"; card = "plan"; uses_include = [ "[%q]" ]; evidence_include = [ "examples/" ] };
+    { query = "add an index"; card = "plan"; uses_include = [ "[%index]" ]; evidence_include = [ "examples/" ] };
+    { query = "make a database collection"; card = "plan"; uses_include = [ "[@@deriving collection]" ]; evidence_include = [ "examples/" ] };
+    { query = "validate an email field"; card = "plan"; uses_include = [ "[@email]" ]; evidence_include = [ "examples/" ] };
+    (* the verb picks the surface: a test is written as syntax, the suite is run as a command *)
+    { query = "write a unit test"; card = "plan"; uses_include = [ "let%test" ]; evidence_include = [ "examples/" ] };
+    { query = "write a browser test"; card = "plan"; uses_include = [ "let%browser" ]; evidence_include = [ "test/browser" ] };
+    { query = "run the browser tests"; card = "plan"; uses_include = [ "fennec test" ]; evidence_include = [ "cli/fennec.ml" ] };
     { query = "choose Pulse live data vs local Fur state"; card = "compare";
-      (* both sides proven by the example APP, not framework internals: a component for local state, the
+      (* both sides proven by an example APP, not framework internals: a component for local state, a
          server's publication for live data *)
-      uses_include = [ "Fur"; "Pulse" ]; evidence_include = [ "examples/site/web/components"; "examples/site/server.ml" ] };
+      uses_include = [ "Fur"; "Pulse" ]; evidence_include = [ "examples/site/web/components"; "/server.ml" ] };
   ]
 
 let card_name = function
@@ -94,3 +106,159 @@ let check snapshot =
              (card_name default_card) uses evidence
              (if bounded_ok then "" else Printf.sprintf "/UNBOUNDED %d lines" (card_lines default_card))))
     tasks
+
+(* The ANSWER suite: everyday tasks, phrased the way people ask, each with the APIs / syntax / commands
+   any of which is the right answer. The contract is the card's headline — the first use, what
+   "Reach for …" names. Broader than {!tasks}: gated by its own inline test in discover.ml and by
+   [fennec test docs --discover]. *)
+let answers =
+  [
+    ("schedule a nightly job", [ "let[@cron]" ]);
+    ("run code after an order is placed", [ "let[@after]" ]);
+    ("query documents by field", [ "[%q]" ]);
+    ("add an index", [ "[%index]" ]);
+    ("send a confirmation email after checkout", [ "Mail.send"; "let[@after]" ]);
+    ("validate an email field", [ "[@email]" ]);
+    ("write a unit test", [ "let%test" ]);
+    ("run a job every minute", [ "let[@every]" ]);
+    ("make a database collection", [ "[@@deriving collection]" ]);
+    ("update a field of a document", [ "[%set]" ]);
+    ("scope css to a component", [ "[%%style]" ]);
+    ("optimistic ui update for a method", [ "let%optimistic" ]);
+    ("only signed in users may call a method", [ "let%authorize" ]);
+    ("start the dev server", [ "fennec dev" ]);
+    ("build an SSR page with a local counter", [ "Fur.signal" ]);
+    ("local counter", [ "Fur.signal" ]);
+    ("local Fur state", [ "Fur.signal" ]);
+    ("write a browser test", [ "let%browser" ]);
+    ("run the browser tests", [ "fennec test" ]);
+    ("resize an image", [ "fennec image" ]);
+    ("set a cookie", [ "Paw.set_cookie"; "Conn.set_cookie" ]);
+    ("read a cookie", [ "Paw.cookie"; "Conn.cookie" ]);
+    ("write an HTTP test", [ "let%http"; "Fennec_hunt.Http" ]);
+    ("create a new app", [ "fennec new" ]);
+    ("sort results by date", [ "[%sort]" ]);
+    ("send an email", [ "Mail.send" ]);
+    ("send a password reset email", [ "send_reset_password_email" ]);
+    ("validate a form", [ "Sift.validate"; "Fur.Form" ]);
+    ("log a user in", [ "login_with_password"; "password_login_paw" ]);
+    ("log out", [ "Accounts.logout" ]);
+    ("encode a record as json", [ "encode_json" ]);
+    ("basic auth", [ "Paw.Basic_auth" ]);
+    ("rate limit requests", [ "Paw.Rate_limit" ]);
+    ("serve static files", [ "Paw.Static"; "Fennec.static" ]);
+    ("websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
+    ("server sent events", [ "Paw.sse"; "Paw.Sse" ]);
+    ("upload a file", [ "Paw.file"; "Conn.file"; "Paw.Multipart" ]);
+    ("publish live data", [ "Pulse.publish" ]);
+    ("subscribe to live data", [ "Pulse.subscribe" ]);
+    ("call a method from the client", [ "Pulse.call" ]);
+    ("define a method", [ "Pulse.method_" ]);
+    ("redirect", [ "Paw.redirect"; "Conn.redirect" ]);
+    ("json response", [ "Paw.json" ]);
+    ("add a route", [ "Paw.get"; "Paw.Route"; "Paw.route" ]);
+    ("middleware", [ "Paw.use" ]);
+    ("deploy to production", [ "fennec release" ]);
+    ("reset the dev database", [ "fennec clean" ]);
+    ("open a REPL", [ "fennec console" ]);
+    ("add a second app", [ "fennec add" ]);
+    ("set up https", [ "Fennec.Acme"; "Fennec.Tls"; "Paw.Acme"; "Paw.Force_https" ]);
+    ("csrf protection", [ "Paw.Csrf" ]);
+    ("cors", [ "Paw.Cors" ]);
+    ("session", [ "Paw.Session" ]);
+    ("current user", [ "Accounts.user_id"; "Accounts.current_user"; "Accounts.user"; "Pulse.user_id" ]);
+    ("create a user", [ "Accounts.create_user" ]);
+    ("transaction", [ "Pulse.transaction"; "let[@workflow]" ]);
+    ("make a function atomic", [ "let[@workflow]" ]);
+    ("get a url query parameter", [ "query_params"; "Paw.query"; "Conn.query"; "Fur.query" ]);
+    ("read a path parameter", [ "path_param"; "Paw.param"; "Conn.param" ]);
+    ("return a 404", [ "not_found" ]);
+    ("set a response header", [ "set_header"; "Paw.Set_header" ]);
+    ("send html", [ "Paw.html" ]);
+    ("stream a large file", [ "Paw.send_file"; "Conn.stream"; "Conn.send_file" ]);
+    ("delete a cookie", [ "delete_cookie" ]);
+    ("add cors headers", [ "Paw.Cors" ]);
+    ("protect a form against csrf", [ "Paw.Csrf" ]);
+    ("limit request body size", [ "Paw.Body_limit" ]);
+    ("log every request", [ "Paw.Logger" ]);
+    ("add a correlation id", [ "Paw.Request_id" ]);
+    ("render a component to html", [ "Fur.to_html" ]);
+    ("toggle a boolean in a component", [ "Fur.signal" ]);
+    ("run code when a component mounts", [ "Fur.on_mount" ]);
+    ("set the page title", [ "Fur.Head" ]);
+    ("find one document by id", [ "Pulse.get"; "[%q]" ]);
+    ("delete documents", [ "Pulse.delete"; "Pulse.remove" ]);
+    ("insert a document", [ "Pulse.insert"; "Pulse.create" ]);
+    ("subscribe to a publication in a component", [ "Pulse.subscribe" ]);
+    ("restrict a publication to the current user", [ "Pulse.publish" ]);
+    ("send a welcome email when a user signs up", [ "on_create_user"; "Mail.send"; "let[@after]"; "Fennec.Mail" ]);
+    ("hash a password", [ "Accounts.Password"; "password_hasher" ]);
+    ("require login for a page", [ "require_user"; "Paw.under" ]);
+    ("retry a failing job", [ "let[@cron]"; "let[@every]"; "Mail.send"; "let[@after]" ]);
+    ("redirect after login", [ "password_login_paw"; "Paw.redirect" ]);
+    ("show a form validation error", [ "Fur.Form"; "Sift.validate"; "Sift.error" ]);
+    ("paginate a list of documents", [ "Pulse.find"; "Pulse.publish" ]);
+    ("cache a response", [ "Paw.Cache_control"; "Paw.Etag" ]);
+    ("compress responses", [ "Paw.Responder"; "Paw.Gzip" ]);
+    ("add a health check endpoint", [ "Paw.Health" ]);
+    ("serve a favicon", [ "fennec image" ]);
+    ("set a session value", [ "Paw.Session" ]);
+    ("read the current user in a method", [ "Pulse.user_id" ]);
+    ("deny a method call", [ "let%authorize"; "Pulse.forbidden"; "Pulse.Forbidden" ]);
+    ("send json from a handler", [ "Paw.json" ]);
+    ("run a background job", [ "let[@every]"; "let[@cron]"; "Pulse.Schedule" ]);
+    ("schedule a job for later", [ "let[@cron]"; "Pulse.Schedule"; "let[@every]" ]);
+    ("test a component", [ "let%test" ]);
+    ("seed the database in dev", [ "Pulse.seed" ]);
+    ("open a websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
+    ("generate an id", [ "Pulse.Random" ]);
+    ("render a list of items in a component", [ "Fur.each" ]);
+    ("handle a form submit in a component", [ "onSubmit"; "Fur.Form"; "Pulse.call"; "Fur.on" ]);
+    ("add a click handler", [ "onClick"; "Fur.on" ]);
+    ("show a loading state while a method runs", [ "Pulse.call" ]);
+    ("store data in the browser", [ "Fur.Browser" ]);
+    ("navigate to another page from code", [ "Fur.navigate"; "Fur.Router" ]);
+    ("read a request header", [ "req_header" ]);
+    ("set the response status code", [ "set_status" ]);
+    ("gracefully shut down the server", [ "Fennec.serve" ]);
+    ("serve multiple domains", [ "Fennec.serve"; "Paw.endpoint"; "Host_router" ]);
+    ("enforce https redirects", [ "Paw.Force_https" ]);
+    ("add security headers", [ "Paw.Security_headers" ]);
+    ("assign a role to a user", [ "set_roles"; "grant_role" ]);
+    ("check if a user has a role", [ "has_role"; "Accounts.can" ]);
+    ("verify a user's email address", [ "send_verification_email"; "verify_email" ]);
+    ("enable two factor authentication", [ "enroll_totp"; "mfa" ]);
+    ("remove a document by id", [ "Pulse.delete"; "Pulse.remove" ]);
+    ("count documents in a collection", [ "Pulse.count" ]);
+    ("update many documents at once", [ "Pulse.update"; "[%set]" ]);
+    ("watch a collection for changes", [ "Pulse.subscribe"; "Pulse.publish"; "Pulse.Collection" ]);
+    ("send a magic link login email", [ "email_login_link"; "magic_link" ]);
+    ("reset a forgotten password", [ "send_reset_password_email"; "password_reset" ]);
+    ("change a user's password", [ "change_password"; "set_password" ]);
+    ("log in with google", [ "Oidc.google"; "OAuth" ]);
+    ("upload an image and resize it", [ "fennec image"; "Paw.file" ]);
+    ("show a flash message after a redirect", [ "Handler.redirect"; "Form.redirect" ]);
+    ("define a typed form", [ "Fur.Form"; "[@@deriving model]" ]);
+    ("run a function on the server only", [ "Server_only"; "server" ]);
+    ("hydrate a component in the browser", [ "Fur.Island" ]);
+    ("make a page static with no javascript", [ "static" ]);
+    ("add a stylesheet", [ "[%%style]" ]);
+    ("format a date", [ "Http_date" ]);
+    ("parse a json body", [ "Action.json"; "decode_json" ]);
+    ("validate a number range", [ "[@min]"; "[@max]" ]);
+    ("make a field optional", [ "[@@deriving model]" ]);
+    ("rename a field in the database", [ "[@key]" ]);
+    ("lazy load data in a component", [ "Fur.Data" ]);
+    ("run code periodically on the client", [ "Fur.interval"; "every"; "setInterval"; "Platform" ]);
+    ("throttle login attempts", [ "password_login_paw"; "Accounts.make"; "login_with_password" ]);
+    ("audit who changed what", [ "Accounts.Audit" ]);
+  ]
+
+let check_answers snapshot =
+  List.filter_map
+    (fun (query, any_of) ->
+      match card_uses (Query.query snapshot ~more:false query) with
+      | headline :: _ when List.exists (fun needle -> contains ~needle headline) any_of -> None
+      | shown ->
+        Some (Printf.sprintf "%S expected the headline to be one of [%s]; got [%s]" query (String.concat ", " any_of) (String.concat ", " shown)))
+    answers

@@ -42,7 +42,7 @@ let family path =
 
 let item_text (i : public_item) =
   String.concat " "
-    [ i.path; kind_to_string i.kind; Option.value i.signature ~default:""; Option.value i.doc ~default:""; i.source.path ]
+    [ surface_verb i.kind; i.path; kind_to_string i.kind; Option.value i.signature ~default:""; Retrieve.own_doc i; i.source.path ]
 
 let token_hits terms text =
   let ws = Normalize.words text in
@@ -67,37 +67,73 @@ let module_name path =
    containing MODULE (the concept — [Session], [Basic_auth], [Csrf]). This is what makes "add signed
    sessions" surface [Paw.Session(.make)] and "basic auth" surface [Paw.Basic_auth] from the path
    alone — derived from the indexed `.mli` structure, nothing per-task baked in. *)
+(* each task term counts ONCE, at its best place: in the leaf (the API's own name) or else in the module
+   that owns it — [Paw.Cookie.to_set_cookie] names "cookie" once, not twice *)
 let name_match_score terms path =
-  let count ws = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms in
-  let leaf_hits = count (Normalize.words (leaf path)) in
-  let mod_hits = count (Normalize.words (module_name path)) in
-  (float_of_int leaf_hits *. 26.0) +. (float_of_int mod_hits *. 22.0)
+  let leaf_ws = Normalize.words (leaf path) and mod_ws = Normalize.words (module_name path) in
+  List.fold_left
+    (fun acc term -> if Normalize.mem term leaf_ws then acc +. 26.0 else if Normalize.mem term mod_ws then acc +. 22.0 else acc)
+    0.0 terms
 
 (* A command is named by a word or two ("fennec image") but IDENTIFIED by its one-line doc ("Convert,
    resize, and optimize images — and build favicons") — the line `fennec --help` lists it by. So that
    line counts toward its name: "generate favicons" names [fennec image] the way "set a cookie" names
    [Paw.Conn.set_cookie]. A hit on the command word itself weighs as a leaf hit; a hit only in the
    purpose line — a description, broader than a name — weighs half. *)
-let purpose_line (i : public_item) =
-  match i.doc with Some d -> (match String.split_on_char '\n' d with l :: _ -> l | [] -> "") | None -> ""
 
 (* what a command IS, for the structural bonuses an API reads off its path: its words + purpose line *)
-let identity (i : public_item) = match i.kind with Command -> i.path ^ " " ^ purpose_line i | _ -> leaf i.path
+let identity (i : public_item) = if is_surface_item i.kind then i.path ^ " " ^ purpose_line i else leaf i.path
 
+(* the words that NAME a surface item: a command's words or a syntax head's name ([let[@cron]] → cron) *)
+(* a VARIANT of another syntax is named by what it adds: [let%test_unit] is [let%test] returning unit,
+   so "write a unit test" names [let%test] — [test] belongs to the base, [unit] to the variant. The
+   bases are read off the item set once per snapshot: a syntax whose name extends another's by [_x]. *)
+let syntax_bases : (public_item list * (string, string) Hashtbl.t) option ref = ref None
+
+let bases_of public_items =
+  match !syntax_bases with
+  | Some (items, t) when items == public_items -> t
+  | _ ->
+    let syntax = List.filter (fun (i : public_item) -> i.kind = Syntax) public_items in
+    let t = Hashtbl.create 16 in
+    List.iter
+      (fun (v : public_item) ->
+        List.iter
+          (fun (b : public_item) ->
+            let base = if String.length b.path > 0 && b.path.[String.length b.path - 1] = ']' then String.sub b.path 0 (String.length b.path - 1) else b.path in
+            if b.id <> v.id && starts_with v.path (base ^ "_") then Hashtbl.replace t v.id b.path)
+          syntax)
+      syntax;
+    syntax_bases := Some (public_items, t);
+    t
+
+let is_variant (i : public_item) = match !syntax_bases with Some (_, t) -> Hashtbl.mem t i.id | None -> false
+
+let named_words (i : public_item) =
+  let words = List.filter (fun w -> w <> "let") (Normalize.words i.path) in
+  let words =
+    match Option.bind !syntax_bases (fun (_, t) -> Hashtbl.find_opt t i.id) with
+    | Some base -> List.filter (fun w -> not (Normalize.mem w (Normalize.words base))) words
+    | None -> words
+  in
+  words
+
+(* the verb ("run", "write") is how a surface item is USED, shared by every one of its kind — it
+   describes, it does not name: "run code when a component mounts" names no command *)
 let command_name_score terms (i : public_item) =
-  let named = Normalize.words i.path and described = Normalize.words (purpose_line i) in
+  let named = named_words i and described = surface_verb i.kind :: Normalize.words (purpose_line i) in
   List.fold_left
     (fun acc term -> if Normalize.mem term named then acc +. 26.0 else if Normalize.mem term described then acc +. 13.0 else acc)
     0.0 terms
 
-let name_score terms (i : public_item) = match i.kind with Command -> command_name_score terms i | _ -> name_match_score terms i.path
+let name_score terms (i : public_item) = if is_surface_item i.kind then command_name_score terms i else name_match_score terms i.path
 
 (* PURPOSE match: query terms found in the API's `.mli` doc. This is what disambiguates a coincidental
    name collision from the real intent — "local counter" hits [Fur.Data.local] by leaf but [Fur.signal]
    by DOC ("create a local reactive signal"), and the doc is the truth. Capped so a long doc can't run
    away with it. *)
 let doc_match_score terms (i : public_item) =
-  let hits = token_hits terms (Option.value i.doc ~default:"") in
+  let hits = token_hits terms (Retrieve.own_doc i) in
   float_of_int (min hits 4) *. 11.0
 
 let first_leaf_term_position terms ident =
@@ -120,12 +156,12 @@ let kind_bonus = function
   | Type -> -.4.0
   | Module_type -> -.2.0
   | Exception -> -.8.0
-  | Command -> 5.0
+  | Command | Syntax -> 5.0
 
 (* a module — or a command, the CLI's top-level entry point — that the task names twice anchors the card *)
 let module_anchor_bonus terms (i : public_item) =
   match i.kind with
-  | Command when token_hits terms (item_text i) >= 2 -> 16.0
+  | (Command | Syntax) when token_hits terms (item_text i) >= 2 -> 16.0
   | Module when depth i.path <= 3 && token_hits terms (item_text i) >= 2 -> 16.0
   | Module when depth i.path <= 2 && token_hits terms (item_text i) >= 1 -> 8.0
   | _ -> 0.0
@@ -155,19 +191,26 @@ let internal_doc_penalty (i : public_item) =
 (* test-intent terms: when the task is about TESTING, the test library is exactly what you want;
    otherwise it is for proving a feature, not building one, so it should not crowd the recommendation. *)
 let test_intent terms =
-  List.exists (fun t -> Normalize.mem t terms) [ "test"; "tests"; "testing"; "assert"; "assertion"; "expect"; "spec"; "suite" ]
+  Normalize.has_any terms [ "test"; "assert"; "assertion"; "expect"; "spec"; "suite" ]
 
-let score_item terms seed_ids api_rank (i : public_item) =
+let score_item ?(surface_rank = Hashtbl.create 1) ?(bridged = false) terms seed_ids api_rank (i : public_item) =
+  (* retrieval ranks what code windows USE; a command is never used in code, so a surface item — command
+     or syntax — also earns rank from its own channel (all task terms in its text, its examples on topic),
+     its place there worth what a place in retrieval is: the better of the two counts *)
   let rank_bonus =
-    match Hashtbl.find_opt api_rank i.id with
-    | None -> 0.0
-    | Some rank -> max 0.0 (24.0 -. (float_of_int rank *. 0.6))
+    let of_rank r = max 0.0 (24.0 -. (float_of_int r *. 0.6)) in
+    let retrieved = match Hashtbl.find_opt api_rank i.id with Some r when i.kind <> Command -> of_rank r | _ -> 0.0 in
+    let channel = match Hashtbl.find_opt surface_rank i.id with Some r -> of_rank (r * 10) | None -> 0.0 in
+    max retrieved channel
   in
   (* an API that a query-matching EXAMPLE actually uses is strong evidence it's the right one — this is
-     the bridge when the user's words ("counter") differ from the API name ("signal"). *)
-  let seed_bonus = if List.mem i.id seed_ids then 50.0 else 0.0 in
+     the bridge when the user's words ("counter") differ from the API name ("signal"). When another
+     candidate's own text already says the whole task, there is no gap to bridge: a seed that does not
+     say it too is an example touching one of the words ([Mail.send] for "send json from a handler"). *)
+  let covers_task = token_hits terms (item_text i) >= List.length (List.sort_uniq String.compare terms) in
+  let seed_bonus = if not (List.mem i.id seed_ids) then 0.0 else if bridged && not covers_task then 20.0 else 50.0 in
   let helper_penalty =
-    if helper_leaf (leaf i.path) && phrase_hits terms i.path <= 1 && token_hits terms (Option.value i.doc ~default:"") < 2 then -.28.0
+    if helper_leaf (leaf i.path) && phrase_hits terms i.path <= 1 && token_hits terms (Retrieve.own_doc i) < 2 then -.28.0
     else 0.0
   in
   (* the test package (fennec-hunt) answers test tasks, not build tasks — one library-role rule. Strong
@@ -180,13 +223,19 @@ let score_item terms seed_ids api_rank (i : public_item) =
   +. rank_bonus
   +. task_order_bonus terms i
   +. (float_of_int (token_hits terms (item_text i)) *. 7.0)
-  +. (float_of_int (phrase_hits terms i.path) *. 9.0)
+  (* an item whose own text covers the WHOLE task answers it; one sharing a word by name only touches it *)
+  (* worth more the longer the task: saying all of four words is rarer than all of two *)
+  +. (let n = List.length (List.sort_uniq String.compare terms) in
+      if n >= 2 && token_hits terms (item_text i) = n then 15.0 *. float_of_int n else 0.0)
+  +. (float_of_int (if is_surface_item i.kind then token_hits terms (String.concat " " (named_words i)) else phrase_hits terms i.path) *. 9.0)
   +. kind_bonus i.kind
   +. module_anchor_bonus terms i
   +. (if is_facade_path i.path then 8.0 else -.20.0)
   -. (float_of_int (max 0 (depth i.path - 3)) *. 6.0)
   +. helper_penalty
   +. internal_doc_penalty i
+  (* the plain form leads its variants when they fit alike *)
+  -. (if is_variant i then 6.0 else 0.0)
 
 (* How many items of one API family may share the visible list. A flat small cap keeps the card
    diverse (the set_cookie/delete_cookie pair, the endpoint/pipe_matched pair) without a per-family
@@ -208,17 +257,26 @@ let select_diverse terms limit scored =
   in
   go [] scored
 
-let plan_uses ~terms ~more ~api_results ~evidence_seed_items ~public_items =
+let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms ~more ~api_results ~evidence_seed_items ~public_items () =
   ignore public_items;
+  ignore (bases_of public_items);
   let api_rank = Hashtbl.create 64 in
   List.iteri (fun rank r -> Hashtbl.replace api_rank r.Retrieve.item.id rank) api_results;
+  let surface_rank = Hashtbl.create 8 in
+  List.iteri (fun rank (i : public_item) -> Hashtbl.replace surface_rank i.id rank) surface;
   let seed_ids = List.map (fun (i : public_item) -> i.id) evidence_seed_items in
   (* candidates are the retrieved APIs (lexical match over the whole index) plus the APIs that
      source-backed evidence points at — re-ranked for PRESENTATION by [score_item]. No hand-seeded
      "this query always includes X" list: if an API belongs on the card, retrieval or its evidence
      surfaced it. *)
+  let redirected =
+    List.filter_map (fun (_, t) -> List.find_opt (fun (i : public_item) -> i.id = t) public_items) redirects
+  in
   let candidates =
-    evidence_seed_items @ (api_results |> take 80 |> List.map (fun r -> r.Retrieve.item))
+    (* the top of retrieval, plus every result that covers the WHOLE task however low its score: evidence
+       propagation inflates heavily-used APIs, and a focused doc saying every word must still be weighed *)
+    let full_cover = api_results |> List.filter (fun (r : Retrieve.api_result) -> r.coverage >= 1.0) |> List.map (fun (r : Retrieve.api_result) -> r.item) in
+    evidence_seed_items @ (api_results |> take 80 |> List.map (fun r -> r.Retrieve.item)) @ redirected @ verbatim @ full_cover
     |> uniq_items_by_id
     |> List.filter (fun i -> is_facade_path i.path)
   in
@@ -231,9 +289,34 @@ let plan_uses ~terms ~more ~api_results ~evidence_seed_items ~public_items =
       (fun (o : public_item) -> o.id <> i.id && depth o.path < depth i.path && top o.path = top i.path && leaf o.path = leaf i.path && o.kind = i.kind)
       candidates
   in
+  (* some candidate's own text says every word of the task: the answer is in the index's own words *)
+  let bridged =
+    let n = List.length (List.sort_uniq String.compare terms) in
+    n >= 2 && List.exists (fun i -> token_hits terms (item_text i) >= n) candidates
+  in
   let scored =
     candidates
-    |> List.map (fun i -> (i, score_item terms seed_ids api_rank i -. if shadowed i then 60.0 else 0.0))
+    |> List.map (fun i -> (i, score_item ~surface_rank ~bridged terms seed_ids api_rank i
+                         -. (if shadowed i then 60.0 else 0.0)
+                         (* its own doc says to use another for this task: it yields, the other leads *)
+                         -. (if List.exists (fun (s, _) -> s = i.id) redirects then 60.0 else 0.0)
+                         +. (if List.exists (fun (_, t) -> t = i.id) redirects then 30.0 else 0.0)
+                         (* its own doc says the task verbatim ("Server-Sent Events"): stronger than a name sharing ONE of its words *)
+                         +. (if List.exists (fun (v : public_item) -> v.id = i.id) verbatim then 80.0 else 0.0)
+                         (* NAMED by the task's most specific word: [Fur.on_mount] for "…when a component mounts" *)
+                         +. (match rarest with Some t when Normalize.mem t (Normalize.words (identity i)) -> 20.0 | _ -> 0.0)))
+    (* a redirect is decisive: an item whose own doc says "for this, use that instead" never outranks that *)
+    |> (fun l ->
+         let score_of id = List.find_map (fun ((i : public_item), sc) -> if i.id = id then Some sc else None) l in
+         List.map
+           (fun ((i : public_item), sc) ->
+             let cap =
+               List.fold_left
+                 (fun cap (src, tgt) -> if src = i.id then match score_of tgt with Some t -> min cap (t -. 1.0) | None -> cap else cap)
+                 sc redirects
+             in
+             (i, cap))
+           l)
     |> List.sort (fun (_, a) (_, b) -> compare b a)
   in
   (* a relevance floor relative to the headline: what scores under a third of it matched a stray word
@@ -247,9 +330,52 @@ let plan_uses ~terms ~more ~api_results ~evidence_seed_items ~public_items =
 
 let words_of s = Normalize.query s
 
+(* a task ASKS TO CHOOSE: "X vs Y", "choose …", "when to use …", "which …" — not merely a "when" clause
+   ("run code when a component mounts" is a plan with a condition, not a comparison) *)
+let comparison_intent task =
+  let lower = " " ^ String.lowercase_ascii task ^ " " in
+  let has sub =
+    let n = String.length sub and m = String.length lower in
+    let rec go i = i + n <= m && (String.sub lower i n = sub || go (i + 1)) in
+    go 0
+  in
+  List.exists has [ " vs "; " vs. "; " versus "; " choose "; " when to "; " when should "; " which " ]
+
+let%test "a when-clause is a condition, a when-to is a choice" =
+  comparison_intent "choose Pulse live data vs local Fur state"
+  && comparison_intent "when to use a signal or a resource"
+  && not (comparison_intent "run code when a component mounts")
+  && not (comparison_intent "send a welcome email when a user signs up")
+
+(* a COMPOUND task: an action and the moment it happens — "send a welcome email | when a user signs up".
+   Split at the first trigger word; a comparison ("when to use …") is not a trigger. *)
+let clauses task =
+  if comparison_intent task then None
+  else
+    let lower = String.lowercase_ascii task in
+    let n = String.length lower in
+    let rec find = function
+      | [] -> None
+      | sep :: rest -> (
+        let m = String.length sep in
+        let rec scan i = if i + m > n then None else if String.sub lower i m = sep then Some i else scan (i + 1) in
+        match scan 0 with
+        | Some i ->
+          let action = String.trim (String.sub task 0 i) and trigger = String.trim (String.sub task (i + m) (n - i - m)) in
+          if action = "" || trigger = "" then None else Some (action, trigger)
+        | None -> find rest)
+    in
+    find [ " when "; " whenever "; " as soon as "; " once " ]
+
+let%test "a compound task splits into its action and its trigger" =
+  clauses "send a welcome email when a user signs up" = Some ("send a welcome email", "a user signs up")
+  && clauses "run code when a component mounts" = Some ("run code", "a component mounts")
+  && clauses "when to use a signal or a resource" = None
+  && clauses "set a cookie" = None
+
 let split_compare_task task =
   let lower = String.lowercase_ascii task in
-  let separators = [ " vs "; " versus "; " when "; " choose " ] in
+  let separators = [ " vs "; " versus "; " when to "; " choose " ] in
   let rec find_sep = function
     | [] -> None
     | sep :: rest -> (
@@ -279,7 +405,7 @@ let best_for_terms terms items =
   |> List.map fst
 
 let prefer_compare_order terms a b =
-  let has x = Normalize.mem x terms in
+  let has x = Normalize.has_any terms [ x ] in
   if (has "local" || has "state") && family a.path = "Fur" then (a, b)
   else if (has "local" || has "state") && family b.path = "Fur" then (b, a)
   else (a, b)
@@ -323,6 +449,6 @@ let%test "selects action leaves for response cookie task" =
   let del = item "Paw.Conn.delete_cookie" "Expire a response cookie" in
   let read = item "Paw.Conn.cookie" "Read a request cookie" in
   let api_results = List.map (fun item -> ({ Retrieve.item; score = 1.0; coverage = 1.0 } : Retrieve.api_result)) [ read; set; del ] in
-  match plan_uses ~terms:(Normalize.query "set and delete a response cookie") ~more:false ~api_results ~evidence_seed_items:[] ~public_items:[ read; set; del ] with
+  match plan_uses ~terms:(Normalize.query "set and delete a response cookie") ~more:false ~api_results ~evidence_seed_items:[] ~public_items:[ read; set; del ] () with
   | a :: b :: _ -> a.path = "Paw.Conn.set_cookie" && b.path = "Paw.Conn.delete_cookie"
   | _ -> false

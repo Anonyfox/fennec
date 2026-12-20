@@ -10,6 +10,7 @@
   normalize
   doc_extract
   cli_commands
+  ppx_syntax
   route_facts
   snapshot
   snapshot_codec
@@ -31,6 +32,16 @@
  (modules gen_snapshot)
  (libraries fennec_discover_core))
 
+; the example apps' sources, digested from the source tree on every build (milliseconds): the snapshot
+; rule below reads them from there and reruns only when this digest changes (see Snapshot_gen.source_root)
+(rule
+ (target examples.digest)
+ (deps (universe))
+ (action
+  (with-stdout-to
+   examples.digest
+   (run ./gen_snapshot.exe --examples-digest %{project_root}))))
+
 (rule
  (target snapshot_data.ml)
  (deps
@@ -40,6 +51,7 @@
   (source_tree %{project_root}/fennec)
   (source_tree %{project_root}/hunt)
   (source_tree %{project_root}/mongo)
+  examples.digest
   (source_tree %{project_root}/cli/dev)
   (source_tree %{project_root}/cli/docscmd)
   (source_tree %{project_root}/cli/testcmd)

@@ -107,6 +107,34 @@ let rec signature_items ~package ~library ~root ~path file (sg : signature) =
           | _ -> []
         in
         self :: nested
+      (* [include module type of struct let cookie = Conn.cookie … end]: point-free aliases, each a public
+         value of this module. Its signature names the target ([val cookie = Conn.cookie]); the snapshot
+         later gives it the target's own signature and doc ({!alias_target}). *)
+      | Psig_include { pincl_mod = { pmty_desc = Pmty_typeof { pmod_desc = Pmod_structure str; _ }; _ }; pincl_attributes; _ } ->
+        List.concat_map
+          (fun (si : structure_item) ->
+            match si.pstr_desc with
+            | Pstr_value (_, vbs) ->
+              List.filter_map
+                (fun (vb : value_binding) ->
+                  match (vb.pvb_pat.ppat_desc, vb.pvb_expr.pexp_desc) with
+                  | Ppat_var { txt = name; _ }, Pexp_ident { txt = target; _ } ->
+                    let full = String.concat "." (root :: path @ [ name ]) in
+                    Some
+                      {
+                        id = "api:" ^ full;
+                        package;
+                        library;
+                        path = full;
+                        kind = Value;
+                        signature = Some (Printf.sprintf "val %s = %s" name (Format.asprintf "%a" Pprintast.longident target));
+                        doc = (match doc_text vb.pvb_attributes with Some _ as d -> d | None -> doc_text pincl_attributes);
+                        source = Source_ref.make ~path:file ~line:(line vb.pvb_loc) ();
+                      }
+                  | _ -> None)
+                vbs
+            | _ -> [])
+          str
       | Psig_modtype mtd ->
         let full = String.concat "." (root :: path @ [ mtd.pmtd_name.txt ]) in
         [
@@ -163,3 +191,52 @@ let%test "extracts nested facade values" =
   let src = "module Paw : sig\n  module Basic_auth : sig\n    val make : unit -> int\n  end\nend\n" in
   match parse_interface ~package:"fennec" ~library:"fennec" ~root:"Fennec" ~file:"x.mli" ~contents:src with
   | items -> List.exists (fun i -> i.path = "Fennec.Paw.Basic_auth.make") items
+
+(** [alias_target item] — for a point-free alias item ([val cookie = Conn.cookie]), the path it names. *)
+let alias_target (i : public_item) =
+  match i.signature with
+  | Some s when String.length s > 4 && String.sub s 0 4 = "val " -> (
+    match String.index_opt s '=' with
+    | Some k -> Some (String.trim (String.sub s (k + 1) (String.length s - k - 1)))
+    | None -> None)
+  | _ -> None
+
+let%test "an include-of-struct alias is a public value naming its target" =
+  let contents =
+    "(** Reads. *)\ninclude module type of struct\n  let cookie = Conn.cookie\n  let param = Conn.param\nend\n"
+  in
+  match parse_interface ~package:"p" ~library:"l" ~root:"Paw" ~file:"paw.mli" ~contents with
+  | [ c; p ] ->
+    c.path = "Paw.cookie" && alias_target c = Some "Conn.cookie" && p.path = "Paw.param" && c.doc = Some "Reads."
+  | _ -> false
+
+(** [module_aliases contents] — the modules an interface re-exports from elsewhere, each at its full
+    nested path: [module Mail = Fennec_mail] and [module Handler : module type of Fennec_web.Handler]
+    (inside [module Fur : sig … end] → ["Fur.Handler"]). A facade's items are its targets' items, under
+    the name userland writes. *)
+let module_aliases contents =
+  match Parse.interface (Lexing.from_string contents) with
+  | exception _ -> []
+  | sg ->
+    let name l = Format.asprintf "%a" Pprintast.longident l in
+    let rec walk prefix sg =
+      List.concat_map
+        (fun item ->
+          match item.psig_desc with
+          | Psig_module { pmd_name = { txt = Some m; _ }; pmd_type; _ } -> (
+            let path = prefix ^ m in
+            match pmd_type.pmty_desc with
+            | Pmty_alias l | Pmty_typeof { pmod_desc = Pmod_ident l; _ } -> [ (path, name l.txt) ]
+            | Pmty_signature inner -> walk (path ^ ".") inner
+            | _ -> [])
+          | _ -> [])
+        sg
+    in
+    walk "" sg
+
+let%test "module aliases are read at their nested path, both alias forms" =
+  module_aliases
+    "module Mail = Fennec_mail\nmodule Accounts = Fennec_accounts.Accounts\nmodule Sift = Sift\n\
+     module Fur : sig\n  include module type of struct include Fur end\n  module Handler : module type of Fennec_web.Handler\nend\n\
+     module Tls : sig val x : int end\nmodule T : module type of struct include Y end"
+  = [ ("Mail", "Fennec_mail"); ("Accounts", "Fennec_accounts.Accounts"); ("Sift", "Sift"); ("Fur.Handler", "Fennec_web.Handler") ]

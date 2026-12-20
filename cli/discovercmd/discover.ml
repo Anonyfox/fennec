@@ -40,11 +40,26 @@ let run opts =
     if opts.json then Fennec_discover_core.Render_json.render card ^ "\n"
     else Fennec_discover_core.Render_text.render card
 
-let check () = Fennec_discover_core.Golden.check (snapshot ())
+let check () = let s = snapshot () in Fennec_discover_core.Golden.check s @ Fennec_discover_core.Golden.check_answers s
 
 let%test "embedded snapshot parses [budget 400ms: inflates + parses the whole embedded index]" =
   let s = snapshot () in
   s.schema_version = Fennec_discover_core.Snapshot.schema_version
+
+(* ids key the ranker's per-entry memos: a shared id would hand one entry another's words, and the
+   answer would depend on which was asked first *)
+let%test "every item and evidence id in the index is unique [budget 400ms: hashes every id of the embedded index]" =
+  let s = snapshot () in
+  let dups ids =
+    let seen = Hashtbl.create 4096 in
+    List.filter (fun id -> if Hashtbl.mem seen id then true else (Hashtbl.replace seen id (); false)) ids
+  in
+  let d =
+    dups (List.map (fun (i : Fennec_discover_core.Discover_model.public_item) -> i.id) s.public_items)
+    @ dups (List.map (fun (e : Fennec_discover_core.Discover_model.evidence) -> e.id) s.evidence)
+  in
+  List.iter (fun id -> prerr_endline ("duplicate id: " ^ id)) d;
+  d = []
 
 let%test "bare discover (no task) teaches the tool, not a browse card" =
   let u = run { json = false; more = false; query = None; why = None; browse = None } in
@@ -55,7 +70,13 @@ let%test "bare discover (no task) teaches the tool, not a browse card" =
 
 (* the golden task set is the ranker's regression oracle — it gates every commit, not only
    `fennec test docs --discover` *)
-let%test "the golden tasks land in their area with their receipts [budget 6000ms: two cards per task, first-touch tokenization of the index]" =
-  match check () with
+let%test "the golden tasks land in their area with their receipts [budget 10000ms: two cards for each of 22 tasks, first-touch tokenization of the index]" =
+  match Fennec_discover_core.Golden.check (snapshot ()) with
+  | [] -> true
+  | failures -> List.iter prerr_endline failures; false
+
+(* the answer suite: everyday phrasings, each judged by the card's headline *)
+let%test "everyday tasks headline their answer [budget 90000ms: one card for each of 139 tasks]" =
+  match Fennec_discover_core.Golden.check_answers (snapshot ()) with
   | [] -> true
   | failures -> List.iter prerr_endline failures; false

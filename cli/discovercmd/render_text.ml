@@ -33,22 +33,32 @@ let evidence_line (e : evidence) =
     let s = clean_line s in
     s <> "" && s <> "." && s <> "fun () ->" && s <> "()" && String.exists (fun c -> Char.code c >= Char.code 'A' && Char.code c <= Char.code 'z') s
   in
+  (* a line that starts a binding — [let x], [let[@cron …]], [let%test …] — is code, not prose carried
+     over from the line above *)
+  let starts_binding s =
+    String.length s > 3 && String.sub s 0 3 = "let" && (match s.[3] with ' ' | '[' | '%' | '(' -> true | _ -> false)
+  in
   let likely_continuation s =
     let s = clean_line s in
-    String.length s > 0 && s.[0] >= 'a' && s.[0] <= 'z' && not (String.starts_with ~prefix:"let " s)
+    String.length s > 0 && s.[0] >= 'a' && s.[0] <= 'z' && not (starts_binding s)
   in
-  let label = clean_line e.label in
   let candidates =
-    (if useful label && not (likely_continuation label) then [ label ] else [])
-    @ (e.text |> String.split_on_char '\n' |> List.map clean_line)
-    @ [ label ]
+    (if useful e.label && not (likely_continuation e.label) then [ e.label ] else [])
+    @ String.split_on_char '\n' e.text
+    @ [ e.label ]
+  in
+  (* comment prose is odoc ([x] marks code), so it is flattened; a code line keeps its brackets *)
+  let one_line ~prose raw =
+    let s = clean_line raw in
+    let s = String.concat " " (List.filter (( <> ) "") (String.split_on_char ' ' (String.map (function '\n' | '\t' -> ' ' | c -> c) s))) in
+    let s = if prose then Normalize.odoc_plain s else s in
+    if String.length s <= 118 then s else String.sub s 0 117 ^ "..."
   in
   let excerpt =
-    candidates
-    |> List.find_opt useful
-    |> Option.value ~default:(clean_line e.label)
-    |> fun s -> short_doc ~limit:118 (Some s)
-    |> fun s -> if s = "" then evidence_kind_to_string e.kind else s
+    let raw = Option.value (List.find_opt useful candidates) ~default:e.label in
+    let t = String.trim raw in
+    let prose = (String.length t >= 2 && String.sub t 0 2 = "(*") || not (String.contains t '=' || starts_binding t || String.contains t '(') in
+    match one_line ~prose raw with "" -> evidence_kind_to_string e.kind | s -> s
   in
   Printf.sprintf "  %-7s %s  (%s)" (evidence_kind_to_string e.kind) excerpt (Source_ref.to_string e.source)
 

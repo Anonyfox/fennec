@@ -25,5 +25,24 @@ val find_api : snapshot -> string -> public_item option
 (** Resolve a discover API id or public path through the snapshot's runtime id table. *)
 
 val evidence : snapshot -> string list -> api_result list -> evidence_result list
+
+(** The advice that applies to a task: (item id, id of the item its own doc says to use instead), for
+    each advisory sentence ("for X use Y instead") the task matches. *)
+val redirects : snapshot -> string list -> (string * string) list
+
+(** Every evidence window that uses the API with this id — its receipts, whatever the task's words. *)
+(** An item's own doc: its doc without the sentences that redirect to another item ("use {!x}
+    instead") — those words describe the other item, so they never make this one match a task. *)
+val own_doc : public_item -> string
+
+(** The items whose own doc says the task VERBATIM — its words (in order, normalized) as one phrase:
+    "Server-Sent Events" for "server sent events". Fewer than two words is no phrase. *)
+val verbatim : snapshot -> string list -> public_item list
+
+(** The task's most specific word — the one the fewest public items mention; [None] for a one-word task
+    or when no word occurs in the index. *)
+val rarest_term : snapshot -> string list -> string option
+
+val linked_evidence : snapshot -> string -> evidence list
 (** Rank examples, tests, doctests, and generated route facts for the current
     query and selected API candidates. *)
