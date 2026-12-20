@@ -7,4 +7,4 @@
  (name yip_handlers)
  (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift yip_components)
  (preprocess (pps fennec.fur.ppx -handler))
- (flags (:standard -w -a -open Fur)))
+ (flags (:standard -open Fur)))

@@ -13,4 +13,4 @@
  (preprocess
   (pps fennec.fur.ppx -method))
  (flags
-  (:standard -w -a -open Fur)))
+  (:standard -open Fur)))

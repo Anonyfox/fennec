@@ -30,7 +30,7 @@ let view =
            className=(if Form.field_error draft Todo_form.Fields.text <> None then "todo-input invalid" else "todo-input")
            placeholder="new todo"
            value=((Form.value draft).text)
-           onInput=(Form.update draft (fun d -> { d with text = target_value () }))
+           onInput=(Form.set draft { text = target_value () })
            onKeydown=(if key () = "Enter" then add ()) />
     <button id="add" className="todo-add" disabled=(not (Form.valid draft)) onClick=(add ())>add</button>
     {match Form.field_error draft Todo_form.Fields.text with

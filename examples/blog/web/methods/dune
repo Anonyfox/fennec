@@ -11,4 +11,4 @@
  ; it never copies authoring.ml and never needs unix; the mirror lib is in ../../dune).
  (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client unix paper_store paper_collections)
  (preprocess (pps fennec.fur.ppx -method))
- (flags (:standard -w -a -open Fur)))
+ (flags (:standard -open Fur)))

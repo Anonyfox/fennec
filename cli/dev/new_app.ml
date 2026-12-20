@@ -532,7 +532,7 @@ let methods_dune =
  (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client app_collections
   fennec.accounts)
  (preprocess (pps fennec.fur.ppx -method))
- (flags (:standard -w -a -open Fur)))
+ (flags (:standard -open Fur)))
 |tmpl}
 
 (* ── web/handlers (starts EMPTY — a standalone page/form; mount it in server.ml, one line) ────────── *)
@@ -550,7 +550,7 @@ let handlers_dune =
  ; the chrome every form handler renders in — the app's document shell + scoped styles, declared once (a
  ; handler may still declare its own [let template] / [let styles])
  (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles App_styles.css))
- (flags (:standard -w -a -open Fur)))
+ (flags (:standard -open Fur)))
 |tmpl}
 
 let default_document_mlx =
@@ -861,7 +861,7 @@ let%test "the client mirror lib names live in the root dune's plumbing block (ma
   && contains root "(subdir _client"
 
 let%test "no -w -a on the AUTHORED web libs (real warnings on); only the generated _client mirrors silence" =
-  let authored = String.concat "\n" (List.map (find_file "demo") [ "web/apps/main/dune"; "web/components/dune"; "web/documents/dune" ]) in
+  let authored = String.concat "\n" (List.map (find_file "demo") [ "web/apps/main/dune"; "web/components/dune"; "web/documents/dune"; "web/methods/dune"; "web/handlers/dune" ]) in
   let root = find_file "demo" "dune" in   (* the _client mirror libs (with -w -a) live here now *)
   (not (contains authored "-w -a")) && contains root "-w -a"
 

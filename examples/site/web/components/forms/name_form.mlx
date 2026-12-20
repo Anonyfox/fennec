@@ -44,7 +44,7 @@ let make () =
            className=(if Form.field_error form Hello_form.Fields.name <> None then "invalid" else "")
            name="name"
            value=((Form.value form).name)
-           onInput=(Form.update form (fun d -> { d with name = target_value () })) />
+           onInput=(Form.set form { Hello_form.name = target_value () }) />
     {match Form.field_error form Hello_form.Fields.name with
      | Some msg -> <p className="hf-err">{msg}</p>
      | None -> <span />}

@@ -10,4 +10,4 @@
  (libraries fennec fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client
    pb_collections pb_workflows fennec.accounts fennec-paw)
  (preprocess (pps fennec.fur.ppx -method))
- (flags (:standard -w -a -open Fur)))
+ (flags (:standard -open Fur)))
