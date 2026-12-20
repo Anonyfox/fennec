@@ -10,9 +10,13 @@ fennec» Accounts.create_user (Accounts.current ()) ~username:"alice" ~email:"a@
 fennec» Web_app.Routes.mount
 ```
 
-Two ways in:
+Three ways in:
 
-- **`fennec console`** — a standalone REPL (no HTTP server).
+- **`fennec console`** — a standalone REPL (no HTTP server), on the dev database of `fennec dev`'s
+  default port (`--port N` for another; an explicit `MONGO_URL` wins).
+- **`fennec console --eval 'Task.count []'`** — one phrase and exit (`rails runner` / `mix run -e`):
+  prints the result, exits 1 on a type error or an exception. For scripts, deploy steps and system
+  tests — hunt's `System.console sb phrase` runs it on a scenario's own sandbox database.
 - **`fennec dev --console`** — the dev loop *and* a REPL pinned to the bottom of the feed; HTTP, build
   results, and errors stream above while you evaluate below (the `iex -S mix phx.server` shape).
 
@@ -21,6 +25,21 @@ Two ways in:
 The REPL runs *inside* a server process that is linked with `-linkall`, so `Toploop.execute_phrase`
 resolves the process's **own linked modules against their live runtime symbols** — no second process, no
 reloaded copy. That's what makes `Pulse.find` hit the live burrow exactly like the app does.
+
+**Typing a phrase against the RIGHT interfaces.** The toplevel needs the `.cmi` files of what is linked.
+The engine walks `_build/<profile>` for dune's `*.objs/byte` dirs but keeps only those it was BUILT
+from: a dir stays when its interfaces' digests match the CRCS section of the running bytecode exe. In a
+workspace of many apps two units share names (one app's `Pack` collection, another's `Pack` workflow);
+typing a phrase against the other one's `.cmi` would run code that does not match its type — undefined
+behaviour, not an error. (`FENNEC_CONSOLE_CMIDIRS`, a colon list, overrides the search path outright.)
+
+**One console per project AND database.** The socket is keyed by both (a `burrow://` authority is
+ignored, so the dev server's URL and a bare one for the same files agree): `fennec console` attaches to
+a running console on the same data, and never to one on other data (a test's sandbox, another port).
+
+**Boot it like the server.** `Fennec.console_run ?accounts` must get the same accounts config as
+`Fennec.serve ~accounts` — keep it as one value in an app module both entry points read — or the
+console runs with the defaults (no RBAC policy: every permission check in a phrase denies).
 
 ## The pieces (one socket protocol, swappable frontends)
 

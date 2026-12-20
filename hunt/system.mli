@@ -125,6 +125,12 @@ val stop   : proc -> unit                         (** SIGTERM → SIGKILL → re
     teardown. The standing-server primitive for System suites. Pair with {!wait_ready}. *)
 val dev : ?args:string list -> sandbox -> proc
 
+(** [console sandbox phrase] — evaluate one OCaml phrase through THIS app's [fennec console --eval], on
+    the same sandbox database {!dev} serves, and return what it printed ([- : int = 3]). The operator's
+    hand on a running system: fire a scheduled job at a chosen time, read a collection, backfill.
+    Raises [Failure] (with the output) on a type error or an exception. *)
+val console : sandbox -> string -> string
+
 val fennec    : unit -> string          (** the fennec binary under test ([fennec] on PATH by hand) *)
 val app_dir   : unit -> string          (** the project to run [fennec dev] in (cwd by hand) *)
 val root      : unit -> string          (** the workspace root *)

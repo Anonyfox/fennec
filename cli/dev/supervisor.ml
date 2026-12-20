@@ -580,7 +580,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   (* spawn the console sidecar (if requested), connect its eval socket, put the terminal in raw mode,
      and weave its prompt into [ui]. The console is its own process sharing the dev backend on disk. *)
   let start_console cbc =
-    let sock = Fennec_console.Paths.socket ~root in
+    let sock = Fennec_console.Paths.socket ~root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
     (try Sys.remove sock with _ -> ());
     let logpath = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-console-%d.log" (Unix.getpid ())) in
     let logfd = try Unix.openfile logpath [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 with _ -> Unix.stderr in

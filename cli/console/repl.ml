@@ -152,6 +152,33 @@ let run ~sock_path =
   flush stdout;
   Console_client.close client
 
+(* One phrase, no terminal: what `fennec console --eval` (a script, a deploy step, a system test) runs.
+   Handshake, send the phrase, gather its output chunks until [Done]; the engine's own error flag
+   decides the outcome. *)
+let eval_once ~sock_path phrase =
+  let client = Console_client.connect sock_path in
+  Fun.protect ~finally:(fun () -> Console_client.close client) @@ fun () ->
+  Console_client.send client (P.Hello { cols = 100 });
+  Console_client.send client (P.Eval { id = 1; phrase });
+  let out = Buffer.create 256 and failed = ref false in
+  let rec loop () =
+    match Console_client.receive client with
+    | `Closed -> failed := true; Buffer.add_string out "the console engine hung up before the evaluation finished\n"
+    | `Replies rs ->
+      let finished =
+        List.fold_left
+          (fun fin r ->
+            match r with
+            | P.Output { id = 1; text; is_error } -> Buffer.add_string out text; if is_error then failed := true; fin
+            | P.Done { id = 1 } -> true
+            | _ -> fin)
+          false rs
+      in
+      if not finished then (ignore (Unix.select [ Console_client.fd client ] [] [] (-1.0)); loop ())
+  in
+  loop ();
+  if !failed then Error (Buffer.contents out) else Ok (Buffer.contents out)
+
 (* ── tests (the pure session logic, with a recording sink) ───────────────────────────────────────── *)
 
 let recording_sink log =

@@ -238,5 +238,9 @@ val set_console_hook : console_start -> unit
     {!Fennec_console_engine} and runs [let () = Fennec.console_run ()]. Because it never calls {!serve},
     the CLI's server discovery ignores it — adding a console build never disturbs the app's one real
     server. [fennec console] builds and runs such a target. Exits with a message if the engine isn't
-    linked (a non-console build). *)
+    linked (a non-console build).
+
+    Pass the SAME [?accounts] your {!serve} call does — keep it as one value in an app module both
+    entry points read ([let accounts = { Accounts.defaults with rbac = Some policy }]) — or the console
+    boots with the defaults: no RBAC policy, so every permission check in a phrase is a denial. *)
 val console_run : ?accounts:Accounts.config -> unit -> unit

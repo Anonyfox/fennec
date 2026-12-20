@@ -100,6 +100,14 @@ let%test "the wire port is 27017 when free, the next free one when taken, none w
   && pick_wire_port ~free:(fun p -> p > 27018) () = Some 27019
   && pick_wire_port ~free:(fun _ -> false) () = None
 
+(* `fennec console` beside (or instead of) `fennec dev`: the SAME dev database — [.fennec/db/<port>] —
+   but storage only: the dev server owns the mongosh endpoint, and a second process must never claim
+   or advertise it. LMDB is multi-process safe, so what the console writes, the server reads. *)
+let ensure_console ~root ~base_port =
+  match Runtime.url () with
+  | Some _ -> ()
+  | None -> Unix.putenv Runtime.mongo_url_env ("burrow://" ^ Filename.concat (dev_embedded_dir ~root ~base_port) Runtime.default_db)
+
 let ensure_dev ?(free = loopback_free) ~root ~base_port () =
   match Runtime.url () with
   | Some _ -> None (* an explicit MONGO_URL (real mongo / :memory: / burrow://) always wins *)

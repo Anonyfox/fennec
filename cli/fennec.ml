@@ -1065,16 +1065,44 @@ let console_cmd =
       (try Unix.close fd with _ -> ());
       ok
   in
-  let go () =
+  let eval_arg =
+    let doc =
+      "Evaluate $(docv) (one OCaml toplevel phrase) against the app and exit — no REPL: print what it \
+       returns, exit non-zero on a type error or an exception. For scripts, deploy steps and system tests."
+    in
+    Arg.(value & opt (some string) None & info [ "e"; "eval" ] ~docv:"PHRASE" ~doc)
+  in
+  let port_arg =
+    let doc =
+      "The port of the $(b,fennec dev) whose data to share (its database is per port, under \
+       .fennec/db/PORT). Default 4000, fennec dev's own default."
+    in
+    Arg.(value & opt int 4000 & info [ "p"; "port" ] ~docv:"PORT" ~doc)
+  in
+  let line s = if s = "" || s.[String.length s - 1] = '\n' then s else s ^ "\n" in
+  (* the session: the REPL, or one phrase *)
+  let session eval sock =
+    match eval with
+    | None -> Fennec_console.Repl.run ~sock_path:sock; 0
+    | Some phrase -> (
+      match Fennec_console.Repl.eval_once ~sock_path:sock phrase with
+      | Ok out -> print_string (line out); flush stdout; 0
+      | Error out -> prerr_string (line out); flush stderr; 1)
+  in
+  let go eval port =
     match Fennec_dev.Discover.find () with
     | Error e -> Printf.eprintf "fennec console: %s\n%!" e; 1
     | Ok d ->
-      let sock = Fennec_console.Paths.socket ~root:d.Fennec_dev.Discover.root in
-      if socket_answers sock then (Fennec_console.Repl.run ~sock_path:sock; 0) (* attach to the running one *)
+      (* the dev server's data and secret (both keyed off the directory `fennec dev` runs in), so the
+         console sees — and its sessions/tokens agree with — what the server serves; an explicit
+         MONGO_URL (a test's sandbox) wins *)
+      Fennec_dev.Mongo_rs.ensure_console ~root:(Sys.getcwd ()) ~base_port:port;
+      let sock = Fennec_console.Paths.socket ~root:d.Fennec_dev.Discover.root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
+      if socket_answers sock then session eval sock (* attach to the running one on this data *)
       else begin
         let console_target = Filename.concat d.Fennec_dev.Discover.src_dir "console.bc" in
         let console_bc = Filename.concat (Filename.dirname d.Fennec_dev.Discover.exe) "console.bc" in
-        Printf.printf "fennec console: building…\n%!";
+        if eval = None then Printf.printf "fennec console: building…\n%!";
         (* build from the workspace root so the root-relative target resolves regardless of the cwd *)
         if Sys.command (Printf.sprintf "cd %s && dune build %s" (Filename.quote d.Fennec_dev.Discover.root) (Filename.quote console_target)) <> 0 then begin
           Printf.eprintf
@@ -1087,6 +1115,7 @@ let console_cmd =
         end
         else begin
           Fennec_dev.Stublibs.ensure (); (* CAML_LD_LIBRARY_PATH so the bytecode console finds its C stubs *)
+          Fennec_dev.Dev_secret.ensure ~root:(Sys.getcwd ()) ();
           Unix.putenv Paw.Dev_proto.env_console_sock sock;
           Unix.putenv Paw.Dev_proto.env_dev_parent (string_of_int (Unix.getpid ())); (* it self-exits if we die *)
           Unix.putenv Paw.Dev_proto.env_mode "development";
@@ -1102,13 +1131,12 @@ let console_cmd =
             (try Unix.kill pid Sys.sigterm with _ -> ());
             1
           end
-          else (
+          else
             Fun.protect
               ~finally:(fun () ->
                 (try Unix.kill pid Sys.sigterm with _ -> ());
                 (try Sys.remove sock with _ -> ()))
-              (fun () -> Fennec_console.Repl.run ~sock_path:sock);
-            0)
+              (fun () -> session eval sock)
         end
       end
   in
@@ -1125,11 +1153,16 @@ let console_cmd =
          Sift query. The backend is shared on disk, so what you see and change is the same data the dev \
          server serves. If a console is already running for this project, $(b,fennec console) attaches \
          to it. Ctrl-C cancels a running evaluation; Ctrl-D leaves.";
+      `P
+        "$(b,--eval) runs one phrase the same way and exits — $(b,rails runner) / $(b,mix run -e): \
+         backfill a field, fire a job by hand, poke the app from a deploy script or a test.";
       `S Manpage.s_examples;
       `Pre "  fennec console";
-      `Pre "  Pulse.find Task.collection (Sift.Filter.empty)" ]
+      `Pre "  Pulse.find Task.collection (Sift.Filter.empty)";
+      `Pre "  fennec console --eval 'Task.count []'";
+      `Pre "  fennec console --port 9183   # beside a `fennec dev --port 9183`" ]
   in
-  Cmd.v (Cmd.info "console" ~doc ~man) Term.(const go $ const ())
+  Cmd.v (Cmd.info "console" ~doc ~man) Term.(const go $ eval_arg $ port_arg)
 
 (* Internal: the persistent esbuild worker `fennec dev` spawns. Not for direct use. *)
 let worker_cmd =

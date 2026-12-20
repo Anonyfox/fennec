@@ -43,6 +43,10 @@ val launch : unit -> t option
     loopback bind probe) decides whether a port is free. Returns [None]: nothing to own. *)
 val ensure_dev : ?free:(int -> bool) -> root:string -> base_port:int -> unit -> t option
 
+(** For [fennec console]: unless [MONGO_URL] is set, point it at the dev server's own database for
+    [base_port] ([.fennec/db/<port>]) — storage only, no mongosh endpoint (the dev server owns it). *)
+val ensure_console : root:string -> base_port:int -> unit
+
 val summary : unit -> string option
 (** A one-line summary of the resolved data backend (from [MONGO_URL]) for the dev ready banner —
     [":memory:"], the embedded engine + its [mongosh] URL, or a real server. [None] when unset. *)

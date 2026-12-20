@@ -221,9 +221,18 @@ let server_bc () = Test_proto.server_bc () (* the built server bytecode, if prov
    a fresh, isolated embedded database (real Mongo-compatible, no mongod), and because the URL has NO
    authority there is no mongosh wire endpoint to fight a developer's :27017 or another scenario — e2e
    drives the app over HTTP, not the wire. (An explicit MONGO_URL in the spawn env would still win.) *)
-let dev ?(args = []) sb =
-  let mongo_url = "burrow://" ^ Filename.concat sb.dir "e2e-db" in
-  spawn sb ~env:[ ("MONGO_URL", mongo_url) ] ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
+let sandbox_db sb = "burrow://" ^ Filename.concat sb.dir "e2e-db"
+
+let dev ?(args = []) sb = spawn sb ~env:[ ("MONGO_URL", sandbox_db sb) ] ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
+
+(* One phrase through THIS app's `fennec console --eval`, on the SAME sandbox database {!dev} serves —
+   the app's own code, run as an operator would (fire a cron by hand, read a collection, backfill).
+   The sandbox URL keys the console's socket too, so it never attaches to a developer's console. *)
+let console sb phrase =
+  let r = run_cmd sb ~env:[ ("MONGO_URL", sandbox_db sb) ] ~cwd:(app_dir ()) [ fennec (); "console"; "--eval"; phrase ] in
+  match r.status with
+  | Unix.WEXITED 0 -> r.output
+  | _ -> failwith (Printf.sprintf "System.console %S failed:\n%s" phrase r.output)
 
 let wait_output p ?(timeout = 10.0) sub =
   let clock = Eio.Stdenv.clock p.sb.env in

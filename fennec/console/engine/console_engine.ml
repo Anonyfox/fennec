@@ -17,9 +17,53 @@ module P = Console_protocol
    already linked (-linkall); the toplevel only needs the .cmi's on its search path to TYPE a phrase. *)
 let split_colon s = String.split_on_char ':' s |> List.filter (fun d -> d <> "")
 
-(* fallback when the CLI didn't hand us the dirs: walk the running exe's [_build/<profile>] tree for
-   every [*.objs/byte] (dune's per-library interface dir). Covers the monorepo; downstream apps get the
-   authoritative set from [FENNEC_CONSOLE_CMIDIRS] (computed CLI-side via `dune ocaml top`). *)
+(* The interfaces THIS exe was linked against: the bytecode executable's CRCS section — every imported
+   compilation unit with the digest of the interface it was compiled against. The authority on what a
+   phrase may name: a .cmi typechecks a phrase only if it is the one the linked code was built from. *)
+let linked_interfaces () : (string, Digest.t option) Hashtbl.t =
+  let tbl = Hashtbl.create 1024 in
+  (match open_in_bin Sys.executable_name with
+   | exception _ -> ()
+   | ic ->
+     Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
+     match
+       let toc = Bytesections.read_toc ic in
+       (Bytesections.read_section_struct toc ic Bytesections.Name.CRCS : Misc.crcs)
+     with
+     | crcs -> List.iter (fun (unit, crc) -> Hashtbl.replace tbl unit crc) crcs
+     | exception _ -> ());
+  tbl
+
+(* a .cmi's compilation unit: the file's basename, capitalised (dune's [lib__Mod.cmi] → [Lib__Mod]) *)
+let unit_of_cmi file = String.capitalize_ascii (Filename.chop_suffix (Filename.basename file) ".cmi")
+
+(* Keep a directory only if it is one this exe was BUILT from: at least one of its interfaces is linked
+   with a matching digest, and none is linked with a different one. A workspace holds many apps, and two
+   apps' units can share a name (a [Pack] collection here, a [Pack] workflow there) — putting the other
+   app's .cmi on the path would type a phrase against code that is not the code that runs, which is not
+   an error message but undefined behaviour. A directory none of whose units is linked can only produce
+   unresolvable names, so it goes too. Only interfaces whose unit name is linked are ever read. *)
+let built_from linked dir =
+  match Sys.readdir dir with
+  | exception _ -> false
+  | entries ->
+    let verdict = ref `None in
+    Array.iter
+      (fun name ->
+        if !verdict <> `Foreign && Filename.check_suffix name ".cmi" then
+          match Hashtbl.find_opt linked (unit_of_cmi name) with
+          | None -> ()
+          | Some None -> if !verdict = `None then verdict := `Ours
+          | Some (Some crc) -> (
+            match (Cmi_format.read_cmi (Filename.concat dir name)).Cmi_format.cmi_crcs with
+            | (_, Some own) :: _ when Digest.equal own crc -> if !verdict = `None then verdict := `Ours
+            | _ -> verdict := `Foreign
+            | exception _ -> verdict := `Foreign))
+      entries;
+    !verdict = `Ours
+
+(* every [*.objs/byte] (dune's per-library interface dir) under the running exe's [_build/<profile>]
+   tree, kept only where {!built_from} says this exe was linked from it *)
 let build_objs_dirs () =
   let exe = try Sys.executable_name with _ -> "" in
   (* find the "_build/<profile>" ancestor of the exe path *)
@@ -44,10 +88,12 @@ let build_objs_dirs () =
           entries
     in
     walk build;
-    !acc
+    let linked = linked_interfaces () in
+    if Hashtbl.length linked = 0 then !acc (* no CRCS to judge by (not a bytecode exe?) — keep the walk *)
+    else List.filter (built_from linked) !acc
 
-(* the CLI hands us the authoritative dir list (from `dune ocaml top`) via this env; else we fall back
-   to walking [_build] ourselves. Keeps the engine working both ways. *)
+(* [FENNEC_CONSOLE_CMIDIRS] overrides the search path outright (a colon list); otherwise the dirs this
+   exe was built from *)
 let load_path_dirs () =
   match Sys.getenv_opt "FENNEC_CONSOLE_CMIDIRS" with
   | Some s when String.trim s <> "" -> split_colon s
@@ -217,7 +263,7 @@ let start : Fennec.console_start =
        Eio.Fiber.fork_daemon ~sw (fun () ->
            Eio.Net.run_server socket
              (fun flow _addr -> Eio.Switch.run (fun csw -> handle_connection ~sw:csw flow))
-             ~on_error:(fun _ -> ())))
+             ~on_error:(fun e -> Printf.eprintf "fennec console: a session ended on %s\n%!" (Printexc.to_string e))))
 
 (* register with fennec at module-load time. Because the dev server links this lib (with -linkall), this
    side effect runs at startup and [Fennec.serve] finds the hook; the prod build links nothing here. *)

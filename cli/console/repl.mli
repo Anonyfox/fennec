@@ -32,3 +32,8 @@ val feed_replies : t -> Console_protocol.reply list -> unit
     [select] on stdin + the socket, loop until Ctrl-D or the engine hangs up. Restores the terminal on
     exit. A no-op-ish fallback when stdin is not a TTY. *)
 val run : sock_path:string -> unit
+
+(** [eval_once ~sock_path phrase] — evaluate one toplevel phrase on the engine at [sock_path], with no
+    terminal: [Ok output] (the result line and anything the phrase printed) or [Error output] (a type
+    error or an exception). What [fennec console --eval] runs. *)
+val eval_once : sock_path:string -> string -> (string, string) result
