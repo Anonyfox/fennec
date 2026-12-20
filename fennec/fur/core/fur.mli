@@ -214,6 +214,23 @@ val on_cleanup : (unit -> unit) -> unit
     component's setup. Browser-only: SSR never ticks. A heartbeat, a clock, a poll of something that can't push. *)
 val every : float -> (unit -> unit) -> unit
 
+(** [on_key f] — page-wide keyboard shortcuts: [f key] for each key pressed anywhere on the page for as
+    long as the enclosing component is mounted ([key] spelled as {!key} spells it: ["/"], ["j"],
+    ["Escape"], ["ArrowDown"]). Call it in a component's setup. A key typed into a field (an input, a
+    textarea, a select, contenteditable) is text, not a shortcut, and a chord with Ctrl, Cmd or Alt
+    belongs to the browser — neither reaches [f]. Escape always does, so a field can be left by
+    keyboard. Inside [f], {!prevent_default} keeps the browser's own action from happening too (["/"]
+    opening Firefox's quick find). Browser-only: SSR registers nothing.
+
+    {@ocaml skip[
+      let () = on_key (function
+        | "/" -> prevent_default (); Browser.focus "[data-search]"
+        | "j" -> cursor += 1
+        | "k" -> cursor -= 1
+        | _ -> ())
+    ]} *)
+val on_key : (string -> unit) -> unit
+
 (** Flush all pending {!on_mount} callbacks — called by the reconciler after a batch of DOM
     mutations, before returning control to the app. Not for userland code. *)
 val flush_mounts : unit -> unit
@@ -228,6 +245,11 @@ val target_checked : unit -> bool
 
 (** The key string ([event.key]) — valid only inside a keyboard event handler. *)
 val key : unit -> string
+
+(** Ctrl + Enter (or Cmd + Enter) submits a textarea: [chord ()] — was Ctrl, Cmd (Meta) or Alt held
+    during the current event? [onKeyDown=(if key () = "Enter" && chord () then send ())]. React's
+    [e.ctrlKey || e.metaKey || e.altKey]. Valid inside an event handler; [false] on the server. *)
+val chord : unit -> bool
 
 (** Call [event.preventDefault()] on the current event — suppress the browser's default action. *)
 val prevent_default : unit -> unit
@@ -249,6 +271,10 @@ val target_number : string -> float
 
 (** Browser-only side-effecting APIs. SSR stubs are no-ops or return safe defaults. *)
 module Browser : sig
+  (** [focus selector] focuses the first element matching [selector] and selects an input's text — the
+      ["/"] that jumps to search. No-op in SSR or when nothing matches. *)
+  val focus : string -> unit
+
   (** Read a value from [localStorage]; [None] when absent or in SSR. *)
   val local_get : string -> string option
 
@@ -777,6 +803,13 @@ val query : string -> string option
 
 (** Every search param of the current URL, decoded, in order (reactive, isomorphic — see {!query}). *)
 val query_params : unit -> (string * string) list
+
+(** The current URL path, in any view — a page, a component, a layout: ["/dens/7"], absolute (the app's
+    base included), without its query. Isomorphic
+    and reactive like {!query}: the request's path during SSR, [location.pathname] in the browser, and a
+    navigation re-renders what read it. React Router's [useLocation().pathname] — what a nav bar reads
+    to highlight the active link (the section you're in). *)
+val pathname : unit -> string
 
 (** Go to a path from code, like a clicked link: [navigate ("/p/" ^ id)]. A page of this app renders in
     place; any other path on the host (a server form page, another app) is a full page load. *)

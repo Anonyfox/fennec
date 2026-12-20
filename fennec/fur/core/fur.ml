@@ -135,6 +135,13 @@ let on_cleanup f = let r = !current_cleanups in r := f :: !r
 
 let every secs f = on_cleanup (Platform.set_interval secs f)
 
+(* a shortcut is a bare key pressed outside a field; Escape always counts, so a field can be left *)
+let on_key f =
+  on_cleanup
+    (Platform.on_keydown (fun () ->
+         let k = Platform.event_key () in
+         if k = "Escape" || not (Platform.event_in_field () || Platform.event_chord ()) then f k))
+
 (* on_mount: a browser-only side effect (à la Vue's onMounted / React useEffect[]).
    Registered during setup, run once AFTER the initial client render adopts the SSR
    DOM. A no-op on the server, so SSR never executes browser-only handlers.
@@ -210,6 +217,7 @@ let memo (type a) ?(eq = (( = ) : a -> a -> bool)) (f : unit -> a) : a signal =
 let target_value = Platform.event_value      (* an input/textarea/select's current value *)
 let target_checked = Platform.event_checked  (* a checkbox/radio's checked state *)
 let key = Platform.event_key                  (* a keyboard event's key, e.g. "Enter" *)
+let chord = Platform.event_chord               (* Ctrl, Cmd or Alt held during the current event *)
 let prevent_default = Platform.event_prevent_default
 let target_number = Platform.event_number    (* a numeric target property: scrollTop, selectionStart, … *)
 let set_drag_data = Platform.event_drag_set
@@ -220,6 +228,7 @@ let drag_data = Platform.event_drag_get
 let now = Platform.now
 
 module Browser = struct
+  let focus = Platform.focus
   let scroll_to = Platform.scroll_to
   let local_get = Platform.local_get
   let local_set = Platform.local_set
@@ -975,6 +984,12 @@ end
    and reactive (a navigation that changes it re-renders what read it) *)
 let query_params () = Router.query_params (Router.current ())
 let query name = List.assoc_opt name (query_params ())
+
+(* the current URL's path, absolute (the app's base included, no query) — isomorphic and reactive like
+   [query]: the request's during SSR, [location.pathname] in the browser *)
+let pathname () =
+  let r = Router.current () in
+  Router.absolutize (Router.base r) (Router.current_path r)
 
 (* ---- bare, ambient userland helpers (with -open Iso these need no prefix) ---- *)
 
@@ -2052,11 +2067,25 @@ let%test "numbers render as markup writes them: in text and in an SVG attribute"
   t (node 3.) = "3" && t (node 2.5) = "2.5" && t (node 7) = "7" && t (node (-0.125)) = "-0.125"
   && num 12 = "12" && num 0.5 = "0.5" && num 40. = "40" && num "50%" = "50%" && num (1. /. 3.) = "0.333333333333"
 
+let%test "pathname: the current path, absolute, without its query" =
+  let r = Router.make ~base:"/p" () in
+  Router.activate r;
+  Router.set_path r "/p/den/7?tab=notes";
+  let a = pathname () in
+  Router.set_path r "/p";
+  a = "/p/den/7" && (pathname () = "/p" || pathname () = "/p/")
+
 let%test "Per_render: each render has its own value — one request never sees another's" =
   let k : int ref Per_render.key = Per_render.key () in
   let a = Data.with_context (fun () -> let r = Per_render.get_or k (fun () -> ref 0) in incr r; incr r; !(Per_render.get_or k (fun () -> ref 100))) in
   let b = Data.with_context (fun () -> Per_render.get k) in
   a = 2 && b = None
+
+let%test "on_key / Browser.focus are inert on the server: no shortcut ever fires during SSR" =
+  let fired = ref false in
+  Browser.focus "[data-search]";
+  on_key (fun _ -> fired := true);
+  not !fired
 
 (* search params: decoded like a form (%XX, '+'), a bare key is "", a malformed escape stays literal *)
 let%test "Router.parse_query decodes like a form" =

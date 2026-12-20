@@ -38,6 +38,37 @@ let local_get k =
 let local_set k v = Js.Optdef.iter (Dom_html.window##.localStorage) (fun s -> s##setItem (Js.string k) (Js.string v))
 let local_remove k = Js.Optdef.iter (Dom_html.window##.localStorage) (fun s -> s##removeItem (Js.string k))
 
+let on_keydown (f : unit -> unit) =
+  let doc = Js.Unsafe.inject Dom_html.document in
+  let h =
+    Js.Unsafe.inject
+      (Js.wrap_callback (fun e -> Dispatch.set (Js.Unsafe.inject e); Fun.protect ~finally:Dispatch.clear f))
+  in
+  ignore (Js.Unsafe.meth_call doc "addEventListener" [| Js.Unsafe.inject (Js.string "keydown"); h |]);
+  fun () -> ignore (Js.Unsafe.meth_call doc "removeEventListener" [| Js.Unsafe.inject (Js.string "keydown"); h |])
+
+let event_in_field () =
+  match !Dispatch.cur with
+  | None -> false
+  | Some e -> (
+    try
+      let t = Js.Unsafe.get e (Js.string "target") in
+      let tag = String.uppercase_ascii (Js.to_string (Js.Unsafe.get t (Js.string "tagName"))) in
+      tag = "INPUT" || tag = "TEXTAREA" || tag = "SELECT" || Js.to_bool (Js.Unsafe.get t (Js.string "isContentEditable"))
+    with _ -> false)
+
+let event_chord () =
+  match !Dispatch.cur with
+  | None -> false
+  | Some e ->
+    let on k = try Js.to_bool (Js.Unsafe.get e (Js.string k)) with _ -> false in
+    on "ctrlKey" || on "metaKey" || on "altKey"
+
+let focus sel =
+  Js.Opt.iter (Dom_html.document##querySelector (Js.string sel)) (fun el ->
+      (try ignore (Js.Unsafe.meth_call el "focus" [||]) with _ -> ());
+      try ignore (Js.Unsafe.meth_call el "select" [||]) with _ -> ())
+
 let scroll_to sel top =
   Js.Opt.iter (Dom_html.document##querySelector (Js.string sel)) (fun el ->
       Js.Unsafe.set el (Js.string "scrollTop") (Js.number_of_float top))

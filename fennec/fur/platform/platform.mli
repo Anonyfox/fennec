@@ -53,6 +53,23 @@ val local_set : string -> string -> unit
 (** Remove a key from [localStorage]. No-op in SSR. *)
 val local_remove : string -> unit
 
+(** {1 Page-wide keys} *)
+
+(** [on_keydown f] runs [f] for every [keydown] on the document, the event current while it runs (so
+    {!event_key} / {!event_prevent_default} read it), and returns its removal. No-op off the browser. *)
+val on_keydown : (unit -> unit) -> unit -> unit
+
+(** The current event's target is somewhere text is typed: an input, a textarea, a select, or
+    contenteditable content. [false] off the browser. *)
+val event_in_field : unit -> bool
+
+(** The current keyboard event is a chord with Ctrl, Cmd (meta) or Alt. [false] off the browser. *)
+val event_chord : unit -> bool
+
+(** Focus the first element matching the CSS selector (and select an input's text). No-op off the
+    browser or when nothing matches. *)
+val focus : string -> unit
+
 (** {1 Scrolling} *)
 
 (** Set the [scrollTop] of the first element matching the CSS selector. No-op in SSR or when nothing
