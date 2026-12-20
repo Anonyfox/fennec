@@ -1,0 +1,129 @@
+; Packboard — the web root, the server, and (at the bottom) the client plumbing. Three apps: `site` (the
+; marketing face, static) on the web endpoint; `door` (sign-in and the not-found page, static) and `tool`
+; (the live board, an SPA) on the app endpoint. Only the tool ships a bundle.
+(dirs :standard _client)
+
+; the served web root: public/ (the favicon) + each app's stylesheet + the tool's bundle
+(rule
+ (targets (dir webroot))
+ (deps
+  (source_tree public)
+  _client/apps/run/served)
+ (action
+  (run %{bin:fennec} build -o webroot --public public --public _client/apps/run/served)))
+
+; prod embed (release bakes the web root into assets.ml; dev = an empty stub read from disk instead)
+(rule
+ (target assets.ml)
+ (enabled_if (= %{profile} release))
+ (deps webroot)
+ (action (run %{bin:fennec} build -o webroot --embed assets.ml)))
+(rule
+ (target assets.ml)
+ (enabled_if (<> %{profile} release))
+ (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
+
+(alias (name all) (deps webroot))
+(alias (name default) (deps webroot))
+(alias (name dev) (deps server.bc webroot))
+
+; the server links pb_methods (linked = every method registered at boot) and the handlers it mounts
+(executable
+ (name server)
+ (modes byte exe)
+ (modules server assets)
+ (preprocess (pps fennec.fur.ppx))
+ (libraries fennec fennec.fur fennec.fur.server fennec.pulse.app fennec-paw site_app door_app tool_app pb_components
+   pb_documents pb_styles pb_methods pb_handlers pb_collections pb_workflows pb_seed))
+
+(executable
+ (name console)
+ (modes byte)
+ (modules console)
+ (link_flags (-linkall))
+ (libraries fennec fennec.console.engine fennec.fur fennec.fur.server fennec.pulse.app site_app door_app tool_app
+   pb_components pb_documents pb_styles pb_methods pb_handlers pb_collections pb_workflows pb_seed))
+
+(env
+ (fastdev
+  (ocamlc_flags (:standard \ -g))
+  (js_of_ocaml
+   (compilation_mode separate)
+   (sourcemap no))))
+
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+; GENERATED dual-compile plumbing — do not edit. The tool app, its components and its methods compile a
+; SECOND time for the browser (js_of_ocaml) as -data-client mirrors; every app's stylesheet is staged
+; under /_apps/<app>/. Phantom subdirs of `_client`: nothing lives there in your source tree.
+; ══════════════════════════════════════════════════════════════════════════════════════════════════
+(subdir _client
+
+ (subdir components
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/saas/web/components))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/saas/web/components . examples/saas/web/components))))
+  (subdir run
+   (library (name pb_components_client) (wrapped false)
+    (libraries fennec.fur fennec.fur.html fennec.fur.form pb_methods_client fennec.pulse.live.client pb_collections fennec.accounts.client)
+    (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir documents
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/saas/web/documents))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/saas/web/documents . examples/saas/web/documents))))
+  (subdir run
+   (library (name pb_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir apps
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/saas/web/apps) (source_tree %{project_root}/examples/saas/web/components))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen app-bundles --components-lib pb_components_client %{project_root}/examples/saas/web/apps . examples/saas/web))))
+  (subdir tool_client
+   (include_subdirs qualified)
+   (copy_files# (files %{project_root}/examples/saas/web/apps/tool/*.mlx))
+   (subdir pack_
+    (copy_files# (files %{project_root}/examples/saas/web/apps/tool/pack_/*.mlx))
+    (subdir b (copy_files# (files %{project_root}/examples/saas/web/apps/tool/pack_/b/*.mlx))))
+   (library (name tool_app_client)
+    (libraries fennec.fur fennec.fur.html pb_components_client pb_documents_client fennec.pulse.live.client pb_collections)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
+  (subdir run
+   (dynamic_include ../gen/dune.inc)
+   (rule
+    (deps (glob_files_rec *.bc.js) (glob_files_rec *.css) (glob_files_rec *.vendor.js))
+    (targets (dir served))
+    (action (run %{bin:fennec} build --stage _apps -o served)))))
+
+ ; the -method -data-client mirror of web/methods: the browser half of each method (its optimistic slot)
+ (subdir methods
+  (subdir gen
+   (rule
+    (deps (source_tree %{project_root}/examples/saas/web/methods))
+    (target dune.inc)
+    (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/saas/web/methods . examples/saas/web/methods))))
+  (subdir run
+   (library (name pb_methods_client) (wrapped false)
+    (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client pb_collections)
+    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
+   (dynamic_include ../gen/dune.inc)))
+
+ (subdir styles
+  (library (name pb_styles) (modules pb_styles))
+  (rule
+   (target pb_styles.ml)
+   (deps
+    (glob_files_rec %{project_root}/examples/saas/web/components/*.mlx)
+    %{project_root}/examples/saas/web/apps/tool/styles/theme.css)
+   (action (run %{bin:fennec} style-extract pb_styles.ml
+     --tokens %{project_root}/examples/saas/web/apps/tool/styles/theme.css
+     %{project_root}/examples/saas/web/components)))))

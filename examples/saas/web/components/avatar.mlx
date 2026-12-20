@@ -1,0 +1,26 @@
+(* A packmate's avatar — their initial on a hue that is theirs: one of twelve hues 30° apart, picked by
+   the same hash on the server and in the browser (so hydration never repaints it). The initial is what
+   tells two packmates apart at a glance; the hue makes the same one easy to spot across the board. *)
+[%%style {scss|
+.avatar { display: inline-grid; place-items: center; width: 1.9rem; height: 1.9rem; border-radius: 50%; font-size: .9rem; font-weight: 700; color: #1d2a24; flex: none; border: 2px solid #fff }
+.avatar.small { width: 1.4rem; height: 1.4rem; font-size: .7rem; border-width: 1px }
+|scss}]
+
+let hue name = Hashtbl.hash name mod 12 * 30
+
+(* the first character, whole: a multi-byte UTF-8 initial (Ö, 狐) is kept intact *)
+let initial name =
+  let name = String.trim name in
+  if name = "" then "?"
+  else
+    let d = String.get_utf_8_uchar name 0 in
+    String.uppercase_ascii (String.sub name 0 (Uchar.utf_decode_length d))
+
+let make ?(small = false) ~(name : string) () =
+  <span class=(if small then "avatar small" else "avatar") title=(name) data_who=(name)
+    style=("background: hsl(" ^ string_of_int (hue name) ^ " 62% 80%)")>{initial name}</span>
+
+let%test "the same handle always gets the same hue and initial; the initial survives UTF-8" =
+  hue "sable" = hue "sable" && hue "sable" mod 30 = 0
+  && initial "sable" = "S" && initial "  rumi" = "R" && initial "Öland" = "Ö" && initial "" = "?"
+  && Fennec_hunt_unit.str_contains (Fur.to_html_of (make ~name:"sable")) {|title="sable"|}

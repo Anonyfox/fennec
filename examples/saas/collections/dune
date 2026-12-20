@@ -1,0 +1,11 @@
+; collections/ — Packboard's data, one collection per file, plus the two pure rules both sides need:
+; plan.ml (the entitlements: what Free and Pro allow, and the words for "no") and rank.ml (card order).
+; Isomorphic — the SAME lib links into the server and the browser bundle, so a method writes it, a
+; component reads it live, and the optimistic slot of a move ranks a card exactly as the server will.
+; Its tests live in test/core, not inline (the js-physics rule).
+(include_subdirs unqualified)
+(library
+ (name pb_collections)
+ (wrapped false)
+ (libraries fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson)
+ (preprocess (pps fennec.fur.ppx)))

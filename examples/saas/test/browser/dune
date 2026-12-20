@@ -1,0 +1,13 @@
+; Browser suites for `fennec test browser` (needs a system Chrome): each `*_test.ml` registers `let%browser`
+; blocks and runs against its own isolated Packboard. NOT @runtest — a bare `dune test` never needs Chrome.
+(library
+ (name pb_browser_suites)
+ (modules (:standard \ run))
+ (libraries fennec-hunt)
+ (library_flags (-linkall))
+ (preprocess (pps fennec-hunt.ppx)))
+
+(executable
+ (name run)
+ (modules run)
+ (libraries pb_browser_suites fennec-hunt))

@@ -1,0 +1,29 @@
+(* /p/<pack>/settings — the pack's profile (the alpha's page; the server guard turns everyone else away). *)
+type t = Pack_form.t = { name : string }
+
+let codec = Pack_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Pack settings — Packboard" in
+  let p = Here.pack () in
+  <Settings_frame pack=(p.id) name=(p.name) here=(Settings) alpha=(true)>
+    {Form.flash f}
+    <form class="form" method="post" action=("/p/" ^ p.id ^ "/settings") data_pack_settings="">
+      {Fur.csrf_field ()}
+      <label class="field">
+        <span class="field-label">"Pack name"</span>
+        <input name="name" attrs=(Form.input_attrs Pack_form.Fields.name) value=(Here.value f "name" p.name) />
+        {Form.error f "name"}
+      </label>
+      <button class="button" type="submit">"Save"</button>
+    </form>
+    <p class="fine">{text ("Plan: " ^ Pack.plan_label p.plan ^ " ·")} <a href=("/p/" ^ p.id ^ "/upgrade")>"Plan and billing"</a></p>
+  </Settings_frame>
+
+let submit _conn (t : t) =
+  let pack = Here.pack_id () in
+  match Packs.rename (Here.uid (), pack, t.name) with
+  | _ -> redirect ~flash:"Saved" ("/p/" ^ pack ^ "/settings")
+  | exception Packs.Invalid why -> again [ ("name", why) ]

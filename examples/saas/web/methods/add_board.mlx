@@ -1,0 +1,4 @@
+(* add_board — open another board in the pack (the plan decides whether there may be one: the refusal
+   comes back in the plan's own words). Answers the new board's id, so the tool can go there. *)
+let add_board (pack : string) (name : string) : string =
+  Guard.run (fun uid -> (fst (Boards.open_board (uid, pack, name))).id)

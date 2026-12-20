@@ -1,0 +1,4 @@
+(* The app endpoint's front door: static pages at its root (the tool owns /p). *)
+let base = ""
+let template = Default.make
+let static = true

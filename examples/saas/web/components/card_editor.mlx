@@ -1,0 +1,63 @@
+(* A card, opened: its title, notes, who's on it and when it's due. A builder edits (Save sends one
+   edit_card); a scout reads. Keyed by the card, so opening another card starts a fresh draft. *)
+[%%style {scss|
+.card-editor { background: #fff; border-radius: 12px; padding: 1rem 1.1rem; box-shadow: 0 6px 24px rgba(35,49,43,.18); display: grid; gap: .7rem }
+.card-editor header { display: flex; justify-content: space-between; align-items: center }
+.card-editor header h3 { margin: 0; font-size: 1rem; color: var(--muted); font-weight: 600 }
+.card-editor label { display: grid; gap: .25rem; font-size: .85rem; font-weight: 600 }
+.card-editor input, .card-editor select, .card-editor textarea { font: inherit; font-weight: 400; border: 1px solid var(--stone-deep); border-radius: 8px; padding: .45rem .6rem }
+.card-editor textarea { min-height: 6rem; resize: vertical }
+.card-editor .actions { display: flex; gap: .5rem; justify-content: space-between }
+.card-editor button { font: inherit; border-radius: 999px; border: 0; padding: .45rem 1rem; cursor: pointer }
+.card-editor .save { background: var(--pine); color: #fff }
+.card-editor .remove { background: none; color: var(--bad) }
+.card-editor .close { background: none; font-size: 1.2rem; padding: 0 .3rem }
+.card-editor .read p { margin: 0; white-space: pre-wrap }
+|scss}]
+
+let make ~(card : Card.t) ~(mates : Mate.t list) ~(builds : bool) ~(on_save : string -> string -> string -> string -> unit)
+    ~(on_remove : unit -> unit) ~(on_close : unit -> unit) () =
+  let title = signal card.title and notes = signal card.notes and assignee = signal card.assignee and due = signal card.due in
+  let who uid = match List.find_opt (fun (m : Mate.t) -> m.user = uid) mates with Some m -> m.handle | None -> "nobody" in
+  <aside class="card-editor" data_editor=(card.id)>
+    <header>
+      <h3>{text (if builds then "Edit card" else "Card")}</h3>
+      <button class="close" title="Close" onClick=(on_close ())>"×"</button>
+    </header>
+    {if builds then
+       <div class="edit">
+         <label>"Title" <input name="title" value=(!title) onInput=(title := target_value ()) /></label>
+         <label>"Notes" <textarea name="notes" onInput=(notes := target_value ())>{text !notes}</textarea></label>
+         <label>"Who's on it"
+           <select name="assignee" onChange=(assignee := target_value ())>
+             <option value="" selected=(!assignee = "")>"Nobody yet"</option>
+             {each mates (fun (m : Mate.t) -> <option value=(m.user) selected=(!assignee = m.user)>{text m.handle}</option>)}
+           </select>
+         </label>
+         <label>"Due" <input name="due" type="date" value=(!due) onInput=(due := target_value ()) /></label>
+         <div class="actions">
+           <button class="save" onClick=(on_save !title !notes !assignee !due)>"Save"</button>
+           <button class="remove" onClick=(on_remove ())>"Remove card"</button>
+         </div>
+       </div>
+     else
+       <div class="read">
+         <p><b>{text card.title}</b></p>
+         {if card.notes = "" then <></> else <p>{text card.notes}</p>}
+         <p>{text ("On it: " ^ (if card.assignee = "" then "nobody yet" else who card.assignee))}</p>
+         {if card.due = "" then <></> else <p>{text ("Due " ^ card.due)}</p>}
+       </div>}
+  </aside>
+
+let%test "a builder gets the fields, a scout reads the card" =
+  let card : Card.t =
+    { id = "k1"; pack = "p"; board = "b"; column = "c"; title = "Dig the vent"; notes = "mind the roots"; assignee = "u2";
+      due = "2026-12-24"; rank = 1.; created_at = 0. }
+  in
+  let mates : Mate.t list = [ { id = "m"; pack = "p"; user = "u2"; handle = "rumi"; role = Builder; joined_at = 0. } ] in
+  let ed builds =
+    Fur.to_html_of (make ~card ~mates ~builds ~on_save:(fun _ _ _ _ -> ()) ~on_remove:ignore ~on_close:ignore)
+  in
+  let has h s = Fennec_hunt_unit.str_contains h s in
+  has (ed true) {|name="assignee"|} && has (ed true) {|value="2026-12-24"|} && has (ed true) "rumi"
+  && has (ed false) "On it: rumi" && has (ed false) "mind the roots" && not (has (ed false) "<select")

@@ -76,6 +76,19 @@
         "_build/default/examples/marketplace/server.bc"
       ],
       "port": 9174
+    },
+    {
+      "name": "saas",
+      "runtimeExecutable": "./_build/default/cli/fennec.exe",
+      "runtimeArgs": [
+        "dev",
+        "--port",
+        "9183",
+        "--target",
+        "@examples/saas/dev",
+        "_build/default/examples/saas/server.bc"
+      ],
+      "port": 9185
     }
   ]
 }

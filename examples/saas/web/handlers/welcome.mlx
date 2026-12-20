@@ -1,0 +1,45 @@
+(* /p/<pack>/welcome — onboarding, step two: invite two packmates (as builders) — or skip. Then the board. *)
+type t = Welcome_form.t = { first : string; second : string }
+
+let codec = Welcome_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let first_board pack =
+  match Board.where ~sort:Board.([%sort created_at asc]) ~limit:1 Board.([%q pack = pack]) with
+  | b :: _ -> "/p/" ^ pack ^ "/b/" ^ b.id
+  | [] -> "/p/" ^ pack
+
+let view (f : Form.ctx) =
+  let () = Head.title "Invite your crew — Packboard" in
+  let p = Here.pack () in
+  <main class="card-page">
+    <a class="brand" href="/"><span class="mark"></span>{text p.name}</a>
+    <p class="steps">"1 · Your pack →" <span class="on">"2 · Your crew"</span> "→ 3 · Your board"</p>
+    <h1>"Who digs with you?"</h1>
+    <p class="lead">"Invite two packmates — they get an email with a link that brings them straight to the board."</p>
+    <form class="form" method="post" action=("/p/" ^ p.id ^ "/welcome") data_welcome="">
+      {Fur.csrf_field ()}
+      <label class="field"><span class="field-label">"A packmate's email"</span>
+        <input name="first" type="email" value=(Form.value f "first") placeholder="rumi@dens.example" />{Form.error f "first"}</label>
+      <label class="field"><span class="field-label">"Another one"</span>
+        <input name="second" type="email" value=(Form.value f "second") />{Form.error f "second"}</label>
+      <button class="button" type="submit">"Send the invites"</button>
+      <p class="fine"><a href=(first_board p.id) data_skip="">"Skip for now — go to the board"</a></p>
+    </form>
+  </main>
+
+let submit _conn (t : t) =
+  let uid = Here.uid () and pack = Here.pack_id () in
+  let send field email =
+    if email = "" then Ok ()
+    else
+      match Team.invite (uid, pack, email, Builder) with
+      | _ -> Ok ()
+      | exception (Team.Invalid why | Team.Limit why) -> Error (field, why)
+  in
+  match (send "first" t.first, send "second" t.second) with
+  | Ok (), Ok () ->
+    let n = List.length (List.filter (( <> ) "") [ t.first; t.second ]) in
+    redirect ?flash:(if n = 0 then None else Some (if n = 1 then "Invite sent" else "Invites sent")) (first_board pack)
+  | Error e, _ | _, Error e -> again [ e ]

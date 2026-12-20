@@ -1,0 +1,24 @@
+; workflows/ — Packboard's business logic, server-only: who may do what (access.ml, the RBAC policy),
+; THE tenancy accessor (scoped.ml — every pack-scoped read and write goes through it), the packs and
+; their members (packs.ml, team.ml), the tool's writes (boards.ml, cards.ml), the activity feed as
+; reactions to them (feed.ml), the Monday digest (digest.ml) and the emails. Pure rules test inline; the
+; wiring manifest links every module so the [@after] reactions and the [@cron] job register.
+(include_subdirs unqualified)
+
+(rule
+ (deps
+  (source_tree .)
+  %{bin:fennec})
+ (target wiring.ml)
+ (action
+  (run %{bin:fennec} wiring-gen . wiring.ml)))
+
+(library
+ (name pb_workflows)
+ (wrapped false)
+ (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
+   pb_collections fennec-paw unix fennec-hunt.unit)
+ (inline_tests
+  (backend fennec-hunt.runner))
+ (preprocess
+  (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))

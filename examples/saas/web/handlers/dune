@@ -1,0 +1,12 @@
+; Standalone FORM handlers — one .mlx each (view + submit), mounted in server.ml with Paw.form: signing
+; up, the invite link, founding a pack, the first-run invites, and the settings — the pack, its members,
+; your profile, the plan, the danger zone. Server-rendered (no bundle); each reads and writes through the
+; workflows, so the tenancy and plan rules are the same ones the live tool obeys.
+(include_subdirs unqualified)
+(library
+ (name pb_handlers)
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift fennec-paw pb_documents
+   pb_components pb_styles pb_collections pb_workflows fennec-hunt.unit unix)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec.fur.ppx -handler))
+ (flags (:standard -open Fur)))

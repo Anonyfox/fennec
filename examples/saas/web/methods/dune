@@ -1,0 +1,13 @@
+; The board's methods — what the live tool calls over the socket. Each .mlx is a typed method: its body
+; runs on the server (through the workflows, so the tenancy and plan rules hold), its [let%optimistic]
+; slot runs in the browser at once (the card is already in its new column when the server confirms).
+; guard.ml is server-only (a plain .ml is never mirrored into the bundle). The -method -data-client
+; mirror is in the root dune's _client block.
+(include_subdirs unqualified)
+(library
+ (name pb_methods)
+ (wrapped false)
+ (libraries fennec fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client
+   pb_collections pb_workflows fennec.accounts fennec-paw)
+ (preprocess (pps fennec.fur.ppx -method))
+ (flags (:standard -w -a -open Fur)))

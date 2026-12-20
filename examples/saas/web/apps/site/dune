@@ -1,0 +1,14 @@
+; The SITE app (site_app) — Packboard's marketing face on the web endpoint: the pitch and the pricing.
+; Static (server-rendered, zero JS, indexable); its calls to action point at the app endpoint.
+(include_subdirs qualified)
+(library
+ (name site_app)
+ (libraries fennec fennec.fur fennec.fur.html fennec-paw pb_components pb_documents pb_collections fennec-hunt.unit)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))
+
+(rule
+ (deps (glob_files_rec *.mlx))
+ (targets routes.ml paths.ml)
+ (action (run %{bin:fennec} route-gen glue . .)))

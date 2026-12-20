@@ -1,0 +1,9 @@
+(* No such page in the tool — a real 404. *)
+let () = Head.title "Not found — Packboard"
+
+let view =
+  <main class="boards-home notfound">
+    <h1>"Not found"</h1>
+    <p>"Nothing here — or nothing you're part of."</p>
+    <a href="/">"← back to your packs"</a>
+  </main>

@@ -1,0 +1,37 @@
+(* /new — onboarding, step one: name the pack and its first board. The founder becomes its alpha and lands
+   on step two (inviting the crew) — a real first run, never a blank screen. *)
+type t = Found_form.t = { name : string; first_board : string }
+
+let codec = Found_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Name your pack — Packboard" in
+  let first = Packs.of_user (Here.uid ()) = [] in
+  <main class="card-page">
+    <a class="brand" href="/"><span class="mark"></span>"Packboard"</a>
+    {if first then <p class="steps"><span class="on">"1 · Your pack"</span> "→ 2 · Your crew → 3 · Your board"</p> else <></>}
+    <h1>{text (if first then "Name your pack" else "Start another pack")}</h1>
+    <p class="lead">"A pack is your crew's shared space: its boards, its members, its plan."</p>
+    <form class="form" method="post" action="/new" data_found="">
+      {Fur.csrf_field ()}
+      <label class="field">
+        <span class="field-label">"Pack name"</span>
+        <input name="name" attrs=(Form.input_attrs Found_form.Fields.name) value=(Form.value f "name") placeholder="Sandstone Crew" />
+        {Form.error f "name"}
+      </label>
+      <label class="field">
+        <span class="field-label">"First board — what's the crew working on?"</span>
+        <input name="first_board" attrs=(Form.input_attrs Found_form.Fields.first_board) value=(Here.value f "first_board" "") placeholder="Vent works" />
+        {Form.error f "first_board"}
+      </label>
+      <button class="button" type="submit">"Create the pack"</button>
+    </form>
+  </main>
+
+let submit _conn (t : t) =
+  match Packs.found (Here.uid (), t.name, t.first_board) with
+  | p, _ -> redirect ("/p/" ^ p.id ^ "/welcome")
+  | exception Packs.Invalid why -> again [ ("name", why) ]
+  | exception Boards.Invalid why -> again [ ("first_board", why) ]

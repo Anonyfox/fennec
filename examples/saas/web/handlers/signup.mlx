@@ -1,0 +1,60 @@
+(* /signup — a new account. Arriving from an invite link (?invite=<token>), the address is the invited
+   one and the account joins that pack as soon as it exists; otherwise it goes on to found its own pack.
+   Either way it is signed in straight away (login_new_user: no second password hash). *)
+module Accounts = Fennec.Accounts
+
+type t = Signup_form.t = { handle : string; email : string; password : string; invite : string }
+
+let codec = Signup_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Start a pack — Packboard" in
+  let token = Here.value f "invite" (Option.value (Fur.query "invite") ~default:"") in
+  let invite = if token = "" then None else Accounts.find_org_invite (Accounts.current ()) token in
+  let email = Here.value f "email" (match invite with Some i -> i.email | None -> "") in
+  <main class="card-page">
+    <a class="brand" href="/"><span class="mark"></span>"Packboard"</a>
+    <h1>{text (match invite with Some _ -> "Join your pack" | None -> "Start a pack")}</h1>
+    {match Option.bind invite (fun (i : Accounts.Org.invite) -> Packs.find i.org_id) with
+     | Some p -> <p class="lead" data_joining=(p.id)>{text ("Create your account to join " ^ p.name ^ ".")}</p>
+     | None -> <p class="lead">"Free for a crew of up to five. No card needed."</p>}
+    <form class="form" method="post" action="/signup" data_signup="">
+      {Fur.csrf_field ()}
+      <input type="hidden" name="invite" value=token />
+      <label class="field">
+        <span class="field-label">"Your handle — how the pack sees you"</span>
+        <input name="handle" attrs=(Form.input_attrs Signup_form.Fields.handle) value=(Form.value f "handle") autocomplete="username" />
+        {Form.error f "handle"}
+      </label>
+      <label class="field">
+        <span class="field-label">"Email"</span>
+        <input name="email" attrs=(Form.input_attrs Signup_form.Fields.email) value=email autocomplete="email" />
+        {Form.error f "email"}
+      </label>
+      <label class="field">
+        <span class="field-label">"Password — eight characters or more"</span>
+        <input name="password" type="password" attrs=(Form.input_attrs Signup_form.Fields.password) autocomplete="new-password" />
+        {Form.error f "password"}
+      </label>
+      <button class="button" type="submit">"Create account"</button>
+      <p class="fine">"Already have one?" <a href=(if token = "" then "/login" else "/login?next=" ^ Here.enc ("/invite/" ^ token))>"Sign in"</a></p>
+    </form>
+  </main>
+
+let submit conn (t : t) =
+  let acc = Accounts.current () in
+  match Accounts.create_user acc ~username:t.handle ~email:t.email ~password:t.password () with
+  | Error (Accounts.Duplicate_email _) -> again [ ("email", "There's already an account for that email — sign in instead") ]
+  | Error (Accounts.Duplicate_username _) -> again [ ("handle", "That handle is taken — try another") ]
+  | Error e -> again [ ("email", Accounts.string_of_error e) ]
+  | Ok u -> (
+    (match Accounts.login_new_user acc u with
+     | Ok (_, token) -> ignore (Accounts.set_login_cookie acc conn token)
+     | Error _ -> ());
+    if t.invite = "" then redirect "/new"
+    else
+      match Team.accept (u.id, t.invite) with
+      | p, _ -> redirect ("/p/" ^ p.id)
+      | exception (Team.Invite_gone | Team.Invite_expired | Team.Wrong_account _ | Team.Limit _) -> redirect ("/invite/" ^ t.invite))

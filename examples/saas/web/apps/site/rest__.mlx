@@ -1,0 +1,9 @@
+(* The marketing face's not-found page (served with a real 404). *)
+let () = Head.title "Not found — Packboard"
+
+let view =
+  <main class="wrap notfound">
+    <h1>"Not found"</h1>
+    <p>"There's no page at" <code>{text ("/" ^ rest)}</code>"."</p>
+    <a href="/">"← back to Packboard"</a>
+  </main>

@@ -173,6 +173,6 @@ let setup () =
 
 let () =
   Fennec.serve
-    ~accounts:{ Accounts.defaults with rbac = Some Access.policy }
+    ~accounts:Access.accounts
     ~on_start:(fun ~sw:_ ~sleep:_ ~net:_ -> setup ())
     [ web; admin ]

@@ -1,0 +1,32 @@
+(* file login.mlx → /login. The POST goes to Accounts.password_login_paw, which honours the [next] a guard
+   or an invite link sent the visitor here with — so they land where they were headed. *)
+
+let csrf () = match Paw.Conn.current () with Some c -> Fennec.Fur.Handler.csrf_field c | None -> Fur.text ""
+
+let view =
+  let () = Head.title "Sign in — Packboard" in
+  let next = Option.value (Fur.query "next") ~default:"" in
+  let signup = if next = "" then "/signup" else "/signup?next=" ^ Paw.Http.percent_encode next in
+  <main class="card-page">
+    <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>"Packboard"</a>
+    <h1>"Sign in"</h1>
+    {if Fur.query "error" <> None then <p class="notice bad" data_notice="error">"That didn't match an account."</p> else <></>}
+    <form class="form" method="post" action="/login" data_login="">
+      {csrf ()}
+      {if next = "" then <></> else <input type="hidden" name="next" value=next />}
+      <label class="field"><span class="field-label">"Username or email"</span><input name="login" autocomplete="username" required=true /></label>
+      <label class="field"><span class="field-label">"Password"</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
+      <button class="button" type="submit">"Sign in"</button>
+    </form>
+    <p class="fine">"New here?" <a href=signup>"Start a pack"</a></p>
+    {if Paw.Dev_proto.is_dev () then <p class="fine">"Dev: sable (alpha), rumi (builder), kit (scout) — password open-sesame"</p> else <></>}
+  </main>
+
+let%test "sign-in keeps where the visitor was headed, and offers signup on the same way" =
+  let r = Fur.Router.make () in
+  Fur.Router.activate r;
+  Fur.Router.set_path r "/login?next=%2Finvite%2Fabc";
+  let html = Fur.to_html_of make in
+  Fennec_hunt_unit.str_contains html {|name="next"|} && Fennec_hunt_unit.str_contains html {|value="/invite/abc"|}
+  && Fennec_hunt_unit.str_contains html "New here? <a"
+  && Fennec_hunt_unit.str_contains html {|href="/signup?next=%2Finvite%2Fabc"|}

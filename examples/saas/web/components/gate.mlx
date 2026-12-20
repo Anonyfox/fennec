@@ -1,0 +1,18 @@
+(* A plan limit, explained where it bites: the plan's own words (Plan — the same the server answers when
+   the limit is bypassed), and the way past it. Never a silently disabled button. *)
+[%%style {scss|
+.gate { background: #fbedcf; border-left: 4px solid var(--tape); border-radius: 6px; padding: .55rem .8rem; font-size: .92rem; margin: .4rem 0 }
+|scss}]
+
+let make ~(reason : string) ~(pack : string) ~(alpha : bool) () =
+  <p class="gate" data_gate="">
+    {text reason}
+    {if alpha then <span>" —" <a href=("/p/" ^ pack ^ "/upgrade")>"see Pro"</a></span> else text " — ask your alpha."}
+  </p>
+
+let%test "an alpha is shown the way to Pro; anyone else whom to ask" =
+  let has html s = Fennec_hunt_unit.str_contains html s in
+  let alpha = Fur.to_html_of (make ~reason:Plan.board_limit_reached ~pack:"crew" ~alpha:true) in
+  let builder = Fur.to_html_of (make ~reason:Plan.board_limit_reached ~pack:"crew" ~alpha:false) in
+  has alpha Plan.board_limit_reached && has alpha {|href="/p/crew/upgrade"|}
+  && has builder "ask your alpha" && not (has builder "/upgrade")

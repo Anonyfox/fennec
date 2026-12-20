@@ -1,0 +1,10 @@
+(* edit_card — a card's details: title, notes, who's on it, when it's due. *)
+let edit_card (e : Card_edit.t) : bool =
+  Guard.run (fun uid -> ignore (Cards.edit_card (uid, e.card, e.title, e.notes, e.assignee, e.due)); true)
+
+let%optimistic edit_card (e : Card_edit.t) =
+  match (Card.find_one Card.([%q id = e.card]), Names.check ~what:"card" e.title) with
+  | Some c, Ok title when Card.valid_due e.due ->
+    ignore (Card.save { c with title; notes = e.notes; assignee = e.assignee; due = e.due });
+    true
+  | _ -> false

@@ -1,0 +1,46 @@
+(* The tool's top bar, on every page of a pack: the pack switcher, the way to its boards and members,
+   settings for the alpha, your profile, and signing out — a plain POST (the session is a cookie), which
+   works in this live page like in any other thanks to Fur.csrf_field.
+
+   The tool's one socket opens here: every tool page has the bar. *)
+module Accounts = Fennec_accounts_client
+
+let () = Pulse.connect ~path:"/ddp" ()
+
+[%%style {scss|
+.topbar { display: flex; align-items: center; gap: 1rem; padding: .6rem 1.2rem; background: var(--pine); color: #fff; flex-wrap: wrap }
+.topbar .brand { display: flex; align-items: center; gap: .45rem; color: #fff; text-decoration: none; font-family: var(--font-display); font-weight: 800 }
+.topbar .mark { width: 1.1rem; height: 1.1rem; border-radius: 4px; background: linear-gradient(90deg, var(--tape) 0 30%, var(--pine) 30% 36%, var(--stone-deep) 36% 64%, var(--pine) 64% 70%, var(--stone-deep) 70%) }
+.topbar select { background: var(--pine-soft); color: #fff; border: 1px solid rgba(255,255,255,.25); border-radius: 8px; padding: .3rem .5rem; font: inherit }
+.topbar nav { display: flex; align-items: center; gap: 1rem; margin-left: auto }
+.topbar nav a { color: #e9e2cf; text-decoration: none; font-size: .95rem }
+.topbar nav a:hover { color: #fff }
+.topbar form { margin: 0 }
+.topbar .signout { background: none; border: 0; color: #e9e2cf; font: inherit; font-size: .95rem; cursor: pointer; padding: 0 }
+.topbar .plan { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; background: var(--tape); color: var(--pine); border-radius: 999px; padding: .1rem .5rem; font-weight: 800 }
+|scss}]
+
+let make ~(pack : string) () =
+  let _mine = Pulse.subscribe ~name:"packs.mine" () in
+  let _mates = Pulse.subscribe ~name:"pack.mates" ~params:[ Bson.String pack ] () in
+  let packs = Pack.find ~sort:Pack.([%sort name asc]) () in
+  let p = pack in
+  let mates = Mate.find ~where:Mate.([%q pack = p]) () in
+  let me = Accounts.current_user_id () in
+  let alpha () = Array.exists (fun (m : Mate.t) -> Some m.user = !me && m.role = Alpha) !mates in
+  let this () = Array.find_opt (fun (x : Pack.t) -> x.id = pack) !packs in
+  <header class="topbar">
+    <a class="brand" href=("/p/" ^ pack)><span class="mark"></span>"Packboard"</a>
+    <select title="Switch pack" data_switcher="" onChange=(match target_value () with "+new" -> navigate "/new" | id -> navigate ("/p/" ^ id))>
+      {each (Array.to_list !packs) (fun (x : Pack.t) -> <option value=(x.id) selected=(x.id = pack)>{text x.name}</option>)}
+      <option value="+new">"+ New pack"</option>
+    </select>
+    {match this () with Some { plan = Pro; _ } -> <span class="plan">"Pro"</span> | _ -> <></>}
+    <nav>
+      <a href=("/p/" ^ pack)>"Boards"</a>
+      <a href=("/p/" ^ pack ^ "/members")>"Members"</a>
+      {if alpha () then <a href=("/p/" ^ pack ^ "/settings")>"Settings"</a> else <></>}
+      <a href="/me">"You"</a>
+      <form method="post" action="/logout">{Fur.csrf_field ()}<button class="signout" type="submit">"Sign out"</button></form>
+    </nav>
+  </header>

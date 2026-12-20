@@ -1,0 +1,41 @@
+(* /p/<pack>/upgrade — the plan. Free shows its limits and how close the pack is to them; asking for Pro
+   hands the pack to the payment provider (billing.ml — the documented seam): until the provider confirms,
+   the pack is "awaiting the provider" and keeps the Free limits. *)
+type t = Upgrade_form.t = { plan : string }
+
+let codec = Upgrade_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Plan — Packboard" in
+  let p = Here.pack () in
+  let boards = Board.count Board.([%q pack = p.id]) in
+  let members = List.length (Team.roster p.id) and pending = List.length (Team.pending p.id) in
+  <Settings_frame pack=(p.id) name=(p.name) here=(Plan) alpha=(true)>
+    {Form.flash f}
+    <p data_plan=(Pack.plan_slug p.plan)>{text ("This pack is on " ^ Pack.plan_label p.plan ^ ".")}</p>
+    {match p.plan with
+     | Pro -> <p>"Unlimited boards and packmates. Thank you for backing Packboard."</p>
+     | Awaiting_provider ->
+       <p class="notice" data_awaiting="">"Your upgrade is with the payment provider. The pack turns Pro the moment the payment is confirmed — until then it keeps the Free limits."</p>
+     | Free ->
+       <div>
+         <ul>
+           <li>{text (Printf.sprintf "Boards: %d of %d" boards Plan.free_boards)}</li>
+           <li>{text (Printf.sprintf "Members and open invites: %d of %d" (members + pending) Plan.free_members)}</li>
+         </ul>
+         <form class="form" method="post" action=("/p/" ^ p.id ^ "/upgrade") data_upgrade="">
+           {Fur.csrf_field ()}
+           <input type="hidden" name="plan" value="pro" />
+           <button class="button" type="submit">"Upgrade to Pro — €9 a month"</button>
+         </form>
+       </div>}
+  </Settings_frame>
+
+let submit _conn (_ : t) =
+  let pack = Here.pack_id () in
+  let p = Packs.request_upgrade (Here.uid (), pack) in
+  match Billing.start p with
+  | Billing.Redirect url -> redirect url
+  | Billing.Skip -> redirect ~flash:"Upgrade requested" ("/p/" ^ pack ^ "/upgrade")

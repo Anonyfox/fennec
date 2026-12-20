@@ -1,0 +1,8 @@
+; seed/ — the demo packs for development: four local accounts and two packs, one of them lived-in. Dev-only
+; by design (server.ml): a real SaaS never ships made-up tenants, so production starts empty.
+(library
+ (name pb_seed)
+ (wrapped false)
+ (modules demo)
+ (libraries fennec pb_collections pb_workflows fennec.pulse.app fennec.pulse.live.client)
+ (preprocess (pps fennec.pulse.sift.ppx)))

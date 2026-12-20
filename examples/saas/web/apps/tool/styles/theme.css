@@ -1,0 +1,27 @@
+/* Packboard's design tokens — a site office at dusk: pine-dark boards, sandstone paper, survey-tape
+   amber. Every component's [%%style] and all three app stylesheets speak these names. */
+:root {
+  --pine: #23312b;
+  --pine-soft: #33463d;
+  --paper: #f7f3ea;
+  --stone: #e9e2cf;
+  --stone-deep: #d8cdb2;
+  --tape: #f2b84b;
+  --tape-deep: #c98a17;
+  --rust: #b4532a;
+  --ink: #1c1f1d;
+  --muted: #69706a;
+  --ok: #3e7b55;
+  --bad: #a8402a;
+  --radius: 10px;
+  --wrap: 70rem;
+  --font-ui: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: ui-rounded, "SF Pro Rounded", "Nunito", ui-sans-serif, system-ui, sans-serif;
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+html { background: var(--paper); color: var(--ink); font-family: var(--font-ui); line-height: 1.5; }
+body { margin: 0; }
+h1, h2, h3 { font-family: var(--font-display); line-height: 1.15; }
+a { color: var(--rust); }
+:focus-visible { outline: 3px solid var(--tape); outline-offset: 2px; }

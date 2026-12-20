@@ -1,0 +1,32 @@
+(* /p/<pack>/danger — delete the pack. Type its name to confirm; the workflow then removes everything —
+   boards, cards, activity, members, invites, the accounts org — in one transaction, and the audit log
+   records who did it. *)
+type t = Confirm_form.t = { confirm : string }
+
+let codec = Confirm_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Danger zone — Packboard" in
+  let p = Here.pack () in
+  <Settings_frame pack=(p.id) name=(p.name) here=(Danger) alpha=(true)>
+    <section class="danger-zone">
+      <h2>"Delete this pack"</h2>
+      <p>"Every board, card and line of activity goes, every member loses access, and open invite links stop working. This can't be undone."</p>
+      <form class="form" method="post" action=("/p/" ^ p.id ^ "/danger") data_danger="">
+        {Fur.csrf_field ()}
+        <label class="field">
+          <span class="field-label">{text ("Type “" ^ p.name ^ "” to confirm")}</span>
+          <input name="confirm" value=(Form.value f "confirm") autocomplete="off" />
+          {Form.error f "confirm"}
+        </label>
+        <button class="button danger" type="submit">"Delete the pack"</button>
+      </form>
+    </section>
+  </Settings_frame>
+
+let submit _conn (t : t) =
+  match Packs.delete (Here.uid (), Here.pack_id (), t.confirm) with
+  | p -> redirect ~flash:(p.name ^ " is deleted") "/"
+  | exception Packs.Name_mismatch -> again [ ("confirm", "That isn't the pack's name — nothing was deleted") ]

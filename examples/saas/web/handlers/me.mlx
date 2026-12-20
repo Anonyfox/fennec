@@ -1,0 +1,42 @@
+(* /me — your own settings: the handle every pack sees, and the Monday digest (on unless you switch it off). *)
+type t = Me_form.t = { handle : string; weekly_digest : bool }
+
+let codec = Me_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "You — Packboard" in
+  let uid = Here.uid () in
+  let packs = Packs.of_user uid in
+  <main class="card-page">
+    <div class="settings-head">
+      <a class="brand" href="/"><span class="mark"></span>"Packboard"</a>
+      {match packs with p :: _ -> <a href=("/p/" ^ p.id)>"← Back to the boards"</a> | [] -> <></>}
+    </div>
+    <h1>"You"</h1>
+    {Form.flash f}
+    <form class="form" method="post" action="/me" data_me="">
+      {Fur.csrf_field ()}
+      <label class="field">
+        <span class="field-label">"Your handle"</span>
+        <input name="handle" attrs=(Form.input_attrs Me_form.Fields.handle) value=(Here.value f "handle" (Access.handle_of uid)) />
+        {Form.error f "handle"}
+      </label>
+      <label class="check"><input type="checkbox" name="weekly_digest" value="true" checked=(Digest.wants_digest uid) />
+        "Email me the Monday digest — what moved last week, what's due this week"</label>
+      <button class="button" type="submit">"Save"</button>
+    </form>
+    <h2>"Your packs"</h2>
+    <ul>{each packs (fun (p : Pack.t) -> <li><a href=("/p/" ^ p.id)>{text p.name}</a></li>)}</ul>
+    <p><a href="/new">"+ Start another pack"</a></p>
+    <form method="post" action="/logout">{Fur.csrf_field ()}<button class="link" type="submit">"Sign out"</button></form>
+  </main>
+
+let submit _conn (t : t) =
+  let uid = Here.uid () in
+  match Team.rename_self (uid, t.handle) with
+  | () ->
+    ignore (Prefs.save { id = uid; weekly_digest = t.weekly_digest });
+    redirect ~flash:"Saved" "/me"
+  | exception Failure _ -> again [ ("handle", "That handle is taken — try another") ]

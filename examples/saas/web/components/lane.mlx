@@ -1,0 +1,110 @@
+(* One column of the board: its cards in rank order, drag-and-drop and the keyboard way to the same
+   moves, and the card composer at the bottom. Every change goes up through the callbacks — the board
+   calls the methods (and shows what the server refuses).
+
+   Dropping ON a card puts the dragged card just above it; dropping on the column's free space puts it at
+   the bottom. The arrow buttons are the same moves without a mouse: ◀ ▶ to the bottom of the next
+   column, ▲ ▼ past the neighbour. *)
+[%%style {scss|
+.lane { background: var(--stone); border-radius: 12px; padding: .7rem; width: 17rem; flex: none; display: flex; flex-direction: column; max-height: 100% }
+.lane h2 { font-size: .95rem; margin: .1rem .3rem .6rem; display: flex; justify-content: space-between; color: var(--pine) }
+.lane h2 small { color: var(--muted); font-weight: 400 }
+.lane ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .45rem; flex: 1; overflow-y: auto; min-height: 3rem }
+.lane .tile { background: #fff; border-radius: 9px; padding: .55rem .65rem; box-shadow: 0 1px 2px rgba(35,49,43,.15); cursor: grab }
+.lane .tile.open { outline: 2px solid var(--tape) }
+.lane .tile .title { all: unset; display: block; cursor: pointer; font-weight: 600; overflow-wrap: anywhere }
+.lane .tile .meta { display: flex; gap: .4rem; align-items: center; margin-top: .35rem; font-size: .78rem; color: var(--muted) }
+.lane .due { border-radius: 999px; padding: .05rem .45rem; background: var(--stone) }
+.lane .due.overdue { background: #f5dcd5; color: var(--bad); font-weight: 700 }
+.lane .due.today { background: #fbedcf; color: var(--tape-deep); font-weight: 700 }
+.lane .nudge { display: flex; gap: .2rem; margin-left: auto }
+.lane .nudge button { border: 0; background: none; color: var(--muted); cursor: pointer; padding: 0 .15rem; font-size: .75rem }
+.lane .nudge button:hover { color: var(--pine) }
+.lane .tail { flex: 1; min-height: 2.5rem; border-radius: 9px }
+.lane .tail.over { background: rgba(242,184,75,.25) }
+.lane .compose { display: flex; gap: .35rem; margin-top: .5rem }
+.lane .compose input { flex: 1; min-width: 0; border: 1px solid var(--stone-deep); border-radius: 8px; padding: .4rem .55rem; font: inherit }
+.lane .compose button { border: 0; border-radius: 8px; background: var(--pine); color: #fff; padding: 0 .7rem; font: inherit; cursor: pointer }
+|scss}]
+
+let make ~(column : Column.t) ~(cards : Card.t list) ~(prev : string) ~(next : string) ~(builds : bool)
+    ~(open_card : string) ~(today : string) ~(handle_of : string -> string) ~(on_open : string -> unit)
+    ~(on_move : string -> string -> string -> unit) ~(on_add : string -> string -> unit) () =
+  let draft = signal "" in
+  let over = signal false in
+  let add () =
+    let title = String.trim !draft in
+    if title <> "" then (on_add column.id title; draft := "")
+  in
+  (* the id of the card after [c] in this column, "" when it is the last *)
+  let after (c : Card.t) =
+    let rec go = function x :: (y : Card.t) :: rest -> if x.Card.id = c.id then y.id else go (y :: rest) | _ -> "" in
+    go cards
+  in
+  let before (c : Card.t) =
+    let rec go prev = function (x : Card.t) :: rest -> if x.id = c.id then prev else go x.id rest | [] -> "" in
+    go "" cards
+  in
+  (* ▼: past the next card = just above the one after it (or the bottom) *)
+  let down (c : Card.t) = match after c with "" -> () | n -> on_move c.id column.id (after (List.find (fun (x : Card.t) -> x.id = n) cards)) in
+  let up (c : Card.t) = match before c with "" -> () | p -> on_move c.id column.id p in
+  let drop_on target =
+    prevent_default ();
+    match drag_data () with "" -> () | card -> if card <> target then on_move card column.id target
+  in
+  <section class="lane" data_column=(column.id) data_name=(column.name)>
+    <h2>{text column.name} <small>{text (string_of_int (List.length cards))}</small></h2>
+    <ol>
+      {each cards (fun (c : Card.t) ->
+         <li class=(if c.id = open_card then "tile open" else "tile") data_card=(c.id) data_title=(c.title) draggable=(builds)
+           onDragStart=(set_drag_data c.id) onDragOver=(prevent_default ()) onDrop=(drop_on c.id)>
+           <button class="title" onClick=(on_open c.id)>{text c.title}</button>
+           <div class="meta">
+             {if c.assignee = "" then <></> else <Avatar small=true name=(handle_of c.assignee) />}
+             {match Card.urgency ~today c.due with
+              | No_date -> <></>
+              | Overdue -> <span class="due overdue" title="Overdue">{text c.due}</span>
+              | Today -> <span class="due today" title="Due today">"today"</span>
+              | Upcoming -> <span class="due">{text c.due}</span>}
+             {if not builds then <></> else
+               <span class="nudge">
+                 {if prev = "" then <></> else <button title="Move to the previous column" data_move="left" onClick=(on_move c.id prev "")>"◀"</button>}
+                 {if before c = "" then <></> else <button title="Move up" data_move="up" onClick=(up c)>"▲"</button>}
+                 {if after c = "" then <></> else <button title="Move down" data_move="down" onClick=(down c)>"▼"</button>}
+                 {if next = "" then <></> else <button title="Move to the next column" data_move="right" onClick=(on_move c.id next "")>"▶"</button>}
+               </span>}
+           </div>
+         </li>)}
+      <li class=(if !over then "tail over" else "tail") data_drop="end"
+        onDragOver=(prevent_default ()) onDragEnter=(over := true) onDragLeave=(over := false)
+        onDrop=(over := false; drop_on "")></li>
+    </ol>
+    {if not builds then <></> else
+      <div class="compose">
+        <input placeholder="Add a card" value=(!draft) onInput=(draft := target_value ()) onKeyDown=(if key () = "Enter" then add ()) />
+        <button onClick=(add ())>"Add"</button>
+      </div>}
+  </section>
+
+let%test "a lane lists its cards, offers the moves a builder has, and none to a scout" =
+  let col : Column.t = { id = "c2"; pack = "p"; board = "b"; name = "Digging"; rank = 1. } in
+  let card id title : Card.t =
+    { id; pack = "p"; board = "b"; column = "c2"; title; notes = ""; assignee = ""; due = ""; rank = 1.; created_at = 0. }
+  in
+  let lane builds =
+    Fur.to_html_of
+      (make ~column:col ~cards:[ card "k1" "Dig the vent"; card "k2" "Air the den" ] ~prev:"c1" ~next:"" ~builds ~open_card:""
+         ~today:"2026-12-21" ~handle_of:(fun _ -> "") ~on_open:ignore ~on_move:(fun _ _ _ -> ()) ~on_add:(fun _ _ -> ()))
+  in
+  let has h s = Fennec_hunt_unit.str_contains h s in
+  let times h s =
+    let n = String.length s in
+    let rec go i acc = if i + n > String.length h then acc else go (i + 1) (if String.sub h i n = s then acc + 1 else acc) in
+    go 0 0
+  in
+  let b = lane true and s = lane false in
+  has b "Dig the vent" && has b {|draggable="true"|} && has b {|data-move="left"|} && (not (has b {|data-move="right"|}))
+  (* the top card can't go up, the bottom one can't go down: one ▲ (k2's) and one ▼ (k1's) *)
+  && times b {|data-move="up"|} = 1 && times b {|data-move="down"|} = 1
+  && has b "Add a card" && has s "Air the den" && (not (has s "data-move")) && (not (has s "Add a card"))
+  && has s {|draggable="false"|}

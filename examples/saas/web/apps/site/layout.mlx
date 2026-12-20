@@ -1,0 +1,16 @@
+(* The marketing shell: the bar with the way in, the page, the footer. *)
+let view =
+  <div class="site">
+    <header class="bar wrap">
+      <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>"Packboard"</a>
+      <nav>
+        <a href="/#pricing">"Pricing"</a>
+        <a href=(Here.app "/login")>"Sign in"</a>
+        <a class="button small" href=(Here.app "/signup")>"Start a pack"</a>
+      </nav>
+    </header>
+    {outlet ()}
+    <footer class="foot wrap">
+      <p>"Packboard — how fox packs ship. Built with Fennec."</p>
+    </footer>
+  </div>

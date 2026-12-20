@@ -1,0 +1,13 @@
+; Shared single-file components — the tool's board (board_view, lane, card_editor), its top bar, the
+; plan gate, avatars, and the member table the settings pages render. Isomorphic: the tool's pages
+; hydrate them in the browser (the -data-client mirror is in the root dune's _client block), the server
+; pages render them too. Each colocates its [%%style] and its inline let%test.
+(include_subdirs unqualified)
+(library
+ (name pb_components)
+ (wrapped false)
+ (libraries fennec.fur fennec.fur.html fennec.fur.form pb_methods fennec.pulse.live.client pb_collections
+   fennec.accounts.client fennec-hunt.unit)
+ (inline_tests (backend fennec-hunt.runner))
+ (preprocess (pps fennec.fur.ppx))
+ (flags (:standard -open Fur)))

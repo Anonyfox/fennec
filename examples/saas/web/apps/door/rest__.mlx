@@ -1,0 +1,10 @@
+(* Not found — also what a pack you don't belong to looks like (never "forbidden": that would confirm it
+   exists). Served with a real 404. *)
+let () = Head.title "Not found — Packboard"
+
+let view =
+  <main class="card-page notfound">
+    <h1>"Not found"</h1>
+    <p>"Nothing here — or nothing you're part of."</p>
+    <a href="/">"← back to your packs"</a>
+  </main>

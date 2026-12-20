@@ -1,0 +1,53 @@
+(* /p/<pack>/members — who is in the pack, who is invited, and (for the alpha) inviting more: an email and
+   a role. The plan decides whether there's a seat — pending invites hold one — and says so in its own words
+   next to the form, the same words the server answers with if the form is bypassed. *)
+module Accounts = Fennec.Accounts
+
+type t = Invite_form.t = { email : string; role : string }
+
+let codec = Invite_form.codec
+let template = Default.make
+let styles = Pb_styles.css
+
+let view (f : Form.ctx) =
+  let () = Head.title "Members — Packboard" in
+  let p = Here.pack () and uid = Here.uid () in
+  let alpha = Here.alpha () in
+  let mates = Team.roster p.id in
+  let invites =
+    List.map
+      (fun (i : Accounts.Org.invite) -> { Member_table.id = i.id; email = i.email; role = Option.value (Access.role_of_name i.role) ~default:Mate.Scout })
+      (Team.pending p.id)
+  in
+  let seat = Plan.can_invite p ~members:(List.length mates) ~pending:(List.length invites) in
+  <Settings_frame pack=(p.id) name=(p.name) here=(Members) alpha=(alpha)>
+    {Form.flash f}
+    <Member_table pack=(p.id) me=(uid) alpha=(alpha) mates=(mates) invites=(invites) />
+    {if not alpha then <p class="fine" role="status">{Form.error f "email"}</p> else
+      <section>
+        <h2>"Invite someone"</h2>
+        {match seat with
+         | Error why -> <Gate reason=(why) pack=(p.id) alpha=(true) />
+         | Ok () ->
+           <form class="form" method="post" action=("/p/" ^ p.id ^ "/members") data_invite_form="">
+             {Fur.csrf_field ()}
+             <div class="inline">
+               <label class="field"><span class="field-label">"Email"</span>
+                 <input name="email" attrs=(Form.input_attrs Invite_form.Fields.email) value=(Form.value f "email") />{Form.error f "email"}</label>
+               <label class="field"><span class="field-label">"Joins as"</span>
+                 <select name="role">
+                   {each Mate.roles (fun r -> <option value=(Mate.role_slug r) selected=(Mate.role_slug r = Here.value f "role" "builder")>{text (Mate.role_label r ^ " — " ^ Mate.role_blurb r)}</option>)}
+                 </select></label>
+               <button class="button" type="submit">"Send invite"</button>
+             </div>
+           </form>}
+      </section>}
+  </Settings_frame>
+
+let submit _conn (t : t) =
+  let pack = Here.pack_id () in
+  let role = Option.value (Mate.role_of_slug t.role) ~default:Mate.Builder in
+  match Team.invite (Here.uid (), pack, t.email, role) with
+  | s -> redirect ~flash:("Invite sent to " ^ s.email) ("/p/" ^ pack ^ "/members")
+  | exception (Team.Invalid why | Team.Limit why) -> again [ ("email", why) ]
+  | exception Scoped.Denied why -> again [ ("email", why) ]

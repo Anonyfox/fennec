@@ -1,0 +1,60 @@
+(* The front page: what Packboard is, for whom, and what it costs — the plan limits read from the ONE
+   place the server enforces them (Plan), so the pricing table can never promise what the app refuses. *)
+let () = Head.title "Packboard — the kanban for den-building crews"
+let () = Head.description "A live board for the whole pack: drag a card and everyone sees it move. Free for small crews."
+
+let view =
+  <main>
+    <section class="hero">
+      <div class="wrap">
+        <p class="eyebrow">"For den-building crews"</p>
+        <h1>"How fox packs ship."</h1>
+        <p class="lead">"One live board for the whole pack. Drag a card from “To dig” to “Done” and every packmate sees it move — no refresh, no status meeting."</p>
+        <p class="cta"><a class="button" href=(Here.app "/signup")>"Start your pack — free"</a> <a class="button ghost" href=(Here.app "/login")>"Sign in"</a></p>
+      </div>
+    </section>
+    <section class="wrap features">
+      <article>
+        <h2>"Live, for everyone"</h2>
+        <p>"Cards, columns and who's looking right now — the board is the same for every packmate, the moment it changes."</p>
+      </article>
+      <article>
+        <h2>"Roles that fit a crew"</h2>
+        <p>"The alpha runs the pack, builders move the work, scouts watch without touching. Invite by email; the link does the rest."</p>
+      </article>
+      <article>
+        <h2>"Monday mornings, handled"</h2>
+        <p>"At 07:00 every Monday each packmate gets one email: what moved last week and what's due this week. Quiet weeks send nothing."</p>
+      </article>
+    </section>
+    <section id="pricing" class="wrap pricing">
+      <h2>"Pricing"</h2>
+      <div class="plans">
+        <article class="plan">
+          <h3>"Free"</h3>
+          <p class="price">"€0"</p>
+          <ul>
+            <li>{text (Printf.sprintf "%d board" Plan.free_boards)}</li>
+            <li>{text (Printf.sprintf "Up to %d packmates" Plan.free_members)}</li>
+            <li>"The Monday digest"</li>
+          </ul>
+          <a class="button ghost" href=(Here.app "/signup")>"Start free"</a>
+        </article>
+        <article class="plan pro">
+          <h3>"Pro"</h3>
+          <p class="price">"€9" <small>"per pack, per month"</small></p>
+          <ul>
+            <li>"Unlimited boards"</li>
+            <li>"Unlimited packmates"</li>
+            <li>"Everything in Free"</li>
+          </ul>
+          <a class="button" href=(Here.app "/signup")>"Start free, upgrade any time"</a>
+        </article>
+      </div>
+    </section>
+  </main>
+
+let%test "the pricing table states the limits the server enforces" =
+  let html = Fur.to_html_of make in
+  Fennec_hunt_unit.str_contains html (Printf.sprintf "%d board<" Plan.free_boards)
+  && Fennec_hunt_unit.str_contains html (Printf.sprintf "Up to %d packmates" Plan.free_members)

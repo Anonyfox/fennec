@@ -25,6 +25,10 @@ let moderate = R.Permission.v_exn "jobs.moderate"
 let policy =
   R.policy [ R.role seeker [ apply; save_search ]; R.role employer [ post ]; R.role moderator [ moderate ] ]
 
+(* Denhunt's accounts setup — the ONE value both entry points boot with (server.ml and console.ml), so a
+   console phrase is authorized exactly as a request is *)
+let accounts = { Accounts.defaults with rbac = Some policy }
+
 let can uid permission = Accounts.can (Accounts.current ()) uid permission = Ok true
 
 (* the face a signed-in person sees — the board's nav and pages adapt to it *)

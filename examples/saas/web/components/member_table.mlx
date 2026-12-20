@@ -1,0 +1,87 @@
+(* The pack's roster and its open invites, as the members page shows them. Everyone in the pack sees who
+   is in it; only the alpha gets the controls — change a role, remove someone, withdraw or resend an
+   invite — each a plain POST the server re-checks. Anyone may leave (but the last alpha: the pack must
+   always have someone who can run it). *)
+[%%style {scss|
+.member-table td { vertical-align: middle }
+.member-table table { table-layout: fixed; width: 100% }
+.member-table col.who { width: 45% }
+.member-table col.role { width: 33% }
+.member-table .who-in { display: flex; align-items: center; gap: .5rem }
+.member-table .you { color: var(--muted); font-size: .85rem }
+.member-table .role { font-weight: 600 }
+|scss}]
+
+type invite = { id : string; email : string; role : Mate.role }
+
+let make ~(pack : string) ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) ~(invites : invite list) () =
+  let alphas = List.length (List.filter (fun (m : Mate.t) -> m.role = Alpha) mates) in
+  let post path label cls ~who =
+    <form method="post" action=("/p/" ^ pack ^ path)>{Fur.csrf_field ()}<button class=cls type="submit" aria_label=(label ^ " — " ^ who)>{text label}</button></form>
+  in
+  <div class="member-table">
+    <table class="table" data_roster="">
+      <colgroup><col class="who" /><col class="role" /><col /></colgroup>
+      <thead><tr><th>"Packmate"</th><th>"Role"</th><th></th></tr></thead>
+      <tbody>
+        {each mates (fun (m : Mate.t) ->
+           let last_alpha = m.role = Alpha && alphas = 1 in
+           <tr data_mate=(m.handle)>
+             <td><span class="who-in"><Avatar name=(m.handle) /> {text m.handle} {if m.user = me then <span class="you">"(you)"</span> else <></>}</span></td>
+             <td>
+               {if alpha && not last_alpha then
+                  <form class="row-actions" method="post" action=("/p/" ^ pack ^ "/members/" ^ m.user ^ "/role")>
+                    {Fur.csrf_field ()}
+                    <select name="role" aria_label=("Role for " ^ m.handle)>
+                      {each Mate.roles (fun r -> <option value=(Mate.role_slug r) selected=(r = m.role)>{text (Mate.role_label r)}</option>)}
+                    </select>
+                    <button class="button small ghost" type="submit">"Change"</button>
+                  </form>
+                else <span class="role" title=(Mate.role_blurb m.role)>{text (Mate.role_label m.role)}</span>}
+             </td>
+             <td>
+               {if last_alpha then <></>
+                else if m.user = me then post ("/members/" ^ m.user ^ "/remove") "Leave the pack" "link" ~who:m.handle
+                else if alpha then post ("/members/" ^ m.user ^ "/remove") "Remove" "link" ~who:m.handle
+                else <></>}
+             </td>
+           </tr>)}
+      </tbody>
+    </table>
+    {if invites = [] then <></> else
+      <div>
+        <h3>"Invited"</h3>
+        <table class="table" data_invites="">
+          <colgroup><col class="who" /><col class="role" /><col /></colgroup>
+          <tbody>
+            {each invites (fun (i : invite) ->
+               <tr data_invite=(i.email)>
+                 <td>{text i.email}</td>
+                 <td>{text (Mate.role_label i.role)}</td>
+                 <td>
+                   {if alpha then
+                      <span class="row-actions">
+                        {post ("/invites/" ^ i.id ^ "/resend") "Resend" "link" ~who:i.email}
+                        {post ("/invites/" ^ i.id ^ "/revoke") "Withdraw" "link" ~who:i.email}
+                      </span>
+                    else <></>}
+                 </td>
+               </tr>)}
+          </tbody>
+        </table>
+      </div>}
+  </div>
+
+let%test "the alpha gets the controls; a builder sees the pack and may leave; the last alpha can't leave" =
+  let mates : Mate.t list =
+    [ { id = "1"; pack = "p"; user = "u1"; handle = "sable"; role = Alpha; joined_at = 0. };
+      { id = "2"; pack = "p"; user = "u2"; handle = "rumi"; role = Builder; joined_at = 1. } ]
+  in
+  let invites = [ { id = "i1"; email = "kit@dens.example"; role = Scout } ] in
+  let has h s = Fennec_hunt_unit.str_contains h s in
+  let as_alpha = Fur.to_html_of (make ~pack:"p" ~me:"u1" ~alpha:true ~mates ~invites) in
+  let as_rumi = Fur.to_html_of (make ~pack:"p" ~me:"u2" ~alpha:false ~mates ~invites) in
+  has as_alpha {|action="/p/p/members/u2/role"|} && has as_alpha {|action="/p/p/invites/i1/revoke"|}
+  && (not (has as_alpha {|action="/p/p/members/u1/remove"|}))
+  && has as_rumi "kit@dens.example" && has as_rumi {|action="/p/p/members/u2/remove"|}
+  && (not (has as_rumi "/role")) && not (has as_rumi "/revoke")
