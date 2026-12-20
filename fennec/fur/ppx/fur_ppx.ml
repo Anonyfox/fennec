@@ -937,14 +937,15 @@ let rec method_codec_of_type ~loc (ct : core_type) : expression =
   | Ptyp_constr ({ txt = Lident "int"; _ }, []) -> [%expr Sift.int]
   | Ptyp_constr ({ txt = Lident "float"; _ }, []) -> [%expr Sift.float]
   | Ptyp_constr ({ txt = Lident "bool"; _ }, []) -> [%expr Sift.bool]
+  | Ptyp_constr ({ txt = Lident "unit"; _ }, []) -> [%expr Sift.unit]
   | Ptyp_constr ({ txt = Lident "list"; _ }, [ el ]) -> [%expr Sift.list [%e method_codec_of_type ~loc el]]
   | Ptyp_constr ({ txt = Lident "option"; _ }, [ el ]) -> [%expr Sift.option [%e method_codec_of_type ~loc el]]
   | Ptyp_constr ({ txt = Lident "t"; _ }, []) -> [%expr codec]
   | Ptyp_constr ({ txt = Ldot (m, "t"); _ }, []) -> pexp_ident ~loc { txt = Ldot (m, "codec"); loc }
   | _ ->
       Location.raise_errorf ~loc
-        "fennec: a method argument/result must be serializable — a primitive (string/int/float/bool), a \
-         list/option of one, or a [@@deriving model] type written M.t; this type isn't"
+        "fennec: a method argument/result must be serializable — a primitive (string/int/float/bool/unit), \
+         a list/option of one, or a [@@deriving model] type written M.t; this type isn't"
 
 let method_args_ctor ~loc (codecs : expression list) : expression =
   match codecs with

@@ -1,13 +1,13 @@
 (* move_deal — a deal to another stage of the pipeline (its slug: "offer", "won" …). The browser moves the
    card the instant it's dropped; every colleague who can see the deal sees it move when the server
    commits — and the den's timeline gets the line. *)
-let move_deal (deal : string) (stage : string) : bool =
+let move_deal (deal : string) (stage : string) : unit =
   Guard.run (fun uid ->
       match Deal.stage_of_slug stage with
       | None -> Pulse.forbidden ~reason:"No such stage" ()
-      | Some s -> ignore (Book.move_deal (uid, deal, s)); true)
+      | Some s -> ignore (Book.move_deal (uid, deal, s)))
 
 let%optimistic move_deal deal stage =
   match (Deal.find_one Deal.([%q id = deal]), Deal.stage_of_slug stage) with
-  | Some d, Some s -> ignore (Deal.save { d with stage = s; touched_at = Fur.now () }); true
-  | _ -> false
+  | Some d, Some s -> ignore (Deal.save { d with stage = s; touched_at = Fur.now () })
+  | _ -> ()

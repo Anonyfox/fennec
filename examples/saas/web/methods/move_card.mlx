@@ -1,12 +1,12 @@
 (* move_card — drop a card into a column, just above [before] ("" = at the bottom). The browser moves it
    the instant it's dropped (same Rank arithmetic as the server); every other packmate sees it move when
    the server commits. *)
-let move_card (card : string) (to_column : string) (before : string) : bool =
-  Guard.run (fun uid -> ignore (Cards.move_card (uid, card, to_column, before)); true)
+let move_card (card : string) (to_column : string) (before : string) : unit =
+  Guard.run (fun uid -> ignore (Cards.move_card (uid, card, to_column, before)))
 
 let%optimistic move_card card to_column before =
   match Card.find_one Card.([%q id = card]) with
-  | None -> false
+  | None -> ()
   | Some c ->
     let others =
       Card.where ~sort:Card.([%sort rank asc]) Card.([%q column = to_column])
@@ -16,5 +16,4 @@ let%optimistic move_card card to_column before =
       if before = "" then None else Option.map (fun (x : Card.t) -> x.rank) (List.find_opt (fun (x : Card.t) -> x.id = before) others)
     in
     let above, below = Rank.slot (List.map (fun (x : Card.t) -> x.rank) others) before_rank in
-    ignore (Card.save { c with column = to_column; rank = Rank.between above below });
-    true
+    ignore (Card.save { c with column = to_column; rank = Rank.between above below })

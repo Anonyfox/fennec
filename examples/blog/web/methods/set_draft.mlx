@@ -1,15 +1,14 @@
 (* set_draft — one-click publish (draft:false) / unpublish (draft:true) from the desk list. Stamps a
    publish time the first time an article goes live, and clears it when pulled back to draft. Server-only;
    the guard requires a signed-in author. *)
-let set_draft (slug : string) (draft : bool) : bool =
-  (match Article.(find_one [%q slug = slug]) with
-   | Some (a : Article.t) ->
-     let published_at =
-       if draft then "" else if a.published_at <> "" then a.published_at else Authoring.now_stamp ()
-     in
-     ignore (Article.save { a with draft; published_at })
-   | None -> ());
-  true
+let set_draft (slug : string) (draft : bool) : unit =
+  match Article.(find_one [%q slug = slug]) with
+  | Some (a : Article.t) ->
+    let published_at =
+      if draft then "" else if a.published_at <> "" then a.published_at else Authoring.now_stamp ()
+    in
+    ignore (Article.save { a with draft; published_at })
+  | None -> ()
 
 let%authorize set_draft _slug _draft =
   ignore (Pulse.signed_in ())

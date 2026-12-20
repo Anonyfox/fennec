@@ -25,7 +25,8 @@ let () =
     (match articles () with [ (a : Article.t) ] -> a.published_at <> "" | _ -> false);
 
   (* set_draft unpublishes; delete removes — both authorized *)
+  call ~user:"u-vera" Set_draft.set_draft ("hello-desk", true);
   check "set_draft pulled it back to draft"
-    (call ~user:"u-vera" Set_draft.set_draft ("hello-desk", true) &&
-     match articles () with [ (a : Article.t) ] -> a.draft && a.published_at = "" | _ -> false);
-  check "delete_article removed it" (call ~user:"u-vera" Delete_article.delete_article "hello-desk" && articles () = [])
+    (match articles () with [ (a : Article.t) ] -> a.draft && a.published_at = "" | _ -> false);
+  call ~user:"u-vera" Delete_article.delete_article "hello-desk";
+  check "delete_article removed it" (articles () = [])

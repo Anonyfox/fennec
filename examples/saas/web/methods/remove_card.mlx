@@ -1,5 +1,5 @@
 (* remove_card — take a card off the board. *)
-let remove_card (card : string) : bool = Guard.run (fun uid -> ignore (Cards.remove_card (uid, card)); true)
+let remove_card (card : string) : unit = Guard.run (fun uid -> ignore (Cards.remove_card (uid, card)))
 
 let%optimistic remove_card card =
-  match Card.find_one Card.([%q id = card]) with Some c -> Card.delete c; true | None -> false
+  match Card.find_one Card.([%q id = card]) with Some c -> Card.delete c | None -> ()
