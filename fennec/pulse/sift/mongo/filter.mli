@@ -43,5 +43,5 @@ val raw : Bson.t -> t
 val to_bson : t -> Bson.t
 
 (** The clause no document matches — a publication's answer to a caller who may see none of it:
-    [~where:(fun ~user_id _ -> if allowed then [] else [ Filter.none ])]. *)
+    [~where:(fun ~user_id -> if allowed then [] else [ Filter.none ])]. *)
 val none : t

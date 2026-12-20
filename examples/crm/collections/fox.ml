@@ -15,3 +15,6 @@ type t = {
 [@@deriving collection ~name:"foxes"]
 
 let () = [%index den; owner; batch]
+
+(* a den's people — the den's id *)
+let of_den = Publication.define "den.foxes" ~params:(Sift.a1 Sift.string)

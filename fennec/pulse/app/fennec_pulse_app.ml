@@ -74,11 +74,10 @@ let _as_caller (u : string option) f =
   match Eio.Fiber.with_binding _caller_key u f with v -> v | exception Stdlib.Effect.Unhandled _ -> f ()
 let _bound_caller () = try Eio.Fiber.get _caller_key with Stdlib.Effect.Unhandled _ -> None
 
-let publish ?name ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t) =
+(* the one registration: the live publication AND its SSR seed, over the raw wire params *)
+let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) (def : 'a Def.t) =
   let coll = Def.name def in
-  let name = Option.value name ~default:coll in
   let h = collection def in
-  let limit_of params = Option.map (fun f -> f params) limit in
   R.publish name (fun (pub : R.publication) ->
       (* live, a window the caller may not see is simply empty — hidden reads as absent *)
       let where =
@@ -92,6 +91,18 @@ let publish ?name ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t
       let selector = Filter.to_bson (Filter.all (where ~user_id:(ssr_viewer ()) params)) in
       let sort = Option.map Sort.to_bson sort in
       [ (coll, R.Collection.fetch (R.Collection.find ~selector ?sort ?limit:(limit_of params) (T.collection h) ())) ])
+
+let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit (def : 'a Def.t) =
+  register ~name:(Option.value name ~default:(Def.name def)) ~where:(fun ~user_id _ -> where ~user_id) ?sort
+    ~limit_of:(fun _ -> limit) def
+
+(* params that don't fit the publication's codec (a hand-made or stale client) see nothing *)
+let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t) =
+  register ~name:(Publication.name p) ?sort def
+    ~where:(fun ~user_id params ->
+      match Publication.decode p params with Some v -> where ~user_id v | None -> [ Filter.none ])
+    ~limit_of:(fun params ->
+      match (limit, Publication.decode p params) with Some f, Some v -> Some (f v) | _ -> None)
 
 (* register a typed method handler (the one client write path) *)
 let method_ m handler = R.handle m handler

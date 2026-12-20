@@ -10,3 +10,6 @@ type t = {
 [@@deriving collection ~name:"columns"]
 
 let () = [%index board; pack]
+
+(* one board of a pack — (pack, board): its columns *)
+let of_board = Publication.define "board.columns" ~params:Sift.(a2 string string)

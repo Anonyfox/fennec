@@ -24,19 +24,17 @@ module Accounts = Fennec_accounts_client
 |scss}]
 
 let make ~(pack : string) ~(board : string) () =
-  let params = [ Bson.String pack; Bson.String board ] in
-  let _ = Pulse.subscribe ~name:"pack.boards" ~params:[ Bson.String pack ] () in
-  let _ = Pulse.subscribe ~name:"board.columns" ~params () in
-  let _ = Pulse.subscribe ~name:"board.cards" ~params () in
-  let _ = Pulse.subscribe ~name:"board.activity" ~params () in
-  let _ = Pulse.subscribe ~name:"board.presence" ~params () in
-  let p = pack and b = board in
-  let this = Board.find ~where:Board.([%q id = b]) () in
-  let columns = Column.find ~where:Column.([%q board = b]) ~sort:Column.([%sort rank asc]) () in
-  let cards = Card.find ~where:Card.([%q board = b]) ~sort:Card.([%sort rank asc]) () in
-  let feed = Activity.find ~where:Activity.([%q board = b]) ~sort:Activity.([%sort at desc]) ~limit:30 () in
-  let here = Presence.find ~where:Presence.([%q board = b]) ~sort:Presence.([%sort handle asc]) () in
-  let mates = Mate.find ~where:Mate.([%q pack = p]) ~sort:Mate.([%sort handle asc]) () in
+  let _ = Pulse.subscribe_with Board.of_pack pack in
+  let _ = Pulse.subscribe_with Column.of_board (pack, board) in
+  let _ = Pulse.subscribe_with Card.of_board (pack, board) in
+  let _ = Pulse.subscribe_with Activity.of_board (pack, board) in
+  let _ = Pulse.subscribe_with Presence.of_board (pack, board) in
+  let this = Board.find ~where:Board.([%q id = board]) () in
+  let columns = Column.find ~where:Column.([%q board = board]) ~sort:Column.([%sort rank asc]) () in
+  let cards = Card.find ~where:Card.([%q board = board]) ~sort:Card.([%sort rank asc]) () in
+  let feed = Activity.find ~where:Activity.([%q board = board]) ~sort:Activity.([%sort at desc]) ~limit:30 () in
+  let here = Presence.find ~where:Presence.([%q board = board]) ~sort:Presence.([%sort handle asc]) () in
+  let mates = Mate.find ~where:Mate.([%q pack = pack]) ~sort:Mate.([%sort handle asc]) () in
   let me = Accounts.current_user_id () in
   let status = Pulse.status () in
   let opened = signal "" in

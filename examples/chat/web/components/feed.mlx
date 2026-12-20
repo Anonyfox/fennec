@@ -21,9 +21,8 @@
 let pinned_slack = 80.
 
 let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) () =
-  let ready = Pulse.subscribe ~name:"room.messages" ~params:[ Bson.String room; Bson.Int limit ] () in
-  let r = room in
-  let msgs = Message.(find ~where:[%q room = r] ~sort:[%sort at desc, id desc] ~limit ()) in
+  let ready = Pulse.subscribe_with Message.in_room (room, limit) in
+  let msgs = Message.(find ~where:[%q room = room] ~sort:[%sort at desc, id desc] ~limit ()) in
   (* scrolled up? then count what arrives below instead of moving the reader *)
   let away = signal false and unseen = signal 0 in
   let newest = ref "" in

@@ -89,19 +89,36 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     cache never stores one person's rows for another).
 
     A publication is a WINDOW when it needs to be — Meteor's [find(q, {sort, limit})]: [?sort] orders
-    it and [?limit params] caps it (the subscription's params choose the size, so "load older" is a
-    re-subscribe with a bigger number — pagination by subscription). [?name] (default: the collection's
-    name) lets one collection have several publications, e.g. ["rooms"] and ["rooms.mine"].
+    it and [?limit] caps it. [?name] (default: the collection's name) lets one collection have several
+    publications, e.g. ["rooms"] and ["rooms.mine"]; a component subscribes with
+    [Pulse.subscribe ~name:"rooms.mine" ()]. A publication that takes params (a room, a page size) is
+    {!publish_with}.
 
-    {[ Pulse.publish Message.collection ~name:"room.messages"
-         ~where:(fun ~user_id:_ -> function Bson.String r :: _ -> [%q room = r] | _ -> [%q room = ""])
-         ~sort:[%sort at desc]
-         ~limit:(function [ _; Bson.Int n ] -> min n 500 | _ -> 50) ]} *)
+    {[ Pulse.publish Room.collection ~sort:Room.([%sort name asc])
+       Pulse.publish Read.collection ~where:(fun ~user_id -> Read.([%q user = Option.value user_id ~default:"-"])) ]} *)
 val publish :
   ?name:string ->
-  ?where:(user_id:string option -> Bson.t list -> Filter.t list) ->
+  ?where:(user_id:string option -> Filter.t list) ->
   ?sort:Sort.t ->
-  ?limit:(Bson.t list -> int) ->
+  ?limit:int ->
+  'a Def.t ->
+  unit
+
+(** [publish_with p def] — a publication whose subscriptions carry typed params, declared once as a
+    shared {!Publication.t} ([Publication.define "room.messages" ~params:Sift.(a2 string int)]): [where]
+    and [limit] receive the decoded params, so the subscription's own numbers choose the window ("load
+    older" re-subscribes with a bigger n: pagination by subscription). Params that don't fit the codec
+    see nothing. Otherwise exactly {!publish}: authorized, live, SSR-seeded.
+
+    {[ Pulse.publish_with Message.in_room Message.collection
+         ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))
+         ~sort:Message.([%sort at desc])
+         ~limit:(fun (_, n) -> max 1 (min n 500)) ]} *)
+val publish_with :
+  'p Publication.t ->
+  ?where:(user_id:string option -> 'p -> Filter.t list) ->
+  ?sort:Sort.t ->
+  ?limit:('p -> int) ->
   'a Def.t ->
   unit
 

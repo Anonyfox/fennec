@@ -63,9 +63,8 @@ let () =
 
   (* a WINDOWED publication — Meteor's find(q, {sort, limit}), the size chosen by the subscription's
      params: the subscriber gets the window, and a newer row pushes the oldest out of it *)
-  Pulse.publish collection ~name:"widgets.newest" ~sort:by_name_desc
-    ~limit:(function [ Bson.Int n ] -> n | _ -> 1)
-    ~where:(fun ~user_id:_ _ -> is_new);
+  let newest = Publication.define "widgets.newest" ~params:(Sift.a1 Sift.int) in
+  Pulse.publish_with newest collection ~sort:by_name_desc ~limit:(fun n -> n) ~where:(fun ~user_id:_ _ -> is_new);
   let window : (string, string) Hashtbl.t = Hashtbl.create 4 in
   let name_of fields = match List.assoc_opt "name" fields with Some (Bson.String s) -> s | _ -> "?" in
   let _h =
@@ -80,5 +79,12 @@ let () =
   check "a row entering the window pushes the last one out" (shown () = [ "z"; "zz" ]);
   check "publish ?name: one collection, several publications"
     (List.mem "widgets.newest" (Pulse.R.publications ()));
+  (* params the publication's codec refuses (a hand-made client) see nothing, rather than everything *)
+  let stray = ref 0 in
+  let _h2 =
+    Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.String "lots" ] ~on:(function
+      | Fennec_pulse.Reactive.Added _ -> incr stray | _ -> ())
+  in
+  check "a subscription whose params don't fit the codec gets an empty window" (!stray = 0);
 
   Printf.printf "all facade data-verb tests passed\n%!"

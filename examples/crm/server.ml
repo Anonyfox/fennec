@@ -51,33 +51,31 @@ let book =
 (* ── the reads: each one carries exactly the rows its subscriber may see ──────────────────────────── *)
 
 let me = function Some u -> u | None -> ""
-let den_param = function Bson.String d :: _ -> d | _ -> ""
 
 (* the dens a person may read, as ids — what a per-den publication is scoped by *)
 let visible_ids uid = List.map (fun (d : Den.t) -> d.id) (Den.where (Access.visible uid))
 
 (* one den's own data, if this person may read that den: a den they can't see is not found — the den
    page is a 404, a live subscription an empty one *)
-let of_den f ~user_id params =
-  let u = me user_id and d = den_param params in
-  ignore (Access.den ~uid:u d : Den.t);
+let of_den f ~user_id d =
+  ignore (Access.den ~uid:(me user_id) d : Den.t);
   f d
 
 let publications () =
-  Pulse.publish Den.collection ~name:"book.dens" ~where:(fun ~user_id _ -> Access.visible (me user_id));
-  Pulse.publish Deal.collection ~name:"book.deals" ~where:(fun ~user_id _ ->
+  Pulse.publish Den.collection ~name:"book.dens" ~where:(fun ~user_id -> Access.visible (me user_id));
+  Pulse.publish Deal.collection ~name:"book.deals" ~where:(fun ~user_id ->
       let u = me user_id in
       if Access.can u Access.read_all then [] else if Access.can u Access.read then Deal.([%q owner = u]) else Access.nothing);
-  Pulse.publish Staff.collection ~name:"book.staff" ~sort:Staff.([%sort handle asc]) ~where:(fun ~user_id _ ->
+  Pulse.publish Staff.collection ~name:"book.staff" ~sort:Staff.([%sort handle asc]) ~where:(fun ~user_id ->
       if Access.can (me user_id) Access.read then [] else Access.nothing);
-  Pulse.publish Fox.collection ~name:"book.foxes" ~where:(fun ~user_id _ ->
+  Pulse.publish Fox.collection ~name:"book.foxes" ~where:(fun ~user_id ->
       let u = me user_id in
       if Access.can u Access.read_all then [] else if Access.can u Access.read then Fox.([%q owner = u]) else Access.nothing);
-  Pulse.publish Fox.collection ~name:"den.foxes" ~where:(of_den (fun d -> Fox.([%q den = d])));
-  Pulse.publish Entry.collection ~name:"den.timeline" ~sort:Entry.([%sort at desc]) ~limit:(fun _ -> 200)
-    ~where:(of_den (fun d -> Entry.([%q den = d])));
+  Pulse.publish_with Fox.of_den Fox.collection ~where:(of_den (fun den -> Fox.([%q den = den])));
+  Pulse.publish_with Entry.of_den Entry.collection ~sort:Entry.([%sort at desc]) ~limit:(fun _ -> 200)
+    ~where:(of_den (fun den -> Entry.([%q den = den])));
   (* the week's activity across the dens this person reads — the dashboard's bars *)
-  Pulse.publish Entry.collection ~name:"book.activity" ~where:(fun ~user_id _ ->
+  Pulse.publish Entry.collection ~name:"book.activity" ~where:(fun ~user_id ->
       let u = me user_id in
       let since = Pulse.Schedule.now () -. Fur.Time.days 7 in
       if Access.can u Access.read_all then Entry.([%q at > since])

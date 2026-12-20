@@ -10,3 +10,6 @@ type t = {
 [@@deriving collection ~name:"messages"]
 
 let () = [%index room]
+
+(* a room's history, newest first: (room, how many) — "load older" re-subscribes with a bigger number *)
+let in_room = Publication.define "room.messages" ~params:Sift.(a2 string int)

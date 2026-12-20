@@ -22,7 +22,7 @@
 let glyph = function Entry.Note -> "✎" | Created -> "★" | Stage -> "→" | Assign -> "⇄" | Import -> "⇪" | Nudge -> "⏰"
 
 let make ~(den : string) ~(writes : bool) () =
-  let _ = Pulse.subscribe ~name:"den.timeline" ~params:[ Bson.String den ] () in
+  let _ = Pulse.subscribe_with Entry.of_den den in
   let entries = Entry.find ~where:Entry.([%q den = den]) ~sort:Entry.([%sort at desc]) () in
   let draft = signal "" in
   let complaint : string option signal signal = signal (signal None) in

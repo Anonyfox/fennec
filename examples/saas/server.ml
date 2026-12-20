@@ -126,23 +126,21 @@ let app =
 
 (* ── the live board's reads: every one pack-scoped, through the one accessor ───────────────────────── *)
 
-let board_of = function Bson.String b :: _ -> b | _ -> ""
-
 let publications () =
   (* your own packs — the switcher; by membership, straight from accounts *)
-  Pulse.publish Pack.collection ~name:"packs.mine" ~where:(fun ~user_id _ ->
+  Pulse.publish Pack.collection ~name:"packs.mine" ~where:(fun ~user_id ->
       match user_id with
       | None -> [ Filter.none ]
       | Some uid ->
         let ids = List.map (fun (p : Pack.t) -> p.id) (Packs.of_user uid) in
         Pack.([%q List.mem id ids]));
-  Scoped.publish ~name:"pack.mates" Mate.collection (fun ~pack _ -> Mate.([%q pack = pack]));
-  Scoped.publish ~name:"pack.boards" Board.collection (fun ~pack _ -> Board.([%q pack = pack]));
-  Scoped.publish ~name:"board.columns" Column.collection (fun ~pack rest -> let b = board_of rest in Column.([%q pack = pack && board = b]));
-  Scoped.publish ~name:"board.cards" Card.collection (fun ~pack rest -> let b = board_of rest in Card.([%q pack = pack && board = b]));
-  Scoped.publish ~name:"board.activity" Activity.collection ~sort:Activity.([%sort at desc]) ~limit:(fun _ -> 30)
-    (fun ~pack rest -> let b = board_of rest in Activity.([%q pack = pack && board = b]));
-  Scoped.publish ~name:"board.presence" Presence.collection (fun ~pack rest -> let b = board_of rest in Presence.([%q pack = pack && board = b]))
+  Scoped.publish Mate.of_pack ~pack:Fun.id Mate.collection (fun pack -> Mate.([%q pack = pack]));
+  Scoped.publish Board.of_pack ~pack:Fun.id Board.collection (fun pack -> Board.([%q pack = pack]));
+  Scoped.publish Column.of_board ~pack:fst Column.collection (fun (pack, board) -> Column.([%q pack = pack && board = board]));
+  Scoped.publish Card.of_board ~pack:fst Card.collection (fun (pack, board) -> Card.([%q pack = pack && board = board]));
+  Scoped.publish Activity.of_board ~pack:fst Activity.collection ~sort:Activity.([%sort at desc]) ~limit:(fun _ -> 30)
+    (fun (pack, board) -> Activity.([%q pack = pack && board = board]));
+  Scoped.publish Presence.of_board ~pack:fst Presence.collection (fun (pack, board) -> Presence.([%q pack = pack && board = board]))
 
 (* runs once at boot: link every workflow (the feed's reactions, the Monday cron), the publications, the
    presence sweep — and, in development only, the demo packs (seed/demo.ml) *)

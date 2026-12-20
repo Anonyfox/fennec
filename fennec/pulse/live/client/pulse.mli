@@ -18,8 +18,17 @@ val connect : ?path:string -> ?persist:string -> ?chrome:bool -> unit -> unit
 
 (** Subscribe to a server publication: its live data streams into the local cache (read it with the
     model's [find]) for the calling component's lifetime — auto-stops on cleanup; returns the [ready]
-    signal. Meteor's [Meteor.subscribe]. (For an explicit stoppable handle, {!Ddp_client.subscribe}.) *)
-val subscribe : name:string -> ?params:Bson.t list -> unit -> bool Fur.signal
+    signal. Meteor's [Meteor.subscribe]. [~name] names the publication (by default a collection's own
+    name). For one that takes params, {!subscribe_with}. (For an explicit stoppable handle,
+    {!Ddp_client.subscribe}.) *)
+val subscribe : name:string -> unit -> bool Fur.signal
+
+(** [subscribe_with p params] — subscribe to a publication that takes params, through its shared
+    {!Publication.t}: [Pulse.subscribe_with Message.in_room (room, 50)]. The params are typed by the
+    publication's own codec, so a name or param drift is a compile error. Like every subscription it
+    lives as long as the component: to change the params, remount it — key it by them
+    ([<Feed key=(string_of_int n) limit=(n) />], "load older"). Otherwise exactly {!subscribe}. *)
+val subscribe_with : 'p Publication.t -> 'p -> bool Fur.signal
 
 (** Call a method from the client (Meteor's [Meteor.call]), typed by its {!Method.t} contract —
     optimistic if it declares a stub.

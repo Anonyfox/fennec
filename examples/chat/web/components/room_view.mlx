@@ -17,13 +17,12 @@
 let make ~(room : string) ~(me : string) () =
   let limit = signal 50 in
   let draft = signal "" in
-  let _here_ready = Pulse.subscribe ~name:"room.presence" ~params:[ Bson.String room ] () in
-  let r = room in
-  let here = Presence.(find ~where:[%q room = r] ~sort:[%sort user asc] ()) in
+  let _here_ready = Pulse.subscribe_with Presence.in_room room in
+  let here = Presence.(find ~where:[%q room = room] ~sort:[%sort user asc] ()) in
   let status = Pulse.status () in
   let beat typing = ignore (Pulse.call Heartbeat.heartbeat (room, typing)) in
   (* the open room is read: whenever its [last_at] moves past what this view last marked, stamp it *)
-  let this_room = Room.(find ~where:[%q name = r] ()) in
+  let this_room = Room.(find ~where:[%q name = room] ()) in
   let marked = ref 0. in
   let () =
     on_cleanup

@@ -48,9 +48,10 @@ let tasks =
     { query = "write a browser test"; card = "plan"; uses_include = [ "let%browser" ]; evidence_include = [ "test/browser" ] };
     { query = "run the browser tests"; card = "plan"; uses_include = [ "fennec test" ]; evidence_include = [ "cli/fennec.ml" ] };
     { query = "choose Pulse live data vs local Fur state"; card = "compare";
-      (* both sides proven by an example APP, not framework internals: a component for local state, a
-         server's publication for live data *)
-      uses_include = [ "Fur"; "Pulse" ]; evidence_include = [ "examples/site/web/components"; "/server.ml" ] };
+      (* both sides proven by an example APP's components, not framework internals: the counter's local
+         signal, the task list's live subscription — the two a component chooses between *)
+      uses_include = [ "Fur"; "Pulse" ];
+      evidence_include = [ "examples/site/web/components/counter.mlx"; "examples/site/web/components/task_list.mlx" ] };
   ]
 
 let card_name = function

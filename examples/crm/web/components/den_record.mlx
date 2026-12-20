@@ -29,7 +29,7 @@
 let make ~(den : string) () =
   let _ = Pulse.subscribe ~name:"book.dens" () in
   let _ = Pulse.subscribe ~name:"book.deals" () in
-  let _ = Pulse.subscribe ~name:"den.foxes" ~params:[ Bson.String den ] () in
+  let _ = Pulse.subscribe_with Fox.of_den den in
   let this = Den.find ~where:Den.([%q id = den]) () in
   let deals = Deal.find ~where:Deal.([%q den = den]) ~sort:Deal.([%sort created_at desc]) () in
   let foxes = Fox.find ~where:Fox.([%q den = den]) ~sort:Fox.([%sort name asc]) () in

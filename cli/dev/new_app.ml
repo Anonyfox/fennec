@@ -449,8 +449,9 @@ type t = {
 That derives the codec, typed field handles and the collection (with its validator). Then:
 
 - **write** in a method (`web/methods/`): `Note.create { Note.id = ""; text; at = Unix.gettimeofday () }`
-- **publish** in `server.ml`'s `setup`: `Pulse.publish Note.collection` (add `~where` to filter per
-  user or per subscription params)
+- **publish** in `server.ml`'s `setup`: `Pulse.publish Note.collection` (add `~where:(fun ~user_id -> …)`
+  to filter per user; a publication that takes params is a shared `Publication.define` value, published
+  with `Pulse.publish_with` and subscribed with `Pulse.subscribe_with`)
 - **read live** in a component (the page's socket opens on its own):
   `let ready = Pulse.subscribe ~name:"notes" () in let notes = Note.find ~sort:[%sort at desc] () in`
   and render `!notes` — it updates as the server pushes.

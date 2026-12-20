@@ -18,10 +18,9 @@ module Accounts = Fennec_accounts_client
 
 let make ~(pack : string) () =
   let _mine = Pulse.subscribe ~name:"packs.mine" () in
-  let _mates = Pulse.subscribe ~name:"pack.mates" ~params:[ Bson.String pack ] () in
+  let _mates = Pulse.subscribe_with Mate.of_pack pack in
   let packs = Pack.find ~sort:Pack.([%sort name asc]) () in
-  let p = pack in
-  let mates = Mate.find ~where:Mate.([%q pack = p]) () in
+  let mates = Mate.find ~where:Mate.([%q pack = pack]) () in
   let me = Accounts.current_user_id () in
   let alpha () = Array.exists (fun (m : Mate.t) -> Some m.user = !me && m.role = Alpha) !mates in
   let this () = Array.find_opt (fun (x : Pack.t) -> x.id = pack) !packs in

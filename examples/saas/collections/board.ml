@@ -9,3 +9,6 @@ type t = {
 [@@deriving collection ~name:"boards"]
 
 let () = [%index pack]
+
+(* a pack's boards *)
+let of_pack = Publication.define "pack.boards" ~params:(Sift.a1 Sift.string)

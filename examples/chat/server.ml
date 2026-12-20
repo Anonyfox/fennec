@@ -27,23 +27,19 @@ let main =
   |> Paw.use (Pulse.serve_ddp ())   (* the live socket: publications + methods *)
   |> Paw.app (Fur_ssr.handler ~styles:Yip_styles.css ~head_extra:(Pwa.head_html pwa) ~mounts:[ Den_app.Routes.mount ])
 
-(* the room a subscription is for: its first param *)
-let room_of = function Bson.String r :: _ -> r | _ -> ""
-
 (* runs once at boot, inside the runtime: what clients may subscribe to, the seed rooms, the sweep *)
 let setup () =
   Pulse.publish Room.collection ~sort:Room.([%sort name asc]);
   (* a room's history is a WINDOW — the newest [n] (the subscription's second param); "load older" is
      the same subscription with a bigger n *)
-  Pulse.publish Message.collection ~name:"room.messages"
-    ~where:(fun ~user_id:_ params -> let r = room_of params in Message.([%q room = r]))
+  Pulse.publish_with Message.in_room Message.collection
+    ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))
     ~sort:Message.([%sort at desc, id desc])
-    ~limit:(function [ _; Bson.Int n ] -> max 1 (min n 500) | _ -> 50);
+    ~limit:(fun (_, n) -> max 1 (min n 500));
   (* each fox gets only their OWN read stamps (none when signed out) *)
   Pulse.publish Read.collection
-    ~where:(fun ~user_id _ -> let u = Option.value user_id ~default:"-" in Read.([%q user = u]));
-  Pulse.publish Presence.collection ~name:"room.presence"
-    ~where:(fun ~user_id:_ params -> let r = room_of params in Presence.([%q room = r]));
+    ~where:(fun ~user_id -> let u = Option.value user_id ~default:"-" in Read.([%q user = u]));
+  Pulse.publish_with Presence.in_room Presence.collection ~where:(fun ~user_id:_ room -> Presence.([%q room = room]));
   if Pulse.all Room.collection = [] then
     List.iter
       (fun name -> ignore (Pulse.create Room.collection { Room.id = ""; name; created_at = Unix.gettimeofday (); last_at = 0. }))

@@ -112,7 +112,7 @@ let setup () =
      anonymous, so neither its HTML nor its socket is ever the author's. The drafts-never-leak boundary,
      enforced by identity. *)
   Pulse.publish Article.collection
-    ~where:(fun ~user_id _params ->
+    ~where:(fun ~user_id ->
       match user_id with Some _ -> [] | None -> Article.([%q draft = false]));
   (* the demo author (idempotent — a duplicate on re-run is ignored). A real app never ships a fixed one. *)
   ignore

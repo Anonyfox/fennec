@@ -12,5 +12,8 @@ type t = {
 
 let () = [%index room]
 
+(* who is in this room *)
+let in_room = Publication.define "room.presence" ~params:(Sift.a1 Sift.string)
+
 (* how long a row counts as present without a heartbeat (the client beats every 15 s) *)
 let ttl = 40.

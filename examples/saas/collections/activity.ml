@@ -14,3 +14,6 @@ type t = {
 [@@deriving collection ~name:"activity"]
 
 let () = [%index board; pack]
+
+(* one board of a pack — (pack, board): its recent activity *)
+let of_board = Publication.define "board.activity" ~params:Sift.(a2 string string)

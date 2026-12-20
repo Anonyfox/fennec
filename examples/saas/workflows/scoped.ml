@@ -32,12 +32,12 @@ let require ~uid pack permission : Mate.role =
   | None -> Fennec.not_found ()
   | Some r -> if can ~uid pack permission then r else Fennec.forbidden (denial permission)
 
-(* publish a pack-scoped collection: [where ~pack rest] narrows it (rest = the subscription's other
-   params) and is only ever called for a pack the caller belongs to *)
-let publish ?sort ?limit ~name def (where : pack:string -> Bson.t list -> Filter.t list) =
-  Pulse.publish def ~name ?sort ?limit ~where:(fun ~user_id params ->
-      match (user_id, params) with
-      | Some uid, Bson.String pack :: rest when membership ~uid pack <> None -> where ~pack rest
+(* publish a pack-scoped collection: [~pack] reads the pack out of the subscription's params, and
+   [where params] — which narrows it — is only ever called for a pack the caller belongs to *)
+let publish ?sort ?limit (pub : 'p Publication.t) ~(pack : 'p -> string) def (where : 'p -> Filter.t list) =
+  Pulse.publish_with pub def ?sort ?limit ~where:(fun ~user_id params ->
+      match user_id with
+      | Some uid when membership ~uid (pack params) <> None -> where params
       | _ -> [ Filter.none ])
 
 (* /p/<pack>/… — the pack in the URL becomes the request's org context, or it doesn't exist for you *)

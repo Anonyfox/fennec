@@ -17,7 +17,7 @@ fennec test browser        # THE proof: two isolated browsers, two foxes, one li
 | concern | file |
 | --- | --- |
 | the data — four collections, one record each | `collections/room.ml`, `message.ml`, `presence.ml` (ephemeral, `ttl`), `read.ml` (last-read per user × room) |
-| publications, seed, the presence sweep | `server.ml` `setup` — `room.messages` is **windowed** (`~sort` + `~limit` from the subscription's params: "older messages" widens it) |
+| publications, seed, the presence sweep | `server.ml` `setup` — `room.messages` is **windowed** and **typed**: `Message.in_room` (`collections/message.ml`) declares its params once, `Pulse.publish_with` takes `(room, n)` for `~where`/`~limit`, the feed subscribes with `Pulse.subscribe_with Message.in_room (room, n)` — "older messages" re-keys the feed with a bigger n |
 | writes, each optimistic | `web/methods/` — `send_message` (length-checked, rate-limited per user), `create_room`, `heartbeat`, `mark_read` |
 | who is calling (server-only) | `web/methods/who.ml` — the caller's handle from `Accounts.current ()`, and the send throttle |
 | the one live SPA | `web/components/chat.mlx` (one socket; signed out → `join.mlx`, signed in → `room_list.mlx` + `room_view.mlx`) |
