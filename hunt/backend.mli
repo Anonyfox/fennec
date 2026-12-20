@@ -65,6 +65,7 @@ module Diag : sig
     | Value_mismatch of string option (** element found; its actual [value] ([None] = absent) *)
     | Checked_mismatch of bool        (** element found; its actual [checked] property *)
     | Attr_absent                     (** element found; the attribute is null *)
+    | No_option of string * string list (** a [<select>] has no option with this value or label; its options *)
     | Attr_mismatch of string         (** element found; the attribute's (wrong) value *)
     | Url_mismatch of string          (** the actual url *)
     | Js_false                        (** a boolean JS predicate stayed false *)
@@ -118,7 +119,9 @@ module type S = sig
       [wait]) has already succeeded before these are called. *)
 
   val click : t -> selector:string -> unit
-  val fill : t -> selector:string -> value:string -> unit
+  (** Set a field's value; on a [<select>], pick the option whose value — or else visible label — is
+      [value], and [Error] ({!Diag.No_option}) when there is none. *)
+  val fill : t -> selector:string -> value:string -> (unit, Diag.t) result
   val press : t -> selector:string -> key:string -> unit
 
   (** Put one file ([filename], [content_type], the bytes [data]) into the [<input type=file>] at

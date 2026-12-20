@@ -380,6 +380,7 @@ let test_format () =
       ("Value None", Some (Cond.Value (".x", "bread")), mkdiag (Diag.Value_mismatch None), "no value property");
       ("Attr_absent", Some (Cond.Attr (".x", "href", "/a")), mkdiag Diag.Attr_absent, "no [href]");
       ("Attr_mismatch", Some (Cond.Attr (".x", "href", "/a")), mkdiag (Diag.Attr_mismatch "/b"), "/b");
+      ("No_option", None, mkdiag (Diag.No_option ("kit", [ "Hand over to…"; "rumi (value u1)" ])), "no option \"kit\"");
       ("Js_false", Some (Cond.Js "x===1"), mkdiag ~selector:None Diag.Js_false, "x===1");
       ("Js_threw", Some (Cond.Js "x.y"), mkdiag ~selector:None (Diag.Js_threw "TypeError: x is undefined"), "TypeError");
       ("Nav_error", None, mkdiag ~selector:None (Diag.Nav_error "net::ERR_CONNECTION_REFUSED"), "net::ERR_CONNECTION_REFUSED");

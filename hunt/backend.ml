@@ -55,6 +55,7 @@ module Diag = struct
     | Value_mismatch of string option(* element found; actual value (None = property absent) *)
     | Checked_mismatch of bool       (* element found; actual checked property (≠ expected) *)
     | Attr_absent                    (* element found; the attribute is null *)
+    | No_option of string * string list (* a <select> has no option with this value or label; its options *)
     | Attr_mismatch of string        (* element found; attribute present with this (wrong) value *)
     | Url_mismatch of string         (* the actual url (≠ expected substring) *)
     | Js_false                       (* a boolean JS predicate stayed false *)
@@ -94,7 +95,7 @@ module type S = sig
 
   (* actions — the DSL guarantees the precondition (Actionable/Present) via [wait] first *)
   val click : t -> selector:string -> unit
-  val fill : t -> selector:string -> value:string -> unit
+  val fill : t -> selector:string -> value:string -> (unit, Diag.t) result
   val press : t -> selector:string -> key:string -> unit
 
   (* put one file into an <input type=file> (as if the user picked it), then fire input + change *)

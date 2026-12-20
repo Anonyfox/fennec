@@ -81,7 +81,8 @@ module Make (B : Backend.S) : sig
 
   val click : string -> page -> page
 
-  (** [fill selector value] *)
+  (** [fill selector value] — type [value] into a field; on a [<select>], pick the option whose value — or
+      else visible label, as a person picks — is [value]. No such option fails the step, listing them. *)
   val fill : string -> string -> page -> page
 
   (** [press selector key] — focus the element and press [key] as a person would, through the

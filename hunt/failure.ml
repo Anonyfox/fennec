@@ -160,6 +160,10 @@ let render_what b ~c (cond : Cond.t option) (d : Diag.t) =
    | Diag.Attr_absent ->
      let name, want = match cond with Some (Cond.Attr (_, n, v)) -> (n, v) | _ -> ("?", "?") in
      line b (Printf.sprintf "      %s exists, but has no [%s] attribute (expected %s)" sel name (q want)); outer ()
+   | Diag.No_option (want, options) ->
+     line b (Printf.sprintf "      %s has no option %s — by value or by label" sel (q want));
+     line b (Printf.sprintf "      its options:  %s" (String.concat " · " options));
+     outer ()
    | Diag.Attr_mismatch actual ->
      let name, want = match cond with Some (Cond.Attr (_, n, v)) -> (n, v) | _ -> ("?", "?") in
      line b (Printf.sprintf "      %s exists, but its [%s] attribute is wrong" sel name);
@@ -222,6 +226,8 @@ let render_hint b ~c (d : Diag.t) =
     say [ "The input's value differs. The fill may not have applied, or a mask/formatter"; "transformed it. The match is exact." ]
   | Diag.Checked_mismatch _ ->
     say [ "The checkbox/radio's checked PROPERTY (its live state, not the HTML attribute) is not what was"; "expected — a click may not have toggled it, or a re-render reset it." ]
+  | Diag.No_option _ ->
+    say [ "Pick an option by its value or by the label a person reads; the options are listed above." ]
   | Diag.Attr_absent | Diag.Attr_mismatch _ ->
     say [ "The attribute is missing or has a different value than expected." ]
   | Diag.Url_mismatch _ ->

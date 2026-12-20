@@ -98,7 +98,8 @@ let click w ~selector = w.clicked <- selector :: w.clicked; w.on_action w
 let fill w ~selector ~value =
   w.filled <- (selector, value) :: w.filled;
   w.values <- (selector, value) :: List.remove_assoc selector w.values;
-  w.on_action w
+  w.on_action w;
+  Ok ()
 let press w ~selector ~key = w.pressed <- (selector, key) :: w.pressed; w.on_action w
 let upload w ~selector ~filename ~content_type ~data =
   w.uploaded <- (selector, filename, content_type, data) :: w.uploaded;

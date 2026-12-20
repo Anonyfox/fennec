@@ -186,9 +186,21 @@ let screenshot t =
 (* ---- actions (one-shot; the DSL has already waited for the precondition; pinned eval) ---- *)
 let act t expr = try ignore (eval_json t expr) with _ -> ()
 let click t ~selector = act t (on_first selector "(e&&(e.scrollIntoView({behavior:'instant',block:'center'}),e.click(),true))")
+(* a select is picked by what a person sees: the option whose value, or else whose label, is [value] — and
+   none such is a failure naming the options, never a silent empty pick *)
 let fill t ~selector ~value =
-  act t (on_first selector
-    (Printf.sprintf "(e&&(e.focus(),e.value=%s,e.dispatchEvent(new Event('input',{bubbles:true})),e.dispatchEvent(new Event('change',{bubbles:true})),true))" (lit value)))
+  let js =
+    on_first selector
+      (Printf.sprintf
+         "(e&&(function(){var v=%s;if(e.tagName==='SELECT'){var o=Array.prototype.slice.call(e.options),l=function(x){return x.textContent.trim()},m=o.filter(function(x){return x.value===v})[0]||o.filter(function(x){return l(x)===v})[0];if(!m)return{options:o.map(function(x){return l(x)===x.value?l(x):l(x)+' (value '+x.value+')'})};e.focus();e.value=m.value}else{e.focus();e.value=v}e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));return true})())"
+         (lit value))
+  in
+  match (try eval_json t js with _ -> `Bool true) with
+  | `Assoc _ as r -> (
+    match Cdp.field "options" r with
+    | Some (`List os) -> Error (Diag.make ~selector:(Some selector) (Diag.No_option (value, List.filter_map opt os)))
+    | _ -> Ok ())
+  | _ -> Ok ()
 (* a file the page could have picked itself: the bytes cross as base64 into a File, a DataTransfer carries it
    into [input.files] (the one writable path to that list), then the same events a real pick fires *)
 let upload t ~selector ~filename ~content_type ~data =

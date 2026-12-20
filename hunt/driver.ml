@@ -102,7 +102,7 @@ module Make (B : Backend.S) = struct
     let s = scoped p sel in
     record p ~cond:(Cond.Actionable s) ~label:(Printf.sprintf "fill %s %s" (q s) (q (trunc 40 v))) (fun () ->
         match B.wait p.backend (Cond.Actionable s) ~timeout:p.timeout with
-        | Ok () -> B.fill p.backend ~selector:s ~value:v; Ok ()
+        | Ok () -> B.fill p.backend ~selector:s ~value:v
         | Error _ as e -> e)
   let press sel key p =
     let s = scoped p sel in
