@@ -56,3 +56,53 @@ let%test "round-trips a large mixed blob (covers multi-chunk output)" =
   for i = 0 to 7999 do Buffer.add_string b (Printf.sprintf "api:Mod%d.fn -> sig (%c)\n" i (Char.chr (33 + (i mod 90)))) done;
   roundtrips (Buffer.contents b)
 let%test "a repetitive blob actually shrinks" = String.length (compress (String.make 50000 'x')) < 5000
+
+(* The whole index as one blob: the snapshot and the long texts' pre-tokenized words ([bags], keyed by
+   the very strings the snapshot holds, so marshaling them together stores each text once), deflated. *)
+let pack (snapshot : Discover_model.snapshot) (bags : (string * string) array) : string =
+  compress (Marshal.to_string (snapshot, bags) [])
+
+(* The inverse, once per process: inflate, unmarshal, and seed {!Normalize} with the words so a query
+   never re-tokenizes the index. *)
+let unpack (blob : string) : Discover_model.snapshot =
+  let snapshot, bags = (Marshal.from_string (decompress blob) 0 : Discover_model.snapshot * (string * string) array) in
+  Normalize.preload bags;
+  snapshot
+
+(* Where a DEV build's index lives. A release binary embeds the blob (one self-contained file); a dev
+   build reads it from beside the binary instead, so the `fennec` every app rule runs (mlx-pp,
+   route-gen, build) never relinks when the index changes — an edit to an example or to the framework
+   regenerated and re-embedded it before (~45 s per edit) and re-ran every app's preprocessing with the
+   new binary. Looked for: $FENNEC_DISCOVER_SNAPSHOT; the install's share dir (opam, and dune's
+   _build/install); the build tree beside cli/fennec.exe; the current directory (the inline tests). *)
+let candidates ~exe ~cwd ~env =
+  let dir = Filename.dirname exe in
+  Option.to_list env
+  @ [
+      Filename.concat dir "../share/fennec-cli/discover.snapshot";
+      Filename.concat dir "discovercmd/discover.snapshot";
+      Filename.concat cwd "discover.snapshot";
+    ]
+
+let load_installed () : Discover_model.snapshot =
+  let paths =
+    candidates ~exe:Sys.executable_name ~cwd:(Sys.getcwd ()) ~env:(Sys.getenv_opt "FENNEC_DISCOVER_SNAPSHOT")
+  in
+  match List.find_opt Sys.file_exists paths with
+  | Some path -> unpack (In_channel.with_open_bin path In_channel.input_all)
+  | None ->
+    failwith
+      ("fennec discover: this is a dev build and its index isn't built yet — run `dune build \
+        cli/discovercmd/discover.snapshot` (looked in: " ^ String.concat ", " paths ^ ")")
+
+let%test "a blob round-trips the snapshot and its words" =
+  let s =
+    { Discover_model.schema_version = 1; generated_at = "now"; packages = []; public_items = []; api_index = [];
+      evidence = []; evidence_index = []; api_evidence_index = [] }
+  in
+  unpack (pack s [| ("some long text here", "some long text here") |]) = s
+
+let%test "the dev index is looked for beside the binary, in the install, and where the tests run" =
+  candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:None
+  = [ "/p/bin/../share/fennec-cli/discover.snapshot"; "/p/bin/discovercmd/discover.snapshot"; "/w/discover.snapshot" ]
+  && List.hd (candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:(Some "/x.snapshot")) = "/x.snapshot"

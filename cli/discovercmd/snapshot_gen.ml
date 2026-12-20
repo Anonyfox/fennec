@@ -909,18 +909,8 @@ let build ~root =
 
 let ocaml_string_literal s = Printf.sprintf "%S" s
 
-let emit_ocaml ?(bags = [||]) snapshot =
-  (* Deflate the marshaled blob before embedding it — the API index is ~37 MB raw but a fraction of
-     that compressed, so this keeps the CLI binary ~26 MB smaller. The loader inflates once at startup
-     (~60 ms, measured) — see {!Snapshot_codec}. The long texts' words ([bags], keyed by the very strings
-     the snapshot holds, so marshaling them together stores each text once) ride along and seed
-     {!Normalize} — a query never re-tokenizes the index. *)
-  let payload = Marshal.to_string ((snapshot : Discover_model.snapshot), (bags : (string * string) array)) [] in
-  let compressed = Snapshot_codec.compress payload in
-  Printf.printf
-    "let snapshot () =\n\
-    \  let (s, bags) = (Marshal.from_string (Fennec_discover_core.Snapshot_codec.decompress %s) 0 : \
-     Fennec_discover_core.Discover_model.snapshot * (string * string) array) in\n\
-    \  Fennec_discover_core.Normalize.preload bags;\n\
-    \  s\n"
-    (ocaml_string_literal compressed)
+(* The release build's [snapshot_data.ml]: the blob (see {!Snapshot_codec.pack}) embedded as a literal, so
+   the shipped binary is one self-contained file. The loader inflates once at startup (~60 ms, measured).
+   A dev build links a loader that reads the same blob from disk instead ({!Snapshot_codec.load_installed}). *)
+let emit_embedded blob =
+  Printf.printf "let snapshot () = Fennec_discover_core.Snapshot_codec.unpack %s\n" (ocaml_string_literal blob)

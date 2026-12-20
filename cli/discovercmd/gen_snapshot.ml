@@ -2,6 +2,8 @@ let () =
   match Array.to_list Sys.argv with
   | _ :: "--examples-digest" :: rest ->
     print_string (Fennec_discover_core.Snapshot_gen.examples_digest ~root:(match rest with r :: _ -> r | [] -> "."))
+  | _ :: "--embed" :: blob :: _ ->
+    Fennec_discover_core.Snapshot_gen.emit_embedded (In_channel.with_open_bin blob In_channel.input_all)
   | args ->
   let root = match args with _ :: root :: _ -> root | _ -> "." in
   match Fennec_discover_core.Snapshot_gen.build ~root with
@@ -22,7 +24,8 @@ let () =
       (fun (i : Discover_model.public_item) ->
         Option.iter add i.doc; add (Retrieve.own_doc i); add i.path; Option.iter add i.signature)
       snapshot.public_items;
-    Snapshot_gen.emit_ocaml ~bags:(Array.of_list (List.rev !bags)) snapshot
+    set_binary_mode_out stdout true;
+    print_string (Snapshot_codec.pack snapshot (Array.of_list (List.rev !bags)))
   | exception Fennec_discover_core.Snapshot_gen.Undocumented_syntax missing ->
     prerr_endline
       "fennec discover: these ppx names are accepted but not documented. Give each a doc comment that leads\n\
