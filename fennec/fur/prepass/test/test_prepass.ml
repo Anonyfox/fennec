@@ -286,6 +286,8 @@ let () =
   id ~name:"not-equal after a paren-close" "let f a b = (g a) <> b";
   id ~name:"not-equal with a string operand" ("let f a = a <> " ^ q ^ "x" ^ q);
   id ~name:"not-equal inside an if-condition" "let f a b = if a <> b then 1 else 2";
+  id ~name:"not-equal as an operator section" ("let f l = List.filter (( <> ) " ^ q ^ q ^ ") l");
+  id ~name:"not-equal section, no spaces" "let ne = (<>)";
   id ~name:"left-arrow (mutable field set)" "let () = r.x <- 5";
   id ~name:"less-equal / shift-ish operators" "let f a b = a <= b || a lsl b > 0";
   (* fragments: `<>…</>` rewrites to the reserved element `<__frag>…</__frag>` (which the fur ppx lowers

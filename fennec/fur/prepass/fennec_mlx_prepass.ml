@@ -391,8 +391,13 @@ let emit_attr_name st name =
    `->` (which ends in `>`), at the very start, or after a value keyword (then/else/in/do/begin). This can
    never mis-read the operator — the operator never follows a value-position token — and the keyword forms
    (which end in an identchar) are caught by the trailing-word check. In CHILD position (scan_children) a
-   `<>` is unambiguously a fragment and does not consult this. *)
+   `<>` is unambiguously a fragment and does not consult this. One look AHEAD settles the operator SECTION
+   [( <> )] (as in [List.filter (( <> ) "")]): a fragment can never be followed by `)` (it must hold
+   children or close with `</>`), so a `<>` whose next significant char is `)` is the operator. *)
 let frag_is_value st =
+  let rec next_sig j = if j < st.len && is_ws st.src.[j] then next_sig (j + 1) else j in
+  let after = next_sig (st.i + 2) in
+  if after < st.len && st.src.[after] = ')' then false else
   let b = st.buf in
   let rec last_sig i = if i < 0 then -1 else if is_ws (Buffer.nth b i) then last_sig (i - 1) else i in
   let e = last_sig (Buffer.length b - 1) in
