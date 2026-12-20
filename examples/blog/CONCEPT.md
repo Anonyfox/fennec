@@ -35,11 +35,16 @@ flavors; every template gallery has a Blog + Documentation category —
 Axes: SSR rendering (public) + a lightly-interactive admin · **content collections** in the embedded
 DB · **accounts for authors only** (public side is anonymous) · forms for authoring · async = none.
 
-- Two endpoints: `web` (public) and `admin` (author-only, `Accounts` login + `require_user`).
+- Two endpoints: `web` (public) and `admin` (author-only: the `Accounts` session login, the desk
+  pages behind `Accounts.gate`).
 - An `articles` collection defined by one Sift codec — the same shape drives validation, the
-  editor's form, and the `$jsonSchema` the database enforces.
-- Public pages query with typed filters (`published = true`, tag membership) and render fully
-  server-side; the ONLY public JS is none at all (reading needs no bundle).
+  editor's methods, and the `$jsonSchema` the database enforces.
+- Public pages query with typed filters (`[%q draft = false]`, tag membership) and render fully
+  server-side; the press is a **static** app (`let static = true`), so the ONLY public JS is none at
+  all (reading needs no bundle).
+- The desk is a live SPA writing through authorized methods (`save_article` / `set_draft` /
+  `delete_article`, each with a `let%authorize` guard on the ambient caller); the authorized
+  publication sends drafts to the signed-in author's socket only.
 - The markdown pipeline runs server-side at render (or pre-rendered at save — an implementation
   decision to document either way); the editor preview reuses the same renderer.
 - Seed content ships via the dev seed path (durable dev DB, seed-if-empty), so `fennec dev` opens a
@@ -49,16 +54,20 @@ Target layout:
 
 ```
 examples/blog/
-  server.ml            # two endpoints: web + admin
+  server.ml            # two endpoints: web + admin, the RSS feed, the articles publication
+  collections/         # article.ml (the Sift codec + collection), draft.ml (what the editor sends)
+  markdown/            # the small server-side renderer (escape-by-default)
   web/
-    apps/main/         # public shell
-    apps/admin/        # authoring shell (own css, own bundle)
-    components/        # article_card.mlx, tag_list.mlx, pagination.mlx, editor.mlx …
-    handlers/          # admin/article_form.mlx (view + load + submit)
-    store/             # articles.ml (the Sift codec + collection def)
-  seed/                # the starter articles (markdown + front-matter or .ml data)
+    apps/press/        # the public magazine — static: /, /page/:n, /post/:slug, /tag/:tag, /authors/:handle
+    apps/desk/         # the authoring SPA (own css, own bundle): list, /new, /edit/:slug, /login
+    components/        # article_card.mlx, article_full.mlx, feed.mlx, pagination.mlx, editor.mlx, md_preview.mlx …
+    documents/         # the press shell + the desk shell
+    methods/           # save_article / set_draft / delete_article (+ authoring.ml, server-only)
+    store/             # dates.ml, writers.ml — shared helpers
+  seed/                # the starter articles (.ml data)
   test/
-    http/              # routes, pagination edges, feed validity, draft invisibility
+    core/              # the write methods end to end: an authed call writes, an anonymous one is denied
+    http/              # routes, pagination edges, feed validity, draft invisibility, zero public JS
     browser/           # editor preview updates; publish flow
 ```
 

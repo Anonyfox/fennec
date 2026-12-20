@@ -43,9 +43,9 @@ transaction, no payments needed) — the mechanics generalize to every marketpla
 
 ## How it works (the fennec shape)
 
-Axes: SSR public side + lightly-reactive dashboards · CRUD + uploads · **accounts with roles**
-(seeker / employer / moderator via the RBAC policy) · forms + a few live queries · async = the
-fleet's richest cron + email story.
+Axes: **static** SSR on every face (both apps `let static = true` — no bundle, works with
+JavaScript off) · CRUD + uploads · **accounts with roles** (seeker / employer / moderator via the
+RBAC policy) · forms only · async = the fleet's richest cron + email story.
 
 - Three faces on two endpoints: public + seeker views, the employer dashboard, and the moderation
   queue (role-gated routes on the admin endpoint).
@@ -54,8 +54,9 @@ fleet's richest cron + email story.
   functions — the state machine in one place.
 - CV upload via multipart into file storage keyed by application; served back only to the listing's
   employer (authorization on the download route — a deliberate security beat).
-- Applications trigger a notification email to the employer (`[@after apply]`); saved-search
-  alerts run as a daily `[@cron]` digest (new matches since last run).
+- Applications trigger a notification email to the employer (`[@after apply]`), a moderator's
+  decision tells the employer too (`[@after move]`); saved-search alerts run as a daily `[@cron]`
+  digest (new matches since last run), and a nightly `[@cron]` expires stale listings.
 - Search: indexed fields + typed filters composed from the query string; facet counts computed
   server-side.
 
@@ -63,18 +64,21 @@ Target layout:
 
 ```
 examples/marketplace/
-  server.ml
+  server.ml            # two endpoints (web + admin), the form mounts, the CV download, the sitemap
+  collections/         # listing.ml, application.ml, org.ml, saved_search.ml, report.ml
   web/
-    apps/main/         # public + seeker + employer (role-aware nav)
-    apps/admin/        # moderation queue
+    apps/board/        # public + seeker + employer (role-aware nav) — static
+    apps/moderation/   # the moderation queue, on the admin host — static
     components/        # listing_card.mlx, facet_bar.mlx, application_row.mlx, status_chip.mlx …
-    handlers/          # post_listing.mlx, apply.mlx, moderate.mlx (each view + submit)
-    store/             # listings.ml, applications.ml, orgs.ml, saved_searches.ml, reports.ml
-  workflows/           # transitions.ml, expiry.ml ([@cron]), alerts_digest.ml ([@cron])
+    documents/         # default.mlx (the board) + moderation.mlx
+    handlers/          # post_listing / apply / join / org_profile / review (each view + submit)
+  workflows/           # transitions.ml (the state machine), posting, applying, orgs, reports,
+                       # finder.ml (search + facets), expiry.ml ([@cron]), alerts.ml ([@cron] digest),
+                       # access.ml (roles), mails.ml
   test/
+    core/              # the lifecycle end to end on a fixed clock: transitions, expiry + digest crons
     http/              # role matrix (who sees/does what), facets, upload limits, transitions
     browser/           # post → moderate → appears public → apply → employer sees it
-    system/            # the expiry cron: freeze time boundaries via the tick-driven scheduler
 ```
 
 ## Implementation hints

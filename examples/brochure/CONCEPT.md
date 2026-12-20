@@ -42,16 +42,17 @@ it feel *lighter* than reaching for a generator, not heavier.
 Axes: **static** app — SSR-only pages (+1 hydrated island) · **no database** · **no accounts** · forms only ·
 async = one outbox email.
 
-- One `Paw.Endpoint` with the standard middleware trio (`Normalize_path`, `Logger`,
+- One endpoint (`Paw.endpoint`) with the standard middleware trio (`Normalize_path`, `Logger`,
   `Security_headers`) and `Fennec.static` for assets.
 - A **static** app (`let static = true` in `web/apps/sandpaw/main.mlx`): pages are `.mlx` components
   rendered to plain HTML, no app bundle exists (none is built), and the document shell has no `#app`
-  root — just `{Doc.outlet ctx}{Doc.islands ctx}`. The Blend Builder is the one component with
+  root — just `{Doc.outlet ctx}{Doc.scripts ctx}` (static, so the script slot stays empty but for an island). The Blend Builder is the one component with
   client-side signals; it declares itself an island (`let island = Island.plain __FILE__ make`) and `/`
-  embeds it with `{Island.render Blend_builder.island ()}`. So `/` loads ONLY the islands bundle, which
+  embeds it like an element, `<Blend_builder.island />`. So `/` loads ONLY the islands bundle, which
   hydrates just that marker, and every other page — `/roasts`, `/contact`, the 404 — ships zero JS.
-- The contact form is a **handler** (`web/handlers/contact.mlx`: view + typed `submit` via a Sift
-  codec) — the server-rendered form story, no SPA machinery.
+- The contact form is a **handler** (`web/handlers/contact.mlx`: its `type t` model + view + typed
+  `submit`, mounted with one `Paw.form "/contact"` line behind Session + Csrf scoped to `/contact`) —
+  the server-rendered form story, no SPA machinery; it renders in the same Default document.
 - `Mail.send` for the notification; in dev it lands in the captured dev mailbox (`MAIL_URL` unset →
   logged/captured), so the loop is testable with zero SMTP setup.
 
@@ -63,8 +64,8 @@ examples/brochure/
   web/
     apps/sandpaw/      # file-routed pages (index/roasts/rest__) + layout + main config + css manifest
     components/        # hero, roast_grid, blend_builder, site_nav, site_footer, visit_block (.mlx)
-    documents/         # default (app pages) + static (the form) shells; static reuses default's head
-    handlers/          # contact.mlx (view + submit) + contact_form.ml (the form's Sift model, right beside it)
+    documents/         # default.mlx — the one shell, for the pages and the form alike
+    handlers/          # contact.mlx — the form's Sift model (type t), view and submit, in one file
   public/              # favicon.svg, robots.txt, sitemap.xml
   test/
     http/              # pages 200, form happy/sad paths, headers

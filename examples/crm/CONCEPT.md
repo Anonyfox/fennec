@@ -49,8 +49,8 @@ Axes: lightly-reactive SSR (tables live-update, but pages are pages) · CRUD-hea
 accounts + 3 roles · forms + methods + file both ways · async = a stale-deal `[@cron]` nudge.
 
 - One auth-gated endpoint (no public routes beyond login); the roles via the RBAC policy.
-- Collections: `dens`, `foxes`, `deals`, `timeline`, `import_batches` — Sift codecs, indexes on
-  the filter/sort fields (owner, stage, region, updated-at).
+- Collections: `dens`, `foxes`, `deals`, `timeline` (`Entry`), `import_batches`, `staff` — Sift
+  codecs, indexes on the filter/sort fields (owner, stage, region, updated-at).
 - Tables render server-side with URL-carried state (`?sort=&stage=&owner=&page=` — shareable,
   back-button-correct); the reactive layer live-refreshes rows (a colleague's edit appears) —
   demonstrating that SSR-first and realtime aren't opposites.
@@ -64,16 +64,22 @@ Target layout:
 
 ```
 examples/crm/
-  server.ml
+  server.ml            # the endpoint, the export route, the form mounts, the scoped publications
+  collections/         # den.ml, fox.ml, deal.ml, entry.ml (the timeline), import_batch.ml, staff.ml
+                       # (+ region / person / view / mdlite helpers)
   web/
-    apps/main/         # the tool (login-walled)
-    components/        # data_table.mlx, stage_board.mlx, timeline.mlx, import_preview.mlx,
+    apps/book/         # the tool (login-walled SPA): dashboard, dens + a den's record, deals, board, foxes
+    apps/porch/        # the sign-in page (static — no bundle)
+    components/        # data_table.mlx, stage_board.mlx, den_timeline.mlx, filters.mlx,
                        # bulk_bar.mlx, svg_bars.mlx …
-    handlers/          # den_form.mlx, note_form.mlx, import.mlx (upload → preview → confirm)
-    store/             # dens.ml, foxes.ml, deals.ml, timeline.ml, import_batches.ml
-  workflows/           # apply_import.ml, undo_import.ml, stale_nudge.ml ([@cron])
-  seed/                # a believable book of dens + a deliberately-dirty legacy.csv
+    documents/         # ledger.mlx (the tool) + default.mlx (sign-in and the form pages)
+    handlers/          # den_new / den_edit (+ den_fields, den_form), import_upload → import_review
+    methods/           # add_fox / add_deal / move_deal / add_note / reassign (+ guard.ml)
+  workflows/           # book.ml (dens, foxes, deals, notes), sheet.ml (stage / apply / undo import),
+                       # stale.ml ([@cron] nudge), staffing.ml, access.ml (roles), timeline.ml, mails.ml
+  seed/                # a believable book of dens + a deliberately-dirty legacy.csv (in public/)
   test/
+    core/              # the book's rules and workflows, role by role, on a fixed clock
     http/              # role matrix, filter/sort URLs, import dry-run verdicts, export shape
     browser/           # table sort/filter/bulk; import wizard end-to-end; timeline updates live
     system/            # import+undo as a transaction; the stale-deal cron via tick

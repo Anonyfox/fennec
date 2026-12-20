@@ -40,17 +40,19 @@ Ecommerce category — [Vercel](https://vercel.com/templates/)). The defining tr
 
 ## How it works (the fennec shape)
 
-Axes: SSR storefront + islands (cart interactions) · CRUD + transactional writes · optional
-accounts + admin roles · forms (checkout) + a few methods (cart) · async = emails via outbox,
-a low-stock `[@cron]` digest.
+Axes: **static** SSR storefront and back room (both apps `let static = true` — zero JS) · CRUD +
+transactional writes · optional accounts + admin roles · forms only (cart, checkout, the editor) ·
+async = emails via outbox, a low-stock `[@cron]` digest.
 
-- Storefront pages are SSR (SEO), with small islands: the add-to-cart button (optimistic badge
-  bump) and the cart page quantities. Checkout is a **handler** form (typed via Sift) — the
-  post/redirect/get flow, deliberately NOT a SPA.
+- Storefront pages are SSR (SEO) and ship no JavaScript: add-to-cart and the cart's quantities are
+  plain POST forms (`/cart/add`, `/cart/set` → back with a notice), so the shop works with JavaScript
+  off. Checkout is a **handler** form (typed via Sift) — the post/redirect/get flow, deliberately
+  NOT a SPA.
 - The cart lives in the session (id list + quantities), priced server-side on every render —
   never trust a client-side price.
-- **The placement workflow** (`let[@workflow] place_order`): re-validate stock, decrement
-  inventory, create the order, enqueue the confirmation email — commit or roll back as one unit.
+- **The placement workflow** (`let[@workflow] place_order buyer items`): re-validate stock, decrement
+  inventory, create the order — commit or roll back as one unit; the confirmation email is an
+  `[@after place_order]` reaction, owed only once it commits.
   A raised workflow (stock raced away) re-renders checkout with the honest "sold out while you
   shopped" state. This is the transactional-integrity showcase of the whole fleet.
 - Status transitions are small workflows too, each `[@after]`-hooked to its email.
@@ -59,19 +61,21 @@ Target layout:
 
 ```
 examples/shop/
-  server.ml            # web + admin endpoints
+  server.ml            # web + admin endpoints, the cart and back-room POST routes, the form mounts
+  collections/         # product.ml, order.ml (codecs, collections, indexes), money.ml (integer cents)
   web/
-    apps/main/         # storefront shell
-    apps/admin/        # back office
-    components/        # product_card.mlx, cart_badge.mlx, filters.mlx, order_row.mlx …
-    handlers/          # checkout.mlx (view + load + submit), admin/product_form.mlx
-    store/             # products.ml, orders.ml (codecs, collections, indexes)
-  workflows/           # place_order.ml, transitions.ml, low_stock_digest.ml
+    apps/supply/       # the storefront (static): gear, categories, search, cart, orders, account
+    apps/backroom/     # the back office (static): orders, stock, products
+    components/        # product_card.mlx, add_to_pack.mlx, filters.mlx, order_summary.mlx, status_pill.mlx …
+    documents/         # default.mlx (storefront) + back_room.mlx
+    handlers/          # checkout.mlx, signup.mlx, product_editor.mlx (new + edit, one form)
+  workflows/           # placement.ml (place_order), transitions.ml (+ [@after] mails), shelf.ml
+                       # (restock + the [@cron] low-stock digest), pack.ml (the session cart), payments, mails
   seed/                # the catalog + demo images
   test/
-    http/              # catalog, filters, cart math, checkout happy/sad, admin auth
-    browser/           # add-to-cart badge, checkout flow end-to-end
-    system/            # the oversell race: two concurrent checkouts, one wins, stock never < 0
+    core/              # money math; the oversell race: concurrent checkouts, one wins, stock never < 0
+    http/              # catalog, filters, cart math, checkout happy/sad, admin auth, the editor
+    browser/           # add-to-cart, checkout flow end-to-end
 ```
 
 ## Implementation hints

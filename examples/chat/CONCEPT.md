@@ -43,13 +43,17 @@ Axes: **full live SPA** (one hydrated app) · reactive collections · user accou
 methods + subscriptions (no REST) · async = none.
 
 - Collections: `rooms`, `messages` (room, author, body, at), `presence` (ephemeral: user, room,
-  last-seen, typing-until). One Sift codec each.
+  last-seen, typing-until), `reads` (last-read per user and room, for the unread badges). One Sift
+  codec each.
 - Publications: rooms (all), messages per room (windowed: last N + older-on-demand — the
-  pagination-by-subscription pattern), presence per room.
-- Methods: `send_message`, `set_typing`, `create_room` — each with an optimistic client
-  simulation so the UI predicts, the server settles.
-- Presence is heartbeat-based: a client method every ~20s + `typing-until` timestamps; a `[@every]`
-  job sweeps stale rows. Presence rows are the fleet's first deliberately-ephemeral data —
+  pagination-by-subscription pattern, a typed `Message.in_room` publication over `(room, n)`),
+  presence per room, the caller's own reads.
+- Methods: `send_message` (rate-limited, `[@limit 10, 1.]`), `create_room`, `heartbeat`
+  (presence + typing in one), `mark_read` — the writes with an optimistic client simulation so the
+  UI predicts, the server settles.
+- Presence is heartbeat-based: a client method every 15 s (and as keys go down, throttled) +
+  `typing-until` timestamps; a `Pulse.Schedule.every 10.` job registered at boot in `server.ml`
+  sweeps rows older than `Presence.ttl`. Presence rows are the fleet's first deliberately-ephemeral data —
   document why they're a collection anyway (they ride the same reactive pipeline).
 - The client is one Fur app; every list is a live signal over the subscribed subset. No handler
   forms anywhere — this app is methods-only by design (the counterpoint to `brochure/`).
@@ -58,16 +62,17 @@ Target layout:
 
 ```
 examples/chat/
-  server.ml            # endpoint + serve_ddp + accounts
+  server.ml            # endpoint + publications + the presence sweep (Pulse.Schedule.every) + PWA
+  collections/         # room.ml, message.ml, presence.ml, read.ml (+ rooms.ml: shared room helpers)
   web/
-    apps/main/         # the one SPA shell (+ PWA manifest/service-worker wiring)
-    components/        # room_list.mlx, message_stream.mlx, composer.mlx, presence_bar.mlx …
-    store/             # rooms.ml, messages.ml, presence.ml
-  workflows/           # presence_sweep.ml ([@every 30.])
+    apps/den/          # the one SPA (index / layout / main + a rest__ catch-all route)
+    components/        # chat.mlx, room_list.mlx, room_view.mlx, feed.mlx, join.mlx, avatar.mlx …
+    documents/         # default.mlx — the HTML shell
+    methods/           # send_message / create_room / heartbeat / mark_read (+ who.ml, server-only)
   test/
+    core/              # the send path through the real method, the [@limit] flood refusal
     http/              # SSR shell, auth gate
     browser/           # TWO pages: send in one, assert it appears in the other (the real proof)
-    system/            # boot + reconnect behaviour
 ```
 
 ## Implementation hints
@@ -83,7 +88,7 @@ examples/chat/
   dev-only `?slow=1` that sleeps the method so reviewers can SEE the compensation.
 - **Presence pragmatics**: unread = last-read timestamp per (user, room) — a tiny fourth
   collection, updated on room focus; presence dots go stale-grey after a missed heartbeat, swept by
-  the `[@every]` job (both intervals as named constants with the why).
+  the scheduled job (both intervals as named constants with the why).
 - **Security basics still apply**: methods validate room membership… which rooms are open here —
   so validate body length + rate-limit `send_message` per user (`let[@limit 10, 1.] send_message …`);
   escape everything (message bodies are text nodes, never raw).

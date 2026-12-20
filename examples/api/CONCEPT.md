@@ -42,7 +42,7 @@ The defining traits:
 Axes: **no rendering** (JSON only) · CRUD + counters · **API keys, no user accounts** · webhooks
 out · async = webhook delivery via the outbox.
 
-- One endpoint, `Server.json_on_error` as the error funnel (framework 404/405/500 are JSON here),
+- One endpoint, `Paw.Server.json_on_error` as the error funnel (framework 404/405/500 are JSON here),
   `Body_limit`, and `Rate_limit` keyed by API key.
 - A small **api-key paw**: reads `Authorization: Bearer`, constant-time compares against hashed
   keys in the `keys` collection, assigns the key onto the conn; `/t/:slug` and `/healthz` are the
@@ -50,7 +50,9 @@ out · async = webhook delivery via the outbox.
   a root token from the environment) — key management without a UI.
 - Trails + clicks are two collections with Sift codecs; the click write is fire-and-forget fast
   (the redirect must not wait on stats — measure it).
-- Outbound webhooks ride the **effects outbox**: the click handler enqueues, the resident worker
+- The click and the outbound webhooks ride the **effects outbox** as typed effects
+  (`Pulse.Outbox.define "webhook" Delivery.codec (fun ~id d -> …)`, `Pulse.Outbox.send`): the
+  redirect sends the click, the resident worker records it and owes a delivery per hook, and
   delivers with the intent id as the idempotency key and HMAC-signs the body (the same
   `Webhook.verify` counterpart consumers would use — point at it in the docs route).
 
@@ -59,8 +61,9 @@ Target layout (note: no `web/` at all):
 ```
 examples/api/
   server.ml            # endpoint, paws, routes — the whole surface
-  store/               # trails.ml, keys.ml, clicks.ml (codecs + collections)
-  webhooks.ml          # signing + the outbox handler registration
+  store/               # trail.ml, api_key.ml, click.ml, hook.ml (codecs + collections), the
+                       # request shapes (trail_new / key_new / hook_new), entropy + stamp helpers
+  webhooks.ml          # the typed delivery effect: signing + POST
   test/
     http/              # THE spec: every endpoint, every error shape, auth matrix, webhook flow
     system/            # boot + healthz + a real end-to-end shorten→redirect→stats round-trip
@@ -81,7 +84,8 @@ examples/api/
 - **The redirect hot path**: one indexed point-read + an enqueued count — verify with a quick
   micro-measure that stats add no visible latency; it's this app's covenant moment.
 - **Self-description**: `/v1` returns the route list with method, path, auth, and a one-liner —
-  cheap, and it makes the API explorable from `curl` alone (agents love this).
+  derived from the routes themselves (each route's `?doc`, read back through `Paw.describe`), so it
+  can't drift from what's mounted; explorable from `curl` alone (agents love this).
 - **Rate limits**: per-key token bucket on writes; the unauthenticated redirect gets a generous
   per-IP limit; both covered by http tests asserting the 429 + headers.
 - **Testing**: the http cut IS the deliverable — auth matrix (no key / bad key / revoked key),

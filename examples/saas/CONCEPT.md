@@ -48,15 +48,17 @@ The defining traits:
 Axes: all of them — SSR marketing + live SPA tool · multi-tenant reactive data · **accounts +
 orgs + RBAC** · methods (tool) + forms (settings/onboarding) · workflows + cron + outbox email.
 
-- Two endpoints: marketing (public SSR) and the app (auth-gated SPA). The accounts org feature
+- Two endpoints: `web` (the public site + sign-in door, both static SSR, and the settings/onboarding
+  forms) and `app` (the auth-gated SPA tool, on its own host). The accounts org feature
   carries packs/membership/invites; the RBAC policy declares the three roles once, guards read
   `can`/`require_role` everywhere.
-- **Tenancy rule #1**: every query filters by the active org, enforced in ONE place — a scoped
-  collection accessor the components must go through, so "forgot the org filter" is structurally
+- **Tenancy rule #1**: every query filters by the active pack, enforced in ONE place —
+  `workflows/scoped.ml`, the accessor every publication, workflow and page guard goes through, so "forgot the org filter" is structurally
   hard. This module is the app's most important 30 lines.
-- Boards/columns/cards/activity are Sift-coded collections published per-org (subscription
-  parameterized by the active pack); moves are methods with optimistic simulation (the `chat/`
-  muscles, now with structure).
+- Boards/columns/cards/activity are Sift-coded collections published per-pack through typed
+  publications (`Board.of_pack`, `Card.of_board` … via `Scoped.publish`, which publishes nothing to a
+  non-member); moves are methods with optimistic simulation (the `chat/` muscles, now with structure).
+  The activity feed is `[@after]` reactions on the card/board workflows, not part of the changes.
 - Entitlements: one `plan.ml` module — `can_add_board`, `can_invite` — consulted by methods AND
   rendered into the UI (disabled + upgrade hint), so limits are one source of truth.
 - Invites: token + email via outbox, accept route joins the org (existing account) or lands on
@@ -66,16 +68,22 @@ Target layout:
 
 ```
 examples/saas/
-  server.ml            # marketing + app endpoints, accounts config (orgs on, RBAC policy)
+  server.ml            # web + app endpoints, accounts config (orgs on, RBAC policy), the publications
+  collections/         # pack, mate, board, column, card, activity, presence, prefs (+ rank, names)
+                       # and plan.ml — entitlements, one source of truth
   web/
-    apps/marketing/    # pricing/pitch (SSR)
-    apps/main/         # the tool (SPA)
-    components/        # board.mlx, column.mlx, card.mlx, member_table.mlx, digest_preview.mlx …
-    handlers/          # onboarding.mlx, settings/*.mlx, invite_accept.mlx
-    store/             # boards.ml, cards.ml, activity.ml + scoped.ml (THE tenancy accessor)
-    plan.ml            # entitlements, one source of truth
-  workflows/           # delete_pack.ml, weekly_digest.ml ([@cron "0 7 * * 1"])
+    apps/site/         # pricing/pitch (static SSR)
+    apps/door/         # sign-in (static)
+    apps/tool/         # the tool (SPA): /p/:pack, /p/:pack/b/:board
+    components/        # board_view.mlx, lane.mlx, card_editor.mlx, member_table.mlx, topbar.mlx …
+    documents/         # site.mlx, tool.mlx, default.mlx (the forms)
+    handlers/          # signup / welcome / new_pack (onboarding), invite (accept), members, me,
+                       # pack_settings, upgrade, danger (settings)
+    methods/           # add_board / add_column / add_card / move_card / edit_card / remove_card / heartbeat
+  workflows/           # scoped.ml (THE tenancy rule), packs, team (invites), boards, cards, billing,
+                       # feed.ml ([@after] activity), digest.ml ([@cron "0 7 * * 1"]), access, mails
   test/
+    core/              # the pack rules and workflows end to end
     http/              # tenancy isolation matrix, entitlement limits, invite both-paths
     browser/           # two browsers, one pack: drag in A, moves in B; onboarding first-run
     system/            # digest cron via deterministic tick; delete-pack cascade
