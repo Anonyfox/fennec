@@ -56,12 +56,14 @@ let is_facade = is_entry_point
 
 let depth path = List.length (String.split_on_char '.' path)
 
-let token_hits terms text =
-  let ws = Normalize.words text in
-  List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
+let hits_in terms ws = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
+let token_hits terms text = hits_in terms (Normalize.words text)
 
-let item_text (i : public_item) =
-  String.concat " " [ surface_verb i.kind; i.path; Option.value i.signature ~default:""; Retrieve.own_doc i ]
+(* an item's words as a card reads it: what it does, its path, its signature, its own doc *)
+let item_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 4096
+let item_words (i : public_item) =
+  Normalize.memo item_words_memo i.id (fun () ->
+      [ surface_verb i.kind; i.path; Option.value i.signature ~default:""; Retrieve.own_doc i ])
 
 let presentation_score terms seed_ids api_rank (i : public_item) =
   let rank_bonus =
@@ -70,16 +72,17 @@ let presentation_score terms seed_ids api_rank (i : public_item) =
     | Some rank -> max 0.0 (8.0 -. (float_of_int rank *. 0.25))
   in
   let kind_bonus = match i.kind with Value -> 4.0 | Module -> 3.0 | Type -> 0.5 | Module_type -> 1.0 | Exception -> 0.0 | Command | Syntax -> 4.0 in
-  (float_of_int (token_hits terms (item_text i)) *. 10.0)
+  (float_of_int (hits_in terms (item_words i)) *. 10.0)
   +. (float_of_int (token_hits terms i.path) *. 14.0)
   +. (if List.mem i.id seed_ids then 50.0 else 0.0)
   +. rank_bonus +. kind_bonus
 
-let evidence_text (e : evidence) =
-  String.concat " " [ e.label; e.text; e.source.path; String.concat " " e.apis ]
+let evidence_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 8192
+let evidence_words (e : evidence) =
+  Normalize.memo evidence_words_memo e.id (fun () -> [ e.label; e.text; e.source.path ] @ e.apis)
 
 let evidence_coverage terms e =
-  let ws = Normalize.words (evidence_text e) in
+  let ws = evidence_words e in
   let hits = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms in
   match terms with [] -> 0.0 | _ -> float_of_int hits /. float_of_int (List.length terms)
 
@@ -232,14 +235,7 @@ let avoid_notes evidence =
 let card_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 8192
 
 let card_overlap terms (e : evidence) =
-  let ws =
-    match Normalize.Cache.find_opt card_words_memo e.id with
-    | Some ws -> ws
-    | None ->
-      let ws = Normalize.words_uncached (String.concat " " [ e.label; e.text; e.source.path ]) in
-      Normalize.Cache.add card_words_memo e.id ws;
-      ws
-  in
+  let ws = Normalize.memo card_words_memo e.id (fun () -> [ e.label; e.text; e.source.path ]) in
   List.fold_left (fun acc t -> if Normalize.mem t ws then acc + 1 else acc) 0 terms
 
 let evidence_card_score terms selected_ids (r : Retrieve.evidence_result) =
@@ -536,17 +532,17 @@ let commands_of snapshot =
 let command_matches snapshot terms : (public_item * evidence list) list =
   if terms = [] then []
   else
-    let cov text = let ws = Normalize.words text in float_of_int (List.length (List.filter (fun t -> Normalize.mem t ws) terms)) /. float_of_int (List.length terms) in
+    let cov ws = float_of_int (List.length (List.filter (fun t -> Normalize.mem t ws) terms)) /. float_of_int (List.length terms) in
     commands_of snapshot
     |> List.filter_map (fun ((i : public_item), own) ->
            begin
-             let ev_cov = List.fold_left (fun acc e -> max acc (cov (evidence_text e))) 0.0 own in
+             let ev_cov = List.fold_left (fun acc e -> max acc (cov (evidence_words e))) 0.0 own in
              (* what it IS — its name and purpose line, not the verb every command shares — must speak to
                 the task: a long manual covers any two words by accident ("run code" is not [fennec
                 doctor]'s "exit code") *)
-             let identity_cov = cov (i.path ^ " " ^ purpose_line i) in
-             if cov (item_text i) >= 1.0 && ev_cov >= 0.5 && identity_cov >= 0.5 then
-               Some ((i, own), (cov (i.path ^ " " ^ purpose_line i), ev_cov))
+             let identity_cov = cov (Normalize.words_of [ i.path; purpose_line i ]) in
+             if cov (item_words i) >= 1.0 && ev_cov >= 0.5 && identity_cov >= 0.5 then
+               Some ((i, own), (cov (Normalize.words_of [ i.path; purpose_line i ]), ev_cov))
              else None
            end)
     |> List.stable_sort (fun (_, a) (_, b) -> compare b a)
@@ -669,16 +665,16 @@ let query snapshot ~more task =
   (* a command that answers the whole task heads a card of its peers: beside it, only what ALSO covers
      every task term — an API or a receipt that shares one stray word ("image" in a mailbox comment)
      would read as part of the answer *)
-  let covers_all text = let ws = Normalize.words text in List.for_all (fun t -> Normalize.mem t ws) terms in
+  let covers_all ws = List.for_all (fun t -> Normalize.mem t ws) terms in
   let uses =
     match (headline_command, uses) with
-    | Some _, head :: rest -> head :: List.filter (fun (i : public_item) -> covers_all (item_text i)) rest
+    | Some _, head :: rest -> head :: List.filter (fun (i : public_item) -> covers_all (item_words i)) rest
     | _ -> uses
   in
   let evidence =
     match headline_command with
     | Some own ->
-      take 3 (own @ List.filter (fun (e : evidence) -> covers_all (e.label ^ " " ^ e.text) && not (List.exists (fun (o : evidence) -> o.id = e.id) own)) evidence)
+      take 3 (own @ List.filter (fun (e : evidence) -> covers_all (Normalize.words_of [ e.label; e.text ]) && not (List.exists (fun (o : evidence) -> o.id = e.id) own)) evidence)
     | None -> evidence
   in
   let top = match api_results with x :: _ -> Some x | [] -> None in

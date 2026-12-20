@@ -165,7 +165,14 @@ module Cache = Hashtbl.Make (struct
   type t = string
 
   let equal = String.equal
-  let hash = Hashtbl.hash
+
+  (* O(1) whatever the length: the keys include whole evidence windows (kilobytes), and hashing every
+     byte of 30 MB of them was a visible share of a query. Length + head + tail tell them apart; a
+     collision only costs a [String.equal]. *)
+  let hash s =
+    let n = String.length s in
+    if n <= 64 then Hashtbl.hash s
+    else Hashtbl.hash (n, String.sub s 0 32, String.sub s (n - 32) 32, String.sub s (n / 2) 16)
 end)
 
 let words_cache : string list Cache.t = Cache.create 4096
@@ -173,13 +180,44 @@ let words_cache : string list Cache.t = Cache.create 4096
 (* [mem w ws] — is word [w] among [ws]: List.mem without polymorphic compare *)
 let rec mem w = function [] -> false | x :: xs -> String.equal w x || mem w xs
 
+(* the index's long texts arrive already tokenized (the snapshot carries their words, joined by
+   spaces, computed when the CLI was built): split on first use, never re-tokenized per query *)
+let preloaded : string Cache.t = Cache.create 1
+
+let preload (bags : (string * string) array) =
+  Cache.reset preloaded;
+  Array.iter (fun (text, joined) -> Cache.replace preloaded text joined) bags
+
+let joined_words ws = String.concat " " ws
+let split_joined = function "" -> [] | j -> String.split_on_char ' ' j
+
 let words s =
   match Cache.find_opt words_cache s with
   | Some words -> words
   | None ->
-    let words = words_uncached s in
-    if Cache.length words_cache < 20000 then Cache.add words_cache s words;
+    let words = match Cache.find_opt preloaded s with Some j -> split_joined j | None -> words_uncached s in
+    if Cache.length words_cache < 20000 || Cache.mem preloaded s then Cache.add words_cache s words;
     words
+
+(** [words_of texts] — the words of several texts, each tokenized (or found) on its own: a slot built of
+    fields is the union of the fields' words, so a long field's words are never recomputed because it
+    was joined to a short one. *)
+let words_of texts = List.concat_map words texts
+
+(** [memo table id fields] — [words_of (fields ())], computed once per [id] (an item's or evidence's): a
+    slot's words are found again by its short id, never by re-hashing its long text *)
+let memo table id fields =
+  match Cache.find_opt table id with
+  | Some ws -> ws
+  | None -> let ws = words_of (fields ()) in Cache.add table id ws; ws
+
+let%test "preloaded words are found, not recomputed — and agree with tokenizing" =
+  let text = "Sign the session cookie with the app secret" in
+  let fresh = words_uncached text in
+  preload [| (text, joined_words fresh) |];
+  let found = words text = fresh in
+  preload [||];
+  found && words_of [ "Paw.Session"; text ] = [ "paw"; "session" ] @ fresh
 
 let uniq xs = List.sort_uniq String.compare xs
 

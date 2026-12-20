@@ -40,9 +40,12 @@ let family path =
   | a :: _ -> a
   | [] -> path
 
-let item_text (i : public_item) =
-  String.concat " "
+let item_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 4096
+let item_words (i : public_item) =
+  Normalize.memo item_words_memo i.id @@ fun () ->
     [ surface_verb i.kind; i.path; kind_to_string i.kind; Option.value i.signature ~default:""; Retrieve.own_doc i; i.source.path ]
+
+let hits_in terms ws = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
 
 let token_hits terms text =
   let ws = Normalize.words text in
@@ -161,9 +164,9 @@ let kind_bonus = function
 (* a module — or a command, the CLI's top-level entry point — that the task names twice anchors the card *)
 let module_anchor_bonus terms (i : public_item) =
   match i.kind with
-  | (Command | Syntax) when token_hits terms (item_text i) >= 2 -> 16.0
-  | Module when depth i.path <= 3 && token_hits terms (item_text i) >= 2 -> 16.0
-  | Module when depth i.path <= 2 && token_hits terms (item_text i) >= 1 -> 8.0
+  | (Command | Syntax) when hits_in terms (item_words i) >= 2 -> 16.0
+  | Module when depth i.path <= 3 && hits_in terms (item_words i) >= 2 -> 16.0
+  | Module when depth i.path <= 2 && hits_in terms (item_words i) >= 1 -> 8.0
   | _ -> 0.0
 
 let internal_doc_penalty (i : public_item) =
@@ -206,7 +209,7 @@ let score_item ?(surface_rank = Hashtbl.create 1) ?(bridged = false) terms seed_
      the bridge when the user's words ("counter") differ from the API name ("signal"). When another
      candidate's own text already says the whole task, there is no gap to bridge: a seed that does not
      say it too is an example touching one of the words ([Mail.send] for "send json from a handler"). *)
-  let covers_task = token_hits terms (item_text i) >= List.length (List.sort_uniq String.compare terms) in
+  let covers_task = hits_in terms (item_words i) >= List.length (List.sort_uniq String.compare terms) in
   let seed_bonus = if not (List.mem i.id seed_ids) then 0.0 else if bridged && not covers_task then 20.0 else 50.0 in
   let helper_penalty =
     if helper_leaf (leaf i.path) && phrase_hits terms i.path <= 1 && token_hits terms (Retrieve.own_doc i) < 2 then -.28.0
@@ -221,11 +224,11 @@ let score_item ?(surface_rank = Hashtbl.create 1) ?(bridged = false) terms seed_
   +. seed_bonus
   +. rank_bonus
   +. task_order_bonus terms i
-  +. (float_of_int (token_hits terms (item_text i)) *. 7.0)
+  +. (float_of_int (hits_in terms (item_words i)) *. 7.0)
   (* an item whose own text covers the WHOLE task answers it; one sharing a word by name only touches it *)
   (* worth more the longer the task: saying all of four words is rarer than all of two *)
   +. (let n = List.length (List.sort_uniq String.compare terms) in
-      if n >= 2 && token_hits terms (item_text i) = n then 15.0 *. float_of_int n else 0.0)
+      if n >= 2 && hits_in terms (item_words i) = n then 15.0 *. float_of_int n else 0.0)
   +. (float_of_int (if is_surface_item i.kind then token_hits terms (String.concat " " (named_words i)) else phrase_hits terms i.path) *. 9.0)
   +. kind_bonus i.kind
   +. module_anchor_bonus terms i
@@ -291,7 +294,7 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
   (* some candidate's own text says every word of the task: the answer is in the index's own words *)
   let bridged =
     let n = List.length (List.sort_uniq String.compare terms) in
-    n >= 2 && List.exists (fun i -> token_hits terms (item_text i) >= n) candidates
+    n >= 2 && List.exists (fun i -> hits_in terms (item_words i) >= n) candidates
   in
   let scored =
     candidates

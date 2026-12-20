@@ -117,17 +117,13 @@ let own_doc (i : public_item) =
 let item_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 4096
 let evidence_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 8192
 
-let memo table key text =
-  match Normalize.Cache.find_opt table key with
-  | Some ws -> ws
-  | None -> let ws = Normalize.words_uncached (text ()) in Normalize.Cache.add table key ws; ws
+let memo = Normalize.memo
 
 let item_doc (i : public_item) =
   { words =
       memo item_words_memo i.id (fun () ->
-          String.concat " "
-            [ i.path; kind_to_string i.kind; i.package; i.library; Option.value i.signature ~default:"";
-              own_doc i; i.source.path ]) }
+          [ i.path; kind_to_string i.kind; i.package; i.library; Option.value i.signature ~default:"";
+            own_doc i; i.source.path ]) }
 
 let extract_doc_refs text =
   let len = String.length text in
@@ -275,8 +271,7 @@ let owner_items rt prefix =
 let evidence_doc (e : evidence) =
   { words =
       memo evidence_words_memo e.id (fun () ->
-          String.concat " "
-            [ e.label; e.text; e.package; evidence_kind_to_string e.kind; e.source.path; String.concat " " e.apis ]) }
+          [ e.label; e.text; e.package; evidence_kind_to_string e.kind; e.source.path ] @ e.apis) }
 
 let coverage terms doc_words doc_text =
   ignore doc_text;
@@ -291,9 +286,8 @@ let coverage terms doc_words doc_text =
 
 let path_coverage terms path = coverage terms (words path) path
 
-let token_hits terms text =
-  let ws = words text in
-  List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
+let hits_in terms ws = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
+let token_hits terms text = hits_in terms (words text)
 
 let leaf path =
   match List.rev (String.split_on_char '.' path) with
@@ -557,7 +551,7 @@ let advises terms (source : public_item) (target : public_item) sentence =
 let redirects_task terms (source : public_item) target sentence =
   advises terms source target sentence
   && redirecting sentence
-  && token_hits terms sentence >= token_hits terms (source.path ^ " " ^ own_doc source)
+  && token_hits terms sentence >= hits_in terms (Normalize.words_of [ source.path; own_doc source ])
 
 let apis snapshot terms =
   let rt = runtime snapshot in
