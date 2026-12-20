@@ -26,20 +26,6 @@ let sign_in_href () = "/login?next=" ^ Fur.Url.encode (here ())
 (* the one-line notice a POST redirected back with (its flash) *)
 let notices () = Notice.make () ()
 
-(* a JSON string literal for the JobPosting JSON-LD — never closes the <script> early *)
-let json_string s =
-  let b = Buffer.create (String.length s + 2) in
-  Buffer.add_char b '"';
-  String.iter
-    (function
-      | '"' -> Buffer.add_string b "\\\"" | '\\' -> Buffer.add_string b "\\\\" | '\n' -> Buffer.add_string b "\\n"
-      | '<' -> Buffer.add_string b "\\u003c"
-      | c when Char.code c < 0x20 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
-      | c -> Buffer.add_char b c)
-    s;
-  Buffer.add_char b '"';
-  Buffer.contents b
-
 let site () = Paw.Url.base ()
 
 (* a description's paragraphs *)

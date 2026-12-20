@@ -110,6 +110,11 @@ and write_variant : type r. string -> r case list -> r -> Buffer.t -> unit =
   in
   go cases
 
+let of_bson (v : Bson.t) : string =
+  let b = Buffer.create 256 in
+  bson_json b v;
+  Buffer.contents b
+
 let encode_json (shape : 'a shape) (v : 'a) : string =
   let b = Buffer.create 256 in
   write_json shape v b;

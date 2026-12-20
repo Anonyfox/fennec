@@ -414,7 +414,7 @@ module Head = struct
     | Meta of (string * string) list   (* attribute pairs, e.g. ["name","description"; "content",c] *)
     | Link of (string * string) list
     | Script of (string * string) list * string  (* attrs * inline body ("" if external) *)
-    | Json_ld of string                (* raw JSON for <script type="application/ld+json"> *)
+    | Json_ld of string                (* the JSON for <script type="application/ld+json">, script-safe *)
 
   (* typed tag builders — for dynamic batches via [use] (read like markup, stay data) *)
   module Tag = struct
@@ -432,7 +432,11 @@ module Head = struct
       Meta (key @ [ ("content", content) ])
     let link ~rel ?(attrs = []) href = Link (("rel", rel) :: ("href", href) :: attrs)
     let script ?(attrs = []) ?(body = "") () = Script (attrs, body)
-    let json_ld j = Json_ld j
+    (* plain JSON with every '<' as \u003c: the same value to a JSON parser (a '<' can only sit inside a
+       string), and the body can never close its <script> early or open a comment *)
+    let json_ld v =
+      let j = Sift.json_of_bson v in
+      Json_ld (if String.contains j '<' then String.concat "\\u003c" (String.split_on_char '<' j) else j)
   end
 
   (* the registry: ordered (source-id, tags) (a later source overrides an earlier) + the slot-id
@@ -1572,9 +1576,14 @@ let%test_unit "tag_key title" =
 (* pinned: these exact keys are what the SSR head carries and the browser recomputes (the jsoo side
    was checked against node once; a change here is a change to every rendered page's data-fh) *)
 let%test "head fingerprints are pinned (a change re-keys every rendered head)" =
-  Head.tag_key (Head.Tag.json_ld {|{"@type":"Thing"}|}) = "jsonld:" ^ Head.fingerprint {|{"@type":"Thing"}|}
+  Head.tag_key (Head.Tag.json_ld (Bson.doc [ ("@type", Bson.str "Thing") ])) = "jsonld:" ^ Head.fingerprint {|{"@type":"Thing"}|}
   && String.length (Head.fingerprint "x") = 16
   && Head.fingerprint "<script>a</script>" <> Head.fingerprint "<script>b</script>"
+
+let%test "JSON-LD is encoded by the framework: ordered keys, escaped strings, never an early </script>" =
+  match Head.Tag.json_ld (Bson.doc [ ("@type", Bson.str "Product"); ("name", Bson.str {|Say "hi" </script><b>|}); ("n", Bson.int 3) ]) with
+  | Head.Json_ld j -> j = {|{"@type":"Product","name":"Say \"hi\" \u003c/script>\u003cb>","n":3}|}
+  | _ -> false
 
 let%test_unit "tag_key meta" =
   Fennec_hunt_unit.check_eq "tag_key meta"

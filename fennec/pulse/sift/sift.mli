@@ -69,6 +69,10 @@ val size : 'a t -> 'a -> int
     both). A non-finite float, which plain JSON cannot represent, is emitted as [null]. *)
 val encode_json : 'a t -> 'a -> string
 
+(** [json_of_bson v] — an untyped {!Bson.t} tree ([Bson.doc [ ("name", Bson.str n) ]]) as plain JSON,
+    keys in order: the relaxed form {!encode_json} speaks, for a document built by hand. *)
+val json_of_bson : Bson.t -> string
+
 (** RELAXED JSON decode — parse plain JSON to a {!Bson.t} tree, then the same shape decode + checks as
     {!decode} (an id arrives as a string, a date as a number — the decode coercions accept both). The
     inverse of {!encode_json}; same path-collected errors as {!decode}; a parse failure is a

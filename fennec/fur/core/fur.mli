@@ -430,7 +430,9 @@ module Head : sig
     val meta : ?name:string -> ?property:string -> string -> tag
     val link : rel:string -> ?attrs:(string * string) list -> string -> tag
     val script : ?attrs:(string * string) list -> ?body:string -> unit -> tag
-    val json_ld : string -> tag
+    (** Schema.org structured data from a document value — [Bson.doc [ ("@type", Bson.str "Product"); … ]]
+        — rendered as plain JSON, safe inside its [<script>] whatever the strings hold. *)
+    val json_ld : Bson.t -> tag
   end
 
   (** The reactive source registry for the CURRENT request (server) / document (browser) — [(priority,
@@ -449,7 +451,10 @@ module Head : sig
       for every meta: [Head.meta ~name:"robots" "noindex"], [Head.meta ~property:"og:title" "…"]. *)
   val meta : ?name:string -> ?property:string -> string -> unit
   val link : rel:string -> ?attrs:(string * string) list -> string -> unit
-  val json_ld : string -> unit
+  (** [Head.json_ld (Bson.doc [ ("@context", Bson.str "https://schema.org"); ("@type", Bson.str "Product"); … ])]
+      — structured data for search results (a [<script type="application/ld+json">]). The document is
+      encoded by the framework: valid JSON, and a ["</script>"] inside a description can't break out. *)
+  val json_ld : Bson.t -> unit
   val tag_key : tag -> string
 
   (** Merge all sources by priority (child-wins), deduplicating by {!tag_key}. Pure. *)

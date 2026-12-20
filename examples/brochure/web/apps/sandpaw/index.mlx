@@ -24,10 +24,22 @@ let () = Head.meta ~property:"og:description" blurb
 let () = Head.meta ~property:"og:url" url
 
 (* JSON-LD structured data — tells search engines this is a coffee shop with hours + a location, so it
-   can render a rich result. One raw JSON string into a <script type="application/ld+json">. *)
+   can render a rich result. A document value; the framework writes the <script type="application/ld+json">. *)
 let () =
+  let s = Bson.str in
+  let hours days opens closes =
+    Bson.doc [ ("@type", s "OpeningHoursSpecification"); ("dayOfWeek", days); ("opens", s opens); ("closes", s closes) ]
+  in
   Head.json_ld
-    {json|{"@context":"https://schema.org","@type":"CafeOrCoffeeShop","name":"Sandpaw Coffee","description":"A desert roastery: small-batch beans roasted in the dunes and shipped to your den.","url":"https://sandpaw.example/","servesCuisine":"Coffee","priceRange":"$$","address":{"@type":"PostalAddress","streetAddress":"The Last Dune, Mile 40","addressLocality":"Sandpaw"},"openingHoursSpecification":[{"@type":"OpeningHoursSpecification","dayOfWeek":["Monday","Tuesday","Wednesday","Thursday","Friday"],"opens":"06:00","closes":"16:00"},{"@type":"OpeningHoursSpecification","dayOfWeek":"Saturday","opens":"07:00","closes":"15:00"}]}|json}
+    (Bson.doc
+       [ ("@context", s "https://schema.org"); ("@type", s "CafeOrCoffeeShop"); ("name", s "Sandpaw Coffee");
+         ("description", s "A desert roastery: small-batch beans roasted in the dunes and shipped to your den.");
+         ("url", s "https://sandpaw.example/"); ("servesCuisine", s "Coffee"); ("priceRange", s "$$");
+         ("address", Bson.doc [ ("@type", s "PostalAddress"); ("streetAddress", s "The Last Dune, Mile 40"); ("addressLocality", s "Sandpaw") ]);
+         ("openingHoursSpecification",
+           Bson.array
+             [ hours (Bson.array (List.map s [ "Monday"; "Tuesday"; "Wednesday"; "Thursday"; "Friday" ])) "06:00" "16:00";
+               hours (s "Saturday") "07:00" "15:00" ]) ])
 
 let view =
   <main class="page">

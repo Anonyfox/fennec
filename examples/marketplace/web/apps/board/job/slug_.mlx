@@ -9,13 +9,21 @@ let employment_type : Listing.den_type -> string = function
   | Full_time -> "FULL_TIME" | Part_time -> "PART_TIME" | Contract -> "CONTRACTOR" | Seasonal -> "TEMPORARY"
 
 let json_ld (l : Listing.t) url =
-  let s = Here.json_string in
-  Printf.sprintf
-    {|{"@context":"https://schema.org","@type":"JobPosting","title":%s,"description":%s,"datePosted":%s,"validThrough":%s,"employmentType":%s,"hiringOrganization":{"@type":"Organization","name":%s},%s"baseSalary":{"@type":"MonetaryAmount","currency":"XXX","value":{"@type":"QuantitativeValue","minValue":%d,"maxValue":%d,"unitText":"YEAR"}},"url":%s}|}
-    (s l.title) (s l.description) (s (Fur.Time.date l.published_at)) (s (Fur.Time.date (Listing.expires_at l)))
-    (s (employment_type l.den_type)) (s l.org_name)
-    (if l.remote then {|"jobLocationType":"TELECOMMUTE",|} else "")
-    l.salary_min l.salary_max (s url)
+  let s = Bson.str in
+  Bson.doc
+    ([ ("@context", s "https://schema.org"); ("@type", s "JobPosting"); ("title", s l.title); ("description", s l.description);
+       ("datePosted", s (Fur.Time.date l.published_at)); ("validThrough", s (Fur.Time.date (Listing.expires_at l)));
+       ("employmentType", s (employment_type l.den_type));
+       ("hiringOrganization", Bson.doc [ ("@type", s "Organization"); ("name", s l.org_name) ]) ]
+    @ (if l.remote then [ ("jobLocationType", s "TELECOMMUTE") ] else [])
+    @ [ ("baseSalary",
+          Bson.doc
+            [ ("@type", s "MonetaryAmount"); ("currency", s "XXX");
+              ("value",
+                Bson.doc
+                  [ ("@type", s "QuantitativeValue"); ("minValue", Bson.int l.salary_min); ("maxValue", Bson.int l.salary_max);
+                    ("unitText", s "YEAR") ]) ]);
+        ("url", s url) ])
 
 let may_see (l : Listing.t) =
   l.status = Published

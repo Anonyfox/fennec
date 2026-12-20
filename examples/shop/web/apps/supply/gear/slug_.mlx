@@ -4,13 +4,16 @@
    An unknown slug is a real 404. *)
 
 let json_ld (p : Product.t) url =
-  let s = Here.json_string in
-  Printf.sprintf
-    {|{"@context":"https://schema.org","@type":"Product","name":%s,"description":%s,"sku":%s,"image":[%s,%s],"brand":{"@type":"Brand","name":"Fennec Supply Co."},"offers":{"@type":"Offer","url":%s,"priceCurrency":"USD","price":%s,"availability":%s}}|}
-    (s p.name) (s p.description) (s p.slug)
-    (s (Here.site () ^ Product.image p 400)) (s (Here.site () ^ Product.image p 800))
-    (s url) (s (Money.decimal p.price))
-    (s (if p.stock > 0 then "https://schema.org/InStock" else "https://schema.org/OutOfStock"))
+  let s = Bson.str in
+  Bson.doc
+    [ ("@context", s "https://schema.org"); ("@type", s "Product"); ("name", s p.name); ("description", s p.description);
+      ("sku", s p.slug);
+      ("image", Bson.array [ s (Here.site () ^ Product.image p 400); s (Here.site () ^ Product.image p 800) ]);
+      ("brand", Bson.doc [ ("@type", s "Brand"); ("name", s "Fennec Supply Co.") ]);
+      ("offers",
+        Bson.doc
+          [ ("@type", s "Offer"); ("url", s url); ("priceCurrency", s "USD"); ("price", s (Money.decimal p.price));
+            ("availability", s (if p.stock > 0 then "https://schema.org/InStock" else "https://schema.org/OutOfStock")) ]) ]
 
 let view =
   match Product.find_one Product.([%q slug = slug]) with

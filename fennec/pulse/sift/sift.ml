@@ -49,6 +49,7 @@ let size (c : 'a t) (v : 'a) : int = Bson_engine.size c.shape v
    interchange. [decode_json] parses plain JSON to a {!Bson.t} tree, then the same shape decode + checks
    as a wire read (an id arrives as a string, a date as a number, which the decode coercions accept). *)
 let encode_json c v = Json_writer.encode_json c.shape v
+let json_of_bson = Json_writer.of_bson
 
 let decode_json c s =
   match Json_reader.of_string s with Ok b -> decode_value c.shape b | Error m -> Error [ mkerr ~code:"json" m ]
