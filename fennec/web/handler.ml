@@ -26,6 +26,19 @@ let default_template (ctx : Fur.Doc.ctx) : Fur.vnode =
 (* render a component tree to a full HTML response via the SSR engine, STATIC (no JS/hydration).
    [~head] appends to the resolved Head metadata; [~styles] is inlined scoped CSS; [~template] is the
    document shell (default: {!default_template}). *)
+(* [scope conn f] — run a handler's render [f] in its own per-request context (seed + Head isolation)
+   with the request's URL state as ambient — the SAME a page reads during SSR: [Fur.query]
+   / [Fur.query_params] see this request's query, [Fur.param] its path params, [Fur.Router.current_path]
+   its path. A route-less router (a handler is not a routed app), activated per render (fiber-local). *)
+let scope (conn : Conn.t) (f : unit -> 'a) : 'a =
+  Fur.Data.with_context @@ fun () ->
+  let router = Fur.Router.make () in
+  let q = Conn.query_string conn in
+  Fur.Router.set_path router (if q = "" then Conn.path conn else Conn.path conn ^ "?" ^ q);
+  Fur.Router.set_params router (Conn.path_params conn);
+  Fur.Router.activate router;
+  f ()
+
 let html ?(status = 200) ?(styles = "") ?(head = "") ?(template = default_template) (conn : Conn.t) (view : Fur.vnode) : Conn.t =
   let body = Fur.to_html view in
   let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = ""; islands = Fur.Island.used () } in
@@ -79,6 +92,18 @@ let%test "default shell carries charset + a responsive viewport (mobile-correct 
 let%test "html escapes interpolated text (no markup injection)" =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
   not (contains (resp_body (html c (Fur.h "p" [] [ Fur.text "<script>x</script>" ]))) "<script>x")
+
+let%test "a handler's view reads the request's query and path params, like a page" =
+  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/join/acme" ~query_string:"as=employer&x=1" ()) in
+  let c = Conn.set_path_params c [ ("org", "acme") ] in
+  let out = resp_body @@ scope c @@ fun () ->
+  let view =
+    Fur.h "p" []
+      [ Fur.text (Option.value (Fur.query "as") ~default:"-"); Fur.text "|";
+        Fur.text (Option.value (Fur.param "org") ~default:"-"); Fur.text "|"; Fur.text (Fur.Router.current_path (Fur.Router.current ())) ]
+  in
+  html c view in
+  contains out "<p>employer|acme|/join/acme</p>"
 
 let%test "method_field emits the override input; csrf_field is empty without the paw" =
   contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}

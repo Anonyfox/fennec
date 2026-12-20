@@ -740,7 +740,8 @@ let desugar_form_handler str =
               | Fennec.Fur.Form.Page v -> [%e html [%expr conn] [%expr v]])];
         [%stri
           let serve conn =
-            Fennec.Fur.Data.with_context @@ fun () ->   (* per-request seed + Head isolation (view + render) *)
+            (* per-request seed + Head isolation, and the request's URL as the view's ambient router *)
+            Fennec.Fur.Handler.scope conn @@ fun () ->
             match Paw.Conn.meth conn with Paw.Http.POST -> post conn | _ -> get conn] ]
     in
     (* alias Form so the view's `Form.ctx`/`Form.flash`/`Form.error`/… resolve: the handler lib opens

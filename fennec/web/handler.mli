@@ -16,6 +16,13 @@ module Conn = Paw.Conn
     styles, body; no seed, no bundle). *)
 val default_template : Fur.Doc.ctx -> Fur.vnode
 
+(** [scope conn f] runs a handler's render [f] in its own per-request context (seed + Head isolation)
+    with THIS request's URL as the ambient router state — so a handler's view reads [Fur.query] /
+    [Fur.query_params], [Fur.param] (the route's path params) and the current path exactly as a page
+    does during SSR. The generated [serve] of every [.mlx] form handler wraps itself in it; a
+    hand-written handler that renders a view reading the URL does the same. *)
+val scope : Conn.t -> (unit -> 'a) -> 'a
+
 (** Render a component tree to a full HTML response, STATIC (no JS/hydration). [~head] appends to the
     resolved Head metadata; [~styles] inlines scoped CSS; [~template] overrides the document shell. *)
 val html :

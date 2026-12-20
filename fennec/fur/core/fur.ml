@@ -793,6 +793,7 @@ module Router = struct
     set t.current (relativize t.base path);
     set t.search (parse_query q)
   let query_params t = get t.search           (* reactive: the current query, decoded *)
+  let set_params t params = t.cur_params <- params
 
   (* reverse routing: build the RELATIVE path for a named route + params *)
   let build t name (args : (string * string) list) =

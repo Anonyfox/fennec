@@ -586,6 +586,10 @@ module Router : sig
 
   (** [set_path t target] — update the router's current path (and query) without a browser history push.
       [target] may carry a [?query] (and a [#fragment], ignored): routes match the path alone. *)
+  (** Framework seam: install the params of a render the route table did not dispatch (the server's form
+      handlers install their request's). An app never calls it. *)
+  val set_params : t -> (string * string) list -> unit
+
   val set_path : t -> string -> unit
 
   (** The current URL's query as decoded pairs (reactive). *)
@@ -668,7 +672,8 @@ val param_or : string -> string -> string
 (** [query "page"] — a search param of the current URL ([?page=2] → [Some "2"]), decoded. Isomorphic:
     the request's query during SSR, [location.search] in the browser — so the first client render
     matches the server's — and reactive: a navigation that changes it re-renders what read it. React
-    Router's [useSearchParams().get]; Paw's [Conn.query] on the server side. *)
+    Router's [useSearchParams().get]; Paw's [Conn.query] on the server side. Read a URL query parameter
+    in any view — a page, a component, or a form handler's view alike. *)
 val query : string -> string option
 
 (** Every search param of the current URL, decoded, in order (reactive, isomorphic — see {!query}). *)
