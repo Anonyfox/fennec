@@ -46,6 +46,9 @@ let rec specs_of (e : expression) : (string list * expression) list =
   | Pexp_ident { txt = Lident n; _ } -> [ ([ n ], [%expr Bson.Int 1]) ]
   | _ -> Location.raise_errorf ~loc "%%fields: expected field names, `a / b` paths, or `slice field n`"
 
+(** [Task.project [%fields title; author / name] ()] is a typed projection: read only the named fields
+    (a nested [a / b] path, [slice comments 5] for the first items of an array) instead of whole
+    documents — smaller reads, e.g. for a list view. *)
 let fields_expander =
   Extension.declare "fields" Extension.Context.expression
     Ast_pattern.(single_expr_payload __)
@@ -143,6 +146,10 @@ let field_handle ~loc segs =
   in
   chain (Lident "Fields") segs
 
+(** [Order.where [%q status = Paid && total >= 100]] is a typed query: filter and find documents by
+    field with = <> < <= > >= combined by && and ||, checked against the record's fields at compile
+    time (a typo is a type error, not an empty result). For [where], [find_one], [count], [find] and a
+    publication's [~where]; in/has/regex use [Filter] directly. *)
 let q_expander =
   Extension.declare "q" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
@@ -166,6 +173,9 @@ let q_expander =
       in
       [%expr [ [%e q_of e] ]])
 
+(** [Message.find ~sort:[%sort at desc, id desc] ()] is a typed sort order: order results by fields,
+    ascending (the default) or descending, several keys as a tuple — for queries, publications and
+    reactive finds. *)
 let sort_expander =
   Extension.declare "sort" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
@@ -185,6 +195,10 @@ let sort_expander =
    reading bare field names (resolved against Fields in scope, like the other DSLs). A bare field is
    an ascending single-key index; [unique x] marks it unique; [desc x] descends; a TUPLE is a
    compound key. Expands to [Def.index collection [ … ]] — no Def/Index/asc/Fields tokens visible. *)
+(** [let () = [%index unique email; desc created; unique (team, slug)]] declares a collection's
+    database indexes next to its record: a bare field is ascending, [unique] enforces uniqueness (a
+    duplicate insert fails), [desc] descends, a tuple is a compound key. Created at boot — speeds up the
+    queries that filter or sort on those fields. *)
 let index_expander =
   Extension.declare "index" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
@@ -212,6 +226,9 @@ let index_expander =
       let rec items e = match e.pexp_desc with Pexp_sequence (a, b) -> items a @ items b | _ -> [ one e ] in
       [%expr Def.index collection [%e B.elist ~loc (items e)]])
 
+(** [Pulse.update Order.collection ~where:[%q id = oid] [%set status = Shipped; tracking = t]] is a
+    typed update: assign fields in place ($set) on the matching documents without rewriting them whole;
+    for inc/push/… use [Update] directly. *)
 let set_expander =
   Extension.declare "set" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->

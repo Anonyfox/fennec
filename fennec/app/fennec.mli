@@ -34,10 +34,11 @@
     With no login cookie, identity is simply [None]. *)
 module Accounts = Fennec_accounts.Accounts
 
-(** Outbound email — one [MAIL_URL] knob picks the transport ([smtp://] STARTTLS, [smtps://] implicit TLS,
-    or — unset — logged to stdout in dev). Compose a {!Mail.t} and {!Mail.send} it; {!Fennec.serve} boots
-    the ambient transport. {!Mail.set_dev_capture} tees every send into a live collection — the seam the
-    dev mailbox (a userland realtime SPA over that collection) is built on. *)
+(** Send email — one [MAIL_URL] knob picks the transport ([smtp://] STARTTLS, [smtps://] implicit TLS,
+    or — unset — logged to stdout in dev). Compose a {!Mail.t} with {!Mail.make} and {!Mail.send} it;
+    {!Fennec.serve} boots the ambient transport. A send inside a workflow or reaction is delivered from
+    the outbox once it commits, exactly once. In dev every delivered message also lands in the dev
+    mailbox at [/_fennec/mailbox], zero wiring. *)
 module Mail = Fennec_mail
 
 (** Sift — the shape language: one codec per model drives validation, BSON/JSON, typed filters, and
@@ -121,7 +122,7 @@ module Tls : sig
   val of_pem : cert:string -> key:string -> t
 end
 
-(** Automatic HTTPS via ACME (Let's Encrypt): HTTP-01 for the host router's concrete domains, a
+(** Set up HTTPS automatically via ACME (Let's Encrypt): HTTP-01 for the host router's concrete domains, a
     cert stored via {!Paw.Cert_store} (the default is a file store; an ephemeral or multi-replica
     deployment passes its own — a k8s Secret / S3 / DB — as [~store]), and zero-downtime renewal.
     Pass {!Acme.auto} to {!serve} as [~acme]. See {!Paw.Acme}. *)
@@ -166,7 +167,9 @@ end
 
 (** Start the server with the given endpoints, blocking. In dev mode, livereload is
     automatically wired (unless [FENNEC_DEV_LIVERELOAD=0]). In prod, one port is bound and
-    endpoints are selected by Host header. An invalid endpoint configuration (clashing
+    endpoints are selected by Host header — serve multiple domains from one process by giving each
+    endpoint its [~hosts] ({!Paw.endpoint}). It shuts down gracefully on SIGINT/SIGTERM: it stops accepting and drains the
+    in-flight requests, then returns (a zero-downtime deploy). An invalid endpoint configuration (clashing
     domains, two catch-alls, a bad host pattern) fails loudly at boot with a clear message.
 
     [~on_error] receives every request-scoped error and returns a response. The default

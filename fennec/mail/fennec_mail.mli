@@ -32,7 +32,7 @@ type t = {
   attachments : attachment list;
 }
 
-(** Convenience builder with the optional fields defaulted to empty/none. *)
+(** Build an email message — the optional fields default to empty/none. *)
 val make :
   from:Address.t ->
   ?to_:Address.t list ->
@@ -110,6 +110,8 @@ val set_deferred_send : (t -> bool) -> unit
     workflow's mail; an app calls {!send}. *)
 val deliver : t -> (unit, error) result
 
-(** Send through the ambient transport (or {!log_transport} if {!boot} has not run). Runs the
-    {!on_before_send} hooks first. *)
+(** Send an email through the ambient transport (or {!log_transport} if {!boot} has not run). Runs the
+    {!on_before_send} hooks first. Inside a workflow or reaction the message is delivered from the outbox
+    once the transaction commits, exactly once — a failing delivery is retried (up to 12 attempts, then
+    logged as given up). *)
 val send : t -> (unit, error) result

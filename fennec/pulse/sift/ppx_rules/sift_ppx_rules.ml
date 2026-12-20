@@ -18,11 +18,15 @@ open Ppxlib
 let strip_keyword_escape s =
   if String.length s > 1 && s.[String.length s - 1] = '_' then String.sub s 0 (String.length s - 1) else s
 
+(** [author_id : string; [@key "authorId"]] stores the field under a different wire key (the JSON /
+    database name) than its OCaml name — rename a field in the database without renaming it in code. *)
 let key_attr =
   Attribute.declare "key" Attribute.Context.label_declaration
     Ast_pattern.(single_expr_payload (estring __))
     (fun s -> s)
 
+(** [quantity : int; [@check (fun n -> if n mod 6 = 0 then Ok n else Error "comes in sixes")]] adds a
+    custom validation rule to a field: a function returning [Ok v] or [Error message]. Stackable. *)
 let check_attr =
   Attribute.declare "check" Attribute.Context.label_declaration
     Ast_pattern.(single_expr_payload __)
@@ -38,18 +42,48 @@ let flag name = Attribute.declare name lc Ast_pattern.(pstr nil) ()
 let inta name = Attribute.declare name lc Ast_pattern.(single_expr_payload (eint __)) (fun n -> n)
 let expra name = Attribute.declare name lc Ast_pattern.(single_expr_payload __) (fun e -> e)
 
+(** [title : string; [@non_empty]] validates a required field: an empty string is rejected. *)
 let a_non_empty = flag "non_empty"
+
+(** [email : string; [@email]] validates an email address field. *)
 let a_email = flag "email"
+
+(** [homepage : string; [@url]] validates a URL / link field. *)
 let a_url = flag "url"
+
+(** [slug : string; [@slug]] validates a URL slug: lowercase letters, digits and dashes. *)
 let a_slug = flag "slug"
+
+(** [name : string; [@trim]] trims surrounding whitespace from the value before it is validated or
+    stored. *)
 let a_trim = flag "trim"
+
+(** [handle : string; [@lowercase]] normalizes the value to lowercase. *)
 let a_lowercase = flag "lowercase"
+
+(** [price : int; [@positive]] validates a number greater than zero. *)
 let a_positive = flag "positive"
+
+(** [password : string; [@min_len 8]] validates a minimum string length. *)
 let a_min_len = inta "min_len"
+
+(** [text : string; [@max_len 500]] validates a maximum string length. *)
 let a_max_len = inta "max_len"
+
+(** [plan : string; [@one_of [ "free"; "pro" ]]] validates the value is one of a fixed set of allowed
+    values. *)
 let a_one_of = expra "one_of"
+
+(** [code : string; [@matches "^[A-Z]{3}-[0-9]+$"]] validates the value against a regular expression
+    (a pattern). *)
 let a_matches = expra "matches"
+
+(** [quantity : int; [@min 1]] validates a lower numeric bound (int or float); with [[@max]], a number
+    range. *)
 let a_min = expra "min"
+
+(** [rating : float; [@max 5.]] validates an upper numeric bound (int or float); with [[@min]], a number
+    range. *)
 let a_max = expra "max"
 
 (* unwrap list/option to the leaf scalar kind, for numeric-bound combinator choice *)
@@ -210,6 +244,8 @@ let model_core ~loc (labels : label_declaration list) : structure =
    "InProgress" → "in_progress"), or its [@name "…"]. Named [t] (inside a module, like an embedded
    record) it emits [codec] + an empty [Fields] (so an embedding record's path re-export still works);
    any other name [x] emits [x_codec], which a record field typed [x] picks up. *)
+(** [type status = Open | In_progress [@name "in-progress"] [@@deriving model]] sets an enum
+    constructor's wire name (default: the constructor in snake_case). *)
 let enum_name_attr =
   Attribute.declare "sift.name" Attribute.Context.constructor_declaration
     Ast_pattern.(single_expr_payload (estring __))
@@ -262,6 +298,11 @@ let expand_model ~ctxt (_rec : rec_flag) (tds : type_declaration list) : structu
 (* [@@deriving model] — generates [Fields] + [codec] from a record: the DB-agnostic typed model (forms,
    JSON APIs, method args). Fennec's [collection] deriver ({!Collection_deriver}) reuses {!model_core}
    and adds the Mongo/store tail. Registered globally on module load. *)
+(** [type t = { email : string; [@email] message : string } [@@deriving model]] derives a typed model
+    with no database: a codec (JSON / BSON) and validation from the field attributes — for a form, a
+    JSON API body or a method argument. A field of type [_ option] is optional (absent or null decodes
+    to [None]; [None] omits the key) and a [_ list] field defaults to [[]]. On a variant of constant
+    constructors it derives an enum. For a stored collection use [@@deriving collection]. *)
 let deriver_model =
   Deriving.add "model" ~str_type_decl:(Deriving.Generator.V2.make Deriving.Args.empty (fun ~ctxt (rf, tds) -> expand_model ~ctxt rf tds))
 

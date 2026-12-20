@@ -174,13 +174,13 @@ val delete_cookie : ?path:string -> ?domain:string -> string -> Conn.t -> Conn.t
 (** Answer with a ready-made {!Http.response}. *)
 val respond : Http.response -> Conn.t -> Conn.t
 
-(** Answer with an HTML body. *)
+(** Send an HTML response body — the handler's answer. *)
 val html : ?status:int -> ?headers:(string * string) list -> string -> Conn.t -> Conn.t
 
-(** Answer with a JSON body (you supply the already-encoded string). *)
+(** Send a JSON response body — the handler's answer (you supply the already-encoded string). *)
 val json : ?status:int -> ?headers:(string * string) list -> string -> Conn.t -> Conn.t
 
-(** Answer with a plain-text body. *)
+(** Send a plain-text response body — the handler's answer. *)
 val text : ?status:int -> ?headers:(string * string) list -> string -> Conn.t -> Conn.t
 
 (** Answer with a redirect to a URL (302 by default). *)
@@ -297,8 +297,9 @@ module Http_parse = Http_parse
     keep-alive, response streaming, per-request deadlines, and optional in-process TLS. *)
 module Server = Server
 
-(** Response finalization — content-encoding negotiation, strong ETag + 304, [Date],
-    [Content-Length], HEAD. Applied by {!Server}; exposed for custom drivers. *)
+(** Response finalization — applied to every response by {!Server}, automatically: compress responses
+    (gzip/deflate content-encoding negotiation), strong ETag + 304, [Date], [Content-Length], HEAD.
+    Nothing to configure; exposed for custom drivers. *)
 module Responder = Responder
 
 (** gzip / deflate (real zlib), for [Content-Encoding] and websocket permessage-deflate. *)
@@ -383,8 +384,8 @@ module Body_limit = Body_limit
     final status + post-gzip byte count + microsecond duration. *)
 module Access = Access
 
-(** One-line-per-response request logging — env-aware, multi-format (pretty / JSON / logfmt / Apache).
-    Coloured on a TTY in pretty mode. *)
+(** Log every request: one line per response — env-aware, multi-format (pretty / JSON / logfmt /
+    Apache). Coloured on a TTY in pretty mode. *)
 module Logger = Logger
 
 (** A correlation id per request (from [X-Request-Id] or freshly minted), stored in {!Assigns}. *)

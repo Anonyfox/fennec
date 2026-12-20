@@ -23,7 +23,8 @@ val parse_header : string -> (string * string) list
 
 (** Serialize one [Set-Cookie] value. [path] defaults to ["/"], [http_only] to [true],
     [same_site] to [Lax]; [SameSite=None] forces [Secure]. [max_age] is in seconds;
-    [expires] is epoch seconds. *)
+    [expires] is epoch seconds. This is the header serializer; to set a cookie on a response, use
+    {!Paw.set_cookie} (or {!Conn.set_cookie}) instead. *)
 val to_set_cookie :
   name:string ->
   value:string ->

@@ -61,7 +61,8 @@ module Email = Accounts_email
 (** Passkeys and WebAuthn. *)
 module Passkey = Accounts_passkey
 
-(** MFA and step-up authentication. *)
+(** MFA (multi-factor, two-factor authentication) and step-up authentication; a user enables 2FA
+    through {!enroll_totp}. *)
 module Mfa = Accounts_mfa
 
 (** Organizations, memberships, domains, and tenant auth policy. *)
@@ -73,7 +74,8 @@ module Scim = Accounts_scim
 (** Typed, string-backed app roles and permissions. *)
 module Roles = Accounts_roles
 
-(** Account and identity audit events. *)
+(** Account and identity audit events — an append-only security log of who (the actor) changed what
+    (a login, a password change, a role change, …) for which user, and when. *)
 module Audit = Accounts_audit
 
 (** User ids are application/store ids. They are arbitrary stable strings. *)
@@ -895,7 +897,8 @@ module Mailer = Accounts_mailer
     [send_*_email] verb; build one with [Mailer.default ~from ()]. *)
 val set_email_templates : t -> Mailer.templates -> unit
 
-(** Issue an email-verification challenge for the user's primary address and send the rendered email.
+(** Verify a user's email address: issue an email-verification challenge for their primary address and
+    send the rendered email (its link lands on {!verify_email}).
     [?link] builds the click URL from the token (default [Paw.Url.absolute "/verify-email?token=…"]). Returns
     [Error msg] on no-email-on-file / unset templates / transport failure. *)
 val send_verification_email : t -> ?link:(token:string -> string) -> user_id -> (unit, string) result
@@ -944,7 +947,8 @@ val boot : unit -> unit
     before a session is issued. Returning [Error reason] rejects the login. *)
 val validate_login_attempt : t -> (login_attempt -> (unit, string) result) -> unit
 
-(** Register a hook that can reject or alter new users before insertion. *)
+(** Register a hook that runs when a user signs up (Meteor's [Accounts.onCreateUser]): it can reject or
+    alter the new user before insertion. *)
 val on_create_user : t -> (user -> (user, string) result) -> unit
 
 (** Register an observer called after a successful login. *)
@@ -1027,7 +1031,7 @@ val set_roles :
 val set_roles_from_strings :
   t -> ?actor:Audit.actor -> ?request:Audit.request -> user_id -> string list -> (user, error) result
 
-(** Grant one app-wide role. Idempotent; only real changes append [Audit.Role_change]. *)
+(** Assign (grant) one app-wide role to a user. Idempotent; only real changes append [Audit.Role_change]. *)
 val grant_role : t -> ?actor:Audit.actor -> ?request:Audit.request -> user_id -> Roles.Role.t -> (user, error) result
 
 (** Revoke one app-wide role. Idempotent; only real changes append [Audit.Role_change]. *)
@@ -1090,8 +1094,8 @@ val session_paw : t -> path:string -> unit -> Paw.t
     pipeline. *)
 val paw : t -> unit -> Paw.t
 
-(** A matched-route guard. Anonymous requests get [401] by default or [302] to [redirect] when
-    provided. *)
+(** Require login for a page: a matched-route guard. Anonymous requests get [401] by default or [302]
+    to [redirect] when provided (the login page). Scope it to the private paths with {!Paw.under}. *)
 val require_user : ?redirect:string -> unit -> Paw.t
 
 (** Look a user up by id, email or username (normalized like login: case-insensitive email/username) —
@@ -1271,7 +1275,8 @@ val link_identity :
 val link_current_identity :
   t -> ?now:(unit -> float) -> Conn.t -> external_identity -> (Identity.link option, error) result
 
-(** Begin TOTP enrollment by storing a pending factor and returning a provisioning URI. *)
+(** Enable two-factor authentication (TOTP 2FA) for a user: begin enrollment by storing a pending factor
+    and returning an [otpauth:] provisioning URI (render it as a QR code for an authenticator app). *)
 val enroll_totp :
   t ->
   ?issuer:string ->
@@ -1369,7 +1374,8 @@ val issue_org_invite :
     browser from accidentally accepting an invite into the wrong account. *)
 val accept_org_invite : t -> ?now:(unit -> float) -> string -> user_id:user_id -> (Org.membership, error) result
 
-(** Authenticate with the password strategy and return the user plus a signed session token.
+(** Log in a user with a password: authenticate with the password strategy and return the user plus a
+    signed session token.
     MFA-enabled users return [Login_rejected "MFA step-up required"]; use
     {!login_with_password_completion} when the caller wants a typed branch. *)
 val login_with_password : t -> selector -> password:string -> (user * token, error) result
@@ -1641,16 +1647,16 @@ val set_login_cookie :
     device's resume token cannot be reused. *)
 val logout : t -> Conn.t -> Conn.t
 
-(** POST route helper for password sign-in — the form a login page posts to (the page itself is the
+(** Log in a user from a form: the POST route for password sign-in a login page posts to (the page itself is the
     app's own: render it on GET at the same path, showing an error when the query says so). Runs
     against the process-native instance ({!current}), resolved per request, so it is safe to build at
     module init (before {!Fennec.serve} applies the accounts config).
 
     Reads [login_param] (default ["login"]: a username, or an email when it contains ['@']) and
     [password_param] (default ["password"]). Charges the same IP + account throttle as the DDP login
-    (a throttled attempt is indistinguishable from a wrong password). On success it sets the login
-    cookie and redirects to the [next_param] (default ["next"]) value when that is a local path (never
-    an open redirect), else to [success]; on failure it redirects to [error]. When active MFA exists it
+    (a throttled attempt is indistinguishable from a wrong password). After a successful login it sets
+    the login cookie and redirects to the [next_param] (default ["next"]) value when that is a local path
+    (never an open redirect), else to [success]; on failure it redirects to [error]. When active MFA exists it
     redirects to [mfa_required] when supplied, else [error]; the target receives [mfaToken] and [userId]
     query params (pair with {!mfa_totp_paw}). CSRF: mount it behind [Paw.Csrf]. *)
 val password_login_paw :

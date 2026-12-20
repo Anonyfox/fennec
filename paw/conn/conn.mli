@@ -101,8 +101,9 @@ val error : t -> string option
 
 (** [request_access_log c sink] installs a per-request access-log [sink] that the server invokes with
     the FINAL (post-finalize) {!Access} event — so the line carries the real post-gzip body size even
-    though the logger paw runs before finalize. The {!Logger} paw uses this; setting it twice keeps the
-    latest. Purely observational (not an answerer). *)
+    though the logger paw runs before finalize. Setting it twice keeps the latest. Purely observational
+    (not an answerer). It is the plumbing under the logger paw: to log requests, use {!Paw.Logger}
+    instead. *)
 val request_access_log : t -> (Access.t -> unit) -> t
 
 (** The installed per-request access-log sink, if any (the server reads this after finalize). *)
@@ -128,7 +129,7 @@ val query_string : t -> string
     to persist request-to-request state, prefer {!Session.make}. *)
 val cookies : t -> (string * string) list
 
-(** A single request cookie value by name. This does not inspect pending response
+(** Read a request cookie's value by name. This does not inspect pending response
     [Set-Cookie] headers. *)
 val cookie : t -> string -> string option
 

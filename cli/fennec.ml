@@ -509,7 +509,8 @@ let image_cmd =
          extension (or $(b,-f)).";
       `P
         "$(b,fennec image favicon INPUT) instead generates the favicon set (ico + apple-touch + PWA \
-         192/512 + manifest) into $(b,-o DIR) and prints the $(b,<head>) snippet.";
+         192/512 + manifest) into $(b,-o DIR) and prints the $(b,<head>) snippet. Write it to the app's \
+         $(b,public/) folder to serve the favicon: that tree is the web root $(b,Fennec.static) serves.";
       `S Manpage.s_examples;
       `Pre "  fennec image in.jpg out.webp                        # convert";
       `Pre "  fennec image hero.jpg hero.webp -r 1280 -q 80       # resize to 1280 wide, quality 80";

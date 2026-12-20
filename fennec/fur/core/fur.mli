@@ -126,7 +126,9 @@
     and read the returned signal in Fur. *)
 type 'a signal
 
-(** [signal ?eq init] — create a local reactive signal with initial value [init]. [eq] is the
+(** [signal ?eq init] — create a local reactive signal with initial value [init]: a component's local
+    state (a counter, a boolean toggle, a form field), re-rendering what reads it when it changes. An SSR page
+    renders its initial value; it is live in the browser after hydration. [eq] is the
     equality predicate used to suppress spurious re-runs (default: structural [=]). A typical
     interactive widget creates [let count = signal 0], renders [get count] (or [!count] in [.mlx]), and
     updates it from click handlers with {!set} (or [count := v] in [.mlx]), {!update}, [+=], or [-=]. *)
@@ -297,8 +299,8 @@ val node : 'a -> vnode
 (** [skey v] — coerce a stable key to a string ([int] or [string]). *)
 val skey : 'a -> string
 
-(** [each xs f] — [List.map f xs] accepting a mixed-type list via coercion: the one idiom for
-    rendering a dynamic list of children. In [.mlx] a child [{each xs f}] is auto-wrapped in
+(** [each xs f] — render a list of items in a component: [List.map f xs] accepting a mixed-type list
+    via coercion, the one idiom for rendering a dynamic list of children. In [.mlx] a child [{each xs f}] is auto-wrapped in
     {!frag} (so no [frag]); for an array, convert at the call site with [Array.to_list]
     ([{each (Array.to_list arr) f}]) — one [each] typed over both list and array is not
     expressible in OCaml without modular implicits. *)
@@ -465,7 +467,9 @@ module Data : sig
       The served path is [~path] (verbatim) or ["/api/" ^ name] (a [name] already starting with ["/"] is
       taken as the path). Declaring it registers [fetch] as both the SSR seed source and the auto-mounted
       refetch route for that path; the returned resource reads the seed and refetches the path exactly
-      like {!string}. On the client the ppx strips [fetch] — only the path crosses. *)
+      like {!string}. On the client the ppx strips [fetch] — only the path crosses. "Local" names where
+      the fetcher is declared, not where the value lives: for a component's local UI state (a counter, a
+      toggle) use {!signal} instead. *)
   val local : string -> ?path:string -> fallback:string -> string Server_only.t -> string t
 
   (** [model_local codec name ?path ~fallback fetch] — the TYPED twin of {!local} over a {!Sift} codec:
@@ -690,7 +694,8 @@ val not_found : unit -> unit
     and the app render) and emits the structural vnodes for a full HTML document. *)
 (** {1 Islands}
 
-    Partial hydration for server-rendered pages. A {b static} app's document loads no app bundle, so
+    Partial hydration for server-rendered pages: hydrate a component in the browser while the rest of
+    the page stays static HTML. A {b static} app's document loads no app bundle, so
     its pages are plain HTML; only the {e islands} on a page hydrate, each on its own from its own
     props. A page with no island ships no JavaScript at all.
 

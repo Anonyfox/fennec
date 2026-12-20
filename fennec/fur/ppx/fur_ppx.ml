@@ -792,6 +792,18 @@ let method_args_ctor ~loc (codecs : expression list) : expression =
       Location.raise_errorf ~loc
         "fennec: a method takes at most 3 arguments; group extra ones into a [@@deriving model] record"
 
+(** [let%optimistic add_task title = Task.create { Task.id = ""; title; body = "" }] is a method's
+    optimistic update (latency compensation, Meteor's client stub): the browser applies this guess to its
+    reactive store instantly, before the server answers — the UI updates without waiting, and rolls back
+    if the server rejects the call. Written next to the method in web/methods/<name>.mlx; never runs on
+    the server. It only predicts a call's effect: to call a method from the client, use {!Pulse.call}
+    instead. *)
+
+(** [let%authorize echo message = if Pulse.user_id () = None then Pulse.forbidden ()] is a method's
+    authorization guard: restrict who may call a method — only signed-in users, admins, the owner. It
+    runs on the server before the handler, with the method's own arguments, and denies the call by
+    raising [Pulse.forbidden]; the caller is ambient: [Pulse.user_id ()]. *)
+
 let desugar_method str =
   let open Ast_builder.Default in
   let name = handler_name str in
@@ -902,6 +914,10 @@ let desugar_method str =
         | _ -> item (* already a value (e.g. a hand-written Pulse.method_ combinator) — leave it *))
       | _ -> item)
     str
+
+(** [[%%style {scss| .card { padding: 1rem } |scss}]] is a component's colocated, scoped CSS: written in
+    the component file it styles (SCSS nesting allowed), its class names scoped to that component so styles
+    never leak, bundled into the app's stylesheet. *)
 
 let scan_scope str = List.iter (fun item -> match item.pstr_desc with
   | Pstr_extension (({ txt = "style"; _ },

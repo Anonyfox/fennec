@@ -12,7 +12,7 @@ module Conn = Paw.Conn
 (** The raw request body. *)
 val body : Conn.t -> string
 
-(** Decode a JSON request body into a codec's type — validation/refinements apply exactly as for
+(** Parse a JSON request body: decode it into a codec's type — validation/refinements apply exactly as for
     forms; a malformed body or a failed check returns per-field errors. *)
 val json : 'a Sift.t -> Conn.t -> ('a, Sift.error list) result
 

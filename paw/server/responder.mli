@@ -1,6 +1,6 @@
-(** Response finalization applied to every response (dynamic and static):
-    content-encoding negotiation (gzip/deflate, [Vary], compressible + min-size
-    only), strong ETag + conditional 304, [Date], correct [Content-Length], and
+(** Response finalization applied to every response (dynamic and static), automatically:
+    content-encoding negotiation — responses are compressed (gzip/deflate, [Vary], compressible +
+    min-size only) when the client accepts it, nothing to configure — strong ETag + conditional 304, [Date], correct [Content-Length], and
     HEAD → empty body.
 
     {[

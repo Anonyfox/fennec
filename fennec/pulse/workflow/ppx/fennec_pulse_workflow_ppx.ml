@@ -17,10 +17,34 @@
 
 open Ppxlib
 
+(** [let[@workflow] place_order (email, slug) = …] makes a function one atomic transaction: every write
+    in it commits together when it returns, or none does when it raises (a rollback). Business logic
+    lives in workflows/; call it like any function, from a handler, a method or another workflow (a
+    nested one joins the outer transaction). Concurrent callers are serialized, so two buyers racing
+    for the last item get one order and one exception, never an oversell. One argument — a tuple for
+    several. *)
 let workflow_attr = Attribute.declare "workflow" Attribute.Context.value_binding Ast_pattern.(pstr nil) ()
+
+(** [let[@after place_order] confirm (o : Order.t) = …] is a reaction: it runs after the workflow
+    COMMITS, with its result — the place for side effects such as sending an email or notifying. A mail
+    sent here is delivered exactly once from the outbox; a rolled-back workflow fires nothing. Type
+    checked: the reaction must take the workflow's result type. *)
 let after_attr = Attribute.declare "after" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
+
+(** [let[@before place_order] guard (email, slug) = …] runs inside the workflow's transaction before
+    its body, with its argument — a guard that validates or enforces a rule, and vetoes the whole
+    workflow by raising. *)
 let before_attr = Attribute.declare "before" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
+
+(** [let[@cron "0 3 * * *"] nightly_cleanup () = …] schedules a background job: run it on a cron expression
+    (minute hour day month weekday — "0 3 * * *" is nightly at 03:00, "0 7 * * 1" Mondays at 07:00).
+    Registered at boot because server.ml calls [Wiring.link ()], even when nothing else calls it. A
+    failing job (one that raises) is logged and runs again at its next slot; to retry an effect that
+    must not be lost, send it from a workflow or a [let[@after]] reaction, where the outbox retries it. *)
 let cron_attr = Attribute.declare "cron" Attribute.Context.value_binding Ast_pattern.(single_expr_payload (estring __)) (fun s -> s)
+
+(** [let[@every 60.] sweep () = …] runs a background job periodically, every N seconds — every minute, every hour
+    (60 or 3600 seconds) — an interval, for polling or recurring maintenance. Registered at boot through [Wiring.link ()] like a [@cron] job. *)
 let every_attr = Attribute.declare "every" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
 
 let consumed = [ "workflow"; "after"; "before"; "cron"; "every" ]

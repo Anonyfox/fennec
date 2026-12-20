@@ -41,6 +41,11 @@ let expand ~ctxt (_rec : rec_flag) (tds : type_declaration list) (cname : string
 
 (* the deriver registers GLOBALLY on module load (forced when fur.ppx / the standalone references
    this module), so [@@deriving fennec_collection] works in whichever single driver links us *)
+(** [type t = { id : string; text : string; at : float } [@@deriving collection ~name:"notes"]] turns a
+    plain record into a database collection (a model, Meteor's [new Mongo.Collection]): codec, typed
+    field handles, validation from the field attributes, and the verbs on the module — [create], [save],
+    [delete], [find_one], [where], [all], [count] on the server, and the reactive [find] / [project] in
+    the browser. One file per collection in collections/. *)
 let deriver =
   Deriving.add "collection"
     ~str_type_decl:

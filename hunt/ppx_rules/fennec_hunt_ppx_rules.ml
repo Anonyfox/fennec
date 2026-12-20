@@ -90,6 +90,10 @@ let expand_test ~ctxt payload =
     | _ ->
       Location.raise_errorf ~loc "let%%test requires: let%%test \"name\" = <bool expression>"
 
+(** [let%test "an empty cart totals zero" = Cart.total [] = 0] is an inline unit test: a named boolean
+    assertion at the bottom of the file it tests, run by [dune test] / [fennec test] and by fennec dev
+    on every edit, stripped from release builds. The default place for a test — of a module or a
+    component alike (a [.mlx] component tests its rendered HTML inline). *)
 let ext_test =
   Extension.V3.declare_inline "test"
     Extension.Context.structure_item
@@ -120,6 +124,8 @@ let expand_test_unit ~ctxt payload =
     | _ ->
       Location.raise_errorf ~loc "let%%test_unit requires: let%%test_unit \"name\" = <unit expression>"
 
+(** [let%test_unit "parses the header" = assert (parse h = Ok v)] is an inline unit test whose body
+    returns unit — it passes unless it raises (assert, or a hunt expectation). *)
 let ext_test_unit =
   Extension.V3.declare_inline "test_unit"
     Extension.Context.structure_item
@@ -231,6 +237,8 @@ let expand_prop ~ctxt payload =
     | _ ->
       Location.raise_errorf ~loc "let%%prop requires: let%%prop \"name\" = fun (x : t) -> <bool>   (or = forall <gen> <pred>)"
 
+(** [let%prop "encode round-trips" = fun (s : string) -> decode (encode s) = s] is a property test:
+    generated inputs from the argument types (QCheck), shrunk to a minimal failing case. *)
 let ext_prop =
   Extension.V3.declare_inline "prop"
     Extension.Context.structure_item Ast_pattern.(__)
@@ -262,11 +270,16 @@ let expand_system ~manual ~ctxt payload =
     | _ ->
       Location.raise_errorf ~loc "let%%system requires: let%%system \"name\" = fun sb -> <body>"
 
+(** [let%system "restart keeps the data" = fun sb -> …] is a system test of the whole app: the
+    scenario gets a sandbox (its own app instance, database and files) to drive the real server and
+    CLI end to end. Files under test/system, run by [fennec test system]. *)
 let ext_system =
   Extension.V3.declare_inline "system"
     Extension.Context.structure_item Ast_pattern.(__)
     (fun ~ctxt payload -> [ expand_system ~manual:false ~ctxt payload ])
 
+(** [let%system_manual "a full release build" = fun sb -> …] is an opt-in system scenario, skipped
+    unless [--manual] is passed — for a slow or expensive end-to-end run. *)
 let ext_system_manual =
   Extension.V3.declare_inline "system_manual"
     Extension.Context.structure_item Ast_pattern.(__)
@@ -295,6 +308,10 @@ let expand_browser ~ctxt payload =
     | _ ->
       Location.raise_errorf ~loc "let%%browser requires: let%%browser \"name\" = fun page -> <body>"
 
+(** [let%browser "checkout shows the order" = fun page -> goto page "/cart"; click page "button"; …]
+    is a browser test: it drives real Chromium against an isolated instance of the app — click, type,
+    expect text — for end-to-end UI behaviour. Files under test/browser, run by
+    [fennec test browser]. *)
 let ext_browser =
   Extension.V3.declare_inline "browser"
     Extension.Context.structure_item Ast_pattern.(__)
@@ -323,6 +340,9 @@ let expand_http ~ctxt payload =
     | _ ->
       Location.raise_errorf ~loc "let%%http requires: let%%http \"name\" = fun () -> <checks>"
 
+(** [let%http "the shop lists the gear" = fun () -> check "home" (fun () -> get "/" ~expect:[ status 200 ])]
+    is an HTTP test: requests against an isolated instance of the app, each with expectations on
+    status, headers, cookies, JSON or body. Files under test/http, run by [fennec test http]. *)
 let ext_http =
   Extension.V3.declare_inline "http"
     Extension.Context.structure_item Ast_pattern.(__)
@@ -363,6 +383,9 @@ let expand_fixture ~ctxt payload =
     if !drop_tests then [] else [ item ]
   | _ -> Location.raise_errorf ~loc "let%%fixture requires: let%%fixture name = <expression>"
 
+(** [let%fixture admin = { User.name = "ada"; role = Admin }] is a value only tests use: a binding while
+    tests are kept, nothing in a release build — test data next to the code, which production cannot
+    depend on. One that computes is a function: [let%fixture seeded () = …]. *)
 let ext_fixture =
   Extension.V3.declare_inline "fixture" Extension.Context.structure_item Ast_pattern.(__)
     (fun ~ctxt payload -> expand_fixture ~ctxt payload)
