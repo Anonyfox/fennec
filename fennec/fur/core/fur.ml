@@ -514,6 +514,18 @@ end
 
    The [source] hook is the only platform split (the SOURCE functor, as a ref): on
    the server it forks an Eio fiber; on the client it does a real fetch. *)
+(* request-scoped singletons: a slot in the render context's [locals] (fiber-local per SSR request, one
+   global in the browser). Keys are unique per [key ()] and carry their type, so the cast is sound. *)
+module Per_render = struct
+  type 'a key = string
+
+  let next = Atomic.make 0
+  let key () = "local:" ^ string_of_int (Atomic.fetch_and_add next 1)
+  let get (k : 'a key) : 'a option = Option.map Obj.obj (Platform.slot_get k)
+  let set (k : 'a key) (v : 'a) = Platform.slot_set k (Obj.repr v)
+  let get_or k make = match get k with Some v -> v | None -> let v = make () in set k v; v
+end
+
 module Data = struct
   (* a resource is Loading until its json arrives, then Ready. There is deliberately no Failed
      state YET: the platform source callback only delivers success, so a failed fetch keeps the
@@ -1964,6 +1976,12 @@ let%test "after boot, a component mounted by a re-render runs its on_mount in th
 let%test "target_number / Browser.scroll_to are inert on the server" =
   Browser.scroll_to ".feed" 0.;
   target_number "scrollTop" = 0.
+
+let%test "Per_render: each render has its own value — one request never sees another's" =
+  let k : int ref Per_render.key = Per_render.key () in
+  let a = Data.with_context (fun () -> let r = Per_render.get_or k (fun () -> ref 0) in incr r; incr r; !(Per_render.get_or k (fun () -> ref 100))) in
+  let b = Data.with_context (fun () -> Per_render.get k) in
+  a = 2 && b = None
 
 (* search params: decoded like a form (%XX, '+'), a bare key is "", a malformed escape stays literal *)
 let%test "Router.parse_query decodes like a form" =

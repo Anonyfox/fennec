@@ -94,6 +94,16 @@ let current_user t c =
 
 
 (* ---- the cookie-verifying paw + checked_session + require_user ---- *)
+
+(* a response that states its own caching (a fingerprinted asset, an explicit no-store) keeps it *)
+let private_unless_set (r : Paw.Http.response) =
+  if Paw.Headers.mem r.headers "cache-control" then r else { r with headers = ("cache-control", "private") :: r.headers }
+
+let%test "a signed-in response is private to its reader, unless it states its own caching" =
+  let r headers = { Paw.Http.status = 200; headers; body = "" } in
+  Paw.Headers.get (private_unless_set (r [])).headers "cache-control" = Some "private"
+  && Paw.Headers.get (private_unless_set (r [ ("Cache-Control", "public, max-age=31536000, immutable") ])).headers "cache-control"
+     = Some "public, max-age=31536000, immutable"
 let checked_session t s =
   if not t.validate_every_request then Ok s
   else
@@ -115,6 +125,8 @@ let paw t () : Paw.t =
     | Ok s when t.validate_every_request && Result.is_error (token_live t s token) -> c
     | Ok s ->
       let c = Conn.assign (Conn.assign c user_id_key (Some s.uid)) session_key (Some s) in
+      (* what a signed-in person is answered is theirs: a shared cache must never hand it to another *)
+      let c = Conn.before_send c private_unless_set in
       let ctx = auth_context_of_session s in
       (match assurance_of_auth_context ctx with Some assurance -> set_assurance c assurance | None -> c))
 

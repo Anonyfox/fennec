@@ -91,10 +91,11 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     the full set to an authed admin, a subset to anonymous. The default publishes the whole collection to
     everyone.
 
-    Identity differs by design between the two sides: the LIVE cursor uses the connection's real
-    [user_id]; the SSR seed runs as [~user_id:None] (anonymous), so a userId-scoped row is never embedded
-    in the cacheable first-paint HTML — personalized/authed data fills in client-side once the socket
-    authenticates. A non-personalized [~where] (ignoring [~user_id]) behaves identically on both sides.
+    Both sides see the SAME identity: the LIVE cursor the connection's [user_id], the SSR seed the
+    signed-in user of the request being rendered — so a signed-in page paints its own live data on the
+    first frame (a rep's table is full before any JavaScript runs) and the socket then keeps it live.
+    Such a page is personal, so every signed-in response is marked [Cache-Control: private] (a shared
+    cache never stores one person's rows for another).
 
     A publication is a WINDOW when it needs to be — Meteor's [find(q, {sort, limit})]: [?sort] orders
     it and [?limit params] caps it (the subscription's params choose the size, so "load older" is a

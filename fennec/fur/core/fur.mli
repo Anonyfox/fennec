@@ -424,6 +424,32 @@ end
 
     Use {!Data} for request/SSR data that should be fetched and seeded. For UI-only values owned
     by a component, use {!signal}. For shared realtime collections, use Pulse. *)
+(** One value per render, for libraries built on Fur — a connection's store, a signed-in user's
+    client — anything that must never be shared between two people's pages. On the server each SSR render (one
+    request) has its own value; in the browser there is one document, so one value for its life. A key
+    is made once, at module level, with its type fixed:
+
+    {@ocaml skip[
+      let client_key : client Fur.Per_render.key = Fur.Per_render.key ()
+      let client () = Fur.Per_render.get_or client_key make
+    ]} *)
+module Per_render : sig
+  (** A slot holding one ['a] per render. *)
+  type 'a key
+
+  (** A fresh slot — make each once, at module level. *)
+  val key : unit -> 'a key
+
+  (** This render's value, if one was set. *)
+  val get : 'a key -> 'a option
+
+  (** Set this render's value. *)
+  val set : 'a key -> 'a -> unit
+
+  (** [get_or k make] — this render's value, made (once per render) by [make ()] when absent. *)
+  val get_or : 'a key -> (unit -> 'a) -> 'a
+end
+
 module Data : sig
   (** A loaded (or loading) resource of type ['a]. *)
   type 'a t

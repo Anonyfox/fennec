@@ -58,11 +58,15 @@ let remove def ~where = T.remove (collection def) ~where
    [params] to typed clauses — so a publication can be AUTHORIZED (return more rows to an authed admin,
    the published-only subset to anonymous). The default publishes the whole collection to everyone.
 
-   The two sides differ ON PURPOSE by identity: the LIVE cursor scopes by the CONNECTION's real
-   [pub.user_id]; the SSR seed runs as [~user_id:None] (anonymous), so a userId-scoped row is NEVER
-   embedded in the cacheable first-paint HTML — personalized data fills in client-side once the socket
-   authenticates. (For a non-personalized [~where] the two are identical, so ordinary publications are
-   unchanged and SSR-populated as before.) *)
+   Both sides scope by the SAME identity: the LIVE cursor by the connection's [pub.user_id], the SSR
+   seed by the signed-in user of the request being rendered ({!ssr_viewer}) — so a signed-in page's
+   first paint already holds the rows the socket will deliver, with no empty flash. That HTML is
+   personal, so the accounts identity paw marks every signed-in response [Cache-Control: private]: a
+   shared cache never stores one person's rows for another. *)
+(* who the SSR render is for: the signed-in user of the request being rendered (the identity paw
+   {!Fennec.serve} prepends has resolved it onto the ambient conn); [None] outside a request *)
+let ssr_viewer () = Option.bind (Paw.Conn.current ()) Fennec_accounts.Accounts.user_id
+
 let publish ?name ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t) =
   let coll = Def.name def in
   let name = Option.value name ~default:coll in
@@ -72,7 +76,7 @@ let publish ?name ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t
       R.Cursor (T.cursor h ~where:(where ~user_id:pub.user_id pub.params) ?sort ?limit:(limit_of pub.params) ()));
   (* the SSR seed: the same window, grouped under the COLLECTION it fills *)
   Ddp_client.publish ~name (fun params ->
-      let selector = Filter.to_bson (Filter.all (where ~user_id:None params)) in
+      let selector = Filter.to_bson (Filter.all (where ~user_id:(ssr_viewer ()) params)) in
       let sort = Option.map Sort.to_bson sort in
       [ (coll, R.Collection.fetch (R.Collection.find ~selector ?sort ?limit:(limit_of params) (T.collection h) ())) ])
 
@@ -253,7 +257,18 @@ let () =
       let selector =
         match pub.user_id with Some uid -> Bson.doc [ ("_id", Bson.str uid) ] | None -> never_match
       in
-      R.Cursor (R.cursor (Lazy.force users_reactive) ~selector ~fields:current_user_fields ()))
+      R.Cursor (R.cursor (Lazy.force users_reactive) ~selector ~fields:current_user_fields ()));
+  (* and its SSR seed: the signed-in viewer's own safe doc, so a signed-in page knows its user on the
+     FIRST frame (Accounts.user in a top bar renders server-side, no flash) — the same projection, and
+     nothing at all for an anonymous render *)
+  Ddp_client.publish ~name:current_user_publication (fun _ ->
+      match ssr_viewer () with
+      | None -> []
+      | Some uid ->
+        [ ( accounts_users_collection,
+            Option.to_list
+              (R.Collection.find_one (Lazy.force users_reactive) ~selector:(Bson.doc [ ("_id", Bson.str uid) ])
+                 ~fields:current_user_fields ()) ) ])
 
 (* the DDP websocket paw for the endpoint pipeline *)
 let serve_ddp ?path () = RT.paw ?path ()

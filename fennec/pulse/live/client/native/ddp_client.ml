@@ -21,16 +21,18 @@ let publish ~name f = Hashtbl.replace _pubs name f
 let seed_key name params = "ddp:" ^ Subkey.key name params
 
 (* the ambient default — on the server (SSR) the "connection" is a seeded Live store; the per-model
-   Collection views read through it exactly as the browser does, so component source is identical *)
-let _default : t option ref = ref None
-let default () = match !_default with Some t -> t | None -> failwith "Ddp_client: call connect before querying"
-let default_opt () = !_default
+   Collection views read through it exactly as the browser does, so component source is identical.
+   ONE STORE PER RENDER (a Fur.Per_render): publications seed it as the signed-in viewer, so a store shared
+   between renders would hand one person's rows to another's page. Each request starts empty and holds
+   only what its own subscriptions seeded. *)
+let store : t Fur.Per_render.key = Fur.Per_render.key ()
+let fresh () = let t = { live = Live.create () } in Fur.Per_render.set store t; t
+let default () = match Fur.Per_render.get store with Some t -> t | None -> fresh ()
+let default_opt () = Fur.Per_render.get store
 
 let connect ?path ?persist ?chrome () =
   ignore (path, persist, chrome);
-  let t = { live = Live.create () } in
-  _default := Some t;
-  t
+  fresh ()
 
 (* SSR has no socket / reconnect loop, so tearing down is a no-op *)
 let close (_ : t) = ()

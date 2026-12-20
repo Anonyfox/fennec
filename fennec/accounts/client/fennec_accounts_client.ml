@@ -326,19 +326,17 @@ let of_ddp ?(token_key = Some default_token_key) ddp =
 let connect ?path ?persist ?chrome ?token_key () =
   of_ddp ?token_key (Ddp_client.connect ?path ?persist ?chrome ())
 
-let default_client : t option ref = ref None
+(* the page's client — one per render (a Fur.Per_render): on the server each request is its own visitor, so
+   their user signals must never be another request's; in the browser it is the one page-long client *)
+let default_client : t Fur.Per_render.key = Fur.Per_render.key ()
 
-let set_default t = default_client := Some t
+let set_default t = Fur.Per_render.set default_client t
 
 let default () =
-  match !default_client with
-  | Some t -> t
-  | None ->
-    (* ride the page's one connection when [Pulse.connect] already opened it (whatever its path) —
-       one socket per page, as in Meteor; only a page with no connection yet gets a fresh default *)
-    let t = match Ddp_client.default_opt () with Some ddp -> of_ddp ddp | None -> connect () in
-    default_client := Some t;
-    t
+  Fur.Per_render.get_or default_client (fun () ->
+      (* ride the page's one connection when [Pulse.connect] already opened it (whatever its path) —
+         one socket per page, as in Meteor; only a page with no connection yet gets a fresh default *)
+      match Ddp_client.default_opt () with Some ddp -> of_ddp ddp | None -> connect ())
 
 let current_user_id () = user_id (default ())
 let current_user () = user (default ())
