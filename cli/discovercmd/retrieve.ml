@@ -12,7 +12,7 @@ type evidence_result = {
   coverage : float;
 }
 
-type doc = { words : string list }  (* a search document's normalized words *)
+type doc = { words : Normalize.Bag.t }  (* a search document's normalized words *)
 
 type runtime = {
   snapshot : snapshot;
@@ -30,14 +30,7 @@ type runtime = {
   source_owners : (string, string list) Hashtbl.t;
 }
 
-let contains_sub ~needle haystack =
-  let needle = String.lowercase_ascii needle in
-  let haystack = String.lowercase_ascii haystack in
-  let n = String.length needle and h = String.length haystack in
-  let rec go i =
-    i + n <= h && (String.sub haystack i n = needle || go (i + 1))
-  in
-  n = 0 || go 0
+let contains_sub = Normalize.icontains
 
 let take n xs =
   let rec go n acc = function
@@ -114,8 +107,8 @@ let own_doc (i : public_item) =
 
 (* the words of an item's / evidence's search text, tokenized once per process and found again by id —
    re-tokenizing them on every query was most of discover's time *)
-let item_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 4096
-let evidence_words_memo : string list Normalize.Cache.t = Normalize.Cache.create 8192
+let item_words_memo : Normalize.Bag.t Normalize.Cache.t = Normalize.Cache.create 4096
+let evidence_words_memo : Normalize.Bag.t Normalize.Cache.t = Normalize.Cache.create 8192
 
 let memo = Normalize.memo
 
@@ -273,20 +266,13 @@ let evidence_doc (e : evidence) =
       memo evidence_words_memo e.id (fun () ->
           [ e.label; e.text; e.package; evidence_kind_to_string e.kind; e.source.path ] @ e.apis) }
 
-let coverage terms doc_words doc_text =
-  ignore doc_text;
-  let matched =
-    List.fold_left
-      (fun acc term ->
-        if Normalize.mem term doc_words then acc + 1
-        else acc)
-      0 terms
-  in
-  match terms with [] -> 0.0 | _ -> float_of_int matched /. float_of_int (List.length terms)
-
-let path_coverage terms path = coverage terms (words path) path
-
 let hits_in terms ws = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
+let share terms hits = match terms with [] -> 0.0 | _ -> float_of_int hits /. float_of_int (List.length terms)
+
+(* the share of [terms] a document's words cover — a memoized bag, or a text's words *)
+let coverage terms (b : Normalize.Bag.t) = share terms (Normalize.Bag.hits terms b)
+let text_coverage terms text = share terms (hits_in terms (words text))
+let path_coverage = text_coverage
 let token_hits terms text = hits_in terms (words text)
 
 let leaf path =
@@ -344,7 +330,7 @@ let doc_score terms doc =
     List.fold_left
       (fun acc term ->
         acc
-        +. if Normalize.mem term doc_words then 1.5 else 0.0)
+        +. if Normalize.Bag.mem term doc_words then 1.5 else 0.0)
       0.0 terms
   in
   lexical
@@ -486,7 +472,7 @@ let evidence_channel_uncached (snapshot : snapshot) terms : evidence_result list
   indexed_evidence rt terms
   |> List.map (fun ev ->
          let d = evidence_doc ev in
-         let cov = coverage terms d.words "" in
+         let cov = coverage terms d.words in
          let source_cov = path_coverage terms ev.source.path in
          let score = (doc_score terms d +. source_kind_boost (ranked_kind ev) +. evidence_kind_match terms (ranked_kind ev) +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
          ({ ev; score; coverage = cov } : evidence_result))
@@ -511,7 +497,7 @@ let direct_api_channel rt terms : api_result list =
   indexed_public_items rt terms
   |> List.map (fun item ->
          let d = item_doc item in
-         let cov = coverage terms d.words "" in
+         let cov = coverage terms d.words in
          let path_cov = path_coverage terms item.path in
          let kind_prior = match item.kind with Module -> 1.0 | Value -> 0.3 | Type -> 0.0 | Exception -> -0.2 | Module_type -> 0.0 | Command | Syntax -> 0.3 in
          let score =
@@ -542,7 +528,7 @@ let proves_own ~testing (ev : evidence) (i : public_item) =
 
 (* an advisory sentence ("for X use Y instead") applies to a task that matches it *)
 let advises terms (source : public_item) (target : public_item) sentence =
-  source.id <> target.id && (coverage terms (words sentence) sentence >= 0.34 || token_hits terms sentence >= 2)
+  source.id <> target.id && (text_coverage terms sentence >= 0.34 || token_hits terms sentence >= 2)
 
 (* a "use Y instead" turns a task away from its item only where it speaks to the task at least as fully
    as the item's own words do: [let%optimistic]'s "to call a method from the client, use Pulse.call
@@ -571,7 +557,7 @@ let apis snapshot terms =
     direct;
   List.iter
     (fun ((source : public_item), (target : public_item), sentence) ->
-      let sentence_cov = coverage terms (words sentence) sentence in
+      let sentence_cov = text_coverage terms sentence in
       if advises terms source target sentence then (
         let old_score, old_cov =
           match Hashtbl.find_opt by_api target.id with
@@ -669,7 +655,7 @@ let evidence snapshot terms api_results =
   in
   let score_ev ev =
     let d = evidence_doc ev in
-    let cov = coverage terms d.words "" in
+    let cov = coverage terms d.words in
     let source_cov = path_coverage terms ev.source.path in
     let score = (doc_score terms d +. source_kind_boost (ranked_kind ev) +. evidence_kind_match terms (ranked_kind ev) +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
     ({ ev; score; coverage = cov } : evidence_result)

@@ -1,6 +1,9 @@
 open Fennec_discover_core.Discover_model
 
-let snapshot = Snapshot_data.snapshot
+(* the embedded index, inflated and unmarshaled once per process (a test run asks for it per check) *)
+let snapshot =
+  let s = lazy (Snapshot_data.snapshot ()) in
+  fun () -> Lazy.force s
 
 (* The tool's own how-to, printed when `fennec discover` is run with nothing to discover. So the
    discover tool teaches itself from inside the CLI — you don't need to have read a README to learn

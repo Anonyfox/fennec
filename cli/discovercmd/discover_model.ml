@@ -49,7 +49,7 @@ type public_item = {
   source : Source_ref.t;
 }
 
-let starts_with s prefix = String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
+let starts_with s prefix = Normalize.sub_at s 0 prefix
 
 (* The public ENTRY POINTS an answer may recommend: the facades userland opens (Fennec / Paw / Fur /
    Pulse / Fennec_hunt) and the `fennec` commands. Internals (Fennec_*, Query.*, …) stay reachable via

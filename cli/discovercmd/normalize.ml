@@ -51,6 +51,37 @@ let rec fold_phrasal = function
   | x :: rest -> x :: fold_phrasal rest
   | [] -> []
 
+(* [sub_at s i needle] — does [needle] occur in [s] at [i]: String.sub s i m = needle without the
+   allocation (the ranker asks it at every position of every candidate's text) *)
+let sub_at s i needle =
+  let m = String.length needle in
+  i >= 0 && i + m <= String.length s
+  &&
+  let rec go k = k = m || (String.unsafe_get s (i + k) = String.unsafe_get needle k && go (k + 1)) in
+  go 0
+
+(* [contains ~needle hay] — [needle] occurs in [hay] *)
+let contains ~needle hay =
+  let n = String.length needle and h = String.length hay in
+  let rec scan i = i + n <= h && (sub_at hay i needle || scan (i + 1)) in
+  n = 0 || scan 0
+
+(* [icontains ~needle hay] — the same, ignoring ASCII case; no lowercased copy of [hay] is made *)
+let icontains ~needle hay =
+  let needle = String.lowercase_ascii needle in
+  let n = String.length needle and h = String.length hay in
+  let at i =
+    let rec go k = k = n || (Char.lowercase_ascii (String.unsafe_get hay (i + k)) = String.unsafe_get needle k && go (k + 1)) in
+    go 0
+  in
+  let rec scan i = i + n <= h && (at i || scan (i + 1)) in
+  n = 0 || scan 0
+
+let%test "sub_at / contains / icontains find what String.sub would, without copying" =
+  sub_at "Pulse.publish" 6 "publish" && (not (sub_at "Pulse.publish" 7 "publish")) && not (sub_at "ab" 1 "bc")
+  && contains ~needle:"not stable" "this is not stable" && not (contains ~needle:"Not" "not")
+  && icontains ~needle:"Publish" "Pulse.PUBLISH c" && (not (icontains ~needle:"xyz" "Pulse")) && icontains ~needle:"" ""
+
 (* A light suffix stemmer, applied alike to tasks and to the index, so inflections meet: "placed" and
    [place_order], "runs" and "run", "queries" and "query", "scheduling" and [schedule]. Suffixes come off
    (-ing, -ied/-ies, -ed, a plural -s), a doubled final consonant left by them is undoubled ("running"),
@@ -59,7 +90,7 @@ let rec fold_phrasal = function
    form beyond a plural -s, so short identifiers stay recognizable. *)
 let stem w =
   let n = String.length w in
-  let ends suf = let l = String.length suf in n >= l && String.sub w (n - l) l = suf in
+  let ends suf = sub_at w (n - String.length suf) suf in
   let cut k = String.sub w 0 (n - k) in
   let undouble s =
     let m = String.length s in
@@ -178,7 +209,14 @@ end)
 let words_cache : string list Cache.t = Cache.create 4096
 
 (* [mem w ws] — is word [w] among [ws]: List.mem without polymorphic compare *)
-let rec mem w = function [] -> false | x :: xs -> String.equal w x || mem w xs
+let mem w ws =
+  let n = String.length w in
+  (* length and first byte first: most words differ there, and the full compare is a C call *)
+  let rec go = function
+    | [] -> false
+    | x :: xs -> (String.length x = n && (n = 0 || String.unsafe_get x 0 = String.unsafe_get w 0) && String.equal w x) || go xs
+  in
+  go ws
 
 (* the index's long texts arrive already tokenized (the snapshot carries their words, joined by
    spaces, computed when the CLI was built): split on first use, never re-tokenized per query *)
@@ -206,10 +244,35 @@ let words_of texts = List.concat_map words texts
 
 (** [memo table id fields] — [words_of (fields ())], computed once per [id] (an item's or evidence's): a
     slot's words are found again by its short id, never by re-hashing its long text *)
-let memo table id fields =
+(* an entry's words, kept for every later query: sorted and deduplicated, so membership is a binary
+   search, not a walk of the list (the ranker asks it for every term of every candidate) *)
+module Bag = struct
+  type t = string array
+
+  let of_list ws : t = Array.of_list (List.sort_uniq String.compare ws)
+  let to_list (b : t) = Array.to_list b
+
+  let mem w (b : t) =
+    let rec go lo hi =
+      lo < hi
+      &&
+      let mid = (lo + hi) lsr 1 in
+      let c = String.compare w (Array.unsafe_get b mid) in
+      c = 0 || if c < 0 then go lo mid else go (mid + 1) hi
+    in
+    go 0 (Array.length b)
+
+  let hits terms b = List.fold_left (fun acc t -> if mem t b then acc + 1 else acc) 0 terms
+end
+
+let%test "a bag knows exactly its words" =
+  let b = Bag.of_list [ "sign"; "cooki"; "sign"; "session" ] in
+  Bag.mem "sign" b && Bag.mem "session" b && Bag.mem "cooki" b && (not (Bag.mem "secret" b)) && Bag.hits [ "sign"; "x"; "session" ] b = 2
+
+let memo (table : Bag.t Cache.t) id fields : Bag.t =
   match Cache.find_opt table id with
-  | Some ws -> ws
-  | None -> let ws = words_of (fields ()) in Cache.add table id ws; ws
+  | Some b -> b
+  | None -> let b = Bag.of_list (words_of (fields ())) in Cache.add table id b; b
 
 let%test "preloaded words are found, not recomputed — and agree with tokenizing" =
   let text = "Sign the session cookie with the app secret" in
