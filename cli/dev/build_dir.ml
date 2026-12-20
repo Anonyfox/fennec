@@ -96,6 +96,20 @@ let retarget ~root path =
     else if starts_with path "_build/default/" then move "_build/default/"
     else path
 
+(* the shell command that builds [targets] exactly as a default `fennec dev` will — its profile, its
+   isolated build dir. `fennec test system` runs it before any scenario: every scenario spawns a real
+   `fennec dev`, which must find that build WARM — a cold one outlasts a scenario's boot wait, and a
+   scenario that kills its dev server mid-cold-build can leave dune's database in that dir inconsistent
+   (a source copy dune no longer refreshes). *)
+let dev_loop_build_command ~root targets =
+  let p = dev_loop_profile ~debug:false in
+  let dir = if is_default_profile p then "" else "DUNE_BUILD_DIR=" ^ Filename.quote (Filename.concat (Filename.concat root "_build") p) ^ " " in
+  dir ^ "dune build --profile " ^ Filename.quote p ^ " " ^ String.concat " " (List.map Filename.quote targets)
+
+let%test "the dev loop's build command: its profile, its isolated dir" =
+  dev_loop_build_command ~root:"/ws" [ "@examples/site/dev" ]
+  = "DUNE_BUILD_DIR='/ws/_build/fastdev' dune build --profile 'fastdev' '@examples/site/dev'"
+
 (* ──── tests ──── *)
 
 (* drive [retarget] under a chosen profile, restoring the env afterwards (inline tests share a process) *)

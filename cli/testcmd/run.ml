@@ -454,7 +454,10 @@ let orchestrate_system ~(args : string list) : int =
       (* the app's [dev] alias = the instance on disk (server.bc + webroot where it serves one) *)
       let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
       let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
-      (match Sys.command build_cmd with
+      (* …and the same alias the way every scenario's `fennec dev` builds it (its own profile + build
+         dir), so each scenario boots warm instead of racing a cold build against its boot wait *)
+      let warm_cmd = Fennec_dev.Build_dir.dev_loop_build_command ~root:d.Discover.root [ dev_alias ] in
+      (match (match Sys.command build_cmd with 0 -> Sys.command warm_cmd | n -> n) with
        | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
        | _ ->
          Sys.chdir cwd; (* run from the app dir (Fun.protect restores either way) *)
