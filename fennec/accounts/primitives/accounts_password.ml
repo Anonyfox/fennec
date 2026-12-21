@@ -29,27 +29,18 @@ let xor_into acc block =
     Bytes.set acc i (Char.chr (Char.code (Bytes.get acc i) lxor Char.code block.[i]))
   done
 
-(* PBKDF2's PRF is HMAC keyed by the password, the SAME key for all 600k rounds. A plain [hmac ~key m]
-   re-derives both key pads every call (4 SHA-256 compressions a round); here the inner/outer states
-   are absorbed ONCE (digestif contexts are immutable values, so each round feeds a copy) and a round
-   costs 2 compressions — the same bytes (pinned by the known-answer test below), half the CPU for
-   every sign-in and sign-up. *)
+(* PBKDF2-HMAC-SHA256's first 32-byte block, in C (accounts_pbkdf2_stubs.c). In OCaml the 600k rounds
+   cost seconds in bytecode — the dev server and every test instance, where each sign-in waited 3–6 s.
+   In C a round is two SHA-256 compressions in either backend (the HMAC pads absorbed once), on the
+   ARMv8 SHA-256 instructions where the build targets them (~10x the OCaml path natively on Apple
+   Silicon), run with the runtime released. The known-answer + differential tests below pin the bytes. *)
+external pbkdf2_c : string -> string -> int -> string = "fennec_pbkdf2_sha256"
+
 let pbkdf2_sha256 ~password ~salt ~iterations =
   if iterations <= 0 then invalid_arg "Fennec.Accounts.Password.password_hasher: iterations must be positive";
-  let module H = Digestif.SHA256 in
-  let key = if String.length password > 64 then H.(to_raw_string (digest_string password)) else password in
-  let pad c = String.init 64 (fun i -> Char.chr ((if i < String.length key then Char.code key.[i] else 0) lxor c)) in
-  let inner = H.feed_string H.empty (pad 0x36) and outer = H.feed_string H.empty (pad 0x5c) in
-  let mac m = H.(to_raw_string (get (feed_string outer (to_raw_string (get (feed_string inner m)))))) in
-  let u = ref (mac (salt ^ int32_be 1)) in
-  let acc = Bytes.of_string !u in
-  for _ = 2 to iterations do
-    u := mac !u;
-    xor_into acc !u
-  done;
-  Bytes.unsafe_to_string acc
+  pbkdf2_c password salt iterations
 
-(* WHERE the key stretch runs. ~230 ms of pure CPU per sign-in / sign-up: run inline on an Eio
+(* WHERE the key stretch runs. 0.1–0.5 s of pure CPU per sign-in / sign-up: run inline on an Eio
    domain, it stalls every other fiber that domain serves for that long (a sign-in burst = a stalled
    server). [Fennec.serve] installs a runner that submits it to a worker-domain pool; the default —
    tests, the operator CLI, any non-Eio caller — runs it inline. Only the stretch moves: the salt is
@@ -294,3 +285,24 @@ let%test "pbkdf2_sha256 matches the published test vectors (and plain HMAC for a
      = "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
   && (let long = String.make 100 'k' in
       pbkdf2_sha256 ~password:long ~salt:"s" ~iterations:1 = hmac_sha256 ~key:long ("s" ^ int32_be 1))
+
+(* the C stretch against the textbook definition over digestif's HMAC, at every salt length that moves
+   the padding (0–130 bytes: the 55/56/64 boundaries), keys under, at and over one block *)
+let%test "pbkdf2_sha256 (C) = the textbook PBKDF2 over digestif's HMAC, across the padding boundaries" =
+  let reference ~password ~salt ~iterations =
+    let u = ref (hmac_sha256 ~key:password (salt ^ int32_be 1)) in
+    let acc = Bytes.of_string !u in
+    for _ = 2 to iterations do
+      u := hmac_sha256 ~key:password !u;
+      xor_into acc !u
+    done;
+    Bytes.unsafe_to_string acc
+  in
+  List.for_all
+    (fun password ->
+      List.for_all
+        (fun n ->
+          let salt = String.init n (fun i -> Char.chr ((i * 37 + n) land 0xff)) in
+          pbkdf2_sha256 ~password ~salt ~iterations:3 = reference ~password ~salt ~iterations:3)
+        (List.init 131 Fun.id))
+    [ ""; "pw"; String.make 63 'a'; String.make 64 'b'; String.make 65 'c'; String.make 200 '\xff' ]

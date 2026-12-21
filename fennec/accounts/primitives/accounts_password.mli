@@ -32,7 +32,7 @@ val password_hasher : ?iterations:int -> unit -> hasher
 (** Alias for callers that prefer the shorter noun. *)
 val hasher : ?iterations:int -> unit -> hasher
 
-(** Where the built-in hasher runs its key stretch (~230 ms of CPU at the default count). The default
+(** Where the built-in hasher runs its key stretch (0.1–0.5 s of CPU at the default count). The default
     runs it inline; [Fennec.serve] installs a worker-domain pool so a sign-in never stalls the
     request domain. Process-global. *)
 val set_runner : ((unit -> string) -> string) -> unit

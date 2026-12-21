@@ -182,7 +182,7 @@ let console_mode () =
    and the console (no HTTP) so the REPL boots byte-for-byte like the running app — same backend, same
    accounts, same ambient switch. The boot order is load-bearing: the ambient switch is installed before
    accounts so collections open by name; see the per-step notes that lived in [serve]. *)
-(* Password key stretching (~230 ms of pure CPU per sign-in / sign-up) runs on a worker-domain pool,
+(* Password key stretching (0.1–0.5 s of pure CPU per sign-in / sign-up) runs on a worker-domain pool,
    never on a request domain — inline, one sign-in stalls every connection that domain serves; a burst
    stalls the server. The pool is STARTED BY THE FIRST HASH: an app that never hashes spawns no domain.
    A switch is domain-bound, so the pool is created by a daemon fiber on the main domain, woken through
