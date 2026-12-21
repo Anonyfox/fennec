@@ -136,9 +136,8 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   mark "worker-build";
   start_test_worker ();
   mark "worker-spawn";
-  (* prime `dune describe` NOW — the last lock-free moment. Once the watch (next line) holds the build
-     lock, `dune describe` errors ("build directory is locked"), so the warm worker could never derive
-     a test's app chain and every test would fall back to cold. Best-effort; safe if it fails. *)
+  (* read `dune describe` now, so the first edit's tests derive their warm chains at once (it runs in a
+     build dir of its own, so a later re-read never waits on the watch's lock). Best-effort. *)
   Dev_tests.prime_describe dev_tests;
   mark "describe";
   (* plan the test targets only now: what a runner needs built depends on the worker (warm ⇒ just the
@@ -155,12 +154,15 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   (* restart the watch with the current test plan when it differs (the worker restarted, chains
      re-derived) — e.g. a runner that lost its warm chain needs its native exe in the watch again *)
   let replan_watch () =
-    if !tests_wired then begin
+    !tests_wired
+    && begin
       let fresh = Dev_tests.targets dev_tests in
-      if fresh <> !watched_tests then begin
+      fresh <> !watched_tests
+      && begin
         watched_tests := fresh;
         Dune_watch.stop !dw;
-        dw := Dune_watch.start (targets @ fresh)
+        dw := Dune_watch.start (targets @ fresh);
+        true
       end
     end
   in
@@ -424,7 +426,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     last_build_ms := dur;
     (* a framework edit invalidates the worker's once-linked image: restart it so the next test run is
        warm again (a stale worker would otherwise just fall back via a Dynlink digest mismatch). *)
-    if framework_changed triggers then (restart_test_worker (); replan_watch ());
+    if framework_changed triggers then (restart_test_worker (); ignore (replan_watch ()));
     let agent_success = ref None in
     let just_wired_tests = ref false in
     let remember_agent served =
@@ -494,6 +496,9 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
       let tests =
         let ran = Dev_tests.run_changed dev_tests in
         rpc_settles := !rpc_settles + Dev_tests.take_rpc_settles dev_tests;
+        (* a library joined the graph: the watch now builds its objects too (its restart's initial
+           build is no edit — drop that settle) *)
+        if Dev_tests.take_replan dev_tests && replan_watch () then incr rpc_settles;
         match ran with
         | None -> None
         | Some s ->

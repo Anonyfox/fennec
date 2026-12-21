@@ -90,6 +90,45 @@ let release_context_dir ~root = Filename.concat (release_build_dir ~root) "defau
 let describe_prefix ~root =
   match dune_build_dir ~root with Some d -> Filename.concat d "default" ^ "/" | None -> "_build/default/"
 
+(* `dune describe` runs in its OWN build dir, `_build/describe.noindex`: a build dir is locked by the
+   `dune build --watch` that owns it, so a describe against the dev loop's dir fails for as long as the
+   dev server runs — the library graph could only be read once, at boot, and a library added later was
+   invisible to the warm test worker (its suites fell back to a cold run, ~10 s). Describing needs no
+   build artifacts, so a dir of its own is lock-free at any moment (~0.4 s); {!rebase_describe} maps its
+   paths back onto the dev loop's dir. *)
+let describe_dir ~root = isolated ~root "describe"
+
+let describe_command ~root args =
+  Printf.sprintf "DUNE_BUILD_DIR=%s dune describe %s %s 2>/dev/null" (Filename.quote (describe_dir ~root)) args
+    (profile_flag ())
+
+let replace_all ~sub ~by s =
+  let ls = String.length sub and n = String.length s in
+  if ls = 0 then s
+  else begin
+    let b = Buffer.create n in
+    let i = ref 0 in
+    while !i < n do
+      if !i + ls <= n && String.sub s !i ls = sub then (Buffer.add_string b by; i := !i + ls)
+      else (Buffer.add_char b s.[!i]; incr i)
+    done;
+    Buffer.contents b
+  end
+
+let rebase_describe ~root out =
+  let prefix = describe_prefix ~root in
+  replace_all ~sub:(Filename.concat (describe_dir ~root) "default")
+    ~by:(String.sub prefix 0 (String.length prefix - 1)) out
+
+let%test "a describe from its own dir reads as one of the dev loop's dir" =
+  let root = "/w" in
+  let lane = Filename.concat (describe_dir ~root) "default" in
+  let out = Printf.sprintf "((build_context %s) (source_dir %s/web) (include_dirs (%s/web/.c.objs/byte /opam/lib/x)))" lane lane lane in
+  let back = rebase_describe ~root out in
+  let prefix = describe_prefix ~root in
+  back = Printf.sprintf "((build_context %s) (source_dir %sweb) (include_dirs (%sweb/.c.objs/byte /opam/lib/x)))"
+           (String.sub prefix 0 (String.length prefix - 1)) prefix prefix
+
 (* export DUNE_BUILD_DIR into THIS process's env so every dune child (watch, worker build, describe)
    builds into the per-profile root. A no-op for the [dev] profile (dune's default is already right). *)
 let export ~root =

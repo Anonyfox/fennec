@@ -16,7 +16,8 @@ type t = {
   mutable rpc_settles : int;  (* native builds requested through the watcher, whose settles aren't edits *)
   (* warm-path state (all optional; absence ⇒ the cold path is used, unchanged) *)
   mutable worker : Test_worker.t option;       (* set by the supervisor after it spawns the worker *)
-  mutable describe : string option;            (* cached `dune describe workspace`; refreshed lazily *)
+  mutable describe : string option;            (* cached `dune describe workspace`; refreshed on a load miss *)
+  mutable replan : bool;  (* a refresh changed what the warm path loads: the watch must build the new objects *)
   chains : (string, (Test_chain.t, string) Stdlib.result) Hashtbl.t;  (* per-target derived chain (or why not) *)
 }
 
@@ -202,6 +203,7 @@ let create ?(watch_roots = []) ~root () =
     rpc_settles = 0;
     worker = None;
     describe = None;
+    replan = false;
     chains = Hashtbl.create 16 }
 
 (* discover lazily, returning the runner list *)
@@ -298,10 +300,8 @@ let set_worker t w =
 (* drop the cached describe + per-target chains. Call when a dune file or the lib graph may have
    changed (the same trigger that restarts the worker), so the next warm run re-derives. *)
 let invalidate_chains t =
-  (* keep the boot-primed describe. Re-fetching it lazily FAILS while `dune --watch` holds the build
-     lock (only the boot window, before the watch starts, is lock-free), and dropping it would force
-     EVERY test cold. Only the per-target chains reset — they re-derive from the cached describe, and
-     a genuinely stale chain (after a dune-file edit) degrades safely to cold via the worker digest. *)
+  (* only the per-target chains reset — they re-derive from the cached describe; a describe gone stale
+     (a library added since) is caught where it shows, a chain that fails to load ({!run_one_smart}) *)
   Hashtbl.reset t.chains
 
 (* test-only: inject a describe string directly (so an integrated test can exercise the full
@@ -312,26 +312,47 @@ let set_describe_for_test t d = t.describe <- Some d; Hashtbl.reset t.chains
    test is hermetic about which runner runs. *)
 let set_runners_for_test t rs = t.runners <- Some rs
 
-(* fetch `dune describe workspace` once and cache it. Honour FENNEC_DUNE_DESCRIBE (a path to a
-   pre-captured describe) for environments where plain `dune describe` can't resolve the intended root
-   (e.g. a worktree nested inside another dune project) or for tests. Runs dune the same plain way
-   Dune_watch runs `dune build --watch` (root auto-resolved from cwd). *)
+(* read `dune describe workspace`. Honour FENNEC_DUNE_DESCRIBE (a path to a pre-captured describe) for
+   environments where plain `dune describe` can't resolve the intended root (e.g. a worktree nested
+   inside another dune project) or for tests. Otherwise dune runs in its own describe dir — lock-free
+   while the watch runs ({!Build_dir.describe_command}) — with the root auto-resolved from cwd, the same
+   plain way Dune_watch runs `dune build --watch`. *)
+let read_describe t =
+  match Sys.getenv_opt "FENNEC_DUNE_DESCRIBE" with
+  | Some path when path <> "" -> (try Some (In_channel.with_open_text path In_channel.input_all) with _ -> None)
+  | _ -> (
+    try
+      let ic = Unix.open_process_in (Build_dir.describe_command ~root:t.root "workspace") in
+      let s = In_channel.input_all ic in
+      (match Unix.close_process_in ic with
+       | Unix.WEXITED 0 when String.trim s <> "" -> Some (Build_dir.rebase_describe ~root:t.root s)
+       | _ -> None)
+    with _ -> None)
+
+(* the cached describe, read once *)
 let fetch_describe t =
   match t.describe with
   | Some d -> Some d
   | None ->
-    let d =
-      match Sys.getenv_opt "FENNEC_DUNE_DESCRIBE" with
-      | Some path when path <> "" -> (try Some (In_channel.with_open_text path In_channel.input_all) with _ -> None)
-      | _ -> (
-        try
-          let ic = Unix.open_process_in ("dune describe workspace " ^ Build_dir.profile_flag () ^ " 2>/dev/null") in
-          let s = In_channel.input_all ic in
-          (match Unix.close_process_in ic with Unix.WEXITED 0 when String.trim s <> "" -> Some s | _ -> None)
-        with _ -> None)
-    in
+    let d = read_describe t in
     (match d with Some _ -> t.describe <- d | None -> ());
     d
+
+(* re-read the describe; true when the library graph changed (the chains are then re-derived, and
+   runners re-discovered — the new graph may carry a new inline-tested library) *)
+let refresh_describe t =
+  match read_describe t with
+  | Some d when Some d <> t.describe ->
+    t.describe <- Some d;
+    Hashtbl.reset t.chains;
+    t.runners <- None;
+    true
+  | _ -> false
+
+let take_replan t =
+  let r = t.replan in
+  t.replan <- false;
+  r
 
 (* Prime the describe cache at dev-server BOOT — before `dune --watch` takes the build lock, after
    which `dune describe` errors with "build directory is locked". The supervisor calls this once
@@ -502,7 +523,7 @@ let run_via_worker t (r : runner) : (result, string) Stdlib.result =
             missing dep). Fall back to the cold native exe — never surface it as a red test. *)
          | Some res when res.Test_worker.exit_code = 75 ->
            let why = String.trim res.Test_worker.output in
-           Printf.eprintf "[fennec dev] %s: %s — running cold\n%!" r.lib why;
+           Printf.eprintf "[fennec dev] %s: %s — the warm chain did not load\n%!" r.lib why;
            Error (if why = "" then "the chain did not load in the warm worker" else why)
          | Some res ->
            let passed, failed = parse_tally ~code:res.Test_worker.exit_code ~output:res.Test_worker.output in
@@ -518,11 +539,31 @@ let run_via_worker t (r : runner) : (result, string) Stdlib.result =
 
 (* run one runner: warm if the worker can take it, else cold. NEVER fails — cold is always available,
    and ANY unexpected exception on the warm path drops to cold (the feature must never break the loop). *)
+(* the warm path missed: if the library graph moved since the describe was read (a library added — its
+   objects missing from the chain, "no implementation available for …"), re-derive the chain, have the
+   running watch build its new objects, and try warm again — one describe (~0.4 s) instead of a cold
+   run (~10 s on a real app). The watch is re-planned after this round so later edits rebuild them. *)
+let rewarm t (r : runner) =
+  if t.worker = None || not (refresh_describe t) then None
+  else
+    match chain_for t r with
+    | Error _ -> None
+    | Ok chain ->
+      let objs = List.filter Filename.is_relative (Test_chain.objects chain) in
+      t.replan <- true;
+      t.rpc_settles <- t.rpc_settles + 1;
+      if objs <> [] && Sys.command ("dune rpc build " ^ String.concat " " (List.map Filename.quote objs) ^ " >/dev/null 2>&1") <> 0
+      then None
+      else Result.to_option (try run_via_worker t r with _ -> Error "")
+
 let run_one_smart t (r : runner) : result =
   match (try run_via_worker t r with e -> Error ("warm path raised " ^ Printexc.to_string e)) with
   | Ok res -> res
-  | Error why when warm_chain t r = None -> run_one ~why r (* the watch keeps its native exe current *)
   | Error why ->
+  match rewarm t r with
+  | Some res -> res
+  | None when warm_chain t r = None -> run_one ~why r (* the watch keeps its native exe current *)
+  | None ->
     if build_native t r then run_one ~why r
     else
       { lib = r.lib; passed = 0; failed = 1; ms = 0.; via = Cold why; dynlink_ms = 0.; run_ms = 0.;

@@ -195,8 +195,9 @@ let inline_test_libraries = function
   | _ -> []
 
 let inline_tests ~root =
-  let cmd = Printf.sprintf "dune describe tests --root %s %s --format csexp 2>/dev/null"
-    (Filename.quote root) (Build_dir.profile_flag ()) in
+  (* in the describe dir: lock-free while the dev loop's watch runs (runners are re-discovered when a
+     library joins the graph) *)
+  let cmd = Build_dir.describe_command ~root (Printf.sprintf "tests --root %s --format csexp" (Filename.quote root)) in
   match slurp_cmd cmd with
   | output, Unix.WEXITED 0 ->
     (try Some (inline_test_libraries (parse output)) with Failure _ -> None)

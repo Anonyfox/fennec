@@ -59,6 +59,13 @@ val prepare_release : root:string -> unit
     {!dune_build_dir}: relative ["_build/default/"] on the default dir, absolute otherwise. *)
 val describe_prefix : root:string -> string
 
+(** [dune describe <args>] as a shell command run in the describe dir — a build dir of its own
+    ([_build/describe.noindex]), so it never waits on the lock the live [dune build --watch] holds. *)
+val describe_command : root:string -> string -> string
+
+(** Map the paths of a {!describe_command} output back onto the dev loop's build dir. *)
+val rebase_describe : root:string -> string -> string
+
 (** Export [DUNE_BUILD_DIR] into this process's environment so every dune child (watch, worker build,
     describe) targets the per-profile root — first renaming an older fennec's plain-named root
     ([_build/fastdev]) into place. A no-op on the default ([dev]) profile.
