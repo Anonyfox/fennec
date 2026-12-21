@@ -505,7 +505,12 @@ module Head = struct
         | Some n -> n
         | None -> (match List.assoc_opt "property" a with
             | Some p -> p | None -> fingerprint (String.concat "|" (List.map (fun (k,v) -> k ^ "=" ^ v) a))))
-    | Link a -> "link:" ^ Option.value ~default:"" (List.assoc_opt "rel" a) ^ ":" ^ Option.value ~default:"" (List.assoc_opt "href" a)
+    | Link a ->
+      (* rel + href name a link; hreflang/media/sizes tell apart the links that share both — the English
+         alternate and [x-default] pointing at one URL, a stylesheet per media, an icon per size *)
+      let get k = Option.value ~default:"" (List.assoc_opt k a) in
+      let variant = String.concat "" (List.filter_map (fun k -> Option.map (fun v -> ":" ^ k ^ "=" ^ v) (List.assoc_opt k a)) [ "hreflang"; "media"; "sizes" ]) in
+      "link:" ^ get "rel" ^ ":" ^ get "href" ^ variant
     | Script (a, b) -> "script:" ^ (match List.assoc_opt "src" a with Some s -> s | None -> fingerprint b)
     | Json_ld j -> "jsonld:" ^ fingerprint j
     | Lang _ -> "lang"
@@ -1590,6 +1595,12 @@ let%test_unit "non-conflicting kept" =
                           (1, [Head.Tag.meta ~property:"og:x" "y"]) ] in
   Fennec_hunt_unit.check "non-conflicting kept"
     (List.exists (function Head.Meta a -> List.assoc_opt "property" a = Some "og:x" | _ -> false) r)
+
+let%test "alternates sharing a URL stay distinct by hreflang; a link re-registered still dedupes" =
+  let alt l = Head.Tag.link ~rel:"alternate" ~attrs:[ ("hreflang", l) ] "https://x.example/en/about" in
+  let r = Head.resolve [ (0, [ alt "en"; alt "x-default"; alt "de" ]); (1, [ alt "en" ]) ] in
+  List.length r = 3
+  && Head.tag_key (Head.Tag.link ~rel:"canonical" "/a") = "link:canonical:/a"
 
 let%test_unit "tag_key title" =
   Fennec_hunt_unit.check_eq "tag_key title"
