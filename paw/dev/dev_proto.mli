@@ -35,6 +35,15 @@ val is_dev : unit -> bool
 (** [FENNEC_LIVERELOAD] — path of the dev control unix socket. *)
 val env_livereload : string
 
+(** [FENNEC_DEV_HOLD_RELOAD] — set (["1"]) on a server [fennec dev] starts while the build is still
+    finishing the client bundles: the server answers at once, but holds its livereload greeting (the
+    boot id that makes a browser reload) until the CLI sends {!release_frame} — so no browser reloads
+    onto a bundle that is still being written. *)
+val env_hold_reload : string
+
+(** The control-socket line that releases a held livereload greeting (see {!env_hold_reload}). *)
+val release_frame : string
+
 (** [FENNEC_DEV_PARENT] — supervisor pid; the server self-exits when it changes. *)
 val env_dev_parent : string
 
@@ -60,6 +69,16 @@ val env_port : string
 
 (** [FENNEC_PARALLELISM] — optional worker-domain (per-core) count; auto by default. *)
 val env_parallelism : string
+
+(** [FENNEC_LISTEN_FDS] — [port=fd,…]: listening sockets [fennec dev] holds across server restarts
+    and hands to each new server (dev only), so a connection made during a restart waits in the
+    kernel's backlog instead of being refused. Encoded with {!encode_listen_fds}. *)
+val env_listen_fds : string
+
+val encode_listen_fds : (int * int) list -> string
+
+(** The [(port, fd)] pairs; malformed entries are skipped (the server binds that port itself). *)
+val parse_listen_fds : string -> (int * int) list
 
 (** [FENNEC_TEST_URL] — the per-suite target URL [fennec test] sets so each suite hits its own
     isolated instance. Mirror of [Fennec_hunt.Test_proto.env_url] (the suite side, in an

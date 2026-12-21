@@ -5,11 +5,17 @@
 
 type t
 
-val create : unit -> t
+val create : ?held:bool -> unit -> t
+(** [~held:true] (a server started before the build settled): browsers are registered but not
+    greeted until {!release}. Default [false]. *)
 
 val register : t -> (string -> unit) -> unit -> unit
 (** Register a browser's livereload socket ([send]); greets it with this process's boot id (so it
     reloads only on a genuine restart, not on a reconnect blip). Returns the unregister thunk. *)
+
+val release : t -> unit
+(** Greet every browser held since {!create} [~held:true] with the boot id (a restarted server makes
+    them reload), and greet later ones at once. Idempotent; a no-op on a server not held. *)
 
 val broadcast : t -> string -> unit
 (** Send a frame to every connected browser (["css"] hot-swaps stylesheets; anything else reloads). *)

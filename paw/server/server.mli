@@ -62,6 +62,7 @@ val dev_urls : ?tls:bool -> Endpoint.t Host_router.t -> (string * string) list
 val run :
   ?timeout:float ->
   ?request_timeout:float ->
+  ?grace:float ->
   ?max_conns:int ->
   ?parallelism:int ->
   ?dev:bool ->
@@ -73,8 +74,9 @@ val run :
   env:Eio_unix.Stdenv.base ->
   Endpoint.t Host_router.t ->
   (unit, [ `Bad_plan of string | `Port_in_use of int ]) result
-(** Run a {!Host_router} table, blocking until SIGINT/SIGTERM (graceful: stop accepting, drain
-    in-flight). Prod: ONE routed port, worker domains per core. Dev: the routed gateway + one forced
+(** Run a {!Host_router} table, blocking until SIGINT/SIGTERM (graceful: stop accepting, let the
+    requests being answered finish, then close idle keep-alive connections and websockets — their
+    clients reconnect to the next process; see {!Drain}). Prod: ONE routed port, worker domains per core. Dev: the routed gateway + one forced
     convenience port per endpoint. Route tables compile ONCE here, never per request. Method-aware
     misses (405 + [Allow], auto-OPTIONS) are computed only after every endpoint declines — off the
     hot path.
@@ -83,6 +85,8 @@ val run :
                             the read actually blocks.
     @param request_timeout  per-request handler deadline, seconds; [<= 0] (default) = OFF — a
                             per-request Eio timer is costly, so the deadline is opt-in.
+    @param grace            on SIGINT/SIGTERM, how long requests being answered may still run before
+                            the server closes their connections, seconds (default 10).
     @param max_conns        concurrent-connection cap (default 10_000).
     @param parallelism      worker domains; auto (1 in dev, all cores in prod) or FENNEC_PARALLELISM.
     @param dev              dev mode; default from the build/env ({!Dev_proto.is_dev}).

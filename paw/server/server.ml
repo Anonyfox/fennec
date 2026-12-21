@@ -511,7 +511,10 @@ let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its dea
    connection, else "http"; it becomes [Conn.scheme] so Secure cookies / force-https work over
    in-process HTTPS with no proxy. A paw pipeline may answer with an HTTP response OR a websocket
    upgrade (the ws is itself a paw). *)
-let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access : (Access.t -> unit) option) ~scheme ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~(resolve : host:string -> Pipeline.t list) flow addr =
+(* [drain] ({!Drain}): while shutting down, every request read is counted in flight until its answer is
+   written, and that answer closes its connection (the client learns it from [connection: close]).
+   Absent (a test driving one connection), nothing is counted. *)
+let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access : (Access.t -> unit) option) ?(drain : Drain.t option) ~scheme ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~(resolve : host:string -> Pipeline.t list) flow addr =
   Eio.Switch.run @@ fun sw ->
   (* the peer IP, computed once for the connection (all its requests share it) *)
   let remote_ip =
@@ -527,6 +530,10 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
   let continue () = Eio.Buf_write.string w "HTTP/1.1 100 Continue\r\n\r\n"; Eio.Buf_write.flush w in
   (* per-connection scratch for the C head parser, reused across this connection's requests *)
   let out = Http_parse.make_out () in
+  (* the drain bookkeeping, built once per connection (never a per-request closure) *)
+  let leave () = match drain with Some d -> Drain.leave d | None -> () in
+  (* once shutdown has begun, an answer closes its connection *)
+  let want_keep_alive p = want_keep_alive p && not (match drain with Some d -> Drain.stopping d | None -> false) in
   let rec loop () =
     (* read_request scans the head with the hand-crafted C parser and bounds ONLY its blocking
        buffer-grow by [timeout]; a fully-buffered / pipelined head never arms a timer. *)
@@ -545,6 +552,16 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
        | Some f -> ( try f (Access.make ~meth:"" ~path:"" ~status:413 ~dur_us:0 ~bytes:(String.length "Payload Too Large") ~ip:remote_ip ~error:(Some msg) ()) with _ -> ())
        | None -> ())
     | Req p -> (
+      (match drain with Some d -> Drain.enter d | None -> ());
+      (* the answer is in flight until it is written; a websocket leaves the count BEFORE its session
+         (a live channel is not a request being answered, and shutdown closes it) *)
+      match answer p with
+      | `Next -> leave (); loop ()
+      | `Done -> leave ()
+      | `Upgrade session -> leave (); session ()
+      | exception e -> leave (); raise e)
+  and answer p =
+    begin
       (* [scheme] is the real transport: "https" when we terminated TLS in-process, else "http" — so
          Secure cookies / force-https Just Work over in-process HTTPS. Behind a TLS-terminating proxy
          (plaintext transport here), a force-https / session paw still reads X-Forwarded-Proto, which
@@ -590,7 +607,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
         (* a paw requested a websocket upgrade — a long-lived ws, not a request/response, so it is
            outside the access log (it never produces a finalized HTTP response) *)
         let pmd = ws_handshake w p in
-        serve_ws ~sw ~pmd r w setup
+        `Upgrade (fun () -> serve_ws ~sw ~pmd r w setup)
       | _ -> (
         match Conn.stream conn with
         | Some stream ->
@@ -603,7 +620,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
           (* the streamed body length isn't known up front (chunked) / isn't buffered here (file), so
              [bytes] is reported as 0 — the status + timing are still logged *)
           emit_access ~status:resp.CH.status ~bytes:0;
-          if keep_alive then loop ()
+          if keep_alive then `Next else `Done
         | None ->
           (* buffered HTTP response: run before_send hooks (e.g. security headers), then
              finalize (compression, ETag/304, Date, Content-Length) *)
@@ -625,8 +642,9 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
              with_flow flushes on close, so nothing is ever stranded.) *)
           if keep_alive then (
             if Eio.Buf_read.buffered_bytes r = 0 then Eio.Buf_write.flush w;
-            loop ())
-          else Eio.Buf_write.flush w))
+            `Next)
+          else (Eio.Buf_write.flush w; `Done))
+    end
   in
   loop ()
 
@@ -859,7 +877,7 @@ let peek_sni flow =
           match Unix.recv ufd b 0 (Bytes.length b) [ Unix.MSG_PEEK ] with n when n > 0 -> Sni.host_of_client_hello (Bytes.sub_string b 0 n) | _ -> None)
     with _ -> None)
 
-let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : (string * string) list) -> ()) ~env (router : Endpoint.t Host_router.t) =
+let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : (string * string) list) -> ()) ~env (router : Endpoint.t Host_router.t) =
   let dev = match dev with Some d -> d | None -> Dev_proto.is_dev () in
   (* worker domains for true multicore (the nginx-worker model): each handles whole connections.
      Auto — 1 in dev (deterministic; the livereload relay is shared), all cores in prod — or set
@@ -928,28 +946,45 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(max_conns = 10_000) ?parall
       (Port_plan.gateway plan, by_host, allowed_for) :: forced
   in
   Eio.Switch.run @@ fun sw ->
-  (* graceful shutdown: SIGINT/SIGTERM stops accepting + drains in-flight requests (each already
-     bounded by [request_timeout]), then [run_server] returns and the server exits cleanly — what a
-     zero-downtime deploy / k8s rolling update needs. The handler only flips an atomic
-     (async-signal-safe); a fiber turns that into [run_server]'s [stop] promise. *)
-  let shutting_down = Atomic.make false in
-  let on_sig (_ : int) = Atomic.set shutting_down true in
-  ignore (Sys.signal Sys.sigint (Sys.Signal_handle on_sig));
-  ignore (Sys.signal Sys.sigterm (Sys.Signal_handle on_sig));
-  let stop_p, stop_r = Eio.Promise.create () in
+  (* graceful shutdown ({!Drain}): SIGINT/SIGTERM stops accepting, lets the requests being answered
+     finish (each bounded by [request_timeout]) for at most [grace] seconds, then closes what is left —
+     idle keep-alive connections and websockets, whose clients reconnect to the next process. What a
+     zero-downtime deploy / k8s rolling update needs, and what makes a dev restart take milliseconds.
+     The signal reaches Eio through a self-pipe: the handler writes one byte (async-signal-safe) and a
+     fiber blocked on the pipe begins the drain at once — no polling interval in the way. *)
+  let drain = Drain.create () in
+  let wake_r, wake_w = Unix.pipe ~cloexec:true () in
+  let on_sig (_ : int) = try ignore (Unix.single_write_substring wake_w "!" 0 1) with Unix.Unix_error _ -> () in
+  let prev_int = Sys.signal Sys.sigint (Sys.Signal_handle on_sig) in
+  let prev_term = Sys.signal Sys.sigterm (Sys.Signal_handle on_sig) in
+  let drained, resolve_drained = Eio.Promise.create () in
   Eio.Fiber.fork ~sw (fun () ->
-      let rec wait () =
-        if Atomic.get shutting_down then Eio.Promise.resolve stop_r ()
-        else (Eio.Time.sleep clock 0.1; wait ())
-      in
-      wait ());
+      (* the handlers go back to what they were before the pipe closes, so a later signal can never
+         write into an fd number reused by something else *)
+      Fun.protect ~finally:(fun () -> Sys.set_signal Sys.sigint prev_int; Sys.set_signal Sys.sigterm prev_term; Unix.close wake_r; Unix.close wake_w) @@ fun () ->
+      Eio.Fiber.first
+        (fun () -> Eio_unix.await_readable wake_r; Drain.begin_stop drain)
+        (fun () -> Eio.Promise.await (Drain.stopped drain));
+      Drain.quiet drain ~clock ~grace;
+      Eio.Promise.resolve resolve_drained ());
+  (* the dev supervisor may hand us listening sockets it holds across restarts ([FENNEC_LISTEN_FDS]):
+     connections made while the previous server stops and this one boots wait in the kernel's backlog
+     instead of being refused — a reload lands on the new server the moment it accepts. Dev only. *)
+  let inherited = if dev then Option.fold ~none:[] ~some:Dev_proto.parse_listen_fds (Sys.getenv_opt Dev_proto.env_listen_fds) else [] in
+  let fd_of_int (n : int) : Unix.file_descr = Obj.magic n (* a Unix fd IS its int; the stdlib only hides the type *) in
+  (* an inherited socket for a port this plan no longer binds (an endpoint was removed) is closed, so
+     the supervisor can release it — a held port nobody accepts on would hang its clients *)
+  List.iter (fun (port, fd) -> if not (List.exists (fun (p, _, _) -> p = port) binds) then (try Unix.close (fd_of_int fd) with Unix.Unix_error _ -> ())) inherited;
   List.iter
     (fun (port, resolve, allowed) ->
-      let socket =
-        try Eio.Net.listen ~sw ~backlog:128 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
-        with Unix.Unix_error (Unix.EADDRINUSE, _, _) -> raise (Port_in_use port)
+      let socket : [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t =
+        match List.assoc_opt port inherited with
+        | Some fd -> (Eio_unix.Net.import_socket_listening ~sw ~close_unix:true (fd_of_int fd) :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t)
+        | None -> (
+          try Eio.Net.listen ~sw ~backlog:128 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
+          with Unix.Unix_error (Unix.EADDRINUSE, _, _) -> raise (Port_in_use port))
       in
-      let serve_conn ~scheme flow addr = handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~scheme ~allowed ~resolve flow addr in
+      let serve_conn ~scheme flow addr = handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ~scheme ~allowed ~resolve flow addr in
       let handle flow addr =
         Eio.Semaphore.acquire slots;
         Fun.protect ~finally:(fun () -> Eio.Semaphore.release slots) (fun () ->
@@ -975,9 +1010,15 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(max_conns = 10_000) ?parall
         let client_gone = e = End_of_file || contains s "Connection reset" || contains s "Connection_reset" || contains s "Broken pipe" || contains s "EPIPE" in
         if not client_gone then Printf.eprintf "fennec: connection error: %s\n%!" s
       in
+      (* stop accepting when the drain begins; once it is quiet, cancel the rest (idle connections,
+         websockets) instead of waiting for clients that will never hang up *)
+      let stop = Drain.stopped drain in
       Eio.Fiber.fork ~sw (fun () ->
-          if parallelism > 1 then Eio.Net.run_server socket handle ~additional_domains:(domain_mgr, parallelism - 1) ~stop:stop_p ~on_error
-          else Eio.Net.run_server socket handle ~stop:stop_p ~on_error))
+          Eio.Fiber.first
+            (fun () ->
+              if parallelism > 1 then Eio.Net.run_server socket handle ~additional_domains:(domain_mgr, parallelism - 1) ~stop ~on_error
+              else Eio.Net.run_server socket handle ~stop ~on_error)
+            (fun () -> Eio.Promise.await drained)))
     binds;
   (* every port is now bound — announce ONLY here (a failed bind exit 98'd above). Each endpoint is
      announced at its own contiguous forced port (base+1+i); the gateway (base) is the supervisor's
@@ -996,3 +1037,89 @@ let%test "dev_urls: the ports run will bind, in declaration order, known before 
     let urls = dev_urls router in
     Unix.putenv Dev_proto.env_port (Option.value saved ~default:"");
     List.sort compare urls = [ ("app", "http://localhost:9185"); ("web", "http://localhost:9184") ]
+
+(* ──── shutdown and restarts, end to end (the real [run], a real signal) ──── *)
+
+(* a free loopback port: bind 0, read it back, release it *)
+let free_port_ () =
+  let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt s Unix.SO_REUSEADDR true;
+  Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  let p = match Unix.getsockname s with Unix.ADDR_INET (_, p) -> p | _ -> 0 in
+  Unix.close s;
+  p
+
+let with_env_ vars f =
+  let saved = List.map (fun (k, _) -> (k, Sys.getenv_opt k)) vars in
+  List.iter (fun (k, v) -> Unix.putenv k v) vars;
+  Fun.protect ~finally:(fun () -> List.iter (fun (k, v) -> Unix.putenv k (Option.value v ~default:"")) saved) f
+
+let%test "shutdown: an idle keep-alive connection doesn't hold SIGTERM; a request being answered finishes with connection: close [budget 600ms: a 150 ms request drains]" =
+  let port = free_port_ () in
+  with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
+  let ep =
+    Endpoint.make ~name:"t" ~hosts:[ "*" ] ()
+    |> Endpoint.get "/" (fun c -> Conn.text c "hi")
+    |> Endpoint.get "/slow" (fun c -> Eio.Time.sleep clock 0.15; Conn.text c "late")
+  in
+  match Host_router.build [ ("t", [ "*" ], ep) ] with
+  | Error _ -> false
+  | Ok router ->
+    let listening, ready = Eio.Promise.create () in
+    let finished = ref None and slow = ref "" and idle_rest = ref None and signalled = ref infinity in
+    Eio.Switch.run (fun sw ->
+        Eio.Fiber.fork ~sw (fun () ->
+            let r = run ~dev:false ~parallelism:1 ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router in
+            finished := Some (r, Eio.Time.now clock -. !signalled));
+        Eio.Promise.await listening;
+        let addr = `Tcp (Eio.Net.Ipaddr.V4.loopback, port) in
+        (* an idle keep-alive connection: one answered request, then silence *)
+        let idle = Eio.Net.connect ~sw net addr in
+        Eio.Flow.copy_string "GET / HTTP/1.1\r\nHost: x\r\n\r\n" idle;
+        let idle_r = Eio.Buf_read.of_flow idle ~max_size:65536 in
+        ignore (Eio.Buf_read.line idle_r);
+        (* a request still being answered when the signal lands *)
+        Eio.Fiber.fork ~sw (fun () ->
+            let c = Eio.Net.connect ~sw net addr in
+            Eio.Flow.copy_string "GET /slow HTTP/1.1\r\nHost: x\r\n\r\n" c;
+            slow := Eio.Buf_read.take_all (Eio.Buf_read.of_flow c ~max_size:65536));
+        Eio.Time.sleep clock 0.03;
+        signalled := Eio.Time.now clock;
+        Unix.kill (Unix.getpid ()) Sys.sigterm;
+        (* the server closes the idle connection: reading it ends instead of blocking *)
+        idle_rest := Some (Eio.Time.with_timeout clock 2.0 (fun () -> Ok (Eio.Buf_read.take_all idle_r))));
+    (* returned well inside the 10 s grace: the idle connection held nothing *)
+    (match !finished with Some (Ok (), took) -> took < 1.0 | _ -> false)
+    && (match !idle_rest with Some (Ok _) -> true | _ -> false)
+    && contains !slow "late"
+    && contains (String.lowercase_ascii !slow) "connection: close"
+
+let%test "dev: a connection made while no server runs waits in the inherited socket and is answered by the next server" =
+  let port = free_port_ () in
+  let held = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt held Unix.SO_REUSEADDR true;
+  Unix.bind held (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+  Unix.listen held 16;
+  (* the client connects BEFORE any server exists: the kernel queues it on the held socket *)
+  let client = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.connect client (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+  let request = "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" in
+  ignore (Unix.write_substring client request 0 (String.length request));
+  let fd_int : int = Obj.magic held in
+  with_env_ [ (Dev_proto.env_port, string_of_int port); (Dev_proto.env_listen_fds, Dev_proto.encode_listen_fds [ (port, fd_int) ]) ] @@ fun () ->
+  Eio_main.run @@ fun env ->
+  let ep = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/" (fun c -> Conn.text c "queued and answered") in
+  match Host_router.build [ ("t", [ "*" ], ep) ] with
+  | Error _ -> false
+  | Ok router ->
+    let answer = ref "" in
+    Eio.Switch.run (fun sw ->
+        let listening, ready = Eio.Promise.create () in
+        Eio.Fiber.fork ~sw (fun () -> ignore (run ~dev:true ~parallelism:1 ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router));
+        Eio.Promise.await listening;
+        let flow = Eio_unix.Net.import_socket_stream ~sw ~close_unix:true client in
+        answer := Eio.Buf_read.take_all (Eio.Buf_read.of_flow flow ~max_size:65536);
+        Unix.kill (Unix.getpid ()) Sys.sigterm);
+    contains !answer " 200 " && contains !answer "queued and answered"

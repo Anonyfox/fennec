@@ -12,15 +12,21 @@
    exists only to (a) hold the browser sockets ([register]) and (b) deliver the
    CLI's client-edit signal to them ([broadcast]).
 
+   A server the CLI starts BEFORE the build has settled (its binary was whole while the client
+   bundles were still compiling) is created [~held]: it registers reconnecting browsers but greets
+   none of them until [release] (the CLI's "release" frame at the settle) — the greeting is what
+   makes a browser reload, so it must not reload onto a bundle still being written.
+
    Wire it by pointing the [Dev.endpoint] websocket at [register]; the
    dev control listener (see Fennec.serve) calls [broadcast]. *)
 
 type t = {
   clients : (int, string -> unit) Hashtbl.t;
   mutable next : int;
+  mutable held : bool;
 }
 
-let create () = { clients = Hashtbl.create 16; next = 0 }
+let create ?(held = false) () = { clients = Hashtbl.create 16; next = 0; held }
 
 (* the server's boot id: a per-process nonce, stable for this process's life and DIFFERENT after
    a restart, so the client can tell "reconnected to the same server" (a blip — don't reload)
@@ -39,8 +45,14 @@ let register t (send : string -> unit) : unit -> unit =
   t.next <- t.next + 1;
   let id = t.next in
   Hashtbl.replace t.clients id send;
-  (try send ("boot:" ^ boot_id) with _ -> ());
+  if not t.held then (try send ("boot:" ^ boot_id) with _ -> ());
   fun () -> Hashtbl.remove t.clients id
+
+let release t =
+  if t.held then begin
+    t.held <- false;
+    Hashtbl.iter (fun _ send -> try send ("boot:" ^ boot_id) with _ -> ()) t.clients
+  end
 
 let broadcast t (msg : string) =
   Hashtbl.iter (fun _ send -> try send msg with _ -> ()) t.clients
@@ -87,3 +99,23 @@ let paw (t : t) : Pipeline.t =
           in
           { r with Http.body = Dev.inject_html r.Http.body; headers }
         else r)
+
+let%test "a held server greets no browser until release; then all of them, and later ones at once" =
+  let got = Hashtbl.create 4 in
+  let client name = fun frame -> Hashtbl.replace got name frame in
+  let t = create ~held:true () in
+  let (_ : unit -> unit) = register t (client "a") in
+  let unregister_b = register t (client "b") in
+  unregister_b ();
+  let silent_while_held = Hashtbl.length got = 0 in
+  release t;
+  let greeted_a = Hashtbl.find_opt got "a" = Some ("boot:" ^ boot_id) && not (Hashtbl.mem got "b") in
+  let (_ : unit -> unit) = register t (client "c") in
+  release t (* idempotent: no second greeting round *);
+  silent_while_held && greeted_a && Hashtbl.find_opt got "c" = Some ("boot:" ^ boot_id)
+
+let%test "an unheld server greets each browser as it registers" =
+  let seen = ref [] in
+  let t = create () in
+  let (_ : unit -> unit) = register t (fun f -> seen := f :: !seen) in
+  !seen = [ "boot:" ^ boot_id ]

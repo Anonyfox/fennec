@@ -26,10 +26,13 @@ let endpoint = "/_fennec/livereload"
    server identity, not the disconnect. "css" hot-swaps stylesheets with no reload; "reload"
    forces one.
 
-   Reconnect strategy (tuned for a LOCAL server down only ~0.3–0.5s): a flat, fast retry — no
-   backoff (it only adds latency for localhost). While the tab is hidden we stop retrying, and
-   reconnect IMMEDIATELY on focus/visibility-change — the dev's tab-switch back from the editor
-   is exactly when they want the page fresh. *)
+   Reconnect strategy: a socket that DROPS (the server is being replaced) reconnects at once — `fennec
+   dev` holds the listening port across the restart, so that connection simply waits in the backlog
+   and is greeted by the new server the moment it is up: the reload costs no retry timer at all.
+   When that first attempt fails (a server run without the supervisor, a crash), a flat, fast retry
+   follows — no backoff (it only adds latency for localhost). While the tab is hidden we stop
+   retrying, and reconnect IMMEDIATELY on focus/visibility-change — the dev's tab-switch back from
+   the editor is exactly when they want the page fresh. *)
 let client_script =
   Printf.sprintf
     {js|(function(){
@@ -80,7 +83,12 @@ let client_script =
       if (d === "css") swapCss();
       else location.reload();
     };
-    sock.onclose = function(){ live = false; sock = null; schedule(); };
+    sock.onclose = function(){
+      var dropped = live; live = false; sock = null;
+      // a live socket that dropped: the server is being replaced — reconnect now (the held port queues it)
+      if (dropped && !document.hidden && pending === null) pending = setTimeout(connect, 0);
+      else schedule();
+    };
     sock.onerror = function(){ try { sock.close(); } catch(_){} };
   }
   addEventListener("visibilitychange", function(){ if (!document.hidden) reconnectNow(); });

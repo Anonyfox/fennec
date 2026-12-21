@@ -14,6 +14,8 @@
 (* ── environment the CLI sets for the server ──────────────────────────────────────────── *)
 let env_mode = "FENNEC_ENV" (* "development" | "production" *)
 let env_livereload = "FENNEC_LIVERELOAD" (* path of the dev control unix socket the CLI pings *)
+let env_hold_reload = "FENNEC_DEV_HOLD_RELOAD" (* the livereload greeting waits for [release_frame] *)
+let release_frame = "release"
 let env_dev_parent = "FENNEC_DEV_PARENT" (* the supervisor's pid; the server self-exits if it changes *)
 let env_dev_ui = "FENNEC_DEV_UI" (* "1" → the server reports its URLs for the CLI's banner *)
 let env_dev_livereload = "FENNEC_DEV_LIVERELOAD" (* "0" → serve the dev root but suppress livereload (e2e) *)
@@ -22,6 +24,28 @@ let env_console = "FENNEC_CONSOLE" (* "1" → serve boots the runtime + the eval
 let env_console_sock = "FENNEC_CONSOLE_SOCK" (* path of the console eval unix socket the engine listens on (dev only) *)
 let env_port = "FENNEC_PORT" (* the base port: dev allocates the block from here; prod listens on it *)
 let env_parallelism = "FENNEC_PARALLELISM" (* optional worker-domain (per-core) override; auto by default *)
+let env_listen_fds = "FENNEC_LISTEN_FDS" (* "port=fd,…": listening sockets the dev supervisor holds across restarts *)
+
+(* [port=fd,port=fd] — the listening sockets `fennec dev` keeps open across server restarts and hands
+   to each new server, so a connection made during a restart waits in the backlog instead of being
+   refused. Malformed entries are skipped: the server then binds that port itself. *)
+let encode_listen_fds (held : (int * int) list) : string =
+  String.concat "," (List.map (fun (port, fd) -> string_of_int port ^ "=" ^ string_of_int fd) held)
+
+let parse_listen_fds (s : string) : (int * int) list =
+  String.split_on_char ',' s
+  |> List.filter_map (fun tok ->
+         match String.index_opt tok '=' with
+         | Some i -> (
+           match (int_of_string_opt (String.sub tok 0 i), int_of_string_opt (String.sub tok (i + 1) (String.length tok - i - 1))) with
+           | Some port, Some fd when port > 0 && fd >= 0 -> Some (port, fd)
+           | _ -> None)
+         | None -> None)
+
+let%test "listen fds round-trip; junk entries are skipped, not fatal" =
+  parse_listen_fds (encode_listen_fds [ (9133, 7); (9134, 8) ]) = [ (9133, 7); (9134, 8) ]
+  && parse_listen_fds "9133=7,,x=1,9135=-2,9136" = [ (9133, 7) ]
+  && parse_listen_fds "" = []
 
 (* The single dev-vs-production decision. A prod build should just BE prod with no env var to remember,
    so the default comes from how the binary was built, not the environment: `fennec dev` runs the
