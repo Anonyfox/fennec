@@ -64,7 +64,9 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   (* boot phase timing (FENNEC_DEV_DEBUG=1) — answers "where do the seconds before READY go" *)
   let boot_t = now () in
   let boot_debug = match Sys.getenv_opt "FENNEC_DEV_DEBUG" with Some ("1" | "on" | "true" | "yes") -> true | _ -> false in
-  let mark name = if boot_debug then ef "[fennec dev:boot] %-14s +%6.0f ms\n%!" name ((now () -. boot_t) *. 1000.) in
+  (* the wall clock is printed too, so an outside probe (an edit script, a browser) can line its own
+     timestamps up against the loop's phases *)
+  let mark name = if boot_debug then ef "[fennec dev:boot] %-14s +%6.0f ms  @%.3f\n%!" name ((now () -. boot_t) *. 1000.) (now ()) in
   Build_dir.export ~root;
   let exe = Build_dir.retarget ~root exe in
   Stublibs.ensure ();
@@ -237,6 +239,16 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
        Dev_proto.env_port ^ "=" ^ string_of_int dev_base |]
   in
   let server = ref Down in
+  (* the dev ports, held across restarts once the server has reported them (see {!Held_ports}) *)
+  let held = Held_ports.create () in
+  let known_ports = ref [] in
+  (* the overlap restart: the server binary is linked well before the client bundles finish, so the
+     new server starts the moment it is whole — mid-build — and boots while the bundles compile. It
+     answers at once but holds its livereload greeting ({!Dev_proto.env_hold_reload}); the settle
+     releases it, so a browser reloads only onto finished bundles. [early]: the running server was
+     started so and is still held. [booted]: it has reported its urls (its control socket listens).
+     [release_on_boot]: the build settled before it booted — release it the moment it does. *)
+  let early = ref false and booted = ref false and release_on_boot = ref false in
   (* [last_build_ms] is the MOST RECENT build's duration (shown in the ready banner) — a
      process-level fact, kept separate from [Up] because a crash-restart still needs it when no
      build just ran. The per-instance facts (busy_port, last_exe) live in [Up]. *)
@@ -267,6 +279,9 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   let on_line : Server_proc.parsed -> unit = function
     | Server_proc.Urls urls ->
       mark "READY (server bound)";
+      booted := true;
+      if !release_on_boot then (release_on_boot := false; early := false; ping control_path Dev_proto.release_frame);
+      known_ports := dev_base :: List.filter_map (fun (_, url) -> Held_ports.port_of_url url) urls;
       (match !server with Up up -> up.busy_port <- None (* it bound — any earlier "port busy" is stale *) | Down -> ());
       Ui.ready ui ~ms:!last_build_ms ~urls ~gateway:gateway_url ~backend:(Mongo_rs.summary ());
       if not !agent_ready_sent then begin
@@ -290,16 +305,27 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
 
   (* ═══════════ server lifecycle: (re)start, then graceful shutdown ═══════════ *)
 
-  let start_or_restart label =
+  let start_or_restart ?(hold = false) label =
     (* don't disturb the running server while the artifact is mid-write; the next settle restarts *)
     if not (Artifact.bytecode_ready exe) then ()
     else (
       (match !server with Up up -> Server_proc.stop up.proc | Down -> ());
       server := Down;
+      (* from the first restart on, the supervisor holds the ports the server reported, so the next
+         server ADOPTS them: a reload fired during the restart waits in the backlog, never refused *)
+      if !known_ports <> [] then Held_ports.hold held !known_ports;
+      let env =
+        if Held_ports.ports held = [] then dev_env
+        else Array.append dev_env [| Dev_proto.env_listen_fds ^ "=" ^ Held_ports.env_value held |]
+      in
+      let env = if hold then Array.append env [| Dev_proto.env_hold_reload ^ "=1" |] else env in
+      early := hold;
+      booted := false;
+      release_on_boot := false;
       (* re-verify after teardown — a new build can begin during [stop] and start rewriting the
          artifact; if so, skip the exec and let the next settle restart on a whole image *)
       if Artifact.bytecode_ready exe then
-        match Server_proc.start ~exe ~env:dev_env with
+        match Held_ports.inheritable held (fun () -> Server_proc.start ~exe ~env) with
         | Some proc ->
           mark "server-spawned";
           server := Up { proc; busy_port = None; last_exe = mtime exe };
@@ -335,6 +361,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     shutting_down := true;
     teardown_console (); (* restore the terminal (raw → cooked) before anything prints *)
     (match !server with Up up -> Server_proc.stop up.proc | Down -> ()); (* frees the port before we go *)
+    Held_ports.release_all held;
     Ui.stopped ui;
     emit_verdict Verdict.Stopped;
     (match mongo with Some t -> Mongo_rs.stop t | None -> ());
@@ -369,8 +396,24 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
 
   (* ═══════════ build outcomes: a green settle (restart / reload / css / tests) or a failure ═══════════ *)
 
+  (* the settle that ends a cycle in which the server was started early: browsers may reload now *)
+  let release_early () =
+    if !early then if !booted then (early := false; ping control_path Dev_proto.release_frame) else release_on_boot := true
+  in
+  (* mid-build: the server binary was relinked and is whole — start it now (held), overlapping its
+     boot with the rest of the build. A burst may relink it again; each whole image restarts once. *)
+  let start_early () =
+    match !server with
+    | Up up when Dune_watch.is_building !dw && mtime exe > up.last_exe && Artifact.bytecode_ready exe ->
+      mark "early-restart";
+      start_or_restart ~hold:true (fun () -> ())
+    | _ -> ()
+  in
+
   let on_build_ok triggers dur =
     mark "build-settled";
+    (* a [dune] file changed: maybe a new C-stub library, so the next spawn looks for stub dirs again *)
+    if List.exists (fun trg -> let path = match String.index_opt trg ' ' with Some i -> String.sub trg 0 i | None -> trg in Filename.basename path = "dune") triggers then Stublibs.invalidate ();
     Crash_limiter.reset limiter;
     dune_exits := 0;
     last_build_ms := dur;
@@ -404,6 +447,14 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
           start_or_restart (fun () ->
             Ui.rebuilt ui ~trigger:triggers ~ms:dur;
             remember_agent Verdict.Backend_restart)
+        else if !early then begin
+          (* restarted mid-build on this very image: the bundles are finished now — let browsers in,
+             and take the settled assets as the baseline for the next cycle's CSS/JS diff *)
+          release_early ();
+          Assets.seed assets;
+          Ui.rebuilt ui ~trigger:triggers ~ms:dur;
+          remember_agent Verdict.Backend_restart
+        end
         else (
           match Assets.poll assets with
           | Assets.Reload ->
@@ -659,7 +710,18 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
        noticed until the burst quieted. *)
     check_server ();
     if pump_console () then (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ())
-    else match Dune_watch.poll !dw ~timeout:0.2 with Some ev -> handle (newest ev) | None -> ()
+    else begin
+      (* wait on dune AND the server together: a server line (its "bound" report, a request) is read
+         the moment it is printed, not after the next dune event or the 0.2s tick *)
+      let server_fd = match !server with Up up -> Server_proc.output_fd up.proc | Down -> None in
+      (* while dune builds, look at the server binary every few ms: it is linked long before the build
+         settles, and starting it then overlaps its boot with the client bundles (see [start_early]) *)
+      let wait = if Dune_watch.is_building !dw then 0.005 else 0.2 in
+      ignore (try Unix.select (Dune_watch.fd !dw :: Option.to_list server_fd) [] [] wait with Unix.Unix_error _ -> ([], [], []));
+      drain_server ();
+      (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ());
+      start_early ()
+    end
   in
   let rec loop () =
     (try step () with e -> ef "fennec dev: internal error (continuing): %s\n%!" (Printexc.to_string e); Unix.sleepf 0.1);

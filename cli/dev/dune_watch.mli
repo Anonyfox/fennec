@@ -73,6 +73,10 @@ val pid : t -> int
     multiple times. *)
 val stop : t -> unit
 
+(** The read end of dune's stderr, to wait on together with other inputs (then {!poll} with a zero
+    timeout). *)
+val fd : t -> Unix.file_descr
+
 (** Block up to [timeout] seconds for the next event; [None] on timeout (so the caller
     can also poll the server's health). Never raises. *)
 val poll : t -> timeout:float -> event option

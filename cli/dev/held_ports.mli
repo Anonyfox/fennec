@@ -1,0 +1,27 @@
+(** The dev ports, held by the supervisor across server restarts: each port is bound ONCE and the
+    same listening socket is handed to every server spawned ([FENNEC_LISTEN_FDS]), so a connection
+    made while the old server stops and the new one boots waits in the backlog instead of being
+    refused. The sockets are close-on-exec except during the server's own spawn ({!inheritable}). *)
+
+type t
+
+val create : unit -> t
+
+(** Hold exactly [ports]: bind any not held yet (best effort — a port someone else holds is left to
+    the server, which reports the conflict), keep the ones already held, close the rest. *)
+val hold : t -> int list -> unit
+
+(** The ports currently held. *)
+val ports : t -> int list
+
+(** The [FENNEC_LISTEN_FDS] value for the held sockets. *)
+val env_value : t -> string
+
+(** Run [f] (the server's spawn) with the held sockets inheritable; close-on-exec again after. *)
+val inheritable : t -> (unit -> 'a) -> 'a
+
+(** Close every held socket. *)
+val release_all : t -> unit
+
+(** The port of a dev URL the server reported ([http://localhost:9134] → [9134]). *)
+val port_of_url : string -> int option

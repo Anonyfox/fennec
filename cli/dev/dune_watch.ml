@@ -79,6 +79,7 @@ type t = {
 }
 
 let pid t = t.pid
+let fd t = t.fd
 let is_building t = t.building
 
 let stop t =

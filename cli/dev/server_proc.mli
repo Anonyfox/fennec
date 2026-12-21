@@ -17,12 +17,21 @@ type parsed =
 (** Pure, total: classify one line of server output. (Unit-tested in isolation.) *)
 val classify_line : string -> parsed
 
-(** Spawn [exe] with [env] appended to the environment, stdout+stderr merged into ONE pipe the
+(** How to launch [exe]: a [#!] bytecode image through its interpreter ([ocamlrun server.bc]) — every
+    rebuild writes a new file, and macOS assesses a freshly written executable on its first exec
+    (~0.2 s per restart) — anything else exec'd as is. *)
+val command_of : string -> string * string array
+
+(** Spawn [exe] (via {!command_of}) with [env] appended to the environment, stdout+stderr merged into ONE pipe the
     parent reads (so the supervisor is the sole terminal writer). [None] if the spawn fails. *)
 val start : exe:string -> env:string array -> t option
 
 (** The OS process id of the server child. *)
 val pid : t -> int
+
+(** The output pipe to wait on (with dune's) so a server line is read the moment it is printed;
+    [None] once the pipe reached EOF (waiting on it would spin). *)
+val output_fd : t -> Unix.file_descr option
 
 (** Read available output (non-blocking), split into complete lines, and hand each — classified —
     to [on_line]. A partial trailing line is carried to the next call. *)

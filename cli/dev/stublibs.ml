@@ -33,19 +33,32 @@ let project_root () =
 
 let is_dll e = String.length e > 3 && String.sub e 0 3 = "dll" && Filename.check_suffix e ".so"
 
-(* dirs under [_build/default] that hold a [dll*.so] (bounded walk; one-time per call) *)
-let project_stub_dirs () =
+(* dirs under the ACTIVE build context ({!Build_dir.context_dir}: [_build/fastdev/default] in the dev
+   loop, [_build/default] otherwise) that hold a [dll*.so]. A bytecode image must load the stubs built
+   in its OWN profile. dune puts a library's stub dll beside its sources, never inside its dot-dirs
+   ([.objs], [.ppx], [.js], …), so those are skipped — the walk drops from ~130 ms to ~18 ms here. *)
+let project_stub_dirs ctx =
   let acc = ref [] in
   let rec walk depth dir =
     if depth <= 8 then
       match Sys.readdir dir with
       | entries ->
         if Array.exists is_dll entries then acc := dir :: !acc;
-        Array.iter (fun e -> let p = Filename.concat dir e in if (try Sys.is_directory p with _ -> false) then walk (depth + 1) p) entries
+        Array.iter
+          (fun e ->
+            if e <> "" && e.[0] <> '.' then
+              let p = Filename.concat dir e in
+              if (try Sys.is_directory p with _ -> false) then walk (depth + 1) p)
+          entries
       | exception _ -> ()
   in
-  walk 0 (Filename.concat (project_root ()) "_build/default");
+  walk 0 ctx;
   !acc
+
+(* the walk runs once a build context exists, not on every server restart; {!invalidate} (a [dune]
+   file changed — the only way a new stub library appears) makes the next [ensure] walk again *)
+let walked = ref false
+let invalidate () = walked := false
 
 let ensure () =
   let add dir =
@@ -53,5 +66,9 @@ let ensure () =
     if dir <> "" && not (List.mem dir (String.split_on_char ':' cur)) then
       Unix.putenv "CAML_LD_LIBRARY_PATH" (if cur = "" then dir else dir ^ ":" ^ cur)
   in
-  List.iter add (project_stub_dirs ());
-  match opam_stublibs () with Some d -> add d | None -> ()
+  if not !walked then begin
+    let ctx = Build_dir.context_dir ~root:(project_root ()) in
+    List.iter add (project_stub_dirs ctx);
+    walked := Sys.file_exists ctx;
+    match opam_stublibs () with Some d -> add d | None -> ()
+  end

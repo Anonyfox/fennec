@@ -122,7 +122,9 @@ let listeners port =
     let pids = ref [] in
     (try
        while true do
-         match int_of_string_opt (String.trim (input_line ic)) with Some p when p > 1 -> pids := p :: !pids | _ -> ()
+         (* never ourselves: the supervisor HOLDS the dev ports across restarts ({!Held_ports}), so it
+            lists as a listener — it is neither a leftover to kill nor a foreign holder to name *)
+         match int_of_string_opt (String.trim (input_line ic)) with Some p when p > 1 && p <> Unix.getpid () -> pids := p :: !pids | _ -> ()
        done
      with End_of_file -> ());
     ignore (Unix.close_process_in ic);

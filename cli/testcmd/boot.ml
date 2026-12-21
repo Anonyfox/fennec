@@ -23,10 +23,13 @@ let env_array (extra : (string * string) list) =
 let spawn ~exe ~(env : (string * string) list) : t =
   (* post-build: put the project's C-stub dll dirs on CAML_LD_LIBRARY_PATH so the bytecode server
      can dlopen them (e.g. the mongo driver) — inherited by the spawned child via [env_array] *)
+  Fennec_dev.Stublibs.invalidate (); (* this build may have added a stub library: look again *)
   Fennec_dev.Stublibs.ensure ();
   let log_path = Filename.temp_file "fennec_test_" ".log" in
   let fd = Unix.openfile log_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
-  let pid = Unix.create_process_env exe [| exe |] (env_array env) Unix.stdin fd fd in
+  (* through its interpreter, like the dev loop: a freshly built image is never exec'd directly *)
+  let prog, argv = Fennec_dev.Server_proc.command_of exe in
+  let pid = Unix.create_process_env prog argv (env_array env) Unix.stdin fd fd in
   Reaper.track pid; (* so Ctrl-C tears this server down even though we're mid-run *)
   Unix.close fd;
   { pid; log_path }

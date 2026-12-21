@@ -140,6 +140,7 @@ let dev_control ~sw ~net (lr : Livereload.t) : unit =
               let r = Eio.Buf_read.of_flow flow ~max_size:64 in
               match try Some (String.trim (Eio.Buf_read.line r)) with _ -> None with
               | Some "css" -> Livereload.broadcast lr "css"
+              | Some f when f = Dev_proto.release_frame -> Livereload.release lr
               | Some _ -> Livereload.broadcast lr "reload"
               | None -> ())
             ~on_error:(fun _ -> ())))
@@ -355,7 +356,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
   (* the engine sees the user's declared endpoints (so `Console.routes ()` can list them); start it
      before the route-wiring transforms below so it captures the app as authored, not the paw-wrapped form *)
   start_console_engine ~env ~sw ~endpoints;
-  let lr = Livereload.create () in
+  let lr = Livereload.create ~held:(Sys.getenv_opt Dev_proto.env_hold_reload = Some "1") () in
   (* Livereload is a dev convenience; turn it off (FENNEC_DEV_LIVERELOAD=0) for a deterministic e2e. *)
   let livereload_on =
     is_dev && (match Sys.getenv_opt Dev_proto.env_dev_livereload with Some ("0" | "off" | "false" | "no") -> false | _ -> true)

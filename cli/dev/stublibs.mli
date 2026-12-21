@@ -4,7 +4,11 @@
 
 (** [ensure ()] augments [CAML_LD_LIBRARY_PATH] (idempotently; mutates this process's env, which
     spawned children inherit). Call it AFTER the build / at spawn time: the project's per-lib
-    [dll*.so] dirs (under [_build/default]) are found by a directory walk, so they must already
-    exist. Relies on the per-lib build dirs, not the install-staging dir (which only a full /
-    [@install] build populates), so a targeted [fennec test] / [fennec dev] build is enough. *)
+    [dll*.so] dirs (under the active profile's build context, {!Build_dir.context_dir}) are found by
+    a directory walk, so they must already exist. Relies on the per-lib build dirs, not the
+    install-staging dir (which only a full / [@install] build populates), so a targeted
+    [fennec test] / [fennec dev] build is enough. The walk runs once; later calls are free. *)
 val ensure : unit -> unit
+
+(** Make the next {!ensure} walk again — after a [dune] file changed (how a new stub library appears). *)
+val invalidate : unit -> unit
