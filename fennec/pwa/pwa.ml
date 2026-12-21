@@ -175,7 +175,9 @@ let paw (cfg : t) ~(assets : string -> string option) ~(precache : string list) 
   let sw_path = cfg.scope ^ "sw.js" in
   fun c ->
     let open Paw in
-    if Conn.meth c <> Paw.Http.GET then c
+    (* HEAD answers like GET (the responder drops the body): a client probing the worker or the
+       manifest must not get a 404 for a resource a GET serves *)
+    if Conn.meth c <> Paw.Http.GET && Conn.meth c <> Paw.Http.HEAD then c
     else
       match Conn.path c with
       | p when p = manifest_path ->

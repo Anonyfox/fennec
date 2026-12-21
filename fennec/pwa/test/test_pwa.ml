@@ -41,4 +41,12 @@ let%test "head snippet: manifest link, theme color, registration with the right 
   && contains h {|register('/app/sw.js', {scope: '/app/'})|}
   && contains h "fennec:sw-update" && contains h "__fennecApplyUpdate"
 
+let%test "the paw answers HEAD like GET for the worker and the manifest; other methods pass through" =
+  let paw = Pwa.paw cfg ~assets:(fun _ -> None) ~precache:[] in
+  let status meth path = (Paw.run paw (Paw.Http.make_request ~meth ~path ())).Paw.Http.status in
+  status Paw.Http.GET "/app/sw.js" = 200
+  && status Paw.Http.HEAD "/app/sw.js" = 200
+  && status Paw.Http.HEAD "/app/manifest.webmanifest" = 200
+  && status Paw.Http.POST "/app/sw.js" = 404
+
 let () = exit (Fennec_hunt_unit.run ())
