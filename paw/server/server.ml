@@ -516,6 +516,18 @@ let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its dea
    connection is also counted from its accept until its FIRST request is read — a client that just
    connected is about to send one, and must not get an empty reply. Absent (a test driving one
    connection), nothing is counted. *)
+(* TCP_NODELAY on every accepted connection (nginx's [tcp_nodelay on]). A response can leave in
+   more than one write (Buf_write hands the kernel what it has — the head, then the rest of a large
+   body); with Nagle on, a write after the first waits for the peer to ACK the one before, and the
+   peer DELAYS that ACK (up to ~100 ms on macOS, 40 ms on Linux) hoping to piggyback it. Measured on
+   Cosmolytic, one keep-alive connection: a 3.5 KB 404 rendered in 0.48 ms (p99) arrived at p99
+   62 ms. Responses are already batched into as few writes as possible, so Nagle has nothing left to
+   coalesce — it only adds the stall. *)
+let no_delay flow =
+  match Eio_unix.Resource.fd_opt flow with
+  | Some fd -> (try Eio_unix.Fd.use_exn "tcp-nodelay" fd (fun u -> Unix.setsockopt u Unix.TCP_NODELAY true) with _ -> ())
+  | None -> ()
+
 let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access : (Access.t -> unit) option) ?(drain : Drain.t option) ~scheme ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~(resolve : host:string -> Pipeline.t list) flow addr =
   Eio.Switch.run @@ fun sw ->
   (* the peer IP, computed once for the connection (all its requests share it) *)
@@ -756,6 +768,22 @@ let access_of_ ~env ~ep request_str : Access.t option =
 
 (* an endpoint that answers a known, large-enough body so we can assert the post-finalize byte count *)
 let body_ep_ body = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/p" (fun c -> Conn.text c body)
+
+(* Nagle off on every accepted connection: without it, a response written in two pieces waits up to
+   a delayed-ACK interval (40–200 ms) for its tail *)
+let%test "an accepted connection has TCP_NODELAY set" =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let sock = Eio.Net.listen ~sw ~reuse_addr:true ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> 0 in
+  let nodelay flow = match Eio_unix.Resource.fd_opt flow with
+    | Some fd -> Eio_unix.Fd.use_exn "t" fd (fun u -> Unix.getsockopt u Unix.TCP_NODELAY) | None -> false in
+  let _client = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+  let flow, _ = Eio.Net.accept ~sw sock in
+  let before = nodelay flow in
+  no_delay flow;
+  (not before) && nodelay flow
 
 let%test_unit "on_access: method/path/status/bytes captured post-finalize" =
   Eio_main.run @@ fun env ->
@@ -1008,6 +1036,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
       let serve_conn ~scheme flow addr = handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ~scheme ~allowed ~resolve flow addr in
       let handle flow addr =
         Eio.Semaphore.acquire slots;
+        no_delay flow;
         Fun.protect ~finally:(fun () -> Eio.Semaphore.release slots) (fun () ->
             (* on-demand TLS: peek the SNI and ensure its certificate BEFORE reading the source, so a
                first connection to a new tenant domain issues the cert then handshakes with it *)
