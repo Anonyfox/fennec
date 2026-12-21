@@ -206,13 +206,20 @@ let%test "past-expiry -> Expired" =
    answer 403 unless it is [Ok], decline on [safe] methods. [secret] signs the tokens. *)
 let make ?secret ?(field = "_csrf_token") ?(header = "x-csrf-token")
     ?(safe = [ "GET"; "HEAD"; "OPTIONS" ]) () : Pipeline.t =
-  let secret = match secret with Some s -> s | None -> Secret.derive "csrf" in
-  if String.length secret < 16 then
-    invalid_arg
-      (Printf.sprintf "Fennec.Csrf.make: ~secret must be at least 16 bytes (got %d) — use a long random string"
-         (String.length secret));
+  (* resolved on first use, as {!Session.make}'s *)
+  let key =
+    match secret with
+    | Some s ->
+      if String.length s < 16 then
+        invalid_arg
+          (Printf.sprintf "Fennec.Csrf.make: ~secret must be at least 16 bytes (got %d) — use a long random string"
+             (String.length s));
+      fun () -> s
+    | None -> Secret.deferred "csrf"
+  in
   fun c ->
   require_session c;
+  let secret = key () in
   (* stash the secret so a downstream form-render can mint a token with just [Csrf.token conn] *)
   let c = Conn.assign c secret_key secret in
   if List.mem (H.string_of_meth (Conn.meth c)) safe then c

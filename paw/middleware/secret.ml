@@ -42,6 +42,28 @@ let base =
 
 let derive purpose = Digestif.SHA256.(to_raw_string (hmac_string ~key:(base ()) ("fennec\000" ^ purpose)))
 
+(* A paw built at module load (a [let] at the top of an app's file) must not resolve the secret
+   THEN: a native test runner links that module and is not dev, so it would demand a production
+   secret to run a unit test. [deferred] resolves on first use instead; [check] — called by the
+   server before it binds — resolves every one, so a missing production secret still fails the boot,
+   never a request. The cell is an atomic, not a [Lazy]: forcing one lazy from two domains raises. *)
+let deferred_cells : (unit -> string) list Atomic.t = Atomic.make []
+
+let deferred_with ~derive purpose =
+  let cell = Atomic.make None in
+  let get () =
+    match Atomic.get cell with
+    | Some k -> k
+    | None -> let k = derive purpose in Atomic.set cell (Some k); k (* deterministic: a race derives the same key *)
+  in
+  let rec register () = let l = Atomic.get deferred_cells in if not (Atomic.compare_and_set deferred_cells l (get :: l)) then register () in
+  register ();
+  get
+
+let deferred purpose = deferred_with ~derive purpose
+
+let check () = List.iter (fun get -> ignore (get ())) (Atomic.get deferred_cells)
+
 let%test "a set secret is used; a short one is refused" =
   resolve ~value:(Some "0123456789abcdef") ~dev:false ~mint:(fun () -> assert false) = "0123456789abcdef"
   && (try ignore (resolve ~value:(Some "short") ~dev:true ~mint:ephemeral); false with Invalid_argument _ -> true)
@@ -54,3 +76,16 @@ let%test "dev without one mints; production without one refuses, naming the vari
 let%test "derived keys are per purpose, stable, and never the base" =
   let s = derive "session" and c = derive "csrf" in
   s <> c && s = derive "session" && s <> base () && String.length s = 32
+
+(* module-load time is before the test runner declares dev — a production context with no secret,
+   where [derive] raises. Building must not; first use (or the server's [check]) must. *)
+let%test "a deferred key resolves on first use — building one, at module load, never does" =
+  let calls = ref 0 in
+  let no_secret _ = incr calls; invalid_arg "FENNEC_SECRET is required in production" in
+  let k = deferred_with ~derive:no_secret "deferred-test" in
+  let built_quietly = !calls = 0 in
+  let check_raises = (try check (); false with Invalid_argument _ -> true) in
+  (* drop the throwing cell so later [check]s (the server's) see only real keys *)
+  Atomic.set deferred_cells (List.filter (fun g -> g != k) (Atomic.get deferred_cells));
+  let real = deferred "deferred-real" in
+  built_quietly && check_raises && real () = derive "deferred-real" && real () == real ()

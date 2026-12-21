@@ -139,14 +139,22 @@ let forwarded_scheme (c : Conn.t) : string =
 let make ?secret ?(cookie = "_fennec_session") ?(path = "/") ?(lifetime = 86400.)
     ?(same_site = Cookie.Lax) ?(http_only = true) ?secure ?store () : Pipeline.t =
   (* default: the app secret's session key (production requires FENNEC_SECRET — see {!Secret}) *)
-  let secret = match secret with Some s -> s | None -> Secret.derive "session" in
-  (* fail fast on a missing/weak secret — an empty or tiny secret yields real-looking but
-     trivially forgeable cookies, with no other signal that anything is wrong *)
-  if String.length secret < 16 then
-    invalid_arg
-      (Printf.sprintf "Fennec.Session.make: ~secret must be at least 16 bytes (got %d) — use a long random string"
-         (String.length secret));
+  (* resolved on first use (a paw built at module load must not demand the production secret of a
+     unit-test runner); the server resolves it before binding, so production still fails at boot *)
+  let signing_key =
+    match secret with
+    | Some s ->
+      (* fail fast on a weak secret — an empty or tiny secret yields real-looking but trivially
+         forgeable cookies, with no other signal that anything is wrong *)
+      if String.length s < 16 then
+        invalid_arg
+          (Printf.sprintf "Fennec.Session.make: ~secret must be at least 16 bytes (got %d) — use a long random string"
+             (String.length s));
+      fun () -> s
+    | None -> Secret.deferred "session"
+  in
   fun c ->
+  let secret = signing_key () in
   let secure = match secure with Some b -> b | None -> forwarded_scheme c = "https" in
   let tok = Conn.cookie c cookie in
   let loaded, loaded_exp, id =
