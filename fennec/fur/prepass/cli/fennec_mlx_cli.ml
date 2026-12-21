@@ -116,13 +116,29 @@ let report_error_and_exit (pm : Fennec_mlx_prepass.Posmap.t) (fname : string) (e
 
 (* The whole job: read [input_file], pre-pass + parse in-process, remap locations, and write the
    binary AST to stdout in mlx-pp's exact on-disk format. Used by `fennec mlx-pp`. *)
+(* dune's [copy_files#] stamps a copy with [# 1 "<authored path>"] — the client mirror of every
+   component and route is such a copy. OCaml's own lexer reads that directive for a [.ml]; for a [.mlx]
+   it is read HERE: the line is dropped (so the copy's lines ARE the source's) and the authored path
+   names every location. Without it a mirror's error pointed at the generated copy, one line off — a
+   second, unfixable-looking report of the same mistake. *)
+let copy_stamp (src : string) : (string * string) option =
+  if String.length src < 2 || src.[0] <> '#' then None
+  else
+    match String.index_opt src '\n' with
+    | None -> None
+    | Some nl -> (
+      match Scanf.sscanf (String.sub src 0 nl) "# 1 %S%!" (fun f -> f) with
+      | authored -> Some (authored, String.sub src (nl + 1) (String.length src - nl - 1))
+      | exception _ -> None)
+
 let preprocess_to_stdout (input_file : string) : unit =
   let src = read_file input_file in
+  let fname, src = match copy_stamp src with Some (authored, rest) -> (authored, rest) | None -> (input_file, src) in
   let pre, pm = Fennec_mlx_prepass.transform_with_map src in
   let structure =
-    match parse_transformed ~fname:input_file pre with
+    match parse_transformed ~fname pre with
     | str -> str
-    | exception exn -> report_error_and_exit pm input_file exn
+    | exception exn -> report_error_and_exit pm fname exn
   in
   (* FAST PATH — the pre-pass changed nothing ([pre = src]: every pure-OCaml .mlx, and any already in
      the quoted + paren form). The lexbuf filename we set IS the input path, so the parsed locations
@@ -137,7 +153,7 @@ let preprocess_to_stdout (input_file : string) : unit =
      the tree — matching that reconstruction is what keeps those files byte-identical too. *)
   let structure =
     if String.equal pre src then structure
-    else rewrite_locations input_file pm structure
+    else rewrite_locations fname pm structure
   in
   set_binary_mode_out stdout true;
   output_string stdout Config.ast_impl_magic_number;

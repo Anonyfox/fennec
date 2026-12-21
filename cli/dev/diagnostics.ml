@@ -57,7 +57,9 @@ let split_at_path s =
    the dev never edits. [is_client_mirror] flags the copy; [dedup_mirror_echoes] drops a mirror problem
    when an authored (non-mirror) problem reports the SAME error (severity/line/col/message + basename),
    so the count and the panel show the ONE place the dev can fix. A mirror problem with NO authored twin
-   (a genuinely client-only failure) is kept — real errors are never hidden. *)
+   (a genuinely client-only failure) is kept — real errors are never hidden. A `.mlx` mirror now reads
+   its copy stamp, so its errors already name the authored file and line: those twins are EXACT
+   repeats, and only the first is kept. *)
 let is_client_mirror file = find_sub file "/client/" <> None || find_sub file "_client/" <> None
 
 let dedup_mirror_echoes problems =
@@ -66,7 +68,14 @@ let dedup_mirror_echoes problems =
     a.severity = b.severity && a.line = b.line && a.col = b.col && a.message = b.message
     && Filename.basename a.file = Filename.basename b.file
   in
+  let rec first_of_each seen = function
+    | [] -> []
+    | p :: rest ->
+      let k = (p.severity, p.file, p.line, p.col, p.message) in
+      if List.mem k seen then first_of_each seen rest else p :: first_of_each (k :: seen) rest
+  in
   List.filter (fun p -> not (is_client_mirror p.file && List.exists (same_error p) authored)) problems
+  |> first_of_each []
 
 (* A route file IS a module of its app (dune's [include_subdirs qualified]): [web/apps/supply/pack.mlx] is
    the module [Pack] inside the app, so it SHADOWS a library module [Pack] for every file of that app.
@@ -266,6 +275,10 @@ let%test_unit "a web error and its byte-identical client mirror echo count as ON
   match ps with
   | [ p ] -> chk "the kept problem is the AUTHORED source, not the generated mirror" (not (is_client_mirror p.file))
   | _ -> chk "expected one problem" false
+
+let%test "an error reported for a source AND its stamped mirror (both naming the source) counts once" =
+  let twice = "File \"web/components/counter.mlx\", line 23, characters 35-38:\nError: <span> has no attribute bogus.\n" in
+  count (parse (twice ^ twice)) = (1, 0)
 
 let%test "a client-mirror error with NO authored twin is kept (real errors never hidden)" =
   let only = "File \"examples/site/_client/apps/main_client/main.mlx\", line 4, characters 0-1:\nError: Unbound value x\n" in

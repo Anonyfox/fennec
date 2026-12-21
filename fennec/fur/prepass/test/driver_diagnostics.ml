@@ -69,6 +69,15 @@ let () =
     (String.length out2 >= 9 && String.sub out2 0 9 = "Caml1999M");
   check "success writes nothing to stderr" (String.length err2 = 0);
 
-  List.iter (fun p -> try Sys.remove p with _ -> ()) [bad; good; out_path; err_path];
+  (* (3) a dune [copy_files#] COPY (the client mirror): its [# 1 "<authored>"] stamp names the authored
+     file, and the lines are the authored ones — the stamp line itself is not counted. *)
+  let copy = Filename.concat dir "fennec_pp_copy.mlx" in
+  write_file copy "# 1 \"web/components/card.mlx\"\nlet a = 1\nlet v = <p>oops here {1 +";
+  let code3 = run_pp fennec copy ~out_path ~err_path in
+  let err3 = read_file err_path in
+  check "a stamped copy's error names the AUTHORED file" (code3 <> 0 && contains err3 "\"web/components/card.mlx\", line 2");
+  check "a stamped copy's error never names the copy" (not (contains err3 "fennec_pp_copy"));
+
+  List.iter (fun p -> try Sys.remove p with _ -> ()) [bad; good; copy; out_path; err_path];
   Printf.printf "driver_diagnostics: %s\n" (if !fail = 0 then "ALL CHECKS PASSED" else "FAILURES");
   if !fail > 0 then exit 1
