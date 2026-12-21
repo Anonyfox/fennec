@@ -130,23 +130,27 @@ let attach_identity identity_store ?verified_at ~created_at ~user_id key =
   | Identity.Conflict link ->
     Error (Login_rejected ("Identity already belongs to user " ^ link.Identity.user_id))
 
+(* Every cheap refusal (policy, shape, hooks, a taken username or email) is decided BEFORE the password
+   is stretched: the stretch is ~0.25 s of CPU by design, so hashing first made every refused sign-up —
+   and every idempotent re-seed of a demo user at boot — pay it for nothing. *)
 let create_user t ?id ?username ?email ?password ?profile () =
   let base = user_with_defaults ?id ?username ?email ?profile () in
-  let password_hash =
+  let password_ok =
     match password with
     | None -> Ok None
     | Some password -> (
       match t.password_hasher with
       | None -> Error Password_not_configured
       | Some h ->
-        Result.map (fun () -> Some (h.hash ~password))
+        Result.map (fun () -> Some (h, password))
           (validate_password_policy t ?email:(primary_email base) ?username:base.username password))
   in
-  Result.bind password_hash (fun password_hash ->
+  Result.bind password_ok (fun password_ok ->
       Result.bind (validate_user_shape base) (fun () ->
           Result.bind (run_create_hooks t base) (fun user ->
               let user = normalize_user user in
               Result.bind (ensure_unique t user) (fun () ->
+                  let password_hash = Option.map (fun ((h : Password.hasher), password) -> h.hash ~password) password_ok in
                   Result.map
                     (fun user ->
                       Option.iter (fun _ -> ensure_password_identity t user) password_hash;

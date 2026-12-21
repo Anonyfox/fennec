@@ -80,6 +80,16 @@ let%test "create_user passes the initial password hash to the store atomically" 
   | Ok _ -> !password_hash_seen = Some "test$pw" && not !set_password_called
   | Error _ -> false
 
+let%test "a refused create_user never stretches the password (the idempotent re-seed costs nothing)" =
+  let stretched = ref 0 in
+  let counting : Password.hasher =
+    { test_hasher with hash = (fun ~password -> incr stretched; test_hasher.hash ~password) }
+  in
+  let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:counting () in
+  let first = create_user a ~username:"alice" ~email:"alice@example.com" ~password:"pw" () in
+  let again = create_user a ~username:"alice" ~email:"alice@example.com" ~password:"pw" () in
+  Result.is_ok first && Result.is_error again && !stretched = 1
+
 let%test "duplicate email rejected" =
   let a = test_accounts () in
   let _ = create_user a ~email:"ada@example.com" () in
