@@ -52,6 +52,7 @@ type t = {
   mutable upgrade : (Ws_channel.t -> unit) option;
   mutable stream : stream option;                         (* a pending streamed response *)
   mutable before_send : (H.response -> H.response) list;  (* prepended (O(1)); applied FIFO *)
+  mutable before_send_last : (H.response -> H.response) list;  (* the same, after every ordinary hook *)
   mutable assigns : Assigns.t;
   (* request views parsed on first read and cached (safe: one fiber per conn) *)
   mutable query_params : (string * string) list option;
@@ -77,7 +78,7 @@ type t = {
 (* a fresh conn for an incoming request *)
 let make (req : H.request) : t =
   { req; started_at = Access.now (); status = 200; resp_headers = []; resp_body = ""; state = Unset;
-    upgrade = None; stream = None; before_send = []; assigns = Assigns.empty; query_params = None;
+    upgrade = None; stream = None; before_send = []; before_send_last = []; assigns = Assigns.empty; query_params = None;
     cookies = None; body_params = None; files = None; meth_override = None; ip_override = None;
     scheme_override = None; path_params = []; error = None; access_sink = None }
 
@@ -103,7 +104,8 @@ let stream (c : t) : stream option = c.stream
 (* apply all before_send hooks to a response, in registration order (FIFO) — the
    server calls this once the final response is materialized *)
 let apply_before_send (c : t) (r : H.response) : H.response =
-  List.fold_left (fun r f -> f r) r (List.rev c.before_send)
+  let r = List.fold_left (fun r f -> f r) r (List.rev c.before_send) in
+  match c.before_send_last with [] -> r | last -> List.fold_left (fun r f -> f r) r (List.rev last)
 
 (* answered = anything but Unset; the runner stops feeding paws once answered *)
 let answered (c : t) : bool = c.state <> Unset
@@ -291,8 +293,8 @@ let set_path_params (c : t) (ps : (string * string) list) : t = c.path_params <-
 (* register a hook run on the final response just before sending. O(1): we prepend and
    reverse on apply, so hooks run in registration order (FIFO). This is how a paw
    touches the RESPONSE (compression, security headers, logging) without answering. *)
-let before_send (c : t) (f : H.response -> H.response) : t =
-  c.before_send <- f :: c.before_send;
+let before_send ?(last = false) (c : t) (f : H.response -> H.response) : t =
+  if last then c.before_send_last <- f :: c.before_send_last else c.before_send <- f :: c.before_send;
   c
 
 (* ============================ answerers ===================================== *)
@@ -562,6 +564,16 @@ let%test "before_send FIFO order" =
   let c = text c "x" in
   let _ = apply_before_send c (Option.value (resp c) ~default:(H.text "")) in
   List.rev !order = [ "a"; "b" ]
+
+let%test "a ~last hook sees the response after every ordinary one, even those registered later" =
+  let order = ref [] in
+  let c = make (req_ "/") in
+  let c = before_send ~last:true c (fun r -> order := "last" :: !order; r) in
+  let c = before_send c (fun r -> order := "a" :: !order; r) in
+  let c = before_send c (fun r -> order := "b" :: !order; r) in
+  let c = text c "x" in
+  let _ = apply_before_send c (Option.value (resp c) ~default:(H.text "")) in
+  List.rev !order = [ "a"; "b"; "last" ]
 
 let%test "status answers" =
   answered (set_status 204 (make (req_ "/")))

@@ -52,6 +52,11 @@ let assurance c =
   | Some None -> None
   | None -> Option.bind (auth_context c) assurance_of_auth_context
 
+
+(* a guard's refusal: the status alone — no body, no content type — so the app's [Paw.Status_pages]
+   writes the page (with its own type), or the server says "<code> <reason>" *)
+let refuse status c = Conn.respond c { Paw.Http.status; headers = []; body = "" }
+
 let require_assurance ?redirect requirement () : Paw.t =
  fun c ->
   match assurance c with
@@ -59,7 +64,7 @@ let require_assurance ?redirect requirement () : Paw.t =
   | _ -> (
     match redirect with
     | Some location -> Conn.text ~status:302 (Conn.set_header c "location" location) ""
-    | None -> Conn.text ~status:403 c "")
+    | None -> refuse 403 c)
 
 let set_org_context c ?membership org = Conn.assign c org_context_key (Some { org; membership })
 let org_context c = match Conn.get c org_context_key with Some ctx -> ctx | None -> None
@@ -75,7 +80,7 @@ let require_org_strategy org strategy =
 let reject_org c redirect =
   match redirect with
   | Some location -> Conn.text ~status:302 (Conn.set_header c "location" location) ""
-  | None -> Conn.text ~status:403 c ""
+  | None -> refuse 403 c
 
 let require_org t ?redirect ?permission () : Paw.t =
  fun c ->
@@ -166,7 +171,7 @@ let require_user ?redirect () : Paw.t =
   | None -> (
     match redirect with
     | Some location -> Conn.text ~status:302 (Conn.set_header c "location" (sign_in_location c location)) ""
-    | None -> Conn.text ~status:401 c "")
+    | None -> refuse 401 c)
 
 (* ---- app-wide role/permission queries + their route guards ---- *)
 let has_role t uid role =
@@ -201,9 +206,9 @@ let can t uid permission = can_in t uid ~scope:Global permission
 let reject_authz c redirect =
   match redirect with
   | Some location -> Conn.text ~status:302 (Conn.set_header c "location" (sign_in_location c location)) ""
-  | None -> Conn.text ~status:401 c ""
+  | None -> refuse 401 c
 
-let forbidden c = Conn.text ~status:403 c ""
+let forbidden c = refuse 403 c
 
 let require_role t ?redirect role () : Paw.t =
  fun c ->

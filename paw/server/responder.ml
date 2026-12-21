@@ -54,9 +54,7 @@ let default_error_body (resp : H.response) : H.response =
   if resp.H.status >= 400 && resp.H.body = "" then
     { resp with
       H.body = Printf.sprintf "%d %s" resp.H.status (H.reason_phrase resp.H.status);
-      headers =
-        (if has_header resp.H.headers "content-type" then resp.H.headers
-         else set_header resp.H.headers "Content-Type" "text/plain; charset=utf-8") }
+      headers = set_header resp.H.headers "Content-Type" "text/plain; charset=utf-8" }
   else resp
 
 let finalize ?(now = 0.0) ~(req : H.request) (resp : H.response) : H.response =

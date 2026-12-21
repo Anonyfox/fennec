@@ -13,7 +13,8 @@ let make ?(content_type = "text/plain; charset=utf-8") ?(render : (int -> string
   let body_for status = match render with Some f -> ( match f status with Some b -> b | None -> default_body status) | None -> default_body status in
   let hook (r : H.response) =
     if r.H.status >= 400 && r.H.body = "" then
-      { r with H.body = body_for r.H.status; headers = (if Headers.mem r.H.headers "content-type" then r.H.headers else ("content-type", content_type) :: r.H.headers) }
+      (* the body is ours, so is its type — a status-only answer may still carry the default one *)
+      { r with H.body = body_for r.H.status; headers = Headers.put r.H.headers "content-type" content_type }
     else r
   in
   fun c -> Conn.before_send c hook
@@ -42,3 +43,7 @@ let%test "custom content-type for branded pages" =
   let c = make ~content_type:"text/html; charset=utf-8" ~render:(fun _ -> Some "<h1>oops</h1>") () (Conn.set_status 500 (Conn.make (req_ ()))) in
   let r = finalize_ c in
   r.H.body = "<h1>oops</h1>" && Headers.get r.H.headers "content-type" = Some "text/html; charset=utf-8"
+let%test "the page it writes carries its own content type, over whatever the empty answer had" =
+  let c = make ~content_type:"text/html; charset=utf-8" ~render:(fun _ -> Some "<h1>no</h1>") () (Conn.text ~status:403 (Conn.make (req_ ())) "") in
+  let r = finalize_ c in
+  r.H.body = "<h1>no</h1>" && Headers.get r.H.headers "content-type" = Some "text/html; charset=utf-8"

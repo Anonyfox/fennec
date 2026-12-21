@@ -69,7 +69,8 @@ let count t = Hashtbl.length t.clients
        script into HTML responses in memory (never on disk), so the browser opens
        that socket. It passes the conn through (the app still answers).
    Because it runs before the answering paws, the injection hook is registered even
-   though the app short-circuits the pipeline. *)
+   though the app short-circuits the pipeline. It is a [~last] hook: it sees the page as finally
+   written, so a branded error page ([Status_pages], registered later) gets the script too. *)
 let is_html_response (r : Http.response) : bool =
   match Http_semantics.header r.Http.headers "content-type" with
   (* tolerate casing/whitespace in the value: "Text/HTML", " text/html; charset=utf-8", … all
@@ -86,7 +87,7 @@ let paw (t : t) : Pipeline.t =
         let unregister = register t ch.Ws_channel.send in
         ch.Ws_channel.on_close <- unregister)
   else
-    Conn.before_send c (fun r ->
+    Conn.before_send ~last:true c (fun r ->
         if is_html_response r then
           (* inject the client script AND force the dev page to revalidate (no-cache): a reload
              after a restart must fetch the fresh SSR, not a heuristically-cached old page. The
@@ -119,3 +120,11 @@ let%test "an unheld server greets each browser as it registers" =
   let t = create () in
   let (_ : unit -> unit) = register t (fun f -> seen := f :: !seen) in
   !seen = [ "boot:" ^ boot_id ]
+
+let%test "a branded error page (Status_pages, registered after) still gets the livereload script" =
+  let c = Conn.make (Http.make_request ~meth:Http.GET ~path:"/admin" ()) |> paw (create ()) in
+  let c = Status_pages.make ~content_type:"text/html; charset=utf-8" ~render:(fun _ -> Some "<html><body>Sign in</body></html>") () c in
+  let c = Conn.respond c { Http.status = 401; headers = []; body = "" } in
+  let r = Conn.apply_before_send c (Option.get (Conn.resp c)) in
+  let has s sub = let n = String.length sub in let rec go i = i + n <= String.length s && (String.sub s i n = sub || go (i + 1)) in go 0 in
+  has r.Http.body "Sign in" && has r.Http.body Dev.script_tag

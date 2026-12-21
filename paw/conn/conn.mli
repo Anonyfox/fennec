@@ -223,8 +223,10 @@ val override_scheme : t -> string -> t
 val set_path_params : t -> (string * string) list -> t
 
 (** Register a hook run on the final response just before sending (FIFO). The way a paw
-    touches the RESPONSE (compression, security headers, logging) without answering. *)
-val before_send : t -> (Http.response -> Http.response) -> t
+    touches the RESPONSE (compression, security headers, logging) without answering. [~last:true]
+    runs it after every ordinary hook, registered before or after it — for a final transform of the
+    body as written (the dev livereload script goes into the page a {!Status_pages} rendered). *)
+val before_send : ?last:bool -> t -> (Http.response -> Http.response) -> t
 
 (** {1 Answerers} — set a response and short-circuit the rest of the pipeline. *)
 
