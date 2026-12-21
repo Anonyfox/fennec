@@ -1109,16 +1109,17 @@ val invocation_caller : (unit -> user_id option option) ref
 
 (** Restrict a route to a role: guard it by app-wide role, against the process-native instance
     ([current ()]). An anonymous visitor is sent to [redirect] (the login page, with [?next=] as for
-    {!require_user}) or gets [403]; a
-    signed-in user without the role always gets [403] (never bounced back to the login page). The check is
+    {!require_user}) or gets [401]; a
+    signed-in user without the role always gets [403] (never bounced back to the login page). Refusals
+    are status-only: brand them with [Paw.Status_pages] (else the server answers ["403 Forbidden"]). The check is
     server-side and reads the current request user record. No [t] argument: the instance is the one
     configured singleton — see {!require_org} for the rationale. Explicit-instance form: the deprecated
     {!Advanced.require_role}. *)
 val require_role : ?redirect:string -> Roles.Role.t -> unit -> Paw.t
 
 (** Guard a route by app-wide permission under the configured {!policy}, against the process-native
-    instance ([current ()]). Anonymous ⇒ [redirect] (the login page, with [?next=]) or [403]; signed in without the
-    permission ⇒ [403]. Server-side; reads the current request user. No [t] argument (see
+    instance ([current ()]). Anonymous ⇒ [redirect] (the login page, with [?next=]) or [401]; signed in without the
+    permission ⇒ [403] (status-only, as {!require_role}). Server-side; reads the current request user. No [t] argument (see
     {!require_org}). Explicit-instance form: the deprecated {!Advanced.require_permission}. *)
 val require_permission : ?redirect:string -> Roles.Permission.t -> unit -> Paw.t
 
@@ -1152,7 +1153,8 @@ val session_paw : t -> path:string -> unit -> Paw.t
     pipeline. *)
 val paw : t -> unit -> Paw.t
 
-(** Require login for a page: a matched-route guard. Anonymous requests get [401] by default or [302]
+(** Require login for a page: a matched-route guard. Anonymous requests get [401] by default (status-only:
+    brand it with [Paw.Status_pages] — e.g. a page linking to sign-in) or [302]
     to [redirect] when provided (the login page) — a GET carrying [?next=<the page>], which
     {!password_login_paw} honours, so the visitor lands back where they were headed (the login page's
     form forwards it: [<input type="hidden" name="next" value=…>]). Scope it to the private paths with {!Paw.under}. *)

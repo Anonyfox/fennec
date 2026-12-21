@@ -1,7 +1,8 @@
 (** Response finalization applied to every response (dynamic and static), automatically:
     content-encoding negotiation — responses are compressed (gzip/deflate, [Vary], compressible +
-    min-size only) when the client accepts it, nothing to configure — strong ETag + conditional 304, [Date], correct [Content-Length], and
-    HEAD → empty body.
+    min-size only) when the client accepts it, nothing to configure — strong ETag + conditional 304, [Date], correct [Content-Length],
+    HEAD → empty body, and an error status left without a body (a guard's status-only refusal that no
+    {!Status_pages} branded) gets ["<code> <reason>"] text.
 
     {[
       let response = Responder.finalize ~now:(Unix.time ()) ~req response

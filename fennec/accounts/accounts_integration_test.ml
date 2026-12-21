@@ -2431,7 +2431,8 @@ let%test "role and permission guards deny by default and allow declared grants" 
           |> require_permission a admin_access ()
       in
       (match (Conn.resp denied, Conn.resp anonymous, Conn.resp allowed) with
-      | Some denied, Some anonymous, None -> denied.H.status = 403 && anonymous.H.status = 403
+      (* signed in without the grant: 403; anonymous: 401 (sign in first) — both status-only, brandable *)
+      | Some denied, Some anonymous, None -> denied.H.status = 403 && anonymous.H.status = 401 && denied.H.body = ""
       | _ -> false))
 
 let%test "require_user returns 401 for anonymous requests" =

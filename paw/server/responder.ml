@@ -48,7 +48,19 @@ let has_header headers k = Sem.header headers k <> None
 
 (* Apply compression + validators + conditional handling to a response, given the
    request that produced it. [now] is epoch seconds for the Date header. *)
+(* an error status nothing gave a body (a guard's refusal is status-only, so the app's {!Status_pages}
+   can brand it) still says what it is: ["<code> <reason>"] as text *)
+let default_error_body (resp : H.response) : H.response =
+  if resp.H.status >= 400 && resp.H.body = "" then
+    { resp with
+      H.body = Printf.sprintf "%d %s" resp.H.status (H.reason_phrase resp.H.status);
+      headers =
+        (if has_header resp.H.headers "content-type" then resp.H.headers
+         else set_header resp.H.headers "Content-Type" "text/plain; charset=utf-8") }
+  else resp
+
 let finalize ?(now = 0.0) ~(req : H.request) (resp : H.response) : H.response =
+  let resp = default_error_body resp in
   let is_head = req.H.meth = H.HEAD in
   let ct = content_type_of resp in
 
@@ -154,3 +166,12 @@ let%test "finalize: Date header present" =
   let resp = { H.status = 200; headers = []; body = "" } in
   let r = finalize ~now:0.0 ~req resp in
   has_header r.H.headers "date"
+
+let%test "an error status with no body says what it is; a body or a success is left alone" =
+  let req = H.make_request ~meth:H.GET ~path:"/" () in
+  let fin r = finalize ~req r in
+  let r = fin (H.text ~status:403 "") in
+  r.H.body = "403 Forbidden" && Sem.header r.H.headers "content-type" = Some "text/plain; charset=utf-8"
+  && (fin (H.text ~status:403 "nope")).H.body = "nope"
+  && (fin (H.text ~status:204 "")).H.body = ""
+  && (finalize ~req:(H.make_request ~meth:H.HEAD ~path:"/" ()) (H.text ~status:401 "")).H.body = ""

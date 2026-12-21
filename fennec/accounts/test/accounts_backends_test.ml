@@ -101,8 +101,8 @@ let () =
   let dep_perm_anon = status_of ((A.Advanced.require_permission [@alert "-deprecated"]) a guard_permission () (anon ())) in
   if not (role_authed = None) then failf "no-t require_role denied an admin (got %s)" (match role_authed with Some s -> string_of_int s | None -> "pass");
   if not (perm_authed = None) then failf "no-t require_permission denied a granted admin";
-  if not (role_anon = Some 403) then failf "no-t require_role did not 403 an anonymous request";
-  if not (perm_anon = Some 403) then failf "no-t require_permission did not 403 an anonymous request";
+  if not (role_anon = Some 401) then failf "no-t require_role did not 401 (sign in first) an anonymous request";
+  if not (perm_anon = Some 401) then failf "no-t require_permission did not 401 (sign in first) an anonymous request";
   (* equivalence: the no-[t] form and the explicit-[t] shim resolve to the same decision *)
   if role_authed <> dep_role_authed then failf "no-t and explicit-t require_role disagree on an admin";
   if perm_anon <> dep_perm_anon then failf "no-t and explicit-t require_permission disagree on anonymous";

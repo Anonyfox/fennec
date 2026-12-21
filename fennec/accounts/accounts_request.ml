@@ -59,7 +59,7 @@ let require_assurance ?redirect requirement () : Paw.t =
   | _ -> (
     match redirect with
     | Some location -> Conn.text ~status:302 (Conn.set_header c "location" location) ""
-    | None -> Conn.text ~status:403 c "Forbidden")
+    | None -> Conn.text ~status:403 c "")
 
 let set_org_context c ?membership org = Conn.assign c org_context_key (Some { org; membership })
 let org_context c = match Conn.get c org_context_key with Some ctx -> ctx | None -> None
@@ -75,7 +75,7 @@ let require_org_strategy org strategy =
 let reject_org c redirect =
   match redirect with
   | Some location -> Conn.text ~status:302 (Conn.set_header c "location" location) ""
-  | None -> Conn.text ~status:403 c "Forbidden"
+  | None -> Conn.text ~status:403 c ""
 
 let require_org t ?redirect ?permission () : Paw.t =
  fun c ->
@@ -166,7 +166,7 @@ let require_user ?redirect () : Paw.t =
   | None -> (
     match redirect with
     | Some location -> Conn.text ~status:302 (Conn.set_header c "location" (sign_in_location c location)) ""
-    | None -> Conn.text ~status:401 c "Unauthorized")
+    | None -> Conn.text ~status:401 c "")
 
 (* ---- app-wide role/permission queries + their route guards ---- *)
 let has_role t uid role =
@@ -195,14 +195,15 @@ let can_in t uid ~scope permission =
 let can t uid permission = can_in t uid ~scope:Global permission
 
 (* the two refusals of a role/permission guard: an ANONYMOUS visitor is sent to sign in ([redirect], the
-   login page) or gets 403; a SIGNED-IN user without the grant always gets 403 — sending them to the login
-   page they just came through would be a loop that explains nothing *)
+   login page) or gets 401 (sign in first); a SIGNED-IN user without the grant always gets 403 — sending
+   them to the login page they just came through would be a loop that explains nothing. Both are
+   status-only, so the app's [Paw.Status_pages] brands them (the server says "<code> <reason>" else). *)
 let reject_authz c redirect =
   match redirect with
   | Some location -> Conn.text ~status:302 (Conn.set_header c "location" (sign_in_location c location)) ""
-  | None -> Conn.text ~status:403 c "Forbidden"
+  | None -> Conn.text ~status:401 c ""
 
-let forbidden c = Conn.text ~status:403 c "Forbidden"
+let forbidden c = Conn.text ~status:403 c ""
 
 let require_role t ?redirect role () : Paw.t =
  fun c ->
