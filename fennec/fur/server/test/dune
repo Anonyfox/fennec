@@ -13,3 +13,9 @@
  (name test_missing)
  (modules test_missing)
  (libraries fennec.fur fennec.fur.server eio eio_main))
+
+; the reactive runtime is per domain: four domains rendering reactive pages at once never cross
+(test
+ (name test_render_domains)
+ (modules test_render_domains)
+ (libraries fennec.fur))

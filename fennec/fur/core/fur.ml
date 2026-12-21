@@ -11,10 +11,34 @@
 type reaction =
   { run : unit -> unit; mutable deps : psig list;
     mutable dirty : bool; mutable alive : bool; mutable epoch : int; mutable runs : int }
-and 'a signal = { mutable v : 'a; mutable subs : reaction list; eq : 'a -> 'a -> bool }
+(* [subs] is atomic: a module-level signal is read by renders on every domain of the server at once,
+   and a plain [mutable] list would lose or resurrect subscribers under that race (a resurrected,
+   disposed reaction is a leak). Under js_of_ocaml an [Atomic.t] is a plain field — no browser tax. *)
+and 'a signal = { mutable v : 'a; subs : reaction list Atomic.t; eq : 'a -> 'a -> bool }
 and psig = P : 'a signal -> psig
 
-let current : reaction option ref = ref None
+(* The reactive runtime's mutable state — the running reaction, the flush queue and its flags, the
+   cleanup scope, the mount queue — lives PER DOMAIN. The browser has one domain, so it is the old
+   single global; the native server renders on every core at once, and a process-wide [current] /
+   [pending] let one domain's render subscribe to another's reaction and corrupt a shared Queue.
+   [Domain.DLS.get] is one array read, and each entry point fetches the record once. *)
+type rt = {
+  current : reaction option ref;
+  pending : reaction Queue.t;
+  batch_depth : int ref;
+  flush_scheduled : bool ref;   (* a microtask flush is already queued (browser) *)
+  flushing : bool ref;          (* re-entrancy guard: a flush is in progress *)
+  flush_epoch : int ref;
+  current_cleanups : (unit -> unit) list ref ref;
+  root_cleanups : (unit -> unit) list ref;  (* the scope outside any mounted instance *)
+  mount_queue : ((unit -> unit) list ref * (unit -> unit)) list ref;
+}
+let rt_key =
+  Domain.DLS.new_key (fun () ->
+      let root = ref [] in
+      { current = ref None; pending = Queue.create (); batch_depth = ref 0; flush_scheduled = ref false;
+        flushing = ref false; flush_epoch = ref 0; current_cleanups = ref root; root_cleanups = root; mount_queue = ref [] })
+let rt () = Domain.DLS.get rt_key
 let mk_reaction run = { run; deps = []; dirty = false; alive = true; epoch = 0; runs = 0 }
 
 (* platform flag: the client entrypoint flips this true; native SSR leaves it false. Defined
@@ -27,16 +51,24 @@ let is_browser = ref false
    instead of an uncaught [compare: functional value] that takes the page down. Pass
    ~eq:(fun _ _ -> false) to always notify, or a custom one. *)
 let same a b = try a = b with Invalid_argument _ -> a == b
-let signal ?(eq = same) v = { v; subs = []; eq }
+let signal ?(eq = same) v = { v; subs = Atomic.make []; eq }
+let rec subscribe s e =
+  let l = Atomic.get s.subs in
+  if not (List.memq e l) then
+    if Atomic.compare_and_set s.subs l (e :: l) then e.deps <- P s :: e.deps else subscribe s e
+let rec unsubscribe s e =
+  let l = Atomic.get s.subs in
+  if List.memq e l && not (Atomic.compare_and_set s.subs l (List.filter (fun e' -> e' != e) l)) then unsubscribe s e
 let peek s = s.v
 let get s =
-  (match !current with
-   | Some e -> if not (List.memq e s.subs) then (s.subs <- e :: s.subs; e.deps <- P s :: e.deps)
+  (match !((rt ()).current) with
+   | Some e -> subscribe s e
    | None -> ());
   s.v
 let run_effect e =
-  List.iter (fun (P s) -> s.subs <- List.filter (fun e' -> e' != e) s.subs) e.deps;
+  List.iter (fun (P s) -> unsubscribe s e) e.deps;
   e.deps <- [];
+  let current = (rt ()).current in
   let prev = !current in current := Some e;
   Fun.protect ~finally:(fun () -> current := prev) e.run
 
@@ -52,21 +84,17 @@ let run_effect e =
    long-standing synchronous-after-[set] behavior the unit tests and the one-shot SSR render rely
    on. [Platform.schedule] is itself synchronous on native, so even a test that flips [is_browser]
    stays deterministic. *)
-let pending : reaction Queue.t = Queue.create ()
-let batch_depth = ref 0
-let flush_scheduled = ref false   (* a microtask flush is already queued (browser) *)
-let flushing = ref false          (* re-entrancy guard: a flush is in progress *)
-let flush_epoch = ref 0
 let reentry_cap = 100             (* max re-runs of one reaction within a single flush *)
 
 let mark e =
-  if e.alive && not e.dirty then (e.dirty <- true; Queue.add e pending)
+  if e.alive && not e.dirty then (e.dirty <- true; Queue.add e (rt ()).pending)
 
 (* runs the [on_mount]s that components mounted during this flush queued (set below, once
    [flush_mounts] exists); true if it ran any — their writes may have dirtied more reactions *)
 let run_queued_mounts : (unit -> bool) ref = ref (fun () -> false)
 
 let flush () =
+  let { flushing; flush_epoch; flush_scheduled; pending; _ } = rt () in
   if not !flushing then begin
     flushing := true;
     incr flush_epoch;
@@ -92,12 +120,13 @@ let flush () =
   end
 
 let request_flush () =
+  let { batch_depth; flush_scheduled; _ } = rt () in
   if !batch_depth > 0 then ()                 (* deferred to the batch close *)
   else if !is_browser then
     (if not !flush_scheduled then (flush_scheduled := true; Platform.schedule flush))
   else flush ()                               (* native: synchronous *)
 
-let set s v = if not (s.eq v s.v) then (s.v <- v; List.iter mark s.subs; request_flush ())
+let set s v = if not (s.eq v s.v) then (s.v <- v; List.iter mark (Atomic.get s.subs); request_flush ())
 let update s f = set s (f (peek s))
 
 (* Run [f] with writes batched: every [set] inside defers its flush to the outermost close,
@@ -106,13 +135,14 @@ let update s f = set s (f (peek s))
    reflects the final state. Nestable (depth-counted). [batch] is the alias for grouping
    without the synchronous-flush emphasis; both share one body. *)
 let flush_sync f =
+  let batch_depth = (rt ()).batch_depth in
   incr batch_depth;
   Fun.protect ~finally:(fun () -> decr batch_depth; if !batch_depth = 0 then flush ()) f
 let batch f = flush_sync f
 
 let dispose e =  (* unmount: unsubscribe from everything so it never re-runs *)
   e.alive <- false; e.dirty <- false;
-  List.iter (fun (P s) -> s.subs <- List.filter (fun e' -> e' != e) s.subs) e.deps;
+  List.iter (fun (P s) -> unsubscribe s e) e.deps;
   e.deps <- []
 
 (* IMPORTANT — per-request isolation (the concurrency seam).
@@ -133,8 +163,22 @@ let dispose e =  (* unmount: unsubscribe from everything so it never re-runs *)
    instance, so nested children scope correctly). Used by Head.use to remove its
    head contribution on unmount, by subscriptions, etc. A no-op container on the
    server (SSR never unmounts). *)
-let current_cleanups : (unit -> unit) list ref ref = ref (ref [])
-let on_cleanup f = let r = !current_cleanups in r := f :: !r
+(* On the server nothing unmounts, so a cleanup registered outside any mounted instance (every one an
+   SSR render registers: a [watch]/[memo] disposer, a [Head.use] removal, a timer's cancel) used to pile
+   up in the root scope for the life of the process — with everything its closure holds, and its
+   reaction still subscribed to whatever long-lived signal it read. ~28 KB per request on Cosmolytic,
+   1.6 GB in 8 s of one page. So the server files it in the RENDER's scope — fiber-local, like the
+   request's seed table — which {!Data.with_context} runs once the page (head included) is
+   serialized. A render outside any context (a one-shot [to_html]) keeps the old root scope. *)
+let render_scope_slot = "fur:render-scope"
+let on_cleanup f =
+  let { current_cleanups; root_cleanups; _ } = rt () in
+  let r = !current_cleanups in
+  if r == root_cleanups && not !is_browser then
+    match Platform.slot_get render_scope_slot with
+    | Some scope -> let scope : (unit -> unit) list ref = Obj.obj scope in scope := f :: !scope
+    | None -> r := f :: !r
+  else r := f :: !r
 
 let every secs f = on_cleanup (Platform.set_interval secs f)
 let after secs f = let (_cancel : unit -> unit) = Platform.set_timeout secs f in ()
@@ -159,8 +203,8 @@ let on_key f =
    and is torn down on its unmount. Without the pairing the disposer would land on
    whatever scope happened to be current at flush time (the root) and leak for the
    page's life; over list/row churn that is unbounded. *)
-let mount_queue : ((unit -> unit) list ref * (unit -> unit)) list ref = ref []
-let on_mount f = if !is_browser then mount_queue := (!current_cleanups, f) :: !mount_queue
+let on_mount f =
+  if !is_browser then (let { mount_queue; current_cleanups; _ } = rt () in mount_queue := (!current_cleanups, f) :: !mount_queue)
 (* AFTER BOOT, EVERY MOUNT: the boot (hydration, a navigation) calls [flush_mounts] itself, once the
    page's DOM is adopted. From then on a component can also mount through a plain re-render — the
    signed-in view replacing a sign-in form — and its on_mount must run then, like React's
@@ -170,6 +214,7 @@ let on_mount f = if !is_browser then mount_queue := (!current_cleanups, f) :: !m
 let mounts_armed = ref false
 let flush_mounts () =
   mounts_armed := true;
+  let { mount_queue; current_cleanups; _ } = rt () in
   let q = List.rev !mount_queue in
   mount_queue := [];
   let saved = !current_cleanups in
@@ -177,7 +222,7 @@ let flush_mounts () =
       current_cleanups := owner;
       Fun.protect ~finally:(fun () -> current_cleanups := saved) f)
     q
-let () = run_queued_mounts := fun () -> !mounts_armed && !mount_queue <> [] && (flush_mounts (); true)
+let () = run_queued_mounts := fun () -> !mounts_armed && !((rt ()).mount_queue) <> [] && (flush_mounts (); true)
 
 (* reactive side-effect (à la Solid createEffect / MobX autorun): runs now, re-runs
    when a signal it read changes, auto-disposed on the owning component's unmount.
@@ -202,7 +247,7 @@ let watch f =
    bare [get out], no recomputation. The tracker is seeded once at construction and, like {!watch},
    auto-disposed on the owning component's unmount. *)
 let memo (type a) ?(eq = (same : a -> a -> bool)) (f : unit -> a) : a signal =
-  let out : a signal = { v = Obj.magic (); subs = []; eq } in
+  let out : a signal = { v = Obj.magic (); subs = Atomic.make []; eq } in
   let seeded = ref false in
   let tracker =
     mk_reaction (fun () ->
@@ -601,7 +646,17 @@ module Data = struct
      / outside an Eio run. [with_context] establishes a fresh per-request context (the SSR driver
      wraps each concurrent render in it). This keeps the resource/value/refetch API identical. *)
   let seed_table () = Platform.seed_table ()
-  let with_context f = Platform.with_data_context f
+  let with_context f =
+    Platform.with_data_context (fun () ->
+        if !is_browser then f ()
+        else begin
+          let scope : (unit -> unit) list ref = ref [] in
+          Platform.slot_set render_scope_slot (Obj.repr scope);
+          Fun.protect f ~finally:(fun () ->
+              (* newest first, as an unmount runs them; one failing cleanup never skips the rest *)
+              List.iter (fun g -> try g () with _ -> ()) !scope;
+              scope := [])
+        end)
   let put_seed k v = Hashtbl.replace (seed_table ()) k v
   let take_seed k =
     let s = seed_table () in
@@ -1282,6 +1337,7 @@ module Reconcile (B : BACKEND) = struct
 
   and instantiate ~first (c : comp) =
     let cleanups = ref [] in
+    let current_cleanups = (rt ()).current_cleanups in
     let saved = !current_cleanups in
     current_cleanups := cleanups;
     (* the slot {!props} fills with this instance's props-cell setter (a [make] without props leaves
@@ -2104,16 +2160,16 @@ let%test "on_mount watch is scoped to its component and disposes on unmount" =
   let saved_browser = !is_browser in
   is_browser := true;
   let s = signal 0 in
-  let base = List.length s.subs in
+  let base = List.length (Atomic.get s.subs) in
   let comp_v = comp ~cid:"mounter" (fun () ->
       on_mount (fun () -> ignore (watch (fun () -> ignore (get s)) : unit -> unit));
       fun () -> text "x") in
   let root = Fake.create_element "" in
   let dispose_root = D.mount_root_disposable root (fun () -> comp_v) in
   flush_mounts ();
-  let after_mount = List.length s.subs in
+  let after_mount = List.length (Atomic.get s.subs) in
   dispose_root ();
-  let after_unmount = List.length s.subs in
+  let after_unmount = List.length (Atomic.get s.subs) in
   is_browser := saved_browser;
   after_mount = base + 1 && after_unmount = base
 
@@ -2123,7 +2179,7 @@ let%test "on_mount watch does not accumulate across N mount/unmount cycles" =
   let saved_browser = !is_browser in
   is_browser := true;
   let s = signal 0 in
-  let base = List.length s.subs in
+  let base = List.length (Atomic.get s.subs) in
   let cycle () =
     let comp_v = comp ~cid:"mounter" (fun () ->
         on_mount (fun () -> ignore (watch (fun () -> ignore (get s)) : unit -> unit));
@@ -2135,7 +2191,7 @@ let%test "on_mount watch does not accumulate across N mount/unmount cycles" =
   in
   for _ = 1 to 50 do cycle () done;
   is_browser := saved_browser;
-  List.length s.subs = base
+  List.length (Atomic.get s.subs) = base
 
 (* a component that mounts through a RE-RENDER after boot (signed in → the room view replaces the join
    form) gets its on_mount in that same flush — pre-fix it sat in the queue until the next navigation,
@@ -2200,6 +2256,33 @@ let%test "a render's context is its own: nothing it seeds or sets outlives it, a
       let inner = Data.with_context (fun () -> Per_render.set k "inner"; Data.put_seed "page" "2"; Per_render.get k) in
       inner = Some "inner" && Per_render.get k = Some "outer" && Hashtbl.find_opt (Data.seed_table ()) "page" = Some "1")
   && Data.with_context (fun () -> Per_render.get k = None)
+
+(* the per-request leak: a server render's [watch]/[memo] used to file its disposer in the process-wide
+   root scope, where nothing ever ran it — so a long-lived signal it read kept one more subscriber, and
+   the process one more closure, per request, forever *)
+let%test "a server render's cleanups run when its context ends: a long-lived signal keeps no subscriber from it" =
+  let global = signal 1 in
+  let cleaned = ref 0 in
+  let render () =
+    Data.with_context (fun () ->
+        let doubled = memo (fun () -> get global * 2) in
+        let (_stop : unit -> unit) = watch (fun () -> ignore (get doubled)) in
+        on_cleanup (fun () -> incr cleaned);
+        to_html (Elem { tag = "b"; key = None; attrs = []; children = [ Text (string_of_int (peek doubled)) ] }))
+  in
+  let pages = List.init 50 (fun _ -> render ()) in
+  List.for_all (( = ) "<b>2</b>") pages && !cleaned = 50 && Atomic.get global.subs = []
+
+let%test "a render's cleanups run even when it raises, and one failing cleanup never skips the rest" =
+  let ran = ref [] in
+  (try
+     Data.with_context (fun () ->
+         on_cleanup (fun () -> ran := "first" :: !ran);
+         on_cleanup (fun () -> failwith "boom");
+         on_cleanup (fun () -> ran := "last" :: !ran);
+         failwith "render failed")
+   with Failure _ -> ());
+  List.rev !ran = [ "last"; "first" ]
 
 let%test "on_key / Browser.focus are inert on the server: no shortcut ever fires during SSR" =
   let fired = ref false in

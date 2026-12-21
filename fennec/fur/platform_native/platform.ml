@@ -34,14 +34,17 @@ type _data_ctx = {
 
 let _fresh () = { seed = Hashtbl.create 16; source = (fun _ _ -> ()); locals = Hashtbl.create 4 }
 let _data_key : _data_ctx Eio.Fiber.key = Eio.Fiber.create_key ()
-let _data_fallback = ref (_fresh ())
+(* the fallback is per DOMAIN: renders outside an Eio run on several domains at once (a Domain pool
+   pre-rendering pages) each get their own, as fibers do on the server *)
+let _data_fallback_key = Domain.DLS.new_key (fun () -> ref (_fresh ()))
+let _data_fallback_ () = Domain.DLS.get _data_fallback_key
 
 let _data_current () =
   (* outside an Eio run (one-shot SSR / tests) Fiber.get's effect is unhandled — catch ONLY that and
      fall back to the global; any other exception is a real bug and must propagate, not be hidden *)
   match (try Eio.Fiber.get _data_key with Stdlib.Effect.Unhandled _ -> None) with
   | Some c -> c
-  | None -> !_data_fallback
+  | None -> !(_data_fallback_ ())
 
 (* Establish a fresh per-request context for [f]'s extent. In an Eio run -> a FIBER-LOCAL binding, so
    simultaneous renders across fibers AND domains are isolated. Outside one (one-shot SSR / unit tests)
@@ -52,6 +55,7 @@ let with_data_context f =
   let in_eio = try ignore (Eio.Fiber.get _data_key); true with Stdlib.Effect.Unhandled _ -> false in
   if in_eio then Eio.Fiber.with_binding _data_key (_fresh ()) f
   else begin
+    let _data_fallback = _data_fallback_ () in
     let outer = !_data_fallback in
     _data_fallback := _fresh ();
     Fun.protect ~finally:(fun () -> _data_fallback := outer) f
