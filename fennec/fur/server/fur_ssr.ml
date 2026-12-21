@@ -78,7 +78,7 @@ let render ?(head_extra = "") ~env ~(mounts : Fur.mount list) ~source ~request ~
       end
     in
     let body = passes 0 in
-    let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head_extra; data = Fur.Data.to_script (); body; styles; client_js; bundle = Fur.mount_bundle m; islands = Fur.Island.used () } in
+    let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head_extra; lang = Option.value (Fur.Head.resolved_lang ()) ~default:""; data = Fur.Data.to_script (); body; styles; client_js; bundle = Fur.mount_bundle m; islands = Fur.Island.used () } in
     let status = if Fur.Router.rendered_not_found router then 404 else 200 in
     Some (Fur.document (m.document ctx), status)
 
@@ -162,7 +162,7 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list)
         render ()
     in
     let ctx =
-      { Fur.Doc.head = Fur.Head.to_ssr () ^ head_extra; data = Fur.Data.to_script ();
+      { Fur.Doc.head = Fur.Head.to_ssr () ^ head_extra; lang = Option.value (Fur.Head.resolved_lang ()) ~default:""; data = Fur.Data.to_script ();
         body; styles; client_js = ""; bundle = Fur.mount_bundle m; islands = Fur.Island.used () }
     in
     (* an unmatched path renders the app's not_found page (rest__.mlx) — return it with a 404 status so

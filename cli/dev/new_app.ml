@@ -560,10 +560,10 @@ let default_document_mlx =
   {tmpl|(* Server-only document shell. The SSR driver fills the framework slots: (Doc.head) the resolved head
    metadata, (Doc.styles) the inlined scoped component [%%style], (Doc.outlet) the server-rendered body,
    (Doc.scripts) the page's JS — the seed + the app's bundle (a form handler's page and a static app's
-   get none). One external sheet carries theme + app CSS;
-   component styles ride inline. *)
+   get none), (Doc.lang) the language a page declares with Head.lang ("en" when none does). One
+   external sheet carries theme + app CSS; component styles ride inline. *)
 let make ctx =
-  <html lang="en">
+  <html lang={Doc.lang ctx}>
     <head>
       <meta charset="utf-8" />
       <meta name="viewport" content="width=device-width, initial-scale=1" />

@@ -11,6 +11,9 @@ open Fur
 
 let start () =
   let head = Dom_html.document##.head in
+  let root = Dom_html.document##.documentElement in
+  (* the document's own <html lang> (the SSR'd one), restored when no page declares a language *)
+  let initial_lang = Js.Opt.case (root##getAttribute (Js.string "lang")) (fun () -> None) (fun l -> Some (Js.to_string l)) in
   let current : (string, Dom_html.element Js.t) Hashtbl.t = Hashtbl.create 16 in
   (* seed from SSR-emitted managed tags *)
   let existing = head##querySelectorAll (Js.string "[data-fh]") in
@@ -28,6 +31,7 @@ let start () =
       | Head.Link a -> let e = Dom_html.document##createElement (Js.string "link") in set_attrs e a; e
       | Head.Script (a, b) -> let e = Dom_html.document##createElement (Js.string "script") in set_attrs e a; e##.textContent := Js.some (Js.string b); e
       | Head.Json_ld j -> let e = Dom_html.document##createElement (Js.string "script") in e##setAttribute (Js.string "type") (Js.string "application/ld+json"); e##.textContent := Js.some (Js.string j); e
+      | Head.Lang _ -> invalid_arg "Fur_head: a language is not a head element" (* split off below *)
     in
     el##setAttribute (Js.string "data-fh") (Js.string key);
     el
@@ -38,10 +42,17 @@ let start () =
     | Head.Meta a | Head.Link a -> set_attrs el a
     | Head.Script (a, b) -> set_attrs el a; el##.textContent := Js.some (Js.string b)
     | Head.Json_ld j -> el##.textContent := Js.some (Js.string j)
+    | Head.Lang _ -> ()
   in
   (* the head-sync watch lives for the page's lifetime — its dispose thunk is deliberately dropped *)
   let (_ : unit -> unit) = Fur.watch (fun () ->
-      let desired = Head.resolve (get (Head.sources ())) in  (* subscribes to the registry *)
+      let resolved = Head.resolve (get (Head.sources ())) in  (* subscribes to the registry *)
+      (* the language goes on <html>, every other tag into <head> *)
+      let lang = List.find_map (function Head.Lang l -> Some l | _ -> None) resolved in
+      (match (lang, initial_lang) with
+       | Some l, _ | None, Some l -> root##setAttribute (Js.string "lang") (Js.string l)
+       | None, None -> root##removeAttribute (Js.string "lang"));
+      let desired = List.filter (function Head.Lang _ -> false | _ -> true) resolved in
       let keyed = List.map (fun t -> (Head.tag_key t, t)) desired in
       let wanted = List.map fst keyed in
       List.iter (fun (k, t) ->

@@ -415,6 +415,7 @@ module Head = struct
     | Link of (string * string) list
     | Script of (string * string) list * string  (* attrs * inline body ("" if external) *)
     | Json_ld of string                (* the JSON for <script type="application/ld+json">, script-safe *)
+    | Lang of string                   (* the document's language: <html lang>, not a <head> tag *)
 
   (* typed tag builders — for dynamic batches via [use] (read like markup, stay data) *)
   module Tag = struct
@@ -437,6 +438,7 @@ module Head = struct
     let json_ld v =
       let j = Sift.json_of_bson v in
       Json_ld (if String.contains j '<' then String.concat "\\u003c" (String.split_on_char '<' j) else j)
+    let lang code = Lang code
   end
 
   (* the registry: ordered (source-id, tags) (a later source overrides an earlier) + the slot-id
@@ -488,6 +490,7 @@ module Head = struct
   let meta ?name ?property v = one (Tag.meta ?name ?property v)
   let link ~rel ?attrs href = one (Tag.link ~rel ?attrs href)
   let json_ld j = one (Tag.json_ld j)
+  let lang code = one (Tag.lang code)
 
   (* a content fingerprint for keys: rendered into the SSR head (data-fh) and recomputed in the
      browser, so it must agree native ↔ jsoo — [Hashtbl.seeded_hash] on a string is specified to (the
@@ -505,6 +508,7 @@ module Head = struct
     | Link a -> "link:" ^ Option.value ~default:"" (List.assoc_opt "rel" a) ^ ":" ^ Option.value ~default:"" (List.assoc_opt "href" a)
     | Script (a, b) -> "script:" ^ (match List.assoc_opt "src" a with Some s -> s | None -> fingerprint b)
     | Json_ld j -> "jsonld:" ^ fingerprint j
+    | Lang _ -> "lang"
 
   (* flatten all contributions in order, then keep the LAST tag per key *)
   let resolve srcs =
@@ -519,9 +523,14 @@ module Head = struct
 
   let attrs_str a = String.concat "" (List.map (fun (k, v) -> Printf.sprintf " %s=\"%s\"" k (escape v)) a)
 
-  (* server render: a string of resolved head tags, each marked with its key *)
+  (* the language the page declared (the last [lang] wins, like [title]), if any *)
+  let resolved_lang () = List.find_map (function Lang l -> Some l | _ -> None) (resolve (peek (ctx ()).sources))
+
+  (* server render: a string of resolved head tags, each marked with its key (the language is not a
+     head tag — the document puts it on <html> via [Doc.lang]) *)
   let to_ssr () =
     resolve (peek (ctx ()).sources)
+    |> List.filter (function Lang _ -> false | _ -> true)
     |> List.map (fun t ->
         let k = tag_key t in
         match t with
@@ -529,7 +538,8 @@ module Head = struct
         | Meta a -> Printf.sprintf "<meta data-fh=\"%s\"%s>" k (attrs_str a)
         | Link a -> Printf.sprintf "<link data-fh=\"%s\"%s>" k (attrs_str a)
         | Script (a, b) -> Printf.sprintf "<script data-fh=\"%s\"%s>%s</script>" k (attrs_str a) b
-        | Json_ld j -> Printf.sprintf "<script data-fh=\"%s\" type=\"application/ld+json\">%s</script>" k j)
+        | Json_ld j -> Printf.sprintf "<script data-fh=\"%s\" type=\"application/ld+json\">%s</script>" k j
+        | Lang _ -> "")
     |> String.concat ""
 end
 
@@ -1099,8 +1109,9 @@ module Island = struct
 end
 
 module Doc = struct
-  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; bundle : string; islands : bool }
+  type ctx = { head : string; lang : string; data : string; body : string; styles : string; client_js : string; bundle : string; islands : bool }
   let head c = raw c.head                                   (* resolved <head> metadata *)
+  let lang ?(default = "en") c = if c.lang = "" then default else c.lang (* the page's Head.lang *)
   let styles c = raw c.styles                               (* collected CSS *)
   let outlet c = raw c.body                                 (* the SSR'd app body *)
   let seed c = Printf.sprintf "<script>%s</script>" c.data
@@ -2412,7 +2423,7 @@ let%test "Island.used is per render: set by a render, fresh in the next context"
   used_after_render && not fresh
 
 let%test "Doc.scripts: a SPA boots its bundle; a static page ships nothing, or the islands bundle with an island" =
-  let ctx ?(bundle = "") islands = { Doc.head = ""; data = "SEED"; body = ""; styles = ""; client_js = ""; bundle; islands } in
+  let ctx ?(bundle = "") islands = { Doc.head = ""; lang = ""; data = "SEED"; body = ""; styles = ""; client_js = ""; bundle; islands } in
   to_html (Doc.scripts (ctx false)) = ""
   && to_html (Doc.scripts (ctx true)) = {|<script>SEED</script><script src="/_apps/fennec_islands/main.js" defer></script>|}
   && to_html (Doc.scripts (ctx ~bundle:"/_apps/den/main.js" true)) = {|<script>SEED</script><script src="/_apps/den/main.js" defer></script>|}
@@ -2420,3 +2431,22 @@ let%test "Doc.scripts: a SPA boots its bundle; a static page ships nothing, or t
 let%test "now is the wall clock (seconds since the epoch, sub-second)" =
   let t = now () in
   t > 1.7e9 && t < 4e9 && Float.rem t 1. <> 0. || now () <> t
+
+let%test "Head.lang: the page's language reaches <html lang> (Doc.lang), last one wins, never a <head> tag" =
+  let contains h n =
+    let nh = String.length h and nn = String.length n in
+    let rec go i = i + nn <= nh && (String.sub h i nn = n || go (i + 1)) in
+    go 0
+  in
+  let declared, head, ctx_lang =
+    Platform.with_data_context (fun () ->
+        Head.lang "en";
+        Head.title "Over ons";
+        Head.lang "nl";
+        let ctx = { Doc.head = Head.to_ssr (); lang = Option.value (Head.resolved_lang ()) ~default:""; data = ""; body = ""; styles = ""; client_js = ""; bundle = ""; islands = false } in
+        (Head.resolved_lang (), Head.to_ssr (), Doc.lang ctx))
+  in
+  let undeclared = Platform.with_data_context (fun () -> Head.resolved_lang ()) in
+  declared = Some "nl" && ctx_lang = "nl" && (not (contains head "lang")) && contains head "Over ons"
+  && undeclared = None
+  && Doc.lang ~default:"de" { Doc.head = ""; lang = ""; data = ""; body = ""; styles = ""; client_js = ""; bundle = ""; islands = false } = "de"

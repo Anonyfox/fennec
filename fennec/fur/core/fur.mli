@@ -417,6 +417,7 @@ module Head : sig
     | Link of (string * string) list
     | Script of (string * string) list * string
     | Json_ld of string
+    | Lang of string  (** the document's language — placed on [<html lang>] by {!Doc.lang}, not in [<head>] *)
 
   (** Tag constructors — convenience wrappers over the [tag] type. *)
   module Tag : sig
@@ -433,6 +434,7 @@ module Head : sig
     (** Schema.org structured data from a document value — [Bson.doc [ ("@type", Bson.str "Product"); … ]]
         — rendered as plain JSON, safe inside its [<script>] whatever the strings hold. *)
     val json_ld : Bson.t -> tag
+    val lang : string -> tag
   end
 
   (** The reactive source registry for the CURRENT request (server) / document (browser) — [(priority,
@@ -455,6 +457,15 @@ module Head : sig
       — structured data for search results (a [<script type="application/ld+json">]). The document is
       encoded by the framework: valid JSON, and a ["</script>"] inside a description can't break out. *)
   val json_ld : Bson.t -> unit
+
+  (** The page's language — a BCP 47 code ([Head.lang "nl"]). The document puts it on [<html lang>]
+      through {!Doc.lang}, and the browser keeps [<html lang>] in step on client navigation. Like
+      [title], the last one declared wins, so a layout can set a default a page overrides. *)
+  val lang : string -> unit
+
+  (** The language this render declared with {!lang}, if any (the SSR drivers fill {!Doc.ctx} from it). *)
+  val resolved_lang : unit -> string option
+
   val tag_key : tag -> string
 
   (** Merge all sources by priority (child-wins), deduplicating by {!tag_key}. Pure. *)
@@ -965,10 +976,15 @@ end
 module Doc : sig
   (** The collected SSR context for one render pass. [bundle]: the JavaScript the page boots ([""] = none);
       [islands]: the page rendered at least one island. *)
-  type ctx = { head : string; data : string; body : string; styles : string; client_js : string; bundle : string; islands : bool }
+  type ctx = { head : string; lang : string; data : string; body : string; styles : string; client_js : string; bundle : string; islands : bool }
 
   (** Emit the [<head>] vnode from the context's pre-rendered head string. *)
   val head : ctx -> vnode
+
+  (** The page's language ({!Head.lang}), else [default] (["en"]) — for the shell's
+      [<html lang={Doc.lang ctx}>], so a multilingual site declares the language where it knows it: in
+      the page. *)
+  val lang : ?default:string -> ctx -> string
 
   (** Emit the stylesheet [<link>] tags from the context. *)
   val styles : ctx -> vnode

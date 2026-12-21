@@ -55,7 +55,7 @@ let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lea
     | None -> (
       match Fur.Per_render.get scoped_router with Some r when Fur.Router.rendered_not_found r -> 404 | _ -> 200)
   in
-  let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; data = ""; body; styles; client_js = ""; bundle = ""; islands = Fur.Island.used () } in
+  let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; lang = Option.value (Fur.Head.resolved_lang ()) ~default:""; data = ""; body; styles; client_js = ""; bundle = ""; islands = Fur.Island.used () } in
   Conn.html ~status conn (Fur.document (template ctx))
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
