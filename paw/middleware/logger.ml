@@ -152,10 +152,15 @@ let no_color = lazy (match Sys.getenv_opt "NO_COLOR" with Some s when s <> "" ->
    log collector / the dev supervisor's pipe reads them); Pretty goes to STDERR (the conventional
    place for human diagnostics, kept off stdout so it never pollutes piped data). Each writes the
    line + a newline. Documented so a caller knows where unconfigured output lands. *)
+(* ONE write per line, the newline included: every domain of the server logs at once, and a line and
+   its newline written as two operations let another domain's line in between ([a][b]\n\n — two
+   objects on one line, which a log shipper drops). Flushed per line, so a tail sees it at once. *)
+let line_to (oc : out_channel) : string -> unit = fun line -> output_string oc (line ^ "\n"); flush oc
+
 let default_sink (fmt : format) : string -> unit =
   match fmt with
-  | Pretty -> fun line -> prerr_string line; prerr_newline ()
-  | Json | Logfmt | Apache | Dev -> fun line -> print_string line; print_newline ()
+  | Pretty -> line_to stderr
+  | Json | Logfmt | Apache | Dev -> line_to stdout
 
 (* ── the public surface ──────────────────────────────────────────────────────────────────────── *)
 
@@ -186,6 +191,20 @@ let sample : Access.t =
 
 let err_sample : Access.t =
   { sample with Access.status = 500; dur_us = 980; bytes = 21; error = Some "Failure(\"boom\")"; req_id = None }
+
+let%test "lines written from four domains at once each arrive whole, on their own line" =
+  let path = Filename.temp_file "paw-log" ".txt" in
+  let oc = open_out path in
+  let write = line_to oc in
+  let line d i = Printf.sprintf {|{"domain":%d,"i":%d,"pad":"%s"}|} d i (String.make 40 'x') in
+  List.init 4 (fun d -> Domain.spawn (fun () -> for i = 1 to 2_000 do write (line d i) done)) |> List.iter Domain.join;
+  close_out oc;
+  let ic = open_in path in
+  let rec lines acc = match input_line ic with l -> lines (l :: acc) | exception End_of_file -> acc in
+  let got = lines [] in
+  close_in ic; Sys.remove path;
+  let expected = List.concat (List.init 4 (fun d -> List.init 2_000 (fun i -> line d (i + 1)))) in
+  List.sort compare got = List.sort compare expected
 
 (* ──── human helpers ──── *)
 let%test "human_bytes: bytes"   = human_bytes 512 = "512B"

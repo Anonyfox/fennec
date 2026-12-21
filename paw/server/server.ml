@@ -397,9 +397,13 @@ let%test_unit "no Expect: callback not called" =
   Fennec_hunt_unit.check "not called" (not !called)
 let%test "malformed request line"    = is_bad_ (parse_ "GARBAGE\r\n\r\n")
 
+(* a diagnostic line on stderr, written in ONE operation: requests fail on every domain at once, and
+   [Printf.eprintf] writes each piece of its format separately, so two lines could interleave *)
+let report fmt = Printf.ksprintf (fun line -> prerr_string (line ^ "\n"); flush stderr) fmt
+
 let default_on_error : request_error -> CH.response = function
   | Handler_exception (exn, _) ->
-    Printf.eprintf "fennec: handler error: %s\n%!" (Printexc.to_string exn);
+    report "fennec: handler error: %s" (Printexc.to_string exn);
     CH.text ~status:500 "Internal Server Error"
   | Handler_timeout _ -> CH.text ~status:503 "Service Unavailable"
   | No_route _ -> CH.text ~status:404 "Not Found"
@@ -418,7 +422,7 @@ let json_error ?(extra_headers = []) ~status msg =
   { CH.status; headers = ("content-type", "application/json; charset=utf-8") :: extra_headers; body = Printf.sprintf {|{"error":"%s","status":%d}|} (json_escape msg) status }
 
 let json_on_error : request_error -> CH.response = function
-  | Handler_exception (exn, _) -> Printf.eprintf "fennec: handler error: %s\n%!" (Printexc.to_string exn); json_error ~status:500 "Internal Server Error"
+  | Handler_exception (exn, _) -> report "fennec: handler error: %s" (Printexc.to_string exn); json_error ~status:500 "Internal Server Error"
   | Handler_timeout _ -> json_error ~status:503 "Service Unavailable"
   | No_route _ -> json_error ~status:404 "Not Found"
   | Method_not_allowed (_, allowed) -> json_error ~status:405 "Method Not Allowed" ~extra_headers:[ ("allow", allow_header allowed) ]
@@ -1090,7 +1094,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
            in-flight connections) — not a server error; only genuinely unexpected errors get a line *)
         let s = Printexc.to_string e in
         let client_gone = e = End_of_file || contains s "Connection reset" || contains s "Connection_reset" || contains s "Broken pipe" || contains s "EPIPE" in
-        if not client_gone then Printf.eprintf "fennec: connection error: %s\n%!" s
+        if not client_gone then report "fennec: connection error: %s" s
       in
       (* stop accepting when the drain begins; once it is quiet, cancel the rest (idle connections,
          websockets) instead of waiting for clients that will never hang up *)
