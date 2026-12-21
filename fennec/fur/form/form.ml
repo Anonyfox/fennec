@@ -105,7 +105,17 @@ let rec constraints (v : Sift.view) (acc : Fur.attr list) : Fur.attr list =
 
 (* [field_attrs view required] — the pure core: the HTML5 attrs for a field of structural [view] that
    is [required] or not. The leaf kind picks [type=]; the hints add [required]/[maxlength]/[pattern]/… *)
-let field_attrs (view : Sift.view) (required : bool) : Fur.attr list =
+(* a list field's item view, under its list-level checks ([@min_items]/[@max_items]/…) *)
+let rec list_item (v : Sift.view) : Sift.view option =
+  match v with Sift.V_check (_, inner) -> list_item inner | Sift.V_list el -> Some el | _ -> None
+
+let rec field_attrs (view : Sift.view) (required : bool) : Fur.attr list =
+  match list_item view with
+  | Some item ->
+    (* an <input> holds ONE item of a list field: the item's constraints; never [required] — the list's
+       bounds are counted on submit, not per input *)
+    field_attrs item false
+  | None ->
   let ty = input_type view in
   let base = if ty = "text" then [] else [ Fur.attr "type" ty ] in
   (* a required field gets the boolean attribute (Fur renders k="v"; [required="required"] is valid HTML5) *)
@@ -138,6 +148,12 @@ let codec =
       |> field f_bio (fun t -> if t.bio = "" then None else Some t.bio)))
 
 let empty = { name = ""; email = ""; age = 0; bio = "" }
+
+let%test "a list field's input carries its ITEM's constraints (an <input> is one item), never required" =
+  let facts = Sift.(dft "facts" (min_items 1 (max_items 3 (list (trim (non_empty (max_len 90 string)))))) []) in
+  let html = Fur.to_html (Fur.h "input" (input_attrs facts) []) in
+  let has sub = let n = String.length sub in let rec go i = i + n <= String.length html && (String.sub html i n = sub || go (i + 1)) in go 0 in
+  has {|maxlength="90"|} && not (has "required")
 
 let%test "signal: a valid draft has no errors and submit yields the typed value" =
   let f = signal codec { name = "Ada"; email = "ada@x.io"; age = 30; bio = "" } in
