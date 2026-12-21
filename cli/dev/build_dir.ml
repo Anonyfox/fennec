@@ -161,6 +161,8 @@ let%test "profile_flag names the ACTIVE profile (the dir's one profile), quoted"
 let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered" =
   let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-bd-%d" (Unix.getpid ())) in
   let mk d = try Sys.mkdir d 0o755 with Sys_error _ -> () in
+  (* a fresh tree: a pid is reused across runs, and a leftover adopted root would make the rename a no-op *)
+  ignore (Sys.command ("rm -rf " ^ Filename.quote root));
   mk root; mk (Filename.concat root "_build"); mk (Filename.concat root "_build/fastdev");
   Out_channel.with_open_bin (Filename.concat root "_build/fastdev/marker") (fun oc -> output_string oc "warm");
   adopt_legacy ~root "fastdev";
