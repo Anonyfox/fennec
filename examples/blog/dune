@@ -170,7 +170,7 @@
      (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/handlers . examples/blog/web/handlers))))
    (subdir run
     (library (name paper_handlers_client)
-     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift paper_components paper_store paper_collections)
+     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift paper_components_client paper_store paper_collections)
      (preprocess (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
     (dynamic_include ../gen/dune.inc)))
   (subdir run

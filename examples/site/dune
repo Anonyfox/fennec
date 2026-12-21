@@ -266,7 +266,7 @@
      (subdir run
        (library
         (name site_handlers_client)
-        (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift site_components)
+        (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift site_components_client)
         (preprocess
          (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests))
         (flags

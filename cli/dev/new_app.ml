@@ -212,7 +212,7 @@ let root_dune =
      (action (run %{bin:fennec} route-gen mirror %{project_root}/web/handlers . web/handlers))))
    (subdir run
     (library (name app_handlers_client)
-     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift app_components)
+     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift app_components_client)
      (preprocess (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
     (dynamic_include ../gen/dune.inc))))
 
@@ -836,6 +836,19 @@ let%test "methods + handlers are always-on: empty folders scaffolded, mirrors + 
   && List.mem_assoc "web/handlers/dune" (files ~name:"demo")
   && contains (find_file "demo" "web/methods/dune") "(name app_methods)"
   && contains (find_file "demo" "web/handlers/dune") "(name app_handlers)"
+
+(* a browser mirror links browser mirrors only: the server components lib compiled to JS would put a
+   jsoo compile of server code on every edit's path and carry it into the handler bundles *)
+let%test "the _client block links no server-side part (handlers mirror uses the components mirror)" =
+  let root = find_file "demo" "dune" in
+  let client =
+    let k = "(subdir _client" in
+    let rec find i = if i + String.length k > String.length root then None else if String.sub root i (String.length k) = k then Some i else find (i + 1) in
+    match find 0 with Some i -> String.sub root i (String.length root - i) | None -> ""
+  in
+  client <> ""
+  && contains client "fennec.pulse.sift app_components_client)"
+  && not (List.exists (fun lib -> contains client (" " ^ lib ^ ")") || contains client (" " ^ lib ^ " ")) [ "app_components"; "app_methods"; "app_handlers"; "app_documents" ])
 
 let%test "collections/ is always-on: scaffolded empty, linked by every part that reads data, DDP served" =
   let root = find_file "demo" "dune" and server = find_file "demo" "server.ml" in
