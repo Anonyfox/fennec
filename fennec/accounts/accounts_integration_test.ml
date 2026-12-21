@@ -1817,8 +1817,8 @@ let%test "password_reset_request_paw sends only existing reset tokens and redire
   in
   let existing = Paw.run app (post_form_ "/forgot" "email=ada%40example.com") in
   let missing = Paw.run app (post_form_ "/forgot" "email=missing%40example.com") in
-  existing.H.status = 302 && location_ existing = Some "/sent" && Option.is_some !sent
-  && missing.H.status = 302 && location_ missing = Some "/sent"
+  existing.H.status = 303 && location_ existing = Some "/sent" && Option.is_some !sent
+  && missing.H.status = 303 && location_ missing = Some "/sent"
 
 let%test "password_reset_paw sets a login cookie after consuming a reset token" =
   let a = test_accounts () in
@@ -1831,7 +1831,7 @@ let%test "password_reset_paw sets a login cookie after consuming a reset token" 
       let app = password_reset_paw a ~path:"/reset" ~success:"/" ~error:"/reset-error" () in
       let body = "token=" ^ H.percent_encode (Challenge.token_to_string reset.token) ^ "&password=new" in
       let r = Paw.run app (post_form_ "/reset" body) in
-      r.H.status = 302
+      r.H.status = 303
       && location_ r = Some "/"
       && Paw.Headers.mem r.H.headers "set-cookie"
       && Result.is_ok (login_with_password a (By_username "ada") ~password:"new"))
@@ -1849,7 +1849,7 @@ let%test "password_reset_paw redirects to MFA without setting a login cookie" =
       let app = password_reset_paw a ~path:"/reset" ~success:"/" ~error:"/error" ~mfa_required:"/mfa" () in
       let body = "token=" ^ H.percent_encode (Challenge.token_to_string reset.token) ^ "&password=new" in
       let r = Paw.run app (post_form_ "/reset" body) in
-      r.H.status = 302 && mfa_redirect_ok_ a u.id r
+      r.H.status = 303 && mfa_redirect_ok_ a u.id r
       && not (Paw.Headers.mem r.H.headers "set-cookie"))
 
 let%test "enrollment_paw sets the first password and login cookie" =
@@ -1863,7 +1863,7 @@ let%test "enrollment_paw sets the first password and login cookie" =
       let app = enrollment_paw a ~path:"/enroll" ~success:"/" ~error:"/error" () in
       let body = "token=" ^ H.percent_encode (Challenge.token_to_string enrollment.token) ^ "&password=pw" in
       let r = Paw.run app (post_form_ "/enroll" body) in
-      r.H.status = 302
+      r.H.status = 303
       && location_ r = Some "/"
       && Paw.Headers.mem r.H.headers "set-cookie"
       && Result.is_ok (login_with_password a (By_username "ada") ~password:"pw"))
@@ -1896,7 +1896,7 @@ let%test "email_verification_request_paw requires a logged-in user and sends a t
                ]
              ~body:"email=ada%40example.com" ())
       in
-      r.H.status = 302 && location_ r = Some "/sent" && Option.is_some !sent)
+      r.H.status = 303 && location_ r = Some "/sent" && Option.is_some !sent)
 
 let%test "email_verification_paw verifies email and sets a login cookie" =
   let a = test_accounts () in
@@ -1962,9 +1962,9 @@ let%test "email magic-link paws issue and consume a login token" =
            ~query_string:("token=" ^ H.percent_encode (Challenge.token_to_string token))
            ())
     in
-    requested.H.status = 302
+    requested.H.status = 303
     && location_ requested = Some "/sent"
-    && consumed.H.status = 302
+    && consumed.H.status = 302 (* the link is followed with a GET *)
     && location_ consumed = Some "/"
     && Paw.Headers.mem consumed.H.headers "set-cookie"
 
@@ -2008,9 +2008,9 @@ let%test "email otp paws issue and consume one-time codes" =
     let consume = email_otp_paw a ~allow_signup:true ~path:"/otp/login" ~success:"/" ~error:"/error" () in
     let body = "token=" ^ H.percent_encode (Challenge.token_to_string token) ^ "&code=" ^ H.percent_encode code in
     let consumed = Paw.run consume (post_form_ "/otp/login" body) in
-    requested.H.status = 302
+    requested.H.status = 303
     && location_ requested = Some "/sent"
-    && consumed.H.status = 302
+    && consumed.H.status = 303
     && location_ consumed = Some "/"
     && Paw.Headers.mem consumed.H.headers "set-cookie"
 
@@ -2035,7 +2035,7 @@ let%test "email otp paw redirects to MFA without setting a login cookie" =
         ^ H.percent_encode issued.code
       in
 	      let r = Paw.run consume (post_form_ "/otp/login" body) in
-	      r.H.status = 302 && mfa_redirect_ok_ a u.id r
+	      r.H.status = 303 && mfa_redirect_ok_ a u.id r
 	      && not (Paw.Headers.mem r.H.headers "set-cookie"))
 
 let%test "mfa_totp_paw completes step-up and sets a login cookie" =
@@ -2063,7 +2063,7 @@ let%test "mfa_totp_paw completes step-up and sets a login cookie" =
               (mfa_totp_paw a ~path:"/mfa/totp" ~success:"/" ~error:"/mfa" ())
               (post_form_ "/mfa/totp" body)
           in
-          r.H.status = 302
+          r.H.status = 303
           && location_ r = Some "/"
           &&
           (match Paw.Headers.get_all r.H.headers "set-cookie" with
@@ -2092,7 +2092,7 @@ let%test "mfa_backup_code_paw completes step-up and consumes one backup code" =
             (mfa_backup_code_paw a ~path:"/mfa/backup" ~success:"/" ~error:"/mfa" ())
             (post_form_ "/mfa/backup" body)
         in
-        r.H.status = 302
+        r.H.status = 303
         && location_ r = Some "/"
         && Paw.Headers.mem r.H.headers "set-cookie"
         && consume_backup_code a user.id ~code = Error (Login_rejected "Incorrect MFA code")
@@ -2272,7 +2272,7 @@ let%test "saml route helper rejects malformed ACS callback by redirecting to err
   in
   let app = saml_callback_paw a connection ~trusted_keys:[] ~path:"/saml/acs" ~success:"/" ~error:"/saml/error" () in
   let r = Paw.run app (post_form_ "/saml/acs" "RelayState=x&SAMLResponse=y") in
-  r.H.status = 302 && location_ r = Some "/saml/error"
+  r.H.status = 303 && location_ r = Some "/saml/error"
 
 let%test "paw assigns auth_context from signed login cookie" =
   let a = test_accounts () in

@@ -243,7 +243,8 @@ val html : ?status:int -> ?headers:(string * string) list -> t -> string -> t
 (** Answer with an [application/json] body. [status] defaults to 200. *)
 val json : ?status:int -> ?headers:(string * string) list -> t -> string -> t
 
-(** Answer with a Location header + a 3xx status (302 by default). *)
+(** Answer with a Location header + a 3xx status: by default 303 See Other after a POST (or any unsafe
+    method — post-redirect-get), 302 Found after a GET/HEAD. *)
 val redirect : ?status:int -> t -> string -> t
 
 (** Stream a file from disk (content type defaults to the path's MIME type). [download:name] serves it

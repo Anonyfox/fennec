@@ -324,7 +324,14 @@ let json ?(status = 200) ?(headers = []) (c : t) (body : string) : t =
   respond c (H.json ~status ~headers body)
 
 (* answer with a redirect: a Location header + a 3xx status (302 by default) *)
-let redirect ?(status = 302) (c : t) (location : string) : t =
+(* the default status follows the request: after a POST (or any unsafe method) it is 303 See Other —
+   "GET this next", the post-redirect-get status; after a GET/HEAD, 302 Found *)
+let redirect ?status (c : t) (location : string) : t =
+  let status =
+    match status with
+    | Some s -> s
+    | None -> ( match c.req.H.meth with H.GET | H.HEAD -> 302 | _ -> 303)
+  in
   c.resp_headers <- ("location", location) :: c.resp_headers;
   c.status <- status;
   if c.state = Unset then (c.resp_body <- ""; c.state <- Set);
@@ -574,6 +581,11 @@ let%test "a ~last hook sees the response after every ordinary one, even those re
   let c = text c "x" in
   let _ = apply_before_send c (Option.value (resp c) ~default:(H.text "")) in
   List.rev !order = [ "a"; "b"; "last" ]
+
+let%test "a redirect after a POST is 303 See Other, after a GET 302; an explicit status wins" =
+  let r meth = Option.get (resp (redirect (make (H.make_request ~meth ~path:"/" ())) "/next")) in
+  (r H.POST).H.status = 303 && (r H.DELETE).H.status = 303 && (r H.GET).H.status = 302
+  && (Option.get (resp (redirect ~status:301 (make (H.make_request ~meth:H.POST ~path:"/" ())) "/x"))).H.status = 301
 
 let%test "status answers" =
   answered (set_status 204 (make (req_ "/")))

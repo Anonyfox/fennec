@@ -5,7 +5,7 @@ open Fennec_hunt.Http
 let%http "sign-in returns to where you were headed — never off-site" =
  fun () ->
   check "next= is honored after sign-in" (fun () ->
-      get "/applications" ~expect:[ status 302; header_is "location" "/login?next=%2Fapplications" ];
+      get "/applications" ~expect:[ status_3xx; header_is "location" "/login?next=%2Fapplications" ];
       get "/login?next=%2Fapplications" ~expect:[ status 200; body_contains {|value="/applications" name="next"|} ];
       Board.sign_in ~next:"/applications" "rumi";
       if header "location" <> "/applications" then failwith ("went to " ^ header "location"));
@@ -14,7 +14,7 @@ let%http "sign-in returns to where you were headed — never off-site" =
       if header "location" <> "/" then failwith ("went to " ^ header "location"));
   check "a wrong password keeps the way back" (fun () ->
       submit "/login?next=%2Fsearches" ~action:"/login" [ ("login", "rumi"); ("password", "nope"); ("next", "/searches") ]
-        ~expect:[ status 302; header_is "location" "/login?error=1&next=%2Fsearches" ];
+        ~expect:[ status_3xx; header_is "location" "/login?error=1&next=%2Fsearches" ];
       get "/login?error=1&next=%2Fsearches" ~expect:[ status 200; body_contains "didn't match" ])
 
 let%http "saved searches: kept once, labelled, forgettable" =

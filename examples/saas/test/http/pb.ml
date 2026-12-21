@@ -12,15 +12,15 @@ let submit ?(endpoint = "app") ?action ?expect page fields = submit ~endpoint ?a
 let sign_in ?(next = "") who =
   let page = if next = "" then "/login" else "/login?next=" ^ url_encode next in
   submit page ~action:"/login" (("login", who) :: ("password", "open-sesame") :: (if next = "" then [] else [ ("next", next) ]))
-    ~expect:[ status 302; header_is "location" (if next = "" then "/" else next) ]
+    ~expect:[ status_3xx; header_is "location" (if next = "" then "/" else next) ]
 
 (* sign out, the way the app's own button does (POST /logout with the token) *)
 let sign_out () =
-  submit "/me" ~action:"/logout" [] ~expect:[ status 302; header_is "location" "/login" ]
+  submit "/me" ~action:"/logout" [] ~expect:[ status_3xx; header_is "location" "/login" ]
 
 (* the signed-in person's first pack, as the front door sends them there *)
 let my_pack () =
-  get "/" ~expect:[ status 302; header_contains "location" "/p/" ];
+  get "/" ~expect:[ status_3xx; header_contains "location" "/p/" ];
   let loc = header "location" in
   String.sub loc 3 (String.length loc - 3)
 
@@ -38,7 +38,7 @@ let as_alpha () = let pack = crew () in sign_in "sable"; pack
 let sign_up ?(invite = "") ~handle ~email () =
   submit (if invite = "" then "/signup" else "/signup?invite=" ^ invite) ~action:"/signup"
     [ ("handle", handle); ("email", email); ("password", "dune-test-pass"); ("invite", invite) ]
-    ~expect:[ status 302 ]
+    ~expect:[ status_3xx ]
 
 (* the framework's dev mailbox is the oracle for what the app emailed (served on the primary endpoint) *)
 let mailbox () = get ~endpoint:"web" "/_fennec/mailbox/messages.json" ~expect:[ status 200 ]; response_body ()

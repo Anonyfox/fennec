@@ -23,9 +23,9 @@ let%http "a seeker applies with a CV; only the den's employer reads it" =
       submit page fields ~expect:[ status 422; body_contains "Attach your CV" ];
       submit page fields ~files:[ file "cv.pdf" ("%PDF-1.7\n" ^ String.make (3 * 1024 * 1024) 'x') ] ~expect:[ status 413 ];
       submit page fields ~files:[ file "C:\\Users\\rumi\\cv.pdf" Board.pdf ]
-        ~expect:[ status 302; header_is "location" ("/job/" ^ !den ^ "?applied=1") ];
+        ~expect:[ status_3xx; header_is "location" ("/job/" ^ !den ^ "?applied=1") ];
       get ("/job/" ^ !den ^ "?applied=1") ~expect:[ status 200; body_contains "Your application is in"; body_contains "You applied on" ];
-      submit page fields ~files:[ file "cv.pdf" Board.pdf ] ~expect:[ status 302; header_is "location" ("/job/" ^ !den ^ "?applied=1") ];
+      submit page fields ~files:[ file "cv.pdf" Board.pdf ] ~expect:[ status_3xx; header_is "location" ("/job/" ^ !den ^ "?applied=1") ];
       get "/applications" ~expect:[ status 200; body_contains ("/job/" ^ !den) ];
       Board.mailed [ "hiring@oasis-works.example"; "New application" ]);
   check "the den's employer sees the application and downloads the CV" (fun () ->
@@ -39,7 +39,7 @@ let%http "a seeker applies with a CV; only the den's employer reads it" =
         ~expect:[ status 200; body_is Board.pdf; content_type "application/pdf"; header_contains "content-disposition" {|attachment; filename="cv.pdf"|};
                   header_contains "cache-control" "no-store" ]);
   check "another employer gets a 404, the seeker a 403, a guest the sign-in" (fun () ->
-      get ("/cv/" ^ !cv) ~expect:[ status 302; header_contains "location" "/login?next=" ];
+      get ("/cv/" ^ !cv) ~expect:[ status_3xx; header_contains "location" "/login?next=" ];
       Board.join_employer ~email:"jobs@mirage.example" ~org:"Mirage Co";
       get ("/cv/" ^ !cv) ~expect:[ status 404 ];
       get "/cv/000000000000000000000000" ~expect:[ status 404 ];

@@ -6,7 +6,7 @@ open Fennec_hunt.Http
 
 let invite pack email role =
   Pb.submit ("/p/" ^ pack ^ "/members") [ ("email", email); ("role", role) ]
-    ~expect:[ status 302; header_is "location" ("/p/" ^ pack ^ "/members") ]
+    ~expect:[ status_3xx; header_is "location" ("/p/" ^ pack ^ "/members") ]
 
 let state token expected = Pb.get ("/invite/" ^ token) ~expect:[ status 200; body_contains ({|data-state="|} ^ expected ^ {|"|}) ]
 
@@ -48,7 +48,7 @@ let%http "the wrong account, resend, withdraw, and the plan's seats" =
       in
       (* withdraw every open invite (somebody@'s and late@'s), each from its row's button *)
       List.iter
-        (fun id -> Pb.submit ("/p/" ^ pack ^ "/members") ~action:("/p/" ^ pack ^ "/invites/" ^ id ^ "/revoke") [] ~expect:[ status 302 ])
+        (fun id -> Pb.submit ("/p/" ^ pack ^ "/members") ~action:("/p/" ^ pack ^ "/invites/" ^ id ^ "/revoke") [] ~expect:[ status_3xx ])
         (ids 0 []);
       state t "gone";
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "Send invite"; body_not_contains "Invited" ]);

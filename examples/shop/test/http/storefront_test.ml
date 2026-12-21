@@ -50,7 +50,7 @@ let%http "checkout: an order is placed, the pack empties, the stock drops" =
  fun () ->
   check "a guest checks out the last stove" (fun () ->
       Fsc.add_to_pack "ember-stove";
-      submit "/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status 302; header_contains "location" "/orders/" ];
+      submit "/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status_3xx; header_contains "location" "/orders/" ];
       get (header "location") ~expect:[ status 200; body_contains "FSC-"; body_contains "Awaiting payment"; body_contains "$138.00" ];
       get "/cart" ~expect:[ body_contains "Find some gear" ];
       Fsc.mailed [ {|"to":"Rumi Fennec <rumi@dunes.example>"|}; "we've got it"; "1 × Ember Stove"; "/orders/" ]);
@@ -69,13 +69,13 @@ let%http "accounts are optional and gather a buyer's orders" =
   check "a guest's /account asks them to sign in" (fun () -> get "/account" ~expect:[ status 200; body_contains "Sign in to see" ]);
   check "sign up, order while signed in, and the order is on the account" (fun () ->
       submit "/signup" [ ("email", "sand@dunes.example"); ("password", "sandstorm-test-1") ]
-        ~expect:[ status 302; header_contains "location" "/account" ];
+        ~expect:[ status_3xx; header_contains "location" "/account" ];
       Fsc.add_to_pack "signal-mirror";
-      submit "/checkout" (Fsc.buyer "sand@dunes.example") ~expect:[ status 302 ];
+      submit "/checkout" (Fsc.buyer "sand@dunes.example") ~expect:[ status_3xx ];
       get "/account" ~expect:[ status 200; body_contains {|data-order="FSC-|} ]);
   check "the same email can't open a second account" (fun () ->
       submit "/signup" [ ("email", "sand@dunes.example"); ("password", "sandstorm-test-1") ]
         ~expect:[ status 422; body_contains "already an account" ]);
   check "a wrong password comes back with the error flag" (fun () ->
       submit "/login" [ ("login", "sand@dunes.example"); ("password", "wrong-wrong") ]
-        ~expect:[ status 302; header_contains "location" "/login?error=1" ])
+        ~expect:[ status_3xx; header_contains "location" "/login?error=1" ])

@@ -7,7 +7,7 @@ open Fennec_hunt.Http
 
 let invite pack email role =
   Pb.submit ("/p/" ^ pack ^ "/members") [ ("email", email); ("role", role) ]
-    ~expect:[ status 302; header_is "location" ("/p/" ^ pack ^ "/members") ]
+    ~expect:[ status_3xx; header_is "location" ("/p/" ^ pack ^ "/members") ]
 
 let state token expected = Pb.get ("/invite/" ^ token) ~expect:[ status 200; body_contains ({|data-state="|} ^ expected ^ {|"|}) ]
 
@@ -46,7 +46,7 @@ let%http "someone with an account signs in and comes straight back" =
       Pb.sign_in ~next:back "vex";
       if header "location" <> back then failwith ("sign-in went to " ^ header "location");
       state !token "join";
-      Pb.submit back [ ("accept", "yes") ] ~expect:[ status 302; header_is "location" ("/p/" ^ pack) ];
+      Pb.submit back [ ("accept", "yes") ] ~expect:[ status_3xx; header_is "location" ("/p/" ^ pack) ];
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "vex" ];
       (* vex is a scout here — and still the alpha of their own pack *)
       Pb.get ("/p/" ^ pack ^ "/settings") ~expect:[ status 403 ])

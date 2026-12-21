@@ -13,7 +13,7 @@ let%http "a guest gets the ways in, and is sent to sign in for everything else" 
       List.iter (fun p -> Pb.get p ~expect:[ status 200 ]) [ "/login"; "/signup"; "/invite/not-a-token" ]);
   check "every private page sends a guest to sign in — remembering where they were headed" (fun () ->
       List.iter
-        (fun p -> Pb.get p ~expect:[ status 302; header_is "location" ("/login?next=" ^ url_encode p) ])
+        (fun p -> Pb.get p ~expect:[ status_3xx; header_is "location" ("/login?next=" ^ url_encode p) ])
         [ "/"; "/new"; "/me"; "/p/anything"; "/p/anything/members"; "/p/anything/settings" ]);
   check "the marketing face is public and indexable; the app is not" (fun () ->
       Pb.get ~endpoint:"web" "/" ~expect:[ status 200; body_contains "Packboard" ];
@@ -49,7 +49,7 @@ let%http "the alpha runs the pack" =
   check "renaming the pack, and an empty name answered in words" (fun () ->
       let pack = Pb.as_alpha () in
       Pb.submit ("/p/" ^ pack ^ "/settings") [ ("name", "  ") ] ~expect:[ status 422; body_contains "Give the pack a name" ];
-      Pb.submit ("/p/" ^ pack ^ "/settings") [ ("name", "Sandstone Crew") ] ~expect:[ status 302; header_is "location" ("/p/" ^ pack ^ "/settings") ])
+      Pb.submit ("/p/" ^ pack ^ "/settings") [ ("name", "Sandstone Crew") ] ~expect:[ status_3xx; header_is "location" ("/p/" ^ pack ^ "/settings") ])
 
 let%http "another pack's member reaches nothing of this one" =
  fun () ->

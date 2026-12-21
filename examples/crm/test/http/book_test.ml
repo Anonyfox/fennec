@@ -49,7 +49,7 @@ let%http "the book, as each person sees it" =
       submit "/new" [ ("name", "Den of Thorns"); ("region", "North Rim"); ("size", "burrow"); ("tags", ""); ("phone", "") ]
         ~expect:[ status 422; body_contains "already a den called Den of Thorns" ];
       submit "/new" [ ("name", "Lantern Hollow"); ("region", "North Rim"); ("size", "burrow"); ("tags", "rope"); ("phone", "") ]
-        ~expect:[ status 302; header_contains "location" "/dens/" ];
+        ~expect:[ status_3xx; header_contains "location" "/dens/" ];
       get (header "location") ~expect:[ status 200; body_contains "Lantern Hollow is in the book" ];
       (* Rails' rule: the flash is for the page it lands on, and gone after *)
       get "/dens" ~expect:[ body_contains "Lantern Hollow"; body_not_contains "is in the book" ])

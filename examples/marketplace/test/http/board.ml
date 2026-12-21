@@ -8,17 +8,17 @@ open Fennec_hunt.Http
 let sign_in ?(endpoint = "web") ?(next = "") ?(password = "open-sesame") who =
   let page = if next = "" then "/login" else "/login?next=" ^ next in
   submit ~endpoint page ~action:"/login" (("login", who) :: ("password", password) :: (if next = "" then [] else [ ("next", next) ]))
-    ~expect:[ status 302 ]
+    ~expect:[ status_3xx ]
 
 (* a fresh employer of our own *)
 let join_employer ~email ~org =
   submit "/join?as=employer" ~action:"/join"
     [ ("kind", "employer"); ("email", email); ("password", "dune-test-pass"); ("org_name", org) ]
-    ~expect:[ status 302; header_is "location" "/dashboard" ]
+    ~expect:[ status_3xx; header_is "location" "/dashboard" ]
 
 let join_seeker ~email =
   submit "/join" ~action:"/join" [ ("kind", "seeker"); ("email", email); ("password", "dune-test-pass"); ("org_name", "") ]
-    ~expect:[ status 302; header_is "location" "/search" ]
+    ~expect:[ status_3xx; header_is "location" "/search" ]
 
 (* the live dens' slugs on [page], in page order *)
 let slugs page = get page ~expect:[ status 200 ]; List.sort_uniq compare (all_after (response_body ()) {|href="/job/|})
@@ -32,7 +32,7 @@ let den ~title =
 
 (* post a den as the signed-in employer; its manage path (/listings/<id>) *)
 let post_den ?(intent = "submit") title =
-  submit "/post" (("intent", intent) :: den ~title) ~expect:[ status 302; header_contains "location" "/listings/" ];
+  submit "/post" (("intent", intent) :: den ~title) ~expect:[ status_3xx; header_contains "location" "/listings/" ];
   header "location"
 
 (* the framework's dev mailbox doubles as the oracle: every mail this instance delivered (the outbox

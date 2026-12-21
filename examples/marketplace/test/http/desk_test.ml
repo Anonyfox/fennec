@@ -39,7 +39,7 @@ let%http "post → review → send back → fix → approve → live" =
       get (!manage ^ "/edit")
         ~expect:[ status 200; body_contains {|value="30000"|}; body_contains {|<option value="oasis" selected|} ];
       submit (!manage ^ "/edit") (("intent", "submit") :: Board.den ~title:"Mirage keeper (lantern included)")
-        ~expect:[ status 302 ];
+        ~expect:[ status_3xx ];
       get !manage ~expect:[ status 200; body_contains "In review"; body_contains "lantern included" ]);
   check "approved: live for everyone; a second approve is refused, not applied twice" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";

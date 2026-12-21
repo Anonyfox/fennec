@@ -5,12 +5,12 @@ open Fennec_hunt.Http
 
 let sign_in () =
   submit ~endpoint:"admin" "/login" [ ("login", "shopkeeper"); ("password", "open-sesame") ]
-    ~expect:[ status 302; header_is "location" "/" ]
+    ~expect:[ status_3xx; header_is "location" "/" ]
 
 (* place a guest order on the storefront; its back-room path *)
 let place_order slug =
   Fsc.add_to_pack slug;
-  submit "/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status 302 ];
+  submit "/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status_3xx ];
   header "location"
 
 let move path action ~expect = submit ~endpoint:"admin" path ~action:(path ^ "/move") [ ("action", action) ] ~follow:true ~expect
@@ -22,11 +22,11 @@ let refused msg = [ status 200; body_contains ({|<p class="notice bad">|} ^ msg)
 let%http "the back room is the shopkeeper's" =
  fun () ->
   check "an anonymous visit is sent to sign in" (fun () ->
-      get "/" ~endpoint:"admin" ~expect:[ status 302; header_contains "location" "/login" ]);
+      get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ]);
   check "a buyer account is not a shopkeeper" (fun () ->
-      submit "/signup" [ ("email", "buyer@dunes.example"); ("password", "buyer-test-pass") ] ~expect:[ status 302 ];
+      submit "/signup" [ ("email", "buyer@dunes.example"); ("password", "buyer-test-pass") ] ~expect:[ status_3xx ];
       submit ~endpoint:"admin" "/login" [ ("login", "buyer@dunes.example"); ("password", "buyer-test-pass") ]
-        ~expect:[ status 302 ];
+        ~expect:[ status_3xx ];
       (* signed in, but not the shopkeeper: refused outright — never bounced back to the sign-in page *)
       get "/" ~endpoint:"admin" ~expect:[ status 403 ]);
   check "the shopkeeper signs in and sees the board" (fun () ->

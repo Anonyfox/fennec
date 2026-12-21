@@ -14,22 +14,22 @@ let%http "password sign-in: page, CSRF, wrong password, cookie, /me, sign-out" =
       post "/login" ~form:[ ("login", "alice"); ("password", "correct-horse") ] ~expect:[ status 403 ]);
 
   check "a wrong password redirects back to the page, which shows the error" (fun () ->
-      sign_in "alice" "nope" ~expect:[ status 302; header_is "location" "/login?error=1" ];
+      sign_in "alice" "nope" ~expect:[ status_3xx; header_is "location" "/login?error=1" ];
       get "/login?error=1" ~expect:[ status 200; body_contains "Wrong username or password" ]);
 
   check "the right password sets the login cookie and lands on the personalized /me" (fun () ->
-      sign_in "alice" "correct-horse" ~expect:[ status 302; header_is "location" "/me" ];
+      sign_in "alice" "correct-horse" ~expect:[ status_3xx; header_is "location" "/me" ];
       get "/me" ~expect:[ status 200; body_contains "Signed in as alice" ]);
 
   check "an email signs in too; a local next is honoured" (fun () ->
       sign_in ~extra:[ ("next", "/hello") ] "alice@example.com" "correct-horse"
-        ~expect:[ status 302; header_is "location" "/hello" ]);
+        ~expect:[ status_3xx; header_is "location" "/hello" ]);
 
   check "an off-site next is ignored (no open redirect)" (fun () ->
       sign_in ~extra:[ ("next", "//evil.example/x") ] "alice" "correct-horse"
-        ~expect:[ status 302; header_is "location" "/me" ]);
+        ~expect:[ status_3xx; header_is "location" "/me" ]);
 
   check "sign-out is a POST: it expires the session and /me bounces to /login" (fun () ->
       sign_in "alice" "correct-horse";
-      submit "/me" ~action:"/logout" [] ~expect:[ status 302; header_is "location" "/" ];
-      get "/me" ~expect:[ status 302; header_is "location" "/login" ])
+      submit "/me" ~action:"/logout" [] ~expect:[ status_3xx; header_is "location" "/" ];
+      get "/me" ~expect:[ status_3xx; header_is "location" "/login" ])

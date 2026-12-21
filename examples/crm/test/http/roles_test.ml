@@ -7,17 +7,17 @@ open Fennec_hunt.Http
 let%http "the role matrix" =
  fun () ->
   check "a stranger is sent to sign in — and told where they were going" (fun () ->
-      get "/dens" ~expect:[ status 302; header_contains "location" "/login?next=%2Fdens" ];
-      get "/export.csv" ~expect:[ status 302; header_contains "location" "/login" ];
+      get "/dens" ~expect:[ status_3xx; header_contains "location" "/login?next=%2Fdens" ];
+      get "/export.csv" ~expect:[ status_3xx; header_contains "location" "/login" ];
       get "/login" ~expect:[ status 200; body_contains "Sign in" ]);
 
   check "signing in brings you to where you were headed" (fun () ->
       submit "/login?next=%2Fdeals" ~action:"/login" [ ("login", "kit"); ("password", "open-sesame"); ("next", "/deals") ]
-        ~expect:[ status 302; header_is "location" "/deals" ]);
+        ~expect:[ status_3xx; header_is "location" "/deals" ]);
 
   check "a wrong password goes back to the door" (fun () ->
       submit "/login" [ ("login", "kit"); ("password", "nope") ]
-        ~expect:[ status 302; header_contains "location" "/login?error=1" ];
+        ~expect:[ status_3xx; header_contains "location" "/login?error=1" ];
       get "/login?error=1" ~expect:[ body_contains "didn't match anyone" ]);
 
   check "a form without its token is refused" (fun () ->

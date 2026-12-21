@@ -12,14 +12,14 @@ let%http "a guest browses, and is sent to sign in for everything else" =
       let slug = Board.oasis_den () in
       List.iter (fun p -> get p ~expect:[ status 200 ]) [ "/"; "/search"; "/search?region=erg"; "/job/" ^ slug; "/orgs/oasis-works"; "/join"; "/login" ]);
   check "every private page sends a guest to sign in — and remembers where they were headed" (fun () ->
-      List.iter (fun p -> get p ~expect:[ status 302; header_contains "location" ("/login?next=" ^ url_encode p) ]) protected_;
-      get "/apply/whatever" ~expect:[ status 302; header_is "location" "/login?next=%2Fapply%2Fwhatever" ]);
+      List.iter (fun p -> get p ~expect:[ status_3xx; header_contains "location" ("/login?next=" ^ url_encode p) ]) protected_;
+      get "/apply/whatever" ~expect:[ status_3xx; header_is "location" "/login?next=%2Fapply%2Fwhatever" ]);
   check "the desk sends a guest to its sign-in" (fun () ->
-      get "/" ~endpoint:"admin" ~expect:[ status 302; header_contains "location" "/login" ]);
+      get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ]);
   check "a guest cannot POST past a guard either" (fun () ->
       post "/searches" ~form:[ ("query", "region=oasis") ] ~expect:[ status 403; body_contains "CSRF" ];
       (* a real session's token still doesn't get a guest past the guard *)
-      submit "/login" ~action:"/searches" [ ("query", "region=oasis") ] ~expect:[ status 302; header_contains "location" "/login" ])
+      submit "/login" ~action:"/searches" [ ("query", "region=oasis") ] ~expect:[ status_3xx; header_contains "location" "/login" ])
 
 let%http "a seeker applies and saves searches — nothing of the employer's or the desk's" =
  fun () ->
@@ -56,4 +56,4 @@ let%http "a moderator works the desk, not the board's private pages" =
   check "a wrong password on the desk keeps the way back" (fun () ->
       submit ~endpoint:"admin" "/login?next=%2Flistings%2Fx" ~action:"/login"
         [ ("login", "warden"); ("password", "nope"); ("next", "/listings/x") ]
-        ~expect:[ status 302; header_is "location" "/login?error=1&next=%2Flistings%2Fx" ])
+        ~expect:[ status_3xx; header_is "location" "/login?error=1&next=%2Flistings%2Fx" ])

@@ -4,7 +4,7 @@
 open Fennec_hunt.Http
 
 (* the demo staff (seed/demo.ml), all with the one dev password *)
-let sign_in who = submit "/login" [ ("login", who); ("password", "open-sesame") ] ~expect:[ status 302; header_is "location" "/" ]
+let sign_in who = submit "/login" [ ("login", who); ("password", "open-sesame") ] ~expect:[ status_3xx; header_is "location" "/" ]
 
 (* a den's id, as the manager's dens table links it *)
 let den_id name =

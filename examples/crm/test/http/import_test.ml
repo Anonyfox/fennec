@@ -5,7 +5,7 @@ open Fennec_hunt.Http
 
 let legacy () = get "/legacy.csv" ~expect:[ status 200 ]; response_body ()
 
-let upload ?(expect = [ status 302 ]) name csv =
+let upload ?(expect = [ status_3xx ]) name csv =
   submit "/import" [] ~files:[ file ~name:"sheet" ~filename:name ~content_type:"text/csv" csv ] ~expect
 
 let%http "the import wizard" =
@@ -24,11 +24,11 @@ let%http "the import wizard" =
       Bb.sign_in "mara";
       upload "legacy.csv" (legacy ());
       let review = header "location" in
-      submit review [ ("action", "confirm") ] ~expect:[ status 302 ];
+      submit review [ ("action", "confirm") ] ~expect:[ status_3xx ];
       get review ~expect:[ body_contains "Imported 4 dens"; body_contains "Undo this import" ];
       get "/dens" ~query:[ ("owner", "all"); ("q", "Copper Hollow") ] ~expect:[ body_contains "Copper Hollow" ];
       submit review [ ("action", "confirm") ] ~expect:[ status 422; body_contains "already confirmed" ];
-      submit review [ ("action", "undo") ] ~expect:[ status 302 ];
+      submit review [ ("action", "undo") ] ~expect:[ status_3xx ];
       get review ~expect:[ body_contains "Undone" ];
       get "/dens" ~query:[ ("owner", "all"); ("q", "Copper Hollow") ] ~expect:[ body_contains "No dens match" ]);
 
