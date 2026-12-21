@@ -912,6 +912,36 @@ let peek_sni flow =
           match Unix.recv ufd b 0 (Bytes.length b) [ Unix.MSG_PEEK ] with n when n > 0 -> Sni.host_of_client_hello (Bytes.sub_string b 0 n) | _ -> None)
     with _ -> None)
 
+(* The minor heap a server domain allocates into: 1M words (8 MB) instead of the runtime's 256K. In
+   OCaml 5 every minor collection stops EVERY domain, so it costs the whole server, and the more cores
+   the more often one domain's full heap halts the rest. A request allocates its page's tree and
+   strings (a 90 KB page is megabytes), so 2 MB minor heaps collected several times per request.
+   Measured on Cosmolytic, 10 domains, 32 connections over its 661 pages: 450–735 req/s at the default,
+   1,800 at 1M words, p50 44–77 ms → 10 ms. Larger sizes gain little more and cost 8 MB per domain per
+   step. An explicit [s=] in OCAMLRUNPARAM is the operator's and is kept; the size is only ever raised.
+   [Gc.set] sizes only the CALLING domain's heap (a domain spawned later starts at the default), so
+   each worker domain sizes its own, once, on its first connection. *)
+let minor_heap_words = 1 lsl 20
+let minor_heap_sized = Domain.DLS.new_key (fun () -> false)
+
+let size_minor_heap () =
+  if not (Domain.DLS.get minor_heap_sized) then begin
+    Domain.DLS.set minor_heap_sized true;
+    let operator_set var =
+      match Sys.getenv_opt var with
+      | Some p -> List.exists (fun kv -> String.length kv >= 2 && kv.[0] = 's' && kv.[1] = '=') (String.split_on_char ',' p)
+      | None -> false
+    in
+    let g = Gc.get () in
+    if not (operator_set "OCAMLRUNPARAM" || operator_set "CAMLRUNPARAM") && g.Gc.minor_heap_size < minor_heap_words then
+      Gc.set { g with Gc.minor_heap_size = minor_heap_words }
+  end
+
+let%test "a server domain allocates into a 1M-word minor heap once it has sized it, on every domain" =
+  Unix.putenv "OCAMLRUNPARAM" "";
+  let sized () = size_minor_heap (); (Gc.get ()).Gc.minor_heap_size in
+  sized () >= minor_heap_words && Domain.join (Domain.spawn sized) >= minor_heap_words
+
 let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : (string * string) list) -> ()) ~env (router : Endpoint.t Host_router.t) =
   let dev = match dev with Some d -> d | None -> Dev_proto.is_dev () in
   (* every paw keyed by the app secret resolves it now: a missing production secret fails the boot *)
@@ -924,6 +954,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
     | Some n -> max 1 n
     | None -> ( match Option.bind (Sys.getenv_opt Dev_proto.env_parallelism) int_of_string_opt with Some n -> max 1 n | None -> if dev then 1 else Domain.recommended_domain_count ())
   in
+  size_minor_heap ();   (* before the worker domains spawn: each takes the size it starts with *)
   let domain_mgr = Eio.Stdenv.domain_mgr env in
   let clock = Eio.Stdenv.clock env in
   let now () = Eio.Time.now clock in
@@ -1035,6 +1066,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
       in
       let serve_conn ~scheme flow addr = handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ~scheme ~allowed ~resolve flow addr in
       let handle flow addr =
+        size_minor_heap ();   (* once per worker domain; then one domain-local read *)
         Eio.Semaphore.acquire slots;
         no_delay flow;
         Fun.protect ~finally:(fun () -> Eio.Semaphore.release slots) (fun () ->
