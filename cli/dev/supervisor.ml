@@ -196,14 +196,15 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     match agent with
     | None -> ()
     | Some a ->
-      let kind, summary, trigger, ms, fields = Verdict.agent_event verdict in
+      let is_dir p = try Sys.is_directory (Filename.concat root p) with _ -> false in
+      (* the verdict names what the sessions wrote (dune names only a burst's first change — often just
+         the directory); read before attribution below consumes the pending writes *)
+      let written = match ownership with Some o -> Fennec_fastlane.Ownership.pending_files o | None -> [] in
+      let kind, summary, trigger, ms, fields = Verdict.agent_event (Verdict.with_written ~is_dir ~written verdict) in
       (* a cycle no edit stands behind (listing-only, nothing served, no tests) is tagged, so the
-         post-edit hook never mistakes it for an edit's verdict — see {!Verdict.is_churn} *)
-      let kind =
-        if Verdict.is_churn ~is_dir:(fun p -> try Sys.is_directory (Filename.concat root p) with _ -> false) verdict
-        then "churn"
-        else kind
-      in
+         post-edit hook never mistakes it for an edit's verdict — see {!Verdict.is_churn}; judged on
+         dune's own triggers *)
+      let kind = if Verdict.is_churn ~is_dir verdict then "churn" else kind in
       let trigger = match trigger with [] -> None | xs -> Some xs in
       (* only a real build verdict attributes (and consumes the writes since the last one): a churn
          cycle, a restart or a crash says nothing about whose edit broke what *)

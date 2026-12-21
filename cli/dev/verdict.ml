@@ -55,6 +55,23 @@ let trigger_label = function
   | [ x ] -> x
   | x :: xs -> Printf.sprintf "%s +%d" x (List.length xs)
 
+(* the path a dune trigger names ("web/x.ml changed, and 2 more changes" -> "web/x.ml") *)
+let trigger_path t = match String.index_opt t ' ' with Some i -> String.sub t 0 i | None -> t
+
+let name_triggers ~is_dir ~written trigger =
+  match written with
+  | [] -> trigger
+  | _ ->
+    let named = List.map (fun f -> f ^ " changed") written in
+    (* dune's own files the session did not write still count (a generated file, another editor) *)
+    let others = List.filter (fun t -> let p = trigger_path t in not (is_dir p) && not (List.mem p written)) trigger in
+    named @ others
+
+let with_written ~is_dir ~written = function
+  | Build_ok b -> Build_ok { b with trigger = name_triggers ~is_dir ~written b.trigger }
+  | Build_failed b -> Build_failed { b with trigger = name_triggers ~is_dir ~written b.trigger }
+  | v -> v
+
 let served_kind = function
   | Backend_restart -> "reload"
   | Full_reload -> "reload"
@@ -304,3 +321,10 @@ let%test "findings: each failing test of a failed run; a clean verdict has none"
   let ok tests = Build_ok { trigger = [ "x.ml changed" ]; served = Full_reload; build_ms = None; tests; affected = Affected.classify [] } in
   List.map (fun (f : Fennec_fastlane.Finding.t) -> f.key) (findings (ok tests)) = [ "test|lib|a"; "test|lib|b" ]
   && findings (ok Tests_not_changed) = []
+
+let%test "a verdict names the files the session wrote, not dune's directory event" =
+  let is_dir p = p = "." || p = "web" in
+  name_triggers ~is_dir ~written:[ "server.ml"; "web/admin/admin_routes.ml" ] [ ". changed, and 6 more changes" ]
+  = [ "server.ml changed"; "web/admin/admin_routes.ml changed" ]
+  && name_triggers ~is_dir ~written:[ "server.ml" ] [ "server.ml changed"; "web/gen.ml changed" ] = [ "server.ml changed"; "web/gen.ml changed" ]
+  && name_triggers ~is_dir ~written:[] [ ". changed" ] = [ ". changed" ]

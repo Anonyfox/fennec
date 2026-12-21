@@ -56,6 +56,12 @@ val agent_event : t -> string * string * string list * float option * (string * 
     agent hook injects (served change, affected surface, tests line with warm/cold, first diagnostic);
     the fields are the machine-readable twin ([tests], [test_via], [test_cold], …). *)
 
+val with_written : is_dir:(string -> bool) -> written:string list -> t -> t
+(** A build verdict's triggers named by the files a session WROTE since the last verdict ([written],
+    from its pre-edit marks): dune names only a burst's first change, often a directory (["." changed,
+    and 6 more changes]); the label then says nothing. Dune's own file triggers the session did not
+    write are kept, directories dropped. Unchanged when nothing was written. *)
+
 val is_churn : is_dir:(string -> bool) -> t -> bool
 (** A settle that answers NO edit: nothing served, no tests, and every trigger a DIRECTORY change
     (a file created or deleted somewhere — e.g. the fastlane's own sync cookie). The supervisor tags it
