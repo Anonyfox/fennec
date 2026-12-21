@@ -108,6 +108,31 @@ let a_min = expra "min"
     range. *)
 let a_max = expra "max"
 
+(** [facts : string list; [@min_items 1] [@max_items 3]] bounds how many items a list holds; the other
+    attributes on a list field ([@max_len 90], [@non_empty], …) check EACH item.
+    [[@min_items (1, "Enter at least one fact")]] with the app's own error message. *)
+let a_min_items = inta "min_items"
+
+(** [facts : string list; [@max_items 3]] — at most this many items (see {!a_min_items}). *)
+let a_max_items = inta "max_items"
+
+(** [tags : string list; [@unique_items]] — no item twice. *)
+let a_unique_items = flag "unique_items"
+
+(* the list-level wrapper chain (applied to the whole [Sift.list item], after the per-item chain) *)
+let list_validators ~loc (ld : label_declaration) : (expression -> expression) list =
+  let opt a f = match Attribute.get a ld with Some v -> [ f v ] | None -> [] in
+  let app f ?msg args c =
+    let open Ast_builder.Default in
+    let msg = match msg with Some m -> [ (Labelled "msg", estring ~loc m) ] | None -> [] in
+    pexp_apply ~loc f (msg @ List.map (fun a -> (Nolabel, a)) (args @ [ c ]))
+  in
+  let int n = Ast_builder.Default.eint ~loc n in
+  List.concat
+    [ opt a_min_items (fun (n, msg) c -> app [%expr Sift.min_items] ?msg [ int n ] c);
+      opt a_max_items (fun (n, msg) c -> app [%expr Sift.max_items] ?msg [ int n ] c);
+      opt a_unique_items (fun msg c -> app [%expr Sift.unique_items] ?msg [] c) ]
+
 (* unwrap list/option to the leaf scalar kind, for numeric-bound combinator choice *)
 let rec base_kind (ct : core_type) =
   match ct.ptyp_desc with
@@ -195,10 +220,17 @@ let field_spec ~loc (ld : label_declaration) : expression =
   in
   (* wrap the base codec with the field's validation attributes (innermost-first chain) *)
   let base = List.fold_left (fun acc wrap -> wrap acc) base (validators ~loc ld) in
+  let list_checks = if is_list then list_validators ~loc ld else [] in
+  if (not is_list) && (Attribute.get a_min_items ld <> None || Attribute.get a_max_items ld <> None || Attribute.get a_unique_items ld <> None) then
+    Location.raise_errorf ~loc:ld.pld_loc "fennec.collection: [@min_items]/[@max_items]/[@unique_items] bound a LIST field; %s is not one" fname;
   if (fname = "id" || fname = "_id") && not (is_list || is_option) then [%expr Sift.doc_id]
   else
     let w = Ast_builder.Default.estring ~loc wire in
-    if is_list then [%expr Sift.opt_list [%e w] [%e base]]
+    if is_list && list_checks <> [] then
+      (* bounded: the whole list is checked — an absent one is [] and must meet the bounds too *)
+      let whole = List.fold_left (fun acc wrap -> wrap acc) [%expr Sift.list [%e base]] list_checks in
+      [%expr Sift.dft [%e w] [%e whole] []]
+    else if is_list then [%expr Sift.opt_list [%e w] [%e base]]
     else if is_option then [%expr Sift.opt [%e w] [%e base]]
     else [%expr Sift.req [%e w] [%e base]]
 

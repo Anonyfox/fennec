@@ -88,6 +88,33 @@ let () =
     prerr_endline "deriving model: attribute messages FAILED";
     exit 1)
 
+(* a list field: [@min_items] / [@max_items] / [@unique_items] bound the list, the other attributes
+   check each item *)
+module Card = struct
+  type t = {
+    facts : string list; [@trim] [@max_len 5] [@min_items (1, "Enter at least one fact")] [@max_items 2]
+    tags : string list; [@unique_items]
+  }
+  [@@deriving model]
+end
+
+let () =
+  let errs json = match Sift.decode_json Card.codec json with Error es -> List.map (fun (e : Sift.error) -> (e.code, e.msg)) es | Ok _ -> [] in
+  let ok =
+    errs {|{"facts":["one"],"tags":["a","b"]}|} = []
+    && List.mem ("min_items", "Enter at least one fact") (errs {|{"facts":[],"tags":[]}|})
+    && List.mem ("min_items", "Enter at least one fact") (errs {|{"tags":[]}|}) (* absent = [] = too few *)
+    && List.map fst (errs {|{"facts":["a","b","c"],"tags":[]}|}) = [ "max_items" ]
+    && List.map fst (errs {|{"facts":["toolong"],"tags":[]}|}) = [ "max_len" ] (* per item *)
+    && List.map fst (errs {|{"facts":["a"],"tags":["x","x"]}|}) = [ "unique_items" ]
+    && (match Sift.validate Card.codec { Card.facts = [ " a " ]; tags = [] } with Ok () -> true | Error _ -> false)
+  in
+  if ok then print_endline "deriving model: list bounds OK"
+  else (
+    List.iter (fun (c, m) -> prerr_endline (c ^ ": " ^ m)) (errs {|{"tags":[]}|});
+    prerr_endline "deriving model: list bounds FAILED";
+    exit 1)
+
 (* the enum's everyday surface: its cases (named by the English plural), wire-name slugs both ways,
    human labels *)
 type category = Gear | Food [@@deriving model]

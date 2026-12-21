@@ -32,6 +32,7 @@ type t = {
   title : string; [@non_empty] [@max_len 200]     (* inline validators stack *)
   done_ : bool;                                    (* trailing _ stripped for the wire key → "done" *)
   tags : string list;                              (* list ⇒ tolerates absence (opt_list) *)
+  facts : string list; [@max_len 90] [@max_items 3] (* [@min/max/unique_items] bound the list, the rest each item *)
   note : string option;                            (* option ⇒ absent/null = None, None omits the key *)
 }
 [@@deriving collection ~name:"tasks"]
