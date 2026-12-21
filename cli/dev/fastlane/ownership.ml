@@ -49,7 +49,9 @@ let read_writes ~consume t =
 let uniq l = List.sort_uniq String.compare l
 
 let fresh_writes = read_writes ~consume:true
-let pending_files t = uniq (List.map snd (read_writes ~consume:false t))
+(* the files written since the last verdict — an anonymous write ([""]: a tool that named none) counts
+   for attribution, never as a file to show *)
+let pending_files t = uniq (List.filter (fun f -> f <> "") (List.map snd (read_writes ~consume:false t)))
 
 let attribute ?(reads = fun _ -> []) t (findings : Finding.t list) =
   let writes = fresh_writes t in

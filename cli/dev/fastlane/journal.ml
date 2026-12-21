@@ -223,25 +223,29 @@ let payload_int = payload_field (function `Int n -> Some n | `Intlit s -> int_of
 let payload_first_string = payload_field (function `List (`String s :: _) -> Some s | _ -> None)
 
 (* Codex supplies the complete apply_patch command, with paths relative to its
-   session cwd. Read only patch headers, never source text or shell arguments. *)
-let codex_patch_root ~cwd input =
+   session cwd: the files it writes, absolute. Read only patch headers, never source text or shell
+   arguments. [] for any other tool. *)
+let codex_patch_files ~cwd input =
   let open Yojson.Safe.Util in
   try
     let event = Yojson.Safe.from_string input in
-    if event |> member "tool_name" <> `String "apply_patch" then None
+    if event |> member "tool_name" <> `String "apply_patch" then []
     else
       let patch = event |> member "tool_input" |> member "command" |> to_string in
-      let roots = String.split_on_char '\n' patch |> List.filter_map (fun line ->
+      String.split_on_char '\n' patch |> List.filter_map (fun line ->
         ["*** Update File: "; "*** Add File: "; "*** Delete File: "; "*** Move to: "]
         |> List.find_map (fun prefix ->
           if not (String.starts_with ~prefix line) then None
           else
-            let path = String.sub line (String.length prefix) (String.length line - String.length prefix) in
-            let path = if Filename.is_relative path then Filename.concat cwd path else path in
-            Some (project_root_of ~start:(Filename.dirname path))))
-        |> List.sort_uniq String.compare in
-      match roots with [root] -> Some root | _ -> None
-  with Yojson.Json_error _ | Type_error _ -> None
+            let path = String.trim (String.sub line (String.length prefix) (String.length line - String.length prefix)) in
+            if path = "" then None else Some (if Filename.is_relative path then Filename.concat cwd path else path)))
+      |> List.sort_uniq String.compare
+  with Yojson.Json_error _ | Type_error _ -> []
+
+let codex_patch_root ~cwd input =
+  match List.sort_uniq String.compare (List.map (fun p -> project_root_of ~start:(Filename.dirname p)) (codex_patch_files ~cwd input)) with
+  | [ root ] -> Some root
+  | _ -> None
 
 (* Resolve the journal dir for a hook/mark invocation. Priority: an explicit [override] (--dir); else
    the EDITED FILE's project (its absolute [file_path] / [filePath] from the payload — robust to wherever
@@ -456,11 +460,15 @@ let session_key input =
   List.find_map (fun name -> payload_string input name) [ "session_id"; "sessionId"; "conversation_id"; "conversationId" ]
   |> Option.map sanitize
 
-(* the file an edit tool is about to write, when the payload names one (Codex's apply_patch names
-   none: the write still counts — its session wrote something in this window) *)
-let edited_file input =
-  Option.value ~default:""
-    (List.find_map (fun name -> payload_string input name) [ "file_path"; "filePath"; "path"; "target_file"; "absolute_path" ])
+(* the files an edit tool is about to write: the one the payload names, or every file a Codex
+   apply_patch names in its headers. None named, the write still counts — [""]: its session wrote
+   something in this window (attribution), but no file to show *)
+let edited_files input =
+  match List.find_map (fun name -> payload_string input name) [ "file_path"; "filePath"; "path"; "target_file"; "absolute_path" ] with
+  | Some f -> [ f ]
+  | None -> (
+    let cwd = Option.value (payload_string input "cwd") ~default:(Sys.getcwd ()) in
+    match codex_patch_files ~cwd input with [] -> [ "" ] | fs -> fs)
 
 let mark ~dir ~input =
   (* The pre-tool mark fires on EVERY edit in EVERY project (it's the always-on pre-hook). Where there
@@ -472,7 +480,9 @@ let mark ~dir ~input =
     (match marker_key input with None -> () | Some key -> write_file (marker_path ~dir key) (string_of_int id ^ "\n"));
     (match tool_kind input, session_key input with
      | `Edit, Some session ->
-       append_line (writes_path ~dir) (Printf.sprintf "{\"session\":%s,\"file\":%s}" (json_escape session) (json_escape (edited_file input)))
+       List.iter
+         (fun file -> append_line (writes_path ~dir) (Printf.sprintf "{\"session\":%s,\"file\":%s}" (json_escape session) (json_escape file)))
+         (edited_files input)
      | _ -> ());
     id
   end
@@ -1132,6 +1142,15 @@ let%test_unit "Codex patch paths resolve the nested app for both mark and verdic
       "tool_input", `Assoc ["command", `String patch]]) in
     Fennec_hunt_unit.check "uses the edited project's journal"
       (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))
+
+let%test_unit "a Codex apply_patch records every file its headers name, absolute against the payload cwd" =
+  let patch = "*** Begin Patch\n*** Update File: web/a.ml\n@@\n-x\n+y\n*** Add File: /abs/b.ml\n+z\n*** Update File: web/a.ml\n*** End Patch" in
+  let input = Yojson.Safe.to_string (`Assoc [
+    "session_id", `String "s1"; "tool_name", `String "apply_patch"; "cwd", `String "/proj";
+    "tool_input", `Assoc ["command", `String patch]]) in
+  Fennec_hunt_unit.check "both files, once each" (edited_files input = [ "/abs/b.ml"; "/proj/web/a.ml" ]);
+  Fennec_hunt_unit.check "a named file_path wins" (edited_files {|{"tool_name":"Edit","tool_input":{"file_path":"/p/x.ml"}}|} = [ "/p/x.ml" ]);
+  Fennec_hunt_unit.check "none named: an anonymous write" (edited_files {|{"tool_name":"Edit"}|} = [ "" ])
 
 let%test_unit "every live answer is logged; status summarizes count + p50/p90 per kind.outcome [budget 1500ms: waits out three hook timeouts]" =
   with_temp_agent (fun dir ->
