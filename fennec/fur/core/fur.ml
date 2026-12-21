@@ -401,12 +401,25 @@ let rec flatten l =
   in
   coalesce expanded
 
+(* escape [s] into [b]: the clean runs between special characters are copied whole, so text with
+   nothing to escape (most of a page) costs one blit *)
+let escape_into b s =
+  let n = String.length s in
+  let flush from i = if i > from then Buffer.add_substring b s from (i - from) in
+  let rec go from i =
+    if i = n then flush from i
+    else
+      match String.unsafe_get s i with
+      | '<' -> flush from i; Buffer.add_string b "&lt;"; go (i + 1) (i + 1)
+      | '>' -> flush from i; Buffer.add_string b "&gt;"; go (i + 1) (i + 1)
+      | '&' -> flush from i; Buffer.add_string b "&amp;"; go (i + 1) (i + 1)
+      | '"' -> flush from i; Buffer.add_string b "&quot;"; go (i + 1) (i + 1)
+      | _ -> go from (i + 1)
+  in
+  go 0 0
 let escape s =
-  let b = Buffer.create (String.length s) in
-  String.iter (function
-    | '<' -> Buffer.add_string b "&lt;" | '>' -> Buffer.add_string b "&gt;"
-    | '&' -> Buffer.add_string b "&amp;" | '"' -> Buffer.add_string b "&quot;"
-    | c -> Buffer.add_char b c) s;
+  let b = Buffer.create (String.length s + 16) in
+  escape_into b s;
   Buffer.contents b
 let is_void = function "input"|"br"|"img"|"hr"|"meta"|"link" -> true | _ -> false
 
@@ -422,24 +435,40 @@ let merge_style attrs extra =
       List.map (function Attr ("style", e) -> Attr ("style", s ^ ";" ^ e) | a -> a) attrs
     else Attr ("style", s) :: attrs
 
-let html_with (style : tag:string -> attrs:(string * string) list -> string option) v =
+(* ONE pass into ONE buffer. (It used to build every element as a string from its children's strings,
+   so each level of nesting copied its whole subtree again: allocation grew with page size times tree
+   depth, and a 90 KB page spent its tail latency in the GC.) [style = None] skips building the
+   per-element attribute list the hook would need. *)
+let html_into b (style : (tag:string -> attrs:(string * string) list -> string option) option) v =
   let rec go = function
-    | Text s -> escape s
-    | Raw s -> s
-    | Fragment l -> String.concat "" (List.map go l)
+    | Text s -> escape_into b s
+    | Raw s -> Buffer.add_string b s
+    | Fragment l -> List.iter go l
     | Comp c -> go ((c.setup ()) ())   (* SSR: run setup + render once, no reactivity *)
     | Elem { tag; attrs; children; _ } ->
-      let plain = List.filter_map (function Attr (k, v) -> Some (k, v) | Handler _ -> None) attrs in
-      let attrs = merge_style attrs (style ~tag ~attrs:plain) in
-      let a = List.filter_map (function
-        | Attr (k,v) -> Some (Printf.sprintf " %s=\"%s\"" k (escape v)) | Handler _ -> None) attrs
-        |> String.concat "" in
-      if is_void tag then Printf.sprintf "<%s%s/>" tag a
-      else Printf.sprintf "<%s%s>%s</%s>" tag a (String.concat "" (List.map go (flatten children))) tag
+      let attrs =
+        match style with
+        | None -> attrs
+        | Some style ->
+          let plain = List.filter_map (function Attr (k, v) -> Some (k, v) | Handler _ -> None) attrs in
+          merge_style attrs (style ~tag ~attrs:plain)
+      in
+      Buffer.add_char b '<'; Buffer.add_string b tag;
+      List.iter (function
+          | Attr (k, v) -> Buffer.add_char b ' '; Buffer.add_string b k; Buffer.add_string b "=\""; escape_into b v; Buffer.add_char b '"'
+          | Handler _ -> ()) attrs;
+      if is_void tag then Buffer.add_string b "/>"
+      else begin
+        Buffer.add_char b '>';
+        List.iter go (flatten children);
+        Buffer.add_string b "</"; Buffer.add_string b tag; Buffer.add_char b '>'
+      end
   in
   go v
 
-let to_html v = html_with (fun ~tag:_ ~attrs:_ -> None) v
+let html_with style v = let b = Buffer.create 4096 in html_into b (Some style) v; Buffer.contents b
+
+let to_html v = let b = Buffer.create 4096 in html_into b None v; Buffer.contents b
 let to_html_of make = to_html (make () ())   (* a component's setup () then render () → HTML, in one call *)
 let to_html_styled ~style v = html_with style v
 

@@ -19,3 +19,9 @@
  (name test_render_domains)
  (modules test_render_domains)
  (libraries fennec.fur))
+
+; the SSR driver renders a page with no data once, and once more per round of fetching
+(test
+ (name test_render_passes)
+ (modules test_render_passes)
+ (libraries fennec.fur fennec.fur.server))
