@@ -533,6 +533,14 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
 
   let on_build_failed _n triggers messages =
     pending_agent_success := None;
+    (* a library the watch still builds for a test was deleted (or renamed): dune can't build the
+       target the plan names, and every edit would fail the same way until a restart. That is not the
+       app's error: re-read the library graph and re-plan — the restarted watch's first build is the
+       edit's real verdict. *)
+    if !tests_wired && Dune_watch.find_sub messages "Don't know how to build" <> None
+       && (Dev_tests.refresh dev_tests; replan_watch ())
+    then Ui.notice ui Ui.Info "the library graph changed — re-planned the watch"
+    else begin
     Ui.failed ui ~raw:messages ~trigger:triggers ~serving:(serving ());
     emit_verdict
       (Verdict.Build_failed
@@ -541,6 +549,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
            raw = messages;
            last_good_serving = serving ();
            affected = classify triggers })
+    end
   in
 
   (* ═══════════ failure recovery: watcher exit, code crash, a held dev port ═══════════ *)

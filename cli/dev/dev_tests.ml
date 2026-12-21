@@ -349,6 +349,8 @@ let refresh_describe t =
     true
   | _ -> false
 
+let refresh t = if refresh_describe t then t.replan <- true
+
 let take_replan t =
   let r = t.replan in
   t.replan <- false;
@@ -569,19 +571,43 @@ let run_one_smart t (r : runner) : result =
       { lib = r.lib; passed = 0; failed = 1; ms = 0.; via = Cold why; dynlink_ms = 0.; run_ms = 0.;
         output = "the warm worker could not run this suite (" ^ why ^ ") and its native test runner failed to build" }
 
+(* a runner the plan has never seen — the inline tests of a library that joined the graph after boot
+   (boot primes every runner it found). It runs at once: the verdict of the edit that linked the
+   library already carries its tests. Its objects are built through the watch first (they are not in
+   the watch's plan yet); the watch is re-planned after the round. *)
+let run_newcomer t (r : runner) =
+  (match chain_for t r with
+   | Ok chain ->
+     let objs = List.filter Filename.is_relative (Test_chain.objects chain) in
+     if objs <> [] then begin
+       t.rpc_settles <- t.rpc_settles + 1;
+       t.replan <- true;
+       ignore (Sys.command ("dune rpc build " ^ String.concat " " (List.map Filename.quote objs) ^ " >/dev/null 2>&1"))
+     end
+   | Error _ -> ());
+  let res = run_one_smart t r in
+  Hashtbl.replace t.mtimes r.target (probe t r);
+  res
+
 let run_changed t =
-  let runners = ensure t in
+  let newcomers () = List.filter (fun (r : runner) -> not (Hashtbl.mem t.mtimes r.target)) (ensure t) in
+  let before = newcomers () in
   let changed = List.filter (fun (r : runner) ->
-    let cur = probe t r in
-    let seen = Hashtbl.mem t.mtimes r.target in
-    let prev = try Hashtbl.find t.mtimes r.target with Not_found -> 0.0 in
-    Hashtbl.replace t.mtimes r.target cur;
-    cur <> prev && seen (* skip an unprimed first observation; primed missing exes are allowed to appear *)
-  ) runners in
-  if changed = [] then None
+    not (List.memq r before)
+    && begin
+      let cur = probe t r in
+      let prev = try Hashtbl.find t.mtimes r.target with Not_found -> 0.0 in
+      Hashtbl.replace t.mtimes r.target cur;
+      cur <> prev
+    end
+  ) (ensure t) in
+  let t0 = Unix.gettimeofday () in
+  let results = List.map (run_one_smart t) changed in
+  (* the round may itself re-read the graph (a chain that failed to load, {!rewarm}): its newcomers too *)
+  let results = results @ List.map (run_newcomer t) before in
+  let results = results @ List.map (run_newcomer t) (newcomers ()) in
+  if results = [] then None
   else begin
-    let t0 = Unix.gettimeofday () in
-    let results = List.map (run_one_smart t) changed in
     let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
     let total_passed = List.fold_left (fun a r -> a + r.passed) 0 results in
     let total_failed = List.fold_left (fun a r -> a + r.failed) 0 results in

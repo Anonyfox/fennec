@@ -49,6 +49,10 @@ val invalidate_chains : t -> unit
     Best-effort: a failure just leaves cold-fallback. *)
 val prime_describe : t -> unit
 
+(** Re-read the library graph now (a build named a target that no longer exists); when it moved, the
+    chains and runners re-derive and {!take_replan} answers true. *)
+val refresh : t -> unit
+
 (** Whether a describe re-read since the last call changed what the warm path loads — the watch must
     then be re-planned ({!targets}) so later edits rebuild the new objects. Resets the flag. *)
 val take_replan : t -> bool
