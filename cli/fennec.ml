@@ -571,25 +571,27 @@ let dev_cmd =
   in
   let agent_arg =
     let doc =
-      "Emit a machine-readable agent event journal alongside the human application dev UI. Agents can then \
-       configure $(b,fennec agent hook --timeout 12) as a post-tool hook instead of parsing \
-       terminal output or running build/test probes after each application edit."
+      "Emit a machine-readable agent event journal alongside the human application dev UI, AND install \
+       the fastlane hook ($(b,fennec agent hook)) into every coding harness present on this machine \
+       (Claude Code, Codex, Cursor, Vibe — their user-level config). The hook is idle while no dev \
+       server runs; $(b,fennec agent detach) removes it. For a journal that touches no harness config, \
+       use $(b,--agent-dir) instead."
     in
     Arg.(value & flag & info [ "agent" ] ~doc)
   in
   let attach_arg =
     let doc =
-      "With $(b,--agent), try to attach the current coding harness dynamically by installing one \
-       guarded post-tool hook that runs $(b,fennec agent hook --timeout 12). This writes \
-       user-level harness config, never repo files. Intended for application development, not \
-       framework-internal monorepo work."
+      "The same as $(b,--agent) (kept as an explicit spelling): the journal plus the fastlane hook in \
+       every harness present. It writes user-level harness config, never repo files. Intended for \
+       application development, not framework-internal monorepo work."
     in
     Arg.(value & flag & info [ "attach" ] ~doc)
   in
   let agent_dir_arg =
     let doc =
-      "Directory for the agent event journal. Implies $(b,--agent). Default uses \
-       $(b,FENNEC_AGENT_DIR), then XDG state, scoped by project root."
+      "Write the agent event journal to DIR — and ONLY that: no harness config is touched (attach one \
+       harness yourself with $(b,fennec agent attach --harness NAME)). With $(b,--agent) instead, the \
+       journal lives in $(b,FENNEC_AGENT_DIR), else XDG state, scoped by project root."
     in
     Arg.(value & opt (some string) None & info [ "agent-dir" ] ~docv:"DIR" ~doc)
   in
@@ -736,8 +738,8 @@ let dev_cmd =
          restart and CSS hot-swap.";
       `S Manpage.s_examples;
       `Pre "  fennec dev                 # discover the server and run it";
-      `Pre "  fennec dev --agent         # same, plus an agent event journal";
-      `Pre "  fennec dev --agent --attach # app loop with current coding harness attached";
+      `Pre "  fennec dev --agent         # same, plus the agent journal + the hook in every harness here";
+      `Pre "  fennec dev --agent-dir DIR # the journal only, no harness config touched";
       `Pre "  fennec dev --console       # same, plus a REPL pinned to the bottom of the feed";
       `Pre "  fennec dev --dry-run       # show what would run";
       `Pre "  fennec dev --port 9000     # run an isolated instance on a different port block";
@@ -1399,7 +1401,7 @@ let main_cmd =
       `P
         "Run $(b,fennec) with no arguments for the generated project guide. Use $(b,fennec discover \
          \"task\") before editing to find the source-backed Fennec path, then $(b,fennec dev \
-         --agent --attach) when a coding agent should receive devserver feedback after edits.";
+         --agent) when a coding agent should receive devserver feedback after edits.";
       `P
         "$(b,fennec) is convenience and quality on top, never a replacement for dune: delete it \
          and the project is still a plain dune project — $(b,dune build) and $(b,dune exec) build \
