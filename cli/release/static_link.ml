@@ -59,5 +59,5 @@ let prepare ~root =
     end
 
 let%test "the workspace adds the static dir to the RELEASE link only" =
-  workspace_text ~lib_dir:"/ws/_build/release/.fennec-static"
-  = "(lang dune 3.0)\n(env (release (link_flags (:standard -ccopt -L/ws/_build/release/.fennec-static))))\n"
+  workspace_text ~lib_dir:"/ws/_build/release.noindex/.fennec-static"
+  = "(lang dune 3.0)\n(env (release (link_flags (:standard -ccopt -L/ws/_build/release.noindex/.fennec-static))))\n"

@@ -7,7 +7,7 @@
     through to the user. *)
 
 (** [run ?workspace ~root ~target ()] builds [target] (workspace-relative) from [root] in the release
-    profile, in the release build root [_build/release] regardless of any inherited [DUNE_BUILD_DIR]
+    profile, in the release build root [_build/release.noindex] regardless of any inherited [DUNE_BUILD_DIR]
     (a live [fennec dev] exports a fastdev one) — so it never flips the dev build dir, and the artifact
     lands where {!Target} expects it. [workspace] is an extra dune workspace file ({!Static_link}'s
     static-GMP link flags). [Error msg] if dune exits non-zero (dune has already printed why). *)

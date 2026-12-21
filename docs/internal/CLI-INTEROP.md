@@ -268,14 +268,15 @@ other `_build/` references in the CLI are process-identity matching in `Port`, t
 
 | Profile | Who runs it | Codegen | Tests | Assets | Build dir |
 | --- | --- | --- | --- | --- | --- |
-| **release** | prod / CI / `opam install` (`dune build --profile release`) | native `server.exe`, optimized | stripped (`FENNEC_DROP_TESTS`) | embedded | **`_build/release`** (isolated; `fennec release`) |
+| **release** | prod / CI / `opam install` (`dune build --profile release`) | native `server.exe`, optimized | stripped (`FENNEC_DROP_TESTS`) | embedded | **`_build/release.noindex`** (isolated; `fennec release`) |
 | **dev** (default) | `dune build`, `dune runtest`, **`fennec test`** | native | present | from disk (dev stub) | `_build/default` |
-| **fastdev** | **`fennec dev`** only (it exports `FENNEC_DEV_PROFILE`; `--debug` falls back to `dev`) | bytecode `server.bc`, no `-g`, jsoo separate + no source-map | present | from disk | **`_build/fastdev`** (isolated) |
+| **fastdev** | **`fennec dev`** only (it exports `FENNEC_DEV_PROFILE`; `--debug` falls back to `dev`) | bytecode `server.bc`, no `-g`, jsoo separate + no source-map | present | from disk | **`_build/fastdev.noindex`** (isolated) |
 
 - **No separate "test" profile.** Tests run under `dev` (native, `fennec test`) and `fastdev` (the dev
   loop's warm worker, bytecode); `release` strips them. The profile axis is "are tests/assets *in*?",
   not "is this a test run?".
-- **Why `fastdev` gets its own dir** (`_build/fastdev`, set via an *absolute* `DUNE_BUILD_DIR` — dune
+- **Why `fastdev` gets its own dir** (`_build/fastdev.noindex` — the suffix keeps Spotlight from
+  re-indexing every file each rebuild rewrites — set via an *absolute* `DUNE_BUILD_DIR` — dune
   rejects a relative build dir nested under `_build`): the dev loop's bytecode build and the native
   `dev` build would otherwise invalidate each other inside one `_build/default`, forcing a full rebuild
   on every switch between `fennec dev` and `dune build`/`fennec test`. This is cargo's
@@ -308,7 +309,7 @@ parallel worktrees / `--port` instances stay isolated. Three **disjoint** storag
 
 | area | location | reset by |
 | --- | --- | --- |
-| build artifacts | `_build/{default,fastdev}` | `fennec clean` (raw `dune clean` misses `_build/fastdev`) |
+| build artifacts | `_build/{default,fastdev.noindex,release.noindex}` | `fennec clean` (raw `dune clean` misses fennec's isolated roots) |
 | **dev** database | `.fennec/db/<port>` (embedded), or your `MONGO_URL` | `fennec clean --db` only |
 | **test/e2e** database | `:memory:` / a per-scenario temp dir, named `fennec_test_<port>` | the test run itself (each run is fresh) |
 

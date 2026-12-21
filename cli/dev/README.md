@@ -109,10 +109,16 @@ in, so the same logic isn't scattered across the dev loop, the warm worker, and 
 
 - **`dev` (default)** → the standard `_build/default`. `dune build`, `dune runtest`, **and `fennec
   test`** all use this. `Build_dir.profile ()` returns `"dev"` unless told otherwise.
-- **`fastdev`** → an isolated `_build/fastdev` (an *absolute* `DUNE_BUILD_DIR` — dune rejects a relative
-  build dir nested under `_build`). **Only `fennec dev`** opts in (it exports `FENNEC_DEV_PROFILE` via
+- **`fastdev`** → an isolated `_build/fastdev.noindex` (an *absolute* `DUNE_BUILD_DIR` — dune rejects a
+  relative build dir nested under `_build`). **Only `fennec dev`** opts in (it exports `FENNEC_DEV_PROFILE` via
   `Build_dir.dev_loop_profile`), so its byte build + warm worker never share — and never invalidate —
   the native `dev` build. Like cargo's `target/{debug,release}`.
+- **`.noindex`**: fennec's own build roots carry the one suffix Spotlight honours as "never index"
+  (a `.metadata_never_index` marker inside the dir is ignored — verified). Without it macOS re-indexed
+  every file each rebuild rewrote: ~10 CPU-s of `mdworker` per 7 edits of the site example, on the
+  same cores the build needs. A root an older fennec named `_build/fastdev` is renamed into place on
+  the next `fennec dev` (no orphaned copy; that first build is a full one — dune and cargo key on
+  absolute paths).
 
 This is what lets **`fennec test` run while `fennec dev` is running**: disjoint build dirs ⇒ disjoint
 dune locks. `fennec test`'s `dune shutdown` targets the default RPC and can't see the dev loop's

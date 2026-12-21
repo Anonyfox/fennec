@@ -1366,7 +1366,7 @@ let clean_cmd =
   let man =
     [ `S Manpage.s_description;
       `P
-        "Remove the build outputs PLUS the dev loop's isolated $(b,_build/fastdev) (which a bare \
+        "Remove the build outputs PLUS the dev loop's isolated $(b,_build/fastdev.noindex) and $(b,fennec release)'s $(b,_build/release.noindex) (which a bare \
          $(b,dune clean) misses). The dev database is left alone — it lives outside $(b,_build) on \
          purpose, so a clean never costs you your dev data.";
       `P

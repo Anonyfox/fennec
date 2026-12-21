@@ -14,9 +14,28 @@
    Layout (cargo-style, all gitignored under `_build/`):
      dev / default  ->  _build/default/…        (DUNE_BUILD_DIR unset: dune's own default; shared with
                                                   `dune build` so they never rebuild each other)
-     fastdev        ->  _build/fastdev/default/… (isolated; an ABSOLUTE DUNE_BUILD_DIR — dune rejects a
-                                                  RELATIVE build dir nested under `_build`)
-     release        ->  _build/release/default/… (`fennec release`; isolated the same way) *)
+     fastdev        ->  _build/fastdev.noindex/default/… (isolated; an ABSOLUTE DUNE_BUILD_DIR — dune
+                                                  rejects a RELATIVE build dir nested under `_build`)
+     release        ->  _build/release.noindex/default/… (`fennec release`; isolated the same way)
+
+   The isolated roots are named `<profile>.noindex`. Spotlight indexes every file a build writes —
+   measured ~0.65 CPU-seconds per dev-loop rebuild of the site example, re-reading megabytes of
+   bundles nobody will ever search — and a `.noindex` directory is the exclusion macOS honours (a
+   `.metadata_never_index` marker inside one is ignored; verified). The name is inert everywhere else.
+   `_build/default` stays dune's own, exactly what a bare `dune build` uses. *)
+
+(* an isolated build root fennec owns *)
+let isolated ~root name = Filename.concat (Filename.concat root "_build") (name ^ ".noindex")
+
+(* a root an older fennec left under the plain name is RENAMED into place the first time it is needed —
+   one syscall, never an orphaned copy of the old tree left behind on disk. It does NOT stay warm: dune
+   and cargo key their state on absolute paths, so the first build after the move is a full one (~3 min
+   on this monorepo, the Rust/Go buildkit included) — once. Called where a build into the root starts,
+   after any previous dev session was reaped. *)
+let adopt_legacy ~root name =
+  let target = isolated ~root name and legacy = Filename.concat (Filename.concat root "_build") name in
+  if (not (Sys.file_exists target)) && Sys.file_exists legacy && Sys.is_directory legacy then
+    try Sys.rename legacy target with Sys_error _ -> ()
 
 (* The active build profile, from FENNEC_DEV_PROFILE. Default is `dev` — the STANDARD `_build/default`
    that `dune build` / `dune runtest` / `fennec test` use. Only `fennec dev` opts into `fastdev` (it
@@ -42,10 +61,10 @@ let dev_loop_profile ~debug = if debug then "dev" else "fastdev"
 
 (* what to export as DUNE_BUILD_DIR, or [None] to leave dune on its standard `_build` (the [dev] case,
    so the dev loop SHARES artifacts with `dune build`). For any other profile, an ABSOLUTE
-   `<root>/_build/<profile>` — absolute because dune refuses a relative build dir under `_build`. *)
+   `<root>/_build/<profile>.noindex` — absolute because dune refuses a relative build dir under `_build`. *)
 let dune_build_dir ~root =
   let p = profile () in
-  if is_default_profile p then None else Some (Filename.concat (Filename.concat root "_build") p)
+  if is_default_profile p then None else Some (isolated ~root p)
 
 (* the build CONTEXT directory (where artifacts actually land), ALWAYS absolute — used to find runner
    exes, the worker .bc, and to prefix the worker's workspace-relative load chain. *)
@@ -53,7 +72,7 @@ let context_dir ~root =
   match dune_build_dir ~root with Some d -> Filename.concat d "default" | None -> Filename.concat (Filename.concat root "_build") "default"
 
 (* `fennec release` builds the native production artifact under `--profile release`, in its OWN build
-   root `_build/release` (cargo's target/release). A build dir is bound to one profile: sharing
+   root `_build/release.noindex` (cargo's target/release). A build dir is bound to one profile: sharing
    `_build/default` with `dev` made every release flip it, so the next `dune build` / `fennec test`
    re-ran every ppx and rebuilt the workspace (and the next release rebuilt it back). These are
    deliberately env-INDEPENDENT (they do NOT read FENNEC_DEV_PROFILE): a `fennec release` must locate its
@@ -61,7 +80,8 @@ let context_dir ~root =
    DUNE_BUILD_DIR. *)
 let release_profile = "release"
 
-let release_build_dir ~root = Filename.concat (Filename.concat root "_build") "release"
+let release_build_dir ~root = isolated ~root release_profile
+let prepare_release ~root = adopt_legacy ~root release_profile
 let release_context_dir ~root = Filename.concat (release_build_dir ~root) "default"
 
 (* the prefix to strip off a [dune describe] [source_dir] to recover the workspace-relative path.
@@ -72,7 +92,8 @@ let describe_prefix ~root =
 
 (* export DUNE_BUILD_DIR into THIS process's env so every dune child (watch, worker build, describe)
    builds into the per-profile root. A no-op for the [dev] profile (dune's default is already right). *)
-let export ~root = match dune_build_dir ~root with Some d -> Unix.putenv "DUNE_BUILD_DIR" d | None -> ()
+let export ~root =
+  match dune_build_dir ~root with Some d -> adopt_legacy ~root (profile ()); Unix.putenv "DUNE_BUILD_DIR" d | None -> ()
 
 (* re-point a path under the standard `_build/default/` at the active build context:
    `…/_build/default/x` -> `<context_dir>/x`. Left unchanged off the default build dir, or for a path
@@ -103,12 +124,12 @@ let retarget ~root path =
    (a source copy dune no longer refreshes). *)
 let dev_loop_build_command ~root targets =
   let p = dev_loop_profile ~debug:false in
-  let dir = if is_default_profile p then "" else "DUNE_BUILD_DIR=" ^ Filename.quote (Filename.concat (Filename.concat root "_build") p) ^ " " in
+  let dir = if is_default_profile p then "" else "DUNE_BUILD_DIR=" ^ Filename.quote (isolated ~root p) ^ " " in
   dir ^ "dune build --profile " ^ Filename.quote p ^ " " ^ String.concat " " (List.map Filename.quote targets)
 
 let%test "the dev loop's build command: its profile, its isolated dir" =
   dev_loop_build_command ~root:"/ws" [ "@examples/site/dev" ]
-  = "DUNE_BUILD_DIR='/ws/_build/fastdev' dune build --profile 'fastdev' '@examples/site/dev'"
+  = "DUNE_BUILD_DIR='/ws/_build/fastdev.noindex' dune build --profile 'fastdev' '@examples/site/dev'"
 
 (* ──── tests ──── *)
 
@@ -122,10 +143,10 @@ let with_profile p f =
 let%test "retarget: ABSOLUTE _build/default exe -> active context (the livereload fix)" =
   with_profile "fastdev" (fun () ->
       retarget ~root:"/ws" "/ws/_build/default/examples/site/server.bc"
-      = "/ws/_build/fastdev/default/examples/site/server.bc")
+      = "/ws/_build/fastdev.noindex/default/examples/site/server.bc")
 
 let%test "retarget: workspace-relative form still works" =
-  with_profile "fastdev" (fun () -> retarget ~root:"/ws" "_build/default/a/b.bc" = "/ws/_build/fastdev/default/a/b.bc")
+  with_profile "fastdev" (fun () -> retarget ~root:"/ws" "_build/default/a/b.bc" = "/ws/_build/fastdev.noindex/default/a/b.bc")
 
 let%test "retarget: a path outside _build/default is unchanged" =
   with_profile "fastdev" (fun () -> retarget ~root:"/ws" "/somewhere/else/x" = "/somewhere/else/x")
@@ -136,3 +157,17 @@ let%test "retarget: default profile is a no-op (shares _build/default)" =
 let%test "profile_flag names the ACTIVE profile (the dir's one profile), quoted" =
   with_profile "fastdev" (fun () -> profile_flag ()) = "--profile 'fastdev'"
   && with_profile "" (fun () -> profile_flag ()) = "--profile 'dev'"
+
+let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered" =
+  let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-bd-%d" (Unix.getpid ())) in
+  let mk d = try Sys.mkdir d 0o755 with Sys_error _ -> () in
+  mk root; mk (Filename.concat root "_build"); mk (Filename.concat root "_build/fastdev");
+  Out_channel.with_open_bin (Filename.concat root "_build/fastdev/marker") (fun oc -> output_string oc "warm");
+  adopt_legacy ~root "fastdev";
+  let moved = Sys.file_exists (Filename.concat root "_build/fastdev.noindex/marker") && not (Sys.file_exists (Filename.concat root "_build/fastdev")) in
+  (* a second legacy dir appearing later (an old binary ran again) never replaces the adopted root *)
+  mk (Filename.concat root "_build/fastdev");
+  adopt_legacy ~root "fastdev";
+  let kept = Sys.file_exists (Filename.concat root "_build/fastdev.noindex/marker") in
+  ignore (Sys.command ("rm -rf " ^ Filename.quote root));
+  moved && kept

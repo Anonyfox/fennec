@@ -26,7 +26,7 @@ let is_artifact ~tail t =
 
 (* `_build/<profile>/default/X` (the dev loop's ISOLATED build dir — see {!Build_dir}) -> `_build/
    default/X` (the form a plain `dune build` uses). The dev loop runs the server out of
-   `_build/fastdev/default/…`, but a leftover may be the de-isolated `_build/default/…` (a plain build,
+   `_build/fastdev.noindex/default/…`, but a leftover may be the de-isolated `_build/default/…` (a plain build,
    or the test harness's default-built exe) — both are the SAME logical server, so reclaim must
    recognise either. Unchanged for a tail that is already on the default dir. *)
 let deprofile tail =
@@ -41,12 +41,17 @@ let deprofile tail =
     | _ -> tail
 
 let is_ours ~exe ~cmd =
-  let t1 = build_tail exe in
-  let t2 = deprofile t1 in
-  (* match the holder against BOTH the dev loop's isolated tail and its de-isolated form, so a leftover
-     from either build dir is ours. [is_artifact]'s path-boundary check is preserved, so a fake
-     `…/myfake_build/…` still can't slip through. *)
-  let our t = is_artifact ~tail:t1 t || (t2 <> t1 && is_artifact ~tail:t2 t) in
+  let want = deprofile (build_tail exe) in
+  (* BOTH sides are de-isolated before matching, so a leftover from ANY build dir of the same logical
+     server is ours — the default dir, the isolated one, or one an older fennec named differently
+     (`_build/fastdev` before `_build/fastdev.noindex`). Only the `_build/…` tail is rewritten;
+     [is_artifact]'s path-boundary check still runs on the token, so a fake `…/myfake_build/…` can't
+     slip through. *)
+  let our t =
+    let tail = build_tail t in
+    let token = String.sub t 0 (String.length t - String.length tail) ^ deprofile tail in
+    is_artifact ~tail:want token
+  in
   match String.split_on_char ' ' (String.trim cmd) |> List.filter (fun s -> s <> "") with
   | [] -> false
   | argv0 :: rest ->
@@ -99,15 +104,19 @@ let%test "the bare path as argv[1] of a wrapper is NOT ours" =
 let%test "empty command is NOT ours" =
   not (is_ours ~exe:exe_ ~cmd:"")
 
-(* cross-build-dir: the dev loop runs the server from _build/fastdev/default/…, but a leftover (or the
-   test harness's exe) may be the plain _build/default/… form — both are the same logical server *)
-let fastdev_ = "/p/_build/fastdev/default/examples/site/server.bc"
+(* cross-build-dir: the dev loop runs the server from _build/fastdev.noindex/default/…, but a leftover
+   (or the test harness's exe) may be the plain _build/default/… form — both are the same logical server *)
+let fastdev_ = "/p/_build/fastdev.noindex/default/examples/site/server.bc"
 
 let%test "a fastdev leftover is ours to a fastdev dev (the real-operation case)" =
   is_ours ~exe:fastdev_ ~cmd:("/x/ocamlrun " ^ fastdev_)
 
 let%test "a DEFAULT leftover is ours to a FASTDEV dev (de-isolated form)" =
   is_ours ~exe:fastdev_ ~cmd:"/x/ocamlrun /p/_build/default/examples/site/server.bc"
+
+let%test "a leftover from an older fennec's build dir (_build/fastdev) is ours" =
+  is_ours ~exe:fastdev_ ~cmd:"/x/ocamlrun /p/_build/fastdev/default/examples/site/server.bc"
+  && is_ours ~exe:"/p/_build/fastdev/default/examples/site/server.bc" ~cmd:("/x/ocamlrun " ^ fastdev_)
 
 let%test "a fastdev near-miss (myfake_build) is still NOT ours" =
   not (is_ours ~exe:fastdev_ ~cmd:"/foo/myfake_build/fastdev/default/examples/site/server.bc")

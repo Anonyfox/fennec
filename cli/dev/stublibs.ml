@@ -33,7 +33,7 @@ let project_root () =
 
 let is_dll e = String.length e > 3 && String.sub e 0 3 = "dll" && Filename.check_suffix e ".so"
 
-(* dirs under the ACTIVE build context ({!Build_dir.context_dir}: [_build/fastdev/default] in the dev
+(* dirs under the ACTIVE build context ({!Build_dir.context_dir}: [_build/fastdev.noindex/default] in the dev
    loop, [_build/default] otherwise) that hold a [dll*.so]. A bytecode image must load the stubs built
    in its OWN profile. dune puts a library's stub dll beside its sources, never inside its dot-dirs
    ([.objs], [.ppx], [.js], …), so those are skipped — the walk drops from ~130 ms to ~18 ms here. *)

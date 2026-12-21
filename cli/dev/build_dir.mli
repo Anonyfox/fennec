@@ -2,9 +2,9 @@
     constructs [_build/…] build paths (the build-layout authority).
 
     The build ladder (see docs/internal/CLI-INTEROP.md § The build ladder for the full table):
-    - [release] — prod/CI/install: native, optimized, tests stripped → [_build/release/default].
+    - [release] — prod/CI/install: native, optimized, tests stripped → [_build/release.noindex/default].
     - [dev] (default) — [dune build] / [dune runtest] / [fennec test]: native, tests present → [_build/default].
-    - [fastdev] — [fennec dev] ONLY: bytecode, no -g, jsoo separate + no source-map → [_build/fastdev] (isolated).
+    - [fastdev] — [fennec dev] ONLY: bytecode, no -g, jsoo separate + no source-map → [_build/fastdev.noindex] (isolated).
     There is NO separate "test" profile: tests run under [dev]/[fastdev] and are stripped under [release].
 
     The dev loop ([fastdev], byte) and [dune build]/[fennec test] ([dev], native) used to share one
@@ -36,27 +36,35 @@ val profile_flag : unit -> string
 val dune_build_dir : root:string -> string option
 
 (** The absolute build CONTEXT directory (where artifacts land) for the active profile — e.g.
-    [<root>/_build/default] or [<root>/_build/fastdev/default]. *)
+    [<root>/_build/default] or [<root>/_build/fastdev.noindex/default]. *)
 val context_dir : root:string -> string
 
 (** The profile [fennec release] builds under: ["release"] (native, optimized, inline tests stripped). *)
 val release_profile : string
 
-(** The absolute build root of a [fennec release] build: [<root>/_build/release] (its own, like
+(** The absolute build root of a [fennec release] build: [<root>/_build/release.noindex] (its own, like
     cargo's [target/release]: sharing [_build/default] with [dev] flipped that dir's profile on every
     release, costing a full rebuild both ways). Deliberately env-INDEPENDENT (does {e not} read
     [FENNEC_DEV_PROFILE]) so it is right even inside a dev session carrying a fastdev [DUNE_BUILD_DIR]. *)
 val release_build_dir : root:string -> string
 
-(** The release build context: [<root>/_build/release/default] — where the artifact lands. *)
+(** The release build context: [<root>/_build/release.noindex/default] — where the artifact lands. *)
 val release_context_dir : root:string -> string
+
+(** Rename a release root an older fennec left as [_build/release] into place (nothing orphaned; the
+    next build is a full one, once — dune keys its state on absolute paths). Call before a release build. *)
+val prepare_release : root:string -> unit
 
 (** The prefix to strip off a [dune describe] [source_dir] to recover a workspace-relative path. Tracks
     {!dune_build_dir}: relative ["_build/default/"] on the default dir, absolute otherwise. *)
 val describe_prefix : root:string -> string
 
 (** Export [DUNE_BUILD_DIR] into this process's environment so every dune child (watch, worker build,
-    describe) targets the per-profile root. A no-op on the default ([dev]) profile. *)
+    describe) targets the per-profile root — first renaming an older fennec's plain-named root
+    ([_build/fastdev]) into place. A no-op on the default ([dev]) profile.
+
+    Isolated roots are named [<profile>.noindex]: the one directory exclusion Spotlight honours, so
+    the dev loop's per-edit rewrites are not re-indexed (~0.65 CPU-s per rebuild, measured). *)
 val export : root:string -> unit
 
 (** Re-point a [_build/…]-relative path (the server exe a user passed, or discover found) at the active

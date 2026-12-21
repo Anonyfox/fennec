@@ -42,8 +42,8 @@ Target.resolve  →  Build.run  →  gate (Lean + Verify)  →  Stage.run  →  
 | Module | Role |
 |---|---|
 | `Lean` | the prod-lean scan — pure Stdlib, scans a binary for forbidden dev/test module needles. |
-| `Target` | resolve the deployable via `Fennec_dev.Discover` (the one `Fennec.serve`), pointed at the native `.exe` + its `assets.ml`/`webroot` under `_build/release/default`. |
-| `Build` | the one-shot `dune build --profile release <target>` (dune's output streams through; in its own root `_build/release`). |
+| `Target` | resolve the deployable via `Fennec_dev.Discover` (the one `Fennec.serve`), pointed at the native `.exe` + its `assets.ml`/`webroot` under `_build/release.noindex/default`. |
+| `Build` | the one-shot `dune build --profile release <target>` (dune's output streams through; in its own root `_build/release.noindex`). |
 | `Static_link` | vendor `libgmp.a` + a dune workspace adding `-ccopt -L<dir>` to the release link, so the binary needs no GMP shared library. |
 | `Portable` | the gate's deployability check: the binary's non-system dylibs/.so (otool -L / ldd), warned about. |
 | `Verify` | classify the build's `assets.ml`: `Embedded n` / `Stub` / `No_webroot`. |
@@ -56,7 +56,7 @@ Target.resolve  →  Build.run  →  gate (Lean + Verify)  →  Stage.run  →  
 ## Wiring
 
 - The CLI `release` subcommand (`cli/fennec.ml`) is a one-line call into `Release.run`.
-- The build has its own root, `_build/release` (cargo's `target/release`): a build dir is bound to one
+- The build has its own root, `_build/release.noindex` (cargo's `target/release`): a build dir is bound to one
   profile, so sharing `_build/default` with `dev` cost a full rebuild after every release — see
   `Fennec_dev.Build_dir.release_build_dir`.
 - The artifact is a **single self-contained binary**: for a web app the JS/CSS/static web root is

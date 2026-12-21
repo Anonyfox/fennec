@@ -1,7 +1,7 @@
 (** Occasional-use lifecycle helpers behind [fennec clean].
 
     [clean ~root ~db ~force ()] removes build artifacts: [dune clean] (which wipes [_build/default])
-    plus the dev loop's isolated [_build/fastdev] (which [dune clean] alone misses). With [~db:true] it
+    plus fennec's isolated [_build/fastdev.noindex] / [_build/release.noindex] (which [dune clean] alone misses). With [~db:true] it
     ALSO resets the dev database:
     - embedded default (no [MONGO_URL]) → deletes [.fennec/db] (every per-port dev DB);
     - explicit [burrow://] → deletes that engine's directory;
