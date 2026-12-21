@@ -89,15 +89,16 @@ let%test "quiet returns once the last in-flight request leaves, and never waits 
   (* still one in flight: quiet gave up at the grace, not before and not much after *)
   !returned_after_leave && in_flight t = 1 && bounded >= 0.025 && bounded < 1.0
 
-let%test "a fresh connection holds quiet until its first request is read, but a silent one only for the first-request grace [budget 300ms: a 10 ms first request, a 50 ms silent preconnect]" =
+let%test "a fresh connection holds quiet until its first request is read, but a silent one only for the first-request grace [budget 300ms: a 10 ms answer, a 50 ms silent preconnect]" =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   let t = create () in
-  (* accepted; its request is read 10 ms later and answered 10 ms after that *)
+  (* accepted; quiet starts before its request is read (a yield, not a sleep: a loaded machine's timer
+     slack must not outrun the first-request grace), then it is answered 10 ms later *)
   arrive t;
   let answered = ref false and waited_for_it = ref false in
   Eio.Fiber.both
-    (fun () -> Eio.Time.sleep clock 0.01; enter t; depart t; Eio.Time.sleep clock 0.01; answered := true; leave t)
+    (fun () -> Eio.Fiber.yield (); enter t; depart t; Eio.Time.sleep clock 0.01; answered := true; leave t)
     (fun () -> quiet t ~clock ~grace:5.0; waited_for_it := !answered);
   (* a preconnect that never sends: quiet gives up on it at the first-request grace, not the grace *)
   arrive t;
