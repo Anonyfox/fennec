@@ -52,11 +52,12 @@ let check what cond =
 let raises f = match f () with _ -> None | exception e -> Some e
 let missing f = raises f = Some Fur.Missing
 let forbidden f = match raises f with Some (Fur.Forbidden _) -> true | _ -> false
-let invalid f = match raises f with Some (Fur.Invalid _) -> true | _ -> false
+let invalid f = match raises f with Some (Fur.Invalid _ | Sift.Invalid _) -> true | _ -> false
 
 let refusal f =
   match raises f with
   | Some (Fur.Forbidden reason | Fur.Invalid { reason; _ }) -> Some reason
+  | Some (Sift.Invalid errors) -> Some (Sift.errors_to_string errors)
   | _ -> None
 
 let call ?user m args =

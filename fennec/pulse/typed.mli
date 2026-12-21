@@ -11,7 +11,8 @@
        T.update tasks ~where:Filter.[ eq Task.Fields.id id ] Update.[ set Task.Fields.done_ true ] ]} *)
 
 module Make (R : Reactive.REACTIVE) : sig
-  (** Raised by a write whose value fails the shape's checks — the collected violations. *)
+  (** Raised by a write whose value fails the shape's checks — the collected violations. It IS
+      {!Sift.Invalid} (one exception for every instance), so a form, a route and a method answer it. *)
   exception Invalid of Sift.error list
 
   (** A typed handle: the pure declaration bound to this instance's collection. *)

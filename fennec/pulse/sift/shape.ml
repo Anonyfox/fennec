@@ -24,6 +24,10 @@ let error_to_string e =
   match e.path with [] -> e.msg | p -> String.concat "." p ^ ": " ^ e.msg
 
 let errors_to_string errs = String.concat "; " (List.map error_to_string errs)
+
+(* a value refused by its shape's checks, every violation collected — one exception for every layer
+   (a collection write, a codec check), so a form, a route and a method answer it alike *)
+exception Invalid of error list
 let at name e = { e with path = name :: e.path }
 let fail ?code ?params msg = Error [ mkerr ?code ?params msg ]
 

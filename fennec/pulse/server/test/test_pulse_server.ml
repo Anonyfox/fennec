@@ -77,11 +77,14 @@ let%test "a method error reaches the client with its code, not a generic 500" =
 let%test "a refusal raised in a method reaches the client as its code with the reason" =
   R.methods
     [ ("rt_invalid", fun _ _ -> raise (Fur.Invalid { field = Some "name"; reason = "Give it a name" }));
-      ("rt_forbidden", fun _ _ -> raise (Fur.Forbidden "Not yours")) ];
+      ("rt_forbidden", fun _ _ -> raise (Fur.Forbidden "Not yours"));
+      (* a collection write the model refused *)
+      ("rt_model", fun _ _ -> raise (Sift.Invalid [ Sift.err [ "title" ] "is required" ])) ];
   let ch, out = fake_channel () in
   D.serve ~session_id:"S-refusals" ch;
   ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "rt_invalid"; params = []; id = "m-inv"; random_seed = None }));
   ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "rt_forbidden"; params = []; id = "m-forb"; random_seed = None }));
+  ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "rt_model"; params = []; id = "m-model"; random_seed = None }));
   let answered id code reason =
     List.exists
       (function
@@ -90,6 +93,7 @@ let%test "a refusal raised in a method reaches the client as its code with the r
       (emitted out)
   in
   answered "m-inv" "422" "Give it a name" && answered "m-forb" "403" "Not yours"
+  && answered "m-model" "422" "title: is required"
 
 let%test "write fence: a method's data delta reaches the channel BEFORE its updated (the sim-reveal order)" =
   let feed = C.create ~name:"feed_fence" (Minimongo.create ()) in

@@ -42,6 +42,11 @@ val translate : (error -> string) -> error -> error
 val error_to_string : error -> string
 val errors_to_string : error list -> string
 
+(** A value refused by its shape's checks, with every violation — what a typed collection write raises.
+    ONE exception across layers: a form handler's submit re-renders the form with each error on its
+    field, a route answers 422, a method a ["422"] error. *)
+exception Invalid of error list
+
 (** {1 The codec value} *)
 
 (** The type representation — abstract here; reflect with {!view}. *)

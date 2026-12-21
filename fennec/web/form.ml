@@ -269,6 +269,7 @@ let submitting (f : unit -> outcome) : outcome =
   match f () with
   | o -> o
   | exception Fur.Invalid { field; reason } -> Again [ Sift.err (Option.to_list field) reason ]
+  | exception Sift.Invalid errors -> Again errors
   | exception Fur.Forbidden reason -> Again [ Sift.err [] reason ]
 
 let%test "a refused submit is the form again, the reason on its field or above the form" =
@@ -280,6 +281,10 @@ let%test "a refused submit is the form again, the reason on its field or above t
      | _ -> false)
   && (match submitting (fun () -> Page (Fur.text "done")) with Page _ -> true | _ -> false)
   && (try ignore (submitting (fun () -> raise Fur.Missing)); false with Fur.Missing -> true)
+  (* a collection write the model refuses: each violation back on its field *)
+  && (match submitting (fun () -> raise (Sift.Invalid [ Sift.err [ "title" ] "is required"; Sift.err [ "status" ] "must be one of …" ])) with
+     | Again [ a; b ] -> a.Sift.path = [ "title" ] && b.Sift.path = [ "status" ]
+     | _ -> false)
 let redirect ?flash ?alert (url : string) : outcome = Redirect { url; flash; alert }
 let page (v : Fur.vnode) : outcome = Page v
 

@@ -322,6 +322,7 @@ let answer_refusals (fallback : request_error -> Paw.Http.response) : request_er
   | Handler_exception (Fur.Missing, req) -> fallback (No_route req)
   | Handler_exception (Fur.Forbidden why, _) -> Paw.Http.text ~status:403 why
   | Handler_exception (Fur.Invalid { reason; _ }, _) -> Paw.Http.text ~status:422 reason
+  | Handler_exception (Sift.Invalid errors, _) -> Paw.Http.text ~status:422 (Sift.errors_to_string errors)
   | e -> fallback e
 
 let%test "a refusal raised by a route is its status, the rest is the app's" =
@@ -330,6 +331,7 @@ let%test "a refusal raised by a route is its status, the rest is the app's" =
   let branded = function No_route _ -> Paw.Http.html ~status:404 "<h1>Lost</h1>" | e -> Paw.Server.default_on_error e in
   answer Fur.Missing = 404 && answer (Fur.Forbidden "no") = 403
   && answer (Fur.Invalid { field = None; reason = "no" }) = 422 && answer Exit = 500
+  && answer (Sift.Invalid [ Sift.err [ "title" ] "is required" ]) = 422
   && (answer_refusals branded (Handler_exception (Fur.Missing, req))).Paw.Http.body = "<h1>Lost</h1>"
 
 let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start

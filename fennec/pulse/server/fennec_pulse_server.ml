@@ -103,6 +103,7 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
       | Pulse.Forbidden reason -> raise (Session.Method_error { code = "403"; reason })
       | Pulse.Missing -> raise (Session.Method_error { code = "404"; reason = "Not found" })
       | Pulse.Invalid { reason; _ } -> raise (Session.Method_error { code = "422"; reason })
+      | Sift.Invalid errors -> raise (Session.Method_error { code = "422"; reason = Sift.errors_to_string errors })
     in
     match ctx.Session.random_seed with
     | Some (Bson.String seed) when seed <> "" -> with_seed seed run

@@ -39,10 +39,12 @@ val missing : (unit -> 'a) -> bool
 (** [forbidden f] — [f ()] refused with [Fur.Forbidden]. *)
 val forbidden : (unit -> 'a) -> bool
 
-(** [invalid f] — [f ()] refused its input with [Fur.Invalid] ([Fennec.invalid]). *)
+(** [invalid f] — [f ()] refused its input: [Fur.Invalid] ([Fennec.invalid]), or a collection write
+    the model refused ([Sift.Invalid]). *)
 val invalid : (unit -> 'a) -> bool
 
-(** [refusal f] — the reason [f ()] was refused with, [Fur.Forbidden] or [Fur.Invalid]:
+(** [refusal f] — the reason [f ()] was refused with, [Fur.Forbidden], [Fur.Invalid] or [Sift.Invalid]
+    (its violations joined):
     [refusal (fun () -> Packs.found sable "  ") = Some "Give the pack a name"]. *)
 val refusal : (unit -> 'a) -> string option
 

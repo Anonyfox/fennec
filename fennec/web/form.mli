@@ -149,8 +149,9 @@ val again : (string * string) list -> outcome
 (**/**)
 
 (* the generated [post]'s seam, never called by hand: run a [submit], a workflow's refusal becoming
-   [Again] — [Fur.Invalid] with the reason beside its field (or listed above), [Fur.Forbidden] listed
-   above — so a handler never catches a refusal itself; [Fur.Missing] still answers 404 *)
+   [Again] — [Fur.Invalid] with the reason beside its field (or listed above), a collection write the
+   model refused ([Sift.Invalid]) with each violation beside its field, [Fur.Forbidden] listed above —
+   so a handler never catches a refusal itself; [Fur.Missing] still answers 404 *)
 val submitting : (unit -> outcome) -> outcome
 
 (**/**)

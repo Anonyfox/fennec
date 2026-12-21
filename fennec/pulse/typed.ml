@@ -13,7 +13,7 @@
      collections plug into [publish] unchanged. *)
 
 module Make (R : Reactive.REACTIVE) = struct
-  exception Invalid of Sift.error list
+  exception Invalid = Sift.Invalid
 
   type 'a t = { def : 'a Def.t; coll : R.Collection.t }
 
