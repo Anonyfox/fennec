@@ -111,3 +111,70 @@ let set_interval secs (f : unit -> unit) =
       [| Js.Unsafe.inject (Js.wrap_callback f); Js.Unsafe.inject (secs *. 1000.) |]
   in
   fun () -> ignore (Js.Unsafe.fun_call (Js.Unsafe.get g (Js.string "clearInterval")) [| Js.Unsafe.inject id |])
+
+let set_timeout secs (f : unit -> unit) =
+  let id = Dom_html.window##setTimeout (Js.wrap_callback f) (Js.number_of_float (secs *. 1000.)) in
+  fun () -> Dom_html.window##clearTimeout id
+
+(* scroll + resize, coalesced to one call per animation frame (a scroll fires far more often than
+   the screen repaints); also once on the first frame, so a reader of the geometry starts right *)
+let on_frame_scroll (f : unit -> unit) =
+  let pending = ref None in
+  let request () =
+    if !pending = None then
+      pending := Some (Dom_html.window##requestAnimationFrame (Js.wrap_callback (fun _ -> pending := None; f ())))
+  in
+  let listen ev = Dom_html.addEventListener Dom_html.window ev (Dom_html.handler (fun _ -> request (); Js._true)) Js._false in
+  let ids = [ listen Dom_html.Event.scroll; listen Dom_html.Event.resize ] in
+  request ();
+  fun () ->
+    List.iter Dom_html.removeEventListener ids;
+    Option.iter (fun id -> Dom_html.window##cancelAnimationFrame id) !pending;
+    pending := None
+
+let rect sel =
+  Js.Opt.case (Dom_html.document##querySelector (Js.string sel)) (fun () -> None) (fun el ->
+      let r = el##getBoundingClientRect in
+      let n v = Js.float_of_number v in
+      Some (n r##.left, n r##.top, n r##.right -. n r##.left, n r##.bottom -. n r##.top))
+
+let viewport () = (float Dom_html.window##.innerWidth, float Dom_html.window##.innerHeight)
+
+let clipboard_write text (k : bool -> unit) =
+  let value = Js.string text in
+  (* the pre-Clipboard-API path: select an off-screen textarea and execCommand "copy"; focus returns
+     to where it was *)
+  let fallback () =
+    let doc = Dom_html.document in
+    let field = Dom_html.createTextarea doc and previous = doc##.activeElement in
+    field##.value := value;
+    field##.style##.position := Js.string "fixed";
+    field##.style##.opacity := Js.string "0";
+    Dom.appendChild doc##.body field;
+    field##select;
+    let ok = try Js.to_bool (Js.Unsafe.meth_call doc "execCommand" [| Js.Unsafe.inject (Js.string "copy") |]) with _ -> false in
+    Dom.removeChild doc##.body field;
+    Js.Opt.iter previous (fun el -> el##focus);
+    k ok
+  in
+  let clipboard = Js.Unsafe.get Dom_html.window##.navigator (Js.string "clipboard") in
+  if Js.Optdef.test clipboard then
+    let p = Js.Unsafe.meth_call clipboard "writeText" [| Js.Unsafe.inject value |] in
+    ignore
+      (Js.Unsafe.meth_call p "then"
+         [| Js.Unsafe.inject (Js.wrap_callback (fun _ -> k true)); Js.Unsafe.inject (Js.wrap_callback (fun _ -> fallback ())) |])
+  else fallback ()
+
+let save_image sel filename =
+  Js.Opt.iter (Dom_html.document##querySelector (Js.string sel)) (fun el ->
+      Js.Opt.iter (Dom_html.CoerceTo.img el) (fun img ->
+          if Js.to_bool img##.complete && img##.naturalWidth > 0 then begin
+            let canvas = Dom_html.createCanvas Dom_html.document in
+            canvas##.width := img##.naturalWidth;
+            canvas##.height := img##.naturalHeight;
+            (canvas##getContext Dom_html._2d_)##drawImage img (Js.number_of_float 0.) (Js.number_of_float 0.);
+            let a = Dom_html.createA Dom_html.document in
+            a##setAttribute (Js.string "download") (Js.string filename);
+            a##.href := canvas##toDataURL;
+            a##click
+          end))

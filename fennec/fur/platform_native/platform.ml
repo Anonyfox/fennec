@@ -66,3 +66,9 @@ let slot_set key o = Hashtbl.replace (_data_current ()).locals key o
 let now () = Unix.gettimeofday ()
 
 let set_interval (_ : float) (_ : unit -> unit) () = ()
+let set_timeout (_ : float) (_ : unit -> unit) () = ()
+let on_frame_scroll (_ : unit -> unit) () = ()
+let rect (_ : string) = None
+let viewport () = (0., 0.)
+let clipboard_write (_ : string) (_ : bool -> unit) = ()
+let save_image (_ : string) (_ : string) = ()

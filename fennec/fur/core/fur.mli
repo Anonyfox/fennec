@@ -215,6 +215,19 @@ val on_cleanup : (unit -> unit) -> unit
     component's setup. Browser-only: SSR never ticks. A heartbeat, a clock, a poll of something that can't push. *)
 val every : float -> (unit -> unit) -> unit
 
+(** [after secs f] — run [f] once, [secs] seconds from now (Meteor's [Meteor.setTimeout]). Fire and
+    forget, in setup or an event handler: a "Copied!" that fades is
+    [after 1.5 (fun () -> copied := false)]; one firing after its component unmounted just writes a
+    signal nobody reads. Never fires on the server. *)
+val after : float -> (unit -> unit) -> unit
+
+(** [on_scroll f] — run [f] whenever the window scrolls or resizes, at most once per animation frame,
+    and once on the first frame — for as long as the enclosing component is mounted. Call it in setup;
+    read the geometry with {!Browser.rect} / {!Browser.viewport}: a reading-progress bar is
+    [on_scroll (fun () -> Option.iter (fun r -> progress := …r.top…) (Browser.rect "#essay"))].
+    Browser-only. *)
+val on_scroll : (unit -> unit) -> unit
+
 (** [on_key f] — page-wide keyboard shortcuts: [f key] for each key pressed anywhere on the page for as
     long as the enclosing component is mounted ([key] spelled as {!key} spells it: ["/"], ["j"],
     ["Escape"], ["ArrowDown"]). Call it in a component's setup. A key typed into a field (an input, a
@@ -289,6 +302,27 @@ module Browser : sig
   (** [scroll_to selector top] sets the [scrollTop] of the first element matching [selector] — jump a
       feed back to its newest entry, say. No-op in SSR or when nothing matches. *)
   val scroll_to : string -> float -> unit
+
+  (** An element's box, viewport-relative ([getBoundingClientRect]): [top < 0] once it starts
+      scrolling past the top edge. *)
+  type rect = { left : float; top : float; width : float; height : float }
+
+  (** [rect selector] — the box of the first element matching [selector]; [None] in SSR or when
+      nothing matches. *)
+  val rect : string -> rect option
+
+  (** The window's inner [(width, height)]; [(0., 0.)] in SSR. *)
+  val viewport : unit -> float * float
+
+  (** [copy text k] — put [text] on the clipboard (with the [execCommand] fallback for browsers or
+      contexts without the Clipboard API), then [k ok]: [copy quote (fun ok -> copied := ok)]. No-op
+      in SSR. *)
+  val copy : string -> (bool -> unit) -> unit
+
+  (** [save_image selector filename] — download the first [<img>] matching [selector] as a PNG
+      ([filename]), drawn through a canvas (same-origin or CORS-enabled images). No-op in SSR or
+      before the image has loaded. *)
+  val save_image : string -> string -> unit
 end
 
 (** {1 Virtual DOM} *)

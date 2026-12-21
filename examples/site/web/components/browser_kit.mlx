@@ -1,0 +1,39 @@
+(* The browser capabilities a component reaches without a line of js_of_ocaml: an image's onLoad (kept
+   when the image finished loading before hydration — this one is an inline SVG, so it always has),
+   geometry on scroll/resize (Fur.on_scroll + Browser.rect / Browser.viewport), the clipboard
+   (Browser.copy) and a one-shot timer (Fur.after). Every one is inert in SSR. *)
+[%%style {scss|
+.browser-kit { margin: 1rem 0; display: flex; gap: .75rem; align-items: center; flex-wrap: wrap }
+.kit-img { width: 1rem; height: 1rem }
+|scss}]
+
+let pixel = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/%3E"
+
+let make () =
+  let loaded = signal false in
+  let measured = signal false in
+  let copied = signal "" in
+  let faded = signal false in
+  let () =
+    on_scroll (fun () ->
+        match Browser.rect ".browser-kit" with
+        | Some r when r.Browser.height > 0. && snd (Browser.viewport ()) > 0. -> measured := true
+        | _ -> ())
+  in
+  let copy () =
+    Browser.copy "fennec" (fun ok -> copied := (if ok then "copied" else "copy refused"));
+    after 0.05 (fun () -> faded := true)
+  in
+  <div className="browser-kit">
+    <img className="kit-img" alt="" src=pixel onLoad=(loaded := true) />
+    <span className="kit-loaded">{if !loaded then "image loaded" else "image pending"}</span>
+    <span className="kit-measured">{if !measured then "measured" else "not measured"}</span>
+    <button className="kit-copy" onClick=(copy ())>copy</button>
+    <span className="kit-copied">{!copied}</span>
+    <span className="kit-after">{if !faded then "timer fired" else ""}</span>
+  </div>
+
+let%test "browser kit: SSR renders the pre-hydration states (no browser effect runs on the server)" =
+  let html = Fur.to_html (make () ()) in
+  let has = Fennec_hunt_unit.contains html in
+  has "image pending" && has "not measured" && has "onLoad" = false && has {|src="data:image/svg+xml|}

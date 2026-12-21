@@ -137,6 +137,8 @@ let current_cleanups : (unit -> unit) list ref ref = ref (ref [])
 let on_cleanup f = let r = !current_cleanups in r := f :: !r
 
 let every secs f = on_cleanup (Platform.set_interval secs f)
+let after secs f = let (_cancel : unit -> unit) = Platform.set_timeout secs f in ()
+let on_scroll f = on_cleanup (Platform.on_frame_scroll f)
 
 (* a shortcut is a bare key pressed outside a field; Escape always counts, so a field can be left *)
 let on_key f =
@@ -239,6 +241,11 @@ module Browser = struct
   let local_get = Platform.local_get
   let local_set = Platform.local_set
   let local_remove = Platform.local_remove
+  type rect = { left : float; top : float; width : float; height : float }
+  let rect sel = Option.map (fun (left, top, width, height) -> { left; top; width; height }) (Platform.rect sel)
+  let viewport = Platform.viewport
+  let copy = Platform.clipboard_write
+  let save_image = Platform.save_image
 end
 
 type attr = Attr of string * string | Handler of string * (unit -> unit)

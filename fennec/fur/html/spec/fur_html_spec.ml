@@ -73,7 +73,7 @@ let elements = [
   { tag = "area"; void = true; own = [ { label = "href"; name = "href"; kind = Str }; { label = "alt"; name = "alt"; kind = Str }; { label = "shape"; name = "shape"; kind = Str }; { label = "coords"; name = "coords"; kind = Str } ] };
   { tag = "article"; void = false; own = [  ] };
   { tag = "aside"; void = false; own = [  ] };
-  { tag = "audio"; void = false; own = [ { label = "src"; name = "src"; kind = Str }; { label = "controls"; name = "controls"; kind = Bool }; { label = "autoplay"; name = "autoplay"; kind = Bool }; { label = "loop"; name = "loop"; kind = Bool }; { label = "muted"; name = "muted"; kind = Bool }; { label = "preload"; name = "preload"; kind = Str } ] };
+  { tag = "audio"; void = false; own = [ { label = "src"; name = "src"; kind = Str }; { label = "controls"; name = "controls"; kind = Bool }; { label = "autoplay"; name = "autoplay"; kind = Bool }; { label = "loop"; name = "loop"; kind = Bool }; { label = "muted"; name = "muted"; kind = Bool }; { label = "preload"; name = "preload"; kind = Str }; { label = "onLoadedmetadata"; name = "loadedmetadata"; kind = Event }; { label = "onPlay"; name = "play"; kind = Event }; { label = "onPause"; name = "pause"; kind = Event }; { label = "onEnded"; name = "ended"; kind = Event }; { label = "onTimeupdate"; name = "timeupdate"; kind = Event }; { label = "onError"; name = "error"; kind = Event } ] };
   { tag = "b"; void = false; own = [  ] };
   { tag = "bdi"; void = false; own = [  ] };
   { tag = "bdo"; void = false; own = [  ] };
@@ -89,9 +89,9 @@ let elements = [
   { tag = "data"; void = false; own = [ { label = "value"; name = "value"; kind = Str } ] };
   { tag = "dd"; void = false; own = [  ] };
   { tag = "del"; void = false; own = [  ] };
-  { tag = "details"; void = false; own = [ { label = "open_"; name = "open"; kind = Bool } ] };
+  { tag = "details"; void = false; own = [ { label = "open_"; name = "open"; kind = Bool }; { label = "onToggle"; name = "toggle"; kind = Event } ] };
   { tag = "dfn"; void = false; own = [  ] };
-  { tag = "dialog"; void = false; own = [ { label = "open_"; name = "open"; kind = Bool } ] };
+  { tag = "dialog"; void = false; own = [ { label = "open_"; name = "open"; kind = Bool }; { label = "onClose"; name = "close"; kind = Event }; { label = "onCancel"; name = "cancel"; kind = Event } ] };
   { tag = "div"; void = false; own = [  ] };
   { tag = "dl"; void = false; own = [  ] };
   { tag = "dt"; void = false; own = [  ] };
@@ -112,8 +112,8 @@ let elements = [
   { tag = "hgroup"; void = false; own = [  ] };
   { tag = "hr"; void = true; own = [  ] };
   { tag = "i"; void = false; own = [  ] };
-  { tag = "iframe"; void = false; own = [ { label = "src"; name = "src"; kind = Str }; { label = "width"; name = "width"; kind = Int }; { label = "height"; name = "height"; kind = Int }; { label = "loading"; name = "loading"; kind = Str }; { label = "allow"; name = "allow"; kind = Str } ] };
-  { tag = "img"; void = true; own = [ { label = "src"; name = "src"; kind = Str }; { label = "alt"; name = "alt"; kind = Str }; { label = "width"; name = "width"; kind = Int }; { label = "height"; name = "height"; kind = Int }; { label = "loading"; name = "loading"; kind = Str }; { label = "srcset"; name = "srcset"; kind = Str }; { label = "sizes"; name = "sizes"; kind = Str } ] };
+  { tag = "iframe"; void = false; own = [ { label = "src"; name = "src"; kind = Str }; { label = "width"; name = "width"; kind = Int }; { label = "height"; name = "height"; kind = Int }; { label = "loading"; name = "loading"; kind = Str }; { label = "allow"; name = "allow"; kind = Str }; { label = "onLoad"; name = "load"; kind = Event } ] };
+  { tag = "img"; void = true; own = [ { label = "src"; name = "src"; kind = Str }; { label = "alt"; name = "alt"; kind = Str }; { label = "width"; name = "width"; kind = Int }; { label = "height"; name = "height"; kind = Int }; { label = "loading"; name = "loading"; kind = Str }; { label = "srcset"; name = "srcset"; kind = Str }; { label = "sizes"; name = "sizes"; kind = Str }; { label = "onLoad"; name = "load"; kind = Event }; { label = "onError"; name = "error"; kind = Event } ] };
   { tag = "input"; void = true; own = [ { label = "type_"; name = "type"; kind = Str }; { label = "value"; name = "value"; kind = Str }; { label = "placeholder"; name = "placeholder"; kind = Str }; { label = "name"; name = "name"; kind = Str }; { label = "checked"; name = "checked"; kind = Bool }; { label = "disabled"; name = "disabled"; kind = Bool }; { label = "readonly"; name = "readonly"; kind = Bool }; { label = "required"; name = "required"; kind = Bool }; { label = "min"; name = "min"; kind = Str }; { label = "max"; name = "max"; kind = Str }; { label = "step"; name = "step"; kind = Str }; { label = "pattern"; name = "pattern"; kind = Str }; { label = "autocomplete"; name = "autocomplete"; kind = Str }; { label = "multiple"; name = "multiple"; kind = Bool }; { label = "accept"; name = "accept"; kind = Str }; { label = "maxlength"; name = "maxlength"; kind = Int }; { label = "minlength"; name = "minlength"; kind = Int }; { label = "size"; name = "size"; kind = Int }; { label = "list"; name = "list"; kind = Str } ] };
   { tag = "ins"; void = false; own = [  ] };
   { tag = "kbd"; void = false; own = [  ] };
@@ -161,7 +161,7 @@ let elements = [
   { tag = "u"; void = false; own = [  ] };
   { tag = "ul"; void = false; own = [  ] };
   { tag = "var"; void = false; own = [  ] };
-  { tag = "video"; void = false; own = [ { label = "src"; name = "src"; kind = Str }; { label = "controls"; name = "controls"; kind = Bool }; { label = "autoplay"; name = "autoplay"; kind = Bool }; { label = "loop"; name = "loop"; kind = Bool }; { label = "muted"; name = "muted"; kind = Bool }; { label = "poster"; name = "poster"; kind = Str }; { label = "width"; name = "width"; kind = Int }; { label = "height"; name = "height"; kind = Int }; { label = "preload"; name = "preload"; kind = Str } ] };
+  { tag = "video"; void = false; own = [ { label = "src"; name = "src"; kind = Str }; { label = "controls"; name = "controls"; kind = Bool }; { label = "autoplay"; name = "autoplay"; kind = Bool }; { label = "loop"; name = "loop"; kind = Bool }; { label = "muted"; name = "muted"; kind = Bool }; { label = "poster"; name = "poster"; kind = Str }; { label = "width"; name = "width"; kind = Int }; { label = "height"; name = "height"; kind = Int }; { label = "preload"; name = "preload"; kind = Str }; { label = "onLoadedmetadata"; name = "loadedmetadata"; kind = Event }; { label = "onPlay"; name = "play"; kind = Event }; { label = "onPause"; name = "pause"; kind = Event }; { label = "onEnded"; name = "ended"; kind = Event }; { label = "onTimeupdate"; name = "timeupdate"; kind = Event }; { label = "onError"; name = "error"; kind = Event } ] };
   { tag = "wbr"; void = true; own = [  ] };
   { tag = "html"; void = false; own = [  ] };
   { tag = "head"; void = false; own = [  ] };

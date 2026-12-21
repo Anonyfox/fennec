@@ -14,6 +14,7 @@ let view =
     <Greeting />
     <Site_card />
     <Browser_box />
+    <Browser_kit />
     <Visits />
     <Name_form />
     <Task_list />

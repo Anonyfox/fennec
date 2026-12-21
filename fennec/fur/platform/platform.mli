@@ -94,6 +94,34 @@ val now : unit -> float
     native it never runs and the cancel is a no-op: SSR renders once and never ticks. *)
 val set_interval : float -> (unit -> unit) -> unit -> unit
 
+(** [set_timeout secs f] runs [f] once after [secs] seconds ([setTimeout]) and returns its cancel. Never
+    runs on native. *)
+val set_timeout : float -> (unit -> unit) -> unit -> unit
+
+(** [on_frame_scroll f] runs [f] at most once per animation frame while the window scrolls or resizes
+    (and once on the first frame), returning its removal. Never runs on native. *)
+val on_frame_scroll : (unit -> unit) -> unit -> unit
+
+(** {1 Geometry} *)
+
+(** The viewport-relative bounding box [(left, top, width, height)] of the first element matching the
+    CSS selector; [None] off the browser or when nothing matches. *)
+val rect : string -> (float * float * float * float) option
+
+(** The window's inner [(width, height)]; [(0., 0.)] off the browser. *)
+val viewport : unit -> float * float
+
+(** {1 Clipboard + downloads} *)
+
+(** [clipboard_write text k] puts [text] on the clipboard (the async Clipboard API, else the
+    [execCommand "copy"] fallback) and calls [k] with whether it landed. Never runs on native. *)
+val clipboard_write : string -> (bool -> unit) -> unit
+
+(** [save_image selector filename] downloads the first [<img>] matching [selector] as a PNG named
+    [filename] (drawn through a canvas — the image must be same-origin or CORS-enabled). No-op off the
+    browser or when the image has not loaded. *)
+val save_image : string -> string -> unit
+
 (** [schedule f] runs [f] on the next microtask in the browser ([queueMicrotask]), so a whole
     event handler's signal writes coalesce into one effect flush. On native it runs [f]
     immediately (synchronous), so SSR and the unit tests keep their deterministic, synchronous

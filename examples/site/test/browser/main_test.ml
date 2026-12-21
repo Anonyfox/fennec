@@ -15,6 +15,16 @@ let%browser "hydration + isomorphic data (fast-render seed)" = fun page ->
   |> expect_text ".mounted" "mounted"
   |> ignore
 
+let%browser "browser capabilities: an image loaded before hydration, geometry, clipboard, a timer" = fun page ->
+  page
+  |> goto "/" |> hydrated
+  |> expect_text ".kit-loaded" "image loaded" (* the inline SVG settled before hydration: onLoad still ran *)
+  |> expect_text ".kit-measured" "measured"
+  |> click ".kit-copy"
+  |> expect_text ".kit-copied" "cop" (* "copied", or "copy refused" where headless denies the clipboard *)
+  |> expect_text ".kit-after" "timer fired"
+  |> ignore
+
 let%browser "local signal state (counter increments/decrements)" = fun page ->
   page
   |> goto "/" |> hydrated
