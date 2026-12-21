@@ -10,10 +10,18 @@
 
    So the server counts the requests in flight. The count is the only per-request cost, and it is
    uncontended: one cache-line-padded counter per domain slot, written only by the domain that owns
-   the slot, summed only while shutting down. *)
+   the slot, summed only while shutting down.
+
+   A connection accepted but whose first request is not read yet is not idle: its client connected
+   to send one (on loopback the bytes follow the connect by microseconds), and closing it answers that
+   request with nothing — measured, an empty reply during a dev restart. So a FRESH connection is
+   counted too (once per connection, not per request), and shutdown waits for it — but only
+   [first_request_grace]: a browser's speculative preconnect may never send a byte, and must not hold
+   a restart. *)
 
 type t = {
   in_flight : int Atomic.t array; (* per-domain-slot counts of requests being answered *)
+  fresh : int Atomic.t array; (* per-domain-slot counts of connections whose first request is unread *)
   stopping : bool Atomic.t;
   stop : unit Eio.Promise.t; (* resolved when shutdown begins: stop accepting *)
   resolve_stop : unit Eio.Promise.u;
@@ -24,12 +32,16 @@ let slots = 64
 
 let create () =
   let stop, resolve_stop = Eio.Promise.create () in
-  { in_flight = Array.init slots (fun _ -> Atomic.make_contended 0); stopping = Atomic.make false; stop; resolve_stop }
+  { in_flight = Array.init slots (fun _ -> Atomic.make_contended 0); fresh = Array.init slots (fun _ -> Atomic.make_contended 0); stopping = Atomic.make false; stop; resolve_stop }
 
-let slot t = t.in_flight.((Domain.self () :> int) land (slots - 1))
-let enter t = Atomic.incr (slot t)
-let leave t = Atomic.decr (slot t)
-let in_flight t = Array.fold_left (fun n a -> n + Atomic.get a) 0 t.in_flight
+let slot counts = counts.((Domain.self () :> int) land (slots - 1))
+let enter t = Atomic.incr (slot t.in_flight)
+let leave t = Atomic.decr (slot t.in_flight)
+let arrive t = Atomic.incr (slot t.fresh)
+let depart t = Atomic.decr (slot t.fresh)
+let sum counts = Array.fold_left (fun n a -> n + Atomic.get a) 0 counts
+let in_flight t = sum t.in_flight
+let fresh t = sum t.fresh
 let stopping t = Atomic.get t.stopping
 let stopped t = t.stop
 
@@ -39,9 +51,18 @@ let begin_stop t = if not (Atomic.exchange t.stopping true) then Eio.Promise.res
 (* the poll step while waiting for in-flight requests: short, because a dev restart waits on it *)
 let poll_interval = 0.002
 
+(* how long shutdown waits for a fresh connection's first request: far beyond the loopback gap between
+   a connect and its write, far below anything a restart would feel *)
+let first_request_grace = 0.05
+
 let quiet t ~clock ~grace =
-  let deadline = Eio.Time.now clock +. grace in
-  let rec wait () = if in_flight t > 0 && Eio.Time.now clock < deadline then (Eio.Time.sleep clock poll_interval; wait ()) in
+  let start = Eio.Time.now clock in
+  let deadline = start +. grace and fresh_deadline = start +. Float.min grace first_request_grace in
+  let rec wait () =
+    let now = Eio.Time.now clock in
+    let busy = in_flight t > 0 || (now < fresh_deadline && fresh t > 0) in
+    if busy && now < deadline then (Eio.Time.sleep clock poll_interval; wait ())
+  in
   wait ()
 
 let%test "a request entered and left is no longer in flight; stopping is idempotent" =
@@ -67,3 +88,20 @@ let%test "quiet returns once the last in-flight request leaves, and never waits 
   let bounded = Eio.Time.now clock -. t1 in
   (* still one in flight: quiet gave up at the grace, not before and not much after *)
   !returned_after_leave && in_flight t = 1 && bounded >= 0.025 && bounded < 1.0
+
+let%test "a fresh connection holds quiet until its first request is read, but a silent one only for the first-request grace [budget 300ms: a 10 ms first request, a 50 ms silent preconnect]" =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
+  let t = create () in
+  (* accepted; its request is read 10 ms later and answered 10 ms after that *)
+  arrive t;
+  let answered = ref false and waited_for_it = ref false in
+  Eio.Fiber.both
+    (fun () -> Eio.Time.sleep clock 0.01; enter t; depart t; Eio.Time.sleep clock 0.01; answered := true; leave t)
+    (fun () -> quiet t ~clock ~grace:5.0; waited_for_it := !answered);
+  (* a preconnect that never sends: quiet gives up on it at the first-request grace, not the grace *)
+  arrive t;
+  let t1 = Eio.Time.now clock in
+  quiet t ~clock ~grace:5.0;
+  let took = Eio.Time.now clock -. t1 in
+  !waited_for_it && fresh t = 1 && took >= first_request_grace -. 0.005 && took < 1.0

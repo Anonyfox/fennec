@@ -309,10 +309,14 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     (* don't disturb the running server while the artifact is mid-write; the next settle restarts *)
     if not (Artifact.bytecode_ready exe) then ()
     else (
+      (* from the first restart on, the supervisor holds the ports the server reported, so the next
+         server ADOPTS them: a reload fired during the restart waits in the backlog, never refused.
+         Held BEFORE the stop: the first server bound its ports itself, and the hold joins them (see
+         {!Held_ports}) so nothing arriving while it stops is refused; again after, for a platform
+         where only a free port can be bound. *)
+      if !known_ports <> [] then Held_ports.hold held !known_ports;
       (match !server with Up up -> Server_proc.stop up.proc | Down -> ());
       server := Down;
-      (* from the first restart on, the supervisor holds the ports the server reported, so the next
-         server ADOPTS them: a reload fired during the restart waits in the backlog, never refused *)
       if !known_ports <> [] then Held_ports.hold held !known_ports;
       let env =
         if Held_ports.ports held = [] then dev_env

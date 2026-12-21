@@ -8,7 +8,10 @@ type t
 val create : unit -> t
 
 (** Hold exactly [ports]: bind any not held yet (best effort — a port someone else holds is left to
-    the server, which reports the conflict), keep the ones already held, close the rest. *)
+    the server, which reports the conflict), keep the ones already held, close the rest. The bind
+    uses SO_REUSEPORT, so it can join a port the first dev server still listens on (Paw opts its own
+    dev sockets in after their bind) — called BEFORE that server stops, new connections queue for the
+    next one. *)
 val hold : t -> int list -> unit
 
 (** The ports currently held. *)

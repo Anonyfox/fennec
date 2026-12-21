@@ -512,8 +512,10 @@ let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its dea
    in-process HTTPS with no proxy. A paw pipeline may answer with an HTTP response OR a websocket
    upgrade (the ws is itself a paw). *)
 (* [drain] ({!Drain}): while shutting down, every request read is counted in flight until its answer is
-   written, and that answer closes its connection (the client learns it from [connection: close]).
-   Absent (a test driving one connection), nothing is counted. *)
+   written, and that answer closes its connection (the client learns it from [connection: close]). A
+   connection is also counted from its accept until its FIRST request is read — a client that just
+   connected is about to send one, and must not get an empty reply. Absent (a test driving one
+   connection), nothing is counted. *)
 let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access : (Access.t -> unit) option) ?(drain : Drain.t option) ~scheme ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~(resolve : host:string -> Pipeline.t list) flow addr =
   Eio.Switch.run @@ fun sw ->
   (* the peer IP, computed once for the connection (all its requests share it) *)
@@ -534,6 +536,10 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
   let leave () = match drain with Some d -> Drain.leave d | None -> () in
   (* once shutdown has begun, an answer closes its connection *)
   let want_keep_alive p = want_keep_alive p && not (match drain with Some d -> Drain.stopping d | None -> false) in
+  (* fresh until the first request is read (or the connection ends without one) *)
+  let fresh = ref (match drain with Some d -> Drain.arrive d; true | None -> false) in
+  let settle_fresh () = if !fresh then (fresh := false; match drain with Some d -> Drain.depart d | None -> ()) in
+  Fun.protect ~finally:settle_fresh @@ fun () ->
   let rec loop () =
     (* read_request scans the head with the hand-crafted C parser and bounds ONLY its blocking
        buffer-grow by [timeout]; a fully-buffered / pipelined head never arms a timer. *)
@@ -553,6 +559,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
        | None -> ())
     | Req p -> (
       (match drain with Some d -> Drain.enter d | None -> ());
+      settle_fresh ();
       (* the answer is in flight until it is written; a websocket leaves the count BEFORE its session
          (a live channel is not a request being answered, and shutdown closes it) *)
       match answer p with
@@ -980,9 +987,21 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
       let socket : [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t =
         match List.assoc_opt port inherited with
         | Some fd -> (Eio_unix.Net.import_socket_listening ~sw ~close_unix:true (fd_of_int fd) :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t)
-        | None -> (
-          try Eio.Net.listen ~sw ~backlog:128 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
-          with Unix.Unix_error (Unix.EADDRINUSE, _, _) -> raise (Port_in_use port))
+        | None ->
+          let s =
+            try Eio.Net.listen ~sw ~backlog:128 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
+            with Unix.Unix_error (Unix.EADDRINUSE, _, _) -> raise (Port_in_use port)
+          in
+          (* dev, a socket of its own (the supervisor did not know the ports yet — the first boot):
+             opt into SO_REUSEPORT AFTER the bind, so the supervisor can bind the same port BEFORE
+             stopping this server and new connections queue for the next one (on BSD/macOS the
+             last-bound listener takes them). Set after the bind, so a plain second bind — another
+             server, a stale one — is still refused: conflict detection is untouched. *)
+          if dev then
+            Option.iter
+              (fun fd -> try Eio_unix.Fd.use_exn "fennec-dev-reuseport" fd (fun u -> Unix.setsockopt u Unix.SO_REUSEPORT true) with Unix.Unix_error _ -> ())
+              (Eio_unix.Resource.fd_opt s);
+          s
       in
       let serve_conn ~scheme flow addr = handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ~scheme ~allowed ~resolve flow addr in
       let handle flow addr =
@@ -1095,6 +1114,29 @@ let%test "shutdown: an idle keep-alive connection doesn't hold SIGTERM; a reques
     && (match !idle_rest with Some (Ok _) -> true | _ -> false)
     && contains !slow "late"
     && contains (String.lowercase_ascii !slow) "connection: close"
+
+let%test "shutdown: a connection accepted before the signal whose request arrives just after is answered, not closed empty [budget 600ms]" =
+  let port = free_port_ () in
+  with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
+  let ep = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/" (fun c -> Conn.text c "still answered") in
+  match Host_router.build [ ("t", [ "*" ], ep) ] with
+  | Error _ -> false
+  | Ok router ->
+    let answer = ref "" in
+    Eio.Switch.run (fun sw ->
+        let listening, ready = Eio.Promise.create () in
+        Eio.Fiber.fork ~sw (fun () -> ignore (run ~dev:false ~parallelism:1 ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router));
+        Eio.Promise.await listening;
+        (* connected (the server accepts it) — then the signal — then the request *)
+        let c = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+        Eio.Time.sleep clock 0.01;
+        Unix.kill (Unix.getpid ()) Sys.sigterm;
+        Eio.Time.sleep clock 0.01;
+        Eio.Flow.copy_string "GET / HTTP/1.1\r\nHost: x\r\n\r\n" c;
+        answer := Eio.Buf_read.take_all (Eio.Buf_read.of_flow c ~max_size:65536));
+    contains !answer " 200 " && contains !answer "still answered"
 
 let%test "dev: a connection made while no server runs waits in the inherited socket and is answered by the next server" =
   let port = free_port_ () in

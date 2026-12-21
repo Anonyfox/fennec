@@ -16,6 +16,20 @@ val enter : t -> unit
 (** Its answer was written (or the connection became a websocket). *)
 val leave : t -> unit
 
+(** A connection was accepted; its first request is not read yet. Once per connection. *)
+val arrive : t -> unit
+
+(** That first request was read (call {!enter} first, so it is never uncounted), or the connection
+    ended without one. *)
+val depart : t -> unit
+
+(** Fresh connections (accepted, first request unread) right now. *)
+val fresh : t -> int
+
+(** How long {!quiet} waits for a fresh connection's first request (50 ms): a client connects to
+    send one at once, but a speculative preconnect may never send a byte. *)
+val first_request_grace : float
+
 (** Requests being answered right now, across every domain. *)
 val in_flight : t -> int
 
@@ -28,5 +42,6 @@ val stopped : t -> unit Eio.Promise.t
 (** Begin the shutdown (idempotent). *)
 val begin_stop : t -> unit
 
-(** Block until no request is in flight, or [grace] seconds pass. *)
+(** Block until no request is in flight and no fresh connection is waiting for its first request
+    (that one bounded by {!first_request_grace}), or [grace] seconds pass. *)
 val quiet : t -> clock:_ Eio.Time.clock -> grace:float -> unit

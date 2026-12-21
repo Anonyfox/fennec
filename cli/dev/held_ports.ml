@@ -8,7 +8,15 @@
    kernel's backlog and is accepted by the new server the moment it is up.
 
    The sockets stay close-on-exec, so no other child (dune, the workers) inherits a port; they are
-   made inheritable only for the one spawn of the server ({!inheritable}). *)
+   made inheritable only for the one spawn of the server ({!inheritable}).
+
+   The first server binds its ports itself (they are known only once it reports them). To take them
+   over without a gap, the supervisor binds with SO_REUSEPORT while that server still listens — it
+   opted in after its own bind (Paw's dev mode) — and on BSD/macOS the last-bound listener takes every
+   new connection, so they queue for the next server while the first one stops. A plain bind is still
+   refused against either socket, so a second server never slips onto a port. Where a platform will
+   not let the hold join (Linux groups SO_REUSEPORT sockets at bind time), it simply binds after the
+   stop instead, as before. *)
 
 type t = { mutable held : (int * Unix.file_descr) list }
 
@@ -23,6 +31,7 @@ let bind_port port =
   | fd -> (
     try
       Unix.setsockopt fd Unix.SO_REUSEADDR true;
+      Unix.setsockopt fd Unix.SO_REUSEPORT true;
       Unix.bind fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
       Unix.listen fd 128;
       Some fd
@@ -83,3 +92,37 @@ let%test "hold binds each port once, keeps it across calls, and releases a port 
   let encoded = Paw.Dev_proto.parse_listen_fds (env_value t) = [ (a, int_of_fd first) ] in
   release_all t;
   kept && reusable && encoded && ports t = []
+
+let%test "the first server's own port is taken over before it stops: new connections queue on the held socket; a plain bind still conflicts" =
+  (* the first server, as Paw's dev mode binds it: plain bind + listen, SO_REUSEPORT opted in after *)
+  let server = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+  Unix.setsockopt server Unix.SO_REUSEADDR true;
+  Unix.bind server (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+  Unix.listen server 16;
+  let port = match Unix.getsockname server with Unix.ADDR_INET (_, p) -> p | _ -> 0 in
+  Unix.setsockopt server Unix.SO_REUSEPORT true;
+  (* another server (or a stale one) binding plainly is refused, exactly as before *)
+  let plain_refused =
+    let s = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Fun.protect ~finally:(fun () -> Unix.close s) (fun () ->
+        Unix.setsockopt s Unix.SO_REUSEADDR true;
+        match Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, port)) with () -> false | exception Unix.Unix_error _ -> true)
+  in
+  let t = create () in
+  hold t [ port ];
+  let joined = ports t = [ port ] in
+  let darwin = try let ic = Unix.open_process_in "uname -s" in let s = input_line ic in ignore (Unix.close_process_in ic); s = "Darwin" with _ -> false in
+  (* where the hold joins, a connection made now lands on the HELD socket, not the stopping server's *)
+  let queued_for_next =
+    (not joined)
+    ||
+    let c = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Fun.protect ~finally:(fun () -> Unix.close c) (fun () ->
+        Unix.connect c (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
+        Unix.close server;
+        let held = List.assoc port t.held in
+        match Unix.select [ held ] [] [] 1.0 with r, _, _ when r <> [] -> let a, _ = Unix.accept held in Unix.close a; true | _ -> false)
+  in
+  if not joined then Unix.close server;
+  release_all t;
+  plain_refused && queued_for_next && (joined || not darwin)
