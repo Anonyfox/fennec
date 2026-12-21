@@ -67,7 +67,8 @@
   (ocamlc_flags (:standard \ -g))
   (js_of_ocaml
    (compilation_mode separate)
-   (sourcemap no))))
+   (sourcemap no)
+   (flags (:standard --no-source-map)))))
 
 
 ; The dual-compile plumbing: It compiles the SAME web/ tree a SECOND time for the

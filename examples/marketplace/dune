@@ -60,7 +60,8 @@
   (ocamlc_flags (:standard \ -g))
   (js_of_ocaml
    (compilation_mode separate)
-   (sourcemap no))))
+   (sourcemap no)
+   (flags (:standard --no-source-map)))))
 
 
 ; The client plumbing: the stylesheet of each app (main.css → Lightning CSS) staged under

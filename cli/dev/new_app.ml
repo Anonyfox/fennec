@@ -117,13 +117,15 @@ let root_dune =
  (libraries app_server fennec.console.engine))
 
 ; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks; without -g a
-; source map would map to nothing, so none is made.
+; source map would map to nothing, so none is made — not at the link, nor per compiled module (dune
+; asks for one there itself; the last flag wins).
 (env
  (fastdev
   (ocamlc_flags (:standard \ -g))
   (js_of_ocaml
    (compilation_mode separate)
-   (sourcemap no))))
+   (sourcemap no)
+   (flags (:standard --no-source-map)))))
 
 ; the dual-compile plumbing: each web/ lib is mirrored for the browser (js_of_ocaml) with -data-client
 ; (every server-only Data fetcher stripped), and each app's bundle is staged into the served web root.

@@ -39,7 +39,12 @@
    (:standard \ -g))
   (js_of_ocaml
    (compilation_mode separate)
-   (sourcemap no))
+   (sourcemap no)
+   ; dune hard-codes an inline source map for every separately compiled .cma.js / .cmo.js (the
+   ; `sourcemap` field only reaches the link). Without -g the maps carry nothing but a warning
+   ; flood, and they double jsoo's time per module — the last flag wins, so this turns them off.
+   (flags
+    (:standard --no-source-map)))
   (env-vars
    (CLAUDECODE "")
    (CLAUDE_CODE "")
