@@ -1,12 +1,16 @@
 (** Sources that dune copied wrongly and will not copy again.
 
     An edit that lands between dune reading a file's digest and copying the file leaves the new content
-    recorded under the old digest. Undo that edit and, for dune, the copy is current: neither a rebuild
-    nor a [touch] replaces it (dune 3.23), and the dev server would serve text that is in no source. *)
+    recorded under the old digest. Undo that edit and, for dune, the copy is current: neither a rebuild nor
+    a [touch] replaces it, not even deleting the copy (dune 3.23). What is built from it is then in no
+    source: a page a dev server shows, or code a release ships. *)
 
-(** [heal ~build_dir ~context ~build roots] compares the sources under [roots] (relative to the working
-    directory) with their copies in [context]. [build files] has dune build those that differ, as they do
-    after any edit made while no build ran, and says whether it succeeded. What differs even then is
-    returned, and dune's record in [build_dir] is dropped, so that the next build starts from the sources.
-    Call it while no dune runs in [build_dir]. *)
-val heal : build_dir:string -> context:string -> build:(string list -> bool) -> string list -> string list
+(** [heal ~root ~context ~dune dirs] compares the sources under [dirs] (relative to the workspace [root])
+    with their copies in the build context [context]. Those that differ, as they do after any edit made
+    while no build ran, are built with the command [dune] ("dune build", with the caller's flags). What
+    differs even then was recorded wrongly: dune is made to copy it again, and it is returned. Costs a [stat]
+    or two per file. Call it while no dune holds that build dir. *)
+val heal : root:string -> context:string -> dune:string -> string list -> string list
+
+(** What to tell the user about the healed files. *)
+val notice : string list -> string

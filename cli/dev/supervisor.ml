@@ -136,13 +136,9 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     ignore (Sys.command (Printf.sprintf "dune build --profile %s cli/dev/worker/fennec_test_worker.bc >/dev/null 2>&1" (Filename.quote dev_profile)));
   mark "worker-build";
   (* before the watch takes the lock: a source dune once copied wrongly would be served wrongly forever *)
-  let build files =
-    Sys.command (Printf.sprintf "dune build %s %s >/dev/null 2>&1" (Build_dir.profile_flag ()) (String.concat " " (List.map Filename.quote files))) = 0
-  in
-  let context = Build_dir.context_dir ~root in
-  (match Stale_copies.heal ~build_dir:(Filename.dirname context) ~context ~build (if watch_roots = [] then [ "." ] else watch_roots) with
+  (match Stale_copies.heal ~root ~context:(Build_dir.context_dir ~root) ~dune:("dune build " ^ Build_dir.profile_flag ()) (if watch_roots = [] then [ "." ] else watch_roots) with
    | [] -> ()
-   | wrong -> Ui.notice ui Ui.Warn (Printf.sprintf "dune kept an old copy of %s — rebuilding everything, once" (String.concat ", " wrong)));
+   | healed -> Ui.notice ui Ui.Warn (Stale_copies.notice healed));
   mark "stale-copies";
   start_test_worker ();
   mark "worker-spawn";

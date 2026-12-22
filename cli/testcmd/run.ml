@@ -83,22 +83,29 @@ let preview ?(max = 120) s =
   let s = String.map (fun c -> if c = '\n' || c = '\t' then ' ' else c) s in
   if String.length s <= max then s else String.sub s 0 (max - 1) ^ "\u{2026}"
 
-(* walk up from [dir] looking for a [name] marker (e.g. dune-project) *)
-let rec find_up name dir =
-  if Sys.file_exists (Filename.concat dir name) then true
-  else
-    let parent = Filename.dirname dir in
-    if parent = dir then false else find_up name parent
+(* the workspace [dir] is in, as dune finds it: the outermost directory with a [dune-project] or [dune-workspace] *)
+let rec workspace_root dir =
+  let parent = Filename.dirname dir in
+  let above = if parent = dir then None else workspace_root parent in
+  let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
+  if above = None && marked then Some dir else above
 
 (* the fast gate: dune already builds + runs every @runtest test and returns the right exit
    code. fennec is the only dune-aware process here (no nested watcher), so this is safe. We
    pre-check for a dune project so the common "ran it in the wrong directory" mistake gets a
    fennec-flavored hint instead of dune's raw "cannot find root / dune init project NAME". *)
+(* a source dune once copied wrongly would be tested wrongly until its next edit *)
+let heal_copies ~root dirs =
+  match Fennec_dev.Stale_copies.heal ~root ~context:(Fennec_dev.Build_dir.context_dir ~root) ~dune:"dune build" dirs with
+  | [] -> ()
+  | healed -> Printf.eprintf "fennec test: %s\n%!" (Fennec_dev.Stale_copies.notice healed)
+
 let run_unit () =
-  if not (find_up "dune-project" (Sys.getcwd ())) then (
+  match workspace_root (Sys.getcwd ()) with
+  | None ->
     Printf.eprintf "fennec test: not inside a project (no dune-project found here or above). Run it from your Fennec app.\n%!";
-    1)
-  else Sys.command "dune build @runtest"
+    1
+  | Some root -> heal_copies ~root [ "." ]; Sys.command "dune build @runtest"
 
 (* the argv we hand a suite executable, derived from the options + cut. We pass only what a
    cut uses:
@@ -340,6 +347,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
       Fun.protect ~finally:(fun () -> try Sys.chdir cwd with _ -> ()) @@ fun () ->
       Sys.chdir d.Discover.root;
       let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
+      heal_copies ~root:d.Discover.root [ d.Discover.src_dir ];
       let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
       match Sys.command build_cmd with
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
@@ -447,6 +455,7 @@ let orchestrate_system ~(args : string list) : int =
       Sys.chdir d.Discover.root;
       (* the app's [dev] alias = the instance on disk (server.bc + webroot where it serves one) *)
       let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
+      heal_copies ~root:d.Discover.root [ d.Discover.src_dir ];
       let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
       (* …and the same alias the way every scenario's `fennec dev` builds it (its own profile + build
          dir), so each scenario boots warm instead of racing a cold build against its boot wait *)
