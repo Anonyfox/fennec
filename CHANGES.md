@@ -22,7 +22,7 @@ The fennec packages are versioned together from this monorepo.
   Minimongo with a reactive observe engine — the same source compiles native and to JavaScript.
 - Optional, degrade-safe native libmongoc driver (change streams) + a managed `mongod` lifecycle.
 
-### `fennec-hunt`
+### `hunt` (its own repository: https://github.com/fennec-ml/hunt)
 - Pure-OCaml app testing: inline unit (`let%test`) + type-driven property (`let%prop`) tests, typed
   HTTP assertions, a real headless-Chrome driver (CDP), and system/dev-loop checks. No Node/Selenium.
 

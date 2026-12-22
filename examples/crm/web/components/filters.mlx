@@ -48,7 +48,7 @@ let make ~(base : string) ~(searches : string) ~(view : View.t) ~(owners : Staff
 let%test "the hint promises exactly the keys the page answers" =
   let html keys = Fur.to_html (make ~base:"/board" ~searches:"deal, den, owner" ~view:(View.of_query []) ~owners:[] ~stages:false ~keys () ()) in
   let board = html [ ("/", "search") ] and table = html (Data_table.keys ~selectable:false) in
-  Fennec_hunt_unit.contains board ">/</kbd> search"
-  && not (Fennec_hunt_unit.contains board "walk")
-  && Fennec_hunt_unit.contains table ">j</kbd><kbd" && Fennec_hunt_unit.contains table ">k</kbd> walk"
-  && not (Fennec_hunt_unit.contains table ">x</kbd>")
+  Hunt_unit.contains board ">/</kbd> search"
+  && not (Hunt_unit.contains board "walk")
+  && Hunt_unit.contains table ">j</kbd><kbd" && Hunt_unit.contains table ">k</kbd> walk"
+  && not (Hunt_unit.contains table ">x</kbd>")

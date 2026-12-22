@@ -17,7 +17,7 @@ fennec release --docker   # also write a runtime ./Dockerfile
 A plain release build lets two things fail without a word:
 
 1. **A non-lean binary.** A production server must link none of the heavy e2e/CDP test machinery
-   (`Fennec_hunt__Cdp`/`Chrome`/`Http_client`, `Yojson`). `Lean` scans the built binary's bytes for
+   (`Hunt__Cdp`/`Chrome`/`Http_client`, `Yojson`). `Lean` scans the built binary's bytes for
    those module names and refuses to stage a leak. (The same invariant is enforced at `dune runtest` by
    `examples/site/check_lean.ml`; the two needle lists are kept in sync by hand so that guard stays
    zero-dependency.)

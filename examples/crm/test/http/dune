@@ -4,11 +4,11 @@
 (library
  (name bb_http_suites)
  (modules (:standard \ run))
- (libraries fennec-hunt unix)
+ (libraries hunt unix)
  (library_flags (-linkall))
- (preprocess (pps fennec-hunt.ppx)))
+ (preprocess (pps hunt.ppx)))
 
 (executable
  (name run)
  (modules run)
- (libraries bb_http_suites fennec-hunt))
+ (libraries bb_http_suites hunt))

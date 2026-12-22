@@ -8,11 +8,11 @@
  (modules (:standard \ run))
  ; digestif: the webhook suite verifies deliveries the way a CONSUMER would (recompute the HMAC) —
  ; a test-side crypto dep, deliberately NOT via the framework (the two ends must agree byte-for-byte)
- (libraries fennec-hunt digestif)
+ (libraries hunt digestif)
  (library_flags (-linkall))
- (preprocess (pps fennec-hunt.ppx)))
+ (preprocess (pps hunt.ppx)))
 
 (executable
  (name run)
  (modules run)
- (libraries trails_http_suites fennec-hunt))
+ (libraries trails_http_suites hunt))

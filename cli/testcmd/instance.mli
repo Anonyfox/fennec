@@ -8,17 +8,20 @@ type t = {
   port : int;                           (** the instance's gateway/base port *)
   url : string;                         (** [http://localhost:<port>] — the suite's target *)
   server_env : (string * string) list;  (** env to spawn the app instance (port, livereload off) *)
-  suite_env : (string * string) list;   (** env to run the suite ([FENNEC_TEST_URL]) *)
+  suite_env : (string * string) list;   (** env to run the suite ([HUNT_URL]) *)
 }
 
 (** The per-suite port stride (block size). Headroom for the dev gateway + endpoint ports. *)
+(** hunt's variable for the command a failure tells the reader to run *)
+val rerun_env : string
+
 val stride : int
 
 (** Allocate one isolated instance per suite — suite [i] at [base + i*stride]. Deterministic
     and collision-free: re-running with the same inputs yields the same ports. *)
-val allocate : base:int -> string list -> t list
+val allocate : ?cut:string -> base:int -> string list -> t list
 
 (** [suite_env_with_endpoints inst pairs] — [inst]'s {!suite_env} extended with the endpoint map
-    ([FENNEC_TEST_ENDPOINTS]) captured at boot (the app's [fennec:urls] report), so a suite can
+    ([HUNT_ENDPOINTS]) captured at boot (the app's [fennec:urls] report), so a suite can
     address endpoints by name. Empty [pairs] leaves the env untouched. *)
 val suite_env_with_endpoints : t -> (string * string) list -> (string * string) list

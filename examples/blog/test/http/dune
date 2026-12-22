@@ -5,11 +5,11 @@
 (library
  (name paper_http_suites)
  (modules (:standard \ run))
- (libraries fennec-hunt)
+ (libraries hunt)
  (library_flags (-linkall))
- (preprocess (pps fennec-hunt.ppx)))
+ (preprocess (pps hunt.ppx)))
 
 (executable
  (name run)
  (modules run)
- (libraries paper_http_suites fennec-hunt))
+ (libraries paper_http_suites hunt))

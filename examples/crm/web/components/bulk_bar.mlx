@@ -73,7 +73,7 @@ let%test "the bar says what a click acts on: picked rows, the page, or everythin
   let bar ~selected ~all_for =
     Fur.to_html_of (make ~view:{ View.empty with q = "salt" } ~total:73 ~page_ids:[ "a"; "b" ] ~selected:(signal selected) ~all_for:(signal all_for) ~owners)
   in
-  let has h s = Fennec_hunt_unit.contains h s in
+  let has h s = Hunt_unit.contains h s in
   (not (has (bar ~selected:[] ~all_for:"") "data-bulk="))
   && has (bar ~selected:[ "a" ] ~all_for:"") "1 den</b> selected"
   && has (bar ~selected:[ "a"; "b" ] ~all_for:"") "Select all 73 matching this view"

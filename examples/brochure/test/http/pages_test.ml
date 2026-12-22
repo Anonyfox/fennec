@@ -1,7 +1,7 @@
 (* The public pages over a LIVE server: each renders 200 HTML with its content; the homepage carries its
    SEO metadata; an unmatched URL is a REAL 404 (not a soft-404) with the custom body; the shared pipeline
    sets the security headers. Pure GETs, no state — one suite, several checks. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "public pages render, carry SEO, and 404 correctly" = fun () ->
   check "GET / renders the homepage" (fun () ->

@@ -1,0 +1,10 @@
+; fennec.e2e — what a Fennec app's browser and system tests need beyond hunt: its own `fennec dev`, its
+; console, the moment a page is hydrated. Apart from fennec.testing (the data layer without a server), so
+; those tests link no browser. Nothing a server links depends on it.
+(library
+ (name fennec_e2e)
+ (public_name fennec.e2e)
+ (libraries hunt fennec-paw)
+ (inline_tests)
+ (preprocess
+  (pps hunt.ppx)))

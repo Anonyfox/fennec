@@ -255,7 +255,7 @@ let%test_unit "GET is not gated" =
     Session.make ~secret:_sess_secret () (Conn.make (_req ~meth ~headers:(("Cookie", cookie) :: headers) ~body "/"))
   in
   let csrf = make ~secret:_app_secret () in
-  Fennec_hunt_unit.check "GET not gated" (not (Conn.answered (csrf (mk ~meth:H.GET ()))))
+  Hunt_unit.check "GET not gated" (not (Conn.answered (csrf (mk ~meth:H.GET ()))))
 
 let%test_unit "POST with valid header passes" =
   let g = _with_session () in
@@ -274,7 +274,7 @@ let%test_unit "POST with valid header passes" =
     Session.make ~secret:_sess_secret () (Conn.make (_req ~meth ~headers:(("Cookie", cookie) :: headers) ~body "/"))
   in
   let csrf = make ~secret:_app_secret () in
-  Fennec_hunt_unit.check "POST header passes" (not (Conn.answered (csrf (mk ~headers:[ ("x-csrf-token", tok) ] ()))))
+  Hunt_unit.check "POST header passes" (not (Conn.answered (csrf (mk ~headers:[ ("x-csrf-token", tok) ] ()))))
 
 let%test_unit "POST with valid body token passes" =
   let g = _with_session () in
@@ -294,7 +294,7 @@ let%test_unit "POST with valid body token passes" =
   in
   let csrf = make ~secret:_app_secret () in
   let body = "_csrf_token=" ^ tok in
-  Fennec_hunt_unit.check "POST body passes"
+  Hunt_unit.check "POST body passes"
     (not (Conn.answered (csrf (mk ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ()))))
 
 let%test_unit "POST with no token -> 403" =
@@ -314,7 +314,7 @@ let%test_unit "POST with no token -> 403" =
     Session.make ~secret:_sess_secret () (Conn.make (_req ~meth ~headers:(("Cookie", cookie) :: headers) ~body "/"))
   in
   let csrf = make ~secret:_app_secret () in
-  Fennec_hunt_unit.check "no token -> 403"
+  Hunt_unit.check "no token -> 403"
     ((match Conn.resp (csrf (mk ())) with Some r -> r.H.status | None -> 0) = 403)
 
 let%test_unit "POST with bad token -> 403" =
@@ -334,5 +334,5 @@ let%test_unit "POST with bad token -> 403" =
     Session.make ~secret:_sess_secret () (Conn.make (_req ~meth ~headers:(("Cookie", cookie) :: headers) ~body "/"))
   in
   let csrf = make ~secret:_app_secret () in
-  Fennec_hunt_unit.check "bad token -> 403"
+  Hunt_unit.check "bad token -> 403"
     ((match Conn.resp (csrf (mk ~headers:[ ("x-csrf-token", "wrong") ] ())) with Some r -> r.H.status | None -> 0) = 403)

@@ -303,7 +303,7 @@ let%test_unit "Dir: happy path" =
   (try Unix.symlink "/etc/hosts" (Filename.concat root "escape") with _ -> ());
   let src = Dir root in
   let serve r = respond src r in
-  let check = Fennec_hunt_unit.check in
+  let check = Hunt_unit.check in
   check "index served" (status_of_ (serve (req_ "/")) = 200);
   check "index body" (body_of_ (serve (req_ "/")) = "<h1>home</h1>");
   check "robots served" (status_of_ (serve (req_ "/robots.txt")) = 200);
@@ -327,7 +327,7 @@ let%test_unit "Dir: traversal & symlink escape" =
   (try Unix.symlink "/etc/hosts" (Filename.concat root "escape") with _ -> ());
   let src = Dir root in
   let serve r = respond src r in
-  Fennec_hunt_unit.check "symlink escape not served" (status_of_ (serve (req_ "/escape")) <> 200);
+  Hunt_unit.check "symlink escape not served" (status_of_ (serve (req_ "/escape")) <> 200);
   (* cleanup *)
   (try Sys.remove (Filename.concat root "escape") with _ -> ());
   List.iter (fun f -> try Sys.remove (Filename.concat root f) with _ -> ())
@@ -343,7 +343,7 @@ let%test_unit "Dir: conditional & range" =
   write_ (Filename.concat root "big.bin") (String.make 1000 'X');
   let src = Dir root in
   let serve r = respond src r in
-  let check = Fennec_hunt_unit.check in
+  let check = Hunt_unit.check in
   let etag = match hdr_ (serve (req_ "/robots.txt")) "etag" with Some e -> e | None -> "" in
   check "has etag" (etag <> "");
   check "If-None-Match -> 304"
@@ -373,7 +373,7 @@ let%test_unit "Dir: caching (mtime reuse)" =
   let serve r = respond src r in
   let e1 = hdr_ (serve (req_ "/big.bin")) "etag" in
   let e2 = hdr_ (serve (req_ "/big.bin")) "etag" in
-  Fennec_hunt_unit.check "stable etag across reads" (e1 = e2);
+  Hunt_unit.check "stable etag across reads" (e1 = e2);
   (try Sys.remove (Filename.concat root "big.bin") with _ -> ());
   (try Unix.rmdir root with _ -> ())
 
@@ -447,8 +447,8 @@ let%test "explicit cache-control overrides html" =
 
 let%test_unit "embedded etag + conditional" =
   let eetag = match hdr_ (_eserve (req_ "/robots.txt")) "etag" with Some e -> e | None -> "" in
-  Fennec_hunt_unit.check "embedded has etag" (eetag <> "");
-  Fennec_hunt_unit.check "embedded If-None-Match -> 304"
+  Hunt_unit.check "embedded has etag" (eetag <> "");
+  Hunt_unit.check "embedded If-None-Match -> 304"
     (status_of_ (_eserve (req_ ~headers:[ ("If-None-Match", eetag) ] "/robots.txt")) = 304)
 
 let%test "embedded Range -> 206" =

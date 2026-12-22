@@ -1,10 +1,10 @@
 (* Outbound webhooks, end to end and SIGNED — the half of API design most toys skip. The suite runs
-   its own HTTP sink (Fennec_hunt.Http.sink) and lets the REAL pipeline deliver into it: register →
+   its own HTTP sink (Hunt.Http.sink) and lets the REAL pipeline deliver into it: register →
    click /t/:slug → the click effect fans out → the outbox worker signs + POSTs. The signature is
    verified here EXACTLY the way a consumer would — HMAC-SHA256 over the raw received body against
    the secret shown once at registration — and the delivery id header is the consumer's idempotency
    key (at-least-once made harmless). *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let root = ("authorization", "Bearer trl_root_dev")
 let auth k = ("authorization", "Bearer " ^ k)
@@ -74,8 +74,8 @@ let%http "a click delivers ONE signed event to the registered sink — verifiabl
           let signature = match List.assoc_opt "x-trails-signature" d.headers with Some s -> s | None -> failwith "unsigned delivery" in
           if signature <> expected_signature ~secret d.body then failwith "signature does not verify over the raw body";
           if List.assoc_opt "x-trails-delivery" d.headers = None then failwith "no delivery id (the consumer's idempotency key)";
-          if not (Fennec_hunt.Unit.contains d.body {|"event":"click"|}) then failwith ("not a click event: " ^ d.body);
-          if not (Fennec_hunt.Unit.contains d.body {|"slug":"hooked"|}) then failwith "event names the wrong trail"
+          if not (Hunt.Unit.contains d.body {|"event":"click"|}) then failwith ("not a click event: " ^ d.body);
+          if not (Hunt.Unit.contains d.body {|"slug":"hooked"|}) then failwith "event names the wrong trail"
         | ds -> failwith (Printf.sprintf "expected exactly one delivery, got %d" (List.length ds)))
   in
   check "exactly one delivery arrived, signed and attributable" (fun () ->
@@ -94,5 +94,5 @@ let%http "POST /v1/webhooks/test fires a sample delivery through the real pipeli
   in
   check "the sample event arrived at the consumer" (fun () ->
       match hits with
-      | [ d ] -> if not (Fennec_hunt.Unit.contains d.body {|"event":"test"|}) then failwith "not the sample event"
+      | [ d ] -> if not (Hunt.Unit.contains d.body {|"event":"test"|}) then failwith "not the sample event"
       | ds -> failwith (Printf.sprintf "expected one test delivery, got %d" (List.length ds)))

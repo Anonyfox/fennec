@@ -32,7 +32,7 @@ let gate (t : Target.t) : (int option, string) result =
       (Printf.sprintf
          "the binary is not prod-lean — it links heavy test machinery: %s.\n\
          \  A production server must not carry the CDP/Chrome/yojson test weight; check that no server\n\
-         \  depends on `fennec-hunt` (directly or transitively)."
+         \  depends on `hunt` (directly or transitively)."
          (String.concat ", " needles))
   | Ok Lean.Clean -> (
     (* deployability: a non-system shared library must exist on the deploy box — say which, loudly

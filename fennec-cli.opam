@@ -27,7 +27,7 @@ depends: [
   "yojson" {>= "2.0"}
   "fennec"
   "fennec-mongo"
-  "fennec-hunt"
+  "hunt"
   "menhir" {>= "20201216"}
   "eio" {>= "1.0"}
   "eio_main"

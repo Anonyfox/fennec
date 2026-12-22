@@ -1,7 +1,7 @@
 (* The book over HTTP: a signed-in page is SERVER-RENDERED as the person reading it (their rows are in the
    first frame, nobody else's) and marked private; a table view is its URL; the export is that view as a
    spreadsheet; a den typed in by hand lands with its flash. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "the book, as each person sees it" =
  fun () ->

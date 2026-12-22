@@ -210,7 +210,7 @@
        fennec.pulse.sift
        fennec.pulse.sift.mongo)
       (preprocess
-       (pps fennec.fur.ppx -data-client -fennec-drop-tests))
+       (pps fennec.fur.ppx -data-client -hunt-drop))
       (flags
        (:standard -w -a -open Fur)))
      (dynamic_include ../gen/dune.inc)))
@@ -268,7 +268,7 @@
         (name site_handlers_client)
         (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift site_components_client)
         (preprocess
-         (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests))
+         (pps fennec.fur.ppx -handler -conn-client -hunt-drop))
         (flags
          (:standard -w -a -open Fur)))
        (dynamic_include ../gen/dune.inc)))

@@ -201,7 +201,7 @@ let count problems =
 (* ──── tests ──── *)
 
 let%test_unit "parse: single error diagnostic" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let sample =
     "File \"web/apps/main/index.mlx\", line 11, characters 8-16:\n\
     \  11 |     <h1>{greeting}</h1>\n\
@@ -216,7 +216,7 @@ let%test_unit "parse: single error diagnostic" =
     chk "line" (p.line = 11);
     chk "col is 1-based (characters 8 -> col 9)" (p.col = 9);
     chk "severity Error" (p.severity = Error);
-    chk "message captured" (Fennec_hunt_unit.contains p.message "Unbound value greeting");
+    chk "message captured" (Hunt_unit.contains p.message "Unbound value greeting");
     chk "excerpt kept" (List.length p.excerpt >= 1)
   | _ -> chk "expected one problem" false
 
@@ -238,7 +238,7 @@ let%test "warning severity" =
   match parse warn with [ p ] -> p.severity = Warning | _ -> false
 
 let%test_unit "multi-location syntax error is ONE problem" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let syntax =
     "File \"layout.mlx\", line 13, characters 5-7:\n\
      Error: Syntax error: ']' expected\n\
@@ -252,11 +252,11 @@ let%test_unit "multi-location syntax error is ONE problem" =
   | [ p ] ->
     chk "primary location is line 13" (p.line = 13);
     chk "the secondary location is folded into related"
-      (List.exists (fun s -> Fennec_hunt_unit.contains s "might be unmatched") p.related)
+      (List.exists (fun s -> Hunt_unit.contains s "might be unmatched") p.related)
   | _ -> chk "expected one problem" false
 
 let%test_unit "a web error and its byte-identical client mirror echo count as ONE" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   (* the exact shape the build emits when a `.mlx` syntax error hits both the authored source AND its
      generated `copy_files#` mirror under client/…/<app>_client/ *)
   let echoed =
@@ -289,7 +289,7 @@ let%test "two real errors -> count (2,0)" =
   count (parse two) = (2, 0)
 
 let%test_unit "path with 'line' substring -> correct fields" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let trapline = "File \"web/timeline2/x.ml\", line 7, characters 9-16:\nError: boom\n" in
   match parse trapline with
   | [ p ] ->
@@ -299,7 +299,7 @@ let%test_unit "path with 'line' substring -> correct fields" =
   | _ -> chk "expected one problem" false
 
 let%test_unit "path with 'characters' substring -> correct fields" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let trapchars = "File \"src/characters3/y.ml\", line 4, characters 2-3:\nError: boom\n" in
   match parse trapchars with
   | [ p ] ->
@@ -328,10 +328,10 @@ let%test "a message ends where another tool's unindented output begins; a Hint s
 
 
 let%test_unit "a page that shadows a library module gets a hint naming it" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let exists f = f = "examples/shop/web/apps/supply/pack.mlx" || f = "examples/shop/web/apps/supply/orders" in
   let hinted raw =
-    match parse ~exists raw with [ p ] -> List.exists (fun r -> Fennec_hunt_unit.contains r "shadows") p.related | _ -> false
+    match parse ~exists raw with [ p ] -> List.exists (fun r -> Hunt_unit.contains r "shadows") p.related | _ -> false
   in
   chk "Unbound value Pack.price in a sibling file"
     (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Pack.price\n");

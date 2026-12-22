@@ -88,7 +88,7 @@ let decompress ?limit (payload : string) : string =
    binary examples in one stroke). Big messages, where the output drain loops, are the explicit
    40 KB case below: random bytes are zlib's slowest input, and 100 × 8 KiB of them cost ~40 ms. *)
 let%prop "compress then decompress is the identity" =
-  let open Fennec_hunt_prop in
+  let open Hunt_prop in
   forall ~print:String.escaped
     Gen.(string_size (int_range 0 2048))
     (fun s -> decompress (compress s) = s)

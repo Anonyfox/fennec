@@ -314,4 +314,4 @@ let%test "props physically unchanged by a parent re-render skip the child's re-r
   flush_sync (fun () -> set other 2);
   text_of root = "2" && unchanged_renders.contents = 1
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

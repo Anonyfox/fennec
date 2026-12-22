@@ -3,7 +3,7 @@
    bundle (no app bundle exists) hydrates just that marker (window.__fur_hydrated), and nudging a dial
    re-runs the pure [recommend] over the three signals so the named blend recomputes live — no round-trip.
    The dials carry a [data-dial] marker for a stable selector. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 
 let%browser "the Blend Builder hydrates and recomputes the blend reactively" = fun page ->
@@ -11,7 +11,7 @@ let%browser "the Blend Builder hydrates and recomputes the blend reactively" = f
   |> goto "/"
   (* SSR: every dial starts at 3, so the balanced House blend is the server-rendered result *)
   |> expect_text ".blend-result" "Sandpaw House — balanced, our daily pour."
-  |> hydrated
+  |> Fennec_e2e.hydrated
   (* nudge Acidity 3 -> 4: [recommend] now picks Morning Mirage, live, with no page load *)
   |> click {|[data-dial="acidity"] .dial-btn:last-child|}
   |> expect_text ".dial[data-dial=\"acidity\"] .dial-value" "4"
@@ -21,7 +21,7 @@ let%browser "the Blend Builder hydrates and recomputes the blend reactively" = f
 let%browser "the dials clamp at their bounds (a dark, full-bodied pour is Dune Dust)" = fun page ->
   page
   |> goto "/"
-  |> hydrated
+  |> Fennec_e2e.hydrated
   (* push Body and Roast up to 4 each — the bold, dark corner of the space *)
   |> click {|[data-dial="body"] .dial-btn:last-child|}
   |> click {|[data-dial="roast"] .dial-btn:last-child|}

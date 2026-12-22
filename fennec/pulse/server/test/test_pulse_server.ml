@@ -155,4 +155,4 @@ let%test "sockjs serve opens with 'o' and wraps replies in array frames" =
   | first :: _ -> first = Fennec_ddp.Sockjs.open_frame && List.exists (fun f -> Fennec_ddp.Sockjs.is_array_frame f) !out
   | [] -> false
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

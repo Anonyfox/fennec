@@ -3,7 +3,7 @@
    the file input, and the employer finds the application with the CV to download. Denhunt ships zero
    JavaScript — every step is a link or a form, what a browser does with scripts off. One browser, one
    cookie: on localhost the board and the desk share it, so each hand signs in as they take over. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let sign_in ?endpoint who page =
   page

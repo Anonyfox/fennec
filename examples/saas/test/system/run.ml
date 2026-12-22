@@ -1,1 +1,1 @@
-let () = exit (Fennec_hunt.System.run ())
+let () = Hunt.main ()

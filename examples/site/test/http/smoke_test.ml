@@ -1,7 +1,7 @@
 (* An Http suite for `fennec test http`. No ~url — the harness boots a dedicated isolated
-   instance and hands us its URL via FENNEC_TEST_URL. We target the gateway and route
+   instance and hands us its URL via HUNT_URL. We target the gateway and route
    sub-apps by Host (prod fidelity). *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "site (http)" = fun () ->
   check "health endpoint" (fun () ->

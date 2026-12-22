@@ -1,8 +1,8 @@
-(* The moves every suite makes, the way a browser makes them — [submit] (Fennec_hunt.Http) GETs the page
+(* The moves every suite makes, the way a browser makes them — [submit] (Hunt.Http) GETs the page
    and posts its form with the page's CSRF token. The cookie jar is per check, so every step of one check
    shares the session — and, on localhost, the session is shared by both endpoints (the board and the
    desk), like one browser. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 (* the dev boot's accounts (seed/demo.ml) *)
 let sign_in ?(endpoint = "web") ?(next = "") ?(password = "open-sesame") who =

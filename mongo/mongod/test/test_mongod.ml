@@ -55,4 +55,4 @@ let%test "no dangling: a process that starts a mongod and exits leaves no mongod
       in
       reaped "" (* normal exit *) && reaped "raise" (* uncaught exception *)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

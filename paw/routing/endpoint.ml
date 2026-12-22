@@ -245,7 +245,7 @@ let%test_unit "auth DID run on a matched route" =
            |> get "/api/secret" (fun c -> Conn.text c "top secret")
            |> pipe_matched [ auth_paw ] in
   let _ = Pipeline.run (handler e3) (req_ "/api/secret") in
-  Fennec_hunt_unit.check "auth ran" !auth_ran
+  Hunt_unit.check "auth ran" !auth_ran
 
 let%test "unmatched -> 404 (not 401 from auth)" =
   let auth_paw : Pipeline.t = fun c -> Conn.text ~status:401 c "unauthorized" in
@@ -262,7 +262,7 @@ let%test_unit "auth did NOT run on an unmatched route" =
            |> pipe_matched [ auth_paw ] in
   auth_ran := false;
   let _ = Pipeline.run (handler e3) (req_ "/nonexistent") in
-  Fennec_hunt_unit.check "auth did not run" (not !auth_ran)
+  Hunt_unit.check "auth did not run" (not !auth_ran)
 
 let%test_unit "matched route gets the header stamp" =
   let stamp : Pipeline.t = fun c -> Conn.before_send c (fun r -> { r with H.headers = ("X-Auth", "ok") :: r.H.headers }) in
@@ -271,7 +271,7 @@ let%test_unit "matched route gets the header stamp" =
            |> pipe_matched [ stamp ] in
   let conn4 = Pipeline.run_conn (handler e4) (req_ "/api/data") in
   let resp4 = Conn.apply_before_send conn4 (Option.get (Conn.resp conn4)) in
-  Fennec_hunt_unit.check "X-Auth header stamp" (List.assoc_opt "X-Auth" resp4.H.headers = Some "ok")
+  Hunt_unit.check "X-Auth header stamp" (List.assoc_opt "X-Auth" resp4.H.headers = Some "ok")
 
 (* ──── flat pipeline (backward compat) ──── *)
 
@@ -304,8 +304,8 @@ let%test_unit "overlap: request for B's route falls through A; A's matched auth 
           |> use_matched (fun c -> auth_ran := true; Conn.text ~status:401 c "no") in
   let b = make ~name:"public" ~hosts:[ "app.com" ] () |> get "/public" (fun c -> Conn.text c "public") in
   let body = match first_answer (req_ "/public") [ a; b ] with Some c -> (Option.get (Conn.resp c)).H.body | None -> "none" in
-  Fennec_hunt_unit.check "B answered /public" (body = "public");
-  Fennec_hunt_unit.check "A's matched auth did NOT fire on the fall-through" (not !auth_ran)
+  Hunt_unit.check "B answered /public" (body = "public");
+  Hunt_unit.check "A's matched auth did NOT fire on the fall-through" (not !auth_ran)
 
 let%test "overlap: request for A's own route is answered by A (auth fires)" =
   let a = make ~name:"auth" ~hosts:[ "app.com" ] ()

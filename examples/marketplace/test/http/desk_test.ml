@@ -2,7 +2,7 @@
    a send-back needs a reason that reaches the employer by email, an approve puts it live, a stale
    second decision is refused by the state machine (not applied twice), reports land in the queue and a
    take-down closes them — and the honeypot thanks a bot without filing anything. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let manage = ref ""
 let slug = ref ""

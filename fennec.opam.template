@@ -1,0 +1,4 @@
+# Until hunt is on opam: `opam install . --deps-only` takes it from its repository. Remove before publishing fennec.
+pin-depends: [
+  ["hunt.dev" "git+https://github.com/fennec-ml/hunt.git"]
+]

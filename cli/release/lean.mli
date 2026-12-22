@@ -6,7 +6,7 @@
     about to ship; the same invariant is enforced at [dune runtest] by the example's [check_lean]. *)
 
 (** The forbidden module-name needles: the heavy e2e/CDP test machinery (Chrome CDP, TLS, websockets)
-    and its yojson dependency. [Fennec_hunt_unit] (the ~1KB inline-test runtime) is deliberately {e
+    and its yojson dependency. [Hunt_unit] (the ~1KB inline-test runtime) is deliberately {e
     not} here — it is inert in production and libraries carry their [let%test] registrations through
     it. (Mirrored in [examples/site/check_lean.ml], a zero-dependency guard that must not take a
     library dependency on the CLI; keep the two lists in sync.) *)

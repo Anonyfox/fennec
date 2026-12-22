@@ -192,7 +192,7 @@ let sample : Access.t =
 let err_sample : Access.t =
   { sample with Access.status = 500; dur_us = 980; bytes = 21; error = Some "Failure(\"boom\")"; req_id = None }
 
-let%test "lines written from four domains at once each arrive whole, on their own line" =
+let%test "lines written from four domains at once each arrive whole, on their own line [budget 300ms: 8 000 locked writes, four domains contending]" =
   let path = Filename.temp_file "paw-log" ".txt" in
   let oc = open_out path in
   let write = line_to oc in
@@ -223,13 +223,13 @@ let%test "pretty: an error renders the message (plain)" =
 
 let%test "pretty: colour wraps the status in SGR on a 200" =
   let out = render ~color:true Pretty sample in
-  Fennec_hunt_unit.contains out "\027[32m200\027[0m"
+  Hunt_unit.contains out "\027[32m200\027[0m"
 
 let%test "pretty: a custom sink is never colourised" =
   let buf = Buffer.create 64 in
   let emit = sink ~format:Pretty ~sink:(Buffer.add_string buf) () in
   emit sample;
-  not (Fennec_hunt_unit.contains (Buffer.contents buf) "\027[")
+  not (Hunt_unit.contains (Buffer.contents buf) "\027[")
 
 (* ──── Json ──── *)
 let%test "json: exact line (success)" =
@@ -237,9 +237,9 @@ let%test "json: exact line (success)" =
 
 let%test "json: an error event carries the error, omits absent req_id" =
   let j = render Json err_sample in
-  Fennec_hunt_unit.contains j {|"status":500|}
-  && Fennec_hunt_unit.contains j {|"error":"Failure(\"boom\")"|}
-  && not (Fennec_hunt_unit.contains j "req_id")
+  Hunt_unit.contains j {|"status":500|}
+  && Hunt_unit.contains j {|"error":"Failure(\"boom\")"|}
+  && not (Hunt_unit.contains j "req_id")
 
 (* ──── Logfmt ──── *)
 let%test "logfmt: exact line (success)" =
@@ -247,7 +247,7 @@ let%test "logfmt: exact line (success)" =
 
 let%test "logfmt: a value with a space is quoted" =
   let a = { sample with Access.error = Some "kaboom now"; status = 500 } in
-  Fennec_hunt_unit.contains (render Logfmt a) {|error="kaboom now"|}
+  Hunt_unit.contains (render Logfmt a) {|error="kaboom now"|}
 
 (* ──── Apache ──── *)
 let%test "apache: exact combined line (success)" =
@@ -298,4 +298,4 @@ let%test "the installed sink renders via the chosen format when the server calls
   let c = make ~format:Logfmt ~sink:(Buffer.add_string buf) () (Conn.make (req_ ~meth:Http.POST "/p")) in
   (match Conn.access_sink c with Some f -> f { sample with Access.meth = "POST"; path = "/p" } | None -> ());
   let out = Buffer.contents buf in
-  Fennec_hunt_unit.contains out "method=POST" && Fennec_hunt_unit.contains out "path=/p"
+  Hunt_unit.contains out "method=POST" && Hunt_unit.contains out "path=/p"

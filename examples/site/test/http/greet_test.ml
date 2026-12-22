@@ -2,7 +2,7 @@
    MANUALLY at /greet and reused at /hi/:name. It is a FULL HTTP handler: the SAME view + payload is
    content-negotiated into a hydrated SPA, a JSON body, or static no-JS HTML — and it stays leak-proof
    (request data + Server_only secrets never cross). *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "handler /greet: full HTTP handler — SPA / JSON / static; leak-proof; reusable" = fun () ->
   check "default -> hydrated SPA; ONLY the codec payload crosses (leak-proof)" (fun () ->

@@ -8,6 +8,6 @@
   fennec-mongo.bson_json
   fennec-mongo.bson
   fennec-mongo.json
-  fennec-hunt.unit)
+  hunt.unit)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

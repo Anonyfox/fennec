@@ -2,7 +2,7 @@
    server. A guest is sent to sign in (and remembers where they were headed); a scout and a builder see
    the pack but not the alpha's pages (403); the alpha sees everything; and someone from ANOTHER pack
    gets 404 for every path into this one — never a 403, which would confirm the pack exists. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let pack_pages pack = [ "/p/" ^ pack; "/p/" ^ pack ^ "/members" ]
 let alpha_pages pack = [ "/p/" ^ pack ^ "/settings"; "/p/" ^ pack ^ "/upgrade"; "/p/" ^ pack ^ "/danger" ]

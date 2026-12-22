@@ -6,7 +6,7 @@
 
    Every suite file boots its own app on a fresh database, so the accounts below are created here (local,
    throwaway test values). Each test uses its own pair of handles: the tests of one file share an instance. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let password = "dune-den-test-7"
 
@@ -14,7 +14,7 @@ let password = "dune-den-test-7"
 let join ?(path = "/") handle page =
   page
   |> goto path
-  |> hydrated
+  |> Fennec_e2e.hydrated
   |> fill ".join input[placeholder=handle]" handle
   |> fill ".join input[type=password]" password
   |> click ".join button.secondary"
@@ -52,7 +52,7 @@ let%browser "…and expires on its own when the typist goes quiet" = fun ruby ->
   let ruby = join "ruby" ruby and sand = join "sand" sand in
   ruby |> fill ".composer input" "half a thou" |> ignore;
   (* typing_until is 4 s out and the view's clock ticks each second: give this one wait a wider budget *)
-  { sand with timeout = 9. }
+  sand |> wait_up_to 9.
   |> expect_text ".typing" "ruby is typing…"
   |> wait_for ~descr:"typing expired" "document.querySelector('.typing').textContent.trim() === ''"
   |> ignore

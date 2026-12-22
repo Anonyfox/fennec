@@ -474,4 +474,4 @@ let%test "every refinement says it in the app's words when given ?msg" =
   && said Sift.(unique_items ~msg:"Each tag once" (list string)) (B.Array [ B.str "a"; B.str "a" ]) "Each tag once"
   && said Sift.(max_len ~msg:"Keep it short" 2 string) (B.str "abc") "Keep it short"
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

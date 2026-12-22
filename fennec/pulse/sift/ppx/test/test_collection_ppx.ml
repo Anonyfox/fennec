@@ -226,4 +226,4 @@ let%test "deriving model: generates Fields + a working codec (no collection name
      | Ok v -> v.Signup.email = "a@b" && v.Signup.age = 5
      | Error _ -> false)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

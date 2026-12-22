@@ -31,7 +31,7 @@ let family path =
   match String.split_on_char '.' path with
   | "Fur" :: _ -> "Fur"
   | "Pulse" :: "Live" :: _ -> "Pulse.Live"
-  | a :: b :: _ -> a ^ "." ^ b  (* Paw.Conn, Paw.Basic_auth, Fennec.Accounts, Pulse.Mongo, Fennec_hunt.Http, … *)
+  | a :: b :: _ -> a ^ "." ^ b  (* Paw.Conn, Paw.Basic_auth, Fennec.Accounts, Pulse.Mongo, Hunt.Http, … *)
   | a :: _ -> a
   | [] -> path
 
@@ -208,9 +208,9 @@ let score_item ?(surface_rank = Hashtbl.create 1) ?(bridged = false) terms seed_
     if helper_leaf (leaf i.path) && phrase_hits terms i.path <= 1 && token_hits terms (Retrieve.own_doc i) < 2 then -.28.0
     else 0.0
   in
-  (* the test package (fennec-hunt) answers test tasks, not build tasks — one library-role rule. Strong
+  (* the test package (hunt) answers test tasks, not build tasks — one library-role rule. Strong
      enough to sink a test assertion that lexically matches a build query ("response body" → response_body). *)
-  let test_tool_penalty = if i.package = "fennec-hunt" && not (test_intent terms) then -.75.0 else 0.0 in
+  let test_tool_penalty = if i.package = "hunt" && not (test_intent terms) then -.75.0 else 0.0 in
   name_score terms i
   +. doc_match_score terms i
   +. test_tool_penalty
@@ -284,6 +284,12 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
       (fun (o : public_item) -> o.id <> i.id && depth o.path < depth i.path && top o.path = top i.path && leaf o.path = leaf i.path && o.kind = i.kind)
       candidates
   in
+  (* outside a testing task, a test tool yields to the framework's own of the same name: "open a websocket" is
+     [Paw.Websocket], not the client a test connects with *)
+  let outranked (i : public_item) =
+    i.package = "hunt" && (not (test_intent terms))
+    && List.exists (fun (o : public_item) -> o.package <> "hunt" && String.lowercase_ascii (leaf o.path) = String.lowercase_ascii (leaf i.path)) candidates
+  in
   (* some candidate's own text says every word of the task: the answer is in the index's own words *)
   let bridged =
     let n = List.length (List.sort_uniq String.compare terms) in
@@ -292,7 +298,7 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
   let scored =
     candidates
     |> List.map (fun i -> (i, score_item ~surface_rank ~bridged terms seed_ids api_rank i
-                         -. (if shadowed i then 60.0 else 0.0)
+                         -. (if shadowed i || outranked i then 60.0 else 0.0)
                          (* its own doc says to use another for this task: it yields, the other leads *)
                          -. (if List.exists (fun (s, _) -> s = i.id) redirects then 60.0 else 0.0)
                          +. (if List.exists (fun (_, t) -> t = i.id) redirects then 30.0 else 0.0)

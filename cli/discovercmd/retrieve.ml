@@ -87,7 +87,27 @@ let%test "sentences keep qualified refs and wrapped lines whole" =
    points at a companion, and leaves the one it is written on standing *)
 let redirecting sentence = Normalize.has_any (words sentence) [ "instead"; "prefer"; "rather" ]
 
-(* an item's OWN doc: its doc minus the sentences that redirect to another item ("for a counter use
+(* a doc without its code blocks: [open Hunt.Http] in an example says nothing about opening anything *)
+let prose doc =
+  let b = Buffer.create (String.length doc) and n = String.length doc in
+  let find sub from =
+    let k = String.length sub in
+    let rec go i = if i + k > n then n else if String.sub doc i k = sub then i + k else go (i + 1) in
+    go from
+  in
+  let rec go i =
+    if i < n then
+      if i + 1 < n && doc.[i] = '{' && doc.[i + 1] = '[' then go (find "]}" (i + 2))
+      else if i + 2 < n && doc.[i] = '{' && doc.[i + 1] = 'v' && (doc.[i + 2] = ' ' || doc.[i + 2] = '\n') then go (find "v}" (i + 2))
+      else (Buffer.add_char b doc.[i]; go (i + 1))
+  in
+  go 0;
+  Buffer.contents b
+
+let%test "a doc's prose is what stands around its code blocks" =
+  prose "Requests. {[ open Hunt.Http ]} One each, see {!get}. {v (libraries hunt) v}End" = "Requests.  One each, see {!get}. End"
+
+(* an item's OWN doc: its prose minus the sentences that redirect to another item ("for a counter use
    {!signal} instead") — those words describe the other one, and must not make this one match *)
 let own_doc_memo : string Normalize.Cache.t = Normalize.Cache.create 4096
 
@@ -98,6 +118,7 @@ let own_doc (i : public_item) =
     match Normalize.Cache.find_opt own_doc_memo i.id with
     | Some d -> d
     | None ->
+      let doc = prose doc in
       let d =
         if not (Normalize.has_any (words doc) [ "instead"; "prefer"; "rather" ]) then doc
         else split_sentences doc |> List.filter (fun s -> not (redirecting s)) |> String.concat ". "
@@ -177,7 +198,7 @@ let resolve_ref by_leaf ~(source : public_item) target =
   |> List.filter (fun (i : public_item) -> suffix_match ~suffix:target i.path)
   |> List.sort (fun (a : public_item) (b : public_item) ->
          let score i =
-           (if starts_with i.path "Fennec." || starts_with i.path "Paw." || starts_with i.path "Fur." || starts_with i.path "Pulse." || starts_with i.path "Fennec_hunt." then 4.0
+           (if starts_with i.path "Fennec." || starts_with i.path "Paw." || starts_with i.path "Fur." || starts_with i.path "Pulse." || starts_with i.path "Hunt." then 4.0
             else if starts_with i.path "Fennec_" then -2.0
             else 0.0)
            +. (if (not qualified) && root_of_path i.path = source_root then 12.0 else 0.0)
@@ -356,7 +377,7 @@ let public_prior path =
     else if starts_with path "Paw." then 2.4
     else if starts_with path "Fur." then 2.2
     else if starts_with path "Pulse." then 2.0
-    else if starts_with path "Fennec_hunt." then 1.8
+    else if starts_with path "Hunt." then 1.8
     else if starts_with path "fennec " then 2.4
     else if starts_with path "let" || starts_with path "[" then 2.4
     else if starts_with path "Fennec_" then -1.8
@@ -699,7 +720,7 @@ let%test "advisory use transfers ranking to referenced API" =
       "Fur.signal"
   in
   let system_signal =
-    test_item ~doc:"A process signal helper." "Fennec_hunt.System.signal"
+    test_item ~doc:"A process signal helper." "Hunt.System.signal"
   in
   let snapshot =
     {

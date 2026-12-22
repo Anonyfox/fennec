@@ -13,6 +13,6 @@
   fennec-mongo.bson
   fennec-mongo.minimongo
   fennec-mongo.query
-  fennec-hunt.unit)
+  hunt.unit)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

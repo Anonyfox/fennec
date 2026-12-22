@@ -79,7 +79,7 @@ let () =
   Fennec_dev.Stublibs.ensure ();  (* adds the opam switch's stublibs *)
   (* resolve the worker binary deterministically *)
   (* the checks below count per-test lines, which the runner lists only in verbose mode *)
-  Unix.putenv "FENNEC_TEST_VERBOSE" "1";
+  Unix.putenv "HUNT_VERBOSE" "1";
   Unix.putenv "FENNEC_TEST_WORKER" (bp "cli/dev/worker/fennec_test_worker.bc");
 
   (match Fennec_dev.Test_worker.spawn ~root:bd () with
@@ -98,6 +98,7 @@ let () =
       | Some r ->
         last_total_ms := r.total_ms;
         check "A: example exit code 0" (r.exit_code = 0);
+        if r.exit_code <> 0 then Printf.printf "    exit %d, saying:\n%s\n%!" r.exit_code r.output;
         check "A: ran the inline component tests (>= 10)" (component_checks r.output >= 10);
         (* the backend scopes the run to examples/site/, so the framework tests the worker preloaded
            (with -linkall) must NOT appear — no test line carries a fennec/ source path *)

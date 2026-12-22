@@ -563,7 +563,7 @@ refactor — the enumeration / replay / seal guarantees did not move.
 
 ## Testing
 
-The house pattern is **inline `let%test` colocated** with the code it exercises (the `fennec-hunt`
+The house pattern is **inline `let%test` colocated** with the code it exercises (the `hunt`
 runner), run against in-memory stores (minimongo). The leaves and features test themselves; the
 engine-level integration + HTTP/DDP-system suite lives in **`accounts_integration_test.ml`** — a
 dedicated test module rather than inline, because its shared in-memory fixture sits at the

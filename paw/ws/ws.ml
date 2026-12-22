@@ -180,7 +180,7 @@ let%test "RFC accept-key" = accept_key "dGhlIHNhbXBsZSBub25jZQ==" = "s3pPLMBiTxa
    data opcodes, binary payloads (Gen.char is the full 0..255 range), and the 7-bit↔16-bit length
    boundary (lengths ≤ 1000) — subsuming the old empty/short/125/126/binary/rsv1 examples. *)
 let%prop "a well-formed frame survives write→read (masked)" =
-  let open Fennec_hunt_prop in
+  let open Hunt_prop in
   let frame_gen =
     Gen.(map
            (fun (opcode, payload, (fin, rsv1)) -> { fin; rsv1; opcode; payload })
@@ -192,7 +192,7 @@ let%prop "a well-formed frame survives write→read (masked)" =
 
 (* the 64-bit length path (payload > 65535) stays an explicit example — too big to generate 100×. *)
 let%test_unit "round-trip: 70000 (64-bit len)" =
-  let s = String.make 70000 'd' in match roundtrip_ (mk_ Text s) with Frame g -> Fennec_hunt_unit.check "len" (g.payload = s) | _ -> failwith "decode"
+  let s = String.make 70000 'd' in match roundtrip_ (mk_ Text s) with Frame g -> Hunt_unit.check "len" (g.payload = s) | _ -> failwith "decode"
 
 (* ──── hardening ──── *)
 

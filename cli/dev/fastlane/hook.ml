@@ -16,7 +16,7 @@ let run ~(harness : Harness.t) ~dir ~timeout ~input =
   harness.render_feedback ~event:(event_of_input input) ~text:(Journal.feedback_text ~harness:harness.Harness.id ~dir ~timeout ~input ())
 
 let%test_unit "hook wraps the settled verdict in the harness injection shape" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let dir =
     Filename.concat (Filename.get_temp_dir_name ())
       ("fennec-hook-test-" ^ string_of_int (Unix.getpid ()) ^ "-" ^ string_of_float (Unix.gettimeofday ()))
@@ -28,5 +28,5 @@ let%test_unit "hook wraps the settled verdict in the harness injection shape" =
       Journal.emit t ~kind:"ready" ~summary:"ready" ();
       Journal.emit t ~kind:"reload" ~summary:"post-edit reload" ();
       let json = run ~harness:Claude.adapter ~dir ~timeout:0.1 ~input:"{}" in
-      chk "carries the verdict" (Fennec_hunt_unit.contains json "post-edit reload");
-      chk "Claude shape is camelCase additionalContext" (Fennec_hunt_unit.contains json "\"additionalContext\""))
+      chk "carries the verdict" (Hunt_unit.contains json "post-edit reload");
+      chk "Claude shape is camelCase additionalContext" (Hunt_unit.contains json "\"additionalContext\""))

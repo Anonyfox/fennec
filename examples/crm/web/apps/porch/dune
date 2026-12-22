@@ -3,8 +3,8 @@
 (include_subdirs qualified)
 (library
  (name porch_app)
- (libraries fennec fennec.fur fennec.fur.html fennec-paw bb_components bb_documents bb_collections fennec-hunt.unit)
- (inline_tests (backend fennec-hunt.runner))
+ (libraries fennec fennec.fur fennec.fur.html fennec-paw bb_components bb_documents bb_collections hunt.unit)
+ (inline_tests)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))
 

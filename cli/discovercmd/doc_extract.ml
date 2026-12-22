@@ -148,6 +148,11 @@ let rec signature_items ?(functors = no_functors) ~package ~library ~root ~path 
         match functors (String.concat "." (Longident.flatten_exn f)) with
         | Some (ffile, result) -> signature_items ~functors ~package ~library ~root ~path ffile result
         | None -> [])
+      (* [include Driver.PAGE], likewise; [include T] of this file's own is no other's to name *)
+      | Psig_include { pincl_mod = { pmty_desc = Pmty_ident { txt = t; _ }; _ }; _ } -> (
+        match functors (String.concat "." (Longident.flatten_exn t)) with
+        | Some (tfile, result) -> signature_items ~functors ~package ~library ~root ~path tfile result
+        | None -> [])
       | Psig_modtype mtd ->
         let full = String.concat "." (root :: path @ [ mtd.pmtd_name.txt ]) in
         [
@@ -191,7 +196,8 @@ let root_module_of_file file =
   Filename.basename file |> Filename.remove_extension |> String.capitalize_ascii
 
 (* [functor_results ~file ~contents] — the functors an interface declares, each by its in-library name
-   ([driver.mli]'s [module Make (B : …) : sig … end] → ["Driver.Make"]) with its result signature *)
+   ([driver.mli]'s [module Make (B : …) : sig … end] → ["Driver.Make"]) with its result signature, and the
+   module types it declares (["Driver.PAGE"]) with theirs: both are what another interface includes *)
 let functor_results ~file ~contents : (string * (string * signature)) list =
   let lexbuf = Lexing.from_string contents in
   Lexing.set_filename lexbuf file;
@@ -208,6 +214,8 @@ let functor_results ~file ~contents : (string * (string * signature)) list =
         match it.psig_desc with
         | Psig_module { pmd_name = { txt = Some name; _ }; pmd_type = { pmty_desc = Pmty_functor _ as f; _ }; _ } ->
           Option.map (fun res -> (root_module_of_file file ^ "." ^ name, (file, res))) (result f)
+        | Psig_modtype { pmtd_name = { txt = name; _ }; pmtd_type = Some { pmty_desc = Pmty_signature res; _ }; _ } ->
+          Some (root_module_of_file file ^ "." ^ name, (file, res))
         | _ -> None)
       sg
 
@@ -220,6 +228,12 @@ let%test "an include of a functor's result is that module's surface, documented 
   | items ->
     List.exists (fun i -> i.path = "Hunt.Live.click" && i.doc = Some "Click it." && i.source.path = "hunt/driver.mli") items
     && List.exists (fun i -> i.path = "Hunt.Live.hydrated") items
+
+let%test "so is an include of a module type another file declares" =
+  let fs = functor_results ~file:"hunt/driver.mli" ~contents:"module type PAGE = sig\n  (** Click it. *)\n  val click : string -> unit\nend\n" in
+  parse_interface ~functors:(fun name -> List.assoc_opt name fs) ~package:"p" ~library:"l" ~root:"Hunt.Browser" ~file:"hunt/browser.mli"
+    ~contents:"include Driver.PAGE\n" ()
+  |> List.exists (fun i -> i.path = "Hunt.Browser.click" && i.doc = Some "Click it.")
 
 let%test "a file's leading doc documents the module the file is" =
   let src = "(** Deterministic HTTP testing. *)\n\n(** A response. *)\ntype response\n" in

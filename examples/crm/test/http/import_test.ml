@@ -1,7 +1,7 @@
 (* The import wizard over HTTP, with the dirty sample sheet the app serves (public/legacy.csv): an upload
    is only KEPT, its preview judges every row (naming the column of each problem), confirm lands the ready
    ones with a flash, and undo takes them out. Only a manager; never a file over 2 MB. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let legacy () = get "/legacy.csv" ~expect:[ status 200 ]; response_body ()
 

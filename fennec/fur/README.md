@@ -63,7 +63,7 @@ deliberate future extension of the `set_source` contract.
 | Lib | Role |
 |---|---|
 | `fennec.fur` | the engine — signals, vnodes, Head/Data/Matcher/Router, the `Reconcile` functor, SSR `to_html`; `fur.mli` is the contract |
-| `fennec.fur.ppx` | the component shape, the three JSX desugars, `[%%style]` extraction hooks, `-fennec-drop-tests` / `-data-client` strip flags |
+| `fennec.fur.ppx` | the component shape, the three JSX desugars, `[%%style]` extraction hooks, `-hunt-drop` / `-data-client` strip flags |
 | `fennec.fur.html_spec` | the typed-HTML element table (tags, attributes, kinds) — the one source of truth: the ppx lowers `.mlx` JSX straight to `Fur.h` from it, validating attributes at compile time |
 | `fennec.fur.html` | typed HTML elements as labeled functions for hand-written `.ml`, generated from the spec (`.mlx` never calls them) |
 | `fennec.fur.platform` (+ `_native`, `_browser`) | the ONE platform split, as a dune **virtual library** — no `if is_browser` in the engine |

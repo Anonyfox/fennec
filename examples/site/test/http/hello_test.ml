@@ -1,7 +1,7 @@
 (* End-to-end proof of a server-rendered HANDLER against a live server: GET renders the page+form
    (static HTML, no JS), POST reads typed input + validates over the Sift model, CSRF-gates the
    write, and flashes through a redirect (post-redirect-get). Each [check] has its own cookie jar. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "hello handler: server-rendered form, typed POST, CSRF + flash" = fun () ->
   check "GET renders a static HTML page with the form (no JS bundle)" (fun () ->

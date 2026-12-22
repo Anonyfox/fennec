@@ -140,7 +140,7 @@ let%test "rfind_ci: finds LAST occurrence" =
 (* ──── inject_html ──── *)
 let%test "inject: before </body>" =
   let r = inject_html "<html><body>hi</body></html>" in
-  Fennec_hunt_unit.contains r "<script>" && Fennec_hunt_unit.contains r "</body>"
+  Hunt_unit.contains r "<script>" && Hunt_unit.contains r "</body>"
 
 let%test "inject: no </body> appends" =
   let r = inject_html "<html><body>hi" in
@@ -149,12 +149,12 @@ let%test "inject: no </body> appends" =
 
 let%test "inject: preserves original content" =
   let r = inject_html "<html><body>content</body></html>" in
-  Fennec_hunt_unit.contains r "content"
+  Hunt_unit.contains r "content"
 
 let%test "inject: endpoint in output" =
   let r = inject_html "<html><body></body></html>" in
-  Fennec_hunt_unit.contains r endpoint
+  Hunt_unit.contains r endpoint
 
 let%test "inject: empty body" =
   let r = inject_html "" in
-  Fennec_hunt_unit.contains r "<script>"
+  Hunt_unit.contains r "<script>"

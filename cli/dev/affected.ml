@@ -176,11 +176,11 @@ let%test "classifies app route" =
 
 let%test "short is compact" =
   let a = classify ~backend:true [ "examples/site/web/components/nav.mlx changed"; "examples/site/web/apps/main/index.mlx changed" ] in
-  Fennec_hunt_unit.contains (short a) "backend" && Fennec_hunt_unit.contains (short a) "component nav"
+  Hunt_unit.contains (short a) "backend" && Hunt_unit.contains (short a) "component nav"
 
 let%test "classifies conventional unit test path" =
   let a = classify [ "examples/site/test/http/api_test.ml changed" ] in
-  a.tests = [ "examples/site/test/http/api_test.ml" ] && Fennec_hunt_unit.contains (short a) "tests"
+  a.tests = [ "examples/site/test/http/api_test.ml" ] && Hunt_unit.contains (short a) "tests"
 
 let%test "an app at the workspace root (an outside project) classifies like one in a subfolder" =
   let a = classify [ "web/components/nav.mlx changed"; "web/apps/shop/blog/slug_.mlx changed"; "public/logo.svg changed" ] in
@@ -202,7 +202,7 @@ let%test "reaches: a component names the routes that use it; one in the layout r
   let price = classify ~dependents [ "web/components/price.mlx changed" ] in
   let nav = classify ~dependents [ "web/components/nav.mlx changed" ] in
   price.reaches = [ "/cart" ] && nav.reaches = [ "every shop page" ]
-  && Fennec_hunt_unit.contains (short price) "component price; reaches /cart"
+  && Hunt_unit.contains (short price) "component price; reaches /cart"
 
 let%test "reaches: across apps the routes say which app; a changed route reaches nothing beyond itself" =
   let dependents = function

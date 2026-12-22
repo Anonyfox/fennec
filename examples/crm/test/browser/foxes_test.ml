@@ -1,7 +1,7 @@
 (* The people table, live across a handover: a fox carries its den's owner, so when a manager hands kit's
    Salt Cellar to rumi in one browser, its people appear in rumi's open foxes table in the other — pushed
    by the "book.foxes" publication, no reload. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let%browser "a handed-over den's people arrive in the new owner's table, live" = fun mara ->
   let rumi = another ~name:"rumi" mara in

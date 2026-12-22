@@ -22,6 +22,6 @@ let make ~(pack : string) ~(name : string) ~(here : tab) ~(alpha : bool) ~(child
 
 let%test "the alpha's tabs are the alpha's" =
   let html alpha = Fur.to_html_of (make ~pack:"crew" ~name:"Crew" ~here:Members ~alpha ~children:[]) in
-  let has h s = Fennec_hunt_unit.contains h s in
+  let has h s = Hunt_unit.contains h s in
   has (html true) {|href="/p/crew/danger"|} && has (html false) {|href="/p/crew/members"|}
   && not (has (html false) "/danger")

@@ -2,7 +2,7 @@
    join form — the same for everyone, so it is cacheable and never personal — and everything past it rides
    the DDP socket (proven in ../browser/). Here: the shell renders, it carries no one's data, and an unknown
    path is a real 404. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "the shell is the signed-out join form, and unknown paths are real 404s" =
  fun () ->

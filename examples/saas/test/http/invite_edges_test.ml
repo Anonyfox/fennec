@@ -2,11 +2,14 @@
    with the way out), resend (a fresh link — the old one dies), withdraw (the link closes), and the
    Free plan's five seats — members plus open invites — refused in the SAME words the members page
    shows. Its own file: a fresh instance, so the seeded pack's three members leave two seats free. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
-let invite pack email role =
-  Pb.submit ("/p/" ^ pack ^ "/members") [ ("email", email); ("role", role) ]
-    ~expect:[ status_3xx; header_is "location" ("/p/" ^ pack ^ "/members") ]
+(* [~action]: a full pack's page has no invite form, and what the server says to a post anyway is the point *)
+let post_invite ?expect pack email role =
+  let members = "/p/" ^ pack ^ "/members" in
+  Pb.submit members ~action:members ?expect [ ("email", email); ("role", role) ]
+
+let invite pack email role = post_invite pack email role ~expect:[ status_3xx; header_is "location" ("/p/" ^ pack ^ "/members") ]
 
 let state token expected = Pb.get ("/invite/" ^ token) ~expect:[ status 200; body_contains ({|data-state="|} ^ expected ^ {|"|}) ]
 
@@ -58,5 +61,4 @@ let%http "the wrong account, resend, withdraw, and the plan's seats" =
       invite pack "five@dens.example" "builder";
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "Free packs get 5 members"; body_not_contains "Send invite" ];
       (* the form is gone; posting it anyway gets the same words from the server *)
-      Pb.submit ("/p/" ^ pack ^ "/members") [ ("email", "six@dens.example"); ("role", "builder") ]
-        ~expect:[ status 422; body_contains "Free packs get 5 members" ])
+      post_invite pack "six@dens.example" "builder" ~expect:[ status 422; body_contains "Free packs get 5 members" ])

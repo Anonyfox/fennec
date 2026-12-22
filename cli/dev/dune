@@ -18,12 +18,11 @@
   fennec.console.protocol
   fennec_fastlane
   fennec-paw
-  fennec-hunt.unit
+  hunt.unit
   fennec-mongo.mongod
   fennec-mongo.driver
   eio
   eio_main)
- (inline_tests
-  (backend fennec-hunt.runner))
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

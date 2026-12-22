@@ -52,7 +52,7 @@ let%test_unit "sets the response header" =
   let has = match Conn.resp (Conn.text c "x") with
     | Some r -> Headers.mem r.Http.headers "x-request-id"
     | None -> false in
-  Fennec_hunt_unit.check "response header present" has
+  Hunt_unit.check "response header present" has
 
 let%test "reuses an inbound id" =
   let c2 = make () (Conn.make (req_ ~headers:[ ("X-Request-Id", "abc123") ] "/")) in

@@ -34,7 +34,6 @@ type options = {
   grep : string option;       (* narrow to matching cases (passed through to the runner) *)
   max_failures : int option;  (* stop after N suites fail; None + fail_fast = stop at the first *)
   fail_fast : bool;           (* default true; --no-fail-fast runs every suite regardless *)
-  reporter : string option;   (* e.g. "list", "list,junit" — browser cut *)
   jobs : int option;          (* parallel suites; None = CPUs *)
   headed : bool;              (* browser cut: show the window *)
   screenshots : string option;(* browser cut: PNG-on-failure dir *)
@@ -51,7 +50,7 @@ type options = {
 let default_options =
   (* base 8200: clear of dev's 4000 AND of macOS's port 7000 (AirPlay/ControlCenter) *)
   { suite = Unit; grep = None; max_failures = None; fail_fast = true;
-    reporter = None; jobs = None; headed = false; screenshots = None; base_port = 8200;
+    jobs = None; headed = false; screenshots = None; base_port = 8200;
     mongo = false; strict = false; private_ = false; promote = false; paths = [] }
 
 (* how many suite failures to tolerate before we stop launching the rest. An explicit
@@ -102,10 +101,9 @@ let run_unit () =
   else Sys.command "dune build @runtest"
 
 (* the argv we hand a suite executable, derived from the options + cut. We pass only what a
-   given runner actually honours (both runners ignore unknown argv, but silent no-ops are poor
-   DX, so we stay precise):
-   - http ([hunt]) honours --grep (filters checks by label substring);
-   - browser ([Run.main_cli]) honours --grep + --headed/--screenshots/--jobs/--reporter;
+   cut uses:
+   - http takes --grep (a test runs when its name contains it);
+   - browser takes --grep and --headed/--screenshots/--jobs;
    - unit goes through dune (@runtest), so it takes no argv here. *)
 let grep_args (o : options) = match o.grep with Some g -> [ "--grep"; g ] | None -> []
 
@@ -117,7 +115,6 @@ let suite_args ~(cut : suite) (o : options) : string list =
     @ (if o.headed then [ "--headed" ] else [])
     @ (match o.screenshots with Some d -> [ "--screenshots"; d ] | None -> [])
     @ (match o.jobs with Some j -> [ "--jobs"; string_of_int j ] | None -> [])
-    @ (match o.reporter with Some r -> [ "--reporter"; r ] | None -> [])
   | System -> grep_args o   (* the system runner honours --grep (substring on the scenario name) *)
   | Unit | Docs | All -> [] (* unit goes through dune; docs runs in-process (no runner exe) *)
 
@@ -130,7 +127,7 @@ let%test "system" = suite_of_string "system" = Ok System
 let%test "all" = suite_of_string "all" = Ok All
 let%test "case-insensitive" = suite_of_string "HTTP" = Ok Http
 let%test "unknown -> error naming the valid set" =
-  match suite_of_string "bogus" with Error m -> Fennec_hunt_unit.contains m "unit, http, browser, system, docs, all" | Ok _ -> false
+  match suite_of_string "bogus" with Error m -> Hunt_unit.contains m "unit, http, browser, system, docs, all" | Ok _ -> false
 let%test "round-trips" =
   List.for_all (fun s -> suite_of_string (suite_to_string s) = Ok s) [ Unit; Http; Browser; System; Docs; All ]
 
@@ -150,11 +147,11 @@ let%test "browser: grep passes through" =
   suite_args ~cut:Browser { default_options with grep = Some "checkout" } = [ "--grep"; "checkout" ]
 let%test "browser: screenshots dir passes through" =
   suite_args ~cut:Browser { default_options with screenshots = Some "shots" } = [ "--screenshots"; "shots" ]
-let%test "browser: jobs + reporter pass through" =
-  suite_args ~cut:Browser { default_options with jobs = Some 3; reporter = Some "plain" } = [ "--jobs"; "3"; "--reporter"; "plain" ]
+let%test "browser: jobs pass through" =
+  suite_args ~cut:Browser { default_options with jobs = Some 3 } = [ "--jobs"; "3" ]
 let%test "browser: stable flag order" =
-  suite_args ~cut:Browser { default_options with grep = Some "g"; headed = true; screenshots = Some "d"; jobs = Some 2; reporter = Some "pretty" }
-  = [ "--grep"; "g"; "--headed"; "--screenshots"; "d"; "--jobs"; "2"; "--reporter"; "pretty" ]
+  suite_args ~cut:Browser { default_options with grep = Some "g"; headed = true; screenshots = Some "d"; jobs = Some 2 }
+  = [ "--grep"; "g"; "--headed"; "--screenshots"; "d"; "--jobs"; "2" ]
 let%test "http: grep passes through, browser-only flags don't" =
   suite_args ~cut:Http { default_options with grep = Some "x"; headed = true; screenshots = Some "d" } = [ "--grep"; "x" ]
 let%test "http: no grep -> no argv" =
@@ -268,7 +265,7 @@ let run_one_suite ~server_exe ~runner_exe ~(args : string list) ~mongo ~stream ~
               if log <> "" then emit (Printf.sprintf "     server log:\n%s\n" log);
               1
             | Ok endpoints ->
-              (* the suite hits its instance via FENNEC_TEST_URL; the boot-captured endpoint map
+              (* the suite hits its instance via HUNT_URL; the boot-captured endpoint map
                  (name→forced-port url) rides along so [~endpoint:"desk"] resolves. *)
               let suite_env = Instance.suite_env_with_endpoints inst endpoints in
               let code =
@@ -347,7 +344,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
       match Sys.command build_cmd with
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
       | _ ->
-        let instances = Instance.allocate ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
+        let instances = Instance.allocate ~cut:(suite_to_string cut) ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
         let pairs = List.combine suites instances in
         let n = List.length pairs in
         let jobs = max 1 (min jobs n) in (* never spawn more workers than there are suites *)
@@ -467,7 +464,8 @@ let orchestrate_system ~(args : string list) : int =
            [ (D.env_test_bin, fennec_bin);
              (D.env_test_app_dir, cwd);
              (D.env_test_server_bc, d.Discover.exe);
-             (D.env_test_root, d.Discover.root) ]
+             (D.env_test_root, d.Discover.root);
+             (Instance.rerun_env, "fennec test system") ]
          in
          Printf.printf "\n\027[1m\u{25b6} system\027[0m\n%!";
          let code = run_suite_exe ~exe:runner_exe ~args ~env ~out:None in

@@ -1139,17 +1139,17 @@ let impl str =
        strip the generated ~server arg so the handler body never ships. SKIPS componentize. *)
     let str = desugar_method str in
     let str = if !data_client then strip_server_only#structure str else str in
-    Fennec_hunt_ppx_rules.expand_doctests (mapper#structure (desugar_blocks str))
+    Hunt_ppx_rules.doctests (mapper#structure (desugar_blocks str))
   else if !handler_mode && List.exists (item_defines "load") str then
-    Fennec_hunt_ppx_rules.expand_doctests (mapper#structure (desugar_blocks (desugar_handler str)))
+    Hunt_ppx_rules.doctests (mapper#structure (desugar_blocks (desugar_handler str)))
   else if !handler_mode && List.exists (item_defines "submit") str then
-    Fennec_hunt_ppx_rules.expand_doctests (mapper#structure (desugar_blocks (desugar_form_handler str)))
+    Hunt_ppx_rules.doctests (mapper#structure (desugar_blocks (desugar_form_handler str)))
   else
     (* the CLIENT (jsoo) build of a component lib (-data-client): strip the inline server fetcher body
        from every [Data.local]/[model_local] so no server logic reaches the bundle (the component mirror
        of a handler's [load] strip). The server build leaves it untouched. *)
     let str = if !data_client then strip_server_only#structure str else str in
-    Fennec_hunt_ppx_rules.expand_doctests (componentize (inject_params (mapper#structure (desugar_blocks str))))
+    Hunt_ppx_rules.doctests (componentize (inject_params (mapper#structure (desugar_blocks str))))
 (* register the MLX transform (whole-structure) + the inline test rules (context-free) in
    ONE driver, so a library using (pps fennec.fur.ppx) pays ONE ppx process for both *)
 (* ONE driver for the whole component pipeline: MLX/JSX sugar (impl) + inline tests (hunt rules) +
@@ -1161,4 +1161,4 @@ let () = ignore Sift_ppx_rules.deriver_model
 let () = ignore Collection_deriver.deriver
 
 let () = Driver.register_transformation "iso_jsx" ~impl
-    ~rules:(Fennec_hunt_ppx_rules.rules @ Sift_mongo_ppx_rules.rules)
+    ~rules:(Hunt_ppx_rules.rules @ Sift_mongo_ppx_rules.rules)

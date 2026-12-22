@@ -6,8 +6,7 @@
 (library
  (name console_protocol)
  (public_name fennec.console.protocol)
- (libraries fennec-hunt.unit)
- (inline_tests
-  (backend fennec-hunt.runner))
+ (libraries hunt.unit)
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

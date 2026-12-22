@@ -35,4 +35,4 @@ let make () =
 
 let%test "visit block carries the anchor id and the opening hours" =
   let html = Fur.to_html_of make in
-  Fennec_hunt_unit.contains html {|id="visit"|} && Fennec_hunt_unit.contains html "6:00"
+  Hunt_unit.contains html {|id="visit"|} && Hunt_unit.contains html "6:00"

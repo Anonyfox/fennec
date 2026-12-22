@@ -35,7 +35,7 @@ let%fixture den =
 
 let%test "a card links the den and shows the salary band up front" =
   let h = Fur.to_html (make ~listing:den ~now:(3. *. 86_400.) () ()) in
-  let has = Fennec_hunt_unit.contains h in
+  let has = Hunt_unit.contains h in
   has {|href="/job/night-watch-x1"|} && has "38k–46k acorns a year" && has "Remote-friendly" && has "3 days ago"
 
 let%test "ages read like people talk" = Fur.Time.ago ~now:100. 50. = "today" && Fur.Time.ago ~now:90_000. 0. = "yesterday"

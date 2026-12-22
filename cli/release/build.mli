@@ -1,6 +1,6 @@
 (** Run the one-shot production build: [dune build --profile release <target>].
 
-    Under the [release] profile dune strips inline-test bodies (FENNEC_DROP_TESTS) and, for an app that
+    Under the [release] profile hunt's ppx drops every test and, for an app that
     has them, fires the [assets.ml] embed + web-root assembly rules (they are gated on
     [%{profile} = release]) — so building the native exe target pulls the whole deployable, assets and
     all, in a single invocation. dune's own output (progress, errors, the code frame) streams straight

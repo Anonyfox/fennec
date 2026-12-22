@@ -11,4 +11,4 @@ let make ~(name : string) () =
 
 let%test "the same handle always gets the same hue; another gets another" =
   hue "fennec" = hue "fennec" && hue "fennec" <> hue "vulpes"
-  && Fennec_hunt_unit.contains (Fur.to_html_of (make ~name:"fennec")) "hsl("
+  && Hunt_unit.contains (Fur.to_html_of (make ~name:"fennec")) "hsl("

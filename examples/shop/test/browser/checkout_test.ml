@@ -2,7 +2,7 @@
    step is a link or a form POST, exactly what a buyer's browser does with scripts off. This is the whole
    purchase, end to end — the pack badge counts up, the checkout places the order, the badge returns to
    zero, and the last stove is gone from the shelf. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let%browser "a buyer adds the last stove, checks out, and it's sold out after" = fun page ->
   page

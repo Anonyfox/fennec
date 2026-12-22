@@ -7,11 +7,11 @@
  (name sandpaw_browser_suites)
  (modules
   (:standard \ run))
- (libraries fennec-hunt)
+ (libraries hunt fennec.e2e)
  (library_flags (-linkall))
- (preprocess (pps fennec-hunt.ppx)))
+ (preprocess (pps hunt.ppx)))
 
 (executable
  (name run)
  (modules run)
- (libraries sandpaw_browser_suites fennec-hunt))
+ (libraries sandpaw_browser_suites hunt))

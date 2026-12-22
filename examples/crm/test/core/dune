@@ -7,7 +7,7 @@
 ;   wizard and its undo, and the export → wipe → import → export round trip, byte for byte.
 (executables
  (names test_rules test_book)
- (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec-mongo.dynamic fennec-hunt.unit fennec-paw
+ (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec-mongo.dynamic hunt.unit fennec-paw
    bb_collections bb_workflows eio eio_main eio.unix unix mirage-crypto-rng.unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
 

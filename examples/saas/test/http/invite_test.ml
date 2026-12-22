@@ -3,7 +3,7 @@
    someone signed in as the wrong account (told so — invite_edges_test.ml, with what the alpha does to
    invites and the plan's seat limit: those need a fresh pack's seats). The invite email itself is read
    from the dev mailbox. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let invite pack email role =
   Pb.submit ("/p/" ^ pack ^ "/members") [ ("email", email); ("role", role) ]

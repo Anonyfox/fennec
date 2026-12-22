@@ -39,7 +39,7 @@ let make ~(face : face) ~(who : string) ~(csrf : vnode) () =
     </div>
   </header>
 
-let has html s = Fennec_hunt_unit.contains html s
+let has html s = Hunt_unit.contains html s
 let render face = Fur.to_html (make ~face ~who:"rumi" ~csrf:(Fur.text "") () ())
 
 let%test "a guest is offered sign-in and posting, never a dashboard" =

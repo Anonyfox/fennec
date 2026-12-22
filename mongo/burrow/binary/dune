@@ -7,8 +7,7 @@
 (library
  (name burrow_binary)
  (public_name fennec-mongo.burrow.binary)
- (libraries fennec-mongo.bson fennec-hunt.unit)
- (inline_tests
-  (backend fennec-hunt.runner))
+ (libraries fennec-mongo.bson hunt.unit)
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

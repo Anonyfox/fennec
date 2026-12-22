@@ -6,7 +6,7 @@
    the article list. The desk is the app's [admin] endpoint, so [~endpoint:"admin"] addresses it BY NAME
    (the harness maps the name to its port — no host header, no port here). Each `check` gets a fresh cookie
    jar, so an authed check logs in first. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let login () =
   submit "/login" ~endpoint:"admin" [ ("login", "vera"); ("password", "correct-horse") ]

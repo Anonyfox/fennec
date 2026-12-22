@@ -7,8 +7,7 @@
  (name fennec_mail)
  (public_name fennec.mail)
  (libraries eio eio.unix tls tls-eio ca-certs domain-name base64 mirage-crypto-rng.unix unix
-   fennec-hunt.unit)
- (inline_tests
-  (backend fennec-hunt.runner))
+   hunt.unit)
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

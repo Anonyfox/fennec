@@ -1,6 +1,6 @@
 (* A brand-new person's first run — never a blank screen: sign up → name the pack and its first board →
    invite the crew (or skip) → the board, with its three columns, ready for the first card. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let%browser "sign up, found a pack, skip the invites, add the first card" = fun page ->
   page
@@ -18,7 +18,7 @@ let%browser "sign up, found a pack, skip the invites, add the first card" = fun 
   |> expect_text "h1" "Who digs with you?"
   |> click "[data-skip]"
   |> expect_url "/b/"
-  |> hydrated
+  |> Fennec_e2e.hydrated
   |> expect_count "section.lane" 3
   |> expect_text "h1" "Night route"
   |> type_enter "section.lane[data-name='To dig'] .compose input" "Chart the first dune"

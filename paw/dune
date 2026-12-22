@@ -28,8 +28,8 @@
   zarith
   ptime
   mirage-crypto-rng.unix
-  fennec-hunt.unit
-  fennec-hunt.prop)
- (inline_tests (backend fennec-hunt.runner))
- (preprocess (pps fennec-hunt.ppx)))
+  hunt.unit
+  hunt.prop)
+ (inline_tests)
+ (preprocess (pps hunt.ppx)))
 (include_subdirs unqualified)

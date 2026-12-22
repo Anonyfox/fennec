@@ -23,7 +23,7 @@ let tasks =
     { query = "build an SSR page with a local counter"; card = "plan";
       uses_include = [ "Fur" ]; evidence_include = [ "counter.mlx" ] };
     { query = "write an HTTP test"; card = "plan";
-      uses_include = [ "Fennec_hunt.Http" ]; evidence_include = [ "test/http" ] };
+      uses_include = [ "Hunt.Http" ]; evidence_include = [ "test/http" ] };
     { query = "upload a file from a multipart form"; card = "plan";
       uses_include = [ "Multipart"; "Conn.file" ]; evidence_include = [ "multipart" ] };
     { query = "stream a response body in chunks"; card = "plan";
@@ -131,12 +131,12 @@ let answers =
     ("build an SSR page with a local counter", [ "Fur.signal" ]);
     ("local counter", [ "Fur.signal" ]);
     ("local Fur state", [ "Fur.signal" ]);
-    ("write a browser test", [ "let%browser" ]);
+    ("write a browser test", [ "let%browser"; "Hunt.Browser" ]);
     ("run the browser tests", [ "fennec test" ]);
     ("resize an image", [ "fennec image" ]);
     ("set a cookie", [ "Paw.set_cookie"; "Conn.set_cookie" ]);
     ("read a cookie", [ "Paw.cookie"; "Conn.cookie" ]);
-    ("write an HTTP test", [ "let%http"; "Fennec_hunt.Http" ]);
+    ("write an HTTP test", [ "let%http"; "Hunt.Http" ]);
     ("create a new app", [ "fennec new" ]);
     ("sort results by date", [ "[%sort]" ]);
     ("send an email", [ "Mail.send" ]);
@@ -279,9 +279,9 @@ let answers =
     ("my own error message when a field is empty", [ "non_empty" ]);
     ("run one expression against the app from a script", [ "eval"; "console" ]);
     (* a test-caliber task headlines its frame (the suite registration), the step is the card's next use *)
-    ("fire a cron job by hand in a system test", [ "Fennec_hunt.System"; "run_due" ]);
-    ("drag an element onto another in a browser test", [ "let%browser"; "Live.drag" ]);
-    ("press a key on a focused element in a browser test", [ "let%browser"; "Live.press" ]);
+    ("fire a cron job by hand in a system test", [ "Hunt.System"; "let%system"; "run_due" ]);
+    ("drag an element onto another in a browser test", [ "let%browser"; "Hunt.Browser"; "Browser.drag" ]);
+    ("press a key on a focused element in a browser test", [ "let%browser"; "Browser.press" ]);
     ("add a csrf token to a form in a component", [ "csrf_field"; "Fur.Csrf" ]);
     ("parse an uploaded CSV", [ "Csv" ]);
     ("export rows as a CSV file", [ "Csv.to_string"; "Csv" ]);

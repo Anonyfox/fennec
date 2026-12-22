@@ -1,6 +1,6 @@
-(* The shop's moves, the way a browser makes them — [submit] (Fennec_hunt.Http) GETs the page and posts
+(* The shop's moves, the way a browser makes them — [submit] (Hunt.Http) GETs the page and posts
    its form with the page's CSRF token. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let add_to_pack ?(qty = 1) slug =
   submit ("/gear/" ^ slug) ~action:"/cart/add" [ ("slug", slug); ("qty", string_of_int qty) ]

@@ -72,4 +72,4 @@ let%test "declared: every Def.v registers, in declaration order, types hidden" =
   let pos n = let rec go i = function [] -> -1 | x :: _ when x = n -> i | _ :: r -> go (i + 1) r in go 0 names in
   pos (Def.name first) >= 0 && pos (Def.name first) < pos (Def.name second)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

@@ -39,5 +39,5 @@ let%test "an article row shows a status chip and links to its editor" =
   let a = { Article.id = ""; slug = "hello"; title = "Hello"; body = "b"; tags = []; author = "vera"; hero = "";
             published_at = ""; draft = true } in
   let html = Fur.to_html (make ~article:a () ()) in
-  Fennec_hunt_unit.contains html {|href="/edit/hello"|} && Fennec_hunt_unit.contains html "Draft"
-  && Fennec_hunt_unit.contains html "Publish"
+  Hunt_unit.contains html {|href="/edit/hello"|} && Hunt_unit.contains html "Draft"
+  && Hunt_unit.contains html "Publish"

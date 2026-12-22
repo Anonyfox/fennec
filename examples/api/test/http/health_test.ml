@@ -1,7 +1,7 @@
 (* The service skeleton: liveness + the one JSON error funnel. For an API the ERROR SHAPES are part
    of the contract — a consumer's retry/branch logic reads them — so the funnel is pinned before any
    real route exists: framework 404s and 405s must already speak the {"error","status"} envelope. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "liveness + every framework error answers in the one JSON envelope" =
  fun () ->

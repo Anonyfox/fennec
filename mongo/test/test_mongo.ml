@@ -697,4 +697,4 @@ let%test "multicore: concurrent subscribes during a write storm see a complete s
   h.C.stop ();
   !dup = 0 && Hashtbl.length seen >= 300 (* all 300 ids seen exactly once (flush may add 1) *)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

@@ -69,7 +69,7 @@ let%test "skew: equal identities (modulo -dirty and a leading v) are no skew" =
 
 let%test "skew: a different library version warns, naming both" =
   match skew ~cli:"v0.1.0-9-gdef" ~lib:(Some "v0.1.0-3-gabc") ~in_source:false with
-  | Some m -> Fennec_hunt_unit.contains m "v0.1.0-9-gdef" && Fennec_hunt_unit.contains m "v0.1.0-3-gabc"
+  | Some m -> Hunt_unit.contains m "v0.1.0-9-gdef" && Hunt_unit.contains m "v0.1.0-3-gabc"
   | None -> false
 
 let%test "skew: stands down in a source workspace, for an unknown CLI, or with no library" =

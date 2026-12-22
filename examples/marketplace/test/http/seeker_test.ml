@@ -1,6 +1,6 @@
 (* The seeker's own corner: signing in returns them to where they were headed (never off-site), saved
    searches are kept once each and forgettable, and the board greets them by face. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "sign-in returns to where you were headed — never off-site" =
  fun () ->

@@ -1,7 +1,7 @@
 (* The moves every suite makes, the way a browser makes them — on the APP endpoint (the product; the
-   web endpoint is the marketing face). [submit] (Fennec_hunt.Http) GETs the page and posts its form with
+   web endpoint is the marketing face). [submit] (Hunt.Http) GETs the page and posts its form with
    the page's CSRF token. The cookie jar is per check, so every step of one check shares one session. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let get ?(endpoint = "app") ?expect path = get ~endpoint ?expect path
 let post ?(endpoint = "app") ?form ?expect path = post ~endpoint ?form ?expect path

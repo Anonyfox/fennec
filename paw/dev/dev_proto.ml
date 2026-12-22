@@ -57,57 +57,57 @@ let%test "listen fds round-trip; junk entries are skipped, not fatal" =
 
    The THIRD context — a `fennec test` / `dune runtest` run — is also development, but its runner is
    NATIVE (like a release), so the build alone can't tell test from prod. That is resolved at the right
-   layer: the test runtime ({!Fennec_hunt_unit.run}) sets FENNEC_ENV=development before any test body
-   runs, which lands in the [Some "development"] case below. (Doing it there is robust to dune running
-   the tests through more than one executable, which a name/path heuristic here is not.) *)
-let is_dev_for ~env_value ~(backend : Sys.backend_type) : bool =
+   layer: hunt sets HUNT_RUNNING before any test body runs. (That is robust to dune running the tests
+   through more than one executable, which a name/path heuristic here is not.) *)
+let is_dev_for ?(testing = false) ~env_value ~(backend : Sys.backend_type) () : bool =
   match env_value with
   | Some "production" -> false
   | Some "development" -> true
-  | Some _ | None -> backend <> Sys.Native
+  | Some _ | None -> testing || backend <> Sys.Native
 
-let is_dev () : bool = is_dev_for ~env_value:(Sys.getenv_opt env_mode) ~backend:Sys.backend_type
+let testing () = match Sys.getenv_opt "HUNT_RUNNING" with Some "" | None -> false | Some _ -> true
+let is_dev () : bool = is_dev_for ~testing:(testing ()) ~env_value:(Sys.getenv_opt env_mode) ~backend:Sys.backend_type ()
 
 let%test "no override: a native build defaults to PRODUCTION (a release just works)" =
-  is_dev_for ~env_value:None ~backend:Sys.Native = false
+  is_dev_for ~env_value:None ~backend:Sys.Native () = false
 
 let%test "no override: a bytecode build defaults to development (the dev loop)" =
-  is_dev_for ~env_value:None ~backend:Sys.Bytecode = true
+  is_dev_for ~env_value:None ~backend:Sys.Bytecode () = true
 
 let%test "FENNEC_ENV=development overrides a native build back to dev (and is how a test run reports dev)" =
-  is_dev_for ~env_value:(Some "development") ~backend:Sys.Native = true
+  is_dev_for ~env_value:(Some "development") ~backend:Sys.Native () = true
 
 let%test "FENNEC_ENV=production overrides a bytecode build to prod" =
-  is_dev_for ~env_value:(Some "production") ~backend:Sys.Bytecode = false
+  is_dev_for ~env_value:(Some "production") ~backend:Sys.Bytecode () = false
 
 let%test "an unrecognized FENNEC_ENV falls back to the build default (native ⇒ prod)" =
-  is_dev_for ~env_value:(Some "staging") ~backend:Sys.Native = false
+  is_dev_for ~env_value:(Some "staging") ~backend:Sys.Native () = false
 
 let%test "an unrecognized FENNEC_ENV falls back to the build default (bytecode ⇒ dev)" =
-  is_dev_for ~env_value:(Some "staging") ~backend:Sys.Bytecode = true
+  is_dev_for ~env_value:(Some "staging") ~backend:Sys.Bytecode () = true
 
 let%test "js_of_ocaml (Other) is treated as dev" =
-  is_dev_for ~env_value:None ~backend:(Sys.Other "js_of_ocaml") = true
+  is_dev_for ~env_value:None ~backend:(Sys.Other "js_of_ocaml") () = true
 
-(* the test runtime sets FENNEC_ENV=development before any body runs (see Fennec_hunt_unit.run), so the
-   live decision reports development here — proof the "tests are a dev context" wiring actually fires. *)
-let%test "live: is_dev () is true inside the test runner (FENNEC_ENV=development set by the runtime)" = is_dev ()
+let%test "a test run is development, though its runner is native; FENNEC_ENV still wins" =
+  is_dev_for ~testing:true ~env_value:None ~backend:Sys.Native ()
+  && not (is_dev_for ~testing:true ~env_value:(Some "production") ~backend:Sys.Native ())
+
+let%test "live: is_dev () is true inside the test runner" = is_dev ()
 
 (* the per-suite target URL `fennec test` sets so each suite hits its own isolated instance.
-   MIRROR of Fennec_hunt.Test_proto.env_url (the suite side) — the two live in independent
-   packages (hunt has no framework dep; the CLI doesn't link hunt), and their equality is
-   guarded by a test in hunt/test so drift can never ship. *)
-let env_test_url = "FENNEC_TEST_URL"
+   hunt's own name for it (Hunt.App.env_url), repeated because a server does not link hunt; fennec/e2e tests
+   that the two agree. *)
+let env_test_url = "HUNT_URL"
 (* the app's forced per-endpoint ports as a `name=url …` map, so a suite can address an endpoint
    BY NAME ([goto ~endpoint:"desk"]) without hand-splicing a virtual host. The CLI captures the
-   server's own [urls_line] report and re-encodes it here (no prefix). MIRRORED in
-   Fennec_hunt.Test_proto (suite side); equality guarded by a test in hunt/test. *)
-let env_test_endpoints = "FENNEC_TEST_ENDPOINTS"
+   server's own [urls_line] report and re-encodes it here (no prefix), as
+   Hunt.App.env_endpoints expects; fennec/e2e tests that the two agree. *)
+let env_test_endpoints = "HUNT_ENDPOINTS"
 
 (* the System-cut harness contract: `fennec test system` SETS these, a System suite READS them
-   (via Fennec_hunt.System / Test_proto) so a suite never hand-rolls getenv for the fennec binary,
-   the app dir to run `fennec dev` in, the built server (leftover-reclaim), or the workspace root.
-   MIRRORED in Fennec_hunt.Test_proto (suite side); equality guarded by a test in hunt/test. *)
+   (via Fennec_e2e) so a suite never hand-rolls getenv for the fennec binary, the app dir to run
+   `fennec dev` in, the built server (leftover-reclaim), or the workspace root. *)
 let env_test_bin = "FENNEC_BIN"             (* the fennec under test (the orchestrating binary) *)
 let env_test_app_dir = "FENNEC_APP_DIR"     (* the project to run `fennec dev` in *)
 let env_test_server_bc = "FENNEC_SERVER_BC" (* the built server bytecode *)
@@ -192,8 +192,8 @@ let%test "env_mode name"        = env_mode = "FENNEC_ENV"
 let%test "env_livereload name"  = env_livereload = "FENNEC_LIVERELOAD"
 let%test "env_port name"        = env_port = "FENNEC_PORT"
 let%test "env_parallelism name" = env_parallelism = "FENNEC_PARALLELISM"
-let%test "env_test_url name"    = env_test_url = "FENNEC_TEST_URL"
-let%test "env_test_endpoints name" = env_test_endpoints = "FENNEC_TEST_ENDPOINTS"
+let%test "env_test_url name"    = env_test_url = "HUNT_URL"
+let%test "env_test_endpoints name" = env_test_endpoints = "HUNT_ENDPOINTS"
 let%test "encode_endpoints round-trips via parse_urls_line" = parse_urls_line (urls_line [ ("web", "http://localhost:8201"); ("desk", "http://localhost:8202") ]) = Some [ ("web", "http://localhost:8201"); ("desk", "http://localhost:8202") ]
 let%test "env_test_bin name"        = env_test_bin = "FENNEC_BIN"
 let%test "env_test_app_dir name"    = env_test_app_dir = "FENNEC_APP_DIR"

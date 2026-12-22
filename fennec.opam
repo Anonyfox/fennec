@@ -34,7 +34,7 @@ depends: [
   "zlib"
   "bigstringaf"
   "fennec-mongo"
-  "fennec-hunt"
+  "hunt"
   "ppxlib" {>= "0.28"}
   "js_of_ocaml"
   "js_of_ocaml-ppx"
@@ -55,3 +55,7 @@ build: [
   ]
 ]
 dev-repo: "git+https://github.com/Anonyfox/fennec.git"
+# Until hunt is on opam: `opam install . --deps-only` takes it from its repository. Remove before publishing fennec.
+pin-depends: [
+  ["hunt.dev" "git+https://github.com/fennec-ml/hunt.git"]
+]

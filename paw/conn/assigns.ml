@@ -93,4 +93,4 @@ let%test "mem false" =
 let%test_unit "get_exn" =
   let user : string key = key "user" in
   let a = set empty user "ada" in
-  Fennec_hunt_unit.check_eq "get_exn" ~expected:"ada" ~got:(get_exn a user)
+  Hunt_unit.check_eq "get_exn" ~expected:"ada" ~got:(get_exn a user)

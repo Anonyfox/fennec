@@ -2,7 +2,7 @@
    Fennec.serve captures every DELIVERED mail and serves /_fennec/mailbox on each endpoint. Open it, trigger
    a server-side send, and the open page refreshes itself with the new message — headers, the clickable
    text body, and the HTML body (rendered by Fur_email from a [%%style] component) in a sandboxed frame. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let%browser "dev mailbox: a sent email lands live, with its headers and a sandboxed HTML body" = fun page ->
   page

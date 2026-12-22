@@ -70,10 +70,10 @@ let%test "a file fur.mli re-exports indexes at the path an app writes (Fur.Time.
 
 let%test "bare discover (no task) teaches the tool, not a browse card" =
   let u = run { json = false; more = false; query = None; why = None; browse = None } in
-  Fennec_hunt_unit.contains u "find the Fennec way for a task"
-  && Fennec_hunt_unit.contains u "--browse"
-  && Fennec_hunt_unit.contains u "--why"
-  && not (Fennec_hunt_unit.contains u "Public surface")
+  Hunt_unit.contains u "find the Fennec way for a task"
+  && Hunt_unit.contains u "--browse"
+  && Hunt_unit.contains u "--why"
+  && not (Hunt_unit.contains u "Public surface")
 
 (* the golden task set is the ranker's regression oracle — it gates every commit, not only
    `fennec test docs --discover` *)

@@ -26,6 +26,6 @@
   eio.unix
   eio_main
   unix
-  fennec-hunt.unit)
+  hunt.unit)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

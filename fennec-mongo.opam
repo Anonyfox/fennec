@@ -23,6 +23,7 @@ depends: [
   "re"
   "eio" {>= "1.0"}
   "dune-configurator"
+  "hunt"
   "conf-pkg-config" {build}
   "odoc" {with-doc}
 ]

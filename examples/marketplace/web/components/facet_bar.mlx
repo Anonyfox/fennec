@@ -44,7 +44,7 @@ let%test "options link their toggled search and show the count a click gives" =
                                 { label = "Coast"; href = "/search?region=coast"; count = 0; on = false } ]) ]
          ~clear:None () ())
   in
-  let has = Fennec_hunt_unit.contains h in
+  let has = Hunt_unit.contains h in
   has {|href="/search?region=oasis"|} && has ">4</span>" && has {|class="none"|} && not (has "Clear every filter")
 
 let%test "the active option is marked, and clearing is offered" =
@@ -52,4 +52,4 @@ let%test "the active option is marked, and clearing is offered" =
     Fur.to_html
       (make ~groups:[ ("Type", [ { label = "Contract"; href = "/search"; count = 2; on = true } ]) ] ~clear:(Some "/search") () ())
   in
-  Fennec_hunt_unit.contains h {|class="on"|} && Fennec_hunt_unit.contains h "Clear every filter"
+  Hunt_unit.contains h {|class="on"|} && Hunt_unit.contains h "Clear every filter"

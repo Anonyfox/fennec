@@ -145,7 +145,7 @@ let root_dune =
    (library (name app_components_client) (wrapped false)
     (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods_client fennec.pulse.live.client app_collections
      fennec.accounts.client)
-    (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -213,7 +213,7 @@ let root_dune =
    (subdir run
     (library (name app_handlers_client)
      (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift app_components_client)
-     (preprocess (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
     (dynamic_include ../gen/dune.inc))))
 
  (subdir styles
@@ -351,16 +351,16 @@ let components_dune =
   {tmpl|; Shared single-file components. Each .mlx colocates its [%%style] block + inline let%test; group them
 ; into subfolders freely — (include_subdirs unqualified) folds the tree into ONE library with a FLAT
 ; module namespace. style-extract (../../_client/styles) scans them; the client mirror is generated into
-; _client/components (route-gen mirror). fennec-hunt.unit is a TEST-ONLY dep (Fur.to_html_of + asserts).
+; _client/components (route-gen mirror). hunt.unit is a TEST-ONLY dep (Fur.to_html_of + asserts).
 (include_subdirs unqualified)
 (library
  (name app_components)
  (wrapped false)
- ; fur.form + app_methods let a component drive a form or call a method with no extra wiring; fennec-hunt.unit
+ ; fur.form + app_methods let a component drive a form or call a method with no extra wiring; hunt.unit
  ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -data-client mirror is in the root dune's _client block.
  (libraries fennec.fur fennec.fur.html fennec.fur.form app_methods fennec.pulse.live.client app_collections
-  fennec.accounts.client fennec-hunt.unit)
- (inline_tests (backend fennec-hunt.runner))
+  fennec.accounts.client hunt.unit)
+ (inline_tests)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))
 |tmpl}
@@ -381,7 +381,7 @@ let make ~name () =
   </section>
 
 let%test "welcome greets by name" =
-  Fennec_hunt_unit.contains (Fur.to_html_of (make ~name:"world")) "Hello, world"
+  Hunt_unit.contains (Fur.to_html_of (make ~name:"world")) "Hello, world"
 |tmpl}
 
 let counter_mlx =
@@ -476,9 +476,9 @@ let workflows_dune =
  (library_flags (-linkall))
  (wrapped false)
  (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
-   app_collections fennec-hunt.unit)
- (inline_tests (backend fennec-hunt.runner))
- (preprocess (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))
+   app_collections hunt.unit)
+ (inline_tests)
+ (preprocess (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx hunt.ppx)))
 |tmpl}
 
 let workflows_readme =
@@ -617,7 +617,9 @@ __STANZA__
   fennec
   ; the CLI + the .mlx dialect toolchain: the `fennec` binary IS `fennec mlx-pp` / `route-gen` /
   ; `style-extract` / `build` (the codegen + bundling the dune rules call) + the ocamlmerlin-fennec-mlx reader.
-  fennec-cli))
+  fennec-cli
+  ; the tests: inline [let%test], http, browser and system suites; a release build carries none of them.
+  hunt))
 |tmpl}
   |> subst ~find:"__STANZA__" ~repl:Doctor.stanza
   |> subst ~find:"__NAME__" ~repl:(lib_name_of name)

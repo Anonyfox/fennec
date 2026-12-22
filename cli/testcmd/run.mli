@@ -19,7 +19,6 @@ type options = {
   grep : string option;
   max_failures : int option;
   fail_fast : bool;
-  reporter : string option;
   jobs : int option;
   headed : bool;
   screenshots : string option;
@@ -40,7 +39,7 @@ val fail_fast_limit : fail_fast:bool -> max_failures:int option -> int
 
 (** The argv handed to a suite executable for [cut], derived from the options. Http suites
     ([hunt]) honour --grep; browser suites ([Run.main_cli]) honour --grep plus
-    --headed/--screenshots/--jobs/--reporter; unit runs via dune and takes none. Pure. *)
+    --headed/--screenshots/--jobs; unit runs via dune and takes none. Pure. *)
 val suite_args : cut:suite -> options -> string list
 
 (** Run the selected cut; returns the process exit code (0 = all passed). *)

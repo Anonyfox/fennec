@@ -141,4 +141,4 @@ let%test "RBAC + audit over the wire: a read-only role reads, a write is denied,
     && saw (function Mongo.Audit.Denied ("insert", "secure") -> true | _ -> false)
   end
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

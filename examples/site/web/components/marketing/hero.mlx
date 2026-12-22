@@ -18,5 +18,5 @@ let make ~title ~subtitle () =
 
 let%test "hero: renders the section, the title + subtitle text, and the CTA" =
   let html = Fur.to_html (make ~title:"Pricing" ~subtitle:"Free in beta" () ()) in
-  let has = Fennec_hunt_unit.contains html in
+  let has = Hunt_unit.contains html in
   has {|class="hero"|} && has "Pricing" && has "Free in beta" && has "hero-cta"

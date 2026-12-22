@@ -15,4 +15,4 @@ let make () =
   </footer>
 
 let%test "the footer states the free-shipping threshold" =
-  Fennec_hunt_unit.contains (Fur.to_html (make () ())) "$150.00"
+  Hunt_unit.contains (Fur.to_html (make () ())) "$150.00"

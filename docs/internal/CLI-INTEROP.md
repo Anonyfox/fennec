@@ -268,7 +268,7 @@ other `_build/` references in the CLI are process-identity matching in `Port`, t
 
 | Profile | Who runs it | Codegen | Tests | Assets | Build dir |
 | --- | --- | --- | --- | --- | --- |
-| **release** | prod / CI / `opam install` (`dune build --profile release`) | native `server.exe`, optimized | stripped (`FENNEC_DROP_TESTS`) | embedded | **`_build/release.noindex`** (isolated; `fennec release`) |
+| **release** | prod / CI / `opam install` (`dune build --profile release`) | native `server.exe`, optimized | stripped (hunt.ppx in release) | embedded | **`_build/release.noindex`** (isolated; `fennec release`) |
 | **dev** (default) | `dune build`, `dune runtest`, **`fennec test`** | native | present | from disk (dev stub) | `_build/default` |
 | **fastdev** | **`fennec dev`** only (it exports `FENNEC_DEV_PROFILE`; `--debug` falls back to `dev`) | bytecode `server.bc`, no `-g`, jsoo separate + no source-map | present | from disk | **`_build/fastdev.noindex`** (isolated) |
 

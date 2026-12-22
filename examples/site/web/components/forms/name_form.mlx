@@ -54,5 +54,5 @@ let make () =
 
 let%test "name_form: the typed client form gets required + maxlength=40 off the codec; Greet disabled while invalid" =
   let html = Fur.to_html (make () ()) in
-  let has = Fennec_hunt_unit.contains html in
+  let has = Hunt_unit.contains html in
   has {|id="hf-name"|} && has {|required="required"|} && has {|maxlength="40"|} && has "disabled"

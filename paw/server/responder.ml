@@ -136,16 +136,16 @@ let%test_unit "finalize: adds ETag and Content-Length" =
   let req = H.make_request ~meth:H.GET ~path:"/" () in
   let resp = { H.status = 200; headers = [("content-type", "text/plain")]; body = "hi" } in
   let r = finalize ~now:0.0 ~req resp in
-  Fennec_hunt_unit.check "has ETag" (has_header r.H.headers "etag");
-  Fennec_hunt_unit.check "has Content-Length" (has_header r.H.headers "content-length");
-  Fennec_hunt_unit.check_eq "Content-Length" ~expected:"2" ~got:(Option.get (Sem.header r.H.headers "content-length"))
+  Hunt_unit.check "has ETag" (has_header r.H.headers "etag");
+  Hunt_unit.check "has Content-Length" (has_header r.H.headers "content-length");
+  Hunt_unit.check_eq "Content-Length" ~expected:"2" ~got:(Option.get (Sem.header r.H.headers "content-length"))
 
 let%test_unit "finalize: HEAD returns empty body with headers" =
   let req = H.make_request ~meth:H.HEAD ~path:"/" () in
   let resp = { H.status = 200; headers = [("content-type", "text/plain")]; body = "hi" } in
   let r = finalize ~now:0.0 ~req resp in
-  Fennec_hunt_unit.check "body is empty" (r.H.body = "");
-  Fennec_hunt_unit.check "has Content-Length" (has_header r.H.headers "content-length")
+  Hunt_unit.check "body is empty" (r.H.body = "");
+  Hunt_unit.check "has Content-Length" (has_header r.H.headers "content-length")
 
 let%test "finalize: preserves existing ETag" =
   let req = H.make_request ~meth:H.GET ~path:"/" () in

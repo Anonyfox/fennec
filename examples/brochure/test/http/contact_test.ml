@@ -2,7 +2,7 @@
    page + form (static HTML, no JS bundle); POST reads typed input + validates over the Sift model,
    CSRF-gates the write, and flashes through a redirect (post-redirect-get). Each [check] gets its own
    cookie jar, so the session/CSRF state never bleeds between them. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "contact handler: server-rendered form, typed POST, CSRF + validation + flash" = fun () ->
   check "GET /contact renders a static HTML page with the form (no JS bundle)" (fun () ->

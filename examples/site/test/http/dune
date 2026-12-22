@@ -9,12 +9,12 @@
  (name site_http_suites)
  (modules
   (:standard \ run))
- (libraries fennec-hunt)
+ (libraries hunt)
  (library_flags (-linkall))
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))
 
 (executable
  (name run)
  (modules run)
- (libraries site_http_suites fennec-hunt))
+ (libraries site_http_suites hunt))

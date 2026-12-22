@@ -169,7 +169,7 @@ let%test "lowered SVG = Fur_html.svg_*: numbers need no conversion, dashed and c
       Fur_html.svg ~viewBox:"0 0 10 10" ~width:"100%"
         [ Fur_html.svg_g ~stroke_linecap:"round" [ Fur_html.svg_rect ~x:1 ~y:0.5 ~width:w ~height:4. ~stroke_width:2 ~fill:"red" [] ];
           Fur_html.svg_text ~x:3 ~text_anchor:"end" [ Fur.text "5 coins" ] ])
-  && Fennec_hunt_unit.contains (Fur.to_html (<svg viewBox="0 0 4 4"><rect x=(1) width=(2.5) height=(4.) strokeWidth=(2) /></svg>))
+  && Hunt_unit.contains (Fur.to_html (<svg viewBox="0 0 4 4"><rect x=(1) width=(2.5) height=(4.) strokeWidth=(2) /></svg>))
        {|<rect stroke-width="2" x="1" width="2.5" height="4"|}
 
 let%test "React's one-word camelCase lands on the table's name: inputMode, tabIndex, readOnly, maxLength" =
@@ -250,7 +250,7 @@ let%test "head elements: <link sizes media>, <meta http-equiv>, <script nomodule
   has h {|sizes="any"|} && has h {|media="(prefers-color-scheme: dark)"|} && has h {|http-equiv="refresh"|}
   && has h {|nomodule|}
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())
 
 (* JSX whitespace: a one-line space between children is kept (two inline elements a space apart render
    a space apart); indentation across lines is layout and drops *)

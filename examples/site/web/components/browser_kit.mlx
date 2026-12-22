@@ -35,5 +35,5 @@ let make () =
 
 let%test "browser kit: SSR renders the pre-hydration states (no browser effect runs on the server)" =
   let html = Fur.to_html (make () ()) in
-  let has = Fennec_hunt_unit.contains html in
+  let has = Hunt_unit.contains html in
   has "image pending" && has "not measured" && has "onLoad" = false && has {|src="data:image/svg+xml|}

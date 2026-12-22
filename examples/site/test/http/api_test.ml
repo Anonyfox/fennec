@@ -1,8 +1,8 @@
 (* A second Http suite — the JSON API + streaming surface. It runs against its OWN dedicated
    isolated instance (own port, own server), concurrently with the other suites: the per-suite
    isolation is exactly what makes that safe and deterministic. No ~url — the harness sets
-   FENNEC_TEST_URL. *)
-open Fennec_hunt.Http
+   HUNT_URL. *)
+open Hunt.Http
 
 let%http "site api (http)" = fun () ->
   check "health endpoint: JSON shape + timing" (fun () ->

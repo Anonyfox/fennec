@@ -1,7 +1,7 @@
 (* The dens table for the people who live in it: the keyboard (Fur.on_key — j k walk, x picks, Enter
    opens, Escape lets go, / searches), and the manager's bulk handover — picked rows, the page, or every
    den the VIEW matches, handed over in one move and updated live in the table. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let%browser "the keyboard walks, picks and opens rows" = fun page ->
   page

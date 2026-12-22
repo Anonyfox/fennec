@@ -239,10 +239,10 @@ let%test "every failure class gets its verdict, naming the column" =
     && refused 8 "name" && refused 9 "size"
 
 let%test "a missing required column is the whole file's problem, said once" =
-  match judged "den,area\nx,y\n" with Error why -> Fennec_hunt_unit.contains why "“name” or “region”" | Ok _ -> false
+  match judged "den,area\nx,y\n" with Error why -> Hunt_unit.contains why "“name” or “region”" | Ok _ -> false
 
 let%test "an unclosed quote names its line" =
-  match judged "name,region\n\"Open,North Rim\n" with Error why -> Fennec_hunt_unit.contains why "Line 2" | Ok _ -> false
+  match judged "name,region\n\"Open,North Rim\n" with Error why -> Hunt_unit.contains why "Line 2" | Ok _ -> false
 
 let%test "columns the importer doesn't know are reported, not silently dropped" =
   match judged "name,region,fax\nA,North Rim,123\n" with Ok p -> p.ignored = [ "fax" ] && p.ready = 1 | Error _ -> false

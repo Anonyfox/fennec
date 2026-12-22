@@ -21,11 +21,10 @@
   render_text
   render_json
   golden)
- (libraries ppxlib digestif yojson zlib bigstringaf fennec-hunt.unit)
- (inline_tests
-  (backend fennec-hunt.runner))
+ (libraries ppxlib digestif yojson zlib bigstringaf hunt.unit)
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))
 
 (executable
  (name gen_snapshot)
@@ -55,7 +54,7 @@
   %{project_root}/dune-project
   (source_tree %{project_root}/paw)
   (source_tree %{project_root}/fennec)
-  (source_tree %{project_root}/hunt)
+  (package hunt)
   (source_tree %{project_root}/mongo)
   examples.digest
   (source_tree %{project_root}/cli/dev)
@@ -65,7 +64,7 @@
  (action
   (with-stdout-to
    discover.snapshot
-   (run ./gen_snapshot.exe %{project_root}))))
+   (run ./gen_snapshot.exe %{project_root} %{lib:hunt:hunt.mli}))))
 
 (rule
  (target snapshot_data.ml)
@@ -95,9 +94,9 @@
 (library
  (name fennec_discover)
  (modules discover snapshot_data)
- (libraries fennec_discover_core yojson fennec-hunt.unit)
+ (libraries fennec_discover_core yojson hunt.unit)
  (inline_tests
   (deps discover.snapshot)
-  (backend fennec-hunt.runner))
+  )
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

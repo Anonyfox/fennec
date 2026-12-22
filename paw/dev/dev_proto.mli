@@ -27,7 +27,7 @@ val env_mode : string
     a bytecode binary defaults to development and a native binary to production ([Sys.backend_type]).
     [FENNEC_ENV] = ["development"] | ["production"] overrides either way (e.g. to run a native build
     locally in dev mode). A [fennec test] / [dune runtest] run is also development: its runner is native
-    like a release, so the test {e runtime} ({!Fennec_hunt_unit.run}) sets [FENNEC_ENV=development]
+    like a release, so hunt says so ([HUNT_RUNNING])
     before any test runs — the robust signal the build can't give. The one home of this rule, so the
     facade, the HTTP server, and the logger never diverge on what "dev" means. *)
 val is_dev : unit -> bool
@@ -80,20 +80,17 @@ val encode_listen_fds : (int * int) list -> string
 (** The [(port, fd)] pairs; malformed entries are skipped (the server binds that port itself). *)
 val parse_listen_fds : string -> (int * int) list
 
-(** [FENNEC_TEST_URL] — the per-suite target URL [fennec test] sets so each suite hits its own
-    isolated instance. Mirror of [Fennec_hunt.Test_proto.env_url] (the suite side, in an
-    independent package); the equality is guarded by a test so it cannot drift. *)
+(** [HUNT_URL] — the per-suite target URL [fennec test] sets so each suite hits its own
+    isolated instance. The name is hunt's ([Hunt.App.env_url]). *)
 val env_test_url : string
 
-(** [FENNEC_TEST_ENDPOINTS] — the per-suite [name=url …] map of the app's forced endpoint ports,
+(** [HUNT_ENDPOINTS] — the per-suite [name=url …] map of the app's forced endpoint ports,
     so a suite can address an endpoint by name instead of splicing a virtual host. Encoded with
-    {!encode_endpoints}. Mirror of [Fennec_hunt.Test_proto.env_endpoints]; equality guarded by a
-    test so it cannot drift. *)
+    {!encode_endpoints}. The name is hunt's ([Hunt.App.env_endpoints]). *)
 val env_test_endpoints : string
 
 (** The System-cut harness contract: [fennec test system] SETS these, a System suite READS them
-    (via {!Fennec_hunt.System} / [Test_proto]). Mirrored in the suite-side package; equality
-    guarded by a test so it cannot drift. *)
+    (via [Fennec_e2e]). *)
 
 val env_test_bin : string        (** [FENNEC_BIN] — the fennec binary under test *)
 val env_test_app_dir : string    (** [FENNEC_APP_DIR] — the project to run [fennec dev] in *)

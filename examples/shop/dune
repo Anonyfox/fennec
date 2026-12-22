@@ -67,14 +67,6 @@
  (libraries fsc_server fennec.console.engine))
 
 
-(env
- (fastdev
-  (ocamlc_flags (:standard \ -g))
-  (js_of_ocaml
-   (compilation_mode separate)
-   (sourcemap no)
-   (flags (:standard --no-source-map)))))
-
 
 ; The client plumbing: the stylesheet of each app (main.css → Lightning CSS) staged under
 ; /_apps/<app>/, and the components' [%%style] blocks extracted into Fsc_styles. Static apps emit no

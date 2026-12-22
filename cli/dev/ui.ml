@@ -338,7 +338,7 @@ let sample_ =
   "File \"index.mlx\", line 11, characters 8-16:\n11 |     <h1>{greeting}</h1>\n         ^^^^^^^^\nError: Unbound value greeting\n"
 
 let%test_unit "plain mode — content" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let buf = Buffer.create 512 in
   let out s = Buffer.add_string buf s in
   let take () = let s = Buffer.contents buf in Buffer.clear buf; s in
@@ -374,7 +374,7 @@ let%test_unit "plain mode — content" =
   chk "resolved is silent when nothing is outstanding" (take () = "")
 
 let%test_unit "plain mode — code frame" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let buf = Buffer.create 512 in
   let out s = Buffer.add_string buf s in
   let take () = let s = Buffer.contents buf in Buffer.clear buf; s in
@@ -393,7 +393,7 @@ let%test_unit "plain mode — code frame" =
   resolved ui ~ms:None
 
 let%test_unit "interactive — live region" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let ibuf = Buffer.create 512 in
   let iout s = Buffer.add_string ibuf s in
   let itake () = let s = Buffer.contents ibuf in Buffer.clear ibuf; s in

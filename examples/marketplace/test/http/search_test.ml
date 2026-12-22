@@ -2,7 +2,7 @@
    count honestly within the other filters, filters combine, a search with no results offers each
    filter one step looser (with what it would find) instead of a dead end, and a den's page is the SEO
    half done right — JobPosting JSON-LD, canonical URL, a real 404 for anything not live. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 (* the result count a page states ([data-results="…"]) *)
 let results body = match all_after body {|data-results="|} with n :: _ -> int_of_string n | [] -> -1

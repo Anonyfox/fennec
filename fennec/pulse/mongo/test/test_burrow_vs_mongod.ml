@@ -97,4 +97,4 @@ let%test "Burrow agrees with a real mongod across find/count/distinct/update/rem
           Eng.close eng;
           find_ok && count_ok && distinct_ok && sorted_ok && update_ok && remove_ok && agg_ok)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

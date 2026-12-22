@@ -847,7 +847,7 @@ let with_temp_agent f =
     (fun () -> f dir)
 
 let%test_unit "wait_after ignores stale events already in the journal" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();
@@ -858,7 +858,7 @@ let%test_unit "wait_after ignores stale events already in the journal" =
       | Error msg -> chk ("unexpected error: " ^ msg) false)
 
 let%test_unit "mark plus hook catches an event that settled before post hook starts" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();
@@ -869,7 +869,7 @@ let%test_unit "mark plus hook catches an event that settled before post hook sta
       chk "feedback includes the post-edit verdict" (contains_ text "post-edit reload"))
 
 let%test_unit "plain post-tool hook catches already-settled feedback without mark" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();
@@ -883,14 +883,14 @@ let%test_unit "plain post-tool hook catches already-settled feedback without mar
 
 (* the always-on hook must be INVISIBLE unless there is a live server with a verdict to give. *)
 let%test_unit "feedback_text is silent when nothing settles within its timeout [budget 500ms: waits out its 50 ms timeout]" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let _t = start ~dir ~root:"/tmp/fennec-agent-test" () in (* status pid = us ⇒ Alive *)
       let text = feedback_text ~dir ~timeout:0.05 ~input:"{}" () in
       chk "no verdict ⇒ empty (no advisory, no crash)" (text = ""))
 
 let%test_unit "feedback_text is silent when the dev server is dead (functional detach on kill)" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"reload" ~summary:"a verdict from before the server died" ();
@@ -899,7 +899,7 @@ let%test_unit "feedback_text is silent when the dev server is dead (functional d
       chk "dead server ⇒ no injection" (text = ""))
 
 let%test_unit "feedback_text is silent with no journal at all (a non-fennec edit elsewhere)" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       (* no [start] ⇒ no status file ⇒ liveness Unknown *)
       let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" () in
@@ -920,7 +920,7 @@ let fake_watcher_ t ~root =
   | pid -> pid
 
 let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fast, cookie gone [budget 1000ms: a forked watcher answers]" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let root = dir ^ "-root" in
       Unix.mkdir root 0o755;
@@ -936,7 +936,7 @@ let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fa
       chk "the cookie is gone" (not (Array.exists (fun f -> String.length f > 12 && String.sub f 0 12 = ".fennec-sync") (Sys.readdir root))))
 
 let%test_unit "a churn settle is never an edit's verdict: the real settle after it is" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let root = dir ^ "-root" in
       Unix.mkdir root 0o755;
@@ -951,7 +951,7 @@ let%test_unit "a churn settle is never an edit's verdict: the real settle after 
       chk "the edit's own verdict is delivered" (contains_ text "index.mlx changed · reload"))
 
 let%test_unit "feedback_text skips the building marker and returns the settle past it" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"building" ~summary:"building…" ();
@@ -971,30 +971,30 @@ let with_temp_project f =
       f proj)
 
 let%test_unit "resolve_dir: explicit override wins" =
-  Fennec_hunt_unit.check "override used verbatim"
+  Hunt_unit.check "override used verbatim"
     (resolve_dir ~override:"/x/agent" ~input:{|{"tool_input":{"file_path":"/a/b.ml"}}|} () = "/x/agent")
 
 let%test_unit "resolve_dir: an absolute file_path lands on THAT file's project, not the cwd" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_project (fun proj ->
       (* cwd points at a DIFFERENT place — the file's project must win (cross-project correctness) *)
       let input = Printf.sprintf {|{"cwd":"/somewhere/else","tool_input":{"file_path":%S}}|} (Filename.concat proj "sub/f.ml") in
       chk "resolved to the edited file's project journal" (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))
 
 let%test_unit "resolve_dir: no file_path falls back to the payload cwd's project" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_project (fun proj ->
       let input = Printf.sprintf {|{"cwd":%S}|} (Filename.concat proj "sub") in
       chk "resolved via cwd to the project root" (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))
 
 let%test_unit "resolve_dir: a relative file_path is ignored in favour of the cwd" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_project (fun proj ->
       let input = Printf.sprintf {|{"cwd":%S,"tool_input":{"file_path":"sub/rel.ml"}}|} proj in
       chk "relative path skipped, cwd used" (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))
 
 let%test_unit "resolve_dir: two different projects resolve to two different journals (no cross-talk)" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_project (fun a ->
       with_temp_project (fun b ->
           let ia = Printf.sprintf {|{"tool_input":{"file_path":%S}}|} (Filename.concat a "sub/x.ml") in
@@ -1004,7 +1004,7 @@ let%test_unit "resolve_dir: two different projects resolve to two different jour
           chk "A and B are distinct journals" (resolve_dir ~input:ia () <> resolve_dir ~input:ib ())))
 
 let%test_unit "resolve_dir: Cline-style filePath and workspaceRoots[0] resolve to the project (no cwd)" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_project (fun proj ->
       let want = default_dir ~root:(Unix.realpath proj) in
       let by_filepath = Printf.sprintf {|{"tool_input":{"filePath":%S}}|} (Filename.concat proj "sub/f.ml") in
@@ -1013,7 +1013,7 @@ let%test_unit "resolve_dir: Cline-style filePath and workspaceRoots[0] resolve t
       chk "workspaceRoots[0] resolves" (resolve_dir ~input:by_ws () = want))
 
 let%test_unit "payload fields are read structurally: any formatting, never from inside a string value" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   (* pretty-printed (spaces after colons, newlines) — the shape a formatter-happy harness sends *)
   let spaced = "{\n  \"session_id\": \"real-session\",\n  \"tool_name\": \"Write\",\n  \"tool_input\": {\n    \"file_path\": \"/p/a.ml\",\n    \"content\": \"let x = {|{\\\"session_id\\\":\\\"evil\\\",\\\"file_path\\\":\\\"/evil\\\"}|}\"\n  }\n}" in
   chk "spaced session id" (payload_string spaced "session_id" = Some "real-session");
@@ -1024,7 +1024,7 @@ let%test_unit "payload fields are read structurally: any formatting, never from 
   chk "not JSON ⇒ no field (never a crash)" (payload_string "not json at all" "cwd" = None)
 
 let%test_unit "tool_kind: edits, shell runs, and everything else" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   let kind name = tool_kind (Printf.sprintf {|{"tool_name":%S}|} name) in
   let kind2 name = tool_kind (Printf.sprintf {|{"toolName":%S}|} name) in
   List.iter (fun n -> chk (n ^ " is an edit") (kind n = `Edit)) [ "write_file"; "Write"; "apply_patch"; "Edit"; "MultiEdit"; "replace" ];
@@ -1037,7 +1037,7 @@ let%test_unit "tool_kind: edits, shell runs, and everything else" =
 (* a shell run gets the watcher's react window and never a sync: a read-only command (the norm) is
    silent at once — no cookie, no wait beyond the window *)
 let%test_unit "a shell run that changed nothing is silent within the react window, with no cookie [budget 1000ms: waits out the react window]" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let root = dir ^ "-root" in
       Unix.mkdir root 0o755;
@@ -1051,7 +1051,7 @@ let%test_unit "a shell run that changed nothing is silent within the react windo
       chk "no sync cookie for a shell run" (not (Array.exists (fun f -> String.length f > 12 && String.sub f 0 12 = ".fennec-sync") (Sys.readdir root))))
 
 let%test_unit "a shell run that wrote a watched file gets that cycle's verdict" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"building" ~summary:"building…" ();
@@ -1060,7 +1060,7 @@ let%test_unit "a shell run that wrote a watched file gets that cycle's verdict" 
       chk "the shell-written edit's verdict" (contains_ text "index.mlx changed · reload"))
 
 let%test_unit "status reports latest id and liveness" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~port:9123 ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"idle" ~summary:"build ok · no served change" ();
@@ -1077,7 +1077,7 @@ let err_access ?(status = 500) ?(error = Some "boom") ?(meth = "POST") path : Pa
     version = "HTTP/1.1"; host = "" }
 
 let%test_unit "emit_error round-trips through errors_report" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit_error t (err_access ~status:500 ~error:(Some "kaboom") "/api/login");
@@ -1087,7 +1087,7 @@ let%test_unit "emit_error round-trips through errors_report" =
       chk "lists the error message" (contains_ r "kaboom"))
 
 let%test_unit "runtime errors do NOT enter the edit->verdict journal [budget 500ms: waits out its 50 ms timeout]" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();
@@ -1098,7 +1098,7 @@ let%test_unit "runtime errors do NOT enter the edit->verdict journal [budget 500
       | Ok (_, s) -> chk ("an error leaked into events.jsonl: " ^ s) false)
 
 let%test_unit "errors_note_for_hook reports once, then advances its own cursor" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit_error t (err_access ~error:(Some "first") "/a");
@@ -1112,7 +1112,7 @@ let%test_unit "errors_note_for_hook reports once, then advances its own cursor" 
       chk "the old error is not replayed" (not (contains_ note3 "first")))
 
 let%test_unit "feedback_text carries the runtime-error note alongside the edit verdict" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();
@@ -1123,7 +1123,7 @@ let%test_unit "feedback_text carries the runtime-error note alongside the edit v
       chk "the runtime error is present" (contains_ text "downstream 503"))
 
 let%test_unit "errors_report pages past ids already seen with ~after" =
-  let chk = Fennec_hunt_unit.check in
+  let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit_error t (err_access ~error:(Some "old-one") "/a");
@@ -1140,7 +1140,7 @@ let%test_unit "Codex patch paths resolve the nested app for both mark and verdic
     let input = Yojson.Safe.to_string (`Assoc [
       "tool_name", `String "apply_patch"; "cwd", `String cwd;
       "tool_input", `Assoc ["command", `String patch]]) in
-    Fennec_hunt_unit.check "uses the edited project's journal"
+    Hunt_unit.check "uses the edited project's journal"
       (resolve_dir ~input () = default_dir ~root:(Unix.realpath proj)))
 
 let%test_unit "a Codex apply_patch records every file its headers name, absolute against the payload cwd" =
@@ -1148,9 +1148,9 @@ let%test_unit "a Codex apply_patch records every file its headers name, absolute
   let input = Yojson.Safe.to_string (`Assoc [
     "session_id", `String "s1"; "tool_name", `String "apply_patch"; "cwd", `String "/proj";
     "tool_input", `Assoc ["command", `String patch]]) in
-  Fennec_hunt_unit.check "both files, once each" (edited_files input = [ "/abs/b.ml"; "/proj/web/a.ml" ]);
-  Fennec_hunt_unit.check "a named file_path wins" (edited_files {|{"tool_name":"Edit","tool_input":{"file_path":"/p/x.ml"}}|} = [ "/p/x.ml" ]);
-  Fennec_hunt_unit.check "none named: an anonymous write" (edited_files {|{"tool_name":"Edit"}|} = [ "" ])
+  Hunt_unit.check "both files, once each" (edited_files input = [ "/abs/b.ml"; "/proj/web/a.ml" ]);
+  Hunt_unit.check "a named file_path wins" (edited_files {|{"tool_name":"Edit","tool_input":{"file_path":"/p/x.ml"}}|} = [ "/p/x.ml" ]);
+  Hunt_unit.check "none named: an anonymous write" (edited_files {|{"tool_name":"Edit"}|} = [ "" ])
 
 let%test_unit "every live answer is logged; status summarizes count + p50/p90 per kind.outcome [budget 1500ms: waits out three hook timeouts]" =
   with_temp_agent (fun dir ->
@@ -1162,7 +1162,7 @@ let%test_unit "every live answer is logged; status summarizes count + p50/p90 pe
       ignore (feedback_text ~dir ~timeout:0.05 ~input:{|{"tool_name":"Read"}|} ()) (* not an answer: never logged *);
       let log = In_channel.with_open_text (answers_path ~dir) In_channel.input_all in
       let s = status ~dir in
-      let chk = Fennec_hunt_unit.check in
+      let chk = Hunt_unit.check in
       chk "two answers logged" (List.length (String.split_on_char '\n' (String.trim log)) = 2);
       chk "the edit got its verdict" (contains_ log {|"harness":"claude","tool":"Edit","kind":"edit","outcome":"verdict"|});
       chk "the shell run was silent" (contains_ log {|"harness":"codex","tool":"Bash","kind":"shell","outcome":"silent"|});

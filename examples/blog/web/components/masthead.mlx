@@ -24,4 +24,4 @@ let view =
 
 let%test "masthead renders the title and links home" =
   let html = Fur.to_html (make () ()) in
-  Fennec_hunt_unit.contains html "The Burrow Post" && Fennec_hunt_unit.contains html {|href="/"|}
+  Hunt_unit.contains html "The Burrow Post" && Hunt_unit.contains html {|href="/"|}

@@ -231,8 +231,8 @@ let%test_unit "a session cookie is set after a write" =
   let c1 = Conn.text c1 "ok" in
   let r1 = finalize_ c1 in
   let set1 = match Headers.get_all r1.H.headers "set-cookie" with [ s ] -> s | _ -> "" in
-  Fennec_hunt_unit.check "cookie is set" (set1 <> "");
-  Fennec_hunt_unit.check "cookie is HttpOnly" (cookie_kv_ set1 <> set1)
+  Hunt_unit.check "cookie is set" (set1 <> "");
+  Hunt_unit.check "cookie is HttpOnly" (cookie_kv_ set1 <> set1)
 
 let%test "session restored on the next request" =
   let sp = make ~secret:secret_ () in
@@ -323,9 +323,9 @@ let%test_unit "server-side store: write and rehydrate" =
   let kv = cookie_kv_ (set_cookie_ c1) in
   let value = match String.index_opt kv '=' with Some i -> String.sub kv (i + 1) (String.length kv - i - 1) | None -> "" in
   let sid = Option.get (verify ~secret:secret_ value) in
-  Fennec_hunt_unit.check "data is in the server store" (store.load sid = Some [ ("user", "ada") ]);
+  Hunt_unit.check "data is in the server store" (store.load sid = Some [ ("user", "ada") ]);
   let c2 = make ~secret:secret_ ~store () (Conn.make (req_ ~headers:[ ("Cookie", kv) ] "/")) in
-  Fennec_hunt_unit.check "store: session rehydrated by id" (get c2 "user" = Some "ada")
+  Hunt_unit.check "store: session rehydrated by id" (get c2 "user" = Some "ada")
 
 (* ──── session Secure flag (proxy-aware) tests ──── *)
 
@@ -334,10 +334,10 @@ let%test_unit "Secure flag proxy-aware" =
     let c = make ~secret:secret_ () (Conn.make (req_ ~headers "/")) in
     set_cookie_ (Conn.text (set c "user" "ada") "ok")
   in
-  Fennec_hunt_unit.check "X-Forwarded-Proto=https -> Secure cookie"
-    (Fennec_hunt_unit.contains (cookie_for [ ("X-Forwarded-Proto", "https") ]) "Secure");
-  Fennec_hunt_unit.check "plain http -> cookie not Secure"
-    (not (Fennec_hunt_unit.contains (cookie_for []) "Secure"))
+  Hunt_unit.check "X-Forwarded-Proto=https -> Secure cookie"
+    (Hunt_unit.contains (cookie_for [ ("X-Forwarded-Proto", "https") ]) "Secure");
+  Hunt_unit.check "plain http -> cookie not Secure"
+    (not (Hunt_unit.contains (cookie_for []) "Secure"))
 
 (* ──── weak-secret guard tests ──── *)
 
@@ -375,4 +375,4 @@ let%test "store: data is in the server store" =
 let%test "plain http -> cookie not Secure" =
   let c = make ~secret:secret_ () (Conn.make (req_ "/")) in
   let sc = set_cookie_ (Conn.text (set c "user" "ada") "ok") in
-  not (Fennec_hunt_unit.contains sc "Secure")
+  not (Hunt_unit.contains sc "Secure")

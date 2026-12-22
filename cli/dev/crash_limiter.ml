@@ -58,7 +58,7 @@ let%test "flat backoff is 1.0s" =
   record t ~now:0.0 ~flat:true () = Retry 1.0
 
 let%test_unit "backoff curve" =
-  let open Fennec_hunt_unit in
+  let open Hunt_unit in
   let backoff = function Retry b -> b | Give_up -> Float.nan in
   let approx a b = Float.abs (a -. b) < 1e-9 in
   let t = create ~window:1000.0 ~max:100 () in

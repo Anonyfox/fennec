@@ -343,12 +343,12 @@ let _mail ?html ?(subject = "Hello <you>") () =
 let%test "the page escapes what the mail says and frames HTML in a sandbox" =
   let m = { (of_mail (_mail ~html:"<b>bold</b>" ())) with id = "7" } in
   let html = page ~selected:None [ m ] in
-  Fennec_hunt_unit.contains html "Hello &lt;you&gt;"
-  && Fennec_hunt_unit.contains html "hi &amp; bye"
-  && Fennec_hunt_unit.contains html {|<iframe sandbox src="/_fennec/mailbox/7/html"|}
-  && not (Fennec_hunt_unit.contains html "<b>bold</b>")
+  Hunt_unit.contains html "Hello &lt;you&gt;"
+  && Hunt_unit.contains html "hi &amp; bye"
+  && Hunt_unit.contains html {|<iframe sandbox src="/_fennec/mailbox/7/html"|}
+  && not (Hunt_unit.contains html "<b>bold</b>")
 
-let%test "an empty box says so" = Fennec_hunt_unit.contains (page ~selected:None []) "No mail yet"
+let%test "an empty box says so" = Hunt_unit.contains (page ~selected:None []) "No mail yet"
 
 let%test "the in-process store keeps the newest first and caps at keep" =
   let st = memory_store () in
@@ -359,7 +359,7 @@ let%test "the in-process store keeps the newest first and caps at keep" =
 let%test "the JSON feed carries what a test asserts on" =
   let m = { (of_mail (_mail ())) with id = "1" } in
   let j = messages_json [ m ] in
-  Fennec_hunt_unit.contains j {|"subject":"Hello <you>"|} && Fennec_hunt_unit.contains j {|"to":"a@x.test"|}
+  Hunt_unit.contains j {|"subject":"Hello <you>"|} && Hunt_unit.contains j {|"to":"a@x.test"|}
 
 let%test "links in the text body are clickable; trailing punctuation stays text" =
   linkify "Verify: https://x.test/verify?token=a&b=1. Thanks <3"

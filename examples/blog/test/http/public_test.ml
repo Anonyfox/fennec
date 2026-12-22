@@ -2,7 +2,7 @@
    publicly AND is absent from the feed — the classic CMS bug, pinned by a test. Plus: published pages
    render their Markdown, the feed is valid typed RSS, tag/author pages work, an unknown slug is a real
    404, and pagination handles the last-page edge. Pure GETs against the seeded magazine. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "the public read side renders — and drafts never leak" =
  fun () ->

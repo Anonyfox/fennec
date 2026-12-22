@@ -65,4 +65,4 @@ let%test "real mongosh authenticates (SCRAM-SHA-256) and runs CRUD against the e
     if not ok then Printf.eprintf "mongosh output was:\n%s\n%!" out;
     ok
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

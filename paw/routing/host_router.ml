@@ -87,10 +87,10 @@ let%test "exact + wildcard no conflict" = Result.is_ok (build' [ ("api", [ "api.
 let%test_unit "multi-error: both reported" =
   match build' [ ("", [ "*" ]); ("web", [ "a*b" ]) ] with
   | Error es ->
-    Fennec_hunt_unit.check "bad name present" (List.exists (function Bad_name _ -> true | _ -> false) es);
-    Fennec_hunt_unit.check "bad pattern present" (List.exists (function Bad_pattern _ -> true | _ -> false) es);
-    Fennec_hunt_unit.check "at least 2 errors" (List.length es >= 2)
-  | Ok _ -> Fennec_hunt_unit.check "should have failed" false
+    Hunt_unit.check "bad name present" (List.exists (function Bad_name _ -> true | _ -> false) es);
+    Hunt_unit.check "bad pattern present" (List.exists (function Bad_pattern _ -> true | _ -> false) es);
+    Hunt_unit.check "at least 2 errors" (List.length es >= 2)
+  | Ok _ -> Hunt_unit.check "should have failed" false
 
 (* ──── route ──── *)
 
@@ -170,4 +170,4 @@ let describe_errors errs = String.concat "\n" (List.map describe_error errs)
 
 let%test "describe_errors lists all problems" =
   let msg = describe_errors [ Bad_name ""; Bad_pattern ("api", "bad host x.com") ] in
-  Fennec_hunt_unit.contains msg "empty" && Fennec_hunt_unit.contains msg "x.com"
+  Hunt_unit.contains msg "empty" && Hunt_unit.contains msg "x.com"

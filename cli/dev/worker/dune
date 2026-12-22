@@ -20,6 +20,7 @@
  (libraries
   unix
   dynlink
+  hunt.unit
   fennec
   fennec-paw
   fennec-mongo.bson

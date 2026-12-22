@@ -40,8 +40,8 @@ let make ~(count : int) ~(signed_in : bool) ?(active : Product.category option) 
 
 let%test "the nav shows the pack count and offers sign-in to a guest" =
   let html = Fur.to_html (make ~count:3 ~signed_in:false () ()) in
-  Fennec_hunt_unit.contains html {|href="/cart"|} && Fennec_hunt_unit.contains html ">3</span>"
-  && Fennec_hunt_unit.contains html {|href="/login"|} && Fennec_hunt_unit.contains html {|href="/category/fire"|}
+  Hunt_unit.contains html {|href="/cart"|} && Hunt_unit.contains html ">3</span>"
+  && Hunt_unit.contains html {|href="/login"|} && Hunt_unit.contains html {|href="/category/fire"|}
 
 let%test "a signed-in buyer sees their account link" =
-  Fennec_hunt_unit.contains (Fur.to_html (make ~count:0 ~signed_in:true () ())) {|href="/account"|}
+  Hunt_unit.contains (Fur.to_html (make ~count:0 ~signed_in:true () ())) {|href="/account"|}

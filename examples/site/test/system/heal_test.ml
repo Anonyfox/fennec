@@ -8,16 +8,16 @@
      - plain `fennec dev`   -> the sentinel SURVIVES (no clean);
      - `fennec dev --clean` -> the sentinel is GONE (dune clean ran) + the supervisor announces it. *)
 
-module S = Fennec_hunt.System
+module S = Hunt.System
 
-let sentinel () = Filename.concat (S.root ()) "_build/CLEAN_SENTINEL"
+let sentinel () = Filename.concat (Fennec_e2e.root ()) "_build/CLEAN_SENTINEL"
 let page = 4001  (* dev port model: gateway=4000, web endpoint=4001 *)
 
 let%system_manual "a plain start leaves _build alone (sentinel survives)" = fun sb ->
   let sentinel = sentinel () in
   S.write sb sentinel "";
-  let dev = S.dev sb in
-  S.wait_ready dev ~port:page ();
+  let dev = Fennec_e2e.dev sb in
+  Fennec_e2e.ready dev;
   S.check "a plain start wrongly cleaned _build" (S.exists sb sentinel);
   S.check "plain start didn't serve" (S.contains (S.request page "/").S.body "Welcome to the Fennec site");
   S.signal dev Sys.sigint;
@@ -26,7 +26,7 @@ let%system_manual "a plain start leaves _build alone (sentinel survives)" = fun 
 let%system_manual "--clean runs a full dune clean before starting (sentinel gone + announced)" = fun sb ->
   let sentinel = sentinel () in
   S.write sb sentinel "";
-  let dev = S.dev sb ~args:[ "--clean" ] in
+  let dev = Fennec_e2e.dev sb ~args:[ "--clean" ] in
   (* wait only for the clean to land — the from-scratch rebuild that follows is slow *)
   S.wait_until ~timeout:30.0 (fun () -> not (S.exists sb sentinel));
   S.check "--clean did not run dune clean (sentinel still present)" (not (S.exists sb sentinel));

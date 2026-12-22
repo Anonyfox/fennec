@@ -60,8 +60,8 @@ deterministic. Authoring is a bare block — no `main`, no wiring:
 | `system` | `let%system` | dev-loop checks (spawn / port / fs), deterministic, no orphans |
 | `docs` | — | doc-coverage gate (`--strict` to fail; `--promote` moves `.ml` docs to `.mli`) |
 
-`fennec test all` runs them fast-to-slow. The testing *library* underneath is `fennec-hunt`
-([`../hunt/README.md`](../hunt/README.md)) — usable standalone too.
+`fennec test all` runs them fast-to-slow. The testing *library* underneath is
+[`hunt`](https://github.com/fennec-ml/hunt), usable in any OCaml project.
 
 ## The rest
 

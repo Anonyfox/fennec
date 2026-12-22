@@ -68,7 +68,7 @@ let call ?user m args =
   | Ok r -> r
   | Error _ -> failwith (Printf.sprintf "%s: the reply doesn't decode as the method's result" (Method.name m))
 
-include Fennec_hunt_text
+include Hunt_unit.Text
 
 let mails () = !sent ()
 

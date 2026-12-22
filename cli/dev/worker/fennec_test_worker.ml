@@ -212,7 +212,9 @@ let () =
   in
   (* the dev loop runs one runner at a time: it must never queue behind a parallel build's runners on
      hunt's shared budget-timing lock (inherited by every forked run) *)
-  Unix.putenv "FENNEC_TEST_TIMING_LOCK" "off";
+  Unix.putenv "HUNT_TIMING_LOCK" "off";
+  (* the socket path is this program's argument, not one for the runners it loads *)
+  Hunt_unit.Cli.instead := Some [];
   (* don't die when a client disconnects mid-write *)
   (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with _ -> ());
   (try Unix.unlink socket_path with _ -> ());

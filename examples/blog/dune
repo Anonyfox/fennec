@@ -69,15 +69,6 @@
  (libraries paper_server fennec.console.engine))
 
 
-; `fennec dev` builds under a custom `fastdev` profile (= dev minus -g) for fast relinks.
-(env
- (fastdev
-  (ocamlc_flags (:standard \ -g))
-  (js_of_ocaml
-   (compilation_mode separate)
-   (sourcemap no)
-   (flags (:standard --no-source-map)))))
-
 
 ; The dual-compile plumbing: The SECOND, browser-side compile of web/ (js_of_ocaml):
 ; each part is mirrored with -data-client (server-only Data fetchers stripped) and the per-app bundles are
@@ -94,7 +85,7 @@
   (subdir run
    (library (name paper_components_client) (wrapped false)
     (libraries fennec.fur fennec.fur.html fennec.fur.form paper_store paper_collections paper_methods_client paper_md fennec.pulse.live.client)
-    (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -171,7 +162,7 @@
    (subdir run
     (library (name paper_handlers_client)
      (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift paper_components_client paper_store paper_collections)
-     (preprocess (pps fennec.fur.ppx -handler -conn-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
     (dynamic_include ../gen/dune.inc)))
   (subdir run
    (dynamic_include ../gen/dune.inc)

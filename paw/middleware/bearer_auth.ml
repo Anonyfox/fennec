@@ -32,7 +32,7 @@ let%test "wrong token -> 401" = (resp_of_ (ba_ (Conn.make (req_ ~headers:[ ("aut
 let%test "missing header -> 401" = (resp_of_ (ba_ (Conn.make (req_ "/")))).H_.status = 401
 let%test "non-bearer scheme -> 401" = (resp_of_ (ba_ (Conn.make (req_ ~headers:[ ("authorization", "Basic abc") ] "/")))).H_.status = 401
 let%test_unit "401 carries a Bearer challenge" =
-  Fennec_hunt_unit.check "www-authenticate present" (Headers_.mem (resp_of_ (ba_ (Conn.make (req_ "/")))).H_.headers "www-authenticate")
+  Hunt_unit.check "www-authenticate present" (Headers_.mem (resp_of_ (ba_ (Conn.make (req_ "/")))).H_.headers "www-authenticate")
 
 let%test "Conn.bearer: the token, whatever the scheme's case; none for another scheme" =
   let tok h = Conn.bearer (Conn.make (req_ ~headers:[ ("authorization", h) ] "/")) in

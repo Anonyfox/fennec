@@ -85,13 +85,13 @@ let view (p : t) =
    payload (what [load] read off the Conn + seeded) — so the first paint is already personalized and the
    same tree hydrates byte-identical. Here we feed [view] a payload directly (no Conn) and assert the SSR. *)
 let%test_unit "me (Mode B): the personalized server-render names the user, the role, and the verified email" =
-  let check = Fennec_hunt_unit.check in
+  let check = Hunt_unit.check in
   let html =
     Fur.to_html
       (view { username = "alice"; roles = [ "admin" ];
               emails = [ { Email.address = "alice@example.com"; verified = true } ]; csrf = "tok" })
   in
-  let has = Fennec_hunt_unit.contains html in
+  let has = Hunt_unit.contains html in
   check "names the user" (has "Signed in as alice");
   check "role rendered" (has "admin");
   check "verified email rendered" (has "alice@example.com");

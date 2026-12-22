@@ -31,18 +31,18 @@ let%test "in stock: a CSRF-carrying POST to /cart/add, quantities capped by the 
   let p = { Product.id = ""; slug = "ember-stove"; name = "Ember Stove"; tagline = ""; description = "";
             price = 12_900; category = Fire; stock = 2; featured = false } in
   let html = Fur.to_html (make ~product:p ~csrf:(Fur.h "input" [ Fur.attr "name" "_csrf_token"; Fur.attr "value" "tok" ] []) () ()) in
-  Fennec_hunt_unit.contains html {|action="/cart/add"|} && Fennec_hunt_unit.contains html {|value="tok"|}
-  && Fennec_hunt_unit.contains html {|value="2"|} && not (Fennec_hunt_unit.contains html {|value="3"|})
+  Hunt_unit.contains html {|action="/cart/add"|} && Hunt_unit.contains html {|value="tok"|}
+  && Hunt_unit.contains html {|value="2"|} && not (Hunt_unit.contains html {|value="3"|})
 
 let%test "sold out: no form at all" =
   let p = { Product.id = ""; slug = "x"; name = "X"; tagline = ""; description = ""; price = 1; category = Fire;
             stock = 0; featured = false } in
   let html = Fur.to_html (make ~product:p ~csrf:(Fur.text "") () ()) in
-  Fennec_hunt_unit.contains html "Sold out" && not (Fennec_hunt_unit.contains html "<form")
+  Hunt_unit.contains html "Sold out" && not (Hunt_unit.contains html "<form")
 
 let%test "the offer stops at what is not already in the pack" =
   let p = { Product.id = ""; slug = "x"; name = "X"; tagline = ""; description = ""; price = 1; category = Fire;
             stock = 3; featured = false } in
   let h n = Fur.to_html (make ~product:p ~csrf:(Fur.text "") ~in_pack:n () ()) in
-  Fennec_hunt_unit.contains (h 1) {|value="2"|} && not (Fennec_hunt_unit.contains (h 1) {|value="3"|})
-  && Fennec_hunt_unit.contains (h 3) "All in your pack"
+  Hunt_unit.contains (h 1) {|value="2"|} && not (Hunt_unit.contains (h 1) {|value="3"|})
+  && Hunt_unit.contains (h 3) "All in your pack"

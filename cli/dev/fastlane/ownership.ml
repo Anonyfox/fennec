@@ -152,7 +152,7 @@ let%test "two sessions on one dev: each hears its own break; the stop gate holds
   ignore (Journal.mark ~dir ~input:(edit "B" "/ws/b.ml"));
   let fs = attribute own [ finding "a.ml" "Error: Unbound value x" ] in
   Journal.emit j ~kind:"build_failed" ~summary:"build failed · a.ml · last good build still serving\n\na.ml:3\nError: Unbound value x" ~findings:fs ();
-  let has = Fennec_hunt_unit.contains in
+  let has = Hunt_unit.contains in
   let a = Journal.feedback_text ~dir ~timeout:0.5 ~input:(edit "A" "/ws/a.ml") () in
   let b = Journal.feedback_text ~dir ~timeout:0.5 ~input:(edit "B" "/ws/b.ml") () in
   let stop s = Journal.stop_reason ~dir ~input:(Printf.sprintf {|{"session_id":"%s"}|} s) in

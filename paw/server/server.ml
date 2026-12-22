@@ -390,11 +390,11 @@ let%test "CL + TE rejected as smuggling" = is_bad_ (parse_ "POST /x HTTP/1.1\r\n
 let%test_unit "100-continue triggers callback" =
   let called = ref false in
   let _ = parse_ ~continue:(fun () -> called := true) "POST /x HTTP/1.1\r\nHost: a\r\nExpect: 100-continue\r\nContent-Length: 2\r\n\r\nhi" in
-  Fennec_hunt_unit.check "called" !called
+  Hunt_unit.check "called" !called
 let%test_unit "no Expect: callback not called" =
   let called = ref false in
   let _ = parse_ ~continue:(fun () -> called := true) "GET / HTTP/1.1\r\nHost: a\r\n\r\n" in
-  Fennec_hunt_unit.check "not called" (not !called)
+  Hunt_unit.check "not called" (not !called)
 let%test "malformed request line"    = is_bad_ (parse_ "GARBAGE\r\n\r\n")
 
 (* a diagnostic line on stderr, written in ONE operation: requests fail on every domain at once, and
@@ -464,8 +464,8 @@ let%test "OPTIONS on an absent path is still a 404" = (amiss_ ~meth:CH.OPTIONS [
 let%test_unit "a custom on_error 405 is backstopped with Allow" =
   let on_error = function Method_not_allowed _ -> CH.text ~status:405 "nope" | e -> default_on_error e in
   let r = resolve_miss ~on_error (CH.make_request ~meth:CH.PUT ~path:"/x" ()) [ CH.GET ] in
-  Fennec_hunt_unit.check "body is the custom one" (r.CH.body = "nope");
-  Fennec_hunt_unit.check "Allow stamped by the server" (Headers.get r.CH.headers "allow" = Some "GET, HEAD, OPTIONS")
+  Hunt_unit.check "body is the custom one" (r.CH.body = "nope");
+  Hunt_unit.check "Allow stamped by the server" (Headers.get r.CH.headers "allow" = Some "GET, HEAD, OPTIONS")
 
 (* Run a handler under a per-request deadline. On timeout, Eio CANCELS the whole handler
    fiber tree — including any sub-fibers it forked (parallel fetches) and their in-flight
@@ -505,8 +505,8 @@ let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its dea
   let t0 = Eio.Time.now clock in
   let c = run_handler ~clock ~on_error:default_on_error ~timeout:0.05
     (fun c -> Eio.Fiber.both (fun () -> Eio.Time.sleep clock 10.0) (fun () -> Eio.Time.sleep clock 10.0); c) req_ in
-  Fennec_hunt_unit.check "returns at deadline, not after 10s" (Eio.Time.now clock -. t0 < 1.0);
-  Fennec_hunt_unit.check "503" (status_of_ c = 503)
+  Hunt_unit.check "returns at deadline, not after 10s" (Eio.Time.now clock -. t0 < 1.0);
+  Hunt_unit.check "503" (status_of_ c = 503)
 
 (* Handle one connection. [resolve ~host] returns the precompiled endpoint handler(s) to try for a
    request: in prod (and on the dev gateway) it routes by Host pattern; on a dev convenience port it
@@ -794,15 +794,15 @@ let%test_unit "on_access: method/path/status/bytes captured post-finalize" =
   (* a small body (< the compress threshold) so post-finalize bytes == the body length exactly *)
   let body = "hello access" in
   match access_of_ ~env ~ep:(body_ep_ body) "GET /p HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" with
-  | None -> Fennec_hunt_unit.check "an access event was emitted" false
+  | None -> Hunt_unit.check "an access event was emitted" false
   | Some a ->
-    Fennec_hunt_unit.check_eq "method" ~expected:"GET" ~got:a.Access.meth;
-    Fennec_hunt_unit.check_eq "path" ~expected:"/p" ~got:a.Access.path;
-    Fennec_hunt_unit.check "status 200" (a.Access.status = 200);
-    Fennec_hunt_unit.check_eq "bytes = body length (uncompressed)" ~expected:(string_of_int (String.length body)) ~got:(string_of_int a.Access.bytes);
-    Fennec_hunt_unit.check "dur_us is non-negative" (a.Access.dur_us >= 0);
-    Fennec_hunt_unit.check "host carried" (a.Access.host = "localhost");
-    Fennec_hunt_unit.check "no error on a 200" (a.Access.error = None)
+    Hunt_unit.check_eq "method" ~expected:"GET" ~got:a.Access.meth;
+    Hunt_unit.check_eq "path" ~expected:"/p" ~got:a.Access.path;
+    Hunt_unit.check "status 200" (a.Access.status = 200);
+    Hunt_unit.check_eq "bytes = body length (uncompressed)" ~expected:(string_of_int (String.length body)) ~got:(string_of_int a.Access.bytes);
+    Hunt_unit.check "dur_us is non-negative" (a.Access.dur_us >= 0);
+    Hunt_unit.check "host carried" (a.Access.host = "localhost");
+    Hunt_unit.check "no error on a 200" (a.Access.error = None)
 
 let%test "on_access: a large body reports the POST-GZIP size (smaller than the source)" =
   Eio_main.run @@ fun env ->
@@ -853,11 +853,11 @@ let%test_unit "back-compat: a mounted Logger paw logs (post-finalize) with no on
   Eio.Flow.copy_string "GET /p HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" raw;
   let _ = Eio.Buf_read.take_all (Eio.Buf_read.of_flow raw ~max_size:65536) in
   let out = Buffer.contents buf in
-  Fennec_hunt_unit.check "the logger emitted a line" (String.length out > 0);
-  Fennec_hunt_unit.check "line carries method=GET" (contains out "method=GET");
-  Fennec_hunt_unit.check "line carries path=/p" (contains out "path=/p");
-  Fennec_hunt_unit.check "line carries status=200" (contains out "status=200");
-  Fennec_hunt_unit.check "line carries the byte count" (contains out (Printf.sprintf "bytes=%d" (String.length "hello logger")))
+  Hunt_unit.check "the logger emitted a line" (String.length out > 0);
+  Hunt_unit.check "line carries method=GET" (contains out "method=GET");
+  Hunt_unit.check "line carries path=/p" (contains out "path=/p");
+  Hunt_unit.check "line carries status=200" (contains out "status=200");
+  Hunt_unit.check "line carries the byte count" (contains out (Printf.sprintf "bytes=%d" (String.length "hello logger")))
 
 (* Run a {!Host_router} table, blocking. In PROD the whole table is served on ONE port
    ([FENNEC_PORT], default 80) and selected per request by Host pattern — one process, arbitrary
@@ -1182,7 +1182,7 @@ let%test "shutdown: an idle keep-alive connection doesn't hold SIGTERM; a reques
     && contains !slow "late"
     && contains (String.lowercase_ascii !slow) "connection: close"
 
-let%test "shutdown: a connection accepted before the signal whose request arrives just after is answered, not closed empty [budget 600ms]" =
+let%test "shutdown: a connection accepted before the signal whose request arrives just after is answered, not closed empty [budget 600ms: a 10 ms late request drains]" =
   let port = free_port_ () in
   with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
   Eio_main.run @@ fun env ->

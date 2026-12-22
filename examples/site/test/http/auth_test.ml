@@ -2,9 +2,9 @@
    [Accounts.logout_paw]) against a live server: the app's own login page, a CSRF-gated POST, a wrong
    password bounced back with an error, the signed cookie on success, the personalized /me behind it,
    an open-redirect attempt ignored, and a POST-only sign-out. The demo user alice is seeded at boot. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
-let sign_in ?(extra = []) ?expect login password = submit "/login" ?expect ([ ("login", login); ("password", password) ] @ extra)
+let sign_in ?(page = "/login") ?expect login password = submit page ?expect [ ("login", login); ("password", password) ]
 
 let%http "password sign-in: page, CSRF, wrong password, cookie, /me, sign-out" = fun () ->
   check "the login page is the app's own form, CSRF-tokened" (fun () ->
@@ -22,11 +22,11 @@ let%http "password sign-in: page, CSRF, wrong password, cookie, /me, sign-out" =
       get "/me" ~expect:[ status 200; body_contains "Signed in as alice" ]);
 
   check "an email signs in too; a local next is honoured" (fun () ->
-      sign_in ~extra:[ ("next", "/hello") ] "alice@example.com" "correct-horse"
+      sign_in ~page:"/login?next=/hello" "alice@example.com" "correct-horse"
         ~expect:[ status_3xx; header_is "location" "/hello" ]);
 
   check "an off-site next is ignored (no open redirect)" (fun () ->
-      sign_in ~extra:[ ("next", "//evil.example/x") ] "alice" "correct-horse"
+      sign_in ~page:"/login?next=//evil.example/x" "alice" "correct-horse"
         ~expect:[ status_3xx; header_is "location" "/me" ]);
 
   check "sign-out is a POST: it expires the session and /me bounces to /login" (fun () ->

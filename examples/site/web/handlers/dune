@@ -9,11 +9,10 @@
 
 (library
  (name site_handlers)
- (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift site_components fennec-hunt.unit)
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift site_components hunt.unit)
  ; inline let%test next to each handler (e.g. me.mlx's Mode-B view), scoped to the example like the
  ; components — see ../../test/dune. Stripped from the -conn-client jsoo mirror.
- (inline_tests
-  (backend fennec-hunt.runner))
+ (inline_tests)
  (preprocess
   (pps fennec.fur.ppx -handler))
  (flags

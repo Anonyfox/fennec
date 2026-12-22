@@ -49,4 +49,4 @@ let%test "the paw answers HEAD like GET for the worker and the manifest; other m
   && status Paw.Http.HEAD "/app/manifest.webmanifest" = 200
   && status Paw.Http.POST "/app/sw.js" = 404
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

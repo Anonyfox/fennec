@@ -177,9 +177,9 @@ let render () =
       "";
       "Use the narrowest cut that proves the change. `all` is the full local confidence pass.";
       "";
-      "Inline `let%test` are unit caliber: each must finish within 50 ms of its own time (`FENNEC_TEST_BUDGET_MS`). A test that is slow on purpose names its reason: `let%test \"… [budget 300ms: real corpus]\"`. Test-only values go in `let%fixture` (stripped in release). Output is failures + one summary line; `FENNEC_TEST_VERBOSE=1` lists every test.";
+      "Inline `let%test` are unit caliber: each must finish within 50 ms of its own time (`HUNT_BUDGET_MS`). A test that is slow on purpose names its reason: `let%test \"… [budget 300ms: real corpus]\"`. Test-only values go in `let%fixture` (stripped in release). Output is failures + one summary line; `HUNT_VERBOSE=1` lists every test.";
       "";
-      "The data layer end to end (workflows, reactions, the scheduler, methods) is a plain executable in `test/core/` with `(libraries fennec.testing …)`: `Fennec_testing.run @@ fun () -> …` boots it like `Fennec.serve` on a fresh embedded store that is removed afterwards (`FENNEC_TEST_DB=:memory:` for memory), captures mail (`mails_to \"a@b.example\"`), and gives `check`, `forbidden f`, `missing f`, `invalid f`, `refusal f` (the reason: `refusal (fun () -> Packs.found uid \"  \" \"x\") = Some \"Give the pack a name\"`) and a typed `call ~user Save_article.save_article draft`. In an http cut, `submit page fields` posts the page's form the way a browser does (CSRF token included); a bare `post ~form` is a forged request. Every caliber has `contains`, `count_of`, `all_after body {|href=\"|}` and `url_encode`.";
+      "The data layer end to end (workflows, reactions, the scheduler, methods) is a plain executable in `test/core/` with `(libraries fennec.testing …)`: `Fennec_testing.run @@ fun () -> …` boots it like `Fennec.serve` on a fresh embedded store that is removed afterwards (`FENNEC_TEST_DB=:memory:` for memory), captures mail (`mails_to \"a@b.example\"`), and gives `check`, `forbidden f`, `missing f`, `invalid f`, `refusal f` (the reason: `refusal (fun () -> Packs.found uid \"  \" \"x\") = Some \"Give the pack a name\"`) and a typed `call ~user Save_article.save_article draft`. In an http cut, `submit page fields` posts the page's form the way a browser does (CSRF token included); a bare `post ~form` is a forged request. `Fennec_e2e` (library `fennec.e2e`) gives a browser cut `hydrated` and a system cut `dev sb` (this app's `fennec dev` on a database of its own) and `console sb phrase`. Every caliber has `contains`, `count_of`, `all_after body {|href=\"|}` and `url_encode`.";
       "";
       "## Agent Rules";
       "";
@@ -248,42 +248,42 @@ let%test "human render is the raw guide when colour is off (pipes/agents/tests)"
 let%test "pretty render tints headers + strips markdown noise, keeps the content" =
   let t = { Tty.color = true; hyperlinks = false; interactive = true; width = 80 } in
   let p = pretty t (render ()) in
-  Fennec_hunt_unit.contains p "\027[" (* emitted ANSI *)
-  && Fennec_hunt_unit.contains p "Fennec"
-  && Fennec_hunt_unit.contains p "fennec discover"
-  && not (Fennec_hunt_unit.contains p "```")  (* fence markers gone *)
-  && not (Fennec_hunt_unit.contains p "## ")   (* header hashes gone *)
+  Hunt_unit.contains p "\027[" (* emitted ANSI *)
+  && Hunt_unit.contains p "Fennec"
+  && Hunt_unit.contains p "fennec discover"
+  && not (Hunt_unit.contains p "```")  (* fence markers gone *)
+  && not (Hunt_unit.contains p "## ")   (* header hashes gone *)
 
 let%test "guide names the agent hook" =
-  Fennec_hunt_unit.contains (render ()) "fennec agent hook --timeout 12"
+  Hunt_unit.contains (render ()) "fennec agent hook --timeout 12"
 
 let%test "guide names attach path" =
-  Fennec_hunt_unit.contains (render ()) "fennec dev --agent --attach --port 9123"
+  Hunt_unit.contains (render ()) "fennec dev --agent --attach --port 9123"
 
 let%test "guide teaches pre-edit discovery" =
-  Fennec_hunt_unit.contains (render ()) "fennec discover \"TASK\""
-  && Fennec_hunt_unit.contains (render ()) "## Before Editing"
+  Hunt_unit.contains (render ()) "fennec discover \"TASK\""
+  && Hunt_unit.contains (render ()) "## Before Editing"
 
 let%test "guide tells agents not to guess unknown apis" =
-  Fennec_hunt_unit.contains (render ()) "do not guess from training data"
+  Hunt_unit.contains (render ()) "do not guess from training data"
 
 let%test "guide tells agents not to poll builds after hooks" =
-  Fennec_hunt_unit.contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
+  Hunt_unit.contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
 
 let%test "guide teaches the live-data loop (collection, publish, subscribe, optimistic method)" =
   let g = render () in
-  List.for_all (fun n -> Fennec_hunt_unit.contains g n)
+  List.for_all (fun n -> Hunt_unit.contains g n)
     [ "## Live Data"; "[@@deriving collection"; "Pulse.publish"; "Pulse.subscribe"; "let%optimistic"; "Pulse.call" ]
 
 let%test "guide teaches test budgets + fixtures" =
   let g = render () in
-  Fennec_hunt_unit.contains g "[budget 300ms:" && Fennec_hunt_unit.contains g "let%fixture"
+  Hunt_unit.contains g "[budget 300ms:" && Hunt_unit.contains g "let%fixture"
 
 let%test "guide excludes framework work from fastlane" =
-  Fennec_hunt_unit.contains (render ()) "do not attach fastlane while editing Fennec itself"
-  && Fennec_hunt_unit.contains (render ()) "use focused Dune checks"
+  Hunt_unit.contains (render ()) "do not attach fastlane while editing Fennec itself"
+  && Hunt_unit.contains (render ()) "use focused Dune checks"
 
 let%test "guide makes hook the only normal fastlane path" =
-  Fennec_hunt_unit.contains (render ()) "Fennec dev feedback after this tool"
-  && Fennec_hunt_unit.contains (render ()) "Do not run explicit wait commands"
-  && not (Fennec_hunt_unit.contains (render ()) "fennec agent wait --after")
+  Hunt_unit.contains (render ()) "Fennec dev feedback after this tool"
+  && Hunt_unit.contains (render ()) "Do not run explicit wait commands"
+  && not (Hunt_unit.contains (render ()) "fennec agent wait --after")

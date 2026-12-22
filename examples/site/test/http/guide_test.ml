@@ -1,6 +1,6 @@
 (* Catalog routes: web/apps/main/guide/rest__.mlx is the route /guide/* (a NESTED catch-all is a real
    route), while the app-root rest__.mlx stays the not-found page. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "catalog routes (http)" = fun () ->
   check "a known one-segment tail renders its catalog page (200)" (fun () ->

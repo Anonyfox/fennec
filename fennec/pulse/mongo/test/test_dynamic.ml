@@ -40,6 +40,6 @@ let%test "Dynamic missing Mongo fails operations clearly" =
               let c = D.from_env ~sw ~name:"missing" () in
               match D.count c (B.doc []) with
               | _ -> false
-              | exception Failure msg -> Fennec_hunt_unit.contains msg "MONGO_URL is not set")))
+              | exception Failure msg -> Hunt_unit.contains msg "MONGO_URL is not set")))
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

@@ -11,7 +11,7 @@ let system_linux =
 let is_system path =
   String.starts_with ~prefix:"/usr/lib/" path
   || String.starts_with ~prefix:"/System/" path
-  || List.exists (fun p -> Fennec_hunt_unit.contains path p) system_linux
+  || List.exists (fun p -> Hunt_unit.contains path p) system_linux
 
 (* the library paths out of otool -L / ldd output (pure) *)
 let libraries_of_output text =

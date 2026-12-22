@@ -96,7 +96,7 @@ let%test "a lane lists its cards, offers the moves a builder has, and none to a 
       (make ~column:col ~cards:[ card "k1" "Dig the vent"; card "k2" "Air the den" ] ~prev:"c1" ~next:"" ~builds ~open_card:""
          ~today:"2026-12-21" ~handle_of:(fun _ -> "") ~on_open:ignore ~on_move:(fun _ _ _ -> ()) ~on_add:(fun _ _ -> ()))
   in
-  let has h s = Fennec_hunt_unit.contains h s in
+  let has h s = Hunt_unit.contains h s in
   let times h s =
     let n = String.length s in
     let rec go i acc = if i + n > String.length h then acc else go (i + 1) (if String.sub h i n = s then acc + 1 else acc) in

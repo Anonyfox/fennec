@@ -1549,28 +1549,28 @@ let%test_unit "effect runs once on create" =
   let s = signal 0 in
   let runs = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> incr runs; ignore (get s)) in
-  Fennec_hunt_unit.check "effect runs once on create" (!runs = 1)
+  Hunt_unit.check "effect runs once on create" (!runs = 1)
 
 let%test_unit "effect re-runs on change" =
   let s = signal 0 in
   let runs = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> incr runs; ignore (get s)) in
   set s 1;
-  Fennec_hunt_unit.check "effect re-runs on change" (!runs = 2)
+  Hunt_unit.check "effect re-runs on change" (!runs = 2)
 
 let%test_unit "no re-run on equal set" =
   let s = signal 0 in
   let runs = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> incr runs; ignore (get s)) in
   set s 1; set s 1;
-  Fennec_hunt_unit.check "no re-run on equal set" (!runs = 2)
+  Hunt_unit.check "no re-run on equal set" (!runs = 2)
 
 let%test_unit "update notifies" =
   let s = signal 0 in
   let runs = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> incr runs; ignore (get s)) in
   set s 1; update s (fun n -> n + 1);
-  Fennec_hunt_unit.check "update notifies" (!runs = 3 && peek s = 2)
+  Hunt_unit.check "update notifies" (!runs = 3 && peek s = 2)
 
 let%test_unit "disposed effect never re-runs" =
   let s = signal 0 in
@@ -1578,27 +1578,27 @@ let%test_unit "disposed effect never re-runs" =
   let stop = watch (fun () -> incr r2; ignore (get s)) in
   let before = !r2 in
   stop (); set s 99;
-  Fennec_hunt_unit.check "disposed effect never re-runs" (!r2 = before)
+  Hunt_unit.check "disposed effect never re-runs" (!r2 = before)
 
 let%test_unit "dynamic deps: tracks a" =
   let a = signal 1 and b = signal 10 and pick = signal true in
   let last = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> last := if get pick then get a else get b) in
-  Fennec_hunt_unit.check "dynamic deps: tracks a" (!last = 1)
+  Hunt_unit.check "dynamic deps: tracks a" (!last = 1)
 
 let%test_unit "switches to b" =
   let a = signal 1 and b = signal 10 and pick = signal true in
   let last = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> last := if get pick then get a else get b) in
   set pick false;
-  Fennec_hunt_unit.check "switches to b" (!last = 10)
+  Hunt_unit.check "switches to b" (!last = 10)
 
 let%test_unit "no longer tracks a after switch" =
   let a = signal 1 and b = signal 10 and pick = signal true in
   let last = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> last := if get pick then get a else get b) in
   set pick false; set a 5;
-  Fennec_hunt_unit.check "no longer tracks a after switch" (!last = 10)
+  Hunt_unit.check "no longer tracks a after switch" (!last = 10)
 
 let%test "a memo of a closure is fine: a new one is a change, the same one is not — never a crash" =
   let n = signal 1 in
@@ -1615,7 +1615,7 @@ let%test_unit "custom eq (always-notify) re-runs on equal set" =
   let c = ref 0 in
   let (_ : unit -> unit) = watch (fun () -> incr c; ignore (get no)) in
   set no 0;
-  Fennec_hunt_unit.check "custom eq (always-notify) re-runs on equal set" (!c = 2)
+  Hunt_unit.check "custom eq (always-notify) re-runs on equal set" (!c = 2)
 
 (* ──── matcher ──── *)
 
@@ -1668,24 +1668,24 @@ let%test "segments are always non-empty" =
 let%test_unit "title last wins" =
   let r = Head.resolve [ (0, [Head.Tag.title "A"; Head.Tag.meta ~name:"description" "old"]);
                           (1, [Head.Tag.title "B"; Head.Tag.meta ~name:"description" "new"; Head.Tag.meta ~property:"og:x" "y"]) ] in
-  Fennec_hunt_unit.check "title last wins"
+  Hunt_unit.check "title last wins"
     (List.exists (function Head.Title "B" -> true | _ -> false) r)
 
 let%test_unit "stale title dropped" =
   let r = Head.resolve [ (0, [Head.Tag.title "A"]); (1, [Head.Tag.title "B"]) ] in
-  Fennec_hunt_unit.check "stale title dropped"
+  Hunt_unit.check "stale title dropped"
     (not (List.exists (function Head.Title "A" -> true | _ -> false) r))
 
 let%test_unit "meta deduped by name (last)" =
   let r = Head.resolve [ (0, [Head.Tag.meta ~name:"description" "old"]);
                           (1, [Head.Tag.meta ~name:"description" "new"]) ] in
-  Fennec_hunt_unit.check "meta deduped by name (last)"
+  Hunt_unit.check "meta deduped by name (last)"
     (List.exists (function Head.Meta a -> List.assoc_opt "content" a = Some "new" | _ -> false) r)
 
 let%test_unit "non-conflicting kept" =
   let r = Head.resolve [ (0, [Head.Tag.title "A"]);
                           (1, [Head.Tag.meta ~property:"og:x" "y"]) ] in
-  Fennec_hunt_unit.check "non-conflicting kept"
+  Hunt_unit.check "non-conflicting kept"
     (List.exists (function Head.Meta a -> List.assoc_opt "property" a = Some "og:x" | _ -> false) r)
 
 let%test "alternates sharing a URL stay distinct by hreflang; a link re-registered still dedupes" =
@@ -1695,7 +1695,7 @@ let%test "alternates sharing a URL stay distinct by hreflang; a link re-register
   && Head.tag_key (Head.Tag.link ~rel:"canonical" "/a") = "link:canonical:/a"
 
 let%test_unit "tag_key title" =
-  Fennec_hunt_unit.check_eq "tag_key title"
+  Hunt_unit.check_eq "tag_key title"
     ~expected:"title" ~got:(Head.tag_key (Head.Tag.title "z"))
 
 (* pinned: these exact keys are what the SSR head carries and the browser recomputes (the jsoo side
@@ -1711,29 +1711,29 @@ let%test "JSON-LD is encoded by the framework: ordered keys, escaped strings, ne
   | _ -> false
 
 let%test_unit "tag_key meta" =
-  Fennec_hunt_unit.check_eq "tag_key meta"
+  Hunt_unit.check_eq "tag_key meta"
     ~expected:"meta:description" ~got:(Head.tag_key (Head.Tag.meta ~name:"description" "z"))
 
 (* ──── SSR (to_html) ──── *)
 
 let%test_unit "escape text" =
-  Fennec_hunt_unit.check_eq "escape text"
+  Hunt_unit.check_eq "escape text"
     ~expected:"&lt;a&amp;&quot;b&gt;" ~got:(to_html (text "<a&\"b>"))
 
 let%test_unit "attr escape" =
-  Fennec_hunt_unit.check_eq "attr escape"
+  Hunt_unit.check_eq "attr escape"
     ~expected:{|<div class="x"></div>|} ~got:(to_html (h "div" [attr "class" "x"] []))
 
 let%test_unit "void self-close" =
-  Fennec_hunt_unit.check_eq "void self-close"
+  Hunt_unit.check_eq "void self-close"
     ~expected:"<input/>" ~got:(to_html (h "input" [] []))
 
 let%test_unit "handlers omitted in ssr" =
-  Fennec_hunt_unit.check_eq "handlers omitted in ssr"
+  Hunt_unit.check_eq "handlers omitted in ssr"
     ~expected:"<button>go</button>" ~got:(to_html (h "button" [on "click" (fun () -> ())] [text "go"]))
 
 let%test_unit "fragment concats" =
-  Fennec_hunt_unit.check_eq "fragment concats"
+  Hunt_unit.check_eq "fragment concats"
     ~expected:"ab" ~got:(to_html (frag [text "a"; text "b"]))
 
 (* LOCK the runtime-layout assumption `node`'s vnode-list branch relies on: a non-empty `::` is
@@ -1746,24 +1746,24 @@ let%test "node's vnode-list layout assumption holds" =
   && Obj.size (Obj.repr (Raw "")) = 1 && Obj.size (Obj.repr (frag [])) = 1
 
 let%test_unit "node coerces a vnode list to one fragment (the head-share footgun, closed)" =
-  Fennec_hunt_unit.check_eq "node list -> fragment"
+  Hunt_unit.check_eq "node list -> fragment"
     ~expected:"ab" ~got:(to_html (node [ text "a"; text "b" ]))
 
 let%test_unit "node passes a single vnode through, still coerces scalars to text" =
-  Fennec_hunt_unit.check_eq "node vnode passthrough" ~expected:"<x>" ~got:(to_html (node (raw "<x>")));
-  Fennec_hunt_unit.check_eq "node int" ~expected:"7" ~got:(to_html (node 7));
-  Fennec_hunt_unit.check_eq "node string" ~expected:"hi" ~got:(to_html (node "hi"))
+  Hunt_unit.check_eq "node vnode passthrough" ~expected:"<x>" ~got:(to_html (node (raw "<x>")));
+  Hunt_unit.check_eq "node int" ~expected:"7" ~got:(to_html (node 7));
+  Hunt_unit.check_eq "node string" ~expected:"hi" ~got:(to_html (node "hi"))
 
 let%test_unit "adjacent text coalesces" =
-  Fennec_hunt_unit.check_eq "adjacent text coalesces"
+  Hunt_unit.check_eq "adjacent text coalesces"
     ~expected:"<p>xy</p>" ~got:(to_html (h "p" [] [text "x"; text "y"]))
 
 let%test_unit "raw passthrough" =
-  Fennec_hunt_unit.check_eq "raw passthrough"
+  Hunt_unit.check_eq "raw passthrough"
     ~expected:"<x>" ~got:(to_html (raw "<x>"))
 
 let%test_unit "doctype" =
-  Fennec_hunt_unit.check_eq "doctype"
+  Hunt_unit.check_eq "doctype"
     ~expected:"<!doctype" ~got:(String.sub (document (h "html" [] [])) 0 9)
 
 (* ──── data resources ──── *)
@@ -1772,27 +1772,27 @@ let%test_unit "seeded resource is ready value" =
   Data.clear_seed ();
   Data.put_seed "k" "v";
   let hit = Data.string "k" ~fallback:"f" () in
-  Fennec_hunt_unit.check_eq "seeded resource is ready value"
+  Hunt_unit.check_eq "seeded resource is ready value"
     ~expected:"v" ~got:(Data.value hit)
 
 let%test_unit "seeded not loading" =
   Data.clear_seed ();
   Data.put_seed "k" "v";
   let hit = Data.string "k" ~fallback:"f" () in
-  Fennec_hunt_unit.check "seeded not loading" (not (Data.loading hit))
+  Hunt_unit.check "seeded not loading" (not (Data.loading hit))
 
 let%test_unit "miss shows fallback" =
   Data.clear_seed ();
   Data.set_source (fun _ _ -> ());
   let miss = Data.string "absent" ~fallback:"f" () in
-  Fennec_hunt_unit.check_eq "miss shows fallback"
+  Hunt_unit.check_eq "miss shows fallback"
     ~expected:"f" ~got:(Data.value miss)
 
 let%test_unit "miss is loading" =
   Data.clear_seed ();
   Data.set_source (fun _ _ -> ());
   let miss = Data.string "absent" ~fallback:"f" () in
-  Fennec_hunt_unit.check "miss is loading" (Data.loading miss)
+  Hunt_unit.check "miss is loading" (Data.loading miss)
 
 (* Data.model: a typed resource round-trips the SAME codec through the seed (what Sift.encode_json
    put in on the server, Sift.decode_json reads back on the client). *)
@@ -1813,73 +1813,73 @@ let%test_unit "Data.model decodes a typed seed via the codec (server encode -> c
   Data.put_seed "/api/demo" (Sift.encode_json model_demo_codec { who = "Ada"; count = 7 });
   let r = Data.model model_demo_codec "/api/demo" ~fallback:model_demo_fallback () in
   let v = Data.value r in
-  Fennec_hunt_unit.check "typed seed round-trips" (v.who = "Ada" && v.count = 7);
-  Fennec_hunt_unit.check "typed seed is not loading" (not (Data.loading r))
+  Hunt_unit.check "typed seed round-trips" (v.who = "Ada" && v.count = 7);
+  Hunt_unit.check "typed seed is not loading" (not (Data.loading r))
 
 let%test_unit "Data.model falls back on a malformed / invalid payload (never crashes the UI)" =
   Data.clear_seed ();
   (* count = -1 violates [min_i 0] -> decode errors -> the resource yields the fallback, not an exn *)
   Data.put_seed "/api/demo" {|{"who":"Ada","count":-1}|};
   let r = Data.model model_demo_codec "/api/demo" ~fallback:model_demo_fallback () in
-  Fennec_hunt_unit.check "invalid payload -> fallback" (Data.value r = model_demo_fallback)
+  Hunt_unit.check "invalid payload -> fallback" (Data.value r = model_demo_fallback)
 
 (* Data.local / Data.model_local: the CO-LOCATED fetcher. Declaring one registers a producer keyed by
    the derived path; the framework drains the registry to fuse the SSR seed + the refetch route. *)
 let%test_unit "Data.local_path derives /api/<name>, honors ~path, passes a /-prefixed name through" =
-  Fennec_hunt_unit.check "bare name -> /api/<name>" (Data.local_path "greeting" = "/api/greeting");
-  Fennec_hunt_unit.check "~path verbatim" (Data.local_path ~path:"/x/y" "greeting" = "/x/y");
-  Fennec_hunt_unit.check "/-prefixed name is the path" (Data.local_path "/api/raw" = "/api/raw")
+  Hunt_unit.check "bare name -> /api/<name>" (Data.local_path "greeting" = "/api/greeting");
+  Hunt_unit.check "~path verbatim" (Data.local_path ~path:"/x/y" "greeting" = "/x/y");
+  Hunt_unit.check "/-prefixed name is the path" (Data.local_path "/api/raw" = "/api/raw")
 
 let%test_unit "Data.local registers a producer that runs the inline fetcher (server side)" =
   let calls = ref 0 in
   let r = Data.local "greet_test" ~fallback:"…" (Data.Server_only.fn (fun () -> incr calls; "hi from server")) in
   (* the resource is keyed by the derived path and refetchable like a plain string resource *)
-  Fennec_hunt_unit.check "value starts at fallback (no seed/source yet)" (Data.value r = "…");
+  Hunt_unit.check "value starts at fallback (no seed/source yet)" (Data.value r = "…");
   (* registration happened under the derived path, and the producer runs the fetcher lazily *)
   (match Data.local_source "/api/greet_test" with
    | Some src ->
-     Fennec_hunt_unit.check "producer runs the fetcher" (Data.src_produce src = "hi from server");
-     Fennec_hunt_unit.check "fetcher actually invoked" (!calls = 1);
-     Fennec_hunt_unit.check "string source is served as text (not json)" (not (Data.src_is_json src))
-   | None -> Fennec_hunt_unit.check "producer registered" false)
+     Hunt_unit.check "producer runs the fetcher" (Data.src_produce src = "hi from server");
+     Hunt_unit.check "fetcher actually invoked" (!calls = 1);
+     Hunt_unit.check "string source is served as text (not json)" (not (Data.src_is_json src))
+   | None -> Hunt_unit.check "producer registered" false)
 
 let%test_unit "Data.model_local encodes the typed value through the codec for the seed/route" =
   let r =
     Data.model_local model_demo_codec "demo_local" ~fallback:model_demo_fallback
       (Data.Server_only.fn (fun () -> { who = "Ada"; count = 7 }))
   in
-  Fennec_hunt_unit.check "typed value falls back until seeded" (Data.value r = model_demo_fallback);
+  Hunt_unit.check "typed value falls back until seeded" (Data.value r = model_demo_fallback);
   match Data.local_source "/api/demo_local" with
   | Some src ->
     (* the producer emits EXACTLY what Sift.encode_json would — the same bytes the route + seed carry *)
     let expected = Sift.encode_json model_demo_codec { who = "Ada"; count = 7 } in
-    Fennec_hunt_unit.check "producer encodes via the codec" (Data.src_produce src = expected);
-    Fennec_hunt_unit.check "typed source is served as json" (Data.src_is_json src);
+    Hunt_unit.check "producer encodes via the codec" (Data.src_produce src = expected);
+    Hunt_unit.check "typed source is served as json" (Data.src_is_json src);
     (* and the typed resource decodes that very payload back through the seed *)
     Data.clear_seed ();
     Data.put_seed "/api/demo_local" (Data.src_produce src);
     let r2 = Data.model_local model_demo_codec "demo_local" ~fallback:model_demo_fallback (Data.Server_only.fn (fun () -> model_demo_fallback)) in
     let v = Data.value r2 in
-    Fennec_hunt_unit.check "seed decodes back to the typed value" (v.who = "Ada" && v.count = 7);
+    Hunt_unit.check "seed decodes back to the typed value" (v.who = "Ada" && v.count = 7);
     Data.clear_seed ()
-  | None -> Fennec_hunt_unit.check "typed producer registered" false
+  | None -> Hunt_unit.check "typed producer registered" false
 
 let%test_unit "Data.local_sources lists registered co-located sources for the framework to drain" =
   ignore (Data.local "drain_test" ~fallback:"f" (Data.Server_only.fn (fun () -> "v")));
   let found = List.exists (fun (p, src) -> p = "/api/drain_test" && Data.src_produce src = "v") (Data.local_sources ()) in
-  Fennec_hunt_unit.check "registered source appears in local_sources" found
+  Hunt_unit.check "registered source appears in local_sources" found
 
 let%test_unit "to_script assigns global" =
   Data.clear_seed (); Data.put_seed "u" "ok";
   let s = Data.to_script () in
-  Fennec_hunt_unit.check "to_script assigns global"
-    (Fennec_hunt_unit.contains s "window.__FUR_DATA__={")
+  Hunt_unit.check "to_script assigns global"
+    (Hunt_unit.contains s "window.__FUR_DATA__={")
 
 let%test_unit "to_script contains pair" =
   Data.clear_seed (); Data.put_seed "u" "ok";
   let s = Data.to_script () in
-  Fennec_hunt_unit.check "to_script contains pair"
-    (Fennec_hunt_unit.contains s "\"u\":\"ok\"")
+  Hunt_unit.check "to_script contains pair"
+    (Hunt_unit.contains s "\"u\":\"ok\"")
 
 let%test "to_script escapes <" =
   Data.js_string "<x>" = "\"\\u003cx>\""
@@ -1887,23 +1887,23 @@ let%test "to_script escapes <" =
 (* ──── router ──── *)
 
 let%test_unit "relativize strips base" =
-  Fennec_hunt_unit.check_eq "relativize strips base"
+  Hunt_unit.check_eq "relativize strips base"
     ~expected:"/products" ~got:(Router.relativize "/shop" "/shop/products")
 
 let%test_unit "relativize base->root" =
-  Fennec_hunt_unit.check_eq "relativize base->root"
+  Hunt_unit.check_eq "relativize base->root"
     ~expected:"/" ~got:(Router.relativize "/shop" "/shop")
 
 let%test_unit "absolutize prefixes" =
-  Fennec_hunt_unit.check_eq "absolutize prefixes"
+  Hunt_unit.check_eq "absolutize prefixes"
     ~expected:"/shop/products" ~got:(Router.absolutize "/shop" "/products")
 
 let%test_unit "absolutize root->base" =
-  Fennec_hunt_unit.check_eq "absolutize root->base"
+  Hunt_unit.check_eq "absolutize root->base"
     ~expected:"/shop" ~got:(Router.absolutize "/shop" "/")
 
 let%test_unit "root base passthrough" =
-  Fennec_hunt_unit.check_eq "root base passthrough"
+  Hunt_unit.check_eq "root base passthrough"
     ~expected:"/x" ~got:(Router.relativize "" "/x")
 
 let%test_unit "reverse build" =
@@ -1911,7 +1911,7 @@ let%test_unit "reverse build" =
   let t = Router.make ~base:"/shop" ()
           |> Router.page ~name:"product" "/products/:id" dummy
           |> Router.page ~name:"home" "/" dummy in
-  Fennec_hunt_unit.check_eq "reverse build"
+  Hunt_unit.check_eq "reverse build"
     ~expected:"/products/7" ~got:(Router.build t "product" [("id","7")])
 
 let%test_unit "href base-prefixed" =
@@ -1919,7 +1919,7 @@ let%test_unit "href base-prefixed" =
   let t = Router.make ~base:"/shop" ()
           |> Router.page ~name:"product" "/products/:id" dummy
           |> Router.page ~name:"home" "/" dummy in
-  Fennec_hunt_unit.check_eq "href base-prefixed"
+  Hunt_unit.check_eq "href base-prefixed"
     ~expected:"/shop/products/7" ~got:(Router.href t "product" [("id","7")])
 
 let%test_unit "typed path" =
@@ -1928,7 +1928,7 @@ let%test_unit "typed path" =
           |> Router.page ~name:"product" "/products/:id" dummy
           |> Router.page ~name:"home" "/" dummy in
   Router.activate t;
-  Fennec_hunt_unit.check_eq "typed path"
+  Hunt_unit.check_eq "typed path"
     ~expected:"/shop/products/7" ~got:(Router.path t "/products/%d" 7)
 
 let%test "an app handles only its own routes: a server page on the same host is a full load" =
@@ -1945,7 +1945,7 @@ let%test "an app handles only its own routes: a server page on the same host is 
       Router.handles tool "/p/sand" && (not (Router.handles tool "/new")) && not (Router.handles tool "/px/sand"))
 
 let%test_unit "ext raw" =
-  Fennec_hunt_unit.check_eq "ext raw"
+  Hunt_unit.check_eq "ext raw"
     ~expected:"/admin/3" ~got:(Router.ext "/admin/%d" 3)
 
 (* ──── reconcile (fake backend) ──── *)
@@ -2006,7 +2006,7 @@ let%test_unit "keyed initial" =
   let root = Fake.create_element "" in
   let _ = D.mount_root root render in
   let ul () = List.hd root.Fake.kids in
-  Fennec_hunt_unit.check_eq "keyed initial" ~expected:"1,2,3" ~got:(texts_ (ul ()))
+  Hunt_unit.check_eq "keyed initial" ~expected:"1,2,3" ~got:(texts_ (ul ()))
 
 let%test "svg: everything inside <svg> is created in the SVG namespace, HTML again inside <foreignObject>" =
   let root = Fake.create_element "" in
@@ -2044,7 +2044,7 @@ let%test_unit "keyed reorder" =
   let root = Fake.create_element "" in
   let _ = D.mount_root root render in
   set model [ 3; 1; 2 ];
-  Fennec_hunt_unit.check_eq "keyed reorder" ~expected:"3,1,2" ~got:(texts_ (List.hd root.Fake.kids))
+  Hunt_unit.check_eq "keyed reorder" ~expected:"3,1,2" ~got:(texts_ (List.hd root.Fake.kids))
 
 let%test_unit "keyed remove" =
   let model = signal [ 1; 2; 3 ] in
@@ -2052,7 +2052,7 @@ let%test_unit "keyed remove" =
   let root = Fake.create_element "" in
   let _ = D.mount_root root render in
   set model [ 3; 1; 2 ]; set model [ 3; 2 ];
-  Fennec_hunt_unit.check_eq "keyed remove" ~expected:"3,2" ~got:(texts_ (List.hd root.Fake.kids))
+  Hunt_unit.check_eq "keyed remove" ~expected:"3,2" ~got:(texts_ (List.hd root.Fake.kids))
 
 let%test_unit "keyed add" =
   let model = signal [ 1; 2; 3 ] in
@@ -2060,7 +2060,7 @@ let%test_unit "keyed add" =
   let root = Fake.create_element "" in
   let _ = D.mount_root root render in
   set model [ 3; 1; 2 ]; set model [ 3; 2 ]; set model [ 3; 2; 4 ];
-  Fennec_hunt_unit.check_eq "keyed add" ~expected:"3,2,4" ~got:(texts_ (List.hd root.Fake.kids))
+  Hunt_unit.check_eq "keyed add" ~expected:"3,2,4" ~got:(texts_ (List.hd root.Fake.kids))
 
 let%test "no orphans after diff" =
   let model = signal [ 1; 2; 3 ] in
@@ -2168,7 +2168,7 @@ let%test_unit "text patched in place" =
   let _ = D.mount_root r2 render2 in
   set t_ "b";
   let ptext () = match (List.hd r2.Fake.kids).Fake.kids with x :: _ -> x.Fake.text | [] -> "" in
-  Fennec_hunt_unit.check_eq "text patched in place" ~expected:"b" ~got:(ptext ())
+  Hunt_unit.check_eq "text patched in place" ~expected:"b" ~got:(ptext ())
 
 let%test_unit "attr patched in place" =
   let t_ = signal "a" in
@@ -2176,7 +2176,7 @@ let%test_unit "attr patched in place" =
   let r2 = Fake.create_element "" in
   let _ = D.mount_root r2 render2 in
   set t_ "b";
-  Fennec_hunt_unit.check_eq "attr patched in place"
+  Hunt_unit.check_eq "attr patched in place"
     ~expected:"b" ~got:(Option.value ~default:"" (List.assoc_opt "data-x" (List.hd r2.Fake.kids).Fake.attrs))
 
 (* on_mount OWNER SCOPE (the leak regression): a [watch] started inside on_mount — the documented
@@ -2539,8 +2539,8 @@ let%test "Router: the not-found tail and a matched catch-all tail share one shap
 let%test "Island.render: the SSR'd view inside a marker carrying the name + the props JSON" =
   let island_ = Island.v "web/components/greeter.mlx" Sift.string (fun who () () -> h "b" [] [ text ("hi " ^ who) ]) in
   let html = Platform.with_data_context (fun () -> to_html (Island.render island_ "ana")) in
-  Fennec_hunt_unit.contains html {|<fennec-island data-island="greeter" data-props="&quot;ana&quot;"|}
-  && Fennec_hunt_unit.contains html "<b>hi ana</b></fennec-island>"
+  Hunt_unit.contains html {|<fennec-island data-island="greeter" data-props="&quot;ana&quot;"|}
+  && Hunt_unit.contains html "<b>hi ana</b></fennec-island>"
 
 let%test "Island: the props round-trip through the codec (what the browser decodes)" =
   let island_ = Island.v "web/components/greeter.mlx" Sift.string (fun _ () () -> text "") in

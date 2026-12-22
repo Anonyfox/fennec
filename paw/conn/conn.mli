@@ -141,7 +141,7 @@ val body_params : t -> (string * string) list
 val body_param : t -> string -> string option
 
 (** Uploaded file parts from a [multipart/form-data] request body. Use this for incoming file
-    upload handlers; HTTP tests can send matching bodies with {!Fennec_hunt.Http.file} and
+    upload handlers; HTTP tests can send matching bodies with {!Hunt.Http.file} and
     [~multipart]. *)
 val files : t -> Multipart.part list
 

@@ -59,7 +59,7 @@ let str_contains hay needle =
     go 0
 
 let package_of_path path =
-  if path = "hunt" || (String.length path >= 5 && String.sub path 0 5 = "hunt/") then "fennec-hunt"
+  if path = "hunt" || (String.length path >= 5 && String.sub path 0 5 = "hunt/") then "hunt"
   else if path = "mongo" || (String.length path >= 6 && String.sub path 0 6 = "mongo/") then "fennec-mongo"
   else if path = "cli" || (String.length path >= 4 && String.sub path 0 4 = "cli/") then "fennec-cli"
   else "fennec"
@@ -156,6 +156,18 @@ let reexported_modules text =
 
 let module_of_file file = String.capitalize_ascii (Filename.remove_extension (Filename.basename file))
 
+(* hunt is a package of its own, read where it is installed ([dir]): the modules its facade shows, each at the
+   name a test writes. [Driver] is no name of its own but declares what [Browser] includes. *)
+let hunt_inputs ~dir =
+  let input root file = { package = "hunt"; library = "hunt"; root; file = Filename.concat dir file } in
+  let facade = Option.value (read_file (Filename.concat dir "hunt.mli")) ~default:"" in
+  input "Hunt" "hunt.mli" :: input "Hunt_unit" "unit/hunt_unit.mli" :: input "Hunt_prop" "prop/hunt_prop.mli"
+  :: List.filter_map
+       (fun (alias, target) ->
+         let file = String.uncapitalize_ascii target ^ ".mli" in
+         if alias = target && Sys.file_exists (Filename.concat dir file) then Some (input ("Hunt." ^ alias) file) else None)
+       (Doc_extract.module_aliases facade)
+
 let interface_inputs ~root =
   let dunes = collect [] root "dune" in
   List.concat_map
@@ -235,7 +247,7 @@ let api_candidate (api : public_item) =
   let generic = [ "run"; "get"; "set"; "str"; "bin"; "link"; "string"; "make"; "create"; "style"; "check"; "header"; "status"; "request"; "response" ] in
   let short_ok = String.length short >= 6 && not (List.mem (String.lowercase_ascii short) generic) in
   let facade =
-    if str_contains path "Fennec." || str_contains path "Fur." || str_contains path "Pulse." || str_contains path "Fennec_hunt." then 4 else 0
+    if str_contains path "Fennec." || str_contains path "Fur." || str_contains path "Pulse." || str_contains path "Hunt." then 4 else 0
   in
   { api; short; suffix; short_ok; facade }
 
@@ -626,7 +638,7 @@ let item_preference (i : public_item) =
   in
   let documented = match i.doc with Some doc when String.trim doc <> "" -> 2 | _ -> 0 in
   let facade =
-    if str_contains i.path "Fennec." || str_contains i.path "Fur." || str_contains i.path "Pulse." || str_contains i.path "Fennec_hunt." then 1
+    if str_contains i.path "Fennec." || str_contains i.path "Fur." || str_contains i.path "Pulse." || str_contains i.path "Hunt." then 1
     else 0
   in
   kind + documented + facade
@@ -812,9 +824,11 @@ let examples_digest ~root =
   |> List.map (fun f -> rel ~root:src f ^ "\000" ^ Option.value (read_file f) ~default:"")
   |> String.concat "\001" |> Digest.string |> Digest.to_hex
 
-let build ~root =
+let build ~root ~hunt =
   let src = source_root ~root in
-  let inputs = interface_inputs ~root |> reroot_aliased in
+  let inputs = (interface_inputs ~root |> reroot_aliased) @ hunt_inputs ~dir:hunt in
+  (* a file as the index names it: from the repository's root, hunt's under [hunt/] *)
+  let rel ~root file = if String.starts_with ~prefix:(hunt ^ "/") file then "hunt/" ^ rel ~root:hunt file else rel ~root file in
   (* every functor's result signature, per library: an [include module type of Driver.Make (X)] in one of
      the library's interfaces expands to it *)
   let functors =
@@ -824,7 +838,7 @@ let build ~root =
         | None -> []
         | Some contents ->
           List.map (fun (name, r) -> ((i.library, name), r)) (Doc_extract.functor_results ~file:(rel ~root i.file) ~contents))
-      inputs
+      ({ package = "hunt"; library = "hunt"; root = ""; file = Filename.concat hunt "driver.mli" } :: inputs)
   in
   let public_items : public_item list =
     inputs
@@ -857,6 +871,7 @@ let build ~root =
              | Some pub when str_contains pub ".ppx" -> Some (Filename.dirname dune, pub)
              | _ -> None)
            | None -> None)
+    |> List.cons (Filename.concat hunt "ppx/rules", "hunt.ppx")
     |> List.concat_map (fun (dir, pub) ->
            collect_direct dir ".ml"
            |> List.sort compare

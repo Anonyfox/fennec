@@ -54,8 +54,8 @@ let preloaded =
     "fennec.pulse.method";
     "fennec.pulse.sift";
     "fennec.pulse.sift.mongo";
-    "fennec-hunt.unit";
-    "fennec-hunt.prop" ]
+    "hunt.unit";
+    "hunt.prop" ]
 
 (* ── result of one warm run ──────────────────────────────────────────────────────────────────────
    No pass/fail tally here — that parsing belongs to the caller ({!Dev_tests}), which already does it
@@ -317,4 +317,4 @@ let%test "candidate_paths honours $FENNEC_TEST_WORKER first" =
    is the floor any fur SSR test needs *)
 let%test "preloaded carries the core fur SSR framework libs" =
   List.for_all (fun l -> List.mem l preloaded)
-    [ "fennec.fur"; "fennec.fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives"; "fennec-hunt.unit" ]
+    [ "fennec.fur"; "fennec.fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives"; "hunt.unit" ]

@@ -38,4 +38,4 @@ let make () =
 
 let%test "roast grid renders all three signature roasts" =
   let html = Fur.to_html_of make in
-  List.for_all (fun (n, _, _) -> Fennec_hunt_unit.contains html n) roasts
+  List.for_all (fun (n, _, _) -> Hunt_unit.contains html n) roasts

@@ -62,7 +62,7 @@ let%test "missing auth -> 401" =
 let%test_unit "401 carries a challenge" =
   let ba = make ~username:"user" ~password:"pass" () in
   let c_no = ba (Conn.make (req_ "/")) in
-  Fennec_hunt_unit.check "www-authenticate present" (Headers_.mem (resp_of_ c_no).H_.headers "www-authenticate")
+  Hunt_unit.check "www-authenticate present" (Headers_.mem (resp_of_ c_no).H_.headers "www-authenticate")
 
 let%test "wrong password -> 401" =
   let ba = make ~username:"user" ~password:"pass" () in

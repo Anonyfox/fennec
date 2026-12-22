@@ -534,4 +534,4 @@ let%test "Live.aggregate recomputes when a FOREIGN $lookup collection changes (n
   in
   before && after
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

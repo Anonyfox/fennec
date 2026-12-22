@@ -43,4 +43,4 @@ let%test "observe_changes over real mongo (change streams): live insert/update/r
         h.Backend.stop ();
         List.mem "x" !added && List.mem "x" !changed && List.mem "x" !removed
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

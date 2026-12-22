@@ -11,7 +11,7 @@
 (test
  (name test_mongod)
  (modules test_mongod)
- (libraries fennec-mongo.mongod unix fennec-hunt.unit)
+ (libraries fennec-mongo.mongod unix hunt.unit)
  (preprocess
-  (pps fennec-hunt.ppx))
+  (pps hunt.ppx))
  (deps reap_child.exe))

@@ -23,23 +23,19 @@ let dune_template cut =
 (library
  (name %s)
  (modules (:standard \ run))
- (libraries fennec-hunt)
+ (libraries hunt fennec.e2e)
  (library_flags (-linkall))
- (preprocess (pps fennec-hunt.ppx)))
+ (preprocess (pps hunt.ppx)))
 
 (executable
  (name run)
  (modules run)
- (libraries %s fennec-hunt))
+ (libraries %s hunt))
 |}
     (String.capitalize_ascii cut) cut chrome_note cut cut lib lib
 
-(* the one-line runner entry per cut. *)
-let run_template = function
-  | "http" -> "let () = exit (Fennec_hunt.Http.run ())\n"
-  | "browser" -> "let () = Fennec_hunt.Run.main_cli ()\n"
-  | "system" -> "let () = exit (Fennec_hunt.System.run ())\n"
-  | _ -> ""
+(* the runner: one line, whatever the cut *)
+let run_template = "let () = Hunt.main ()\n"
 
 (* a starter suite that compiles and passes against the example-style app. *)
 let starter_template cut name =
@@ -49,7 +45,7 @@ let starter_template cut name =
       {|(* An Http suite — assert on responses, no browser. Drop more `let%%http` blocks here, or more
    `*_test.ml` files in this directory. No ~url: `fennec test http` boots an isolated instance per
    suite and hands it over. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%%http %S = fun () ->
   check "home page responds" (fun () -> get "/" ~expect:[ status 200 ])
@@ -59,22 +55,22 @@ let%%http %S = fun () ->
     Printf.sprintf
       {|(* A Browser suite — drive a real headless Chrome over CDP. Each test gets a fresh page. Drop
    more `let%%browser` blocks here, or more `*_test.ml` files in this directory. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let%%browser %S = fun page ->
-  page |> goto "/" |> expect_text "h1" "" |> ignore
+  page |> goto "/" |> expect_visible "body" |> ignore
 |}
       name
   | "system" ->
     Printf.sprintf
       {|(* A System suite — drives the real `fennec dev` and asserts its observable behaviour. The
    sandbox reaps the whole process group on teardown (no orphans); waits are deadline-bounded. *)
-module S = Fennec_hunt.System
+open Hunt.System
 
 let%%system %S = fun sb ->
-  let dev = S.dev sb in              (* spawns THIS app's `fennec dev` — typed, no env strings *)
-  S.wait_ready dev ~port:4000 ();
-  S.check "the dev gateway is serving" (S.port_open 4000)
+  let dev = Fennec_e2e.dev sb in
+  Fennec_e2e.ready dev;
+  check "the dev gateway is serving" (port_open 4000)
 |}
       name
   | _ -> ""
@@ -82,7 +78,7 @@ let%%system %S = fun sb ->
 (* the three files a scaffold writes, as (relative-path, contents). [dir] is the cut dir. *)
 let files ~dir ~cut ~name =
   [ (Filename.concat dir "dune", dune_template cut);
-    (Filename.concat dir "run.ml", run_template cut);
+    (Filename.concat dir "run.ml", run_template);
     (Filename.concat dir (suite_file name), starter_template cut name) ]
 
 (* validate the request, purely: a known cut + a non-empty, identifier-safe name. *)
@@ -123,20 +119,16 @@ let create ~cwd ~cut ~name : (string list, string) result =
 
 let%test "library name" = library_name "http" = "http_suites"
 let%test "suite file" = suite_file "checkout" = "checkout_test.ml"
-let%test "run template per cut" =
-  Fennec_hunt_unit.contains (run_template "http") "Http.run"
-  && Fennec_hunt_unit.contains (run_template "system") "System.run"
-  && Fennec_hunt_unit.contains (run_template "browser") "main_cli"
 let%test "dune template names the library + run exe" =
   let d = dune_template "system" in
-  Fennec_hunt_unit.contains d "(name system_suites)" && Fennec_hunt_unit.contains d "(name run)"
-  && Fennec_hunt_unit.contains d "-linkall"
+  Hunt_unit.contains d "(name system_suites)" && Hunt_unit.contains d "(name run)"
+  && Hunt_unit.contains d "-linkall"
 let%test "starter uses the right ppx + the given name" =
-  Fennec_hunt_unit.contains (starter_template "http" "checkout") "let%http \"checkout\""
-  && Fennec_hunt_unit.contains (starter_template "system" "boots") "let%system \"boots\""
+  Hunt_unit.contains (starter_template "http" "checkout") "let%http \"checkout\""
+  && Hunt_unit.contains (starter_template "system" "boots") "let%system \"boots\""
 let%test "validate: good" = validate ~cut:"http" ~name:"checkout" = Ok ()
 let%test "validate: unknown cut names the set" =
-  match validate ~cut:"bogus" ~name:"x" with Error m -> Fennec_hunt_unit.contains m "http, browser, system" | Ok () -> false
+  match validate ~cut:"bogus" ~name:"x" with Error m -> Hunt_unit.contains m "http, browser, system" | Ok () -> false
 let%test "validate: empty name rejected" = (match validate ~cut:"http" ~name:"" with Error _ -> true | Ok () -> false)
 let%test "validate: bad chars rejected" = (match validate ~cut:"http" ~name:"Check-Out" with Error _ -> true | Ok () -> false)
 let%test "files: three of them, suite last" =

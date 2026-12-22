@@ -2,7 +2,7 @@
 
 The HTTP server, middleware, isomorphic UI, and the Pulse reactive data layer. One package, several libs; the
 precise API lives inline in each module's `.mli`. `Fennec` (the `app` lib) is the facade you call.
-(The standalone [`fennec-hunt`](../hunt/README.md) and [`fennec-mongo`](../mongo/README.md) packages
+(The standalone [`hunt`](https://github.com/fennec-ml/hunt) and [`fennec-mongo`](../mongo/README.md) packages
 live at the repo root, not under here.)
 
 ## HTTP core — `fennec.core`

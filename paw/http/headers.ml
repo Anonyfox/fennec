@@ -81,7 +81,7 @@ let%test "add appends"         = add [("X","1")] "X" "2" = [("X","1");("X","2")]
    NB: a naive type-driven [(string*string) list] generator is correct but its deeply-nested shrink
    trees cost ~5s/property — too slow for the fast unit gate — so the sizes are bounded here. *)
 let%prop "get/put/delete obey their algebraic laws" =
-  let open Fennec_hunt_prop in
+  let open Hunt_prop in
   let s = Gen.(string_size ~gen:char_printable (int_range 0 8)) in
   forall
     ~print:(fun (h, k, v) -> Printf.sprintf "(%d entries, k=%S, v=%S)" (List.length h) k v)

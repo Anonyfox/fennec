@@ -19,8 +19,7 @@
   eio
   eio.unix
   unix
-  fennec-hunt.unit)
- (inline_tests
-  (backend fennec-hunt.runner))
+  hunt.unit)
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

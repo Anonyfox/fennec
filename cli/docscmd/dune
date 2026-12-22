@@ -4,8 +4,7 @@
 
 (library
  (name fennec_docs)
- (libraries ppxlib unix fennec-hunt.unit fennec-hunt.prop)
- (inline_tests
-  (backend fennec-hunt.runner))
+ (libraries ppxlib unix hunt.unit hunt.prop)
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

@@ -1,6 +1,6 @@
 (* The morning view: real SVG bars (Fur's SVG in .mlx), one per stage and one per weekday, each scaled
    to its value; the tiles; the deals gone quiet, linked to their dens. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let%browser "the dashboard draws its numbers as SVG" = fun page ->
   page

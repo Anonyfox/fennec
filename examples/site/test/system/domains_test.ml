@@ -11,11 +11,11 @@
         can run a second instance with no port clash. (Two instances in the SAME root can't
         coexist — dune --watch is single-per-root — so the cases run sequentially.) *)
 
-module S = Fennec_hunt.System
+module S = Hunt.System
 
 let%system "host-routing fidelity on the gateway (:4000): specific host -> admin, default + unknown -> main" = fun sb ->
-  let dev = S.dev sb in
-  S.wait_ready dev ~port:4000 ();
+  let dev = Fennec_e2e.dev sb in
+  Fennec_e2e.ready dev;
 
   (* a plain visit (Host: localhost) routes to the main "*" default *)
   S.check "gateway plain visit routes to the main '*' default"
@@ -25,7 +25,7 @@ let%system "host-routing fidelity on the gateway (:4000): specific host -> admin
   S.check "gateway routes Host admin.localhost to the admin app (prod fidelity)"
     (S.contains
        (S.request ~host:"admin.localhost"
-          ~headers:[ Fennec_hunt.Http.basic_auth "admin" "admin" ] 4000 "/").S.body
+          ~headers:[ Hunt.Http.basic_auth "admin" "admin" ] 4000 "/").S.body
        "Admin Dashboard");
 
   (* an unknown host still falls to the "*" default *)
@@ -41,8 +41,8 @@ let%system "host-routing fidelity on the gateway (:4000): specific host -> admin
     ((S.request ~host:"admin.localhost" 4000 "/").S.status = 401)
 
 let%system "--port override — the whole block shifts to a custom base" = fun sb ->
-  let dev = S.dev sb ~args:[ "--port"; "9000" ] in
-  S.wait_ready dev ~port:9000 ();
+  let dev = Fennec_e2e.dev sb ~args:[ "--port"; "9000" ] in
+  Fennec_e2e.ready dev;
 
   S.check "--port 9000 instance serves on :9000"
     (S.contains (S.request 9000 "/").S.body "Welcome to the Fennec site");
@@ -50,5 +50,5 @@ let%system "--port override — the whole block shifts to a custom base" = fun s
   S.check "--port 9000 gateway routes to admin"
     (S.contains
        (S.request ~host:"admin.localhost"
-          ~headers:[ Fennec_hunt.Http.basic_auth "admin" "admin" ] 9000 "/").S.body
+          ~headers:[ Hunt.Http.basic_auth "admin" "admin" ] 9000 "/").S.body
        "Admin Dashboard")

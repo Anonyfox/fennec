@@ -1,11 +1,6 @@
 ; Workspace-wide build environment.
 ;
-; In the `release` profile, set FENNEC_DROP_TESTS so the fennec test ppx strips every inline-test
-; body (let%test / let%test_unit / let%prop / executable doctests) down to `let () = ()`. That keeps
-; the shipped binary lean — it links none of the test runtime (Fennec_hunt_unit / Fennec_hunt_prop)
-; or its deps (qcheck-core). The dev profile leaves tests in place, so `dune runtest` and
-; `fennec test` run them all. (env-vars are part of each action's environment, so dune rebuilds
-; correctly when the profile changes.)
+; Release builds carry no tests: dune tells hunt's ppx which build this is, and it drops every one.
 
 ; HERMETIC TESTS: every coding harness announces itself through env vars (CLAUDECODE, CODEX_THREAD_ID,
 ; …) that the agent fastlane's `detect` reads. Inherited by test actions, they made a test's outcome
@@ -16,9 +11,6 @@
 ; (`fennec dev`'s own detection runs in the CLI process, not a dune action — unaffected.)
 
 (env
- (release
-  (env-vars
-   (FENNEC_DROP_TESTS true)))
  ; `fennec dev` builds under this custom profile = dev minus `-g`. The bytecode link of the SSR server
  ; otherwise re-serializes the debug section of the WHOLE image (opam + fennec + web) on every
  ; edit — ~180ms, the dominant cost of an incremental rebuild. Dropping `-g` makes the link ~7x faster.

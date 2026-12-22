@@ -14,4 +14,4 @@ let make ~(status : Listing.status) () =
 
 let%test "a chip names the status and carries its class" =
   let html = Fur.to_html (make ~status:Pending () ()) in
-  Fennec_hunt_unit.contains html "chip-pending" && Fennec_hunt_unit.contains html "In review"
+  Hunt_unit.contains html "chip-pending" && Hunt_unit.contains html "In review"

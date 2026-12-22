@@ -67,4 +67,4 @@ let%test_unit "hsts emitted on https response" =
   let fh2 = make ~hsts:31536000 () in
   let cs = fh2 (Conn.make (req_ ~host:"example.com" ~headers:[ ("x-forwarded-proto", "https") ] "/")) in
   let rs = finalize_ (Conn.text cs "x") in
-  Fennec_hunt_unit.check "hsts present" (Headers_.get rs.H.headers "strict-transport-security" <> None)
+  Hunt_unit.check "hsts present" (Headers_.get rs.H.headers "strict-transport-security" <> None)

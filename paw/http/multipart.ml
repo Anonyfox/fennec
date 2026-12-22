@@ -124,19 +124,19 @@ let%test "parse two parts"      = List.length (parse ~boundary:"X" _test_body) =
 let%test_unit "parse field part" =
   match parse ~boundary:"X" _test_body with
   | field :: _ ->
-    Fennec_hunt_unit.check "field name"        (field.name = "title");
-    Fennec_hunt_unit.check "field no filename"  (field.filename = None);
-    Fennec_hunt_unit.check "field data"         (field.data = "Hello World")
-  | _ -> Fennec_hunt_unit.check "expected parts" false
+    Hunt_unit.check "field name"        (field.name = "title");
+    Hunt_unit.check "field no filename"  (field.filename = None);
+    Hunt_unit.check "field data"         (field.data = "Hello World")
+  | _ -> Hunt_unit.check "expected parts" false
 
 let%test_unit "parse file part" =
   match parse ~boundary:"X" _test_body with
   | _ :: file :: _ ->
-    Fennec_hunt_unit.check "file name"         (file.name = "upload");
-    Fennec_hunt_unit.check "file filename"      (file.filename = Some "a.txt");
-    Fennec_hunt_unit.check "file content-type"  (file.content_type = "text/plain");
-    Fennec_hunt_unit.check "file data"          (file.data = "file\r\ncontents")
-  | _ -> Fennec_hunt_unit.check "expected two parts" false
+    Hunt_unit.check "file name"         (file.name = "upload");
+    Hunt_unit.check "file filename"      (file.filename = Some "a.txt");
+    Hunt_unit.check "file content-type"  (file.content_type = "text/plain");
+    Hunt_unit.check "file data"          (file.data = "file\r\ncontents")
+  | _ -> Hunt_unit.check "expected two parts" false
 
 let%test "parse empty body"     = parse ~boundary:"X" "" = []
 

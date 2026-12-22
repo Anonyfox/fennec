@@ -3,7 +3,7 @@
    unset prod build fails closed). The HYGIENE is the contract under test: the key is shown exactly
    once at mint, only a digest is ever at rest, listings identify by greppable prefix, and revocation
    (not deletion) ends a key's life — an audit trail, and a 403 distinct from 401. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let root = ("authorization", "Bearer trl_root_dev")
 let auth k = ("authorization", "Bearer " ^ k)

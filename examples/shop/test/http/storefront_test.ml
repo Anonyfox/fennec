@@ -1,7 +1,7 @@
 (* The storefront over a live server: the catalog and its filters, the pack's math, checkout's happy and
    sad paths, and buyer accounts. JavaScript is off throughout — every flow is links and POSTs. The seed
    catalog (seed/catalog.ml) is the fixture: twelve products, the Ember Stove with ONE left. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "the catalog is crawlable: products, categories, structured data" =
  fun () ->

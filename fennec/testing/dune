@@ -4,4 +4,4 @@
  (name fennec_testing)
  (public_name fennec.testing)
  (libraries eio eio_main eio.unix unix mirage-crypto-rng.unix fennec-mongo.dynamic fennec-mongo.bson fennec.mail
-  fennec.pulse.app fennec.pulse.method fennec.pulse.sift fennec.fur fennec-hunt.unit))
+  fennec.pulse.app fennec.pulse.method fennec.pulse.sift fennec.fur hunt.unit))

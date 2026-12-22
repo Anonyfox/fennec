@@ -74,21 +74,21 @@ let%test "human_size renders bytes" = human_size 512 = "512 B"
 
 let%test "the run line needs no mode flag — production by default" =
   let s = render ~path:"./dist/server" ~bytes:1000 ~embedded:(Some 3) in
-  (not (Fennec_hunt_unit.contains s "FENNEC_ENV=production"))
-  && Fennec_hunt_unit.contains s "MONGO_URL=<url> ./dist/server"
+  (not (Hunt_unit.contains s "FENNEC_ENV=production"))
+  && Hunt_unit.contains s "MONGO_URL=<url> ./dist/server"
 
 let%test "the contract names the app secret production requires" =
-  Fennec_hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_SECRET"
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_SECRET"
 
 let%test "the embed count is pluralised, API-only is labelled" =
-  Fennec_hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1)) "1 file)"
-  && Fennec_hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "API/SSR-only"
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1)) "1 file)"
+  && Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "API/SSR-only"
 
 let%test "the Dockerfile copies the staged binary; sets no mode directive (prod by default)" =
   let d = dockerfile ~name:"server" ~bin:"dist/server" in
-  Fennec_hunt_unit.contains d "COPY dist/server /app/server"
-  && (not (Fennec_hunt_unit.contains d "ENV FENNEC_ENV"))
-  && Fennec_hunt_unit.contains d {|CMD ["/app/server"]|}
+  Hunt_unit.contains d "COPY dist/server /app/server"
+  && (not (Hunt_unit.contains d "ENV FENNEC_ENV"))
+  && Hunt_unit.contains d {|CMD ["/app/server"]|}
 
 let%test "the Dockerfile COPY path drops a leading ./ from the outdir" =
-  Fennec_hunt_unit.contains (dockerfile ~name:"server" ~bin:"./dist/server") "COPY dist/server /app/server"
+  Hunt_unit.contains (dockerfile ~name:"server" ~bin:"./dist/server") "COPY dist/server /app/server"

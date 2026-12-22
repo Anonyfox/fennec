@@ -426,7 +426,7 @@ let%test "text answers" =
 
 let%test_unit "text body" =
   let c = text (make (req_ "/x")) "hi" in
-  Fennec_hunt_unit.check_eq "text body"
+  Hunt_unit.check_eq "text body"
     ~expected:"hi" ~got:(match resp c with Some r -> r.H.body | None -> "")
 
 let%test "json status" =
@@ -464,12 +464,12 @@ let%test "conn query missing" =
 let%test_unit "conn host" =
   let c = make (H.make_request ~meth:H.GET ~path:"/" ~host:"example.com" ~scheme:"https"
                   ~remote_ip:(Some "1.2.3.4") ()) in
-  Fennec_hunt_unit.check_eq "conn host" ~expected:"example.com" ~got:(host c)
+  Hunt_unit.check_eq "conn host" ~expected:"example.com" ~got:(host c)
 
 let%test_unit "conn scheme" =
   let c = make (H.make_request ~meth:H.GET ~path:"/" ~host:"example.com" ~scheme:"https"
                   ~remote_ip:(Some "1.2.3.4") ()) in
-  Fennec_hunt_unit.check_eq "conn scheme" ~expected:"https" ~got:(scheme c)
+  Hunt_unit.check_eq "conn scheme" ~expected:"https" ~got:(scheme c)
 
 let%test "conn remote_ip" =
   let c = make (H.make_request ~meth:H.GET ~path:"/" ~host:"example.com" ~scheme:"https"
@@ -541,9 +541,9 @@ let%test_unit "uploaded file" =
                   ~headers:[ ("content-type", "multipart/form-data; boundary=B") ] ~body:mp ()) in
   match file c "f" with
   | Some p ->
-    Fennec_hunt_unit.check "uploaded filename" (p.Multipart.filename = Some "x.txt");
-    Fennec_hunt_unit.check_eq "uploaded data" ~expected:"DATA" ~got:p.Multipart.data
-  | None -> Fennec_hunt_unit.check "uploaded file present" false
+    Hunt_unit.check "uploaded filename" (p.Multipart.filename = Some "x.txt");
+    Hunt_unit.check_eq "uploaded data" ~expected:"DATA" ~got:p.Multipart.data
+  | None -> Hunt_unit.check "uploaded file present" false
 
 (* ──── build-vs-answer + state ──── *)
 
@@ -626,15 +626,15 @@ let%test_unit "req returns the request" =
   let base = H.make_request ~meth:H.GET ~path:"/p" ~query_string:"a=1" ~host:"h" ~scheme:"https"
                ~remote_ip:(Some "1.2.3.4") ~version:"HTTP/1.1"
                ~headers:[ ("X-M", "a"); ("X-M", "b"); ("Cookie", "c=1") ] () in
-  Fennec_hunt_unit.check_eq "req returns the request" ~expected:"/p" ~got:(req (make base)).H.path
+  Hunt_unit.check_eq "req returns the request" ~expected:"/p" ~got:(req (make base)).H.path
 
 let%test_unit "path" =
   let base = H.make_request ~meth:H.GET ~path:"/p" () in
-  Fennec_hunt_unit.check_eq "path" ~expected:"/p" ~got:(path (make base))
+  Hunt_unit.check_eq "path" ~expected:"/p" ~got:(path (make base))
 
 let%test_unit "version" =
   let base = H.make_request ~meth:H.GET ~path:"/p" ~version:"HTTP/1.1" () in
-  Fennec_hunt_unit.check_eq "version" ~expected:"HTTP/1.1" ~got:(version (make base))
+  Hunt_unit.check_eq "version" ~expected:"HTTP/1.1" ~got:(version (make base))
 
 let%test "req_headers (all values)" =
   let base = H.make_request ~meth:H.GET ~path:"/p"
@@ -714,28 +714,28 @@ let%test "send_file sets a File stream + answers" =
 
 let%test "send_file ~download adds an attachment Content-Disposition" =
   let c = send_file (make (req_ "/")) ~download:"report.csv" ~path:"/tmp/x.csv" () in
-  match Headers.get (resp_skeleton c).H.headers "content-disposition" with Some v -> Fennec_hunt_unit.contains v {|filename="report.csv"|} | None -> false
+  match Headers.get (resp_skeleton c).H.headers "content-disposition" with Some v -> Hunt_unit.contains v {|filename="report.csv"|} | None -> false
 
 let%test "download answers with the body + attachment header + MIME content-type" =
   let r = Option.get (resp (download (make (req_ "/")) ~filename:"export.csv" "a,b\n1,2\n")) in
-  r.H.body = "a,b\n1,2\n" && (match Headers.get r.H.headers "content-type" with Some ct -> Fennec_hunt_unit.contains ct "text/csv" | None -> false) && (match Headers.get r.H.headers "content-disposition" with Some v -> Fennec_hunt_unit.contains v {|filename="export.csv"|} | None -> false)
+  r.H.body = "a,b\n1,2\n" && (match Headers.get r.H.headers "content-type" with Some ct -> Hunt_unit.contains ct "text/csv" | None -> false) && (match Headers.get r.H.headers "content-disposition" with Some v -> Hunt_unit.contains v {|filename="export.csv"|} | None -> false)
 
 let%test "download sanitizes a quote in the filename (no header injection) + unicode filename*" =
   let r = Option.get (resp (download (make (req_ "/")) ~filename:"a\"b.txt" "x")) in
   match Headers.get r.H.headers "content-disposition" with
-  | Some v -> (not (Fennec_hunt_unit.contains v "\"a\"b.txt\"")) && Fennec_hunt_unit.contains v "filename*=UTF-8''"
+  | Some v -> (not (Hunt_unit.contains v "\"a\"b.txt\"")) && Hunt_unit.contains v "filename*=UTF-8''"
   | None -> false
 
 let%test "download strips a path to its basename" =
   let r = Option.get (resp (download (make (req_ "/")) ~filename:"/etc/passwd" "x")) in
-  match Headers.get r.H.headers "content-disposition" with Some v -> Fennec_hunt_unit.contains v {|filename="passwd"|} && not (Fennec_hunt_unit.contains v "/etc/") | None -> false
+  match Headers.get r.H.headers "content-disposition" with Some v -> Hunt_unit.contains v {|filename="passwd"|} && not (Hunt_unit.contains v "/etc/") | None -> false
 
 let%test_unit "send_chunked content-type" =
   let c = send_chunked (make (req_ "/")) ~content_type:"text/event-stream" (fun emit -> emit "a"; emit "b") in
   match stream c with
   | Some (Chunked (ct, _produce)) ->
-    Fennec_hunt_unit.check_eq "send_chunked content-type" ~expected:"text/event-stream" ~got:ct
-  | _ -> Fennec_hunt_unit.check "send_chunked sets a Chunked stream" false
+    Hunt_unit.check_eq "send_chunked content-type" ~expected:"text/event-stream" ~got:ct
+  | _ -> Hunt_unit.check "send_chunked sets a Chunked stream" false
 
 let%test "send_chunked producer emits in order" =
   let c = send_chunked (make (req_ "/")) ~content_type:"text/event-stream" (fun emit -> emit "a"; emit "b") in

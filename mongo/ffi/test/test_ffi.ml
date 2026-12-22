@@ -26,4 +26,4 @@ let%test "connect + ping + insert + find against a real mongod (static libmongoc
             && List.length all = 2
             && (match just_2 with [ d ] -> B.get d "title" = Some (B.String "world") | _ -> false))
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

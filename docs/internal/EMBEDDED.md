@@ -80,7 +80,7 @@ level down, at the `MONGO_URL` selection — `:memory:` (minimongo, also the JS 
 (Burrow on disk) / `:port:` (Burrow as a wire server) / a real URI (remote mongod) — so fennec-mongo
 is *one* MongoDB-compatible data layer with several backends, two of them powered by Burrow. The
 `burrow.*` libs are a self-contained stack over the pure `bson`/`query` cores (§5), so Burrow can be
-**extracted into a standalone `burrow` package later** — the way `fennec-hunt` stands alone — if it
+**extracted into a standalone `burrow` package later** — the way `hunt` stands alone — if it
 earns its own identity ("SQLite-for-Mongo in OCaml"). We design for that extraction now; we don't do
 it yet.
 

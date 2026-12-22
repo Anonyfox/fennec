@@ -229,7 +229,7 @@ let ambient_net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t option ref = re
 let ambient_sleep : (float -> unit) option ref = ref None
 
 let not_running what =
-  failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, on_start), or in a test inside Fennec_hunt.with_app" what)
+  failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, on_start), or in a test inside Hunt.with_app" what)
 
 let net () = match !ambient_net with Some n -> n | None -> not_running "net"
 let sleep s = match !ambient_sleep with Some f -> f s | None -> not_running "sleep"

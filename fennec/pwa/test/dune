@@ -2,6 +2,6 @@
 
 (test
  (name test_pwa)
- (libraries fennec.pwa fennec-hunt.unit)
+ (libraries fennec.pwa hunt.unit)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

@@ -251,4 +251,4 @@ let%test "wire: Sub round-trips the have payload; absent stays None" =
       | Message.Sub { have = None; _ } -> true
       | _ -> false)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

@@ -1,7 +1,7 @@
 (* The back room (the [admin] endpoint) over a live server: the shopkeeper gate, the order state machine
    driven through its one POST route, restocking, and the product editor. The dev boot seeds the
    shopkeeper (server.ml setup) — a local, throwaway test account. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let sign_in () =
   submit ~endpoint:"admin" "/login" [ ("login", "shopkeeper"); ("password", "open-sesame") ]

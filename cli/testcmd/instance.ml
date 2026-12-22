@@ -9,7 +9,7 @@
    The environment splits in two, mirroring the seam:
    - [server_env] spawns the app instance (its port, livereload off for determinism, and — in
      the future — an isolated database URL).
-   - [suite_env] points the suite at that instance ([FENNEC_TEST_URL]). *)
+   - [suite_env] points the suite at that instance ([HUNT_URL]). *)
 
 module D = Paw.Dev_proto
 module Runtime = Fennec_mongo_driver.Runtime
@@ -28,7 +28,10 @@ type t = {
 
 let url_for port = Printf.sprintf "http://localhost:%d" port
 
-let allocate ~base (suites : string list) : t list =
+(* what a failure tells the reader to run: this command, not the runner behind it *)
+let rerun_env = "HUNT_RERUN"
+
+let allocate ?(cut = "http") ~base (suites : string list) : t list =
   List.mapi
     (fun i suite ->
       let port = base + (i * stride) in
@@ -51,7 +54,7 @@ let allocate ~base (suites : string list) : t list =
                no /db) keeps suites independent — no two suites ever share a database. *)
             ("FENNEC_DB", Printf.sprintf "fennec_test_%d" port);
           ];
-        suite_env = [ (D.env_test_url, url) ];
+        suite_env = [ (D.env_test_url, url); (rerun_env, "fennec test " ^ cut) ];
       })
     suites
 
@@ -64,7 +67,7 @@ let suite_env_with_endpoints (t : t) (pairs : (string * string) list) : (string 
 (* ──── tests ──── *)
 
 let%test_unit "allocate: basic layout" =
-  let open Fennec_hunt_unit in
+  let open Hunt_unit in
   let inst = allocate ~base:7000 [ "a"; "b"; "c" ] in
   check "one instance per suite" (List.length inst = 3);
   let ports = List.map (fun i -> i.port) inst in
@@ -75,14 +78,14 @@ let%test_unit "allocate: basic layout" =
   check "blocks don't overlap (stride > 1)" (stride > 1)
 
 let%test_unit "allocate: env and fields" =
-  let open Fennec_hunt_unit in
+  let open Hunt_unit in
   let inst = allocate ~base:7000 [ "a"; "b"; "c" ] in
   let a = List.hd inst in
   check "url matches the port" (a.url = "http://localhost:7000");
   check "server_env sets the port" (List.assoc D.env_port a.server_env = "7000");
   check "server_env disables livereload (determinism)" (List.assoc D.env_dev_livereload a.server_env = "0");
   check "server_env sets explicit memory Mongo for default tests" (List.assoc Runtime.mongo_url_env a.server_env = Runtime.memory_url);
-  check "suite_env targets the instance via FENNEC_TEST_URL" (List.assoc D.env_test_url a.suite_env = "http://localhost:7000");
+  check "suite_env targets the instance via HUNT_URL" (List.assoc D.env_test_url a.suite_env = "http://localhost:7000");
   check "suite name carried" (a.suite = "a")
 
 let%test "deterministic (re-run gives identical ports)" =
@@ -100,7 +103,7 @@ let%test "empty suite list -> no instances" =
    distinct (no two suites ever collide), and every port at or above the base. This is what makes
    parallel runs safe — proven for the whole input space, not just the [a;b;c] example above. *)
 let%prop "allocation is one-per-suite, distinct, and based at base" =
-  let open Fennec_hunt_prop in
+  let open Hunt_prop in
   forall
     ~print:(fun (base, names) -> Printf.sprintf "base=%d, %d suites" base (List.length names))
     Gen.(pair (int_range 1024 60000) (list_size (int_range 0 16) (string_size ~gen:char_printable (int_range 0 6))))

@@ -56,14 +56,6 @@
  (libraries bb_server fennec.console.engine))
 
 
-(env
- (fastdev
-  (ocamlc_flags (:standard \ -g))
-  (js_of_ocaml
-   (compilation_mode separate)
-   (sourcemap no)
-   (flags (:standard --no-source-map)))))
-
 
 ; The dual-compile plumbing: The book app, its components and its methods compile a
 ; SECOND time for the browser (js_of_ocaml) as -data-client mirrors; every app's stylesheet is staged
@@ -79,7 +71,7 @@
   (subdir run
    (library (name bb_components_client) (wrapped false)
     (libraries fennec.fur fennec.fur.html fennec.fur.form bb_methods_client fennec.pulse.live.client bb_collections fennec.accounts.client)
-    (preprocess (pps fennec.fur.ppx -data-client -fennec-drop-tests)) (flags (:standard -w -a -open Fur)))
+    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents

@@ -5,7 +5,7 @@
      exactly that batch back out — the book afterwards is the book before, to the byte of its export;
    - export fidelity: the book exported, wiped, imported and exported again is the same file. *)
 
-module S = Fennec_hunt.System
+module S = Hunt.System
 
 let book = 4001
 
@@ -18,26 +18,26 @@ let export =
     mara
 
 let digest sb =
-  let out = S.console sb (Printf.sprintf "Digest.to_hex (Digest.string (%s))" export) in
+  let out = Fennec_e2e.console sb (Printf.sprintf "Digest.to_hex (Digest.string (%s))" export) in
   match String.index_opt out '"' with Some i -> String.sub out (i + 1) 32 | None -> failwith ("no digest: " ^ out)
 
-let legacy () = In_channel.with_open_bin (Filename.concat (S.app_dir ()) "public/legacy.csv") In_channel.input_all
+let legacy () = In_channel.with_open_bin (Filename.concat (Fennec_e2e.app_dir ()) "public/legacy.csv") In_channel.input_all
 
 let%system "an import and its undo; the export round-trips, byte for byte" = fun sb ->
-  let dev = S.dev sb in
-  S.wait_ready dev ~port:book ~timeout:180.0 ();
-  S.wait_until ~timeout:30.0 (fun () -> S.contains (S.console sb "Den.count []") "= 36");
+  let dev = Fennec_e2e.dev sb in
+  Fennec_e2e.ready dev;
+  S.wait_until ~timeout:30.0 (fun () -> S.contains (Fennec_e2e.console sb "Den.count []") "= 36");
   let before = digest sb in
 
   let landed =
-    S.console sb
+    Fennec_e2e.console sb
       (Printf.sprintf
          {|let m = %s in let b = Sheet.stage_import m "legacy.csv" (%S) in let b, _ = Sheet.apply_import m b.id in (b.dens, Den.count [])|}
          mara (legacy ()))
   in
   S.check "the four ready rows land, at once" (S.contains landed "(4, 40)");
   let undone =
-    S.console sb
+    Fennec_e2e.console sb
       (Printf.sprintf
          {|let b = Option.get (Import_batch.find_one Import_batch.([%%q status = Applied])) in
            let u = Sheet.undo_import (%s) b.id in
@@ -48,7 +48,7 @@ let%system "an import and its undo; the export round-trips, byte for byte" = fun
   S.check "and the book is the book before, to the byte of its export" (digest sb = before);
 
   let reimported =
-    S.console sb
+    Fennec_e2e.console sb
       (Printf.sprintf
          {|let m = %s and csv = %s in
            Fennec.Pulse.transaction (fun () ->

@@ -52,10 +52,10 @@ type public_item = {
 let starts_with s prefix = Normalize.sub_at s 0 prefix
 
 (* The public ENTRY POINTS an answer may recommend: the facades userland opens (Fennec / Paw / Fur /
-   Pulse / Fennec_hunt) and the `fennec` commands. Internals (Fennec_*, Query.*, …) stay reachable via
+   Pulse / Hunt) and the `fennec` commands. Internals (Fennec_*, Query.*, …) stay reachable via
    --browse, never the headline. The one definition retrieval, selection and presentation share. *)
 let is_entry_point path =
-  List.exists (starts_with path) [ "Fennec."; "Paw."; "Fur."; "Pulse."; "Fennec_hunt."; "fennec "; "let%"; "let[@"; "[@"; "[%" ]
+  List.exists (starts_with path) [ "Fennec."; "Paw."; "Fur."; "Pulse."; "Hunt."; "fennec "; "let%"; "let[@"; "[@"; "[%" ]
 
 (* commands and syntax are not module members: no module owns them, no source window "mentions" them by
    name — they carry their own evidence *)

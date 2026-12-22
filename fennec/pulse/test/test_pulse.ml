@@ -582,4 +582,4 @@ let%test "index names: deterministic, spec-encoding, fennec-prefixed (reconcile 
   && Index.is_fennec_name "fx_m_team_1"
   && not (Index.is_fennec_name "_id_")
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

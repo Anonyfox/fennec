@@ -69,25 +69,25 @@ let%test "set-cookie basic" =
   String.length s > 0 && String.sub s 0 7 = "sid=abc"
 let%test "set-cookie default path /" =
   let s = to_set_cookie ~name:"k" ~value:"v" () in
-  Fennec_hunt_unit.contains s "Path=/"
+  Hunt_unit.contains s "Path=/"
 let%test "set-cookie default SameSite=Lax" =
   let s = to_set_cookie ~name:"k" ~value:"v" () in
-  Fennec_hunt_unit.contains s "SameSite=Lax"
+  Hunt_unit.contains s "SameSite=Lax"
 let%test "set-cookie default HttpOnly" =
   let s = to_set_cookie ~name:"k" ~value:"v" () in
-  Fennec_hunt_unit.contains s "HttpOnly"
+  Hunt_unit.contains s "HttpOnly"
 let%test "set-cookie no Secure by default" =
   let s = to_set_cookie ~name:"k" ~value:"v" () in
-  not (Fennec_hunt_unit.contains s "Secure")
+  not (Hunt_unit.contains s "Secure")
 let%test_unit "set-cookie full options" =
   let s = to_set_cookie ~name:"s" ~value:"v" ~path:"/app" ~domain:"example.com"
       ~max_age:3600 ~secure:true ~http_only:false ~same_site:Strict () in
-  Fennec_hunt_unit.check "custom path"     (Fennec_hunt_unit.contains s "Path=/app");
-  Fennec_hunt_unit.check "domain"          (Fennec_hunt_unit.contains s "Domain=example.com");
-  Fennec_hunt_unit.check "max-age"         (Fennec_hunt_unit.contains s "Max-Age=3600");
-  Fennec_hunt_unit.check "secure"          (Fennec_hunt_unit.contains s "Secure");
-  Fennec_hunt_unit.check "SameSite=Strict" (Fennec_hunt_unit.contains s "SameSite=Strict");
-  Fennec_hunt_unit.check "no HttpOnly"     (not (Fennec_hunt_unit.contains s "HttpOnly"))
+  Hunt_unit.check "custom path"     (Hunt_unit.contains s "Path=/app");
+  Hunt_unit.check "domain"          (Hunt_unit.contains s "Domain=example.com");
+  Hunt_unit.check "max-age"         (Hunt_unit.contains s "Max-Age=3600");
+  Hunt_unit.check "secure"          (Hunt_unit.contains s "Secure");
+  Hunt_unit.check "SameSite=Strict" (Hunt_unit.contains s "SameSite=Strict");
+  Hunt_unit.check "no HttpOnly"     (not (Hunt_unit.contains s "HttpOnly"))
 let%test "set-cookie None implies Secure" =
   let s = to_set_cookie ~name:"k" ~value:"v" ~same_site:None_ () in
-  Fennec_hunt_unit.contains s "Secure" && Fennec_hunt_unit.contains s "SameSite=None"
+  Hunt_unit.contains s "Secure" && Hunt_unit.contains s "SameSite=None"

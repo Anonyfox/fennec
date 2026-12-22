@@ -99,7 +99,7 @@ let%prop "normalize is idempotent" = fun (h : string) -> normalize (normalize h)
 (* parsing a pattern and rendering it back round-trips exactly. Generates valid patterns from
    lowercase dotted labels (a suffix needs ≥2 labels so its remainder clears the 2-char floor). *)
 let%prop "of_string then to_string round-trips a valid pattern" =
-  let open Fennec_hunt_prop in
+  let open Hunt_prop in
   let label = Gen.(string_size ~gen:(map (fun n -> Char.chr (Char.code 'a' + n)) (int_range 0 25)) (int_range 1 5)) in
   let dotted ~min = Gen.(map (String.concat ".") (list_size (int_range min 3) label)) in
   let pat = Gen.(oneof [ pure Any;

@@ -130,7 +130,7 @@ let%test "wire_pairs is what a form would submit: numbers as digits, a ticked bo
   = [ ("n", "3"); ("ratio", "0.25"); ("tags", "a"); ("tags", "b"); ("on", "true") ]
 
 let%prop "parse_assoc reads back exactly what wire_pairs writes" =
-  Fennec_hunt_prop.(
+  Hunt_prop.(
     forall
       Gen.(
         let word = string_size ~gen:printable (0 -- 8) in

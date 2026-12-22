@@ -21,7 +21,7 @@ let make ~(events : Listing.Event.t list) () =
 let%test "the trail lists the newest move first, with who and why" =
   let ev status who at note = { Listing.Event.status; by = who; who; at; note } in
   let h = Fur.to_html (make ~events:[ ev Pending "oasis" 0. ""; ev Rejected "warden" 60. "No salary range" ] () ()) in
-  let has = Fennec_hunt_unit.contains h in
+  let has = Hunt_unit.contains h in
   has "by warden" && has "No salary range" && has "1970-01-01 00:01"
   && (let pos s = let n = String.length s in
         let rec go i = if String.sub h i n = s then i else go (i + 1) in go 0 in

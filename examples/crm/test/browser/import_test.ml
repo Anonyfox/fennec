@@ -1,5 +1,5 @@
 (* The import wizard in a browser: pick a file, see every row's verdict, confirm, undo. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let sheet =
   "name,region,owner,contact,email\n\

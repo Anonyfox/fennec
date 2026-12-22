@@ -119,4 +119,4 @@ let%test "native: an installed $jsonSchema validator makes mongod reject shape-v
             let bad_short = try ignore (Mongo.insert mc (B.doc [ ("title", B.str "x") ])); false with _ -> true in
             good && bad_type && bad_short)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

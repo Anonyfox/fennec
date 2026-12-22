@@ -233,9 +233,9 @@ let%test "a command carries its doc, man prose, flags and examples, markup strip
   | Some i ->
     let doc = Option.value i.doc ~default:"" in
     i.kind = Command && i.id = "cmd:fennec-image"
-    && Fennec_hunt_unit.contains doc "Convert and resize images."
-    && Fennec_hunt_unit.contains doc "no ImageMagick."
-    && Fennec_hunt_unit.contains doc "-r, --resize: Resize to W wide."
+    && Hunt_unit.contains doc "Convert and resize images."
+    && Hunt_unit.contains doc "no ImageMagick."
+    && Hunt_unit.contains doc "-r, --resize: Resize to W wide."
     && i.signature = Some "fennec image a.jpg b.webp -r 800  # resize"
   | None -> false
 

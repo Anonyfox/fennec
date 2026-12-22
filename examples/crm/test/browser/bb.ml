@@ -1,6 +1,6 @@
 (* The demo staff sign in at the door and land where they were headed — hydrated (the socket open) when
    that is the book; a server form page (/new, /import) ships no JavaScript, so there is nothing to wait for. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 let sign_in ?(at = "/") who page =
   page
@@ -9,5 +9,5 @@ let sign_in ?(at = "/") who page =
   |> fill "input[name=password]" "open-sesame"
   |> click "form[data-login] button[type=submit]"
   |> wait_visible "header.chrome"
-  |> fun page -> if String.length at >= 4 && (String.sub at 0 4 = "/new" || String.sub at 0 4 = "/imp") then page else hydrated page
+  |> fun page -> if String.length at >= 4 && (String.sub at 0 4 = "/new" || String.sub at 0 4 = "/imp") then page else Fennec_e2e.hydrated page
 

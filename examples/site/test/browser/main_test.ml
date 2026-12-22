@@ -1,14 +1,14 @@
 (* The site's browser suite for `fennec test browser` — the main app's end-to-end behaviours
    driven through a real headless Chrome over CDP (zero npm, no chromedriver). No base_url: the
-   harness boots a DEDICATED isolated instance per suite and hands it via FENNEC_TEST_URL; a
+   harness boots a DEDICATED isolated instance per suite and hands it via HUNT_URL; a
    leading-'/' path resolves against it. Each [test] runs in its own fresh isolated context (own
    cookies/localStorage), so they're independent and the runner can fan them out in parallel. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 
 let%browser "hydration + isomorphic data (fast-render seed)" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> expect_text ".greeting .msg" "Hello from the server"
   |> expect_text ".greeting .gstatus" "(ready)" (* seeded → ready immediately, no flash *)
   |> expect_text ".bdata" "fetched live in the browser" (* client-only data, fetched post-hydration *)
@@ -17,7 +17,7 @@ let%browser "hydration + isomorphic data (fast-render seed)" = fun page ->
 
 let%browser "browser capabilities: an image loaded before hydration, geometry, clipboard, a timer" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> expect_text ".kit-loaded" "image loaded" (* the inline SVG settled before hydration: onLoad still ran *)
   |> expect_text ".kit-measured" "measured"
   |> click ".kit-copy"
@@ -27,7 +27,7 @@ let%browser "browser capabilities: an image loaded before hydration, geometry, c
 
 let%browser "local signal state (counter increments/decrements)" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> click ".cbtn.inc" |> expect_text ".count" "1"
   |> click ".cbtn.inc" |> expect_text ".count" "2"
   |> click ".cbtn.dec" |> expect_text ".count" "1"
@@ -35,15 +35,15 @@ let%browser "local signal state (counter increments/decrements)" = fun page ->
 
 let%browser "localStorage persists across reloads (Browser facade)" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> expect_text ".visits" "visits (localStorage): 1"
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> expect_text ".visits" "visits (localStorage): 2"
   |> ignore
 
 let%browser "data refetch hits the network and resolves" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> click "#refetch"
   |> expect_text ".greeting .gstatus" "(ready)"
   |> expect_text ".greeting .msg" "Hello from the server"
@@ -51,7 +51,7 @@ let%browser "data refetch hits the network and resolves" = fun page ->
 
 let%browser "SPA navigation (client-side, no full reload)" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> eval "window.__spa = 1"
   |> click ".nav-link[href=\"/products\"]"
   |> expect_url "/products"
@@ -61,7 +61,7 @@ let%browser "SPA navigation (client-side, no full reload)" = fun page ->
 
 let%browser "global store + controlled form + keyed list" = fun page ->
   page
-  |> goto "/products" |> hydrated
+  |> goto "/products" |> Fennec_e2e.hydrated
   |> expect_text ".stats" "todos in store: 0"
   |> type_enter "#todo-input" "milk"
   |> expect_text ".stats" "todos in store: 1"
@@ -74,7 +74,7 @@ let%browser "global store + controlled form + keyed list" = fun page ->
 
 let%browser "dynamic route param via typed path link" = fun page ->
   page
-  |> goto "/products" |> hydrated
+  |> goto "/products" |> Fennec_e2e.hydrated
   |> click ".p7"
   |> expect_url "/products/7"
   |> expect_text "h1" "Product #7"
@@ -82,13 +82,13 @@ let%browser "dynamic route param via typed path link" = fun page ->
 
 let%browser "catch-all renders not_found with the unmatched path" = fun page ->
   page
-  |> goto "/nope/xyz" |> hydrated
+  |> goto "/nope/xyz" |> Fennec_e2e.hydrated
   |> expect_text ".missing" "no route: /nope/xyz"
   |> ignore
 
 let%browser "per-app bundle isolation: main bundle excludes admin code" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> expect_js ~descr:"main bundle does not contain 'admin actions'"
        "(async()=>!(await (await fetch('/_apps/main/main.js')).text()).includes('admin actions'))()"
   |> ignore
@@ -96,10 +96,10 @@ let%browser "per-app bundle isolation: main bundle excludes admin code" = fun pa
 (* forced-race stress: navigation + execution-context swaps. With loaderId-matched loads and
    context-pinned evals these must be deterministic, every run. *)
 let%browser "STRESS: 6 rapid reloads keep localStorage + hydration consistent" = fun page ->
-  let p = page |> goto "/" |> hydrated |> expect_text ".visits" "visits (localStorage): 1" in
+  let p = page |> goto "/" |> Fennec_e2e.hydrated |> expect_text ".visits" "visits (localStorage): 1" in
   let final =
     List.fold_left
-      (fun p n -> p |> goto "/" |> hydrated |> expect_text ".visits" (Printf.sprintf "visits (localStorage): %d" n))
+      (fun p n -> p |> goto "/" |> Fennec_e2e.hydrated |> expect_text ".visits" (Printf.sprintf "visits (localStorage): %d" n))
       p [ 2; 3; 4; 5; 6 ]
   in
   ignore final
@@ -117,14 +117,14 @@ let%browser "STRESS: assert immediately after navigation (no settle), many pages
 (* streaming responses (server send_chunked / send_file) proven over a real fetch *)
 let%browser "send_chunked streams + the client reassembles the chunks" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> eval "fetch('/api/stream').then(r => r.text()).then(t => { window.__stream = t })"
   |> wait_for ~descr:"chunked body reassembled" "window.__stream === 'chunk-1chunk-2chunk-3'"
   |> ignore
 
 let%browser "send_file streams a file body with the right bytes" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> eval "fetch('/api/download').then(r => r.text()).then(t => { window.__dl = t })"
   |> wait_for ~descr:"downloaded file body" "window.__dl === 'hello from send_file'"
   |> ignore
@@ -136,7 +136,7 @@ let%browser "send_file streams a file body with the right bytes" = fun page ->
    reactively. fennec-mongo → reactive → DDP → realtime server → jsoo client → Fur signal → DOM. *)
 let%browser "realtime DDP: subscribe renders seeded tasks; addTask pushes live" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> expect_text ".tasks .task-items" "Buy milk"
   |> expect_text ".tasks .task-items" "Walk the dog"
   |> click ".tasks .add-task"
@@ -148,7 +148,7 @@ let%browser "realtime DDP: subscribe renders seeded tasks; addTask pushes live" 
    global it defines is reachable (as OCaml would reach it via js_of_ocaml FFI: ...##.fennecVendor). *)
 let%browser "JS escape hatch: scripts/ vendor bundle runs before hydration; its globals are FFI-ready" = fun page ->
   page
-  |> goto "/" |> hydrated
+  |> goto "/" |> Fennec_e2e.hydrated
   |> wait_for ~descr:"vendor side effect ran" "document.documentElement.dataset.vendor === 'ready'"
   |> wait_for ~descr:"vendor global callable"
        "window.fennecVendor && window.fennecVendor.greet('Ada') === 'vendor says hi to Ada'"

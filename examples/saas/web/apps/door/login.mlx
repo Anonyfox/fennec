@@ -25,6 +25,6 @@ let%test "sign-in keeps where the visitor was headed, and offers signup on the s
   Fur.Router.activate r;
   Fur.Router.set_path r "/login?next=%2Finvite%2Fabc";
   let html = Fur.to_html_of make in
-  Fennec_hunt_unit.contains html {|name="next"|} && Fennec_hunt_unit.contains html {|value="/invite/abc"|}
-  && Fennec_hunt_unit.contains html "New here? <a"
-  && Fennec_hunt_unit.contains html {|href="/signup?next=%2Finvite%2Fabc"|}
+  Hunt_unit.contains html {|name="next"|} && Hunt_unit.contains html {|value="/invite/abc"|}
+  && Hunt_unit.contains html "New here? <a"
+  && Hunt_unit.contains html {|href="/signup?next=%2Finvite%2Fabc"|}

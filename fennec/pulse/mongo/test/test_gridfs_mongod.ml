@@ -90,4 +90,4 @@ let%test "GridFS round-trips identically on Burrow, minimongo, and a real mongod
           Eng.close eng;
           !ok)
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

@@ -1,7 +1,7 @@
 (* End-to-end proof of the realtime stack over a REAL WebSocket — no browser, fully deterministic.
    In one Eio process: a minimal RFC 6455 server (paw's Ws codec + accept_key) wires each
    connection to a DDP session via fennec.pulse.server over a fennec.pulse reactive instance backed by
-   fennec-mongo's in-memory engine; the client (fennec-hunt's Cdp WebSocket client) performs a full
+   fennec-mongo's in-memory engine; the client (Hunt.Websocket) performs a full
    DDP handshake/subscribe/method round-trip and asserts the live server→client push.
 
    It exercises the whole server stack across a socket: RFC 6455 framing ↔ Ws_channel ↔ Session ↔
@@ -14,7 +14,7 @@ module Ws = Paw.Ws
 module Wsc = Paw.Ws_channel
 module B = Bson
 
-(* a server-side unmasked text frame written immediately (mirrors Cdp.ws_send, server-side) *)
+(* a server-side unmasked text frame written immediately *)
 let send_text flow (s : string) =
   let n = String.length s in
   let b = Buffer.create (n + 8) in
@@ -75,9 +75,9 @@ let () =
   let port = 4577 in
   let sock = Eio.Net.listen ~sw ~backlog:8 ~reuse_addr:true net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
   let client () =
-    let ws = Fennec_hunt.Cdp.ws_connect ~sw net ~port ~path:"/websocket" in
-    let send m = Fennec_hunt.Cdp.ws_send ws (Msg.encode m) in
-    let recv () = Msg.decode (Fennec_hunt.Cdp.ws_recv ws) in
+    let ws = Hunt.Websocket.connect ~sw ~net (Printf.sprintf "ws://127.0.0.1:%d/websocket" port) in
+    let send m = Hunt.Websocket.send ws (Msg.encode m) in
+    let recv () = Msg.decode (Hunt.Websocket.receive ws) in
     send (Msg.Connect { session = None; version = "1"; support = [ "1" ] });
     let connected = match recv () with Msg.Connected _ -> true | _ -> false in
     send (Msg.Sub { id = "s1"; name = "tasks"; params = []; have = None });

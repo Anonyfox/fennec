@@ -24,6 +24,6 @@ let make ~(source : string) () =
 
 let%test "a note's markup is formatting, never HTML" =
   let h = Fur.to_html_of (make ~source:"Met **Pell** at the well\n\n- bring `salt`\n- see https://oasis.example/x\n\n<script>no</script>") in
-  let has s = Fennec_hunt_unit.contains h s in
+  let has s = Hunt_unit.contains h s in
   has "<strong" && has "Pell</strong>" && has "<ul" && has "salt</code>" && has {|href="https://oasis.example/x"|}
   && has "&lt;script&gt;" && not (has "<script>")

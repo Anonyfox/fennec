@@ -2,7 +2,7 @@
    a 404 (never "forbidden", which would confirm it exists); a page your role can't use is a 403; a
    stranger is sent to sign in and brought back. Demo patches: rumi has the North Rim and Red Canyon,
    kit the Salt Flats, Oasis Belt and Dune Sea; ash only reads. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let%http "the role matrix" =
  fun () ->

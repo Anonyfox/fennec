@@ -3,7 +3,7 @@
    the keyboard way (the nudge buttons) does the same; both see each other in the presence row; a
    scout's board has no handles to change anything. Each certifies the whole loop: method → tenancy
    check → collection write → pack-scoped publication → client store → Fur signal → DOM. *)
-open Fennec_hunt.Live
+open Hunt.Browser
 
 (* the seeded accounts (seed/demo.ml) sign in on the app endpoint and land on their pack's boards *)
 let sign_in who page =
@@ -13,7 +13,7 @@ let sign_in who page =
   |> fill "input[name=password]" "open-sesame"
   |> click "form[action='/login'] button[type=submit]"
   |> expect_url "/p/"
-  |> hydrated
+  |> Fennec_e2e.hydrated
 
 (* from the pack's boards to its first board, live *)
 let open_board page = page |> click "[data-board-link]" |> expect_url "/b/" |> wait_visible "section.lane"

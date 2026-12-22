@@ -11,8 +11,7 @@
  (library_flags (-linkall))
  (wrapped false)
  (libraries fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec-mongo.bson
-   site_collections fennec-hunt.unit)
- (inline_tests
-  (backend fennec-hunt.runner))
+   site_collections hunt.unit)
+ (inline_tests)
  (preprocess
-  (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx fennec-hunt.ppx)))
+  (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx hunt.ppx)))

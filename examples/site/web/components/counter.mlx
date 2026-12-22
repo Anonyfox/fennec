@@ -28,5 +28,5 @@ let make ?(label = "count") ?(start = 0) () =
 
 let%test "counter: renders the counter class, the label, the initial 0, and a scope attr" =
   let html = Fur.to_html (make ~label:"seats" () ()) in
-  let has = Fennec_hunt_unit.contains html in
+  let has = Hunt_unit.contains html in
   has {|class="counter"|} && has "seats:" && has ">0<" && has "data-fur="

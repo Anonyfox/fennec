@@ -10,7 +10,7 @@
 ;                         disposes on unmount. The setup-vs-render boundary, proven by behaviour.
 (tests
  (names test_fur_jsx test_component_shape)
- (libraries fennec.fur fennec.fur.html fennec-hunt.unit)
+ (libraries fennec.fur fennec.fur.html hunt.unit)
  (preprocess
   (pps fennec.fur.ppx))
  (flags

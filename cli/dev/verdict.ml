@@ -262,14 +262,14 @@ let%test "build ok summary includes affected surface and tests" =
   let affected = Affected.classify [ "examples/site/web/components/nav.mlx changed" ] in
   let v = Build_ok { trigger = [ "examples/site/web/components/nav.mlx changed" ]; served = Full_reload; build_ms = Some 12.; tests = Tests_passed { passed = 3; libs = 1; ms = 4.; via = Warm { dynlink_ms = 1.; run_ms = 1. } }; affected } in
   let s = summary v in
-  Fennec_hunt_unit.contains s "reload" && Fennec_hunt_unit.contains s "affected: component nav"
-  && Fennec_hunt_unit.contains s "tests 3 passed"
+  Hunt_unit.contains s "reload" && Hunt_unit.contains s "affected: component nav"
+  && Hunt_unit.contains s "tests 3 passed"
 
 let%test "build failed summary carries focused diagnostic" =
   let diagnostics = Diagnostics.parse "File \"a.ml\", line 2, characters 3-8:\n2 | value\n    ^^^^^\nError: Unbound value value\n" in
   let v = Build_failed { trigger = [ "a.ml changed" ]; diagnostics; raw = ""; last_good_serving = true; affected = Affected.classify [ "a.ml changed" ] } in
   let s = summary v in
-  Fennec_hunt_unit.contains s "last good build still serving" && Fennec_hunt_unit.contains s "a.ml:2:4"
+  Hunt_unit.contains s "last good build still serving" && Hunt_unit.contains s "a.ml:2:4"
 
 let%test "test fields always say how tests ran: warm with its timing, cold with why" =
   let warm = test_fields (Tests_passed { passed = 42; libs = 1; ms = 9.; via = Warm { dynlink_ms = 7.; run_ms = 2. } }) in
@@ -282,8 +282,8 @@ let%test "test fields always say how tests ran: warm with its timing, cold with 
 
 let%test "the tests line names the path: warm, or cold with the first reason and a count" =
   let line via = Option.get (tests_text (Tests_passed { passed = 3; libs = 2; ms = 5.; via })) in
-  Fennec_hunt_unit.contains (line (Warm { dynlink_ms = 1.; run_ms = 1. })) "· warm"
-  && Fennec_hunt_unit.contains (line (Cold [ "a: no warm worker"; "b: no warm worker" ])) "· cold: a: no warm worker (+1 more)"
+  Hunt_unit.contains (line (Warm { dynlink_ms = 1.; run_ms = 1. })) "· warm"
+  && Hunt_unit.contains (line (Cold [ "a: no warm worker"; "b: no warm worker" ])) "· cold: a: no warm worker (+1 more)"
 
 let%test "via_of_summary: Warm only when every lib was warm; else each cold lib's reason" =
   let mk lib via : Dev_tests.result =
@@ -298,8 +298,8 @@ let%test "via_of_summary: Warm only when every lib was warm; else each cold lib'
 let%test "the agent sees the failing test and source location" =
   let output = "  ok  another test\n  FAIL  empty note (0ms) (note.mlx:6)\n  1 of 2 tests failed" in
   match tests_text (Tests_failed {passed=1; failed=1; libs=1; ms=2.; via=Cold [ "cards: no warm worker" ]; failures=["cards",output]}) with
-  | Some s -> Fennec_hunt_unit.contains s "empty note (0ms) (note.mlx:6)" &&
-              not (Fennec_hunt_unit.contains s "another test")
+  | Some s -> Hunt_unit.contains s "empty note (0ms) (note.mlx:6)" &&
+              not (Hunt_unit.contains s "another test")
   | None -> false
 
 let%test "findings: each parsed diagnostic of a failed build, line-free keyed" =
@@ -308,12 +308,12 @@ let%test "findings: each parsed diagnostic of a failed build, line-free keyed" =
   in
   let failed ds = Build_failed { trigger = [ "a.ml changed" ]; diagnostics = ds; raw = ""; last_good_serving = true; affected = Affected.classify [] } in
   match findings (failed [ p 4 ]), findings (failed [ p 9 ]) with
-  | [ a ], [ b ] -> a.key = b.key && a.file = "a.ml" && Fennec_hunt_unit.contains a.text "a.ml:4:3"
+  | [ a ], [ b ] -> a.key = b.key && a.file = "a.ml" && Hunt_unit.contains a.text "a.ml:4:3"
   | _ -> false
 
 let%test "findings: an unparsed failed build still yields one (never a false 'fixed')" =
   let v = Build_failed { trigger = []; diagnostics = []; raw = "ld: symbol not found\nmore"; last_good_serving = false; affected = Affected.classify [] } in
-  match findings v with [ f ] -> Fennec_hunt_unit.contains f.text "ld: symbol not found" | _ -> false
+  match findings v with [ f ] -> Hunt_unit.contains f.text "ld: symbol not found" | _ -> false
 
 let%test "findings: each failing test of a failed run; a clean verdict has none" =
   let tests = Tests_failed { passed = 1; failed = 2; libs = 1; ms = 1.; via = Warm { dynlink_ms = 0.; run_ms = 0. };

@@ -2,7 +2,7 @@
    cell, over a live server: a guest is sent to sign in (and back again after), a signed-in face without
    the permission gets 403, the right face gets the page, and an employer can never see another
    employer's den, applications or CVs (404 — their existence is nobody else's business). *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let protected_ = [ "/applications"; "/searches"; "/dashboard"; "/post"; "/org"; "/listings/x"; "/cv/x" ]
 

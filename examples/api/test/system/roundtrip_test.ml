@@ -3,13 +3,13 @@
    a sleep-and-hope). This is the archetype's lifecycle proof: everything the http cut pinned
    per-surface, exercised once end-to-end exactly as a developer runs it. *)
 
-module S = Fennec_hunt.System
+module S = Hunt.System
 
 let%system "boot → mint → shorten → redirect → stats: one full round-trip on the dev server" = fun sb ->
-  let dev = S.dev sb in
+  let dev = Fennec_e2e.dev sb in
   (* generous: the FIRST `fennec dev` here cold-builds the app under the isolated fastdev profile
      (~40s); warm reruns bind in seconds. The wait is a condition either way, never a sleep. *)
-  S.wait_ready dev ~port:4000 ~timeout:180.0 ();
+  Fennec_e2e.ready dev;
 
   (* liveness first — the probe path never touches the app *)
   S.check "healthz answers" ((S.request 4000 "/healthz").S.status = 200);

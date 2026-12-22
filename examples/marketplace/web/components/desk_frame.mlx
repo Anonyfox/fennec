@@ -26,4 +26,4 @@ let make ~(who : string) ~(csrf : vnode) ~(children : vnode list) () =
 
 let%test "the desk names who is moderating and offers sign-out" =
   let h = Fur.to_html (make ~who:"warden" ~csrf:(Fur.text "") ~children:[ Fur.text "Q" ] () ()) in
-  Fennec_hunt_unit.contains h "Signed in as warden" && Fennec_hunt_unit.contains h {|action="/logout"|}
+  Hunt_unit.contains h "Signed in as warden" && Hunt_unit.contains h {|action="/logout"|}

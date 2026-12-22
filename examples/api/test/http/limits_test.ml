@@ -5,7 +5,7 @@
    runs, so a fixed count would trip or not depending on how loaded the machine is.
    The hammers run in their own suite file (own isolated instance), so the spent buckets can never
    bleed into another suite's checks. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let root = ("authorization", "Bearer trl_root_dev")
 let auth k = ("authorization", "Bearer " ^ k)
@@ -30,7 +30,7 @@ let%http "write and redirect bursts hit the bucket: 429 + Retry-After, in the en
       in
       burst 1;
       if header_opt "retry-after" = None then failwith "429 without Retry-After";
-      if not (Fennec_hunt.Unit.contains (response_body ()) {|"status":429|}) then
+      if not (Hunt.Unit.contains (response_body ()) {|"status":429|}) then
         failwith ("429 not in the envelope: " ^ response_body ()));
 
   check "another key still writes — the bucket is PER KEY, not global" (fun () ->

@@ -5,7 +5,7 @@
    is reserved forever, or old links could resurrect onto a new target), 410 after delete (not 404 —
    "existed, deliberately gone"), 422 with field detail for a well-formed-but-invalid body, 400 with
    a parse hint for a malformed one, 401 vs 403 distinguished, 405 with Allow kept. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
 let root = ("authorization", "Bearer trl_root_dev")
 let auth k = ("authorization", "Bearer " ^ k)

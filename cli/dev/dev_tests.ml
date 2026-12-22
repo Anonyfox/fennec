@@ -153,11 +153,6 @@ let conventional_unit_test_runners ~root source_root =
             let exe = Filename.concat (build_dir root rel_dir) (name ^ ".exe") in
             { lib = Filename.basename dir; exe; target = Filename.concat rel_dir (name ^ ".exe") }))
 
-(* exclude fennec-hunt's own runner — it's a build-time dep, not an app library, and its
-   runner has a self-referential structure dune can't build as a standalone target *)
-let is_hunt_internal lib =
-  lib = "fennec_hunt" || lib = "fennec_hunt_unit"
-
 let discover root watch_roots =
   let build_default = Build_dir.context_dir ~root in
   let prefix = build_default ^ "/" in
@@ -169,7 +164,6 @@ let discover root watch_roots =
   in
   let built_inline () =
     List.fold_left (fun acc dir -> find_dirs acc dir 0) [] build_roots
-  |> List.filter (fun r -> not (is_hunt_internal r.lib))
   |> List.map (fun r ->
     (* the target dune needs is workspace-relative (no _build/default/ prefix) *)
     let target =
@@ -182,8 +176,7 @@ let discover root watch_roots =
   let inline = match Discover.inline_tests ~root with
     | None -> built_inline ()
     | Some libraries -> List.filter_map (fun (dir, lib) ->
-        if is_hunt_internal lib ||
-           (watch_roots <> [] && not (List.exists (fun scope ->
+        if (watch_roots <> [] && not (List.exists (fun scope ->
              dir = scope || starts_with dir (scope ^ "/")) watch_roots)) then None
         else
           let target = Filename.concat dir ("." ^ lib ^ ".inline-tests/inline-test-runner.exe") |> normalize_rel in

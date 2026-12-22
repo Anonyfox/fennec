@@ -181,7 +181,7 @@ let%prop "neutralize then restore is the identity on any cell" = fun (v : string
   restore g = v
 
 let%prop "what to_string writes, parse reads back exactly" =
-  let open Fennec_hunt_prop in
+  let open Hunt_prop in
   let cell = Gen.(string_size ~gen:(oneof_list [ 'a'; 'Z'; ','; '"'; '\n'; '\r'; ' '; ';'; '1' ]) (int_range 0 6)) in
   forall
     ~print:Print.(list (list string))

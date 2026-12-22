@@ -32,5 +32,5 @@ let%test "a row links the CV through the guarded route, never a public file" =
       applied_at = 0. }
   in
   let h = Fur.to_html (make ~app:a () ()) in
-  let has = Fennec_hunt_unit.contains h in
+  let has = Hunt_unit.contains h in
   has {|href="/cv/a9"|} && has "rumi.pdf" && has "18.4 KB" && has "I know the wells." && has "1970-01-01"

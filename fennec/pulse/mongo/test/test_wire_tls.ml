@@ -51,4 +51,4 @@ let%test "libmongoc driver authenticates + runs CRUD over TLS (self-signed cert)
         | _ -> false)
   end
 
-let () = exit (Fennec_hunt_unit.run ())
+let () = exit (Hunt_unit.run ())

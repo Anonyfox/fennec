@@ -11,7 +11,6 @@
  (wrapped false) ; expose the module as top-level [Form] (like fennec.fur.html) so .mlx writes [Form.signal]
  (modes byte native)
  (libraries fennec.fur fennec.pulse.sift)
- (inline_tests
-  (backend fennec-hunt.runner))
+ (inline_tests)
  (preprocess
-  (pps fennec-hunt.ppx)))
+  (pps hunt.ppx)))

@@ -2,9 +2,9 @@
    every door is tried: a lying file is refused (extension, declared type AND bytes must agree), a huge
    upload is cut off before it is parsed, the den's employer downloads it as an attachment nobody caches,
    any other employer gets a 404, a seeker a 403. *)
-open Fennec_hunt.Http
+open Hunt.Http
 
-let file ?(content_type = "application/pdf") name data = Fennec_hunt.Http.file ~name:"cv" ~filename:name ~content_type data
+let file ?(content_type = "application/pdf") name data = Hunt.Http.file ~name:"cv" ~filename:name ~content_type data
 let fields = [ ("name", "Rumi"); ("email", "rumi@dunes.example"); ("note", "Six seasons at the west well.") ]
 
 (* the den rumi applied to, and the application's CV id — threaded from check to check *)
