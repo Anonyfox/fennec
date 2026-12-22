@@ -122,7 +122,8 @@ let suite_args ~(cut : suite) (o : options) : string list =
     @ (if o.headed then [ "--headed" ] else [])
     @ (match o.screenshots with Some d -> [ "--screenshots"; d ] | None -> [])
     @ (match o.jobs with Some j -> [ "--jobs"; string_of_int j ] | None -> [])
-  | System -> grep_args o   (* the system runner honours --grep (substring on the scenario name) *)
+  (* one at a time: each scenario is a [fennec dev] on this one project, its ports and its build folder *)
+  | System -> "--jobs" :: "1" :: grep_args o
   | Unit | Docs | All -> [] (* unit goes through dune; docs runs in-process (no runner exe) *)
 
 (* ──── suite_of_string tests ──── *)
@@ -166,9 +167,9 @@ let%test "http: no grep -> no argv" =
 let%test "unit: no argv" =
   suite_args ~cut:Unit { default_options with grep = Some "x" } = []
 let%test "system: grep passes through, browser-only flags don't" =
-  suite_args ~cut:System { default_options with grep = Some "x"; headed = true } = [ "--grep"; "x" ]
-let%test "system: no grep -> no argv" =
-  suite_args ~cut:System default_options = []
+  suite_args ~cut:System { default_options with grep = Some "x"; headed = true } = [ "--jobs"; "1"; "--grep"; "x" ]
+let%test "system: one at a time" =
+  suite_args ~cut:System default_options = [ "--jobs"; "1" ]
 let%test "all: no argv (dispatches per-cut)" =
   suite_args ~cut:All { default_options with headed = true } = []
 let%test "docs: no argv (runs in-process)" =
