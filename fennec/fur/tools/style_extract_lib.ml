@@ -233,8 +233,9 @@ let rec mlx_files dir =
   Sys.readdir dir |> Array.to_list |> List.sort compare
   |> List.concat_map (fun n ->
          let f = Filename.concat dir n in
-         if Sys.is_directory f then mlx_files f
-         else if Filename.check_suffix n ".mlx" then [ f ]
+         if Filename.check_suffix n ".mlx" then [ f ]
+         (* dune's own [x.mlx.ml] come and go here: gone since the listing is no directory *)
+         else if (try Sys.is_directory f with Sys_error _ -> false) then mlx_files f
          else [])
 (* usage: style_extract <out.ml> [--tokens <stylesheet-with-:root>] <dir>...  — [--tokens] supplies the
    app's brand :root for build-time var() resolution in the email [inline] rules. *)
