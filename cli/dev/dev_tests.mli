@@ -45,9 +45,10 @@ val set_worker : t -> Test_worker.t option -> unit
     build dir) and, when the library graph moved, retries warm on the new chain. *)
 val invalidate_chains : t -> unit
 
-(** Read the [dune describe] cache at dev-server boot, so the first edit's tests start warm.
-    Best-effort: a failure just leaves cold-fallback. *)
-val prime_describe : t -> unit
+(** Start reading what dune knows of the workspace (libraries, test runners) at dev-server boot, so the
+    first edit's tests start warm. It runs in the background until the function returned is called, which
+    waits for it. Best-effort: a failure just leaves cold-fallback. *)
+val start_describe : t -> unit -> unit
 
 (** Re-read the library graph now (a build named a target that no longer exists); when it moved, the
     chains and runners re-derive and {!take_replan} answers true. *)

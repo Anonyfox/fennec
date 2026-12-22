@@ -153,7 +153,7 @@ let conventional_unit_test_runners ~root source_root =
             let exe = Filename.concat (build_dir root rel_dir) (name ^ ".exe") in
             { lib = Filename.basename dir; exe; target = Filename.concat rel_dir (name ^ ".exe") }))
 
-let discover root watch_roots =
+let discover ?inline root watch_roots =
   let build_default = Build_dir.context_dir ~root in
   let prefix = build_default ^ "/" in
   let lp = String.length prefix in
@@ -173,7 +173,7 @@ let discover root watch_roots =
     in
     { r with target })
   in
-  let inline = match Discover.inline_tests ~root with
+  let inline = match (match inline with Some known -> known | None -> Discover.inline_tests ~root) with
     | None -> built_inline ()
     | Some libraries -> List.filter_map (fun (dir, lib) ->
         if (watch_roots <> [] && not (List.exists (fun scope ->
@@ -349,12 +349,26 @@ let take_replan t =
   t.replan <- false;
   r
 
-(* Prime the describe cache at dev-server BOOT — before `dune --watch` takes the build lock, after
-   which `dune describe` errors with "build directory is locked". The supervisor calls this once
-   before starting the watch; without it the first warm run would invoke describe under the lock,
-   fail, and fall back to cold for the whole session. Best-effort: a failure just leaves the warm
-   path to cold-fallback (safe). *)
-let prime_describe t = ignore (fetch_describe t)
+(* Fill the describe cache and the list of runners at dev-server BOOT. dune takes a second for the two
+   descriptions, so they run beside the rest of the boot; the function returned waits for them. Best-effort:
+   what failed is asked again when it is needed. *)
+let start_describe t =
+  if Option.fold ~none:false ~some:(( <> ) "") (Sys.getenv_opt "FENNEC_DUNE_DESCRIBE") then fun () -> ignore (fetch_describe t)
+  else begin
+    let file () = Filename.temp_file "fennec-describe" ".csexp" in
+    let graph = file () and tests = file () in
+    let into f command = Printf.sprintf "%s > %s" command (Filename.quote f) in
+    (* one after the other: they share a build dir *)
+    let both = into graph (Build_dir.describe_command ~root:t.root "workspace") ^ " ; " ^ into tests (Discover.describe_tests_command ~root:t.root) in
+    let pid = Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; both |] Unix.stdin Unix.stdout Unix.stderr in
+    fun () ->
+      (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ());
+      let take f = Fun.protect ~finally:(fun () -> try Sys.remove f with Sys_error _ -> ()) (fun () -> In_channel.with_open_bin f In_channel.input_all) in
+      (match String.trim (take graph) with "" -> () | s -> t.describe <- Some (Build_dir.rebase_describe ~root:t.root s));
+      match Discover.inline_tests_of (take tests) with
+      | Some inline -> t.runners <- Some (discover ~inline:(Some inline) t.root t.watch_roots)
+      | None -> ()
+  end
 
 (* parse the direct (libraries …) of the stanza in [dune_text] that builds the exe named [exe].
    Handles (test/executable (name X) …) and (tests/executables (names … X …) …). Returns [] if the

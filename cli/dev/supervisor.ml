@@ -130,15 +130,16 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
      A profile skew is exactly what makes the worker's Dynlink reject with "interface mismatch on …".
      Best-effort + repo-only: downstream uses the prebuilt fennec-cli worker, and a mismatch there just
      falls back to cold via the worker's load-failed sentinel. (Same default as Dune_watch's profile.) *)
+  let described = Dev_tests.start_describe dev_tests in
   let dev_profile = Build_dir.profile () in
   if Sys.file_exists "cli/dev/worker/fennec_test_worker.ml" then
     ignore (Sys.command (Printf.sprintf "dune build --profile %s cli/dev/worker/fennec_test_worker.bc >/dev/null 2>&1" (Filename.quote dev_profile)));
   mark "worker-build";
   start_test_worker ();
   mark "worker-spawn";
-  (* read `dune describe` now, so the first edit's tests derive their warm chains at once (it runs in a
-     build dir of its own, so a later re-read never waits on the watch's lock). Best-effort. *)
-  Dev_tests.prime_describe dev_tests;
+  (* `dune describe` is read now, so the first edit's tests derive their warm chains at once; it ran beside
+     the worker's build, in a build dir of its own. Best-effort. *)
+  described ();
   mark "describe";
   (* plan the test targets only now: what a runner needs built depends on the worker (warm ⇒ just the
      bytecode objects it loads, never the native runner exe) and on the describe just primed *)

@@ -194,13 +194,14 @@ let inline_test_libraries = function
       | _ -> None) tests
   | _ -> []
 
+(* in the describe dir: lock-free while the dev loop's watch runs (runners are re-discovered when a
+   library joins the graph) *)
+let describe_tests_command ~root = Build_dir.describe_command ~root (Printf.sprintf "tests --root %s --format csexp" (Filename.quote root))
+let inline_tests_of output = try Some (inline_test_libraries (parse output)) with Failure _ -> None
+
 let inline_tests ~root =
-  (* in the describe dir: lock-free while the dev loop's watch runs (runners are re-discovered when a
-     library joins the graph) *)
-  let cmd = Build_dir.describe_command ~root (Printf.sprintf "tests --root %s --format csexp" (Filename.quote root)) in
-  match slurp_cmd cmd with
-  | output, Unix.WEXITED 0 ->
-    (try Some (inline_test_libraries (parse output)) with Failure _ -> None)
+  match slurp_cmd (describe_tests_command ~root) with
+  | output, Unix.WEXITED 0 -> inline_tests_of output
   | _ -> None
 
 let%test "inline runner discovery excludes disabled and conventional tests" =

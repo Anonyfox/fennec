@@ -24,3 +24,8 @@ val calls_serve : string -> bool
 (** Enabled inline test libraries as (source directory, library name), including
     unbuilt runners. None when this Dune cannot describe tests. *)
 val inline_tests : root:string -> (string * string) list option
+
+(** The two halves of {!inline_tests}, for a caller that runs the command in the background. *)
+val describe_tests_command : root:string -> string
+
+val inline_tests_of : string -> (string * string) list option
