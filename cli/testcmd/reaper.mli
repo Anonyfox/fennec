@@ -2,7 +2,8 @@
     (Ctrl-C / SIGTERM) can tear every one of them down — even in parallel mode, where the
     per-suite [Fun.protect] finalizers live on worker threads a signal won't unwind. Without
     this, Ctrl-C mid-run would orphan servers still holding their ports (the next run then trips
-    the "port held by another process" guard). Thread-safe; teardown is best-effort SIGKILL. *)
+    the "port held by another process" guard). Thread-safe; teardown asks
+    first (SIGTERM) and forces what lingers. *)
 
 (** Register a live child pid. *)
 val track : int -> unit
@@ -10,8 +11,11 @@ val track : int -> unit
 (** Forget a pid that has been reaped. *)
 val untrack : int -> unit
 
-(** SIGKILL every still-tracked pid (best-effort; reading the registry is lock-free so it is
-    safe to call from a signal handler regardless of which thread is mid-update). *)
+(** Wait up to [grace] seconds for a child to end, reaping it. [false]: it is still running. *)
+val ended : grace:float -> int -> bool
+
+(** End every tracked child: SIGTERM, up to two seconds to take down what it started itself, then SIGKILL. Reading
+    the registry takes no lock, so a signal handler may call it whichever thread is mid-update. *)
 val kill_all : unit -> unit
 
 (** Install SIGINT/SIGTERM handlers that [kill_all ()] then exit (130/143). Idempotent. *)

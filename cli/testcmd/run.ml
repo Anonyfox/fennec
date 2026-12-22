@@ -213,10 +213,7 @@ let run_suite_exe ~exe ~(args : string list) ~(env : (string * string) list) ~ou
           if Unix.gettimeofday () > deadline then begin
             (* overran: SIGTERM, give it a moment, then SIGKILL, and reap *)
             (try Unix.kill pid Sys.sigterm with _ -> ());
-            Unix.sleepf 0.2;
-            (match Unix.waitpid [ Unix.WNOHANG ] pid with
-             | 0, _ -> (try Unix.kill pid Sys.sigkill with _ -> ()); (try ignore (Unix.waitpid [] pid) with _ -> ())
-             | _ -> ());
+            if not (Reaper.ended ~grace:2. pid) then ((try Unix.kill pid Sys.sigkill with _ -> ()); (try ignore (Unix.waitpid [] pid) with _ -> ()));
             124
           end
           else (Unix.sleepf 0.05; wait ())

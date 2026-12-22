@@ -13,7 +13,26 @@ let untrack pid =
   Mutex.lock m;
   Fun.protect ~finally:(fun () -> Mutex.unlock m) (fun () -> live := List.filter (fun p -> p <> pid) !live)
 
-let kill_all () = List.iter (fun pid -> try Unix.kill pid Sys.sigkill with _ -> ()) !live
+(* wait for a child to end, at most [grace] seconds; reaps it. Another thread may have reaped it first (ECHILD). *)
+let ended ~grace pid =
+  let deadline = Unix.gettimeofday () +. grace in
+  let rec go () =
+    match Unix.waitpid [ Unix.WNOHANG ] pid with
+    | 0, _ -> Unix.gettimeofday () < deadline && (Unix.sleepf 0.01; go ())
+    | _ -> true
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> go ()
+    | exception Unix.Unix_error _ -> true
+  in
+  go ()
+
+(* Asked first, forced only when it lingers: a suite takes down what it started itself (its [fennec dev] and that
+   one's server), which it cannot do once it is killed. *)
+let kill_all () =
+  let pids = !live in
+  let signal s pid = try Unix.kill pid s with Unix.Unix_error _ -> () in
+  List.iter (signal Sys.sigterm) pids;
+  let deadline = Unix.gettimeofday () +. 2. in
+  List.iter (fun pid -> if not (ended ~grace:(deadline -. Unix.gettimeofday ()) pid) then signal Sys.sigkill pid) pids
 
 let installed = ref false
 
