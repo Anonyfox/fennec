@@ -116,7 +116,11 @@ let web_source ~name ~assets : Paw.Static.source =
    content-aware default applies (HTML revalidates, other assets get a max-age). *)
 let static ~name ~assets : Paw.t =
   let cache_control = if is_dev then Some "no-cache" else None in
-  Paw.Static.make ?cache_control (web_source ~name ~assets)
+  let source = web_source ~name ~assets in
+  let serve = Paw.Static.make ?cache_control source in
+  match source with
+  | Embedded _ -> serve
+  | Dir root -> fun c -> Dev_assets.await ~sleep:Eio_unix.sleep ~root (Conn.path c); serve c
 
 (* The dev control socket. The CLI owns ALL filesystem watching (it's the one
    process that links the native fs-event watcher); the framework watches nothing.
