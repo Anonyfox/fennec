@@ -52,18 +52,19 @@ let begin_stop t = if not (Atomic.exchange t.stopping true) then Eio.Promise.res
 let poll_interval = 0.002
 
 (* how long shutdown waits for a fresh connection's first request: far beyond the loopback gap between
-   a connect and its write, far below anything a restart would feel *)
-let first_request_grace = 0.05
+   a connect and its write, far below anything a restart would feel. Counted in polls, not read off the
+   clock: on a loaded machine the process may stand still for all of it, and then neither it nor the
+   client had a turn to send and read the request. *)
+let first_request_polls = 25
+let first_request_grace = float_of_int first_request_polls *. poll_interval
 
 let quiet t ~clock ~grace =
-  let start = Eio.Time.now clock in
-  let deadline = start +. grace and fresh_deadline = start +. Float.min grace first_request_grace in
-  let rec wait () =
-    let now = Eio.Time.now clock in
-    let busy = in_flight t > 0 || (now < fresh_deadline && fresh t > 0) in
-    if busy && now < deadline then (Eio.Time.sleep clock poll_interval; wait ())
+  let deadline = Eio.Time.now clock +. grace in
+  let rec wait polls =
+    let busy = in_flight t > 0 || (polls < first_request_polls && fresh t > 0) in
+    if busy && Eio.Time.now clock < deadline then (Eio.Time.sleep clock poll_interval; wait (polls + 1))
   in
-  wait ()
+  wait 0
 
 let%test "a request entered and left is no longer in flight; stopping is idempotent" =
   let t = create () in
