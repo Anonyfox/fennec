@@ -827,7 +827,11 @@ let build ~root ~hunt =
         | None -> []
         | Some contents ->
           List.map (fun (name, r) -> ((i.library, name), r)) (Doc_extract.functor_results ~file:(rel ~root i.file) ~contents))
-      ({ package = "hunt"; library = "hunt"; root = ""; file = Filename.concat hunt "driver.mli" } :: inputs)
+      (* hunt's public interfaces include signatures from those beside them *)
+      (List.filter_map
+         (fun f -> if Filename.check_suffix f ".mli" then Some { package = "hunt"; library = "hunt"; root = ""; file = Filename.concat hunt f } else None)
+         (Array.to_list (Sys.readdir hunt))
+       @ inputs)
   in
   let public_items : public_item list =
     inputs
