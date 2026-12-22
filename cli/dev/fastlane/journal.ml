@@ -905,21 +905,18 @@ let%test_unit "feedback_text is silent with no journal at all (a non-fennec edit
       let text = feedback_text ~dir ~timeout:0.1 ~input:"{}" () in
       chk "no server here ⇒ no injection" (text = ""))
 
-(* A fake watcher in a child process: waits for the hook's sync cookie in [root], then answers like
+(* A fake watcher in a domain of its own: waits for the hook's sync cookie in [root], then answers like
    dune does — a cycle starts ("building"), the hook removes the cookie, the cycle settles as churn. *)
 let fake_watcher_ t ~root =
-  match Unix.fork () with
-  | 0 ->
+  Domain.spawn (fun () ->
     let cookie_present () = Array.exists (fun f -> String.length f > 13 && String.sub f 0 13 = ".fennec-sync-") (Sys.readdir root) in
     let rec until p n = if n > 0 && not (p ()) then (Unix.sleepf 0.005; until p (n - 1)) in
     until cookie_present 1000;
     emit t ~kind:"building" ~summary:"building…" ();
     until (fun () -> not (cookie_present ())) 1000;
-    emit t ~kind:"churn" ~summary:"build ok · no served change" ~trigger:[ ". changed" ] ();
-    Unix._exit 0
-  | pid -> pid
+    emit t ~kind:"churn" ~summary:"build ok · no served change" ~trigger:[ ". changed" ] ())
 
-let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fast, cookie gone [budget 1000ms: a forked watcher answers]" =
+let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fast, cookie gone [budget 1000ms: a watcher beside it answers]" =
   let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let root = dir ^ "-root" in
@@ -930,7 +927,7 @@ let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fa
       let t0 = Unix.gettimeofday () in
       let text = feedback_text ~dir ~timeout:5.0 ~input:"{}" () in
       let took = Unix.gettimeofday () -. t0 in
-      ignore (Unix.waitpid [] watcher);
+      Domain.join watcher;
       chk "inert ⇒ silent" (text = "");
       chk (Printf.sprintf "answered by the watcher, not a grace guess or the timeout (%.2fs)" took) (took < 1.0);
       chk "the cookie is gone" (not (Array.exists (fun f -> String.length f > 12 && String.sub f 0 12 = ".fennec-sync") (Sys.readdir root))))
