@@ -83,7 +83,10 @@ let contains ~needle haystack =
 
 let all_in ~needles haystack = List.for_all (fun needle -> contains ~needle haystack) needles
 
-let check snapshot =
+(* every [parts]-th entry from the [part]-th on: a suite in parts is shared among processes *)
+let share (part, parts) l = List.filteri (fun k _ -> k mod parts = part) l
+
+let check ?(part = (0, 1)) snapshot =
   List.filter_map
     (fun t ->
       (* card type is judged on the DEFAULT card the user sees; presence of APIs/evidence on the --more
@@ -106,7 +109,7 @@ let check snapshot =
              (String.concat ", " t.evidence_include)
              (card_name default_card) uses evidence
              (if bounded_ok then "" else Printf.sprintf "/UNBOUNDED %d lines" (card_lines default_card))))
-    tasks
+    (share part tasks)
 
 (* The ANSWER suite: everyday tasks, phrased the way people ask, each with the APIs / syntax / commands
    any of which is the right answer. The contract is the card's headline — the first use, what
@@ -296,11 +299,11 @@ let answers =
     ("a form that only uploads a file", [ "Form.read"; "Fennec.Fur.Form" ]);
   ]
 
-let check_answers snapshot =
+let check_answers ?(part = (0, 1)) snapshot =
   List.filter_map
     (fun (query, any_of) ->
       match card_uses (Query.query snapshot ~more:false query) with
       | headline :: _ when List.exists (fun needle -> contains ~needle headline) any_of -> None
       | shown ->
         Some (Printf.sprintf "%S expected the headline to be one of [%s]; got [%s]" query (String.concat ", " any_of) (String.concat ", " shown)))
-    answers
+    (share part answers)

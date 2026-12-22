@@ -167,12 +167,16 @@ let raw_tokens s =
   in
   go n []
 
+(* the standard table for string keys: laid out and iterated exactly as [Hashtbl]'s own, but keys are
+   compared as strings, where the generic table calls the polymorphic compare *)
+module Table = Hashtbl.Make (struct type t = string let equal = String.equal let hash (s : string) = Hashtbl.hash s end)
+
 (* the stem of a word, computed once per process: the index repeats its vocabulary millions of times *)
-let stem_memo : (string, string) Hashtbl.t = Hashtbl.create 16384
+let stem_memo : string Table.t = Table.create 16384
 let stem_once w =
-  match Hashtbl.find_opt stem_memo w with
+  match Table.find_opt stem_memo w with
   | Some x -> x
-  | None -> let x = stem w in if Hashtbl.length stem_memo < 200_000 then Hashtbl.replace stem_memo w x; x
+  | None -> let x = stem w in if Table.length stem_memo < 200_000 then Table.replace stem_memo w x; x
 
 let words_uncached s =
   let rec stems = function
@@ -244,35 +248,59 @@ let words_of texts = List.concat_map words texts
 
 (** [memo table id fields] — [words_of (fields ())], computed once per [id] (an item's or evidence's): a
     slot's words are found again by its short id, never by re-hashing its long text *)
-(* an entry's words, kept for every later query: sorted and deduplicated, so membership is a binary
-   search, not a walk of the list (the ranker asks it for every term of every candidate) *)
+(* an entry's words, kept for every later query. Each distinct word has a number, and a bag is its
+   numbers in order: membership is a binary search over ints, with no string compared (the ranker asks
+   it for every term of every candidate) *)
 module Bag = struct
-  type t = string array
+  type t = int array
 
-  let of_list ws : t = Array.of_list (List.sort_uniq String.compare ws)
-  let to_list (b : t) = Array.to_list b
+  let numbers : int Cache.t = Cache.create 16384
 
-  let mem w (b : t) =
+  let number w =
+    match Cache.find_opt numbers w with
+    | Some n -> n
+    | None -> let n = Cache.length numbers in Cache.add numbers w n; n
+
+  let of_list ws : t = Array.of_list (List.sort_uniq Int.compare (List.map number ws))
+
+  let holds (b : t) (n : int) =
     let rec go lo hi =
       lo < hi
       &&
       let mid = (lo + hi) lsr 1 in
-      let c = String.compare w (Array.unsafe_get b mid) in
-      c = 0 || if c < 0 then go lo mid else go (mid + 1) hi
+      let x = Array.unsafe_get b mid in
+      x = n || if n < x then go lo mid else go (mid + 1) hi
     in
     go 0 (Array.length b)
 
-  let hits terms b = List.fold_left (fun acc t -> if mem t b then acc + 1 else acc) 0 terms
+  let mem w b = holds b (number w)
+
+  (* a ranking pass asks for the same terms of thousands of bags: their numbers are looked up once *)
+  let asked : (string list * int list) ref = ref ([], [])
+
+  let hits terms b =
+    if fst !asked != terms then asked := (terms, List.map number terms);
+    List.fold_left (fun acc n -> if holds b n then acc + 1 else acc) 0 (snd !asked)
 end
 
 let%test "a bag knows exactly its words" =
   let b = Bag.of_list [ "sign"; "cooki"; "sign"; "session" ] in
   Bag.mem "sign" b && Bag.mem "session" b && Bag.mem "cooki" b && (not (Bag.mem "secret" b)) && Bag.hits [ "sign"; "x"; "session" ] b = 2
 
+(** [bag texts] — the words of several texts as a bag. A text the index brings tokenized is numbered straight
+    from its joined words, so no list of them is kept. *)
+let bag texts : Bag.t =
+  let numbers text =
+    match Cache.find_opt preloaded text with
+    | Some joined -> List.map Bag.number (split_joined joined)
+    | None -> List.map Bag.number (words text)
+  in
+  Array.of_list (List.sort_uniq Int.compare (List.concat_map numbers texts))
+
 let memo (table : Bag.t Cache.t) id fields : Bag.t =
   match Cache.find_opt table id with
   | Some b -> b
-  | None -> let b = Bag.of_list (words_of (fields ())) in Cache.add table id b; b
+  | None -> let b = bag (fields ()) in Cache.add table id b; b
 
 let%test "preloaded words are found, not recomputed — and agree with tokenizing" =
   let text = "Sign the session cookie with the app secret" in

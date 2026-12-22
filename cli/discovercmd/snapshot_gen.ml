@@ -47,16 +47,7 @@ let digest_string s = Digestif.SHA1.(to_hex (digest_string s))
 
 let digest_file path = match read_file path with Some s -> digest_string s | None -> ""
 
-let str_contains hay needle =
-  let hn = String.length hay and nn = String.length needle in
-  if nn = 0 then true
-  else
-    let rec go i =
-      if i + nn > hn then false
-      else if String.sub hay i nn = needle then true
-      else go (i + 1)
-    in
-    go 0
+let str_contains hay needle = Normalize.contains ~needle hay
 
 let package_of_path path =
   if path = "hunt" || (String.length path >= 5 && String.sub path 0 5 = "hunt/") then "hunt"
@@ -230,9 +221,12 @@ type mention_candidate = {
   suffix : string;
   short_ok : bool;
   facade : int;
+  short_words : string list;
 }
 
-type mention_index = (string, (mention_candidate * int) list) Hashtbl.t
+(* the names to look for, word by word: a node is reached by the words of a name, and [here] are the
+   names that end there. A text is matched by walking on from each of its words. *)
+type mention_index = { mutable here : (mention_candidate * int) list; next : mention_index Normalize.Table.t }
 
 let api_candidate (api : public_item) =
   let path = api.path in
@@ -249,72 +243,72 @@ let api_candidate (api : public_item) =
   let facade =
     if str_contains path "Fennec." || str_contains path "Fur." || str_contains path "Pulse." || str_contains path "Hunt." then 4 else 0
   in
-  { api; short; suffix; short_ok; facade }
+  (* code words: an API whose name is a prose stop word ([Paw.use], [Fur.Router.make]) keeps it *)
+  { api; short; suffix; short_ok; facade; short_words = Normalize.code_words short }
 
-let build_mention_index apis =
-  let index = Hashtbl.create 2048 in
-  let key words = String.concat "\000" words in
+(* the longest name looked for, in words *)
+let longest_mention = 5
+
+let build_mention_index apis : mention_index =
+  let node size = { here = []; next = Normalize.Table.create size } in
+  let index = node 2048 in
   let add words score candidate =
-    let token = key words in
-    if token <> "" then
-      let current = Option.value (Hashtbl.find_opt index token) ~default:[] in
-      Hashtbl.replace index token ((candidate, score) :: current)
+    let step at w = match Normalize.Table.find_opt at.next w with Some n -> n | None -> let n = node 1 in Normalize.Table.replace at.next w n; n in
+    if words <> [] then (let n = List.fold_left step index words in n.here <- (candidate, score) :: n.here)
   in
   List.iter
     (fun (api : public_item) ->
       let candidate = api_candidate api in
       let depth = List.length (String.split_on_char '.' api.path) in
-      (* code words: an API whose name is a prose stop word ([Paw.use], [Fur.Router.make]) keeps it *)
-      let short_words = Normalize.code_words candidate.short in
       let suffix_words = Normalize.code_words candidate.suffix in
       if candidate.short_ok || (api.kind = Module && String.length candidate.short >= 3) then
-        add short_words (30 + candidate.facade - (depth * 2)) candidate;
+        add candidate.short_words (30 + candidate.facade - (depth * 2)) candidate;
       if suffix_words <> [] then
         add suffix_words (80 + String.length candidate.suffix + candidate.facade) candidate;
       let path_words = Normalize.code_words api.path in
       let path_len = List.length path_words in
-      if path_len > 1 && path_len <= 5 then
+      if path_len > 1 && path_len <= longest_mention then
         add path_words (120 + String.length api.path + candidate.facade) candidate)
     apis;
   index
 
-let ngram_keys ?(max_n = 5) words =
-  let arr = Array.of_list words in
-  let len = Array.length arr in
-  let keys = ref [] in
-  for i = 0 to len - 1 do
-    let parts = ref [] in
-    for j = i to min (len - 1) (i + max_n - 1) do
-      parts := arr.(j) :: !parts;
-      keys := (List.rev !parts |> String.concat "\000") :: !keys
-    done
-  done;
-  !keys
-
 (* [?scope]: the package whose own source this is. There a BARE name ([cookie], unqualified) is that
    package's own — a use of another package's [cookie] would be qualified — so a bare-name hit resolves
    only within it. App code opens modules ([signal] is [Fur.signal]): it passes no scope. *)
-let first_api_mentions ?scope (index : mention_index) text =
-  let best = Hashtbl.create 16 in
-  Normalize.code_words text
-  |> ngram_keys
-  |> List.iter (fun key ->
-         Option.value (Hashtbl.find_opt index key) ~default:[]
-         |> List.filter (fun (candidate, _) ->
-                match scope with
-                | Some package when candidate.api.package <> package ->
-                  key <> String.concat "\000" (Normalize.code_words candidate.short)
-                | _ -> true)
-         |> List.iter (fun (candidate, score) ->
-                match Hashtbl.find_opt best candidate.api.id with
-                | Some old when old >= score -> ()
-                | _ -> Hashtbl.replace best candidate.api.id score));
-  Hashtbl.fold (fun id score acc -> (id, score) :: acc) best []
-  |> List.sort (fun (_, a) (_, b) -> compare b a)
+let first_api_mentions ?scope (index : mention_index) words =
+  let best = Normalize.Table.create 16 in
+  (* a candidate found by the last [n] words read, newest first *)
+  let foreign_bare c read = match scope with
+    | Some package when c.api.package <> package -> List.equal String.equal (List.rev read) c.short_words
+    | _ -> false
+  in
+  let found = ref [] in
+  let rec walk at read n = function
+    | w :: rest when n < longest_mention -> (
+      match Normalize.Table.find_opt at.next w with
+      | None -> ()
+      | Some at ->
+        let read = w :: read in
+        if at.here <> [] then found := (read, at.here) :: !found;
+        walk at read (n + 1) rest)
+    | _ -> ()
+  in
+  let rec from = function [] -> () | _ :: rest as words -> walk index [] 0 words; from rest in
+  from words;
+  List.iter
+    (fun (read, here) ->
+      List.iter
+        (fun (candidate, score) ->
+          if not (foreign_bare candidate read) then
+            match Normalize.Table.find_opt best candidate.api.id with
+            | Some old when old >= score -> ()
+            | _ -> Normalize.Table.replace best candidate.api.id score)
+        here)
+    !found;
+  Normalize.Table.fold (fun id score acc -> (id, score) :: acc) best []
+  |> List.sort (fun (_, a) (_, b) -> Int.compare b a)
   |> List.map fst
-  |> fun xs ->
-  let rec take n = function [] -> [] | _ when n = 0 -> [] | x :: xs -> x :: take (n - 1) xs in
-  take 12 xs
+  |> List.filteri (fun i _ -> i < 12)
 
 let evidence_id kind rel label text =
   let safe =
@@ -328,49 +322,42 @@ let label_near line_text =
   let s = String.trim line_text in
   if s = "" then Filename.basename s else if String.length s > 80 then String.sub s 0 80 else s
 
-let label_from_window mention_index fallback window =
-  let score line =
-    let mentions = first_api_mentions mention_index line |> List.length in
-    let marker =
-      if str_contains line "let%http" then 5000
-      else if str_contains line "send_chunked" then 5000
-      else if str_contains line "~multipart" || str_contains line "multipart upload" then 5000
-      else if str_contains line "pipe_matched" || str_contains line "Basic_auth" || str_contains line "basic_auth" then 5000
-      else if str_contains line "LOCAL state" || str_contains line "Fur.signal" || str_contains line "signal" then 4500
-      else if str_contains line "mutable files" || str_contains line "Multipart.part" || str_contains line "multipart uploads" then 4500
-      else
-      if
-        str_contains line "let%test"
-        || str_contains line "let%http"
-        || str_contains line "let%browser"
-        || str_contains line "let%system"
-        || str_contains line "check "
-        || str_contains line "S.check"
-        || str_contains line "Router.page"
-        || str_contains line "pipe_matched"
-        || str_contains line "~multipart"
-      then 8
-      else 0
-    in
-    (mentions * 10) + marker
+(* how well a line says what its window is about *)
+let label_score mention_index line words =
+  let mentions = List.length (first_api_mentions mention_index words) in
+  let marker =
+    if str_contains line "let%http" then 5000
+    else if str_contains line "send_chunked" then 5000
+    else if str_contains line "~multipart" || str_contains line "multipart upload" then 5000
+    else if str_contains line "pipe_matched" || str_contains line "Basic_auth" || str_contains line "basic_auth" then 5000
+    else if str_contains line "LOCAL state" || str_contains line "Fur.signal" || str_contains line "signal" then 4500
+    else if str_contains line "mutable files" || str_contains line "Multipart.part" || str_contains line "multipart uploads" then 4500
+    else
+    if
+      str_contains line "let%test"
+      || str_contains line "let%http"
+      || str_contains line "let%browser"
+      || str_contains line "let%system"
+      || str_contains line "check "
+      || str_contains line "S.check"
+      || str_contains line "Router.page"
+      || str_contains line "pipe_matched"
+      || str_contains line "~multipart"
+    then 8
+    else 0
   in
-  window |> String.split_on_char '\n'
-  |> List.map (fun line -> (line, score line))
-  |> List.filter (fun (line, s) -> s > 0 && String.trim line <> "")
-  |> List.sort (fun (_, a) (_, b) -> compare b a)
-  |> function
-  | (line, _) :: _ -> label_near line
-  | [] -> label_near fallback
+  (mentions * 10) + marker
 
-let window_text lines idx =
-  let len = Array.length lines in
+(* the best of the window's lines, the first among equals *)
+let label_from_window fallback window =
+  match List.filter (fun (line, score) -> score > 0 && String.trim line <> "") window with
+  | [] -> label_near fallback
+  | first :: rest -> label_near (fst (List.fold_left (fun (l, top) (line, score) -> if score > top then (line, score) else (l, top)) first rest))
+
+(* the lines around line [idx]: the one above and the four below *)
+let window lines idx =
   let lo = max 0 (idx - 1) in
-  let hi = min (len - 1) (idx + 4) in
-  let acc = ref [] in
-  for i = lo to hi do
-    acc := Array.get lines i :: !acc
-  done;
-  !acc |> List.rev |> String.concat "\n"
+  Array.to_list (Array.sub lines lo (min (Array.length lines - 1) (idx + 4) - lo + 1))
 
 (* the syntax items' usage tokens ("[@cron", "[%q", "let%test"): a line using one is evidence for it.
    A token counts only when the name ends there — "[%q" is not "[%query". *)
@@ -380,7 +367,7 @@ let syntax_mentions tokens line =
       let n = String.length token and m = String.length line in
       let rec find i =
         if i + n > m then false
-        else if String.sub line i n = token && (i + n = m || not (match line.[i + n] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false)) then true
+        else if Normalize.sub_at line i token && (i + n = m || not (match line.[i + n] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' -> true | _ -> false)) then true
         else find (i + 1)
       in
       if find 0 then Some id else None)
@@ -452,15 +439,17 @@ let evidence_of_file ?(syntax = []) ~root mention_index file =
     let lines = String.split_on_char '\n' text |> Array.of_list in
     let inline_test = inline_test_lines lines in
     let code = if syntax = [] then lines else code_lines lines in
+    (* every line is in six windows: what depends on it alone is worked out once *)
+    let words = Array.map Normalize.code_words lines in
+    let scored = Array.map2 (fun line words -> (line, lazy (label_score mention_index line words))) lines words in
     let rec loop line_no acc = function
       | idx when idx >= Array.length lines -> List.rev acc
       | idx ->
         let line = Array.get lines idx in
-        let window = window_text lines idx in
         let kind = if test_file || inline_test.(idx) then Test else Example in
         let syntax_hit = syntax_mentions syntax (Array.get code idx) in
         let scope = if starts_with rel_path "examples/" then None else Some package in
-        let apis_hit = syntax_hit @ first_api_mentions ?scope mention_index window in
+        let apis_hit = syntax_hit @ first_api_mentions ?scope mention_index (List.concat (window words idx)) in
         let interesting =
           apis_hit <> []
           || str_contains line "let%test"
@@ -473,13 +462,13 @@ let evidence_of_file ?(syntax = []) ~root mention_index file =
         let acc =
           if interesting && not (str_contains line "GENERATED") then
             (* a syntax use is labelled by the line that uses it *)
-            let label = if syntax_hit <> [] then label_near line else label_from_window mention_index line window in
+            let label = if syntax_hit <> [] then label_near line else label_from_window line (List.map (fun (line, score) -> (line, Lazy.force score)) (window scored idx)) in
             {
               id = evidence_id (evidence_kind_to_string kind) rel_path label line;
               kind;
               package;
               label;
-              text = window;
+              text = String.concat "\n" (window lines idx);
               apis = apis_hit;
               source = Source_ref.make ~path:rel_path ~line:line_no ();
             }
@@ -581,50 +570,50 @@ let api_text (i : public_item) =
     ]
 
 let api_index public_items =
-  let postings = Hashtbl.create 2048 in
+  let postings = Normalize.Table.create 2048 in
   List.iteri
     (fun idx item ->
       Normalize.query (api_text item)
       |> List.iter (fun term ->
-             let current = Option.value (Hashtbl.find_opt postings term) ~default:[] in
-             Hashtbl.replace postings term (idx :: current)))
+             let current = Option.value (Normalize.Table.find_opt postings term) ~default:[] in
+             Normalize.Table.replace postings term (idx :: current)))
     public_items;
-  Hashtbl.fold
+  Normalize.Table.fold
     (fun term refs acc -> { term; refs = List.rev refs |> Array.of_list } :: acc)
     postings []
-  |> List.sort (fun a b -> compare a.term b.term)
+  |> List.sort (fun a b -> String.compare a.term b.term)
 
 let evidence_text (e : evidence) =
   String.concat " "
     [ e.label; e.text; e.package; evidence_kind_to_string e.kind; e.source.path; String.concat " " e.apis ]
 
 let evidence_index evidence =
-  let postings = Hashtbl.create 2048 in
+  let postings = Normalize.Table.create 2048 in
   List.iteri
     (fun idx ev ->
       Normalize.query (evidence_text ev)
       |> List.iter (fun term ->
-             let current = Option.value (Hashtbl.find_opt postings term) ~default:[] in
-             Hashtbl.replace postings term (idx :: current)))
+             let current = Option.value (Normalize.Table.find_opt postings term) ~default:[] in
+             Normalize.Table.replace postings term (idx :: current)))
     evidence;
-  Hashtbl.fold
+  Normalize.Table.fold
     (fun term refs acc -> { term; refs = List.rev refs |> Array.of_list } :: acc)
     postings []
-  |> List.sort (fun a b -> compare a.term b.term)
+  |> List.sort (fun a b -> String.compare a.term b.term)
 
 let api_evidence_index evidence =
-  let postings = Hashtbl.create 2048 in
+  let postings = Normalize.Table.create 2048 in
   List.iteri
     (fun idx ev ->
       ev.apis
       |> List.iter (fun api ->
-             let current = Option.value (Hashtbl.find_opt postings api) ~default:[] in
-             Hashtbl.replace postings api (idx :: current)))
+             let current = Option.value (Normalize.Table.find_opt postings api) ~default:[] in
+             Normalize.Table.replace postings api (idx :: current)))
     evidence;
-  Hashtbl.fold
+  Normalize.Table.fold
     (fun term refs acc -> { term; refs = List.rev refs |> Array.of_list } :: acc)
     postings []
-  |> List.sort (fun a b -> compare a.term b.term)
+  |> List.sort (fun a b -> String.compare a.term b.term)
 
 let item_preference (i : public_item) =
   let kind =
@@ -692,15 +681,15 @@ let parent_paths path =
     go [] "" parts
 
 let parent_module_items items =
-  let existing = Hashtbl.create (List.length items) in
-  List.iter (fun (i : public_item) -> Hashtbl.replace existing i.path ()) items;
-  let parents = Hashtbl.create 128 in
+  let existing = Normalize.Table.create (List.length items) in
+  List.iter (fun (i : public_item) -> Normalize.Table.replace existing i.path ()) items;
+  let parents = Normalize.Table.create 128 in
   List.iter
     (fun (child : public_item) ->
       parent_paths child.path
       |> List.iter (fun path ->
-             if not (Hashtbl.mem existing path || Hashtbl.mem parents path) then
-               Hashtbl.replace parents path
+             if not (Normalize.Table.mem existing path || Normalize.Table.mem parents path) then
+               Normalize.Table.replace parents path
                  {
                    id = "api:" ^ path;
                    package = child.package;
@@ -712,7 +701,7 @@ let parent_module_items items =
                    source = child.source;
                  }))
     items;
-  Hashtbl.fold (fun _ item acc -> item :: acc) parents []
+  Normalize.Table.fold (fun _ item acc -> item :: acc) parents []
 
 (* a ppx accepts syntax its source does not document — discover would not know it exists *)
 exception Undocumented_syntax of string list
@@ -730,8 +719,8 @@ exception Undocumented_syntax of string list
    the target's doc (keeping its own only when the target has none). The target is named relative to the
    alias's module, so it is looked up from the innermost enclosing module outward. *)
 let resolve_value_aliases (items : public_item list) =
-  let by_path = Hashtbl.create 4096 in
-  List.iter (fun (i : public_item) -> Hashtbl.replace by_path i.path i) items;
+  let by_path = Normalize.Table.create 4096 in
+  List.iter (fun (i : public_item) -> Normalize.Table.replace by_path i.path i) items;
   List.map
     (fun (i : public_item) ->
       match Doc_extract.alias_target i with
@@ -741,7 +730,7 @@ let resolve_value_aliases (items : public_item list) =
         let enclosing = match List.rev (String.split_on_char '.' i.path) with _ :: m -> List.rev m | [] -> [] in
         let resolved =
           List.find_map
-            (fun scope -> Hashtbl.find_opt by_path (String.concat "." (scope @ [ target ])))
+            (fun scope -> Normalize.Table.find_opt by_path (String.concat "." (scope @ [ target ])))
             (scopes enclosing)
         in
         (match resolved with
@@ -928,4 +917,5 @@ let ocaml_string_literal s = Printf.sprintf "%S" s
    the shipped binary is one self-contained file. The loader inflates once at startup (~60 ms, measured).
    A dev build links a loader that reads the same blob from disk instead ({!Snapshot_codec.load_installed}). *)
 let emit_embedded blob =
+  let blob = Snapshot_codec.(compress ~tight:true (decompress blob)) in
   Printf.printf "let snapshot () = Fennec_discover_core.Snapshot_codec.unpack %s\n" (ocaml_string_literal blob)

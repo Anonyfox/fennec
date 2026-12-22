@@ -39,8 +39,9 @@ let run (t : 'a Zlib.t) (input : string) : string =
   in
   loop ()
 
-(* deflate (best ratio — this runs at BUILD time, so the extra effort is free) *)
-let compress (s : string) : string = run (Zlib.create_deflate ~level:9 ()) s
+(* deflate: quickly for the index a dev build reads from disk, which every framework edit writes anew, and
+   as small as it gets ([tight]) for the one a release carries *)
+let compress ?(tight = false) (s : string) : string = run (Zlib.create_deflate ~level:(if tight then 9 else 1) ()) s
 
 (* inflate (runs once at `fennec discover` startup) *)
 let decompress (s : string) : string = run (Zlib.create_inflate ()) s

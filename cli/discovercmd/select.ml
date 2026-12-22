@@ -11,12 +11,12 @@ let take n xs =
   go n [] xs
 
 let uniq_items_by_id xs =
-  let seen = Hashtbl.create 32 in
+  let seen = Normalize.Table.create 32 in
   List.filter
     (fun (i : public_item) ->
-      if Hashtbl.mem seen i.id then false
+      if Normalize.Table.mem seen i.id then false
       else (
-        Hashtbl.add seen i.id ();
+        Normalize.Table.add seen i.id ();
         true))
     xs
 
@@ -84,31 +84,31 @@ let identity (i : public_item) = if is_surface_item i.kind then i.path ^ " " ^ p
 (* a VARIANT of another syntax is named by what it adds: [let%test_unit] is [let%test] returning unit,
    so "write a unit test" names [let%test] — [test] belongs to the base, [unit] to the variant. The
    bases are read off the item set once per snapshot: a syntax whose name extends another's by [_x]. *)
-let syntax_bases : (public_item list * (string, string) Hashtbl.t) option ref = ref None
+let syntax_bases : (public_item list * string Normalize.Table.t) option ref = ref None
 
 let bases_of public_items =
   match !syntax_bases with
   | Some (items, t) when items == public_items -> t
   | _ ->
     let syntax = List.filter (fun (i : public_item) -> i.kind = Syntax) public_items in
-    let t = Hashtbl.create 16 in
+    let t = Normalize.Table.create 16 in
     List.iter
       (fun (v : public_item) ->
         List.iter
           (fun (b : public_item) ->
             let base = if String.length b.path > 0 && b.path.[String.length b.path - 1] = ']' then String.sub b.path 0 (String.length b.path - 1) else b.path in
-            if b.id <> v.id && starts_with v.path (base ^ "_") then Hashtbl.replace t v.id b.path)
+            if b.id <> v.id && starts_with v.path (base ^ "_") then Normalize.Table.replace t v.id b.path)
           syntax)
       syntax;
     syntax_bases := Some (public_items, t);
     t
 
-let is_variant (i : public_item) = match !syntax_bases with Some (_, t) -> Hashtbl.mem t i.id | None -> false
+let is_variant (i : public_item) = match !syntax_bases with Some (_, t) -> Normalize.Table.mem t i.id | None -> false
 
 let named_words (i : public_item) =
   let words = List.filter (fun w -> w <> "let") (Normalize.words i.path) in
   let words =
-    match Option.bind !syntax_bases (fun (_, t) -> Hashtbl.find_opt t i.id) with
+    match Option.bind !syntax_bases (fun (_, t) -> Normalize.Table.find_opt t i.id) with
     | Some base -> List.filter (fun w -> not (Normalize.mem w (Normalize.words base))) words
     | None -> words
   in
@@ -188,14 +188,14 @@ let internal_doc_penalty (i : public_item) =
    otherwise it is for proving a feature, not building one, so it should not crowd the recommendation. *)
 let test_intent = Retrieve.test_intent
 
-let score_item ?(surface_rank = Hashtbl.create 1) ?(bridged = false) terms seed_ids api_rank (i : public_item) =
+let score_item ?(surface_rank = Normalize.Table.create 1) ?(bridged = false) terms seed_ids api_rank (i : public_item) =
   (* retrieval ranks what code windows USE; a command is never used in code, so a surface item — command
      or syntax — also earns rank from its own channel (all task terms in its text, its examples on topic),
      its place there worth what a place in retrieval is: the better of the two counts *)
   let rank_bonus =
     let of_rank r = max 0.0 (24.0 -. (float_of_int r *. 0.6)) in
-    let retrieved = match Hashtbl.find_opt api_rank i.id with Some r when i.kind <> Command -> of_rank r | _ -> 0.0 in
-    let channel = match Hashtbl.find_opt surface_rank i.id with Some r -> of_rank (r * 10) | None -> 0.0 in
+    let retrieved = match Normalize.Table.find_opt api_rank i.id with Some r when i.kind <> Command -> of_rank r | _ -> 0.0 in
+    let channel = match Normalize.Table.find_opt surface_rank i.id with Some r -> of_rank (r * 10) | None -> 0.0 in
     max retrieved channel
   in
   (* an API that a query-matching EXAMPLE actually uses is strong evidence it's the right one — this is
@@ -238,16 +238,16 @@ let score_item ?(surface_rank = Hashtbl.create 1) ?(bridged = false) terms seed_
 let family_cap _terms _fam = 2
 
 let select_diverse terms limit scored =
-  let counts = Hashtbl.create 16 in
+  let counts = Normalize.Table.create 16 in
   let rec go acc = function
     | [] -> List.rev acc
     | _ when List.length acc >= limit -> List.rev acc
     | (item, _) :: rest ->
       let fam = family item.path in
-      let count = Option.value (Hashtbl.find_opt counts fam) ~default:0 in
+      let count = Option.value (Normalize.Table.find_opt counts fam) ~default:0 in
       if count >= family_cap terms fam then go acc rest
       else (
-        Hashtbl.replace counts fam (count + 1);
+        Normalize.Table.replace counts fam (count + 1);
         go (item :: acc) rest)
   in
   go [] scored
@@ -255,10 +255,10 @@ let select_diverse terms limit scored =
 let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms ~more ~api_results ~evidence_seed_items ~public_items () =
   ignore public_items;
   ignore (bases_of public_items);
-  let api_rank = Hashtbl.create 64 in
-  List.iteri (fun rank r -> Hashtbl.replace api_rank r.Retrieve.item.id rank) api_results;
-  let surface_rank = Hashtbl.create 8 in
-  List.iteri (fun rank (i : public_item) -> Hashtbl.replace surface_rank i.id rank) surface;
+  let api_rank = Normalize.Table.create 64 in
+  List.iteri (fun rank r -> Normalize.Table.replace api_rank r.Retrieve.item.id rank) api_results;
+  let surface_rank = Normalize.Table.create 8 in
+  List.iteri (fun rank (i : public_item) -> Normalize.Table.replace surface_rank i.id rank) surface;
   let seed_ids = List.map (fun (i : public_item) -> i.id) evidence_seed_items in
   (* candidates are the retrieved APIs (lexical match over the whole index) plus the APIs that
      source-backed evidence points at — re-ranked for PRESENTATION by [score_item]. No hand-seeded
@@ -399,7 +399,7 @@ let split_compare_task task =
     (words_of left, words_of right)
 
 let best_for_terms terms items =
-  let fake_rank = Hashtbl.create 16 in
+  let fake_rank = Normalize.Table.create 16 in
   items
   |> List.map (fun i -> (i, score_item terms [] fake_rank i))
   |> List.sort (fun (_, a) (_, b) -> compare b a)

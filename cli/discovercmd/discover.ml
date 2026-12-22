@@ -75,15 +75,15 @@ let%test "bare discover (no task) teaches the tool, not a browse card" =
   && Hunt_unit.contains u "--why"
   && not (Hunt_unit.contains u "Public surface")
 
-(* the golden task set is the ranker's regression oracle — it gates every commit, not only
-   `fennec test docs --discover` *)
-let%test "the golden tasks land in their area with their receipts [budget 10000ms: two cards for each of 22 tasks, first-touch tokenization of the index]" =
-  match Fennec_discover_core.Golden.check (snapshot ()) with
-  | [] -> true
-  | failures -> List.iter prerr_endline failures; false
+(* The golden tasks and the everyday phrasings are the ranker's regression oracle: they gate every commit,
+   not only [fennec test docs --discover]. In parts, so that several processes share them. *)
+let holds check = match check (snapshot ()) with [] -> true | failures -> List.iter prerr_endline failures; false
+let tasks part = holds (Fennec_discover_core.Golden.check ~part)
+let answers part = holds (Fennec_discover_core.Golden.check_answers ~part)
 
-(* the answer suite: everyday phrasings, each judged by the card's headline *)
-let%test "everyday tasks headline their answer [budget 90000ms: one card for each of 177 tasks]" =
-  match Fennec_discover_core.Golden.check_answers (snapshot ()) with
-  | [] -> true
-  | failures -> List.iter prerr_endline failures; false
+let%test "golden tasks land in their area with their receipts, 1 of 2 [budget 10000ms: 22 cards from the whole index]" = tasks (0, 2)
+let%test "golden tasks land in their area with their receipts, 2 of 2 [budget 10000ms: 22 cards from the whole index]" = tasks (1, 2)
+let%test "everyday tasks headline their answer, 1 of 4 [budget 10000ms: 45 cards from the whole index]" = answers (0, 4)
+let%test "everyday tasks headline their answer, 2 of 4 [budget 10000ms: 44 cards from the whole index]" = answers (1, 4)
+let%test "everyday tasks headline their answer, 3 of 4 [budget 10000ms: 44 cards from the whole index]" = answers (2, 4)
+let%test "everyday tasks headline their answer, 4 of 4 [budget 10000ms: 44 cards from the whole index]" = answers (3, 4)

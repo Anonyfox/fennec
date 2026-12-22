@@ -15,11 +15,23 @@ type evidence_result = {
   ev : evidence;
   score : float;
   coverage : float;
+  at : int;  (** its position in the snapshot's evidence *)
 }
+
+(** The words of one evidence item: all of them, those a card shows (label, text, file), the label's, the
+    file's. *)
+type window_words = { all : Normalize.Bag.t; shown : Normalize.Bag.t; headline : Normalize.Bag.t; file : Normalize.Bag.t }
+
+(** The words of the evidence at a position ({!evidence_result.at}), worked out once per snapshot. *)
+val window_words : snapshot -> int -> window_words
 
 val apis : snapshot -> string list -> api_result list
 (** Rank public APIs using fielded lexical search, character n-gram similarity,
     and source-evidence graph propagation. *)
+
+(** [link_ranks snapshot ids] tells, for the evidence at a position, the first of [ids] whose API it uses,
+    as its place in the list. *)
+val link_ranks : snapshot -> string list -> int -> int option
 
 val find_api : snapshot -> string -> public_item option
 (** Resolve a discover API id or public path through the snapshot's runtime id table. *)

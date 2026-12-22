@@ -10,24 +10,32 @@ type evidence_result = {
   ev : evidence;
   score : float;
   coverage : float;
+  at : int;
 }
 
 type doc = { words : Normalize.Bag.t }  (* a search document's normalized words *)
+
+type window_words = { all : Normalize.Bag.t; shown : Normalize.Bag.t; headline : Normalize.Bag.t; file : Normalize.Bag.t }
+
+module Table = Normalize.Table
+module Ints = Hashtbl.Make (Int)
 
 type runtime = {
   snapshot : snapshot;
   public_items : public_item array;
   evidence : evidence array;
-  api_by_term : (string, int array) Hashtbl.t;
-  evidence_by_term : (string, int array) Hashtbl.t;
-  evidence_by_api : (string, int array) Hashtbl.t;
-  item_by_id : (string, public_item) Hashtbl.t;
+  windows : window_words option array;  (* the words of [evidence], by position, once asked for *)
+  api_by_term : int array Table.t;
+  evidence_by_term : int array Table.t;
+  evidence_by_api : int array Table.t;
+  item_by_id : public_item Table.t;
   advisory : (public_item * public_item * string) list;
-  owner_items : (string, public_item array) Hashtbl.t;
+  owner_items : public_item array Table.t;
   (* source-file basename (sans ext) → families of the public items DEFINED in that file. Lets an
      evidence file (paw/middleware/session.ml) be attributed to the module it implements (Paw.Session)
      with no hand-maintained file→API table — it's read straight off where each `.mli` lives. *)
-  source_owners : (string, string list) Hashtbl.t;
+  source_owners : string list Table.t;
+  doc_words : string list array Lazy.t;  (* each public item's own doc, word by word *)
 }
 
 let contains_sub = Normalize.icontains
@@ -41,21 +49,21 @@ let take n xs =
   go n [] xs
 
 let uniq_by key xs =
-  let seen = Hashtbl.create 32 in
+  let seen = Table.create 32 in
   List.filter
     (fun x ->
       let k = key x in
-      if Hashtbl.mem seen k then false
+      if Table.mem seen k then false
       else (
-        Hashtbl.add seen k ();
+        Table.add seen k ();
         true))
     xs
 
 let words text = Normalize.words text
 
 let table_of_postings postings =
-  let table = Hashtbl.create (max 16 (List.length postings * 2)) in
-  List.iter (fun p -> Hashtbl.replace table p.term p.refs) postings;
+  let table = Table.create (max 16 (List.length postings * 2)) in
+  List.iter (fun p -> Table.replace table p.term p.refs) postings;
   table
 
 (* sentences of a doc: a '.' ends one only before whitespace or the end (so [{!Paw.set_cookie}] and
@@ -129,7 +137,6 @@ let own_doc (i : public_item) =
 (* the words of an item's / evidence's search text, tokenized once per process and found again by id —
    re-tokenizing them on every query was most of discover's time *)
 let item_words_memo : Normalize.Bag.t Normalize.Cache.t = Normalize.Cache.create 4096
-let evidence_words_memo : Normalize.Bag.t Normalize.Cache.t = Normalize.Cache.create 8192
 
 let memo = Normalize.memo
 
@@ -194,7 +201,7 @@ let family_of path =
 let resolve_ref by_leaf ~(source : public_item) target =
   let source_root = root_of_path source.path in
   let qualified = contains_sub ~needle:"." target in
-  Option.value (Hashtbl.find_opt by_leaf (leaf_of target)) ~default:[]
+  Option.value (Table.find_opt by_leaf (leaf_of target)) ~default:[]
   |> List.filter (fun (i : public_item) -> suffix_match ~suffix:target i.path)
   |> List.sort (fun (a : public_item) (b : public_item) ->
          let score i =
@@ -210,9 +217,9 @@ let resolve_ref by_leaf ~(source : public_item) target =
   | [] -> None
 
 let advisory_edges public_items =
-  let by_leaf = Hashtbl.create 4096 in
+  let by_leaf = Table.create 4096 in
   (* built back to front so each bucket keeps index order — ties in the stable sort below resolve as before *)
-  List.iter (fun (i : public_item) -> let l = leaf_of i.path in Hashtbl.replace by_leaf l (i :: Option.value (Hashtbl.find_opt by_leaf l) ~default:[])) (List.rev public_items);
+  List.iter (fun (i : public_item) -> let l = leaf_of i.path in Table.replace by_leaf l (i :: Option.value (Table.find_opt by_leaf l) ~default:[])) (List.rev public_items);
   public_items
   |> List.concat_map (fun (source : public_item) ->
          match source.doc with
@@ -233,44 +240,46 @@ let runtime snapshot =
   | _ ->
     let public_items = Array.of_list snapshot.public_items in
     let evidence = Array.of_list snapshot.evidence in
-    let item_by_id = Hashtbl.create (Array.length public_items * 2) in
+    let item_by_id = Table.create (Array.length public_items * 2) in
     Array.iter
       (fun (item : public_item) ->
-        Hashtbl.replace item_by_id item.id item;
-        Hashtbl.replace item_by_id item.path item)
+        Table.replace item_by_id item.id item;
+        Table.replace item_by_id item.path item)
       public_items;
-    let source_owners = Hashtbl.create (Array.length public_items) in
+    let source_owners = Table.create (Array.length public_items) in
     Array.iter
       (fun (item : public_item) ->
         let base = Filename.remove_extension (Filename.basename item.source.path) in
         let fam = family_of item.path in
         if base <> "" && fam <> "" then
-          let cur = Option.value (Hashtbl.find_opt source_owners base) ~default:[] in
-          if not (List.mem fam cur) then Hashtbl.replace source_owners base (fam :: cur))
+          let cur = Option.value (Table.find_opt source_owners base) ~default:[] in
+          if not (List.mem fam cur) then Table.replace source_owners base (fam :: cur))
       public_items;
     let rt =
       {
         snapshot;
         public_items;
         evidence;
+        windows = Array.make (Array.length evidence) None;
         api_by_term = table_of_postings snapshot.api_index;
         evidence_by_term = table_of_postings snapshot.evidence_index;
         evidence_by_api = table_of_postings snapshot.api_evidence_index;
         item_by_id;
         advisory = advisory_edges snapshot.public_items;
-        owner_items = Hashtbl.create 32;
+        owner_items = Table.create 32;
+        doc_words = lazy (Array.map (fun i -> words (own_doc i)) public_items);
         source_owners;
       }
     in
     runtime_cache := Some rt;
     rt
 
-let find_item rt id = Hashtbl.find_opt rt.item_by_id id
+let find_item rt id = Table.find_opt rt.item_by_id id
 
 let find_api snapshot id = find_item (runtime snapshot) id
 
 let owner_items rt prefix =
-  match Hashtbl.find_opt rt.owner_items prefix with
+  match Table.find_opt rt.owner_items prefix with
   | Some items -> items
   | None ->
     let items =
@@ -279,13 +288,27 @@ let owner_items rt prefix =
       |> Seq.filter (fun (i : public_item) -> starts_with i.path prefix)
       |> Array.of_seq
     in
-    Hashtbl.replace rt.owner_items prefix items;
+    Table.replace rt.owner_items prefix items;
     items
 
-let evidence_doc (e : evidence) =
-  { words =
-      memo evidence_words_memo e.id (fun () ->
-          [ e.label; e.text; e.package; evidence_kind_to_string e.kind; e.source.path ] @ e.apis) }
+(* found by position: a card weighs thousands of windows, and looking each up by its long id cost more
+   than weighing it *)
+let words_at rt at =
+  match rt.windows.(at) with
+  | Some w -> w
+  | None ->
+    let e = rt.evidence.(at) in
+    let bag = Normalize.bag in
+    let w =
+      { all = bag ([ e.label; e.text; e.package; evidence_kind_to_string e.kind; e.source.path ] @ e.apis);
+        shown = bag [ e.label; e.text; e.source.path ];
+        headline = bag [ e.label ];
+        file = bag [ e.source.path ] }
+    in
+    rt.windows.(at) <- Some w;
+    w
+
+let window_words snapshot at = words_at (runtime snapshot) at
 
 let hits_in terms ws = List.fold_left (fun acc term -> if Normalize.mem term ws then acc + 1 else acc) 0 terms
 let share terms hits = match terms with [] -> 0.0 | _ -> float_of_int hits /. float_of_int (List.length terms)
@@ -310,7 +333,7 @@ let leaf_match terms path = List.mem (String.lowercase_ascii (leaf path)) terms
 let source_owner_prefixes rt (ev : evidence) =
   let route_owner = match ev.kind with Route -> [ "Fur.Router" ] | _ -> [] in
   let base = Filename.remove_extension (Filename.basename ev.source.path) in
-  let defined = Option.value (Hashtbl.find_opt rt.source_owners base) ~default:[] in
+  let defined = Option.value (Table.find_opt rt.source_owners base) ~default:[] in
   uniq_by Fun.id (route_owner @ defined)
 
 let inferred_source_apis rt terms (ev : evidence) =
@@ -320,15 +343,16 @@ let inferred_source_apis rt terms (ev : evidence) =
     prefixes
     |> List.concat_map (fun prefix -> Array.to_list (owner_items rt prefix))
     |> uniq_by (fun (i : public_item) -> i.id)
-    |> List.sort (fun (a : public_item) (b : public_item) ->
-           let score i =
+    |> List.map (fun (i : public_item) ->
+           let score =
              (token_hits terms (leaf i.path) * 4)
              + (token_hits terms i.path * 2)
-             + if List.mem i.path prefixes then 5 else 0
+             + if List.exists (String.equal i.path) prefixes then 5 else 0
              + match i.kind with Module -> 3 | Value -> 1 | Type -> 0 | Exception -> -1 | Module_type -> 0 | Command | Syntax -> 1
            in
-           compare (score b) (score a))
-    |> take 12
+           (i, score))
+    |> List.stable_sort (fun (_, a) (_, b) -> Int.compare b a)
+    |> take 12 |> List.map fst
 
 let field_score terms ~path ~doc ~signature ~kind =
   let path_words = words path in
@@ -345,16 +369,7 @@ let field_score terms ~path ~doc ~signature ~kind =
       +. if contains_sub ~needle:term path then 1.5 else 0.0)
     0.0 terms
 
-let doc_score terms doc =
-  let doc_words = doc.words in
-  let lexical =
-    List.fold_left
-      (fun acc term ->
-        acc
-        +. if Normalize.Bag.mem term doc_words then 1.5 else 0.0)
-      0.0 terms
-  in
-  lexical
+let doc_score terms doc = 1.5 *. float_of_int (Normalize.Bag.hits terms doc.words)
 
 (* an inline test is a test AND its library's worked example: it ranks as the example it also is — only
    a test FILE ranks as a test. (Which windows seed a testing task is decided by [kind] itself.) *)
@@ -391,7 +406,7 @@ let public_prior path =
 let is_facade = is_entry_point
 
 let posting_refs table term =
-  match Hashtbl.find_opt table term with
+  match Table.find_opt table term with
   | Some refs -> refs
   | None -> [||]
 
@@ -405,13 +420,13 @@ let indexed_refs table terms =
     |> List.sort (fun (_, a) (_, b) -> compare (Array.length a) (Array.length b))
   in
   let term_refs = if List.length term_refs <= 2 then term_refs else take 2 term_refs in
-  let seen = Hashtbl.create 64 in
+  let seen = Ints.create 64 in
   term_refs
   |> List.concat_map (fun (_, refs) -> Array.to_list refs)
   |> List.filter (fun idx ->
-         if Hashtbl.mem seen idx then false
+         if Ints.mem seen idx then false
          else (
-           Hashtbl.add seen idx ();
+           Ints.add seen idx ();
            true))
 
 (* items several of the task's words name, however common each word is alone: the two rarest words'
@@ -422,40 +437,38 @@ let multi_term_refs table terms =
   let need = max 2 ((List.length terms + 1) / 2) in
   if List.length terms < 2 then []
   else
-    let counts = Hashtbl.create 256 in
+    let counts : int Ints.t = Ints.create 256 in
     List.iter
-      (fun t -> Array.iter (fun idx -> Hashtbl.replace counts idx (1 + Option.value (Hashtbl.find_opt counts idx) ~default:0)) (posting_refs table t))
+      (fun t -> Array.iter (fun idx -> Ints.replace counts idx (1 + Option.value (Ints.find_opt counts idx) ~default:0)) (posting_refs table t))
       terms;
-    Hashtbl.fold (fun idx n acc -> if n >= need then idx :: acc else acc) counts [] |> List.sort compare
+    Ints.fold (fun idx n acc -> if n >= need then idx :: acc else acc) counts [] |> List.sort compare
 
 let indexed_public_items rt terms =
-  if Hashtbl.length rt.api_by_term = 0 then Array.to_list rt.public_items
+  if Table.length rt.api_by_term = 0 then Array.to_list rt.public_items
   else
     let rare = indexed_refs rt.api_by_term terms in
-    let seen = Hashtbl.create 64 in
-    List.iter (fun i -> Hashtbl.replace seen i ()) rare;
-    rare @ List.filter (fun i -> not (Hashtbl.mem seen i)) (multi_term_refs rt.api_by_term terms)
+    let seen = Ints.create 64 in
+    List.iter (fun i -> Ints.replace seen i ()) rare;
+    rare @ List.filter (fun i -> not (Ints.mem seen i)) (multi_term_refs rt.api_by_term terms)
     |> List.filter_map (fun idx ->
            if idx >= 0 && idx < Array.length rt.public_items then Some rt.public_items.(idx) else None)
 
+(* positions in [rt.evidence] *)
 let indexed_evidence rt terms =
-  if Hashtbl.length rt.evidence_by_term = 0 then Array.to_list rt.evidence
-  else
-    indexed_refs rt.evidence_by_term terms
-    |> List.filter_map (fun idx ->
-           if idx >= 0 && idx < Array.length rt.evidence then Some rt.evidence.(idx) else None)
+  if Table.length rt.evidence_by_term = 0 then List.init (Array.length rt.evidence) Fun.id
+  else indexed_refs rt.evidence_by_term terms |> List.filter (fun at -> at >= 0 && at < Array.length rt.evidence)
 
 let api_linked_evidence rt api_ids =
-  if Hashtbl.length rt.evidence_by_api = 0 then []
+  if Table.length rt.evidence_by_api = 0 then []
   else
-    let seen = Hashtbl.create 32 in
+    let seen = Ints.create 32 in
     api_ids
     |> List.concat_map (fun api_id -> Array.to_list (posting_refs rt.evidence_by_api api_id))
     |> List.filter_map (fun idx ->
-           if Hashtbl.mem seen idx then None
+           if Ints.mem seen idx then None
            else (
-             Hashtbl.add seen idx ();
-             if idx >= 0 && idx < Array.length rt.evidence then Some rt.evidence.(idx) else None))
+             Ints.add seen idx ();
+             if idx >= 0 && idx < Array.length rt.evidence then Some idx else None))
 
 (* [words] holds [phrase] as consecutive words *)
 let rec has_phrase phrase words =
@@ -470,9 +483,8 @@ let verbatim snapshot phrase =
   if List.length phrase < 2 then []
   else
     let rt = runtime snapshot in
-    Array.fold_right
-      (fun (i : public_item) acc -> if has_phrase phrase (words (own_doc i)) then i :: acc else acc)
-      rt.public_items []
+    let docs = Lazy.force rt.doc_words in
+    List.filteri (fun k _ -> has_phrase phrase docs.(k)) (Array.to_list rt.public_items)
 
 (* the task's most SPECIFIC word: the one the fewest APIs mention ("mount" in "run code when a component
    mounts", "html" in "send html"). A word no API mentions says nothing about which API to pick. *)
@@ -483,7 +495,28 @@ let rarest_term snapshot terms =
   |> List.sort (fun (_, a) (_, b) -> compare a b)
   |> function (t, _) :: _ when List.length terms >= 2 -> Some t | _ -> None
 
-let linked_evidence snapshot api_id = api_linked_evidence (runtime snapshot) [ api_id ]
+(* read off the index the other way round: from an API to its windows, not from each window to its APIs *)
+let link_ranks snapshot api_ids =
+  let rt = runtime snapshot in
+  let none = max_int in
+  let ranks = Array.make (Array.length rt.evidence) none in
+  let link rank at = if at >= 0 && at < Array.length ranks && rank < ranks.(at) then ranks.(at) <- rank in
+  if Table.length rt.evidence_by_api = 0 then
+    Array.iteri (fun at (e : evidence) -> List.iteri (fun rank id -> if List.exists (String.equal id) e.apis then link rank at) api_ids) rt.evidence
+  else List.iteri (fun rank id -> Array.iter (link rank) (posting_refs rt.evidence_by_api id)) api_ids;
+  fun at -> if ranks.(at) = none then None else Some ranks.(at)
+
+let linked_evidence snapshot api_id =
+  let rt = runtime snapshot in
+  List.map (Array.get rt.evidence) (api_linked_evidence rt [ api_id ])
+
+(* how much one window says about the task *)
+let weigh rt terms at =
+  let ev = rt.evidence.(at) and w = words_at rt at in
+  let cov = coverage terms w.all and source_cov = coverage terms w.file in
+  let lexical = 1.5 *. float_of_int (Normalize.Bag.hits terms w.all) in
+  let score = (lexical +. source_kind_boost (ranked_kind ev) +. evidence_kind_match terms (ranked_kind ev) +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
+  (({ ev; at; score; coverage = cov } : evidence_result), source_cov)
 
 let evidence_channel_uncached (snapshot : snapshot) terms : evidence_result list =
   let rt = runtime snapshot in
@@ -491,16 +524,9 @@ let evidence_channel_uncached (snapshot : snapshot) terms : evidence_result list
     List.length terms <= 2 || cov >= 0.40 || source_cov >= 0.20
   in
   indexed_evidence rt terms
-  |> List.map (fun ev ->
-         let d = evidence_doc ev in
-         let cov = coverage terms d.words in
-         let source_cov = path_coverage terms ev.source.path in
-         let score = (doc_score terms d +. source_kind_boost (ranked_kind ev) +. evidence_kind_match terms (ranked_kind ev) +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
-         ({ ev; score; coverage = cov } : evidence_result))
-  |> List.filter (fun (r : evidence_result) ->
-         let source_cov = path_coverage terms r.ev.source.path in
-         enough_coverage r.coverage source_cov)
-  |> List.filter (fun (r : evidence_result) -> r.score > 0.6)
+  |> List.filter_map (fun at ->
+         let r, source_cov = weigh rt terms at in
+         if enough_coverage r.coverage source_cov && r.score > 0.6 then Some r else None)
   |> List.sort (fun (a : evidence_result) (b : evidence_result) -> compare b.score a.score)
 
 (* one entry: the last (snapshot, terms) — a card asks for the same channel several times *)
@@ -569,11 +595,11 @@ let apis snapshot terms =
   let evidence_owners =
     evs |> take 20 |> List.concat_map (fun (r : evidence_result) -> source_owner_prefixes rt r.ev) |> uniq_by Fun.id
   in
-  let by_api = Hashtbl.create 128 in
-  let advisory_penalty = Hashtbl.create 32 in
+  let by_api = Table.create 128 in
+  let advisory_penalty = Table.create 32 in
   List.iteri
     (fun rank (r : api_result) ->
-      Hashtbl.replace by_api r.item.id
+      Table.replace by_api r.item.id
         (r.item, r.score +. (80.0 *. rrf (rank + 1)), r.coverage))
     direct;
   List.iter
@@ -581,17 +607,17 @@ let apis snapshot terms =
       let sentence_cov = text_coverage terms sentence in
       if advises terms source target sentence then (
         let old_score, old_cov =
-          match Hashtbl.find_opt by_api target.id with
+          match Table.find_opt by_api target.id with
           | Some (_, s, c) -> (s, c)
           | None -> (0.0, 0.0)
         in
         let target_hits = token_hits terms target.path in
         let leaf_boost = if leaf_match terms target.path then 10.0 else 0.0 in
         let boost = (sentence_cov *. 180.0) +. float_of_int (target_hits * 16) +. (leaf_boost *. 2.0) in
-        Hashtbl.replace by_api target.id (target, old_score +. boost, max old_cov sentence_cov);
+        Table.replace by_api target.id (target, old_score +. boost, max old_cov sentence_cov);
         if redirects_task terms source target sentence then (
-          let penalty = Option.value (Hashtbl.find_opt advisory_penalty source.id) ~default:1.0 in
-          Hashtbl.replace advisory_penalty source.id (min penalty 0.30))))
+          let penalty = Option.value (Table.find_opt advisory_penalty source.id) ~default:1.0 in
+          Table.replace advisory_penalty source.id (min penalty 0.30))))
     advisory;
   List.iteri
     (fun rank (r : evidence_result) ->
@@ -602,17 +628,17 @@ let apis snapshot terms =
           | Some item when proves_own ~testing r.ev item -> ()
           | Some item ->
             let old_score, old_cov =
-              match Hashtbl.find_opt by_api api_id with
+              match Table.find_opt by_api api_id with
               | Some (_, s, c) -> (s, c)
               | None -> (0.0, 0.0)
             in
             let propagated = weight *. ((r.score *. (0.35 +. r.coverage)) +. ((70.0 *. r.coverage) *. rrf (rank + 1))) in
-            Hashtbl.replace by_api api_id (item, old_score +. propagated, max old_cov r.coverage)
+            Table.replace by_api api_id (item, old_score +. propagated, max old_cov r.coverage)
       in
       List.iter (propagate 10.0) r.ev.apis;
       List.iter (propagate 1.0) inferred)
     evs;
-  Hashtbl.fold
+  Table.fold
     (fun _ (item, score, coverage) acc ->
       let path_cov = path_coverage terms item.path in
       let leaf_hits = token_hits terms (leaf item.path) in
@@ -631,7 +657,7 @@ let apis snapshot terms =
         *. (if weak_single_match then 0.35 else 1.0)
         *. if broad_accessor then 0.55 else 1.0
       in
-      let score = score *. Option.value (Hashtbl.find_opt advisory_penalty item.id) ~default:1.0 in
+      let score = score *. Option.value (Table.find_opt advisory_penalty item.id) ~default:1.0 in
       let score =
         if evidence_owners = [] then score
         else if exact_owner then score +. 14.0
@@ -656,6 +682,11 @@ let redirects snapshot terms =
       if redirects_task terms source target sentence then Some (source.id, target.id) else None)
     rt.advisory
 
+(* one of each window, the first *)
+let uniq_at rt results =
+  let seen = Bytes.make (Array.length rt.evidence) ' ' in
+  List.filter (fun (r : evidence_result) -> Bytes.get seen r.at = ' ' && (Bytes.set seen r.at 'x'; true)) results
+
 let evidence snapshot terms api_results =
   let rt = runtime snapshot in
   let api_ids = List.map (fun r -> r.item.id) api_results in
@@ -668,29 +699,22 @@ let evidence snapshot terms api_results =
            | [] -> r.item.path)
     |> uniq_by Fun.id
   in
-  let linked_to_selected ev = List.exists (fun id -> List.mem id api_ids) ev.apis in
+  let link_rank = link_ranks snapshot api_ids in
   let near_selected ev =
     List.exists
       (fun prefix -> List.exists (fun api -> contains_sub ~needle:prefix api) ev.apis || contains_sub ~needle:prefix ev.source.path)
       selected_prefixes
   in
-  let score_ev ev =
-    let d = evidence_doc ev in
-    let cov = coverage terms d.words in
-    let source_cov = path_coverage terms ev.source.path in
-    let score = (doc_score terms d +. source_kind_boost (ranked_kind ev) +. evidence_kind_match terms (ranked_kind ev) +. (source_cov *. 12.0)) *. (0.20 +. cov +. (source_cov *. 1.8)) in
-    ({ ev; score; coverage = cov } : evidence_result)
-  in
   let graph_evidence =
     if api_results = [] then []
     else
       api_linked_evidence rt api_ids
-      |> List.map score_ev
+      |> List.map (fun at -> fst (weigh rt terms at))
   in
   evidence_channel snapshot terms @ graph_evidence
-  |> uniq_by (fun r -> r.ev.id)
+  |> uniq_at rt
   |> List.map (fun r ->
-         let graph = if linked_to_selected r.ev then 4.0 else if near_selected r.ev then 1.2 else 0.0 in
+         let graph = if link_rank r.at <> None then 4.0 else if near_selected r.ev then 1.2 else 0.0 in
          { r with score = r.score +. graph })
   |> List.filter (fun (r : evidence_result) -> r.score > 1.2 && r.ev.kind <> Hazard)
   |> List.sort (fun (a : evidence_result) (b : evidence_result) -> compare b.score a.score)

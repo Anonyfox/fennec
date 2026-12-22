@@ -11,25 +11,25 @@ let take n xs =
 let contains_sub = Normalize.icontains
 
 let uniq_items_by_id xs =
-  let seen = Hashtbl.create 16 in
+  let seen = Normalize.Table.create 16 in
   List.filter
     (fun (i : public_item) ->
-      if Hashtbl.mem seen i.id then false
+      if Normalize.Table.mem seen i.id then false
       else (
-        Hashtbl.add seen i.id ();
+        Normalize.Table.add seen i.id ();
         true))
     xs
 
 (* at most [max_per_source] receipts per file — and one per passage: overlapping windows of the same
    lines share their label, and a second copy of a receipt proves nothing new *)
 let limit_evidence_per_source max_per_source xs =
-  let counts = Hashtbl.create 16 and shown = Hashtbl.create 16 in
+  let counts = Normalize.Table.create 16 and shown = Hashtbl.create 16 in
   List.filter
     (fun (e : evidence) ->
-      let n = Option.value (Hashtbl.find_opt counts e.source.path) ~default:0 in
+      let n = Option.value (Normalize.Table.find_opt counts e.source.path) ~default:0 in
       if n >= max_per_source || Hashtbl.mem shown (e.source.path, e.label) then false
       else (
-        Hashtbl.replace counts e.source.path (n + 1);
+        Normalize.Table.replace counts e.source.path (n + 1);
         Hashtbl.replace shown (e.source.path, e.label) ();
         true))
     xs
@@ -60,7 +60,7 @@ let item_words (i : public_item) =
 
 let presentation_score terms seed_ids api_rank (i : public_item) =
   let rank_bonus =
-    match Hashtbl.find_opt api_rank i.id with
+    match Normalize.Table.find_opt api_rank i.id with
     | None -> 0.0
     | Some rank -> max 0.0 (8.0 -. (float_of_int rank *. 0.25))
   in
@@ -223,22 +223,14 @@ let avoid_notes evidence =
 
 (* evidence ranking for the card: linkage to a selected API + query token overlap + retrieval score +
    a kind prior. No per-file or per-task constants. *)
-(* an evidence's card words (label, text, file), tokenized once per process — keyed by id *)
-let card_words_memo : Normalize.Bag.t Normalize.Cache.t = Normalize.Cache.create 8192
-
-let card_overlap terms (e : evidence) =
-  Normalize.Bag.hits terms (Normalize.memo card_words_memo e.id (fun () -> [ e.label; e.text; e.source.path ]))
-
-let evidence_card_score terms selected_ids (r : Retrieve.evidence_result) =
-  let e = r.Retrieve.ev in
+let evidence_card_score snapshot terms link_rank (r : Retrieve.evidence_result) =
+  let e = r.Retrieve.ev and said = Retrieve.window_words snapshot r.at in
   (* a receipt is worth what the use it proves is: proving the headline counts most, a tail use's
      receipt least — so a weak use's windows never crowd out the headline's proof *)
-  let link_bonus =
-    List.fold_left (fun acc api -> match Hashtbl.find_opt selected_ids api with Some rank -> max acc (max 8.0 (24.0 -. (4.0 *. float_of_int rank))) | None -> acc) 0.0 e.apis
-  in
-  let overlap = card_overlap terms e in
+  let link_bonus = match link_rank r.at with Some rank -> max 8.0 (24.0 -. (4.0 *. float_of_int rank)) | None -> 0.0 in
+  let overlap = Normalize.Bag.hits terms said.shown in
   (* among windows of one passage, the one whose OWN line says the task leads — the line a receipt shows *)
-  let label_hits = token_hits terms e.label in
+  let label_hits = Normalize.Bag.hits terms said.headline in
   (* a receipt shows how an APP writes it: an example app's window beats the framework's own internals *)
   let app_bonus = if starts_with e.source.path "examples/" then 25.0 else 0.0 in
   link_bonus
@@ -250,18 +242,18 @@ let evidence_card_score terms selected_ids (r : Retrieve.evidence_result) =
 
 (* keep an evidence item on the default card if it proves a selected API or genuinely overlaps the
    query — generic, no per-task gate. *)
-let evidence_presentable terms selected_ids (e : evidence) =
-  let linked = List.exists (fun api -> Hashtbl.mem selected_ids api) e.apis in
-  linked || card_overlap terms e >= 2
+let evidence_presentable snapshot terms link_rank (r : Retrieve.evidence_result) =
+  let linked = link_rank r.Retrieve.at <> None in
+  linked || Normalize.Bag.hits terms (Retrieve.window_words snapshot r.at).shown >= 2
 
 let find_api = Retrieve.find_api
 
 (* dedupe an evidence list by id, keeping first occurrence (order-preserving). *)
 let uniq_evidence_by_id xs =
-  let seen = Hashtbl.create 16 in
+  let seen = Normalize.Table.create 16 in
   List.filter
     (fun (e : evidence) ->
-      if Hashtbl.mem seen e.id then false else (Hashtbl.add seen e.id (); true))
+      if Normalize.Table.mem seen e.id then false else (Normalize.Table.add seen e.id (); true))
     xs
 
 (* the code of a source window — its OCaml comments blanked (nesting-aware), so a word that only a
@@ -412,12 +404,15 @@ let compare_card snapshot task terms uses evidence =
            | Test -> 3
            | _ -> 0)
       in
+      (* the best one, the earliest among equals; each window is judged once *)
       (Retrieve.evidence snapshot terms [ ({ item; score = 10.0; coverage = 1.0 } : Retrieve.api_result) ]
        |> List.map (fun (r : Retrieve.evidence_result) -> r.ev))
       @ Retrieve.linked_evidence snapshot item.id
-      |> List.stable_sort (fun a b -> compare (canonical b) (canonical a))
-      |> take 1
-      |> List.map (focus_on_call ~owner ~leaf)
+      |> List.fold_left
+           (fun best e -> let score = canonical e in match best with Some (_, top) when top >= score -> best | _ -> Some (e, score))
+           None
+      |> Option.map (fun (e, _) -> focus_on_call ~owner ~leaf e)
+      |> Option.to_list
     in
     let evidence = uniq_evidence_by_id (best_linked left @ best_linked right @ evidence) in
     Some
@@ -512,12 +507,12 @@ let commands_of snapshot =
   | Some (s, idx) when s == snapshot -> idx
   | _ ->
     let commands = List.filter (fun (i : public_item) -> is_surface_item i.kind) snapshot.public_items in
-    let own = Hashtbl.create 64 in
+    let own = Normalize.Table.create 64 in
     List.iter
       (fun (e : evidence) ->
-        List.iter (fun id -> if starts_with id "cmd:" || starts_with id "syn:" then Hashtbl.replace own id (e :: Option.value (Hashtbl.find_opt own id) ~default:[])) e.apis)
+        List.iter (fun id -> if starts_with id "cmd:" || starts_with id "syn:" then Normalize.Table.replace own id (e :: Option.value (Normalize.Table.find_opt own id) ~default:[])) e.apis)
       snapshot.evidence;
-    let idx = List.map (fun (i : public_item) -> (i, List.rev (Option.value (Hashtbl.find_opt own i.id) ~default:[]))) commands in
+    let idx = List.map (fun (i : public_item) -> (i, List.rev (Option.value (Normalize.Table.find_opt own i.id) ~default:[]))) commands in
     command_index := Some (snapshot, idx);
     idx
 
@@ -572,6 +567,7 @@ let plan_for snapshot ~more task =
            else e.kind <> Test || not (Snapshot_gen.is_test_path e.source.path))
     |> List.map (fun (e : evidence) -> (e, evidence_coverage terms e))
     |> List.concat_map (fun ((ev : evidence), cov) ->
+           let code = lazy (String.lowercase_ascii (code_of ev.text)) in
            ev.apis
            |> List.filter_map (find_api snapshot)
            |> List.filter (fun (i : public_item) -> not (Retrieve.proves_own ~testing:(Select.test_intent terms) ev i))
@@ -581,7 +577,7 @@ let plan_for snapshot ~more task =
                     && (token_hits terms i.path > 0 || (cov >= 0.45 && depth i.path <= 2))
                   then
                     (* the window CALLS it by name — an identifier, so a stop-word leaf ([use]) counts too *)
-                    let calls = identifier_occurrences ~id:(String.lowercase_ascii (leaf i.path)) (String.lowercase_ascii (code_of ev.text)) in
+                    let calls = identifier_occurrences ~id:(String.lowercase_ascii (leaf i.path)) (Lazy.force code) in
                     let leaf_hit = if calls > 0 then 1 else 0 in
                     let score =
                       (cov *. 10.0)
@@ -636,19 +632,18 @@ let query snapshot ~more task =
   in
   let evidence_uses = uses in
   let selected_results =
-    let selected = Hashtbl.create (List.length evidence_uses * 2) in
-    List.iter (fun (i : public_item) -> Hashtbl.replace selected i.id ()) evidence_uses;
+    let selected = Normalize.Table.create (List.length evidence_uses * 2) in
+    List.iter (fun (i : public_item) -> Normalize.Table.replace selected i.id ()) evidence_uses;
     api_results
-    |> List.filter (fun r -> Hashtbl.mem selected r.Retrieve.item.id)
+    |> List.filter (fun r -> Normalize.Table.mem selected r.Retrieve.item.id)
   in
   let evidence : evidence list =
     let max_per_source = if more then 2 else 1 in
-    let selected_ids = Hashtbl.create (List.length evidence_uses * 2) in
-    List.iteri (fun rank (i : public_item) -> Hashtbl.replace selected_ids i.id rank) evidence_uses;
+    let link_rank = Retrieve.link_ranks snapshot (List.map (fun (i : public_item) -> i.id) evidence_uses) in
     Retrieve.evidence snapshot terms selected_results
-    |> List.map (fun r -> (r.Retrieve.ev, evidence_card_score terms selected_ids r))
-    |> List.filter (fun (e, _) -> more || evidence_presentable terms selected_ids e)
-    |> List.sort (fun (_, a) (_, b) -> compare b a)
+    |> List.filter (fun r -> more || evidence_presentable snapshot terms link_rank r)
+    |> List.map (fun r -> (r.Retrieve.ev, evidence_card_score snapshot terms link_rank r))
+    |> List.sort (fun (_, a) (_, b) -> Float.compare b a)
     |> List.map fst
     |> limit_evidence_per_source max_per_source
     |> take (if more then 8 else if Select.comparison_intent task then 2 else 3)
