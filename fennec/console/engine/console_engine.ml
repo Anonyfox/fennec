@@ -62,17 +62,29 @@ let built_from linked dir =
       entries;
     !verdict = `Ours
 
-(* every [*.objs/byte] (dune's per-library interface dir) under the running exe's [_build/<profile>]
-   tree, kept only where {!built_from} says this exe was linked from it *)
-let build_objs_dirs () =
-  let exe = try Sys.executable_name with _ -> "" in
-  (* find the "_build/<profile>" ancestor of the exe path *)
-  let rec build_root dir =
+(* the dune context a built file is in: [_build/default], or [default] below a build dir of the CLI's own
+   ([_build/fastdev.noindex/default]). Never all of [_build]: other profiles hold other builds of the same units. *)
+let context_of file =
+  let rec split below dir =
     if dir = "/" || dir = "." || dir = "" then None
-    else if Filename.basename dir = "_build" then Some dir
-    else build_root (Filename.dirname dir)
+    else if Filename.basename dir = "_build" then
+      match below with
+      | own :: "default" :: _ when own <> "default" -> Some (Filename.concat (Filename.concat dir own) "default")
+      | context :: _ -> Some (Filename.concat dir context)
+      | [] -> None
+    else split (Filename.basename dir :: below) (Filename.dirname dir)
   in
-  match build_root (Filename.dirname exe) with
+  split [] (Filename.dirname file)
+
+let%test "a program's own build, not its neighbours" =
+  context_of "/w/_build/default/app/console.bc" = Some "/w/_build/default"
+  && context_of "/w/_build/fastdev.noindex/default/app/console.bc" = Some "/w/_build/fastdev.noindex/default"
+  && context_of "/usr/bin/console" = None
+
+(* every [*.objs/byte] (dune's per-library interface dir) in the running exe's context, kept only where
+   {!built_from} says this exe was linked from it *)
+let build_objs_dirs () =
+  match context_of (try Sys.executable_name with _ -> "") with
   | None -> []
   | Some build ->
     let acc = ref [] in
