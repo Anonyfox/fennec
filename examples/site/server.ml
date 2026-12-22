@@ -113,6 +113,8 @@ let common =
    form embeds [_csrf_token]). Sign in as alice / correct-horse. *)
 let login_page c =
   let token = Paw.Csrf.token c in
+  (* where a guarded page sent the visitor from: signing in goes back there *)
+  let next = match Conn.query c "next" with Some n -> "?next=" ^ Paw.Http.percent_encode n | None -> "" in
   let err = if Conn.query c "error" <> None then {|<p style="color:#b91c1c">Wrong username or password.</p>|} else "" in
   c
   |> Paw.html
@@ -120,7 +122,7 @@ let login_page c =
           {|<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Sign in</title></head>
 <body style="font:16px system-ui;max-width:22rem;margin:3rem auto">
 <h1>Sign in</h1>%s
-<form method="post" action="/login">
+<form method="post" action="/login%s">
 <input type="hidden" name="_csrf_token" value="%s">
 <p><label>Username or email<br><input name="login" autofocus></label></p>
 <p><label>Password<br><input name="password" type="password"></label></p>
@@ -128,7 +130,7 @@ let login_page c =
 </form>
 <p style="color:#666">Demo user: <code>alice</code> / <code>correct-horse</code></p>
 </body></html>|}
-          err token)
+          err next token)
 
 let auth_routes e =
   e
