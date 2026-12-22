@@ -8,11 +8,13 @@ open Hunt.Browser
 (* the seeded accounts (seed/demo.ml) sign in on the app endpoint and land on their pack's boards *)
 let sign_in who page =
   page
-  |> goto ~endpoint:"app" "/login"
-  |> fill "input[name=login]" who
-  |> fill "input[name=password]" "open-sesame"
-  |> click "form[action='/login'] button[type=submit]"
-  |> expect_url "/p/"
+  |> remembered who (fun page ->
+         page
+         |> goto ~endpoint:"app" "/login"
+         |> fill "input[name=login]" who
+         |> fill "input[name=password]" "open-sesame"
+         |> click "form[action='/login'] button[type=submit]"
+         |> expect_url "/p/")
   |> Fennec_e2e.hydrated
 
 (* from the pack's boards to its first board, live *)

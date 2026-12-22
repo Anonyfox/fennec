@@ -44,7 +44,7 @@ let%browser "is typing… crosses over, and clears on send" = fun fen ->
   fen |> press ".composer input" "Enter" |> ignore;
   vul
   |> expect_text ".feed" "hmm, let me th"
-  |> wait_for ~descr:"typing cleared" "document.querySelector('.typing').textContent.trim() === ''"
+  |> expect_text_is ".typing" ""
   |> ignore
 
 let%browser "…and expires on its own when the typist goes quiet" = fun ruby ->
@@ -54,7 +54,7 @@ let%browser "…and expires on its own when the typist goes quiet" = fun ruby ->
   (* typing_until is 4 s out and the view's clock ticks each second: give this one wait a wider budget *)
   sand |> wait_up_to 9.
   |> expect_text ".typing" "ruby is typing…"
-  |> wait_for ~descr:"typing expired" "document.querySelector('.typing').textContent.trim() === ''"
+  |> expect_text_is ".typing" ""
   |> ignore
 
 let%browser "a den that moves while you're elsewhere gets an unread badge; reading it clears it" = fun fox ->

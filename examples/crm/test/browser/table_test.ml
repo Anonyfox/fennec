@@ -18,10 +18,10 @@ let%browser "the keyboard walks, picks and opens rows" = fun page ->
   |> expect_detached "[data-bulk]"
   (* / lands in the search box — and typing there is typing, not shortcuts *)
   |> press "body" "/"
-  |> expect_js ~descr:"the search box has focus" "document.activeElement.matches('[data-search]')"
+  |> expect_focused "[data-search]"
   |> press "[data-search]" "j"
   |> expect_count "tr.picked" 0
-  |> eval "document.activeElement.blur()"
+  |> blur "[data-search]"
   (* Enter opens the row under the cursor *)
   |> press "body" "Enter"
   |> expect_url "/dens/"

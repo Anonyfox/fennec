@@ -6,7 +6,7 @@ open Hunt.Browser
 let%browser "a handed-over den's people arrive in the new owner's table, live" = fun mara ->
   let rumi = another ~name:"rumi" mara in
   let rumi = rumi |> Bb.sign_in "rumi" ~at:"/foxes" |> wait_visible "table[data-table]" in
-  rumi |> expect_js ~descr:"no Salt Cellar people yet" "!document.querySelector('table[data-table]').textContent.includes('Salt Cellar')" |> ignore;
+  rumi |> expect_no_text "table[data-table]" "Salt Cellar" |> ignore;
   let before = rumi |> read_attr "table[data-table]" "data-total" in
   mara
   |> Bb.sign_in "mara" ~at:"/dens?owner=all&q=salt%20cellar"

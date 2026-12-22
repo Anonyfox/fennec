@@ -12,11 +12,11 @@ let%http "the public read side renders — and drafts never leak" =
           [ status 200; is_html; body_contains "The Burrow Post"; body_contains "The morning the dunes moved";
             body_contains "Vera Swift";
             (* reading needs no bundle: the press is a static app — the articles are in the HTML, no script *)
-            body_not_contains "<script" ]);
+            html_has_no "script" ]);
 
   check "a published article renders its Markdown body (an ordered list → <ol>)" (fun () ->
       get "/post/shoring-a-tunnel-that-wants-to-close"
-        ~expect:[ status 200; is_html; body_contains "Shoring a tunnel"; body_contains "<ol>" ]);
+        ~expect:[ status 200; is_html; body_contains "Shoring a tunnel"; html_has "ol" ]);
 
   check "DRAFTS NEVER LEAK — a known draft slug is a real 404 publicly" (fun () ->
       get "/post/draft-notes-on-the-flood-chamber" ~expect:[ status 404; body_contains "No such dispatch" ]);

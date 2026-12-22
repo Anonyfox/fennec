@@ -35,17 +35,16 @@ let%http "public pages render, carry SEO, and 404 correctly" = fun () ->
       get "/"
         ~expect:
           [ status 200;
-            body_contains "<title";
-            body_contains {|property="og:title"|};
-            body_contains {|rel="canonical"|};
-            body_contains {|href="https://sandpaw.example/"|};
+            html_has "title";
+            html_has "meta[property='og:title']";
+            html_attr "link[rel=canonical]" "href" "https://sandpaw.example/";
             body_contains "application/ld+json";
             body_contains "CafeOrCoffeeShop" ]);
 
   check "an unmatched URL is a REAL 404 with the custom body (not a soft-404)" (fun () ->
       get "/no-such-trail" ~expect:[ status 404; is_html; body_contains "Lost in the dunes";
                                      (* the tail binds without a leading slash: one "/", never "//" *)
-                                     body_contains "<code>/no-such-trail</code>" ]);
+                                     html_text "code" "/no-such-trail" ]);
 
   check "the shared pipeline sets the security headers" (fun () ->
       get "/" ~expect:[ status 200; header_is "x-content-type-options" "nosniff"; header_is "x-frame-options" "SAMEORIGIN" ])
