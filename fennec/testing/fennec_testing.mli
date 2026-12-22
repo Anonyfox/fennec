@@ -18,6 +18,7 @@
       single-box deploy run) — removed when the program exits, pass or fail. [?db], else
       [FENNEC_TEST_DB] (e.g. [FENNEC_TEST_DB=:memory:]), picks another;
     - a test secret stands in for [FENNEC_SECRET] unless one is set;
+    - passwords are hashed quickly instead of slowly, so accounts cost a test nothing;
     - outgoing mail is captured, never sent: read it with {!mails} / {!mails_to}. *)
 val run : ?db:string -> (unit -> unit) -> unit
 
@@ -57,6 +58,11 @@ include module type of Hunt_unit.Text
 (** [call ?user m args] runs the method [m] on the server as [user] (anonymous by default) — its
     [let%authorize] guard included — over the same wire codecs a browser's [Pulse.call] uses. *)
 val call : ?user:string -> ('a, 'r) Method.t -> 'a -> 'r
+
+(** [scans f] — the queries [f] made that read a whole collection to find some of it, for want of an index, each once:
+    [scans (fun () -> Book.agenda rumi) = []]. In a test's little database they are quick; on the day the collection has a
+    million documents they are not. *)
+val scans : (unit -> 'a) -> string list
 
 (** Every mail sent since {!run} began, oldest first. *)
 val mails : unit -> Fennec_mail.t list

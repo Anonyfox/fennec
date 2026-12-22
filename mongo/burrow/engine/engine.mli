@@ -80,6 +80,10 @@ val find_one :
 
 val count : t -> collection -> selector:Bson.t -> int
 
+val on_scan : (string -> selector:Bson.t -> unit) ref
+(** Told of each query that has to read a whole collection to find some of it, for want of an index: the collection's name and
+    the selector. For tests ([Fennec_testing.scans]); a query with an index never looks at it. *)
+
 val explain : t -> collection -> selector:Bson.t -> sort:Bson.t -> Bson.t
 (** The access path the planner would choose for the query, WITHOUT executing it — the winningPlan doc
     (Mongo queryPlanner shape): [stage] (COLLSCAN / IXSCAN / IDHACK / OR / AND_SORTED), [indexName],

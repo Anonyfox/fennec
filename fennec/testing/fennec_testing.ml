@@ -25,10 +25,15 @@ let store ?db () =
       at_exit (fun () -> remove dir);
       "burrow://" ^ dir ^ "?nosync")
 
+(* told of queries without an index by the embedded engine alone *)
+let embedded = ref false
 let sent : (unit -> Fennec_mail.t list) ref = ref (fun () -> [])
 
 let run_env ?db f =
-  Unix.putenv "MONGO_URL" (store ?db ());
+  let store = store ?db () in
+  embedded := String.starts_with ~prefix:"burrow:" store;
+  Unix.putenv "MONGO_URL" store;
+  Atomic.set Fennec_accounts.Accounts.Password.default_iterations 1000;
   (match Sys.getenv_opt "FENNEC_SECRET" with
    | Some s when s <> "" -> ()
    | _ -> Unix.putenv "FENNEC_SECRET" "fennec-testing-secret-not-for-production-0123456789");
@@ -69,6 +74,13 @@ let call ?user m args =
   | Error _ -> failwith (Printf.sprintf "%s: the reply doesn't decode as the method's result" (Method.name m))
 
 include Hunt_unit.Text
+
+let scans f =
+  if not !embedded then failwith "Fennec_testing.scans: only the embedded engine (burrow://) says which queries had no index";
+  let seen = ref [] and before = !Burrow.Engine.on_scan in
+  Burrow.Engine.on_scan := (fun name ~selector -> seen := (name ^ " " ^ Fennec_mongo_bson_json.Bson_json.to_string selector) :: !seen);
+  Fun.protect ~finally:(fun () -> Burrow.Engine.on_scan := before) (fun () -> ignore (f ()));
+  List.sort_uniq compare !seen
 
 let mails () = !sent ()
 

@@ -146,4 +146,7 @@ let () =
   let b, _ = on 47. (fun () -> Sheet.apply_import mara b.id) in
   check "the export imports whole" (b.dens = 4 && Den.count [] = 4);
   check "exported again, it is the same file, byte for byte" (export () = before);
+  print_endline "what the book asks most has an index";
+  check "a rep's patch, a den's timeline" (scans (fun () -> (Den.where Den.([%q owner = kit]), Entry.where Entry.([%q den = arch.id]))) = []);
+  check "a name does not" (match scans (fun () -> Den.where Den.([%q name = "Rust Arch"])) with [ q ] -> contains q "Rust Arch" | _ -> false);
   print_endline "all book tests passed"

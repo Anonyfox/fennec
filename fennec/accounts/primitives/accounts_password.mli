@@ -29,6 +29,10 @@ type hasher = {
     verifiable and lets you re-hash on next login. *)
 val password_hasher : ?iterations:int -> unit -> hasher
 
+(** What [iterations] is when nothing says otherwise. Process-global; [Fennec_testing.run] lowers it, so a test that signs up ten
+    people does not spend a second on it. Leave it alone anywhere else. *)
+val default_iterations : int Atomic.t
+
 (** Alias for callers that prefer the shorter noun. *)
 val hasher : ?iterations:int -> unit -> hasher
 

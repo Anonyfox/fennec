@@ -49,9 +49,12 @@ let runner : ((unit -> string) -> string) Atomic.t = Atomic.make (fun f -> f ())
 let set_runner r = Atomic.set runner r
 let stretch ~password ~salt ~iterations = (Atomic.get runner) (fun () -> pbkdf2_sha256 ~password ~salt ~iterations)
 
-let password_hasher ?(iterations = 600_000) () =
-  if iterations <= 0 then invalid_arg "Fennec.Accounts.Password.password_hasher: iterations must be positive";
+let default_iterations = Atomic.make 600_000
+
+let password_hasher ?iterations () =
+  if Option.fold ~none:false ~some:(fun n -> n <= 0) iterations then invalid_arg "Fennec.Accounts.Password.password_hasher: iterations must be positive";
   let hash ~password =
+    let iterations = match iterations with Some n -> n | None -> Atomic.get default_iterations in
     let salt = secure_random 16 in
     let derived = stretch ~password ~salt ~iterations in
     String.concat "$" [ "pbkdf2-sha256"; string_of_int iterations; b64e salt; b64e derived ]

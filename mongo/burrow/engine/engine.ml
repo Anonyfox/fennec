@@ -183,7 +183,13 @@ let remove t (c : collection) selector =
 
 (* ---- reads -------------------------------------------------------------------------------- *)
 
-let plan_for (c : collection) ~selector ~sort = Planner.plan c.indexes ~selector ~sort
+(* only the path that reads everything looks here *)
+let on_scan : (string -> selector:B.t -> unit) ref = ref (fun _ ~selector:_ -> ())
+
+let plan_for (c : collection) ~selector ~sort =
+  match Planner.plan c.indexes ~selector ~sort with
+  | Plan.Collection_scan as plan -> if selector <> B.Document [] then !on_scan c.name ~selector; plan
+  | plan -> plan
 
 let find t (c : collection) ~selector ~sort ~skip ~limit ~fields =
   Store.read t.store (fun txn ->
@@ -208,7 +214,7 @@ let explain _t (c : collection) ~selector ~sort : B.t =
       [ ("stage", B.String "IXSCAN"); ("indexName", B.String index);
         ("direction", B.String (if reverse then "backward" else "forward")) ]
   in
-  match plan_for c ~selector ~sort with
+  match Planner.plan c.indexes ~selector ~sort with
   | Plan.Id_point _ -> B.Document [ ("stage", B.String "IDHACK") ]
   | Plan.Collection_scan -> B.Document [ ("stage", B.String "COLLSCAN"); ("direction", B.String "forward") ]
   | Plan.Index_scan { index; reverse; _ } -> ixscan index reverse
