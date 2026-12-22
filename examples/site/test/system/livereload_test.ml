@@ -65,7 +65,8 @@ let%system "single instance, startup freshness, no-cache, edit+revert propagatio
       S.check "SSR picked up the edit" (body_has page page_path mark);
       (* the client bundle is rebuilt + still served (a fresh one the browser reload fetches) — content
          is bundle-format-specific, so assert it's served, not that it embeds the source text *)
-      S.check "client bundle still served after the edit" ((S.request page bundle_path).S.status = 200));
+      (* the server restarts before the bundles are done, so not at once *)
+      S.wait_until ~timeout:30.0 (fun () -> try (S.request page bundle_path).S.status = 200 with _ -> false));
 
   (* 5) revert propagation — with_edit restored the file; reverting while dev is alive lets
      dune --watch re-sync, leaving no stale _build. Asserting it propagates guards that bug. *)
