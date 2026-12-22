@@ -11,14 +11,33 @@ let root () = Option.value (env D.env_test_root) ~default:(Filename.dirname (Fil
 let server_bc () = env D.env_test_server_bc
 
 (* An embedded database in the scenario's folder. The address names no host, so there is no mongosh endpoint to
-   fight over a port, and the console finds the server's own socket, never a developer's. *)
-let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db") ]
+   fight over a port, and it ends with the scenario, so nothing waits for the disk. The console finds the server's own socket, never a developer's. *)
+let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db?nosync") ]
 
 let dev ?(args = []) sb = S.spawn sb ~env:(database sb) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
 (* not the port: the gateway holds it before the first build is done. A warm start is "ready", a built one "ready in 412ms". *)
 let ready ?(timeout = 180.) p = S.wait_output p ~timeout "· watching "
 
-let console sb phrase = S.succeed sb ~env:(database sb) ~cwd:(app_dir ()) [ fennec (); "console"; "--eval"; phrase ]
+(* Booting an app for one phrase takes seconds, so a scenario boots one console and its phrases attach to that. *)
+let kept : (string, string * string) Hashtbl.t = Hashtbl.create 4
+
+let console sb phrase =
+  let run args = fennec () :: "console" :: args and env = database sb and cwd = app_dir () in
+  let socket =
+    match Hashtbl.find_opt kept (S.dir sb) with
+    | Some socket -> socket
+    | None ->
+      let p = S.spawn sb ~env ~cwd (run [ "--keep" ]) in
+      S.wait_output p ~timeout:180. "console: ready";
+      let said line = match String.index_opt line '=' with
+        | Some i when String.sub line 0 i = D.env_console_sock -> Some (D.env_console_sock, String.sub line (i + 1) (String.length line - i - 1))
+        | _ -> None
+      in
+      let socket = List.find_map said (String.split_on_char '\n' (S.output p)) |> Option.get in
+      Hashtbl.add kept (S.dir sb) socket;
+      socket
+  in
+  S.succeed sb ~env:(socket :: env) ~cwd (run [ "--eval"; phrase ])
 
 (* `fennec test` and hunt agree on where a test finds its server. Paw keeps its own copy of the names, since a
    server does not link hunt. *)

@@ -1081,6 +1081,14 @@ let console_cmd =
     in
     Arg.(value & opt int 4000 & info [ "p"; "port" ] ~docv:"PORT" ~doc)
   in
+  let keep_arg =
+    let doc =
+      "Boot the console and keep it, with no REPL, until interrupted. Each $(b,--eval) on the same data then \
+       attaches to it, where on its own it boots the whole app first; with the $(b,FENNEC_CONSOLE_SOCK) this \
+       prints in its environment, it takes milliseconds."
+    in
+    Arg.(value & flag & info [ "keep" ] ~doc)
+  in
   let line s = if s = "" || s.[String.length s - 1] = '\n' then s else s ^ "\n" in
   (* the session: the REPL, or one phrase *)
   let session eval sock =
@@ -1091,7 +1099,11 @@ let console_cmd =
       | Ok out -> print_string (line out); flush stdout; 0
       | Error out -> prerr_string (line out); flush stderr; 1)
   in
-  let go eval port =
+  let kept sock = Printf.printf "%s=%s\nfennec console: ready\n%!" Paw.Dev_proto.env_console_sock sock in
+  let go eval keep port =
+    match Sys.getenv_opt Paw.Dev_proto.env_console_sock with
+    | Some sock when eval <> None && socket_answers sock -> session eval sock
+    | _ ->
     match Fennec_dev.Discover.find () with
     | Error e -> Printf.eprintf "fennec console: %s\n%!" e; 1
     | Ok d ->
@@ -1100,7 +1112,7 @@ let console_cmd =
          MONGO_URL (a test's sandbox) wins *)
       Fennec_dev.Mongo_rs.ensure_console ~root:(Sys.getcwd ()) ~base_port:port;
       let sock = Fennec_console.Paths.socket ~root:d.Fennec_dev.Discover.root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
-      if socket_answers sock then session eval sock (* attach to the running one on this data *)
+      if socket_answers sock then (if keep then (kept sock; 0) else session eval sock) (* attach to the running one on this data *)
       else begin
         let console_target = Filename.concat d.Fennec_dev.Discover.src_dir "console.bc" in
         let console_bc = Filename.concat (Filename.dirname d.Fennec_dev.Discover.exe) "console.bc" in
@@ -1127,8 +1139,8 @@ let console_cmd =
           let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
           let pid = Unix.create_process console_bc [| console_bc |] devnull logfd logfd in
           Unix.close logfd; Unix.close devnull;
-          let rec wait n = if Sys.file_exists sock then true else if n <= 0 then false else (Unix.sleepf 0.1; wait (n - 1)) in
-          if not (wait 100) then begin
+          let rec wait n = if socket_answers sock then true else if n <= 0 then false else (Unix.sleepf 0.01; wait (n - 1)) in
+          if not (wait 1000) then begin
             Printf.eprintf "fennec console: the console did not start — see %s\n%!" log;
             (try Unix.kill pid Sys.sigterm with _ -> ());
             1
@@ -1138,7 +1150,7 @@ let console_cmd =
               ~finally:(fun () ->
                 (try Unix.kill pid Sys.sigterm with _ -> ());
                 (try Sys.remove sock with _ -> ()))
-              (fun () -> session eval sock)
+              (fun () -> if keep then (kept sock; ignore (Unix.waitpid [] pid); 1) else session eval sock)
         end
       end
   in
@@ -1162,9 +1174,10 @@ let console_cmd =
       `Pre "  fennec console";
       `Pre "  Pulse.find Task.collection (Sift.Filter.empty)";
       `Pre "  fennec console --eval 'Task.count []'";
+      `Pre "  fennec console --keep        # then many --eval, elsewhere, that do not boot the app";
       `Pre "  fennec console --port 9183   # beside a `fennec dev --port 9183`" ]
   in
-  Cmd.v (Cmd.info "console" ~doc ~man) Term.(const go $ eval_arg $ port_arg)
+  Cmd.v (Cmd.info "console" ~doc ~man) Term.(const go $ eval_arg $ keep_arg $ port_arg)
 
 (* Internal: the persistent esbuild worker `fennec dev` spawns. Not for direct use. *)
 let worker_cmd =

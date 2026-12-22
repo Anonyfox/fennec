@@ -30,7 +30,8 @@ val dev : ?args:string list -> Hunt.System.sandbox -> Hunt.System.proc
 val ready : ?timeout:float -> Hunt.System.proc -> unit
 
 (** Evaluate one OCaml phrase in this app's [fennec console], on the database {!dev} serves, and return what it
-    printed ([- : int = 3]). Fails with the output when the phrase does. *)
+    printed ([- : int = 3]). Fails with the output when the phrase does. The first one boots the console, the others of a
+    scenario go to the same one: what a phrase defines or caches in memory, the next one sees. *)
 val console : Hunt.System.sandbox -> string -> string
 
 (** The [fennec] binary under test. *)
