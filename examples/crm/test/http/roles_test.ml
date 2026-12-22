@@ -55,3 +55,16 @@ let%http "the role matrix" =
   check "a rep's new den has no owner picker — it is theirs" (fun () ->
       Bb.sign_in "rumi";
       get "/new" ~expect:[ status 200; body_not_contains {|name="owner"|} ])
+
+(* the same matrix on the live connection: what a hand-made client would get *)
+let%http "what the socket gives away" =
+ fun () ->
+  let owners name = List.map (fun (_, d) -> Yojson.Safe.Util.(member "owner" d |> to_string)) (Fennec_e2e.published name) |> List.sort_uniq compare in
+  check "a stranger has no socket at all" (fun () -> get "/websocket" ~expect:[ status_3xx ]);
+  check "a rep: their own dens" (fun () ->
+      Bb.sign_in "rumi";
+      assert (List.length (owners "book.dens") = 1);
+      assert (Result.is_error (Fennec_e2e.called "no.such.method")));
+  check "the manager: everyone's" (fun () ->
+      Bb.sign_in "mara";
+      assert (List.length (owners "book.dens") > 1))

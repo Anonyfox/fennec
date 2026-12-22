@@ -4,6 +4,45 @@ module S = Hunt.System
 (* set by the client runtime once handlers, signals and the socket are up *)
 let hydrated page = Hunt.Browser.wait_for ~descr:"hydration" "window.__fur_hydrated === true" page
 
+(* ── the socket ── *)
+
+module J = Yojson.Safe
+
+let member name : J.t -> J.t = function `Assoc l -> Option.value (List.assoc_opt name l) ~default:`Null | _ -> `Null
+let text j = match j with `String s -> s | j -> J.to_string j
+
+(* send, and take what comes until [f] has an answer *)
+let connected ask f =
+  Hunt.Http.websocket "/websocket" (fun ws ->
+      let send fields = Hunt.Websocket.send ws (J.to_string (`Assoc fields)) in
+      let rec until f = let m = J.from_string (Hunt.Websocket.receive ws) in
+        match text (member "msg" m) with
+        | "ping" -> send [ ("msg", `String "pong") ]; until f
+        | msg -> ( match f msg m with Some x -> x | None -> until f)
+      in
+      send [ ("msg", `String "connect"); ("version", `String "1"); ("support", `List [ `String "1" ]) ];
+      until (fun msg _ -> if msg = "connected" then Some () else None);
+      send (("id", `String "1") :: ask);
+      until f)
+
+let refused m = let e = member "error" m in text (match member "reason" e with `Null -> member "error" e | reason -> reason)
+
+let published ?(params = []) name =
+  let docs = ref [] in
+  connected [ ("msg", `String "sub"); ("name", `String name); ("params", `List params) ] (fun msg m ->
+      match msg with
+      | "added" ->
+        let fields = match member "fields" m with `Assoc l -> l | _ -> [] in
+        docs := ((text (member "collection" m), `Assoc (("_id", member "id" m) :: fields)) : string * J.t) :: !docs;
+        None
+      | "ready" when member "subs" m = `List [ `String "1" ] -> Some (List.rev !docs)
+      | "nosub" -> failwith (Printf.sprintf "the publication %S: %s" name (refused m))
+      | _ -> None)
+
+let called ?(params = []) name =
+  connected [ ("msg", `String "method"); ("method", `String name); ("params", `List params) ] (fun msg m ->
+      if msg <> "result" then None else Some (if member "error" m = `Null then Ok (member "result" m) else Error (refused m)))
+
 let env = Hunt.Unit.Env.get
 let fennec () = Option.value (env D.env_test_bin) ~default:"fennec"
 let app_dir () = Option.value (env D.env_test_app_dir) ~default:(Sys.getcwd ())
@@ -12,7 +51,7 @@ let server_bc () = env D.env_test_server_bc
 
 (* An embedded database in the scenario's folder. The address names no host, so there is no mongosh endpoint to
    fight over a port, and it ends with the scenario, so nothing waits for the disk. The console finds the server's own socket, never a developer's. *)
-let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db?nosync") ]
+let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db?nosync"); (D.env_quick_hash, "1") ]
 
 let dev ?(args = []) sb = S.spawn sb ~env:(database sb) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
 (* not the port: the gateway holds it before the first build is done. A warm start is "ready", a built one "ready in 412ms". *)

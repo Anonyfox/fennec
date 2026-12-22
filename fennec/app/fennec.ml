@@ -233,7 +233,7 @@ let ambient_net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t option ref = re
 let ambient_sleep : (float -> unit) option ref = ref None
 
 let not_running what =
-  failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, on_start), or in a test inside Hunt.with_app" what)
+  failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, on_start)" what)
 
 let net () = match !ambient_net with Some n -> n | None -> not_running "net"
 let sleep s = match !ambient_sleep with Some f -> f s | None -> not_running "sleep"
@@ -245,6 +245,8 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* apply the app's declared Accounts setup (Accounts.declare, if any) BEFORE [Accounts.boot] forces
      the store below *)
   Accounts.start ();
+  (* an instance of [fennec test]: its accounts are made up, and gone in a moment. Never in a production build *)
+  if is_dev && Sys.getenv_opt Dev_proto.env_quick_hash = Some "1" then Atomic.set Accounts.Password.default_iterations 1000;
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);

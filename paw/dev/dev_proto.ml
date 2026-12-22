@@ -111,6 +111,7 @@ let env_test_endpoints = "HUNT_ENDPOINTS"
 let env_test_bin = "FENNEC_BIN"             (* the fennec under test (the orchestrating binary) *)
 let env_test_app_dir = "FENNEC_APP_DIR"     (* the project to run `fennec dev` in *)
 let env_test_server_bc = "FENNEC_SERVER_BC" (* the built server bytecode *)
+let env_quick_hash = "FENNEC_QUICK_HASH"
 let env_test_root = "FENNEC_ROOT"           (* the dune workspace root *)
 
 (* ── exit code (server → CLI, out of band) ────────────────────────────────────────────── *)

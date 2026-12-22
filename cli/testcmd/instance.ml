@@ -44,6 +44,7 @@ let allocate ?(cut = "http") ~base (suites : string list) : t list =
           [
             (D.env_port, string_of_int port);
             (D.env_dev_livereload, "0");
+            (D.env_quick_hash, "1");
             (* report the forced per-endpoint ports (the [fennec:urls] line the boot step captures)
                so a suite can address an endpoint by name — [goto ~endpoint:"desk"]. *)
             (D.env_dev_ui, "1");

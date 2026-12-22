@@ -4,7 +4,7 @@
 (library
  (name fennec_e2e)
  (public_name fennec.e2e)
- (libraries hunt fennec-paw)
+ (libraries hunt fennec-paw yojson)
  (inline_tests)
  (preprocess
   (pps hunt.ppx)))

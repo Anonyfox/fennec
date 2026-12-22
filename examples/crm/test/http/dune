@@ -4,7 +4,7 @@
 (library
  (name bb_http_suites)
  (modules (:standard \ run))
- (libraries hunt unix)
+ (libraries hunt fennec.e2e yojson unix)
  (library_flags (-linkall))
  (preprocess (pps hunt.ppx)))
 

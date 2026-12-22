@@ -97,6 +97,10 @@ val env_test_app_dir : string    (** [FENNEC_APP_DIR] — the project to run [fe
 val env_test_server_bc : string  (** [FENNEC_SERVER_BC] — the built server bytecode *)
 val env_test_root : string       (** [FENNEC_ROOT] — the dune workspace root *)
 
+(** [FENNEC_QUICK_HASH=1] — a dev build hashes passwords quickly instead of slowly: for the instances of [fennec test], whose
+    accounts are made up and gone with them. A production build ignores it. *)
+val env_quick_hash : string
+
 (** {1 Exit code} *)
 
 (** Distinct exit code the server uses on [EADDRINUSE], so the supervisor self-heals a port
