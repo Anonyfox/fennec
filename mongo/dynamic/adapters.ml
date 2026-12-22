@@ -158,7 +158,8 @@ let observe_changes c (q : Backend.query) ~added ~changed ~removed : Backend.han
 
 (* Burrow — the native, in-process, on-disk MongoDB-compatible engine (fennec-mongo.burrow). One
    engine per on-disk database directory, shared across that database's collections; selected by a
-   burrow:// MONGO_URL (the path's trailing segment is the db). Durable by default (group-committed F_FULLFSYNC). *)
+   burrow:// MONGO_URL (the path's trailing segment is the db). Durable (group-committed F_FULLFSYNC) unless
+   the URL says [?nosync]. *)
 module Burrow_engine = Burrow.Engine
 module Burrow_oplog = Burrow.Oplog
 
@@ -176,7 +177,12 @@ let embedded_engine ~sw dir =
   | None ->
     mkdir_p dir;
     (* the writer fiber runs under [sw] — the server's long-lived switch, captured at first open *)
-    let e = Burrow_engine.open_ ~sw dir in
+    let durability =
+      match Runtime.backend () with
+      | Runtime.Burrow { base; db; sync = false; _ } when Filename.concat base db = dir -> Burrow_engine.Store.No_sync
+      | _ -> Burrow_engine.Store.Full
+    in
+    let e = Burrow_engine.open_ ~sw ~durability dir in
     Hashtbl.replace embedded_engines dir e;
     e
 

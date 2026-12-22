@@ -1,18 +1,19 @@
 (** The one database knob: [MONGO_URL], parsed once into a structured backend choice. Three schemes,
     mirroring the SQLite -> server progression:
     - [:memory:] — the in-process Mongo-shaped store (minimongo); ephemeral (unit tests).
-    - [burrow://\[user:pass@\]\[host\[:port\]\]/<abs-path>\[?tls&readonly\]] — the embedded on-disk engine.
+    - [burrow://\[user:pass@\]\[host\[:port\]\]/<abs-path>\[?tls&readonly&nosync\]] — the embedded on-disk engine.
       It is the mirror image of [mongodb://]: the authority is the coordinates the {e hosted} embedded
       server listens on (absent => storage only, no wire endpoint), and the path's trailing segment is
       the database name {e and} its on-disk directory ([mongosh use other] => a sibling dir under the
-      same base). Paths are absolute.
+      same base). Paths are absolute. [?nosync] commits without waiting for the disk: a killed process loses
+      nothing, a power cut may lose or damage the database. For one that is thrown away, a test's.
     - [mongodb://…] / [mongodb+srv://…] — a real MongoDB server (native driver).
 
     An absent/blank [MONGO_URL] is a first-class [Missing] state. Pure string parsing — no IO, no driver.
 
     {[ match backend () with
        | Memory -> in_memory ()
-       | Burrow { base; db; expose } -> open_embedded ~dir:(Filename.concat base db) ?expose ()
+       | Burrow { base; db; expose; sync } -> open_embedded ~dir:(Filename.concat base db) ?expose ~sync ()
        | Mongo { uri; db } -> connect ~uri ~db
        | Missing -> failwith (unavailable_message ()) ]} *)
 
@@ -42,7 +43,7 @@ type expose = {
 type backend =
   | Missing
   | Memory
-  | Burrow of { base : string; db : string; expose : expose option }
+  | Burrow of { base : string; db : string; expose : expose option; sync : bool }
   | Mongo of { uri : string; db : string }
 
 val url : unit -> string option

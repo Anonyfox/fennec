@@ -1,7 +1,7 @@
 (* The one database knob: MONGO_URL. This module parses it — once — into a structured backend choice.
    Three schemes, mirroring the SQLite -> server progression:
      :memory:                              the in-process Mongo-shaped store (minimongo); ephemeral
-     burrow://[user:pass@][host[:port]]/<abs-path>[?tls&readonly]   the embedded on-disk engine
+     burrow://[user:pass@][host[:port]]/<abs-path>[?tls&readonly&nosync]   the embedded on-disk engine
      mongodb://… (or mongodb+srv://…)      a real MongoDB server, via the native driver
 
    burrow:// is the mirror image of mongodb://: a mongodb:// URL is the coordinates of a server you
@@ -31,7 +31,7 @@ type expose = {
 type backend =
   | Missing
   | Memory
-  | Burrow of { base : string; db : string; expose : expose option }  (** engine dir = [base]/[db] *)
+  | Burrow of { base : string; db : string; expose : expose option; sync : bool }  (** engine dir = [base]/[db] *)
   | Mongo of { uri : string; db : string }
 
 let trimmed_env name =
@@ -55,10 +55,10 @@ let index_of s sub =
 
 (* ---- burrow:// ---------------------------------------------------------------------------- *)
 
-(* "tls=true&readonly=1" -> (tls, read_only); a bare flag or =true/=1 counts as set *)
+(* "tls=true&readonly=1" -> (tls, read_only, nosync); a bare flag or =true/=1 counts as set *)
 let parse_query q =
   let set k = List.exists (fun p -> p = k || p = k ^ "=true" || p = k ^ "=1") (String.split_on_char '&' q) in
-  (set "tls", set "readonly")
+  (set "tls", set "readonly", set "nosync")
 
 (* "[user:pass@][host][:port]" -> an expose record (tls/read_only filled in by the caller) *)
 let parse_authority a =
@@ -96,10 +96,10 @@ let parse_burrow rest =
     | Some i -> (String.sub pathq 0 i, String.sub pathq (i + 1) (String.length pathq - i - 1))
     | None -> (pathq, "")
   in
-  let tls, read_only = parse_query query in
+  let tls, read_only, nosync = parse_query query in
   let expose = if authority = "" then None else Some { (parse_authority authority) with tls; read_only } in
   let path = if path = "" then "/" else path in
-  Burrow { base = Filename.dirname path; db = Filename.basename path; expose }
+  Burrow { base = Filename.dirname path; db = Filename.basename path; expose; sync = not nosync }
 
 (* ---- mongodb:// db ------------------------------------------------------------------------ *)
 

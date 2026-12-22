@@ -23,7 +23,7 @@ let store ?db () =
       let dir = fresh_dir () in
       (* at_exit, not a finally: a failed [check] exits from deep inside the run *)
       at_exit (fun () -> remove dir);
-      "burrow://" ^ dir)
+      "burrow://" ^ dir ^ "?nosync")
 
 let sent : (unit -> Fennec_mail.t list) ref = ref (fun () -> [])
 

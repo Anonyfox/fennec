@@ -21,6 +21,7 @@ MONGO_URL=burrow://localhost:27017/data/app #   … mongosh/Compass connect as t
 MONGO_URL=mongodb://localhost/app           # a real mongod via libmongoc
 ```
 
+`?nosync` after the path commits without waiting for the disk, for a database that is thrown away (a test's).
 `fennec dev` generates a zero-config `burrow://` URL (durable dev data + a live mongosh endpoint);
 `fennec test` sets `:memory:`. A missing `MONGO_URL` fails clearly — never a hidden fallback.
 

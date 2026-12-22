@@ -26,16 +26,22 @@ let () =
   (* burrow:// storage-only (no authority) -> path's trailing segment is the db, the rest is the base *)
   mongo_url "burrow:///var/lib/app" (fun () ->
       match Runtime.backend () with
-      | Runtime.Burrow { base = "/var/lib"; db = "app"; expose = None } -> ()
+      | Runtime.Burrow { base = "/var/lib"; db = "app"; expose = None; sync = true } -> ()
       | _ -> assert false);
 
   (* burrow:// with a loopback authority + creds -> exposed, SCRAM, default port; mongosh-symmetric *)
   mongo_url "burrow://admin:s3cret@127.0.0.1:27017/srv/data/orders?tls=true&readonly=1" (fun () ->
       match Runtime.backend () with
-      | Runtime.Burrow { base = "/srv/data"; db = "orders"; expose = Some e } ->
+      | Runtime.Burrow { base = "/srv/data"; db = "orders"; expose = Some e; sync = true } ->
         assert (e.host = "127.0.0.1" && e.port = 27017);
         assert (e.user = Some "admin" && e.pass = Some "s3cret");
         assert (e.tls && e.read_only)
+      | _ -> assert false);
+
+  (* a database to throw away *)
+  mongo_url "burrow:///tmp/t/app?nosync" (fun () ->
+      match Runtime.backend () with
+      | Runtime.Burrow { base = "/tmp/t"; db = "app"; expose = None; sync = false } -> ()
       | _ -> assert false);
 
   (* host-only authority -> default port 27017, no creds, no tls *)
