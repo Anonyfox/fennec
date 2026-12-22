@@ -41,7 +41,7 @@
    examples.digest
    (run ./gen_snapshot.exe --examples-digest %{project_root}))))
 
-; The index, generated once into one deflated blob — slow (~40 s: it reads the whole framework and
+; The index, generated once into one deflated blob — slow (~10 s: it reads the whole framework and
 ; every example), so NOTHING the app build runs may depend on it in dev. A release build embeds it into
 ; the binary (one self-contained file); a dev build links a loader that reads it from beside the binary
 ; or from the install's share dir (Snapshot_codec.load_installed), so editing an example or the framework
