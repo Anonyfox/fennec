@@ -31,6 +31,9 @@ val path_for : root:string -> string
 (** Write [pids] to [path], the supervisor's first (best-effort). *)
 val record : string -> int list -> unit
 
+(** The process of the [fennec dev] that runs in the workspace [root], if one does. *)
+val running : root:string -> int option
+
 (** End what the pidfile of the workspace around [cwd] records, and remove the file. A no-op outside of one. Best-effort;
     never raises. *)
 val reap_stale : cwd:string -> unit

@@ -1,8 +1,7 @@
 (** Occasional-use lifecycle helpers behind [fennec clean].
 
-    [clean ~root ~db ~force ()] removes build artifacts: [dune clean] (which wipes [_build/default])
-    plus fennec's isolated [_build/fastdev.noindex] / [_build/release.noindex] (which [dune clean] alone misses). With [~db:true] it
-    ALSO resets the dev database:
+    [clean ~root ~db ~force ()] removes all that was built, [_build], and is its exit code: it refuses while a [fennec dev]
+    runs here, and dune does while another build is under way. With [~db:true] it ALSO resets the dev database:
     - embedded default (no [MONGO_URL]) → deletes [.fennec/db] (every per-port dev DB);
     - explicit [burrow://] → deletes that engine's directory;
     - external mongo ([mongodb://]) → drops the DEV database via the driver — never the per-suite
@@ -14,4 +13,4 @@
 
     Destructive DB resets are gated: [~force] bypasses the prompt, a TTY asks for confirmation, and a
     non-TTY (CI) without [~force] refuses (so a CI step never silently wipes data). *)
-val clean : root:string -> db:bool -> force:bool -> unit -> unit
+val clean : root:string -> db:bool -> force:bool -> unit -> int

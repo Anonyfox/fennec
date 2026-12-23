@@ -676,7 +676,11 @@ let dev_cmd =
          where _build is corrupt in a way a normal restart can't fix. The next build is from
          scratch — fast for an opam-installed fennec (only your app rebuilds), slow with vendored
          deps. Announced because it can pause a while. *)
-      if clean then (Fennec_dev.Ui.notice ui Info "dune clean: a full rebuild"; ignore (Fennec_dev.Command.run [ "dune"; "clean" ]));
+      if clean then begin
+        Fennec_dev.Ui.notice ui Info "dune clean: a full rebuild";
+        let cleaned = Fennec_dev.Command.run [ "dune"; "clean" ] in
+        if not (Fennec_dev.Command.succeeded cleaned) then Fennec_dev.Ui.notice ui Warn ("dune could not clean — " ^ String.trim cleaned.err)
+      end;
       ignore mongo;
       let agent = agent || attach in
       (* Auto-install the persistent, project-agnostic fastlane hook for EVERY known harness whenever
@@ -1392,14 +1396,14 @@ let clean_cmd =
   let force =
     Arg.(value & flag & info [ "force"; "f" ] ~doc:"Skip the confirmation prompt (required for --db in CI / non-interactive shells).")
   in
-  let go db force = Fennec_dev.Lifecycle.clean ~root:(project_root (Sys.getcwd ())) ~db ~force (); 0 in
+  let go db force = Fennec_dev.Lifecycle.clean ~root:(project_root (Sys.getcwd ())) ~db ~force () in
   let doc = "Remove build artifacts; with --db, also reset the dev database" in
   let man =
     [ `S Manpage.s_description;
       `P
-        "Remove the build outputs PLUS the dev loop's isolated $(b,_build/fastdev.noindex) and $(b,fennec release)'s $(b,_build/release.noindex) (which a bare \
-         $(b,dune clean) misses). The dev database is left alone — it lives outside $(b,_build) on \
-         purpose, so a clean never costs you your dev data.";
+        "Remove all that was built, for $(b,fennec dev), $(b,fennec test) and $(b,fennec release) alike. The dev \
+         database is left alone — it lives outside $(b,_build) on purpose, so a clean never costs you your dev data. \
+         Not while $(b,fennec dev) runs here, which builds into what would be removed.";
       `P
         "With $(b,--db) it ALSO resets the dev database: the embedded $(b,.fennec/db) by default, or — \
          if $(b,MONGO_URL) points at a real mongo — that one database, dropped via the driver. It NEVER \
@@ -1407,7 +1411,7 @@ let clean_cmd =
          $(b,fennec_test_*) names), so it can't trip over a test run. Destructive, so it prompts to \
          confirm (or needs $(b,--force) in CI / non-interactive shells).";
       `S Manpage.s_examples;
-      `Pre "  fennec clean                   # drop build artifacts (both profiles); keep dev data";
+      `Pre "  fennec clean                   # drop build artifacts; keep dev data";
       `Pre "  fennec clean --db              # also reset the dev database (prompts to confirm)";
       `Pre "  fennec clean --db --force      # ... without the prompt (CI)" ]
   in

@@ -309,7 +309,7 @@ parallel worktrees / `--port` instances stay isolated. Three **disjoint** storag
 
 | area | location | reset by |
 | --- | --- | --- |
-| build artifacts | `_build/{default,fastdev.noindex,release.noindex}` | `fennec clean` (raw `dune clean` misses fennec's isolated roots) |
+| build artifacts | `_build/{default,fastdev.noindex,release.noindex}` | `fennec clean`, or `dune clean` |
 | **dev** database | `.fennec/db/<port>` (embedded), or your `MONGO_URL` | `fennec clean --db` only |
 | **test/e2e** database | `:memory:` / a per-scenario temp dir, named `fennec_test_<port>` | the test run itself (each run is fresh) |
 
@@ -318,7 +318,7 @@ its own `:memory:`/mongod with a per-suite name. They share no code path, so **a
 never touch a test/e2e DB, and a test run can never touch your dev data** — the e2e suites seed their
 own throwaway DBs over and over without tripping over it.
 
-`fennec clean` removes build artifacts (both profile dirs) and leaves the dev DB alone. `fennec clean
+`fennec clean` removes build artifacts, not while `fennec dev` runs here, and leaves the dev DB alone. `fennec clean
 --db` also resets the dev DB — the embedded files, or (external `MONGO_URL`) that one database dropped
 via the driver, never the `fennec_test_*` databases. It confirms before the destructive step (or takes
 `--force` in CI). Seeding stays in the app's `on_start`, so the next `fennec dev` re-seeds a fresh DB —

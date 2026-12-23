@@ -61,6 +61,11 @@ let is_fennec_proc pid = match proc_comm pid with None -> false | Some name -> c
 let comm_is_fennec (comm : string) : bool = starts_with (Filename.basename comm) "fennec"
 let is_fennec_cli pid = match proc_comm pid with None -> false | Some name -> comm_is_fennec name
 
+let running ~root =
+  match read_all (path_for ~root) with
+  | None -> None
+  | Some body -> ( match parse body with first :: _ when is_fennec_cli first -> Some first | _ -> None)
+
 let reap_stale ~cwd =
   match Build_dir.workspace_root cwd with
   | None -> ()

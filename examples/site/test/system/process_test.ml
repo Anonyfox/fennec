@@ -49,6 +49,12 @@ let%system "killed between an edit and its undoing, the next start serves what t
   let shown = (S.request 4001 "/").body in
   S.check "the page is the one that is written" (S.contains shown written && not (S.contains shown undone))
 
+let%system "fennec clean takes no build away from a running fennec dev" = fun sb ->
+  let dev = Fennec_e2e.dev sb in
+  Fennec_e2e.ready dev;
+  let said = S.refuse sb ~cwd:(Fennec_e2e.app_dir ()) ~code:1 [ Fennec_e2e.fennec (); "clean" ] in
+  S.check "it says what is in the way" (S.contains said "fennec dev is running here")
+
 let%system "a leftover of our own server is auto-reclaimed" = fun sb ->
   let server_bc = match Fennec_e2e.server_bc () with Some b -> b | None -> failwith "FENNEC_SERVER_BC not set by the harness" in
   (* a stray copy of OUR server holds :4000. Give it a backend (MONGO_URL): a bare server.bc — run
