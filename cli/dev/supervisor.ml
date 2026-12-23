@@ -88,20 +88,13 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
 
   (* ═══════════ boot: children (esbuild + warm test worker), dune --watch, backend, agent journal ═══════════ *)
 
-  (* warm esbuild worker BEFORE dune, so even the first build delegates to it *)
+  (* the warm esbuild BEFORE dune, so even the first build delegates to it. Nothing waits for it: a bundle that is
+     built before it answers is built without, and the next one is warm *)
   let worker_socket = tmp_socket "fennec-esb" in
   let worker_pid = start_esbuild_worker worker_socket in
   Ending.add (fun () -> kill worker_pid; Sys.remove worker_socket);
   Pidfile.record pidfile [ Unix.getpid (); worker_pid ];
-  let give_up = now () +. 3. and worker_dead = ref false in
-  while (not (Sys.file_exists worker_socket)) && now () < give_up && not !worker_dead do
-    Command.sleep 0.01;
-    (* if the worker exited (bad binary), stop waiting for a socket that will never appear
-       instead of burning the full 3s of dead startup latency *)
-    match (try Unix.waitpid [ Unix.WNOHANG ] worker_pid with _ -> (0, Unix.WEXITED 0)) with 0, _ -> () | _ -> worker_dead := true
-  done;
-  if Sys.file_exists worker_socket then Unix.putenv Dev_proto.env_esbuild_worker worker_socket
-  else Ui.notice ui Ui.Info "esbuild worker did not start — falling back to cold builds";
+  Unix.putenv Dev_proto.env_esbuild_worker worker_socket;
   mark "esbuild-worker";
 
   (* Unit feedback in the dev loop. Discover colocated inline-test runners plus conventional
