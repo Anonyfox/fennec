@@ -41,8 +41,9 @@ val called : ?params:Yojson.Safe.t list -> string -> (Yojson.Safe.t, string) res
     [fennec test system] says which app and which [fennec] binary; run by hand, they are the current folder and
     the [fennec] on [PATH]. *)
 
-(** This app's [fennec dev], with a database of the scenario's own. It ends with the scenario. *)
-val dev : ?args:string list -> Hunt.System.sandbox -> Hunt.System.proc
+(** This app's [fennec dev], with a database of the scenario's own. It ends with the scenario. With [~input:Terminal] it
+    speaks as it does to a person. *)
+val dev : ?args:string list -> ?env:(string * string) list -> ?input:Hunt.System.input -> Hunt.System.sandbox -> Hunt.System.proc
 
 (** Until {!dev} has built the app and serves it. Its port answers earlier than that, while the first build runs.
     The limit (180 s) leaves room for a first build from nothing. *)

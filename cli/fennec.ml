@@ -555,7 +555,7 @@ let dev_cmd =
   in
   let port_arg =
     let doc =
-      "Base port for the dev server (default 8020). The host-routed gateway listens here and each \
+      "Base port for the dev server (default 4000). The host-routed gateway listens here and each \
        non-default endpoint gets the next port up. A distinct $(b,--port) runs a fully isolated \
        instance — useful for parallel worktrees/agents — since it shifts the whole port block."
     in
@@ -617,7 +617,7 @@ let dev_cmd =
     Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug);
     (* --console: build the project's sibling `console.bc` (derived from the server exe path) and hand
        its path to the supervisor, which spawns it and weaves a REPL prompt into the dev UI. *)
-    let console_bc_for ~root ~exe =
+    let console_bc_for ~ui ~root ~exe =
       if not console then None
       else
         let rel =
@@ -629,8 +629,14 @@ let dev_cmd =
           let src = String.concat "/" (List.filteri (fun i _ -> i < List.length rest - 1) rest) in
           let target = Filename.concat src "console.bc" in
           let console_bc = Filename.concat (Filename.dirname exe) "console.bc" in
-          if Sys.command (Printf.sprintf "cd %s && dune build %s" (Filename.quote root) (Filename.quote target)) = 0 then Some console_bc
-          else (Printf.eprintf "fennec dev --console: could not build %s — the app needs a `console` target (see `fennec console`)\n%!" target; None)
+          Fennec_dev.Ui.meanwhile ui "building the console";
+          let built = Fennec_dev.Command.run [ "dune"; "build"; "--root"; root; target ] in
+          if Fennec_dev.Command.succeeded built then Some console_bc
+          else begin
+            Fennec_dev.Ui.notice ui Warn (Printf.sprintf "--console: could not build %s — the app needs a `console` target (see `fennec console`)" target);
+            List.iter (Fennec_dev.Ui.app ui) (String.split_on_char '\n' (String.trim built.err));
+            None
+          end
         | _ -> None
     in
     (* what dune watches: an explicit --target if given, else the app's own [dev] alias — the
@@ -662,13 +668,19 @@ let dev_cmd =
          We deliberately do NOT scan the process table by name (e.g. `pgrep -f 'fennec dev'`):
          a command-line substring match would SIGKILL unrelated processes like
          `vim fennec dev notes.txt`, and the pidfile already covers the legitimate case. *)
-      ignore (Sys.command "dune shutdown >/dev/null 2>&1");
+      let ui = Fennec_dev.Ui.create () in
+      Fennec_dev.Ui.start ui;
+      Fennec_dev.Ending.on_signals ();
+      Fennec_dev.Ending.add (fun () -> Fennec_dev.Ui.stopped ui);
+      Fennec_dev.Ending.add Fennec_dev.Command.stop_all;
+      Fennec_dev.Ui.meanwhile ui "reading the project";
+      ignore (Fennec_dev.Command.run [ "dune"; "shutdown" ]);
       Fennec_dev.Pidfile.reap_stale ~cwd:(Sys.getcwd ());
       (* opt-in nuclear heal: a full `dune clean` (after the daemon is stopped) for the rare case
          where _build is corrupt in a way a normal restart can't fix. The next build is from
          scratch — fast for an opam-installed fennec (only your app rebuilds), slow with vendored
          deps. Announced because it can pause a while. *)
-      if clean then (Printf.printf "fennec dev: dune clean (full rebuild)…\n%!"; ignore (Sys.command "dune clean >/dev/null 2>&1"));
+      if clean then (Fennec_dev.Ui.notice ui Info "dune clean: a full rebuild"; ignore (Fennec_dev.Command.run [ "dune"; "clean" ]));
       ignore mongo;
       let agent = agent || attach in
       (* Auto-install the persistent, project-agnostic fastlane hook for EVERY known harness whenever
@@ -681,7 +693,7 @@ let dev_cmd =
           (* the dev server is a separate process (no harness env to detect), so install into ALL
              harnesses PRESENT on this machine — never the absent ones, so we don't litter configs *)
           let results = Fennec_fastlane.Attach.install ~harnesses:(Fennec_fastlane.Registry.installed ()) () in
-          Printf.printf "%s\n%!" (Fennec_fastlane.Attach.report results))
+          List.iter (Fennec_dev.Ui.app ui) (String.split_on_char '\n' (Fennec_fastlane.Attach.report results)))
       in
       match exe with
       | Some exe_path ->
@@ -696,13 +708,13 @@ let dev_cmd =
            server's precise build targets. With no --target we watch [@@default] — broader than the
            discovered path's scoped [server.bc + webroot], so each edit rebuilds more than strictly
            needed, but it's CORRECT: @@default includes the web root, so client livereload still
-           works. Pass --target to scope it. (Supervisor.run blocks until killed; 0 is for the type.) *)
-        let console_bc = console_bc_for ~root ~exe:exe_path in
-        Fennec_dev.Supervisor.run ?port ?agent_dir ?console_bc ~targets:(match target with Some t -> [ t ] | None -> [ "@@default" ]) ~exe:exe_path ~assets;
-        0
+           works. Pass --target to scope it. *)
+        let console_bc = console_bc_for ~ui ~root ~exe:exe_path in
+        Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console_bc ~targets:(match target with Some t -> [ t ] | None -> [ "@@default" ]) ~exe:exe_path ~assets ()
       | None -> (
         match Discover.find () with
         | Error msg ->
+          Fennec_dev.Ui.working ui None;
           Printf.eprintf "fennec dev: %s\n" msg;
           1
         | Ok d ->
@@ -712,9 +724,8 @@ let dev_cmd =
             match agent_dir with Some d -> Some d | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root:d.Discover.root) else None
           in
           install_hooks ();
-          let console_bc = console_bc_for ~root:d.Discover.root ~exe:d.Discover.exe in
-          Fennec_dev.Supervisor.run ?port ?agent_dir ?console_bc ~targets:(dev_targets d) ~exe:d.Discover.exe ~assets;
-          0)
+          let console_bc = console_bc_for ~ui ~root:d.Discover.root ~exe:d.Discover.exe in
+          Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console_bc ~targets:(dev_targets d) ~exe:d.Discover.exe ~assets ())
     end
   in
   let doc = "Run the dev server with livereload" in

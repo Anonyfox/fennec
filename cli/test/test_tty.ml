@@ -6,7 +6,7 @@ module T = Tty
 let fails = ref 0
 let check name c = if c then Printf.printf "  ok   %s\n" name else (incr fails; Printf.printf "  FAIL %s\n" name)
 
-let caps ~color ~hyperlinks = { T.color; hyperlinks; interactive = true; width = 80 }
+let caps ~color ~hyperlinks = { T.color; hyperlinks; interactive = true; width = Fun.const 80 }
 
 let () =
   print_endline "Tty.sgr / hyperlink / visible_width:";
@@ -22,6 +22,8 @@ let () =
   check "SGR is invisible" (T.visible_width "\027[32mhi\027[0m" = 2);
   check "OSC 8 is invisible" (T.visible_width "\027]8;;u\027\\link\027]8;;\027\\" = 4);
   check "emoji counts as one column" (T.visible_width "🦊x" = 2);
+  check "a line takes as many rows as it needs, an empty one is a row too"
+    (List.map (T.rows { T.plain with width = Fun.const 10 }) [ ""; "ten chars."; "eleven char"; "\027[31mten chars.\027[0m"; String.make 21 'x' ] = [ 1; 1; 2; 1; 3 ]);
   (* truncated escapes must terminate and count the visible prefix (the scan-loop boundaries) *)
   check "a truncated CSI (ESC[ at end) terminates, counts prefix" (T.visible_width "ab\027[" = 2);
   check "a truncated OSC (no ST) terminates, counts prefix" (T.visible_width "ab\027]8;;u" = 2);

@@ -86,3 +86,7 @@ val poll : t -> timeout:float -> event option
     in-flight build is rewriting the artifact, so restarting now would thrash and risk loading a
     half-written image. Its settle will arrive. *)
 val is_building : t -> bool
+
+(** Since when dune builds what has not settled yet, the first build included, which it does not announce. [None] when it
+    has settled. *)
+val since : t -> float option

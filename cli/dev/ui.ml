@@ -1,9 +1,10 @@
 (* See ui.mli. The dev terminal: a quiet, append-only event log of what happened, plus ONE live
    region pinned at the bottom that always reflects the current outstanding problems. The problem
    region is repainted in place (cursor-up + erase) so it stays current and clears when the build
-   is FIXED — not when the next event scrolls it away. On a non-interactive sink (pipe/CI) it
-   degrades to plain append lines with the same information. The supervisor is the sole writer, so
-   the region is never corrupted by interleaved server output. *)
+   is FIXED — not when the next event scrolls it away. Under it, one line tells what is being done
+   while something takes its time. On a non-interactive sink (pipe/CI) it degrades to plain append
+   lines with the same information. The supervisor is the sole writer, so the region is never
+   corrupted by interleaved server output. *)
 
 module D = Diagnostics
 
@@ -12,12 +13,14 @@ type level = Info | Warn | Error
 type t = {
   out : string -> unit;
   caps : Tty.t;
-  mutable dir : string;
+  began : float; (* when fennec was started: what the first start is measured from *)
   mutable ready_shown : bool;
   mutable problems : D.problem list; (* current outstanding ([] = healthy) *)
   mutable raw : string; (* unparseable diagnostic text, shown verbatim if [problems] is empty *)
   mutable serving : bool; (* is a last-good server still up while broken? *)
-  mutable region : int; (* lines the live region currently occupies (interactive only) *)
+  mutable work : string; (* the line that tells what is being done; "" when nothing takes its time *)
+  mutable looked : float; (* when that line was looked after last *)
+  mutable drawn : string list; (* the live region as it stands on the screen (interactive only) *)
   mutable prompt : (string * int) option; (* the REPL input line + cursor col, for `dev --console` *)
   mutable prompt_drawn : bool; (* is a prompt line currently the bottom anchor on screen? *)
   mutable builds : int;
@@ -25,11 +28,14 @@ type t = {
 }
 
 let stdout_writer s = print_string s; flush stdout
+let now () = Unix.gettimeofday ()
 
 let create ?(out = stdout_writer) ?caps () =
   let caps = match caps with Some c -> c | None -> Tty.detect () in
-  { out; caps; dir = "."; ready_shown = false; problems = []; raw = ""; serving = false; region = 0;
-    prompt = None; prompt_drawn = false; builds = 0; total_ms = 0. }
+  { out; caps; began = now (); ready_shown = false; problems = []; raw = ""; serving = false; work = "";
+    looked = 0.; drawn = []; prompt = None; prompt_drawn = false; builds = 0; total_ms = 0. }
+
+let began t = t.began
 
 (* ---- colour + glyph helpers ---- *)
 let c t code s = Tty.sgr t.caps code s
@@ -38,8 +44,6 @@ let green t s = c t "32" s
 let cyan t s = c t "36" s
 let yellow t s = c t "33" s
 let red t s = c t "31" s
-
-let count_lines s = String.fold_left (fun n ch -> if ch = '\n' then n + 1 else n) 0 s
 
 (* the trigger-label column width: event lines pad the trigger to this so the timing column lines
    up, and [fmt_trigger] trims the label to fit the terminal minus this gutter *)
@@ -53,23 +57,19 @@ let fmt_trigger (caps : Tty.t) trig =
   | [] -> "filesystem change"
   | first :: rest ->
     let head = strip first in
-    let budget = max 16 (caps.width - trigger_col) in
+    let budget = max 16 (caps.width () - trigger_col) in
     let head = if String.length head > budget then "…" ^ String.sub head (String.length head - budget + 1) (budget - 1) else head in
     if rest = [] then head else Printf.sprintf "%s +%d" head (List.length rest)
 
 let fmt_ms = function Some ms -> Printf.sprintf "%.0fms" ms | None -> "—"
 
-(* ---- live-region plumbing (interactive only) ---- *)
-(* erase the live "tail" — the problem region plus, under [dev --console], the REPL prompt below it.
-   With a prompt drawn the cursor sits mid prompt-line, so return to column 0 first; then rise past the
-   region (the prompt is the line we're on) and clear downward. *)
-let erase_region t =
-  if t.caps.interactive && (t.region > 0 || t.prompt_drawn) then (
-    if t.prompt_drawn then t.out Tty.cr;
-    t.out (Tty.cursor_up t.region);
-    t.out Tty.erase_below);
-  t.region <- 0;
-  t.prompt_drawn <- false
+(* how long a person has waited: "412ms", "1.9s", "12s", "1m 12s" *)
+let fmt_seconds n = if n < 60 then Printf.sprintf "%ds" n else Printf.sprintf "%dm %02ds" (n / 60) (n mod 60)
+
+let fmt_took seconds =
+  if seconds < 1. then Printf.sprintf "%.0fms" (seconds *. 1000.)
+  else if seconds < 10. then Printf.sprintf "%.1fs" seconds
+  else fmt_seconds (int_of_float seconds)
 
 (* A code frame read from the source itself — for errors where dune gives no excerpt (mlx/ocaml
    SYNTAX errors). dune's line:col is a real byte offset, but it marks the parser's point of
@@ -143,35 +143,68 @@ let render_region t : string =
     Buffer.contents b
   end
 
-let draw_region t =
-  let s = render_region t in
-  if s <> "" then (t.out s; if t.caps.interactive then t.region <- count_lines s);
-  (* the REPL prompt (dev --console) is the bottom-most line, below the problem region; the cursor is
-     left within it so the user sees where they are typing *)
-  match t.prompt with
-  | Some (line, cursor) when t.caps.interactive ->
-    t.out line;
-    t.out Tty.cr;
-    if cursor > 0 then t.out (Printf.sprintf "\027[%dC" cursor);
-    t.prompt_drawn <- true
-  | _ -> ()
+(* ---- live-region plumbing ---- *)
 
-(* print a permanent log line, keeping the live region + prompt pinned below it *)
-let log t line =
-  if t.caps.interactive then (erase_region t; t.out (line ^ "\n"); draw_region t) else t.out (line ^ "\n")
+(* The live "tail" of an interactive terminal: the problems, the line about what is being done and, under [dev --console],
+   the REPL prompt. What stands there is taken away, [above] goes into the log, and the tail as it is now is drawn under it;
+   all in one piece, so that nothing flickers. A line wider than the terminal takes several rows, and how many can change
+   with the window. The cursor stands below the tail, or in the prompt, which is drawn last. *)
+let redraw ?(above = "") t =
+  let rows = List.fold_left (fun n line -> n + Tty.rows t.caps line) 0 t.drawn in
+  let erase = if rows = 0 && not t.prompt_drawn then "" else Tty.cr ^ Tty.cursor_up rows ^ Tty.erase_below in
+  let tail = render_region t ^ if t.work = "" then "" else t.work ^ "\n" in
+  let prompt =
+    match t.prompt with
+    | None -> ""
+    | Some (line, cursor) -> line ^ Tty.cr ^ if cursor > 0 then Printf.sprintf "\027[%dC" cursor else ""
+  in
+  t.drawn <- (if tail = "" then [] else String.split_on_char '\n' (String.sub tail 0 (String.length tail - 1)));
+  t.prompt_drawn <- t.prompt <> None;
+  t.out (erase ^ above ^ tail ^ prompt)
+
+(* print for good, keeping the live tail pinned below *)
+let print t text = if t.caps.interactive then redraw ~above:text t else t.out text
+let log t line = print t (line ^ "\n")
 
 (* ── dev --console: the REPL prompt as the bottom anchor (interactive only) ──────────────────────── *)
 
 (* (re)draw the input line; everything else (HTTP, build, problems) streams ABOVE it via [log]. *)
 let set_prompt t line ~cursor =
-  if t.caps.interactive then (erase_region t; t.prompt <- Some (line, cursor); draw_region t)
+  if t.caps.interactive then (t.prompt <- Some (line, cursor); redraw t)
 
 (* freeze the current input line into the scrollback (on submit), then drop it; the caller redraws the
    fresh empty prompt next *)
 let commit_prompt t =
   match t.prompt with
-  | Some (line, _) when t.caps.interactive -> erase_region t; t.prompt <- None; t.out (line ^ "\n"); draw_region t
+  | Some (line, _) when t.caps.interactive -> t.prompt <- None; redraw ~above:(line ^ "\n") t
   | _ -> ()
+
+(* ---- what is being done ---- *)
+
+type work = { what : string; since : float; steps : unit -> Dune_progress.steps option }
+
+let work_line t { what; since; steps } =
+  let seconds = int_of_float (now () -. since) in
+  let long = if seconds < 1 then [] else [ fmt_seconds seconds ] in
+  let far = match steps () with Some { finished; known } -> [ Printf.sprintf "%d of %d steps" finished known ] | None -> [] in
+  "  " ^ String.concat (dim t " · ") ((dim t "· " ^ what) :: List.map (dim t) (long @ far))
+
+let working t work =
+  if t.caps.interactive then
+    match work with
+    | None -> if t.work <> "" then (t.work <- ""; redraw t)
+    | Some work ->
+      (* four times a second is as good as always, and asks no more of dune than that *)
+      if t.work = "" || now () -. t.looked >= 0.25 then begin
+        t.looked <- now ();
+        let line = work_line t work in
+        if line <> t.work then (t.work <- line; redraw t)
+      end
+
+let meanwhile t what =
+  let show () = working t (Some { what; since = t.began; steps = Fun.const None }) in
+  show ();
+  Command.while_waiting show
 
 (* ---- event lines ---- *)
 let event t glyph color trigger ms verb =
@@ -184,7 +217,7 @@ let event t glyph color trigger ms verb =
   let line = Printf.sprintf "  %s  %s%s  %s  %s" g trg (String.make pad ' ') (dim t (Printf.sprintf "%6s" (fmt_ms ms))) (dim t verb) in
   log t line
 
-let healthy t = t.problems <- []; t.raw <- ""; erase_region t
+let healthy t = t.problems <- []; t.raw <- ""
 
 let rebuilt t ~trigger ~ms = healthy t; event t "●" green trigger ms "reload"
 let reloaded t ~trigger ~ms = healthy t; event t "↻" cyan trigger ms "reload"
@@ -210,7 +243,7 @@ let failed t ~raw ~trigger:_ ~serving =
   t.problems <- D.parse raw;
   t.raw <- (if t.problems = [] then String.trim raw else "");
   t.serving <- serving;
-  if t.caps.interactive then (erase_region t; draw_region t) else t.out (render_region t)
+  if t.caps.interactive then redraw t else t.out (render_region t)
 
 (* a green build that changed nothing the server cares about (e.g. reverting a typo to a
    byte-identical artifact): if a problem panel was up, it's now FIXED — drop it and confirm, so
@@ -300,14 +333,11 @@ let%test "a 4xx is ambient (interactive-only), never promoted" =
   render_http ~interactive:false a = "" && has (render_http ~interactive:true a) "404"
 
 (* ---- lifecycle bookends ---- *)
-let start t ~dir =
-  t.dir <- dir;
-  t.out (Printf.sprintf "\n  %s %s\n\n" "🦊" "fennec dev")
+let start t = t.out (Printf.sprintf "\n  %s %s\n\n" "🦊" "fennec dev")
 
-let ready t ~urls ~gateway ~backend ~ms =
+let ready t ~urls ~gateway ~backend ~dir =
   if not t.ready_shown then begin
     t.ready_shown <- true;
-    (match ms with Some m -> t.builds <- t.builds + 1; t.total_ms <- t.total_ms +. m | None -> ());
     let block = Buffer.create 128 in
     List.iter (fun (name, url) -> Buffer.add_string block (Printf.sprintf "  %s  %s %s %s\n" (cyan t "➜") name (dim t "→") (Tty.hyperlink t.caps ~url ~text:url))) urls;
     (* the host-routed gateway: prod-identical selection — reach any domain here via its Host header
@@ -316,13 +346,15 @@ let ready t ~urls ~gateway ~backend ~ms =
     (* the resolved data backend (from MONGO_URL), in the same cascade — :memory:, the embedded engine
        and its mongosh URL, or a real server *)
     (match backend with Some b -> Buffer.add_string block (Printf.sprintf "     %s %s\n" (dim t "data →") (dim t b)) | None -> ());
-    let timing = match ms with Some m -> Printf.sprintf "ready in %.0fms" m | None -> "ready" in
-    Buffer.add_string block (Printf.sprintf "     %s\n" (dim t (Printf.sprintf "%s · watching %s" timing t.dir)));
-    if t.caps.interactive then (erase_region t; t.out (Buffer.contents block); draw_region t) else t.out (Buffer.contents block)
+    Buffer.add_string block (Printf.sprintf "     %s\n" (dim t (Printf.sprintf "ready in %s · watching %s" (fmt_took (now () -. t.began)) dir)));
+    t.work <- "";
+    print t (Buffer.contents block)
   end
 
 let stopped t =
-  erase_region t;
+  t.work <- "";
+  t.prompt <- None;
+  if t.caps.interactive then redraw t;
   let avg = if t.builds > 0 then t.total_ms /. float_of_int t.builds else 0. in
   let tail = if t.builds > 0 then Printf.sprintf " — %d build%s, %.0fms avg" t.builds (if t.builds = 1 then "" else "s") avg else "" in
   t.out (Printf.sprintf "\n  %s%s\n" (dim t "stopped") (dim t tail))
@@ -343,19 +375,19 @@ let%test_unit "plain mode — content" =
   let out s = Buffer.add_string buf s in
   let take () = let s = Buffer.contents buf in Buffer.clear buf; s in
   let ui = create ~out ~caps:Tty.plain () in
-  start ui ~dir:"examples/site";
+  start ui;
   chk "banner shows the fox + name" (contains_ (take ()) "fennec dev");
   ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000"
-    ~backend:(Some "embedded · mongosh mongodb://localhost:27017") ~ms:(Some 412.);
+    ~backend:(Some "embedded · mongosh mongodb://localhost:27017") ~dir:"examples/site";
   let s = take () in
   chk "ready shows the endpoint URL" (contains_ s "http://localhost:4001");
   chk "ready shows the endpoint name" (contains_ s "web");
   chk "ready shows the gateway URL" (contains_ s "http://localhost:4000");
   chk "ready shows the host-routing label" (contains_ s "host routing");
   chk "ready shows the data backend" (contains_ s "mongosh mongodb://localhost:27017");
-  chk "ready shows the time" (contains_ s "ready in 412ms");
+  chk "ready shows the time" (contains_ s "ready in " && contains_ s "ms · ");
   chk "ready shows the watched dir" (contains_ s "watching examples/site");
-  ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000" ~backend:None ~ms:(Some 99.);
+  ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000" ~backend:None ~dir:"examples/site";
   chk "ready is idempotent (a second report prints nothing)" (take () = "");
   rebuilt ui ~trigger:[ "index.mlx changed" ] ~ms:(Some 38.);
   let s = take () in
@@ -397,7 +429,7 @@ let%test_unit "interactive — live region" =
   let ibuf = Buffer.create 512 in
   let iout s = Buffer.add_string ibuf s in
   let itake () = let s = Buffer.contents ibuf in Buffer.clear ibuf; s in
-  let icaps = { Tty.color = false; hyperlinks = false; interactive = true; width = 80 } in
+  let icaps = { Tty.plain with interactive = true } in
   let iui = create ~out:iout ~caps:icaps () in
   failed iui ~raw:sample_ ~trigger:[] ~serving:false;
   ignore (itake ());
@@ -405,3 +437,54 @@ let%test_unit "interactive — live region" =
   let s = itake () in
   chk "fixing erases the region (cursor-up + erase-below)" (contains_ s "\027[" && contains_ s "\027[J");
   chk "fixing then shows the success line" (contains_ s "reload")
+
+let%test "how long it took, as a person says it" =
+  List.map fmt_took [ 0.412; 1.94; 12.7; 72.; 605. ] = [ "412ms"; "1.9s"; "12s"; "1m 12s"; "10m 05s" ]
+
+(* a terminal of [width] columns: what is on its screen after everything written to it *)
+let screen ~width text =
+  let rows = Hashtbl.create 16 and row = ref 0 and column = ref 0 in
+  let get r = Option.value (Hashtbl.find_opt rows r) ~default:"" in
+  let rec go = function
+    | [] -> ()
+    | "\n" :: rest -> incr row; column := 0; go rest
+    | "\r" :: rest -> column := 0; go rest
+    | "\027" :: "[" :: "J" :: rest -> Hashtbl.filter_map_inplace (fun r line -> if r >= !row then None else Some line) rows; go rest
+    | "\027" :: "[" :: rest ->
+      let rec number n = function d :: rest when d >= "0" && d <= "9" -> number ((10 * n) + int_of_string d) rest | rest -> (n, rest) in
+      (match number 0 rest with
+       | n, "A" :: rest -> row := max 0 (!row - n); go rest
+       | n, "C" :: rest -> column := !column + n; go rest
+       | _ -> failwith "an escape this terminal does not know")
+    | glyph :: rest ->
+      if !column = width then (incr row; column := 0);
+      Hashtbl.replace rows !row (get !row ^ glyph);
+      incr column;
+      go rest
+  in
+  let rec glyphs i = if i >= String.length text then [] else
+      let n = Uchar.utf_decode_length (String.get_utf_8_uchar text i) in String.sub text i n :: glyphs (i + n) in
+  go (glyphs 0);
+  List.init (1 + Hashtbl.fold (fun r _ last -> max r last) rows (-1)) get
+
+let%test_unit "interactive — what is being done stands in one line, which goes without a trace" =
+  let chk = Hunt_unit.check in
+  let written = Buffer.create 512 in
+  let ui = create ~out:(Buffer.add_string written) ~caps:{ Tty.plain with interactive = true; width = Fun.const 30 } () in
+  let shown () = screen ~width:30 (Buffer.contents written) in
+  let doing ?(since = now ()) ?(steps = Fun.const None) what = ui.looked <- 0.; working ui (Some { what; since; steps }) in
+  doing "building";
+  chk "at once, without a time that says nothing" (shown () = [ "  · building" ]);
+  doing ~since:(now () -. 72.5) ~steps:(fun () -> Some { Dune_progress.finished = 164; known = 1612 }) "building";
+  chk "how long, how far; wider than the terminal" (shown () = [ "  · building · 1m 12s · 164 of"; " 1612 steps" ]);
+  let before = Buffer.length written in
+  ui.looked <- 0.;
+  working ui (Some { what = "building"; since = now () -. 72.5; steps = (fun () -> Some { finished = 164; known = 1612 }) });
+  chk "nothing is written while it reads the same" (Buffer.length written = before);
+  notice ui Info "a word";
+  chk "what is printed goes above it" (shown () = [ "  · a word"; "  · building · 1m 12s · 164 of"; " 1612 steps" ]);
+  working ui None;
+  chk "and nothing is left of it" (shown () = [ "  · a word" ]);
+  let piped = Buffer.create 16 in
+  working (create ~out:(Buffer.add_string piped) ~caps:Tty.plain ()) (Some { what = "building"; since = 0.; steps = Fun.const None });
+  chk "a pipe hears nothing of it" (Buffer.length piped = 0)

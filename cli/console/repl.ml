@@ -125,7 +125,7 @@ let with_raw_mode f =
 let run ~sock_path =
   let tty = Tty.detect () in
   let client = Console_client.connect sock_path in
-  Console_client.send client (P.Hello { cols = tty.width });
+  Console_client.send client (P.Hello { cols = tty.width () });
   let session = create ~client ~sink:(Direct.make tty) () in
   render_prompt session;
   with_raw_mode @@ fun () ->

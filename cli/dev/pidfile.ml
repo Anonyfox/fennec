@@ -95,7 +95,7 @@ let reap_stale ~cwd =
       if supervisors <> [] then begin
         let i = ref 0 in
         while !i < 20 && Sys.file_exists path do
-          Unix.sleepf 0.1;
+          Command.sleep 0.1;
           incr i
         done
       end;
@@ -111,7 +111,7 @@ let reap_stale ~cwd =
       if dunes <> [] then begin
         let i = ref 0 in
         while !i < 40 && List.exists proc_alive dunes do
-          Unix.sleepf 0.05;
+          Command.sleep 0.05;
           incr i
         done
       end)

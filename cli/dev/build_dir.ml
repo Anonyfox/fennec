@@ -51,7 +51,7 @@ let is_default_profile p = p = "dev" || p = "default"
    re-runs every ppx in the workspace for that profile and flips the dir. `fennec dev` booted a
    describe without it between two with it: 24 s + 23 s of ppx churn before the watch started
    (measured on this monorepo; cosmolytic's 11–57 s boots). *)
-let profile_flag () = "--profile " ^ Filename.quote (profile ())
+let profile_flag () = [ "--profile"; profile () ]
 
 (* the profile `fennec dev` runs under: `fastdev` (dev minus -g, fast relinks + isolated build dir) by
    default, or `dev` with --debug (restores -g backtraces, shares `_build/default`). The dev command
@@ -98,9 +98,8 @@ let describe_prefix ~root =
    paths back onto the dev loop's dir. *)
 let describe_dir ~root = isolated ~root "describe"
 
-let describe_command ~root args =
-  Printf.sprintf "DUNE_BUILD_DIR=%s dune describe %s %s 2>/dev/null" (Filename.quote (describe_dir ~root)) args
-    (profile_flag ())
+let describe_env ~root = [ ("DUNE_BUILD_DIR", describe_dir ~root) ]
+let describe args = [ "dune"; "describe" ] @ args @ profile_flag ()
 
 let replace_all ~sub ~by s =
   let ls = String.length sub and n = String.length s in
@@ -193,9 +192,8 @@ let%test "retarget: a path outside _build/default is unchanged" =
 let%test "retarget: default profile is a no-op (shares _build/default)" =
   with_profile "dev" (fun () -> retarget ~root:"/ws" "/ws/_build/default/x.bc" = "/ws/_build/default/x.bc")
 
-let%test "profile_flag names the ACTIVE profile (the dir's one profile), quoted" =
-  with_profile "fastdev" (fun () -> profile_flag ()) = "--profile 'fastdev'"
-  && with_profile "" (fun () -> profile_flag ()) = "--profile 'dev'"
+let%test "profile_flag names the ACTIVE profile (the dir's one profile)" =
+  with_profile "fastdev" profile_flag = [ "--profile"; "fastdev" ] && with_profile "" profile_flag = [ "--profile"; "dev" ]
 
 let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered" =
   let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-bd-%d" (Unix.getpid ())) in

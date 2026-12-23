@@ -96,7 +96,7 @@ let rec workspace_root dir =
    fennec-flavored hint instead of dune's raw "cannot find root / dune init project NAME". *)
 (* a source dune once copied wrongly would be tested wrongly until its next edit *)
 let heal_copies ~root dirs =
-  match Fennec_dev.Stale_copies.heal ~root ~context:(Fennec_dev.Build_dir.context_dir ~root) ~dune:"dune build" dirs with
+  match Fennec_dev.Stale_copies.heal ~root ~context:(Fennec_dev.Build_dir.context_dir ~root) dirs with
   | [] -> ()
   | healed -> Printf.eprintf "fennec test: %s\n%!" (Fennec_dev.Stale_copies.notice healed)
 

@@ -53,8 +53,8 @@ let server_bc () = env D.env_test_server_bc
    fight over a port, and it ends with the scenario, so nothing waits for the disk. The console finds the server's own socket, never a developer's. *)
 let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db?nosync"); (D.env_quick_hash, "1") ]
 
-let dev ?(args = []) sb = S.spawn sb ~env:(database sb) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
-(* not the port: the gateway holds it before the first build is done. A warm start is "ready", a built one "ready in 412ms". *)
+let dev ?(args = []) ?(env = []) ?input sb = S.spawn sb ?input ~env:(database sb @ env) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
+(* not the port: the gateway holds it before the first build is done *)
 let ready ?(timeout = 180.) p = S.wait_output p ~timeout "· watching "
 
 (* Booting an app for one phrase takes seconds, so a scenario boots one console and its phrases attach to that. *)

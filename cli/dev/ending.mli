@@ -1,0 +1,17 @@
+(** What fennec dev takes back when it ends. Whatever is started says at that place how it is ended, so that a Ctrl-C leaves
+    nothing behind at any moment, the first build included.
+
+    {[
+      Ending.on_signals ();
+      let worker = start_worker socket in
+      Ending.add (fun () -> stop worker; Sys.remove socket)
+    ]} *)
+
+(** To be done at the end. What was added last is done first. *)
+val add : (unit -> unit) -> unit
+
+(** Ctrl-C, a [kill] and a closed terminal lead to {!now}. *)
+val on_signals : unit -> unit
+
+(** Do it all and leave. A second call, a second Ctrl-C, leaves at once. *)
+val now : unit -> 'a

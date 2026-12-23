@@ -28,12 +28,12 @@ child, a syscall failure, a parser surprise — can take the process down.
                                                ▼
                               ┌────────────────┴─────────────────┐
                               ▼                                   ▼
-                         Ui  (humans)                     Agent_event  (agents)
+                         Ui  (humans)                       Journal  (agents)
                     quiet event log +                  events.jsonl  (edit→verdict)
                     one live problem panel             errors.jsonl  (runtime HTTP errors)
 
   meanwhile, the running child streams its output back:
-  Server_proc.drain ─▶ classify each line ─▶ Http access ─▶ Ui.http  +  Agent_event.emit_error (on failures)
+  Server_proc.drain ─▶ classify each line ─▶ Http access ─▶ Ui.http  +  Journal.emit_error (on failures)
 ```
 
 ## The two output lanes
@@ -41,10 +41,12 @@ child, a syscall failure, a parser surprise — can take the process down.
 The same dev-loop facts are rendered twice, by design — humans and agents want different shapes, and
 neither should have to parse the other's:
 
-- **Humans → [`ui.ml`](ui.ml)** (over [`tty.ml`](tty.ml)): an append-only event log with one live,
+- **Humans → [`ui.ml`](ui.ml)** (over [`cli/tty`](../tty/tty.ml)): an append-only event log with one live,
   repainting "current problems" region. Build/reload/test lines, and live HTTP traffic (dim + status-
-  coloured; failures promoted to a prominent red line).
-- **Agents → [`agent_event.ml`](agent_event.ml)**: a small append-only JSON journal an agent waits on.
+  coloured; failures promoted to a prominent red line). While something takes its time, one line under it says
+  what and how long, and during a build how far (`· building · 12s · 164 of 612 steps`). It is there from the
+  first moment on and leaves nothing behind; a pipe never sees it.
+- **Agents → [`fastlane/journal.ml`](fastlane/journal.ml)**: a small append-only JSON journal an agent waits on.
   Two **separate** streams on purpose:
   - `events.jsonl` — the **edit→verdict** contract (`mark` / `wait` / `hook` key off its ids).
   - `errors.jsonl` — **runtime HTTP errors** (5xx / error-funnel). Kept apart so a flood of async
@@ -65,6 +67,9 @@ neither should have to parse the other's:
 | File | Role |
 |------|------|
 | [`dune_watch.ml`](dune_watch.ml) | `dune build --watch` as a typed, bullet-proof event stream (settles, errors, exit). |
+| [`dune_progress.ml`](dune_progress.ml) | How many steps of the build are done, from that dune's own socket (over [`csexp.ml`](csexp.ml)). Never waits for an answer. |
+| [`command.ml`](command.ml) | Every other program the dev loop needs an answer from: run without a shell, in the background or waited for, and a wait still looks after the terminal. |
+| [`ending.ml`](ending.ml) | What is taken back at the end: each thing says so where it is started, so a Ctrl-C leaves nothing at any moment. |
 | [`server_proc.ml`](server_proc.ml) | The server child: spawn, drain its merged stdout+stderr, **classify** each line, reap, graceful stop. |
 | [`assets.ml`](assets.ml) | Detect served-asset changes (CSS-only hot-swap vs full reload). |
 | [`crash_limiter.ml`](crash_limiter.ml) | Sliding-window restart limiter, so a boot-crash loop can't spin. |
@@ -85,14 +90,14 @@ neither should have to parse the other's:
 | File | Role |
 |------|------|
 | [`ui.ml`](ui.ml) | The terminal UI: event log + live problem region + live HTTP lines. |
-| [`tty.ml`](tty.ml) | Terminal capability detection + escape helpers. |
+| [`tty.ml`](../tty/tty.ml) | Terminal capability detection + escape helpers. |
 | [`diagnostics.ml`](diagnostics.ml) | Parse a failed build's text into a focused, framed diagnostic. |
 
 **Output — agents**
 | File | Role |
 |------|------|
-| [`agent_event.ml`](agent_event.ml) | The agent journal: `events.jsonl` + `errors.jsonl`, `mark`/`wait`/`hook`/`status`/`errors`. |
-| [`agent_attach.ml`](agent_attach.ml) | Install the guarded post-tool hook into a coding agent's settings. |
+| [`journal.ml`](fastlane/journal.ml) | The agent journal: `events.jsonl` + `errors.jsonl`, `mark`/`wait`/`hook`/`status`/`errors`. |
+| [`attach.ml`](fastlane/attach.ml) | Install the guarded post-tool hook into a coding agent's settings. |
 | [`verdict.ml`](verdict.ml) | The `Verdict.t` sum type (one dev-loop outcome) + its agent-event encoding. |
 
 **Shared**
@@ -127,7 +132,7 @@ in, so the same logic isn't scattered across the dev loop, the warm worker, and 
 This is what lets **`fennec test` run while `fennec dev` is running**: disjoint build dirs ⇒ disjoint
 dune locks. `fennec test`'s `dune shutdown` targets the default RPC and can't see the dev loop's
 (separate) one. The supervisor exports `DUNE_BUILD_DIR` once; everything else just calls
-`Build_dir.context_dir` / `Build_dir.describe_prefix`.
+`Build_dir.context_dir` / `Build_dir.describe`.
 
 > Downstream note: in this monorepo the example rebuilds all of fennec from source (it's a *local*
 > dep), which is why a cold `fennec dev` is slow once per profile. A real downstream app depends on the

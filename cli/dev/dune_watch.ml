@@ -74,6 +74,7 @@ type t = {
   msg : Buffer.t; (* accumulated diagnostics since the last settle *)
   mutable started : float option; (* wall-clock of the first trigger in this cycle *)
   mutable building : bool; (* a build has started ("NEW BUILD") and not yet settled *)
+  mutable since : float option; (* as [started], and set from the spawn on: dune announces no first build *)
   queue : event Queue.t; (* parsed-but-not-yet-polled events *)
   mutable eof : bool;
 }
@@ -81,6 +82,7 @@ type t = {
 let pid t = t.pid
 let fd t = t.fd
 let is_building t = t.building
+let since t = t.since
 
 let stop t =
   if t.pid > 0 then begin
@@ -96,6 +98,12 @@ let stop t =
     if not !dead then ((try Unix.kill t.pid Sys.sigkill with _ -> ()); (try ignore (Unix.waitpid [] t.pid) with _ -> ()));
     (try Unix.close t.fd with _ -> ())
   end
+
+let now () = Unix.gettimeofday ()
+
+let reading ~pid fd =
+  { pid; fd; carry = Buffer.create 1024; triggers = []; msg = Buffer.create 1024; started = None; building = false;
+    since = Some (now ()); queue = Queue.create (); eof = false }
 
 let start (targets : string list) : t =
   let rd, wr = Unix.pipe ~cloexec:false () in
@@ -114,9 +122,7 @@ let start (targets : string list) : t =
   let pid = Unix.create_process "dune" args Unix.stdin devnull wr in
   Unix.close wr;
   if devnull <> Unix.stdout then (try Unix.close devnull with _ -> ());
-  { pid; fd = rd; carry = Buffer.create 1024; triggers = []; msg = Buffer.create 1024; started = None; building = false; queue = Queue.create (); eof = false }
-
-let now () = Unix.gettimeofday ()
+  reading ~pid rd
 
 (* feed one complete (newline-stripped) line into the assembler *)
 let feed_line t (raw : string) =
@@ -126,10 +132,12 @@ let feed_line t (raw : string) =
     (* the FIRST trigger of a cycle starts the clock AND emits a Build_started, so a consumer learns a
        rebuild is underway before it settles (the agent hook gates its wait on this). *)
     if t.started = None then (t.started <- Some (now ()); Queue.push Build_started t.queue);
+    if t.since = None then t.since <- t.started;
     t.building <- true;
     t.triggers <- desc :: t.triggers
   | Settled outcome ->
     t.building <- false;
+    t.since <- None;
     let duration_ms = match t.started with Some s -> Some ((now () -. s) *. 1000.) | None -> None in
     Queue.push
       (Settled_build { outcome; triggers = List.rev t.triggers; messages = Buffer.contents t.msg; duration_ms })
@@ -159,8 +167,7 @@ let drain_lines t =
   if !start < n then Buffer.add_string t.carry (String.sub s !start (n - !start))
 
 (* build a watcher over an arbitrary fd WITHOUT spawning dune — test seam only (see .mli) *)
-let of_fd (fd : Unix.file_descr) : t =
-  { pid = 0; fd; carry = Buffer.create 1024; triggers = []; msg = Buffer.create 1024; started = None; building = false; queue = Queue.create (); eof = false }
+let of_fd = reading ~pid:0
 
 let read_once t =
   let buf = Bytes.create 8192 in

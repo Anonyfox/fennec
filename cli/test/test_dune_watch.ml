@@ -48,10 +48,12 @@ let () =
      wait on it); consume that, then verify the SETTLE line — split across two reads — stays
      pending until the trailing fragment rejoins it. *)
   check "a complete NEW BUILD line emits Build_started" (W.poll t ~timeout:0.2 = Some W.Build_started);
+  check "it builds since a moment ago" (match W.since t with Some began -> Unix.gettimeofday () -. began < 5. | None -> false);
   w "Succ";
   check "a settle split across reads yields no event until complete" (W.poll t ~timeout:0.2 = None);
   w "ess, waiting for filesystem changes...\n";
   check "the rejoined line settles as Ok" (match drain 3 with Some (W.Settled_build { outcome = W.Ok; _ }) -> true | _ -> false);
+  check "and nothing builds any more" (W.since t = None);
   (* a final settle with NO trailing newline, then EOF, must not be lost as a bare Exited *)
   w "Had 2 errors, waiting for filesystem changes...";
   Unix.close wr;

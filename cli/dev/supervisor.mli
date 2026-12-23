@@ -11,20 +11,22 @@
 
     {[
       (* typically fed from {!Discover.find}: *)
-      Supervisor.run ~targets:srv.targets ~exe:srv.exe ~assets:(srv.exe ^ ".assets")
+      Supervisor.run ~ui ~targets:srv.targets ~exe:srv.exe ~assets:"webroot" ()
     ]} *)
 
 (** Watch [targets] with [dune build --watch], supervise the server executable [exe], and serve
-    livereload from the [assets] subdirectory of the exe's build dir. Blocks until killed
-    (SIGINT/SIGTERM clean up the children). *)
+    livereload from the [assets] subdirectory of the exe's build dir. Never returns: {!Ending} is the
+    way out, and has been told what to take back. *)
 val run :
+  ui:Ui.t ->
   ?port:int ->
   ?agent_dir:string ->
   ?console_bc:string ->
   targets:string list ->
   exe:string ->
   assets:string ->
-  unit
+  unit ->
+  'a
 (** [?console_bc] is the path of the project's built [console] bytecode; when given ([dev --console]),
     the supervisor spawns it, drives its eval socket, and pins a REPL prompt as the UI's bottom line. *)
 (* C-stub loading for spawned bytecode servers (CAML_LD_LIBRARY_PATH) lives in {!Stublibs}. *)

@@ -21,14 +21,27 @@ type level = Info | Warn | Error
     injectable so the renderer is unit-testable against a buffer with fixed capabilities. *)
 val create : ?out:(string -> unit) -> ?caps:Tty.t -> unit -> t
 
-(** Print the startup header and record the watched [dir] (shown by {!ready}). *)
-val start : t -> dir:string -> unit
+(** Print the startup header. *)
+val start : t -> unit
+
+(** When this UI was made, which is when fennec was started. *)
+val began : t -> float
+
+(** What is being done, since when, and how far it is. *)
+type work = { what : string; since : float; steps : unit -> Dune_progress.steps option }
+
+(** The line about it, for an interactive terminal only: ["· building · 12s · 164 of 612 steps"]. Say it as often as you
+    like: it is drawn when it reads differently, four times a second at most, and [None] takes it away without a trace. *)
+val working : t -> work option -> unit
+
+(** From now on each wait of {!Command} shows this as what is being done, since fennec was started. *)
+val meanwhile : t -> string -> unit
 
 (** First server up: print the named clickable dev URL(s) ([(name, url)] pairs), the host-routed
-    [gateway] URL (prod-identical selection), and "ready in <ms>". Idempotent — only the first call
-    prints (later calls just refresh the stored URLs), so a server restart doesn't reprint. *)
+    [gateway] URL (prod-identical selection), how long it took since fennec was started, and the watched
+    [dir]. Idempotent — only the first call prints, so a server restart doesn't reprint. *)
 val ready :
-  t -> urls:(string * string) list -> gateway:string -> backend:string option -> ms:float option -> unit
+  t -> urls:(string * string) list -> gateway:string -> backend:string option -> dir:string -> unit
 (** [backend] is the resolved data backend (from MONGO_URL), shown as a [data →] line in the cascade. *)
 
 (** A backend rebuild that restarted the server (the page will full-reload). *)

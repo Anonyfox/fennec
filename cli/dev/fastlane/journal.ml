@@ -420,6 +420,15 @@ let liveness ~dir =
     | None -> `Unknown
     | Some pid -> if pid_alive pid then `Alive else `Dead pid
 
+(* the first build has no event of its own: how long it has been running *)
+let first_build ~dir =
+  match liveness ~dir with
+  | `Alive when latest_event_line ~dir = None ->
+    let text = In_channel.with_open_text (status_path ~dir) In_channel.input_all in
+    Option.bind (find_status_field text "started_at") float_of_string_opt
+    |> Option.map (fun started -> Printf.sprintf "running for %.0fs" (Unix.gettimeofday () -. started))
+  | _ -> None
+
 let dead_message pid =
   Printf.sprintf "fennec dev is not running (recorded pid %d is dead). Restart with `fennec dev --agent`." pid
 
@@ -540,7 +549,9 @@ let wait_next ?after ~dir ~timeout () =
         let pending = Buffer.create 256 in
         let rec loop () =
           let now = Unix.gettimeofday () in
-          if now >= deadline then Error (Printf.sprintf "fennec agent: no dev event within %.0fs" timeout)
+          if now >= deadline then
+            let why = match first_build ~dir with Some running -> "; the first build is " ^ running | None -> "" in
+            Error (Printf.sprintf "fennec agent: no dev event within %.0fs%s" timeout why)
           else
             let wait = min 0.25 (deadline -. now) in
             let readable, _, _ = Unix.select [ rd ] [] [] wait in
@@ -764,6 +775,8 @@ let feedback_text ?(harness = "unknown") ~dir ~timeout ~input () =
   | (`Edit | `Shell) as kind ->
   match liveness ~dir with
   | `Unknown | `Dead _ -> ""
+  (* the first build has this edit in it, and may take minutes *)
+  | `Alive when first_build ~dir <> None -> ""
   | `Alive ->
     let after =
       match explicit_after input with
@@ -823,7 +836,8 @@ let status ~dir =
            let id = Option.value (event_id line) ~default:0 in
            Printf.sprintf "latest_id=%d\nlatest=%s\n" id (summarize_event line))
   in
-  base ^ alive ^ Option.value latest ~default:"" ^ answers_summary ~dir
+  let first_build = match first_build ~dir with Some running -> Printf.sprintf "first_build=%s\n" running | None -> "" in
+  base ^ alive ^ first_build ^ Option.value latest ~default:"" ^ answers_summary ~dir
 
 (* inline tests *)
 let%test "json_escape quotes control characters" =
@@ -923,6 +937,7 @@ let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fa
       Unix.mkdir root 0o755;
       Fun.protect ~finally:(fun () -> Dirs.remove_tree root) @@ fun () ->
       let t = start ~dir ~root () in
+      emit t ~kind:"ready" ~summary:"ready" ();
       let watcher = fake_watcher_ t ~root in
       let t0 = Unix.gettimeofday () in
       let text = feedback_text ~dir ~timeout:5.0 ~input:"{}" () in
@@ -931,6 +946,19 @@ let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fa
       chk "inert ⇒ silent" (text = "");
       chk (Printf.sprintf "answered by the watcher, not a grace guess or the timeout (%.2fs)" took) (took < 1.0);
       chk "the cookie is gone" (not (Array.exists (fun f -> String.length f > 12 && String.sub f 0 12 = ".fennec-sync") (Sys.readdir root))))
+
+let%test_unit "during the first build an edit is not waited for, and who asks hears of it" =
+  let chk = Hunt_unit.check in
+  with_temp_agent (fun dir ->
+      let t = start ~dir ~root:dir () in
+      let t0 = Unix.gettimeofday () in
+      chk "no word to the edit, at once" (feedback_text ~dir ~timeout:5. ~input:"{}" () = "" && Unix.gettimeofday () -. t0 < 0.05);
+      chk "the status says so" (contains_ (status ~dir) "first_build=running for 0s");
+      (match wait_next ~dir ~timeout:0.01 () with
+       | Error why -> chk "and so does who waits in vain" (contains_ why "the first build is running for 0s")
+       | Ok _ -> chk "nothing to wait for" false);
+      emit t ~kind:"ready" ~summary:"ready" ();
+      chk "until there is something to report" (not (contains_ (status ~dir) "first_build")))
 
 let%test_unit "a churn settle is never an edit's verdict: the real settle after it is" =
   let chk = Hunt_unit.check in
