@@ -36,11 +36,7 @@ let rec mkdir_p dir =
     (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
   end
 
-let rec project_root dir =
-  if Sys.file_exists (Filename.concat dir "dune-project") then dir
-  else
-    let parent = Filename.dirname dir in
-    if parent = dir then Sys.getcwd () else project_root parent
+let project_root dir = Option.value (Fennec_dev.Build_dir.workspace_root dir) ~default:dir
 
 let human_size n =
   if n < 1024 then Printf.sprintf "%d B" n

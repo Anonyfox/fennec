@@ -83,13 +83,6 @@ let preview ?(max = 120) s =
   let s = String.map (fun c -> if c = '\n' || c = '\t' then ' ' else c) s in
   if String.length s <= max then s else String.sub s 0 (max - 1) ^ "\u{2026}"
 
-(* the workspace [dir] is in, as dune finds it: the outermost directory with a [dune-project] or [dune-workspace] *)
-let rec workspace_root dir =
-  let parent = Filename.dirname dir in
-  let above = if parent = dir then None else workspace_root parent in
-  let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
-  if above = None && marked then Some dir else above
-
 (* the fast gate: dune already builds + runs every @runtest test and returns the right exit
    code. fennec is the only dune-aware process here (no nested watcher), so this is safe. We
    pre-check for a dune project so the common "ran it in the wrong directory" mistake gets a
@@ -101,7 +94,7 @@ let heal_copies ~root dirs =
   | healed -> Printf.eprintf "fennec test: %s\n%!" (Fennec_dev.Stale_copies.notice healed)
 
 let run_unit () =
-  match workspace_root (Sys.getcwd ()) with
+  match Fennec_dev.Build_dir.workspace_root (Sys.getcwd ()) with
   | None ->
     Printf.eprintf "fennec test: not inside a project (no dune-project found here or above). Run it from your Fennec app.\n%!";
     1

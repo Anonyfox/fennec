@@ -31,6 +31,6 @@ val path_for : root:string -> string
 (** Write [pids] to [path], the supervisor's first (best-effort). *)
 val record : string -> int list -> unit
 
-(** Walk up from [cwd] to the dune project root, SIGKILL any pids its pidfile records, and
-    remove the file. A no-op outside a dune project. Best-effort; never raises. *)
+(** End what the pidfile of the workspace around [cwd] records, and remove the file. A no-op outside of one. Best-effort;
+    never raises. *)
 val reap_stale : cwd:string -> unit

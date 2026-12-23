@@ -24,6 +24,12 @@
    `.metadata_never_index` marker inside one is ignored; verified). The name is inert everywhere else.
    `_build/default` stays dune's own, exactly what a bare `dune build` uses. *)
 
+let rec workspace_root dir =
+  let parent = Filename.dirname dir in
+  let above = if parent = dir then None else workspace_root parent in
+  let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
+  if above = None && marked then Some dir else above
+
 (* an isolated build root fennec owns *)
 let isolated ~root name = Filename.concat (Filename.concat root "_build") (name ^ ".noindex")
 
@@ -45,6 +51,17 @@ let adopt_legacy ~root name =
 let profile () = match Sys.getenv_opt "FENNEC_DEV_PROFILE" with Some p when p <> "" -> p | _ -> "dev"
 
 let is_default_profile p = p = "dev" || p = "default"
+
+let%test "workspace_root: the outermost project, as for dune" =
+  let app = Filename.temp_dir "fennec-root" "" in
+  let inner = Filename.concat app "lib" in
+  Unix.mkdir inner 0o755;
+  let projects = List.map (fun dir -> Filename.concat dir "dune-project") [ app; inner ] in
+  List.iter (fun file -> Out_channel.with_open_bin file ignore) projects;
+  let found = workspace_root inner in
+  List.iter Sys.remove projects;
+  List.iter Unix.rmdir [ inner; app ];
+  found = Some app
 
 (* EVERY dune command the dev loop runs carries this flag. A build dir is bound to ONE profile: a dune
    invocation under another profile (even a read-only `dune describe` — it preprocesses to answer)

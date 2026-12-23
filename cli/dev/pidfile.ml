@@ -20,12 +20,6 @@ let record path pids =
     Sys.rename tmp path
   with _ -> ()
 
-let rec find_root dir =
-  if Sys.file_exists (Filename.concat dir "dune-project") then Some dir
-  else
-    let parent = Filename.dirname dir in
-    if parent = dir then None else find_root parent
-
 let read_all path = try Some (In_channel.with_open_bin path In_channel.input_all) with _ -> None
 
 let contains hay needle =
@@ -68,7 +62,7 @@ let comm_is_fennec (comm : string) : bool = starts_with (Filename.basename comm)
 let is_fennec_cli pid = match proc_comm pid with None -> false | Some name -> comm_is_fennec name
 
 let reap_stale ~cwd =
-  match find_root cwd with
+  match Build_dir.workspace_root cwd with
   | None -> ()
   | Some root -> (
     let path = path_for ~root in
