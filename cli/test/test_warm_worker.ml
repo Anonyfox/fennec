@@ -82,9 +82,12 @@ let () =
   Unix.putenv "HUNT_VERBOSE" "1";
   Unix.putenv "FENNEC_TEST_WORKER" (bp "cli/dev/worker/fennec_test_worker.bc");
 
-  let started = Unix.gettimeofday () in
-  let worker = Fennec_dev.Test_worker.spawn ~root:bd () in
-  let fresh_ms = (Unix.gettimeofday () -. started) *. 1000. in
+  let fresh_worker () =
+    let started = Unix.gettimeofday () in
+    let worker = Fennec_dev.Test_worker.spawn ~root:bd () in
+    (worker, (Unix.gettimeofday () -. started) *. 1000.)
+  in
+  let worker, fresh_ms = fresh_worker () in
   (match worker with
    | None ->
      (* If the worker can't even spawn, the warm path is unprovable here — but that is itself the
@@ -109,18 +112,20 @@ let () =
           r.total_ms r.dynlink_ms r.run_ms (component_checks r.output));
 
      (* the SAME chain again in the same worker (warm-warm) must also be green + scoped, and quick. What a warm run saves is
-        a fresh start, so it is judged against this worker's own, here and now: a limit in milliseconds judged the machine's
-        other work. One undisturbed run of ten is enough to tell, while a real regression slows every one. *)
-     let quick ms = ms < fresh_ms /. 3. in
-     let rec again runs best =
-       if runs = 0 || quick best then best
-       else
-         match Fennec_dev.Test_worker.run w ~chain:example_chain with
-         | Some r when r.exit_code = 0 && component_checks r.output >= 10 && not (str_contains r.output "fennec/") -> again (runs - 1) (Float.min best r.total_ms)
-         | _ -> check "A2: example re-run in same worker still green + scoped" false; best
+        a fresh start, so it is judged against one of this very moment: the machine's other work slows both. One pair of ten
+        that nothing disturbs is enough to tell, while a real regression slows every one. *)
+     let rec pair left fresh_ms =
+       match Fennec_dev.Test_worker.run w ~chain:example_chain with
+       | Some r when r.exit_code = 0 && component_checks r.output >= 10 && not (str_contains r.output "fennec/") ->
+         if left > 1 && r.total_ms >= fresh_ms /. 3. then begin
+           let other, fresh_ms = fresh_worker () in
+           Option.iter Fennec_dev.Test_worker.shutdown other;
+           pair (left - 1) fresh_ms
+         end
+         else check (Printf.sprintf "A2: a warm run (%.1f ms) takes a fraction of a fresh worker (%.1f ms)" r.total_ms fresh_ms) (r.total_ms < fresh_ms /. 3.)
+       | _ -> check "A2: example re-run in same worker still green + scoped" false
      in
-     let best = again 10 infinity in
-     check (Printf.sprintf "A2: a warm run (%.1f ms) takes a fraction of a fresh worker (%.1f ms)" best fresh_ms) (quick best);
+     pair 10 fresh_ms;
 
      (* ── B. cross-file chain (dep .cma before the leaf that references it) ──────────────────── *)
      let chain_v1 =

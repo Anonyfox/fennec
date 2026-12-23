@@ -426,7 +426,7 @@ let first_build ~dir =
   | `Alive when latest_event_line ~dir = None ->
     let text = In_channel.with_open_text (status_path ~dir) In_channel.input_all in
     Option.bind (find_status_field text "started_at") float_of_string_opt
-    |> Option.map (fun started -> Printf.sprintf "running for %.0fs" (Unix.gettimeofday () -. started))
+    |> Option.map (fun started -> Printf.sprintf "running for %.0fs" (Float.max 0. (Unix.gettimeofday () -. started)) (* it is written down in milliseconds, up as well as down *))
   | _ -> None
 
 let dead_message pid =

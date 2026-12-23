@@ -62,7 +62,7 @@ let%system "a leftover of our own server is auto-reclaimed" = fun sb ->
      it would die on boot and never hold the port. [:memory:] boots instantly and leaves nothing behind
      when the reclaim SIGKILLs it. *)
   let leftover =
-    S.spawn sb ~cwd:(Fennec_e2e.app_dir ()) ~env:[ ("FENNEC_ENV", "development"); ("MONGO_URL", ":memory:") ] [ server_bc ]
+    S.spawn sb ~cwd:(Fennec_e2e.app_dir ()) ~env:[ ("FENNEC_ENV", "development"); ("MONGO_URL", ":memory:"); ("TMPDIR", S.dir sb) ] [ server_bc ]
   in
   S.wait_ready leftover ~port ();
   (* fennec dev starts; reaching "ready" means it bound the port — only possible by reclaiming the
