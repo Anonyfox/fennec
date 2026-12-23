@@ -206,6 +206,11 @@ let meanwhile t what =
   show ();
   Command.while_waiting show
 
+let during what f =
+  let t = create () in
+  meanwhile t what;
+  Fun.protect ~finally:(fun () -> Command.while_waiting ignore; working t None) f
+
 (* ---- event lines ---- *)
 let event t glyph color trigger ms verb =
   t.builds <- t.builds + 1;

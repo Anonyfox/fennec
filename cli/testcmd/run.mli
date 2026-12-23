@@ -20,6 +20,7 @@ type options = {
   max_failures : int option;
   fail_fast : bool;
   jobs : int option;
+  manual : bool; (** system: also the scenarios that run only when asked for ([let%system_manual]) *)
   headed : bool;
   screenshots : string option;
   base_port : int;

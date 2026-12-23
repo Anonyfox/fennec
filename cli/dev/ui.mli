@@ -37,6 +37,9 @@ val working : t -> work option -> unit
 (** From now on each wait of {!Command} shows this as what is being done, since fennec was started. *)
 val meanwhile : t -> string -> unit
 
+(** The same for one piece of work of a command that has no UI of its own: the line is gone when it is done. *)
+val during : string -> (unit -> 'a) -> 'a
+
 (** First server up: print the named clickable dev URL(s) ([(name, url)] pairs), the host-routed
     [gateway] URL (prod-identical selection), how long it took since fennec was started, and the watched
     [dir]. Idempotent — only the first call prints, so a server restart doesn't reprint. *)

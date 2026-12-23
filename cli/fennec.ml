@@ -1292,6 +1292,7 @@ let test_cmd =
   let max_failures_arg = Arg.(value & opt (some int) None & info [ "max-failures"; "x" ] ~docv:"N" ~doc:"Stop after $(docv) suites fail.") in
   let no_fail_fast_arg = Arg.(value & flag & info [ "no-fail-fast" ] ~doc:"Run every suite even after a failure (default stops at the first).") in
   let jobs_arg = Arg.(value & opt (some int) None & info [ "jobs"; "j" ] ~docv:"N" ~doc:"Parallel suites (default: CPUs; $(b,-j1) forces serial).") in
+  let manual_arg = Arg.(value & flag & info [ "manual" ] ~doc:"System cut: also run the $(b,let%system_manual) scenarios.") in
   let headed_arg = Arg.(value & flag & info [ "headed" ] ~doc:"Browser cut: show the browser window.") in
   let screenshots_arg = Arg.(value & opt (some string) None & info [ "screenshots" ] ~docv:"DIR" ~doc:"Browser cut: write a PNG on failure into $(docv).") in
   let port_arg = Arg.(value & opt int R.default_options.base_port & info [ "port" ] ~docv:"BASE" ~doc:"Base port for per-suite instance blocks.") in
@@ -1300,9 +1301,9 @@ let test_cmd =
   let promote_arg = Arg.(value & flag & info [ "promote" ] ~doc:"Docs cut: move each doc that lives only in a $(b,.ml) up into the sibling $(b,.mli), where it renders. Idempotent; the $(b,.mli) wins on conflict.") in
   let discover_arg = Arg.(value & flag & info [ "discover" ] ~doc:"Docs cut: also check the embedded discover snapshot against golden task queries.") in
   let mongo_arg = Arg.(value & flag & info [ "mongo" ] ~doc:"Use real MongoDB for http/browser app tests: launch one isolated managed $(b,mongod) replica set per suite and pass its URL as $(b,MONGO_URL). Without this flag, spawned app instances use explicit $(b,MONGO_URL=:memory:) for fast deterministic tests. If mongod is unavailable, the requested suite fails clearly.") in
-  let go positionals grep max_failures no_fail_fast jobs headed screenshots base_port strict private_ promote discover mongo =
+  let go positionals grep max_failures no_fail_fast jobs manual headed screenshots base_port strict private_ promote discover mongo =
     let opts ?(paths = []) suite =
-      { R.suite; grep; max_failures; fail_fast = not no_fail_fast; jobs; headed;
+      { R.suite; grep; max_failures; fail_fast = not no_fail_fast; jobs; manual; headed;
         screenshots; base_port; mongo; strict; private_; promote; paths }
     in
     let discover_gate code =
@@ -1363,7 +1364,7 @@ let test_cmd =
     @ discovery_man
   in
   Cmd.v (Cmd.info "test" ~doc ~man)
-    Term.(const go $ pos_arg $ grep_arg $ max_failures_arg $ no_fail_fast_arg $ jobs_arg $ headed_arg $ screenshots_arg $ port_arg $ strict_arg $ private_arg $ promote_arg $ discover_arg $ mongo_arg)
+    Term.(const go $ pos_arg $ grep_arg $ max_failures_arg $ no_fail_fast_arg $ jobs_arg $ manual_arg $ headed_arg $ screenshots_arg $ port_arg $ strict_arg $ private_arg $ promote_arg $ discover_arg $ mongo_arg)
 
 (* Generate (to stdout) a module running the executable {@ocaml[ ]} doc examples from the .mli
    interfaces in a directory. Not run by hand — wired by a one-time dune (rule), the route-gen

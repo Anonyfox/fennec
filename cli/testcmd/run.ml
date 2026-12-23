@@ -35,6 +35,7 @@ type options = {
   max_failures : int option;  (* stop after N suites fail; None + fail_fast = stop at the first *)
   fail_fast : bool;           (* default true; --no-fail-fast runs every suite regardless *)
   jobs : int option;          (* parallel suites; None = CPUs *)
+  manual : bool;              (* system cut: also the scenarios that run only when asked for *)
   headed : bool;              (* browser cut: show the window *)
   screenshots : string option;(* browser cut: PNG-on-failure dir *)
   base_port : int;            (* per-suite instance block base *)
@@ -50,7 +51,7 @@ type options = {
 let default_options =
   (* base 8200: clear of dev's 4000 AND of macOS's port 7000 (AirPlay/ControlCenter) *)
   { suite = Unit; grep = None; max_failures = None; fail_fast = true;
-    jobs = None; headed = false; screenshots = None; base_port = 8200;
+    jobs = None; manual = false; headed = false; screenshots = None; base_port = 8200;
     mongo = false; strict = false; private_ = false; promote = false; paths = [] }
 
 (* how many suite failures to tolerate before we stop launching the rest. An explicit
@@ -87,6 +88,12 @@ let preview ?(max = 120) s =
    code. fennec is the only dune-aware process here (no nested watcher), so this is safe. We
    pre-check for a dune project so the common "ran it in the wrong directory" mistake gets a
    fennec-flavored hint instead of dune's raw "cannot find root / dune init project NAME". *)
+let the_server () = Fennec_dev.Ui.during "reading the project" Discover.find
+
+(* a cut's servers run as bytecode, which has to find the C libraries that the build before it made (the mongo driver's, those of
+   a package) *)
+let find_stubs () = Fennec_dev.Stublibs.(invalidate (); ensure ())
+
 (* a source dune once copied wrongly would be tested wrongly until its next edit *)
 let heal_copies ~root dirs =
   match Fennec_dev.Stale_copies.heal ~root ~context:(Fennec_dev.Build_dir.context_dir ~root) dirs with
@@ -116,8 +123,12 @@ let suite_args ~(cut : suite) (o : options) : string list =
     @ (match o.screenshots with Some d -> [ "--screenshots"; d ] | None -> [])
     @ (match o.jobs with Some j -> [ "--jobs"; string_of_int j ] | None -> [])
   (* one at a time: each scenario is a [fennec dev] on this one project, its ports and its build folder *)
-  | System -> "--jobs" :: "1" :: grep_args o
+  | System -> "--jobs" :: "1" :: (if o.manual then [ "--manual" ] else []) @ grep_args o
   | Unit | Docs | All -> [] (* unit goes through dune; docs runs in-process (no runner exe) *)
+
+let%test "--manual reaches the runner of the system cut" =
+  let args manual = suite_args ~cut:System { default_options with manual } in
+  List.mem "--manual" (args true) && not (List.mem "--manual" (args false))
 
 (* ──── suite_of_string tests ──── *)
 
@@ -314,10 +325,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
      `fennec dev` is on its own `_build/fastdev.noindex` (see {!Fennec_dev.Build_dir}) with its own dune lock, so
      it is NOT affected — `fennec test` and `fennec dev` run in parallel. *)
   ignore (Sys.command "dune shutdown >/dev/null 2>&1");
-  (* the per-suite instance is the bytecode server, which must dlopen its C stubs — `opam env`
-     doesn't put them on CAML_LD_LIBRARY_PATH. Reuse fennec dev's fix (same as the system cut). *)
-  Fennec_dev.Stublibs.ensure ();
-  match Discover.find () with
+  match the_server () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
     let cwd = Sys.getcwd () in
@@ -346,6 +354,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
       match Sys.command build_cmd with
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
       | _ ->
+        find_stubs ();
         let instances = Instance.allocate ~cut:(suite_to_string cut) ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
         let pairs = List.combine suites instances in
         let n = List.length pairs in
@@ -427,11 +436,7 @@ let run_browser (opts : options) : int =
    Returns the runner's exit code (0 = all passed). *)
 let orchestrate_system ~(args : string list) : int =
   ignore (Sys.command "dune shutdown >/dev/null 2>&1"); (* stop any orphaned watcher → no lock clash *)
-  (* a suite may spawn the bytecode server DIRECTLY (the leftover-reclaim scenario), and a .bc must
-     dlopen its C stubs — which `opam env` does NOT put on CAML_LD_LIBRARY_PATH. Reuse fennec dev's
-     own fix so the runner inherits it and propagates it to anything it spawns. *)
-  Fennec_dev.Stublibs.ensure ();
-  match Discover.find () with
+  match the_server () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
     let cwd = Sys.getcwd () in
@@ -457,6 +462,7 @@ let orchestrate_system ~(args : string list) : int =
       (match (match Sys.command build_cmd with 0 -> Sys.command warm_cmd | n -> n) with
        | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
        | _ ->
+         find_stubs ();
          Sys.chdir cwd; (* run from the app dir (Fun.protect restores either way) *)
          let fennec_bin =
            let e = Sys.executable_name in
@@ -504,11 +510,6 @@ let scaffold (args : string list) : int =
 
 let run (opts : options) : int =
   Reaper.install_signal_handlers (); (* Ctrl-C / SIGTERM → tear down every spawned instance, no orphans *)
-  (* every cut spawns the app's bytecode server; put the project's own C-stub dir (where dune stages
-     e.g. the mongo driver's libmongoc stub) on CAML_LD_LIBRARY_PATH so the bytecode can dlopen it.
-     Same fix the dev loop (Supervisor.run) and the system cut already use; doing it once here covers
-     http/browser too. Idempotent. Keeps the dev/test loop fast (bytecode + a prebuilt dll), no native. *)
-  Fennec_dev.Stublibs.ensure ();
   match opts.suite with
   | Unit -> run_unit ()
   | Http -> if run_http opts = 0 then 0 else 1
