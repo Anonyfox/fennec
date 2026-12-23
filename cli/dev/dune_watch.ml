@@ -67,7 +67,7 @@ type event =
   | Exited
 
 type t = {
-  pid : int;
+  held : Lifeline.t option; (* none over a plain pipe *)
   fd : Unix.file_descr; (* read end of dune's stderr *)
   carry : Buffer.t; (* partial trailing line between reads *)
   mutable triggers : string list; (* reversed, since the last settle *)
@@ -79,33 +79,40 @@ type t = {
   mutable eof : bool;
 }
 
-let pid t = t.pid
+let pid t = Option.fold ~none:0 ~some:Lifeline.pid t.held
 let fd t = t.fd
 let is_building t = t.building
 let since t = t.since
 
 let stop t =
-  if t.pid > 0 then begin
-    (try Unix.kill t.pid Sys.sigterm with _ -> ());
-    let dead = ref false and i = ref 0 in
-    while (not !dead) && !i < 20 do
-      (match Unix.waitpid [ Unix.WNOHANG ] t.pid with
-       | 0, _ -> Unix.sleepf 0.05
-       | _ -> dead := true
-       | exception _ -> dead := true);
-      incr i
-    done;
-    if not !dead then ((try Unix.kill t.pid Sys.sigkill with _ -> ()); (try ignore (Unix.waitpid [] t.pid) with _ -> ()));
-    (try Unix.close t.fd with _ -> ())
-  end
+  Option.iter
+    (fun held ->
+      let pid = Lifeline.pid held in
+      (try Unix.kill pid Sys.sigterm with Unix.Unix_error _ -> ());
+      (* it ends when dune has, and sees to that *)
+      let rec wait () = try ignore (Unix.waitpid [] pid) with Unix.Unix_error (Unix.EINTR, _, _) -> wait () | Unix.Unix_error _ -> () in
+      wait ();
+      Lifeline.close held;
+      try Unix.close t.fd with Unix.Unix_error _ -> ())
+    t.held
 
 let now () = Unix.gettimeofday ()
 
-let reading ~pid fd =
-  { pid; fd; carry = Buffer.create 1024; triggers = []; msg = Buffer.create 1024; started = None; building = false;
+let reading ~held fd =
+  { held; fd; carry = Buffer.create 1024; triggers = []; msg = Buffer.create 1024; started = None; building = false;
     since = Some (now ()); queue = Queue.create (); eof = false }
 
+let distrust () =
+  let root = Sys.getcwd () in
+  let mark = Build_dir.watching ~root in
+  Sys.file_exists mark
+  && begin
+    List.iter (fun file -> try Sys.remove file with Sys_error _ -> ()) [ Build_dir.dune_record ~root; mark ];
+    true
+  end
+
 let start (targets : string list) : t =
+  ignore (distrust ());
   let rd, wr = Unix.pipe ~cloexec:false () in
   (* the dev loop builds under a custom `fastdev` profile = dev minus `-g`: the bytecode link skips
      writing the whole-image debug section (the dominant ~180ms on every server relink), so an edit
@@ -115,14 +122,14 @@ let start (targets : string list) : t =
      {!build_dir} / the [--build-dir] below): like cargo's debug/ vs release/, each profile keeps its
      own cache, so both stay warm. Override the profile with FENNEC_DEV_PROFILE. *)
   let profile = Build_dir.profile () in
-  let args = Array.of_list ("dune" :: "build" :: "--watch" :: "--profile" :: profile :: targets) in
+  let args = "dune" :: "build" :: "--watch" :: "--profile" :: profile :: targets in
   (* dune's status + diagnostics go to STDERR — capture those; its stdout is only progress/asset-
      copy chatter, which the supervisor's own UI replaces, so send it to /dev/null. *)
   let devnull = try Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 with _ -> Unix.stdout in
-  let pid = Unix.create_process "dune" args Unix.stdin devnull wr in
+  let held = Lifeline.start ~mark:(Build_dir.watching ~root:(Sys.getcwd ())) ~stdout:devnull ~stderr:wr args in
   Unix.close wr;
   if devnull <> Unix.stdout then (try Unix.close devnull with _ -> ());
-  reading ~pid rd
+  reading ~held:(Some held) rd
 
 (* feed one complete (newline-stripped) line into the assembler *)
 let feed_line t (raw : string) =
@@ -167,7 +174,7 @@ let drain_lines t =
   if !start < n then Buffer.add_string t.carry (String.sub s !start (n - !start))
 
 (* build a watcher over an arbitrary fd WITHOUT spawning dune — test seam only (see .mli) *)
-let of_fd = reading ~pid:0
+let of_fd = reading ~held:None
 
 let read_once t =
   let buf = Bytes.create 8192 in

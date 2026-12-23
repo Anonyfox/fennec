@@ -71,6 +71,10 @@ let dune_build_dir ~root =
 let context_dir ~root =
   match dune_build_dir ~root with Some d -> Filename.concat d "default" | None -> Filename.concat (Filename.concat root "_build") "default"
 
+let in_build_root ~root name = Filename.concat (Filename.dirname (context_dir ~root)) name
+let dune_record ~root = in_build_root ~root ".db"
+let watching ~root = in_build_root ~root ".fennec-watching"
+
 (* `fennec release` builds the native production artifact under `--profile release`, in its OWN build
    root `_build/release.noindex` (cargo's target/release). A build dir is bound to one profile: sharing
    `_build/default` with `dev` made every release flip it, so the next `dune build` / `fennec test`

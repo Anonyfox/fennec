@@ -1450,4 +1450,8 @@ let main_cmd =
   in
   Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd ]
 
-let () = exit (Cmd.eval' main_cmd)
+let () =
+  match Array.to_list Sys.argv with
+  (* not a command for the parser: the options that follow are the held program's *)
+  | _ :: command :: mark :: program when command = Fennec_dev.Lifeline.command -> exit (Fennec_dev.Lifeline.hold ~mark program)
+  | _ -> exit (Cmd.eval' main_cmd)

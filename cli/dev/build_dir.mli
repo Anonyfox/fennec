@@ -39,6 +39,12 @@ val dune_build_dir : root:string -> string option
     [<root>/_build/default] or [<root>/_build/fastdev.noindex/default]. *)
 val context_dir : root:string -> string
 
+(** Where dune keeps what it has built in the active build root, and the file that is there from the start of a
+    [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
+val dune_record : root:string -> string
+
+val watching : root:string -> string
+
 (** The profile [fennec release] builds under: ["release"] (native, optimized, inline tests stripped). *)
 val release_profile : string
 

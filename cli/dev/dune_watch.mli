@@ -58,18 +58,23 @@ type event =
 (** An active [dune build --watch] session: the spawned process + its captured stderr pipe. *)
 type t
 
-(** Spawn [dune build --watch <targets>] with its stderr captured. *)
+(** Spawn [dune build --watch <targets>] with its stderr captured. It ends in order also when this process is killed
+    ({!Lifeline}). *)
 val start : string list -> t
+
+(** Where a watching dune was killed before it saved what it had built, throw its record away: what it left cannot be told from
+    what is current, so everything is built again, once. [true] when that was so. {!start} does it too. *)
+val distrust : unit -> bool
 
 (** Build a watcher reading from an arbitrary fd WITHOUT spawning dune. Test seam only: it lets
     a test drive the full read/assemble/EOF path over a plain pipe (write dune-shaped bytes to
     the other end, then [poll]). [pid] is 0. Not for production use. *)
 val of_fd : Unix.file_descr -> t
 
-(** The dune process id (for supervision / cleanup). *)
+(** The process to supervise and clean up: the one that holds dune ({!Lifeline.pid}). *)
 val pid : t -> int
 
-(** Stop the watcher: SIGTERM → SIGKILL → reap. Closes the read pipe. Safe to call
+(** Stop the watcher and wait until dune has ended, in order if it can. Closes the read pipe. Safe to call
     multiple times. *)
 val stop : t -> unit
 

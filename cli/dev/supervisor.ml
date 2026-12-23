@@ -149,6 +149,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
      falls back to cold via the worker's load-failed sentinel. (Same default as Dune_watch's profile.) *)
   let described = Dev_tests.start_describe dev_tests in
   Ui.meanwhile ui "building";
+  if Dune_watch.distrust () then Ui.notice ui Ui.Info "dune was killed before it had saved what it built — building everything again";
   if Sys.file_exists "cli/dev/worker/fennec_test_worker.ml" then
     ignore (Command.run ([ "dune"; "build" ] @ Build_dir.profile_flag () @ [ "cli/dev/worker/fennec_test_worker.bc" ]));
   mark "worker-build";

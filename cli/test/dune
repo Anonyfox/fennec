@@ -10,6 +10,7 @@
   test_tty
   test_pool
   test_reaper
+  test_lifeline
   test_mongo_rs)
  (modules
   test_dune_watch
@@ -18,6 +19,7 @@
   test_tty
   test_pool
   test_reaper
+  test_lifeline
   test_mongo_rs)
  (libraries fennec_dev fennec_tty fennec-paw fennec_testcmd unix))
 
