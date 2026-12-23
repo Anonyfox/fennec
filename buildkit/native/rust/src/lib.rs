@@ -7,6 +7,7 @@
 
 mod image;
 use lightningcss::bundler::{Bundler, FileProvider};
+use lightningcss::error::Error;
 use lightningcss::stylesheet::{MinifyOptions, ParserOptions, PrinterOptions, StyleSheet};
 use notify::{Config, Event, RecommendedWatcher, RecursiveMode, Watcher};
 use std::ffi::{CStr, CString};
@@ -22,60 +23,87 @@ fn read(src: *const c_char) -> Option<String> {
     unsafe { CStr::from_ptr(src) }.to_str().ok().map(|s| s.to_string())
 }
 
-fn optimize(css: &str, minify: bool) -> Option<String> {
-    let mut sheet = StyleSheet::parse(css, ParserOptions::default()).ok()?;
-    if minify {
-        sheet.minify(MinifyOptions::default()).ok()?;
+/// A sheet, or what is wrong and where, as the OCaml compiler says it: whatever reads a build's output (dune, the dev server,
+/// an editor) finds the place in that.
+type Compiled = Result<String, String>;
+
+/// [line] and [column] count from 1.
+fn at(file: &str, line: usize, column: usize, what: &str) -> String {
+    format!("File \"{file}\", line {line}, characters {}-{column}:\nError: {what}", column.max(1) - 1)
+}
+
+fn css_error<T: std::fmt::Display>(e: Error<T>) -> String {
+    let what = e.kind.to_string();
+    match e.loc {
+        Some(l) => at(&l.filename, l.line as usize + 1, l.column as usize, &what),
+        None => what,
     }
-    sheet
-        .to_css(PrinterOptions { minify, ..Default::default() })
-        .ok()
-        .map(|r| r.code)
+}
+
+fn scss_error(e: Box<grass::Error>) -> String {
+    match e.kind() {
+        grass::ErrorKind::ParseError { message, loc, .. } => {
+            at(loc.file.name(), loc.begin.line + 1, loc.begin.column + 1, &message)
+        }
+        grass::ErrorKind::IoError(e) => e.to_string(),
+        _ => "this is not UTF-8".to_string(),
+    }
+}
+
+fn optimize(css: &str, minify: bool) -> Compiled {
+    let mut sheet = StyleSheet::parse(css, ParserOptions::default()).map_err(css_error)?;
+    if minify {
+        sheet.minify(MinifyOptions::default()).map_err(css_error)?;
+    }
+    let printed = sheet.to_css(PrinterOptions { minify, ..Default::default() }).map_err(css_error)?;
+    Ok(printed.code)
+}
+
+/// What grass wrote, optimized; as it is where Lightning CSS refuses what a browser may take (an old browser's hack).
+fn from_scss(css: Result<String, Box<grass::Error>>, minify: bool) -> Compiled {
+    let css = css.map_err(scss_error)?;
+    Ok(optimize(&css, minify).unwrap_or(css))
+}
+
+fn bundle(path: &str, minify: bool) -> Compiled {
+    let fs = FileProvider::new();
+    let mut bundler = Bundler::new(&fs, None, ParserOptions::default());
+    let mut sheet = bundler.bundle(Path::new(path)).map_err(css_error)?;
+    if minify {
+        sheet.minify(MinifyOptions::default()).map_err(css_error)?;
+    }
+    let printed = sheet.to_css(PrinterOptions { minify, ..Default::default() }).map_err(css_error)?;
+    Ok(printed.code)
+}
+
+/// The sheet, or with [failed] set what is wrong. NULL only for a text that is no C string.
+fn compiled(src: *const c_char, failed: *mut c_int, how: impl Fn(&str) -> Compiled) -> *mut c_char {
+    let result = match read(src) {
+        Some(src) => how(&src),
+        None => Err("this is not UTF-8".to_string()),
+    };
+    unsafe { *failed = result.is_err() as c_int };
+    to_c(result.unwrap_or_else(|why| why))
 }
 
 /// Optimize modern CSS (nesting, calc, dedupe, minify).
 #[no_mangle]
-pub extern "C" fn fennec_css_transform(src: *const c_char, minify: c_int) -> *mut c_char {
-    match read(src).and_then(|css| optimize(&css, minify != 0)) {
-        Some(out) => to_c(out),
-        None => std::ptr::null_mut(),
-    }
+pub extern "C" fn fennec_css_transform(src: *const c_char, minify: c_int, failed: *mut c_int) -> *mut c_char {
+    compiled(src, failed, |css| optimize(css, minify != 0))
 }
 
 /// Compile SCSS (grass) then optimize with Lightning CSS.
 #[no_mangle]
-pub extern "C" fn fennec_css_scss(src: *const c_char, minify: c_int) -> *mut c_char {
-    let scss = match read(src) {
-        Some(s) => s,
-        None => return std::ptr::null_mut(),
-    };
-    let css = match grass::from_string(scss, &grass::Options::default()) {
-        Ok(c) => c,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    match optimize(&css, minify != 0) {
-        Some(out) => to_c(out),
-        None => to_c(css),
-    }
+pub extern "C" fn fennec_css_scss(src: *const c_char, minify: c_int, failed: *mut c_int) -> *mut c_char {
+    compiled(src, failed, |scss| from_scss(grass::from_string(scss, &grass::Options::default()), minify != 0))
 }
 
 /// Compile a SCSS *file* (grass `from_path`, which resolves `@use`/`@import`
 /// relative to the file and its directory — so a component's stylesheet can sit
 /// next to it and be pulled in by an app's entry sheet). Then optimize.
 #[no_mangle]
-pub extern "C" fn fennec_css_scss_path(path: *const c_char, minify: c_int) -> *mut c_char {
-    let p = match read(path) {
-        Some(s) => s,
-        None => return std::ptr::null_mut(),
-    };
-    let css = match grass::from_path(&p, &grass::Options::default()) {
-        Ok(c) => c,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    match optimize(&css, minify != 0) {
-        Some(out) => to_c(out),
-        None => to_c(css),
-    }
+pub extern "C" fn fennec_css_scss_path(path: *const c_char, minify: c_int, failed: *mut c_int) -> *mut c_char {
+    compiled(path, failed, |path| from_scss(grass::from_path(path, &grass::Options::default()), minify != 0))
 }
 
 /// Bundle a CSS *file*: resolve every `@import` (including `@import "…" layer(…)`) recursively from
@@ -84,25 +112,8 @@ pub extern "C" fn fennec_css_scss_path(path: *const c_char, minify: c_int) -> *m
 /// `@import`s, and after bundling the `@import`s are gone (no runtime fetches). Paths resolve relative
 /// to the importing file, so a dropped theme next to (or above) `main.css` is pulled in by one line.
 #[no_mangle]
-pub extern "C" fn fennec_css_bundle_path(path: *const c_char, minify: c_int) -> *mut c_char {
-    let p = match read(path) {
-        Some(s) => s,
-        None => return std::ptr::null_mut(),
-    };
-    let fs = FileProvider::new();
-    let mut bundler = Bundler::new(&fs, None, ParserOptions::default());
-    let mut sheet = match bundler.bundle(Path::new(&p)) {
-        Ok(s) => s,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    let m = minify != 0;
-    if m {
-        let _ = sheet.minify(MinifyOptions::default());
-    }
-    match sheet.to_css(PrinterOptions { minify: m, ..Default::default() }) {
-        Ok(r) => to_c(r.code),
-        Err(_) => std::ptr::null_mut(),
-    }
+pub extern "C" fn fennec_css_bundle_path(path: *const c_char, minify: c_int, failed: *mut c_int) -> *mut c_char {
+    compiled(path, failed, |path| bundle(path, minify != 0))
 }
 
 #[no_mangle]

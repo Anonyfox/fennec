@@ -118,8 +118,9 @@ let tests_text = function
 
 let diagnostic_text (p : Diagnostics.problem) =
   let loc = if p.col > 0 then Printf.sprintf "%s:%d:%d" p.file p.line p.col else Printf.sprintf "%s:%d" p.file p.line in
-  let lines = [ loc ] @ p.excerpt @ [ p.message ] @ p.related in
-  lines |> List.map String.trim |> List.filter (fun s -> s <> "") |> String.concat "\n"
+  (* the excerpt keeps its blanks: the mark under the line stands on them *)
+  let lines = (loc :: p.excerpt) @ List.map String.trim (p.message :: p.related) in
+  lines |> List.filter (fun s -> String.trim s <> "") |> String.concat "\n"
 
 let first_diagnostic_text diagnostics raw =
   match diagnostics with
@@ -303,7 +304,7 @@ let%test "build failed summary carries focused diagnostic" =
   let diagnostics = Diagnostics.parse "File \"a.ml\", line 2, characters 3-8:\n2 | value\n    ^^^^^\nError: Unbound value value\n" in
   let v = Build_failed { trigger = [ "a.ml changed" ]; diagnostics; raw = ""; last_good_serving = true; affected = Affected.classify [ "a.ml changed" ] } in
   let s = summary v in
-  Hunt_unit.contains s "last good build still serving" && Hunt_unit.contains s "a.ml:2:4"
+  Hunt_unit.contains s "last good build still serving" && Hunt_unit.contains s "a.ml:2:4\n2 | value\n    ^^^^^\nError"
 
 let%test "test fields always say how tests ran: warm with its timing, cold with why" =
   let warm = test_fields (Tests_passed { passed = 42; libs = 1; ms = 9.; via = Warm { dynlink_ms = 7.; run_ms = 2. } }) in

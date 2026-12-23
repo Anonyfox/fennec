@@ -178,7 +178,7 @@ let run inputs outdir minify format global_name external_ sourcemap banner banne
        flush stdout;
        0
      with Failure msg ->
-       Printf.eprintf "fennec build: %s\n" msg;
+       prerr_endline (if Fennec_dev.Mistake.has_place msg then Fennec_dev.Mistake.explain msg else "fennec build: " ^ msg);
        1)
 
 (* ---- cmdliner wiring ---- *)
@@ -1268,7 +1268,16 @@ let style_extract_cmd =
                       ~doc:"The app :root token sheet; $(b,var(--brand)) is resolved against it at build time.") in
   let dirs = Arg.(value & pos_right 0 string [] & info [] ~docv:"DIR"
                     ~doc:"Component source directories to scan for $(b,[%%style]).") in
-  let go out tokens_sheet dirs = Fennec_fur_tools.Style_extract_lib.run ~out ~tokens_sheet ~dirs; 0 in
+  let go out tokens_sheet dirs =
+    let wrong = ref 0 in
+    let check ~file sheet =
+      match Fennec_buildkit.Css.transform sheet with
+      | (_ : string) -> ()
+      | exception Failure what -> incr wrong; prerr_endline (Fennec_dev.Mistake.explain ~file what)
+    in
+    Fennec_fur_tools.Style_extract_lib.run ~check ~out ~tokens_sheet ~dirs;
+    min 1 !wrong
+  in
   let doc = "(internal) extract + scope component [%%style] into one module (run by dune)" in
   Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ out $ tokens $ dirs)
 

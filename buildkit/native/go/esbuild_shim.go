@@ -10,6 +10,8 @@ import "C"
 
 import (
 	"encoding/json"
+	"fmt"
+	"strings"
 	"sync"
 
 	"github.com/evanw/esbuild/pkg/api"
@@ -56,6 +58,16 @@ func toBuild(o opts) api.BuildOptions {
 	return b
 }
 
+// An error as the OCaml compiler says it: whatever reads a build's output (dune, the dev server, an editor)
+// finds the place in that.
+func located(m api.Message) string {
+	at := m.Location
+	if at == nil {
+		return m.Text
+	}
+	return fmt.Sprintf("File \"%s\", line %d, characters %d-%d:\nError: %s", at.File, at.Line, at.Column, at.Column+max(at.Length, 1), m.Text)
+}
+
 var (
 	mu   sync.Mutex
 	ctxs = map[int]api.BuildContext{}
@@ -81,7 +93,7 @@ func fennec_esbuild_ctx_create(optsJSON *C.char) C.int {
 }
 
 // On success *outLen = byte length, returns the bundle bytes.
-// On build error *outLen = -2, returns the formatted error text.
+// On build error *outLen = -2, returns what is wrong and where.
 //
 //export fennec_esbuild_ctx_rebuild
 func fennec_esbuild_ctx_rebuild(handle C.int, outLen *C.int) *C.char {
@@ -94,12 +106,12 @@ func fennec_esbuild_ctx_rebuild(handle C.int, outLen *C.int) *C.char {
 	}
 	r := c.Rebuild()
 	if len(r.Errors) > 0 {
-		joined := ""
-		for _, m := range api.FormatMessages(r.Errors, api.FormatMessagesOptions{Color: false}) {
-			joined += m
+		said := make([]string, len(r.Errors))
+		for i, m := range r.Errors {
+			said[i] = located(m)
 		}
 		*outLen = -2
-		return C.CString(joined)
+		return C.CString(strings.Join(said, "\n"))
 	}
 	if len(r.OutputFiles) == 0 {
 		*outLen = 0

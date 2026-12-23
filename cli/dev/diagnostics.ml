@@ -142,6 +142,20 @@ let shadow_hint ~exists (p : problem) =
       | None -> p)
     | _ -> p
 
+let is_dune_file file = List.mem (Filename.basename file) [ "dune"; "dune.inc" ]
+
+(* a line of the source as dune shows it: "12 | (rule" *)
+let is_frame l =
+  match String.index_opt l '|' with
+  | Some i when i > 0 -> int_of_string_opt (String.trim (String.sub l 0 i)) <> None
+  | _ -> false
+
+(* who needed the target, a chain down to the alias: dune says it after a failed rule *)
+let rec up_to_required_by = function
+  | l :: _ when starts_with l "-> required by" -> []
+  | l :: rest -> l :: up_to_required_by rest
+  | [] -> []
+
 let parse_raw (raw : string) : problem list =
   let lines = String.split_on_char '\n' (strip_ansi raw) |> Array.of_list in
   let n = Array.length lines in
@@ -180,6 +194,12 @@ let parse_raw (raw : string) : problem list =
           incr i
         done;
         problems := { severity; file; line; col; message = Buffer.contents msg; excerpt = body; related = [] } :: !problems
+      end
+      else if is_dune_file file then begin
+        (* the rule of a command that failed, with some of its text, and then what the command printed. That is the mistake; it is
+           empty when the command names a place itself, which follows *)
+        let excerpt, said = List.partition is_frame (List.filter (fun l -> String.trim l <> "") (up_to_required_by body)) in
+        if said <> [] then problems := { severity = Error; file; line; col; message = String.concat "\n" said; excerpt; related = [] } :: !problems
       end
       else begin
         (* a SECONDARY location (no Error/Warning) — fold into the previous problem *)
@@ -344,3 +364,22 @@ let%test_unit "a page that shadows a library module gets a hint naming it" =
     (not (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Money.formatx\n"));
   chk "outside an app: no hint"
     (not (hinted "File \"examples/shop/workflows/pack.ml\", line 1, characters 0-1:\nError: Unbound value Pack.price\n"))
+
+(* a stylesheet's mistake, as dune prints it: the rule, what [fennec build] said, who needed it *)
+let%test_unit "parse: a failed rule is told by what its command printed" =
+  let chk = Hunt_unit.check in
+  let rule said =
+    "File \"/r/_build/fastdev.noindex/default/_client/apps/gen/dune.inc\", line 12, characters 0-314:\n\
+     12 | (rule\n\
+     13 |  (target web.css)\n\
+     14 |  (action (run %{bin:fennec} build --out-name web.css)))\n" ^ said
+    ^ "-> required by\n   /r/_build/fastdev.noindex/default/_client/apps/run/web.css\n-> required by alias dev in dune:50\n"
+  in
+  (match parse (rule "File \"web/theme.css\", line 3, characters 8-9:\n3 | .a { b: ; }\n            ^\nError: Unexpected token Semicolon\n") with
+   | [ p ] ->
+     chk "the command's place, not the rule's" (p.file = "web/theme.css" && p.line = 3 && p.col = 9);
+     chk "its message, without the chain" (p.message = "Error: Unexpected token Semicolon" && p.related = [])
+   | _ -> chk "one problem" false);
+  match parse (rule "fennec build: input not found: main.ts\n") with
+  | [ p ] -> chk "a command that names no place" (p.message = "fennec build: input not found: main.ts" && List.length p.excerpt = 3)
+  | _ -> chk "one problem" false
