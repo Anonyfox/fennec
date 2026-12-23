@@ -69,8 +69,6 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   let mark name = if boot_debug then ef "[fennec dev:boot] %-14s +%6.0f ms  @%.3f\n%!" name ((now () -. boot_t) *. 1000.) (now ()) in
   Build_dir.export ~root;
   let exe = Build_dir.retarget ~root exe in
-  Stublibs.ensure ();
-  mark "stublibs";
 
   (* ═══════════ boot: children (esbuild + warm test worker), dune --watch, backend, agent journal ═══════════ *)
 
@@ -107,11 +105,12 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   let dev_tests = Dev_tests.create ~root:(Sys.getcwd ()) ~watch_roots () in
 
   (* The WARM TEST WORKER: a resident bytecode process that Dynlinks the freshly compiled app objects
-     per edit instead of cold-launching a relinked native test exe. Stublibs.ensure ran above, so the
-     worker inherits CAML_LD_LIBRARY_PATH for its C stubs. If the worker binary isn't present or won't
-     start, [spawn] is None and the dev loop silently stays on the cold path (Dev_tests.run_one). *)
+     per edit instead of cold-launching a relinked native test exe. It inherits CAML_LD_LIBRARY_PATH for
+     its C stubs. If the worker binary isn't present or won't start, [spawn] is None and the dev loop
+     silently stays on the cold path (Dev_tests.run_one). *)
   let test_worker = ref None in
   let start_test_worker () =
+    Stublibs.ensure ();
     match Test_worker.spawn ~root:(Sys.getcwd ()) () with
     | Some w -> test_worker := Some w; Dev_tests.set_worker dev_tests (Some w)
     | None -> test_worker := None; Dev_tests.set_worker dev_tests None
@@ -423,8 +422,10 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
 
   let on_build_ok triggers dur =
     mark "build-settled";
-    (* a [dune] file changed: maybe a new C-stub library, so the next spawn looks for stub dirs again *)
-    if List.exists (fun trg -> let path = match String.index_opt trg ' ' with Some i -> String.sub trg 0 i | None -> trg in Filename.basename path = "dune") triggers then Stublibs.invalidate ();
+    (* a [dune] file changed, or no server runs yet and this build has whatever changed before it: maybe a
+       new C-stub library, so the next spawn looks for stub dirs again *)
+    let is_dune trg = Filename.basename (match String.index_opt trg ' ' with Some i -> String.sub trg 0 i | None -> trg) = "dune" in
+    if !server = Down || List.exists is_dune triggers then Stublibs.invalidate ();
     Crash_limiter.reset limiter;
     dune_exits := 0;
     last_build_ms := dur;

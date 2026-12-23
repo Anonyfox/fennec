@@ -11,5 +11,6 @@
     @param context another build context to look in, for a program that dune runs inside one *)
 val ensure : ?context:string -> unit -> unit
 
-(** Make the next {!ensure} walk again — after a [dune] file changed (how a new stub library appears). *)
+(** Make the next {!ensure} walk again — after a build that may have made a new stub library: the first one,
+    which has whatever changed while nothing watched, and one that a [dune] file began. *)
 val invalidate : unit -> unit
