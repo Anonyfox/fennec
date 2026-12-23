@@ -10,5 +10,6 @@
     [fennec test] / [fennec dev] build is enough. The walk runs once; later calls are free. *)
 val ensure : unit -> unit
 
-(** Make the next {!ensure} walk again — after a [dune] file changed (how a new stub library appears). *)
+(** Make the next {!ensure} walk again — after a build that may have made a new stub library: the first one,
+    which has whatever changed while nothing watched, and one that a [dune] file began. *)
 val invalidate : unit -> unit

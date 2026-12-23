@@ -55,8 +55,8 @@ let project_stub_dirs ctx =
   walk 0 ctx;
   !acc
 
-(* the walk runs once a build context exists, not on every server restart; {!invalidate} (a [dune]
-   file changed — the only way a new stub library appears) makes the next [ensure] walk again *)
+(* the walk runs once a build context exists, not on every server restart; {!invalidate} (after a build
+   that may have made a new stub library) makes the next [ensure] walk again *)
 let walked = ref false
 let invalidate () = walked := false
 
