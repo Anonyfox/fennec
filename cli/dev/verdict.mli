@@ -3,7 +3,16 @@
     for the agent journal, and the human UI renders the same value — so the two can never disagree
     about what just happened. *)
 
-type served_change = Backend_restart | Full_reload | Css_only | No_served_change
+(** A server that ended by itself: how ({!Server_proc.ending}), and what it said ({!Server_proc.said}). *)
+type crash = { ending : string; said : string list }
+
+type served_change =
+  | Backend_restart  (** the server was started again and serves *)
+  | Backend_slow  (** it was started again and has not said yet that it serves *)
+  | Backend_crash of crash  (** it ended before it did *)
+  | Full_reload
+  | Css_only
+  | No_served_change
 
 type warm_timing = { dynlink_ms : float; run_ms : float }
 (** The warm worker's cost, summed across libs: Dynlink of the chain + the test run. *)
@@ -43,12 +52,13 @@ type t =
   | Build_failed of build_failed
   | Watcher_restart
   | Watcher_exit
-  | Server_crash of string
-  | Server_restart of string
+  | Server_crash of crash  (** a server ended, and not because of an edit just made *)
+  | Server_restart  (** a server that had ended serves again *)
   | Stopped
 
 (** The verdict's problems as line-free findings (each diagnostic of a failed build — one from its raw
-    output when none parsed — and each failing test). [[]] for a clean verdict. *)
+    output when none parsed —, a server that an edit keeps from starting, each failing test). [[]] for a
+    clean verdict. *)
 val findings : t -> Fennec_fastlane.Finding.t list
 
 val agent_event : t -> string * string * string list * float option * (string * string) list

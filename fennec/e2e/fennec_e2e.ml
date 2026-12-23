@@ -53,7 +53,13 @@ let server_bc () = env D.env_test_server_bc
    fight over a port, and it ends with the scenario, so nothing waits for the disk. The console finds the server's own socket, never a developer's. *)
 let database sb = [ ("MONGO_URL", "burrow://" ^ Filename.concat (S.dir sb) "e2e-db?nosync"); (D.env_quick_hash, "1") ]
 
-let dev ?(args = []) ?(env = []) ?input sb = S.spawn sb ?input ~env:(database sb @ env) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
+(* A scenario ends its programs without a word, so what they keep in the temporary folder has to go with its own. *)
+let temporary sb =
+  let dir = Filename.concat (S.dir sb) "tmp" in
+  if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
+  [ ("TMPDIR", dir) ]
+
+let dev ?(args = []) ?(env = []) ?input sb = S.spawn sb ?input ~env:(database sb @ env @ temporary sb) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
 (* not the port: the gateway holds it before the first build is done *)
 let ready ?(timeout = 180.) p = S.wait_output p ~timeout "· watching "
 
@@ -61,7 +67,7 @@ let ready ?(timeout = 180.) p = S.wait_output p ~timeout "· watching "
 let kept : (string, string * string) Hashtbl.t = Hashtbl.create 4
 
 let console sb phrase =
-  let run args = fennec () :: "console" :: args and env = database sb and cwd = app_dir () in
+  let run args = fennec () :: "console" :: args and env = database sb @ temporary sb and cwd = app_dir () in
   let socket =
     match Hashtbl.find_opt kept (S.dir sb) with
     | Some socket -> socket

@@ -30,6 +30,13 @@ let kill pid = try Unix.kill pid Sys.sigterm with _ -> ()
 type running = { proc : Server_proc.t; since : float; mutable busy_port : int option; last_exe : float }
 type server = Down | Up of running
 
+(* What the agent knows of the server. A green build's verdict is true once the server that it started serves, so it waits for
+   that ([On_trial], since when); a server that is down is told once, not with every try ([Told_down]). *)
+type standing = Serves | On_trial of Verdict.build_ok * float | Told_down
+
+(* how long a verdict waits for a server that neither serves nor ends *)
+let trial = 5.
+
 (* a short, unique unix-socket path in the temp dir (socket paths cap ~100 bytes) *)
 let tmp_socket prefix =
   let name = Printf.sprintf "%s-%d.sock" prefix (Unix.getpid ()) in
@@ -68,6 +75,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   let mark name = if boot_debug then ef "[fennec dev:boot] %-14s +%6.0f ms  @%.3f\n%!" name ((now () -. boot_t) *. 1000.) (now ()) in
   Build_dir.export ~root;
   let exe = Build_dir.retarget ~root exe in
+  let debug = Build_dir.(profile () = dev_loop_profile ~debug:true) in
   (* the dev port base: --port if given, else 4000 (the server's own default). Set FENNEC_PORT
      explicitly so the supervisor and server agree, and so the banner can show the gateway URL. *)
   let dev_base = Option.value port ~default:4000 in
@@ -245,17 +253,21 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   in
   Ending.add (fun () -> emit_verdict Verdict.Stopped);
   let is_ready = ref false in
+  let standing = ref Serves in
   let pending_agent_success = ref None in
   let gateway_url = Printf.sprintf "http://localhost:%d" dev_base in
   (* FENNEC_DEV_PARENT lets the server watch THIS supervisor and self-exit if we die (even on
      SIGKILL), so it can never be left holding the dev port. FENNEC_DEV_UI asks the server to
      report its named dev URLs (a [fennec:urls] line) so the supervisor owns the clickable URLs. *)
   let dev_env =
-    [| Dev_proto.env_mode ^ "=development";
-       Dev_proto.env_livereload ^ "=" ^ control_path;
-       Dev_proto.env_dev_parent ^ "=" ^ string_of_int (Unix.getpid ());
-       Dev_proto.env_dev_ui ^ "=1";
-       Dev_proto.env_port ^ "=" ^ string_of_int dev_base |]
+    Array.append
+      [| Dev_proto.env_mode ^ "=development";
+         Dev_proto.env_livereload ^ "=" ^ control_path;
+         Dev_proto.env_dev_parent ^ "=" ^ string_of_int (Unix.getpid ());
+         Dev_proto.env_dev_ui ^ "=1";
+         Dev_proto.env_port ^ "=" ^ string_of_int dev_base |]
+      (* with --debug an exception says where it was raised; settings of the developer's own stay as they are *)
+      (if debug && Sys.getenv_opt "OCAMLRUNPARAM" = None && Sys.getenv_opt "CAMLRUNPARAM" = None then [| "OCAMLRUNPARAM=b" |] else [||])
   in
   let server = ref Down in
   (* the dev ports, held across restarts once the server has reported them (see {!Held_ports}) *)
@@ -270,6 +282,8 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
      started so and is still held. [booted]: it has reported its urls (its control socket listens).
      [release_on_boot]: the build settled before it booted — release it the moment it does. *)
   let early = ref false and booted = ref false and release_on_boot = ref false in
+  (* what a server said before it ended: the next try says it again, and it is shown once *)
+  let heard = ref [] in
   let assets = Assets.create ~dir:(Filename.concat (Filename.dirname exe) assets) in
   let limiter = Crash_limiter.create () in
   let dune_exits = ref 0 in
@@ -300,9 +314,16 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       known_ports := dev_base :: List.filter_map (fun (_, url) -> Held_ports.port_of_url url) urls;
       (match !server with Up up -> up.busy_port <- None (* it bound — any earlier "port busy" is stale *) | Down -> ());
       Ui.ready ui ~urls ~gateway:gateway_url ~backend:(Mongo_rs.summary ()) ~dir:watched;
+      heard := [];
       if not !is_ready then begin
         is_ready := true;
+        standing := Serves;
         emit_verdict (Verdict.Ready { url = gateway_url; dir = watched })
+      end
+      else if !standing = Told_down then begin
+        standing := Serves;
+        Ui.notice ui Ui.Info "the server is up again";
+        emit_verdict Verdict.Server_restart
       end
     | Server_proc.Port_busy p -> ( match !server with Up up -> up.busy_port <- Some p | Down -> ())
     | Server_proc.Http access ->
@@ -310,7 +331,10 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       (* failures ALSO go to the agent's separate runtime-error stream (never events.jsonl) *)
       if Paw.Access.is_error access then (match agent with Some a -> (try Fennec_fastlane.Journal.emit_error a access with _ -> ()) | None -> ())
     | Server_proc.Chatter -> ()
-    | Server_proc.App_log line -> Ui.app ui line
+    | Server_proc.App_log line -> (
+      match !heard with
+      | same :: rest when same = line -> heard := rest
+      | _ -> heard := []; Ui.app ui line)
   in
   let drain_server () = match !server with Up up -> Server_proc.drain up.proc ~on_line | Down -> () in
 
@@ -422,35 +446,36 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     let remember_agent served =
       agent_success :=
         Some
-          (Verdict.Build_ok
-             { trigger = triggers;
-               served;
-               build_ms = dur;
-               tests = Verdict.Tests_not_changed;
-               affected = classify ~backend:(served = Verdict.Backend_restart) triggers })
+          { Verdict.trigger = triggers;
+            served;
+            build_ms = dur;
+            tests = Verdict.Tests_not_changed;
+            affected = classify ~backend:(served = Verdict.Backend_restart) triggers }
+    in
+    let restarted () =
+      (* whatever was told of the server before this one is out of date; the verdict below tells of this one *)
+      standing := Serves;
+      Ui.rebuilt ui ~trigger:triggers ~ms:dur;
+      remember_agent Verdict.Backend_restart
     in
     (* dune already rolling another build (a still-running edit burst): its artifact is being
        rewritten. Do nothing — the next settle restarts once, on a stable image. Coalesces the
        storm AND dodges a half-written load, with no wait: it's a state check, not a debounce. *)
     if Dune_watch.is_building !dw then ()
-    else
-      match !server with
-      | Down ->
-        (* first boot (or restart after a give-up): the URL banner ([Ui.ready]) comes from the
-           server's port report, not here *)
-        if Sys.file_exists exe then start_or_restart (fun () -> ()) else Ui.notice ui Ui.Info "built — waiting for the server binary…"
+    else if !server = Down && not !is_ready then
+      (* the first start: the URL banner ([Ui.ready]) tells of it, when the server reports its ports *)
+      if Sys.file_exists exe then start_or_restart (fun () -> ()) else Ui.notice ui Ui.Info "built — waiting for the server binary…"
+    else begin
+      (match !server with
+      | Down -> start_or_restart restarted (* it had crashed *)
       | Up up ->
-        if mtime exe > up.last_exe then
-          start_or_restart (fun () ->
-            Ui.rebuilt ui ~trigger:triggers ~ms:dur;
-            remember_agent Verdict.Backend_restart)
+        if mtime exe > up.last_exe then start_or_restart restarted
         else if !early then begin
           (* restarted mid-build on this very image: the bundles are finished now — let browsers in,
              and take the settled assets as the baseline for the next cycle's CSS/JS diff *)
           release_early ();
           Assets.seed assets;
-          Ui.rebuilt ui ~trigger:triggers ~ms:dur;
-          remember_agent Verdict.Backend_restart
+          restarted ()
         end
         else (
           match Assets.poll assets with
@@ -466,7 +491,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
              (a revert to identical bytes), clear the stuck panel; otherwise stay silent *)
           | Assets.Nothing ->
             Ui.resolved ui ~ms:dur;
-            remember_agent Verdict.No_served_change);
+            remember_agent Verdict.No_served_change));
       (* after the first successful settle, wire inline test runner targets into the watch so
          dune rebuilds them on every change. Only restart the watcher once (idempotent). *)
       if not !tests_wired then begin
@@ -516,15 +541,24 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
           Some pending
         | None, _ -> !agent_success
       in
-      (match agent_success with
-       | None -> ()
-       | Some (Verdict.Build_ok b) ->
-         emit_verdict (Verdict.Build_ok { b with tests = Verdict.tests_of_summary tests })
-       | Some verdict -> emit_verdict verdict)
+      Option.iter
+        (fun (build : Verdict.build_ok) ->
+          let tests =
+            match (!standing, Verdict.tests_of_summary tests) with
+            (* the verdict that this one takes the place of was not told, and its tests did not run again *)
+            | On_trial ({ tests = Tests_failed _ as failed; _ }, _), Verdict.Tests_not_changed -> failed
+            | _, tests -> tests
+          in
+          let build = { build with tests } in
+          if build.served = Verdict.No_served_change then emit_verdict (Verdict.Build_ok build) else standing := On_trial (build, now ()))
+        agent_success
+    end
   in
 
   let on_build_failed _n triggers messages =
     pending_agent_success := None;
+    (* the verdict on the build before is out of date *)
+    (match !standing with On_trial _ -> standing := Serves | Serves | Told_down -> ());
     (* a library the watch still builds for a test was deleted (or renamed): dune can't build the
        target the plan names, and every edit would fail the same way until a restart. That is not the
        app's error: re-read the library graph and re-plan — the restarted watch's first build is the
@@ -564,17 +598,32 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       record_pids ())
   in
 
+  let tell_down crash =
+    (match !standing with
+     | On_trial (build, _) -> emit_verdict (Verdict.Build_ok { build with served = Backend_crash crash })
+     | Serves -> emit_verdict (Verdict.Server_crash crash)
+     | Told_down -> ());
+    standing := Told_down
+  in
   (* a code crash (not a port conflict): rate-limit restarts so a crash-loop doesn't spin *)
-  let on_code_crash () =
-    match Crash_limiter.record limiter ~now:(now ()) () with
-    | Crash_limiter.Give_up ->
-      Ui.notice ui Ui.Error "server kept crashing — fix the error and save to retry";
-      emit_verdict (Verdict.Server_crash "server kept crashing — fix the error and save to retry")
-    | Crash_limiter.Retry backoff ->
-      Command.sleep backoff;
-      start_or_restart (fun () ->
-        Ui.notice ui Ui.Warn "server exited — restarted";
-        emit_verdict (Verdict.Server_restart "server exited — restarted"))
+  let on_code_crash proc status =
+    heard := Server_proc.said proc;
+    (* started before its build was done: the settle starts it again, and knows whose edit it was *)
+    if !booted || not (Dune_watch.is_building !dw) then begin
+      let ending = Server_proc.ending status in
+      let news = !standing <> Told_down in
+      tell_down { Verdict.ending; said = !heard };
+      match Crash_limiter.record limiter ~now:(now ()) () with
+      | Crash_limiter.Give_up -> Ui.notice ui Ui.Error "the server does not stay up — fix the error and save to start it again"
+      | Crash_limiter.Retry backoff ->
+        if news then begin
+          Ui.notice ui Ui.Warn (Printf.sprintf "the server %s — trying again" ending);
+          if (not debug) && List.exists (String.starts_with ~prefix:"Fatal error: exception") !heard then
+            Ui.notice ui Ui.Info "`fennec dev --debug` says where an exception was raised"
+        end;
+        Command.sleep backoff;
+        start_or_restart (fun () -> ())
+    end
   in
   let on_server_crash up status =
     let port_busy = status = Unix.WEXITED Dev_proto.port_in_use_exit in
@@ -583,13 +632,13 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
        pid. We read [up.busy_port] from the crashed instance we were handed, so it can't be stale. *)
     Server_proc.close up.proc;
     server := Down;
-    if not port_busy then on_code_crash ()
+    if not port_busy then on_code_crash up.proc status
     else
       (* a held dev port: resolve it DECISIVELY on the FIRST failure. (A rate-limited retry loop
          is wrong here — it's slow, and under load the crashes can span the limiter's window so it
          never gives up, leaving the dev with a silent forever-retry instead of an answer.) *)
       match up.busy_port with
-      | None -> on_code_crash () (* never parsed the port — treat as a generic crash *)
+      | None -> on_code_crash up.proc status (* never parsed the port — treat as a generic crash *)
       | Some p ->
         if reclaim_port p then (
           (* it was a LEFTOVER of our own server — killed it, take the port now *)
@@ -601,7 +650,8 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
             (* held by something that isn't ours: retrying can't help — name it + a one-command fix *)
             let short = if String.length cmd > 60 then String.sub cmd 0 57 ^ "…" else cmd in
             Ui.notice ui Ui.Error (Printf.sprintf "port %d is held by another process — pid %d: %s" p pid short);
-            Ui.notice ui Ui.Error (Printf.sprintf "free it with:  kill %d   (then save any file to retry)" pid)
+            Ui.notice ui Ui.Error (Printf.sprintf "free it with:  kill %d   (then save any file to retry)" pid);
+            tell_down { ending = Printf.sprintf "found port %d held by another process (pid %d: %s)" p pid short; said = [] }
           | None ->
             (* nobody's holding it this instant (a transient blip): a rate-limited retry is right *)
             (match Crash_limiter.record limiter ~now:(now ()) ~flat:true () with
@@ -619,7 +669,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     | Dune_watch.Errors n -> on_build_failed n triggers messages
   in
   let handle = function
-    | Dune_watch.Build_started -> emit_building ()
+    | Dune_watch.Build_started -> heard := []; emit_building ()
     (* a build WE asked the watcher for (no edit behind it): not a cycle — drop it *)
     | Dune_watch.Settled_build { triggers = []; _ } when !rpc_settles > 0 -> decr rpc_settles
     | Dune_watch.Settled_build { outcome; triggers; duration_ms; messages } ->
@@ -727,7 +777,17 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     | None, Up up when not !booted -> later "starting the server" up.since unknown
     | None, _ -> Option.bind !testing (fun since -> later "testing" since unknown)
   in
-  let look_after () = drain_server (); Ui.working ui (work ()) in
+  let judge () =
+    match !standing with
+    | On_trial (build, _) when !booted ->
+      (* not while the next build runs: whoever waits for that one's verdict would take this for it *)
+      if not (Dune_watch.is_building !dw) then (standing := Serves; emit_verdict (Verdict.Build_ok build))
+    | On_trial (build, since) when now () -. since > trial ->
+      standing := Told_down;
+      emit_verdict (Verdict.Build_ok { build with served = Backend_slow })
+    | Serves | On_trial _ | Told_down -> ()
+  in
+  let look_after () = drain_server (); judge (); Ui.working ui (work ()) in
   Command.while_waiting look_after (* a test that runs cold keeps no request and no banner waiting *);
   let step () =
     (* drain the server's output BEFORE checking for its exit, so an EADDRINUSE message ("port N
