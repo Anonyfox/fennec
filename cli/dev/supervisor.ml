@@ -275,6 +275,15 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   let early = ref false and booted = ref false and release_on_boot = ref false in
   (* what a server said before it ended: the next try says it again, and it is shown once *)
   let heard = ref [] in
+  (* told once: only a server built with -g knows the place *)
+  let tell_of_debug =
+    let told = ref debug in
+    fun () ->
+      if not !told then begin
+        told := true;
+        Ui.notice ui Ui.Info "`fennec dev --debug` says where an exception was raised"
+      end
+  in
   let assets = Assets.create ~dir:(Filename.concat (Filename.dirname exe) assets) in
   let limiter = Crash_limiter.create () in
   let dune_exits = ref 0 in
@@ -319,6 +328,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     | Server_proc.Port_busy p -> ( match !server with Up up -> up.busy_port <- Some p | Down -> ())
     | Server_proc.Http access ->
       Ui.http ui access;
+      if access.status = 500 && access.error <> None then tell_of_debug ();
       (* failures ALSO go to the agent's separate runtime-error stream (never events.jsonl) *)
       if Paw.Access.is_error access then (match agent with Some a -> (try Fennec_fastlane.Journal.emit_error a access with _ -> ()) | None -> ())
     | Server_proc.Chatter -> ()
@@ -609,8 +619,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       | Crash_limiter.Retry backoff ->
         if news then begin
           Ui.notice ui Ui.Warn (Printf.sprintf "the server %s — trying again" ending);
-          if (not debug) && List.exists (String.starts_with ~prefix:"Fatal error: exception") !heard then
-            Ui.notice ui Ui.Info "`fennec dev --debug` says where an exception was raised"
+          if List.exists (String.starts_with ~prefix:"Fatal error: exception") !heard then tell_of_debug ()
         end;
         Command.sleep backoff;
         start_or_restart (fun () -> ())

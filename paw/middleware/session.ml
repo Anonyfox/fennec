@@ -178,7 +178,8 @@ let make ?secret ?(cookie = "_fennec_session") ?(path = "/") ?(lifetime = 86400.
   Conn.before_send c (fun r ->
       let changed = List.sort compare sess.data <> List.sort compare sess.loaded in
       let half_expired = match sess.loaded_exp with Some e -> now () > e -. (lifetime /. 2.) | None -> false in
-      if (not changed) && not half_expired && (store = None || sess.id <> None) then r
+      (* a handler that failed has not finished what it began: what it changed is not kept *)
+      if Conn.error c <> None || ((not changed) && not half_expired && (store = None || sess.id <> None)) then r
       else
         let value =
           match store with
@@ -233,6 +234,10 @@ let%test_unit "a session cookie is set after a write" =
   let set1 = match Headers.get_all r1.H.headers "set-cookie" with [ s ] -> s | _ -> "" in
   Hunt_unit.check "cookie is set" (set1 <> "");
   Hunt_unit.check "cookie is HttpOnly" (cookie_kv_ set1 <> set1)
+
+let%test "what a handler wrote before it failed is not kept" =
+  let c = set (make ~secret:secret_ () (Conn.make (req_ "/"))) "user" "ada" in
+  set_cookie_ (Conn.fail ~error:"boom" c (H.text ~status:500 "")) = ""
 
 let%test "session restored on the next request" =
   let sp = make ~secret:secret_ () in

@@ -314,6 +314,13 @@ let respond (c : t) (r : H.response) : t =
   c.state <- Set;
   c
 
+let fail ?error (c : t) (r : H.response) : t =
+  c.error <- error;
+  c.resp_headers <- (if Headers.mem r.H.headers "cache-control" then [] else [ ("cache-control", "no-store") ]);
+  c.stream <- None;
+  c.upgrade <- None;
+  respond c r
+
 let text ?(status = 200) ?(headers = []) (c : t) (body : string) : t =
   respond c (H.text ~status ~headers body)
 
