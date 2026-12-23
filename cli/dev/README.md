@@ -120,6 +120,10 @@ in, so the same logic isn't scattered across the dev loop, the warm worker, and 
   the next `fennec dev` (no orphaned copy; that first build is a full one — dune and cargo key on
   absolute paths).
 
+- **`_build/cargo.noindex`** belongs to all of them: each build directory makes the native archives of `buildkit` for
+  itself, but Cargo compiles in this one place, so only the first of them waits minutes for it
+  (`buildkit/native/build.sh`).
+
 This is what lets **`fennec test` run while `fennec dev` is running**: disjoint build dirs ⇒ disjoint
 dune locks. `fennec test`'s `dune shutdown` targets the default RPC and can't see the dev loop's
 (separate) one. The supervisor exports `DUNE_BUILD_DIR` once; everything else just calls

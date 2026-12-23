@@ -11,3 +11,11 @@
  (deps ../native/emit_flags.sh)
  (action
   (run %{test} ../native/emit_flags.sh)))
+
+(test
+ (name test_shared_cargo)
+ (modules test_shared_cargo)
+ (libraries unix)
+ (deps ../native/build.sh)
+ (action
+  (run %{test} ../native/build.sh)))

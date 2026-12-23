@@ -39,11 +39,12 @@ runs:
       uses: dtolnay/rust-toolchain@stable
 
     # Caches ~/.cargo/{registry,git} AND the build target/ dir (116 crates),
-    # keyed on Cargo.lock; prunes stale deps automatically.
+    # keyed on Cargo.lock; prunes stale deps automatically. The rule that runs
+    # Cargo compiles beside dune's build folders (buildkit/native/build.sh).
     - name: Cache Rust build
       uses: Swatinem/rust-cache@v2
       with:
-        workspaces: buildkit/native/rust
+        workspaces: buildkit/native/rust -> ../../../_build/cargo.noindex/target
 
     # setup-ocaml lays down the compiler switch. dune-cache is intentionally OFF:
     # enabling it makes setup-ocaml run its own `opam install dune` from source
