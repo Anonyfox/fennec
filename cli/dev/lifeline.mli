@@ -14,7 +14,7 @@ type t
 
 (** Start a program in a session of its own, where a signal to this process's group does not reach it. It is asked to end when
     this process is gone, for whatever reason, and killed when it has not after {!patience}. The file [mark] is there as long as
-    it runs, and stays when it was killed. *)
+    it runs, and stays when it was killed; its folder is made. *)
 val start : mark:string -> stdout:Unix.file_descr -> stderr:Unix.file_descr -> string list -> t
 
 (** The process between the two: it ends when the program has, with the same code, and passes SIGTERM on. *)

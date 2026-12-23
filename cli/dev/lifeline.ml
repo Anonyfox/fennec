@@ -16,8 +16,11 @@ let start ~mark ~stdout ~stderr argv =
 let pid t = t.pid
 let close t = try Unix.close t.line with Unix.Unix_error _ -> ()
 
+let rec make_folder dir = if not (Sys.file_exists dir) then (make_folder (Filename.dirname dir); Sys.mkdir dir 0o777)
+
 let hold ~mark argv =
   (try ignore (Unix.setsid ()) with Unix.Unix_error _ -> ());
+  make_folder (Filename.dirname mark) (* the first build of a project: there is none yet *);
   Out_channel.with_open_bin mark ignore;
   let nothing = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
   let program = Unix.create_process (List.hd argv) (Array.of_list argv) nothing Unix.stdout Unix.stderr in

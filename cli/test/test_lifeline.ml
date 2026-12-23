@@ -18,7 +18,7 @@ let () =
   match Array.to_list Sys.argv with
   | _ :: command :: mark :: argv when command = Lifeline.command -> exit (Lifeline.hold ~mark argv)
   | [ _; "caller"; dir ] ->
-    ignore (Lifeline.start ~mark:(Filename.concat dir "mark") ~stdout:Unix.stdout ~stderr:Unix.stderr (program dir));
+    ignore (Lifeline.start ~mark:(Filename.concat dir "new/mark") ~stdout:Unix.stdout ~stderr:Unix.stderr (program dir));
     while true do Unix.sleep 1 done
   | _ ->
     let ended_by kill =
@@ -28,15 +28,14 @@ let () =
       let caller = Unix.create_process self [| self; "caller"; dir |] Unix.stdin Unix.stdout Unix.stderr in
       let started = within 10. (fun () -> Sys.file_exists (file "pid")) in
       let program = In_channel.with_open_bin (file "pid") (fun ic -> int_of_string (Option.get (In_channel.input_line ic))) in
-      let marked = Sys.file_exists (file "mark") in
+      let marked = Sys.file_exists (file "new/mark") in
       kill ~caller ~program;
       let gone = within 10. (fun () -> match Unix.kill program 0 with () -> false | exception Unix.Unix_error _ -> true) in
-      let in_order = within 0.5 (fun () -> Sys.file_exists (file "said") && not (Sys.file_exists (file "mark"))) in
-      let killed = Sys.file_exists (file "mark") in
+      let in_order = within 0.5 (fun () -> Sys.file_exists (file "said") && not (Sys.file_exists (file "new/mark"))) in
+      let killed = Sys.file_exists (file "new/mark") in
       (try Unix.kill caller Sys.sigkill with Unix.Unix_error _ -> ());
       ignore (Unix.waitpid [] caller);
-      Array.iter (fun name -> Sys.remove (file name)) (Sys.readdir dir);
-      Unix.rmdir dir;
+      Fennec_fastlane.Dirs.remove_tree dir;
       (started && marked && gone, in_order, killed)
     in
     let ran, in_order, _ = ended_by (fun ~caller ~program:_ -> Unix.kill caller Sys.sigkill) in
