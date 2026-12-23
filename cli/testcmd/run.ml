@@ -110,7 +110,8 @@ let run_unit () =
 (* the argv we hand a suite executable, derived from the options + cut. We pass only what a
    cut uses:
    - http takes --grep (a test runs when its name contains it);
-   - browser takes --grep and --headed/--screenshots/--jobs;
+   - browser takes --grep and --headed/--screenshots. Not --jobs, which is for suites: the tests of one share its instance, and
+     one would see what another does;
    - unit goes through dune (@runtest), so it takes no argv here. *)
 let grep_args (o : options) = match o.grep with Some g -> [ "--grep"; g ] | None -> []
 
@@ -121,7 +122,6 @@ let suite_args ~(cut : suite) (o : options) : string list =
     grep_args o
     @ (if o.headed then [ "--headed" ] else [])
     @ (match o.screenshots with Some d -> [ "--screenshots"; d ] | None -> [])
-    @ (match o.jobs with Some j -> [ "--jobs"; string_of_int j ] | None -> [])
   (* one at a time: each scenario is a [fennec dev] on this one project, its ports and its build folder *)
   | System -> "--jobs" :: "1" :: (if o.manual then [ "--manual" ] else []) @ grep_args o
   | Unit | Docs | All -> [] (* unit goes through dune; docs runs in-process (no runner exe) *)
@@ -159,11 +159,11 @@ let%test "browser: grep passes through" =
   suite_args ~cut:Browser { default_options with grep = Some "checkout" } = [ "--grep"; "checkout" ]
 let%test "browser: screenshots dir passes through" =
   suite_args ~cut:Browser { default_options with screenshots = Some "shots" } = [ "--screenshots"; "shots" ]
-let%test "browser: jobs pass through" =
-  suite_args ~cut:Browser { default_options with jobs = Some 3 } = [ "--jobs"; "3" ]
+let%test "browser: jobs are for suites, not for the tests of one" =
+  suite_args ~cut:Browser { default_options with jobs = Some 3 } = []
 let%test "browser: stable flag order" =
-  suite_args ~cut:Browser { default_options with grep = Some "g"; headed = true; screenshots = Some "d"; jobs = Some 2 }
-  = [ "--grep"; "g"; "--headed"; "--screenshots"; "d"; "--jobs"; "2" ]
+  suite_args ~cut:Browser { default_options with grep = Some "g"; headed = true; screenshots = Some "d" }
+  = [ "--grep"; "g"; "--headed"; "--screenshots"; "d" ]
 let%test "http: grep passes through, browser-only flags don't" =
   suite_args ~cut:Http { default_options with grep = Some "x"; headed = true; screenshots = Some "d" } = [ "--grep"; "x" ]
 let%test "http: no grep -> no argv" =
