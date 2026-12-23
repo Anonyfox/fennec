@@ -69,5 +69,13 @@ let visible_width (s : string) : int =
   done;
   !w
 
+let input ?(paint = Fun.id) t line ~cursor =
+  let width = t.width () in
+  let whole = visible_width line and before = visible_width (String.sub line 0 cursor) in
+  (* a terminal stays in a row that is just full: one blank more, and it is in the next *)
+  let drawn = paint (if whole > 0 && whole mod width = 0 then line ^ " " else line) in
+  let row = before / width and right = before mod width in
+  (drawn ^ cr ^ cursor_up ((whole / width) - row) ^ (if right > 0 then Printf.sprintf "\027[%dC" right else ""), row)
+
 (* a line wider than the terminal goes on in the next row *)
 let rows t line = max 1 ((visible_width line + t.width () - 1) / t.width ())

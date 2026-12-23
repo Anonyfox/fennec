@@ -35,13 +35,12 @@ let api_source = function
   | "/api/site-info" -> Some site_info_json   (* the typed resource's SSR seed (relaxed JSON) *)
   | _ -> None
 
-(* a small on-disk fixture so /api/download can stream a real file (send_file) *)
+(* a small on-disk fixture so /api/download can stream a real file (send_file); it goes with the server *)
 let download_path =
-  let p = Filename.temp_file "fennec_download" ".txt" in
-  let oc = open_out p in
-  output_string oc "hello from send_file";
-  close_out oc;
-  p
+  let path = Filename.temp_file "fennec_download" ".txt" in
+  Out_channel.with_open_bin path (fun oc -> output_string oc "hello from send_file");
+  at_exit (fun () -> Sys.remove path);
+  path
 
 (* a custom paw — trivial to write and unit-test: stamp every response *)
 let powered_by : Paw.t =

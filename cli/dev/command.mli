@@ -24,6 +24,9 @@ val wait : t -> ended list
 (** Run one program to its end. *)
 val run : ?env:(string * string) list -> string list -> ended
 
+(** Fennec's own environment with these added or replaced. *)
+val environment : (string * string) list -> string array
+
 (** Wait for so many seconds; what runs in the background goes on. *)
 val sleep : float -> unit
 

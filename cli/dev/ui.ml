@@ -21,8 +21,8 @@ type t = {
   mutable work : string; (* the line that tells what is being done; "" when nothing takes its time *)
   mutable looked : float; (* when that line was looked after last *)
   mutable drawn : string list; (* the live region as it stands on the screen (interactive only) *)
-  mutable prompt : (string * int) option; (* the REPL input line + cursor col, for `dev --console` *)
-  mutable prompt_drawn : bool; (* is a prompt line currently the bottom anchor on screen? *)
+  mutable prompt : (string * int) option; (* the REPL input line + the cursor's byte in it, for `dev --console` *)
+  mutable prompt_drawn : (string * int) option; (* the one that is on the screen, below everything *)
   mutable builds : int;
   mutable total_ms : float;
 }
@@ -33,7 +33,7 @@ let now () = Unix.gettimeofday ()
 let create ?(out = stdout_writer) ?caps () =
   let caps = match caps with Some c -> c | None -> Tty.detect () in
   { out; caps; began = now (); ready_shown = false; problems = []; raw = ""; serving = false; work = "";
-    looked = 0.; drawn = []; prompt = None; prompt_drawn = false; builds = 0; total_ms = 0. }
+    looked = 0.; drawn = []; prompt = None; prompt_drawn = None; builds = 0; total_ms = 0. }
 
 let began t = t.began
 
@@ -150,16 +150,13 @@ let render_region t : string =
    all in one piece, so that nothing flickers. A line wider than the terminal takes several rows, and how many can change
    with the window. The cursor stands below the tail, or in the prompt, which is drawn last. *)
 let redraw ?(above = "") t =
-  let rows = List.fold_left (fun n line -> n + Tty.rows t.caps line) 0 t.drawn in
-  let erase = if rows = 0 && not t.prompt_drawn then "" else Tty.cr ^ Tty.cursor_up rows ^ Tty.erase_below in
+  let typed = Option.map (fun (line, cursor) -> Tty.input t.caps line ~cursor) in
+  let rows = List.fold_left (fun n line -> n + Tty.rows t.caps line) (Option.fold ~none:0 ~some:snd (typed t.prompt_drawn)) t.drawn in
+  let erase = if t.drawn = [] && t.prompt_drawn = None then "" else Tty.cr ^ Tty.cursor_up rows ^ Tty.erase_below in
   let tail = render_region t ^ if t.work = "" then "" else t.work ^ "\n" in
-  let prompt =
-    match t.prompt with
-    | None -> ""
-    | Some (line, cursor) -> line ^ Tty.cr ^ if cursor > 0 then Printf.sprintf "\027[%dC" cursor else ""
-  in
+  let prompt = Option.fold ~none:"" ~some:fst (typed t.prompt) in
   t.drawn <- (if tail = "" then [] else String.split_on_char '\n' (String.sub tail 0 (String.length tail - 1)));
-  t.prompt_drawn <- t.prompt <> None;
+  t.prompt_drawn <- t.prompt;
   t.out (erase ^ above ^ tail ^ prompt)
 
 (* print for good, keeping the live tail pinned below *)
@@ -313,6 +310,14 @@ let render_http ~interactive a =
   Buffer.contents b
 
 let has s sub = Dune_watch.find_sub s sub <> None
+
+let%test "a prompt over two rows goes from both before a line is printed above it" =
+  let b = Buffer.create 128 in
+  let t = create ~out:(Buffer.add_string b) ~caps:{ Tty.plain with interactive = true; width = Fun.const 10 } () in
+  set_prompt t "0123456789abc" ~cursor:13;
+  Buffer.clear b;
+  app t "said";
+  Buffer.contents b = "\r\027[1A\027[Jsaid\n0123456789abc\r\027[3C"
 
 let%test "ambient 2xx renders interactively (status · verb · path · ms)" =
   let s = render_http ~interactive:true access_sample in

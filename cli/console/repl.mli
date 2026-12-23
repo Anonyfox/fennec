@@ -22,8 +22,9 @@ val create : client:Console_client.t -> sink:sink -> ?prompt:string -> unit -> t
 (** Redraw the prompt line. *)
 val render_prompt : t -> unit
 
-(** Feed one decoded key; [`Quit] means the user asked to leave (Ctrl-D on an empty line). *)
-val feed_key : t -> Key.t -> [ `Ok | `Quit ]
+(** Feed one decoded key; [`Quit] means the user asked to leave (Ctrl-D on an empty line). [`Interrupt] is a Ctrl-C with
+    nothing running and nothing typed, which means whatever the program around it is. *)
+val feed_key : t -> Key.t -> [ `Ok | `Quit | `Interrupt ]
 
 (** Feed engine replies (from {!Console_client.receive}). *)
 val feed_replies : t -> Console_protocol.reply list -> unit

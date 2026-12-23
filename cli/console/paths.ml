@@ -10,9 +10,20 @@ let storage url =
     match String.index_from_opt url n '/' with Some i -> String.sub url i (String.length url - i) | None -> url
   else url
 
+let temporary name =
+  let path = Filename.concat (Filename.get_temp_dir_name ()) name in
+  if String.length path <= 100 then path else Filename.concat "/tmp" name
+
 let socket ~root ~db =
   let h = Digest.to_hex (Digest.string (root ^ "\000" ^ storage db)) in
-  Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-con-%s.sock" (String.sub h 0 16))
+  temporary (Printf.sprintf "fennec-con-%s.sock" (String.sub h 0 16))
+
+let%test "a socket has a path that a socket may have, however deep the temporary folder is" =
+  let folder = Filename.get_temp_dir_name () in
+  Filename.set_temp_dir_name (String.make 90 'x');
+  let deep = socket ~root:"/app" ~db:":memory:" in
+  Filename.set_temp_dir_name folder;
+  String.length deep <= 100
 
 let%test "one database, one socket — whatever authority the URL carries" =
   socket ~root:"/app" ~db:"burrow://localhost:27017/app/.fennec/db/4000/fennec"

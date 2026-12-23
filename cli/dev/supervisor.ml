@@ -38,10 +38,7 @@ type standing = Serves | On_trial of Verdict.build_ok * float | Told_down
 let trial = 5.
 
 (* a short, unique unix-socket path in the temp dir (socket paths cap ~100 bytes) *)
-let tmp_socket prefix =
-  let name = Printf.sprintf "%s-%d.sock" prefix (Unix.getpid ()) in
-  let p = Filename.concat (Filename.get_temp_dir_name ()) name in
-  if String.length p <= 100 then p else Filename.concat "/tmp" name
+let tmp_socket prefix = Fennec_console.Paths.temporary (Printf.sprintf "%s-%d.sock" prefix (Unix.getpid ()))
 
 let start_esbuild_worker socket =
   let exe = Sys.executable_name in
@@ -379,15 +376,15 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
      The console is its OWN process (the `console` byte target, which links the engine); the supervisor
      drives its eval socket and renders the prompt as the dev UI's bottom anchor. Defined here (before
      [shutdown]) so teardown can restore the terminal and reap the child. *)
-  let console : (Fennec_console.Console_client.t * Fennec_console.Repl.t * int * Unix.terminal_io option) option ref = ref None in
+  let console : (Fennec_console.Console_client.t * Fennec_console.Repl.t * Console_app.t * Unix.terminal_io option) option ref = ref None in
   let teardown_console () =
     match !console with
     | None -> ()
-    | Some (client, _, pid, saved) ->
+    | Some (client, _, app, saved) ->
       (match saved with Some s -> (try Unix.tcsetattr Unix.stdin Unix.TCSANOW s with _ -> ()) | None -> ());
       (try Ui.commit_prompt ui with _ -> ()); (* drop the prompt line from the live UI *)
       (try Fennec_console.Console_client.close client with _ -> ());
-      (try Unix.kill pid Sys.sigterm with _ -> ());
+      Console_app.stop app;
       console := None
   in
   Ending.add teardown_console (* restore the terminal (raw → cooked) before anything prints *);
@@ -689,29 +686,14 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
      and weave its prompt into [ui]. The console is its own process sharing the dev backend on disk. *)
   let start_console cbc =
     let sock = Fennec_console.Paths.socket ~root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
-    (try Sys.remove sock with _ -> ());
-    let logpath = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-console-%d.log" (Unix.getpid ())) in
-    let logfd = try Unix.openfile logpath [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 with _ -> Unix.stderr in
-    let devnull = try Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 with _ -> Unix.stdin in
-    let env =
-      Array.append (Unix.environment ())
-        [| Dev_proto.env_console_sock ^ "=" ^ sock;
-           Dev_proto.env_dev_parent ^ "=" ^ string_of_int (Unix.getpid ());
-           Dev_proto.env_mode ^ "=development" |]
-    in
-    match (try Some (Unix.create_process_env cbc [| cbc |] env devnull logfd logfd) with _ -> None) with
-    | None -> Ui.notice ui Ui.Warn "dev --console: could not start the console process"
-    | Some pid ->
-      (if logfd <> Unix.stderr then (try Unix.close logfd with _ -> ()));
-      (if devnull <> Unix.stdin then (try Unix.close devnull with _ -> ()));
-      let rec wait n = if Sys.file_exists sock then true else if n <= 0 then false else (Command.sleep 0.05; wait (n - 1)) in
-      if not (wait 160) then (
-        Ui.notice ui Ui.Warn (Printf.sprintf "dev --console: the console did not come up (see %s)" logpath);
-        (try Unix.kill pid Sys.sigterm with _ -> ()))
-      else (
-        match (try Some (Fennec_console.Console_client.connect sock) with _ -> None) with
-        | None -> Ui.notice ui Ui.Warn "dev --console: could not connect to the console"; (try Unix.kill pid Sys.sigterm with _ -> ())
-        | Some client ->
+    match Console_app.start ~program:cbc ~socket:sock with
+    | Error said ->
+      Ui.notice ui Ui.Warn "--console: the app's console did not start";
+      List.iter (Ui.app ui) (String.split_on_char '\n' said)
+    | Ok app -> (
+      match Fennec_console.Console_client.connect sock with
+      | exception _ -> Ui.notice ui Ui.Warn "--console: could not connect to the app's console"; Console_app.stop app
+      | client ->
           let saved =
             try
               let s = Unix.tcgetattr Unix.stdin in
@@ -730,7 +712,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
           let session = Fennec_console.Repl.create ~client ~sink () in
           Fennec_console.Console_client.send client (Console_protocol.Hello { cols = 80 });
           Fennec_console.Repl.render_prompt session;
-          console := Some (client, session, pid, saved))
+          console := Some (client, session, app, saved))
   in
   (match console_bc with Some cbc -> start_console cbc | None -> ());
 
@@ -750,7 +732,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
             | exception _ -> ()
             | n ->
               List.iter
-                (fun k -> match Fennec_console.Repl.feed_key session k with `Quit -> teardown_console () | `Ok -> ())
+                (fun k -> match Fennec_console.Repl.feed_key session k with `Quit -> teardown_console () | `Interrupt -> Ending.now () | `Ok -> ())
                 (Fennec_console.Key.parse (Bytes.sub_string buf 0 n)));
          if !console <> None && List.mem cfd rs then (
            match Fennec_console.Console_client.receive client with

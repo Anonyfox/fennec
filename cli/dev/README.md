@@ -70,7 +70,9 @@ neither should have to parse the other's:
 | [`dune_progress.ml`](dune_progress.ml) | How many steps of the build are done, from that dune's own socket (over [`csexp.ml`](csexp.ml)). Never waits for an answer. |
 | [`command.ml`](command.ml) | Every other program the dev loop needs an answer from: run without a shell, in the background or waited for, and a wait still looks after the terminal. |
 | [`ending.ml`](ending.ml) | What is taken back at the end: each thing says so where it is started, so a Ctrl-C leaves nothing at any moment. |
+| [`lifeline.ml`](lifeline.ml) | Holds that dune: it ends in order even when `fennec dev` is killed or its terminal closed, for a killed dune leaves files that the next one takes for current. |
 | [`server_proc.ml`](server_proc.ml) | The server child: spawn, drain its merged stdout+stderr, **classify** each line, reap, graceful stop. |
+| [`console_app.ml`](console_app.ml) | The app's console program, for `fennec console` and `--console`: start it, wait until it answers, leave nothing. |
 | [`assets.ml`](assets.ml) | Detect served-asset changes (CSS-only hot-swap vs full reload). |
 | [`crash_limiter.ml`](crash_limiter.ml) | Sliding-window restart limiter, so a boot-crash loop can't spin. |
 | [`port.ml`](port.ml) | Who holds a TCP port, and whether the holder is *our own* leftover (safe to reclaim). |

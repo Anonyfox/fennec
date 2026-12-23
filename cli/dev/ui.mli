@@ -88,7 +88,7 @@ val http : t -> Paw.Access.t -> unit
     line ({!app}, {!http}, build events, the problem region) streams ABOVE it, so the dev feed and the
     REPL coexist in one terminal. No-ops in the plain (piped) view. *)
 
-(** (Re)draw the input line [line] with the cursor at byte column [cursor]. *)
+(** (Re)draw the input line [line] with the cursor before its byte [cursor]. *)
 val set_prompt : t -> string -> cursor:int -> unit
 
 (** Freeze the current input line into the scrollback (on Enter), then clear it; the caller draws the

@@ -45,5 +45,9 @@ val cr : string
     codepoint as width 1 (sufficient for our glyphs). *)
 val visible_width : string -> int
 
+(** A line that somebody types, drawn from the start of a row with the cursor before its byte [cursor], and how many of its
+    rows are above the cursor then: a long one goes on in the next row. [paint] colours it. *)
+val input : ?paint:(string -> string) -> t -> string -> cursor:int -> string * int
+
 (** How many rows a line takes in this terminal: more than one when it is wider. *)
 val rows : t -> string -> int

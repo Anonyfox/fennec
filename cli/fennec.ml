@@ -603,7 +603,8 @@ let dev_cmd =
     let doc =
       "Also open an interactive REPL pinned to the bottom of the dev feed (like $(b,iex -S mix \
        phx.server)): the dev loop streams above, you evaluate against the live app below. Builds and \
-       runs the project's $(b,console) target (a sibling process sharing the backend on disk)."
+       runs the project's $(b,console) target (a sibling process sharing the backend on disk). Ctrl-D \
+       leaves the REPL, Ctrl-C on its empty line ends $(b,fennec dev)."
     in
     Arg.(value & flag & info [ "console" ] ~doc)
   in
@@ -1070,14 +1071,7 @@ let discover_cmd =
    serves an eval socket; this process is the terminal driver that connects to it. If a console is
    already running for this project, we attach to that one instead of spawning a second. *)
 let console_cmd =
-  let socket_answers sock =
-    match try Some (Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0) with _ -> None with
-    | None -> false
-    | Some fd ->
-      let ok = try Unix.connect fd (Unix.ADDR_UNIX sock); true with _ -> false in
-      (try Unix.close fd with _ -> ());
-      ok
-  in
+  let module App = Fennec_dev.Console_app in
   let eval_arg =
     let doc =
       "Evaluate $(docv) (one OCaml toplevel phrase) against the app and exit — no REPL: print what it \
@@ -1113,9 +1107,9 @@ let console_cmd =
   let kept sock = Printf.printf "%s=%s\nfennec console: ready\n%!" Paw.Dev_proto.env_console_sock sock in
   let go eval keep port =
     match Sys.getenv_opt Paw.Dev_proto.env_console_sock with
-    | Some sock when eval <> None && socket_answers sock -> session eval sock
+    | Some sock when eval <> None && App.answers sock -> session eval sock
     | _ ->
-    match Fennec_dev.Discover.find () with
+    match Fennec_dev.Ui.during "reading the project" Fennec_dev.Discover.find with
     | Error e -> Printf.eprintf "fennec console: %s\n%!" e; 1
     | Ok d ->
       (* the dev server's data and secret (both keyed off the directory `fennec dev` runs in), so the
@@ -1123,13 +1117,16 @@ let console_cmd =
          MONGO_URL (a test's sandbox) wins *)
       Fennec_dev.Mongo_rs.ensure_console ~root:(Sys.getcwd ()) ~base_port:port;
       let sock = Fennec_console.Paths.socket ~root:d.Fennec_dev.Discover.root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
-      if socket_answers sock then (if keep then (kept sock; 0) else session eval sock) (* attach to the running one on this data *)
+      if App.answers sock then (if keep then (kept sock; 0) else session eval sock) (* attach to the running one on this data *)
       else begin
         let console_target = Filename.concat d.Fennec_dev.Discover.src_dir "console.bc" in
         let console_bc = Filename.concat (Filename.dirname d.Fennec_dev.Discover.exe) "console.bc" in
-        if eval = None then Printf.printf "fennec console: building…\n%!";
         (* build from the workspace root so the root-relative target resolves regardless of the cwd *)
-        if Sys.command (Printf.sprintf "cd %s && dune build %s" (Filename.quote d.Fennec_dev.Discover.root) (Filename.quote console_target)) <> 0 then begin
+        let built =
+          Fennec_dev.(Ui.during "building the console" (fun () -> Command.run [ "dune"; "build"; "--root"; d.Discover.root; console_target ]))
+        in
+        if not (Fennec_dev.Command.succeeded built) then begin
+          prerr_string (line built.err);
           Printf.eprintf
             "fennec console: could not build %s — the app needs a `console` target (a scaffold has one):\n\
             \  (rule (target console.ml) (action (with-stdout-to console.ml (echo \"let () = Fennec.console_run ()\\n\"))))\n\
@@ -1141,27 +1138,10 @@ let console_cmd =
         else begin
           Fennec_dev.Stublibs.ensure (); (* CAML_LD_LIBRARY_PATH so the bytecode console finds its C stubs *)
           Fennec_dev.Dev_secret.ensure ~root:(Sys.getcwd ()) ();
-          Unix.putenv Paw.Dev_proto.env_console_sock sock;
-          Unix.putenv Paw.Dev_proto.env_dev_parent (string_of_int (Unix.getpid ())); (* it self-exits if we die *)
-          Unix.putenv Paw.Dev_proto.env_mode "development";
-          (try Sys.remove sock with _ -> ());
-          let log = Filename.concat (Filename.get_temp_dir_name ()) "fennec-console.log" in
-          let logfd = Unix.openfile log [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
-          let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
-          let pid = Unix.create_process console_bc [| console_bc |] devnull logfd logfd in
-          Unix.close logfd; Unix.close devnull;
-          let rec wait n = if socket_answers sock then true else if n <= 0 then false else (Unix.sleepf 0.01; wait (n - 1)) in
-          if not (wait 1000) then begin
-            Printf.eprintf "fennec console: the console did not start — see %s\n%!" log;
-            (try Unix.kill pid Sys.sigterm with _ -> ());
-            1
-          end
-          else
-            Fun.protect
-              ~finally:(fun () ->
-                (try Unix.kill pid Sys.sigterm with _ -> ());
-                (try Sys.remove sock with _ -> ()))
-              (fun () -> if keep then (kept sock; ignore (Unix.waitpid [] pid); 1) else session eval sock)
+          Fennec_dev.Ending.on_signals ();
+          match Fennec_dev.Ui.during "starting the app" (fun () -> App.start ~program:console_bc ~socket:sock) with
+          | Error said -> Printf.eprintf "fennec console: the app did not start\n%s%!" (line said); 1
+          | Ok app -> Fun.protect ~finally:(fun () -> App.stop app) (fun () -> if keep then (kept sock; App.wait app; 1) else session eval sock)
         end
       end
   in

@@ -6,6 +6,9 @@
 
 (** [socket ~root ~db] — the unix-socket path the console engine listens on for project [root] over the
     database [db] (the resolved [MONGO_URL]; a [burrow://] authority is ignored, so the dev server's
-    URL and a bare one for the same files agree). A short name under the temp dir (socket paths are
-    length-capped), keyed by a digest. *)
+    URL and a bare one for the same files agree). {!temporary}, named by a digest. *)
 val socket : root:string -> db:string -> string
+
+(** A path for a unix socket of this name: in the temporary folder, or in [/tmp] when that lies too deep, since the system takes
+    104 bytes at most. *)
+val temporary : string -> string
