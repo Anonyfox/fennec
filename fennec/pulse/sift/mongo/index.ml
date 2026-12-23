@@ -24,7 +24,12 @@ let name i =
 let is_fennec_name s = String.length s >= 3 && String.sub s 0 3 = "fx_"
 
 (* the declaration registry — like the publication/method registries: app-static, global. Keyed by
-   collection NAME (no dependency on Def — Def already holds Index.t). Reconcile reads it at boot. *)
+   collection NAME (no dependency on Def — Def already holds Index.t). Reconcile reads it at boot.
+   Declarations add up: a model may say [%index] once for all of them or once for each. The same one
+   again (the console evaluates a model anew) counts once. *)
 let _registry : (string, t list) Hashtbl.t = Hashtbl.create 16
-let register name (ixs : t list) = Hashtbl.replace _registry name ixs
-let for_collection name = match Hashtbl.find_opt _registry name with Some l -> l | None -> []
+let for_collection collection = Option.value ~default:[] (Hashtbl.find_opt _registry collection)
+let register collection (ixs : t list) =
+  let known = for_collection collection in
+  let add all ix = if List.mem ix all then all else all @ [ ix ] in
+  Hashtbl.replace _registry collection (List.fold_left add known ixs)
