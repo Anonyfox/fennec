@@ -20,7 +20,7 @@ val compound : t list -> t
 val unique : t -> t
 
 (** Register a collection's indexes by name (used by {!Def.index}; the runtime reconciles them at
-    boot). Prefer {!Def.index} which supplies the name. *)
+    boot), beside those that were registered before. Prefer {!Def.index} which supplies the name. *)
 val register : string -> t list -> unit
 
 (** The declared indexes for a collection name (the runtime's reconcile reads this). *)

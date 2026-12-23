@@ -26,8 +26,7 @@ type t = {
 [@@deriving collection ~name:"articles"]
 
 (* co-located indexes, reconciled at boot: slug is the unique permanent key; published_at orders feeds *)
-let () = [%index slug]
-let () = [%index published_at]
+let () = [%index unique slug; published_at]
 
 (* how many articles per feed page (shared by the server + the client Feed component) *)
 let page_size = 5

@@ -537,6 +537,14 @@ let%test "index reconcile: re-attach is idempotent; a removed declaration DROPS 
   let after = Minimongo.index_names backend in
   n1 = 2 && n2 = 2 && after = [ Index.name Index.(unique (asc uf_email)) ]
 
+let%test "index declarations of one collection add up, and the same one again counts once" =
+  let def = Def.v "usrs3" usr_codec in
+  Def.index def Index.[ unique (asc uf_email) ];
+  Def.index def Index.[ asc uf_team ];
+  Def.index def Index.[ asc uf_team ];
+  let h = T.attach def (Minimongo.create ()) in
+  List.sort compare (R.Collection.index_names (T.collection h)) = [ "fx_m_team_1"; "fx_u_email_1" ]
+
 let%test "index names: deterministic, spec-encoding, fennec-prefixed (reconcile matches by name)" =
   Index.name Index.(unique (asc uf_email)) = "fx_u_email_1"
   && Index.name Index.(asc uf_team) = "fx_m_team_1"
