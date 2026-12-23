@@ -6,7 +6,8 @@
    say so — one line, never fatal.
 
    Stands down when it can't know: inside a fennec SOURCE workspace (the app builds the libraries from
-   source, so they ARE the CLI's), an unknown CLI identity (a tarball build), or no installed library. *)
+   source, so they ARE the CLI's), an unknown CLI identity (a tarball build), or no installed library —
+   and `fennec dev --exe` runs a project that does not use fennec just as well, which has no question to ask. *)
 
 let cli = Fennec_build_version.describe
 
@@ -61,7 +62,24 @@ let skew ~cli ~lib ~in_source =
   | Some lib when normalize lib = normalize cli -> None
   | Some lib -> Some (message ~cli ~lib)
 
+(* a project uses fennec when its [dune-project] (the .mlx dialect) or a [dune] file (a library) names it *)
+let concerns ~root ~dirs =
+  let names file = match In_channel.with_open_bin file In_channel.input_all with text -> Dune_watch.find_sub text "fennec" <> None | exception Sys_error _ -> false in
+  names (Filename.concat root "dune-project") || List.exists (fun dir -> names (Filename.concat (Filename.concat root dir) "dune")) ("." :: dirs)
+
 let check ~root () = skew ~cli ~lib:(installed_version ()) ~in_source:(in_fennec_source root)
+
+let%test "a project that names fennec nowhere has no question to ask" =
+  let root = Filename.temp_dir "fennec-skew" "" in
+  let write name text = Out_channel.with_open_bin (Filename.concat root name) (fun oc -> output_string oc text) in
+  write "dune-project" "(lang dune 3.17)";
+  write "dune" "(executable (name server))";
+  let without = concerns ~root ~dirs:[] in
+  write "dune" "(executable (name server) (libraries fennec))";
+  let with_it = concerns ~root ~dirs:[] in
+  List.iter (fun name -> Sys.remove (Filename.concat root name)) [ "dune-project"; "dune" ];
+  Unix.rmdir root;
+  with_it && not without
 
 let%test "skew: equal identities (modulo -dirty and a leading v) are no skew" =
   skew ~cli:"v0.1.0-3-gabc" ~lib:(Some "v0.1.0-3-gabc-dirty") ~in_source:false = None

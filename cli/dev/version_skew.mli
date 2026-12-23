@@ -8,3 +8,7 @@ val cli : string
 
 (** The warning for the project at [root], if this CLI and the installed libraries disagree. *)
 val check : root:string -> unit -> string option
+
+(** Whether the project at [root] uses fennec at all, by its [dune-project] or a [dune] file in one of [dirs], the folders in it
+    that are worked on. *)
+val concerns : root:string -> dirs:string list -> bool
