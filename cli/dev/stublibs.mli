@@ -7,8 +7,9 @@
     [dll*.so] dirs (under the active profile's build context, {!Build_dir.context_dir}) are found by
     a directory walk, so they must already exist. Relies on the per-lib build dirs, not the
     install-staging dir (which only a full / [@install] build populates), so a targeted
-    [fennec test] / [fennec dev] build is enough. The walk runs once; later calls are free. *)
-val ensure : unit -> unit
+    [fennec test] / [fennec dev] build is enough. The walk runs once; later calls are free.
+    @param context another build context to look in, for a program that dune runs inside one *)
+val ensure : ?context:string -> unit -> unit
 
 (** Make the next {!ensure} walk again — after a [dune] file changed (how a new stub library appears). *)
 val invalidate : unit -> unit

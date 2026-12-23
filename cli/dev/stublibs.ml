@@ -60,14 +60,14 @@ let project_stub_dirs ctx =
 let walked = ref false
 let invalidate () = walked := false
 
-let ensure () =
+let ensure ?context () =
   let add dir =
     let cur = try Sys.getenv "CAML_LD_LIBRARY_PATH" with Not_found -> "" in
     if dir <> "" && not (List.mem dir (String.split_on_char ':' cur)) then
       Unix.putenv "CAML_LD_LIBRARY_PATH" (if cur = "" then dir else dir ^ ":" ^ cur)
   in
   if not !walked then begin
-    let ctx = Build_dir.context_dir ~root:(project_root ()) in
+    let ctx = match context with Some dir -> dir | None -> Build_dir.context_dir ~root:(project_root ()) in
     List.iter add (project_stub_dirs ctx);
     walked := Sys.file_exists ctx;
     match opam_stublibs () with Some d -> add d | None -> ()

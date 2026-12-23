@@ -66,17 +66,9 @@ let example_chain =
 let () =
   (* This drive test runs against the real `dune runtest` build in `_build/default`; {!Build_dir}
      resolves there by default (only `fennec dev` opts into `fastdev`), so nothing to set here. *)
-  (* The worker dlopens the project C stubs (dllpaw_stubs, …) via CAML_LD_LIBRARY_PATH. Stublibs walks
-     up from cwd to dune-project, but here cwd is inside the build tree (a dune-project is copied into
-     _build/default), so we add the dll dirs explicitly from the build root [bd] we already resolved
-     (plus the opam stublibs, which Stublibs handles). *)
-  let add_stub_dir d =
-    let cur = try Sys.getenv "CAML_LD_LIBRARY_PATH" with Not_found -> "" in
-    if Sys.file_exists d && not (List.mem d (String.split_on_char ':' cur)) then
-      Unix.putenv "CAML_LD_LIBRARY_PATH" (if cur = "" then d else d ^ ":" ^ cur)
-  in
-  List.iter (fun rel -> add_stub_dir (bp rel)) [ "paw" ];
-  Fennec_dev.Stublibs.ensure ();  (* adds the opam switch's stublibs *)
+  (* The worker dlopens the project's C stubs (dllpaw_stubs, …) via CAML_LD_LIBRARY_PATH. We are INSIDE
+     the build tree, so say which one. *)
+  Fennec_dev.Stublibs.ensure ~context:bd ();
   (* resolve the worker binary deterministically *)
   (* the checks below count per-test lines, which the runner lists only in verbose mode *)
   Unix.putenv "HUNT_VERBOSE" "1";
