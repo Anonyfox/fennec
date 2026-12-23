@@ -234,14 +234,17 @@ let score_item ?(surface_rank = Normalize.Table.create 1) ?(bridged = false) ter
 
 (* How many items of one API family may share the visible list. A flat small cap keeps the card
    diverse (the set_cookie/delete_cookie pair, the endpoint/pipe_matched pair) without a per-family
-   table — two members of a family is enough to orient, the rest is drilldown. *)
+   table — two members of a family is enough to orient, the rest is drilldown. A module and the value that
+   makes it ([Pulse.Collection], [Pulse.collection]) are one thing, and take one place. *)
 let family_cap _terms _fam = 2
 
 let select_diverse terms limit scored =
   let counts = Normalize.Table.create 16 in
+  let twin (a : public_item) (b : public_item) = a.path <> b.path && String.lowercase_ascii a.path = String.lowercase_ascii b.path in
   let rec go acc = function
     | [] -> List.rev acc
     | _ when List.length acc >= limit -> List.rev acc
+    | (item, _) :: rest when List.exists (twin item) acc -> go acc rest
     | (item, _) :: rest ->
       let fam = family item.path in
       let count = Option.value (Normalize.Table.find_opt counts fam) ~default:0 in

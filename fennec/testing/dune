@@ -3,5 +3,5 @@
 (library
  (name fennec_testing)
  (public_name fennec.testing)
- (libraries eio eio_main eio.unix unix mirage-crypto-rng.unix fennec-mongo.dynamic fennec-mongo.bson fennec-mongo.bson_json fennec-mongo.burrow fennec.mail
+ (libraries eio eio_main eio.unix unix mirage-crypto-rng.unix fennec.data fennec.bson burrow.core burrow fennec.mail
   fennec.pulse.app fennec.pulse.method fennec.pulse.sift fennec.fur hunt.unit))

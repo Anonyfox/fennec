@@ -2,13 +2,11 @@
    and — opt-in — reset the dev database.
 
    The load-bearing invariant (do not break it): the DEV database and any TEST/e2e database live in
-   DISJOINT places. The dev DB is only ever [.fennec/db/<port>] (set by {!Mongo_rs.ensure_dev}, i.e. the
+   DISJOINT places. The dev DB is only ever [.fennec/db/<port>] (set by {!Dev_db.ensure_dev}, i.e. the
    `fennec dev` path); `fennec test` grounds its DB at [:memory:] or a per-scenario temp dir with a
    per-suite [fennec_test_<port>] name. So a `clean --db` reset here can NEVER touch a test DB, and a
    test run can never touch the dev DB. Build artifacts ([_build/…]) are a third, separate concern. *)
 
-module Runtime = Fennec_mongo_driver.Runtime
-module Client = Fennec_mongo_driver.Client
 
 (* recursive delete, best-effort (already-gone is success) *)
 let rec rm_rf path =
@@ -39,27 +37,29 @@ let confirm ~force msg =
 (* Reset the DEV database — never a test DB. Branches on the resolved backend (reads MONGO_URL from the
    env, exactly as `fennec dev` does), so it targets the same DB the dev loop would use. *)
 let wipe_dev_db ~root ~force () =
-  match Runtime.backend () with
-  | Runtime.Memory -> Printf.printf "  dev database is :memory: (ephemeral) — nothing to wipe.\n%!"
-  | Runtime.Missing ->
+  match Fennec_address.current () with
+  | At Memory -> Printf.printf "  dev database is :memory: (ephemeral) — nothing to wipe.\n%!"
+  | Missing why when Fennec_address.is_set () -> Printf.eprintf "  %s\n%!" why
+  | Missing _ ->
     (* no MONGO_URL ⇒ the embedded default: every per-port dev DB under .fennec/db *)
     let dir = Filename.concat root ".fennec/db" in
     if not (dir_exists dir) then Printf.printf "  no embedded dev database at %s.\n%!" dir
     else if confirm ~force (Printf.sprintf "wipe the embedded dev database at %s?" dir) then (
       rm_rf dir;
       Printf.printf "  wiped %s — the next `fennec dev` re-seeds it.\n%!" dir)
-  | Runtime.Burrow { base; _ } ->
+  | At (Burrow { dir = base; _ }) ->
     (* an explicit burrow:// — its files live at [base] *)
     if not (dir_exists base) then Printf.printf "  no burrow dev database at %s.\n%!" base
     else if confirm ~force (Printf.sprintf "wipe the burrow dev database at %s?" base) then (
       rm_rf base;
       Printf.printf "  wiped %s.\n%!" base)
-  | Runtime.Mongo { uri; db } ->
+  | At (Mongo { uri; db }) ->
     (* external mongo: drop ONLY the dev database [db] — never the per-suite [fennec_test_*] DBs *)
     if confirm ~force (Printf.sprintf "DROP database %S on the external mongo at %s?" db uri) then (
       try
-        let c = Client.connect ~uri () in
-        Client.drop_database c ~db;
+        Eio_main.run (fun _ ->
+            Eio.Switch.run (fun sw ->
+                ignore (Burrow_mongoc.Client.run (Burrow_mongoc.Client.connect ~sw uri) ~db [ ("dropDatabase", Burrow_core.Bson.int 1) ])));
         Printf.printf "  dropped database %S.\n%!" db
       with e -> Printf.eprintf "  could not drop %S: %s\n%!" db (Printexc.to_string e))
 

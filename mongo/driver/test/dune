@@ -1,3 +1,0 @@
-(test
- (name test_runtime)
- (libraries fennec-mongo.driver unix))

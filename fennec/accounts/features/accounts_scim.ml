@@ -452,7 +452,7 @@ let memory_store () =
    [error] type (no dependency on [Accounts]); the HTTP layer in [Accounts] maps them back to its
    own error type at the call boundary. *)
 
-module Json = Fennec_mongo_json.Json
+module Json = Burrow_core.Json
 
 let json_string key value = (key, Json.String value)
 let json_bool key value = (key, Json.Bool value)

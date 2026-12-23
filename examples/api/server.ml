@@ -9,7 +9,7 @@ module Conn = Paw.Conn
 module Respond = Fennec.Fur.Respond
 module Action = Fennec.Fur.Action
 module Pulse = Fennec.Pulse
-module Bson_json = Fennec_mongo_bson_json.Bson_json
+module Bson_json = Burrow_core.Ejson
 
 (* ── errors: everything answers in the ONE envelope ─────────────────────────────────────────────
    [Respond.error] speaks the exact shape the framework funnel does ({"error","status"} — the

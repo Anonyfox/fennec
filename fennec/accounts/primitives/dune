@@ -11,7 +11,7 @@
  (name fennec_accounts_primitives)
  (public_name fennec.accounts.primitives)
  (wrapped false)
- (libraries fennec-mongo.bson base64 digestif unix hunt.unit hunt.prop)
+ (libraries fennec.bson base64 digestif unix hunt.unit hunt.prop)
  ; the PBKDF2 key stretch: one C call, the same speed in bytecode (dev) as native
  (foreign_stubs
   (language c)

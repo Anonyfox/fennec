@@ -21,21 +21,9 @@ let starts_with ~prefix s =
 let preloaded =
   [ "fennec";
     "fennec-paw";
-    "fennec-mongo.bson";
-    "fennec-mongo.bson_json";
-    "fennec-mongo.driver";
-    "fennec-mongo.query";
-    "fennec-mongo.minimongo";
-    "fennec-mongo.burrow";
-    "fennec-mongo.backend";
-    "fennec-mongo.dynamic";
-    "fennec-mongo.json";
-    "fennec-mongo.wire";
-    "fennec-mongo.burrow.binary";
-    "fennec-mongo.burrow.codec";
-    "fennec-mongo.burrow.lmdb";
-    "fennec-mongo.burrow.store";
-    "fennec-mongo.ffi";
+    "fennec.bson";
+    "fennec.data";
+    "fennec.data.address";
     "fennec.accounts";
     "fennec.accounts.client";
     "fennec.accounts.features";

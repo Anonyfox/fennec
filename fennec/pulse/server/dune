@@ -14,5 +14,5 @@
   fennec.pulse
   fennec.pulse.live.client
   fennec.ddp
-  fennec-mongo.bson
+  fennec.bson
   eio))

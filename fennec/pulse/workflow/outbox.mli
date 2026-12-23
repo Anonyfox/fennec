@@ -17,7 +17,7 @@ val enqueue : kind:string -> payload:Bson.t -> unit
 (** Owe an effect: atomic with the enclosing workflow's transaction (rolls back with it), a direct
     durable insert outside one. Never awaited. *)
 
-val tick : Fennec_mongo_dynamic.Dynamic.collection -> now:int -> unit
+val tick : Fennec_data.collection -> now:int -> unit
 (** One delivery pass (reap stale claims, then claim + deliver every pending intent) — the loop body,
     exposed so tests drive delivery deterministically. *)
 

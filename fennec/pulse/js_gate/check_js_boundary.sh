@@ -20,12 +20,12 @@ if [ -z "$units" ]; then
 fi
 
 violations=$(printf '%s\n' "$units" \
-  | grep -iE "Burrow|Mongo_ffi|Mongoc|Fennec_mongo_dynamic|Fennec_mongo_driver|Lmdb|Wire_server|Adapters|Tls_eio" || true)
+  | grep -vE "Burrow_core(__|$)" | grep -iE "Burrow|Mongoc|Lmdb|Fennec_data|Tls_eio" || true)
 if [ -n "$violations" ]; then
   echo "JS BOUNDARY VIOLATION: native units are reachable from the client-bundle closure (fennec.pulse / accounts client / Fur) —" >&2
   printf '%s\n' "$violations" | sed 's/^/    /' >&2
-  echo "fennec.pulse must depend only on the PURE seam (fennec-mongo.backend); the native backends live" >&2
-  echo "in fennec-mongo.dynamic (libmongoc + LMDB + TLS), which must never reach a JS-shipped lib." >&2
+  echo "fennec.pulse must depend only on burrow.core, which is pure; the native backends are behind" >&2
+  echo "Fennec_data (burrow, burrow-mongoc: LMDB, TLS, libmongoc), which must never reach a JS-shipped lib." >&2
   exit 1
 fi
 

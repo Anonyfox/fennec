@@ -64,7 +64,7 @@ let writes (box : MS.t) ~sim ~seed : Method.sim_writes =
         r
   in
   let insert coll d =
-    let kvs = Query.Diff.kvs_of d in
+    let kvs = Bson.fields d in
     let id =
       match List.assoc_opt "_id" kvs with
       | Some (Bson.String s) | Some (Bson.Object_id s) -> s
@@ -75,11 +75,11 @@ let writes (box : MS.t) ~sim ~seed : Method.sim_writes =
     id
   in
   let update coll sel modifier =
-    let docs = MS.fetch box coll ~selector:sel () in
+    let docs = MS.fetch box coll ~selector:sel () and modifier = Query.Modifier.compile modifier in
     Array.iter
       (fun old ->
         let id = Query.Diff.doc_id old in
-        let nw = Query.Modifier.apply old modifier in
+        let nw = Query.Modifier.apply modifier old in
         let chg, cleared =
           Query.Diff.diff_fields
             ~old_doc:(Query.Diff.fields_without_id old)

@@ -22,9 +22,9 @@ include Codec (* the codec value ['a t], [validate], [pp] / [show] *)
 include Combinators (* the builder DSL + the [bson] dynamic-escape codec *)
 
 (** Extended-JSON AST + bridge (re-exported), for composing with other JSON code / mongosh interchange. *)
-module Json = Fennec_mongo_json.Json
+module Json = Burrow_core.Json
 
-module Bson_json = Fennec_mongo_bson_json.Bson_json
+module Bson_json = Burrow_core.Ejson
 
 (* ---- BSON encode / decode (the shape-directed {!Bson.t} tree codec) ------------------------------
    decode = RAW shape decode (missing/type errors), then the gated check phase — refinement violations

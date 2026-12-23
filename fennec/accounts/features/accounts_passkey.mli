@@ -199,8 +199,8 @@ val assertion_options_json : assertion_challenge -> string
 
 (** Parse the browser's [AuthenticatorAttestationResponse] JSON into a {!registration_response}.
     [None] when a required field is missing or malformed. *)
-val registration_response_of_json : Fennec_mongo_json.Json.t -> registration_response option
+val registration_response_of_json : Burrow_core.Json.t -> registration_response option
 
 (** Parse the browser's [AuthenticatorAssertionResponse] JSON into an {!assertion_response}.
     [None] when a required field is missing or malformed. *)
-val assertion_response_of_json : Fennec_mongo_json.Json.t -> assertion_response option
+val assertion_response_of_json : Burrow_core.Json.t -> assertion_response option

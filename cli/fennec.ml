@@ -1110,7 +1110,7 @@ let console_cmd =
       (* the dev server's data and secret (both keyed off the directory `fennec dev` runs in), so the
          console sees — and its sessions/tokens agree with — what the server serves; an explicit
          MONGO_URL (a test's sandbox) wins *)
-      Fennec_dev.Mongo_rs.ensure_console ~root:(Sys.getcwd ()) ~base_port:port;
+      Fennec_dev.Dev_db.ensure_console ~root:(Sys.getcwd ()) ~base_port:port;
       let sock = Fennec_console.Paths.socket ~root:d.Fennec_dev.Discover.root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
       if socket_answers sock then (if keep then (kept sock; 0) else session eval sock) (* attach to the running one on this data *)
       else begin

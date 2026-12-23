@@ -16,6 +16,9 @@ session), `.live` (client), `.mongo` (backend), riding on the literal `fennec.dd
 change is a **Beat**; Pulse keeps every client in **Rhythm**. The Meteor-compatible daily API
 (publish / subscribe / method / find, Mongo / Minimongo / DDP) is unchanged — only the namespace.
 
+**Where the data engine is now:** what this document calls `fennec-mongo` is [`burrow`](https://github.com/fennec-ml/burrow), a package of
+its own; `fennec/data/` is where Fennec meets it.
+
 Read alongside: `CLI-INTEROP.md` (the dune↔CLI boundary this extends) and
 `../TEST-CLI.md` (the explicit `MONGO_URL=:memory:` test default that keeps tests mongod-free).
 

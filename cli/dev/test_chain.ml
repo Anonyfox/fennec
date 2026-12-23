@@ -60,13 +60,13 @@ let parse_sexp s =
 (* ── library facts pulled from describe ───────────────────────────────────────────────────────── *)
 
 type lib = {
-  name : string;           (* the PUBLIC name when it has one (fennec-mongo.bson) *)
+  name : string;           (* the PUBLIC name when it has one (fennec.bson) *)
   uid : string;
   local : bool;
   requires : string list;  (* dep uids *)
   source_dir : string;     (* e.g. _build/default/examples/site/web/store, or an install dir *)
   objs_name : string option;
-      (* dune's INTERNAL library name — what its archive is called (bson.cma for fennec-mongo.bson) —
+      (* dune's INTERNAL library name — what its archive is called (bson.cma for fennec.bson) —
          read off its [.<name>.objs] include dir; None for an installed lib *)
 }
 
@@ -346,13 +346,13 @@ let%test "a project library the worker does NOT carry is loaded, before its depe
 let%test "a public library's archive is named after dune's INTERNAL name (bson.cma, not the public one)" =
   let describe =
     {|((root /x) (build_context _build/default)
- (library ((name fennec-mongo.bson) (uid u_bson) (local true) (requires ())
-   (source_dir _build/default/mongo/bson) (include_dirs (_build/default/mongo/bson/.bson.objs/byte))))
+ (library ((name fennec.bson) (uid u_bson) (local true) (requires ())
+   (source_dir _build/default/fennec/data/bson) (include_dirs (_build/default/fennec/data/bson/.bson.objs/byte))))
  (library ((name app_store) (uid u_app) (local true) (requires (u_bson))
    (source_dir _build/default/app/store) (include_dirs (_build/default/app/store/.app_store.objs/byte)))))|}
   in
   match derive ~describe ~preloaded:[] ~test_libs:[ "app_store" ] ~target:test_target () with
-  | Ok t -> t.cmas = [ "mongo/bson/bson.cma"; "app/store/app_store.cma" ]
+  | Ok t -> t.cmas = [ "fennec/data/bson/bson.cma"; "app/store/app_store.cma" ]
   | Error _ -> false
 
 (* an install tree on disk: [installed_archive] only looks at file names *)

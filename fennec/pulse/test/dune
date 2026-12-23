@@ -8,10 +8,8 @@
   fennec.pulse.method
   fennec.pulse.sift.mongo
   fennec.pulse.sift
-  fennec-mongo.backend
-  fennec-mongo.bson
-  fennec-mongo.minimongo
-  fennec-mongo.query
+  burrow.core
+  fennec.bson
   hunt.unit)
  (preprocess
   (pps hunt.ppx)))

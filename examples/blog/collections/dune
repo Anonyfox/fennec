@@ -8,5 +8,5 @@
  (name paper_collections)
  (wrapped false)
  (libraries
-  fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson)
+  fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec.bson)
  (preprocess (pps fennec.pulse.sift.ppx)))

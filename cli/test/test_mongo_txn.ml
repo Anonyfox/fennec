@@ -3,13 +3,11 @@
    (insert / update / remove), and read-your-writes. Stands up a managed single-node replica set
    (Mongo_rs); SKIPS cleanly (exit 0) when no mongod is installed, so CI without mongo stays green. *)
 
-module Rs = Fennec_dev.Mongo_rs
-module Dyn = Fennec_mongo_dynamic
-module Tx = Dyn.Tx
-module D = Dyn.Dynamic
+module Mongod = Burrow_mongoc.Mongod
+module D = Fennec_data
 module B = Bson
 
-let q = Fennec_mongo_backend.query ()
+let q = Burrow_core.Backend.query ()
 let person name = B.doc [ ("name", B.str name) ]
 
 exception Boom
@@ -17,12 +15,11 @@ exception Boom
 (* raise on failure (not exit) so the Fun.protect below still stops the mongod *)
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else failwith ("FAIL: " ^ msg)
 
-let run rs =
-  (* the replica-set URI (transactions need topology awareness, not a directConnection) *)
-  Unix.putenv "MONGO_URL" (Printf.sprintf "mongodb://127.0.0.1:%d/?replicaSet=rs0" (Rs.port rs));
+let run server =
+  Unix.putenv "MONGO_URL" (Mongod.uri server);
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  D.set_switch sw;
+  D.open_on sw;
   let coll n = D.collection ~name:n () in
   let count c = List.length (D.find c q) in
   let names c =
@@ -34,24 +31,24 @@ let run rs =
 
   (* 1. commit: writes persist after a successful transaction *)
   let c = fresh "p1" in
-  Tx.run (fun () -> ignore (D.insert c (person "ada")); ignore (D.insert c (person "bob")));
+  Burrow_db.transaction (fun () -> ignore (D.insert c (person "ada")); ignore (D.insert c (person "bob")));
   check "mongo: commit persists writes" (count c = 2);
 
   (* 2. read-your-writes: inside the transaction, reads see the pending writes (via the session) *)
   let c = fresh "p2" in
-  Tx.run (fun () -> ignore (D.insert c (person "ada")); check "mongo: read-your-writes" (count c = 1));
+  Burrow_db.transaction (fun () -> ignore (D.insert c (person "ada")); check "mongo: read-your-writes" (count c = 1));
 
   (* 3. rollback on raise: inserts vanish, pre-transaction data survives *)
   let c = fresh "p3" in
   ignore (D.insert c (person "seed"));
-  (try Tx.run (fun () -> ignore (D.insert c (person "ada")); ignore (D.insert c (person "bob")); raise Boom) with Boom -> ());
+  (try Burrow_db.transaction (fun () -> ignore (D.insert c (person "ada")); ignore (D.insert c (person "bob")); raise Boom) with Boom -> ());
   check "mongo: rollback reverts inserts (pre-tx data kept)" (names c = [ "seed" ]);
 
   (* 4. update rollback: a modified document returns to its pre-image *)
   let c = fresh "p4" in
   ignore (D.insert c (person "ada"));
   (try
-     Tx.run (fun () ->
+     Burrow_db.transaction (fun () ->
          ignore (D.update c ~multi:true ~upsert:false (person "ada") (B.doc [ ("$set", B.doc [ ("name", B.str "eve") ]) ]));
          check "mongo: update visible in-tx" (names c = [ "eve" ]);
          raise Boom)
@@ -62,7 +59,7 @@ let run rs =
   let c = fresh "p5" in
   ignore (D.insert c (person "ada"));
   (try
-     Tx.run (fun () ->
+     Burrow_db.transaction (fun () ->
          ignore (D.remove c (person "ada"));
          check "mongo: remove visible in-tx" (count c = 0);
          raise Boom)
@@ -71,7 +68,7 @@ let run rs =
 
   (* 6. aggregate read-your-writes: inside the transaction, an aggregate sees the pending inserts too *)
   let c = fresh "p6" in
-  Tx.run (fun () ->
+  Burrow_db.transaction (fun () ->
       ignore (D.insert c (person "ada"));
       ignore (D.insert c (person "bob"));
       let agg = D.aggregate c [ B.doc [ ("$count", B.str "n") ] ] in
@@ -82,6 +79,4 @@ let run rs =
   Printf.printf "all mongo transaction tests passed\n%!"
 
 let () =
-  match Rs.start () with
-  | Error msg -> Printf.printf "  SKIP: no replica-set mongod available (%s)\n%!" msg
-  | Ok rs -> Fun.protect ~finally:(fun () -> Rs.stop rs) (fun () -> run rs)
+  if Mongod.find () = None then print_endline "  SKIP: no mongod on this machine" else Mongod.with_ run

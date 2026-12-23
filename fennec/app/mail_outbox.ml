@@ -9,7 +9,6 @@ module B = Bson
 module Mail = Fennec_mail
 module Outbox = Fennec_pulse_workflow.Outbox
 module Workflow = Fennec_pulse_workflow.Workflow
-module Tx = Fennec_mongo_dynamic.Tx
 
 (* ---- Mail.t <-> Bson: the durable outbox payload (the worker re-sends from this after a crash) ---- *)
 
@@ -69,7 +68,7 @@ let install () =
   Outbox.register ~kind:"mail" (fun ~id:_ payload ->
       match Mail.deliver (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
   Mail.set_deferred_send (fun m ->
-      if Tx.current () <> None || Workflow.in_effect () then (
+      if Burrow_db.in_transaction () || Workflow.in_effect () then (
         Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
         true)
       else false)

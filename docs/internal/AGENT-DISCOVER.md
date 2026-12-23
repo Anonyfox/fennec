@@ -77,7 +77,7 @@ The command returns one bounded card from a single structured
 
 V1 is framework-snapshot first. It answers "what does the shipped Fennec stack
 provide?" from an index generated at build/release time for published packages
-such as `fennec`, `hunt`, `fennec-mongo`, and `fennec-cli`. It does not
+such as `fennec`, `hunt`, and `fennec-cli`. It does not
 need to crawl or annotate the user's app to be useful. A user-workspace overlay
 can be added later with the same snapshot format and query engine.
 

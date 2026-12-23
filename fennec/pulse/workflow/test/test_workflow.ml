@@ -5,11 +5,11 @@
    tested in ../ppx/test. *)
 
 module W = Fennec_pulse_workflow.Workflow
-module D = Fennec_mongo_dynamic.Dynamic
+module D = Fennec_data
 module B = Bson
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
-let count c = List.length (D.find c (Fennec_mongo_backend.query ()))
+let count c = List.length (D.find c (Burrow_core.Backend.query ()))
 let person n = B.doc [ ("name", B.str n) ]
 
 exception Boom
@@ -19,7 +19,7 @@ let workflow ?(befores = []) ?(afters = []) name arg body = W.exec ~name ~before
 
 let () =
   (* 1. after fires post-commit with the result; the body committed *)
-  let c = D.mem (Minimongo.create ()) in
+  let c = D.in_memory () in
   let log = ref [] in
   let r =
     workflow "place" ~afters:[ (fun r -> log := r :: !log) ] "ada"
@@ -30,7 +30,7 @@ let () =
   check "after fired post-commit with the result" (!log = [ "ADA" ]);
 
   (* 2. a raise in the body rolls it back and suppresses the after *)
-  let c = D.mem (Minimongo.create ()) in
+  let c = D.in_memory () in
   let log = ref [] in
   (try
      ignore
@@ -42,13 +42,13 @@ let () =
   check "body raise suppresses after" (!log = []);
 
   (* 3. a before-guard vetoes (rolls back the body) *)
-  let c = D.mem (Minimongo.create ()) in
+  let c = D.in_memory () in
   (try ignore (workflow "w" ~befores:[ (fun () -> raise Boom) ] () (fun () -> ignore (D.insert c (person "x"))))
    with Boom -> ());
   check "before-guard veto rolls back the body" (count c = 0);
 
   (* 4. nested flatten: an OUTER raise reverts the inner workflow's writes AND suppresses both afters *)
-  let c = D.mem (Minimongo.create ()) in
+  let c = D.in_memory () in
   let log = ref [] in
   let inner () =
     workflow "inner" ~afters:[ (fun () -> log := "inner" :: !log) ] () (fun () -> ignore (D.insert c (person "inner")))
@@ -64,7 +64,7 @@ let () =
   check "nested outer rollback suppresses both afters" (!log = []);
 
   (* 5. nested commit: both afters fire post-commit, inner before outer *)
-  let c = D.mem (Minimongo.create ()) in
+  let c = D.in_memory () in
   let order = ref [] in
   let inner () =
     workflow "inner" ~afters:[ (fun () -> order := "inner" :: !order) ] () (fun () -> ignore (D.insert c (person "inner")))

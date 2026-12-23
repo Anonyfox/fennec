@@ -12,7 +12,7 @@ let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf
 let () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  Fennec_mongo_dynamic.Dynamic.set_switch sw;
+  Fennec_data.open_on sw;
   (* 600 KB of every byte value: three chunks (255 KiB each), binary-clean *)
   let big = String.init 600_000 (fun i -> Char.chr (i * 7 mod 256)) in
   let before = Unix.gettimeofday () in

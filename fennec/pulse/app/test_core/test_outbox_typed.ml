@@ -5,7 +5,7 @@
 let () = Unix.putenv "MONGO_URL" ":memory:"
 
 module Pulse = Fennec_pulse_app
-module D = Fennec_mongo_dynamic.Dynamic
+module D = Fennec_data
 module Raw = Fennec_pulse_workflow.Outbox
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
@@ -18,7 +18,7 @@ let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   ignore env;
-  D.set_switch sw;
+  D.open_on sw;
   let got = ref [] in
   let click = Pulse.Outbox.define "click" Click.codec (fun ~id c -> got := (id, c) :: !got) in
   let tick () = Raw.tick (D.collection ~name:Raw.coll_name ()) ~now:1000 in

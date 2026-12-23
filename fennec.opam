@@ -33,7 +33,7 @@ depends: [
   "base64"
   "zlib"
   "bigstringaf"
-  "fennec-mongo"
+  "burrow"
   "hunt"
   "ppxlib" {>= "0.28"}
   "js_of_ocaml"

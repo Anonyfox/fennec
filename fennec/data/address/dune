@@ -1,0 +1,9 @@
+; Where the database is. Apart from fennec.data, so that the CLI can read it without a database inside.
+
+(library
+ (name fennec_address)
+ (public_name fennec.data.address)
+ (libraries burrow.core)
+ (inline_tests)
+ (preprocess
+  (pps hunt.ppx)))

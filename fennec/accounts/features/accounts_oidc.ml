@@ -3,7 +3,7 @@ module Identity = Accounts_identity
 module OAuth = Accounts_oauth
 module H = Paw.Http
 module Bson = Bson
-module Json = Fennec_mongo_json.Json
+module Json = Burrow_core.Json
 
 type connection = {
   id : string;

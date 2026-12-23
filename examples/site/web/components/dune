@@ -18,7 +18,7 @@
   site_styles
   fennec.pulse.live.client
   fennec.accounts.client
-  fennec-mongo.bson
+  fennec.bson
   fennec.pulse.sift
   fennec.pulse.sift.mongo
   hunt.unit)

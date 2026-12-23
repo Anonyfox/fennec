@@ -1,15 +1,13 @@
 ; The reactive data layer — the Meteor-style surface (Collection / publish / subscribe / methods /
-; ObjectID / EJSON) as a functor over a storage Backend, instantiated on fennec-mongo's in-memory
+; ObjectID / EJSON) as a functor over a storage Backend, instantiated on burrow's in-memory
 ; engine. Pure (bson + query + minimongo), so it also compiles to JavaScript for the client. The
-; native libmongoc-backed backend is a later addition behind the same Backend.S seam.
+; native backends come in through ../data behind the same Backend.S seam.
 
 (library
  (name fennec_pulse)
  (public_name fennec.pulse)
  (libraries
-  fennec-mongo.bson
-  fennec-mongo.query
-  fennec-mongo.minimongo
-  fennec-mongo.backend
+  fennec.bson
+  burrow.core
   fennec.pulse.method
   fennec.pulse.sift.mongo))

@@ -18,7 +18,8 @@ val connect : ?path:string -> ?persist:string -> ?chrome:bool -> unit -> unit
 
 (** Subscribe to a server publication: its live data streams into the local cache (read it with the
     model's [find]) for the calling component's lifetime — auto-stops on cleanup; returns the [ready]
-    signal. Meteor's [Meteor.subscribe]. [~name] names the publication (by default a collection's own
+    signal. Meteor's [Meteor.subscribe]. Pulse live data is what users share and the server keeps; what one
+    component alone knows is local state, a {!Fur.signal}. [~name] names the publication (by default a collection's own
     name). For one that takes params, {!subscribe_with}. (For an explicit stoppable handle,
     {!Ddp_client.subscribe}.) *)
 val subscribe : name:string -> unit -> bool Fur.signal

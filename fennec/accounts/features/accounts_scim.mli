@@ -191,31 +191,31 @@ val membership_delta : before:group -> after:group -> membership_delta
     the call boundary. *)
 
 (** Serialize a user resource to SCIM JSON. *)
-val scim_user_json : user -> Fennec_mongo_json.Json.t
+val scim_user_json : user -> Burrow_core.Json.t
 
 (** Serialize a group resource to SCIM JSON. *)
-val scim_group_json : group -> Fennec_mongo_json.Json.t
+val scim_group_json : group -> Burrow_core.Json.t
 
 (** Parse a SCIM user resource. Requires [externalId] and [userName]. *)
-val scim_user_of_json : Fennec_mongo_json.Json.t -> (user, error) result
+val scim_user_of_json : Burrow_core.Json.t -> (user, error) result
 
 (** Parse a SCIM group resource. Requires [externalId] and [displayName]. *)
-val scim_group_of_json : Fennec_mongo_json.Json.t -> (group, error) result
+val scim_group_of_json : Burrow_core.Json.t -> (group, error) result
 
 (** Parse a SCIM user PATCH request body into normalized operations. *)
-val scim_user_patch_of_json : Fennec_mongo_json.Json.t -> (patch_op list, error) result
+val scim_user_patch_of_json : Burrow_core.Json.t -> (patch_op list, error) result
 
 (** Parse a SCIM group PATCH request body into normalized operations. *)
-val scim_group_patch_of_json : Fennec_mongo_json.Json.t -> (group_patch_op list, error) result
+val scim_group_patch_of_json : Burrow_core.Json.t -> (group_patch_op list, error) result
 
 (** Static SCIM /ServiceProviderConfig discovery document. *)
-val scim_service_provider_config_json : Fennec_mongo_json.Json.t
+val scim_service_provider_config_json : Burrow_core.Json.t
 
 (** Static SCIM /ResourceTypes discovery document. *)
-val scim_resource_types_json : Fennec_mongo_json.Json.t
+val scim_resource_types_json : Burrow_core.Json.t
 
 (** Static SCIM /Schemas discovery document. *)
-val scim_schemas_json : Fennec_mongo_json.Json.t
+val scim_schemas_json : Burrow_core.Json.t
 
 (** SCIM directory persistence.
 

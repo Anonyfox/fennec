@@ -5,7 +5,7 @@
    simulation mints identical ids. Pure (bson_json), unit-tested natively; the browser client owns
    when to persist/restore. *)
 
-module BJ = Fennec_mongo_bson_json.Bson_json
+module BJ = Burrow_core.Ejson
 
 type entry = { name : string; params : Bson.t list; seed : string option }
 

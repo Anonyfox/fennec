@@ -213,7 +213,7 @@ module Store = struct
   type t = store
   type user = user_store
 
-  let unavailable ?(message = Mongo_runtime.unavailable_message ()) () =
+  let unavailable message =
     let store_error = Store_error message in
     let error = Error store_error in
     let string_error = Error message in
@@ -324,7 +324,7 @@ module Store = struct
     { users; tokens; identities; challenges; passkeys; orgs; mfa; scim; audit; ensure_indexes = (fun () -> ()) }
 
   (* ONE collection adapter over the runtime-selected backend (minimongo / embedded Burrow / native
-     mongod — all behind {!Fennec_mongo_dynamic.Dynamic}): the accounts store speaks this 5-op
+     mongod — all behind {!Fennec_data}): the accounts store speaks this 5-op
      {!Collection_store.t}, and the backend choice (MONGO_URL) is invisible above here. *)
   let backend_collection (c : Backend_dyn.collection) : Collection_store.collection =
     let q selector = Backend_seam.query ~selector () in
@@ -346,7 +346,7 @@ module Store = struct
      raw handle is kept for index DDL. usernameLower and emailsLower (the lowercased shadow fields) are
      UNIQUE + SPARSE, so absent usernames / email-less users never collide while present values stay unique
      — case-insensitively, on every backend (minimongo, Burrow, mongod). There is no per-flavor branch: the
-     engine is chosen once, by MONGO_URL, inside {!Fennec_mongo_dynamic.Dynamic}. *)
+     engine is chosen once, by MONGO_URL, inside {!Fennec_data}. *)
   let backend ?(prefix = "accounts") ~open_collection () =
     let name suffix = prefix ^ "_" ^ suffix in
     let users_c = open_collection (name "users") in
@@ -418,7 +418,7 @@ module Store = struct
   (* The in-process minimongo store: a fresh Minimongo per collection, needing no Eio switch — [backend]
      with a memory maker. It is the BSON-accurate reference backend for the inline tests (the same codecs
      as Burrow / native mongod); the framework reaches the engines by MONGO_URL via {!native_store}. *)
-  let minimongo () = backend ~open_collection:(fun _ -> Backend_dyn.mem (Minimongo.create ())) ()
+  let minimongo () = backend ~open_collection:(fun _ -> Backend_dyn.in_memory ()) ()
 
   (* annotate [t : store]: the umbrella {!Accounts_types.config} now also carries [orgs]/[passkeys]
      labels, so the projections below must be pinned to the [store] record (the last-defined wins
@@ -442,9 +442,9 @@ end
 let native_secret () = Paw.Secret.base ()
 
 let native_store () =
-  match Mongo_runtime.backend () with
-  | Missing -> Store.unavailable ()
-  | Memory | Burrow _ | Mongo _ ->
+  match Fennec_address.current () with
+  | Missing why -> Store.unavailable why
+  | At _ ->
     (* ONE backend-blind store over the MONGO_URL-selected engine (minimongo / embedded Burrow / mongod),
        opened by name on the ambient Eio switch {!Fennec.serve} installs at boot; indexes are ensured
        idempotently. Burrow now works exactly like the rest — no special case, no "not yet wired" gap. *)
@@ -746,7 +746,7 @@ let%test "unified store: removing the last email clears the indexed shadow (no s
       find_by_selector a (By_email "bob@example.com") = Ok None
       && Result.is_ok (create_user a ~username:"carol" ~email:"BOB@example.com" ()))
 let%test "Store.unavailable lets the framework boot but fails account writes clearly" =
-  let store = Store.unavailable ~message:"no mongo configured" () in
+  let store = Store.unavailable "no mongo configured" in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   match create_user a ~email:"ada@example.com" () with
   | Error (Store_error msg) -> msg = "no mongo configured"

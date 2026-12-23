@@ -20,7 +20,7 @@ let () =
   Mirage_crypto_rng_unix.use_default ();
   Unix.putenv "MONGO_URL" ":memory:";
   Unix.putenv "FENNEC_ACCOUNTS_SECRET" "ssr-viewer-secret-0123456789abcdef";
-  Fennec_mongo_dynamic.Dynamic.set_switch sw;
+  Fennec_data.open_on sw;
   A.start ~config:A.defaults ();
   A.boot ();
   let a = A.current () in

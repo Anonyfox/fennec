@@ -18,11 +18,10 @@
   fennec.pulse.sift
   fennec.pulse.workflow
   fennec.pulse.app
-  fennec-mongo.driver
-  fennec-mongo.dynamic
-  fennec-mongo.bson
-  fennec-mongo.bson_json
-  fennec-mongo.backend
+  fennec.data.address
+  fennec.data
+  fennec.bson
+  burrow.core
   mirage-crypto-rng.unix
   unix
   eio

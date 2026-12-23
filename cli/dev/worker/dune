@@ -23,16 +23,11 @@
   hunt.unit
   fennec
   fennec-paw
-  fennec-mongo.bson
-  fennec-mongo.bson_json
-  fennec-mongo.driver
-  fennec-mongo.query
-  fennec-mongo.minimongo
-  fennec-mongo.burrow
-  fennec-mongo.backend
-  fennec-mongo.dynamic
-  fennec-mongo.json
-  fennec-mongo.wire
+  fennec.bson
+  burrow.core
+  fennec.data.address
+  burrow
+  fennec.data
   fennec.accounts
   fennec.accounts.client
   fennec.accounts.features

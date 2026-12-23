@@ -40,7 +40,7 @@ let run_env ?db f =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Mirage_crypto_rng_unix.use_default ();
-  Fennec_mongo_dynamic.boot ~sw ~net:(Eio.Stdenv.net env) ();
+  Fennec_data.boot ~sw ~net:(Eio.Stdenv.net env) ();
   let transport, all = Fennec_mail.capture () in
   Fennec_mail.set_transport transport;
   sent := all;
@@ -78,7 +78,7 @@ include Hunt_unit.Text
 let scans f =
   if not !embedded then failwith "Fennec_testing.scans: only the embedded engine (burrow://) says which queries had no index";
   let seen = ref [] and before = !Burrow.Engine.on_scan in
-  Burrow.Engine.on_scan := (fun name ~selector -> seen := (name ^ " " ^ Fennec_mongo_bson_json.Bson_json.to_string selector) :: !seen);
+  Burrow.Engine.on_scan := (fun name ~selector -> seen := (name ^ " " ^ Burrow_core.Ejson.to_string selector) :: !seen);
   Fun.protect ~finally:(fun () -> Burrow.Engine.on_scan := before) (fun () -> ignore (f ()));
   List.sort_uniq compare !seen
 

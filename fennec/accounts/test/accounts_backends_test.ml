@@ -22,7 +22,7 @@ let () =
   Unix.putenv "MONGO_URL" ("burrow://" ^ dir);
   Unix.putenv "FENNEC_ACCOUNTS_SECRET" "accounts-burrow-parity-secret-0123456789";
   (* the data layer opens collections by name on this switch; accounts builds its store eagerly *)
-  Fennec_mongo_dynamic.Dynamic.set_switch sw;
+  Fennec_data.open_on sw;
   (* declare the RBAC policy ONCE on the umbrella config BEFORE boot forces current () — the policy is
      construction-frozen on the instance, so it must be set before the singleton is built. This is what
      lets the no-[t] guards (Stage 3c) resolve against current ()'s policy. *)

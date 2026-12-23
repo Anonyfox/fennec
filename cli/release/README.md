@@ -106,7 +106,7 @@ use, bake the toolchain once and pass it with `--build-image`:
 FROM ocaml/opam:debian-12-ocaml-5.4
 USER root
 RUN apt-get update \
- && apt-get install -y --no-install-recommends pkg-config libssl-dev libmongoc-dev ca-certificates curl xz-utils \
+ && apt-get install -y --no-install-recommends pkg-config libssl-dev cmake ca-certificates curl xz-utils \
  && rm -rf /var/lib/apt/lists/*
 ARG TARGETARCH
 RUN curl -fsSL "https://go.dev/dl/go1.24.0.linux-${TARGETARCH}.tar.gz" | tar -C /usr/local -xz

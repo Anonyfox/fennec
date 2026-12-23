@@ -406,7 +406,7 @@ verbatim. Reset build state with `dune clean` (a full clean); manually deleting 
 The DDP/reactive data layer now exists (Fennec.Pulse — publish/subscribe over DDP,
 live queries, SSR-with-live-data) over a runtime-selectable backend: real MongoDB
 (libmongoc FFI), the in-process embedded **burrow** engine (`burrow://`), or
-`:memory:` minimongo. No mongod is bundled in the CLI — `fennec-mongo.mongod` is a
-pure-Unix lifecycle launcher for an external one; the embedded path is burrow.
+`:memory:` minimongo. No mongod is bundled in the CLI — `Burrow_mongoc.Mongod` is a
+lifecycle launcher for an external one; the embedded path is burrow.
 
 Not yet (future iterations): the browser diagnostics overlay (`dune rpc`).

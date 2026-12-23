@@ -1,6 +1,6 @@
 ; The accounts subsystem: Meteor-style identity hard-wired into Fennec — users, signed-cookie
-; sessions, passwords/email/MFA/passkeys, OAuth/OIDC/SAML/SCIM, orgs + RBAC. Persistence rides the
-; fennec-mongo backends (minimongo / Burrow / mongod, one backend-blind store); the HTTP surface
+; sessions, passwords/email/MFA/passkeys, OAuth/OIDC/SAML/SCIM, orgs + RBAC. Persistence rides
+; burrow (in memory, on disk, or a mongod: one backend-blind store); the HTTP surface
 ; (DDP methods, OAuth/SAML endpoints, session cookies) is built on fennec-paw. The native I/O shell,
 ; middleware battery, websockets, TLS/ACME and host routing live in the standalone fennec-paw library.
 ; Contributor entry point + the declarative-config DX: ./README.md.
@@ -27,17 +27,14 @@
   fennec.accounts.primitives
   fennec.accounts.features
   fennec-paw
-  fennec-mongo.bson
-  fennec-mongo.bson_json
+  fennec.bson
+  burrow.core
   ; fennec.pulse.sift: the typed-BSON codec ['p Sift.t] behind the OPTIONAL typed [user.profile]
   ; (Accounts.profile_codec / typed_profile / set_typed_profile). Pure + jsoo-safe, bson-only — it
   ; adds no heavy / non-prod-lean dep (only the bson/json trees accounts already links).
   fennec.pulse.sift
-  fennec-mongo.minimongo
-  fennec-mongo.driver
-  fennec-mongo.backend
-  fennec-mongo.dynamic
-  fennec-mongo.json
+  fennec.data.address
+  fennec.data
   fennec.mail
   fennec.fur
   unix

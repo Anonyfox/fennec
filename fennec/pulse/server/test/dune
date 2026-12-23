@@ -11,9 +11,7 @@
   fennec.pulse.method
   fennec.ddp
   fennec-paw
-  fennec-mongo.bson
-  fennec-mongo.minimongo
-  fennec-mongo.query
+  fennec.bson
   hunt.unit)
  (preprocess
   (pps hunt.ppx)))
@@ -34,6 +32,5 @@
   fennec.pulse.server
   fennec.pulse
   fennec.ddp
-  fennec-mongo.bson
-  fennec-mongo.minimongo
+  fennec.bson
   hunt))

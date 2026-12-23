@@ -12,7 +12,6 @@
    - [suite_env] points the suite at that instance ([HUNT_URL]). *)
 
 module D = Paw.Dev_proto
-module Runtime = Fennec_mongo_driver.Runtime
 
 (* per-suite port block: generous headroom for gateway + endpoint ports, human-readable in
    logs (suite 0 → 7000s, suite 1 → 7100s, …) *)
@@ -50,7 +49,7 @@ let allocate ?(cut = "http") ~base (suites : string list) : t list =
             (D.env_dev_ui, "1");
             (* unit/http/browser default to the fast, per-server-isolated in-memory engine; the
                system/e2e tier exercises a real per-scenario burrow:// engine. *)
-            (Runtime.mongo_url_env, Runtime.memory_url);
+            (Fennec_address.variable, Fennec_address.memory);
             (* a per-suite database name, so even a shared real-mongo run (an explicit mongodb:// with
                no /db) keeps suites independent — no two suites ever share a database. *)
             ("FENNEC_DB", Printf.sprintf "fennec_test_%d" port);
@@ -85,7 +84,7 @@ let%test_unit "allocate: env and fields" =
   check "url matches the port" (a.url = "http://localhost:7000");
   check "server_env sets the port" (List.assoc D.env_port a.server_env = "7000");
   check "server_env disables livereload (determinism)" (List.assoc D.env_dev_livereload a.server_env = "0");
-  check "server_env sets explicit memory Mongo for default tests" (List.assoc Runtime.mongo_url_env a.server_env = Runtime.memory_url);
+  check "server_env sets explicit memory Mongo for default tests" (List.assoc Fennec_address.variable a.server_env = Fennec_address.memory);
   check "suite_env targets the instance via HUNT_URL" (List.assoc D.env_test_url a.suite_env = "http://localhost:7000");
   check "suite name carried" (a.suite = "a")
 

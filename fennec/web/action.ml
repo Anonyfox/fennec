@@ -3,7 +3,7 @@
    {!Form.read} (string coercion); this module is the JSON + scalar side. *)
 
 module Conn = Paw.Conn
-module Bson_json = Fennec_mongo_bson_json.Bson_json
+module Bson_json = Burrow_core.Ejson
 
 (* the raw request body *)
 let body (conn : Conn.t) : string = (Conn.req conn).Paw.Http.body

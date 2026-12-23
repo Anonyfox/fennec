@@ -5,8 +5,8 @@
 (library
  (name trails_server)
  (modules)
- (libraries fennec fennec.pulse.sift trails_store fennec-mongo.bson
-   fennec-mongo.bson_json digestif eio))
+ (libraries fennec fennec.pulse.sift trails_store fennec.bson
+   burrow.core digestif eio))
 
 (executable
  (name server)

@@ -22,7 +22,7 @@
        let () = Fennec.serve ~on_start:setup [ web ] ]} *)
 
 (** The production backend (mem-or-mongo, chosen by the global Mongo env). *)
-module D = Fennec_mongo_dynamic.Dynamic
+module D = Fennec_data
 
 (** The reactive engine over {!D} — exposed so the publication/invocation/cursor types are nameable
     for advanced publications and method handlers. *)
@@ -198,7 +198,7 @@ val create : 'a Def.t -> 'a -> 'a
     raises {!T.Invalid} on a bad value (rolling back the transaction). *)
 val save : 'a Def.t -> 'a -> 'a
 
-(** [delete def v] — remove the aggregate by its [_id]. *)
+(** [delete def v] — delete the document [v] by its [_id]; {!remove} deletes all that match a filter. *)
 val delete : 'a Def.t -> 'a -> unit
 
 (** Random ids and secrets — Meteor's [Random], server side: everything the isomorphic [Pulse.Random]
@@ -233,12 +233,6 @@ module Files : sig
     length : int;  (** bytes *)
     uploaded_at : float;  (** epoch seconds *)
   }
-
-  (** [declare bucket] — open [bucket]'s collections at boot, like a declared collection. Call it once at
-      module level for every bucket a WORKFLOW writes to ([let () = Pulse.Files.declare "cvs"]): the
-      embedded engine cannot create a collection inside a transaction, so a bucket first touched inside
-      one is refused with this fix in the message. (Outside a workflow a bucket opens on first use.) *)
-  val declare : string -> unit
 
   (** [put ~filename bytes] stores a file and returns its id. [?bucket] (default ["fs"]) names the
       collection pair, to keep kinds of files apart. Chunks are written before the metadata, so a

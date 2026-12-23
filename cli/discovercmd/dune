@@ -55,7 +55,6 @@
   (source_tree %{project_root}/paw)
   (source_tree %{project_root}/fennec)
   (package hunt)
-  (source_tree %{project_root}/mongo)
   examples.digest
   (source_tree %{project_root}/cli/dev)
   (source_tree %{project_root}/cli/docscmd)

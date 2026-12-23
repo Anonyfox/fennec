@@ -3,7 +3,7 @@
    does: declare collections' publications/methods → done. No functor aliases, no
    per-collection backend threading, no double-declared SSR publication. *)
 
-module D = Fennec_mongo_dynamic.Dynamic
+module D = Fennec_data
 module R = Fennec_pulse.Reactive.Make (D)
 module RT = Fennec_pulse_server.Make (R)
 module T = Fennec_pulse.Typed.Make (R)
@@ -33,7 +33,7 @@ let collection (def : 'a Def.t) : 'a T.t =
    never lands on a first request's path, and never inside a workflow's transaction (where the embedded
    backend cannot create a collection). Runs from the data layer's boot, before the app's on_start. *)
 let () =
-  Fennec_mongo_dynamic.on_boot (fun () ->
+  Fennec_data.on_boot (fun () ->
       List.iter (fun (Def.Declared d) -> ignore (collection d)) (Def.declared ()))
 
 (* server writes (used inside method handlers): validating, ambient *)
@@ -110,7 +110,7 @@ let method_ m handler = R.handle m handler
 (* ---- the non-web core, re-exported so a server / collections / workflows file opens ONE module ----
    [transaction] runs a block in the transparent transaction (commit on return, roll back on raise);
    [Workflow]/[Schedule] are the reactions runtime the ppx targets. *)
-let transaction f = Fennec_mongo_dynamic.Tx.run f
+let transaction f = Burrow_db.transaction f
 
 module Workflow = Fennec_pulse_workflow.Workflow
 module Schedule = Fennec_pulse_workflow.Schedule
@@ -309,56 +309,24 @@ module Random = struct
     String.map (fun c -> alphabet.[Char.code c land 63]) bytes
 end
 
-(* GridFS over the ambient backend: the D verbs are transaction-aware on every engine, so a put inside a
-   workflow commits or rolls back with it. One bucket handle per name (its chunk index ensured once). *)
+(* GridFS in the app's database: a put inside a workflow commits or rolls back with it *)
 module Files = struct
-  module Store = struct
-    type collection = D.collection
-
-    let insert c d = ignore (D.insert c d)
-    let find c ~selector ~sort = D.find c (Fennec_mongo_backend.query ~selector ~sort ())
-    let remove c sel = D.remove c sel
-    let ensure_index c ~name ~keys ~unique = D.ensure_index c ~name ~keys ~unique ~sparse:false
-  end
-
-  module G = Gridfs.Make (Store)
+  module G = Burrow_core.Gridfs.Make (struct include D type collection = D.collection end)
 
   type file = { id : string; filename : string; content_type : string; length : int; uploaded_at : float }
 
-  let buckets : (string, G.bucket) Hashtbl.t = Hashtbl.create 4
+  let buckets : (string, G.t) Hashtbl.t = Hashtbl.create 4
   let buckets_lock = Mutex.create ()
-
-  let open_bucket name =
-    G.bucket ~files:(D.collection ~name:(name ^ ".files") ()) ~chunks:(D.collection ~name:(name ^ ".chunks") ()) ()
 
   let bucket_of name =
     Mutex.protect buckets_lock (fun () ->
         match Hashtbl.find_opt buckets name with
         | Some b -> b
         | None ->
-          let b =
-            try open_bucket name
-            with Failure _ when Fennec_mongo_dynamic.Tx.current () <> None ->
-              failwith
-                (Printf.sprintf
-                   "Pulse.Files: bucket %S is used for the first time inside a workflow, and its collections                     cannot be created inside a transaction on the embedded engine. Declare it once at module                     level so it opens at boot: let () = Pulse.Files.declare %S"
-                   name name)
-          in
-          Hashtbl.replace buckets name b;
+          let b = G.bucket ~name (fun name -> D.collection ~name ()) in
+          (* its index would be gone with the transaction *)
+          if not (Burrow_db.in_transaction ()) then Hashtbl.replace buckets name b;
           b)
-
-  (* buckets the app declared: opened (collections + chunk index) at boot, before any workflow runs *)
-  let declared : string list ref = ref []
-  let booted = Atomic.make false
-
-  let () =
-    Fennec_mongo_dynamic.on_boot (fun () ->
-        Atomic.set booted true;
-        List.iter (fun name -> ignore (bucket_of name)) (List.rev !declared))
-
-  let declare name =
-    if not (List.mem name !declared) then declared := name :: !declared;
-    if Atomic.get booted then ignore (bucket_of name)
 
   let default_type = "application/octet-stream"
 
@@ -371,8 +339,7 @@ module Files = struct
       length = Option.value (Bson.get_int doc "length") ~default:0; uploaded_at = date }
 
   let put ?(bucket = "fs") ?(content_type = default_type) ~filename bytes =
-    let now = Int64.of_float (Unix.gettimeofday () *. 1000.0) in
-    G.upload (bucket_of bucket) ~now ~filename ~metadata:(Bson.doc [ ("contentType", Bson.str content_type) ]) bytes
+    G.put (bucket_of bucket) ~filename ~metadata:(Bson.doc [ ("contentType", Bson.str content_type) ]) bytes
 
   let stat ?(bucket = "fs") id = Option.map (file_of id) (G.stat (bucket_of bucket) id)
 
@@ -380,9 +347,9 @@ module Files = struct
     let b = bucket_of bucket in
     match G.stat b id with
     | None -> None
-    | Some doc -> Option.map (fun bytes -> (file_of id doc, bytes)) (G.download b id)
+    | Some doc -> Option.map (fun bytes -> (file_of id doc, bytes)) (G.get b id)
 
-  let delete ?(bucket = "fs") id = G.delete (bucket_of bucket) id
+  let delete ?(bucket = "fs") id = G.remove (bucket_of bucket) id
 end
 
 module Outbox = struct

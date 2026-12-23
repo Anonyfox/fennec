@@ -26,7 +26,8 @@ depends: [
   "cmdliner" {>= "1.1.0"}
   "yojson" {>= "2.0"}
   "fennec"
-  "fennec-mongo"
+  "burrow"
+  "burrow-mongoc"
   "hunt"
   "menhir" {>= "20201216"}
   "eio" {>= "1.0"}

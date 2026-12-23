@@ -76,7 +76,7 @@ target makes its hooks a compile error).
 
 ## The transparent transaction
 
-`[@workflow]` (and `transaction`) wraps the work in `Fennec_mongo_dynamic.Tx`. Atomic rollback is
+`[@workflow]` (and `transaction`) wraps the work in `Burrow_db.transaction`. Atomic rollback is
 implemented for the **in-memory (`:memory:`) backend** — what `fennec test` and the dev seed exercise —
 by snapshotting each touched collection on first write and restoring it (emitting compensating change
 events so live observers converge) on `raise`. Outermost transactions serialize under one Eio mutex;

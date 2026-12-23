@@ -4,8 +4,7 @@
 
 let () = Unix.putenv "MONGO_URL" ":memory:"
 
-module D = Fennec_mongo_dynamic.Dynamic
-module Tx = Fennec_mongo_dynamic.Tx
+module D = Fennec_data
 module Outbox = Fennec_pulse_workflow.Outbox
 module B = Bson
 
@@ -16,7 +15,7 @@ let payload t = B.doc [ ("tag", B.str t) ]
 let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  D.set_switch sw;
+  D.open_on sw;
   Outbox.reset ();
 
   let delivered = ref [] in
@@ -26,7 +25,7 @@ let () =
   let tick () = Outbox.tick coll ~now:1000 in
 
   (* 1. a committed workflow's effect delivers exactly once *)
-  Tx.run (fun () -> Outbox.enqueue ~kind:"test" ~payload:(payload "a"));
+  Burrow_db.transaction (fun () -> Outbox.enqueue ~kind:"test" ~payload:(payload "a"));
   tick ();
   check "committed effect delivered" (!delivered = [ "a" ]);
   tick ();
@@ -34,7 +33,7 @@ let () =
 
   (* 2. a ROLLED-BACK workflow's effect is never delivered (enqueue joined the transaction) *)
   delivered := [];
-  (try Tx.run (fun () -> Outbox.enqueue ~kind:"test" ~payload:(payload "ghost"); failwith "boom") with _ -> ());
+  (try Burrow_db.transaction (fun () -> Outbox.enqueue ~kind:"test" ~payload:(payload "ghost"); failwith "boom") with _ -> ());
   tick ();
   check "rolled-back effect never delivered (enqueue is atomic with the tx)" (!delivered = []);
 

@@ -27,7 +27,7 @@ let normalize_char = function
 (* words that carry no task meaning; a string match compiles to a decision tree, not a list scan *)
 let stop_word = function
   | "a" | "an" | "and" | "the" | "to" | "for" | "of" | "in" | "on" | "with" | "from" | "my" | "do" | "i" | "how"
-  | "where" | "what" | "build" | "make" | "add" | "use" | "when" | "is" | "are" | "be" | "it" | "its" | "this"
+  | "where" | "what" | "build" | "make" | "add" | "use" | "when" | "choose" | "vs" | "versus" | "is" | "are" | "be" | "it" | "its" | "this"
   | "that" | "by" ->
     true
   | _ -> false

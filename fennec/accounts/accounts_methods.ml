@@ -705,7 +705,7 @@ let%test "methods: createUser is rejected (403) when config.forbid_client_accoun
 let%test "methods: a Store_error is redacted to a generic message at the DDP boundary" =
   Test_methods_runtime.registered := [];
   let secret = "RAW-DRIVER-SECRET-LEAK-mongodb://user:pw@host" in
-  let a = make ~secret:"accounts-test-redact" ~store:(Store.unavailable ~message:secret ()) ~password_hasher:test_hasher () in
+  let a = make ~secret:"accounts-test-redact" ~store:(Store.unavailable secret) ~password_hasher:test_hasher () in
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) } in
   (* createUser hits the (unavailable) store, which returns Store_error secret *)

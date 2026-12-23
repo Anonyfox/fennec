@@ -1,5 +1,5 @@
 ; The shape language's unit battery — pure, native, exhaustive over the catalog.
 (test
  (name test_sift)
- (libraries fennec.pulse.sift fennec-mongo.wire hunt.unit base64)
+ (libraries fennec.pulse.sift burrow.core hunt.unit base64)
  (preprocess (pps hunt.ppx)))

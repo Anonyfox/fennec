@@ -1,0 +1,8 @@
+; Bson, Query and Minimongo under the names that apps write, over burrow, which keeps all of its modules in one. Pure: it goes to
+; the browser too.
+
+(library
+ (name fennec_bson)
+ (public_name fennec.bson)
+ (wrapped false)
+ (libraries burrow.core))

@@ -3,7 +3,7 @@
    [enc]), so the wire shape matches the DB + form shape — no separate serializer. *)
 
 module Conn = Paw.Conn
-module Bson_json = Fennec_mongo_bson_json.Bson_json
+module Bson_json = Burrow_core.Ejson
 
 (* Does the client prefer JSON? Walks the Accept header in order (ignoring q-weights — the common
    ordering is decisive): the first entry that is application/json wins JSON; the first text/html,

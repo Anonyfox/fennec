@@ -15,9 +15,8 @@
  (libraries
   fennec.accounts.primitives
   fennec-paw
-  fennec-mongo.bson
-  fennec-mongo.bson_json
-  fennec-mongo.json
+  fennec.bson
+  burrow.core
   x509
   zarith
   ptime

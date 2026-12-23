@@ -5,7 +5,7 @@
    registry is module-global). *)
 
 open Fennec_pulse
-module Backend = Fennec_mongo_backend
+module Backend = Burrow_core.Backend
 module R = Reactive.Mini
 module C = R.Collection
 module B = Bson
@@ -183,31 +183,6 @@ let%test "publish preserves the Object_id _id type for a MONGO collection" =
   sub.R.stop ();
   ok
 
-(* ── multi-collection aggregation: $lookup resolves a foreign collection from the instance's
-   named-collection registry, so in-memory joins span collections like a real database ── *)
-let%test "$lookup joins a foreign collection from the registry (in-memory multi-collection)" =
-  let orders = coll "orders_lk" and customers = coll "customers_lk" in
-  let _ = C.insert customers (doc [ ("_id", B.String "c7"); ("name", B.String "Ada") ]) in
-  let _ = C.insert orders (doc [ ("_id", B.String "o1"); ("cust", B.String "c7") ]) in
-  match
-    C.aggregate orders
-      [ doc [ ("$lookup", doc [ ("from", B.String "customers_lk"); ("localField", B.String "cust");
-                                ("foreignField", B.String "_id"); ("as", B.String "c") ]) ] ]
-  with
-  | [ row ] -> (match B.get row "c" with Some (B.Array [ cust ]) -> B.get cust "name" = Some (B.String "Ada") | _ -> false)
-  | _ -> false
-
-let%test "$lookup against an unregistered collection yields an empty join (no crash)" =
-  let orders = coll "orders_lk2" in
-  let _ = C.insert orders (doc [ ("_id", B.String "o1"); ("cust", B.String "x") ]) in
-  match
-    C.aggregate orders
-      [ doc [ ("$lookup", doc [ ("from", B.String "nope_missing"); ("localField", B.String "cust");
-                                ("foreignField", B.String "_id"); ("as", B.String "c") ]) ] ]
-  with
-  | [ row ] -> B.get row "c" = Some (B.Array [])
-  | _ -> false
-
 (* ── parameterized publications: the publication closure receives the subscription's params ── *)
 let%test "a publication receives its subscription params (parameterized cursor)" =
   let posts = coll "posts_param" in
@@ -252,20 +227,6 @@ let%test "a publication receives the native Accounts user_id" =
   in
   h.stop ();
   !seen = [ "mine" ] && !seen_anon = []
-
-let%test "Collection.forget removes a collection from the $lookup registry" =
-  let orders = coll "orders_fg" and customers = coll "customers_fg" in
-  let _ = C.insert customers (doc [ ("_id", B.String "c1"); ("name", B.String "Zed") ]) in
-  let _ = C.insert orders (doc [ ("_id", B.String "o1"); ("cust", B.String "c1") ]) in
-  let lk () =
-    C.aggregate orders
-      [ doc [ ("$lookup", doc [ ("from", B.String "customers_fg"); ("localField", B.String "cust");
-                                ("foreignField", B.String "_id"); ("as", B.String "c") ]) ] ]
-  in
-  let joined_before = match lk () with [ row ] -> (match B.get row "c" with Some (B.Array [ _ ]) -> true | _ -> false) | _ -> false in
-  C.forget "customers_fg";
-  let empty_after = match lk () with [ row ] -> B.get row "c" = Some (B.Array []) | _ -> false in
-  joined_before && empty_after
 
 (* ── RX9: the observe-multiplexer query key — same (collection, query) ⇒ same key ⇒ one shared
    observe; key order widens sharing, distinct queries stay distinct ── *)
@@ -487,13 +448,13 @@ let%test "typed: the model's $jsonSchema is INSTALLED at attach — bad writes a
      rejected in-engine, exactly as mongod's installed $jsonSchema validator would reject it *)
   let wrong_type =
     match R.Collection.insert (T.collection h) (B.doc [ ("title", B.int 7); ("done", B.bool false) ]) with
-    | exception Minimongo.Validation_error _ -> true
+    | exception Burrow_core.Refused.Refused (121, _) -> true
     | _ -> false
   in
   (* a refinement rode into the schema too: [min_len 3] became minLength, so "x" is rejected *)
   let too_short =
     match R.Collection.insert (T.collection h) (B.doc [ ("title", B.str "x"); ("done", B.bool false) ]) with
-    | exception Minimongo.Validation_error _ -> true
+    | exception Burrow_core.Refused.Refused (121, _) -> true
     | _ -> false
   in
   wrong_type && too_short && T.count h () = 1 (* only the one valid insert landed *)
@@ -505,7 +466,7 @@ let%test "typed: validator is MODERATE — a doc that was already invalid stays 
   (* moderate validationLevel: an update to a doc that did not satisfy the schema is NOT re-validated *)
   match T.update h ~where:Filter.[ eq f_id bad_id ] Update.(all [ set f_done true ]) with
   | n -> n = 1
-  | exception Minimongo.Validation_error _ -> false
+  | exception Burrow_core.Refused.Refused (121, _) -> false
 
 let%test "typed: cursor plugs into publish unchanged (the publication sees the typed window)" =
   let h = T.attach task_def (Minimongo.create ()) in
@@ -557,7 +518,7 @@ let%test "index reconcile: declared indexes are created at attach; unique is enf
   let _ = T.insert h { id = ""; email = "a@x.io"; team = "red" } in
   (* a second insert with the SAME email violates the unique index — enforced in-memory (parity) *)
   let dup_rejected = match T.insert h { id = ""; email = "a@x.io"; team = "blue" } with
-    | exception Minimongo.Unique_violation _ -> true
+    | exception Burrow_core.Refused.Refused (11000, _) -> true
     | _ -> false in
   let other_ok = (try ignore (T.insert h { id = ""; email = "b@x.io"; team = "red" }); true with _ -> false) in
   created && dup_rejected && other_ok

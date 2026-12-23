@@ -245,7 +245,7 @@ let%test "json decode validates with the same path-collected errors as BSON deco
 (* ── fixtures exercised by the encode-size, staged-decoder, derived-ops, diff/patch and plain-JSON
    tests below — a scalar bag covering every leaf, options, lists, maps, nested, variants, the dynamic
    [bson] escape, a from_string field, and a cross-field invariant ── *)
-module W = Mongo_wire.Bson_wire
+module W = Burrow_core.Codec
 
 let bag_c =
   Sift.(
@@ -450,14 +450,13 @@ let%test "enum: inside a record, the field path and the derived equal/compare wo
   && Sift.equal status_c Open Open && not (Sift.equal status_c Open Closed)
 
 
-(* [size] counts a Binary's bytes arithmetically from its base64 (no decode): it must agree with the
-   real wire encoder for every padding case (0, 1, 2 '=') and lengths across the 3-byte boundary *)
-let%test "size of a binary matches the wire encoding for every base64 padding" =
+(* [size] must agree with the real encoder *)
+let%test "size of a binary matches the wire encoding" =
   List.for_all
     (fun raw ->
-      let b = Bson.Binary { subtype = "00"; base64 = Base64.encode_string raw } in
+      let b = Bson.Binary { subtype = 0; data = raw } in
       (* a one-field document: 4 (length) + 1 (type) + 2 ("v\000") + the value + 1 (terminator) *)
-      Sift.size Sift.bson b + 8 = String.length (Mongo_wire.Bson_wire.encode_doc [ ("v", b) ]))
+      Sift.size Sift.bson b + 8 = String.length (W.encode (Bson.Document [ ("v", b) ])))
     [ ""; "a"; "ab"; "abc"; "abcd"; "abcde"; String.make 1000 '\x00'; String.init 257 (fun i -> Char.chr (i land 255)) ]
 
 let%test "lengths count characters, not bytes: the form, the server and $jsonSchema agree" =

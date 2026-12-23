@@ -7,7 +7,7 @@
    The signature is Paw.Webhook.sign over the RAW body — the exact counterpart of the
    Paw.Webhook.verify a consumer runs, so the two ends can never drift. *)
 
-module Bson_json = Fennec_mongo_bson_json.Bson_json
+module Bson_json = Burrow_core.Ejson
 
 (* one click event, as the consumer receives it (the raw body the signature covers) *)
 let event_body ~(trail : Trail.t) ~(referrer : string) ~(at : string) : string =

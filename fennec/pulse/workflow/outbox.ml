@@ -15,7 +15,7 @@
      back to pending and redelivered) is a no-op there: exactly-once-effect = at-least-once-delivery +
      idempotent-handler. There is no true exactly-once delivery and we don't pretend otherwise. *)
 
-module D = Fennec_mongo_dynamic.Dynamic
+module D = Fennec_data
 module B = Bson
 
 let coll_name = "_fennec_outbox"
@@ -53,7 +53,7 @@ let reap coll ~now =
   with _ -> ()
 
 let pending_query =
-  Fennec_mongo_backend.query ~selector:(B.doc [ ("status", B.str "pending") ]) ()
+  Burrow_core.Backend.query ~selector:(B.doc [ ("status", B.str "pending") ]) ()
 
 (* one delivery pass over [coll]: reap, then deliver every pending intent we can claim. Factored out so
    tests drive it deterministically (the resident loop just calls it on a timer). *)
@@ -107,7 +107,7 @@ let outbox_coll () = D.collection ~name:coll_name ()
 
 (* the intent collection exists from boot: [enqueue]'s home is INSIDE a workflow's transaction (a
    Mail.send in a workflow body), where the embedded backend cannot create a collection *)
-let () = Fennec_mongo_dynamic.on_boot (fun () -> ignore (outbox_coll ()))
+let () = Fennec_data.on_boot (fun () -> ignore (outbox_coll ()))
 
 (* fork the delivery worker into the server's switch at boot. A no-op when no effect handler is
    registered, so an app with no fire-and-forget effects pays nothing — exactly like the scheduler. *)

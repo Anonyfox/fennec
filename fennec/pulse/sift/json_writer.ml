@@ -39,7 +39,7 @@ let rec bson_json (b : Buffer.t) (v : Bson.t) : unit =
   | Bson.Float f -> Buffer.add_string b (float_str f)
   | Bson.Date ms -> Buffer.add_string b (Int64.to_string ms)
   | Bson.String s | Bson.Code s | Bson.Symbol s | Bson.Object_id s | Bson.Decimal128 s -> escape_string b s
-  | Bson.Binary { base64; _ } -> escape_string b base64
+  | Bson.Binary { data; _ } -> escape_string b (Burrow_core.Base64.encode data)
   | Bson.Document kvs -> bson_obj b kvs
   | Bson.Array xs -> Buffer.add_char b '['; List.iteri (fun i x -> if i > 0 then Buffer.add_char b ','; bson_json b x) xs; Buffer.add_char b ']'
   | Bson.Regex { pattern; _ } -> escape_string b pattern

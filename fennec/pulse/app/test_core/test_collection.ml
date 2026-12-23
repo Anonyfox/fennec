@@ -15,7 +15,7 @@ let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf
 let () =
   Eio_main.run @@ fun _env ->
   Eio.Switch.run @@ fun sw ->
-  Fennec_mongo_dynamic.Dynamic.set_switch sw;
+  Fennec_data.open_on sw;
 
   (* create returns the stored aggregate with a minted id *)
   let w = Pulse.create collection { id = ""; name = "a"; status = "new" } in

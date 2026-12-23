@@ -8,4 +8,4 @@
  (name fennec_pulse_sift_mongo)
  (public_name fennec.pulse.sift.mongo)
  (wrapped false)
- (libraries fennec-mongo.bson fennec.pulse.sift))
+ (libraries fennec.bson fennec.pulse.sift))

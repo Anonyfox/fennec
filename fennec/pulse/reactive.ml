@@ -80,7 +80,6 @@ module type REACTIVE = sig
       t
 
     val name : t -> string
-    val forget : string -> unit
     val insert : t -> doc -> string
 
     (** Index ops on the underlying backend (the typed layer reconciles declared indexes at boot). *)
@@ -185,7 +184,7 @@ module type REACTIVE = sig
   end
 end
 
-module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection = B.collection = struct
+module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection = B.collection = struct
   type backend_collection = B.collection
 
   exception Error of { code : string; reason : string }
@@ -206,7 +205,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
         Mutex.unlock m;
         raise e
 
-  (* guards _methods + _pubs + _collections (registration is cold; lookups are a few ns) *)
+  (* guards _methods + _pubs (registration is cold; lookups are a few ns) *)
   let _reg_lock = Mutex.create ()
 
   (* ---- methods ---- *)
@@ -291,17 +290,9 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
 
     type cursor = {
       coll : t;
-      q : Fennec_mongo_backend.query;
+      q : Burrow_core.Backend.query;
       cur_transform : cursor_transform;
     }
-
-    (* The named-collection registry, scoped to THIS functor application (one [Reactive.Make (B)] =
-       one database): [create ~name] records the backend here and [aggregate] resolves $lookup /
-       $unionWith foreign collections from it, so in-memory joins span collections. For two independent
-       databases, apply [Make] twice. Unnamed collections are NOT registered — a transient collection
-       you don't name neither accumulates here nor becomes a join target; re-using a name is last-wins;
-       a dynamically-named collection can be reclaimed with {!forget}. *)
-    let _collections : (string, B.collection) Hashtbl.t = Hashtbl.create 16
 
     (* atomic: [create] may be called concurrently from multiple server domains (dynamic per-tenant
        collections), and [uid] keys the observe multiplexer — a torn/duplicated counter would collide
@@ -310,25 +301,16 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
 
     let create ?(id_generation = STRING) ?transform ?name backend =
       let uid = Atomic.fetch_and_add _uid_counter 1 in
-      (* an unnamed (or empty-named) collection gets a UNIQUE synthetic name: it is never registered
-         for $lookup, but beats / the DDP wire still need a collection identity — and unique-per-
+      (* an unnamed (or empty-named) collection gets a UNIQUE synthetic name: beats / the DDP wire need a collection identity — and unique-per-
          handle means two anonymous collections can never collide in a client's cache (the old ""
          sentinel made them all one wire identity). "_anon…" is reserved for this. *)
-      let name, registered =
-        match name with Some s when s <> "" -> (s, true) | _ -> ("_anon" ^ string_of_int uid, false)
-      in
-      if registered then with_lock _reg_lock (fun () -> Hashtbl.replace _collections name backend);
+      let name = match name with Some s when s <> "" -> s | _ -> "_anon" ^ string_of_int uid in
       { backend; uid; name; id_generation; transform }
 
     let name c = c.name
 
-    (* drop a named collection from the registry — for a long-running server that creates dynamically
-       named collections (e.g. per-tenant), so they (and their $lookup-resolvability) are reclaimed
-       rather than pinned for the process lifetime *)
-    let forget nm = with_lock _reg_lock (fun () -> Hashtbl.remove _collections nm)
-
     let mint_id c (d : doc) : string * doc =
-      let kvs = Query.Diff.kvs_of d in
+      let kvs = Bson.fields d in
       if List.mem_assoc "_id" kvs then (Query.Diff.doc_id d, d)
       else
         (* ids draw from the ambient seeded stream when a method call carries a randomSeed (latency
@@ -338,7 +320,11 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
             let id = Query.Id.random_id ?rng:(!_seeded_rng c.name) () in
             (id, Bson.Document (("_id", Bson.String id) :: kvs))
         | MONGO ->
-            let id = Query.Id.object_id ?rng:(!_seeded_rng c.name) () in
+            let id =
+              match !_seeded_rng c.name with
+              | Some rng -> String.init 24 (fun _ -> "0123456789abcdef".[rng 16])
+              | None -> Query.Id.object_id ()
+            in
             (id, Bson.Document (("_id", Bson.Object_id id) :: kvs))
 
     (* index ops delegate to the backend — the typed layer's boot reconcile drives these *)
@@ -362,7 +348,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
         ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) ?(transform = Inherit) () : cursor =
       {
         coll = c;
-        q = Fennec_mongo_backend.query ~selector ~sort ~skip ~limit ~fields ();
+        q = Burrow_core.Backend.query ~selector ~sort ~skip ~limit ~fields ();
         cur_transform = transform;
       }
 
@@ -378,18 +364,8 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
 
     let count c ?(selector = Bson.Document []) () = B.count c.backend selector
 
-    (* one-shot aggregation; rows are computed, so the collection transform is NOT applied. $lookup /
-       $unionWith foreign collections resolve (by name) from this instance's registry, so in-memory
-       joins span collections — and a native (mongod) backend ignores the resolver and joins itself. *)
-    let aggregate c pipeline =
-      (* the registry lookup is locked; the foreign B.find runs OUTSIDE it (it takes the foreign
-         collection's own lock) — locks never nest, so A→B and B→A joins can't deadlock *)
-      let lookup from =
-        match with_lock _reg_lock (fun () -> Hashtbl.find_opt _collections from) with
-        | Some bk -> B.find bk (Fennec_mongo_backend.query ())
-        | None -> []
-      in
-      B.aggregate c.backend ~lookup pipeline
+    (* one-shot; rows are computed, so the collection transform is NOT applied. The database resolves $lookup and its like *)
+    let aggregate c pipeline = B.aggregate c.backend pipeline
     let distinct c ~key ?(selector = Bson.Document []) () = B.distinct c.backend key selector
 
     let update c ?(multi = false) ?(upsert = false) sel m =
@@ -402,9 +378,9 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
          backend's modified-count: a real-Mongo upsert that INSERTS reports nModified=0 (the new
          doc is "upserted", not "modified"), whereas Meteor's numberAffected counts it as 1. *)
       let ids docs = List.map Query.Diff.doc_id docs in
-      let before_ids = ids (B.find c.backend (Fennec_mongo_backend.query ~selector:sel ())) in
+      let before_ids = ids (B.find c.backend (Burrow_core.Backend.query ~selector:sel ())) in
       let n = B.update c.backend ~multi ~upsert:true sel m in
-      let after_ids = ids (B.find c.backend (Fennec_mongo_backend.query ~selector:sel ())) in
+      let after_ids = ids (B.find c.backend (Burrow_core.Backend.query ~selector:sel ())) in
       let inserted = List.length after_ids > List.length before_ids in
       (* the inserted id is the one now present that was not before — not merely [after]'s head,
          which would be wrong when the selector also matched pre-existing documents *)
@@ -418,7 +394,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
     let observe_changes (cur : cursor) ?(added = fun _ _ -> ())
         ?(changed = fun _ _ _ -> ()) ?(removed = fun _ -> ()) () : live_handle =
       let h = B.observe_changes cur.coll.backend cur.q ~added ~changed ~removed in
-      { stop = h.Fennec_mongo_backend.stop }
+      { stop = h.Burrow_core.Backend.stop }
 
     (* ordered, document-level observe: re-fetch the sorted window on each event and diff (pure).
        The full Meteor callback family — added/addedAt, changed/changedAt, removed/removedAt,
@@ -446,7 +422,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
       let recompute () =
         let nw = snap () in
         let nw_order = List.map fst nw in
-        Query.Diff.diff_ordered ~old_list:!prev ~new_list:nw
+        Ordered.diff ~old_list:!prev ~new_list:nw
           ~added_before:(fun id _ before ->
             (match List.assoc_opt id nw with
              | Some d ->
@@ -486,7 +462,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
           ~changed:(fun _ _ _ -> recompute ())
           ~removed:(fun _ -> recompute ())
       in
-      { stop = h.Fennec_mongo_backend.stop }
+      { stop = h.Burrow_core.Backend.stop }
 
     (* NO allow/deny, deliberately: client writes go through METHODS, full stop — the one blessed
        path. Rule machinery for direct client mutations is the part of Meteor its own community
@@ -522,7 +498,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
      Object_id, not a String, so the merge box must not coerce it *)
   let with_id id_gen id fields =
     let idv = match id_gen with MONGO -> Bson.Object_id id | STRING -> Bson.String id in
-    Bson.Document (("_id", idv) :: Query.Diff.kvs_of fields)
+    Bson.Document (("_id", idv) :: Bson.fields fields)
 
   let subscribe name : subscription =
     match with_lock _reg_lock (fun () -> Hashtbl.find_opt _pubs name) with
@@ -553,7 +529,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
                       match Hashtbl.find_opt b id with Some d -> d | None -> Bson.Document []
                     in
                     Hashtbl.replace b id
-                      (Query.Diff.merge_doc base ~updated:(Query.Diff.kvs_of fields) ~removed:cleared)))
+                      (Query.Diff.merge_doc base ~updated:(Bson.fields fields) ~removed:cleared)))
               ~removed:(fun id -> with_lock box_lock (fun () -> Hashtbl.remove (box_for coll) id))
               ()
           in
@@ -596,7 +572,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
      [live]-table update (so a late joiner's snapshot is exactly the delivered prefix) and deliver
      outside all locks, in order, buffered for joiners mid-replay. Lock order is strictly
      _mux_lock → mlock → (fanout's own); the backend observe is built and stopped outside both. *)
-  module Fanout = Minimongo.Fanout
+  module Fanout = Burrow_core.Fanout
 
   type mux = {
     fan : beat Fanout.t; (* the subscriber sinks *)
@@ -692,7 +668,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
        let h =
          Collection.observe_changes cur
            ~added:(fun id fields ->
-             let fs = Query.Diff.kvs_of fields in
+             let fs = Bson.fields fields in
              beat
                (fun () ->
                  let tbl = Hashtbl.create 8 in
@@ -700,7 +676,7 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
                  Hashtbl.replace mux.live id tbl)
                (Added { collection = coll; id; fields = fs }))
            ~changed:(fun id fields cleared ->
-             let fs = Query.Diff.kvs_of fields in
+             let fs = Bson.fields fields in
              beat
                (fun () ->
                  match Hashtbl.find_opt mux.live id with
@@ -794,4 +770,4 @@ module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection
 end
 
 (* the in-memory instance — pure, also compiles to JavaScript *)
-module Mini = Make (Fennec_mongo_backend.Mini)
+module Mini = Make (Burrow_core.Memory)

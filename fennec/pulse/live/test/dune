@@ -10,9 +10,7 @@
   fennec.pulse.sift.mongo
   fennec.ddp
   fennec.fur
-  fennec-mongo.bson
-  fennec-mongo.minimongo
-  fennec-mongo.query
+  fennec.bson
   hunt.unit)
  (preprocess
   (pps hunt.ppx)))

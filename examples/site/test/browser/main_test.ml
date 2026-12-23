@@ -133,7 +133,7 @@ let%browser "send_file streams a file body with the right bytes" = fun page ->
    to "tasks", and renders the live merge store. First we see the seeded docs (server→client initial
    data over the socket); then clicking "Add task" calls the addTask method — the server inserts and
    the new doc is pushed back through the open subscription (server→client live push) and rendered
-   reactively. fennec-mongo → reactive → DDP → realtime server → jsoo client → Fur signal → DOM. *)
+   reactively. burrow → reactive → DDP → realtime server → jsoo client → Fur signal → DOM. *)
 let%browser "realtime DDP: subscribe renders seeded tasks; addTask pushes live" = fun page ->
   page
   |> goto "/" |> Fennec_e2e.hydrated

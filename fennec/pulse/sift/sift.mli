@@ -145,7 +145,7 @@ val show : 'a t -> 'a -> string
        match Sift.of_json_string Post.codec request_body with Ok p -> … | Error es -> … ]} *)
 
 (** Extended-JSON AST (re-exported), for composing with other JSON code. *)
-module Json = Fennec_mongo_json.Json
+module Json = Burrow_core.Json
 
 (** Encode a value to a JSON AST (total). *)
 val to_json : 'a t -> 'a -> Json.t

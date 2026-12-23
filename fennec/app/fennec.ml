@@ -255,7 +255,7 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   ambient_sleep := Some (Eio.Time.sleep (Eio.Stdenv.clock env));
   (* install the ambient Eio switch (app + accounts collections open by name — no [sw] threading) and,
      for a burrow:// URL with an authority, front the embedded engine over the MongoDB wire protocol *)
-  Fennec_mongo_dynamic.boot ~sw ~net ();
+  Fennec_data.boot ~sw ~net ();
   (* outbound email transport from MAIL_URL (unset ⇒ dev log), on the server's Eio loop; then bridge Mail
      through the effects outbox, so a send made inside a workflow/reaction is recorded durably and
      delivered exactly-once by the worker (a direct send stays inline) *)

@@ -6,9 +6,6 @@
 
 let max_cv = 2 * 1024 * 1024
 
-(* the CVs' bucket opens at boot: [apply] writes to it inside its workflow's transaction *)
-let () = Fennec.Pulse.Files.declare "cvs"
-
 type cv = { filename : string; content_type : string; data : string }
 
 type kind = Pdf | Text

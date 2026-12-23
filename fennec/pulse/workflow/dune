@@ -6,4 +6,4 @@
 (library
  (name fennec_pulse_workflow)
  (public_name fennec.pulse.workflow)
- (libraries fennec-mongo.dynamic fennec-mongo.minimongo fennec-mongo.bson eio unix))
+ (libraries fennec.data fennec.bson eio unix))

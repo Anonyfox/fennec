@@ -1,4 +1,0 @@
-; Micro-benchmarks for the engine (not tests — run with `dune exec`).
-(executables
- (names bench_engine bench_durable)
- (libraries burrow burrow_store eio eio_main unix fennec-mongo.bson))

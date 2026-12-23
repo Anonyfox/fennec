@@ -7,7 +7,7 @@
  (name test_current_user_pub)
  (modules test_current_user_pub)
  (libraries fennec.pulse.app fennec.pulse.server fennec.pulse fennec.ddp fennec-paw fennec.accounts
-   fennec-mongo.dynamic fennec-mongo.bson eio eio_main eio.unix unix mirage-crypto-rng.unix))
+   fennec.data fennec.bson eio eio_main eio.unix unix mirage-crypto-rng.unix))
 
 (rule
  (alias runtest)
@@ -21,7 +21,7 @@
  (name test_ssr_viewer)
  (modules test_ssr_viewer)
  (libraries fennec.pulse.app fennec.pulse.live.client fennec.fur fennec-paw fennec.accounts fennec.accounts.client
-   fennec-mongo.dynamic fennec-mongo.bson eio eio_main unix mirage-crypto-rng.unix))
+   fennec.data fennec.bson eio eio_main unix mirage-crypto-rng.unix))
 
 (rule
  (alias runtest)

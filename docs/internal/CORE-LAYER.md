@@ -5,7 +5,7 @@ both the design rationale and the as-built reference. What's where:
 
 | Concept | Module | Lib |
 | --- | --- | --- |
-| Transparent transaction | `Fennec_mongo_dynamic.Tx` (+ `Minimongo.tx_snapshot/restore`) | `fennec-mongo.dynamic` |
+| Transparent transaction | `Burrow_db.transaction` | `burrow.db` |
 | Workflows runtime | `Workflow.exec` (what `[@workflow]` lowers to) | `fennec.pulse.workflow` |
 | Schedules + the claim | `Schedule` (every/cron + `_fennec_cron`) | `fennec.pulse.workflow` |
 | `[@workflow]` + `@after`/`@before`/`@cron`/`@every` + circuit-breaker | the ppx | `fennec.pulse.workflow.ppx` |

@@ -2,7 +2,7 @@
    tick (every-jobs run once per duration slot; cron-jobs once per matching minute). *)
 
 module S = Fennec_pulse_workflow.Schedule
-module D = Fennec_mongo_dynamic.Dynamic
+module D = Fennec_data
 module B = Bson
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
@@ -24,7 +24,7 @@ let () =
   check "hour field: 0 0 rejects 00:10" (not (S.cron_matches "0 0 * * *" 600.));
 
   (* the at-most-once claim: first wins, a second attempt at the same (job, slot) is Taken *)
-  let coll = D.mem (Minimongo.create ()) in
+  let coll = D.in_memory () in
   uniq coll;
   check "first claim wins" (S.claim_in coll ~job:"j" ~slot:1 ~at:0 = S.Claimed);
   check "second claim of the same slot is taken" (S.claim_in coll ~job:"j" ~slot:1 ~at:0 = S.Taken);
@@ -35,7 +35,7 @@ let () =
   S.reset ();
   let ran = ref 0 in
   S.every 10. ~name:"j" (fun () -> incr ran);
-  let coll = D.mem (Minimongo.create ()) in
+  let coll = D.in_memory () in
   uniq coll;
   S.tick coll ~now:5.;
   S.tick coll ~now:6.;
@@ -47,7 +47,7 @@ let () =
   S.reset ();
   let ran = ref 0 in
   S.cron "*/5 * * * *" ~name:"c" (fun () -> incr ran);
-  let coll = D.mem (Minimongo.create ()) in
+  let coll = D.in_memory () in
   uniq coll;
   S.tick coll ~now:600.;
   S.tick coll ~now:620.;
@@ -61,7 +61,7 @@ let () =
   S.reset ();
   let seen = ref [] in
   S.cron "0 3 * * *" ~name:"daily" (fun () -> seen := S.now () :: !seen);
-  let coll = D.mem (Minimongo.create ()) in
+  let coll = D.in_memory () in
   uniq coll;
   let day n = float_of_int (n * 86400) in
   S.tick coll ~now:(day 30 +. 10800.);
@@ -76,7 +76,7 @@ let () =
       let clock = Eio.Stdenv.clock env in
       Eio.Time.with_timeout_exn clock 2. (fun () ->
           Eio.Switch.run (fun sw ->
-              D.set_switch sw;
+              D.open_on sw;
               S.start ~sw ~clock)));
   check "scheduled job runs and releases the switch" !ran;
 
@@ -86,7 +86,7 @@ let () =
   S.cron "0 7 * * *" ~name:"digest" (fun () -> seen := S.now () :: !seen);
   Eio_main.run (fun _env ->
       Eio.Switch.run (fun sw ->
-          D.set_switch sw;
+          D.open_on sw;
           S.run_due ~now:(day 2 +. 25200.);
           S.run_due ~now:(day 2 +. 25230.);
           S.run_due ~now:(day 2 +. 28800.)));

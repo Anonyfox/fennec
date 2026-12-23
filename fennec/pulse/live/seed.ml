@@ -9,7 +9,7 @@
    would seed into the wrong place and [find]/live deltas (which use the REAL collection) would miss
    it. So the collections ride in the payload, one {c; d} group each. *)
 
-module BJ = Fennec_mongo_bson_json.Bson_json
+module BJ = Burrow_core.Ejson
 
 let group_of (collection, docs) = Bson.Document [ ("c", Bson.String collection); ("d", Bson.Array docs) ]
 

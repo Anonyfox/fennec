@@ -6,6 +6,6 @@
 (library
  (name trails_store)
  (wrapped false)
- (libraries fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec-mongo.bson digestif unix)
+ (libraries fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec.bson digestif unix)
  (inline_tests)
  (preprocess (pps fennec.pulse.sift.ppx hunt.ppx)))

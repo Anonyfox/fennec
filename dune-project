@@ -76,7 +76,7 @@
   base64
   zlib
   bigstringaf
-  fennec-mongo
+  burrow
   hunt
   (ppxlib
    (>= 0.28))
@@ -115,7 +115,8 @@
   (yojson
    (>= 2.0))
   fennec
-  fennec-mongo
+  burrow
+  burrow-mongoc
   hunt
   ; the `.mlx` parser is VENDORED (fennec/fur/prepass/vendor/) and regenerated from parser.mly at
   ; build time, so `menhir` is a build-only dependency (its `menhirLib` is linked into the binary).
@@ -148,30 +149,6 @@
   ; the site example's test suites (examples/site/test/{http,system,browser}) use the standalone
   ; hunt driver; it brings yojson/base64 transitively. No npm, no Lwt, no chromedriver.
   hunt))
-
-; The data layer: a standalone MongoDB story — a pure BSON value + query/update
-; engine + in-memory Minimongo (this trio also compiles to JS for an npm bundle),
-; and (later) a native driver statically linking libmongoc. Useful on its own; the
-; `fennec` framework depends on it and bolts the Meteor-style reactive API on top.
-; See DATAFLOW.md. This pass ships the PURE trio only; the native driver follows.
-(package
- (name fennec-mongo)
- (synopsis "Pure-OCaml BSON, a MongoDB query/update engine, and in-memory Minimongo")
- (description
-  "A standalone data layer: a BSON value type, a pure MongoDB query/update/projection/sort engine\nwith geospatial and aggregation support, an in-memory Minimongo collection with a reactive observe\nengine, and an extended-JSON codec. The pure core is OCaml-only (just `re` beyond Stdlib), so the\nsame source runs native and in the browser via js_of_ocaml. It also ships an optional native driver\n(fennec-mongo.ffi) that statically vendors libmongoc — built from source as static archives with a\nnative TLS backend, so a downstream binary is self-contained — plus a mongod lifecycle helper\n(fennec-mongo.mongod). The native driver degrades gracefully (in-memory only) where it cannot be\nbuilt, so this package builds across the matrix.")
- (tags
-  ("mongodb" "bson" "minimongo" "database" "query" "javascript" "jsoo"))
- (depends
-  (ocaml
-   (>= 5.2))
-  (dune
-   (>= 3.16))
-  re
-  (eio
-   (>= 1.0))
-  dune-configurator
-  hunt
-  (conf-pkg-config :build)))
 
 ; A standalone HTTP micro-framework carved out of the runtime: the HTTP vocabulary
 ; (request/response, headers, cookies, multipart, MIME, dates, semantics), the

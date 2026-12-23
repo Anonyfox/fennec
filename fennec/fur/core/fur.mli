@@ -138,7 +138,9 @@ type 'a signal
     equality predicate used to suppress spurious re-runs (default: structural [=], falling back to
     physical equality for a value [=] can't compare — one holding a closure — so it never raises). A typical
     interactive widget creates [let count = signal 0], renders [get count] (or [!count] in [.mlx]), and
-    updates it from click handlers with {!set} (or [count := v] in [.mlx]), {!update}, [+=], or [-=]. *)
+    updates it from click handlers with {!set} (or [count := v] in [.mlx]), {!update}, [+=], or [-=]. This is
+    Fur's local state, for what one component alone knows; what users share and the server keeps is Pulse live
+    data ([Pulse.subscribe]). *)
 val signal : ?eq:('a -> 'a -> bool) -> 'a -> 'a signal
 
 (** Read the current signal value WITHOUT registering it as a dependency. Use inside effects

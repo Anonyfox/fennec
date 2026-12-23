@@ -38,7 +38,7 @@ let rec of_bson (b : Bson.t) : Json.t =
   | Bson.Document kvs -> of_doc kvs
   | Bson.Object_id hex -> Json.Obj [ ("$type", Json.String "oid"); ("$value", Json.String hex) ]
   | Bson.Date ms -> Json.Obj [ ("$date", Json.Number (Int64.to_float ms)) ]
-  | Bson.Binary { base64; _ } -> Json.Obj [ ("$binary", Json.String base64) ]
+  | Bson.Binary { data; _ } -> Json.Obj [ ("$binary", Json.String (Burrow_core.Base64.encode data)) ]
   | Bson.Decimal128 s -> Json.Obj [ ("$type", Json.String "Decimal"); ("$value", Json.String s) ]
   | Bson.Regex { pattern; options } ->
       Json.Obj
@@ -75,7 +75,10 @@ let rec to_bson (j : Json.t) : Bson.t =
 and of_obj kvs =
   match kvs with
   | [ ("$date", Json.Number ms) ] when Float.is_finite ms -> Bson.Date (Int64.of_float ms)
-  | [ ("$binary", Json.String b64) ] -> Bson.Binary { subtype = "00"; base64 = b64 }
+  | [ ("$binary", Json.String text) ] -> (
+    match Burrow_core.Base64.decode text with
+    | Some data -> Bson.Binary { subtype = 0; data }
+    | None -> Bson.Document [ ("$binary", Bson.String text) ])
   | [ ("$escape", Json.Obj inner) ] ->
       (* the object is literal: decode its values but do NOT treat it as a marker *)
       Bson.Document (List.map (fun (k, v) -> (k, to_bson v)) inner)

@@ -13,8 +13,8 @@
   threads.posix
   fennec-paw
   fennec_dev
-  fennec-mongo.mongod
-  fennec-mongo.driver
+  burrow-mongoc
+  fennec.data.address
   hunt.unit
   hunt.prop
   fennec_docs)

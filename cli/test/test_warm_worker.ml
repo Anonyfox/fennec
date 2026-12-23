@@ -75,7 +75,7 @@ let () =
     if Sys.file_exists d && not (List.mem d (String.split_on_char ':' cur)) then
       Unix.putenv "CAML_LD_LIBRARY_PATH" (if cur = "" then d else d ^ ":" ^ cur)
   in
-  List.iter (fun rel -> add_stub_dir (bp rel)) [ "paw"; "mongo/ffi"; "mongo/burrow/lmdb" ];
+  List.iter (fun rel -> add_stub_dir (bp rel)) [ "paw" ];
   Fennec_dev.Stublibs.ensure ();  (* adds the opam switch's stublibs *)
   (* resolve the worker binary deterministically *)
   (* the checks below count per-test lines, which the runner lists only in verbose mode *)

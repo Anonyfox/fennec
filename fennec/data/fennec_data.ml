@@ -1,0 +1,54 @@
+module Url = Burrow_core.Url
+
+type database = Open of Burrow_db.t | Missing of string
+type collection = Of of Burrow_db.collection | Nowhere of string
+
+let database = ref (Missing "the data layer is not booted; Fennec.serve does that when the server starts")
+
+(* in memory it is the same one however often it is opened, as on a disk *)
+let memory = lazy (Burrow_db.in_memory ())
+
+let connect ~sw ?net (url : Url.t) =
+  match (url, net) with
+  | Memory, _ -> Lazy.force memory
+  | Burrow ({ endpoint = Some e; _ } as b), Some net -> (
+    try Burrow_db.connect_to ~sw ~net url
+    with (Unix.Unix_error _ | Eio.Io _) as why ->
+      Printf.eprintf "[fennec] no port for mongosh at %s:%d: %s\n%!" e.host e.port (Printexc.to_string why);
+      Burrow_db.connect_to ~sw (Burrow { b with endpoint = None }))
+  | Burrow b, None -> Burrow_db.connect_to ~sw (Burrow { b with endpoint = None })
+  | (Burrow _ | Mongo _), _ -> Burrow_db.connect_to ~sw url
+
+let open_ ~sw ?net () =
+  Server.install ();
+  database := match Fennec_address.current () with Missing why -> Missing why | At url -> Open (connect ~sw ?net url)
+
+let open_on sw = open_ ~sw ()
+let steps = ref []
+let on_boot f = steps := f :: !steps
+
+let boot ~sw ~net () =
+  open_ ~sw ~net ();
+  List.iter (fun f -> f ()) (List.rev !steps)
+
+let collection ~name () = match !database with Open db -> Of (Burrow_db.collection db name) | Missing why -> Nowhere why
+let in_memory () = Of (Burrow_db.collection (Burrow_db.in_memory ()) "c")
+let it = function Of c -> c | Nowhere why -> failwith ("Fennec: " ^ why)
+
+(* ── each operation there ── *)
+
+let insert c = Burrow_db.insert (it c)
+let update c = Burrow_db.update (it c)
+let remove c = Burrow_db.remove (it c)
+let find c = Burrow_db.find (it c)
+let find_one c = Burrow_db.find_one (it c)
+let iter ?size c = Burrow_db.iter ?size (it c)
+let count c = Burrow_db.count (it c)
+let aggregate c = Burrow_db.aggregate (it c)
+let distinct c = Burrow_db.distinct (it c)
+let observe_changes c = Burrow_db.observe_changes (it c)
+let fence c = Burrow_db.fence (it c)
+let ensure_index ?partial ?expire_after c = Burrow_db.ensure_index ?partial ?expire_after (it c)
+let drop_index c = Burrow_db.drop_index (it c)
+let index_names c = Burrow_db.index_names (it c)
+let ensure_validator c = Burrow_db.ensure_validator (it c)

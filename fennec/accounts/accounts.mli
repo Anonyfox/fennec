@@ -260,9 +260,9 @@ module Store : sig
   val memory : unit -> t
 
   (** Store used by the native framework path when no [MONGO_URL] is configured. Anonymous request
-      identity remains [None], but database-backed Accounts operations fail with a clear
-      [Store_error]. Applications normally do not construct this directly. *)
-  val unavailable : ?message:string -> unit -> t
+      identity remains [None], but database-backed Accounts operations fail with a
+      [Store_error] that has this reason. Applications normally do not construct this directly. *)
+  val unavailable : string -> t
 
   (** The user collection facet. *)
   val users : t -> user
@@ -1381,7 +1381,7 @@ val verify_passkey_factor :
   t ->
   Passkey.relying_party ->
   token:Challenge.token ->
-  Fennec_mongo_json.Json.t ->
+  Burrow_core.Json.t ->
   (mfa_verification, error) result
 
 (** Consume a login step-up challenge after a second factor has verified and issue the final signed
@@ -1714,7 +1714,7 @@ val finish_passkey_registration :
   Passkey.relying_party ->
   user_id:user_id ->
   token:Challenge.token ->
-  Fennec_mongo_json.Json.t ->
+  Burrow_core.Json.t ->
   (passkey_registration_finish, error) result
 
 (** Begin passkey login/assertion, optionally scoped to a known user and credential allow-list. *)
@@ -1734,7 +1734,7 @@ val finish_passkey_assertion :
   ?link_verified_email:bool ->
   Passkey.relying_party ->
   token:Challenge.token ->
-  Fennec_mongo_json.Json.t ->
+  Burrow_core.Json.t ->
   (identity_login, error) result
 
 (** MFA-aware passkey assertion JSON completion. *)
@@ -1745,7 +1745,7 @@ val finish_passkey_assertion_completion :
   ?link_verified_email:bool ->
   Passkey.relying_party ->
   token:Challenge.token ->
-  Fennec_mongo_json.Json.t ->
+  Burrow_core.Json.t ->
   (identity_login_completion, error) result
 
 (** Resume from a signed session token and return the user plus a freshly issued replacement token.

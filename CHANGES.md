@@ -17,10 +17,9 @@ The fennec packages are versioned together from this monorepo.
 - **Pulse** — reactive data, end to end: DDP publish/subscribe over WebSocket, change-stream-backed
   live queries (each change a *Beat*), SSR-with-live-data. The daily API stays Meteor-compatible.
 
-### `fennec-mongo`
-- Pure BSON + a MongoDB query / update / projection / sort / aggregation engine + in-memory
-  Minimongo with a reactive observe engine — the same source compiles native and to JavaScript.
-- Optional, degrade-safe native libmongoc driver (change streams) + a managed `mongod` lifecycle.
+### `burrow` (its own repository: https://github.com/fennec-ml/burrow)
+- MongoDB in OCaml: in memory (native and in the browser), embedded on disk, or a real server through
+  the optional `burrow-mongoc`, all behind one address.
 
 ### `hunt` (its own repository: https://github.com/fennec-ml/hunt)
 - Pure-OCaml app testing: inline unit (`let%test`) + type-driven property (`let%prop`) tests, typed

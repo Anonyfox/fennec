@@ -31,13 +31,13 @@ let mailbox () = (S.request web "/_fennec/mailbox/messages.json").S.body
 
 (* the console phrases, against the seeded demo (seed/demo.ml) *)
 let crew = {|(List.find (fun (p : Pack.t) -> p.name = "Sandstone Crew") (Pack.all ())).id|}
-let outbox_pending = {|let module D = Fennec_mongo_dynamic.Dynamic in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}
+let outbox_pending = {|let module D = Fennec_data in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}
 
 (* how many documents of each named collection carry [field = value] — the raw data layer, under every
    typed model, so the cascade is checked on what is STORED *)
 let counts ~field ~value names =
   Printf.sprintf
-    {|let module D = Fennec_mongo_dynamic.Dynamic in List.map (fun n -> D.count (D.collection ~name:n ()) (Bson.Document [ (%S, Bson.String %S) ])) [ %s ]|}
+    {|let module D = Fennec_data in List.map (fun n -> D.count (D.collection ~name:n ()) (Bson.Document [ (%S, Bson.String %S) ])) [ %s ]|}
     field value (String.concat "; " (List.map (Printf.sprintf "%S") names))
 
 let%system "the Monday digest: fired by the cron at 07:00, one mail per member, none when nothing moved" = fun sb ->

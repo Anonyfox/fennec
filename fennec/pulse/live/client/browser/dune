@@ -10,8 +10,7 @@
   fennec.pulse.live
   fennec.ddp
   fennec.fur
-  fennec-mongo.bson
-  fennec-mongo.query
+  fennec.bson
   fennec.pulse.method fennec.pulse.sift.mongo fennec.pulse.sift
   js_of_ocaml)
  (preprocess

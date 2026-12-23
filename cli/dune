@@ -7,8 +7,8 @@
  (public_name fennec)
  (package fennec-cli)
  (modes native)
- ; fennec-mongo.mongod is the pure-Unix mongod *lifecycle* launcher (no libmongoc / C) — it keeps
- ; the `fennec` binary self-contained while enabling `dev --mongo` / `test --mongo`.
+ ; burrow-mongoc starts the mongod of `dev --mongo` / `test --mongo` and sets up its replica set; its
+ ; driver is linked statically, so the `fennec` binary stays self-contained.
  (libraries
   fennec_buildkit
   fennec_build_version
@@ -27,4 +27,4 @@
   fennec_mlx_cli
   ; the .mlx build-codegen tools behind `fennec route-gen` / `style-extract` / `stage` (for standalone apps)
   fennec_fur_tools
-  fennec-mongo.mongod))
+  burrow-mongoc))

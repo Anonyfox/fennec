@@ -10,7 +10,7 @@
    without the fiber; [start] forks the resident loop into the server's switch at boot. The reactions
    ppx emits {!every} / {!cron} from [@every] / [@cron] annotations. *)
 
-module D = Fennec_mongo_dynamic.Dynamic
+module D = Fennec_data
 module B = Bson
 
 type schedule =
@@ -112,8 +112,8 @@ let claim_in coll ~job ~slot ~at : claim =
     ignore (D.insert coll (B.doc [ ("job", B.str job); ("slot", B.int slot); ("at", B.int at) ]));
     Claimed
   with
-  | Minimongo.Unique_violation _ -> Taken
-  | _ -> Failed (* native/burrow duplicate-key or a transient error — treat as not-claimed, retry *)
+  | Burrow_core.Refused.Refused (n, _) when n = Burrow_core.Refused.duplicate_key -> Taken
+  | _ -> Failed (* a transient error: not claimed, retry *)
 
 let claim_index_ready = ref false
 let cron_coll () = D.collection ~name:claim_coll_name ()
@@ -169,7 +169,7 @@ let tick coll ~now =
             match claim_in coll ~job:job.jname ~slot:s ~at:(int_of_float now) with
             | Claimed ->
                 job.last_slot <- Some s;
-                (try as_of now (fun () -> Fennec_mongo_dynamic.Tx.run job.body)
+                (try as_of now (fun () -> Burrow_db.transaction job.body)
                  with e -> Printf.eprintf "fennec: scheduled job %s raised: %s\n%!" job.jname (Printexc.to_string e))
             | Taken -> job.last_slot <- Some s (* another replica owns this slot *)
             | Failed -> () (* transient — retry next tick *)))

@@ -20,7 +20,7 @@
 
 open Accounts_types
 open Accounts_identity_bridge
-module Json = Fennec_mongo_json.Json
+module Json = Burrow_core.Json
 module Http = Accounts_http_client
 
 (* ---- shared JSON / HTTP helpers ---- *)

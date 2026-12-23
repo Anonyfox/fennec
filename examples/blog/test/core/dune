@@ -5,7 +5,7 @@
 (executable
  (name test_writes)
  (modules test_writes)
- (libraries fennec fennec.testing fennec-mongo.dynamic fennec-mongo.bson fennec.pulse.sift
+ (libraries fennec fennec.testing fennec.data fennec.bson fennec.pulse.sift
    paper_collections paper_methods paper_store eio eio_main eio.unix unix))
 
 (rule

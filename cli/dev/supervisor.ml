@@ -177,7 +177,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
   (* the dev port base: --port if given, else 4000 (the server's own default). Set FENNEC_PORT
      explicitly so the supervisor and server agree, and so the banner can show the gateway URL. *)
   let dev_base = Option.value port ~default:4000 in
-  let mongo = Mongo_rs.ensure_dev ~root:(Sys.getcwd ()) ~base_port:dev_base () in
+  Dev_db.ensure_dev ~root:(Sys.getcwd ()) ~base_port:dev_base ();
   mark "mongo-backend";
   Dev_secret.ensure ~root:(Sys.getcwd ()) ();
   Option.iter (fun m -> Ui.notice ui Ui.Warn m) (Version_skew.check ~root:(Sys.getcwd ()) ());
@@ -272,11 +272,10 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
      The next run kills it via this pid, and its server then self-exits (getppid), freeing the
      port — so two `fennec dev`s can't coexist and serve a stale build. *)
   let record_pids () =
-    let mongo_pid = match mongo with Some t -> Option.to_list (Mongo_rs.pid t) | None -> [] in
     let server_pid = match !server with Up up -> [ Server_proc.pid up.proc ] | Down -> [] in
     let test_worker_pid = match !test_worker with Some w -> [ Test_worker.pid w ] | None -> [] in
     Pidfile.record pidfile
-      ([ Unix.getpid (); Dune_watch.pid !dw; worker_pid ] @ test_worker_pid @ mongo_pid @ server_pid)
+      ([ Unix.getpid (); Dune_watch.pid !dw; worker_pid ] @ test_worker_pid @ server_pid)
   in
   let serving () = match !server with Up _ -> true | Down -> false in
 
@@ -292,7 +291,7 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
       if !release_on_boot then (release_on_boot := false; early := false; ping control_path Dev_proto.release_frame);
       known_ports := dev_base :: List.filter_map (fun (_, url) -> Held_ports.port_of_url url) urls;
       (match !server with Up up -> up.busy_port <- None (* it bound — any earlier "port busy" is stale *) | Down -> ());
-      Ui.ready ui ~ms:!last_build_ms ~urls ~gateway:gateway_url ~backend:(Mongo_rs.summary ());
+      Ui.ready ui ~ms:!last_build_ms ~urls ~gateway:gateway_url ~backend:(Dev_db.summary ());
       if not !agent_ready_sent then begin
         agent_ready_sent := true;
         emit_verdict (Verdict.Ready { url = gateway_url; dir = (match targets with t :: _ -> Filename.dirname t | [] -> ".") })
@@ -377,7 +376,6 @@ let run ?port ?agent_dir ?console_bc ~targets ~exe ~assets =
     Held_ports.release_all held;
     Ui.stopped ui;
     emit_verdict Verdict.Stopped;
-    (match mongo with Some t -> Mongo_rs.stop t | None -> ());
     stop_test_worker ();
     (* WAIT for dune --watch to actually exit, don't just signal it: dune holds the build-dir lock and
        only releases it (and leaves a CONSISTENT build dir) once it finishes its current action and

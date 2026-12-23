@@ -50,7 +50,7 @@ let tasks =
     { query = "choose Pulse live data vs local Fur state"; card = "compare";
       (* both sides proven by an example APP's components, not framework internals: the counter's local
          signal, the task list's live subscription — the two a component chooses between *)
-      uses_include = [ "Fur"; "Pulse" ];
+      uses_include = [ "Fur.signal"; "Pulse.subscribe" ];
       evidence_include = [ "examples/site/web/components/counter.mlx"; "examples/site/web/components/task_list.mlx" ] };
   ]
 
@@ -271,7 +271,7 @@ let answers =
     ("optimistic method with client simulation", [ "let%optimistic" ]);
     ("upload a file in a browser test", [ "upload" ]);
     ("test a cron job at a given time", [ "run_due"; "Schedule.now" ]);
-    ("store a file from inside a workflow", [ "Files.declare"; "Pulse.Files" ]);
+    ("store a file from inside a workflow", [ "Pulse.Files" ]);
     ("read a url query parameter in a form handler's view", [ "Fur.query" ]);
     ("invite a member to an organization by email", [ "issue_org_invite" ]);
     ("list the members of an organization", [ "org_members" ]);

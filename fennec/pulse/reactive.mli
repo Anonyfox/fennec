@@ -1,4 +1,4 @@
-(** The reactive Meteor-style surface as a functor over a storage {!Fennec_mongo_backend.S} — one surface,
+(** The reactive Meteor-style surface as a functor over a storage {!Burrow_core.Backend.S} — one surface,
     instantiated on the in-memory engine ({!Mini}, pure → also JS) and, later, a native driver. The
     abstract collection type lets a single suite prove feature parity across backends.
 
@@ -8,7 +8,7 @@
     Most apps reach this surface through the {!Fennec_pulse_app} facade rather than instantiating it
     by hand; the raw functor looks like:
 
-    {[ module R = Fennec_pulse.Reactive.Make (Fennec_mongo_backend.Mini)
+    {[ module R = Fennec_pulse.Reactive.Make (Burrow_core.Memory)
 
        let tasks = R.Collection.create ~name:"tasks" (Minimongo.create ())
        let () = R.publish "tasks" (fun _pub -> R.Cursor (R.cursor tasks ()))
@@ -120,9 +120,8 @@ module type REACTIVE = sig
     type cursor
 
     (** [create ?id_generation ?transform ?name backend] wraps a backend collection. [transform] is
-        applied to user-visible documents (not to stored ones). [name] registers the collection for
-        cross-collection [$lookup] and is its identity on the DDP wire; omitted (or [""]), the handle
-        gets a UNIQUE synthetic ["_anon…"] name — never registered, never colliding with another
+        applied to user-visible documents (not to stored ones). [name] is its identity on
+        the DDP wire; omitted (or [""]), the handle gets a UNIQUE synthetic ["_anon…"] name, never colliding with another
         anonymous handle in a client's cache (["_anon"]-prefixed names are reserved for this). *)
     val create :
       ?id_generation:id_generation ->
@@ -133,11 +132,6 @@ module type REACTIVE = sig
 
     (** The collection's name (the given one, or its synthetic ["_anon…"] identity). *)
     val name : t -> string
-
-    (** [forget name] drops a named collection from this instance's [$lookup] registry — reclaim it
-        for a dynamically-named (e.g. per-tenant) collection so it isn't pinned for the process
-        lifetime. A no-op for an unregistered name. *)
-    val forget : string -> unit
 
     (** [insert c d] inserts [d] (minting an [_id] per [id_generation] if absent) and returns it. *)
     val insert : t -> doc -> string
@@ -326,7 +320,7 @@ module type REACTIVE = sig
 end
 
 (** Build the reactive surface over a storage backend. *)
-module Make (B : Fennec_mongo_backend.S) : REACTIVE with type backend_collection = B.collection
+module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection = B.collection
 
 (** The in-memory instance — pure, also compiles to JavaScript; the default for dev and test. *)
 module Mini : REACTIVE with type backend_collection = Minimongo.t

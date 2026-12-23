@@ -44,10 +44,6 @@ type collection_view = {
      Inferred from a seeded document's typed [_id]; a live-only MONGO collection (never seeded)
      defaults to string ids. *)
   mutable oid : bool;
-  (* memoized full-collection fetch for $lookup resolution, keyed by [version]: a primary-only change
-     bumps the primary's version but not a foreign's, so the foreign fetch is reused, not rebuilt on
-     every aggregate recompute *)
-  mutable agg_cache : (int * Bson.t list) option;
   (* O(1) dirty-set membership within a mutation section — avoids an O(W) List.memq per touched view *)
   mutable in_dirty : bool;
 }
@@ -109,7 +105,7 @@ let ensure_collection t name : collection_view =
   | None ->
       let cv =
         { store = C.create (); docs = Hashtbl.create 64; listeners = Hashtbl.create 4; lc = 0; version = 0;
-          oid = false; agg_cache = None; in_dirty = false }
+          oid = false; in_dirty = false }
       in
       Hashtbl.replace t.collections name cv;
       cv
@@ -197,13 +193,11 @@ let recompute t cv id dv =
        sim (or a real removal) recomputes it back into existence / out entirely *)
     ignore (C.remove_id cv.store id)
   else begin
-    (* still present → INSERT overwrites the store entry with the full merged doc and leaves [rorder]
-       untouched when the id is already there (insert only conses a NEW id), so the common change/add
-       path no longer pays the O(n) rorder compaction a remove+insert would *)
+    (* still present: the full merged doc takes the place of the one in the store *)
     let kvs =
       Hashtbl.fold (fun f entries acc -> match entries with e :: _ -> (f, e.value) :: acc | [] -> acc) dv.fields []
     in
-    ignore (C.insert cv.store (Bson.Document (("_id", id_val) :: kvs)))
+    C.put cv.store (Bson.Document (("_id", id_val) :: kvs))
   end;
   bump t cv
 
@@ -310,20 +304,8 @@ let fetch t name ?selector ?sort ?skip ?limit ?fields () : Bson.t array =
 let aggregate t name (pipeline : Bson.t list) : Bson.t array =
   with_lock t (fun () ->
       let cv = ensure_collection t name in
-      (* resolve a foreign collection, MEMOIZED by its [version]: a primary-only change reuses the
-         foreign's last fetch instead of re-materializing it on every recompute *)
-      let lookup other =
-        match Hashtbl.find_opt t.collections other with
-        | None -> []
-        | Some o -> (
-            match o.agg_cache with
-            | Some (v, docs) when v = o.version -> docs
-            | _ ->
-                let docs = C.fetch (C.find o.store ()) in
-                o.agg_cache <- Some (o.version, docs);
-                docs)
-      in
-      Array.of_list (C.aggregate cv.store ~lookup pipeline))
+      let others name = match Hashtbl.find_opt t.collections name with Some o -> o.store | None -> C.create () in
+      Array.of_list (C.aggregate ~others cv.store pipeline))
 
 (* SSR / hydration seed: install docs into a collection as if from one sub. One atomic section, so
    the whole burst fires each touched collection ONCE (O(W), not O(W²) re-snapshots). *)

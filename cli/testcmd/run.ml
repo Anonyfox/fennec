@@ -61,22 +61,12 @@ let fail_fast_limit ~fail_fast ~max_failures =
 
 module Discover = Fennec_dev.Discover
 module Port = Fennec_dev.Port
-module Mongo_runtime = Fennec_mongo_driver.Runtime
-module Mongo_rs = Fennec_dev.Mongo_rs
+module Mongod = Burrow_mongoc.Mongod
 
 (* --mongo: launch one managed single-node replica-set mongod PER suite and export its URL only to
    that suite's server process. That keeps real-Mongo tests parallel-safe: each suite owns a private
    data directory and port, matching the default :memory: isolation. *)
-let start_mongo () =
-  match Mongo_rs.start () with
-  | Ok t ->
-    Option.iter Reaper.track (Mongo_rs.pid t);
-    Ok t
-  | Error msg -> Error msg
-
-let stop_mongo t =
-  Option.iter Reaper.untrack (Mongo_rs.pid t);
-  try Mongo_rs.stop t with _ -> ()
+let start_mongo () = match Mongod.start () with t -> Ok t | exception Failure why -> Error why
 
 (* one-line preview of a (possibly long, possibly multi-line) command for diagnostics *)
 let preview ?(max = 120) s =
@@ -303,10 +293,10 @@ let run_one_suite ~server_exe ~runner_exe ~(args : string list) ~mongo ~stream ~
           1
         | Ok m ->
           let server_env =
-            (Mongo_runtime.mongo_url_env, Mongo_rs.uri m)
-            :: List.remove_assoc Mongo_runtime.mongo_url_env inst.Instance.server_env
+            (Fennec_address.variable, Mongod.uri m)
+            :: List.remove_assoc Fennec_address.variable inst.Instance.server_env
           in
-          Fun.protect ~finally:(fun () -> stop_mongo m) (fun () -> run_with_env server_env)
+          Fun.protect ~finally:(fun () -> Mongod.stop m) (fun () -> run_with_env server_env)
   in
   (code, Buffer.contents buf)
 

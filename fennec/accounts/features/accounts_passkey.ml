@@ -1,7 +1,7 @@
 module Challenge = Accounts_challenge
 module Identity = Accounts_identity
 module Bson = Bson
-module Json = Fennec_mongo_json.Json
+module Json = Burrow_core.Json
 
 type relying_party = {
   id : string;

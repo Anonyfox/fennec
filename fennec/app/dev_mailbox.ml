@@ -22,8 +22,8 @@
 open Paw
 module Mail = Fennec_mail
 module B = Bson
-module Dyn = Fennec_mongo_dynamic.Dynamic
-module Json = Fennec_mongo_bson_json.Bson_json
+module Dyn = Fennec_data
+module Json = Burrow_core.Ejson
 
 let prefix = "/_fennec/mailbox"
 let keep = 200 (* the newest [keep] messages are retained; older ones are pruned on capture *)
@@ -83,14 +83,14 @@ type store = {
 
 let db_store coll =
   let all () =
-    Dyn.find coll (Fennec_mongo_backend.query ~sort:(B.doc [ ("at", B.int (-1)) ]) ()) |> List.map of_doc
+    Dyn.find coll (Burrow_core.Backend.query ~sort:(B.doc [ ("at", B.int (-1)) ]) ()) |> List.map of_doc
   in
   { add =
       (fun m ->
         let id = Dyn.insert coll (to_doc m) in
         (* prune past [keep]: everything older than the [keep]-th newest *)
         (match
-           Dyn.find coll (Fennec_mongo_backend.query ~sort:(B.doc [ ("at", B.int (-1)) ]) ~skip:(keep - 1) ~limit:1 ())
+           Dyn.find coll (Burrow_core.Backend.query ~sort:(B.doc [ ("at", B.int (-1)) ]) ~skip:(keep - 1) ~limit:1 ())
          with
         | [ oldest_kept ] -> (
           match B.get_float oldest_kept "at" with

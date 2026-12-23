@@ -3,7 +3,6 @@
    call to {!exec} plus two typed registration lists, so the function still reads like a normal function
    and the transaction + reactions are transparent. You rarely touch this module directly. *)
 
-module Tx = Fennec_mongo_dynamic.Tx
 
 exception Cyclic_reaction of string
 
@@ -38,7 +37,7 @@ let safe_after name r h =
 
 (* an ambient flag, set while an after-hook (a post-commit reaction/effect) runs. An effect verb such as
    [Mail.send] reads it to tell it is in an EFFECT context and should hand the effect to the durable
-   outbox — even though the transaction has already committed and so [Tx.current ()] is now [None].
+   outbox — even though the transaction has already committed and so [Burrow_db.in_transaction ()] is now [false].
    Fiber-local, with the usual no-scheduler fallback for unit tests. *)
 let _in_effect_key : bool Eio.Fiber.key = Eio.Fiber.create_key ()
 let _in_effect_fallback = ref false
@@ -65,6 +64,6 @@ let with_effect f =
 let exec ~name ~befores ~afters arg body =
   if List.mem name (active ()) then raise (Cyclic_reaction name);
   with_active name (fun () ->
-      let r = Tx.run (fun () -> List.iter (fun g -> g arg) befores; body ()) in
-      List.iter (fun h -> Tx.on_commit (fun () -> with_effect (fun () -> safe_after name r h))) afters;
+      let r = Burrow_db.transaction (fun () -> List.iter (fun g -> g arg) befores; body ()) in
+      List.iter (fun h -> Burrow_db.on_commit (fun () -> with_effect (fun () -> safe_after name r h))) afters;
       r)

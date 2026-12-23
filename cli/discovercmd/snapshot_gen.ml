@@ -51,7 +51,6 @@ let str_contains hay needle = Normalize.contains ~needle hay
 
 let package_of_path path =
   if path = "hunt" || (String.length path >= 5 && String.sub path 0 5 = "hunt/") then "hunt"
-  else if path = "mongo" || (String.length path >= 6 && String.sub path 0 6 = "mongo/") then "fennec-mongo"
   else if path = "cli" || (String.length path >= 4 && String.sub path 0 4 = "cli/") then "fennec-cli"
   else "fennec"
 
@@ -402,7 +401,7 @@ let is_test_path rel_path =
   List.exists test_dir dirs || Filename.check_suffix rel_path "_test.ml"
 
 let%test "test files are told by their folder or their name" =
-  is_test_path "fennec/pulse/app/test_core/test_files.ml" && is_test_path "mongo/wire/test/test_op.ml"
+  is_test_path "fennec/pulse/app/test_core/test_files.ml" && is_test_path "fennec/ddp/test/test_ddp.ml"
   && is_test_path "examples/site/test/http/greet_test.ml" && is_test_path "examples/shop/web/cart_test.ml"
   && (not (is_test_path "cli/dev/test_worker.ml")) && not (is_test_path "fennec/pulse/app/fennec_pulse_app.ml")
 

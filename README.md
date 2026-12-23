@@ -143,7 +143,7 @@ modules in terse, incremental sections; the precise API is inline in the `.mli`s
 | **[`fennec`](./fennec/README.md)** | The runtime: HTTP core, Paw middleware, the Eio HTTP/WS server, automatic HTTPS, the `Fur` isomorphic UI, and **Pulse** — the reactive data + realtime layer. **PWA support out of the box**: one declaration generates the manifest + service worker, and the app keeps working offline — warm cache, optimistic writes, user-confirmed updates |
 | **[`fennec-cli`](./cli/README.md)** | The `fennec` binary — a JS/CSS bundler plus the dev & test CLI, one self-contained binary |
 | **[`hunt`](https://github.com/fennec-ml/hunt)** | Every kind of test in one package, from its own repository: unit, property, HTTP, WebSocket, real browser, whole system |
-| **[`fennec-mongo`](./mongo/README.md)** | BSON + a pure Mongo query/update/aggregate engine, in-memory minimongo, extended-JSON, an optional native libmongoc driver |
+| **[`burrow`](https://github.com/fennec-ml/burrow)** | MongoDB in memory, in the browser, embedded on disk, or on a server, from its own repository |
 
 Everything is **Eio-only**, by design.
 

@@ -1,10 +1,10 @@
 # Fennec monorepo
 
 The Fennec OCaml fullstack framework and its standalone packages: `paw/` (HTTP micro-framework),
-`mongo/` (the MongoDB data plane — minimongo / the embedded Burrow engine / the libmongoc driver),
 `cli/` (the `fennec` binary), `fennec/` (the framework proper),
-`examples/site/` (the reference app). OCaml 5 + Eio + dune, one workspace. The testing package, `hunt`,
-is a repository of its own (https://github.com/fennec-ml/hunt).
+`examples/site/` (the reference app). OCaml 5 + Eio + dune, one workspace. Two packages are repositories
+of their own: `hunt`, the tests (https://github.com/fennec-ml/hunt), and `burrow`, MongoDB in memory, on
+disk or on a server (https://github.com/fennec-ml/burrow); `fennec/data/` is where Fennec meets it.
 
 ## Build & verify
 
@@ -28,8 +28,7 @@ the test lives as close to the code as its caliber allows:
    separate test file for unit-caliber assertions — sprawl across files is the anti-pattern.
 
 2. **A `test/` folder next to the lib — integration caliber.** Real IO, subprocesses, tmp dirs,
-   differential suites, spec-vector conformance (e.g. `mongo/burrow/engine/test/`,
-   `mongo/wire/test/`): plain self-asserting executables under a `(tests …)` stanza, one concept
+   differential suites, spec-vector conformance (e.g. `fennec/ddp/test/`): plain self-asserting executables under a `(tests …)` stanza, one concept
    per file, named `test_<concept>.ml`.
 
 3. **App-level cuts `test/{http,browser,system}/` — hunt's Http / Browser / System.** Drop a
@@ -38,9 +37,9 @@ the test lives as close to the code as its caliber allows:
    Fennec app has (hydration, `fennec dev`, the console) is in `fennec.e2e`.
 
 **The one exception (js physics):** inline registrations compile INTO the library, and some pure
-libs ship to the browser via js_of_ocaml (`mongo/bson`, `mongo/query`, `mongo/mem`, `bson_json`,
+libs ship to the browser via js_of_ocaml (`fennec/data/bson`, `fennec/ddp`,
 sift). Inlining there would carry test closures into every app bundle — so js-shipping libs keep
-their tests in a `test/` folder (`mongo/test/test_mongo.ml` states the rule). `.mlx` components
+their tests in a `test/` folder. `.mlx` components
 are the exception to the exception: their client mirrors are compiled with `-hunt-drop`,
 so components DO test inline.
 
@@ -48,6 +47,5 @@ so components DO test inline.
 
 - One concept per file; avoid file sprawl. Every public module carries its `.mli` (a file of raw
   externals is its own interface). Internal modules are hidden via `private_modules` / wrapping.
-- No hot-path taxes: features must not slow the per-request/per-write path (see
-  `mongo/burrow/PRODUCTION.md` §2 for the covenant on the engine).
+- No hot-path taxes: features must not slow the per-request/per-write path.
 - Commit each verified unit separately; `dune build @runtest` green first.

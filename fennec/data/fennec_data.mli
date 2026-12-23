@@ -1,0 +1,21 @@
+(** The app's database, which [MONGO_URL] names. Collections are opened by name, from anywhere in the server. *)
+
+type collection
+
+val collection : name:string -> unit -> collection
+(** In the app's database. If there is none, each operation says why. *)
+
+val in_memory : unit -> collection
+(** One of its own, for a test. *)
+
+include Burrow_core.Backend.S with type collection := collection
+
+val boot : sw:Eio.Switch.t -> net:_ Eio.Net.t -> unit -> unit
+(** What [Fennec.serve] does first: opens the database, and the port for mongosh if the address has one, and then runs the
+    {!on_boot} steps. A port that is taken is reported, and the app goes on without it. *)
+
+val open_on : Eio.Switch.t -> unit
+(** The database alone, for tests: it lives as long as the switch. *)
+
+val on_boot : (unit -> unit) -> unit
+(** For what should be done before the first request, such as indexes. In the order of registration. *)

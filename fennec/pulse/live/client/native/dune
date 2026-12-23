@@ -10,7 +10,7 @@
  (libraries
   fennec.pulse.live
   fennec.fur
-  fennec-mongo.bson
+  fennec.bson
   fennec.pulse.method fennec.pulse.sift.mongo fennec.pulse.sift)
  (flags
   (:standard -w -a)))

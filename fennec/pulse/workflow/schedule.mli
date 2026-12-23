@@ -17,7 +17,7 @@ val start : sw:Eio.Switch.t -> clock:'a Eio.Time.clock -> unit
 (** Fork the resident scheduler fiber into the server's switch at boot. A no-op when no jobs are
     registered, so an app without [\[@cron\]]/[\[@every\]] pays nothing. *)
 
-val tick : Fennec_mongo_dynamic.Dynamic.collection -> now:float -> unit
+val tick : Fennec_data.collection -> now:float -> unit
 (** One due-check pass at [now] over the claim collection — the loop body, exposed so tests drive the
     scheduler deterministically (time is an argument, no fiber needed). *)
 
@@ -42,7 +42,7 @@ val as_of : float -> (unit -> 'a) -> 'a
     exercise the protocol directly. *)
 type claim = Claimed | Taken | Failed
 
-val claim_in : Fennec_mongo_dynamic.Dynamic.collection -> job:string -> slot:int -> at:int -> claim
+val claim_in : Fennec_data.collection -> job:string -> slot:int -> at:int -> claim
 (** Try to claim (job, slot) by a unique insert — exactly one replica's attempt returns [Claimed];
     the unique (job, slot) index turns the rest into [Taken]. *)
 

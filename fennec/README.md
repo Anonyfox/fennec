@@ -2,7 +2,7 @@
 
 The HTTP server, middleware, isomorphic UI, and the Pulse reactive data layer. One package, several libs; the
 precise API lives inline in each module's `.mli`. `Fennec` (the `app` lib) is the facade you call.
-(The standalone [`hunt`](https://github.com/fennec-ml/hunt) and [`fennec-mongo`](../mongo/README.md) packages
+(The standalone [`hunt`](https://github.com/fennec-ml/hunt) and [`burrow`](https://github.com/fennec-ml/burrow) packages
 live at the repo root, not under here.)
 
 ## HTTP core — `fennec.core`
@@ -59,7 +59,7 @@ handle (`Store.minimongo ()` stays the fast reference backend for tests). Design
 The framework-native identity layer, hardwired into `Fennec.serve`: password / email-verification, MFA,
 passkeys (WebAuthn), OAuth, OIDC, SAML, SCIM, orgs + RBAC, an audit log, and rate limiting — the
 "multiplayer" substrate nearly every app needs, solved once in the framework instead of hand-rolled and
-strung together in userland. Persistence rides the fennec-mongo backends; the HTTP/DDP surface is built
+strung together in userland. Persistence rides burrow; the HTTP/DDP surface is built
 on `fennec-paw`. Design notes: [`docs/internal/ACCOUNTS.md`](../docs/internal/ACCOUNTS.md).
 
 (The Eio HTTP/1.1 + WebSocket server, static serving, Host routing and in-process TLS now live in the
