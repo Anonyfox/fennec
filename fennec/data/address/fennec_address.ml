@@ -28,6 +28,6 @@ let read = function
 
 let current () = read (env variable)
 
-let%test "a server's address without a database means fennec's" = read (Some "mongodb://h:1/?x=1") = At (Mongo { uri = "mongodb://h:1/?x=1"; db = "fennec" })
+let%test "a server's address without a database means fennec's" = read (Some "mongodb://h:1/?tls=true") = At (Mongo { uri = "mongodb://h:1/?tls=true"; db = "fennec" })
 let%test "one with a database means that" = match read (Some "mongodb://h/shop") with At (Mongo { db; _ }) -> db = "shop" | _ -> false
 let%test "a mistake is no database" = match read (Some "postgres://h") with Missing _ -> true | At _ -> false

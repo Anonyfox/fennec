@@ -570,9 +570,10 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
 
      CONCURRENCY: the sinks ride a {!Fanout} — beats enqueue under [mlock] atomically with the
      [live]-table update (so a late joiner's snapshot is exactly the delivered prefix) and deliver
-     outside all locks, in order, buffered for joiners mid-replay. Lock order is strictly
+     outside all locks, in order; a joiner mid-replay is a {!Hearer}, which keeps them for it. Lock order is strictly
      _mux_lock → mlock → (fanout's own); the backend observe is built and stopped outside both. *)
   module Fanout = Burrow_core.Fanout
+  module Hearer = Burrow_core.Hearer
 
   type mux = {
     fan : beat Fanout.t; (* the subscriber sinks *)
@@ -622,20 +623,21 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
     let key = (Collection.(cur.coll.uid), Query_key.of_query ~collection:coll cur.q) in
     (* find-or-create AND sink registration run under the table lock, so a concurrent teardown's
        count-check-and-remove can never interleave with a joiner *)
-    let mux, fresh, sub, replay =
+    let mux, joiner, sub, replay =
       with_lock _mux_lock (fun () ->
           match Hashtbl.find_opt _muxes key with
           | Some mux ->
               (* late joiner: snapshot [live] atomically with a BUFFERING registration — beats landing
                  after this instant queue up and flush, in order, after the snapshot replay *)
               with_lock mux.mlock (fun () ->
-                  let sub = Fanout.subscribe mux.fan ~ready:false on in
+                  let joiner = Hearer.create on in
+                  let sub = Fanout.subscribe mux.fan (Hearer.tell joiner) in
                   let replay =
                     Hashtbl.fold
                       (fun id tbl acc -> (id, Hashtbl.fold (fun k v a -> (k, v) :: a) tbl []) :: acc)
                       mux.live []
                   in
-                  (mux, false, sub, replay))
+                  (mux, Some joiner, sub, replay))
           | None ->
               let backend = Collection.(cur.coll.backend) in
               let mux =
@@ -645,7 +647,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
               Hashtbl.replace _muxes key mux;
               (* the first subscriber is live from the start: the only producer into this fan is the
                  backend observe built below, so nothing can be missed or reordered *)
-              (mux, true, Fanout.subscribe mux.fan ~ready:true on, []))
+              (mux, None, Fanout.subscribe mux.fan on, []))
     in
     (* drop this mux's table entry iff it still owns it (a teardown+rebuild may have replaced it) *)
     let evict_if_owner () =
@@ -653,7 +655,8 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
       | Some m when m == mux -> Hashtbl.remove _muxes key
       | _ -> ()
     in
-    (if fresh then begin
+    (match joiner with
+     | None ->
        (* build the shared backend observe OUTSIDE all locks. Its synchronous replay flows through
           [beat] into the fan and reaches this first subscriber before this returns (RX7:
           ready-after-return). A same-key subscriber arriving mid-replay is buffering: it gets the
@@ -699,13 +702,11 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
              if Fanout.count mux.fan = 0 then (evict_if_owner (); true) else false)
        in
        if orphaned then h.stop ()
-     end
-     else begin
+     | Some joiner ->
        (* deliver the snapshot OUTSIDE the locks, then flush whatever buffered meanwhile. A beat the
           snapshot already covers re-delivers harmlessly (the client merge box is idempotent). *)
        List.iter (fun (id, fields) -> on (Added { collection = mux.collection; id; fields })) replay;
-       Fanout.ready mux.fan sub
-     end);
+       Hearer.ready joiner);
     (* idempotent: a stale double-stop can't tear down (or evict) a mux it no longer belongs to *)
     let stopped = ref false in
     fun () ->
