@@ -531,8 +531,9 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
   Unsealing is **fail-closed**: any value that is not a valid `v1` seal reads as absent, never as
   plaintext, so a tampered or unsealed stored value can't defeat the seal.
 
-- **Enumeration resistance.** Password login returns one indistinguishable error for
-  unknown-account vs wrong-password by default (`password.ambiguous_error_messages`; the hooks and
+- **Enumeration resistance.** A password login that fails says the same, and does the same work,
+  whether the password is wrong, there is no such account, or it has no password because its owner
+  comes through Google, say (`password.ambiguous_error_messages`, on by default; the hooks and the
   audit log still see the real reason). `issue_password_reset` / `send_reset_password_email` return
   success even for addresses with no account, so the UX cannot be used as an account oracle. Nor can
   the time that it takes: the mail is left to the outbox, and nobody has an answer before 50 ms.

@@ -404,6 +404,7 @@ type t = {
   secret : string Lazy.t; (* forced at first sign/verify (or at boot when accounts is declared) *)
   store : store;
   password_hasher : password_hasher option;
+  nobodys_password : string option Atomic.t; (* a hash to compare with where there is none, see {!Accounts_login} *)
   password_policy : Password.policy option;
   policy : Roles.policy;
       (* the app's role→permission map — code-declared, immutable, held once. [can]/[require_permission]

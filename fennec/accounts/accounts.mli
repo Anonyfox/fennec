@@ -481,9 +481,9 @@ type password_config = {
   forbid_client_account_creation : bool;
       (** reject the client [createUser] DDP method; server-side {!create_user} still works *)
   ambiguous_error_messages : bool;
-      (** password login returns one indistinguishable error for unknown-account vs wrong-password (the
-          {!on_login_failure} hooks and the audit log still see the real reason). On by default (secure);
-          set [false] for Meteor-style specific errors. *)
+      (** a password login that fails says the same, whether the password is wrong, or there is no such account, or it has no password
+          because its owner comes through Google, say (the {!on_login_failure} hooks and the audit log still see the real reason). On by
+          default (secure); set [false] for Meteor-style specific errors. *)
   auto_send_verification_email : bool;
       (** auto-send a verification email when the client [createUser] DDP method creates a user with an
           email — Meteor's [sendVerificationEmail]. Best-effort (never blocks signup); off by default. *)

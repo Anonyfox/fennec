@@ -22,6 +22,7 @@ let make_lazy ~secret ~store ?password_hasher ?password_policy ?(policy = Roles.
     secret;
     store;
     password_hasher;
+    nobodys_password = Atomic.make None;
     password_policy;
     policy;
     cookie;

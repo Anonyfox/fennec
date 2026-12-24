@@ -1313,17 +1313,25 @@ let%test "signing up then in hashes the password once, and the session is the ne
     | Ok (_, token) -> !hashes = 1 && verify_token a token = Ok u.id
     | Error _ -> false)
 
-let%test "login on an unknown account is indistinguishable from a wrong password (enumeration defense)" =
-  let verifies = ref 0 in
+let%test "a login that fails says and costs the same, whether there is such an account, or one without a password, or none" =
+  let work = ref 0 in
   let hasher =
-    Password.{ hash = (fun ~password -> "h$" ^ password); verify = (fun ~password:_ ~hash:_ -> incr verifies; false) }
+    Password.{ hash = (fun ~password -> incr work; "h$" ^ password); verify = (fun ~password ~hash -> incr work; hash = "h$" ^ password) }
   in
   let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:hasher () in
-  (* a login for a user that does NOT exist must (a) still invoke [verify] (the constant-work dummy) so the
-     not-found path costs the same as a wrong password (no timing oracle), AND (b) under the secure default
-     return the SAME ambiguous [Invalid_password] error as a wrong password (no message oracle) *)
-  let r = login_with_password a (By_email "ghost@example.com") ~password:"pw" in
-  r = Error Invalid_password && !verifies >= 1
+  let made = List.map Result.is_ok [ create_user a ~email:"ada@example.com" ~password:"pw" (); create_user a ~email:"grace@example.com" () ] in
+  let reasons = ref [] in
+  on_login_failure a (fun attempt -> reasons := Option.get attempt.reason :: !reasons);
+  let tried name =
+    let before = !work in
+    let answer = login_with_password a (By_email (name ^ "@example.com")) ~password:"wrong" in
+    (answer, !work - before)
+  in
+  let names = [ "nobody"; "ada"; "grace"; "nobody"; "ada"; "grace" ] in
+  made = [ true; true ]
+  && List.for_all (fun name -> tried name = (Error Invalid_password, 1)) names
+  (* who runs the server can tell them apart *)
+  && List.rev !reasons = List.map (function "nobody" -> "user_not_found" | "ada" -> "invalid_password" | _ -> "no_password") names
 
 let%test "on_login_failure fires (allowed=false, tagged reason) on unknown account + wrong password, not on success" =
   let seen = ref [] in

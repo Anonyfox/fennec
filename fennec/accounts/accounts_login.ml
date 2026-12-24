@@ -76,45 +76,31 @@ let complete_login_unless_mfa t ~strategy user =
   if has_active_mfa t user then Result.map (fun step_up -> Step_up_required step_up) (login_step_up t ~strategy user)
   else Result.map (fun (user, token) -> Complete_login (user, token)) (finish_login t ~strategy user)
 
-(* Account-enumeration timing defense: when the selector matches no user, still verify the password against
-   a precomputed dummy hash so a missing account costs the same PBKDF2 as a wrong password — no timing
-   oracle reveals whether an email/username exists. The dummy hash is memoised per process and the verify
-   result is always discarded, so a hasher mismatch (e.g. across test hashers) is harmless. *)
-let _enum_guard_hash : string option Atomic.t = Atomic.make None
-let enumeration_guard (hasher : password_hasher) ~password =
-  let hash =
-    match Atomic.get _enum_guard_hash with
-    | Some h -> h
-    | None ->
-      let h = try hasher.hash ~password:"fennec-account-enumeration-guard" with _ -> "" in
-      Atomic.set _enum_guard_hash (Some h);
-      h
-  in
-  (try ignore (hasher.verify ~password ~hash) with _ -> ())
+(* Nobody is to find out here who has an account, neither from what a login says that fails nor from how long it takes. So where there
+   is no password to compare with, the same work is done for nobody. The first time that is to make such a hash, which costs as much. *)
+let compare_with_nobodys t (hasher : password_hasher) ~password =
+  match Atomic.get t.nobodys_password with
+  | Some hash -> ignore (hasher.verify ~password ~hash)
+  | None -> Atomic.set t.nobodys_password (Some (hasher.hash ~password:"the password of nobody"))
 
 let login_with_password_completion t selector ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
   | Some hasher -> (
-    match find_by_selector t selector with
+    let refuse ?user reason error =
+      observe_login_failure t { strategy = "password"; user; allowed = false; reason = Some reason };
+      record_audit ?target_user_id:(Option.map (fun (u : user) -> u.id) user) ~mechanism:Audit.Password t Audit.Login_failure Audit.Anonymous
+        (Audit.Failure reason);
+      Error (if t.config.ambiguous_error_messages then Invalid_password else error)
+    in
+    let with_its_hash = function None -> Ok None | Some (u : user) -> Result.map (fun hash -> Some (u, hash)) (t.store.users.password_hash u.id) in
+    match Result.bind (find_by_selector t selector) with_its_hash with
     | Error _ as e -> e
-    | Ok None ->
-      enumeration_guard hasher ~password;
-      observe_login_failure t { strategy = "password"; user = None; allowed = false; reason = Some "user_not_found" };
-      record_audit ~mechanism:Audit.Password t Audit.Login_failure Audit.Anonymous
-        (Audit.Failure "user_not_found");
-      Error (if t.config.ambiguous_error_messages then Invalid_password else User_not_found)
-    | Ok (Some u) -> (
-      match t.store.users.password_hash u.id with
-      | Error _ as e -> e
-      | Ok None -> Error Password_not_configured
-      | Ok (Some hash) ->
-        if not (hasher.verify ~password ~hash) then (
-          observe_login_failure t { strategy = "password"; user = Some u; allowed = false; reason = Some "invalid_password" };
-          record_audit ~target_user_id:u.id ~mechanism:Audit.Password t Audit.Login_failure
-            Audit.Anonymous (Audit.Failure "invalid_password");
-          Error Invalid_password)
-        else complete_login_unless_mfa t ~strategy:"password" u))
+    | Ok None -> compare_with_nobodys t hasher ~password; refuse "user_not_found" User_not_found
+    | Ok (Some (u, None)) -> compare_with_nobodys t hasher ~password; refuse ~user:u "no_password" Password_not_configured
+    | Ok (Some (u, Some hash)) ->
+      if hasher.verify ~password ~hash then complete_login_unless_mfa t ~strategy:"password" u
+      else refuse ~user:u "invalid_password" Invalid_password)
 
 let require_complete_login = function
   | Ok (Complete_login (user, token)) -> Ok (user, token)
