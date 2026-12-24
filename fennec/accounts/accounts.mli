@@ -207,7 +207,9 @@ type user_store = {
   password_hash : user_id -> (string option, error) result;
   renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
       (** Another hash of the same password. If the account does not have the hash that it [was] any more, nothing happens. *)
-  set_password_hash_and_bump : user_id -> string -> (int, error) result;
+  set_password_hash_and_bump : user_id -> ?was:string option -> string -> (int, error) result;
+      (** The hash of a new password, and everybody is signed out with it. Who has decided this by the password that the account has, or by
+          its having none, says so with [was]: if that is not so any more, nothing happens, and it is an [Error Invalid_password]. *)
   bump_auth_epoch : user_id -> (int, error) result;
 }
 
@@ -1280,7 +1282,9 @@ val delete_user : t -> user_id -> (user, error) result
     paths — and the user must re-authenticate. Newly issued logins use the new hash. *)
 val set_password : t -> user_id -> password:string -> (unit, error) result
 
-(** Change a password after proving the current password. Rotates the hash, bumps the revocation epoch,
+(** Change a password after proving the current password. The new one is only set in the place of the one
+    that was proved: if somebody has set another meanwhile, by a link for example, that one stays, and it is
+    an [Error Invalid_password]. Rotates the hash, bumps the revocation epoch,
     and revokes the user's OTHER live sessions, keeping the calling one when [current_sid] names a
     session still in scope (mirrors {!logout_other_clients}); without [current_sid] every session is
     revoked (security-first — a re-login is acceptable). Does not issue a new login token. *)
@@ -1300,7 +1304,11 @@ val verify_email : t -> Challenge.token -> (user, error) result
 (** Issue a password-reset challenge for [email].
 
     Missing emails return [Ok None] so handlers can keep a non-enumerating UX. Existing users return
-    a token record for the application mailer to deliver. *)
+    a token record for the application mailer to deliver.
+
+    The link is good for the password that the account has now, and as long as the account has this
+    address. Once another password is set, by whatever way, or the address is taken off, what still
+    lies in a mailbox sets none. *)
 val issue_password_reset : t -> ?ttl:float -> string -> (password_reset option, error) result
 
 (** Consume a password-reset challenge, set the new password, bump the revocation epoch, and return
@@ -1311,7 +1319,8 @@ val reset_password : t -> Challenge.token -> password:string -> (user * token, e
     are rejected so enrollment cannot silently rotate a credential. *)
 val issue_enrollment : t -> ?ttl:float -> user_id -> (enrollment, error) result
 
-(** Consume an enrollment challenge, set the first password, and return a fresh signed session. *)
+(** Consume an enrollment challenge, set the first password, and return a fresh signed session. If the
+    account has got a password meanwhile, or lost the address that the link was sent to, it is refused. *)
 val enroll_account : t -> Challenge.token -> password:string -> (user * token, error) result
 
 (** MFA-aware variants used by route helpers and websocket methods.

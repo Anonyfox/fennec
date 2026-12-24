@@ -117,10 +117,11 @@ let memory_user_store () =
         if Hashtbl.find_opt passwords id = Some was then Hashtbl.replace passwords id hash;
         Ok ())
   in
-  let set_password_hash_and_bump id hash =
+  let set_password_hash_and_bump id ?was hash =
     locked (fun () ->
         match Hashtbl.find_opt users id with
         | None -> Error User_not_found
+        | Some _ when Option.fold was ~none:false ~some:(( <> ) (Hashtbl.find_opt passwords id)) -> Error Invalid_password
         | Some u ->
           let epoch = u.auth_epoch + 1 in
           Hashtbl.replace passwords id hash;
@@ -205,7 +206,7 @@ module Store = struct
         update_user = (fun _ _ -> error);
         password_hash = (fun _ -> error);
         renew_password_hash = (fun _ ~was:_ _ -> error);
-        set_password_hash_and_bump = (fun _ _ -> error);
+        set_password_hash_and_bump = (fun _ ?was:_ _ -> error);
         bump_auth_epoch = (fun _ -> error);
       }
     in

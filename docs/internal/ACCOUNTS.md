@@ -59,7 +59,8 @@ track the useful Meteor vocabulary (`userId`, `setUserId`, `createUser`, `login`
 - User creation receives the optional initial password hash in the same call, so Mongo persistence
   writes the user and password together.
 - Password rotation uses one store operation, `set_password_hash_and_bump`, so adapters can update
-  the password hash and revocation epoch atomically.
+  the password hash and revocation epoch atomically. Whatever was decided by the password that was
+  there says so with `~was`, and the store sets nothing if there is another one by then.
 - The framework builds ONE backend-blind store from `MONGO_URL` (minimongo / embedded Burrow / native
   mongod, the same codecs + idempotent index setup on each); there is no `Store.mongo` constructor.
   `Store.memory ()` is the fast in-process backend for tests and examples.

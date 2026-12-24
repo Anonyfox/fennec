@@ -77,6 +77,16 @@ let () =
   | Ok other -> failf "expected one live session after per-session revoke, got %d" (List.length other)
   | Error _ -> failf "list_sessions failed after revoke");
 
+  (* a password is set in the place of the one that it was decided by, or of none *)
+  let _ = ok "change_password" (A.change_password a carol.A.id ~old_password:"pw" ~new_password:"another") in
+  expect_error "change_password with the old one" (A.change_password a carol.A.id ~old_password:"pw" ~new_password:"third");
+  let eve = ok "create_user(eve)" (A.create_user a ~username:"eve" ~email:"eve@example.com" ()) in
+  let link () = (ok "issue_enrollment" (A.issue_enrollment a eve.A.id)).A.token in
+  let first = link () and second = link () in
+  let _ = ok "enroll_account" (A.enroll_account a first ~password:"mine") in
+  expect_error "enroll_account a second time" (A.enroll_account a second ~password:"another");
+  let _ = ok "eve login" (A.login_with_password a (A.By_username "eve") ~password:"mine") in
+
   (* 5. RBAC GUARD EQUIVALENCE (Stage 3c). The no-[t] guards [A.require_role] / [A.require_permission]
         read the policy + instance from current () — the SAME singleton (with [guard_policy] above) that
         authenticates every request. Prove they decide identically to the deprecated explicit-[t] forms

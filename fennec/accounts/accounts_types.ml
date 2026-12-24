@@ -111,7 +111,7 @@ type user_store = {
   update_user : user_id -> (user -> (user, error) result) -> (user, error) result;
   password_hash : user_id -> (string option, error) result;
   renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
-  set_password_hash_and_bump : user_id -> string -> (int, error) result;
+  set_password_hash_and_bump : user_id -> ?was:string option -> string -> (int, error) result;
   bump_auth_epoch : user_id -> (int, error) result;
 }
 

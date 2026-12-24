@@ -161,14 +161,18 @@ module Codec = Accounts_codec
       let filter = Bson.doc [ ("_id", Bson.str id); ("passwordHash", Bson.str was) ] in
       Result.map ignore (map_store_error (c.users.update_one ~filter ~update:(set_doc [ ("passwordHash", Bson.str hash) ])))
     in
-    let bump ?(set = []) id =
+    let bump ?(set = []) ?(only_if = []) id =
       let update = Bson.doc [ ("$inc", Bson.doc [ ("authEpoch", Bson.int 1) ]); ("$set", Bson.doc (("updatedAt", Bson.float (now ())) :: set)) ] in
-      match map_store_error (c.users.update_one ~filter:(id_selector id) ~update) with
-      | Ok 0 -> Error User_not_found
-      | Ok _ -> Result.bind (find_user_by_id id) (fun u -> Option.to_result ~none:User_not_found (Option.map (fun (u : user) -> u.auth_epoch) u))
-      | Error _ as e -> e
+      Result.bind (map_store_error (c.users.update_one ~filter:(Bson.doc (("_id", Bson.str id) :: only_if)) ~update)) (fun changed ->
+          Result.bind (find_user_by_id id) (function
+            | None -> Error User_not_found
+            | Some _ when changed = 0 -> Error Invalid_password
+            | Some u -> Ok u.auth_epoch))
     in
-    let set_password_hash_and_bump id hash = bump id ~set:[ ("passwordHash", Bson.str hash) ] in
+    let set_password_hash_and_bump id ?was hash =
+      let only_if = Option.fold was ~none:[] ~some:(fun was -> [ ("passwordHash", Option.fold was ~none:Bson.Null ~some:Bson.str) ]) in
+      bump id ~only_if ~set:[ ("passwordHash", Bson.str hash) ]
+    in
     let bump_auth_epoch id = bump id in
     { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; renew_password_hash; set_password_hash_and_bump; bump_auth_epoch }
 

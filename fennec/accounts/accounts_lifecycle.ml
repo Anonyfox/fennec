@@ -442,7 +442,8 @@ let change_password t ?current_sid uid ~old_password ~new_password =
                 record_audit ~target_user_id:uid ~mechanism:Audit.Password t Audit.Password_change
                   (Audit.User uid) Audit.Success;
                 ())
-              (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password:new_password))))
+              (* only in the place of the one that was right: whoever has had the account taken back meanwhile, by a link, keeps it *)
+              (t.store.users.set_password_hash_and_bump uid ~was:(Some hash) (hasher.hash ~password:new_password))))
 
 let add_service service user =
   match service with
@@ -829,17 +830,23 @@ let verify_email t token =
                      (attach_identity_for_update t.store.identities ~verified_at:created_at ~created_at ~user_id:uid key)
                      uid verified)))))
 
+(* What a link for a new password remembers of the one that was there when it was sent. It is only good in the place of that one: a second
+   link, or one that lay in a mailbox when its owner had already changed the password, sets none. *)
+let mark_of_password = function None -> "none" | Some hash -> String.sub (sha256_hex hash) 0 32
+
 let issue_password_reset t ?ttl raw_email =
   match Email.normalize raw_email with
   | Error e -> Error (email_error e)
   | Ok address -> (
     let email = Email.address_to_string address in
-    match t.store.users.find_user_by_email email with
+    let with_its_hash = function None -> Ok None | Some (u : user) -> Result.map (fun hash -> Some (u, hash)) (t.store.users.password_hash u.id) in
+    match Result.bind (t.store.users.find_user_by_email email) with_its_hash with
     | Error _ as e -> e
     | Ok None -> Ok None
-    | Ok (Some user) ->
+    | Ok (Some (user, hash)) ->
       let challenges = challenge_service t ?ttl () in
-      let metadata = { Challenge.empty_metadata with user_id = Some user.id; email = Some email } in
+      let data = [ ("password", Bson.str (mark_of_password hash)) ] in
+      let metadata = { Challenge.empty_metadata with user_id = Some user.id; email = Some email; data } in
       Result.map_error
         (fun e -> Login_rejected (Challenge.string_of_error e))
         (Challenge.create challenges ~purpose:Challenge.Password_reset ~metadata ())
@@ -854,6 +861,14 @@ let validate_password_for t challenges token password =
   | Some (Ok user) -> validate_password_policy t ?email:(primary_email user) ?username:user.username password
   | Some (Error _) | None -> Ok ()
 
+(* A link was sent to an address, and it is good for as long as that is one of the account: who has taken one off, for its mailbox is not
+   theirs any more, need not fear what lies in there. *)
+let still_reaches (record : Challenge.record) (user : user) =
+  let is_it address (email : email) = normalize_email email.address = normalize_email address in
+  match record.metadata.email with
+  | Some address when not (List.exists (is_it address) user.emails) -> Error (Login_rejected "The link was sent to an address that is not on this account any more")
+  | _ -> Ok ()
+
 let reset_password_user t token ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
@@ -867,8 +882,13 @@ let reset_password_user t token ~password =
         (Challenge.consume challenges ~purpose:Challenge.Password_reset token)
     in
     let* uid = Option.to_result ~none:(Login_rejected "Password reset did not bind a user") record.metadata.user_id in
-    let* _ = find_required_user t uid in
-    let* _ = t.store.users.set_password_hash_and_bump uid (hasher.hash ~password) in
+    let* () = Result.bind (find_required_user t uid) (still_reaches record) in
+    let* was = t.store.users.password_hash uid in
+    let too_late = Error (Login_rejected "The password was changed after this link was sent") in
+    let* _ =
+      if List.assoc_opt "password" record.metadata.data <> Some (Bson.str (mark_of_password was)) then too_late
+      else match t.store.users.set_password_hash_and_bump uid ~was (hasher.hash ~password) with Error Invalid_password -> too_late | other -> other
+    in
     let* user = find_required_user t uid in
     ensure_password_identity t user;
     (* a reset is a security action: terminate every pre-existing session *)
@@ -902,7 +922,7 @@ let consume_enrollment challenges token =
   | Error e -> Error (Login_rejected (Challenge.string_of_error e))
   | Ok record -> (
     match (record.Challenge.metadata.user_id, List.assoc_opt "kind" record.Challenge.metadata.data) with
-    | Some uid, Some (Bson.String "enrollment") -> Ok uid
+    | Some uid, Some (Bson.String "enrollment") -> Ok (uid, record)
     | _ -> Error (Login_rejected "Enrollment token did not bind a user"))
 
 (* ---- delivering the account emails — Meteor's Accounts.sendVerificationEmail / sendResetPasswordEmail /
@@ -1009,9 +1029,14 @@ let enroll_account_user t token ~password =
     let ( let* ) = Result.bind in
     let challenges = challenge_service t () in
     let* () = validate_password_for t challenges token password in
-    let* uid = consume_enrollment challenges token in
-    let* _ = find_required_user t uid in
-    let* _ = t.store.users.set_password_hash_and_bump uid (hasher.hash ~password) in
+    let* uid, record = consume_enrollment challenges token in
+    let* () = Result.bind (find_required_user t uid) (still_reaches record) in
+    (* for the first password, and for no other: such a link is good for a month *)
+    let* _ =
+      match t.store.users.set_password_hash_and_bump uid ~was:None (hasher.hash ~password) with
+      | Error Invalid_password -> Error (Login_rejected "User already has a password")
+      | other -> other
+    in
     let* user = find_required_user t uid in
     ensure_password_identity t user;
     (* enrollment sets the first password: terminate any pre-existing session *)

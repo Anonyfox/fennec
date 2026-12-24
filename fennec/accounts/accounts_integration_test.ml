@@ -224,9 +224,9 @@ let%test "set_password uses the store's atomic hash-and-bump operation" =
     {
       backing_users with
       set_password_hash_and_bump =
-        (fun id hash ->
+        (fun id ?was hash ->
           atomic_called := true;
-          backing_users.set_password_hash_and_bump id hash);
+          backing_users.set_password_hash_and_bump id ?was hash);
     }
   in
   let store =
@@ -1492,7 +1492,7 @@ let%test_unit "what ends the sessions of an account also ends one that is just c
   let memory = memory_store () and database = Store.minimongo () and here, there, _ = test_two_servers () in
   List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
 
-let%test_unit "at whatever moment another server steps in: what may happen once happens once [budget 1500ms: some hundred turns]" =
+let%test_unit "at whatever moment another server steps in: what may happen once happens once [budget 3000ms: some hundred turns]" =
   let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
   let here, there, between = test_two_servers () in
   let a = make ~secret:"accounts-test-secret" ~store:here ~password_hasher:test_hasher () in
@@ -1522,6 +1522,42 @@ let%test_unit "at whatever moment another server steps in: what may happen once 
       let issued = Option.get (ok "issue" (issue_password_reset b (List.hd u.emails).address)) in
       let reset t password () = reset_password t issued.token ~password in
       (reset a "mine", reset b "others", one_of_them));
+  (* a password is only set in the place of the one that it was decided by: whoever comes second has to begin anew *)
+  let opens (u : user) password = Result.is_ok (login_with_password b (By_id u.id) ~password) in
+  let link_for (u : user) = (Option.get (ok "issue" (issue_password_reset b (List.hd u.emails).address))).token in
+  at_every_moment "a stranger who changes the password while its owner sets another by a link" (fun () ->
+      let u = account () in
+      let token = link_for u in
+      ( (fun () -> change_password a u.id ~old_password:"old" ~new_password:"stranger"),
+        (fun () -> reset_password b token ~password:"owner"),
+        fun changed taken_back ->
+          one_of_them changed taken_back
+          && (taken_back || Result.is_ok (reset_password b (link_for u) ~password:"owner"))
+          && opens u "owner" && not (opens u "stranger") ));
+  at_every_moment "a password that is set by a link while it is changed" (fun () ->
+      let u = account () in
+      let token = link_for u in
+      ( (fun () -> reset_password a token ~password:"mine"),
+        (fun () -> change_password b u.id ~old_password:"old" ~new_password:"others"),
+        fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others") ));
+  at_every_moment "two links for a new password" (fun () ->
+      let u = account () in
+      let first = link_for u and second = link_for u in
+      ( (fun () -> reset_password a first ~password:"mine"),
+        (fun () -> reset_password b second ~password:"others"),
+        fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others") ));
+  at_every_moment "a password that is changed twice" (fun () ->
+      let u = account () in
+      let change t new_password () = change_password t u.id ~old_password:"old" ~new_password in
+      (change a "mine", change b "others", fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others")));
+  at_every_moment "a first password that is set by two links" (fun () ->
+      let name = fresh "bob" in
+      let u = ok "create" (create_user b ~username:name ~email:(name ^ "@example.com") ()) in
+      let link () = (ok "issue" (issue_enrollment b u.id)).token in
+      let first = link () and second = link () in
+      ( (fun () -> enroll_account a first ~password:"mine"),
+        (fun () -> enroll_account b second ~password:"others"),
+        fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others") ));
   at_every_moment "guesses at a code" (fun () ->
       let service store = Challenge.make ~secret:"accounts-test-secret" ~store () in
       let issued = Result.get_ok (Challenge.create (service there.challenges) ~purpose:Challenge.Email_login ~max_attempts:3 ()) in
@@ -2136,6 +2172,57 @@ let%test_unit "a connection that stays open is asked of the store: whose session
   Hunt_unit.check "a request believes the cookie" (user_id (paw a () (by renewed)) = Some u.id);
   let away = make ~secret:"accounts-test-secret" ~store:(Store.unavailable ()) ~password_hasher:test_hasher () in
   Hunt_unit.check "nobody is sent away because the store cannot be asked" (session_lives away ~user_id:u.id ~session_id)
+
+let%test_unit "in every store a password is only set in the place of the one that it was decided by" =
+  let on (store_name, (store : store)) =
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let account ?password name = (Result.get_ok (create_user a ~username:name ?password ())).id in
+    let ada = account "ada" ~password:"pw" and bob = account "bob" in
+    let hash id = Result.get_ok (store.users.password_hash id) in
+    let adas = hash ada in
+    let sets what id was expected =
+      let before = hash id in
+      let got = store.users.set_password_hash_and_bump id ~was "new" in
+      Hunt_unit.check (store_name ^ ": " ^ what) (got = expected && hash id = if Result.is_ok expected then Some "new" else before)
+    in
+    sets "another one" ada (Some "other") (Error Invalid_password);
+    sets "none, where there is one" ada None (Error Invalid_password);
+    sets "one, where there is none" bob adas (Error Invalid_password);
+    sets "that one" ada adas (Ok 1);
+    sets "none" bob None (Ok 1);
+    Hunt_unit.check (store_name ^ ": nobody") (store.users.set_password_hash_and_bump "nobody" ~was:None "new" = Error User_not_found)
+  in
+  List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
+
+let%test_unit "a link for a new password is good for the one that was there when it was sent" =
+  let a = test_accounts () in
+  let u = Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"first" ()) in
+  let link () = (Option.get (Result.get_ok (issue_password_reset a "ada@example.com"))).token in
+  let sets token password = Result.is_ok (reset_password a token ~password) in
+  let old = link () in
+  ignore (Result.get_ok (change_password a u.id ~old_password:"first" ~new_password:"second"));
+  Hunt_unit.check "not after a change" (not (sets old "stranger"));
+  let one = link () and other = link () in
+  ignore (Result.get_ok (login_with_password a (By_id u.id) ~password:"second"));
+  Hunt_unit.check "after a sign-in" (sets one "third");
+  Hunt_unit.check "not after another link" (not (sets other "stranger"));
+  Hunt_unit.check "it opens" (Result.is_ok (login_with_password a (By_id u.id) ~password:"third"));
+  let bob = Result.get_ok (create_user a ~username:"bob" ~email:"bob@example.com" ()) in
+  let first = Option.get (Result.get_ok (issue_password_reset a "bob@example.com")) in
+  Hunt_unit.check "for whoever has none yet" (sets first.token "bobs own" && Result.is_ok (login_with_password a (By_id bob.id) ~password:"bobs own"))
+
+let%test_unit "a link for a password is worth nothing in a mailbox that is not on the account any more" =
+  let a = test_accounts () in
+  let ada = Result.get_ok (create_user a ~username:"ada" ~email:"ada@old.example" ~password:"pw" ()) in
+  let bob = Result.get_ok (create_user a ~username:"bob" ~email:"bob@old.example" ()) in
+  let reset = Option.get (Result.get_ok (issue_password_reset a "ada@old.example")) in
+  let enrollment = Result.get_ok (issue_enrollment a bob.id) in
+  let moves (u : user) name = ignore (Result.get_ok (replace_email a u.id ~old_email:(name ^ "@old.example") ~new_email:(name ^ "@new.example"))) in
+  moves ada "ada";
+  moves bob "bob";
+  Hunt_unit.check "the one for a new password" (Result.is_error (reset_password a reset.token ~password:"another"));
+  Hunt_unit.check "the one for the first" (Result.is_error (enroll_account a enrollment.token ~password:"another"));
+  Hunt_unit.check "the old password is still there" (Result.is_ok (login_with_password a (By_id ada.id) ~password:"pw"))
 
 let%fixture scim_ask_ app ?body meth path =
   (Paw.run app (H.make_request ~meth ~path:("/scim/" ^ path) ~headers:scim_headers_ ?body ())).H.status
