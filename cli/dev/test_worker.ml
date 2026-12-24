@@ -175,8 +175,7 @@ let drop_conn t = match t.conn with Some fd -> (try Unix.close fd with _ -> ());
 
 (* ── spawn + handshake ───────────────────────────────────────────────────────────────────────────
    [Stublibs.ensure ()] must have run already (the worker dlopens the project's C stubs via
-   CAML_LD_LIBRARY_PATH, which spawned children inherit). The worker is bytecode, so it is run through
-   ocamlrun implicitly by its shebang/header — Unix.create_process on the .bc works directly. *)
+   CAML_LD_LIBRARY_PATH, which spawned children inherit). *)
 let spawn ?worker_exe ~root () =
   (* writing to the worker's socket after it dies (e.g. a SHUTDOWN/PING racing its exit) would deliver
      SIGPIPE and kill US; ignore it so those writes fail as catchable EPIPE → fallback instead. *)
@@ -195,7 +194,8 @@ let spawn ?worker_exe ~root () =
        let devnull_in = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
        let debug = match Sys.getenv_opt "FENNEC_DEV_DEBUG" with Some ("1" | "on" | "true" | "yes") -> true | _ -> false in
        let log = if debug then Unix.stderr else Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
-       let pid = Unix.create_process exe [| exe; socket_path |] devnull_in log log in
+       let prog, argv = Artifact.command_of exe in
+       let pid = Unix.create_process prog (Array.append argv [| socket_path |]) devnull_in log log in
        (try Unix.close devnull_in with _ -> ());
        (if not debug then try Unix.close log with _ -> ());
        pid

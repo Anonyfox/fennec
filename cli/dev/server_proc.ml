@@ -71,36 +71,6 @@ let%test "an http line is NOT mistaken for chatter" =
   in
   match classify_line (Paw.Dev_proto.http_line a) with Http _ -> true | _ -> false
 
-(* A bytecode server is launched as [ocamlrun server.bc], never exec'd as a #! script. Every rebuild
-   writes a NEW file, and macOS assesses a freshly written executable the first time it is exec'd —
-   measured 0.28 s vs 0.10 s to a bound server, paid on EVERY restart. The interpreter never changes,
-   so it was assessed once. A native executable has no interpreter to go through: it is exec'd as is.
-   Only the first two bytes are read unless they are "#!", so a native image is never scanned. *)
-let command_of exe =
-  let direct = (exe, [| exe |]) in
-  match
-    In_channel.with_open_bin exe (fun ic ->
-        if In_channel.really_input_string ic 2 = Some "#!" then In_channel.input_line ic else None)
-  with
-  | Some line -> (
-    match List.filter (( <> ) "") (String.split_on_char ' ' (String.trim line)) with
-    | interp :: args when Sys.file_exists interp -> (interp, Array.of_list ((interp :: args) @ [ exe ]))
-    | _ -> direct)
-  | None -> direct
-  | exception Sys_error _ -> direct
-
-let%test "a #! bytecode image runs through its interpreter; anything else is exec'd as is" =
-  let script = Filename.temp_file "fennec-srv" ".bc" and plain = Filename.temp_file "fennec-srv" ".exe" in
-  Out_channel.with_open_bin script (fun oc -> output_string oc "#!/bin/sh\nexit 0\n");
-  Out_channel.with_open_bin plain (fun oc -> output_string oc "\xcf\xfa\xed\xfe not a script");
-  let ok =
-    command_of script = ("/bin/sh", [| "/bin/sh"; script |])
-    && command_of plain = (plain, [| plain |])
-    && command_of "/nonexistent/server.bc" = ("/nonexistent/server.bc", [| "/nonexistent/server.bc" |])
-  in
-  Sys.remove script; Sys.remove plain;
-  ok
-
 let start ~exe ~env =
   try
     (* now (post-build) the project's C-stub dll dirs exist — put them on CAML_LD_LIBRARY_PATH so a
@@ -129,7 +99,7 @@ let start ~exe ~env =
         env;
       Hashtbl.fold (fun key value acc -> (key ^ "=" ^ value) :: acc) table [] |> Array.of_list
     in
-    let prog, argv = command_of exe in
+    let prog, argv = Artifact.command_of exe in
     let pid = Unix.create_process_env prog argv merged_env Unix.stdin wr wr in
     Unix.close wr;
     Some { pid; fd = rd; carry = Buffer.create 256; eof = false; said = [] }

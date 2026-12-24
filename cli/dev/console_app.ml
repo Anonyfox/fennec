@@ -30,7 +30,8 @@ let start ~program ~socket =
         (D.env_dev_parent, string_of_int (Unix.getpid ())) (* it ends when we are gone *);
         (D.env_mode, "development") ]
   in
-  let pid = Unix.create_process_env program [| program |] env nothing out out in
+  let interpreter, argv = Artifact.command_of program in
+  let pid = Unix.create_process_env interpreter argv env nothing out out in
   List.iter Unix.close [ out; nothing ];
   let t = { pid; socket; log } in
   Ending.add (fun () -> stop t);
@@ -46,3 +47,10 @@ let start ~program ~socket =
     stop t;
     Error (String.trim said)
   end
+
+let%test "bytecode need be no program of its own: it is started through its interpreter [budget 500ms: starts a shell]" =
+  let program = Filename.temp_file "fennec-console" ".bc" in
+  Out_channel.with_open_bin program (fun file -> Out_channel.output_string file "#!/bin/sh\necho the app says why\n");
+  let ended = start ~program ~socket:(program ^ ".sock") in
+  Sys.remove program;
+  ended = Error "the app says why"

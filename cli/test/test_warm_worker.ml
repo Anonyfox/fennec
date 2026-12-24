@@ -80,7 +80,12 @@ let () =
   (* resolve the worker binary deterministically *)
   (* the checks below count per-test lines, which the runner lists only in verbose mode *)
   Unix.putenv "HUNT_VERBOSE" "1";
-  Unix.putenv "FENNEC_TEST_WORKER" (bp "cli/dev/worker/fennec_test_worker.bc");
+  (* a copy that may not be started by itself: only through its interpreter, which is what keeps macOS from looking at it *)
+  let worker_file = Filename.temp_file "fennec-worker" ".bc" in
+  at_exit (fun () -> Sys.remove worker_file);
+  In_channel.with_open_bin (bp "cli/dev/worker/fennec_test_worker.bc") (fun built ->
+      Out_channel.with_open_bin worker_file (fun copy -> Out_channel.output_string copy (In_channel.input_all built)));
+  Unix.putenv "FENNEC_TEST_WORKER" worker_file;
 
   let fresh_worker () =
     let started = Unix.gettimeofday () in
@@ -89,11 +94,7 @@ let () =
   in
   let worker, fresh_ms = fresh_worker () in
   (match worker with
-   | None ->
-     (* If the worker can't even spawn, the warm path is unprovable here — but that is itself the
-        fallback contract, so fail loudly only if the binary IS present. *)
-     check "worker spawns" (not (Sys.file_exists (bp "cli/dev/worker/fennec_test_worker.bc")));
-     Printf.printf "worker binary missing — nothing to drive\n%!"
+   | None -> check (Printf.sprintf "the worker answers (nothing after %.1f s)" (fresh_ms /. 1000.)) false
    | Some w ->
      check "worker spawns + handshakes" true;
 
