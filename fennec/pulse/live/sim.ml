@@ -30,15 +30,14 @@ let _doc_id where kvs =
   | _ -> failwith (where ^ ": the value has no _id (read it from a query before saving/deleting)")
 
 (* TYPED optimistic save: predict a full-document update by [_id] against the cache (the client mirror of
-   the server's $set-by-_id upsert). Validates with the same battery. A doc the cache doesn't hold is
+   the server's upsert by _id, with the same modifier). Validates with the same battery. A doc the cache doesn't hold is
    predicted as an insert under that id — as the server's save inserts one it doesn't store. *)
 let save_t (w : Method.sim_writes) (def : 'a Def.t) (v : 'a) : unit =
   match Sift.encode_checked (Def.codec def) v with
-  | Ok (Bson.Document kvs) ->
+  | Ok (Bson.Document kvs as encoded) ->
       let id = _doc_id "Sim.save_t" kvs in
-      let fields = List.filter (fun (k, _) -> k <> "_id") kvs in
       let sel = Bson.Document [ ("_id", Bson.String id) ] in
-      let modifier = Bson.Document [ ("$set", Bson.Document fields) ] in
+      let modifier = Update.to_bson (Update.whole (Def.codec def) encoded) in
       if w.Method.update (Def.name def) sel modifier = 0 then ignore (w.Method.insert (Def.name def) (Bson.Document kvs))
   | Ok _ -> invalid_arg "Sim.save_t: codec must encode a document"
   | Error es -> failwith ("invalid document: " ^ Sift.errors_to_string es)

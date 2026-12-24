@@ -152,20 +152,13 @@ let create (def : 'a Def.t) (v : 'a) : 'a =
     save) and return it — inserted under that id when it isn't stored yet (an upsert: a save is never
     silently dropped). Validates; raises {!T.Invalid} on a bad value (rolling back the transaction). *)
 let save (def : 'a Def.t) (v : 'a) : 'a =
-  (match Sift.encode_checked (Def.codec def) v with
+  match Sift.encode_checked (Def.codec def) v with
   | Error es -> raise (T.Invalid es)
   | Ok bson ->
       let id = match Bson.get bson "_id" with Some i -> i | None -> invalid_arg (Def.name def ^ ": no _id") in
-      let fields =
-        match bson with
-        | Bson.Document kvs -> Bson.Document (List.filter (fun (k, _) -> k <> "_id") kvs)
-        | x -> x
-      in
-      ignore
-        (upsert def ~multi:false
-           ~where:[ Filter.raw (Bson.doc [ ("_id", id) ]) ]
-           (Update.raw (Bson.doc [ ("$set", fields) ]))));
-  v
+      let stored = T.collection (collection def) in
+      ignore (R.Collection.update stored ~upsert:true (Bson.doc [ ("_id", id) ]) (Update.to_bson (Update.whole (Def.codec def) bson)));
+      v
 
 (** [delete def v] — remove the aggregate by its [_id]. *)
 let delete (def : 'a Def.t) (v : 'a) : unit = ignore (remove def ~where:(_by_id (_string_id def v)))

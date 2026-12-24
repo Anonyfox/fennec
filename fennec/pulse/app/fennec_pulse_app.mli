@@ -193,7 +193,8 @@ val find : 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?lim
 val create : 'a Def.t -> 'a -> 'a
 
 (** [save def v] — persist a full aggregate by its [_id] (the transition mechanism: read, change, save)
-    and return it. A value whose id isn't stored yet is inserted under that id (an upsert — a per-user
+    and return it. What it has no more, a field gone to [None] or a list to [[]], the stored document loses; a
+    field that the model does not have stays. A value whose id isn't stored yet is inserted under that id (an upsert — a per-user
     settings row keyed by the user's id is just [save]d), so a save is never silently dropped. Validates;
     raises {!T.Invalid} on a bad value (rolling back the transaction). *)
 val save : 'a Def.t -> 'a -> 'a

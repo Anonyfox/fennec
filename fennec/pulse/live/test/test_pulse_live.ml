@@ -404,6 +404,18 @@ let%test "Sim.save_t: a doc the cache holds is updated; one it doesn't is predic
   && (match by "k9" with Some x -> x.label = "Kept" | None -> false)
   && List.length (Live.read_now lv item_def ()) = 2
 
+type den = { id : string; foxes : string list; note : string option }
+
+let%test "Sim.save_t: what the value has no more is gone at once, as it will be on the server" =
+  let codec =
+    Sift.(seal (record (fun id foxes note -> { id; foxes; note })
+      |> field doc_id (fun d -> d.id) |> field (opt_list "foxes" string) (fun d -> d.foxes) |> field (opt "note" string) (fun d -> d.note)))
+  in
+  let dens = Def.v "dens_t" codec and lv = Live.create () in
+  MS.added (Live.store lv) ~sub:"a" ~collection:"dens_t" ~id:"1" ~fields:[ ("foxes", B.array [ B.str "kit" ]); ("note", B.str "warm") ];
+  Fennec_pulse_live.Sim.(save_t (writes (Live.store lv) ~sim:"sim:d" ~seed:"sd")) dens { id = "1"; foxes = []; note = None };
+  Live.read_now lv dens () = [ { id = "1"; foxes = []; note = None } ]
+
 (* an optimistic slot READS what the server body reads, and must see its OWN predicted writes — "find
    the room, bump it" — or it predicts from a stale world (pre-fix, any read in a slot was refused) *)
 let%test "read_now: a one-shot typed read of the cache, the sim's own writes included" =
