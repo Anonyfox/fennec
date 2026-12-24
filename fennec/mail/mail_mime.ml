@@ -84,15 +84,18 @@ let body_core text html =
 let serialize ~from ~to_ ~cc ?reply_to ~subject ?text ?html ?(headers = []) ?(attachments = []) () =
   let core = body_core text html in
   let body_entity = match attachments with [] -> core | atts -> multipart "mixed" (core :: List.map attach_entity atts) in
-  let top =
+  let ours =
     [ ("Date", date_header (Unix.gettimeofday ())); ("From", A.to_header from); ("To", A.header_list to_) ]
     @ (match cc with [] -> [] | _ -> [ ("Cc", A.header_list cc) ])
     @ (match reply_to with Some r -> [ ("Reply-To", A.to_header r) ] | None -> [])
-    @ [ ("Subject", Mail_words.text subject); ("Message-ID", message_id (domain_of from)); ("MIME-Version", "1.0") ]
-    @ List.map (fun (name, value) -> (String.map (fun c -> if c <= ' ' || c > '~' || c = ':' then '-' else c) name, Mail_words.text value)) headers
+    @ [ ("Subject", Mail_words.text subject); ("Message-ID", message_id (domain_of from)) ]
   in
+  let theirs = List.map (fun (name, value) -> (String.map (fun c -> if c <= ' ' || c > '~' || c = ':' then '-' else c) name, Mail_words.text value)) headers in
+  (* each may be there once: a mail with two Message-IDs is refused by some *)
+  let without others = List.filter (fun (name, _) -> not (List.exists (fun (other, _) -> String.lowercase_ascii name = String.lowercase_ascii other) others)) in
   (* the body entity's own Content-Type / Transfer-Encoding live at the top level of the message *)
-  render { headers = top @ body_entity.headers; body = body_entity.body }
+  let about_the_body = ("MIME-Version", "1.0") :: body_entity.headers in
+  render { headers = without theirs ours @ without about_the_body theirs @ about_the_body; body = body_entity.body }
 
 (* ---- inline tests ---- *)
 
@@ -136,6 +139,14 @@ let%test "required headers are present; a non-ASCII subject is RFC-2047 encoded;
   && contains m "Message-ID: <"
   && contains m ("Subject: =?UTF-8?B?" ^ Base64.encode_string "Café" ^ "?=")
   && not (contains (serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"s" ~text:"x" ()) "Cc:")
+
+let%test_unit "a header of the program's own takes the place of ours" =
+  let mail = serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"Hi" ~text:"x" ~headers:[ ("Message-Id", "<7@x>"); ("In-Reply-To", "<6@x>"); ("content-type", "text/x") ] () in
+  let is_there once line = Hunt_unit.check line (List.length (List.filter (( = ) (line ^ "\r")) (String.split_on_char '\n' mail)) = once) in
+  is_there 1 "Message-Id: <7@x>";
+  is_there 1 "In-Reply-To: <6@x>";
+  is_there 1 "Content-Type: text/plain; charset=UTF-8";
+  Hunt_unit.check "nothing else" (not (contains mail "Message-ID:" || contains mail "content-type:"))
 
 (* the names of all headers, those of the parts too: nothing else in a mail has a line with a colon in it *)
 let%fixture names_ mail =

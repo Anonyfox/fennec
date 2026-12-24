@@ -3,7 +3,8 @@
     Bodies are base64-encoded UTF-8 — always correct, no charset guessing. The structure is the minimal
     correct one for the content: a single [text/plain] or [text/html] part; a [multipart/alternative] when
     both text and html are present; the whole wrapped in [multipart/mixed] when there are attachments.
-    [Date] and [Message-ID] are generated. Bcc recipients are deliberately NOT written to any header — they
+    [Date] and [Message-ID] are generated, unless [headers] has them: what stands there takes the place of ours, but for those that say
+    how the body is written. Bcc recipients are deliberately NOT written to any header — they
     travel only in the SMTP envelope. *)
 
 (** A file attached to a message. *)
