@@ -309,23 +309,18 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
 
     let name c = c.name
 
+    (* ids draw from the ambient seeded stream when a method call carries a randomSeed (latency
+       compensation — the client stub mints the same ids), else from the normal RNG *)
+    let new_id c =
+      match (c.id_generation, !_seeded_rng c.name) with
+      | STRING, rng -> Bson.String (Query.Id.random_id ?rng ())
+      | MONGO, Some rng -> Bson.Object_id (String.init 24 (fun _ -> "0123456789abcdef".[rng 16]))
+      | MONGO, None -> Bson.Object_id (Query.Id.object_id ())
+
     let mint_id c (d : doc) : string * doc =
       let kvs = Bson.fields d in
-      if List.mem_assoc "_id" kvs then (Query.Diff.doc_id d, d)
-      else
-        (* ids draw from the ambient seeded stream when a method call carries a randomSeed (latency
-           compensation — the client stub mints the same ids), else from the normal RNG *)
-        match c.id_generation with
-        | STRING ->
-            let id = Query.Id.random_id ?rng:(!_seeded_rng c.name) () in
-            (id, Bson.Document (("_id", Bson.String id) :: kvs))
-        | MONGO ->
-            let id =
-              match !_seeded_rng c.name with
-              | Some rng -> String.init 24 (fun _ -> "0123456789abcdef".[rng 16])
-              | None -> Query.Id.object_id ()
-            in
-            (id, Bson.Document (("_id", Bson.Object_id id) :: kvs))
+      let d = if List.mem_assoc "_id" kvs then d else Bson.Document (("_id", new_id c) :: kvs) in
+      (Query.Diff.doc_id d, d)
 
     (* index ops delegate to the backend — the typed layer's boot reconcile drives these *)
     let ensure_index c ~name ~keys ~unique ~sparse = B.ensure_index c.backend ~name ~keys ~unique ~sparse
@@ -368,8 +363,30 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
     let aggregate c pipeline = B.aggregate c.backend pipeline
     let distinct c ~key ?(selector = Bson.Document []) () = B.distinct c.backend key selector
 
+    (* A document that an update inserts gets an ObjectId from the database, also where the ids are texts, and whoever looks
+       for that text does not find it. So it gets its id here, as every other one, unless the selector or the change has one. *)
+    let with_new_id c sel m =
+      let rec is_in_selector = function
+        | Bson.Document clauses ->
+            List.exists
+              (function
+                | "_id", Bson.Document ((op, _) :: _) when Bson.is_operator_key op -> op = "$eq"
+                | "_id", _ -> true
+                | "$and", Bson.Array parts -> List.exists is_in_selector parts
+                | _ -> false)
+              clauses
+        | _ -> false
+      in
+      match m with
+      | Bson.Document operators
+        when List.exists (fun (name, _) -> Bson.is_operator_key name) operators
+             && not (is_in_selector sel || List.exists (fun (_, fields) -> Bson.get fields "_id" <> None) operators) ->
+          let on_insert = Option.fold ~none:[] ~some:Bson.fields (List.assoc_opt "$setOnInsert" operators) in
+          Bson.Document (List.remove_assoc "$setOnInsert" operators @ [ ("$setOnInsert", Bson.Document (("_id", new_id c) :: on_insert)) ])
+      | _ -> m
+
     let update c ?(multi = false) ?(upsert = false) sel m =
-      B.update c.backend ~multi ~upsert sel m
+      B.update c.backend ~multi ~upsert sel (if upsert then with_new_id c sel m else m)
 
     type upsert_result = { number_affected : int; inserted_id : string option }
 
@@ -377,10 +394,13 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
       (* Detect whether the upsert inserted by snapshotting before/after. We can't trust the
          backend's modified-count: a real-Mongo upsert that INSERTS reports nModified=0 (the new
          doc is "upserted", not "modified"), whereas Meteor's numberAffected counts it as 1. *)
-      let ids docs = List.map Query.Diff.doc_id docs in
-      let before_ids = ids (B.find c.backend (Burrow_core.Backend.query ~selector:sel ())) in
-      let n = B.update c.backend ~multi ~upsert:true sel m in
-      let after_ids = ids (B.find c.backend (Burrow_core.Backend.query ~selector:sel ())) in
+      let ids () =
+        List.map Query.Diff.doc_id
+          (B.find c.backend (Burrow_core.Backend.query ~selector:sel ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) ()))
+      in
+      let before_ids = ids () in
+      let n = update c ~multi ~upsert:true sel m in
+      let after_ids = ids () in
       let inserted = List.length after_ids > List.length before_ids in
       (* the inserted id is the one now present that was not before — not merely [after]'s head,
          which would be wrong when the selector also matched pre-existing documents *)

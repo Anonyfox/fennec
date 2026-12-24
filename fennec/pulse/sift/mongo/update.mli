@@ -36,6 +36,12 @@ val rename : 'a Sift.field -> to_:'a Sift.field -> t
     is, on the server and in its simulation. *)
 val whole : 'a Sift.t -> Bson.t -> t
 
+(** Several changes in one. They can be of any number, for example what somebody has changed in a form: with none,
+    nothing happens to the documents. *)
 val all : t list -> t
+
+(** For an operator that has no function here, as [{$bit: {flags: {or: 4}}}]. Raises [Invalid_argument] for a whole
+    document, which is a [save], and for a pipeline. *)
 val raw : Bson.t -> t
+
 val to_bson : t -> Bson.t

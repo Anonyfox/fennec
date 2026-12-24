@@ -49,6 +49,25 @@ let%test "projection keeps a field, drops the rest" =
 let%test "upsert reports number_affected and inserted_id" =
   let r = C.upsert (coll "up") (doc [ ("room", i 5) ]) (doc [ ("$set", doc [ ("hit", B.Bool true) ]) ]) in
   r.C.number_affected = 1 && r.C.inserted_id <> None
+let%test "what an upsert inserts has an id as any other document, by which it is found" =
+  let is_found ?id_generation in_db =
+    let t = coll ?id_generation "up_id" in
+    let room n = doc [ ("room", i n) ] and hit n = doc [ ("$set", doc [ ("hit", i n) ]); ("$setOnInsert", doc [ ("new", B.Bool true) ]) ] in
+    let first = C.upsert t (room 5) (hit 1) in
+    let again = C.upsert t (room 5) (hit 2) in
+    let id = Option.get first.C.inserted_id in
+    again.C.number_affected = 1 && again.C.inserted_id = None
+    && Option.map (fun d -> List.sort compare (B.fields d)) (C.find_one t ~selector:(doc [ ("_id", in_db id) ]) ())
+       = Some [ ("_id", in_db id); ("hit", i 2); ("new", B.Bool true); ("room", i 5) ]
+  in
+  is_found (fun id -> B.String id) && is_found ~id_generation:R.MONGO (fun id -> B.Object_id id)
+let%test "an upsert whose selector names the id, or whose change does, takes that one" =
+  let t = coll "up_named" in
+  let made sel m = (C.upsert t sel m).C.inserted_id in
+  let seen = doc [ ("$set", doc [ ("seen", B.Bool true) ]) ] in
+  made (doc [ ("_id", B.str "a") ]) seen = Some "a"
+  && made (doc [ ("n", i 2) ]) (doc [ ("$setOnInsert", doc [ ("_id", B.str "b") ]) ]) = Some "b"
+  && C.count t () = 2
 let%test "STRING idGeneration mints a 17-char _id" =
   String.length (C.insert (coll "sc") (doc [ ("a", i 1) ])) = 17
 let%test "MONGO idGeneration mints a 24-hex _id" =
@@ -523,6 +542,26 @@ let%test "extended typed surface: Filter matchers, M modifiers, Sort, upsert, di
   (* distinct: typed values of a field *)
   let titles = List.sort compare (T.distinct h f_title ()) in
   q_nin && q_re && q_all && q_size && sorted && popped && inserted && titles = [ "Apple"; "Banana"; "Cherry" ]
+
+(* it would be taken for the whole new document otherwise, and what a form has not changed would be lost *)
+let%test "a change with nothing in it leaves the documents as they are" =
+  let h = T.attach task_def (Minimongo.create ()) in
+  List.iter (fun title -> ignore (T.insert h { id = ""; title; done_ = false; tags = [ "fruit" ] })) [ "Apple"; "Banana" ];
+  let before = T.find h () in
+  T.update h ~where:[] (Update.all []) = 2
+  && fst (T.upsert h ~where:[ Filter.eq f_title "Apple" ] (Update.all [])) = 1
+  && T.find h () = before
+
+(* a filter that is not understood would be every document, and a change the whole new one *)
+let%test "raw hands down what it gets, and what is no filter, no order or no change is refused" =
+  let is_refused raw b = match raw b with exception Invalid_argument _ -> true | _ -> false in
+  let by_meaning = doc [ ("title", doc [ ("$meta", B.str "textScore") ]) ] in
+  is_refused Filter.raw (B.str "Apple") && is_refused Sort.raw (B.str "title")
+  && is_refused Update.raw (doc [ ("title", B.str "Cherry") ]) && is_refused Update.raw (B.Array [])
+  && Sort.to_bson (Sort.raw by_meaning) = by_meaning
+  && (let h = T.attach task_def (Minimongo.create ()) in
+      ignore (T.insert h { id = ""; title = "Apple"; done_ = false; tags = [] });
+      T.count h ~where:[ Filter.any [] ] () = 0 && T.count h ~where:[ Filter.any [ Filter.eq f_title "Apple" ] ] () = 1)
 
 (* ── indexes: declarative, reconciled at attach, unique enforced in-memory (Meteor-beating) ── *)
 type usr = { id : string; email : string; team : string }
