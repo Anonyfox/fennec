@@ -149,12 +149,16 @@ let req_header (c : t) (k : string) : string option = Headers.get c.req.H.header
 (* all values for a (possibly repeated) request header, in order *)
 let req_headers (c : t) (k : string) : string list = Headers.get_all c.req.H.headers k
 
+(* What somebody has written is a text, or it becomes one: a database refuses other bytes, and a browser that gets them over a
+   websocket hangs up. *)
+let texts pairs = List.map (fun (name, value) -> (H.utf_8 name, H.utf_8 value)) pairs
+
 (* query params, percent-decoded, parsed + cached on first read *)
 let query_params (c : t) : (string * string) list =
   match c.query_params with
   | Some p -> p
   | None ->
-    let p = H.parse_query c.req.H.query_string in
+    let p = texts (H.parse_query c.req.H.query_string) in
     c.query_params <- Some p;
     p
 
@@ -194,12 +198,17 @@ let ensure_body (c : t) : unit =
                 if p.filename = None then Some (p.name, p.data) else None)
               parts
           in
-          let files = List.filter (fun (p : Multipart.part) -> p.filename <> None) parts in
+          let files =
+            List.filter_map
+              (fun (p : Multipart.part) ->
+                Option.map (fun filename -> { p with name = H.utf_8 p.name; filename = Some (H.utf_8 filename) }) p.filename)
+              parts
+          in
           (fields, files)
         | None -> ([], [])
       else ([], [])
     in
-    c.body_params <- Some params;
+    c.body_params <- Some (texts params);
     c.files <- Some files
   end
 
@@ -546,6 +555,17 @@ let%test "param prefers the query string" =
   let c = make (H.make_request ~meth:H.POST ~path:"/" ~query_string:"a=q"
                   ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body:"a=b" ()) in
   param c "a" = Some "q"
+
+let%test "what comes in is a text, or it becomes one" =
+  let conn content_type body = make (H.make_request ~meth:H.POST ~path:"/" ~query_string:"q=%FF" ~headers:[ ("content-type", content_type) ] ~body ()) in
+  let upload =
+    conn "multipart/form-data; boundary=B"
+      "--B\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\na\xff\r\n--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\xe4.txt\"\r\n\r\n\xff\x00\r\n--B--\r\n"
+  in
+  query upload "q" = Some "\u{FFFD}"
+  && body_param (conn "application/x-www-form-urlencoded" "t=a%FF&u=gr%C3%BCn") "t" = Some "a\u{FFFD}"
+  && body_param upload "t" = Some "a\u{FFFD}"
+  && match file upload "f" with Some f -> f.filename = Some "\u{FFFD}.txt" && f.data = "\xff\x00" | None -> false
 
 (* ──── multipart file upload ──── *)
 

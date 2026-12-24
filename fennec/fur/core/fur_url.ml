@@ -17,6 +17,21 @@ let hex c =
   | 'A' .. 'F' -> Some (Char.code c - 55)
   | _ -> None
 
+(* a query string is a text: for bytes that are no letter stands U+FFFD, as with a browser's own URLSearchParams *)
+let utf_8 s =
+  if String.is_valid_utf_8 s then s
+  else
+    let b = Buffer.create (String.length s + 8) in
+    let rec from i =
+      if i < String.length s then begin
+        let letter = String.get_utf_8_uchar s i in
+        Buffer.add_utf_8_uchar b (Uchar.utf_decode_uchar letter);
+        from (i + Uchar.utf_decode_length letter)
+      end
+    in
+    from 0;
+    Buffer.contents b
+
 let decode s =
   if not (String.contains s '%' || String.contains s '+') then s
   else
@@ -32,7 +47,7 @@ let decode s =
         | c -> Buffer.add_char b c; go (i + 1)
     in
     go 0;
-    Buffer.contents b
+    utf_8 (Buffer.contents b)
 
 let query pairs =
   List.filter_map (fun (k, v) -> if v = "" then None else Some (encode k ^ "=" ^ encode v)) pairs |> String.concat "&"
@@ -50,7 +65,7 @@ let parse q =
 
 let%test "encode keeps only the unreserved characters; decode reads it back, + as a space" =
   encode "a b/c&d=é~" = "a%20b%2Fc%26d%3D%C3%A9~" && decode (encode "a b/c&d=é~") = "a b/c&d=é~"
-  && decode "two+words" = "two words" && decode "plain" = "plain"
+  && decode "two+words" = "two words" && decode "plain" = "plain" && decode "a%FFb" = "a\u{FFFD}b"
 
 let%test "a query leaves out what is unset; with_query adds the ? only when there is one" =
   query [ ("q", "salt flats"); ("region", ""); ("page", "2") ] = "q=salt%20flats&page=2"

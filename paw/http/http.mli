@@ -56,6 +56,9 @@ val percent_decode : string -> string
 (** Decode [%XX] escapes and ['+'] as space (the form-urlencoded convention). Allocation-free when
     there is nothing to decode; malformed escapes pass through literally. *)
 
+val utf_8 : string -> string
+(** The text itself if it is one, and U+FFFD in place of bytes that are no letter: what a browser makes of them. *)
+
 val percent_encode : string -> string
 (** Escape everything but the RFC 3986 unreserved set ([A-Za-z0-9-_.~]). *)
 

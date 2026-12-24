@@ -415,6 +415,13 @@ let%test "encode_json — relaxed (plain) JSON, round-trips, escapes, no extende
   && rt nested_c ("ok", ("Ada", "ada@x.io"))
   && (let j = Sift.encode_json bag_c ("x", 42, 1.0, true, 0L, "abc") in contains j "42" && contains j "\"abc\"" && not (contains j "$number") && not (contains j "$oid"))
 
+let%test "a text is UTF-8: U+FFFD stands for other bytes on the way out, and on the way in they are refused" =
+  let refused s = match Sift.decode_json Sift.string s with Error [ e ] -> e.Sift.code = "json" | _ -> false in
+  Sift.encode_json Sift.string "Gr\xc3\xbc\xc3\x9fe\n" = "\"Grüße\\n\""
+  && Sift.encode_json Sift.string "a\xffb" = "\"a\u{FFFD}b\""
+  && Sift.decode_json Sift.string "\"Gr\xc3\xbc\xc3\x9fe\"" = Ok "Grüße"
+  && refused "\"a\xffb\"" && refused {|"\udc00"|} && refused {|"\ud83e"|}
+
 let%test "decode_json parses relaxed JSON (numbers/escapes/unicode/nesting), validates, rejects junk" =
   (match Sift.decode_json bag_c {|{"s":"a\nb","n":42,"f":3.5,"b":true,"d":1700000000000,"i":"507f1f77bcf86cd799439011"}|} with
    | Ok ("a\nb", 42, 3.5, true, 1700000000000L, "507f1f77bcf86cd799439011") -> true

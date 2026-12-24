@@ -121,6 +121,25 @@ let percent_decode (s : string) : string =
     Buffer.contents b
   end
 
+(* WHATWG's decoding, which a browser does wherever it reads a text *)
+let utf_8 (s : string) : string =
+  if String.is_valid_utf_8 s then s
+  else begin
+    let b = Buffer.create (String.length s + 8) in
+    let rec from i =
+      if i < String.length s then begin
+        let letter = String.get_utf_8_uchar s i in
+        Buffer.add_utf_8_uchar b (Uchar.utf_decode_uchar letter);
+        from (i + Uchar.utf_decode_length letter)
+      end
+    in
+    from 0;
+    Buffer.contents b
+  end
+
+let%test "a text stays as it is" = utf_8 "Grüße 🦊" = "Grüße 🦊"
+let%test "U+FFFD stands for bytes that are no letter" = utf_8 "a\xffb\xc3" = "a\u{FFFD}b\u{FFFD}"
+
 let%test "decode %20"         = percent_decode "a%20b" = "a b"
 let%test "decode +"           = percent_decode "a+b" = "a b"
 let%test "decode utf-8"       = percent_decode "%C3%A9" = "\xc3\xa9"

@@ -2,7 +2,7 @@
    protocol layer (EJSON codec, message codec) is shared between native and JavaScript with no
    Yojson/Js.Json target split. UTF-8 is passed through verbatim on output (only the quote,
    backslash and control chars are escaped); backslash-u escapes on input are decoded to UTF-8
-   (including surrogate pairs). Numbers round-trip as integers when integral. Sized for protocol
+   (including surrogate pairs). What is no UTF-8 neither comes in nor goes out. Numbers round-trip as integers when integral. Sized for protocol
    frames. *)
 
 type t =
@@ -15,22 +15,36 @@ type t =
 
 (* ---- serialize ----------------------------------------------------------- *)
 
+let escaped = function
+  | '"' -> "\\\""
+  | '\\' -> "\\\\"
+  | '\n' -> "\\n"
+  | '\r' -> "\\r"
+  | '\t' -> "\\t"
+  | '\b' -> "\\b"
+  | '\012' -> "\\f"
+  | c -> Printf.sprintf "\\u%04x" (Char.code c)
+
+(* What needs no escape goes in runs. JSON is UTF-8, and a browser hangs up on a frame that is not: for bytes that are no letter
+   (an app that has cut a text in the middle of one, say) stands U+FFFD, as wherever a browser reads them. *)
 let escape_string (buf : Buffer.t) (s : string) =
+  let rec run start i =
+    if i = String.length s then Buffer.add_substring buf s start (i - start)
+    else
+      match String.unsafe_get s i with
+      | ('"' | '\\' | '\000' .. '\031') as c -> instead start i (escaped c) (i + 1)
+      | '\032' .. '\127' -> run start (i + 1)
+      | _ ->
+          let letter = String.get_utf_8_uchar s i in
+          let next = i + Uchar.utf_decode_length letter in
+          if Uchar.utf_decode_is_valid letter then run start next else instead start i "\xef\xbf\xbd" next
+  and instead start i text next =
+    Buffer.add_substring buf s start (i - start);
+    Buffer.add_string buf text;
+    run next next
+  in
   Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\b' -> Buffer.add_string buf "\\b"
-      | '\012' -> Buffer.add_string buf "\\f"
-      | c when Char.code c < 0x20 ->
-          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
-      | c -> Buffer.add_char buf c (* UTF-8 bytes pass through unescaped *))
-    s;
+  run 0 0;
   Buffer.add_char buf '"'
 
 (* the integral cutoff shared by serialize and (in Ejson) the Int/Float decode boundary *)
@@ -161,6 +175,12 @@ let parse (s : string) : t =
               add_utf8 buf cp;
               loop ()
           | _ -> fail "bad escape")
+      | '\128' .. '\255' ->
+          let letter = String.get_utf_8_uchar s (!pos - 1) in
+          if not (Uchar.utf_decode_is_valid letter) then fail "no UTF-8";
+          Buffer.add_utf_8_uchar buf (Uchar.utf_decode_uchar letter);
+          pos := !pos - 1 + Uchar.utf_decode_length letter;
+          loop ()
       | c -> Buffer.add_char buf c; loop ()
     in
     loop ();

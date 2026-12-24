@@ -1,6 +1,6 @@
 (** A tiny, pure JSON value + parser + serializer — Stdlib only, so it compiles identically to
-    native and JavaScript. UTF-8 passes through verbatim on output; [\u] escapes (including surrogate
-    pairs) decode on input. {!Bson_json} (the extended-JSON bridge to the C driver) is built on it.
+    native and JavaScript. UTF-8 passes through verbatim on output, and U+FFFD stands for bytes that are
+    none; [\u] escapes (including surrogate pairs) decode on input. {!Bson_json} (the extended-JSON bridge to the C driver) is built on it.
 
     {[
       let j = parse {|{"name": "ada", "age": 36}|} in
@@ -22,7 +22,7 @@ val to_string : t -> string
 (** Raised by {!parse} on malformed input. *)
 exception Parse_error of string
 
-(** Parse a JSON string. @raise Parse_error on malformed/trailing input. Non-finite numbers
+(** Parse a JSON string. @raise Parse_error on malformed/trailing input, also on a text that is no UTF-8. Non-finite numbers
     serialize as [null] (JSON has no NaN/Infinity); nesting is bounded; malformed [\u] surrogates
     decode to U+FFFD. *)
 val parse : string -> t

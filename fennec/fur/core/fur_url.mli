@@ -10,7 +10,7 @@
 val encode : string -> string
 
 (** Read [%XX] escapes and ['+'] as a space (the form-urlencoded convention); a malformed escape stays
-    literal. *)
+    literal, and U+FFFD stands for bytes that are no UTF-8. *)
 val decode : string -> string
 
 (** [query pairs] — ["k=v&…"], each side encoded. A pair whose value is [""] is left out: a filter at

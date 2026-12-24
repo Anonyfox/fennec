@@ -67,10 +67,17 @@ let of_string (s : string) : (Bson.t, string) result =
                     let lo = hex4 () in
                     if lo >= 0xDC00 && lo <= 0xDFFF then 0x10000 + ((cp - 0xD800) lsl 10) + (lo - 0xDC00) else error "invalid low surrogate")
                   else error "expected low surrogate"
+                else if cp >= 0xDC00 && cp <= 0xDFFF then error "a low surrogate without a high one"
                 else cp
               in
               utf8 buf cp
           | c -> error (Printf.sprintf "invalid escape \\%c" c));
+          loop ()
+      | '\128' .. '\255' ->
+          let letter = String.get_utf_8_uchar s !pos in
+          if not (Uchar.utf_decode_is_valid letter) then error "no UTF-8";
+          Buffer.add_utf_8_uchar buf (Uchar.utf_decode_uchar letter);
+          pos := !pos + Uchar.utf_decode_length letter;
           loop ()
       | c -> Buffer.add_char buf c; incr pos; loop ()
     in

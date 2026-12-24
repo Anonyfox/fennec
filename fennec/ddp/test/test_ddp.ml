@@ -24,6 +24,18 @@ let%test "EJSON preserves Int64 type and magnitude beyond 2^53" =
   | B.Document [ ("small", B.Int64 7L); ("big", B.Int64 b) ] -> Int64.equal b big
   | _ -> false
 
+(* A browser hangs up on a frame that is no UTF-8, and asks again: one such text in a collection would shut out whoever subscribes. *)
+let%test "what goes out is UTF-8: U+FFFD stands for bytes that are no letter" =
+  let written s = Json.to_string (Json.String s) in
+  written "Gr\xc3\xbc\xc3\x9fe, \"\xf0\x9f\xa6\x8a\"\n" = "\"Grüße, \\\"🦊\\\"\\n\""
+  && written "a\xffb" = "\"a\u{FFFD}b\""
+  && written (String.sub "Grü" 0 3) = "\"Gr\u{FFFD}\""
+  && written "\xff\001" = "\"\u{FFFD}\\u0001\"" && written "" = "\"\""
+
+let%test "what comes in is UTF-8, or no message" =
+  Json.parse_opt "\"Gr\xc3\xbc\xc3\x9fe\"" = Some (Json.String "Grüße")
+  && Json.parse_opt "\"a\xffb\"" = None && Json.parse_opt "\"a\xc3" = None && Json.parse_opt "\"a\xc3\"" = None
+
 (* ── message codec ── *)
 let%test "Message round-trips a sub-tagged added" =
   match Message.decode (Message.encode (Message.Added { collection = "c"; id = "1"; fields = [ ("n", B.int 1) ]; sub = Some "s1" })) with

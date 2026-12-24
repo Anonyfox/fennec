@@ -77,11 +77,13 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t)
     match Ws.read_frame r with frame -> frame | exception (Eio.Cancel.Cancelled _ as e) -> raise e | exception _ -> Ws.Eof
   in
   (* A complete message goes to the app. A compressed one inflates under the message limit (a bomb: 1009, Message Too Big); a
-     corrupt one fails the connection (RFC 7692 §8: 1007) and does not reach the app as raw bytes. *)
-  let rec deliver ~rsv1 payload =
+     corrupt one fails the connection (RFC 7692 §8: 1007) and does not reach the app as raw bytes. Nor does a text that is no
+     UTF-8 (RFC 6455 §8.1): sent on to others, it would end their connections. *)
+  let rec deliver kind ~rsv1 payload =
     match if rsv1 then Deflate.decompress ~limit:Ws.max_message_size payload else payload with
     | exception Deflate.Too_large -> `Close 1009
     | exception Failure _ -> `Close 1007
+    | text when kind = Ws.Text && not (String.is_valid_utf_8 text) -> `Close 1007
     | text -> (
       Atomic.set allowed max_int;
       match ws.on_text text with
@@ -96,16 +98,16 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t)
     | Frame { opcode = Close; _ }, _ -> `Close 1000
     | Frame { opcode = Ping; payload; _ }, _ -> post (frame Pong ~payload); read part
     | Frame { opcode = Pong; _ }, _ -> read part
-    | Frame { opcode = Text | Binary; fin; rsv1; payload }, None ->
-      if fin then deliver ~rsv1 payload
+    | Frame { opcode = (Text | Binary) as kind; fin; rsv1; payload }, None ->
+      if fin then deliver kind ~rsv1 payload
       else begin
         let buf = Buffer.create (2 * String.length payload) in
         Buffer.add_string buf payload;
-        read (Some (rsv1, buf))
+        read (Some (kind, rsv1, buf))
       end
-    | Frame { opcode = Continuation; fin; payload; _ }, Some (rsv1, buf) ->
+    | Frame { opcode = Continuation; fin; payload; _ }, Some (kind, rsv1, buf) ->
       Buffer.add_string buf payload;
-      if Buffer.length buf > Ws.max_message_size then `Close 1009 else if fin then deliver ~rsv1 (Buffer.contents buf) else read part
+      if Buffer.length buf > Ws.max_message_size then `Close 1009 else if fin then deliver kind ~rsv1 (Buffer.contents buf) else read part
     | Frame { opcode = Text | Binary; _ }, Some _ | Frame { opcode = Continuation; _ }, None -> `Close 1002
   in
 
@@ -256,6 +258,18 @@ let%test_unit "what the app's callback raises is told, and closes the websocket 
       Hunt_unit.check "closed" (hear_ (ears_ browser) = closed_ 1011);
       Eio.Promise.await over);
   Hunt_unit.check "told" (!told = [ Failure "no such room" ])
+
+let%test_unit "a text that is no UTF-8 closes the connection (1007) and never reaches the app; binary data does" =
+  let got = ref [] in
+  serving_ (fun ch -> ch.on_text <- (fun text -> got := text :: !got)) (fun ~clock:_ connect ->
+      let browser, over = connect () in
+      say_ browser "Gr\xc3\xbc\xc3\x9fe";
+      say_ browser ~opcode:Binary "\xff\x00";
+      say_ browser "a letter cut in half: \xc3";
+      say_ browser "after";
+      Hunt_unit.check "closed" (hear_ (ears_ browser) = closed_ 1007);
+      Eio.Promise.await over);
+  Hunt_unit.check "what the app got" (!got = [ "\xff\x00"; "Grüße" ])
 
 let%test_unit "pmd: messages go compressed both ways; a corrupt one closes the connection (1007) and never reaches the app" =
   let got = ref [] in

@@ -120,7 +120,8 @@ val req_header : t -> string -> string option
 (** All values of a (repeatable) request header, in order. *)
 val req_headers : t -> string -> string list
 
-(** Query params (parsed + percent-decoded lazily on first read, cached). *)
+(** Query params (parsed + percent-decoded lazily on first read, cached). Always texts: U+FFFD stands for bytes that are no UTF-8,
+    here as in {!body_params} and in the names of {!files}. *)
 val query_params : t -> (string * string) list
 
 (** A single query parameter value by name (case-sensitive). *)
