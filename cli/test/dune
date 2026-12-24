@@ -27,7 +27,7 @@
 (test
  (name test_typed)
  (modules test_typed)
- (libraries fennec_dev fennec_fastlane unix)
+ (libraries fennec_dev fennec_fastlane fennec.data.address unix)
  (action
   (run %{test} %{exe:../fennec.exe})))
 

@@ -33,6 +33,9 @@ let () =
       let command = String.concat " " args in
       check ("not in a project: fennec " ^ command) (refuses args (Printf.sprintf "fennec %s: %s" (List.hd args) no_project)))
     [ [ "dev" ]; [ "test" ]; [ "test"; "http" ]; [ "console" ]; [ "release" ]; [ "clean" ] ];
+  Unix.putenv Fennec_address.variable "burrow://db/data/main";
+  check "a mistake in the address of the database is told first" (refuses [ "dev" ] ("fennec dev: " ^ Option.get (Fennec_address.mistake ())));
+  Unix.putenv Fennec_address.variable "";
   Unix.mkdir "locked" 0o500;
   Sys.chdir "locked";
   if Unix.getuid () <> 0 then

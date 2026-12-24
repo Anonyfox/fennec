@@ -27,6 +27,7 @@ let read = function
     | Ok url -> At url)
 
 let current () = read (env variable)
+let mistake () = match current () with Missing why when is_set () -> Some why | Missing _ | At _ -> None
 
 let%test "a server's address without a database means fennec's" = read (Some "mongodb://h:1/?tls=true") = At (Mongo { uri = "mongodb://h:1/?tls=true"; db = "fennec" })
 let%test "one with a database means that" = match read (Some "mongodb://h/shop") with At (Mongo { db; _ }) -> db = "shop" | _ -> false

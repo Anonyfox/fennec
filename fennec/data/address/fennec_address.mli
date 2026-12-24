@@ -13,3 +13,6 @@ type t = Missing of string  (** and what to do about it *) | At of Burrow_core.U
 
 val current : unit -> t
 val is_set : unit -> bool
+
+val mistake : unit -> string option
+(** What is wrong with the address, if there is one that does not work. *)

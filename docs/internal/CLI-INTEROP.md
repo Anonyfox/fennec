@@ -324,6 +324,10 @@ via the driver, never the `fennec_test_*` databases. It confirms before the dest
 `--force` in CI). Seeding stays in the app's `on_start`, so the next `fennec dev` re-seeds a fresh DB —
 no separate seed command. (`Fennec_dev.Lifecycle` owns this; `Dev_db.dev_embedded_dir` owns the path.)
 
+A database that another version of Burrow wrote is not opened and stays as it is: the server says which folder it is and what
+can be done, and ends. In development it also says that the folder can be removed if nothing in it is needed; the next save
+starts the server on a new one.
+
 ### Dev-cycle speed (measured, `DUNE_CACHE` off, real edits)
 
 The target is **"instant" ≈ 100 ms** of *felt* latency. `dune build` pays a fixed

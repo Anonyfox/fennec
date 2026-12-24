@@ -643,6 +643,12 @@ let dev_cmd =
     let dev_targets (d : Discover.t) =
       match target with Some t -> [ t ] | None -> [ "@" ^ Filename.concat d.Discover.src_dir "dev" ]
     in
+    match Fennec_address.mistake () with
+    | Some why when not dry ->
+      (* no edit mends the environment, so this is told before anything is built *)
+      Printf.eprintf "fennec dev: %s\n" why;
+      1
+    | _ ->
     if dry then (
       match Discover.find () with
       | Ok d ->

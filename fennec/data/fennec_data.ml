@@ -19,9 +19,20 @@ let connect ~sw ?net (url : Url.t) =
   | Burrow b, None -> Burrow_db.connect_to ~sw (Burrow { b with endpoint = None })
   | (Burrow _ | Mongo _), _ -> Burrow_db.connect_to ~sw url
 
+exception Unusable of { why : string; files : string option }
+
+let () = Printexc.register_printer (function Unusable { why; _ } -> Some ("Fennec: " ^ why) | _ -> None)
+
+let try_connect ~sw ?net url =
+  let files = match (url : Url.t) with Burrow { dir; db; _ } -> Some (Filename.concat dir db) | Memory | Mongo _ -> None in
+  try connect ~sw ?net url
+  with Burrow_core.Query.Refused.Refused (_, why) | Invalid_argument why | Failure why -> raise (Unusable { why; files })
+
+(* without an address an app may well run, and only what asks for data says that there is none *)
 let open_ ~sw ?net () =
   Server.install ();
-  database := match Fennec_address.current () with Missing why -> Missing why | At url -> Open (connect ~sw ?net url)
+  Option.iter (fun why -> raise (Unusable { why; files = None })) (Fennec_address.mistake ());
+  database := match Fennec_address.current () with Missing why -> Missing why | At url -> Open (try_connect ~sw ?net url)
 
 let open_on sw = open_ ~sw ()
 let steps = ref []

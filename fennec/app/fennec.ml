@@ -238,6 +238,13 @@ let not_running what =
 let net () = match !ambient_net with Some n -> n | None -> not_running "net"
 let sleep s = match !ambient_sleep with Some f -> f s | None -> not_running "sleep"
 
+(* An app does not start on a database that it cannot open. While it is developed there are often only made-up things in it: then it
+   also says what to remove. *)
+let without_database why files =
+  Printf.eprintf "fennec: %s\n%!" why;
+  if is_dev then Option.iter (Printf.eprintf "If nothing in it is needed, remove %s: the app then begins with a new one.\n%!") files;
+  exit 1
+
 let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* the process CSPRNG, seeded from the OS — before anything (accounts, TLS, an app's own
      [Mirage_crypto_rng.generate]) can ask for randomness; never a userland chore *)
@@ -255,7 +262,7 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   ambient_sleep := Some (Eio.Time.sleep (Eio.Stdenv.clock env));
   (* install the ambient Eio switch (app + accounts collections open by name — no [sw] threading) and,
      for a burrow:// URL with an authority, front the embedded engine over the MongoDB wire protocol *)
-  Fennec_data.boot ~sw ~net ();
+  (try Fennec_data.boot ~sw ~net () with Fennec_data.Unusable { why; files } -> without_database why files);
   (* outbound email transport from MAIL_URL (unset ⇒ dev log), on the server's Eio loop; then bridge Mail
      through the effects outbox, so a send made inside a workflow/reaction is recorded durably and
      delivered exactly-once by the worker (a direct send stays inline) *)

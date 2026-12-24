@@ -10,12 +10,18 @@ val in_memory : unit -> collection
 
 include Burrow_core.Backend.S with type collection := collection
 
+exception Unusable of { why : string; files : string option }
+(** There is an address, and no database behind it: the address has a mistake, or the files, in the folder [files], are damaged or
+    from another version of Burrow. *)
+
 val boot : sw:Eio.Switch.t -> net:_ Eio.Net.t -> unit -> unit
 (** What [Fennec.serve] does first: opens the database, and the port for mongosh if the address has one, and then runs the
-    {!on_boot} steps. A port that is taken is reported, and the app goes on without it. *)
+    {!on_boot} steps. A port that is taken is reported, and the app goes on without it.
+    @raise Unusable and the app should not start *)
 
 val open_on : Eio.Switch.t -> unit
-(** The database alone, for tests: it lives as long as the switch. *)
+(** The database alone, for tests: it lives as long as the switch.
+    @raise Unusable as {!boot} does *)
 
 val on_boot : (unit -> unit) -> unit
 (** For what should be done before the first request, such as indexes. In the order of registration. *)

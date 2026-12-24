@@ -27,4 +27,5 @@
   fennec_mlx_cli
   ; the .mlx build-codegen tools behind `fennec route-gen` / `style-extract` / `stage` (for standalone apps)
   fennec_fur_tools
+  fennec.data.address
   burrow-mongoc))

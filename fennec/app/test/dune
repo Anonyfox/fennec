@@ -1,0 +1,3 @@
+(test
+ (name test_unusable_database)
+ (libraries fennec fennec.data fennec.bson str unix eio eio_main))
