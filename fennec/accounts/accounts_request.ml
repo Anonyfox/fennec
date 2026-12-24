@@ -116,25 +116,31 @@ let%test "a signed-in response is private to its reader, unless it states its ow
   Paw.Headers.get (private_unless_set (r [])).headers "cache-control" = Some "private"
   && Paw.Headers.get (private_unless_set (r [ ("Cache-Control", "public, max-age=31536000, immutable") ])).headers "cache-control"
      = Some "public, max-age=31536000, immutable"
-let checked_session t s =
-  if not t.validate_every_request then Ok s
+
+(* The session has not been ended, and with [validate_every_request] the account is asked as well. *)
+let checked_session t s token =
+  Result.bind (token_live t s token) (fun live ->
+      if not t.validate_every_request then Ok s
+      else
+        match t.store.users.find_user_by_id s.uid with
+        | Error _ as e -> e
+        | Ok (Some u) when is_of_today s live u && user_can_login u.status -> Ok s
+        | Ok _ -> Error Invalid_token)
+
+let is_alive t (s : session) token =
+  if t.validate_every_request then Result.is_ok (checked_session t s token)
   else
-    match t.store.users.find_user_by_id s.uid with
-    | Error _ as e -> e
-    | Ok None -> Error Invalid_token
-    | Ok (Some u) when u.auth_epoch = s.auth_epoch && user_can_login u.status -> Ok s
-    | Ok (Some _) -> Error Invalid_token
+    let ask () = match token_live t s token with Ok _ -> Ok true | Error Invalid_token -> Ok false | Error _ as e -> e in
+    Accounts_alive.is t.alive ~sid:s.sid ~since:s.iat ~uid:s.uid ask
 
 let paw t () : Paw.t =
  fun c ->
   match Conn.cookie c t.cookie with
   | None -> c
   | Some token -> (
-    match Result.bind (verify_session t token) (checked_session t) with
+    match verify_session t token with
     | Error _ -> c
-    (* Per-request revocation check: only when the app already opted into store-backed validation, so
-       the default cookie path stays zero-read. A revoked/expired row makes the request anonymous. *)
-    | Ok s when t.validate_every_request && Result.is_error (token_live t s token) -> c
+    | Ok s when not (is_alive t s token) -> c
     | Ok s ->
       let c = Conn.assign (Conn.assign c user_id_key (Some s.uid)) session_key (Some s) in
       (* what a signed-in person is answered is theirs: a shared cache must never hand it to another *)

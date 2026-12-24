@@ -366,13 +366,14 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
                       (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
                       uid replaced)))
 
-(* A new password, or the end of an account, bumps the epoch, which only invalidates live sessions on the
-   epoch-GATED paths ([validate_every_request], [login_with_token]). The zero-read bearer ([verify_token])
-   path and [list_sessions] are epoch-blind for a token row that is still present, so the bump alone lets a
-   stolen token outlive it. Pruning the token ROWS closes that: revoke every (or every-but-one) live session
-   so a pre-existing token is dead on those paths too. Best-effort — the account is the source of truth and is
-   already committed; a revoke failure must not undo a successful reset. *)
+(* A new password, or the end of an account, bumps the epoch, and the rows of the tokens go as well: that is what a request asks for.
+   The account has been changed by then, so this failing does not undo it. *)
 let revoke_all_sessions t uid = ignore (t.store.tokens.revoke_user uid ())
+
+(* The account has changed, which has led to this epoch. The session that did it goes on, and all others end. *)
+let end_other_sessions t uid ~epoch current_sid =
+  Option.iter (fun sid -> ignore (t.store.tokens.keep ~sid ~epoch)) current_sid;
+  Result.map ignore (t.store.tokens.revoke_user uid ?keep:current_sid ())
 
 (* only an account that [is_meant] by then; another one stays as it is *)
 let change_user_status t uid ~is_meant status =
@@ -433,12 +434,9 @@ let change_password t ?current_sid uid ~old_password ~new_password =
           | Error _ as e -> e
           | Ok () ->
             Result.map
-              (fun _ ->
+              (fun epoch ->
                 ensure_password_identity t user;
-                (* authenticated self-service: revoke the OTHER sessions, keeping the caller's when its
-                   [current_sid] is in scope (mirrors [logout_other_clients]); without a sid every
-                   session is revoked — security-first, a re-login is acceptable. *)
-                ignore (t.store.tokens.revoke_user uid ?keep:current_sid ());
+                ignore (end_other_sessions t uid ~epoch current_sid);
                 record_audit ~target_user_id:uid ~mechanism:Audit.Password t Audit.Password_change
                   (Audit.User uid) Audit.Success;
                 ())
@@ -454,21 +452,31 @@ let add_service service user =
 let linked_identities t uid =
   Result.bind (find_required_user t uid) (fun _ -> Ok (t.store.identities.Identity.list ~user_id:uid ()))
 
-let unlink_identity t ?allow_last uid key =
+(* Two servers can each take out one of the last two, and each has seen the other one. So whoever has none left afterwards takes it back. *)
+let is_the_last t ?(allow_last = false) uid (link : Identity.link) =
+  (not allow_last) && Identity.usable_for_login link.key
+  && not (List.exists (fun (l : Identity.link) -> Identity.usable_for_login l.key) (t.store.identities.Identity.list ~user_id:uid ()))
+  && match t.store.identities.Identity.attach ?verified_at:link.verified_at ~created_at:link.created_at ~user_id:uid link.key with
+     | Identity.Attach _ | Already_linked _ -> true
+     | Conflict _ -> false
+
+let unlink_identity t ?allow_last ?current_sid uid key =
   Result.bind (find_required_user t uid) (fun _ ->
       match t.store.identities.Identity.detach ?allow_last ~user_id:uid key with
+      | Identity.Detach link when is_the_last t ?allow_last uid link -> Error (Login_rejected "Cannot unlink the last usable credential")
       | Identity.Detach link ->
         (* the link is what counts ([linked_passkey]), and it is gone: this is the rest of it *)
         if Identity.kind key = Identity.Passkey then ignore (t.store.passkeys.Passkey.delete (Identity.subject key));
         Result.map
-          (fun _ ->
+          (fun epoch ->
+            ignore (end_other_sessions t uid ~epoch current_sid);
             record_audit ~target_user_id:uid t Audit.Identity_unlink (Audit.User uid) Audit.Success;
             link)
           (t.store.users.bump_auth_epoch uid)
       | Identity.Link_not_found -> Error (Login_rejected "Identity link not found")
       | Identity.Reject_last_credential -> Error (Login_rejected "Cannot unlink the last usable credential"))
 
-let merge_identities t ~from_user_id ~into_user_id =
+let merge_identities ?current_sid t ~from_user_id ~into_user_id =
   if from_user_id = into_user_id then Error (Invalid_user "Cannot merge a user into itself")
   else
     Result.bind (find_required_user t from_user_id) (fun _ ->
@@ -482,8 +490,10 @@ let merge_identities t ~from_user_id ~into_user_id =
                    ^ " conflicting credential(s)"))
             | Ok plan ->
               Result.bind (t.store.users.bump_auth_epoch from_user_id) (fun _ ->
+                  revoke_all_sessions t from_user_id;
                   Result.map
-                    (fun _ ->
+                    (fun epoch ->
+                      ignore (end_other_sessions t into_user_id ~epoch current_sid);
                       record_audit ~target_user_id:into_user_id ~metadata:[ ("from_user_id", from_user_id) ] t Audit.Identity_merge
                         (Audit.User into_user_id) Audit.Success;
                       plan)

@@ -585,8 +585,14 @@ module Codec = Accounts_codec
       let others = Option.map (fun sid -> ("sid", Bson.doc [ ("$ne", Bson.str sid) ])) keep in
       delete (is_user user_id :: Option.to_list others)
     in
+    let keep ~sid ~epoch =
+      let update = set_doc [ ("keptEpoch", Bson.int epoch) ] in
+      let one row = Option.fold ~none:(Ok 0) ~some:(fun id -> c.tokens.update_one ~filter:(id_selector id) ~update) (doc_get_string row "_id") in
+      let all = List.fold_left (fun done_ row -> Result.bind done_ (fun _ -> one row)) (Ok 0) (c.tokens.find (Bson.doc [ ("sid", Bson.str sid) ])) in
+      Result.map ignore (map_store_error all)
+    in
     let gc_expired ~now = delete [ ("expiresAt", Bson.doc [ ("$lte", Bson.float now) ]) ] in
-    ({ record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired } : token_store)
+    ({ record; find_live; list_for_user; touch; shorten; revoke; revoke_user; keep; gc_expired } : token_store)
 
   let make ?(ensure_indexes = fun () -> ()) collections =
     let mutex = Eio.Mutex.create () in

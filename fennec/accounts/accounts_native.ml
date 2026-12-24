@@ -169,8 +169,12 @@ let memory_token_store () : token_store =
   let shorten ~hashed ~until = update hashed (fun i -> { i with expires_at = Float.min until i.expires_at }) in
   let revoke ~sid = Result.map (fun n -> n > 0) (delete (fun i -> i.session_id = sid)) in
   let revoke_user user_id ?keep () = delete (fun i -> i.user_id = user_id && Some i.session_id <> keep) in
+  let keep ~sid ~epoch =
+    let one (i : session_info) = if i.session_id = sid then { i with kept_epoch = Some epoch } else i in
+    locked (fun () -> Ok (Hashtbl.filter_map_inplace (fun _ info -> Some (one info)) rows))
+  in
   let gc_expired ~now = delete (fun i -> i.expires_at <= now) in
-  { record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired }
+  { record; find_live; list_for_user; touch; shorten; revoke; revoke_user; keep; gc_expired }
 
 let memory_store () =
   {
@@ -219,6 +223,7 @@ module Store = struct
         shorten = (fun ~hashed:_ ~until:_ -> error);
         revoke = (fun ~sid:_ -> error);
         revoke_user = (fun _ ?keep:_ () -> error);
+        keep = (fun ~sid:_ ~epoch:_ -> error);
         gc_expired = (fun ~now:_ -> error);
       }
     in

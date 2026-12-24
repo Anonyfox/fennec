@@ -91,15 +91,14 @@ let verify_session t token =
   | Some s when now () > s.exp -> Error Invalid_token
   | Some s -> Ok s
 
-(* The server-side revocation gate: a verified session is only honored if the presented token still has a live,
-   non-expired row. This is what makes per-session
-   revocation and early server-side expiry possible (consequences a/c). Consulted on the token-
-   presentation paths ([verify_token], resume) always, and in [paw] only when
-   [validate_every_request] — the stateless cookie fast path stays zero-read by default. *)
+(* The signature is ours, and the session still has this token: it was not ended. *)
 let token_live t (s : session) token =
   match t.store.tokens.find_live ~sid:s.sid ~hashed:(sha256_hex token) ~now:(now ()) with
   | Error _ as e -> e
   | Ok found -> Option.to_result ~none:Invalid_token found
+
+(* A token is of the account as it was then. After a change that ends sessions it is good for nothing, unless its session was to go on. *)
+let is_of_today (s : session) (live : session_info) (u : user) = u.auth_epoch = s.auth_epoch || live.kept_epoch = Some u.auth_epoch
 
 (* ---- MFA-secret seal: authenticated HMAC keystream, fail-closed ---- *)
 let seal_key t = hmac_sha256 ~key:(signing_secret t) "fennec.accounts.mfa.seal.v1"

@@ -268,17 +268,17 @@ factors=<comma-separated verified MFA factors, only after completed step-up>
 Signed-only is the right default because the browser does not learn anything secret. Provider access
 tokens, password reset tokens, and OAuth callback state must not live in this cookie.
 
-`validate_every_request=false` is the zero-read path: a valid unexpired signature authenticates the
-request until expiry. `validate_every_request=true` checks the user's current `auth_epoch` in the
-store on each request. That enables immediate account disable/logout-all/password-change revocation,
-at the cost of a read.
+A valid signature says who somebody is, and that their session was not ended only the store knows. So a
+request asks it once in half a minute for each session (`Accounts_alive`), and what this server itself
+ends is over for the next request. `validate_every_request=true` asks on every request, for the session
+and the user's current `auth_epoch`: immediate on every server, for two reads a request.
 
 Explicit token resume is different: `login_with_token` always loads the user, checks the current
 `auth_epoch`, and returns a freshly issued token. That is the right default for websocket/mobile
 resume because the client is already asking the server to re-establish identity.
 
-There is no way to have both zero persistent reads and immediate global revocation. The API makes
-that tradeoff explicit instead of hiding it.
+There is no way to have both zero reads and immediate revocation on all servers. Half a minute is what a
+live connection takes as well.
 
 ### Login-token store (active sessions)
 
@@ -287,16 +287,18 @@ each token, keyed by the **SHA-256 of the token** (never the raw token), with th
 in the signed cookie, which stays the same when a session is renewed, plus `userId`, `createdAt`, `expiresAt`, `lastActiveAt`, and `strategy`. It is indexed on
 `userId`, `sid` and `expiresAt` and works identically on minimongo, Burrow, and mongod.
 
-The signed cookie stays the zero-read fast-path integrity proof. The token store is an *additional*
-gate, and the decision on where to consult it is deliberate:
+The signature of the cookie proves that we have made it. Whether its session still is good the token store
+says:
 
-- `verify_token` and `login_with_token` (resume) **always** consult it. A row that has been revoked
-  or has passed its `expiresAt` makes the token invalid immediately — even on the zero-read cookie
-  path (`validate_every_request=false`). `login_with_token` additionally **rotates**: it records the
-  replacement and deletes the presented session's row, so the old resume token cannot be reused and
-  the active-sessions list stays one row per resume chain.
-- `paw` (per-request HTTP cookie) consults it **only when `validate_every_request=true`**, so the
-  default per-request path stays zero-read.
+- `verify_token` and `login_with_token` (resume) ask it each time. `login_with_token` also gives out a new
+  token of the same session, and the old one ends a minute later, for the other tabs.
+- `paw` (each HTTP request with a cookie) asks once in half a minute for each session, or each time with
+  `validate_every_request=true`.
+- The live connection of a page asks when it opens and every half a minute.
+
+A session can outlive a change that ends the others: whoever changes the password, signs out the other
+devices or takes a way to sign in out of the account passes the `current_sid`, and that session's tokens
+are good in the new epoch too (`keptEpoch` in its rows). The DDP methods do so by themselves.
 
 This closes the three gaps the stateless-only model had:
 
@@ -315,13 +317,9 @@ Two decisions worth stating plainly:
 - **Recording is fail-closed.** If the token row cannot be persisted, the login fails atomically — a
   login that cannot record its session is not a durable login. (Audit logging, by contrast, is
   best-effort.)
-- **`list_sessions` is store-truth, not cookie-truth.** A `validate_every_request=false` browser
-  cookie keeps authenticating via the signature until it expires, even after its row was revoked or
-  rotated away — the same enforcement boundary `auth_epoch` always had. Apps that want immediate
-  per-request revocation for cookie sessions set `validate_every_request=true`. The HTTP `logout`
-  revokes the current request's row (when `paw` accepted the cookie upstream); the DDP `logout`
-  method clears only the connection binding (the resume token is not available to it) and relies on
-  `revoke_session`/expiry.
+- **`list_sessions` is what the store says.** A session that is not in the list is over on this server, and
+  within half a minute on every other. Both the HTTP `logout` and the DDP `logout` end the session with all
+  of its tokens.
 
 `logout_other_clients` keeps its `auth_epoch` bump (cheap global invalidation) and now also prunes the
 user's token rows; `logout_other_clients_and_refresh` prunes all but the freshly issued session.
@@ -671,7 +669,7 @@ For any other factor, `complete_login_step_up` takes the `mfa_verification` that
 consumes the single-use challenge, checks the supplied assurance against the
 signed requirement, verifies that the second factor belongs to the challenge user before consuming the
 token, preserves the original first-factor strategy, and issues a signed session whose later requests
-satisfy MFA route guards without a store read unless `validate_every_request=true`. Apps that want the
+satisfy MFA route guards. Apps that want the
 stock browser flow can mount `mfa_totp_paw`, `mfa_backup_code_paw`,
 `mfa_passkey_assertion_options_paw`, and `mfa_passkey_assertion_finish_paw` instead of writing custom
 completion routes.
@@ -798,8 +796,8 @@ The client contract is deliberately small:
   verifier instead of hand-rolling JWT validation.
 - Provider callbacks should call `login_with_identity` after protocol validation instead of each
   adapter inventing its own link/create/session rules.
-- `logout_other_clients` bumps `auth_epoch`; immediate enforcement requires
-  `validate_every_request=true` or another store-backed validation point.
+- `logout_other_clients` ends every session but `current_sid`: at once on this server, within half a minute
+  on the others.
 
 ## Native Batteries
 

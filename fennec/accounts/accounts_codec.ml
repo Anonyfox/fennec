@@ -70,6 +70,7 @@ open Accounts_base
         ("expiresAt", Bson.float s.expires_at);
         ("lastActiveAt", Bson.float s.last_active_at);
         ("strategy", Bson.str s.strategy);
+        ("keptEpoch", opt_bson (Option.map Bson.int s.kept_epoch));
       ]
 
   let session_info_of_doc = function
@@ -87,6 +88,7 @@ open Accounts_base
             expires_at;
             last_active_at = Option.value ~default:created_at (opt_float (Bson.get d "lastActiveAt"));
             strategy = Option.value ~default:"" (doc_get_string d "strategy");
+            kept_epoch = Bson.get_int d "keptEpoch";
           }
       | _ -> None)
     | _ -> None

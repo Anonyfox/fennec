@@ -225,11 +225,11 @@ type session_info = {
   expires_at : float;
   last_active_at : float;
   strategy : string;
+  kept_epoch : int option;  (** the session outlived a change of the account that ended the others: its tokens are good in this epoch too *)
 }
 
 (** The server-side login-token store, with one row for each token. Only HASHED tokens are persisted. A session has more than one
-    while it is renewed: the old token is good for a minute more, for the other tabs. It is the source of truth for per-session
-    revocation on the token-presentation paths (resume, {!verify_token}, and per-request when [validate_every_request] is on).
+    while it is renewed: the old token is good for a minute more, for the other tabs. It says whether a session has ended.
 
     Application code uses {!list_sessions} / {!revoke_session} / {!revoke_other_sessions} rather than
     this record directly; it remains visible for tests and advanced inspection like {!user_store}.
@@ -244,6 +244,8 @@ type token_store = {
       (** Lets a token end at [until], unless it ends earlier. [false] if there is no such token any more: it does not come back. *)
   revoke : sid:string -> (bool, error) result;  (** Ends a session: all of its tokens. *)
   revoke_user : user_id -> ?keep:string -> unit -> (int, error) result;
+  keep : sid:string -> epoch:int -> (unit, error) result;
+      (** The session goes on in this epoch, though its tokens were given out in an earlier one. *)
   gc_expired : now:float -> (int, error) result;
 }
 
@@ -522,8 +524,8 @@ type session_config = {
   path : string;  (** cookie path scope; default ["/"] *)
   lifetime : float;  (** login-token TTL in seconds; default one day *)
   validate_every_request : bool;
-      (** re-check the token row + [auth_epoch] against the store on every request (immediate revocation
-          at a per-request store read). Off by default — the zero-read signed-cookie fast path. *)
+      (** ask the store on every request whether the session and the account still are good. Off by default: then a
+          request asks once in half a minute for each session, and what this server itself ends is over at once. *)
 }
 
 (** Transactional account email (Meteor's [Accounts.emailTemplates]). Setting [config.mail] turns on the
@@ -842,17 +844,14 @@ val default_config : password_config
     [loginExpirationInDays] equivalent): every issued session is recorded in [store.tokens] with
     [expires_at = issued_at + lifetime].
 
-    {b Session source of truth.} The signed cookie stays a zero-read fast-path integrity proof (HMAC +
-    expiry + [auth_epoch]). The token store is an {e additional} gate consulted on the token-
-    presentation paths — {!verify_token} and {!login_with_token} {b always}, the live connection of a
-    page when it opens and every half a minute, and {!paw} per request
-    {e only} when [validate_every_request=true]. So {!revoke_session}/{!logout} take effect immediately
-    on resume/API/opt-in-per-request, while a [validate_every_request=false] browser cookie keeps
-    authenticating until it expires (the same boundary the [auth_epoch] already had). Recording a
+    {b Session source of truth.} The signature of the cookie proves that it is ours (HMAC + expiry +
+    [auth_epoch]), and the token store says whether its session still is good. It is asked by {!verify_token} and {!login_with_token} {b always}, the live connection of a
+    page when it opens and every half a minute, and by {!paw} once in half a minute for each session. So
+    {!revoke_session}/{!logout} take effect immediately on the server that does it, and within half a
+    minute on the others. Recording a
     session is {e fail-closed}: if the token row cannot be persisted the login fails atomically.
-    [validate_every_request] additionally re-checks [auth_epoch] against the store on each request;
-    leave it [false] for the zero-read path, enable it for immediate per-request revocation/epoch
-    enforcement. [rate_limit] throttles the [login] and [createUser] DDP methods against brute force
+    [validate_every_request] asks the store on each request, for the session and the account's
+    [auth_epoch]: immediate on every server, for two reads a request. [rate_limit] throttles the [login] and [createUser] DDP methods against brute force
     (default: {!Accounts_rate_limit.make} — 5 attempts / 10 s per client IP and per account, à la
     Meteor; a development build never throttles a loopback caller — the browser tabs and test suites on
     this machine); pass a custom limiter to retune or a disabled one to turn it off. *)
@@ -1278,16 +1277,15 @@ val delete_user : t -> user_id -> (user, error) result
 
 (** Set a user's password and bump the revocation epoch in one store operation, then revoke ALL of the
     user's live session rows. This is an administrative/recovery reset, so every existing session is
-    terminated unconditionally — on both the epoch-gated and the zero-read ([verify_token] / cookie)
-    paths — and the user must re-authenticate. Newly issued logins use the new hash. *)
+    terminated unconditionally — and the user must re-authenticate. Newly issued logins use the new hash. *)
 val set_password : t -> user_id -> password:string -> (unit, error) result
 
 (** Change a password after proving the current password. The new one is only set in the place of the one
     that was proved: if somebody has set another meanwhile, by a link for example, that one stays, and it is
     an [Error Invalid_password]. Rotates the hash, bumps the revocation epoch,
     and revokes the user's OTHER live sessions, keeping the calling one when [current_sid] names a
-    session still in scope (mirrors {!logout_other_clients}); without [current_sid] every session is
-    revoked (security-first — a re-login is acceptable). Does not issue a new login token. *)
+    session still in scope (mirrors {!logout_other_clients}): its cookie and its stored token are good as
+    before. Without [current_sid] every session is revoked. Does not issue a new login token. *)
 val change_password :
   t -> ?current_sid:string -> user_id -> old_password:string -> new_password:string -> (unit, error) result
 
@@ -1348,19 +1346,21 @@ val enroll_account_completion : t -> Challenge.token -> password:string -> (logi
 (** List identity links currently attached to a user. *)
 val linked_identities : t -> user_id -> (Identity.link list, error) result
 
-(** Unlink one identity from a user and bump the user's revocation epoch. A passkey is deleted with
-    its link: it neither signs in any more nor counts as a second factor.
+(** Unlink one identity from a user, and end the sessions of the user except [current_sid] (as
+    {!change_password}). A passkey is deleted with its link: it neither signs in any more nor counts as a
+    second factor.
 
-    By default the last usable credential cannot be removed. Pass [allow_last:true] only for
+    By default the last usable credential cannot be removed, also if two servers are asked for the last
+    two at the same time. Pass [allow_last:true] only for
     administrative disable/delete flows that intentionally leave the user unable to login. *)
-val unlink_identity : t -> ?allow_last:bool -> user_id -> Identity.key -> (Identity.link, error) result
+val unlink_identity : t -> ?allow_last:bool -> ?current_sid:string -> user_id -> Identity.key -> (Identity.link, error) result
 
-(** Move identity links from one user id into another and bump both users' revocation epochs.
+(** Move identity links from one user id into another, and end the sessions of both except [current_sid].
 
     This intentionally does not merge application-owned profile/data documents. Apps should do that
     in their own domain transaction, using the returned merge plan for audit/UI. *)
 val merge_identities :
-  t -> from_user_id:user_id -> into_user_id:user_id -> (Identity.merge_plan, error) result
+  ?current_sid:string -> t -> from_user_id:user_id -> into_user_id:user_id -> (Identity.merge_plan, error) result
 
 (** Attach a validated external identity to an existing user without issuing a new session.
 
@@ -1900,21 +1900,19 @@ val gate :
   unit ->
   Paw.t
 
-(** Bump the user's revocation epoch and remove all of the user's token-store rows. Existing signed
-    sessions become invalid for configurations that validate epochs/rows and for any future session
-    issue/check. *)
-val logout_other_clients : t -> user_id -> (unit, error) result
+(** End the sessions of a user, all but [current_sid] (the [session_id] of {!auth_context}): that one goes
+    on with the cookie and the token that it has. *)
+val logout_other_clients : t -> ?current_sid:string -> user_id -> (unit, error) result
 
-(** Bump the user's revocation epoch and issue a fresh token for the current client, pruning every
-    other session row (keeping the freshly issued one). Use this for Meteor-style
-    ["logoutOtherClients"] semantics. *)
-val logout_other_clients_and_refresh : t -> user_id -> (user * token, error) result
+(** The same, with a fresh token for this client, as Meteor's ["logoutOtherClients"]: one of the same
+    session, or of a new one without [current_sid]. *)
+val logout_other_clients_and_refresh : t -> ?current_sid:string -> user_id -> (user * token, error) result
 
 (** Verify a signed session token and return its user id. The signed token is checked statelessly
     (HMAC + expiry), and its session row in the token store is {b always} consulted — so
     {!revoke_session}, {!logout}, {!logout_other_clients}, and early expiry take effect here
-    immediately, independent of [validate_every_request]. The [auth_epoch] is still only re-checked
-    when [validate_every_request=true]. A successful verify refreshes the session's last-active time. *)
+    immediately, independent of [validate_every_request].
+    A successful verify refreshes the session's last-active time. *)
 val verify_token : t -> token -> (user_id, error) result
 
 (** List a user's live sessions (non-revoked, non-expired) for an "active sessions" UI, the one that was active last first. Each entry
@@ -1925,9 +1923,7 @@ val list_sessions : t -> user_id -> (session_info list, error) result
 (** Revoke one session by its [session_id], scoped to [user_id] (a user cannot revoke another user's
     session by guessing an id). Returns [true] when a live session was found and removed. Unlike
     {!logout_other_clients} this is per-device and performs no epoch bump. Takes effect immediately on
-    resume / {!verify_token} (and per request when [validate_every_request] is on); a
-    [validate_every_request=false] browser cookie keeps authenticating via the zero-read path until it
-    expires. *)
+    this server and wherever a token is presented, and on other servers within half a minute. *)
 val revoke_session : t -> user_id:user_id -> session_id:string -> (bool, error) result
 
 (** Revoke all of a user's sessions except [keep] (e.g. "log out my other devices", keeping the

@@ -870,7 +870,7 @@ let%test_unit "a session stays the same one when it is renewed" =
     let sessions () = ok "sessions" (list_sessions a u.id) in
     let lives token = Result.is_ok (verify_token a token) in
     let long_ago : session_info =
-      { session_id = "old"; user_id = "somebody"; created_at = 1.; expires_at = 2.; last_active_at = 1.; strategy = "password" }
+      { session_id = "old"; user_id = "somebody"; created_at = 1.; expires_at = 2.; last_active_at = 1.; strategy = "password"; kept_epoch = None }
     in
     ignore (ok "an old row" (store.tokens.record long_ago ~hashed:"old"));
     let phone = sign_in () in
@@ -2321,9 +2321,64 @@ let%test_unit "a connection that stays open is asked of the store: whose session
   Hunt_unit.check "it lives on with its next token" (lives () && snd (connects_as a (by renewed)) = Some session_id);
   ignore (revoke_session a ~user_id:u.id ~session_id);
   Hunt_unit.check "it is over" (not (lives ()) && connects_as a (by renewed) = (None, None));
-  Hunt_unit.check "a request believes the cookie" (user_id (paw a () (by renewed)) = Some u.id);
+  Hunt_unit.check "for a request as well" (user_id (paw a () (by renewed)) = None);
   let away = make ~secret:"accounts-test-secret" ~store:(Store.unavailable "away") ~password_hasher:test_hasher () in
   Hunt_unit.check "nobody is sent away because the store cannot be asked" (session_lives away ~user_id:u.id ~session_id)
+
+let%test_unit "whoever changes the account stays signed in where they do it, with the cookie and the token that they have" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let on (store_name, (store : store)) ~validate_every_request =
+    let make () = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request () in
+    let a = make () and other_server = make () in
+    let u = ok "create" (create_user a ~username:"ada" ~password:"one" ()) in
+    let sign_in password = snd (ok "sign in" (login_with_password a (By_username "ada") ~password)) in
+    let conn token = Conn.make (H.make_request ~meth:H.GET ~path:"/" ~headers:[ ("cookie", a.cookie ^ "=" ^ token) ] ()) in
+    let is_in on token = user_id (paw on () (conn token)) = Some u.id in
+    let sid token = (ok "session" (verify_session a token)).sid in
+    let after what ~password change =
+      let here = sign_in password and elsewhere = sign_in password in
+      let check part holds = Hunt_unit.check (String.concat ": " [ store_name; what; part ]) holds in
+      check "both are in" (is_in a here && is_in a elsewhere);
+      let given = change ~current_sid:(sid here) in
+      check "this one stays" (is_in a here && is_in other_server here && verify_token a here = Ok u.id);
+      check "the other one is out" (not (is_in a elsewhere || is_in other_server elsewhere));
+      let renewed = snd (ok "renew" (login_with_token a (Option.value given ~default:here))) in
+      check "it goes on as the same session" (is_in a renewed && sid renewed = sid here);
+      check "of which there is one" (List.length (ok "sessions" (list_sessions a u.id)) = 1)
+    in
+    after "a new password" ~password:"one" (fun ~current_sid ->
+        ok "change" (change_password a ~current_sid u.id ~old_password:"one" ~new_password:"two"); None);
+    after "signing out the others" ~password:"two" (fun ~current_sid -> ok "others" (logout_other_clients a ~current_sid u.id); None);
+    after "the same with a new token" ~password:"two" (fun ~current_sid ->
+        Some (snd (ok "others" (logout_other_clients_and_refresh a ~current_sid u.id))));
+    after "a key less" ~password:"two" (fun ~current_sid ->
+        let key = Result.get_ok (Identity.oauth ~provider:"github" ~subject:"ada") in
+        ignore (store.identities.Identity.attach ~created_at:1. ~user_id:u.id key);
+        ignore (ok "unlink" (unlink_identity a ~current_sid u.id key));
+        None);
+    let last = sign_in "two" in
+    ignore (ok "suspend" (suspend_user a u.id));
+    Hunt_unit.check (store_name ^ ": nobody stays whose account is closed") (not (is_in a last))
+  in
+  List.iter
+    (fun validate_every_request ->
+      List.iter (on ~validate_every_request) [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ])
+    [ false; true ]
+
+let%test_unit "of the last two ways to sign in one stays, though two servers are asked at once" =
+  let store = memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+  let u = Result.get_ok (create_user a ~username:"ada" ()) in
+  let key provider = Result.get_ok (Identity.oauth ~provider ~subject:"ada") in
+  let github = key "github" and gitlab = key "gitlab" in
+  List.iter (fun key -> ignore (store.identities.Identity.attach ~created_at:1. ~user_id:u.id key)) [ github; gitlab ];
+  (* a store that decides by what it has read a moment ago, when the other one was still there *)
+  let identities = { store.identities with Identity.detach = (fun ?allow_last:_ ~user_id key -> store.identities.Identity.detach ~allow_last:true ~user_id key) } in
+  let late = make ~secret:"accounts-test-secret" ~store:{ store with identities } ~password_hasher:test_hasher () in
+  Hunt_unit.check "the first goes" (Result.is_ok (unlink_identity late u.id github));
+  Hunt_unit.check "the last does not" (Result.is_error (unlink_identity late u.id gitlab));
+  Hunt_unit.check "and is there" (List.length (Result.get_ok (linked_identities a u.id)) = 1);
+  Hunt_unit.check "unless that is meant" (Result.is_ok (unlink_identity late ~allow_last:true u.id gitlab))
 
 let%test_unit "in every store a password is only set in the place of the one that it was decided by" =
   let on (store_name, (store : store)) =

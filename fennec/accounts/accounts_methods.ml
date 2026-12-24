@@ -247,7 +247,7 @@ struct
         match inv.R.user_id with
         | None -> forbidden "Not logged in"
         | Some uid -> (
-          login_doc inv (logout_other_clients_and_refresh t uid)))
+          login_doc inv (logout_other_clients_and_refresh t ?current_sid:inv.R.login_session uid)))
       | _ -> bad_request "logoutOtherClients expects no arguments"
     in
     let change_password_method inv = function

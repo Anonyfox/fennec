@@ -520,14 +520,15 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
   brings hashes along from elsewhere: a hasher whose `verify` knows them, too (see `Accounts.Password.hasher`).
 
 - **Sessions.** The browser session is a **signed cookie** carrying only non-secret identity
-  metadata (HMAC-SHA256 over the encoded session). Normal request authentication is stateless and
-  horizontal — zero store reads on the fast path. The token store keeps only **hashed** tokens,
+  metadata (HMAC-SHA256 over the encoded session). The token store keeps only **hashed** tokens,
   each with the non-secret `session_id` of its session. A session gets a new token whenever a page
   resumes it and keeps its id, so `revoke_session` ends it with all of its tokens; it is the source of
   truth for **per-session revocation**. What has expired is cleared away with the next sign-in.
-  `verify_token` (and resume) **always** consult that row, so `revoke_session` / `logout` /
-  `logout_other_clients` take effect immediately on those paths; `validate_every_request` (off by
-  default) additionally re-checks the row + the `auth_epoch` on *every* request. Recording a session
+  `verify_token` (and resume) consult that row each time, and a request with a cookie once in half a minute
+  for each session. So `revoke_session` / `logout` / `logout_other_clients` take effect at once on the
+  server that does it and within half a minute on the others; `validate_every_request` (off by default)
+  asks on *every* request. A changed password or a way to sign in that is taken out ends every session but
+  the one named by `current_sid`. Recording a session
   is **fail-closed**: if the row cannot be persisted, the login fails atomically.
   The **live connection** of a page asks for its session when it opens and every half a minute, whatever
   the cookie says. So it ends at most that long after the session does (signed out here or elsewhere, a new

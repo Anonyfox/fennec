@@ -26,7 +26,7 @@ let record_session t ?renews (s : session) token =
   let created_at, strategy = match renews with Some (old : session_info) -> (old.created_at, old.strategy) | None -> (s.iat, s.strategy) in
   ignore (t.store.tokens.gc_expired ~now:s.iat);
   t.store.tokens.record ~hashed:(sha256_hex token)
-    { session_id = s.sid; user_id = s.uid; created_at; expires_at = s.exp; last_active_at = s.iat; strategy }
+    { session_id = s.sid; user_id = s.uid; created_at; expires_at = s.exp; last_active_at = s.iat; strategy; kept_epoch = None }
 
 (* Whatever ends the sessions of an account changes the account first and takes their rows away then. So whoever has written a row and
    finds the account as it was has one that will be taken away like the others. If it is another account by now, the row may have come
@@ -490,7 +490,7 @@ let login_with_token t token =
     match Result.bind (token_live t s token) (fun live -> Result.map (fun u -> (live, u)) (t.store.users.find_user_by_id s.uid)) with
     | Error _ as e -> e
     | Ok (_, None) -> Error User_not_found
-    | Ok (_, Some u) when u.auth_epoch <> s.auth_epoch -> Error Invalid_token
+    | Ok (live, Some u) when not (is_of_today s live u) -> Error Invalid_token
     | Ok (live, Some u) ->
       Result.bind (finish_login t ~renews:live ~strategy:"resume" u) (fun renewed ->
           match t.store.tokens.shorten ~hashed:(sha256_hex token) ~until:(now () +. resume_grace) with
@@ -519,33 +519,28 @@ let logout t c =
   end_session t ~user_id:(user_id c) ~sid:(Option.map (fun (s : session) -> s.sid) (Option.join (Conn.get c session_key)));
   Conn.assign (Conn.assign (Conn.delete_cookie c ~path:t.path t.cookie) user_id_key None) session_key None
 
-(* Bump the epoch (invalidates every signed session, current included, on the gated paths) AND prune
-   all of the user's now-dead token rows so the active-sessions list reflects reality. *)
-let logout_other_clients t uid =
-  Result.bind (t.store.users.bump_auth_epoch uid) (fun _ ->
-      Result.map (fun _ -> ()) (t.store.tokens.revoke_user uid ()))
+(* All sessions but this one, if it is one of theirs. *)
+let logout_other_clients t ?current_sid uid =
+  Result.bind (t.store.users.bump_auth_epoch uid) (fun epoch ->
+      end_other_sessions t uid ~epoch current_sid)
 
-let logout_other_clients_and_refresh t uid =
-  Result.bind (t.store.users.bump_auth_epoch uid) (fun _ ->
-      Result.bind (find_required_user t uid) (fun user ->
-          Result.bind (finish_login t ~strategy:"resume" user) (fun (user, token) ->
-              (* finish_login recorded the replacement row; prune every OTHER row for this user, keeping
-                 the just-issued session so the refreshed client stays in the active-sessions list. *)
-              let keep = match verify_session t token with Ok s -> Some s.sid | Error _ -> None in
-              ignore (t.store.tokens.revoke_user uid ?keep ());
-              Ok (user, token))))
+(* Who has only a live connection gets a token of the same session, and the cookie of the page is good as before. Without a session there
+   is a new one. *)
+let logout_other_clients_and_refresh t ?current_sid uid =
+  let ( let* ) = Result.bind in
+  let* sessions = t.store.tokens.list_for_user uid ~now:(now ()) in
+  let renews = List.find_opt (fun (i : session_info) -> Some i.session_id = current_sid) sessions in
+  let* () = logout_other_clients t ?current_sid uid in
+  let* user = find_required_user t uid in
+  finish_login t ?renews ~strategy:"resume" user
 
 let verify_token t token =
-  match Result.bind (verify_session t token) (checked_session t) with
-  | Error _ as e -> e
-  | Ok s -> (
-    (* [verify_token] is a token-presentation path (DDP resume validation, API bearer), so the
-       revocation gate is UNCONDITIONAL here — independent of [validate_every_request]. *)
-    match token_live t s token with
-    | Error _ as e -> e
-    | Ok _ ->
+  (* a token that is presented (a live connection that resumes, an API) is looked up each time *)
+  Result.map
+    (fun (s : session) ->
       ignore (t.store.tokens.touch ~hashed:(sha256_hex token) ~now:(now ()));
-      Ok s.uid)
+      s.uid)
+    (Result.bind (verify_session t token) (fun s -> checked_session t s token))
 
 (* List a user's live (non-revoked, non-expired) sessions for an "active sessions" UI. One that was just renewed has two tokens: the
    one that lives longer speaks for it. *)

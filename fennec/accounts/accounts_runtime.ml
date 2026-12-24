@@ -13,14 +13,25 @@ open Accounts_secrets
    loopback like anyone (behind a proxy, every request may arrive from it). *)
 let dev_loopback ip = Paw.Dev_proto.is_dev () && (ip = "127.0.0.1" || ip = "::1")
 
+(* What ends here is over for the next request, not half a minute later. *)
+let watched alive (tokens : token_store) =
+  let ending is_over work = let result = work () in Accounts_alive.forget alive is_over; result in
+  {
+    tokens with
+    revoke = (fun ~sid -> ending (fun ~sid:other ~uid:_ -> other = sid) (fun () -> tokens.revoke ~sid));
+    revoke_user = (fun user ?keep () -> ending (fun ~sid ~uid -> uid = user && Some sid <> keep) (fun () -> tokens.revoke_user user ?keep ()));
+  }
+
 (* [make_lazy] takes the secret as a thunk (the native singleton's: resolved on first use, see
    {!Accounts_native}); [make] is the eager, validated public form *)
 let make_lazy ~secret ~store ?password_hasher ?password_policy ?(policy = Roles.policy []) ?(cookie = "_fennec_login")
     ?(path = "/") ?(lifetime = 86400.) ?(validate_every_request = false) ?(config = default_config) ?rate_limit () =
   if lifetime <= 0. then invalid_arg "Fennec.Accounts.make: ~lifetime must be positive";
+  let alive = Accounts_alive.make () in
   {
     secret;
-    store;
+    store = { store with tokens = watched alive store.tokens };
+    alive;
     password_hasher;
     nobodys_password = Atomic.make None;
     password_policy;

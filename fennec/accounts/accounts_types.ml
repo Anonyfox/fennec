@@ -124,6 +124,7 @@ type session_info = {
   expires_at : float;
   last_active_at : float;
   strategy : string;
+  kept_epoch : int option;
 }
 
 (* Server-side login-token store ("active sessions"). Only HASHED tokens are persisted; the [sid] is
@@ -138,6 +139,7 @@ type token_store = {
   shorten : hashed:string -> until:float -> (bool, error) result;
   revoke : sid:string -> (bool, error) result;
   revoke_user : user_id -> ?keep:string -> unit -> (int, error) result;
+  keep : sid:string -> epoch:int -> (unit, error) result;
   gc_expired : now:float -> (int, error) result;
 }
 
@@ -297,7 +299,7 @@ type session_config = {
   lifetime : float;  (* login-token TTL in seconds; default one day *)
   validate_every_request : bool;
       (* re-check the token row + [auth_epoch] against the store on every request (immediate revocation
-         at a per-request store-read cost). Off by default — the zero-read signed-cookie fast path. *)
+         at two reads a request). Off by default: once in half a minute for each session. *)
 }
 
 let default_session_config = { cookie = "_fennec_login"; path = "/"; lifetime = 86_400.; validate_every_request = false }
@@ -430,6 +432,7 @@ type t = {
   mutable login_failure_hooks : (login_attempt -> unit) list;
   mutable before_external_login_hooks : (strategy:string -> identity:external_identity -> user:user -> bool) list;
   strategies : (string, strategy) Hashtbl.t;
+  alive : Accounts_alive.t; (* what the store has said of sessions lately *)
   rate_limit : Throttle.t; (* throttles the [login]/[createUser] DDP methods by client IP + selector *)
 }
 
