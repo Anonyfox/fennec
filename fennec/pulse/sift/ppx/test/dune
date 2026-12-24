@@ -4,6 +4,7 @@
 ;  - test_collection_ppx: the deriver's GOLDEN test — a [@@deriving collection] record vs its
 ;    hand-written twin (behavioural equality), driven through fur.ppx with the live-client runtime,
 ;    proving the ppx owns no semantics.
+;  - test_places: a field in [%q] [%sort] [%set] [%index] [%fields] keeps the place where it is written.
 (test
  (name test_sift_ppx)
  (modules test_sift_ppx)
@@ -17,3 +18,8 @@
  (libraries fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client hunt.unit)
  (preprocess
   (pps fennec.fur.ppx)))
+
+(test
+ (name test_places)
+ (modules test_places)
+ (libraries fennec.pulse.sift.ppx.rules ppxlib))

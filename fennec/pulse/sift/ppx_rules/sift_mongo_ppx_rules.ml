@@ -22,12 +22,14 @@ open Ppxlib
                            [< author : < name : _ > >]; the wire ships "author.name", navigation
                            goes through the embedded model's re-exported [Fields] submodule. *)
 
-(* one projected entry: the field PATH (OCaml idents) + the leaf wire VALUE (1 or {$slice: …}) *)
-let rec specs_of (e : expression) : (string list * expression) list =
+(* one projected entry: the field PATH (OCaml idents, each where it is written, so that one the model
+   does not have is marked itself) + the leaf wire VALUE (1 or {$slice: …}) *)
+let rec specs_of (e : expression) : (string loc list * expression) list =
   let loc = e.pexp_loc in
+  let name (id : Longident.t loc) n = { id with txt = n } in
   let rec path_of e =
     match e.pexp_desc with
-    | Pexp_ident { txt = Lident n; _ } -> [ n ]
+    | Pexp_ident ({ txt = Lident n; _ } as id) -> [ name id n ]
     | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "/"; _ }; _ }, [ (_, l); (_, r) ]) ->
         path_of l @ path_of r
     | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%fields: a path is field names joined by / (e.g. author / name)"
@@ -37,13 +39,13 @@ let rec specs_of (e : expression) : (string list * expression) list =
   | Pexp_construct ({ txt = Lident "()"; _ }, None) -> []
   | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "slice"; _ }; _ }, args) -> (
       match List.map snd args with
-      | [ { pexp_desc = Pexp_ident { txt = Lident n; _ }; _ }; count ] ->
-          [ ([ n ], [%expr Bson.doc [ ("$slice", Bson.Int [%e count]) ]]) ]
-      | [ { pexp_desc = Pexp_ident { txt = Lident n; _ }; _ }; skip; count ] ->
-          [ ([ n ], [%expr Bson.doc [ ("$slice", Bson.array [ Bson.Int [%e skip]; Bson.Int [%e count] ]) ]]) ]
+      | [ { pexp_desc = Pexp_ident ({ txt = Lident n; _ } as id); _ }; count ] ->
+          [ ([ name id n ], [%expr Bson.doc [ ("$slice", Bson.Int [%e count]) ]]) ]
+      | [ { pexp_desc = Pexp_ident ({ txt = Lident n; _ } as id); _ }; skip; count ] ->
+          [ ([ name id n ], [%expr Bson.doc [ ("$slice", Bson.array [ Bson.Int [%e skip]; Bson.Int [%e count] ]) ]]) ]
       | _ -> Location.raise_errorf ~loc "%%fields: slice expects `slice field n` or `slice field skip n`")
   | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "/"; _ }; _ }, _) -> [ (path_of e, [%expr Bson.Int 1]) ]
-  | Pexp_ident { txt = Lident n; _ } -> [ ([ n ], [%expr Bson.Int 1]) ]
+  | Pexp_ident ({ txt = Lident n; _ } as id) -> [ ([ name id n ], [%expr Bson.Int 1]) ]
   | _ -> Location.raise_errorf ~loc "%%fields: expected field names, `a / b` paths, or `slice field n`"
 
 (** [Task.project [%fields title; author / name] ()] is a typed projection: read only the named fields
@@ -54,13 +56,26 @@ let fields_expander =
     Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ payload ->
       let module B = Ast_builder.Default in
-      let specs = specs_of payload in
-      if specs = [] then Location.raise_errorf ~loc "%%fields: at least one field is required";
+      let written = specs_of payload in
+      if written = [] then Location.raise_errorf ~loc "%%fields: at least one field is required";
+      let specs = List.map (fun (path, value) -> (List.map (fun seg -> seg.txt) path, value)) written in
+      (* where the last segment of a path is written *)
+      let place path =
+        let rec upto n = function seg :: rest when n > 0 -> seg :: upto (n - 1) rest | _ -> [] in
+        let ends_here (p, _) =
+          let head = upto (List.length path) p in
+          if List.map (fun seg -> seg.txt) head = path then Some (List.nth head (List.length head - 1)).loc else None
+        in
+        Option.value (List.find_map ends_here written) ~default:loc
+      in
       (* the Fields module path for a prefix of segments: Fields, Fields.<Cap s0>, … *)
       let mod_of prefix =
         List.fold_left (fun acc s -> Ldot (acc, String.capitalize_ascii s)) (Lident "Fields") prefix
       in
-      let handle prefix seg = B.pexp_ident ~loc { txt = Ldot (mod_of prefix, seg); loc } in
+      let handle prefix seg =
+        let loc = place (prefix @ [ seg ]) in
+        B.pexp_ident ~loc { txt = Ldot (mod_of prefix, seg); loc }
+      in
       (* the dotted wire key for a path: field_name of each segment's handle, joined by "." *)
       let rec wire_key acc_prefix = function
         | [] -> [%expr ""]
@@ -127,24 +142,23 @@ let fields_expander =
    Everything expands to the typed Filter/Sort/M calls, so a wrong field/value is still a compile error —
    only the noise is gone. Richer matchers/modifiers (regex/has/inc/push) use Filter/M directly. *)
 
-(* a field path expression (bare ident or a.b.c record-access) → the handle, dotted via Sift.dot *)
-let segs_of_field e =
-  let rec go e =
+(* a field path expression (bare ident or a.b.c record-access) → the handle, dotted via Sift.dot. Each
+   name keeps its place: one that the model does not have is marked itself, not the whole query *)
+let field_handle e =
+  let module B = Ast_builder.Default in
+  let rec segs_of e =
     match e.pexp_desc with
-    | Pexp_ident { txt = Lident n; _ } -> [ n ]
-    | Pexp_field (inner, { txt = Lident n; _ }) -> go inner @ [ n ]
+    | Pexp_ident { txt = Lident n; loc } -> [ (n, loc) ]
+    | Pexp_field (inner, { txt = Lident n; loc }) -> segs_of inner @ [ (n, loc) ]
     | _ -> Location.raise_errorf ~loc:e.pexp_loc "expected a field name or a.b path"
   in
-  go e
-
-let field_handle ~loc segs =
-  let module B = Ast_builder.Default in
+  let loc = e.pexp_loc in
   let rec chain modp = function
-    | [ s ] -> B.pexp_ident ~loc { txt = Ldot (modp, s); loc }
-    | s :: rest -> [%expr Sift.dot [%e B.pexp_ident ~loc { txt = Ldot (modp, s); loc }] [%e chain (Ldot (modp, String.capitalize_ascii s)) rest]]
-    | [] -> assert false (* unreachable: segs_of_field always yields ≥ 1 segment *)
+    | [ (s, loc) ] -> B.pexp_ident ~loc { txt = Ldot (modp, s); loc }
+    | seg :: rest -> [%expr Sift.dot [%e chain modp [ seg ]] [%e chain (Ldot (modp, String.capitalize_ascii (fst seg))) rest]]
+    | [] -> assert false (* unreachable: segs_of always yields ≥ 1 segment *)
   in
-  chain (Lident "Fields") segs
+  chain (Lident "Fields") (segs_of e)
 
 (** [Order.where [%q status = Paid && total >= 100]] is a typed query: filter and find documents by
     field — checked against the record's fields at compile time (a typo is a type error, not an empty
@@ -154,7 +168,6 @@ let field_handle ~loc segs =
 let q_expander =
   Extension.declare "q" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
-      let fld e = field_handle ~loc (segs_of_field e) in
       let cmp = function
         | "=" -> Some [%expr Filter.eq] | "<>" -> Some [%expr Filter.ne] | "<" -> Some [%expr Filter.lt]
         | "<=" -> Some [%expr Filter.lte] | ">" -> Some [%expr Filter.gt] | ">=" -> Some [%expr Filter.gte] | _ -> None
@@ -167,13 +180,13 @@ let q_expander =
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "||"; _ }; _ }, [ (_, l); (_, r) ]) ->
             [%expr Filter.any [ [%e q_of l]; [%e q_of r] ]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident op; _ }; _ }, [ (_, l); (_, r) ]) when cmp op <> None ->
-            [%expr [%e Option.get (cmp op)] [%e fld l] [%e r]]
+            [%expr [%e Option.get (cmp op)] [%e field_handle l] [%e r]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Ldot (Lident "List", "mem"); _ }; _ }, [ (_, f); (_, vs) ]) ->
-            [%expr Filter.in_ [%e fld f] [%e vs]]
+            [%expr Filter.in_ [%e field_handle f] [%e vs]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "has"; _ }; _ }, [ (_, f); (_, v) ]) ->
-            [%expr Filter.has [%e fld f] [%e v]]
+            [%expr Filter.has [%e field_handle f] [%e v]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "=~"; _ }; _ }, [ (_, f); (_, re) ]) ->
-            [%expr Filter.regex [%e fld f] [%e re]]
+            [%expr Filter.regex [%e field_handle f] [%e re]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "not"; _ }; _ }, [ (_, inner) ]) ->
             [%expr Filter.not_ [%e q_of inner]]
         | _ ->
@@ -191,11 +204,11 @@ let sort_expander =
       let key e =
         match e.pexp_desc with
         | Pexp_apply (f, [ (_, { pexp_desc = Pexp_ident { txt = Lident dir; _ }; _ }) ]) ->
-            let h = field_handle ~loc (segs_of_field f) in
+            let h = field_handle f in
             (match dir with
              | "asc" -> [%expr Sort.asc [%e h]] | "desc" -> [%expr Sort.desc [%e h]]
              | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%sort: direction must be asc or desc")
-        | _ -> [%expr Sort.asc [%e field_handle ~loc (segs_of_field e)]]
+        | _ -> [%expr Sort.asc [%e field_handle e]]
       in
       let keys = match e.pexp_desc with Pexp_tuple es -> List.map key es | _ -> [ key e ] in
       [%expr Sort.by [%e Ast_builder.Default.elist ~loc keys]])
@@ -215,9 +228,9 @@ let index_expander =
       let key e =
         (* one key of an index → Index.asc/desc Fields.f *)
         match e.pexp_desc with
-        | Pexp_ident { txt = Lident _; _ } -> [%expr Index.asc [%e field_handle ~loc (segs_of_field e)]]
+        | Pexp_ident { txt = Lident _; _ } -> [%expr Index.asc [%e field_handle e]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "desc"; _ }; _ }, [ (_, f) ]) ->
-            [%expr Index.desc [%e field_handle ~loc (segs_of_field f)]]
+            [%expr Index.desc [%e field_handle f]]
         | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%index: a key is a field name or `desc field`"
       in
       let body e =
@@ -244,7 +257,7 @@ let set_expander =
       let one e =
         match e.pexp_desc with
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "="; _ }; _ }, [ (_, l); (_, r) ]) ->
-            [%expr Update.set [%e field_handle ~loc (segs_of_field l)] [%e r]]
+            [%expr Update.set [%e field_handle l] [%e r]]
         | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%set: each clause is `field = value`; for inc/push/… use Update"
       in
       let rec assigns e = match e.pexp_desc with Pexp_sequence (a, b) -> assigns a @ assigns b | _ -> [ one e ] in
