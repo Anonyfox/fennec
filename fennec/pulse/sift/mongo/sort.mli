@@ -10,5 +10,8 @@ type t
 val asc : _ Sift.field -> t
 val desc : _ Sift.field -> t
 val by : t list -> t
+
+(** An order as the database takes it, such as [{score: {$meta: "textScore"}}]. Raises [Invalid_argument] for what is no document. *)
 val raw : Bson.t -> t
+
 val to_bson : t -> Bson.t

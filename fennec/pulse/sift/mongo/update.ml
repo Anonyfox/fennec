@@ -26,10 +26,15 @@ let whole codec encoded : t =
   ("$set", others) :: (if gone = [] then [] else [ ("$unset", List.map (fun name -> (name, Bson.str "")) gone) ])
 
 let raw (b : Bson.t) : t =
+  let refuse what = invalid_arg ("Update.raw takes operators with their fields, as {$set: {name: \"Den\"}}, which " ^ what ^ " is not") in
   match b with
-  | Bson.Document kvs ->
-      List.filter_map (function op, Bson.Document fields -> Some (op, fields) | _ -> None) kvs
-  | _ -> []
+  | Bson.Document operators ->
+      List.map
+        (function
+          | op, Bson.Document fields when String.starts_with ~prefix:"$" op -> (op, fields)
+          | name, _ -> refuse name)
+        operators
+  | _ -> refuse "a pipeline"
 
 let all (ms : t list) : t =
   List.fold_left
@@ -43,4 +48,8 @@ let all (ms : t list) : t =
     [] ms
   |> List.rev
 
-let to_bson (m : t) : Bson.t = Bson.Document (List.map (fun (op, kvs) -> (op, Bson.Document kvs)) (all [ m ]))
+(* without any operator it would be taken for the whole new document, and everything that the old one had would be gone *)
+let to_bson (m : t) : Bson.t =
+  match all [ m ] with
+  | [] -> Bson.doc [ ("$set", Bson.doc []) ]
+  | operators -> Bson.Document (List.map (fun (op, kvs) -> (op, Bson.Document kvs)) operators)

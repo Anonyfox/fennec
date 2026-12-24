@@ -37,9 +37,15 @@ val regex : ?opts:string -> string Sift.field -> string -> t
 (** Negate a clause ($nor of one). *)
 val not_ : t -> t
 
+(** All of these. Every document, if there are none. *)
 val all : t list -> t
+
+(** At least one of these. So no document, if there are none. *)
 val any : t list -> t
+
+(** A selector as the database takes it, such as [{name: {$type: "string"}}]. Raises [Invalid_argument] for what is no document. *)
 val raw : Bson.t -> t
+
 val to_bson : t -> Bson.t
 
 (** The clause no document matches — a publication's answer to a caller who may see none of it:

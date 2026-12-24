@@ -582,6 +582,26 @@ let%test "extended typed surface: Filter matchers, M modifiers, Sort, upsert, di
   let titles = List.sort compare (T.distinct h f_title ()) in
   q_nin && q_re && q_all && q_size && sorted && popped && inserted && titles = [ "Apple"; "Banana"; "Cherry" ]
 
+(* it would be taken for the whole new document otherwise, and what a form has not changed would be lost *)
+let%test "a change with nothing in it leaves the documents as they are" =
+  let h = T.attach task_def (Minimongo.create ()) in
+  List.iter (fun title -> ignore (T.insert h { id = ""; title; done_ = false; tags = [ "fruit" ] })) [ "Apple"; "Banana" ];
+  let before = T.find h () in
+  T.update h ~where:[] (Update.all []) = 2
+  && fst (T.upsert h ~where:[ Filter.eq f_title "Apple" ] (Update.all [])) = 1
+  && T.find h () = before
+
+(* a filter that is not understood would be every document, and a change the whole new one *)
+let%test "raw hands down what it gets, and what is no filter, no order or no change is refused" =
+  let is_refused raw b = match raw b with exception Invalid_argument _ -> true | _ -> false in
+  let by_meaning = doc [ ("title", doc [ ("$meta", B.str "textScore") ]) ] in
+  is_refused Filter.raw (B.str "Apple") && is_refused Sort.raw (B.str "title")
+  && is_refused Update.raw (doc [ ("title", B.str "Cherry") ]) && is_refused Update.raw (B.Array [])
+  && Sort.to_bson (Sort.raw by_meaning) = by_meaning
+  && (let h = T.attach task_def (Minimongo.create ()) in
+      ignore (T.insert h { id = ""; title = "Apple"; done_ = false; tags = [] });
+      T.count h ~where:[ Filter.any [] ] () = 0 && T.count h ~where:[ Filter.any [ Filter.eq f_title "Apple" ] ] () = 1)
+
 (* ── indexes: declarative, reconciled at attach, unique enforced in-memory (Meteor-beating) ── *)
 type usr = { id : string; email : string; team : string }
 let uf_id = Sift.doc_id

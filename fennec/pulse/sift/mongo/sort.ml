@@ -2,10 +2,10 @@
    [Sort.[ asc Fields.title; desc Fields.created ]]: a renamed field is a compile error, order is
    the list order. Compiles to the Mongo sort document the engine already executes. *)
 
-type t = (string * int) list
+type t = (string * Bson.t) list
 
-let asc f = [ (Sift.field_name f, 1) ]
-let desc f = [ (Sift.field_name f, -1) ]
+let asc f = [ (Sift.field_name f, Bson.int 1) ]
+let desc f = [ (Sift.field_name f, Bson.int (-1)) ]
 let by keys = List.concat keys
-let raw (b : Bson.t) : t = match b with Bson.Document kvs -> List.filter_map (function k, Bson.Int n -> Some (k, n) | _ -> None) kvs | _ -> []
-let to_bson (s : t) : Bson.t = Bson.Document (List.map (fun (k, n) -> (k, Bson.int n)) s)
+let raw (b : Bson.t) : t = match b with Bson.Document keys -> keys | _ -> invalid_arg "Sort.raw takes a document, as {score: -1}"
+let to_bson (keys : t) : Bson.t = Bson.Document keys

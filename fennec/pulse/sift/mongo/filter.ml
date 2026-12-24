@@ -26,9 +26,12 @@ let regex ?(opts = "") f re =
   [ (Sift.field_name f, Bson.doc body) ]
 let not_ (q : t) = [ ("$nor", Bson.Array [ Bson.Document q ]) ] (* NOR of one clause = NOT *)
 let all qs = List.concat qs
-let any qs = [ ("$or", Bson.Array (List.map (fun q -> Bson.Document q) qs)) ]
-let raw (b : Bson.t) : t = match b with Bson.Document kvs -> kvs | _ -> []
-let to_bson (q : t) : Bson.t = Bson.Document q
 
 (* every document has an _id: the clause no document matches *)
 let none : t = [ ("_id", Bson.Document [ ("$exists", Bson.Bool false) ]) ]
+
+let any = function [] -> none | qs -> [ ("$or", Bson.Array (List.map (fun q -> Bson.Document q) qs)) ]
+
+(* nothing at all would match every document, which a [remove] would take away *)
+let raw (b : Bson.t) : t = match b with Bson.Document kvs -> kvs | _ -> invalid_arg "Filter.raw takes a document, as {name: \"Den\"}"
+let to_bson (q : t) : Bson.t = Bson.Document q
