@@ -351,6 +351,9 @@ val field_absent : 'a field -> 'a option
 (** Whether the value is stored by leaving the field out: a [None], an empty {!opt_list}. *)
 val field_left_out : 'a field -> 'a -> bool
 
+(** Whether a document may be without a value there: an {!opt}, an {!opt_list}, and by {!dot} all that lies in one. *)
+val field_may_miss : 'a field -> bool
+
 (** Run the field's own checks against a value (errors carry the field name). *)
 val field_validate : 'a field -> 'a -> (unit, error list) result
 

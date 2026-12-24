@@ -150,10 +150,10 @@ let unique_items ?msg c =
 (* [type 'a field] lives in {!Shape} (so {!Shape.record_shape} can carry a {!Shape.field_reader} that
    pulls fields of every type). The constructors stay here. *)
 
-let req name c = { key = name; item = c.shape; needed = true; fallback = None }
-let opt name c = { key = name; item = (option c).shape; needed = false; fallback = Some None }
-let opt_list name c = { key = name; item = (list c).shape; needed = false; fallback = Some [] }
-let dft name c v = { key = name; item = c.shape; needed = false; fallback = Some v }
+let req name c = { key = name; item = c.shape; needed = true; fallback = None; may_miss = false }
+let opt name c = { key = name; item = (option c).shape; needed = false; fallback = Some None; may_miss = true }
+let opt_list name c = { key = name; item = (list c).shape; needed = false; fallback = Some []; may_miss = true }
+let dft name c v = { key = name; item = c.shape; needed = false; fallback = Some v; may_miss = false }
 
 (* the wire-omission rule, Bson-FREE: reproduce {!Engine.write}'s Null / empty-array production without
    building any Bson — a non-required field is dropped when it would encode to Null (an absent option /
@@ -236,11 +236,13 @@ let dot (outer : _ field) (inner : 'a field) : 'a field =
   { key = outer.key ^ "." ^ inner.key;
     item = inner.item;
     needed = inner.needed;
-    fallback = inner.fallback }
+    fallback = inner.fallback;
+    may_miss = outer.may_miss || inner.may_miss }
 
 (* accessors for the collection vocabulary (Filter/M/Index build on field handles) *)
 let field_name f = f.key
 let field_absent f = f.fallback
+let field_may_miss f = f.may_miss
 let field_left_out = omit_of
 let checked f = function [] -> Ok () | errors -> Error (List.map (at f.key) errors)
 let field_validate f v = checked f (run_checks f.item v)

@@ -222,9 +222,10 @@ let sort_expander =
    an ascending single-key index; [unique x] marks it unique; [desc x] descends; a TUPLE is a
    compound key. Expands to [Def.index collection [ … ]] — no Def/Index/asc/Fields tokens visible. *)
 (** [let () = [%index unique email; desc created; unique (team, slug)]] declares a collection's
-    database indexes next to its record: a bare field is ascending, [unique] enforces uniqueness (a
-    duplicate insert fails), [desc] descends, a tuple is a compound key. Created at boot — speeds up the
-    queries that filter or sort on those fields. *)
+    database indexes next to its record: a bare field is ascending, [desc] descends, [author.email] is a field of an embedded
+    record or of those in a list, a tuple is a compound key. [unique] enforces uniqueness (a duplicate insert fails, and any
+    number may be without a value in an option or a list). Created at boot — speeds up the queries that filter or sort on
+    those fields. *)
 let index_expander =
   Extension.declare "index" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
@@ -232,10 +233,10 @@ let index_expander =
       let key e =
         (* one key of an index → Index.asc/desc Fields.f *)
         match e.pexp_desc with
-        | Pexp_ident { txt = Lident _; _ } -> [%expr Index.asc [%e field_handle e]]
+        | Pexp_ident _ | Pexp_field _ -> [%expr Index.asc [%e field_handle e]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "desc"; _ }; _ }, [ (_, f) ]) ->
             [%expr Index.desc [%e field_handle f]]
-        | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%index: a key is a field name or `desc field`"
+        | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%index: a key is a field (email, or author.email of an embedded record) or `desc field`"
       in
       let body e =
         (* the index's key(s): a tuple is a compound key, otherwise a single key *)

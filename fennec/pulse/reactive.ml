@@ -84,7 +84,7 @@ module type REACTIVE = sig
     val insert_many : t -> doc list -> string list
 
     (** Index ops on the underlying backend (the typed layer reconciles declared indexes at boot). *)
-    val ensure_index : t -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
+    val ensure_index : ?partial:Bson.t -> t -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
 
     val drop_index : t -> name:string -> unit
     val index_names : t -> string list
@@ -324,7 +324,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
       (Query.Diff.doc_id d, d)
 
     (* index ops delegate to the backend — the typed layer's boot reconcile drives these *)
-    let ensure_index c ~name ~keys ~unique ~sparse = B.ensure_index c.backend ~name ~keys ~unique ~sparse
+    let ensure_index ?partial c ~name ~keys ~unique ~sparse = B.ensure_index ?partial c.backend ~name ~keys ~unique ~sparse
     let drop_index c ~name = B.drop_index c.backend ~name
     let index_names c = B.index_names c.backend
     let ensure_validator c v = B.ensure_validator c.backend v

@@ -16,7 +16,8 @@ val desc : _ Sift.field -> t
 (** A compound index from several single keys ([compound [ asc a; desc b ]]). *)
 val compound : t list -> t
 
-(** Mark unique (enforced by mongod AND, for parity, by the in-memory engine). *)
+(** Mark unique: no two documents have the same value there, in every database, the one in memory too. An option that is
+    [None] and an empty list are no value: there may be any number of documents without one. *)
 val unique : t -> t
 
 (** Register a collection's indexes by name (used by {!Def.index}; the runtime reconciles them at
@@ -33,6 +34,9 @@ val name : t -> string
 val is_fennec_name : string -> bool
 
 val is_unique : t -> bool
+
+(** The documents that a unique index speaks of, if not of all: those with a value in each field that may be without one. *)
+val partial : t -> Bson.t option
 
 (** The Mongo key spec ([{ field: 1|-1, … }]). *)
 val keys_bson : t -> Bson.t

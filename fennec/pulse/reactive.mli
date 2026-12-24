@@ -140,7 +140,7 @@ module type REACTIVE = sig
     val insert_many : t -> doc list -> string list
 
     (** Index ops on the underlying backend (the typed layer reconciles declared indexes at boot). *)
-    val ensure_index : t -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
+    val ensure_index : ?partial:Bson.t -> t -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
 
     val drop_index : t -> name:string -> unit
     val index_names : t -> string list

@@ -107,8 +107,9 @@ and 'r record_shape = {
 }
 
 (* one field of a record: its wire [key], the leaf [item] shape, whether it is [needed] (required),
-   and the [fallback] used when absent (the [None]/[[]]/default that makes a field optional) *)
-and 'a field = { key : string; item : 'a shape; needed : bool; fallback : 'a option }
+   and the [fallback] used when absent (the [None]/[[]]/default that makes a field optional). A document
+   [may_miss] a value there: in an option or a list, and in all that lies in one *)
+and 'a field = { key : string; item : 'a shape; needed : bool; fallback : 'a option; may_miss : bool }
 
 (* a pull source of a document's fields: given a [field] (key + shape), produce its decoded value (or
    collected errors). Rank-2 — ONE reader decodes fields of every type; {!Bson_engine} builds one from a

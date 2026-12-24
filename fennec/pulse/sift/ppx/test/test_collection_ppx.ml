@@ -205,6 +205,17 @@ module Indexed = struct
   let () = [%index unique email; team; desc rank; unique (team, email)]
 end
 
+module Indexed_inside = struct
+  type t = { id : string; owner : Author.t; editor : Author.t option; readers : Author.t list } [@@deriving collection ~name:"indexed_inside"]
+  let () = [%index owner.name; unique owner.email; unique editor.email; unique (readers.email, desc id)]
+end
+
+let%test "[%index]: a field of an embedded record, and a unique one speaks of those that there are" =
+  List.map (fun i -> (Index.name i, Index.partial i)) (Def.all_indexes Indexed_inside.collection)
+  = [ ("fx_m_owner.name_1", None); ("fx_u_owner.email_1", None);
+      ("fx_up_editor.email_1", Some (B.doc [ ("editor.email", B.doc [ ("$gte", B.str "") ]) ]));
+      ("fx_up_readers.email_1___id_-1", Some (B.doc [ ("readers.email", B.doc [ ("$gte", B.str "") ]) ])) ]
+
 let%test "[%index]: declares the right indexes (unique/asc/desc/compound) on the collection" =
   let names = List.sort compare (List.map Index.name (Def.all_indexes Indexed.collection)) in
   names = List.sort compare

@@ -719,6 +719,21 @@ let%test "index declarations of one collection add up, and the same one again co
   let h = T.attach def (Minimongo.create ()) in
   List.sort compare (R.Collection.index_names (T.collection h)) = [ "fx_m_team_1"; "fx_u_email_1" ]
 
+let%test "a unique index is for those that have a value: any number may be without one" =
+  let nick = Sift.(opt "nick" string) and mails = Sift.(opt_list "mails" string) and badge = Sift.(opt "badge" int) in
+  let codec =
+    Sift.(seal (record (fun id nick mails badge -> (id, nick, mails, badge)) |> field uf_id (fun (id, _, _, _) -> id) |> field nick (fun (_, n, _, _) -> n)
+      |> field mails (fun (_, _, m, _) -> m) |> field badge (fun (_, _, _, b) -> b)))
+  in
+  let h = T.attach (Def.v "usrs4" codec ~indexes:Index.[ unique (asc nick); unique (asc mails); unique (compound [ asc uf_id; desc badge ]) ]) (Minimongo.create ()) in
+  let taken row = match T.insert h row with exception Burrow_core.Refused.Refused (11000, _) -> false | _ -> true in
+  taken ("a", None, [], None) && taken ("b", None, [], None) && taken ("c", Some "rusty", [ "c@x.io"; "r@x.io" ], Some 1)
+  && (not (taken ("d", Some "rusty", [], None))) && (not (taken ("d", None, [ "r@x.io" ], None)))
+  && (* whoever gives their last address back has an empty list in the database, and none *)
+  List.for_all (fun (id, mail) -> T.update h ~where:[ Filter.eq uf_id id ] (Update.push mails mail) = 1 && T.update h ~where:[ Filter.eq uf_id id ] (Update.pull mails mail) = 1)
+    [ ("a", "a@x.io"); ("b", "b@x.io") ]
+  && List.sort compare (R.Collection.index_names (T.collection h)) = [ "fx_up__id_1__badge_-1"; "fx_up_mails_1"; "fx_up_nick_1" ]
+
 let%test "index names: deterministic, spec-encoding, fennec-prefixed (reconcile matches by name)" =
   Index.name Index.(unique (asc uf_email)) = "fx_u_email_1"
   && Index.name Index.(asc uf_team) = "fx_m_team_1"

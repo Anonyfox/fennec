@@ -40,7 +40,11 @@ type t = { id : string; email : string; team : string } [@@deriving collection ~
 let () = [%index unique email; team]
 ```
 The `[%index …]` DSL (sibling of `[%q]`/`[%sort]`) reads bare field names: a field alone is an
-ascending single-key index, `unique x` marks it unique, `desc x` descends, a tuple `(a, b)` is a
-compound key — no `Def`/`Index`/`asc`/`Fields` tokens. It expands to the typed `Def.index collection
+ascending single-key index, `unique x` marks it unique, `desc x` descends, `author.email` is a field
+of an embedded record or of those in a list, a tuple `(a, b)` is a compound key — no `Def`/`Index`/`asc`/`Fields` tokens. It expands to the typed `Def.index collection
 [ … ]` (the hand-written escape, still available). That's the whole story — declared once,
 reconciled at boot, enforced in-memory and in mongod.
+
+`unique` on an option or a list speaks of the documents that have a value there: a user without a
+nickname is no double of another one without. To a database both have the value null, so such an index
+is a partial one (`{nickname: {$gte: ""}}`), and its name begins with `fx_up_`.
