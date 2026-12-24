@@ -26,6 +26,9 @@ let farewell = 10.
 
 let frame ?(payload = "") opcode = { Ws.fin = true; rsv1 = false; opcode; payload }
 
+(* what a frame that waits takes in memory, for an empty one is not nothing: a client can ask for millions of them with its pings *)
+let weight (frame : Ws.frame) = 100 + String.length frame.payload
+
 let serve ~sw ~clock ~came ?(ping_every = 30.) ~compressed ~failed (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : Ws_channel.t -> unit) =
   let outbox : Ws.frame Eio.Stream.t = Eio.Stream.create max_int and over = Atomic.make false in
   let taken = Eio.Condition.create () in
@@ -36,7 +39,7 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~compressed ~failed (r : Eio.Buf_
   let post (frame : Ws.frame) =
     if not (Atomic.get over) then begin
       Eio.Stream.add outbox frame;
-      if Atomic.fetch_and_add waiting (String.length frame.payload) > Atomic.get allowed then ignore (Eio.Promise.try_resolve tell_too_slow ())
+      if Atomic.fetch_and_add waiting (weight frame) > Atomic.get allowed then ignore (Eio.Promise.try_resolve tell_too_slow ())
     end
   in
   let until_waiting_at_most size = Eio.Condition.loop_no_mutex taken (fun () -> if Atomic.get waiting <= size || Atomic.get over then Some () else None) in
@@ -51,7 +54,7 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~compressed ~failed (r : Eio.Buf_
     let rec put size ~first (frame : Ws.frame) =
       let pack = frame.opcode = Text && (together || (compressed = `Each && String.length frame.payload >= worthwhile)) in
       Ws.write_frame w (if pack then { frame with rsv1 = true; payload = Deflate.compress ~first frame.payload } else frame);
-      let size = size + String.length frame.payload and first = first && not (pack && together) in
+      let size = size + weight frame and first = first && not (pack && together) in
       match if size < piece then Eio.Stream.take_nonblocking outbox else None with Some frame -> put size ~first frame | None -> size
     in
     put 0 ~first:true frame
@@ -265,6 +268,24 @@ let%test_unit "what a client has asked for is as long as it has to be, and takes
       say_ browser "slow";
       Hunt_unit.check "an answer that takes longer than silence may last" (text () = "late");
       Hunt_unit.check "still there" (not (Eio.Promise.is_resolved over)))
+
+let%test_unit "a client that pings and does not read is not read either, until it does [budget 1000ms: waits until nothing goes on]" =
+  serving_ ignore (fun ~clock connect ->
+      let browser, _ = connect () in
+      let pings = 200_000 and sent = ref 0 in
+      let thousand =
+        let w = Eio.Buf_write.create 8192 in
+        for _ = 1 to 1000 do Ws.write_masked_frame w (frame Ping) done;
+        Eio.Buf_write.serialize_to_string w
+      in
+      let rec still before = Eio.Time.sleep clock 0.05; if !sent > before then still !sent in
+      Eio.Fiber.both
+        (fun () -> while !sent < pings do Eio.Flow.copy_string thousand browser; sent := !sent + 1000 done)
+        (fun () ->
+          still (-1);
+          Hunt_unit.check "it has to stop" (!sent < 50_000);
+          let r = ears_ browser in
+          for _ = 1 to pings do Hunt_unit.check "each is answered" (hear_ r = (0x8a, "")) done))
 
 let%test_unit "flush waits until the client has taken all, or is gone" =
   let steps = ref [] in
