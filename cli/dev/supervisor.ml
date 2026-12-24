@@ -285,6 +285,9 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   in
   let assets = Assets.create ~dir:(Filename.concat (Filename.dirname exe) assets) in
   let limiter = Crash_limiter.create () in
+  (* set once the developer was told to save: the server is down, and starts again also with a save that changes nothing *)
+  let awaited = ref None in
+  let await_save () = awaited := Some (Saves.since_now (if watch_roots = [] then [ "." ] else watch_roots)) in
   let dune_exits = ref 0 in
   (* reset to 0 on every good build *)
   (* record OUR pid too, not just the children: a previous `fennec dev` that wasn't shut down
@@ -371,6 +374,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
         match Held_ports.inheritable held (fun () -> Server_proc.start ~exe ~env) with
         | Some proc ->
           mark "server-spawned";
+          awaited := None;
           server := Up { proc; since = now (); busy_port = None; last_exe = mtime exe };
           Assets.seed assets;
           (* re-record so the pidfile lists the NEW server pid, not the dead old one we just killed
@@ -429,6 +433,8 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   in
 
   let has_settled = ref false and testing = ref None in
+  (* when the server binary was linked that the last green build was judged with *)
+  let judged = ref 0. in
   let on_build_ok triggers dur =
     mark "build-settled";
     (* a [dune] file changed, or no server runs yet and this build has whatever changed before it: maybe a
@@ -460,7 +466,9 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     (* dune already rolling another build (a still-running edit burst): its artifact is being
        rewritten. Do nothing — the next settle restarts once, on a stable image. Coalesces the
        storm AND dodges a half-written load, with no wait: it's a state check, not a debounce. *)
-    if Dune_watch.is_building !dw then ()
+    let stable = not (Dune_watch.is_building !dw) and before = !judged in
+    if stable then judged := mtime exe;
+    if not stable then ()
     else if !server = Down && not !is_ready then
       (* the first start: the URL banner ([Ui.ready]) tells of it, when the server reports its ports *)
       if Sys.file_exists exe then start_or_restart (fun () -> ()) else Ui.notice ui Ui.Info "built — waiting for the server binary…"
@@ -469,9 +477,9 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       | Down -> start_or_restart restarted (* it had crashed *)
       | Up up ->
         if mtime exe > up.last_exe then start_or_restart restarted
-        else if !early then begin
-          (* restarted mid-build on this very image: the bundles are finished now — let browsers in,
-             and take the settled assets as the baseline for the next cycle's CSS/JS diff *)
+        else if up.last_exe > before then begin
+          (* it runs on this build's binary already: started mid-build, or by a try after a crash. The bundles are
+             finished now — let browsers in, and take the settled assets as the baseline for the next cycle's CSS/JS diff *)
           release_early ();
           Assets.seed assets;
           restarted ()
@@ -618,7 +626,9 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       let news = !standing <> Told_down in
       tell_down { Verdict.ending; said = !heard };
       match Crash_limiter.record limiter ~now:(now ()) () with
-      | Crash_limiter.Give_up -> Ui.notice ui Ui.Error "the server does not stay up — fix the error and save to start it again"
+      | Crash_limiter.Give_up ->
+        Ui.notice ui Ui.Error "the server does not stay up — fix the error and save to start it again";
+        await_save ()
       | Crash_limiter.Retry backoff ->
         if news then begin
           Ui.notice ui Ui.Warn (Printf.sprintf "the server %s — trying again" ending);
@@ -654,11 +664,14 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
             let short = if String.length cmd > 60 then String.sub cmd 0 57 ^ "…" else cmd in
             Ui.notice ui Ui.Error (Printf.sprintf "port %d is held by another process — pid %d: %s" p pid short);
             Ui.notice ui Ui.Error (Printf.sprintf "free it with:  kill %d   (then save any file to retry)" pid);
+            await_save ();
             tell_down { ending = Printf.sprintf "found port %d held by another process (pid %d: %s)" p pid short; said = [] }
           | None ->
             (* nobody's holding it this instant (a transient blip): a rate-limited retry is right *)
             (match Crash_limiter.record limiter ~now:(now ()) ~flat:true () with
-            | Crash_limiter.Give_up -> Ui.notice ui Ui.Error "the dev port is in use — free it and save any file to retry"
+            | Crash_limiter.Give_up ->
+              Ui.notice ui Ui.Error "the dev port is in use — free it and save any file to retry";
+              await_save ()
             | Crash_limiter.Retry backoff -> Command.sleep backoff; start_or_restart (fun () -> Ui.notice ui Ui.Warn "port freed — restarted")))
   in
 
@@ -667,6 +680,8 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   let dispatch_settle outcome triggers duration_ms messages =
     has_settled := true;
     Dune_progress.close dune;
+    (* the saves up to now are in this build *)
+    if !awaited <> None then await_save ();
     match outcome with
     | Dune_watch.Ok -> on_build_ok triggers duration_ms
     | Dune_watch.Errors n -> on_build_failed n triggers messages
@@ -777,6 +792,11 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   in
   let look_after () = drain_server (); judge (); Ui.working ui (work ()) in
   Command.while_waiting look_after (* a test that runs cold keeps no request and no banner waiting *);
+  let heed_saves () =
+    match !awaited with
+    | Some saves when (not (Dune_watch.is_building !dw)) && Saves.again saves -> start_or_restart (fun () -> ())
+    | Some _ | None -> ()
+  in
   let step () =
     (* drain the server's output BEFORE checking for its exit, so an EADDRINUSE message ("port N
        in use") is parsed into [busy_port] before [on_server_crash] runs and wants it. *)
@@ -785,6 +805,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
        server that crashed on boot during an edit burst (steady stream of settles) wouldn't be
        noticed until the burst quieted. *)
     check_server ();
+    heed_saves ();
     if pump_console () then (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ())
     else begin
       (* wait on dune AND the server together: a server line (its "bound" report, a request) is read

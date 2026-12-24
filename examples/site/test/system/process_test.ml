@@ -73,7 +73,7 @@ let%system "a leftover of our own server is auto-reclaimed" = fun sb ->
   S.check "the leftover server was killed (reclaimed)" (not (S.alive leftover));
   S.check "the port is now served by fennec dev" (S.port_open port)
 
-let%system "a FOREIGN holder is named with a one-command fix, never killed" = fun sb ->
+let%system "a FOREIGN holder is named with a one-command fix, never killed, and any save tries again" = fun sb ->
   (* a non-fennec process holds the port *)
   let foreign = S.spawn sb [ "python3"; "-m"; "http.server"; string_of_int port; "--bind"; "127.0.0.1" ] in
   S.wait_ready foreign ~port ();
@@ -81,4 +81,9 @@ let%system "a FOREIGN holder is named with a one-command fix, never killed" = fu
   let dev = Fennec_e2e.dev sb in
   S.wait_output dev ~timeout:180.0 "held by another process";
   S.check "the foreign process was NOT killed" (S.alive foreign);
-  S.check "a one-command fix names the culprit" (S.contains (S.output dev) (Printf.sprintf "kill %d" foreign_pid))
+  S.check "a one-command fix names the culprit" (S.contains (S.output dev) (Printf.sprintf "kill %d" foreign_pid));
+  (* "then save any file to retry": dune has nothing to tell of a file that is as it was *)
+  S.signal foreign Sys.sigterm;
+  S.wait_until ~timeout:10. (fun () -> not (S.port_open port));
+  S.with_edit sb (Filename.concat (Fennec_e2e.app_dir ()) "server.ml") Fun.id (fun () -> Fennec_e2e.ready ~timeout:30. dev);
+  S.check "freed, a save without a change starts the server" ((S.request 4001 "/").status = 200)
