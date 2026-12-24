@@ -78,6 +78,10 @@ module Make (R : Reactive.REACTIVE) : sig
       Returns (number affected, newly-minted id if it inserted). *)
   val upsert : 'a t -> ?multi:bool -> where:Filter.t list -> Update.t -> int * string option
 
+  (** The rows of a pipeline over the matching documents, each read by [row]. Raises [Failure] when one is not as
+      [row] says, with what is wrong. *)
+  val aggregate : 'a t -> 'row Sift.t -> ?where:Filter.t list -> Bson.t list -> 'row list
+
   (** Distinct values of one field across matching docs, decoded to the field's type (undecodable
       values skipped). *)
   val distinct : 'a t -> 'b Sift.field -> ?where:Filter.t list -> unit -> 'b list

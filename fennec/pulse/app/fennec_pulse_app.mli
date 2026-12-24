@@ -94,6 +94,15 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     [Pulse.subscribe ~name:"rooms.mine" ()]. A publication that takes params (a room, a page size) is
     {!publish_with}.
 
+    [?fields] sends these fields only, and the [_id]: a list does not need the whole of large documents, and
+    what must not be known outside stays here. Nothing else reaches the page or the socket, so a component reads
+    such a publication with [project] and not with [find], and filters and sorts by nothing that is not among
+    them. Name the projection beside its model, and both sides say the same:
+
+    {[ let card = [%fields name; city; score]                                  (* den.ml *)
+       Pulse.publish Den.collection ~fields:Den.card                           (* server.ml *)
+       let dens = Den.project Den.card ~sort:Den.([%sort score desc]) ()       (* a component *) ]}
+
     {[ Pulse.publish Room.collection ~sort:Room.([%sort name asc])
        Pulse.publish Read.collection ~where:(fun ~user_id -> Read.([%q user = Option.value user_id ~default:"-"])) ]} *)
 val publish :
@@ -101,6 +110,7 @@ val publish :
   ?where:(user_id:string option -> Filter.t list) ->
   ?sort:Sort.t ->
   ?limit:int ->
+  ?fields:_ Projection.t ->
   'a Def.t ->
   unit
 
@@ -119,6 +129,7 @@ val publish_with :
   ?where:(user_id:string option -> 'p -> Filter.t list) ->
   ?sort:Sort.t ->
   ?limit:('p -> int) ->
+  ?fields:_ Projection.t ->
   'a Def.t ->
   unit
 
@@ -187,6 +198,26 @@ val all : 'a Def.t -> 'a list
     [all]. To paginate a list of documents, page [n] of size [k] is [~sort ~skip:(n * k) ~limit:k]; a
     live list pages with {!publish}'s [?limit]. *)
 val find : 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
+
+(** [project def fields ?where ?sort ?skip ?limit ()] — {!find} for a part of each document: only the [fields] are read,
+    as an object that has nothing else. For a list of large documents.
+
+    {[ let best = Pulse.project Den.collection Den.([%fields name; score]) ~sort:Den.([%sort score desc]) ~limit:50 () in
+       List.iter (fun d -> print_endline d#name) best ]} *)
+val project :
+  'a Def.t -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list
+
+(** [aggregate def row ?where stages] — sums, averages, visits a day: the database works the pipeline out over the
+    documents that match, and gives back its rows, which are read by the codec [row] of a model of yours. The stages
+    are MongoDB's. Raises [Failure] when a row is not as [row] says.
+
+    {[ module Source = struct type t = { name : string; [@key "_id"] visits : int } [@@deriving model] end
+
+       let sources ~since =
+         Pulse.aggregate Visit.collection Source.codec ~where:Visit.([%q at >= since])
+           Bson.[ doc [ ("$group", doc [ ("_id", str "$source"); ("visits", doc [ ("$sum", int 1) ]) ]) ];
+                  doc [ ("$sort", doc [ ("visits", int (-1)) ]) ] ] ]} *)
+val aggregate : 'a Def.t -> 'row Sift.t -> ?where:Filter.t list -> Bson.t list -> 'row list
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
     {!T.Invalid} on a bad value (rolling back the enclosing transaction). *)

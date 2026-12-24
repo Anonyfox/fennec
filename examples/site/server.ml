@@ -80,7 +80,7 @@ let seed_demo_user () =
 let setup_realtime () =
   Pulse.seed Task.collection
     [ { Task.id = ""; title = "Buy milk"; body = "" }; { Task.id = ""; title = "Walk the dog"; body = "" } ];
-  Pulse.publish Task.collection;
+  Pulse.publish Task.collection ~fields:Task.line;
   seed_demo_user ();
   (* the addTask method is now declared in web/methods/add_task.mlx — decl + stub + handler in ONE
      dual-compiled file, registered for free at boot (no Pulse.method_ wiring here anymore). *)

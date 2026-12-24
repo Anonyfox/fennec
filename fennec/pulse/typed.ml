@@ -120,6 +120,16 @@ module Make (R : Reactive.REACTIVE) = struct
 
   let remove t ~where = R.Collection.remove t.coll (Filter.to_bson (Filter.all where))
 
+  (* rows are what the pipeline makes of the documents, so one that its codec does not take is a mistake in one of the
+     two, and not a stray document to be skipped *)
+  let aggregate t row ?(where = []) stages : 'row list =
+    let matching = match sel where with None -> [] | Some selector -> [ Bson.doc [ ("$match", selector) ] ] in
+    R.Collection.aggregate t.coll (matching @ stages)
+    |> List.map (fun found ->
+           match Sift.decode row found with
+           | Ok v -> v
+           | Error es -> failwith (Printf.sprintf "aggregate %s: a row is not as its codec says — %s" (Def.name t.def) (Sift.errors_to_string es)))
+
   (* distinct values of one field across the matching docs, decoded to the field's type (values
      that don't decode are skipped — the read policy) *)
   let distinct t (f : 'b Sift.field) ?(where = []) () : 'b list =

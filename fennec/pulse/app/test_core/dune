@@ -7,7 +7,7 @@
 (executables
  (names test_collection test_random test_files test_files_burrow test_outbox_typed)
  (libraries fennec.pulse fennec.pulse.app fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.workflow fennec-mongo.dynamic
-   fennec-mongo.bson eio eio_main eio.unix unix)
+   fennec-mongo.bson fennec.pulse.live.client fennec.fur hunt.unit eio eio_main eio.unix unix)
  (preprocess
   (pps fennec.pulse.sift.ppx)))
 

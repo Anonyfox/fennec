@@ -75,9 +75,10 @@ let _as_caller (u : string option) f =
 let _bound_caller () = try Eio.Fiber.get _caller_key with Stdlib.Effect.Unhandled _ -> None
 
 (* the one registration: the live publication AND its SSR seed, over the raw wire params *)
-let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) (def : 'a Def.t) =
-  let coll = Def.name def in
-  let h = collection def in
+let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields (def : 'a Def.t) =
+  let coll = Def.name def and stored = T.collection (collection def) in
+  let sort = Option.map Sort.to_bson sort and fields = Option.map Projection.with_id fields in
+  let window ~where params = R.Collection.find stored ~selector:(Filter.to_bson (Filter.all where)) ?sort ?limit:(limit_of params) ?fields () in
   R.publish name (fun (pub : R.publication) ->
       (* live, a window the caller may not see is simply empty — hidden reads as absent *)
       let where =
@@ -85,20 +86,17 @@ let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) (def : '
         | w -> w
         | exception Fur.Missing -> [ Filter.none ]
       in
-      R.Cursor (T.cursor h ~where ?sort ?limit:(limit_of pub.params) ()));
+      R.Cursor (window ~where pub.params));
   (* the SSR seed: the same window, grouped under the COLLECTION it fills *)
-  Ddp_client.publish ~name (fun params ->
-      let selector = Filter.to_bson (Filter.all (where ~user_id:(ssr_viewer ()) params)) in
-      let sort = Option.map Sort.to_bson sort in
-      [ (coll, R.Collection.fetch (R.Collection.find ~selector ?sort ?limit:(limit_of params) (T.collection h) ())) ])
+  Ddp_client.publish ~name (fun params -> [ (coll, R.Collection.fetch (window ~where:(where ~user_id:(ssr_viewer ()) params) params)) ])
 
-let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit (def : 'a Def.t) =
+let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
   register ~name:(Option.value name ~default:(Def.name def)) ~where:(fun ~user_id _ -> where ~user_id) ?sort
-    ~limit_of:(fun _ -> limit) def
+    ~limit_of:(fun _ -> limit) ?fields def
 
 (* params that don't fit the publication's codec (a hand-made or stale client) see nothing *)
-let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit (def : 'a Def.t) =
-  register ~name:(Publication.name p) ?sort def
+let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
+  register ~name:(Publication.name p) ?sort ?fields def
     ~where:(fun ~user_id params ->
       match Publication.decode p params with Some v -> where ~user_id v | None -> [ Filter.none ])
     ~limit_of:(fun params ->
@@ -141,6 +139,9 @@ let count (def : 'a Def.t) ?where () : int = T.count (collection def) ?where ()
 
 (** [find def ?where ?sort ?skip ?limit ()] — matching aggregates, ordered and windowed in the engine. *)
 let find (def : 'a Def.t) ?where ?sort ?skip ?limit () : 'a list = T.find (collection def) ?where ?sort ?skip ?limit ()
+
+let project (def : 'a Def.t) fields ?where ?sort ?skip ?limit () = T.find_p (collection def) fields ?where ?sort ?skip ?limit ()
+let aggregate (def : 'a Def.t) row ?where stages = T.aggregate (collection def) row ?where stages
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
     {!T.Invalid} on a bad value (rolling back the enclosing transaction). *)

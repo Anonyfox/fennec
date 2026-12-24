@@ -43,9 +43,10 @@ val read_now :
   t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
 
 (** The PROJECTED typed live read — the projection's inferred object type, decoded from the cache
-    slice (malformed rows skipped, warned once). [name] is the collection (use [Def.name def]). *)
+    slice (malformed rows skipped, warned once). Whoever sorts or filters by a field that the publication
+    does not send is told so. *)
 val find_p :
-  t -> string -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
+  t -> 'a Def.t -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 
 (** [find t name ?selector ?sort ?skip ?limit ?fields ()] is a Fur signal of the matching documents
     that recomputes whenever collection [name] changes. Read it with {!Fur.get} inside a component;
