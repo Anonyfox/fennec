@@ -96,8 +96,8 @@ let () = Head.title "__APP__"
 let view =
   <main class="page">
     <h1>__APP__</h1>
-    <p>A fresh Fennec app. Edit <code>web/apps/__APP__/index.mlx</code>, drop components in
-       <code>web/components/</code>, and it hydrates.</p>
+    <p>A fresh Fennec app. Edit <code>web/apps/__APP__/index.mlx</code>, drop components
+       in <code>web/components/</code>, and it hydrates.</p>
   </main>
 |tmpl}
 
@@ -299,6 +299,11 @@ let%test "the mirror links the shared component + document client mirrors + stri
 
 let%test "the app defaults to a /<app> subpath (a second app can't also own the whole host)" =
   contains (find "web/apps/docs/main.mlx" "docs") {|let base = "/docs"|}
+
+let%test "no line of the home page's text ends in front of an element, where the blank would be lost" =
+  let lines = List.map String.trim (String.split_on_char '\n' (find "web/apps/blog/index.mlx" "blog")) in
+  let glued line next = line <> "" && (not (List.mem line.[String.length line - 1] [ '>'; ')'; '='; '"' ])) && String.starts_with ~prefix:"<" next in
+  not (List.exists2 glued (List.filteri (fun i _ -> i < List.length lines - 1) lines) (List.tl lines))
 
 let%test "route-gen glue wires BOTH the server lib and the client mirror" =
   contains (find "web/apps/api/dune" "api") "route-gen glue"
