@@ -38,5 +38,3 @@ fi
 cd "$sources"
 CARGO_TARGET_DIR="$shared/target" cargo build --release --quiet
 cp "$shared/target/release/libfennec_css.a" "$out/libfennec_css.a"
-
-echo "[fennec-buildkit] native archives built"

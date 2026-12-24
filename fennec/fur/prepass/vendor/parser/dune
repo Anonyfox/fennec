@@ -14,7 +14,8 @@
 ; MenhirLib.StaticVersion.require_20201216, unbound against this switch's newer menhirLib). We also
 ; drop --strict: this switch's menhir would turn mlx's deliberately-unused lexer tokens
 ; (COMMENT/DOCSTRING/EOL/GREATERRBRACKET/LESSSLASH) into hard errors; --unused-token silences the
-; resulting warnings instead. (Re-sync this whole vendor/ tree on an OCaml/menhir version bump.)
+; resulting warnings instead. Nor its -lg=1 -la=1, which print the grammar's statistics into every
+; first build. (Re-sync this whole vendor/ tree on an OCaml/menhir version bump.)
 (library
  (name fennec_mlx)
  (flags
@@ -26,8 +27,6 @@
 (menhir
  (flags
   --lalr
-  -lg=1
-  -la=1
   --fixed-exception
   --table
   --strategy
