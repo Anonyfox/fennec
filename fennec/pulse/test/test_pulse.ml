@@ -636,6 +636,27 @@ let%test "a filter finds a document by what the model reads, also where the docu
              holds (lt Fox.rank 2) (fun f -> f.rank < 2); holds (lte Fox.rank 1) (fun f -> f.rank <= 1);
              holds (gt Fox.rank 1) (fun f -> f.rank > 1); holds (gte Fox.rank 1) (fun f -> f.rank >= 1); holds (gt Fox.rank 0) (fun f -> f.rank > 0) ]
 
+let%test "a change to None or to an empty list takes the field away, as a save does" =
+  let h = foxes () in
+  let ada change =
+    ignore (T.update h ~where:[ Filter.eq Sift.doc_id "ada" ] change);
+    match R.Collection.find_one (T.collection h) ~selector:(doc [ ("_id", B.str "ada") ]) () with Some d -> List.map fst (B.fields d) | None -> []
+  in
+  ada (Update.set Fox.city None) = [ "_id"; "tags"; "rank" ]
+  && ada Update.(all [ set Fox.tags []; set_on_insert Fox.city None; max Fox.city None ]) = [ "_id"; "rank" ]
+  && ada (Update.set Fox.city (Some "Bern")) = [ "_id"; "rank"; "city" ]
+  && ada (Update.min Fox.city None) = [ "_id"; "rank" ]
+
+let%test "a change is checked as a save is: all that is wrong is told, and nothing is written" =
+  let h = T.attach task_def (Minimongo.create ()) in
+  let id = T.insert h { id = ""; title = "Apple"; done_ = false; tags = [ "fruit" ] } in
+  let wrong change = match T.update h ~where:[] change with exception T.Invalid es -> List.map (fun (e : Sift.error) -> String.concat "." e.path) es | _ -> [] in
+  wrong Update.(all [ set f_title " a "; set f_done true; push f_tags "RED" ]) = [ "title"; "tags.0" ]
+  && wrong (Update.add_to_set f_tags "") = [ "tags.0" ]
+  && T.find h () = [ { id; title = "Apple"; done_ = false; tags = [ "fruit" ] } ]
+  && T.update h ~where:[] Update.(all [ set f_title " Pear "; push f_tags "red" ]) = 1
+  && T.find h () = [ { id; title = "Pear"; done_ = false; tags = [ "fruit"; "red" ] } ]
+
 (* ── indexes: declarative, reconciled at attach, unique enforced in-memory (Meteor-beating) ── *)
 type usr = { id : string; email : string; team : string }
 let uf_id = Sift.doc_id
