@@ -507,10 +507,25 @@ module Codec = Accounts_codec
           |> List.filter_map (fun doc -> Result.to_option (Codec.scim_user_of_doc doc))
           |> List.sort (fun (a : Scim.user) (b : Scim.user) -> String.compare a.external_id b.external_id))
     in
-    let upsert_user ~connection_id (user : Scim.user) =
-      let id = scim_id ~connection_id ~external_id:user.external_id in
-      with_lock mutex (fun () -> upsert_doc c.scim_users id (Codec.scim_user_to_doc ~connection_id user))
+    let change rows ~of_doc ~to_doc ~connection_id ~external_id change =
+      let to_doc = to_doc ~connection_id and failed e = Scim.Store_error e in
+      let of_doc doc = Result.map_error (fun e -> failed (string_of_error e)) (of_doc doc) in
+      let rec step ~again =
+        match
+          alter rows (scim_id ~connection_id ~external_id) ~of_doc ~to_doc ~none:Scim.Unknown_resource ~failed (fun row -> change (Some row))
+        with
+        | Error Scim.Unknown_resource ->
+          Result.bind (change None) (fun row ->
+              match rows.insert_one (to_doc row) with
+              | Ok () -> Ok row
+              | Error _ when again -> step ~again:false (* it is there by now: made by another request *)
+              | Error e -> Error (failed e))
+        | changed -> changed
+      in
+      step ~again:true
     in
+    let change_user = change c.scim_users ~of_doc:Codec.scim_user_of_doc ~to_doc:Codec.scim_user_to_doc in
+    let change_group = change c.scim_groups ~of_doc:Codec.scim_group_of_doc ~to_doc:Codec.scim_group_to_doc in
     let delete_user ~connection_id ~external_id =
       with_lock mutex (fun () ->
           Result.map (fun n -> n > 0) (c.scim_users.delete_many (id_selector (scim_id ~connection_id ~external_id))))
@@ -532,15 +547,12 @@ module Codec = Accounts_codec
           |> List.filter_map (fun doc -> Result.to_option (Codec.scim_group_of_doc doc))
           |> List.sort (fun (a : Scim.group) (b : Scim.group) -> String.compare a.external_id b.external_id))
     in
-    let upsert_group ~connection_id (group : Scim.group) =
-      let id = scim_id ~connection_id ~external_id:group.external_id in
-      with_lock mutex (fun () -> upsert_doc c.scim_groups id (Codec.scim_group_to_doc ~connection_id group))
-    in
     let delete_group ~connection_id ~external_id =
       with_lock mutex (fun () ->
           Result.map (fun n -> n > 0) (c.scim_groups.delete_many (id_selector (scim_id ~connection_id ~external_id))))
     in
-    ({ find_connection; list_connections; upsert_connection; delete_connection; find_user; list_users; upsert_user; delete_user; find_group; list_groups; upsert_group; delete_group } : Scim.store)
+    ({ find_connection; list_connections; upsert_connection; delete_connection; find_user; list_users; change_user; delete_user; find_group;
+       list_groups; change_group; delete_group } : Scim.store)
 
   (* The login tokens over any backend collection, each in one step, so there is nothing to lock. *)
   let token_store c =

@@ -194,6 +194,7 @@ module Store = struct
     let error = Error store_error in
     let string_error = Error message in
     let challenge_error = Error (Challenge.Store_error message) in
+    let scim_error = Error (Scim.Store_error message) in
     let users =
       {
         find_user_by_id = (fun _ -> error);
@@ -288,11 +289,11 @@ module Store = struct
         delete_connection = (fun _ -> string_error);
         find_user = (fun ~connection_id:_ ~external_id:_ -> None);
         list_users = (fun ?connection_id:_ () -> []);
-        upsert_user = (fun ~connection_id:_ _ -> string_error);
+        change_user = (fun ~connection_id:_ ~external_id:_ _ -> scim_error);
         delete_user = (fun ~connection_id:_ ~external_id:_ -> string_error);
         find_group = (fun ~connection_id:_ ~external_id:_ -> None);
         list_groups = (fun ?connection_id:_ () -> []);
-        upsert_group = (fun ~connection_id:_ _ -> string_error);
+        change_group = (fun ~connection_id:_ ~external_id:_ _ -> scim_error);
         delete_group = (fun ~connection_id:_ ~external_id:_ -> string_error);
       }
     in
@@ -844,8 +845,10 @@ let%test "Store.minimongo scim facet persists connection users and groups" =
     | Error _ -> assert false
   in
   scim.upsert_connection connection = Ok ()
-  && scim.upsert_user ~connection_id:connection.id user = Ok ()
-  && scim.upsert_group ~connection_id:connection.id group = Ok ()
+  && scim.change_user ~connection_id:connection.id ~external_id:"u1" (fun was -> if was = None then Ok user else Error Unknown_resource) = Ok user
+  && scim.change_group ~connection_id:connection.id ~external_id:"g1" (fun _ -> Ok group) = Ok group
+  && scim.change_user ~connection_id:connection.id ~external_id:"u2" (fun was -> Option.to_result ~none:Scim.Unknown_resource was)
+     = Error Scim.Unknown_resource
   && scim.find_connection "corp" = Some connection
   && scim.find_user ~connection_id:"corp" ~external_id:"u1" = Some user
   && scim.find_group ~connection_id:"corp" ~external_id:"g1" = Some group

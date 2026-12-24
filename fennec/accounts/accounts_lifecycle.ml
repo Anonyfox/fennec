@@ -374,15 +374,22 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
    already committed; a revoke failure must not undo a successful reset. *)
 let revoke_all_sessions t uid = ignore (t.store.tokens.revoke_user uid ())
 
-let set_user_status t uid status =
-  Result.bind (update_existing_user t uid (fun user -> { user with status })) (fun _ ->
-      Result.bind (t.store.users.bump_auth_epoch uid) (fun _ ->
-          if not (user_can_login status) then revoke_all_sessions t uid;
-          Result.bind (find_required_user t uid) (fun user ->
-              record_audit ~target_user_id:uid
-                ~metadata:[ ("status", string_of_user_status status) ] t (Audit.Custom "user_status")
-                (Audit.User uid) Audit.Success;
-              Ok user)))
+(* only an account that [is_meant] by then; another one stays as it is *)
+let change_user_status t uid ~is_meant status =
+  let ( let* ) = Result.bind in
+  let changes = ref false in
+  let change (user : user) = changes := is_meant user.status; if !changes then { user with status } else user in
+  let* user = update_existing_user t uid change in
+  if not !changes then Ok user
+  else
+    let* _ = t.store.users.bump_auth_epoch uid in
+    if not (user_can_login status) then revoke_all_sessions t uid;
+    let* user = find_required_user t uid in
+    record_audit ~target_user_id:uid ~metadata:[ ("status", string_of_user_status status) ] t (Audit.Custom "user_status") (Audit.User uid)
+      Audit.Success;
+    Ok user
+
+let set_user_status t uid status = change_user_status t uid ~is_meant:(fun _ -> true) status
 
 let suspend_user t uid = set_user_status t uid Suspended
 let disable_user t uid = set_user_status t uid Disabled

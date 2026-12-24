@@ -7,8 +7,10 @@ type error =
   | Invalid_user of string
   | Invalid_group of string
   | Invalid_patch of string
+  | Unknown_resource
   | Identity_error of Identity.error
   | Org_error of Org.error
+  | Store_error of string
 
 let string_of_error = function
   | Invalid_connection s -> "Invalid SCIM connection: " ^ s
@@ -16,6 +18,8 @@ let string_of_error = function
   | Invalid_user s -> "Invalid SCIM user: " ^ s
   | Invalid_group s -> "Invalid SCIM group: " ^ s
   | Invalid_patch s -> "Invalid SCIM patch: " ^ s
+  | Unknown_resource -> "SCIM resource not found"
+  | Store_error s -> "Accounts store error: " ^ s
   | Identity_error e -> Identity.string_of_error e
   | Org_error e -> Org.string_of_error e
 
@@ -337,11 +341,11 @@ type store = {
   delete_connection : string -> (bool, string) result;
   find_user : connection_id:string -> external_id:string -> user option;
   list_users : ?connection_id:string -> unit -> user list;
-  upsert_user : connection_id:string -> user -> (unit, string) result;
+  change_user : connection_id:string -> external_id:string -> (user option -> (user, error) result) -> (user, error) result;
   delete_user : connection_id:string -> external_id:string -> (bool, string) result;
   find_group : connection_id:string -> external_id:string -> group option;
   list_groups : ?connection_id:string -> unit -> group list;
-  upsert_group : connection_id:string -> group -> (unit, string) result;
+  change_group : connection_id:string -> external_id:string -> (group option -> (group, error) result) -> (group, error) result;
   delete_group : connection_id:string -> external_id:string -> (bool, string) result;
 }
 
@@ -383,11 +387,14 @@ let memory_store () =
         |> List.map snd
         |> List.sort (fun (a : user) (b : user) -> String.compare a.external_id b.external_id))
   in
-  let upsert_user ~connection_id (user : user) =
+  let change rows ~connection_id ~external_id change =
+    let key = scoped_key ~connection_id ~external_id in
     locked (fun () ->
-        Hashtbl.replace users (scoped_key ~connection_id ~external_id:user.external_id) (connection_id, user);
-        Ok ())
+        Result.map
+          (fun row -> Hashtbl.replace rows key (connection_id, row); row)
+          (change (Option.map snd (Hashtbl.find_opt rows key))))
   in
+  let change_user = change users and change_group = change groups in
   let delete_user ~connection_id ~external_id =
     locked (fun () ->
         let key = scoped_key ~connection_id ~external_id in
@@ -406,11 +413,6 @@ let memory_store () =
         |> List.map snd
         |> List.sort (fun (a : group) (b : group) -> String.compare a.external_id b.external_id))
   in
-  let upsert_group ~connection_id (group : group) =
-    locked (fun () ->
-        Hashtbl.replace groups (scoped_key ~connection_id ~external_id:group.external_id) (connection_id, group);
-        Ok ())
-  in
   let delete_group ~connection_id ~external_id =
     locked (fun () ->
         let key = scoped_key ~connection_id ~external_id in
@@ -425,11 +427,11 @@ let memory_store () =
     delete_connection;
     find_user;
     list_users;
-    upsert_user;
+    change_user;
     delete_user;
     find_group;
     list_groups;
-    upsert_group;
+    change_group;
     delete_group;
   }
 
@@ -882,8 +884,9 @@ let%test "memory_store persists SCIM connection users and groups by tenant conne
   let user = test_user ~emails:[ "a@example.com" ] "u1" in
   let group = test_group ~members:[ "u1" ] "g1" in
   store.upsert_connection connection = Ok ()
-  && store.upsert_user ~connection_id:connection.id user = Ok ()
-  && store.upsert_group ~connection_id:connection.id group = Ok ()
+  && store.change_user ~connection_id:connection.id ~external_id:"u1" (fun was -> if was = None then Ok user else Error Unknown_resource) = Ok user
+  && store.change_group ~connection_id:connection.id ~external_id:"g1" (fun _ -> Ok group) = Ok group
+  && store.change_user ~connection_id:connection.id ~external_id:"u2" (fun was -> Option.to_result ~none:Unknown_resource was) = Error Unknown_resource
   && store.find_connection connection.id = Some connection
   && store.find_user ~connection_id:connection.id ~external_id:"u1" = Some user
   && store.find_group ~connection_id:connection.id ~external_id:"g1" = Some group

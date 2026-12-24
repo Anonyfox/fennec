@@ -1606,6 +1606,60 @@ let%test_unit "at whatever moment another server steps in: what may happen once 
       ( (fun () -> verify_email a issued.token),
         (fun () -> remove_email b ~allow_last:true u.id address),
         fun _ removed -> removed && (not (has_it ())) && not (is_linked ()) ));
+  (* what a directory says of Eve, and who joins its group *)
+  let directory ?(known = true) () =
+    let org_id = org () and name = fresh "eve" in
+    let bearer_token = "the secret of " ^ org_id in
+    ignore (there.scim.upsert_connection (Result.get_ok (Scim.connection ~id:org_id ~org_id ~bearer_token ())));
+    let says t what () =
+      let patch = Printf.sprintf {|{"Operations":[{"op":"%s","path":"%s","value":%s}]}|} in
+      let meth, path, body =
+        match what with
+        | `Eve -> (H.POST, "Users", Printf.sprintf {|{"externalId":"eve","userName":"%s","active":true}|} name)
+        | `Eve_is_gone -> (H.DELETE, "Users/eve", "")
+        | `Name -> (H.PATCH, "Users/eve", patch "replace" "displayName" {|"Eve"|})
+        | `Active now -> (H.PATCH, "Users/eve", patch "replace" "active" (string_of_bool now))
+        | `Group -> (H.POST, "Groups", {|{"externalId":"eng","displayName":"Engineering","members":["ada"]}|})
+        | `Joins who -> (H.PATCH, "Groups/eng", patch "add" "members" (Printf.sprintf {|[{"value":"%s"}]|} who))
+      in
+      let headers = [ ("authorization", "Bearer " ^ bearer_token); ("content-type", "application/json") ] in
+      let answer = Paw.run (scim_paw t ~prefix:"/scim" ()) (H.make_request ~meth ~path:("/scim/" ^ path) ~headers ~body ()) in
+      if answer.H.status < 300 then Ok () else Error answer.status
+    in
+    if known then ignore (says b `Eve ());
+    let eve () = Option.get (there.scim.find_user ~connection_id:org_id ~external_id:"eve") in
+    let is what =
+      let account = Option.get (ok "find" (there.users.find_user_by_username name)) in
+      let member = Option.map (fun (m : Org.membership) -> m.status) (there.orgs.find_membership ~org_id ~user_id:account.id) in
+      match what with
+      | `In -> account.status = Active && member = Some Org.Active_member
+      | `Out -> account.status = Disabled && member = Some Org.Disabled
+    in
+    let members () = (Option.get (there.scim.find_group ~connection_id:org_id ~external_id:"eng")).members in
+    (says, eve, is, members)
+  in
+  at_every_moment "a person who gets a name and is deactivated" (fun () ->
+      let says, eve, is, _ = directory () in
+      (says a `Name, says b (`Active false), fun mine others -> mine && others && (eve ()).display_name = Some "Eve" && is `Out));
+  at_every_moment "a person who is deactivated and gets a name" (fun () ->
+      let says, eve, is, _ = directory () in
+      (says a (`Active false), says b `Name, fun mine others -> mine && others && (eve ()).display_name = Some "Eve" && is `Out));
+  at_every_moment "a person who is activated and deactivated again" (fun () ->
+      let says, eve, is, _ = directory () in
+      ignore (says b (`Active false) ());
+      (says a (`Active true), says b (`Active false), fun mine others -> mine && others && is (if (eve ()).active then `In else `Out)));
+  at_every_moment "a person who is activated and taken out" (fun () ->
+      let says, _, is, _ = directory () in
+      ignore (says b (`Active false) ());
+      (says a (`Active true), says b `Eve_is_gone, fun _ others -> others && is `Out));
+  at_every_moment "a new person who is sent twice" (fun () ->
+      let says, _, is, _ = directory ~known:false () in
+      (says a `Eve, says b `Eve, fun mine _ -> mine && is `In));
+  at_every_moment "two who come into a group" (fun () ->
+      let says, _, _, members = directory () in
+      ignore (says b `Group ());
+      (says a (`Joins "bob"), says b (`Joins "eve"), fun mine others ->
+        mine && others && List.sort compare (members ()) = [ "ada"; "bob"; "eve" ]));
   let sessions what this other =
     at_every_moment what (fun () ->
         let u = account () in
@@ -2013,12 +2067,12 @@ let%test "scim_paw applies user and group PATCH operations" =
    left the Fennec user Active with a live session. *)
 let scim_headers_ = [ ("authorization", "Bearer very-secret-scim-token"); ("content-type", "application/json") ]
 
-let scim_deprovision_fixture_ () =
+let scim_deprovision_fixture_ ?allow_deprovision () =
   let store = Store.minimongo () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request:false () in
   let org = match create_org a ~id:"acme" ~name:"Acme" () with Ok org -> org | Error _ -> failwith "org" in
   let connection =
-    match Scim.connection ~id:"corp" ~org_id:org.id ~bearer_token:"very-secret-scim-token" () with
+    match Scim.connection ?allow_deprovision ~id:"corp" ~org_id:org.id ~bearer_token:"very-secret-scim-token" () with
     | Ok c -> c
     | Error e -> failwith (Scim.string_of_error e)
   in
@@ -2060,6 +2114,62 @@ let%test "scim PATCH active:false disables the Fennec account and kills its live
   && verify_token a token = Error Invalid_token
   && (match find_required_user a user.id with Ok u -> u.status = Disabled | Error _ -> false)
   && attempt_fresh_login_ a user.id = Error (Login_rejected "Account is not active")
+
+let%fixture scim_ask_ app ?body meth path =
+  (Paw.run app (H.make_request ~meth ~path:("/scim/" ^ path) ~headers:scim_headers_ ?body ())).H.status
+
+let%fixture scim_person_ ?(active = true) name =
+  Printf.sprintf {|{"externalId":"ext-1","userName":"%s","active":%b,"emails":["%s@example.com"],"groups":[]}|} name active name
+
+let%test_unit "the account follows the directory, and what has been decided here stays" =
+  let a, app, user, _ = scim_deprovision_fixture_ () in
+  let patch name value () =
+    scim_ask_ app H.PATCH "Users/ext-1" ~body:(Printf.sprintf {|{"Operations":[{"op":"replace","path":"%s","value":%s}]}|} name value)
+  in
+  let deactivate = patch "active" "false" and activate = patch "active" "true" and rename = patch "displayName" {|"Ada"|} in
+  let create () = scim_ask_ app H.POST "Users" ~body:(scim_person_ "ada") in
+  let state () =
+    match (find_required_user a user.id, a.store.orgs.find_membership ~org_id:"acme" ~user_id:user.id) with
+    | Ok u, Some m -> Printf.sprintf "%s, %s %s" (string_of_user_status u.status) (if m.status = Org.Active_member then "in as" else "out as") m.role
+    | _ -> "not found"
+  in
+  let says what asked ~answer ~expected =
+    Hunt_unit.check_eq (what ^ ": the answer") ~show:string_of_int ~expected:answer ~got:(asked ());
+    Hunt_unit.check_eq what ~show:Fun.id ~expected ~got:(state ())
+  in
+  says "deactivated" deactivate ~answer:200 ~expected:"disabled, out as member";
+  says "activated again" activate ~answer:200 ~expected:"active, in as member";
+  ignore (set_org_member_role a ~org_id:"acme" ~user_id:user.id "viewer");
+  says "another name" rename ~answer:200 ~expected:"active, in as viewer";
+  says "deleted" (fun () -> scim_ask_ app H.DELETE "Users/ext-1") ~answer:204 ~expected:"disabled, out as viewer";
+  says "and gone" rename ~answer:404 ~expected:"disabled, out as viewer";
+  says "sent anew" create ~answer:201 ~expected:"active, in as viewer";
+  ignore (disable_user a user.id);
+  says "disabled here, and sent once more" create ~answer:201 ~expected:"disabled, in as viewer";
+  ignore (suspend_user a user.id);
+  says "deactivated while it is suspended here" deactivate ~answer:200 ~expected:"suspended, out as viewer";
+  says "activated while it is suspended here" activate ~answer:200 ~expected:"suspended, in as viewer"
+
+let%test_unit "whoever cannot get an account is not known to the directory's side either, and gets one later" =
+  let a, app, ada, _ = scim_deprovision_fixture_ () in
+  ignore (scim_ask_ app H.DELETE "Users/ext-1");
+  let person = {|{"externalId":"ext-2","userName":"ada","active":true}|} in
+  let known () = scim_ask_ app H.GET "Users/ext-2" and named name = Result.get_ok (a.store.users.find_user_by_username name) in
+  Hunt_unit.check "the name is taken" (scim_ask_ app H.POST "Users" ~body:person = 400 && known () = 404);
+  ignore (set_username a ada.id (Some "ada.old"));
+  Hunt_unit.check "it is free" (scim_ask_ app H.POST "Users" ~body:person = 201 && known () = 200);
+  Hunt_unit.check "an account of its own" (match named "ada" with Some u -> u.id <> ada.id && u.status = Active | None -> false);
+  let eve active = Printf.sprintf {|{"externalId":"ext-3","userName":"eve","active":%b}|} active in
+  Hunt_unit.check "not active yet, so no account" (scim_ask_ app H.POST "Users" ~body:(eve false) = 201 && named "eve" = None);
+  Hunt_unit.check "active now" (scim_ask_ app H.PUT "Users/ext-3" ~body:(eve true) = 201 && named "eve" <> None)
+
+let%test "a directory that may not close accounts does not, whichever way it asks" =
+  let a, app, user, _ = scim_deprovision_fixture_ ~allow_deprovision:false () in
+  let is_active () = match find_required_user a user.id with Ok u -> u.status = Active | Error _ -> false in
+  scim_ask_ app H.PUT "Users/ext-1" ~body:(scim_person_ ~active:false "ada") = 201
+  && is_active ()
+  && scim_ask_ app H.DELETE "Users/ext-1" = 204
+  && is_active ()
 
 let%test "scim DELETE /Users disables the Fennec account and kills its live sessions" =
   let a, app, user, token = scim_deprovision_fixture_ () in

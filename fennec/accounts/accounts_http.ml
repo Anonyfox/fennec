@@ -409,69 +409,78 @@ let scim_connection_for_request t c =
     | None -> Error (Login_rejected "Invalid SCIM bearer token")
     | Some connection -> Ok connection)
 
-let ensure_scim_account t (connection : Scim.connection) (incoming : Scim.user) =
-  Result.bind (Scim.identity connection incoming |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-    (fun key ->
-      let linked = t.store.identities.Identity.find key in
-      let email = match incoming.emails with email :: _ -> Some email | [] -> None in
-      let ensure_user () =
-        match linked with
-        | Some link -> find_required_user t link.Identity.user_id
-        | None ->
-          Result.bind (create_user t ~username:incoming.user_name ?email ()) (fun user ->
-              Result.bind
-                (attach_identity t.store.identities ~verified_at:(now ()) ~created_at:(now ())
-                   ~user_id:user.id key)
-                (fun _ -> Ok user))
-      in
-      Result.bind (ensure_user ()) (fun user ->
-          Result.bind
-            (Scim.membership connection ~user_id:user.id incoming
-            |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-            (fun membership ->
-              Result.bind
-                (Result.map_error (fun e -> Store_error e)
-                   (t.store.orgs.Org.upsert_membership membership))
-                (fun () -> Ok user))))
+let scim_result r = Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)) r
+let store_result r = Result.map_error (fun e -> Store_error e) r
 
-(* Resolve the Fennec user behind a SCIM user (via its tenant-scoped identity key) and OFFBOARD it:
-   disable the account (bumps the revocation epoch, so the gated paths reject it) AND prune its live
-   session rows (so the zero-read paths reject it too). This is what an IdP deprovision / DELETE must
-   do — flipping the SCIM sync row alone leaves the Fennec account Active with live sessions. The user
-   may already be gone (no link); that is a no-op. Best-effort; never fails the SCIM response. *)
-let scim_offboard_account t (connection : Scim.connection) (scim_user : Scim.user) =
-  match Scim.identity connection scim_user with
-  | Error _ -> ()
-  | Ok key -> (
-    match t.store.identities.Identity.find key with
-    | None -> ()
-    | Some link ->
-      let uid = link.Identity.user_id in
-      ignore (disable_user t uid);
-      ignore (t.store.tokens.revoke_user uid ()))
+(* the account that is linked with a person of a directory *)
+let scim_linked t key = Option.map (fun link -> link.Identity.user_id) (t.store.identities.Identity.find key)
 
-let apply_scim_user t (connection : Scim.connection) (incoming : Scim.user) =
-  let connection_id = connection.id in
-  let existing = t.store.scim.Scim.find_user ~connection_id ~external_id:incoming.external_id in
-  Result.bind
-    (Scim.plan_user connection ~existing ~incoming
-    |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-    (fun plan ->
-      let persist user =
-        Result.bind
-          (Result.map_error (fun e -> Store_error e)
-             (t.store.scim.Scim.upsert_user ~connection_id user))
-          (fun () -> Result.map (fun _ -> user) (ensure_scim_account t connection user))
-      in
-      match plan with
-      | Scim.No_user_change -> Ok incoming
-      | Scim.Create_user user | Scim.Update_user { after = user; _ } -> persist user
-      | Scim.Deprovision_user { after = user; _ } ->
-        (* persist the synced row first (keeps the directory state), THEN offboard the account: an
-           [active=false] deprovision disables the Fennec user + kills its sessions. *)
-        Result.map
-          (fun user -> scim_offboard_account t connection user; user)
-          (persist user))
+let create_scim_account t key (user : Scim.user) =
+  let created =
+    Result.bind (create_user t ~username:user.user_name ?email:(List.nth_opt user.emails 0) ()) (fun account ->
+        attach_identity t.store.identities ~verified_at:(now ()) ~created_at:(now ()) ~user_id:account.id key
+        |> Result.map (fun _ -> account.id))
+  in
+  match created with
+  | Ok _ -> created
+  | Error e -> Option.to_result ~none:e (scim_linked t key) (* another request about the same person was faster *)
+
+(* Whoever the directory counts in is a member and can sign in. Whoever it does not is no member and cannot, and their sessions are over.
+   What has been decided here stays: the role of a member, and that an account is suspended. *)
+let set_scim_access t (connection : Scim.connection) ~user_id (user : Scim.user) =
+  let ( let* ) = Result.bind in
+  let* said = scim_result (Scim.membership connection ~user_id user) in
+  let turn (m : Org.membership) = Some { m with status = said.status; external_id = said.external_id; updated_at = Some (now ()) } in
+  let* member = store_result (t.store.orgs.Org.update_membership ~org_id:said.org_id ~user_id turn) in
+  let* () = if member = None && user.active then store_result (t.store.orgs.upsert_membership said) else Ok () in
+  let was, status = if user.active then (Disabled, Active) else (Active, Disabled) in
+  match change_user_status t user_id ~is_meant:(( = ) was) status with
+  | Error User_not_found when not user.active -> Ok ()
+  | changed -> Result.map ignore changed
+
+(* The account follows what the directory says of a person by now. It is made when the directory counts them in for the first time. If that
+   was so already ([was]), nothing is touched: what has been changed here since then holds. *)
+let rec follow_scim_user t (connection : Scim.connection) ~was (user : Scim.user) =
+  let ( let* ) = Result.bind in
+  let* key = scim_result (Scim.identity connection user) in
+  let was_active = Option.fold ~none:false ~some:(fun (was : Scim.user) -> was.active) was in
+  let* () =
+    match scim_linked t key with
+    | None when not user.active -> Ok ()
+    | Some _ when user.active && was_active -> Ok ()
+    | Some user_id -> set_scim_access t connection ~user_id user
+    | None -> Result.bind (create_scim_account t key user) (fun user_id -> set_scim_access t connection ~user_id user)
+  in
+  (* another request may have said something else meanwhile, or that there is no such person any more *)
+  match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id:user.external_id with
+  | Some now when now.active <> user.active -> follow_scim_user t connection ~was:(Some user) now
+  | None when user.active && connection.allow_deprovision -> follow_scim_user t connection ~was:(Some user) { user with active = false }
+  | _ -> Ok user
+
+(* What [change] makes of the person whom the directory knows by then, in one step: a request that gives them another name and one that
+   deactivates them cannot undo each other. Tells what they were before, too. *)
+let change_scim_user t (connection : Scim.connection) ~external_id change =
+  let was = ref None in
+  let step existing =
+    was := existing;
+    Result.bind (change existing) (fun incoming ->
+        Scim.plan_user connection ~existing ~incoming
+        |> Result.map (function
+             | Scim.No_user_change -> incoming
+             | Create_user user | Update_user { after = user; _ } | Deprovision_user { after = user; _ } -> user))
+  in
+  Result.map (fun user -> (!was, user)) (t.store.scim.Scim.change_user ~connection_id:connection.id ~external_id step)
+
+let change_scim_group t (connection : Scim.connection) ~external_id change =
+  t.store.scim.Scim.change_group ~connection_id:connection.id ~external_id (fun existing ->
+      Result.bind (change existing) (fun incoming ->
+          Result.map (fun _ -> incoming) (Scim.plan_group ~existing ~incoming:(Some incoming))))
+
+let delete_scim_user t (connection : Scim.connection) ~external_id =
+  let ( let* ) = Result.bind in
+  let* gone = scim_result (Scim.user ~external_id ~user_name:external_id ~active:false ()) in
+  let* _ = store_result (t.store.scim.Scim.delete_user ~connection_id:connection.id ~external_id) in
+  if connection.allow_deprovision then Result.map ignore (follow_scim_user t connection ~was:None gone) else Ok ()
 
 let scim_resource_path ~prefix path =
   let prefix = Paw_path.plain prefix in
@@ -499,6 +508,23 @@ let scim_paw t ~prefix () : Paw.t =
     match scim_connection_for_request t c with
     | Error e -> json_error ~status:401 c (client_message e)
     | Ok connection -> (
+      let answer ?status show = function
+        | Ok resource -> Conn.json ?status c (Json.to_string (show resource))
+        | Error (Scim.Unknown_resource as e) -> json_error ~status:404 c (Scim.string_of_error e)
+        | Error (Store_error e) -> json_error c (client_message (Store_error e))
+        | Error e -> json_error c (Scim.string_of_error e)
+      in
+      let answer_user ?status = function
+        | Error _ as e -> answer Scim.scim_user_json e
+        | Ok (was, (user : Scim.user)) -> (
+          match follow_scim_user t connection ~was user with
+          | Ok user -> answer ?status Scim.scim_user_json (Ok user)
+          | Error e ->
+            (* somebody who could not get an account is not known either, or the directory would take it for done *)
+            if was = None then ignore (t.store.scim.Scim.delete_user ~connection_id:connection.id ~external_id:user.external_id);
+            json_error c (client_message e))
+      in
+      let patched patch ops = function None -> Error Scim.Unknown_resource | Some resource -> patch resource ops in
       match (Conn.meth c, resource, req_body_json c) with
       | H.GET, `Users None, _ ->
         json_ok c
@@ -508,44 +534,20 @@ let scim_paw t ~prefix () : Paw.t =
                 (List.map Scim.scim_user_json
                    (t.store.scim.Scim.list_users ~connection_id:connection.id ())) );
           ]
-      | H.GET, `Users (Some external_id), _ -> (
-        match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM user not found"
-        | Some user -> Conn.json c (Json.to_string (Scim.scim_user_json user)))
-      | H.POST, `Users None, Some json | H.PUT, `Users (Some _), Some json -> (
-        match
-          Result.bind
-            (Scim.scim_user_of_json json |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-            (apply_scim_user t connection)
-        with
-        | Error e -> json_error c (client_message e)
-        | Ok user -> Conn.json ~status:201 c (Json.to_string (Scim.scim_user_json user)))
-      | H.PATCH, `Users (Some external_id), Some json -> (
-        match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM user not found"
-        | Some user -> (
-          match
-            Result.bind
-              (Scim.scim_user_patch_of_json json |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-              (fun ops ->
-                Scim.apply_user_patch user ops
-                |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-          with
-          | Error e -> json_error c (client_message e)
-          | Ok patched when patched.Scim.external_id <> external_id ->
-            json_error c "SCIM PATCH cannot change externalId"
-          | Ok patched -> (
-            match apply_scim_user t connection patched with
-            | Error e -> json_error c (client_message e)
-            | Ok user -> Conn.json c (Json.to_string (Scim.scim_user_json user)))))
-      | H.DELETE, `Users (Some external_id), _ ->
-        (* a SCIM DELETE is a hard deprovision: offboard the Fennec account (disable + revoke sessions)
-           — resolved from the stored row BEFORE we drop it — then remove the SCIM sync row. *)
-        (match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id with
-        | Some scim_user -> scim_offboard_account t connection scim_user
-        | None -> ());
-        ignore (t.store.scim.Scim.delete_user ~connection_id:connection.id ~external_id);
-        Conn.text ~status:204 c ""
+      | H.GET, `Users (Some external_id), _ ->
+        t.store.scim.find_user ~connection_id:connection.id ~external_id
+        |> Option.to_result ~none:Scim.Unknown_resource
+        |> answer Scim.scim_user_json
+      | H.POST, `Users None, Some json | H.PUT, `Users (Some _), Some json ->
+        let put (user : Scim.user) = change_scim_user t connection ~external_id:user.external_id (fun _ -> Ok user) in
+        answer_user ~status:201 (Result.bind (Scim.scim_user_of_json json) put)
+      | H.PATCH, `Users (Some external_id), Some json ->
+        let patch ops = change_scim_user t connection ~external_id (patched Scim.apply_user_patch ops) in
+        answer_user (Result.bind (Scim.scim_user_patch_of_json json) patch)
+      | H.DELETE, `Users (Some external_id), _ -> (
+        match delete_scim_user t connection ~external_id with
+        | Ok () -> Conn.text ~status:204 c ""
+        | Error e -> json_error c (client_message e))
       | H.GET, `Groups None, _ ->
         json_ok c
           [
@@ -554,35 +556,16 @@ let scim_paw t ~prefix () : Paw.t =
                 (List.map Scim.scim_group_json
                    (t.store.scim.Scim.list_groups ~connection_id:connection.id ())) );
           ]
-      | H.GET, `Groups (Some external_id), _ -> (
-        match t.store.scim.Scim.find_group ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM group not found"
-        | Some group -> Conn.json c (Json.to_string (Scim.scim_group_json group)))
-      | H.POST, `Groups None, Some json | H.PUT, `Groups (Some _), Some json -> (
-        match Scim.scim_group_of_json json with
-        | Error e -> json_error c (Scim.string_of_error e)
-        | Ok group -> (
-          match t.store.scim.Scim.upsert_group ~connection_id:connection.id group with
-          | Error e -> json_error c e
-          | Ok () -> Conn.json ~status:201 c (Json.to_string (Scim.scim_group_json group))))
-      | H.PATCH, `Groups (Some external_id), Some json -> (
-        match t.store.scim.Scim.find_group ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM group not found"
-        | Some group -> (
-          match
-            Result.bind
-              (Scim.scim_group_patch_of_json json |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-              (fun ops ->
-                Scim.apply_group_patch group ops
-                |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-          with
-          | Error e -> json_error c (client_message e)
-          | Ok patched when patched.Scim.external_id <> external_id ->
-            json_error c "SCIM PATCH cannot change externalId"
-          | Ok patched -> (
-            match t.store.scim.Scim.upsert_group ~connection_id:connection.id patched with
-            | Error e -> json_error c e
-            | Ok () -> Conn.json c (Json.to_string (Scim.scim_group_json patched)))))
+      | H.GET, `Groups (Some external_id), _ ->
+        t.store.scim.find_group ~connection_id:connection.id ~external_id
+        |> Option.to_result ~none:Scim.Unknown_resource
+        |> answer Scim.scim_group_json
+      | H.POST, `Groups None, Some json | H.PUT, `Groups (Some _), Some json ->
+        let put (group : Scim.group) = change_scim_group t connection ~external_id:group.external_id (fun _ -> Ok group) in
+        answer ~status:201 Scim.scim_group_json (Result.bind (Scim.scim_group_of_json json) put)
+      | H.PATCH, `Groups (Some external_id), Some json ->
+        let patch ops = change_scim_group t connection ~external_id (patched Scim.apply_group_patch ops) in
+        answer Scim.scim_group_json (Result.bind (Scim.scim_group_patch_of_json json) patch)
       | H.DELETE, `Groups (Some external_id), _ ->
         ignore (t.store.scim.Scim.delete_group ~connection_id:connection.id ~external_id);
         Conn.text ~status:204 c ""
