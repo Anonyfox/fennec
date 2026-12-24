@@ -21,47 +21,51 @@ let rec rm_rf path =
 
 let dir_exists p = match Unix.stat p with exception _ -> false | s -> s.Unix.st_kind = Unix.S_DIR
 
-(* A destructive-action gate. [--force] bypasses; a TTY prompts; a NON-tty (CI) without [--force]
-   REFUSES — so a CI step can never silently wipe data, it must opt in with [--force]. *)
-let confirm ~force msg =
-  if force then true
+(* The gate before [wipe], and its exit code. [--force] bypasses; a TTY prompts; a NON-tty (CI) without
+   [--force] REFUSES — so a CI step can never silently wipe data, it must opt in with [--force]. *)
+let confirmed ~force msg wipe =
+  if force then wipe ()
   else if not (Unix.isatty Unix.stdin) then (
     Printf.eprintf "fennec clean: %s\n  refusing without a TTY — re-run with --force to proceed.\n%!" msg;
-    false)
+    1)
   else begin
     Printf.printf "fennec clean: %s [y/N] " msg;
     flush stdout;
     match String.lowercase_ascii (String.trim (try input_line stdin with End_of_file -> "")) with
-    | "y" | "yes" -> true
-    | _ -> Printf.printf "  skipped.\n%!"; false
+    | "y" | "yes" -> wipe ()
+    | _ -> Printf.printf "  skipped.\n%!"; 0
   end
 
-(* Reset the DEV database — never a test DB. Branches on the resolved backend (reads MONGO_URL from the
-   env, exactly as `fennec dev` does), so it targets the same DB the dev loop would use. *)
+let nothing_to_wipe why = Printf.printf "  %s\n%!" why; 0
+let wiped what = Printf.printf "  wiped %s\n%!" what; 0
+
+(* Reset the DEV database — never a test DB — and say how it went by the exit code. Branches on the
+   resolved backend (reads MONGO_URL from the env, exactly as `fennec dev` does), so it targets the same
+   DB the dev loop would use. *)
 let wipe_dev_db ~root ~force () =
   match Runtime.backend () with
-  | Runtime.Memory -> Printf.printf "  dev database is :memory: (ephemeral) — nothing to wipe.\n%!"
+  | Runtime.Memory -> nothing_to_wipe "dev database is :memory: (ephemeral) — nothing to wipe."
   | Runtime.Missing ->
     (* no MONGO_URL ⇒ the embedded default: every per-port dev DB under .fennec/db *)
     let dir = Filename.concat root ".fennec/db" in
-    if not (dir_exists dir) then Printf.printf "  no embedded dev database at %s.\n%!" dir
-    else if confirm ~force (Printf.sprintf "wipe the embedded dev database at %s?" dir) then (
-      rm_rf dir;
-      Printf.printf "  wiped %s — the next `fennec dev` re-seeds it.\n%!" dir)
+    if not (dir_exists dir) then nothing_to_wipe (Printf.sprintf "no embedded dev database at %s." dir)
+    else
+      confirmed ~force (Printf.sprintf "wipe the embedded dev database at %s?" dir) (fun () ->
+          rm_rf dir;
+          wiped (dir ^ " — the next `fennec dev` re-seeds it."))
   | Runtime.Burrow { base; _ } ->
     (* an explicit burrow:// — its files live at [base] *)
-    if not (dir_exists base) then Printf.printf "  no burrow dev database at %s.\n%!" base
-    else if confirm ~force (Printf.sprintf "wipe the burrow dev database at %s?" base) then (
-      rm_rf base;
-      Printf.printf "  wiped %s.\n%!" base)
+    if not (dir_exists base) then nothing_to_wipe (Printf.sprintf "no burrow dev database at %s." base)
+    else confirmed ~force (Printf.sprintf "wipe the burrow dev database at %s?" base) (fun () -> rm_rf base; wiped (base ^ "."))
   | Runtime.Mongo { uri; db } ->
     (* external mongo: drop ONLY the dev database [db] — never the per-suite [fennec_test_*] DBs *)
-    if confirm ~force (Printf.sprintf "DROP database %S on the external mongo at %s?" db uri) then (
-      try
-        let c = Client.connect ~uri () in
-        Client.drop_database c ~db;
-        Printf.printf "  dropped database %S.\n%!" db
-      with e -> Printf.eprintf "  could not drop %S: %s\n%!" db (Printexc.to_string e))
+    confirmed ~force (Printf.sprintf "DROP database %S on the external mongo at %s?" db uri) (fun () ->
+        match
+          let c = Client.connect ~uri () in
+          Client.drop_database c ~db
+        with
+        | () -> Printf.printf "  dropped database %S.\n%!" db; 0
+        | exception e -> Printf.eprintf "  could not drop %S: %s\n%!" db (Printexc.to_string e); 1)
 
 let clean ~root ~db ~force () =
   match Pidfile.running ~root with
@@ -74,8 +78,7 @@ let clean ~root ~db ~force () =
     match Sys.command "dune clean" with
     | 0 ->
       Printf.printf "cleaned: _build is gone\n%!";
-      if db then wipe_dev_db ~root ~force ();
-      0
+      if db then wipe_dev_db ~root ~force () else 0
     | code ->
       prerr_endline "fennec clean: dune could not clean, nothing was removed";
       code)
@@ -90,4 +93,4 @@ let%test "rm_rf removes a tree and is idempotent" =
   rm_rf d;
   (not (Sys.file_exists d)) && (rm_rf d; true) (* second call is a no-op, not an error *)
 
-let%test "confirm ~force is always yes (no prompt, CI-safe)" = confirm ~force:true "anything" = true
+let%test "with --force nobody is asked" = confirmed ~force:true "anything" (fun () -> 7) = 7
