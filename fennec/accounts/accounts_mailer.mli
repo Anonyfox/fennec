@@ -28,6 +28,7 @@ type templates = {
   login_code : template;
       (** passwordless sign-in: here [url] carries the one-time CODE (not a link); the default renders
           it as a large monospaced code rather than a button *)
+  login_link : template;  (** passwordless sign-in by a link that is opened *)
 }
 
 (** [default ?site_name ~from ()] is the built-in Fur template set ([site_name] defaults to ["Fennec"]).

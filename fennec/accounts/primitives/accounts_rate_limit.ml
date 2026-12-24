@@ -24,6 +24,10 @@ let default_create_user = limit ~max_attempts:5 ~window:10.
 (* Whoever reads a code off a phone gets it right within a few tries. At 480 a day it takes a year and more to guess one. *)
 let default_code = limit ~max_attempts:5 ~window:900.
 
+(* A mail that does not come is asked for again, twice perhaps. Whoever asks on fills the mailbox of somebody, or an office shares one address. *)
+let default_mail = limit ~max_attempts:3 ~window:900.
+let default_mail_from = limit ~max_attempts:20 ~window:900.
+
 (* each bucket carries its own rule so the shared table can hold buckets from differently-configured
    rules and still refill / sweep each by its own capacity and rate *)
 type bucket = { mutable tokens : float; mutable last : float; lim : limit }
@@ -34,6 +38,8 @@ type t = {
   login : limit;
   create_user : limit;
   code : limit;
+  mail : limit;
+  mail_from : limit;
   table : (string, bucket) Hashtbl.t;
   mu : Mutex.t;
   now : unit -> float;
@@ -41,8 +47,9 @@ type t = {
 }
 
 let make ?(now = Unix.gettimeofday) ?(enabled = true) ?(exempt = fun _ -> false) ?(login = default_login)
-    ?(create_user = default_create_user) ?(code = default_code) () =
-  { enabled; exempt; login; create_user; code; table = Hashtbl.create 256; mu = Mutex.create (); now;
+    ?(create_user = default_create_user) ?(code = default_code) ?(mail = default_mail)
+    ?(mail_from = default_mail_from) () =
+  { enabled; exempt; login; create_user; code; mail; mail_from; table = Hashtbl.create 256; mu = Mutex.create (); now;
     last_sweep = neg_infinity }
 
 (* how often the per-request path may run the O(n) GC sweep (seconds) *)
@@ -107,12 +114,15 @@ let code_fitted t ~account = Mutex.protect t.mu (fun () -> Hashtbl.remove t.tabl
 
 let exempted t = function Some ip -> t.exempt ip | None -> false
 
-let login_allowed t ~ip ~account =
+(* both count: the one that it is about, and the one that asks *)
+let for_both t what ~ip ~account of_account of_ip =
   if exempted t ip then Ok ()
   else
-  charge t
-    (("login\000account\000" ^ account, t.login)
-    :: (match ip with Some ip -> [ ("login\000ip\000" ^ Paw.Ip.counts_as ip, t.login) ] | None -> []))
+    let from ip = (what ^ "\000ip\000" ^ Paw.Ip.counts_as ip, of_ip) in
+    charge t ((what ^ "\000account\000" ^ account, of_account) :: Option.to_list (Option.map from ip))
+
+let login_allowed t ~ip ~account = for_both t "login" ~ip ~account t.login t.login
+let mail_allowed t ~ip ~account = for_both t "mail" ~ip ~account t.mail t.mail_from
 
 let create_user_allowed t ~ip =
   if exempted t ip then Ok ()
@@ -149,6 +159,16 @@ let%test "only wrong codes count, for the account, and then one can be tried eve
   let too_early = tries "ada" 1 in
   now := 181.;
   (four, five, other, too_early, tries "ada" 2) = (4, 5, 1, 0, 1)
+
+let%test "a mailbox gets three mails at once and then one in five minutes, and one address asks for twenty mailboxes" =
+  let now = ref 0. in
+  let t = make ~now:(fun () -> !now) () in
+  let asks ?(ip = ip) account n = List.length (List.filter (fun _ -> mail_allowed t ~ip ~account = Ok ()) (List.init n Fun.id)) in
+  let elsewhere = Some "5.6.7.8" in
+  let first = asks "ada" 9 and others = List.fold_left (fun sum n -> sum + asks (string_of_int n) 1) 0 (List.init 30 Fun.id) in
+  let also_from_there = asks ~ip:elsewhere "ada" 1 and bob = asks ~ip:elsewhere "bob" 1 in
+  now := 301.;
+  (first, others, also_from_there, bob, asks ~ip:elsewhere "ada" 2) = (3, 17, 0, 1, 1)
 
 let%test "a limit of one's own, for each key, and what is over can be tried again when it says" =
   let now = ref 0. in

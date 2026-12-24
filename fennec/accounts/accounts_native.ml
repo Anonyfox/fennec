@@ -528,33 +528,36 @@ module Wiring = struct
        [auth_prefix]); the default [send_*_email] link points at the standalone defaults (/reset-password,
        /verify-email, /enroll-account), which are NOT mounted here — so the link would 404. Build each
        [~link] from the mount path instead. *)
-    let reset_link = default_link (p "password/reset") in
-    let verify_link = default_link (p "email/verify") in
+    let reset_link = default_link (p "password/reset") and verify_link = default_link (p "email/verify") in
+    let login_link = default_link (p "email/login-link") and allow_signup = not t.config.forbid_client_account_creation in
+    let mail template (to_ : Email.binding) url =
+      Result.iter_error failwith (deliver t template ~email:(Email.address_to_string to_.email) ~url)
+    in
     [
-      (* request a password-reset email (non-enumerating: always redirects to success) *)
+      (* a password for the one that has forgotten it: whether there is an account is not said *)
       Paw.Route.post (p "password/reset-request") (fun c ->
           match Conn.param c "email" with
           | None -> Conn.redirect c error
-          | Some email -> tell_unless_sent (send_reset_password_email t ~link:reset_link email); Conn.redirect c success);
+          | Some email ->
+            on_request t c ~success ~account:(By_email email) @@ fun ~success ->
+            tell_unless_sent (send_reset_password_email t ~link:reset_link email); Conn.redirect c success);
       password_reset_paw t ~mfa_required ~path:(p "password/reset") ~success ~error ();
       enrollment_paw t ~mfa_required ~path:(p "password/enroll") ~success ~error ();
-      (* request an email-verification email for the current user *)
+      (* the address of whoever is signed in *)
       Paw.Route.post (p "email/verify-request") (fun c ->
           match user_id c with
           | None -> Conn.redirect c error
-          | Some uid -> tell_unless_sent (send_verification_email t ~link:verify_link uid); Conn.redirect c success);
+          | Some uid ->
+            on_request t c ~success ~account:(By_id uid) @@ fun ~success ->
+            tell_unless_sent (send_verification_email t ~link:verify_link uid); Conn.redirect c success);
       email_verification_paw t ~mfa_required ~path:(p "email/verify") ~success ~error ();
-      (* request a magic login link / an OTP code (both naturally non-enumerating) *)
-      Paw.Route.post (p "email/login-link-request") (fun c ->
-          match Conn.param c "email" with
-          | None -> Conn.redirect c error
-          | Some email -> tell_unless_sent (send_login_token_email t email); Conn.redirect c success);
-      email_login_link_paw t ~mfa_required ~path:(p "email/login-link") ~success ~error ();
-      Paw.Route.post (p "email/otp-request") (fun c ->
-          match Conn.param c "email" with
-          | None -> Conn.redirect c error
-          | Some email -> tell_unless_sent (send_login_token_email t email); Conn.redirect c success);
-      email_otp_paw t ~mfa_required ~path:(p "email/otp") ~success ~error ();
+      (* to sign in without a password: by a link that is opened, or a code that is typed in *)
+      email_login_link_request_paw t ~path:(p "email/login-link-request") ~success ~error ()
+        ~send:(fun (sent : Email.issued) -> mail (fun m -> m.Mailer.login_link) sent.binding (login_link ~token:(Challenge.token_to_string sent.token)));
+      email_login_link_paw t ~allow_signup ~mfa_required ~path:(p "email/login-link") ~success ~error ();
+      email_otp_request_paw t ~path:(p "email/otp-request") ~success ~error ()
+        ~send:(fun (sent : Email.otp) -> mail (fun m -> m.Mailer.login_code) sent.binding sent.code);
+      email_otp_paw t ~allow_signup ~mfa_required ~path:(p "email/otp") ~success ~error ();
     ]
 
   (* the passkey registration/assertion JSON routes, mounted only when [passkeys] is configured. *)

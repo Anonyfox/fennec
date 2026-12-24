@@ -100,6 +100,11 @@ struct
       | Ok () -> ()
       | Error retry -> too_many retry
     in
+    let throttle_mail inv email =
+      match Throttle.mail_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:(selector_rate_key (By_email email)) with
+      | Ok () -> ()
+      | Error retry -> too_many retry
+    in
     let throttle_create_user inv =
       match Throttle.create_user_allowed t.rate_limit ~ip:inv.R.remote_ip with
       | Ok () -> ()
@@ -302,9 +307,8 @@ struct
         match doc_get_string d "email" with
         | None -> bad_request "forgotPassword expects an email"
         | Some email ->
-          (* throttle reset requests (IP + email) so the method can't be used to spam a mailbox;
-             non-enumerating + best-effort — always returns ok, whether or not the address has an account *)
-          throttle_login inv (By_email email);
+          (* always ok, whether the address has an account or not *)
+          throttle_mail inv email;
           tell_unless_sent (send_reset_password_email t email);
           Bson.doc [ ("ok", Bson.Bool true) ])
       | _ -> bad_request "forgotPassword expects one document argument"
@@ -314,9 +318,8 @@ struct
         match doc_get_string d "email" with
         | None -> bad_request "requestLoginToken expects an email"
         | Some email ->
-          (* throttle (IP + email) against mailbox spam; emails a one-time code and returns the token to
-             pair with it. Naturally non-enumerating (passwordless permits signup). *)
-          throttle_login inv (By_email email);
+          (* the code goes by mail, and the token that belongs to it is the answer; anybody may sign up like this, so it says nothing *)
+          throttle_mail inv email;
           ( match send_login_token_email t email with
           | Ok token -> Bson.doc [ ("token", Bson.str token) ]
           | Error e -> forbidden e ))
@@ -1093,6 +1096,38 @@ let%test_unit "methods: a mailed code makes an account only where visitors may m
   Hunt_unit.check "not here" (not (new_one () || there_is_one ()));
   configure a { a.config with forbid_client_account_creation = false };
   Hunt_unit.check "here" (new_one () && there_is_one ())
+
+let%test_unit "plain forms: a mailed code or a mailed link signs in, on the page that the form names, and nobody is sent mail without end" =
+  let transport, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport transport;
+  let a = wired_with_mail_ () in
+  let app = Wiring.routes a in
+  let post ?(cookie = "") path fields =
+    let body = String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ H.percent_encode v) fields) in
+    let headers = [ ("content-type", "application/x-www-form-urlencoded"); ("cookie", cookie) ] in
+    Paw.run app (H.make_request ~meth:H.POST ~path:("/auth/email/" ^ path) ~headers ~body ())
+  in
+  let given name (r : H.response) =
+    let is_it (k, v) = String.lowercase_ascii k = "set-cookie" && String.starts_with ~prefix:(name ^ "=") v in
+    Option.map (fun (_, v) -> List.hd (String.split_on_char ';' v)) (List.find_opt is_it r.headers)
+  in
+  let goes_to page (r : H.response) = Paw.Headers.get r.headers "location" = Some page in
+  let newest () = Option.get (List.hd (List.rev (sent ()))).Fennec_mail.text in
+  let ask ?(next = "/login/code") () = post "otp-request" [ ("email", "ada@example.com"); ("next", next) ] in
+  let asked = ask () in
+  let cookie = Option.get (given (a.cookie ^ "_code") asked) and code = Option.get (first_code_ (newest ())) in
+  Hunt_unit.check "to the page for the code" (goes_to "/login/code" asked);
+  Hunt_unit.check "the code alone is nothing" (given a.cookie (post "otp" [ ("code", code) ]) = None);
+  let signed_in = post ~cookie "otp" [ ("code", " " ^ code ^ " "); ("next", "/inbox") ] in
+  Hunt_unit.check "it signs in" (given a.cookie signed_in <> None && goes_to "/inbox" signed_in);
+  Hunt_unit.check "never to another site" (goes_to "/" (ask ~next:"//evil.example" ()));
+  ignore (post "login-link-request" [ ("email", "Ada@example.com") ]);
+  let link = List.find (fun line -> String.contains line '?') (String.split_on_char '\n' (newest ())) in
+  let path, query_string = match String.split_on_char '?' link with [ url; query ] -> (url, query) | _ -> failwith link in
+  Hunt_unit.check "the link is to this site" (String.ends_with ~suffix:"/auth/email/login-link" path);
+  let by_link () = Paw.run app (H.make_request ~meth:H.GET ~path:"/auth/email/login-link" ~query_string ()) in
+  Hunt_unit.check "so does the link, once" (given a.cookie (by_link ()) <> None && given a.cookie (by_link ()) = None);
+  Hunt_unit.check "three mails for one address, and the fourth looks the same" (goes_to "/login/code" (ask ()) && List.length (sent ()) = 3)
 
 let%test "methods: logout clears the invocation user_id" =
   Test_methods_runtime.registered := [];

@@ -34,9 +34,15 @@ val default_create_user : limit
 (** Default for the codes of a second factor: five wrong ones at once, and then one every three minutes. *)
 val default_code : limit
 
-(** [make ?now ?enabled ?login ?create_user ?code ()] builds the limiter. [enabled] (default [true]) gates
+(** Default for mails to one address, or about one account: three at once, and then one every five minutes. *)
+val default_mail : limit
+
+(** Default for mails that one client asks for, to whomever: twenty at once, and then one every 45 seconds. *)
+val default_mail_from : limit
+
+(** [make ()] builds the limiter. [enabled] (default [true]) gates
     the whole thing — [false] makes every check pass (an escape hatch / "off" switch). [login],
-    [create_user] and [code] default to {!default_login}, {!default_create_user}, {!default_code}. [now]
+    [create_user], [code], [mail] and [mail_from] default to {!default_login} and so on. [now]
     overrides the clock (for tests). A caller whose IP [exempt] approves is never charged (default: none is). *)
 val make :
   ?now:(unit -> float) ->
@@ -45,6 +51,8 @@ val make :
   ?login:limit ->
   ?create_user:limit ->
   ?code:limit ->
+  ?mail:limit ->
+  ?mail_from:limit ->
   unit ->
   t
 
@@ -65,6 +73,10 @@ val code_allowed : t -> account:string -> (unit, int) result
 
 (** A code was right: the count of the wrong ones begins anew. *)
 val code_fitted : t -> account:string -> unit
+
+(** [mail_allowed t ~ip ~account] charges one mail that a visitor asks for, against whom it goes to and against the client, as
+    {!login_allowed}. What the app sends by itself is not counted. *)
+val mail_allowed : t -> ip:string option -> account:string -> (unit, int) result
 
 (** [create_user_allowed t ~ip] charges one signup against the per-IP bucket (a shared fail-closed
     bucket when [ip] is unknown). [Error retry_after] when throttled. *)

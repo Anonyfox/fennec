@@ -134,11 +134,20 @@ The high-level Accounts module includes opt-in paws for the common browser edges
   signed login cookie, and redirects.
   Whoever is signed in already as somebody else is signed in anew; the link does not add its address
   to that account. (An address is added in the settings, and verified there.)
-- `email_otp_request_paw`: POST endpoint that issues an OTP code and calls an app `send` callback.
-- `email_otp_paw`: POST endpoint that consumes token+code, resolves the Accounts user, sets the
+- `email_otp_request_paw`: POST endpoint that issues an OTP code and calls an app `send` callback. The
+  browser keeps the token of the code in a cookie.
+- `email_otp_paw`: POST endpoint that consumes the code (with the token from the form, or else from that
+  cookie), resolves the Accounts user, sets the
   signed login cookie, and redirects.
 
-Apps still own the form UI, mail delivery, redirect targets, rate limiting, and any org policy that
+With `Accounts.start` and a `mail` setting these are there without a line of code, mails included: a form
+that posts `email` (and `next`, the page to go on to) to `/auth/email/login-link-request` or
+`/auth/email/otp-request`, and for a code another one that posts `code` to `/auth/email/otp`.
+
+One address gets three mails at once and then one every five minutes, and one client asks for twenty
+(`Accounts_rate_limit`, `mail` and `mail_from`). Whoever asks more often is not told.
+
+Apps still own the form UI, mail delivery, redirect targets, and any org policy that
 decides whether email login is allowed for a domain.
 
 ## Edge Cases

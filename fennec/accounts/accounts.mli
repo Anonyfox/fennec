@@ -2094,7 +2094,9 @@ val email_verification_request_paw :
 val email_verification_paw :
   t -> ?token_param:string -> ?mfa_required:string -> path:string -> success:string -> error:string -> unit -> Paw.t
 
-(** POST route helper for requesting a magic email login link. The app owns delivery via [send]. *)
+(** POST route helper for requesting a magic email login link. The app owns delivery via [send]. A form can name the page to go on to as
+    [next], a path of this site, as with all of these. Whoever asks too often gets no more mails
+    ({!Accounts_rate_limit.mail_allowed}) and is not told so. *)
 val email_login_link_request_paw :
   t ->
   ?email_param:string ->
@@ -2122,7 +2124,8 @@ val email_login_link_paw :
   unit ->
   Paw.t
 
-(** POST route helper for requesting an email OTP. The app owns delivery via [send]. *)
+(** POST route helper for requesting an email OTP. The app owns delivery via [send]. The browser keeps the token of the code in a cookie,
+    so the form of {!email_otp_paw} only has to ask for the code. *)
 val email_otp_request_paw :
   t ->
   ?email_param:string ->
@@ -2134,7 +2137,7 @@ val email_otp_request_paw :
   Paw.t
 
 (** POST route helper for consuming an email OTP and setting the Accounts cookie on success, as
-    {!email_login_link_paw} does with a link. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise without
+    {!email_login_link_paw} does with a link. The token comes from [token_param], or else from the browser that asked for the code. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise without
     setting a login cookie. The redirect target receives [mfaToken] and [userId] query params. *)
 val email_otp_paw :
   t ->

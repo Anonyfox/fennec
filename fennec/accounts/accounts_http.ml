@@ -24,11 +24,33 @@ let send_failed c e =
   tell_failed e;
   Conn.text ~status:500 c "The mail could not be sent. Please try again later."
 
+(* a post-login destination the client may name ([next]) — only a LOCAL path: "/x", never "//host" or
+   "/\\host" (protocol-relative) or a scheme, so the login form can't be turned into an open redirect *)
+let safe_next = function
+  | Some p when String.length p >= 1 && p.[0] = '/' && not (String.length p >= 2 && (p.[1] = '/' || p.[1] = '\\')) -> Some p
+  | _ -> None
+
+let%test "safe_next: local paths only (no open redirect)" =
+  safe_next (Some "/admin?x=1") = Some "/admin?x=1"
+  && safe_next (Some "//evil.example") = None && safe_next (Some "/\\evil.example") = None
+  && safe_next (Some "https://evil.example") = None && safe_next (Some "") = None && safe_next None = None
+
+(* where the form wants to go on *)
+let onwards c success = Option.value (safe_next (Conn.param c "next")) ~default:success
+
+(* Somebody asks for a mail to [account]. Too often is answered like any other time, only that none is sent. *)
+let on_request t c ~success ~account work =
+  let success = onwards c success in
+  match Throttle.mail_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(selector_rate_key account) with
+  | Ok () -> work ~success
+  | Error _ -> Conn.redirect c success
+
 let password_reset_request_paw t ?(email_param = "email") ~path ~success ~error ~send () =
   Paw.Route.post path (fun c ->
       match Conn.param c email_param with
       | None -> Conn.redirect c error
       | Some email -> (
+        on_request t c ~success ~account:(By_email email) @@ fun ~success ->
         in_even_time @@ fun () ->
         match issue_password_reset t email with
         | Error _ -> Conn.redirect c error
@@ -67,17 +89,6 @@ let redirect_identity_completion t c ?mfa_required ~success ~error = function
   | Error _ -> Conn.redirect c error
   | Ok (Complete_identity_login login) -> Conn.redirect (set_login_cookie t c login.token) success
   | Ok (Identity_step_up_required step_up) -> redirect_step_up c ?mfa_required ~error step_up
-
-(* a post-login destination the client may name ([next]) — only a LOCAL path: "/x", never "//host" or
-   "/\\host" (protocol-relative) or a scheme, so the login form can't be turned into an open redirect *)
-let safe_next = function
-  | Some p when String.length p >= 1 && p.[0] = '/' && not (String.length p >= 2 && (p.[1] = '/' || p.[1] = '\\')) -> Some p
-  | _ -> None
-
-let%test "safe_next: local paths only (no open redirect)" =
-  safe_next (Some "/admin?x=1") = Some "/admin?x=1"
-  && safe_next (Some "//evil.example") = None && safe_next (Some "/\\evil.example") = None
-  && safe_next (Some "https://evil.example") = None && safe_next (Some "") = None && safe_next None = None
 
 (* the login field is a username or an email — the one input a sign-in form has *)
 let login_selector login = if String.contains login '@' then By_email login else By_username login
@@ -135,6 +146,7 @@ let email_verification_request_paw t ?(email_param = "email") ~path ~success ~er
   Paw.Route.post path (fun c ->
       match (user_id c, Conn.param c email_param) with
       | Some uid, Some email -> (
+        on_request t c ~success ~account:(By_id uid) @@ fun ~success ->
         match issue_email_verification t uid email with
         | Error _ -> Conn.redirect c error
         | Ok issued -> (
@@ -159,8 +171,8 @@ let email_login_link_request_paw t ?(email_param = "email") ~path ~success ~erro
         match Email.normalize raw_email with
         | Error _ -> Conn.redirect c error
         | Ok address ->
-          let email = email_service t () in
-          match Email.issue_login_link email (Email.binding address) with
+          on_request t c ~success ~account:(By_email raw_email) @@ fun ~success ->
+          match Email.issue_login_link (email_service t ()) (Email.binding address) with
           | Error _ -> Conn.redirect c error
           | Ok issued -> (
             match send issued with
@@ -177,6 +189,9 @@ let email_login_link_paw t ?(token_param = "token") ?allow_signup ?link_verified
         redirect_identity_completion t c ?mfa_required ~success ~error
           (login_with_email_link_completion t email ?allow_signup ?link_verified_email (Challenge.token_of_string token))))
 
+(* The code comes by mail, and the browser that has asked for it keeps the other half: so a form needs nothing but the code. *)
+let code_cookie t = t.cookie ^ "_code"
+
 let email_otp_request_paw t ?(email_param = "email") ~path ~success ~error ~send () =
   Paw.Route.post path (fun c ->
       match Conn.param c email_param with
@@ -185,28 +200,33 @@ let email_otp_request_paw t ?(email_param = "email") ~path ~success ~error ~send
         match Email.normalize raw_email with
         | Error _ -> Conn.redirect c error
         | Ok address ->
-          let email = email_service t () in
-          match Email.issue_otp email (Email.binding address) with
+          on_request t c ~success ~account:(By_email raw_email) @@ fun ~success ->
+          match Email.issue_otp (email_service t ()) (Email.binding address) with
           | Error _ -> Conn.redirect c error
-          | Ok issued -> (
+          | Ok (issued : Email.otp) -> (
             match send issued with
-            | () -> Conn.redirect c success
+            | () ->
+              let token = Challenge.token_to_string issued.token in
+              Conn.redirect (Conn.set_cookie c (code_cookie t) token ~path:t.path ~max_age:600 ~secure:(Conn.over_https c)) success
             | exception exn -> send_failed c exn)))
 
 let email_otp_paw t ?(token_param = "token") ?(code_param = "code") ?allow_signup ?link_verified_email
     ?mfa_required ~path ~success ~error () =
   Paw.Route.post path (fun c ->
       let email = email_service t () in
-      match (Conn.param c token_param, Conn.param c code_param) with
+      let token = match Conn.param c token_param with None -> Conn.cookie c (code_cookie t) | given -> given in
+      match (token, Conn.param c code_param) with
       | Some token, Some code -> (
         (* throttle OTP-code guesses (IP + the OTP token id) so the low-entropy 6-digit code can't be
            brute-forced over the token's lifetime; a throttled attempt looks like a bad code (no oracle) *)
         match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(token_rate_key "otp" token) with
         | Error _ -> Conn.redirect c error
         | Ok () ->
-          redirect_identity_completion t c ?mfa_required ~success ~error
-            (login_with_email_otp_completion t email ?allow_signup ?link_verified_email
-               ~token:(Challenge.token_of_string token) ~code ()))
+          let login =
+            login_with_email_otp_completion t email ?allow_signup ?link_verified_email ~token:(Challenge.token_of_string token) ~code:(String.trim code) ()
+          in
+          let c = if Result.is_ok login && Conn.cookie c (code_cookie t) <> None then Conn.delete_cookie c ~path:t.path (code_cookie t) else c in
+          redirect_identity_completion t c ?mfa_required ~success:(onwards c success) ~error login)
       | _ -> Conn.redirect c error)
 
 let step_up_code_paw t ~mfa_token_param ~code_param ~path ~success ~error complete =

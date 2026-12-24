@@ -15,6 +15,7 @@ type templates = {
   enroll_account : template;
   login_code : template;
       (* passwordless sign-in: [url] carries the one-time CODE (not a link) for this flow *)
+  login_link : template;
 }
 
 (* ---- the default Fur templates: one clean, email-safe layout (inline styles, no external CSS) ---- *)
@@ -109,6 +110,16 @@ let default_login_code : template =
            ~footer:"This code expires shortly. If you did not request it, you can ignore this email.")
   }
 
+let default_login_link : template =
+ fun ~site_name ~email:_ ~url ->
+  { subject = Printf.sprintf "Sign in to %s" site_name;
+    text = Printf.sprintf "Sign in to %s by opening this link:\n%s\n\nIt works once and expires shortly. If you did not request it, ignore this email.\n" site_name url;
+    html =
+      Some
+        (layout ~site_name ~heading:(Printf.sprintf "Sign in to %s" site_name) ~intro:"Open this link and you are signed in. It works once."
+           ~cta_label:"Sign in" ~url ~footer:"The link expires shortly. If you did not request it, you can ignore this email.")
+  }
+
 let default ?(site_name = "Fennec") ~from () =
   {
     site_name;
@@ -117,6 +128,7 @@ let default ?(site_name = "Fennec") ~from () =
     reset_password = default_reset;
     enroll_account = default_enroll;
     login_code = default_login_code;
+    login_link = default_login_link;
   }
 
 (* render a chosen template into a ready-to-send message (html via Fur.to_html, text as-is) *)
