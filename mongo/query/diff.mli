@@ -15,7 +15,7 @@
 (** The field list of a [Document] (or [[]] for any non-document). *)
 val kvs_of : Bson.t -> (string * Bson.t) list
 
-(** Render an id value ([String]/[Object_id]/[Int]/[Int64]) to its string form; [""] otherwise. *)
+(** A string or an ObjectId is itself, anything else as {!Bson.to_string} shows it. *)
 val id_to_string : Bson.t -> string
 
 (** The [_id] of a document, as a string (Minimongo ids are strings by default); [""] if absent. *)

@@ -8,9 +8,8 @@ let kvs_of = function Document kvs -> kvs | _ -> []
 let id_to_string = function
   | String s -> s
   | Object_id s -> s
-  | Int n -> string_of_int n
   | Int64 n -> Int64.to_string n
-  | _ -> ""
+  | v -> Bson.to_string v
 
 (* The _id of a document, as a string (minimongo ids are strings by default). *)
 let doc_id (d : Bson.t) =

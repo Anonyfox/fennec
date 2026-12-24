@@ -123,9 +123,12 @@ val compare : t -> t -> int
 
 (** {2 Debug rendering} *)
 
-(** A compact, human-readable rendering for logs, assertions, and the REPL. This is {e not}
-    canonical extended-JSON — it is for debugging only (e.g. [{a: 1, b: "x"}]). *)
+(** A compact, human-readable rendering for logs, assertions, and the REPL, as [{a: 1, b: "x"}]. Not
+    extended JSON, but two values that are not the same have two texts: a pipeline groups by it. *)
 val to_string : t -> string
+
+(** As few digits as read back to the same number. *)
+val text_of_float : float -> string
 
 (** [pp] formats via {!to_string} — also a toplevel printer, so BSON documents render readably in a
     REPL / [dune utop] / [fennec console] instead of as [<abstr>]. *)

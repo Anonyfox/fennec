@@ -147,13 +147,22 @@ and compare_list a b =
 
 (* ---- debug rendering (NOT extended-JSON) --------------------------------- *)
 
+(* as few digits as read back to the same number, and a whole one as an int is written *)
+let text_of_float f =
+  if Float.is_integer f && Float.abs f < 1e17 then Printf.sprintf "%.0f" (f +. 0.)
+  else
+    let text digits = Printf.sprintf "%.*g" digits f in
+    match List.find_opt (fun digits -> float_of_string (text digits) = f) [ 15; 16 ] with Some digits -> text digits | None -> text 17
+
+let quoted s = "\"" ^ String.concat "\\\"" (String.split_on_char '"' (String.concat "\\\\" (String.split_on_char '\\' s))) ^ "\""
+
 let rec to_string = function
   | Null -> "null"
   | Bool b -> string_of_bool b
   | Int n -> string_of_int n
   | Int64 n -> Int64.to_string n ^ "L"
-  | Float f -> Printf.sprintf "%g" f
-  | String s -> "\"" ^ s ^ "\""
+  | Float f -> text_of_float f
+  | String s -> quoted s
   | Object_id s -> "ObjectId(" ^ s ^ ")"
   | Date d -> "Date(" ^ Int64.to_string d ^ ")"
   | Timestamp { t; i } -> Printf.sprintf "Timestamp(%d,%d)" t i

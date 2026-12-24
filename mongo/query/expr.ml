@@ -29,7 +29,7 @@ let to_str = function
   | String s -> s
   | Int n -> string_of_int n
   | Int64 n -> Int64.to_string n
-  | Float f -> Printf.sprintf "%g" f
+  | Float f -> Bson.text_of_float f
   | Bool b -> string_of_bool b
   | Null -> ""
   | v -> Bson.to_string v

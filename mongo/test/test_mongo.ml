@@ -448,6 +448,36 @@ let%test "Minimongo.aggregate over a collection" =
   C.aggregate c [ d [ ("$group", d [ ("_id", Bson.str "$cat"); ("n", d [ ("$sum", i 1) ]) ]) ] ]
   = [ d [ ("_id", Bson.str "a"); ("n", i 2) ]; d [ ("_id", Bson.str "b"); ("n", i 1) ] ]
 
+(* ── numbers that are nearly the same, times in seconds above all ── *)
+let at = 1766563300.25
+let%test "$group has one group for each number" =
+  let docs = List.map (fun x -> d [ ("x", x) ]) [ Bson.float at; Bson.float (at +. 60.); Bson.float at; Bson.float 1e6; i 1_000_000 ] in
+  List.filter_map
+    (fun g -> Bson.get_int g "n")
+    (Aggregate.run [ d [ ("$group", d [ ("_id", Bson.str "$x"); ("n", d [ ("$sum", i 1) ]) ]) ] ] docs)
+  = [ 2; 1; 2 ]
+let%test "$group tells a text with quotes in it from two" =
+  let docs = [ d [ ("a", Bson.str {|x", b: "y|}) ]; d [ ("a", Bson.str "x"); ("b", Bson.str "y") ] ] in
+  List.length (Aggregate.run [ d [ ("$group", d [ ("_id", Bson.str "$$ROOT") ]) ] ] docs) = 2
+let%test "$lookup joins by the same number, and by no other" =
+  let lookup _ = [ d [ ("_id", Bson.float at) ]; d [ ("_id", Bson.float (at +. 60.)) ] ] in
+  let stage = d [ ("$lookup", d [ ("from", Bson.str "o"); ("localField", Bson.str "at"); ("foreignField", Bson.str "_id"); ("as", Bson.str "l") ]) ] in
+  List.map (fun o -> Bson.get o "l") (Aggregate.run ~lookup [ stage ] [ d [ ("at", Bson.float at) ] ]) = [ Some (Bson.array [ d [ ("_id", Bson.float at) ] ]) ]
+let%test "$geoWithin asks for the area that is given" =
+  let within x =
+    let x' = x +. 0.00001 in
+    let area = d [ ("type", Bson.str "Polygon"); ("coordinates", Bson.array [ Bson.array [ pt x 0.; pt x 1.; pt x' 1.; pt x' 0.; pt x 0. ] ]) ] in
+    Matcher.doc_matches (d [ ("loc", d [ ("$geoWithin", d [ ("$geometry", area) ]) ]) ]) (d [ ("loc", pt 13.404959 0.5) ])
+  in
+  within 13.404954 && not (within 13.404999)
+let%test "$toString has every digit" = Expr.eval (d [ ("$toString", Bson.float at) ]) (d []) = Bson.str "1766563300.25"
+let%test "documents whose ids are numbers with a fraction, or documents, are not one" =
+  let c = C.create () and seen = ref [] in
+  let h = C.observe_changes (C.find c ()) ~added:(fun id _ -> seen := id :: !seen) () in
+  List.iter (fun id -> ignore (C.insert c (d [ ("_id", id) ]))) [ Bson.float at; Bson.float (at +. 60.); d [ ("day", i 1) ]; d [ ("day", i 2) ] ];
+  h.C.stop ();
+  List.length (C.fetch (C.find c ())) = 4 && List.length (List.sort_uniq compare !seen) = 4
+
 (* ── Aggregation: robustness regressions (audit findings) ── *)
 let%test "$group on a NaN _id does not crash (groups NaN together)" =
   let docs = [ d [ ("x", Bson.float nan) ]; d [ ("x", Bson.float nan) ] ] in
