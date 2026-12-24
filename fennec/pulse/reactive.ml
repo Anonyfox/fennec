@@ -138,7 +138,7 @@ module type REACTIVE = sig
 
   end
 
-  type cursor_kind = Cursor of Collection.cursor | Cursors of Collection.cursor list
+  type cursor_kind = Cursor of Collection.cursor | Cursors of Collection.cursor list | With_total of string * Collection.cursor
 
   val cursor :
     Collection.t ->
@@ -508,6 +508,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   type cursor_kind =
     | Cursor of Collection.cursor
     | Cursors of Collection.cursor list
+    | With_total of string * Collection.cursor
 
   type publication = {
     user_id : string option;
@@ -547,6 +548,15 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
           ~changed:(fun id fields cleared -> on (Changed { collection; id; fields = Bson.fields fields; cleared }))
           ~removed:(fun id -> on (Removed { collection; id })))
 
+  (* how many there are in all, beside a part of them: one document of its own, by the name of the subscription *)
+  let observe_total ~on id (cur : Collection.cursor) =
+    let is_told = ref false in
+    observe_live cur.coll (fun () ->
+        B.observe_count cur.coll.backend cur.q.selector (fun n ->
+            let fields = Publication.total n and collection = Publication.totals in
+            on (if !is_told then Changed { collection; id; fields; cleared = [] } else Added { collection; id; fields });
+            is_told := true))
+
   let run_publication name ~user_id ~params ~on : live_handle =
     match with_lock _reg_lock (fun () -> Hashtbl.find_opt _pubs name) with
     | None -> { stop = ignore }
@@ -554,7 +564,10 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
         let begun = ref [] in
         let stop () = List.iter (fun stop -> stop ()) !begun in
         let observe cur = begun := observe_cursor ~on cur :: !begun in
-        (try match f { user_id; params } with Cursor c -> observe c | Cursors cs -> List.iter observe cs
+        (try match f { user_id; params } with
+         | Cursor c -> observe c
+         | Cursors cs -> List.iter observe cs
+         | With_total (id, c) -> observe c; begun := observe_total ~on id c :: !begun
          with e -> stop (); raise e);
         { stop }
 

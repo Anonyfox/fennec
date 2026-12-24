@@ -87,11 +87,12 @@ let once what names name =
 let mistakes () = Atomic.get twice
 
 (* the one registration: the live publication AND its SSR seed, over the raw wire params *)
-let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields (def : 'a Def.t) =
+let register ~name ~where ?sort ?(total = false) ~(limit_of : Bson.t list -> int option) ?fields (def : 'a Def.t) =
   once "publications" (R.publications ()) name;
   let coll = Def.name def and stored = T.collection (collection def) in
   let sort = Option.map Sort.to_bson sort and fields = Option.map Projection.with_id fields in
-  let window ~where params = R.Collection.find stored ~selector:(Filter.to_bson (Filter.all where)) ?sort ?limit:(limit_of params) ?fields () in
+  let selector where = Filter.to_bson (Filter.all where) in
+  let window ~where params = R.Collection.find stored ~selector:(selector where) ?sort ?limit:(limit_of params) ?fields () in
   R.publish name (fun (pub : R.publication) ->
       (* live, a window the caller may not see is simply empty — hidden reads as absent *)
       let where =
@@ -99,24 +100,27 @@ let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields 
         | w -> w
         | exception Fur.Missing -> [ Filter.none ]
       in
-      R.Cursor (window ~where pub.params));
+      let shown = window ~where pub.params in
+      if total then R.With_total (Publication.key name pub.params, shown) else R.Cursor shown);
   (* the SSR seed: the same window, grouped under the COLLECTION it fills. The page of one that fails is shown without it, so
      the log of the request has to say so *)
   Ddp_client.publish ~name (fun params ->
       RT.logged ?log:(Option.bind (Paw.Conn.current ()) Paw.Conn.access_sink) ~kind:"SUB" name (fun () ->
-          [ (coll, R.Collection.fetch (window ~where:(where ~user_id:(ssr_viewer ()) params) params)) ]))
+          let where = where ~user_id:(ssr_viewer ()) params in
+          let in_all () = ("_id", Bson.str (Publication.key name params)) :: Publication.total (R.Collection.count stored ~selector:(selector where) ()) in
+          (coll, R.Collection.fetch (window ~where params)) :: (if total then [ (Publication.totals, [ Bson.doc (in_all ()) ]) ] else [])))
 
-let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
-  register ~name:(Option.value name ~default:(Def.name def)) ~where:(fun ~user_id _ -> where ~user_id) ?sort
+let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit ?total ?fields (def : 'a Def.t) =
+  register ~name:(Option.value name ~default:(Def.name def)) ~where:(fun ~user_id _ -> where ~user_id) ?sort ?total
     ~limit_of:(fun _ -> limit) ?fields def
 
-let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
+let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit ?total ?fields (def : 'a Def.t) =
   let read params =
     match Publication.decode p params with
     | Some v -> v
     | None -> raise (Fur.Invalid { field = None; reason = "These are not the params of " ^ Publication.name p ^ ". Reload the page." })
   in
-  register ~name:(Publication.name p) ?sort ?fields def
+  register ~name:(Publication.name p) ?sort ?total ?fields def
     ~where:(fun ~user_id params -> where ~user_id (read params))
     ~limit_of:(fun params -> Option.map (fun limit -> limit (read params)) limit)
 

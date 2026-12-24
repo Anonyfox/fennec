@@ -587,7 +587,7 @@ let%test "Live.aggregate recomputes when a FOREIGN $lookup collection changes (n
 
 (* ── which subscriptions are one ── *)
 let%test "a subscription is another one if its params are, however near they lie" =
-  let key params = Fennec_pulse_live.Subkey.key "events" params in
+  let key params = Publication.key "events" params in
   key [ B.float 1766563300.123 ] = key [ B.float 1766563300.123 ]
   && key [ B.float 1766563300.123 ] <> key [ B.float 1766563300.124 ]
   && key [ B.array [ B.str {|a","b|} ] ] <> key [ B.array [ B.str "a"; B.str "b" ] ]

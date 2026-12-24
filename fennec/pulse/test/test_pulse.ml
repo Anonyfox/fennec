@@ -468,6 +468,25 @@ let%test "publication: a sorted+limited cursor maintains its top-N over the wire
   s.stop ();
   init_ok && windowed
 
+let%test "a part of a list comes with how many there are in all, and with each other number" =
+  let c = coll "total_pub" in
+  let add id room = ignore (C.insert c (doc [ ("_id", B.str id); ("room", B.str room) ])) in
+  List.iter (fun id -> add id "den") [ "a"; "b"; "c" ];
+  R.publish "total_p" (fun _ -> R.With_total ("total_p|", C.find c ~selector:(doc [ ("room", B.str "den") ]) ~limit:2 ()));
+  let told = ref [] and shown = ref 0 in
+  let on = function
+    | Reactive.(Added { collection; fields; _ } | Changed { collection; fields; _ }) when collection = Publication.totals ->
+        told := Publication.total_of (B.Document fields) :: !told
+    | Reactive.Added _ -> incr shown
+    | _ -> ()
+  in
+  let live = R.run_publication "total_p" ~user_id:None ~params:[] ~on in
+  add "d" "den"; add "e" "burrow";
+  ignore (C.remove c (doc [ ("_id", B.str "d") ]));
+  live.stop ();
+  add "f" "den";
+  !shown = 2 && List.rev !told = [ 3; 4; 3 ]
+
 let%test "a publication of nothing sends nothing" =
   R.publish "empty_p" (fun _ -> R.Cursors []);
   let docs, live = client "empty_p" in

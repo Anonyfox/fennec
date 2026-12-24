@@ -31,6 +31,17 @@ val subscribe : name:string -> unit -> bool Fur.signal
     ([<Feed key=(string_of_int n) limit=(n) />], "load older"). Otherwise exactly {!subscribe}. *)
 val subscribe_with : 'p Publication.t -> 'p -> bool Fur.signal
 
+(** How many documents a publication with [~total:true] has, however few of them its [~limit] sends: live, and 0 until it is
+    ready. Subscribe to it as usual.
+
+    {[ let _ = Pulse.subscribe ~name:"entries" () in
+       let entries = Entry.find ~sort:Entry.([%sort at desc]) () and all = Pulse.total ~name:"entries" () in
+       <p>{List.length !entries}" of "{!all}</p> ]} *)
+val total : name:string -> unit -> int Fur.signal
+
+(** {!total} of a publication that takes params. *)
+val total_with : 'p Publication.t -> 'p -> int Fur.signal
+
 (** Call a method from the client (Meteor's [Meteor.call]), typed by its {!Method.t} contract —
     optimistic if it declares a stub.
     The result arrives in the returned signal: [None] while in flight (show a loading state while the

@@ -242,7 +242,11 @@ module type REACTIVE = sig
   end
 
   (** What a publication returns: one cursor or several (a multi-collection publication). *)
-  type cursor_kind = Cursor of Collection.cursor | Cursors of Collection.cursor list
+  type cursor_kind =
+    | Cursor of Collection.cursor
+    | Cursors of Collection.cursor list
+    | With_total of string * Collection.cursor
+        (** and how many match without the limit: a document of {!Publication.totals} with this [_id] *)
 
   (** The context a publication runs in. [user_id] is the Accounts user bound to the live
       connection, or [None] for anonymous clients. [params] are the subscription arguments. *)

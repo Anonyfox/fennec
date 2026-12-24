@@ -102,6 +102,9 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     not become ready, and [Pulse.refused] has the reason. [Fennec.not_found ()] sends nothing, as if there were
     nothing (and makes the page a 404).
 
+    [~total:true] tells the component how many there are without the limit, and again whenever that is another number:
+    [Pulse.total ~name ()] beside the list, for "50 of 1,204" or to know whether there are more.
+
     [?fields] sends these fields only, and the [_id]: a list does not need the whole of large documents, and
     what must not be known outside stays here. Nothing else reaches the page or the socket, so a component reads
     such a publication with [project] and not with [find], and filters and sorts by nothing that is not among
@@ -118,6 +121,7 @@ val publish :
   ?where:(user_id:string option -> Filter.t list) ->
   ?sort:Sort.t ->
   ?limit:int ->
+  ?total:bool ->
   ?fields:_ Projection.t ->
   'a Def.t ->
   unit
@@ -138,6 +142,7 @@ val publish_with :
   ?where:(user_id:string option -> 'p -> Filter.t list) ->
   ?sort:Sort.t ->
   ?limit:('p -> int) ->
+  ?total:bool ->
   ?fields:_ Projection.t ->
   'a Def.t ->
   unit

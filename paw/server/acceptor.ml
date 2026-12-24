@@ -63,7 +63,11 @@ module Fake = struct
 
   let close _ = ()
   let listening_addr _ = `Unix ""
-end
+
+  (* from Eio 1.4 on a socket has these as well *)
+  let setsockopt _ _ _ = ()
+  let getsockopt _ _ = invalid_arg "a fake has no options"
+end [@@warning "-32"]
 
 (* what it had to tell of *)
 let%fixture troubles_ ?(failures = []) ~places handle test =

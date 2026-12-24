@@ -5,6 +5,15 @@ let subscribe ~name () = Ddp_client.use_subscribe (Ddp_client.default ()) ~name 
 
 let subscribe_with p v =
   Ddp_client.use_subscribe (Ddp_client.default ()) ~name:(Publication.name p) ~params:(Publication.encode p v) ()
+
+let total_of name params =
+  let selector = Bson.doc [ ("_id", Bson.str (Publication.key name params)) ] in
+  (* the document is ours, and has no model *)
+  let told = (Ddp_client.find [@alert "-deprecated"]) (Ddp_client.default ()) Publication.totals ~selector () in
+  Fur.memo (fun () -> match Fur.get told with document :: _ -> Publication.total_of document | [] -> 0)
+
+let total ~name () = total_of name []
+let total_with p v = total_of (Publication.name p) (Publication.encode p v)
 let call m a = Ddp_client.call_m (Ddp_client.default ()) m a
 let status () = Ddp_client.status (Ddp_client.default ())
 let pending_writes () = Ddp_client.pending_writes (Ddp_client.default ())

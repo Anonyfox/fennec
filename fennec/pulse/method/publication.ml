@@ -6,3 +6,10 @@ let define name ~params = { name; params }
 let name p = p.name
 let encode p v = Sift.encode_args p.params v
 let decode p params = Result.to_option (Sift.decode_args p.params params)
+
+(* two subscriptions are one if the server is asked the same, so it is what the wire says that counts *)
+let key name params = name ^ "|" ^ String.concat "," (List.map Fennec_ddp.Ejson.encode params)
+
+let totals = "fennec_totals"
+let total n = [ ("n", Bson.int n) ]
+let total_of document = Option.value (Bson.get_int document "n") ~default:0

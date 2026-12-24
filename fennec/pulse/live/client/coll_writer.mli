@@ -40,7 +40,7 @@ val find_one : 'a Def.t -> ?sort:Sort.t -> Filter.t list -> 'a option
 (** [all def ?sort ?skip ?limit ()] — every aggregate, ordered and windowed. *)
 val all : 'a Def.t -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
 
-(** The number of documents matching the filters. *)
+(** The number of documents matching the filters, also of those that do not fit the model and that the reads skip. *)
 val count : 'a Def.t -> Filter.t list -> int
 
 (** The ambient sim for a method's optimistic slot. [with_sim w f] runs [f] (the slot body) with [w]

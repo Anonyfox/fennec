@@ -29,3 +29,20 @@ val encode : 'p t -> 'p -> Bson.t list
 (** The params a subscription sent, or [None] when they don't fit the codec (a hand-made or stale
     client). *)
 val decode : 'p t -> Bson.t list -> 'p option
+
+(** {2 On the wire} *)
+
+(** Which subscriptions are one: the same name and the same encoded params. The data that the server puts into a page lies under this
+    key, and the browser looks for it there.
+
+    {[ let seed_key name params = "ddp:" ^ Publication.key name params in
+       ignore (seed_key "room.messages" [ Bson.str "lobby"; Bson.int 50 ]) ]} *)
+val key : string -> Bson.t list -> string
+
+(** The collection that has the totals of publications ([Pulse.total]): for each subscription a document by its {!key}. *)
+val totals : string
+
+(** What such a document says, and reading it. *)
+val total : int -> (string * Bson.t) list
+
+val total_of : Bson.t -> int

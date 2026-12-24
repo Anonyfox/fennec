@@ -72,7 +72,10 @@ module Make (R : Reactive.REACTIVE) : sig
     'a t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> ('a, Sift.error list) result list
 
   val find_one : 'a t -> ?where:Filter.t list -> ?sort:Sort.t -> unit -> 'a option
+
+  (** How many are stored, also those that do not fit the model, which every read skips: the log names them. *)
   val count : 'a t -> ?where:Filter.t list -> unit -> int
+
 
   (** Typed modifier update over a typed selector ([multi] defaults to [true]). *)
   val update : 'a t -> ?multi:bool -> where:Filter.t list -> Update.t -> int

@@ -20,12 +20,11 @@ open Js_of_ocaml
 module Msg = Fennec_ddp.Message
 module MS = Fennec_pulse_live.Merge_store
 module Live = Fennec_pulse_live.Live
-module Subkey = Fennec_pulse_live.Subkey
 module Seed = Fennec_pulse_live.Seed
 module Outbox = Fennec_pulse_live.Outbox
 
 (* the key the SSR embedded this subscription's hydration docs under (Fur's seed table) *)
-let seed_key name params = "ddp:" ^ Subkey.key name params
+let seed_key name params = "ddp:" ^ Publication.key name params
 
 let set_timeout cb ms =
   ignore
@@ -48,7 +47,7 @@ type subscription = { ready : bool Fur.signal; stop : unit -> unit }
 
 type t = {
   live : Live.t;
-  subs : (string, sub_state) Hashtbl.t; (* Subkey.key (name,params) → state *)
+  subs : (string, sub_state) Hashtbl.t; (* Publication.key (name,params) → state *)
   by_id : (string, sub_state) Hashtbl.t; (* sub id → state, for ready/nosub *)
   mutable subc : int;
   mutable methodc : int;
@@ -135,7 +134,7 @@ let persist_subs t =
       Hashtbl.iter
         (fun sid () ->
           match Hashtbl.find_opt t.by_id sid with
-          | Some st -> persist_one t ns (Subkey.key st.name st.params) st
+          | Some st -> persist_one t ns (Publication.key st.name st.params) st
           | None -> ())
         t.dirty_subs;
       Hashtbl.reset t.dirty_subs
@@ -564,7 +563,7 @@ let close t =
   match t.ws with Some ws -> (try ignore (Js.Unsafe.meth_call ws "close" [||]) with _ -> ()) | None -> ()
 
 let subscribe t ~name ?(params = []) () : subscription =
-  let key = Subkey.key name params in
+  let key = Publication.key name params in
   let st =
     match Hashtbl.find_opt t.subs key with
     | Some st ->

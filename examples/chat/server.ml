@@ -35,7 +35,8 @@ let setup () =
   Pulse.publish_with Message.in_room Message.collection
     ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))
     ~sort:Message.([%sort at desc, id desc])
-    ~limit:(fun (_, n) -> max 1 (min n 500));
+    ~limit:(fun (_, n) -> max 1 (min n 500))
+    ~total:true;
   (* each fox gets only their OWN read stamps (none when signed out) *)
   Pulse.publish Read.collection
     ~where:(fun ~user_id -> let u = Option.value user_id ~default:"-" in Read.([%q user = u]));

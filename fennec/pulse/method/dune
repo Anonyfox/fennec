@@ -8,4 +8,4 @@
  (name fennec_pulse_method)
  (public_name fennec.pulse.method)
  (wrapped false)
- (libraries fennec.bson fennec.pulse.sift))
+ (libraries fennec.bson fennec.ddp fennec.pulse.sift))

@@ -8,7 +8,6 @@
 
 module MS = Fennec_pulse_live.Merge_store
 module Live = Fennec_pulse_live.Live
-module Subkey = Fennec_pulse_live.Subkey
 module Seed = Fennec_pulse_live.Seed
 
 type t = { live : Live.t }
@@ -18,7 +17,7 @@ type subscription = { ready : bool Fur.signal; stop : unit -> unit }
    read during the SSR render by [subscribe]. *)
 let _pubs : (string, Bson.t list -> (string * Bson.t list) list) Hashtbl.t = Hashtbl.create 8
 let publish ~name f = Hashtbl.replace _pubs name f
-let seed_key name params = "ddp:" ^ Subkey.key name params
+let seed_key name params = "ddp:" ^ Publication.key name params
 
 (* the ambient default — on the server (SSR) the "connection" is a seeded Live store; the per-model
    Collection views read through it exactly as the browser does, so component source is identical.
@@ -52,7 +51,7 @@ let refused (_ : t) : (string * (string * string)) list Fur.signal = Fur.signal 
 let fetched : (string, Live.t) Hashtbl.t Fur.Per_render.key = Fur.Per_render.key ()
 
 let subscribe t ~name ?(params = []) () : subscription =
-  let sub = Subkey.key name params in
+  let sub = Publication.key name params in
   let fetched = Fur.Per_render.get_or fetched (fun () -> Hashtbl.create 4) in
   let ready =
     match Hashtbl.find_opt fetched sub, Hashtbl.find_opt _pubs name with

@@ -22,6 +22,7 @@ let pinned_slack = 80.
 
 let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) () =
   let ready = Pulse.subscribe_with Message.in_room (room, limit) in
+  let all = Pulse.total_with Message.in_room (room, limit) in
   let msgs = Message.(find ~where:[%q room = room] ~sort:[%sort at desc, id desc] ~limit ()) in
   (* scrolled up? then count what arrives below instead of moving the reader *)
   let away = signal false and unseen = signal 0 in
@@ -54,7 +55,7 @@ let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) (
          </div>
        </li>)}
     {if !ready && List.length !msgs = 0 then <li class="empty">"No howls yet — say hi."</li> else text ""}
-    {if List.length !msgs >= limit then <button class="older" onClick=(more ())>"older messages"</button> else text ""}
+    {if List.length !msgs < !all then <button class="older" onClick=(more ())>"older messages"</button> else text ""}
   </ol>
   {match !unseen with
    | 0 -> text ""
