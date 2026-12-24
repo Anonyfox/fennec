@@ -56,21 +56,39 @@ let%test "boundary extracts"    = boundary_of_content_type "multipart/form-data;
 let%test "boundary quoted"      = boundary_of_content_type {|multipart/form-data; boundary="a b"|} = Some "a b"
 let%test "boundary absent"      = boundary_of_content_type "text/plain" = None
 
-(* parse a Content-Disposition value: name + optional filename *)
-let parse_disposition (v : string) : string option * string option =
-  let unq s = if String.length s >= 2 && s.[0] = '"' && s.[String.length s - 1] = '"'
-              then String.sub s 1 (String.length s - 2) else s in
-  let attr key =
-    List.find_map
-      (fun p ->
-        let p = String.trim p in
-        match String.index_opt p '=' with
-        | Some i when String.trim (String.sub p 0 i) = key ->
-          Some (unq (String.trim (String.sub p (i + 1) (String.length p - i - 1))))
-        | _ -> None)
-      (String.split_on_char ';' v)
-  in
-  (attr "name", attr "filename")
+(* the parts between semicolons; one in quotes belongs to its value *)
+let parts v =
+  let b = Buffer.create 32 and quoted = ref false and before = ref [] in
+  let ends () = before := Buffer.contents b :: !before; Buffer.clear b in
+  String.iteri
+    (fun i c ->
+      if c = '"' && not (i > 0 && v.[i - 1] = '\\') then quoted := not !quoted;
+      if c = ';' && not !quoted then ends () else Buffer.add_char b c)
+    v;
+  ends ();
+  List.rev !before
+
+(* A browser writes a quote and the ends of a line in a name so, and nothing else; curl has a backslash before a quote. *)
+let meant value = List.fold_left (fun s (written, sign) -> String.concat sign (split_on s written)) value [ ({|\"|}, {|"|}); ("%22", {|"|}); ("%0D", "\r"); ("%0A", "\n") ]
+
+(* what a Content-Disposition says, as its [name] *)
+let said v key =
+  List.find_map
+    (fun part ->
+      match String.index_opt part '=' with
+      | Some i when String.trim (String.sub part 0 i) = key ->
+        let value = String.trim (String.sub part (i + 1) (String.length part - i - 1)) in
+        let n = String.length value in
+        Some (meant (if n >= 2 && value.[0] = '"' && value.[n - 1] = '"' then String.sub value 1 (n - 2) else value))
+      | _ -> None)
+    (parts v)
+
+(* A client can say any name, also one with steps up, and some once sent the whole path on their own disk. *)
+let own_name name =
+  let last by s = List.hd (List.rev (String.split_on_char by s)) in
+  match String.of_seq (Seq.filter (fun c -> c >= ' ' && c <> '\127') (String.to_seq (last '/' (last '\\' name)))) with
+  | "." | ".." -> ""
+  | name -> name
 
 let parse_part (chunk : string) : part option =
   let chunk = strip_leading_crlf chunk in
@@ -90,11 +108,10 @@ let parse_part (chunk : string) : part option =
                      String.trim (String.sub line (j + 1) (String.length line - j - 1)))
              | None -> None)
     in
-    let disp = Headers.get headers "content-disposition" in
-    let name, filename = match disp with Some v -> parse_disposition v | None -> (None, None) in
-    (match name with
+    let said = Option.fold ~none:(fun _ -> None) ~some:said (Headers.get headers "content-disposition") in
+    (match said "name" with
      | Some name ->
-       Some { name; filename;
+       Some { name; filename = Option.map own_name (said "filename");
               content_type = Option.value (Headers.get headers "content-type") ~default:"text/plain";
               data }
      | None -> None)
@@ -139,6 +156,23 @@ let%test_unit "parse file part" =
   | _ -> Hunt_unit.check "expected two parts" false
 
 let%test "parse empty body"     = parse ~boundary:"X" "" = []
+
+let%test_unit "a file has its own name, whatever is in it and whatever the client makes of it" =
+  let sent filename =
+    match parse ~boundary:"X" (Printf.sprintf "--X\r\nContent-Disposition: form-data; name=\"cv; mine\"; filename=%s\r\n\r\ndata\r\n--X--\r\n" filename) with
+    | [ { name = "cv; mine"; filename; data = "data"; _ } ] -> filename
+    | _ -> Some "no such part"
+  in
+  let is what filename expected = Hunt_unit.check_eq what ~show:(Option.value ~default:"none") ~expected:(Some expected) ~got:(sent filename) in
+  is "a semicolon" {|"report; final=1.pdf"|} "report; final=1.pdf";
+  is "a quote of a browser's" {|"say %22hi%22 100%25.txt"|} {|say "hi" 100%25.txt|};
+  is "a quote of curl's" {|"say \"hi\".txt"|} {|say "hi".txt|};
+  is "without quotes" "notes.txt" "notes.txt";
+  is "none was chosen" {|""|} "";
+  is "steps" {|"../../etc/cron.d/x"|} "x";
+  is "nothing but a step" {|"a/.."|} "";
+  is "a whole path" {|"C:\Users\fox\cv.pdf"|} "cv.pdf";
+  is "signs that nobody sees" "\"a\000b\127.txt%0D%0Ax\"" "ab.txtx"
 
 (* robustness: a multipart body is attacker-controlled — parsing must never raise, for ANY
    boundary and ANY body (it always splits on "--"^boundary, so it also always terminates). *)

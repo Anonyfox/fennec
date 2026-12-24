@@ -15,7 +15,9 @@
     (for uploaded files), the part's content type, and its raw payload bytes. *)
 type part = {
   name : string;             (** the form field name *)
-  filename : string option;  (** present for file parts *)
+  filename : string option;
+      (** Present for file parts: the last name of what the client has said, so that no folder is in it; [""] if the form had
+          no file. It is a visitor's text all the same, and two files can have the same one. *)
   content_type : string;     (** the part's content type (default ["text/plain"]) *)
   data : string;             (** the raw payload bytes *)
 }

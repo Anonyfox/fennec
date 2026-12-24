@@ -79,9 +79,9 @@ let () =
   (* ── applying with a CV ───────────────────────────────────────────────────────────────────────── *)
   let pdf = "%PDF-1.7\nRumi, den keeper. Six seasons at the west well.\n%%EOF" in
   let form = { Applying.uid = rumi; slug = l.slug; name = "Rumi"; email = "rumi@dunes.example"; note = "I know wells.";
-               cv = { filename = "C:\\cvs\\rumi.pdf"; content_type = "application/pdf"; data = pdf } } in
+               cv = { filename = "rumi.pdf"; content_type = "application/pdf"; data = pdf } } in
   let _, a = Applying.apply form in
-  check "the application is stored with a clean CV name" (a.cv_name = "rumi.pdf" && a.cv_size = String.length pdf && a.org = org.id);
+  check "the application is stored with its CV" (a.cv_name = "rumi.pdf" && a.cv_size = String.length pdf && a.org = org.id);
   check "applying twice is refused" (raises (fun () -> Applying.apply form) = Some Applying.Already_applied);
   check "a lying CV never reaches storage"
     (refusal (fun () -> Applying.apply { form with uid = warden; cv = { form.cv with data = "MZ not a pdf" } })

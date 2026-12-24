@@ -41,11 +41,10 @@ let check (cv : cv) =
     else if not (looks_like kind cv.data) then Some "That file isn't really a PDF or text file."
     else None
 
-(* a filename safe to store and to hand back in a Content-Disposition: the base name, no control chars *)
-let clean_name name =
-  let base = Filename.basename (String.map (function '\\' -> '/' | c -> c) name) in
-  let b = String.map (fun c -> if Char.code c < 0x20 || c = '"' then '_' else c) base in
-  if String.length b > 120 then String.sub b (String.length b - 120) 120 else b
+(* the end of a very long name, for there it says what kind of file it is *)
+let short_name name =
+  let n = String.length name in
+  if n <= 120 then name else Paw.Http.utf_8 (String.sub name (n - 120) 120)
 
 exception Not_open
 exception Already_applied
@@ -58,7 +57,7 @@ let[@workflow] apply (f : form) : Listing.t * Application.t =
     (match check f.cv with Some why -> Fennec.invalid ~field:"cv" why | None -> ());
     let uid = f.uid and lid = l.id in
     if Application.find_one Application.([%q listing = lid && applicant = uid]) <> None then raise Already_applied;
-    let filename = clean_name f.cv.filename and content_type = media_type f.cv.content_type in
+    let filename = short_name f.cv.filename and content_type = media_type f.cv.content_type in
     let file = Fennec.Pulse.Files.put ~bucket:"cvs" ~content_type ~filename f.cv.data in
     let a =
       Application.create
@@ -95,6 +94,6 @@ let%test "the allowlist: wrong extension, mismatched type, or lying bytes are re
 let%test "the size cap is a sentence, not a crash" =
   check (cv "big.pdf" ("%PDF-" ^ String.make max_cv 'x')) = Some "Your CV is over 2 MB — please send a smaller file."
 
-let%test "stored names are base names with no header-breaking characters" =
-  clean_name "C:\\Users\\rumi\\cv\"; x.pdf" = "cv_; x.pdf" && clean_name "../../etc/passwd" = "passwd"
-  && clean_name "a\r\nb.txt" = "a__b.txt"
+let%test "of a very long name the end is kept, in whole letters" =
+  let short = short_name (String.concat "" (List.init 100 (fun _ -> "\195\188")) ^ "x.pdf") in
+  String.ends_with ~suffix:"x.pdf" short && String.is_valid_utf_8 short && String.length short < 125 && short_name "cv; mine.pdf" = "cv; mine.pdf"
