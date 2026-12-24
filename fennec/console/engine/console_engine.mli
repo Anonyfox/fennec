@@ -16,11 +16,11 @@
 val start : Fennec.console_start
 
 (** [eval src] evaluates one (or several [;;]-separated) toplevel phrase(s) against the live process and
-    returns the rendered output (the result line [- : t = v], type errors, raised exceptions) together
-    with whether it was an error. The phrase's own [print_*] side effects are {e not} captured here —
-    they flow to the process stdout (which the driver renders) so concurrent server logs are never
-    swallowed. Exposed for testing. *)
-val eval : string -> string * bool
+    returns the rendered output (the result line [- : t = v], type errors, raised exceptions), laid out
+    for [columns] (default 80), together with whether it was an error. What the phrase prints is {e not}
+    in it: it is in the process's own output, all of it when [eval] returns, and the driver shows it as
+    it comes. SIGINT ends the phrase. Exposed for testing. *)
+val eval : ?columns:int -> string -> string * bool
 
 (** [complete prefix] returns completion candidates for the identifier [prefix] (dotted paths resolve
     against the toplevel environment). Best-effort: any compiler-API hiccup yields [[]]. *)

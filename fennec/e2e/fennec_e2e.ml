@@ -59,7 +59,10 @@ let temporary sb =
   if not (Sys.file_exists dir) then Sys.mkdir dir 0o755;
   [ ("TMPDIR", dir) ]
 
-let dev ?(args = []) ?(env = []) ?input sb = S.spawn sb ?input ~env:(database sb @ env @ temporary sb) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
+let dev ?(args = []) ?(env = []) ?input sb =
+  let own = List.filter (fun (name, _) -> not (List.mem_assoc name env)) (database sb @ temporary sb) in
+  S.spawn sb ?input ~env:(env @ own) ~cwd:(app_dir ()) (fennec () :: "dev" :: args)
+
 (* not the port: the gateway holds it before the first build is done *)
 let ready ?(timeout = 180.) p = S.wait_output p ~timeout "· watching "
 

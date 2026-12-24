@@ -39,6 +39,9 @@ val dune_build_dir : root:string -> string option
     [<root>/_build/default] or [<root>/_build/fastdev.noindex/default]. *)
 val context_dir : root:string -> string
 
+(** The folder of the project whose code this file was built from, ["."] for the project itself. *)
+val source_folder : root:string -> string -> string
+
 (** The workspace that [dir] is in, as dune finds it: the outermost folder above it with a [dune-project] or a
     [dune-workspace]. Its [_build] is the one that is built into, also for a project inside of another. *)
 val workspace_root : string -> string option

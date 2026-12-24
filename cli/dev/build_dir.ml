@@ -67,6 +67,16 @@ let%test "workspace_root: the outermost project, as for dune" =
   List.iter Unix.rmdir [ inner; app ];
   found = Some app
 
+let source_folder ~root built =
+  let built = if String.starts_with ~prefix:(root ^ "/") built then String.sub built (String.length root + 1) (String.length built - String.length root - 1) else built in
+  match String.split_on_char '/' built with
+  | "_build" :: _context :: (_ :: _ as below) -> Filename.dirname (String.concat "/" below)
+  | _ -> Filename.dirname built
+
+let%test "a built file is from the source folder of the same name" =
+  source_folder ~root:"/w" "/w/_build/default/apps/blog/server.bc" = "apps/blog"
+  && source_folder ~root:"/w" "_build/default/server.bc" = "." && source_folder ~root:"/w" "bin/server.bc" = "bin"
+
 (* EVERY dune command the dev loop runs carries this flag. A build dir is bound to ONE profile: a dune
    invocation under another profile (even a read-only `dune describe` — it preprocesses to answer)
    re-runs every ppx in the workspace for that profile and flips the dir. `fennec dev` booted a

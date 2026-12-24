@@ -13,116 +13,27 @@ module P = Console_protocol
 
 (* ── the toplevel: initialise once, against this exe's linked modules ─────────────────────────────── *)
 
-(* a directory holding compiled interface (.cmi) files the typechecker needs. The runtime symbols are
-   already linked (-linkall); the toplevel only needs the .cmi's on its search path to TYPE a phrase. *)
-let split_colon s = String.split_on_char ':' s |> List.filter (fun d -> d <> "")
-
-(* The interfaces THIS exe was linked against: the bytecode executable's CRCS section — every imported
-   compilation unit with the digest of the interface it was compiled against. The authority on what a
-   phrase may name: a .cmi typechecks a phrase only if it is the one the linked code was built from. *)
-let linked_interfaces () : (string, Digest.t option) Hashtbl.t =
-  let tbl = Hashtbl.create 1024 in
-  (match open_in_bin Sys.executable_name with
-   | exception _ -> ()
-   | ic ->
-     Fun.protect ~finally:(fun () -> close_in_noerr ic) @@ fun () ->
-     match
-       let toc = Bytesections.read_toc ic in
-       (Bytesections.read_section_struct toc ic Bytesections.Name.CRCS : Misc.crcs)
-     with
-     | crcs -> List.iter (fun (unit, crc) -> Hashtbl.replace tbl unit crc) crcs
-     | exception _ -> ());
-  tbl
-
-(* a .cmi's compilation unit: the file's basename, capitalised (dune's [lib__Mod.cmi] → [Lib__Mod]) *)
-let unit_of_cmi file = String.capitalize_ascii (Filename.chop_suffix (Filename.basename file) ".cmi")
-
-(* Keep a directory only if it is one this exe was BUILT from: at least one of its interfaces is linked
-   with a matching digest, and none is linked with a different one. A workspace holds many apps, and two
-   apps' units can share a name (a [Pack] collection here, a [Pack] workflow there) — putting the other
-   app's .cmi on the path would type a phrase against code that is not the code that runs, which is not
-   an error message but undefined behaviour. A directory none of whose units is linked can only produce
-   unresolvable names, so it goes too. Only interfaces whose unit name is linked are ever read. *)
-let built_from linked dir =
-  match Sys.readdir dir with
-  | exception _ -> false
-  | entries ->
-    let verdict = ref `None in
-    Array.iter
-      (fun name ->
-        if !verdict <> `Foreign && Filename.check_suffix name ".cmi" then
-          match Hashtbl.find_opt linked (unit_of_cmi name) with
-          | None -> ()
-          | Some None -> if !verdict = `None then verdict := `Ours
-          | Some (Some crc) -> (
-            match (Cmi_format.read_cmi (Filename.concat dir name)).Cmi_format.cmi_crcs with
-            | (_, Some own) :: _ when Digest.equal own crc -> if !verdict = `None then verdict := `Ours
-            | _ -> verdict := `Foreign
-            | exception _ -> verdict := `Foreign))
-      entries;
-    !verdict = `Ours
-
-(* the dune context a built file is in: [_build/default], or [default] below a build dir of the CLI's own
-   ([_build/fastdev.noindex/default]). Never all of [_build]: other profiles hold other builds of the same units. *)
-let context_of file =
-  let rec split below dir =
-    if dir = "/" || dir = "." || dir = "" then None
-    else if Filename.basename dir = "_build" then
-      match below with
-      | own :: "default" :: _ when own <> "default" -> Some (Filename.concat (Filename.concat dir own) "default")
-      | context :: _ -> Some (Filename.concat dir context)
-      | [] -> None
-    else split (Filename.basename dir :: below) (Filename.dirname dir)
-  in
-  split [] (Filename.dirname file)
-
-let%test "a program's own build, not its neighbours" =
-  context_of "/w/_build/default/app/console.bc" = Some "/w/_build/default"
-  && context_of "/w/_build/fastdev.noindex/default/app/console.bc" = Some "/w/_build/fastdev.noindex/default"
-  && context_of "/usr/bin/console" = None
-
-(* every [*.objs/byte] (dune's per-library interface dir) in the running exe's context, kept only where
-   {!built_from} says this exe was linked from it *)
-let build_objs_dirs () =
-  match context_of (try Sys.executable_name with _ -> "") with
-  | None -> []
-  | Some build ->
-    let acc = ref [] in
-    let rec walk dir =
-      match Sys.readdir dir with
-      | exception _ -> ()
-      | entries ->
-        if Filename.check_suffix dir ".objs/byte" then acc := dir :: !acc;
-        Array.iter
-          (fun name ->
-            let p = Filename.concat dir name in
-            if (try Sys.is_directory p with _ -> false) && name <> "_build" then walk p)
-          entries
-    in
-    walk build;
-    let linked = linked_interfaces () in
-    if Hashtbl.length linked = 0 then !acc (* no CRCS to judge by (not a bytecode exe?) — keep the walk *)
-    else List.filter (built_from linked) !acc
-
-(* [FENNEC_CONSOLE_CMIDIRS] overrides the search path outright (a colon list); otherwise the dirs this
-   exe was built from *)
-let load_path_dirs () =
-  match Sys.getenv_opt "FENNEC_CONSOLE_CMIDIRS" with
-  | Some s when String.trim s <> "" -> split_colon s
-  | _ -> build_objs_dirs ()
+(* Where the compiled interfaces (.cmi) of what this program is linked from lie. The code is all here
+   already (-linkall); they are what a phrase is typed against. Whoever starts the console has asked dune. *)
+let interfaces () =
+  String.split_on_char ':' (Option.value (Sys.getenv_opt Paw.Dev_proto.env_console_interfaces) ~default:"") |> List.filter (( <> ) "")
 
 let initialised = ref false
+
+(* a phrase that never lets anything else run hears of nothing but a signal; outside of one, it would hit the scheduler *)
+let evaluating = ref false
+let break_on_sigint () = Sys.set_signal Sys.sigint (Sys.Signal_handle (fun _ -> if !evaluating then raise Sys.Break))
 
 let init_toplevel () =
   if not !initialised then begin
     initialised := true;
     Sys.interactive := true;
-    Sys.catch_break true;       (* let a runaway pure-CPU phrase raise [Break] on a delivered SIGINT *)
+    break_on_sigint ();
     Topeval.init ();            (* register THIS exe's linked globals (needs the server's -linkall) *)
     Compmisc.init_path ();
     Toploop.initialize_toplevel_env ();
     Toploop.set_paths ();
-    List.iter (fun d -> try Topdirs.dir_directory d with _ -> ()) (load_path_dirs ())
+    List.iter (fun d -> try Topdirs.dir_directory d with _ -> ()) (interfaces ())
   end
 
 (* ── the app's own DX at the prompt ─────────────────────────────────────────────────────────────────
@@ -144,19 +55,22 @@ let expand : Parsetree.toplevel_phrase -> Parsetree.toplevel_phrase = function
 
 (* ── evaluate one phrase, capturing its result/type/errors ───────────────────────────────────────── *)
 
-(* The toplevel writes the result line ([- : t = v]) and type errors to the formatter we pass; the
-   phrase's own [print_*] side effects go to the process stdout (drained + rendered by the driver), so we
-   do NOT redirect file descriptors — that would also swallow concurrent HTTP logs under [dev --console].
-   Returns the rendered output and whether it was an error. *)
-let eval (src : string) : string * bool =
+(* The toplevel writes the result line ([- : t = v]) and type errors to the formatter we pass. What the
+   phrase itself prints ([print_*], and the toplevel's own [#show] and [#help]) goes to the process's
+   output like all that the app says; the driver reads it there while the phrase still runs. It is all
+   there before the result is. Returns the rendered output and whether it was an error. *)
+let eval ?(columns = 80) (src : string) : string * bool =
   let buf = Buffer.create 256 in
   let fmt = Format.formatter_of_buffer buf in
+  List.iter (fun formatter -> Format.pp_set_margin formatter columns) [ fmt; Format.std_formatter ];
   let is_error = ref false in
   let src = String.trim src in
   let src = if src = "" then ";;" else if Filename.check_suffix src ";;" then src else src ^ ";;" in
   let lexbuf = Lexing.from_string src in
   Location.init lexbuf "//console";
-  (try
+  evaluating := true;
+  Fun.protect ~finally:(fun () -> evaluating := false) (fun () ->
+   try
      let rec run () =
        match !Toploop.parse_toplevel_phrase lexbuf with
        | exception End_of_file -> ()
@@ -171,7 +85,8 @@ let eval (src : string) : string * bool =
    | e ->
      is_error := true;
      (try Location.report_exception fmt e with _ -> Format.fprintf fmt "%s@." (Printexc.to_string e)));
-  Format.pp_print_flush fmt ();
+  List.iter (fun formatter -> Format.pp_print_flush formatter ()) [ fmt; Format.std_formatter; Format.err_formatter ];
+  flush_all ();
   (String.trim (Buffer.contents buf), !is_error)
 
 (* ── completion: enumerate the toplevel typing environment ───────────────────────────────────────── *)
@@ -207,9 +122,9 @@ let complete (prefix : string) : string list =
 
 (* ── the boot preamble: a ready-to-use environment ───────────────────────────────────────────────── *)
 
-(* The modules opened so a phrase reads bare [Conn]/[Endpoint]/[Pulse]/… like app code. Returned to the
-   driver in the banner so the human sees what is in scope. *)
-let opened_modules = [ "Fennec"; "Paw" ]
+(* The modules opened so a phrase reads bare [Conn]/[Endpoint]/[Pulse]/… like app code: those that could be. The
+   driver greets with them. *)
+let opened = ref []
 
 (* Custom toplevel printers for framework types whose default rendering is just [<abstr>]. Each type's
    [pp] lives next to it (annotated [@@ocaml.toplevel_printer], so it also serves `dune utop`); here we
@@ -219,7 +134,7 @@ let opened_modules = [ "Fennec"; "Paw" ]
 let printers = [ "Paw.Conn.pp"; "Bson.pp" ]
 
 let run_preamble () =
-  List.iter (fun m -> ignore (eval ("open " ^ m))) opened_modules;
+  opened := List.filter (fun m -> not (snd (eval ("open " ^ m)))) [ "Fennec"; "Paw" ];
   List.iter (fun p -> ignore (eval ("#install_printer " ^ p))) printers
 
 (* ── the protocol server: one connection = one REPL session ──────────────────────────────────────── *)
@@ -227,11 +142,14 @@ let run_preamble () =
 let backend_label () =
   match Sys.getenv_opt "MONGO_URL" with Some u when String.trim u <> "" -> u | _ -> ":memory:"
 
-let banner () : P.banner =
-  { app = (try Filename.basename (Sys.getcwd ()) with _ -> "app");
-    backend = backend_label ();
-    version = "0.0.1";
-    opened = opened_modules }
+let banner () : P.banner = { pid = Unix.getpid (); backend = backend_label (); opened = !opened }
+
+(* One phrase at a time, whichever session it is from: they share one toplevel, with one environment. *)
+let toplevel = Eio.Semaphore.make 1
+
+let one_at_a_time f =
+  Eio.Semaphore.acquire toplevel;
+  Fun.protect ~finally:(fun () -> Eio.Semaphore.release toplevel) f
 
 (* serialise writes (the eval fiber and the reader fiber both reply) so frames never interleave *)
 let handle_connection ~sw flow =
@@ -240,28 +158,29 @@ let handle_connection ~sw flow =
     Eio.Mutex.use_rw ~protect:true write_mutex (fun () -> Eio.Flow.copy_string (P.frame_reply r) flow)
   in
   (* one eval may be in flight; remember how to cancel it for a [Cancel] frame *)
-  let current : (int * (unit -> unit)) option ref = ref None in
+  let current : (int * (unit -> unit)) option ref = ref None and columns = ref 80 in
   let reader = P.Reader.for_requests () in
   let chunk = Cstruct.create 4096 in
   (* read → feed → drain complete frames; dispatch each. The reader fiber NEVER blocks on an eval (evals
      are forked), so a [Cancel] arriving mid-eval is read and acted on immediately. *)
   let dispatch (req : P.request) =
     match req with
-    | P.Hello _ -> write (P.Banner (banner ()))
+    | P.Hello { cols } -> columns := cols; write (P.Banner (banner ()))
     | P.Complete { id; prefix } -> write (P.Completions { id; items = complete prefix })
     | P.Cancel { id } -> (match !current with Some (cid, cancel) when cid = id -> cancel () | _ -> ())
     | P.Eval { id; phrase } ->
-      Eio.Fiber.fork ~sw (fun () ->
-          (try
-             Eio.Switch.run (fun esw ->
-                 current := Some (id, fun () -> Eio.Switch.fail esw Exit);
-                 let text, is_error = eval phrase in
-                 if text <> "" then write (P.Output { id; text; is_error }))
-           with
-           | Eio.Cancel.Cancelled _ | Exit ->
-             write (P.Output { id; text = "^C interrupted"; is_error = true }));
-          current := None;
-          write (P.Done { id }))
+      (* a phrase ends with the session it belongs to *)
+      Eio.Fiber.fork_daemon ~sw (fun () ->
+          let text, is_error =
+            try
+              Eio.Switch.run (fun esw ->
+                  current := Some (id, fun () -> Eio.Switch.fail esw Exit);
+                  Fun.protect ~finally:(fun () -> current := None) (fun () -> one_at_a_time (fun () -> eval ~columns:!columns phrase)))
+            with Eio.Cancel.Cancelled _ | Exit -> ("Interrupted.", true)
+          in
+          if text <> "" then write (P.Output { id; text; is_error });
+          write (P.Done { id });
+          `Stop_daemon)
   in
   let rec pump () =
     match P.Reader.next reader with
@@ -318,3 +237,17 @@ let%test "eval of a type error reports it as an error, not a crash" =
   init_toplevel ();
   let _text, is_error = eval "1 + true" in
   is_error
+
+let%test "a result is as wide as the terminal" =
+  init_toplevel ();
+  let lines columns = List.length (String.split_on_char '\n' (fst (eval ~columns "List.init 40 Fun.id"))) in
+  lines 200 = 1 && lines 40 > 3
+
+let%test "a phrase that never ends is ended by a signal, which hurts nobody else [budget 1000ms: it waits for the timer]" =
+  init_toplevel ();
+  let us = Unix.getpid () in
+  Unix.kill us Sys.sigint;
+  let from_outside = Thread.create (fun () -> Thread.delay 0.05; Unix.kill us Sys.sigint) () in
+  let ended = eval "while true do () done" in
+  Thread.join from_outside;
+  ended = ("Interrupted.", true)

@@ -64,6 +64,10 @@ val env_console : string
     only). With none, the engine stays idle (no console). Set by [fennec dev] / [fennec console]. *)
 val env_console_sock : string
 
+(** [FENNEC_CONSOLE_INTERFACES] — the folders, parted by colons, with the compiled interfaces of what the console is linked
+    from: what a phrase may name. Set by whoever starts it, who asks dune. *)
+val env_console_interfaces : string
+
 (** [FENNEC_PORT] — the base port: dev allocates its block from here, prod listens on it. *)
 val env_port : string
 
