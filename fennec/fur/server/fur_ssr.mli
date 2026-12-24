@@ -14,13 +14,10 @@
 
     - [?styles] is inlined into the document's [<style>].
     - [?head_extra] is appended to the rendered head.
-    - [?source] is an in-process fetcher, consulted before the co-located {!Fur.Data.local}
-      registry. *)
+    - [?source] gives the values of {!Fur.Data.string} and {!Fur.Data.model} by their address.
+
+    The browser may ask for one value of a page, the {!Fur.Data.local} of a component: then that is the answer, as JSON
+    or as text, or a 404 if no component of this page has it. *)
 val handler :
   ?styles:string -> ?head_extra:string -> ?source:(string -> string option) -> mounts:Fur.mount list ->
-  string -> (unit -> [> `Html of int * string ]) option
-
-(** One throwaway render of each mount's home page, done at boot. It runs every component's setup
-    once, so the {!Fur.Data.local} resources register and their refetch route answers from the first
-    request. *)
-val warm_data : unit -> unit
+  string -> (unit -> [> `Html of int * string | `Json of int * string | `Text of int * string ]) option

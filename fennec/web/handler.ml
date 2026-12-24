@@ -44,6 +44,18 @@ let scope (conn : Conn.t) (f : unit -> 'a) : 'a =
   Fur.Router.activate router;
   f ()
 
+(* [respond conn html] — a page that has been rendered, or the one value of it that the browser asks for: the data of a
+   component in it ({!Fur.Data.local}). A page with a status of its own is no page that has them: it says no, or what is
+   wrong in a form. *)
+let respond ?status (conn : Conn.t) html : Conn.t =
+  match (status, Fur.Data.asked ("?" ^ Conn.query_string conn)) with
+  | None, (_, Some key) -> (
+    let headers = [ ("cache-control", "no-store") ] in
+    match Conn.with_current conn (fun () -> Fur.Data.answer key) with
+    | `Json (status, json) -> Conn.json ~status ~headers conn json
+    | `Text (status, text) -> Conn.text ~status ~headers conn text)
+  | _ -> Conn.html ?status conn html
+
 let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
   let body = Fur.to_html view in
   let body = match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body in
@@ -55,7 +67,7 @@ let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lea
     | _ -> status
   in
   let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; lang = Option.value (Fur.Head.resolved_lang ()) ~default:""; data = ""; body; styles; client_js = ""; bundle = ""; islands = Fur.Island.used () } in
-  Conn.html ?status conn (Fur.document (template ctx))
+  respond ?status conn (Fur.document (template ctx))
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
    own template, with a 404 *)
@@ -139,6 +151,19 @@ let%test "a view that found no record answers 404 — only inside its own scope,
   let e = status_of (html (conn ()) (Fur.text "outside any scope")) in
   let f = status_of (html (Conn.set_status 201 (conn ())) (Fur.text "made")) in
   a = 404 && b = 200 && d = 410 && e = 200 && f = 201
+
+let%test "the browser asks the page of a handler for the data of a component in it" =
+  let ask ?status query_string =
+    let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ~query_string ()) in
+    let request () = match Conn.current () with Some c -> Conn.query_string c | None -> "none" in
+    let view () = Fur.text (Fur.Data.value (Fur.Data.local "request" ~fallback:"…" (Fur.Data.Server_only.fn request))) in
+    let { H.status; headers; body } = Option.get (Conn.resp (scope c (fun () -> html ?status c (view ())))) in
+    (status, contains body "<html", List.assoc_opt "cache-control" headers, body)
+  in
+  let is_page expected (status, page, _, _) = page && status = expected in
+  ask "fennec-data=request" = (200, false, Some "no-store", "fennec-data=request")
+  && (match ask "fennec-data=whose" with 404, false, Some "no-store", _ -> true | _ -> false)
+  && is_page 200 (ask "q=1") && is_page 404 (ask ~status:404 "fennec-data=request")
 
 let%test "method_field emits the override input; csrf_field is empty without the paw" =
   contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}

@@ -51,8 +51,9 @@ the pre-pass).
 - **Reconciliation** (in `fennec.fur`, the core): keyed diffs move only displaced nodes (LIS
   minimal-move); component re-renders patch in place and track root-shape swaps.
 - **Head / Data / Router**: data-driven reactive `<head>` (deepest-wins merge), SSR-seeded typed
-  resources (`Data.model` over a Sift codec, `Data.local` co-located fetchers — the server fn is
-  stripped from the bundle, a leak is a compile error), and a base-aware isomorphic router.
+  resources (`Data.model` over a Sift codec; `Data.local` with its fetcher in the component, which the
+  browser's bundle never has and which is asked by the page's own address, behind the page's guards),
+  and a base-aware isomorphic router.
 
 A `Data` resource is `Loading` until its JSON arrives, then `Ready`; readers serve the `fallback`
 until then. A failed fetch keeps the fallback (degrade, never crash) — surfacing fetch errors is a

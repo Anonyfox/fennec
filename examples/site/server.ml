@@ -15,13 +15,9 @@
 module Conn = Paw.Conn (* the conn verbs: before_send, body_param, redirect, send_chunked *)
 module Accounts = Fennec.Accounts
 
-(* The app's data. [/api/greeting] is GONE from here — it is now CO-LOCATED in the component
-   (web/components/greeting.mlx, via [Data.local]): the value, the SSR seed source AND the refetch
-   route all live in that one file, auto-registered by the framework. No api_source arm, no Paw.get here.
-
-   The remaining keys are the OTHER demo shapes: [browser-only] (client-only data, no SSR seed) and the
-   typed [site-info] (still wired the classic way to show the additive [Data.model] path coexisting with
-   the new co-located [Data.local]/[Data.model_local] one). *)
+(* The app's data that has an address of its own: [browser-only] (the server's page does not show it) and the typed
+   [site-info] ([Data.model]). What only one component needs stands in that component ([Data.local], see
+   web/components/greeting.mlx) and has nothing here. *)
 let browser_only = "fetched live in the browser 🌐"
 
 (* a TYPED isomorphic payload: ONE value, encoded with Site_info.codec for BOTH the SSR seed (api_source
@@ -152,8 +148,6 @@ let main =
   |> Paw.use realtime_ddp
   |> Paw.pipe common
   |> Paw.get "/api/health" (fun c -> c |> Paw.json {|{"ok":true,"app":"main"}|})
-  (* NOTE: no [/api/greeting] route here — it is auto-mounted by the framework from the co-located
-     [Data.local] declaration in greeting.mlx (the SSR seed + refetch route both come from that one file). *)
   |> Paw.get "/api/browser-only" (fun c -> c |> Paw.text browser_only)
   (* the typed resource's refetch endpoint: the SAME bytes the SSR seed carries — Site_info.codec encodes
      once, both surfaces serve it, the client's Data.model decodes it back to the typed Site_info.t *)

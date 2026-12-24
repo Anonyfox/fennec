@@ -24,6 +24,11 @@ val default_template : Fur.Doc.ctx -> Fur.vnode
     hand-written handler that renders a view reading the URL does the same. *)
 val scope : Conn.t -> (unit -> 'a) -> 'a
 
+(** [respond conn html] answers with a page that has been rendered. If the browser asks for one value of it, the
+    {!Fur.Data.local} of a component in it, it answers with that instead, or with a 404 when there is none; not with a
+    [~status], for then the page says no, or what is wrong in a form. {!html} and the [serve] of a handler do this. *)
+val respond : ?status:int -> Conn.t -> string -> Conn.t
+
 (** Render a component tree to a full HTML response, STATIC (no JS/hydration). [~head] appends to the
     resolved Head metadata; [~styles] inlines scoped CSS; [~template] overrides the document shell.
     Inside {!scope}, a view that called [Fur.not_found ()] (its record isn't there) answers 404, like a

@@ -1,13 +1,10 @@
-(* CO-LOCATED ISOMORPHIC DATA — the component declares its OWN server fetcher, inline. [Data.local]
-   takes a [Server_only.fn] thunk: on the SERVER the framework registers it as BOTH the SSR seed source
-   (run between render passes → embedded as a fast-render seed) AND the auto-mounted HTTP refetch route
-   (/api/greeting, derived from the name) — so server.ml needs no api_source arm and no Paw.get. The
-   client reads the seed on boot (no loading flash); [refetch] then hits that same auto-mounted route.
+(* The component says itself how the server comes by its data ([Data.local]), and nothing of it stands in server.ml. The
+   server runs the fetcher while it renders the page, so the text is there on the first paint, without a flash of
+   "loading". [refetch] asks the page that is open for it once more: whoever may see the page may have its data, and
+   nobody else.
 
-   The fetcher is server-only TWICE over: [Server_only.fn] has no Sift (it can never be seeded — only the
-   STRING it returns is), and the fur ppx STRIPS its body from the jsoo bundle (the -data-client client
-   mirror), so [compute_greeting] never reaches the browser. The value lives HERE, in the component —
-   not in server.ml behind a magic key. *)
+   The fetcher stays on the server: only the text that it gives crosses, and the browser's copy of this file is made
+   without [compute_greeting]. *)
 [%%style {scss|
 .greeting { margin: 1rem 0; padding: .6rem .9rem; border: 1px solid #eee; border-radius: 6px }
 .msg { margin: 0; display: inline }
@@ -27,24 +24,9 @@ let view =
     <button className="grefetch" id="refetch" onClick=(Data.refetch g)>refetch</button>
   </div>
 
-let%test_unit "greeting: co-located Data.local — fallback first, then the SSR seed shows the server value with no loading flash" =
-  let check = Hunt_unit.check in
-  (* with no SSR source set: fallback + loading + a refetch button render *)
-  Fur.Data.clear_seed ();
-  let g = Fur.to_html (make () ()) in
-  check "fallback shown" (Hunt_unit.contains g "…");
-  check "refetch button" (Hunt_unit.contains g {|id="refetch"|});
-  (* declaring the component REGISTERED its inline server fetcher under the derived path; replay what the
-     SSR driver does between render passes — fetch the producer, seed it, re-render — and the value
-     appears with the "(ready)" frame, not "(loading)" *)
-  (match Fur.Data.local_source "/api/greeting" with
-   | Some src ->
-     check "producer is text (not json)" (not (Fur.Data.src_is_json src));
-     Fur.Data.clear_seed ();
-     Fur.Data.put_seed "/api/greeting" (Fur.Data.src_produce src);
-     let seeded = Fur.to_html (make () ()) in
-     let hs h = Hunt_unit.contains seeded h in
-     check "SSR seed shows the server value, no loading flash"
-       (hs "Hello from the server" && hs "(ready)" && not (hs "(loading)"));
-     Fur.Data.clear_seed ()
-   | None -> check "producer registered under /api/greeting" false)
+let%test_unit "the greeting: the fallback at first, then what the server has fetched, with no flash of loading" =
+  Fur.Data.with_context @@ fun () ->
+  let shows what words = let html = Fur.to_html (make () ()) in Hunt_unit.check what (List.for_all (Hunt_unit.contains html) words) in
+  shows "at first" [ "…"; "(loading)"; {|id="refetch"|} ];
+  ignore (Option.map Fur.Data.fetch (snd (Fur.Data.asked "/?fennec-data=greeting")));
+  shows "once it is there" [ "Hello from the server"; "(ready)" ]

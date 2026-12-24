@@ -81,11 +81,12 @@ let app ?(at = "/") (render : string -> page option) (t : t) : t =
   let target c = match Conn.query_string c with "" -> Conn.path c | q -> Conn.path c ^ "?" ^ q in
   (* the render runs with [c] as the ambient {!Conn.current}: a page's server-only fetcher reads the
      session / cookies / signed-in user from it *)
+  let headers = [ ("cache-control", "no-store") ] in
   let answer page c =
     match Conn.with_current c page with
     | `Html (status, html) -> Conn.html ~status c html
-    | `Json (status, json) -> Conn.json ~status c json
-    | `Text (status, text) -> Conn.text ~status c text
+    | `Json (status, json) -> Conn.json ~status ~headers c json
+    | `Text (status, text) -> Conn.text ~status ~headers c text
   in
   use
     (fun c ->

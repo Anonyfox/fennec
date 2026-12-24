@@ -25,5 +25,5 @@
  (modules test_in_a_browser)
  (modes js)
  (enabled_if %{bin-available:node})
- (libraries fennec.fur fennec.fur.platform_browser fennec.pulse.live.client
+ (libraries fennec.fur fennec.fur.client fennec.fur.platform_browser fennec.pulse.live.client
   fennec.pulse.live.client.browser fennec.pulse.sift js_of_ocaml))

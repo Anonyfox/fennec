@@ -73,7 +73,8 @@ val describe : ?doc:string -> string -> (route_info list -> Pipeline.t) -> t -> 
     its conn as {!Conn.current}, so its [view] can read the session / user like a page does. *)
 val form : string -> Pipeline.t -> t -> t
 
-(** What a page is once it is rendered: its status and its text. *)
+(** What a page is once it is rendered: its status and its text. [`Json] and [`Text] are one value of it that the browser asks for by
+    itself, and nobody keeps that ([Cache-Control: no-store]). *)
 type page = unit -> [ `Html of int * string | `Json of int * string | `Text of int * string ]
 
 (** Mount an SSR app: [render target] — the request path, plus [?query] (still encoded) when the request

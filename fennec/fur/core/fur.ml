@@ -727,96 +727,72 @@ module Data = struct
     resource ~key ~client_only ~fallback
       ~decode:(fun json -> match Sift.decode_json codec json with Ok v -> v | Error _ -> fallback) ()
 
-  (* ── CO-LOCATED resources: the SERVER fetcher declared INLINE in the component ─────────────────
-     A {!local} / {!model_local} resource carries its own server data-source: a {!Server_only.fn}
-     thunk that produces the value. Declaring one at component module-init (server side) REGISTERS that
-     fetcher in a process table keyed by the resource's path — the single source of truth the framework
-     drains to fuse BOTH halves of the old three-place split: the SSR seed source (consulted between
-     render passes) AND the HTTP refetch route (mounted on every endpoint). The app author wires
-     nothing — exactly as [Pulse.publish] fuses the live publication + the SSR seed in one call.
-
-     The fetcher is leak-proof by CONSTRUCTION + by STRIPPING:
-     - {!Server_only.fn} has no {!Sift}, so its thunk can never be seeded (only the produced string is);
-     - on the client (jsoo) the fur ppx STRIPS the thunk body (the same posture as a handler's [load]),
-       so no server logic — and no secret inside it — ever reaches the bundle. There [local]/[model_local]
-       degrade to a plain seeded + refetchable {!string}/{!model} reading the path. *)
+  (* ---- the data of a component, whose fetcher stands beside it ----
+     The server runs the fetcher between two passes of a render, and what it gives goes into the page. To have it anew the browser asks
+     the page that is open, by the page's own address, and says in the query which value it wants. So whoever guards the page guards its
+     data, and the fetcher knows the visitor and the props of that page. The fetchers belong to the render: nobody else gets at them, and
+     they are gone with it. *)
   module Server_only = struct
-    (* a server-only fetcher: a thunk with NO Sift, so it cannot cross into a seed/payload. The ppx
-       replaces the body with [client_inert] in the client build, so the real body never links into jsoo. *)
+    (* there is no Sift of it, so it cannot get into a page; and the ppx leaves it out of the browser's copy *)
     type 'a t = Fetch of (unit -> 'a)
 
     let fn (f : unit -> 'a) : 'a t = Fetch f
     let run (Fetch f : 'a t) : 'a = f ()
   end
 
-  (* one registered co-located source: how to produce its bytes + whether they are JSON (so the
-     auto-mounted route picks the content-type — application/json for {!model_local}, text/plain for the
-     string {!local}). [produce] runs the inline {!Server_only.fn} fetcher; the SSR seed source and the
-     refetch route both call it. *)
-  type local_src = { produce : unit -> string; json : bool }
+  type fetcher = { is_json : bool; run : unit -> string }
 
-  (* the process registry: path -> source. Server-only in effect (the producer closes over the
-     {!Server_only.fn} thunk); on the client every [local]/[model_local] lowers to a stripped
-     [string]/[model], so nothing is registered there. A [Hashtbl] keyed by path is idempotent under a
-     re-declared key (last registration wins — module init runs once per process anyway). *)
-  let _local_sources : (string, local_src) Hashtbl.t = Hashtbl.create 16
+  let fetchers : (string, fetcher) Hashtbl.t Per_render.key = Per_render.key ()
 
-  (* derive the served path from a bare name: ["greeting"] -> ["/api/greeting"]. An explicit [~path]
-     (already absolute) is used verbatim, so a resource can sit anywhere. A name already starting with
-     ["/"] is taken as the path too (so [local "/api/x"] keeps working like the old stringly key). *)
-  let local_path ?path name =
-    Paw_path.plain
-      (match path with
-       | Some p -> p
-       | None -> if String.length name > 0 && name.[0] = '/' then name else "/api/" ^ name)
+  (* As with every resource the key is the address: here of the page that is open, with this in its query. *)
+  let parameter = "fennec-data="
+  let local_key name = "?" ^ parameter ^ Fur_url.encode name
 
-  (* register a co-located source under [path] (server side). Idempotent per path. *)
-  let register_local ~path ~json (produce : unit -> string) =
-    match Sys.backend_type with
-    | Other _ ->
+  let asked target =
+    match String.split_on_char '?' target with
+    | [] | [ _ ] -> (target, None)
+    | path :: query -> (
+      match List.partition (String.starts_with ~prefix:parameter) (String.split_on_char '&' (String.concat "?" query)) with
+      | [], _ -> (target, None)
+      | first :: _, others ->
+        let from = String.length parameter in
+        ( (if others = [] then path else path ^ "?" ^ String.concat "&" others),
+          Some (local_key (Fur_url.decode (String.sub first from (String.length first - from)))) ))
+
+  let fetch key =
+    let given { is_json; run } =
+      if not (Hashtbl.mem (seed_table ()) key) then put_seed key (run ());
+      let text = Hashtbl.find (seed_table ()) key in
+      if is_json then `Json text else `Text text
+    in
+    Option.bind (Per_render.get fetchers) (fun all -> Option.map given (Hashtbl.find_opt all key))
+
+  let answer key =
+    match fetch key with
+    | Some (`Json json) -> `Json (200, json)
+    | Some (`Text text) -> `Text (200, text)
+    | None -> `Text (404, "fennec: no component that the server renders on this page has a Data.local of this name")
+
+  let declare name fetcher =
+    match (Sys.backend_type, Platform.slot_get render_scope_slot) with
+    | Other _, _ ->
         (* the ppx leaves the fetcher out of web/'s copy for the browser; here it did not, and everybody can read it *)
         failwith
-          ("fennec: the server's fetcher of " ^ path ^ " is in the browser's bundle, with everything it uses. Write it in a \
+          ("fennec: the server's fetcher of " ^ name ^ " is in the browser's bundle, with everything it uses. Write it in a \
             component of web/, whose copy for the browser is made without it")
-    | _ -> Hashtbl.replace _local_sources path { produce; json }
+    | _, None -> () (* outside of a render there is no page that could have it *)
+    | _, Some _ -> Hashtbl.replace (Per_render.get_or fetchers (fun () -> Hashtbl.create 8)) (local_key name) fetcher
 
-  (* the framework drains these at boot ({!Fennec.serve} / the SSR driver): each entry is one
-     auto-mounted refetch route AND one SSR seed source, both keyed by the path. *)
-  let local_sources () = Hashtbl.fold (fun path src acc -> (path, src) :: acc) _local_sources []
+  let local_client name ~(fallback : string) : string t = string (local_key name) ~fallback ()
+  let model_local_client codec name ~(fallback : 'a) : 'a t = model codec (local_key name) ~fallback ()
 
-  (* look up a source by path (the SSR driver's in-process source consults this first). *)
-  let local_source path = Hashtbl.find_opt _local_sources path
+  let local name ~fallback (fetcher : string Server_only.t) =
+    declare name { is_json = false; run = (fun () -> Server_only.run fetcher) };
+    local_client name ~fallback
 
-  (* accessors over an opaque {!local_src} (the registry value), for the framework's route mounter *)
-  let src_produce (s : local_src) = s.produce ()
-  let src_is_json (s : local_src) = s.json
-
-  (* [local name ?path ~fallback fetch] — a STRING resource whose SERVER fetcher [fetch] is declared
-     INLINE. The path is [~path] or ["/api/" ^ name]; the resource reads the SSR seed + refetches that
-     path, exactly like {!string}. Registering [fetch] is what wires the seed source + the refetch route,
-     so server.ml needs no [api_source] arm and no [Paw.get]. On the client the ppx strips [fetch]. *)
-  let local name ?path ~(fallback : string) (fetch : string Server_only.t) : string t =
-    let path = local_path ?path name in
-    register_local ~path ~json:false (fun () -> Server_only.run fetch);
-    string path ~fallback ()
-
-  (* [model_local codec name ?path ~fallback fetch] — the TYPED twin of {!local}: the inline server
-     [fetch] yields an ['a], encoded to the seed with [Sift.encode_json codec] and decoded back on read
-     with [Sift.decode_json codec] — typed end to end, no stringly key, no manual decode. The same codec
-     drives the registered SSR seed AND the mounted route, so wire shape = model shape on both surfaces. *)
-  let model_local codec name ?path ~(fallback : 'a) (fetch : 'a Server_only.t) : 'a t =
-    let path = local_path ?path name in
-    register_local ~path ~json:true (fun () -> Sift.encode_json codec (Server_only.run fetch));
-    model codec path ~fallback ()
-
-  (* the CLIENT lowering of {!local}/{!model_local}: the fur ppx (-data-client) rewrites a co-located
-     call to these — they take NO fetcher (the server fetcher is stripped) and NO registration (the
-     registry is server-only), so on the client a co-located resource compiles to EXACTLY the bare
-     seeded + refetchable {!string}/{!model} over the derived path — byte-for-byte the un-co-located form,
-     i.e. ZERO client growth. The trailing [unit] (the ppx appends [()]) lets the optional [?path] erase.
-     Never written by userland; only the ppx emits them. *)
-  let local_client name ?path ~(fallback : string) () : string t = string (local_path ?path name) ~fallback ()
-  let model_local_client codec name ?path ~(fallback : 'a) () : 'a t = model codec (local_path ?path name) ~fallback ()
+  let model_local codec name ~fallback (fetcher : 'a Server_only.t) =
+    declare name { is_json = true; run = (fun () -> Sift.encode_json codec (Server_only.run fetcher)) };
+    model_local_client codec name ~fallback
 
   (* reactive readers (each subscribes via get) *)
   let value r = match get r.st with Ready v -> v | _ -> r.fallback  (* fallback until ready *)
@@ -1860,51 +1836,33 @@ let%test_unit "Data.model falls back on a malformed / invalid payload (never cra
   let r = Data.model model_demo_codec "/api/demo" ~fallback:model_demo_fallback () in
   Hunt_unit.check "invalid payload -> fallback" (Data.value r = model_demo_fallback)
 
-(* Data.local / Data.model_local: the CO-LOCATED fetcher. Declaring one registers a producer keyed by
-   the derived path; the framework drains the registry to fuse the SSR seed + the refetch route. *)
-let%test_unit "Data.local_path derives /api/<name>, honors ~path, passes a /-prefixed name through" =
-  Hunt_unit.check "bare name -> /api/<name>" (Data.local_path "greeting" = "/api/greeting");
-  Hunt_unit.check "~path verbatim" (Data.local_path ~path:"/x/y" "greeting" = "/x/y");
-  Hunt_unit.check "/-prefixed name is the path" (Data.local_path "/api/raw" = "/api/raw")
-
-let%test_unit "Data.local registers a producer that runs the inline fetcher (server side)" =
-  let calls = ref 0 in
-  let r = Data.local "greet_test" ~fallback:"…" (Data.Server_only.fn (fun () -> incr calls; "hi from server")) in
-  (* the resource is keyed by the derived path and refetchable like a plain string resource *)
-  Hunt_unit.check "value starts at fallback (no seed/source yet)" (Data.value r = "…");
-  (* registration happened under the derived path, and the producer runs the fetcher lazily *)
-  (match Data.local_source "/api/greet_test" with
-   | Some src ->
-     Hunt_unit.check "producer runs the fetcher" (Data.src_produce src = "hi from server");
-     Hunt_unit.check "fetcher actually invoked" (!calls = 1);
-     Hunt_unit.check "string source is served as text (not json)" (not (Data.src_is_json src))
-   | None -> Hunt_unit.check "producer registered" false)
-
-let%test_unit "Data.model_local encodes the typed value through the codec for the seed/route" =
-  let r =
-    Data.model_local model_demo_codec "demo_local" ~fallback:model_demo_fallback
-      (Data.Server_only.fn (fun () -> { who = "Ada"; count = 7 }))
+let%test_unit "what a component has come by belongs to its render, and nobody else gets at it" =
+  let render who =
+    let text = Data.local "who" ~fallback:"…" (Data.Server_only.fn (fun () -> who)) in
+    let card = Data.model_local model_demo_codec "a card" ~fallback:model_demo_fallback (Data.Server_only.fn (fun () -> { who; count = 7 })) in
+    (text, card)
   in
-  Hunt_unit.check "typed value falls back until seeded" (Data.value r = model_demo_fallback);
-  match Data.local_source "/api/demo_local" with
-  | Some src ->
-    (* the producer emits EXACTLY what Sift.encode_json would — the same bytes the route + seed carry *)
-    let expected = Sift.encode_json model_demo_codec { who = "Ada"; count = 7 } in
-    Hunt_unit.check "producer encodes via the codec" (Data.src_produce src = expected);
-    Hunt_unit.check "typed source is served as json" (Data.src_is_json src);
-    (* and the typed resource decodes that very payload back through the seed *)
-    Data.clear_seed ();
-    Data.put_seed "/api/demo_local" (Data.src_produce src);
-    let r2 = Data.model_local model_demo_codec "demo_local" ~fallback:model_demo_fallback (Data.Server_only.fn (fun () -> model_demo_fallback)) in
-    let v = Data.value r2 in
-    Hunt_unit.check "seed decodes back to the typed value" (v.who = "Ada" && v.count = 7);
-    Data.clear_seed ()
-  | None -> Hunt_unit.check "typed producer registered" false
+  let key name = Option.get (snd (Data.asked ("/?fennec-data=" ^ Url.encode name))) in
+  Data.with_context (fun () ->
+      let text, card = render "Ada" in
+      Hunt_unit.check "the fallback at first" (Data.value text = "…" && Data.value card = model_demo_fallback);
+      Data.with_context (fun () ->
+          ignore (render "Bob");
+          Hunt_unit.check "each has their own" (Data.fetch (key "who") = Some (`Text "Bob")));
+      Hunt_unit.check "also afterwards" (Data.fetch (key "who") = Some (`Text "Ada"));
+      Hunt_unit.check "one that nobody has" (Data.fetch (key "whose") = None);
+      Hunt_unit.check "a model is JSON" (match Data.fetch (key "a card") with Some (`Json _) -> true | _ -> false);
+      let text, card = render "Eve" in
+      Hunt_unit.check "it is fetched once for a page" (Data.value text = "Ada" && Data.value card = { who = "Ada"; count = 7 }));
+  ignore (render "Mallory");
+  Hunt_unit.check "nothing is left, and nothing is kept outside of a render" (Data.fetch (key "who") = None)
 
-let%test_unit "Data.local_sources lists registered co-located sources for the framework to drain" =
-  ignore (Data.local "drain_test" ~fallback:"f" (Data.Server_only.fn (fun () -> "v")));
-  let found = List.exists (fun (p, src) -> p = "/api/drain_test" && Data.src_produce src = "v") (Data.local_sources ()) in
-  Hunt_unit.check "registered source appears in local_sources" found
+let%test "a page that is asked for one of its values: which one, and the address it has without that" =
+  Data.asked "/foxes?page=2&fennec-data=a%20card&sort=age" = ("/foxes?page=2&sort=age", Some (Data.local_key "a card"))
+  && Data.asked "/foxes?fennec-data=who" = ("/foxes", Some (Data.local_key "who"))
+  && Data.asked "/?fennec-data=%7E%77ho&fennec-data=whose" = ("/", Some (Data.local_key "~who"))
+  && Data.asked "/foxes?q=what?&x=fennec-data=who" = ("/foxes?q=what?&x=fennec-data=who", None)
+  && Data.asked "/foxes" = ("/foxes", None)
 
 let%test_unit "to_script assigns global" =
   Data.clear_seed (); Data.put_seed "u" "ok";
@@ -1939,9 +1897,6 @@ let%test_unit "absolutize prefixes" =
 let%test_unit "absolutize root->base" =
   Hunt_unit.check_eq "absolutize root->base"
     ~expected:"/shop" ~got:(Router.absolutize "/shop" "/")
-
-let%test "a resource is served at the one form of its path" =
-  Data.local_path "greeting" = "/api/greeting" && Data.local_path "/api//greeting/" = "/api/greeting" && Data.local_path ~path:"/a fox" "x" = "/a%20fox"
 
 let%test "relativize: a base ends where a name does" =
   Router.relativize "/admin" "/administrator" = "/administrator"
