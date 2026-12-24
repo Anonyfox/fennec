@@ -606,7 +606,7 @@ let%test "parses conventional dune test names" =
   test_names_from_dune "(test\n (name widget_test)\n (libraries fennec.fur))\n"
   = [ "widget_test" ]
 
-let%test "discovers conventional unit test targets under watched roots" =
+let%test "discovers conventional unit test targets under watched roots [budget 1000ms: a tree of files on disk]" =
   let root = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-dev-tests-" ^ string_of_int (Unix.getpid ())) in
   let app = Filename.concat root "examples/site/widget_test" in
   let rec mkdir_p dir =

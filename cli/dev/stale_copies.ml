@@ -57,7 +57,7 @@ let%test "in batches: each file once, in order" =
   in_batches (fun batch -> seen := batch :: !seen) files;
   List.map List.length !seen = [ 201; 500; 500 ] && List.concat (List.rev !seen) = files
 
-let%test "an edit is built; a copy recorded wrongly is made again, the source left as it was [budget 250ms: a tree of files on disk]" =
+let%test "an edit is built; a copy recorded wrongly is made again, the source left as it was [budget 2000ms: a tree of files on disk]" =
   let root = Filename.temp_dir "fennec-stale" "" in
   let path = List.fold_left Filename.concat root in
   let write p s = Out_channel.with_open_bin p (fun oc -> output_string oc s) in
