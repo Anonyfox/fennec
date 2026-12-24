@@ -25,7 +25,9 @@ That is the whole method. The fur ppx reads the signature and does the rest:
   build simply doesn't include — so whatever it touches (workflows, secrets, C-backed libraries) can
   never reach the bundle. This isn't a per-line annotation you can forget; it's the whole function, and
   with it whatever else stands in the file and only the server uses: a key, a helper, a module. The
-  browser gets the call and what the call needs (a codec, what an optimistic guess uses).
+  browser gets the call and what the call needs (a codec, what an optimistic guess uses). (Dune's plain
+  `dev` profile, as in `dune build` and `fennec dev --debug`, adds a source map to a bundle, and that has
+  the text of all your sources; `fennec dev` and a release make none.)
 - **No `inv` parameter.** The caller is ambient — `Pulse.user_id ()` (Meteor's `this.userId`) inside the
   body or a `let%authorize` guard, `Pulse.signed_in ()` where there must be one (an anonymous caller is
   refused "Sign in first"), `Pulse.forbidden ()` to deny, `Pulse.not_found ()` for what isn't there (or
