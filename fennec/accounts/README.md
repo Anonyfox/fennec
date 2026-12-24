@@ -515,7 +515,9 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
 
 - **Password hashing.** PBKDF2-HMAC-SHA256, **600 000 iterations** by default (the OWASP-2023
   floor), random per-user salt, stored as `pbkdf2-sha256$<iters>$<salt>$<derived>`. Verification is
-  **constant-time** (`constant_eq` accumulates a difference over the full length).
+  **constant-time** (`constant_eq` accumulates a difference over the full length). A hash with another
+  number of iterations is replaced when its account signs in, so you can raise it at any time. The same
+  brings hashes along from elsewhere: a hasher whose `verify` knows them, too (see `Accounts.Password.hasher`).
 
 - **Sessions.** The browser session is a **signed cookie** carrying only non-secret identity
   metadata (HMAC-SHA256 over the encoded session). Normal request authentication is stateless and
@@ -534,7 +536,8 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
 - **Enumeration resistance.** A password login that fails says the same, and does the same work,
   whether the password is wrong, there is no such account, or it has no password because its owner
   comes through Google, say (`password.ambiguous_error_messages`, on by default; the hooks and the
-  audit log still see the real reason). `issue_password_reset` / `send_reset_password_email` return
+  audit log still see the real reason). Only an account that has not signed in since you raised the
+  iterations answers faster than the others. `issue_password_reset` / `send_reset_password_email` return
   success even for addresses with no account, so the UX cannot be used as an account oracle. Nor can
   the time that it takes: the mail is left to the outbox, and nobody has an answer before 50 ms.
   *Deliberate trade-off:* signup is **not** non-enumerating — `create_user` / the `createUser` method

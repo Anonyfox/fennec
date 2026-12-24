@@ -160,14 +160,16 @@ val token_to_string : token -> string
 
 (** A password hasher. This is the same shape as {!Password.hasher}. Production code should pass
     Argon2id/scrypt/bcrypt here; tests can pass a deterministic hasher. Accounts core never falls
-    back to an insecure hash silently. *)
+    back to an insecure hash silently. A hash that the hasher would make in another way today is replaced
+    when its account signs in. *)
 type password_hasher = Password.hasher
 
 (** A built-in PBKDF2-HMAC-SHA256 password hasher.
 
     Argon2id remains the preferred adapter when an application wants that dependency, but this gives
     Accounts a secure, dependency-light password strategy out of the box. [iterations] defaults to
-    [600_000] (the OWASP-2023 floor). Hashes are encoded as [pbkdf2-sha256$iterations$salt$derived]. *)
+    [600_000] (the OWASP-2023 floor). Hashes are encoded as [pbkdf2-sha256$iterations$salt$derived].
+    Raise it at any time: each account gets a new hash when it signs in. *)
 val password_hasher : ?iterations:int -> unit -> password_hasher
 
 (** Errors returned by Accounts operations. They are intentionally stable and small so HTTP handlers,
@@ -201,7 +203,8 @@ type user_store = {
   create_user : user -> password_hash:string option -> (user, error) result;
   update_user : user -> (user, error) result;
   password_hash : user_id -> (string option, error) result;
-  set_password_hash : user_id -> string -> (unit, error) result;
+  renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
+      (** Another hash of the same password. If the account does not have the hash that it [was] any more, nothing happens. *)
   set_password_hash_and_bump : user_id -> string -> (int, error) result;
   bump_auth_epoch : user_id -> (int, error) result;
 }

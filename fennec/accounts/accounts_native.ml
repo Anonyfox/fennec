@@ -113,9 +113,10 @@ let memory_user_store () =
               Ok updated))
   in
   let password_hash id = locked (fun () -> Ok (Hashtbl.find_opt passwords id)) in
-  let set_password_hash id hash =
+  let renew_password_hash id ~was hash =
     locked (fun () ->
-        if Hashtbl.mem users id then (Hashtbl.replace passwords id hash; Ok ()) else Error User_not_found)
+        if Hashtbl.find_opt passwords id = Some was then Hashtbl.replace passwords id hash;
+        Ok ())
   in
   let set_password_hash_and_bump id hash =
     locked (fun () ->
@@ -136,7 +137,7 @@ let memory_user_store () =
           Hashtbl.replace users id { u with auth_epoch = epoch; updated_at = now () };
           Ok epoch)
   in
-  { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; set_password_hash; set_password_hash_and_bump; bump_auth_epoch }
+  { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; renew_password_hash; set_password_hash_and_bump; bump_auth_epoch }
 
 (* In-process login-token store for the memory backend: a [sid]-keyed table of
    ([session_info] * hashed-token). Mirrors {!memory_user_store}; cannot fail. *)
@@ -227,7 +228,7 @@ module Store = struct
         create_user = (fun _ ~password_hash:_ -> error);
         update_user = (fun _ -> error);
         password_hash = (fun _ -> error);
-        set_password_hash = (fun _ _ -> error);
+        renew_password_hash = (fun _ ~was:_ _ -> error);
         set_password_hash_and_bump = (fun _ _ -> error);
         bump_auth_epoch = (fun _ -> error);
       }
@@ -652,6 +653,7 @@ let test_hasher =
     {
     hash = (fun ~password -> "test$" ^ password);
     verify = (fun ~password ~hash -> hash = "test$" ^ password);
+    is_current = (fun ~hash:_ -> true);
     }
 
 let test_accounts () = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher ()

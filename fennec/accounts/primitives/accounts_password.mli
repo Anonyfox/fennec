@@ -16,17 +16,28 @@
 (** A password hasher.
 
     Production applications can provide an Argon2id/scrypt/bcrypt hasher with this shape. Fennec's
-    built-in hasher is dependency-light PBKDF2-HMAC-SHA256. *)
+    built-in hasher is dependency-light PBKDF2-HMAC-SHA256.
+
+    A sign-in that succeeds replaces a hash that is not [is_current] by a new one of the same password. So hashes that
+    come from elsewhere need somebody who can verify them, and nothing else:
+    {[
+      let ours = Accounts_password.password_hasher () in
+      let verify ~password ~hash =
+        if String.starts_with ~prefix:"$2" hash then My_bcrypt.verify password hash else ours.verify ~password ~hash
+      in
+      { ours with verify }
+    ]} *)
 type hasher = {
   hash : password:string -> string;
   verify : password:string -> hash:string -> bool;
+  is_current : hash:string -> bool;  (** as [hash] makes them now: in the same way, and with as much work *)
 }
 
 (** Built-in PBKDF2-HMAC-SHA256 hasher.
 
     [iterations] defaults to [600_000] (the OWASP-2023 floor for PBKDF2-HMAC-SHA256). The count is
-    encoded in each hash ([pbkdf2-sha256$iterations$salt$derived]), so raising it leaves old hashes
-    verifiable and lets you re-hash on next login. *)
+    encoded in each hash ([pbkdf2-sha256$iterations$salt$derived]), so you can raise it at any time: an
+    old hash can still be verified, and the next sign-in of its account makes it anew. *)
 val password_hasher : ?iterations:int -> unit -> hasher
 
 (** What [iterations] is when nothing says otherwise. Process-global; [Fennec_testing.run] lowers it, so a test that signs up ten

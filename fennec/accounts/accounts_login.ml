@@ -83,6 +83,14 @@ let compare_with_nobodys t (hasher : password_hasher) ~password =
   | Some hash -> ignore (hasher.verify ~password ~hash)
   | None -> Atomic.set t.nobodys_password (Some (hasher.hash ~password:"the password of nobody"))
 
+(* The password is at hand now: a hash that took less work than one of today, or comes from elsewhere, is made anew. Whoever has
+   changed the password in the meantime is not to lose the new one, so the hash is only replaced if it still is the one that fitted. *)
+let renew_hash t (hasher : password_hasher) (u : user) ~password ~was =
+  if not (hasher.is_current ~hash:was) then
+    match t.store.users.renew_password_hash u.id ~was (hasher.hash ~password) with
+    | Ok () -> ()
+    | Error e -> Printf.eprintf "[accounts] the old hash of a password stays until the next sign-in: %s\n%!" (string_of_error e)
+
 let login_with_password_completion t selector ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
@@ -98,9 +106,11 @@ let login_with_password_completion t selector ~password =
     | Error _ as e -> e
     | Ok None -> compare_with_nobodys t hasher ~password; refuse "user_not_found" User_not_found
     | Ok (Some (u, None)) -> compare_with_nobodys t hasher ~password; refuse ~user:u "no_password" Password_not_configured
-    | Ok (Some (u, Some hash)) ->
-      if hasher.verify ~password ~hash then complete_login_unless_mfa t ~strategy:"password" u
-      else refuse ~user:u "invalid_password" Invalid_password)
+    | Ok (Some (u, Some hash)) when hasher.verify ~password ~hash ->
+      let answer = complete_login_unless_mfa t ~strategy:"password" u in
+      if Result.is_ok answer then renew_hash t hasher u ~password ~was:hash;
+      answer
+    | Ok (Some (u, Some _)) -> refuse ~user:u "invalid_password" Invalid_password)
 
 let require_complete_login = function
   | Ok (Complete_login (user, token)) -> Ok (user, token)

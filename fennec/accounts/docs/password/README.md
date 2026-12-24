@@ -21,6 +21,7 @@ the full `Accounts` service.
 type hasher = {
   hash : password:string -> string;
   verify : password:string -> hash:string -> bool;
+  is_current : hash:string -> bool;
 }
 ```
 
@@ -31,8 +32,11 @@ comparison. Hashes are encoded as:
 pbkdf2-sha256$iterations$salt$derived
 ```
 
-The default iteration count is `210_000`. Applications that want Argon2id/scrypt/bcrypt can pass a
+The default iteration count is `600_000`. Applications that want Argon2id/scrypt/bcrypt can pass a
 custom value with the same `hasher` shape to `Fennec.Accounts.make`.
+
+A sign-in that succeeds replaces a hash that is not `is_current`: one with another iteration count, or
+one from elsewhere that your own `verify` understands.
 
 The top-level `Fennec.Accounts.password_hasher` remains as a compatibility alias for
 `Fennec.Accounts.Password.password_hasher`.

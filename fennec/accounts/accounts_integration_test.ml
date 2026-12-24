@@ -65,7 +65,6 @@ let%test "create_user passes the initial password hash to the store atomically" 
   let backing = memory_store () in
   let backing_users = backing.users in
   let password_hash_seen = ref None in
-  let set_password_called = ref false in
   let users =
     {
       backing_users with
@@ -73,10 +72,6 @@ let%test "create_user passes the initial password hash to the store atomically" 
         (fun user ~password_hash ->
           password_hash_seen := password_hash;
           backing_users.create_user user ~password_hash);
-      set_password_hash =
-        (fun _ _ ->
-          set_password_called := true;
-          Error (Store_error "set_password_hash must not be used during create_user"));
     }
   in
   let store =
@@ -87,7 +82,7 @@ let%test "create_user passes the initial password hash to the store atomically" 
   in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
-  | Ok _ -> !password_hash_seen = Some "test$pw" && not !set_password_called
+  | Ok _ -> !password_hash_seen = Some "test$pw"
   | Error _ -> false
 
 let%test "a refused create_user never stretches the password (the idempotent re-seed costs nothing)" =
@@ -224,15 +219,10 @@ let%test "set_password changes the login secret and bumps the auth epoch" =
 let%test "set_password uses the store's atomic hash-and-bump operation" =
   let backing = memory_store () in
   let backing_users = backing.users in
-  let set_password_hash_called = ref false in
   let atomic_called = ref false in
   let users =
     {
       backing_users with
-      set_password_hash =
-        (fun _ _ ->
-          set_password_hash_called := true;
-          Error (Store_error "set_password_hash must not be used during set_password"));
       set_password_hash_and_bump =
         (fun id hash ->
           atomic_called := true;
@@ -248,7 +238,7 @@ let%test "set_password uses the store's atomic hash-and-bump operation" =
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   match create_user a ~username:"ada" ~password:"old" () with
   | Error _ -> false
-  | Ok u -> set_password a u.id ~password:"new" = Ok () && !atomic_called && not !set_password_hash_called
+  | Ok u -> set_password a u.id ~password:"new" = Ok () && !atomic_called
 
 let%test "change_password requires the old password and bumps the auth epoch" =
   let store = memory_store () in
@@ -1304,7 +1294,7 @@ let%test "helper audit events never include raw invite tokens or MFA backup code
 
 let%test "signing up then in hashes the password once, and the session is the new user's" =
   let hashes = ref 0 in
-  let hasher = Password.{ hash = (fun ~password -> incr hashes; "h$" ^ password); verify = (fun ~password:_ ~hash:_ -> true) } in
+  let hasher = { test_hasher with hash = (fun ~password -> incr hashes; test_hasher.hash ~password) } in
   let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:hasher () in
   match create_user a ~email:"new@example.com" ~password:"correct horse battery" () with
   | Error _ -> false
@@ -1316,7 +1306,8 @@ let%test "signing up then in hashes the password once, and the session is the ne
 let%test "a login that fails says and costs the same, whether there is such an account, or one without a password, or none" =
   let work = ref 0 in
   let hasher =
-    Password.{ hash = (fun ~password -> incr work; "h$" ^ password); verify = (fun ~password ~hash -> incr work; hash = "h$" ^ password) }
+    let hash ~password = incr work; test_hasher.hash ~password and verify ~password ~hash = incr work; test_hasher.verify ~password ~hash in
+    { test_hasher with hash; verify }
   in
   let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:hasher () in
   let made = List.map Result.is_ok [ create_user a ~email:"ada@example.com" ~password:"pw" (); create_user a ~email:"grace@example.com" () ] in
@@ -1332,6 +1323,28 @@ let%test "a login that fails says and costs the same, whether there is such an a
   && List.for_all (fun name -> tried name = (Error Invalid_password, 1)) names
   (* who runs the server can tell them apart *)
   && List.rev !reasons = List.map (function "nobody" -> "user_not_found" | "ada" -> "invalid_password" | _ -> "no_password") names
+
+let%test_unit "a sign-in makes an old hash anew, and leaves a password alone that was changed meanwhile" =
+  let on (store_name, store) =
+    let check what ok = Hunt_unit.check (store_name ^ ": " ^ what) ok in
+    let hasher iterations = password_hasher ~iterations () in
+    let accounts password_hasher = make ~secret:"accounts-test-secret" ~store ~password_hasher () in
+    let signs_in a password = Result.is_ok (login_with_password a (By_username "ada") ~password) in
+    let u = Result.get_ok (create_user (accounts (hasher 2)) ~username:"ada" ~password:"pw" ()) in
+    let hash () = Option.get (Result.get_ok (store.users.password_hash u.id)) in
+    let rounds () = List.nth (String.split_on_char '$' (hash ())) 1 in
+    let a = accounts (hasher 3) in
+    check "a sign-in that fails changes nothing" ((not (signs_in a "wrong")) && rounds () = "2");
+    check "one that succeeds makes the hash anew" (signs_in a "pw" && rounds () = "3");
+    let made = hash () in
+    check "the next one goes by it and leaves it" (signs_in a "pw" && hash () = made);
+    check "nobody is signed out by it" (Result.map (Option.map (fun (u : user) -> u.auth_epoch)) (store.users.find_user_by_id u.id) = Ok (Some 0));
+    let later = hasher 4 in
+    let changed_meanwhile ~password = ignore (set_password a u.id ~password:"new"); later.hash ~password in
+    check "the old password is still right when the sign-in begins" (signs_in (accounts { later with hash = changed_meanwhile }) "pw");
+    check "the new one is the only one afterwards" (signs_in a "new" && not (signs_in a "pw"))
+  in
+  List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
 
 let%test "on_login_failure fires (allowed=false, tagged reason) on unknown account + wrong password, not on success" =
   let seen = ref [] in

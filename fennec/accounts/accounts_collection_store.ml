@@ -133,12 +133,11 @@ module Codec = Accounts_codec
       | None -> Ok None
       | Some doc -> Ok (doc_get_string doc "passwordHash")
     in
-    let set_password_hash id hash =
+    (* one step in the database, which another server may be writing to *)
+    let renew_password_hash id ~was hash =
+      let filter = Bson.doc [ ("_id", Bson.str id); ("passwordHash", Bson.str was) ] in
       with_lock mutex (fun () ->
-          Result.bind
-            (map_store_error
-               (c.users.update_one ~filter:(id_selector id) ~update:(set_doc [ ("passwordHash", Bson.str hash) ])))
-            (fun n -> if n = 0 then Error User_not_found else Ok ()))
+          Result.map ignore (map_store_error (c.users.update_one ~filter ~update:(set_doc [ ("passwordHash", Bson.str hash) ]))))
     in
     let set_password_hash_and_bump id hash =
       with_lock mutex (fun () ->
@@ -176,7 +175,7 @@ module Codec = Accounts_codec
                       ~update:(set_doc [ ("authEpoch", Bson.int epoch); ("updatedAt", Bson.float (now ())) ])))
                 (fun n -> if n = 0 then Error User_not_found else Ok epoch)))
     in
-    { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; set_password_hash; set_password_hash_and_bump; bump_auth_epoch }
+    { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; renew_password_hash; set_password_hash_and_bump; bump_auth_epoch }
 
   let identity_store mutex c =
     let decode_link_opt = function
