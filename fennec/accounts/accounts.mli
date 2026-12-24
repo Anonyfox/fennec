@@ -207,7 +207,7 @@ type user_store = {
   password_hash : user_id -> (string option, error) result;
   renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
       (** Another hash of the same password. If the account does not have the hash that it [was] any more, nothing happens. *)
-  set_password_hash_and_bump : user_id -> ?was:string option -> string -> (int, error) result;
+  set_password_hash_and_bump : user_id -> ?was:string option -> string option -> (int, error) result;
       (** The hash of a new password, and everybody is signed out with it. Who has decided this by the password that the account has, or by
           its having none, says so with [was]: if that is not so any more, nothing happens, and it is an [Error Invalid_password]. *)
   bump_auth_epoch : user_id -> (int, error) result;
@@ -1308,11 +1308,15 @@ val verify_email : t -> Challenge.token -> (user, error) result
 
     The link is good for the password that the account has now, and as long as the account has this
     address. Once another password is set, by whatever way, or the address is taken off, what still
-    lies in a mailbox sets none. *)
+    lies in a mailbox sets none. An address that is not verified, on an account that has another one
+    which is, opens nothing: it may be a slip, and somebody else's. *)
 val issue_password_reset : t -> ?ttl:float -> string -> (password_reset option, error) result
 
 (** Consume a password-reset challenge, set the new password, bump the revocation epoch, and return
-    a fresh signed session token for the changed user. *)
+    a fresh signed session token for the changed user.
+
+    The link was mailed, so whoever has it proves the address. If the account had no verified one, it is
+    theirs from now on, as with {!login_with_identity}. *)
 val reset_password : t -> Challenge.token -> password:string -> (user * token, error) result
 
 (** Issue an initial-password enrollment challenge for a passwordless user. Existing password users
@@ -1320,7 +1324,8 @@ val reset_password : t -> Challenge.token -> password:string -> (user * token, e
 val issue_enrollment : t -> ?ttl:float -> user_id -> (enrollment, error) result
 
 (** Consume an enrollment challenge, set the first password, and return a fresh signed session. If the
-    account has got a password meanwhile, or lost the address that the link was sent to, it is refused. *)
+    account has got a password meanwhile, or lost the address that the link was sent to, it is refused.
+    The address counts as verified afterwards, as with {!reset_password}. *)
 val enroll_account : t -> Challenge.token -> password:string -> (user * token, error) result
 
 (** MFA-aware variants used by route helpers and websocket methods.
@@ -1577,6 +1582,13 @@ val login_with_strategy_completion : t -> string -> credentials:Bson.t -> (login
     - verified email auto-link, only when [link_verified_email=true] and the identity email is
       verified.
     - JIT signup, only when [allow_signup=true].
+
+    Anybody can type any address into a form. So an account that has the address, but has never had a
+    verified one, goes to whoever comes with it here, and what has opened it before opens it no more: its
+    password, providers, passkeys and sessions; the audit log says [account_handed_over]. An account with
+    a second factor is not given away: that is asked for, and nothing is linked. And where the address is
+    beside another one that is verified, it was only typed in: it is taken off there, and whoever comes
+    with it signs up.
 
     The provider-specific protocol work stays in the provider modules; this function owns the common
     user/session/linking outcome. By default it uses the identity facet inside the Accounts store;

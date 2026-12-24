@@ -124,7 +124,7 @@ let memory_user_store () =
         | Some _ when Option.fold was ~none:false ~some:(( <> ) (Hashtbl.find_opt passwords id)) -> Error Invalid_password
         | Some u ->
           let epoch = u.auth_epoch + 1 in
-          Hashtbl.replace passwords id hash;
+          (match hash with Some hash -> Hashtbl.replace passwords id hash | None -> Hashtbl.remove passwords id);
           Hashtbl.replace users id { u with auth_epoch = epoch; updated_at = now () };
           Ok epoch)
   in

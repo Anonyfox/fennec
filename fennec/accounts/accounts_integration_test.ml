@@ -1062,6 +1062,113 @@ let%test "login_with_identity does not auto-link unverified email" =
     let facts = external_identity key ~email:"ada@example.com" in
     login_with_identity a ~identity_store ~link_verified_email:true ~strategy:"oidc" facts = Error User_not_found
 
+let from_ provider ?email subject =
+  let key = identity_ok (Identity.oauth ~provider ~subject) in
+  external_identity key ?email ~email_verified:(email <> None) ~service:(provider, Bson.doc [ ("id", Bson.str subject) ])
+
+let comes_by_ provider a address = login_with_identity a ~allow_signup:true ~link_verified_email:true ~strategy:provider (from_ provider ~email:address address)
+let addresses_ (u : user) = List.map (fun e -> (e.address, e.verified)) u.emails
+
+let%test_unit "whoever waits in an account that has the address of somebody else has nothing of it when they come [budget 250ms: eight accounts, each with a passkey]" =
+  let ok = function Ok x -> x | Error e -> failwith (string_of_error e) in
+  let ada = "ada@example.com" in
+  let by_a_provider a = (ok (comes_by_ "google" a ada)).user in
+  let by_a_mailed_code a =
+    let email = email_service a () in
+    let sent = Result.get_ok (Email.issue_otp email (Email.binding (Result.get_ok (Email.normalize ada)))) in
+    (ok (login_with_email_otp a email ~token:sent.token ~code:sent.code ())).user
+  in
+  let by_a_link_for_the_password a = fst (ok (reset_password a (Option.get (ok (issue_password_reset a ada))).token ~password:"adas")) in
+  let by_a_link_for_the_first_password a =
+    (* the account has none, for its owner was never there; somebody else was *)
+    let eve = Option.get (ok (a.store.users.find_user_by_email ada)) in
+    ignore (ok (a.store.users.set_password_hash_and_bump eve.id None));
+    fst (ok (enroll_account a (ok (issue_enrollment a eve.id)).token ~password:"adas"))
+  in
+  let waits_until (way, comes) (store_name, (store : store)) =
+    let check what so = Hunt_unit.check (String.concat ", " [ store_name; way; what ]) so in
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let eve = ok (create_user a ~username:"eve" ~email:ada ~password:"eves" ()) in
+    let github = from_ "github" "eve" and directory = identity_ok (Identity.scim ~org_id:"corp" ~external_id:"ada") in
+    ignore (ok (link_identity a eve.id github));
+    ignore (store.identities.Identity.attach ~created_at:1. ~user_id:eve.id directory);
+    ignore (ok (register_passkey_credential a (test_passkey_credential eve.id)));
+    ignore (ok (add_email a eve.id "eve@example.com"));
+    ignore (ok (enroll_totp a eve.id));
+    let for_the_password = (Option.get (ok (issue_password_reset a "eve@example.com"))).token in
+    let for_the_address = (ok (issue_email_verification a eve.id "eve@example.com")).token in
+    let _, session = ok (login_with_password a (By_username "eve") ~password:"eves") in
+    let u = comes a in
+    check "it is theirs" (u.id = eve.id && addresses_ u = [ (ada, true) ] && not (List.mem_assoc "github" u.services));
+    let opens_nothing what attempt = check (what ^ " opens nothing") (Result.is_error attempt) in
+    opens_nothing "the session" (verify_token a session);
+    opens_nothing "the password" (login_with_password a (By_username "eve") ~password:"eves");
+    opens_nothing "the provider" (login_with_identity a ~strategy:"github" github);
+    opens_nothing "a link for the password" (reset_password a for_the_password ~password:"eves");
+    opens_nothing "a link for the address" (verify_email a for_the_address);
+    check "no passkey is left, nor a second factor that waits" (store.passkeys.Passkey.list ~user_id:u.id () = [] && store.mfa.Mfa.list ~user_id:u.id () = []);
+    check "what the directory has linked stays" (store.identities.Identity.find directory <> None);
+    ignore (ok (set_password a u.id ~password:"hers"));
+    ignore (ok (comes_by_ "google" a ada));
+    check "and what the owner sets up stays, too" (Result.is_ok (login_with_password a (By_email ada) ~password:"hers"))
+  in
+  List.iter
+    (fun way -> List.iter (waits_until way) [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ])
+    [ ("by a provider", by_a_provider); ("by a mailed code", by_a_mailed_code); ("by a link for the password", by_a_link_for_the_password);
+      ("by a link for the first password", by_a_link_for_the_first_password) ]
+
+let%test_unit "an account with a second factor is not given away, whoever proves its address" =
+  let a, account, _ = with_authenticators_ () in
+  let uid, factor, code, _ = account "ada" in
+  ignore (add_email a uid "ada@example.com");
+  let asked = login_with_identity_completion a ~allow_signup:true ~link_verified_email:true ~strategy:"google" (from_ "google" ~email:"ada@example.com" "ada") in
+  let link = Option.get (Result.get_ok (issue_password_reset a "ada@example.com")) in
+  Hunt_unit.check "a link for the password leads to the second factor"
+    (match reset_password_completion a link.token ~password:"new" with Ok (Step_up_required _) -> true | _ -> false);
+  let kinds = List.map (fun (l : Identity.link) -> Identity.kind l.key) (Result.get_ok (linked_identities a uid)) in
+  Hunt_unit.check "nothing is linked before that" (kinds = [ Identity.Password ] && has_active_mfa a (Result.get_ok (find_required_user a uid)));
+  let asked = match asked with Ok (Identity_step_up_required waiting) -> waiting.step_up.token | _ -> failwith "a provider leads to the second factor" in
+  let again = match login_with_password_completion a (By_username "ada") ~password:"new" with Ok (Step_up_required waiting) -> waiting.step_up.token | _ -> failwith "so does the new password" in
+  Hunt_unit.check "what the first factor has opened is over with the old password" (Result.is_error (complete_login_step_up_totp a asked ~totp_id:factor ~code:(code ())));
+  Hunt_unit.check "whoever has it is in" (Result.is_ok (complete_login_step_up_totp a again ~totp_id:factor ~code:(code ~steps:1 ())))
+
+let%test_unit "an address that was only typed in opens nothing, and goes to whoever has it" =
+  let a = test_accounts () in
+  let ada = Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()) in
+  ignore (add_email a ~verified:true ada.id "ada@example.com");
+  let slip = "ad@example.com" in
+  ignore (add_email a ada.id slip);
+  let adas () = addresses_ (fst (Result.get_ok (login_with_password a (By_username "ada") ~password:"pw"))) in
+  Hunt_unit.check "no link for the password goes there" (issue_password_reset a slip = Ok None);
+  let comes ?username ~allow_signup () =
+    login_with_identity a ~allow_signup ~link_verified_email:true ~strategy:"google" { (from_ "google" ~email:slip "ad") with username }
+  in
+  Hunt_unit.check "where nobody signs up like this, nobody gets in" (comes ~allow_signup:false () = Error User_not_found);
+  Hunt_unit.check "nor with a name that is taken" (Result.is_error (comes ~username:"ada" ~allow_signup:true ()));
+  Hunt_unit.check "and Ada still has it" (adas () = [ ("ada@example.com", true); (slip, false) ]);
+  let other = Result.get_ok (comes ~allow_signup:true ()) in
+  Hunt_unit.check "its owner has an account of their own" (other.created && other.user.id <> ada.id && addresses_ other.user = [ (slip, true) ]);
+  Hunt_unit.check "and Ada has hers" (adas () = [ ("ada@example.com", true) ])
+
+let%test_unit "a provider that has checked an address proves it, so the next one takes nothing away" =
+  let a = test_accounts () in
+  let first = Result.get_ok (comes_by_ "google" a "ada@example.com") in
+  Hunt_unit.check "when somebody signs up" (addresses_ first.user = [ ("ada@example.com", true) ]);
+  let before_this_was_so (u : user) = Ok { u with emails = List.map (fun e -> { e with verified = false }) u.emails } in
+  ignore (a.store.users.update_user first.user.id before_this_was_so);
+  Hunt_unit.check "when they come back" (addresses_ (Result.get_ok (comes_by_ "google" a "ada@example.com")).user = [ ("ada@example.com", true) ]);
+  let second = Result.get_ok (comes_by_ "github" a "ada@example.com") in
+  Hunt_unit.check "it is the same account" (second.user.id = first.user.id && not second.created);
+  Hunt_unit.check "and both open it" (List.for_all (fun by -> Result.is_ok (login_with_identity a ~strategy:by (from_ by "ada@example.com"))) [ "google"; "github" ])
+
+let%test_unit "whoever the app does not let in changes nothing" =
+  let a = test_accounts () in
+  ignore (Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()));
+  let asked = ref 0 in
+  before_external_login a (fun ~strategy:_ ~identity:_ ~user:_ -> incr asked; false);
+  Hunt_unit.check "not let in" (Result.is_error (comes_by_ "google" a "ada@example.com") && !asked = 1);
+  Hunt_unit.check "the password is still good" (Result.is_ok (login_with_password a (By_username "ada") ~password:"pw"))
+
 let%test "link_identity attaches a provider to an existing user without issuing a session" =
   let store = Store.minimongo () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
@@ -2182,7 +2289,7 @@ let%test_unit "in every store a password is only set in the place of the one tha
     let adas = hash ada in
     let sets what id was expected =
       let before = hash id in
-      let got = store.users.set_password_hash_and_bump id ~was "new" in
+      let got = store.users.set_password_hash_and_bump id ~was (Some "new") in
       Hunt_unit.check (store_name ^ ": " ^ what) (got = expected && hash id = if Result.is_ok expected then Some "new" else before)
     in
     sets "another one" ada (Some "other") (Error Invalid_password);
@@ -2190,7 +2297,8 @@ let%test_unit "in every store a password is only set in the place of the one tha
     sets "one, where there is none" bob adas (Error Invalid_password);
     sets "that one" ada adas (Ok 1);
     sets "none" bob None (Ok 1);
-    Hunt_unit.check (store_name ^ ": nobody") (store.users.set_password_hash_and_bump "nobody" ~was:None "new" = Error User_not_found)
+    Hunt_unit.check (store_name ^ ": it is taken away") (store.users.set_password_hash_and_bump bob None = Ok 2 && hash bob = None);
+    Hunt_unit.check (store_name ^ ": nobody") (store.users.set_password_hash_and_bump "nobody" ~was:None (Some "new") = Error User_not_found)
   in
   List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
 

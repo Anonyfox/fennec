@@ -108,7 +108,7 @@ track the useful Meteor vocabulary (`userId`, `setUserId`, `createUser`, `login`
   - `issue_password_reset` returns `Ok None` for unknown email addresses so handlers can keep
     non-enumerating UX.
   - `reset_password` consumes the reset token, writes the new hash, bumps `auth_epoch`, and returns
-    a fresh signed session.
+    a fresh signed session. The link proves the address it was mailed to.
   - `issue_enrollment` and `enroll_account` let an admin/SSO/passwordless-created account set its
     first password without conflating enrollment with password reset.
   - `reset_password_completion`, `verify_email_completion`, and `enroll_account_completion` are the
@@ -527,7 +527,9 @@ The resolver order is deliberately small and explicit:
 
 1. `current_user_id` links the new identity to the already logged-in user.
 2. An existing `Identity.store` link logs in that user.
-3. Verified email can link only when `link_verified_email=true`.
+3. Verified email can link only when `link_verified_email=true`. An account that has the address but no
+   verified one is handed over (`hand_over`), and where the address stands beside a verified one it is
+   taken off, see "Whose Account It Is" in `fennec/accounts/docs/identity/README.md`.
 4. New user creation happens only when `allow_signup=true`.
 
 Unverified email never auto-links. Provider-subject equality is exact identity ownership, not an

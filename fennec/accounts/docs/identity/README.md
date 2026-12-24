@@ -68,6 +68,28 @@ Exact provider-subject equality is still a normal lookup path: an OAuth/OIDC/SAM
 with the same `stable_key` belongs to the same existing identity. That is not the same as
 auto-linking a new provider account by a profile email.
 
+## Whose Account It Is
+
+Anybody can type any address into a form, so one that was never verified says nothing about whose an
+account is. An address is proved by a provider that has checked it, a mailed link or code, and a link for
+a password. If it stands on an account then, that depends on what is verified there:
+
+- **This address**: it is their account, and a new provider is linked to it.
+- **None**: the account is theirs from now on. What has opened it before goes in the same step: the
+  password, the providers, the passkeys, all sessions, and its other addresses. The profile, the roles and
+  the memberships stay, and so does what a directory (SCIM) has linked, which opens nothing. The audit log
+  says `account_handed_over`.
+- **Another one**: this one was only typed in, perhaps by a slip. It is taken off, and whoever has proved
+  it signs up, if that is allowed. No link for a password goes to such an address.
+
+An account with an active second factor is never given away for an address: whoever comes is asked for the
+factor, and nothing is linked.
+
+So somebody who signs up with the address of another person, and waits, has nothing of it when that person
+comes. An account that was made with `./server accounts create` has a verified address, for the operator
+vouches for it. What an app gives for an address, such as a seat in the team of a company, it should give
+for a verified one only.
+
 ## Link Plans
 
 `link ~user_id key ~created_at` builds a storage link. Stores can use `plan_link` before attaching:

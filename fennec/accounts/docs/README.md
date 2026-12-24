@@ -90,7 +90,8 @@ Merge/linking policy is explicit and conservative:
 - **Same verified provider subject**: same identity.
 - **Same verified email from trusted provider**: candidate link, not automatically safe for every
   provider.
-- **Same unverified email**: never auto-link.
+- **Same unverified email**: never auto-link. Whoever proves the address gets it, and does not share an
+  account with somebody who has only typed it in: [Whose Account It Is](identity/README.md#whose-account-it-is).
 - **Enterprise domain match**: may route to an org SSO connection, not by itself proof of account
   ownership.
 - **SCIM-created user later logs in via SSO**: link by configured external id / SAML NameID / OIDC

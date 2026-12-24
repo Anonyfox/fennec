@@ -151,8 +151,8 @@ decides whether email login is allowed for a domain.
   challenges when that risk matters.
 - Multiple outstanding verification emails: either allow all until expiry or revoke older active
   challenges by user/email/purpose before issuing a new one.
-- OAuth login claims an email that exists unverified locally: do not auto-link unless the provider
-  email is explicitly verified and trusted.
+- OAuth login claims an email that exists unverified locally: nothing happens unless the provider has
+  verified it. Then it goes to whoever has come: [Whose Account It Is](../identity/README.md#whose-account-it-is).
 - Enterprise domain routes email to SSO: reject or redirect email-login initiation according to the
   org/connection policy before issuing a challenge.
 - OTP brute force: enforce per-email/per-IP throttles and short TTLs.

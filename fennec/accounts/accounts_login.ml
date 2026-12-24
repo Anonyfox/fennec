@@ -73,10 +73,6 @@ let finish_login t ?factors ?renews ~strategy (u : user) =
    again to "log in" would double the signup's cost for nothing *)
 let login_new_user t (u : user) = finish_login t ~strategy:"password" u
 
-let has_active_mfa t user =
-  t.store.mfa.Mfa.list ~user_id:user.id ()
-  |> List.exists (fun (enrollment : Mfa.enrollment) -> enrollment.status = Mfa.Active)
-
 let login_step_up t ~strategy (user : user) =
   match Mfa.requirement Mfa.Multi_factor with
   | Error e -> Error (Login_rejected (Mfa.string_of_error e))
@@ -215,73 +211,80 @@ let enroll_account t token ~password =
 
 let verify_email_completion t token =
   Result.bind (verify_email t token) (complete_login_unless_mfa t ~strategy:"verifyEmail")
-let link_existing_identity t identity_store ~finish ?current_user_id ~now (facts : external_identity) =
-  let created_at = now () in
-  let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
-  let attach_and_login user =
-    Result.bind (attach_identity identity_store ?verified_at ~created_at ~user_id:user.id facts.key) (fun linked ->
-        Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun user -> finish ~created:false ?linked user))
-  in
-  match current_user_id with
-  | Some uid -> Result.bind (find_required_user t uid) attach_and_login
-  | None -> (
-    match identity_store.Identity.find facts.key with
-    | Some link -> Result.bind (find_required_user t link.user_id) (finish ~created:false)
-    | None -> Error User_not_found)
 
-let resolve_identity_login t ?identity_store ?current_user_id ?(allow_signup = false)
-    ?(link_verified_email = false) ?(now = now) ~strategy facts ~finish =
+(* beforeExternalLogin veto (Meteor parity): every hook must return true for an external (OAuth/OIDC/SAML) login to proceed. *)
+let before_external_login_allowed t ~strategy ~identity ~user =
+  if List.for_all (fun h -> h ~strategy ~identity ~user) t.before_external_login_hooks then Ok ()
+  else Error (Login_rejected "external login rejected by before_external_login hook")
+
+(* a provider that has checked the address of an account says so, or whoever has come has shown it by what was mailed there *)
+let note_address t (facts : external_identity) (user : user) =
+  match facts.email with
+  | Some address when facts.email_verified && not (has_proved user address) && List.exists (fun (e : email) -> normalize_email e.address = address) user.emails ->
+    Result.value (add_email t ~verified:true user.id address) ~default:user
+  | _ -> user
+
+(* Whose account it is that somebody comes to from outside: the one that they are signed in with, the one that they have come to before, the
+   one that has their address, or a new one. The hooks are asked once, before anything of an account changes. *)
+let resolve_identity_login t ?identity_store ?current_user_id ?(allow_signup = false) ?(link_verified_email = false) ?(now = now) ~strategy
+    (facts : external_identity) ~(finish : created:bool -> ?linked:Identity.link -> user -> (_, error) result) =
+  let ( let* ) = Result.bind in
   let identity_store = Option.value identity_store ~default:t.store.identities in
+  let allowed user = before_external_login_allowed t ~strategy ~identity:facts ~user in
+  let link (user : user) =
+    let at = now () in
+    let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some at else None in
+    let* linked = attach_identity identity_store ?verified_at ~created_at:at ~user_id:user.id facts.key in
+    let* user = t.store.users.update_user user.id (add_service facts.service) in
+    Ok (linked, note_address t facts user)
+  in
+  let come_in user =
+    let* linked, user = link user in
+    finish ~created:false ?linked user
+  in
+  let sign_up () =
+    if not allow_signup then Error User_not_found
+    else
+      let* user = create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile () in
+      let* linked, user = link user in
+      let* () = allowed user in
+      finish ~created:true ?linked user
+  in
+  let come_by address =
+    let* holder = t.store.users.find_user_by_email address in
+    match holder with
+    | None -> sign_up ()
+    | Some user when is_proved user && not (has_proved user address) ->
+      (* somebody has typed it in who has another one that is theirs: they keep their account, and the address goes to its owner *)
+      if not allow_signup then Error User_not_found
+      else
+        let* _ = remove_email t user.id address in
+        let came_in = sign_up () in
+        if Result.is_error came_in then ignore (add_email t user.id address);
+        came_in
+    | Some user ->
+      let* () = allowed user in
+      if is_proved user then come_in user
+      else if has_active_mfa t user then finish ~created:false user
+      else Result.bind (hand_over t user address) come_in
+  in
   if String.trim strategy = "" then Error (Strategy_not_found strategy)
   else
-    match link_existing_identity t identity_store ~finish ?current_user_id ~now facts with
-    | Ok _ as ok -> ok
-    | Error (Login_rejected _ as e) -> Error e
-    | Error User_not_found -> (
-      let created_at = now () in
-      let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
-      let link_user user =
-        Result.bind (attach_identity identity_store ?verified_at ~created_at ~user_id:user.id facts.key) (fun linked ->
-            Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun user -> finish ~created:false ?linked user))
-      in
-      match (link_verified_email, facts.email_verified, facts.email) with
-      | true, true, Some email -> (
-        match t.store.users.find_user_by_email email with
-        | Error _ as e -> e
-        | Ok (Some user) -> link_user user
-        | Ok None when allow_signup ->
-          Result.bind (create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile ()) (fun user ->
-              Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun created_user ->
-                  Result.bind
-                    (attach_identity identity_store ?verified_at ~created_at ~user_id:created_user.id facts.key)
-                    (fun linked -> finish ~created:true ?linked created_user)))
-        | Ok None -> Error User_not_found)
-      | _ when allow_signup ->
-        Result.bind (create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile ()) (fun user ->
-            Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun created_user ->
-                Result.bind
-                  (attach_identity identity_store ?verified_at ~created_at ~user_id:created_user.id facts.key)
-                  (fun linked -> finish ~created:true ?linked created_user)))
-      | _ -> Error User_not_found)
-    | Error _ as e -> e
+    match (current_user_id, identity_store.Identity.find facts.key, facts.email) with
+    | Some uid, _, _ ->
+      let* user = find_required_user t uid in
+      let* () = allowed user in
+      come_in user
+    | None, Some link, _ ->
+      let* user = find_required_user t link.user_id in
+      let* () = allowed user in
+      finish ~created:false (note_address t facts user)
+    | None, None, Some address when link_verified_email && facts.email_verified -> come_by address
+    | None, None, _ -> sign_up ()
 
-(* beforeExternalLogin veto (Meteor parity): every hook must return true for an external (OAuth/OIDC/
-   SAML) login to proceed. Shared by the redirect mint chokepoint below and the OAuth-over-DDP resolve
-   step so both honour the same veto with identical arguments. *)
-let before_external_login_allowed t ~strategy ~identity ~user =
-  List.for_all (fun h -> h ~strategy ~identity ~user) t.before_external_login_hooks
-
-let login_with_identity_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now
-    ~strategy facts =
-  (* the veto fires once at the mint chokepoint with the resolved user; a false vote aborts before a
-     session is issued *)
-  let finish ~created ?linked user =
-    if before_external_login_allowed t ~strategy ~identity:facts ~user then
-      finish_identity_login_completion t ~strategy ~created ?linked user
-    else Error (Login_rejected "external login rejected by before_external_login hook")
-  in
-  resolve_identity_login t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now ~strategy
-    facts ~finish
+let login_with_identity_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now ~strategy facts =
+  let finish ~created ?linked user = finish_identity_login_completion t ~strategy ~created ?linked user in
+  resolve_identity_login t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now ~strategy facts ~finish
 
 let require_complete_identity_login = function
   | Ok (Complete_identity_login login) -> Ok login
@@ -303,11 +306,7 @@ let login_with_identity t ?identity_store ?current_user_id ?allow_signup ?link_v
    the method — so no orphan login token is ever issued, and no secret is stored in the challenge. *)
 let resolve_external_user t ?current_user_id ?(allow_signup = false) ?(link_verified_email = false) ~strategy
     facts =
-  let finish ~created:_ ?linked:_ user =
-    if before_external_login_allowed t ~strategy ~identity:facts ~user then Ok user
-    else Error (Login_rejected "external login rejected by before_external_login hook")
-  in
-  resolve_identity_login t ?current_user_id ~allow_signup ~link_verified_email ~strategy facts ~finish
+  resolve_identity_login t ?current_user_id ~allow_signup ~link_verified_email ~strategy facts ~finish:(fun ~created:_ ?linked:_ user -> Ok user)
 
 (* Issue the handoff. The challenge token's wire shape is "<id>.<secret>"; we surface the id as the
    public credentialToken and the secret as the credentialSecret, so an opener that only learns the

@@ -551,6 +551,12 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
   (Meteor parity; a usable-signup-UX vs strict-enumeration-resistance call). Front a public signup with
   the throttle (already on) and, if you need it, a CAPTCHA.
 
+- **Somebody else's address.** Whoever proves an address, by a provider that has checked it, a mailed
+  code or a link for a password, does not share an account with somebody who has only typed it in. An
+  account that never had a verified address goes to them without the password, the providers, the passkeys
+  and the sessions of before, and the audit log says so; with a second factor it stays closed
+  ([the rules](docs/identity/README.md#whose-account-it-is)).
+
 - **Brute-force throttle.** A token-bucket limiter (`Accounts_rate_limit.make`) guards the `login`
   and `createUser` DDP methods — **5 attempts / 10 s** by default (Meteor's `DDPRateLimiter`),
   keyed on **both** the client IP and the login selector, so neither a single IP nor a single

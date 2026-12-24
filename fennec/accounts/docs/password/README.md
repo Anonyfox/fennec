@@ -84,7 +84,8 @@ for it, for a password can be set by another way in the same moment:
 - `Fennec.Accounts.change_password`: the old password is proved, and the new one is set in its place
   only.
 - `Fennec.Accounts.issue_password_reset` and `reset_password`: a link by mail. It is good for the
-  password that was there when it was sent and for an address that is still on the account.
+  password that was there when it was sent and for an address that is still on the account, and it proves
+  that address.
 - `Fennec.Accounts.issue_enrollment` and `enroll_account`: a link for the first password.
 
 Reset request endpoints must not reveal whether an email exists. Challenge consumption is

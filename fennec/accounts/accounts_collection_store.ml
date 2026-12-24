@@ -170,8 +170,9 @@ module Codec = Accounts_codec
             | Some u -> Ok u.auth_epoch))
     in
     let set_password_hash_and_bump id ?was hash =
-      let only_if = Option.fold was ~none:[] ~some:(fun was -> [ ("passwordHash", Option.fold was ~none:Bson.Null ~some:Bson.str) ]) in
-      bump id ~only_if ~set:[ ("passwordHash", Bson.str hash) ]
+      let as_stored = Option.fold ~none:Bson.Null ~some:Bson.str in
+      let only_if = Option.fold was ~none:[] ~some:(fun was -> [ ("passwordHash", as_stored was) ]) in
+      bump id ~only_if ~set:[ ("passwordHash", as_stored hash) ]
     in
     let bump_auth_epoch id = bump id in
     { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; renew_password_hash; set_password_hash_and_bump; bump_auth_epoch }

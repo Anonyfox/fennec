@@ -413,7 +413,7 @@ let set_password t uid ~password =
               (* administrative/recovery reset: terminate every existing session *)
               revoke_all_sessions t uid;
               ())
-            (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password)))
+            (t.store.users.set_password_hash_and_bump uid (Some (hasher.hash ~password))))
 
 let change_password t ?current_sid uid ~old_password ~new_password =
   match t.password_hasher with
@@ -443,7 +443,7 @@ let change_password t ?current_sid uid ~old_password ~new_password =
                   (Audit.User uid) Audit.Success;
                 ())
               (* only in the place of the one that was right: whoever has had the account taken back meanwhile, by a link, keeps it *)
-              (t.store.users.set_password_hash_and_bump uid ~was:(Some hash) (hasher.hash ~password:new_password))))
+              (t.store.users.set_password_hash_and_bump uid ~was:(Some hash) (Some (hasher.hash ~password:new_password)))))
 
 let add_service service user =
   match service with
@@ -486,6 +486,46 @@ let merge_identities t ~from_user_id ~into_user_id =
                         (Audit.User into_user_id) Audit.Success;
                       plan)
                     (t.store.users.bump_auth_epoch into_user_id))))
+
+(* ---- addresses that nobody has proved ----
+
+   Anybody can sign up with any address, or type any into their account. So an address that was never proved says nothing about whose an
+   account is. Whoever proves that it is theirs, by what was mailed there or by a provider that has checked it, is not to share an account
+   with the one who has typed it in, nor to be kept out by them. *)
+
+(* Whoever has set up a second factor protects the account, also from somebody who can read their mail. So such a one is never given away:
+   whoever comes is asked for that factor. *)
+let has_active_mfa t (user : user) =
+  List.exists (fun (enrollment : Mfa.enrollment) -> enrollment.status = Mfa.Active) (t.store.mfa.Mfa.list ~user_id:user.id ())
+
+let is_proved (user : user) = List.exists (fun (email : email) -> email.verified) user.emails
+let has_proved (user : user) address = List.exists (fun (e : email) -> e.verified && normalize_email e.address = normalize_email address) user.emails
+
+(* Nobody has ever proved an address of this account, and now somebody has. It may be their own, or the work of somebody who waits in it for
+   them. So it is theirs from now on, with all that is in it, and nothing opens it any more that has opened it before; only what a
+   directory has linked stays, for that opens nothing. *)
+let hand_over t ?was (user : user) address =
+  let ( let* ) = Result.bind in
+  let uid = user.id in
+  let stored answer = Result.map ignore (Result.map_error (fun why -> Store_error why) answer) in
+  let all each items = List.fold_left (fun so_far item -> Result.bind so_far (fun () -> each item)) (Ok ()) items in
+  let* _ = t.store.users.set_password_hash_and_bump uid ?was None in
+  let* _ = t.store.tokens.revoke_user uid () in
+  let opened_it (link : Identity.link) = Identity.kind link.key <> Identity.Scim in
+  let links = List.filter opened_it (t.store.identities.Identity.list ~user_id:uid ()) in
+  List.iter (fun (link : Identity.link) -> ignore (t.store.identities.Identity.detach ~allow_last:true ~user_id:uid link.key)) links;
+  let* () = all (fun (c : Passkey.credential) -> stored (t.store.passkeys.Passkey.delete c.id)) (t.store.passkeys.Passkey.list ~user_id:uid ()) in
+  let* () = all (fun (e : Mfa.enrollment) -> stored (t.store.mfa.Mfa.delete e.id)) (t.store.mfa.Mfa.list ~user_id:uid ()) in
+  let* key = email_key address in
+  let at = now () in
+  let* user =
+    update_user_after_attach t key
+      (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at ~user_id:uid key)
+      uid
+      (fun user -> Ok { user with emails = [ { address = normalize_email address; verified = true } ]; services = [] })
+  in
+  record_audit ~target_user_id:uid t (Audit.Custom "account_handed_over") (Audit.User uid) Audit.Success;
+  Ok user
 
 let link_identity t ?(now = now) uid (facts : external_identity) =
   Result.bind (find_required_user t uid) (fun _ ->
@@ -859,6 +899,8 @@ let issue_password_reset t ?ttl raw_email =
     match Result.bind (t.store.users.find_user_by_email email) with_its_hash with
     | Error _ as e -> e
     | Ok None -> Ok None
+    (* only typed in: a slip would open the account to whoever has that address *)
+    | Ok (Some (user, _)) when is_proved user && not (has_proved user email) -> Ok None
     | Ok (Some (user, hash)) ->
       let challenges = challenge_service t ?ttl () in
       let data = [ ("password", Bson.str (mark_of_password hash)) ] in
@@ -885,6 +927,17 @@ let still_reaches (record : Challenge.record) (user : user) =
   | Some address when not (List.exists (is_it address) user.emails) -> Error (Login_rejected "The link was sent to an address that is not on this account any more")
   | _ -> Ok ()
 
+(* Sets the password that somebody has chosen by a link, in the place of the one that [was] there. The link was mailed to an address, so
+   whoever has it proves that address, too. *)
+let set_password_by_link t (record : Challenge.record) (user : user) ~was hash =
+  let ( let* ) = Result.bind in
+  let* was =
+    match record.metadata.email with
+    | Some address when not (is_proved user || has_active_mfa t user) -> Result.map (fun _ -> None) (hand_over t ~was user address)
+    | _ -> Ok was
+  in
+  Result.map ignore (t.store.users.set_password_hash_and_bump user.id ~was (Some hash))
+
 let reset_password_user t token ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
@@ -898,12 +951,13 @@ let reset_password_user t token ~password =
         (Challenge.consume challenges ~purpose:Challenge.Password_reset token)
     in
     let* uid = Option.to_result ~none:(Login_rejected "Password reset did not bind a user") record.metadata.user_id in
-    let* () = Result.bind (find_required_user t uid) (still_reaches record) in
+    let* user = find_required_user t uid in
+    let* () = still_reaches record user in
     let* was = t.store.users.password_hash uid in
     let too_late = Error (Login_rejected "The password was changed after this link was sent") in
-    let* _ =
+    let* () =
       if List.assoc_opt "password" record.metadata.data <> Some (Bson.str (mark_of_password was)) then too_late
-      else match t.store.users.set_password_hash_and_bump uid ~was (hasher.hash ~password) with Error Invalid_password -> too_late | other -> other
+      else match set_password_by_link t record user ~was (hasher.hash ~password) with Error Invalid_password -> too_late | other -> other
     in
     let* user = find_required_user t uid in
     ensure_password_identity t user;
@@ -1046,10 +1100,11 @@ let enroll_account_user t token ~password =
     let challenges = challenge_service t () in
     let* () = validate_password_for t challenges ~purpose:Challenge.Recovery token password in
     let* uid, record = consume_enrollment challenges token in
-    let* () = Result.bind (find_required_user t uid) (still_reaches record) in
+    let* user = find_required_user t uid in
+    let* () = still_reaches record user in
     (* for the first password, and for no other: such a link is good for a month *)
-    let* _ =
-      match t.store.users.set_password_hash_and_bump uid ~was:None (hasher.hash ~password) with
+    let* () =
+      match set_password_by_link t record user ~was:None (hasher.hash ~password) with
       | Error Invalid_password -> Error (Login_rejected "User already has a password")
       | other -> other
     in

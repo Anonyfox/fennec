@@ -207,7 +207,7 @@ struct
                 | Error retry -> too_many retry
                 | Ok () -> (
                   match
-                    login_with_email_otp t (email_service t ()) ~allow_signup:true
+                    login_with_email_otp t (email_service t ()) ~allow_signup:(not t.config.forbid_client_account_creation)
                       ~token:(Challenge.token_of_string token) ~code ()
                   with
                   | Error e -> forbidden (client_message e)
@@ -1050,34 +1050,49 @@ let%test "methods: requestLoginToken emails a code; passwordless login over DDP 
   | _ -> false
   | exception Test_methods_runtime.Error _ -> false )
 
-let%test_unit "methods: whoever asks for a code is told a token, and that opens nothing without the code" =
+(* a visitor who asks for a code by mail, reads the newest one, and signs in with it *)
+let%fixture by_code_ a =
   Test_methods_runtime.registered := [];
-  let tr, sent = Fennec_mail.capture () in
-  Fennec_mail.set_transport tr;
-  let a = wired_with_mail_ () in
-  ignore (Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()));
+  let transport, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport transport;
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
-  let ask () =
-    match find_registered_ "requestLoginToken" inv [ Bson.doc [ ("email", Bson.str "ada@example.com") ] ] with
+  let ask address =
+    match find_registered_ "requestLoginToken" inv [ Bson.doc [ ("email", Bson.str address) ] ] with
     | Bson.Document [ ("token", Bson.String token) ] -> token
     | _ -> failwith "no token"
   in
-  let by_link token = Paw.run (Wiring.routes a) (H.make_request ~meth:H.GET ~path:"/auth/email/login-link" ~query_string:("token=" ^ H.percent_encode token) ()) in
-  Hunt_unit.check "not as if it was that of a link" (not (Paw.Headers.mem (by_link (ask ())).H.headers "set-cookie"));
+  let mailed () = Option.get (first_code_ (Option.get (List.hd (List.rev (sent ()))).Fennec_mail.text)) in
   let sign_in token code =
     match find_registered_ "login" inv [ Bson.doc [ ("token", Bson.str token); ("code", Bson.str code) ] ] with
     | Bson.Document _ -> true
     | _ | (exception Test_methods_runtime.Error _) -> false
   in
-  let mailed () = Option.get (first_code_ (Option.get (List.hd (List.rev (sent ()))).Fennec_mail.text)) in
-  let token = ask () in
+  (ask, mailed, sign_in)
+
+let%test_unit "methods: whoever asks for a code is told a token, and that opens nothing without the code" =
+  let a = wired_with_mail_ () in
+  ignore (Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()));
+  let ask, mailed, sign_in = by_code_ a in
+  let by_link token = Paw.run (Wiring.routes a) (H.make_request ~meth:H.GET ~path:"/auth/email/login-link" ~query_string:("token=" ^ H.percent_encode token) ()) in
+  Hunt_unit.check "not as if it was that of a link" (not (Paw.Headers.mem (by_link (ask "ada@example.com")).H.headers "set-cookie"));
+  let token = ask "ada@example.com" in
   let code = mailed () in
   let wrong = if code = "000000" then "111111" else "000000" in
   Hunt_unit.check "with a typo first" ((not (sign_in token wrong)) && sign_in token code);
-  let token = ask () in
+  let token = ask "ada@example.com" in
   let code = mailed () in
   Hunt_unit.check "not after five wrong ones" (not (List.exists (sign_in token) [ wrong; wrong; wrong; wrong; wrong; code ]))
+
+let%test_unit "methods: a mailed code makes an account only where visitors may make one" =
+  let a = wired_with_mail_ () in
+  let ask, mailed, sign_in = by_code_ a in
+  let new_one () = let token = ask "new@example.com" in sign_in token (mailed ()) in
+  let there_is_one () = a.store.users.find_user_by_email "new@example.com" <> Ok None in
+  configure a { a.config with forbid_client_account_creation = true };
+  Hunt_unit.check "not here" (not (new_one () || there_is_one ()));
+  configure a { a.config with forbid_client_account_creation = false };
+  Hunt_unit.check "here" (new_one () && there_is_one ())
 
 let%test "methods: logout clears the invocation user_id" =
   Test_methods_runtime.registered := [];
