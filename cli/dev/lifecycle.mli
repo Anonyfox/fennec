@@ -12,5 +12,6 @@
     disjoint locations, so a [--db] reset can never trip over a test run.
 
     Destructive DB resets are gated: [~force] bypasses the prompt, a TTY asks for confirmation, and a
-    non-TTY (CI) without [~force] refuses (so a CI step never silently wipes data). *)
+    non-TTY (CI) without [~force] refuses (so a CI step never silently wipes data). A database that is still
+    there for one of these reasons, or since it could not be dropped, is no success: the exit code is 1. *)
 val clean : root:string -> db:bool -> force:bool -> unit -> int

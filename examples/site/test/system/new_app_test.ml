@@ -32,7 +32,7 @@ let%system "the code in the READMEs of a new project builds and serves, in a fol
     [ ("OCAMLPATH", installed / "lib"); ("CAML_LD_LIBRARY_PATH", installed / "lib/stublibs"); ("PATH", (installed / "bin") ^ ":" ^ Sys.getenv "PATH") ]
   in
   let fennec = installed / "bin/fennec" in
-  let home = "my foxes 100%" in
+  let home = "my foxes 100%?" in
   Sys.mkdir (S.dir sb / home) 0o755;
   let said = S.succeed sb ~env ~cwd:(S.dir sb / home) [ fennec; "new"; "hare" ] in
   S.check "no word of another version" (not (S.contains said "warning"));
@@ -49,9 +49,11 @@ let%system "the code in the READMEs of a new project builds and serves, in a fol
   read "web/apps/main/index.mlx" |> replaced "<Counter />" ~by:"<Counter />\n    <Notes />" |> write "web/apps/main/index.mlx";
   let port = S.free_port sb in
   let dev = S.spawn sb ~env:(("TMPDIR", S.dir sb) :: env) ~cwd:(S.dir sb / home / "hare") [ fennec; "dev"; "--port"; string_of_int port ] in
+  (* the project lies in the scenario's folder: when that is removed, nobody may be building there any more *)
+  Fun.protect ~finally:(fun () -> S.signal dev Sys.sigint; ignore (S.wait_exit dev ())) @@ fun () ->
   let says what = S.contains (S.output dev) what in
   S.wait_until ~timeout:240. (fun () -> List.exists says [ "· watching "; "build failed"; "does not stay up" ] || not (S.alive dev));
-  S.check "it builds and starts" (says "· watching ");
+  S.check "it builds and starts" (says "· watching hare");
   let page path = S.request port path in
   S.check "the live list is on the page" (S.contains (page "/").body "A note");
   S.check "the form asks for an address" (S.contains (page "/contact").body "type=\"email\"");

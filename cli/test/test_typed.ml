@@ -45,5 +45,11 @@ let () =
     (refuses [ "new"; "42" ]
        "fennec new: invalid project name \"42\" — use a directory-safe name (letters, digits, - or _, at least one letter)");
   check "fennec agent mark, typed by hand, waits for no input" (told_with_input_open [ fennec; "agent"; "mark"; "--dir"; dir ] = "0");
+  (* a project with a dev database, and nobody there to say yes *)
+  Out_channel.with_open_bin "dune-project" (fun out -> output_string out "(lang dune 3.0)\n");
+  List.iter (fun part -> Unix.mkdir part 0o755) [ ".fennec"; ".fennec/db" ];
+  check "a dev database that is kept is no success of fennec clean --db"
+    (refuses [ "clean"; "--db" ] "  refusing without a TTY — re-run with --force to proceed." && Sys.file_exists ".fennec/db");
+  check "with --force it goes" ((Command.run [ fennec; "clean"; "--db"; "--force" ]).status = WEXITED 0 && not (Sys.file_exists ".fennec/db"));
   Fennec_fastlane.Dirs.remove_tree dir;
   if !failed then exit 1
