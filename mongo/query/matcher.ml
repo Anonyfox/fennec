@@ -244,7 +244,7 @@ and field_pos op v field_val =
   | Some (Array elems as arr) when not (is_array_op op) ->
       op1 op v arr || List.exists (op1 op v) elems
   | Some fv -> op1 op v fv
-  | None -> false
+  | None -> op = "$eq" && v = Null (* what is not there is null *)
 
 and matches_op (field_val : Bson.t option) op (v : Bson.t) : bool =
   match op with
@@ -284,7 +284,7 @@ and matches_cond (field_val : Bson.t option) (cond : Bson.t) : bool =
       | Some (Array elems as arr) ->
           Bson.equal arr cond || List.exists (fun e -> Bson.equal e cond) elems
       | Some fv -> Bson.equal fv cond
-      | None -> false)
+      | None -> cond = Null)
 
 (* Does [d] satisfy [selector]? Top-level $and/$or/$nor, dotted paths, implicit AND over the
    remaining field conditions. *)

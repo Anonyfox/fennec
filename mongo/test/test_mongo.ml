@@ -72,6 +72,10 @@ let%test "equality selector rejects a mismatch" =
 let%test "equality matches across numeric types" =
   Matcher.doc_matches (d [ ("n", i 1) ]) (d [ ("n", Bson.int64 1L) ])
   && Matcher.doc_matches (d [ ("n", Bson.float 1.0) ]) (d [ ("n", i 1) ])
+let%test "a field that is not there is null" =
+  let found cond = Matcher.doc_matches (d [ ("a", cond) ]) (d [ ("b", i 1) ]) and nulls = Bson.array [ i 1; Bson.Null ] in
+  List.map found [ Bson.Null; d [ ("$eq", Bson.Null) ]; d [ ("$in", nulls) ]; d [ ("$ne", Bson.Null) ]; d [ ("$nin", nulls) ]; i 1; d [ ("$ne", i 1) ] ]
+  = [ true; true; true; false; false; false; true ]
 let%test "$gt operator" = Matcher.doc_matches (d [ ("n", d [ ("$gt", i 5) ]) ]) (d [ ("n", i 7) ])
 let%test "range query is type-scoped (number query never matches a string)" =
   not (Matcher.doc_matches (d [ ("n", d [ ("$gt", i 5) ]) ]) (d [ ("n", Bson.str "9") ]))
