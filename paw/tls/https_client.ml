@@ -28,25 +28,14 @@ let place url =
   in
   let server, behind = split_at "/?#" (String.sub rest 3 (String.length rest - 3)) in
   if String.contains server '@' then wrong "a URL to call has no user in it: that belongs into the header Authorization";
-  let host, port =
-    match String.rindex_opt server ':' with
-    | Some i when not (String.contains_from server i ']') -> (String.sub server 0 i, String.sub server (i + 1) (String.length server - i - 1))
-    | _ -> (server, "")
-  in
-  if host = "" || String.exists (fun c -> c <= ' ' || c > '~') host then wrong "%S is no host that can be called (one with other letters is written as xn--…)" host;
   let usual = if secure then 443 else 80 in
-  let port =
-    match int_of_string_opt port with
-    | Some n when n > 0 && n < 65536 -> n
-    | None when port = "" -> usual
-    | _ -> wrong "%S is no port, in a URL for %s" port host
-  in
+  let host, port = Dial.place server ~usual in
   let target = fst (split_at "#" behind) in
   let encoded c = if c = ' ' || c > '~' then Printf.sprintf "%%%02X" (Char.code c) else String.make 1 c in
   { secure;
-    host = (if host.[0] = '[' then String.sub host 1 (String.length host - 2) else host);
+    host;
     port;
-    authority = (if port = usual then host else Printf.sprintf "%s:%d" host port);
+    authority = (if String.contains host ':' then "[" ^ host ^ "]" else host) ^ if port = usual then "" else Printf.sprintf ":%d" port;
     target = (if String.starts_with ~prefix:"/" target then "" else "/") ^ String.concat "" (List.map encoded (List.of_seq (String.to_seq target))) }
 
 (* ──── what is asked ──── *)
@@ -226,7 +215,7 @@ let%test_unit "where a URL leads to" =
   leads "https:/example.com" (wants ^ {|"https"|});
   leads "me:secret@example.com" (wants ^ {|"me"|});
   leads "https://me:secret@example.com/" "a URL to call has no user in it: that belongs into the header Authorization";
-  leads "https://example.com:http/" {|"http" is no port, in a URL for example.com|};
+  leads "https://example.com:http/" {|"http" is no port|};
   leads "https:///a" {|"" is no host that can be called (one with other letters is written as xn--…)|};
   leads "https://example.com/a\r\nX: y" "a URL to call has no line break in it, and no other control character"
 

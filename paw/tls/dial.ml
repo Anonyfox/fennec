@@ -4,6 +4,23 @@
 type flow = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
 
 let say name fmt = Printf.ksprintf (fun why -> failwith (name ^ " " ^ why)) fmt
+let place text ~usual =
+  let host, port =
+    match String.rindex_opt text ':' with
+    | Some i when not (String.contains_from text i ']') -> (String.sub text 0 i, String.sub text (i + 1) (String.length text - i - 1))
+    | _ -> (text, "")
+  in
+  let host =
+    if String.starts_with ~prefix:"[" host && String.ends_with ~suffix:"]" host then String.sub host 1 (String.length host - 2)
+    else if String.contains host ':' then say (Printf.sprintf "%S" text) "is no host: an address of IPv6 stands in brackets, as in [::1]:80"
+    else host
+  in
+  if host = "" || String.exists (fun c -> c <= ' ' || c > '~') host then say (Printf.sprintf "%S" host) "is no host that can be called (one with other letters is written as xn--…)";
+  match int_of_string_opt port with
+  | Some n when n > 0 && n < 65536 -> (host, n)
+  | None when port = "" -> (host, usual)
+  | _ -> say (Printf.sprintf "%S" port) "is no port"
+
 let because = function
   | Eio.Io (Eio.Net.E (Connection_failure (Refused _)), _) -> "nobody listens there"
   | Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (code, _, _)), _) -> Unix.error_message code
@@ -53,20 +70,21 @@ end
 let watched : (Watched.t, [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ]) Eio.Resource.handler =
   Eio.Resource.handler (H (Eio.Resource.Close, fun (t : Watched.t) -> Eio.Resource.close t.socket) :: Eio.Resource.bindings (Eio.Flow.Pi.two_way (module Watched)))
 
-type t = { host : string; name : string; connection : Watched.t; flow : flow }
+type t = { host : string; name : string; address : string; connection : Watched.t; flow : flow }
 
 let flow t = t.flow
+let address t = t.address
 let fail t fmt = say t.name fmt
 
 (* A name often has an address to which there is no way from here, one of IPv6 above all, or one whose server is down. So the next one
    is tried beside it when it has not answered for a moment, as RFC 8305 wants it. *)
 let rec first_of ~sleep ~sw net = function
   | [] -> invalid_arg "Dial.first_of"
-  | [ address ] -> Eio.Net.connect ~sw net address
+  | [ address ] -> (address, Eio.Net.connect ~sw net address)
   | address :: others ->
     let failed, fail = Eio.Promise.create () in
     Eio.Fiber.first
-      (fun () -> try Eio.Net.connect ~sw net address with Eio.Io _ -> Eio.Promise.resolve fail (); Eio.Fiber.await_cancel ())
+      (fun () -> try (address, Eio.Net.connect ~sw net address) with Eio.Io _ -> Eio.Promise.resolve fail (); Eio.Fiber.await_cancel ())
       (fun () ->
         Eio.Fiber.first (fun () -> sleep 0.25) (fun () -> Eio.Promise.await failed);
         try first_of ~sleep ~sw net others with Eio.Io _ as e -> Eio.Promise.await failed; raise e)
@@ -74,17 +92,18 @@ let rec first_of ~sleep ~sw net = function
 let open_ ~sleep ~net ~patience ~host ~port use =
   let name = Printf.sprintf (if String.contains host ':' then "[%s]:%d" else "%s:%d") host port in
   Eio.Switch.run @@ fun sw ->
-  let socket =
+  let address, socket =
     match Eio.Net.getaddrinfo_stream ~service:(string_of_int port) net host with
     | [] -> say host "has no address: there is no server of this name, or nobody here who can be asked for it"
     | addresses -> (
-      match Eio.Fiber.first (fun () -> Some (first_of ~sleep ~sw net addresses)) (fun () -> sleep patience; None) with
-      | Some socket -> (socket :> flow)
+      match Eio.Fiber.first (fun () -> Some (first_of ~sleep ~sw net addresses)) (fun () -> sleep (Float.min patience 30.); None) with
+      | Some (`Tcp (address, _), socket) -> (Ip.to_string (Ip.plain address), (socket :> flow))
+      | Some (`Unix path, socket) -> (path, (socket :> flow))
       | None -> say name "does not answer"
       | exception (Eio.Io _ as e) -> say name "cannot be reached: %s" (because e))
   in
   let connection = { Watched.socket; name; patience; sleep; steps = 0; writes = false; lost = None; look = ignore } in
-  match use { host; name; connection; flow = Eio.Resource.T (connection, watched) } with
+  match use { host; name; address; connection; flow = Eio.Resource.T (connection, watched) } with
   | result -> result
   | exception (End_of_file | Eio.Io (Eio.Net.E (Connection_reset _), _)) when connection.lost <> None -> say name "has ended the connection"
   | exception (Eio.Io _ as e) when connection.lost <> None -> say name "cannot be reached any more: %s" (because e)

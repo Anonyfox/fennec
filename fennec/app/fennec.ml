@@ -259,13 +259,13 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   (* outbound email transport from MAIL_URL (unset ⇒ dev log), on the server's Eio loop; then bridge Mail
      through the effects outbox, so a send made inside a workflow/reaction is recorded durably and
      delivered exactly-once by the worker (a direct send stays inline) *)
-  let mail_transport = Fennec_mail.transport_of_env ~sw ~net () in
-  Fennec_mail.set_transport mail_transport;
+  let or_exit boot = try boot () with Invalid_argument why -> Printf.eprintf "fennec: %s\n%!" why; exit 1 in
+  or_exit (Fennec_mail.boot ~net);
   Mail_outbox.install ();
   (* the ambient outbound-HTTPS transport the Accounts SSO presets use for token-exchange / JWKS calls *)
   Accounts.set_http_transport (Accounts.Http_transport.default ~net ());
   (* eager accounts: build the (memoized) store now so indexes are ensured at boot, not first request *)
-  (try Accounts.boot () with Invalid_argument why -> Printf.eprintf "fennec: %s\n%!" why; exit 1);
+  or_exit Accounts.boot;
   (* warm the co-located data registry so the auto-mounted refetch routes are deterministic from boot *)
   Fur_ssr.warm_data ();
   (* never outlive the dev supervisor: it passes its pid as FENNEC_DEV_PARENT and we self-exit the moment

@@ -71,17 +71,19 @@ val log_transport : ?out:(string -> unit) -> unit -> transport
 val capture : unit -> transport * (unit -> t list)
 
 (** An SMTP transport over {!Smtp} (the EHLO domain defaults to the sender's domain per message). *)
-val smtp_transport : sw:Eio.Switch.t -> net:_ Eio.Net.t -> Smtp.config -> transport
+val smtp_transport : net:_ Eio.Net.t -> Smtp.config -> transport
 
-(** Parse [MAIL_URL] into a transport: [smtp://user:pass@host:port] (STARTTLS), [smtps://…] (implicit
-    TLS), or — when unset/blank/unrecognized — {!log_transport}. The single, dynamic knob. *)
-val transport_of_env : sw:Eio.Switch.t -> net:_ Eio.Net.t -> unit -> transport
+(** What [MAIL_URL] says: [smtp://user:pass@host:port] (STARTTLS), [smtps://…] (TLS from the start, as port 465 always has it), or, when
+    it is not set, {!log_transport}. Letters that mean something in a URL stand there as [%40]. The password is only sent over TLS, unless the server
+    is on this machine or in a private network with it.
+    @raise Invalid_argument if it says something else, with a sentence that does not show it *)
+val transport_of_env : net:_ Eio.Net.t -> unit -> transport
 
 (** {1 The ambient transport} *)
 
-(** Install the ambient transport from [MAIL_URL]. {!Fennec.serve} calls this once, inside its switch,
-    next to the data-layer boot. *)
-val boot : sw:Eio.Switch.t -> net:_ Eio.Net.t -> unit -> unit
+(** Install the ambient transport from [MAIL_URL], unless the app has one of its own ({!set_transport}). {!Fennec.serve} calls this
+    once, next to the data-layer boot. *)
+val boot : net:_ Eio.Net.t -> unit -> unit
 
 (** Override the ambient transport at runtime — Meteor's [Email.customTransport] (e.g. POST to a provider
     HTTP API via {!Paw.Https_client}). *)

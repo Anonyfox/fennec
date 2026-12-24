@@ -24,8 +24,12 @@ type t
 
 (** [connect ~net ~host ~port use] calls the server and gives it to [use]; when [use] is through, or has raised, the connection is
     closed. [host] is a name or an address; of several addresses the first that answers is taken. [patience] is how many seconds the
-    server may take to answer the call, and to go on whenever it stands still (30). [net] is [Fennec.net ()] in an app. *)
+    server may stand still (30), for one that thinks about its answers for longer; to answer the call it never has more than thirty.
+    [net] is [Fennec.net ()] in an app. *)
 val connect : net:_ Eio.Net.t -> ?patience:float -> host:string -> port:int -> (t -> 'a) -> 'a
+
+(** The address that has answered, as [203.0.113.7] or [2001:db8::1]: for the rules of {!Ip}. *)
+val address : t -> string
 
 (** What to read from, and to write to. *)
 val flow : t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
@@ -34,6 +38,11 @@ val flow : t -> [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
     host that was called, by an authority that this machine trusts. Another [authenticator] is for the server of a test, or for one
     with an authority of its own. *)
 val secure : ?authenticator:X509.Authenticator.t -> t -> t
+
+(** [place "example.com:8080" ~usual:80] is the host and the port of a setting or a URL, [("example.com", 8080)]; without a port it is
+    the usual one. An address of IPv6 stands in brackets there: [[2001:db8::1]:8080].
+    @raise Failure for anything else, with a sentence that says what is wrong with it *)
+val place : string -> usual:int -> string * int
 
 (** [fail server "does not take the mail: %s" why] raises the [Failure] of a server that keeps to the connection but not to what was
     agreed upon, with its name in front. *)
