@@ -121,19 +121,27 @@ let%test "a program that is not there" = (run [ "no-such-program" ]).status = WE
 let%test "the environment is fennec's own with what was added" =
   (run ~env:[ ("HOME", "elsewhere") ] (shell "echo $HOME $PATH")).out = "elsewhere " ^ Sys.getenv "PATH" ^ "\n"
 
-let%test "one after the other, while something else is awaited [budget 500ms: starts three programs]" =
-  let two = start [ shell "echo 1"; shell "echo 2" ] in
-  ignore (run (shell "sleep 0.1"));
-  two.now = None && List.map (fun (e : ended) -> e.out) (wait two) = [ "1\n"; "2\n" ]
+(* an empty file, and a program that ends well once something is in it, and badly after some seconds *)
+let with_signal f =
+  let file = Filename.temp_file "fennec-command" "" in
+  let waits = shell (Printf.sprintf "for i in $(seq 100); do [ -s %s ] && exit 0; sleep 0.02; done; exit 1" (Filename.quote file)) in
+  Fun.protect ~finally:(fun () -> Sys.remove file) (fun () -> f file waits)
 
-let%test "a wait is not deaf [budget 800ms: waits long enough for three turns]" =
-  let turns = ref 0 in
-  while_waiting (fun () -> incr turns);
-  ignore (run (shell "sleep 0.3"));
-  while_waiting ignore;
-  !turns >= 3
+let%test "one after the other, while something else is awaited [budget 1000ms: starts some programs]" =
+  with_signal (fun file waits_for_the_second ->
+      let two = start [ shell "echo 1"; shell ("echo 2 | tee " ^ Filename.quote file) ] in
+      let awaited = run waits_for_the_second in
+      succeeded awaited && List.map (fun (e : ended) -> e.out) (wait two) = [ "1\n"; "2\n" ])
 
-let%test "a child left behind does not hold the wait up [budget 800ms: hears of it at the next turn]" =
+let%test "a wait is not deaf [budget 1000ms: starts some programs]" =
+  with_signal (fun file waits_for_three_turns ->
+      let turns = ref 0 in
+      while_waiting (fun () -> incr turns; if !turns = 3 then Out_channel.with_open_bin file (fun file -> output_string file "3"));
+      let awaited = run waits_for_three_turns in
+      while_waiting ignore;
+      succeeded awaited)
+
+let%test "a child left behind does not hold the wait up [budget 1000ms: hears of it at the next turn]" =
   let began = Unix.gettimeofday () in
   (run (shell "sleep 5 & echo done")).out = "done\n" && Unix.gettimeofday () -. began < 4.
 
