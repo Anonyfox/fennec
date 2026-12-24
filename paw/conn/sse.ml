@@ -15,7 +15,10 @@
 
    The producer runs in the server's streaming context and keeps the connection open until it returns
    (so it typically loops, blocking on whatever source it tails). [push] is the only allocation per
-   event — the wire string. *)
+   event — the wire string.
+
+   When nothing happens for a while, a comment goes out. Only by sending something does the server learn that a
+   browser has gone, and whoever stands in between closes a connection on which nothing is said: nginx after a minute. *)
 
 module Conn = Conn
 
@@ -42,9 +45,20 @@ let to_wire = function
     Buffer.contents b
 
 (* answer with an event stream; [f ~push] pushes events as they occur until it returns *)
-let stream (c : Conn.t) (f : push:(event -> unit) -> unit) : Conn.t =
+let stream ?(quiet = 15.) (c : Conn.t) (f : push:(event -> unit) -> unit) : Conn.t =
   let c = Conn.set_header c "cache-control" "no-cache" in
-  Conn.send_chunked c ~content_type:"text/event-stream" (fun emit -> f ~push:(fun ev -> emit (to_wire ev)))
+  (* nginx collects what it passes on, unless it is told not to *)
+  let c = Conn.set_header c "x-accel-buffering" "no" in
+  Conn.send_chunked c ~content_type:"text/event-stream" (fun emit ->
+      let said = ref false in
+      let push ev = said := true; emit (to_wire ev) in
+      let rec keep_up () =
+        said := false;
+        Eio_unix.sleep quiet;
+        if not !said then emit (to_wire (Comment ""));
+        keep_up ()
+      in
+      Eio.Fiber.first (fun () -> f ~push) keep_up)
 
 (* ──── sse tests ──── *)
 
@@ -58,6 +72,20 @@ let%test "comment keepalive" = to_wire (comment "ping") = ": ping\n\n"
 let%test "stream sets the event-stream content type and answers" =
   let c = stream (Conn.make (Http.make_request ~meth:Http.GET ~path:"/events" ())) (fun ~push:_ -> ()) in
   match Conn.stream c with Some (Conn.Chunked (ct, _)) -> ct = "text/event-stream" | _ -> false
+let%test "when nothing happens a comment goes out, and not between events [budget 500ms: waits for three]" =
+  let produce =
+    match Conn.stream (stream ~quiet:0.02 (Conn.make (Http.make_request ~meth:Http.GET ~path:"/events" ())) (fun ~push -> push (data "one"); Eio_unix.sleep 0.15; push (data "two"))) with
+    | Some (Conn.Chunked (_, produce)) -> produce
+    | _ -> ignore
+  in
+  let sent = ref [] in
+  Eio_main.run (fun _ -> produce (fun s -> sent := s :: !sent));
+  match List.rev !sent with
+  | "data: one\n\n" :: rest -> (
+    match List.rev rest with
+    | "data: two\n\n" :: (_ :: _ as between) -> List.for_all (( = ) ": \n\n") between
+    | _ -> false)
+  | _ -> false
 let%test "stream marks cache-control no-cache" =
   let c = stream (Conn.make (Http.make_request ~meth:Http.GET ~path:"/events" ())) (fun ~push:_ -> ()) in
   Headers.get (Conn.resp_skeleton c).Http.headers "cache-control" = Some "no-cache"

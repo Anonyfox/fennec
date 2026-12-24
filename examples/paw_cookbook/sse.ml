@@ -1,7 +1,7 @@
 (* Server-Sent Events — push live updates to the browser over one long-lived response (its
    [EventSource]), no websocket needed. The handler [push]es events as they occur; here a short
    progress stream. A real app blocks on a queue / pub-sub between pushes. Open http://localhost:4000.
-   For comment heartbeats and full control, reach for [Paw.Sse.stream]. *)
+   For full control, reach for [Paw.Sse.stream]. *)
 
 let page =
   {|<!doctype html><meta charset=utf-8><title>SSE</title>

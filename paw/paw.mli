@@ -199,7 +199,7 @@ val text : ?status:int -> ?headers:(string * string) list -> string -> Conn.t ->
     [Paw.send ~content_type:"application/rss+xml; charset=utf-8" xml], an image, a calendar file. *)
 val send : ?status:int -> ?headers:(string * string) list -> content_type:string -> string -> Conn.t -> Conn.t
 
-(** Answer with a redirect to a URL (302 by default). *)
+(** Answer with a redirect to a URL: by default 303 after a POST (or any unsafe method), 302 after a GET. *)
 val redirect : ?status:int -> string -> Conn.t -> Conn.t
 
 (** Stream a file from disk as the response. [download:name] serves it as a saved attachment. *)
@@ -210,8 +210,9 @@ val send_file : ?content_type:string -> ?download:string -> path:string -> Conn.
 val download : ?content_type:string -> filename:string -> string -> Conn.t -> Conn.t
 
 (** Answer with a Server-Sent Events stream. [push data] sends a [data] event (optionally [~event]
-    named, [~id]'d, with a [~retry] hint); the producer loops, pushing as events occur. For comment
-    heartbeats and full control drop to {!Sse.stream}.
+    named, [~id]'d, with a [~retry] hint); the producer loops, pushing as events occur, and is cancelled when
+    the browser goes away. When nothing happens a comment keeps the connection open. For full control drop to
+    {!Sse.stream}.
 
     {[ let live c = c |> Paw.sse (fun ~push -> Stream.iter (fun e -> push ~event:"msg" e) feed) ]} *)
 val sse : (push:(?event:string -> ?id:string -> ?retry:int -> string -> unit) -> unit) -> Conn.t -> Conn.t

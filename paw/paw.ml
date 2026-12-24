@@ -196,7 +196,7 @@ let send_file ?content_type ?download ~path c = Conn.send_file c ?content_type ?
 let download ?content_type ~filename body c = Conn.download c ?content_type ~filename body
 
 (* Server-Sent Events with a labelled [push] for the common case (data events, optionally named) — no
-   need to spell out {!Sse.data}. Reach for {!Sse.stream} directly for comment heartbeats / full control. *)
+   need to spell out {!Sse.data}. Reach for {!Sse.stream} directly for full control. *)
 let sse (producer : push:(?event:string -> ?id:string -> ?retry:int -> string -> unit) -> unit) c =
   Sse.stream c (fun ~push -> producer ~push:(fun ?event ?id ?retry data -> push (Sse.data ?event ?id ?retry data)))
 

@@ -14,6 +14,9 @@ val to_wire : event -> string
 (** The SSE wire form: one [data:] line per payload line (CRLF-safe), optional [event]/[id]/[retry]
     fields, the blank line that dispatches. *)
 
-val stream : Conn.t -> (push:(event -> unit) -> unit) -> Conn.t
+val stream : ?quiet:float -> Conn.t -> (push:(event -> unit) -> unit) -> Conn.t
 (** Answer with an event stream: sets [content-type: text/event-stream] + [cache-control: no-cache];
-    the producer pushes events until it returns (it typically loops, blocking on its source). *)
+    the producer pushes events until it returns (it typically loops, blocking on its source). When the
+    browser goes away, what the producer waits for is cancelled.
+    @param quiet after so many seconds without an event a comment goes out, which browsers pass over (15):
+    so the server learns that a browser is gone, and no proxy takes the connection for a dead one. *)
