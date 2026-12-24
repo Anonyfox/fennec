@@ -47,11 +47,24 @@ val json_on_error : request_error -> Http.response
 (** The same, as [{"error", "status"}] JSON bodies — a drop-in [~on_error] for an API
     ([Paw.serve ~on_error:Paw.Server.json_on_error apps]). The 405 keeps its [Allow] header. *)
 
+(** What a server tells when it listens. *)
+type listening = {
+  addresses : string list;
+      (** each address with its port: ["127.0.0.1:4000"], or for all that there are of IPv4 and of IPv6 ["0.0.0.0:8080"] and
+          ["[::]:8080"] *)
+  urls : (string * string) list;
+      (** (endpoint name, url) for each in development, where each has a port of its own. None in production: all share one there, and
+          the host of a request says which it is for. *)
+}
+
+(** All of it in a sentence without its beginning and end, for a line at the start of an app: ["serving on 0.0.0.0:8080 and [::]:8080"]. *)
+val in_words : listening -> string
+
 val dev_urls : ?tls:bool -> Endpoint.t Host_router.t -> (string * string) list
-(** The (endpoint name, url) pairs {!run} will announce in dev — each endpoint at its forced port
-    (base+1+i, base from FENNEC_PORT or 4000) — known BEFORE the bind, so boot code (seeding, mailing
-    a link) can resolve {!Url.absolute} to the ports the server is about to listen on. [[]] for an
-    impossible port plan ({!run} reports that one). *)
+(** The [urls] {!run} will announce in dev — each endpoint at its forced port (base+1+i, base from
+    FENNEC_PORT or 4000) — known BEFORE the bind, so boot code (seeding, mailing a link) can resolve
+    {!Url.absolute} to the ports the server is about to listen on. [[]] for an impossible port plan
+    ({!run} reports that one). *)
 
 val main : (Eio_unix.Stdenv.base -> 'a) -> 'a
 (** As [Eio_main.run], for a program that {!run}s a server: each connection is an open file, and it asks the
@@ -69,16 +82,17 @@ val run :
   ?on_demand:(string -> unit) ->
   ?on_error:(request_error -> Http.response) ->
   ?on_access:(Access.t -> unit) ->
-  ?on_listen:((string * string) list -> unit) ->
+  ?on_listen:(listening -> unit) ->
   env:Eio_unix.Stdenv.base ->
   Endpoint.t Host_router.t ->
   (unit, [ `Bad_plan of string | `Port_in_use of int ]) result
 (** Run a {!Host_router} table, blocking until SIGINT/SIGTERM (graceful: stop accepting, let the
     requests being answered finish, then close idle keep-alive connections and websockets — their
-    clients reconnect to the next process; see {!Drain}). Prod: ONE routed port, worker domains per core. Dev: the routed gateway + one forced
-    convenience port per endpoint. Route tables compile ONCE here, never per request. Method-aware
-    misses (405 + [Allow], auto-OPTIONS) are computed only after every endpoint declines — off the
-    hot path.
+    clients reconnect to the next process; see {!Drain}). Prod: ONE routed port at every address of
+    the machine, worker domains per core. Dev: the routed gateway + one forced convenience port per
+    endpoint, for this machine only. [FENNEC_HOST] and [FENNEC_PORT] say where else, see {!Listener}.
+    Route tables compile ONCE here, never per request. Method-aware misses (405 + [Allow],
+    auto-OPTIONS) are computed only after every endpoint declines — off the hot path.
 
     {b What a client may do.} No client can hold its place by being slow on purpose, and none loses it
     for a bad connection, since what counts is that it goes on. Within [timeout] the TLS handshake has
@@ -108,4 +122,4 @@ val run :
     @param on_access        called once per finished request with its {!Access.t} (final status,
                             µs duration, post-gzip bytes). ZERO-COST when absent: with no sink, the
                             event is never built.
-    @param on_listen        called post-bind with the (endpoint name, url) pairs for the banner. *)
+    @param on_listen        called when it listens, with what there is to tell. *)

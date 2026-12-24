@@ -810,26 +810,43 @@ let%test "an accepted connection has TCP_NODELAY set" =
   no_delay flow;
   (not before) && nodelay flow
 
-(* base port, by precedence: explicit FENNEC_PORT; else dev 4000; else (prod) the PaaS-injected
-   $PORT (Heroku/Render/Fly/… — you're behind their router, serving plain HTTP on the assigned
-   port); else 443 when terminating TLS in-process (HTTPS, with :80 doing redirect + ACME), else 80. *)
-let base_port ~dev ~tls =
-  match Option.bind (Sys.getenv_opt Dev_proto.env_port) int_of_string_opt with
-  | Some p -> p
-  | None ->
-    if dev then 4000
-    else (match Option.bind (Sys.getenv_opt "PORT") int_of_string_opt with Some p -> p | None -> if tls then 443 else 80)
+(* What it tells when it listens. *)
+type listening = { addresses : string list; urls : (string * string) list }
 
-(* each endpoint at its own contiguous forced port (base+1+i); the gateway (base) is the supervisor's *)
-let named_urls ~tls plan entries =
-  let url p = Printf.sprintf "%s://localhost:%d" (if tls then "https" else "http") p in
-  List.mapi (fun i (e : Endpoint.t Host_router.entry) -> (e.Host_router.name, url (Port_plan.endpoint_port plan ~index:i))) entries
+let in_words { addresses; urls } =
+  let rec listed = function [] -> "" | [ one ] -> one | [ one; other ] -> one ^ " and " ^ other | one :: others -> one ^ ", " ^ listed others in
+  let own address = List.exists (Dev_proto.starts_with address) [ "127."; "[::1]" ] in
+  String.concat ""
+    [
+      "serving ";
+      listed (List.map (fun (name, url) -> name ^ " at " ^ url) urls);
+      (if urls = [] then "on " else ", on ");
+      listed addresses;
+      (if List.for_all own addresses then ", for this machine only" else "");
+    ]
+
+let%test "what a server tells: every address, in development where each endpoint is, and whether others can come" =
+  in_words { addresses = [ "0.0.0.0:8080"; "[::]:8080" ]; urls = [] } = "serving on 0.0.0.0:8080 and [::]:8080"
+  && in_words { addresses = [ "127.0.0.1:8080" ]; urls = [] } = "serving on 127.0.0.1:8080, for this machine only"
+  && in_words { addresses = [ "127.0.0.1:4000"; "127.0.0.1:4001"; "127.0.0.1:4002" ]; urls = [ ("web", "http://localhost:4001"); ("admin", "http://localhost:4002") ] }
+     = "serving web at http://localhost:4001 and admin at http://localhost:4002, on 127.0.0.1:4000, 127.0.0.1:4001 and 127.0.0.1:4002, for this machine only"
+
+(* where it listens, and at which ports: in production there is one *)
+let place ~dev ~tls entries =
+  let ( let* ) = Result.bind in
+  let* where = Listener.of_env ~dev in
+  let* base = Listener.port ~dev ~tls in
+  let* plan = Port_plan.of_base ~base ~count:(if dev then List.length entries else 0) in
+  Ok (where, plan)
+
+(* in development each endpoint has a port of its own (base+1+i) beside the gateway (base) *)
+let named_urls ~tls (where, plan) entries =
+  let url index = Printf.sprintf "%s://%s:%d" (if tls then "https" else "http") (Listener.host where) (Port_plan.endpoint_port plan ~index) in
+  List.mapi (fun i (e : Endpoint.t Host_router.entry) -> (e.Host_router.name, url i)) entries
 
 let dev_urls ?(tls = false) router =
   let entries = Host_router.entries router in
-  match Port_plan.of_base ~base:(base_port ~dev:true ~tls) ~count:(List.length entries) with
-  | Ok plan -> named_urls ~tls plan entries
-  | Error _ -> []
+  match place ~dev:true ~tls entries with Ok place -> named_urls ~tls place entries | Error _ -> []
 
 (* peek the SNI host from a connection without consuming it (MSG_PEEK), so an on-demand handler can
    ensure that host's cert before the TLS handshake reads the same ClientHello. Fail-safe → None. *)
@@ -874,22 +891,11 @@ let%test "a server domain allocates into a 1M-word minor heap once it has sized 
   let sized () = size_minor_heap (); (Gc.get ()).Gc.minor_heap_size in
   sized () >= minor_heap_words && Domain.join (Domain.spawn sized) >= minor_heap_words
 
-(* Another program has the port. Eio says so with the error of the system as it is on macOS, and wrapped into one of its own
-   on Linux. *)
-let is_taken = function
-  | Unix.Unix_error (Unix.EADDRINUSE, _, _) | Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (Unix.EADDRINUSE, _, _)), _) -> true
-  | _ -> false
-
-let%test "a busy port is one however Eio tells of it, and nothing else is" =
-  let told e = (Unix.Unix_error (e, "bind", ""), Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (e, "bind", "")))) in
-  let bare, wrapped = told Unix.EADDRINUSE and other, wrapped_other = told Unix.EACCES in
-  List.map is_taken [ bare; wrapped; other; wrapped_other; Not_found ] = [ true; true; false; false; false ]
-
 let main serve = Open_files.allow_enough (); Eio_main.run serve
 
 let has_too_many_files = function Eio.Io (Eio.Exn.X (Eio_unix.Unix_error ((Unix.EMFILE | Unix.ENFILE), _, _)), _) -> true | _ -> false
 
-let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : (string * string) list) -> ()) ~env (router : Endpoint.t Host_router.t) =
+let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : listening) -> ()) ~env (router : Endpoint.t Host_router.t) =
   let dev = match dev with Some d -> d | None -> Dev_proto.is_dev () in
   (* every paw keyed by the app secret resolves it now: a missing production secret fails the boot *)
   Secret.check ();
@@ -909,11 +915,10 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
   let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) timeout in
   let places = Eio.Semaphore.make max_conns in
   let entries = Host_router.entries router in
-  let base = base_port ~dev ~tls:(tls <> None) in
-  match Port_plan.of_base ~base ~count:(List.length entries) with
+  match place ~dev ~tls:(tls <> None) entries with
   | Error msg -> Error (`Bad_plan msg)
-  | Ok plan ->
-  let exception Port_in_use of int in
+  | Ok ((where, plan) as place) ->
+  let exception Cannot_listen of [ `Bad_plan of string | `Port_in_use of int ] in
   (try
   (* compile EVERY endpoint's handler ONCE here — the route tables are built at boot, never per
      request — and look them up by physical identity (the same Endpoint.t objects the router returns). *)
@@ -948,7 +953,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
      and each shows the same full stack. Another base (--port) moves the whole block, so that several
      instances never collide. *)
   let binds =
-    if not dev then [ (base, by_host, allowed_for) ]
+    if not dev then [ (Port_plan.gateway plan, by_host, allowed_for) ]
     else
       let forced =
         List.mapi
@@ -991,64 +996,59 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
   (* an inherited socket for a port this plan no longer binds (an endpoint was removed) is closed, so
      the supervisor can release it — a held port nobody accepts on would hang its clients *)
   List.iter (fun (port, fd) -> if not (List.exists (fun (p, _, _) -> p = port) binds) then (try Unix.close (fd_of_int fd) with Unix.Unix_error _ -> ())) inherited;
-  List.iter
-    (fun (port, resolve, allowed) ->
-      let socket : [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t =
-        match List.assoc_opt port inherited with
-        | Some fd -> (Eio_unix.Net.import_socket_listening ~sw ~close_unix:true (fd_of_int fd) :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t)
-        | None ->
-          let s =
-            try Eio.Net.listen ~sw ~backlog:128 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
-            with e when is_taken e -> raise (Port_in_use port)
-          in
-          (* dev, a socket of its own (the supervisor did not know the ports yet — the first boot):
-             opt into SO_REUSEPORT AFTER the bind, so the supervisor can bind the same port BEFORE
-             stopping this server and new connections queue for the next one (on BSD/macOS the
-             last-bound listener takes them). Set after the bind, so a plain second bind — another
-             server, a stale one — is still refused: conflict detection is untouched. *)
-          if dev then
-            Option.iter
-              (fun fd -> try Eio_unix.Fd.use_exn "fennec-dev-reuseport" fd (fun u -> Unix.setsockopt u Unix.SO_REUSEPORT true) with Unix.Unix_error _ -> ())
-              (Eio_unix.Resource.fd_opt s);
-          s
-      in
-      let handle flow addr =
-        size_minor_heap ();   (* once per worker domain; then one domain-local read *)
-        no_delay flow;
-        (* on-demand TLS: peek the SNI and ensure its certificate BEFORE reading the source, so a
-           first connection to a new tenant domain issues the cert then handshakes with it *)
-        (match on_demand with Some ensure -> (match peek_sni ~timeout flow with Some host -> (try ensure host with _ -> ()) | None -> ()) | None -> ());
-        (* [tls] is a SOURCE read per connection (not a static config) so ACME renewal can swap
-           the live cert with no restart; [None] (no TLS, or ACME hasn't issued yet) serves plain *)
-        let tls = Option.bind tls (fun source -> source ()) in
-        handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ?tls ~allowed ~resolve flow addr
-      in
-      let on_error e =
-        (* a client going away mid-request (reset / broken pipe / EOF) is normal (a reload abandons
-           in-flight connections) — not a server error; only genuinely unexpected errors get a line *)
-        let s = Printexc.to_string e in
-        let client_gone = e = End_of_file || contains s "Connection reset" || contains s "Connection_reset" || contains s "Broken pipe" || contains s "EPIPE" in
-        if not client_gone then report "fennec: connection error: %s" s
-      in
-      let on_trouble e =
-        if has_too_many_files e then
-          report "fennec: %d files are open, and this process may not have more, so nobody can connect until some are closed. Each connection is one: raise the limit (ulimit -n, LimitNOFILE for systemd), or have fewer of them (max_conns)." (Open_files.limit ())
-        else report "fennec: nobody can connect just now: %s" (Printexc.to_string e)
-      in
-      (* stop accepting when the drain begins; once it is quiet, cancel the rest (idle connections,
-         websockets) instead of waiting for clients that will never hang up *)
-      let stop = Drain.stopped drain in
-      Eio.Fiber.fork ~sw (fun () ->
-          Eio.Fiber.first
-            (fun () -> Acceptor.run ~domain_mgr ~domains:parallelism ~clock ~places ~stop ~on_error ~on_trouble socket handle)
-            (fun () -> Eio.Promise.await drained)))
-    binds;
-  (* every port is now bound — announce ONLY here (a failed bind exit 98'd above). Each endpoint is
-     announced at its own contiguous forced port (base+1+i); the gateway (base) is the supervisor's
-     to show, since it owns the banner and knows the base. *)
-  on_listen (named_urls ~tls:(tls <> None) plan entries);
+  let sockets port =
+    match List.filter_map (fun (held, fd) -> if held = port then Some (fd_of_int fd) else None) inherited with
+    | _ :: _ as held -> held
+    | [] -> (
+      match Listener.open_ where ~port with
+      | Error why -> raise (Cannot_listen why)
+      | Ok sockets ->
+        (* dev, sockets of its own (the supervisor did not know the ports yet — the first boot):
+           opt into SO_REUSEPORT AFTER the bind, so the supervisor can bind the same port BEFORE
+           stopping this server and new connections queue for the next one (on BSD/macOS the
+           last-bound listener takes them). Set after the bind, so a plain second bind — another
+           server, a stale one — is still refused: conflict detection is untouched. *)
+        if dev then List.iter (fun socket -> try Unix.setsockopt socket Unix.SO_REUSEPORT true with Unix.Unix_error _ -> ()) sockets;
+        sockets)
+  in
+  let handle ~resolve ~allowed flow addr =
+    size_minor_heap ();   (* once per worker domain; then one domain-local read *)
+    no_delay flow;
+    (* on-demand TLS: peek the SNI and ensure its certificate BEFORE reading the source, so a
+       first connection to a new tenant domain issues the cert then handshakes with it *)
+    (match on_demand with Some ensure -> (match peek_sni ~timeout flow with Some host -> (try ensure host with _ -> ()) | None -> ()) | None -> ());
+    (* [tls] is a SOURCE read per connection (not a static config) so ACME renewal can swap
+       the live cert with no restart; [None] (no TLS, or ACME hasn't issued yet) serves plain *)
+    let tls = Option.bind tls (fun source -> source ()) in
+    handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ?tls ~allowed ~resolve flow addr
+  in
+  let on_error e =
+    (* a client going away mid-request (reset / broken pipe / EOF) is normal (a reload abandons
+       in-flight connections) — not a server error; only genuinely unexpected errors get a line *)
+    let s = Printexc.to_string e in
+    let client_gone = e = End_of_file || contains s "Connection reset" || contains s "Connection_reset" || contains s "Broken pipe" || contains s "EPIPE" in
+    if not client_gone then report "fennec: connection error: %s" s
+  in
+  let on_trouble e =
+    if has_too_many_files e then
+      report "fennec: %d files are open, and this process may not have more, so nobody can connect until some are closed. Each connection is one: raise the limit (ulimit -n, LimitNOFILE for systemd), or have fewer of them (max_conns)." (Open_files.limit ())
+    else report "fennec: nobody can connect just now: %s" (Printexc.to_string e)
+  in
+  let opened =
+    List.concat_map
+      (fun (port, resolve, allowed) ->
+        let door socket = (socket, ((Eio_unix.Net.import_socket_listening ~sw ~close_unix:true socket :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t), handle ~resolve ~allowed)) in
+        List.map door (sockets port))
+      binds
+  in
+  (* stop accepting when the drain begins; once it is quiet, cancel the rest (idle connections,
+     websockets) instead of waiting for clients that will never hang up *)
+  let accept () = Acceptor.run ~domain_mgr ~domains:parallelism ~clock ~places ~stop:(Drain.stopped drain) ~on_error ~on_trouble (List.map snd opened) in
+  Eio.Fiber.fork ~sw (fun () -> Eio.Fiber.first accept (fun () -> Eio.Promise.await drained));
+  (* only here: it does listen (a failed bind has left above) *)
+  on_listen { addresses = List.concat_map (fun (socket, _) -> Listener.told socket) opened; urls = (if dev then named_urls ~tls:(tls <> None) place entries else []) };
   Ok ()
-  with Port_in_use port -> Error (`Port_in_use port))
+  with Cannot_listen why -> Error (why :> [ `Bad_plan of string | `Port_in_use of int ]))
 
 let%test "dev_urls: the ports run will bind, in declaration order, known before the bind" =
   let ep name hosts = Endpoint.make ~name ~hosts () in
@@ -1077,9 +1077,12 @@ let with_env_ vars f =
   List.iter (fun (k, v) -> Unix.putenv k v) vars;
   Fun.protect ~finally:(fun () -> List.iter (fun (k, v) -> Unix.putenv k (Option.value v ~default:"")) saved) f
 
+(* the server of a test is for this machine only: a firewall may ask about each new program that listens to others *)
+let at_ ?(host = "127.0.0.1") port = with_env_ [ (Dev_proto.env_port, string_of_int port); (Dev_proto.env_host, host) ]
+
 let%test "shutdown: an idle keep-alive connection doesn't hold SIGTERM; a request being answered finishes with connection: close [budget 600ms: a 150 ms request drains]" =
   let port = free_port_ () in
-  with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
+  at_ port @@ fun () ->
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
   let ep =
@@ -1121,7 +1124,7 @@ let%test "shutdown: an idle keep-alive connection doesn't hold SIGTERM; a reques
 
 let%test "shutdown: a connection accepted before the signal whose request arrives just after is answered, not closed empty [budget 600ms: a 10 ms late request drains]" =
   let port = free_port_ () in
-  with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
+  at_ port @@ fun () ->
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
   let ep = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/" (fun c -> Conn.text c "still answered") in
@@ -1142,14 +1145,16 @@ let%test "shutdown: a connection accepted before the signal whose request arrive
         answer := Eio.Buf_read.take_all (Eio.Buf_read.of_flow c ~max_size:65536));
     contains !answer " 200 " && contains !answer "still answered"
 
+let this_machine = Eio.Net.Ipaddr.V4.loopback
+
 (* runs [test] beside a server for this endpoint, and ends it *)
-let%fixture beside_server_ ?timeout ?max_conns ?on_access endpoint test =
+let%fixture beside_server_ ?host ?timeout ?max_conns ?on_access endpoint test =
   let port = free_port_ () in
-  with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
+  at_ ?host port @@ fun () ->
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and listening, ready = Eio.Promise.create () in
   let router = Result.get_ok (Host_router.build [ ("t", [ "*" ], endpoint) ]) in
-  let connect ~sw = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+  let connect ~sw address = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Tcp (address, port)) in
   Eio.Switch.run @@ fun sw ->
   Eio.Fiber.fork ~sw (fun () -> ignore (run ?timeout ?max_conns ?on_access ~dev:false ~parallelism:1 ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router));
   Eio.Promise.await listening;
@@ -1171,7 +1176,7 @@ let%test_unit "who takes nothing, or does not come to an end, holds no place for
     (* there is one place, and somebody waits for it *)
     let then_another (what, words) =
       Eio.Switch.run @@ fun sw ->
-      let say words = let c = connect ~sw in Eio.Flow.copy_string words c; c in
+      let say words = let c = connect ~sw this_machine in Eio.Flow.copy_string words c; c in
       ignore (say words);
       let first_line () = Eio.Buf_read.line (Eio.Buf_read.of_flow (say (get "/")) ~max_size:65536) in
       match Eio.Time.with_timeout_exn clock 2. first_line with
@@ -1185,6 +1190,26 @@ let%test_unit "who takes nothing, or does not come to an end, holds no place for
   beside_server_ ~timeout:0.05 ~max_conns:1 ~on_access:(fun a -> log := (a.path, a.status) :: !log) endpoint test;
   Hunt_unit.check "what the log has of them" (List.filter (fun (path, _) -> path <> "/") (List.rev !log) = [ ("/large", 200); ("/file", 200); ("/stream", 200); ("", 408); ("", 408) ])
 
+let%test_unit "in production every address of the machine is served, and with FENNEC_HOST that one alone [budget 500ms: two servers]" =
+  (* the address that this machine would send from; nothing is sent *)
+  let own =
+    let socket = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_DGRAM 0 in
+    Fun.protect ~finally:(fun () -> Unix.close socket) @@ fun () ->
+    match Unix.connect socket (ADDR_INET (Unix.inet_addr_of_string "192.0.2.1", 9)); Unix.getsockname socket with
+    | ADDR_INET (address, _) -> Eio_unix.Net.Ipaddr.of_unix address
+    | ADDR_UNIX _ | (exception Unix.Unix_error _) -> Hunt_unit.skip "this machine has no address in a network"
+  in
+  let who = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/" (fun c -> Conn.text c ("you are " ^ Option.value (Conn.remote_ip c) ~default:"nobody")) in
+  let answers ~connect address =
+    Eio.Switch.run @@ fun sw ->
+    match connect ~sw address with
+    | c -> Eio.Flow.copy_string "GET / HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n" c; contains (Eio.Buf_read.take_all (Eio.Buf_read.of_flow c ~max_size:65536)) ("you are " ^ Ip.to_string address)
+    | exception Eio.Io (Eio.Net.E (Connection_failure _), _) -> false
+  in
+  let served ?host () = beside_server_ ?host who (fun ~clock:_ ~connect -> List.map (answers ~connect) [ own; this_machine; Eio.Net.Ipaddr.V6.loopback ]) in
+  Hunt_unit.check "all, each client with its address as it writes it" (served ~host:"" () = [ true; true; true ]);
+  Hunt_unit.check "one" (served ~host:"127.0.0.1" () = [ false; true; false ])
+
 let%test_unit "websockets that break off without a word give their places back, and a failure of the app in one is in the log" =
   let log = ref [] and closed = ref 0 in
   let join (ch : Ws_channel.t) = ch.on_text <- failwith; ch.on_close <- (fun () -> incr closed) in
@@ -1192,7 +1217,7 @@ let%test_unit "websockets that break off without a word give their places back, 
   let test ~clock ~connect =
     let ask ?(say = ignore) head =
       Eio.Switch.run @@ fun sw ->
-      let c = connect ~sw in
+      let c = connect ~sw this_machine in
       Eio.Flow.copy_string (head ^ "\r\nHost: x\r\n\r\n") c;
       let first = Eio.Buf_read.line (Eio.Buf_read.of_flow c ~max_size:65536) in
       say c; first

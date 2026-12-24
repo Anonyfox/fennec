@@ -1,4 +1,4 @@
-(* Takes the connections from a listening socket, each in a fiber of its own. *)
+(* Takes the connections from listening sockets, each in a fiber of its own. *)
 
 (* when none can be accepted: so long until it is tried again, and until that is told once more *)
 let pause = 0.1
@@ -9,9 +9,12 @@ let has_left = function
   | Eio.Io ((Eio.Net.E (Connection_reset _) | Eio.Exn.X (Eio_unix.Unix_error (Unix.ECONNABORTED, _, _))), _) -> true
   | _ -> false
 
-let serve ~clock ~places ~stop ~on_error ~told ~on_trouble socket handle =
+(* a socket for both families has 203.0.113.7 as ::ffff:203.0.113.7 *)
+let plain = function `Tcp (address, port) -> `Tcp (Ip.plain address, port) | `Unix _ as other -> other
+
+let serve ~clock ~places ~stop ~on_error ~told ~on_trouble doors =
   Eio.Switch.run ~name:"connections" @@ fun sw ->
-  let connection flow addr () =
+  let connection handle flow addr () =
     Fun.protect ~finally:(fun () -> Eio.Flow.close flow; Eio.Semaphore.release places) @@ fun () ->
     match handle flow addr with
     | () -> ()
@@ -23,21 +26,21 @@ let serve ~clock ~places ~stop ~on_error ~told ~on_trouble socket handle =
     if now -. last > told_every && Atomic.compare_and_set told last now then on_trouble e;
     Eio.Time.sleep clock pause
   in
-  let rec accept () =
+  let rec accept ((socket, handle) as door) () =
     (match Eio.Net.accept ~sw socket with
      | flow, addr ->
        (* While all places are taken nobody else is accepted: the others wait in the kernel's queue and hold no open file here. *)
        Eio.Semaphore.acquire places;
-       Eio.Fiber.fork ~sw (connection flow addr)
+       Eio.Fiber.fork ~sw (connection handle flow (plain addr))
      | exception (Eio.Cancel.Cancelled _ as e) -> raise e
      | exception e -> if not (has_left e) then trouble e);
-    accept ()
+    accept door ()
   in
-  Eio.Fiber.first accept (fun () -> Eio.Promise.await stop)
+  Eio.Fiber.first (fun () -> Eio.Fiber.all (List.map accept doors)) (fun () -> Eio.Promise.await stop)
 
-let run ~domain_mgr ~domains ~clock ~places ~stop ~on_error ~on_trouble socket handle =
+let run ~domain_mgr ~domains ~clock ~places ~stop ~on_error ~on_trouble doors =
   let told = Atomic.make neg_infinity in
-  let serve () = serve ~clock ~places ~stop ~on_error ~told ~on_trouble socket handle in
+  let serve () = serve ~clock ~places ~stop ~on_error ~told ~on_trouble doors in
   Eio.Switch.run @@ fun sw ->
   for _ = 2 to domains do Eio.Fiber.fork ~sw (fun () -> Eio.Domain_manager.run domain_mgr serve) done;
   serve ()
@@ -69,8 +72,7 @@ let%fixture troubles_ ?(failures = []) ~places handle test =
   let on_trouble e = troubles := e :: !troubles in
   let serve () =
     run ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~domains:1 ~clock ~places:(Eio.Semaphore.make places) ~stop ~on_error:raise ~on_trouble
-      (Eio.Resource.T (fake, Eio.Net.Pi.listening_socket (module Fake)))
-      (fun _ _ -> handle ())
+      [ (Eio.Resource.T (fake, Eio.Net.Pi.listening_socket (module Fake)), fun _ _ -> handle ()) ]
   in
   Eio.Time.with_timeout_exn clock 5. (fun () -> Eio.Fiber.both serve (fun () -> test ~clock fake; Eio.Promise.resolve tell_stop ()));
   !troubles

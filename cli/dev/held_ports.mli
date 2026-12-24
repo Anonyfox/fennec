@@ -6,8 +6,8 @@
 (** The ports that this process holds. *)
 type t
 
-(** None yet. *)
-val create : unit -> t
+(** None yet, of those at the addresses where the server listens. *)
+val create : Paw.Listener.t -> t
 
 (** Hold exactly [ports]: bind any not held yet (best effort — a port someone else holds is left to
     the server, which reports the conflict), keep the ones already held, close the rest. The bind

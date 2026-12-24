@@ -11,7 +11,7 @@ open Accounts_secrets
 (* A development build never throttles this machine's own sign-ins: every tab, test suite and console
    shares the loopback address, and nothing on the machine is guessing passwords. Production charges
    loopback like anyone (behind a proxy, every request may arrive from it). *)
-let dev_loopback ip = Paw.Dev_proto.is_dev () && (ip = "127.0.0.1" || ip = "::1" || ip = "::ffff:127.0.0.1")
+let dev_loopback ip = Paw.Dev_proto.is_dev () && (ip = "127.0.0.1" || ip = "::1")
 
 (* [make_lazy] takes the secret as a thunk (the native singleton's: resolved on first use, see
    {!Accounts_native}); [make] is the eager, validated public form *)

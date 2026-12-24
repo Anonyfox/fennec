@@ -64,6 +64,8 @@ Each is a `make` returning a `Paw.t`, so it drops into any `seq` or `Endpoint`:
 
 ### Built-in behaviours (no wiring)
 
+A production server listens at every address of the machine, IPv4 and IPv6, a development one for this machine only, and either says so when it starts. `FENNEC_HOST` sets another address and `FENNEC_PORT` the port.
+
 The server already does the HTTP-correct thing on a miss: a path that exists for other methods returns **`405` with an `Allow` header** (not a blanket 404), and an **`OPTIONS`** probe with no explicit handler is auto-answered **`204` + `Allow`**. An explicit `OPTIONS` route or a `Cors` paw still wins.
 
 Building a JSON API? Pass the ready-made renderer — `Paw.serve ~on_error:Paw.json_errors apps` — and those framework errors come back as `{"error":…,"status":…}` instead of plain text. Give each route a `~doc:"…"` and `Paw.describe "/v1" (fun routes c -> …)` serves the endpoint's own route table (method, pattern, doc) — a self-documenting API that can't drift from the routes it serves.

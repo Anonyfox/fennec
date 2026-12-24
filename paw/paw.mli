@@ -101,16 +101,20 @@ end
     {!Tls_termination.of_file_pairs}); [?acme] obtains and renews Let's Encrypt certificates
     automatically for the domains the router answers (on-demand for new tenants). With {e either}, in
     production the app serves HTTPS on :443 and a :80 front 301-redirects HTTP→HTTPS (and answers the
-    ACME HTTP-01 challenge) — so a BYO cert gets the same auto-upgrade as ACME. The listen port comes
-    from [$FENNEC_PORT] (else 4000 in dev, [$PORT], or 443/80 when terminating TLS).
+    ACME HTTP-01 challenge) — so a BYO cert gets the same auto-upgrade as ACME.
 
-    A clashing route table or a busy port prints a message and exits. For finer control — your own Eio
-    env, a prebuilt router — use {!Host_router.build} + {!Server.run}. *)
+    It listens at every address of the machine in production, IPv4 and IPv6, and in development for
+    this machine only; [FENNEC_HOST] sets another address. The port comes from [FENNEC_PORT], else in
+    production from [PORT], else it is 80, or 443 with a certificate, and 4000 in development. A line on
+    stderr says where it listens, unless [?on_listen] does something else with that.
+
+    A clashing route table, a busy port or an address that is none prints a message and exits. For finer
+    control — your own Eio env, a prebuilt router — use {!Host_router.build} + {!Server.run}. *)
 val serve :
   ?tls:Tls_termination.t ->
   ?acme:Acme.config ->
   ?on_error:(Server.request_error -> Http.response) ->
-  ?on_listen:((string * string) list -> unit) ->
+  ?on_listen:(Server.listening -> unit) ->
   Endpoint.t list ->
   unit
 
@@ -333,6 +337,10 @@ module Gzip = Gzip
 
 (** Deterministic dev port allocation from a base port (gateway + one port per endpoint). *)
 module Port_plan = Port_plan
+
+(** At which address a server listens: every one of the machine in production, only this machine's own
+    one in development, or what [FENNEC_HOST] says. *)
+module Listener = Listener
 
 (** {1 Routing & virtual hosts} *)
 

@@ -489,14 +489,14 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
   (* start the effects-outbox delivery worker (a no-op when no effect handler is registered — an app
      with no fire-and-forget effects pays nothing — and only in the HTTP-serving server) *)
   Fennec_pulse_workflow.Outbox.start ~sw ~clock:(Eio.Stdenv.clock env);
-  (* announce only AFTER the server actually binds (Server.run calls [on_listen] post-listen) with
-     the (endpoint name, url) pairs it allocated — a failed bind never prints a misleading "ready"
-     line first. The dev supervisor owns the terminal: report named URLs for its banner, else stay quiet. *)
-  let announce (named : (string * string) list) =
-    if is_dev then Paw.Url.register named;
+  (* announce only AFTER the server actually binds (Server.run calls [on_listen] post-listen) — a
+     failed bind never prints a misleading "ready" line first. The dev supervisor owns the terminal:
+     report named URLs for its banner, else say where it listens. *)
+  let announce (listening : Paw.Server.listening) =
+    if is_dev then Paw.Url.register listening.urls;
     match (if is_dev then Sys.getenv_opt Dev_proto.env_dev_ui else None) with
-    | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line named)
-    | _ -> Printf.eprintf "%s serving %d endpoint(s)%s\n%!" Dev_proto.chatter_prefix (List.length named) (if livereload_on then " (dev: livereload on)" else "")
+    | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line listening.urls)
+    | _ -> Printf.eprintf "%s %s%s\n%!" Dev_proto.chatter_prefix (Paw.Server.in_words listening) (if livereload_on then " (dev: livereload on)" else "")
   in
   let on_error = answer_refusals (Option.value on_error ~default:Paw.Server.default_on_error) in
   match Paw.Server.run ~timeout ~max_conns ?tls:tls_source ?on_demand ~on_error ~dev:is_dev ~on_listen:announce ~env router with

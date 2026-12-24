@@ -71,6 +71,7 @@ let () =
     Unix.close s; port
   in
   Unix.putenv "FENNEC_PORT" (string_of_int port);
+  Unix.putenv "FENNEC_HOST" "127.0.0.1";
   Unix.putenv "FENNEC_SECRET" (String.make 64 'x');
   let app = Paw.Endpoint.make ~name:"realtime" ~hosts:[ "*" ] () |> Paw.Endpoint.use (D.paw ~user_id:(fun _ -> None) ()) in
   let router = match Paw.Host_router.build [ ("realtime", [ "*" ], app) ] with Ok router -> router | Error _ -> assert false in

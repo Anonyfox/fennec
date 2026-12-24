@@ -24,6 +24,7 @@ let env_console = "FENNEC_CONSOLE" (* "1" → serve boots the runtime + the eval
 let env_console_sock = "FENNEC_CONSOLE_SOCK" (* path of the console eval unix socket the engine listens on (dev only) *)
 let env_console_interfaces = "FENNEC_CONSOLE_INTERFACES" (* the folders whose interfaces the console types a phrase against, parted by colons *)
 let env_port = "FENNEC_PORT" (* the base port: dev allocates the block from here; prod listens on it *)
+let env_host = "FENNEC_HOST" (* the address it listens at: by itself this machine's own one in dev, every one in prod *)
 let env_parallelism = "FENNEC_PARALLELISM" (* optional worker-domain (per-core) override; auto by default *)
 let env_listen_fds = "FENNEC_LISTEN_FDS" (* "port=fd,…": listening sockets the dev supervisor holds across restarts *)
 
@@ -193,6 +194,7 @@ let parse_http_line (line : string) : Access.t option =
 let%test "env_mode name"        = env_mode = "FENNEC_ENV"
 let%test "env_livereload name"  = env_livereload = "FENNEC_LIVERELOAD"
 let%test "env_port name"        = env_port = "FENNEC_PORT"
+let%test "env_host name"        = env_host = "FENNEC_HOST"
 let%test "env_parallelism name" = env_parallelism = "FENNEC_PARALLELISM"
 let%test "env_test_url name"    = env_test_url = "HUNT_URL"
 let%test "env_test_endpoints name" = env_test_endpoints = "HUNT_ENDPOINTS"

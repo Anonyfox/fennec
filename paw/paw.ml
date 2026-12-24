@@ -62,9 +62,9 @@ end
    redirects HTTP->HTTPS (and answers the ACME HTTP-01 challenge), so in-process HTTPS is transparent.
    A clashing route table or a busy port fails loudly. Drop to Host_router.build + Server.run for your
    own Eio env / prebuilt router. *)
-let serve ?tls ?acme ?on_error ?on_listen endpoints =
+let serve ?tls ?acme ?on_error ?(on_listen = fun listening -> Printf.eprintf "paw: %s\n%!" (Server.in_words listening)) endpoints =
   let run ~env ~tls ~on_demand router =
-    match Server.run ?tls ?on_demand ?on_error ?on_listen ~env router with
+    match Server.run ?tls ?on_demand ?on_error ~on_listen ~env router with
     | Ok () -> ()
     | Error (`Port_in_use port) ->
       Printf.eprintf "paw: port %d is already in use\n%!" port;
@@ -246,6 +246,7 @@ module Server = Server
 module Responder = Responder
 module Gzip = Gzip
 module Port_plan = Port_plan
+module Listener = Listener
 
 (** {1 Routing & virtual hosts} *)
 module Endpoint = Endpoint
