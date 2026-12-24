@@ -112,10 +112,35 @@ let run ~net ~scenario ~auth ~advertise_auth =
   | None, Some _ -> failf "scenario %d: unexpected AUTH on an unauthenticated server" scenario
   | None, None -> ())
 
+(* What a visitor writes as an address could go on with commands of its own, for a mail of its own to anybody. *)
+let smuggled ~net =
+  let evil = "ada@example.com>\r\nRCPT TO:<bob@example.com" in
+  let mail = Mail.make ~from:(Mail.Address.v "no-reply@acme.test") ~to_:[ Mail.Address.v evil ] ~subject:"Hi" ~text:"x" () in
+  (match Mail.send mail with
+  | Error (Mail.Invalid_message _) -> ()
+  | Error (Mail.Transport_error why) -> failf "an address with a command in it got as far as the server: %s" why
+  | Ok () -> failf "an address with a command in it was taken");
+  Eio.Switch.run @@ fun sw ->
+  let socket = Eio.Net.listen ~sw ~backlog:1 ~reuse_addr:true net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr socket with `Tcp (_, port) -> port | `Unix _ -> assert false in
+  let cap = { mail_from = None; rcpts = []; data = None; auth = None } in
+  let config = { Mail.Smtp.host = "127.0.0.1"; port; security = Plaintext; user = None; pass = None; ehlo_domain = "acme.test" } in
+  let sent =
+    Eio.Fiber.first
+      (fun () -> Mail.Smtp.send ~sw ~net config ~envelope_from:"no-reply@acme.test" ~recipients:[ evil ] ~data:"Subject: Hi\r\n\r\nx")
+      (fun () ->
+        let flow, _addr = Eio.Net.accept ~sw socket in
+        serve flow ~advertise_auth:false ~cap;
+        Eio.Fiber.await_cancel ())
+  in
+  if cap.rcpts <> [] then failf "the server was told: %s" (String.concat " / " cap.rcpts);
+  if Result.is_ok sent then failf "a line break in an address was taken"
+
 let () =
   Eio_main.run @@ fun env ->
   Mirage_crypto_rng_unix.use_default ();
   let net = Eio.Stdenv.net env in
   run ~net ~scenario:0 ~auth:None ~advertise_auth:false;
   run ~net ~scenario:1 ~auth:(Some ("user", "s3cret")) ~advertise_auth:true;
+  smuggled ~net;
   print_endline "mail/smtp: OK (MAIL_URL → boot → compose → submit; plaintext + AUTH PLAIN; DATA intact)"

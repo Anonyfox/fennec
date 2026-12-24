@@ -17,7 +17,12 @@ let b64 = Base64.encode_string
    and [string -> unit] are monomorphic, so the swap is just two field writes) *)
 type conn = { mutable r : Eio.Buf_read.t; mutable write : string -> unit }
 
-let line conn s = conn.write (s ^ "\r\n")
+exception Smtp of string
+
+(* a line break would begin a command of its own *)
+let line conn s =
+  if String.exists (fun c -> c = '\r' || c = '\n') s then raise (Smtp (Printf.sprintf "%S is no command" s));
+  conn.write (s ^ "\r\n")
 
 (* read one reply, folding ESMTP multi-line continuations ("NNN-...") into the final ("NNN ...") code +
    the full text (used to sniff EHLO capabilities) *)
@@ -31,8 +36,6 @@ let reply conn =
     if String.length l >= 4 && l.[3] = '-' then loop code else (code, Buffer.contents buf)
   in
   loop 0
-
-exception Smtp of string
 
 (* require a reply class (2 ⇒ 2xx success, 3 ⇒ 3xx intermediate like 354/334) *)
 let need cls (code, _) ctx = if code / 100 <> cls then raise (Smtp (Printf.sprintf "%s: server replied %d" ctx code))

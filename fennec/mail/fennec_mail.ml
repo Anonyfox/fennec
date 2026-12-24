@@ -35,7 +35,10 @@ let recipients m = List.map Address.email (m.to_ @ m.cc @ m.bcc)
 let validate m =
   if recipients m = [] then Error (Invalid_message "no recipients (to/cc/bcc all empty)")
   else if m.text = None && m.html = None then Error (Invalid_message "no text or html body")
-  else Ok ()
+  else
+    match List.find_opt (fun one -> not (Address.valid one)) ((m.from :: Option.to_list m.reply_to) @ m.to_ @ m.cc @ m.bcc) with
+    | Some one -> Error (Invalid_message (Printf.sprintf "%S is no address" (Address.email one)))
+    | None -> Ok ()
 
 type transport = t -> (unit, error) result
 
@@ -178,10 +181,14 @@ let deliver m =
   (match !_dev_capture with Some f -> ( try f m with _ -> ()) | None -> ());
   match !_transport with Some tr -> tr m | None -> log_transport () m
 
+(* one that can never be sent is told to whoever sends it, and not to the outbox, which would try for days *)
 let send m =
-  if not (List.for_all (fun h -> h m) !_hooks) then Ok () (* a before-send hook dropped it *)
-  else if !_deferred m then Ok () (* a workflow effect: handed to the durable outbox, which calls [deliver] *)
-  else deliver m
+  match validate m with
+  | Error _ as refused -> refused
+  | Ok () ->
+    if not (List.for_all (fun h -> h m) !_hooks) then Ok () (* a before-send hook dropped it *)
+    else if !_deferred m then Ok () (* a workflow effect: handed to the durable outbox, which calls [deliver] *)
+    else deliver m
 
 (* ---- inline tests (the socket-level SMTP test lives in test/ — it needs a real Eio loop) ---- *)
 

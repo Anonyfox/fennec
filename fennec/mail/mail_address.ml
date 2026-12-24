@@ -18,13 +18,18 @@ let of_string s =
 
 let email t = t.email
 
-let is_ascii_printable s = String.for_all (fun c -> let n = Char.code c in n >= 0x20 && n < 0x7f) s
+(* Nothing in it means something to a mail server or in a header, so it can only be one address. Letters of other alphabets are
+   for the server to take or not. *)
+let valid t =
+  let word ?(also = "") text =
+    text <> "" && String.for_all (fun c -> c > ' ' && c <> '\x7f' && (String.contains also c || not (String.contains "()<>[]:;,\\\"" c))) text
+  in
+  match String.split_on_char '@' t.email with
+  | [ who; place ] -> word who && (word place || (String.starts_with ~prefix:"[" place && word ~also:"[]:" place))
+  | _ -> false
 
 (* RFC 5322 "specials" — their presence in a display-name phrase forces a quoted-string *)
 let has_specials s = String.exists (fun c -> String.contains "()<>[]:;@\\,.\"" c) s
-
-(* RFC 2047 'B' (base64) encoded-word — used for a non-ASCII display name so the header stays 7-bit *)
-let encoded_word s = "=?UTF-8?B?" ^ Base64.encode_string s ^ "?="
 
 (* a quoted-string: wrap in DQUOTE, backslash-escaping DQUOTE and backslash *)
 let quote s =
@@ -35,13 +40,15 @@ let quote s =
   Buffer.contents b
 
 let encode_name name =
-  if not (is_ascii_printable name) then encoded_word name
-  else if has_specials name then quote name
-  else name
+  let name = Mail_words.line name in
+  if has_specials name && Mail_words.plain name then quote name else Mail_words.text name
 
-let to_header t = match t.name with None -> t.email | Some n -> encode_name n ^ " <" ^ t.email ^ ">"
+let to_header t =
+  let email = Mail_words.line t.email in
+  match t.name with None -> email | Some n -> encode_name n ^ " <" ^ email ^ ">"
 
-let header_list addrs = String.concat ", " (List.map to_header addrs)
+(* each on a line of its own, for a line has room for thirty or so *)
+let header_list addrs = String.concat ",\r\n " (List.map to_header addrs)
 
 (* ---- inline tests ---- *)
 
@@ -59,3 +66,10 @@ let%test "a name with specials is quoted; a non-ASCII name is RFC-2047 encoded" 
 let%test "of_string parses both forms and ignores surrounding space" =
   let a = of_string "  Ada <ada@example.com> " and b = of_string "bob@example.com" in
   a.name = Some "Ada" && a.email = "ada@example.com" && b.name = None && b.email = "bob@example.com"
+
+let%test_unit "what is an address" =
+  let is expected email = Hunt_unit.check (Printf.sprintf "%S" email) (valid (v email) = expected) in
+  List.iter (is true) [ "ada@example.com"; " ada@example.com "; "a.b+c'd@x-y.example"; "root@localhost"; "ada@[10.0.0.1]"; "ada@[IPv6:::1]"; "jörg@bär.example" ];
+  List.iter (is false)
+    [ ""; "ada"; "@example.com"; "ada@"; "ada@b@example.com"; "ada lovelace@example.com"; "ada@example.com, bob@example.com"; "a@example.com,b";
+      "ada@example.com>\r\nRCPT TO:<bob@example.com"; "<ada@example.com>"; "ada\x00@example.com"; "group:ada@example.com" ]
