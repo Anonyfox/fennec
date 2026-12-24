@@ -18,8 +18,15 @@ let default_trusted ip =
   starts_with "127." ip || starts_with "10." ip || starts_with "192.168." ip || ip = "::1" || starts_with "fc" ip || starts_with "fd" ip
   || (starts_with "172." ip && match String.split_on_char '.' ip with _ :: o2 :: _ -> ( match int_of_string_opt o2 with Some n -> n >= 16 && n <= 31 | None -> false) | _ -> false)
 
+(* some proxies add the port, which is another one for each connection: 203.0.113.7:51234, [2001:db8::1]:51234 *)
+let without_port entry =
+  match String.split_on_char ':' entry with
+  | [ ip; _ ] -> ip
+  | _ -> ( match String.index_opt entry ']' with Some i when entry.[0] = '[' -> String.sub entry 1 (i - 1) | _ -> entry)
+
 (* every X-Forwarded-For entry, left to right, across repeated headers and comma lists *)
-let forwarded_entries c header = Conn.req_headers c header |> List.concat_map (String.split_on_char ',') |> List.map String.trim |> List.filter (fun s -> s <> "")
+let forwarded_entries c header =
+  Conn.req_headers c header |> List.concat_map (String.split_on_char ',') |> List.map String.trim |> List.filter (fun s -> s <> "") |> List.map without_port
 
 (* the real client = first non-trusted entry scanning from the right; all-trusted → the leftmost (origin) *)
 let client_ip trusted entries =
@@ -62,6 +69,9 @@ let%test "untrusted peer: scheme is left alone" =
   Conn.scheme (make () (conn_ ~peer:"203.0.113.9" ~headers:[ ("x-forwarded-proto", "https") ] ())) = "http"
 let%test "no XFF: remote_ip stays the transport peer" =
   Conn.remote_ip (make () (conn_ ~peer:"10.0.0.5" ())) = Some "10.0.0.5"
+let%test "a port that a proxy adds is no part of the address" =
+  List.map without_port [ "203.0.113.7:51234"; "[2001:db8::1]:443"; "[2001:db8::1]"; "2001:db8::1"; "203.0.113.7"; "[" ]
+  = [ "203.0.113.7"; "2001:db8::1"; "2001:db8::1"; "2001:db8::1"; "203.0.113.7"; "[" ]
 let%test "172.16/12 is trusted, 172.32 is not" = default_trusted "172.16.0.1" && default_trusted "172.31.255.1" && not (default_trusted "172.32.0.1")
 let%test "custom trusted predicate" =
   Conn.remote_ip (make ~trusted:(fun ip -> ip = "198.51.100.1") () (conn_ ~peer:"198.51.100.1" ~headers:[ ("x-forwarded-for", "203.0.113.7") ] ())) = Some "203.0.113.7"
