@@ -268,10 +268,17 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
     List.filter_map (fun (_, t) -> List.find_opt (fun (i : public_item) -> i.id = t) public_items) redirects
   in
   let candidates =
-    (* the top of retrieval, plus every result that covers the WHOLE task however low its score: evidence
-       propagation inflates heavily-used APIs, and a focused doc saying every word must still be weighed *)
-    let full_cover = api_results |> List.filter (fun (r : Retrieve.api_result) -> r.coverage >= 1.0) |> List.map (fun (r : Retrieve.api_result) -> r.item) in
-    evidence_seed_items @ (api_results |> take 80 |> List.map (fun r -> r.Retrieve.item)) @ redirected @ verbatim @ full_cover
+    (* the top of retrieval, plus, however low their score, every result that covers the WHOLE task and every
+       one whose name of several words the task says in full ([has_role]: "check if a user has a role"):
+       evidence propagation inflates heavily-used APIs, and these must still be weighed *)
+    let said (i : public_item) =
+      match Normalize.words (leaf i.path) with [] | [ _ ] -> false | name -> List.for_all (fun w -> Normalize.mem w terms) name
+    in
+    let sure =
+      api_results
+      |> List.filter_map (fun (r : Retrieve.api_result) -> if r.coverage >= 1.0 || said r.item then Some r.item else None)
+    in
+    evidence_seed_items @ (api_results |> take 80 |> List.map (fun r -> r.Retrieve.item)) @ redirected @ verbatim @ sure
     |> uniq_items_by_id
     |> List.filter (fun i -> is_facade_path i.path)
   in

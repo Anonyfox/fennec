@@ -544,10 +544,26 @@ let plan_for snapshot ~more task =
   let ordered_terms = Normalize.words task in
   let api_results = Retrieve.apis snapshot terms in
   let commands = command_matches snapshot terms in
+  (* a test FILE shows how to PROVE a feature: it seeds a testing task, never a building one. An inline
+     test is the library's own worked example too (the repo's default caliber): it seeds either. For a
+     testing task, though, only tests do — app code shows how the feature is BUILT, not how to test it. *)
+  let testing = Select.test_intent terms in
+  let may_seed (e : evidence) =
+    if testing then e.kind = Test || e.kind = Doctest else e.kind <> Test || not (Snapshot_gen.is_test_path e.source.path)
+  in
+  (* the best eighty of those that may (a long test file that says the task in every line would leave no
+     place to the examples otherwise), but none that says it much worse than the first. Where the task asks
+     to choose there are none: an example shows one side, and not which of the two it should be. *)
   let matched_seed_evidence =
-    Retrieve.evidence snapshot terms []
-    |> take 80
-    |> List.map (fun r -> r.Retrieve.ev)
+    let windows = if Select.comparison_intent task then [] else Retrieve.evidence snapshot terms [] in
+    let may = List.to_seq windows |> Seq.filter (fun (r : Retrieve.evidence_result) -> may_seed r.ev) in
+    match Seq.uncons may with
+    | None -> []
+    | Some (best, _) ->
+      Seq.take_while (fun (r : Retrieve.evidence_result) -> r.score >= 0.7 *. best.score) may
+      |> Seq.take 80
+      |> Seq.map (fun (r : Retrieve.evidence_result) -> r.ev)
+      |> List.of_seq
   in
   let seed_evidence =
     matched_seed_evidence
@@ -558,19 +574,13 @@ let plan_for snapshot ~more task =
     |> List.rev
   in
   let evidence_seed_items : public_item list =
-    (* a test FILE shows how to PROVE a feature: it seeds a testing task, never a building one. An inline
-       test is the library's own worked example too (the repo's default caliber): it seeds either. For a
-       testing task, though, only tests do — app code shows how the feature is BUILT, not how to test it. *)
     seed_evidence
-    |> List.filter (fun (e : evidence) ->
-           if Select.test_intent terms then e.kind = Test || e.kind = Doctest
-           else e.kind <> Test || not (Snapshot_gen.is_test_path e.source.path))
     |> List.map (fun (e : evidence) -> (e, evidence_coverage terms e))
     |> List.concat_map (fun ((ev : evidence), cov) ->
            let code = lazy (String.lowercase_ascii (code_of ev.text)) in
            ev.apis
            |> List.filter_map (find_api snapshot)
-           |> List.filter (fun (i : public_item) -> not (Retrieve.proves_own ~testing:(Select.test_intent terms) ev i))
+           |> List.filter (fun (i : public_item) -> not (Retrieve.proves_own ~testing ev i))
            |> List.filter_map (fun (i : public_item) ->
                   if
                     is_facade i.path
