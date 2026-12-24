@@ -64,10 +64,19 @@ let%test "what an upsert inserts has an id as any other document, by which it is
 let%test "an upsert whose selector names the id, or whose change does, takes that one" =
   let t = coll "up_named" in
   let made sel m = (C.upsert t sel m).C.inserted_id in
-  let seen = doc [ ("$set", doc [ ("seen", B.Bool true) ]) ] in
+  let seen = doc [ ("$set", doc [ ("seen", B.Bool true) ]) ] and equal id = doc [ ("_id", doc [ ("$eq", B.str id) ]) ] in
   made (doc [ ("_id", B.str "a") ]) seen = Some "a"
   && made (doc [ ("n", i 2) ]) (doc [ ("$setOnInsert", doc [ ("_id", B.str "b") ]) ]) = Some "b"
-  && C.count t () = 2
+  && made (equal "c") seen = Some "c"
+  && made (doc [ ("$and", B.array [ doc [ ("n", i 4) ]; equal "d" ]) ]) seen = Some "d"
+  && made (doc [ ("n", i 5) ]) (doc [ ("_id", B.str "e"); ("n", i 5) ]) = Some "e"
+  && C.count t () = 5
+let%test "an upsert that changes nothing has found its documents all the same" =
+  let t = coll "up_same" in
+  let ids = C.insert_many t [ doc [ ("room", i 5) ]; doc [ ("room", i 5); ("_id", B.str "mine") ] ] in
+  let again = C.upsert t ~multi:true (doc [ ("room", i 5) ]) (doc [ ("$set", doc [ ("room", i 5) ]) ]) in
+  List.nth ids 1 = "mine" && again = { C.number_affected = 2; inserted_id = None }
+  && List.sort compare (List.map Query.Diff.doc_id (C.fetch (C.find t ()))) = List.sort compare ids
 let%test "STRING idGeneration mints a 17-char _id" =
   String.length (C.insert (coll "sc") (doc [ ("a", i 1) ])) = 17
 let%test "MONGO idGeneration mints a 24-hex _id" =
@@ -375,6 +384,29 @@ let%test "ordered observe: moved_to carries from/to indexes and changed_at the c
   ignore (C.update c (doc [ ("_id", B.str "z") ]) (doc [ ("$set", doc [ ("r", i 0) ]) ]));
   h.stop ();
   !moved = Some (2, 0) && !chg_at = 0
+
+let%test "observe tells what becomes of the documents in its window, and fetches nothing for it" =
+  let module Unread = struct
+    include Burrow_core.Memory
+    let find _ _ = failwith "fetched"
+  end in
+  let module R = Reactive.Make (Unread) in
+  let module C = R.Collection in
+  let c = C.create ~transform:(fun d -> B.doc [ ("name", Option.value (B.get d "_id") ~default:B.Null); ("n", Option.value (B.get d "n") ~default:B.Null) ]) (Minimongo.create ()) in
+  let put id n = ignore (C.update c ~upsert:true (doc [ ("_id", B.str id) ]) (doc [ ("$set", doc [ ("n", i n) ]) ])) in
+  List.iter2 put [ "a"; "b"; "c" ] [ 1; 2; 3 ];
+  let told = ref [] in
+  let say what d = told := (what, B.get_string d "name", B.get_int d "n") :: !told in
+  let h =
+    C.observe (C.find c ~sort:(doc [ ("n", i 1) ]) ~limit:2 ())
+      ~added:(say "added") ~changed:(fun d was -> say "was" was; say "is" d) ~removed:(say "removed") ()
+  in
+  put "a" 0; put "c" (-1);
+  h.stop ();
+  put "a" 7;
+  let a n what = (what, Some "a", Some n) and b what = (what, Some "b", Some 2) in
+  let first, later = List.partition (fun (what, _, _) -> what = "added") (List.rev !told) in
+  first = [ a 1 "added"; b "added"; ("added", Some "c", Some (-1)) ] && later = [ a 1 "was"; a 0 "is"; b "removed" ]
 
 let%test "ordered observe reads its window once to begin and once for each change, and hands out what the transform makes" =
   let finds = ref 0 in

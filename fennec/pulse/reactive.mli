@@ -136,6 +136,9 @@ module type REACTIVE = sig
     (** [insert c d] inserts [d] (minting an [_id] per [id_generation] if absent) and returns it. *)
     val insert : t -> doc -> string
 
+    (** The same for many, in one write. *)
+    val insert_many : t -> doc list -> string list
+
     (** Index ops on the underlying backend (the typed layer reconciles declared indexes at boot). *)
     val ensure_index : t -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
 
@@ -195,8 +198,7 @@ module type REACTIVE = sig
     (** The result of an {!upsert}: documents affected, and the inserted [_id] if it inserted. *)
     type upsert_result = { number_affected : int; inserted_id : string option }
 
-    (** [upsert c ?multi selector modifier] updates or inserts, reporting whether it inserted (it
-        detects a true insert by snapshotting, since a Mongo upsert-insert reports nModified=0). *)
+    (** [upsert c ?multi selector modifier] updates or inserts, in one write, and says which. *)
     val upsert : t -> ?multi:bool -> doc -> doc -> upsert_result
 
     (** [remove c selector] — the number removed. *)
@@ -212,13 +214,14 @@ module type REACTIVE = sig
       unit ->
       live_handle
 
-    (** Document-level ordered observation: re-fetches the sorted window and diffs, so sort/skip/
-        limit are honored and callbacks receive whole documents — the full Meteor callback family:
-        [added]/[added_at doc index before], [changed]/[changed_at new old index],
-        [removed]/[removed_at doc index], and [moved_to doc from_index to_index before]. This is the
-        in-process ordered API; the DDP {e wire} stays unordered (exactly like Meteor's own server —
-        per the DDP spec, the ordered messages "are not currently used by Meteor"; clients re-sort
-        in minimongo, so publish the fields you sort by). *)
+    (** Document-level observation: sort/skip/limit are honored and callbacks receive whole
+        documents — the full Meteor callback family: [added]/[added_at doc index before],
+        [changed]/[changed_at new old index], [removed]/[removed_at doc index], and
+        [moved_to doc from_index to_index before]. Whoever asks for places, by one of the last four,
+        has the window fetched again and compared for each change; without them nothing is fetched
+        again. This is the in-process ordered API; the DDP {e wire} stays unordered (exactly like
+        Meteor's own server — per the DDP spec, the ordered messages "are not currently used by
+        Meteor"; clients re-sort in minimongo, so publish the fields you sort by). *)
     val observe :
       cursor ->
       ?added:(doc -> unit) ->

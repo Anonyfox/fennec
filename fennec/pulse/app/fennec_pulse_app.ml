@@ -38,6 +38,7 @@ let () =
 
 (* server writes (used inside method handlers): validating, ambient *)
 let insert def v = T.insert (collection def) v
+let insert_many def vs = T.insert_many (collection def) vs
 
 (* Seed-if-empty: insert the bootstrap documents only when the collection currently has none.
    Idempotent across restarts, which is what makes the two database lifecycles both behave correctly
@@ -48,7 +49,7 @@ let insert def v = T.insert (collection def) v
      clean, deterministic slate.
    [T.count] reads the backing store synchronously server-side (the server IS the source of truth, not
    an async mirror), so it reflects persisted documents. *)
-let seed def vs = if T.count (collection def) () = 0 then List.iter (fun v -> ignore (insert def v)) vs
+let seed def vs = if T.count (collection def) () = 0 then ignore (insert_many def vs)
 let update def ?multi ~where m = T.update (collection def) ?multi ~where m
 let upsert def ?multi ~where m = T.upsert (collection def) ?multi ~where m
 let remove def ~where = T.remove (collection def) ~where

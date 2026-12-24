@@ -46,6 +46,9 @@ module Make (R : Reactive.REACTIVE) : sig
   (** Validating insert: raises {!Invalid} rather than writing a bad document. Returns the [_id]. *)
   val insert : 'a t -> 'a -> string
 
+  (** The same for many, in one write: of these none is written if one of them is not valid. *)
+  val insert_many : 'a t -> 'a list -> string list
+
   (** {!insert}, and the value as it is stored: with its [_id], and what the shape makes of it (trimmed, …). *)
   val create : 'a t -> 'a -> 'a
 

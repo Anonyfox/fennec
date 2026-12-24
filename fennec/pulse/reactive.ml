@@ -81,6 +81,7 @@ module type REACTIVE = sig
 
     val name : t -> string
     val insert : t -> doc -> string
+    val insert_many : t -> doc list -> string list
 
     (** Index ops on the underlying backend (the typed layer reconciles declared indexes at boot). *)
     val ensure_index : t -> name:string -> keys:Bson.t -> unique:bool -> sparse:bool -> unit
@@ -328,6 +329,11 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
     let index_names c = B.index_names c.backend
     let ensure_validator c v = B.ensure_validator c.backend v
 
+    let insert_many c docs =
+      let docs = List.map (mint_id c) docs in
+      ignore (B.insert_many c.backend (List.map snd docs));
+      List.map fst docs
+
     let insert c (d : doc) : string =
       let _id, d = mint_id c d in
       ignore (B.insert c.backend d);
@@ -391,23 +397,14 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
     type upsert_result = { number_affected : int; inserted_id : string option }
 
     let upsert c ?(multi = false) sel m =
-      (* Detect whether the upsert inserted by snapshotting before/after. We can't trust the
-         backend's modified-count: a real-Mongo upsert that INSERTS reports nModified=0 (the new
-         doc is "upserted", not "modified"), whereas Meteor's numberAffected counts it as 1. *)
-      let ids () =
-        List.map Query.Diff.doc_id
-          (B.find c.backend (Burrow_core.Backend.query ~selector:sel ~fields:(Bson.doc [ ("_id", Bson.int 1) ]) ()))
+      let change : Burrow_core.Backend.write =
+        match with_new_id c sel m with
+        | Bson.Document ((name, _) :: _) as document when not (Bson.is_operator_key name) -> Replace { selector = sel; document; upsert = true }
+        | change -> Update { selector = sel; change; multi; upsert = true; filters = [] }
       in
-      let before_ids = ids () in
-      let n = update c ~multi ~upsert:true sel m in
-      let after_ids = ids () in
-      let inserted = List.length after_ids > List.length before_ids in
-      (* the inserted id is the one now present that was not before — not merely [after]'s head,
-         which would be wrong when the selector also matched pre-existing documents *)
-      let inserted_id =
-        if inserted then List.find_opt (fun id -> not (List.mem id before_ids)) after_ids else None
-      in
-      { number_affected = (if inserted then 1 else n); inserted_id }
+      match B.write c.backend [ change ] with
+      | { upserted = (_, id) :: _; _ } -> { number_affected = 1; inserted_id = Some (Query.Diff.id_to_string id) }
+      | { matched; _ } -> { number_affected = matched; inserted_id = None }
 
     let remove c sel = B.remove c.backend sel
 
@@ -416,16 +413,32 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
       let h = B.observe_changes cur.coll.backend cur.q ~added ~changed ~removed in
       { stop = h.Burrow_core.Backend.stop }
 
-    (* ordered, document-level observe: re-fetch the sorted window on each event and diff (pure).
-       The full Meteor callback family — added/addedAt, changed/changedAt, removed/removedAt,
+    (* The full Meteor callback family — added/addedAt, changed/changedAt, removed/removedAt,
        movedTo — at the in-process API (the DDP wire stays unordered, exactly like Meteor's own
        server: per the DDP spec the ordered messages "are not currently used by Meteor"; clients
-       re-sort in minimongo). transform is applied to documents handed to callbacks. *)
-    let observe (cur : cursor) ?(added = fun _ -> ()) ?(changed = fun _ _ -> ())
-        ?(removed = fun _ -> ()) ?(added_at = fun _ _ _ -> ())
-        ?(changed_at = fun _ _ _ -> ()) ?(removed_at = fun _ _ -> ())
-        ?(moved_to = fun _ _ _ _ -> ()) () : live_handle =
+       re-sort in minimongo). transform is applied to documents handed to callbacks.
+       The database tells what becomes of a document, and not at which place: for that the sorted
+       window is fetched again on each event and compared (pure). *)
+    let rec observe (cur : cursor) ?(added = fun _ -> ()) ?(changed = fun _ _ -> ())
+        ?(removed = fun _ -> ()) ?added_at ?changed_at ?removed_at ?moved_to () : live_handle =
       let tf d = apply_tf cur d in
+      match (added_at, changed_at, removed_at, moved_to) with
+      | None, None, None, None ->
+          let h =
+            B.observe cur.coll.backend cur.q
+              ~added:(fun d -> added (tf d))
+              ~changed:(fun d was -> changed (tf d) (tf was))
+              ~removed:(fun d -> removed (tf d))
+          in
+          { stop = h.Burrow_core.Backend.stop }
+      | _ ->
+          observe_places cur ~tf ~added ~changed ~removed
+            ~added_at:(Option.value added_at ~default:(fun _ _ _ -> ()))
+            ~changed_at:(Option.value changed_at ~default:(fun _ _ _ -> ()))
+            ~removed_at:(Option.value removed_at ~default:(fun _ _ -> ()))
+            ~moved_to:(Option.value moved_to ~default:(fun _ _ _ _ -> ()))
+
+    and observe_places cur ~tf ~added ~changed ~removed ~added_at ~changed_at ~removed_at ~moved_to =
       let snap () = List.map (fun d -> (Query.Diff.doc_id d, d)) (raw_fetch cur) in
       let order = ref [] and prev = ref [] in
       let index_in lst id =

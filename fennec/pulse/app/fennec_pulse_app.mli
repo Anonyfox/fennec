@@ -53,6 +53,9 @@ val collection : 'a Def.t -> 'a T.t
 (** Insert a document, validated; returns the new [_id] (minted when the value's is empty). *)
 val insert : 'a Def.t -> 'a -> string
 
+(** Insert many in one write, which is much faster than one by one. If one of them is not valid, none is written. *)
+val insert_many : 'a Def.t -> 'a list -> string list
+
 (** Seed the database: insert the bootstrap documents, but ONLY when the collection is currently empty.
     Idempotent, so it is safe to call unconditionally from [on_start] on every boot. A durable dev DB
     (burrow) is seeded once and survives `fennec dev` restarts without accumulating duplicates; a fresh

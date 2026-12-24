@@ -73,6 +73,7 @@ module Make (R : Reactive.REACTIVE) = struct
     | Error es -> raise (Invalid es)
 
   let insert t v = R.Collection.insert t.coll (fresh t v)
+  let insert_many t vs = R.Collection.insert_many t.coll (List.map (fresh t) vs)
 
   (* the value as it is stored is the document that was sent, read as any other: nobody has to be asked for it *)
   let create t v =
