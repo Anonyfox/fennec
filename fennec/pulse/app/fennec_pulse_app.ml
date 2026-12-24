@@ -74,8 +74,14 @@ let _as_caller (u : string option) f =
   match Eio.Fiber.with_binding _caller_key u f with v -> v | exception Stdlib.Effect.Unhandled _ -> f ()
 let _bound_caller () = try Eio.Fiber.get _caller_key with Stdlib.Effect.Unhandled _ -> None
 
+(* the later one would take the place of the first, and send what its pages do not expect *)
+let once what names name =
+  if List.mem name names then
+    invalid_arg (Printf.sprintf "Pulse: there are two %s with the name %S, and only one of them can answer. Give one another name." what name)
+
 (* the one registration: the live publication AND its SSR seed, over the raw wire params *)
 let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields (def : 'a Def.t) =
+  once "publications" (R.publications ()) name;
   let coll = Def.name def and stored = T.collection (collection def) in
   let sort = Option.map Sort.to_bson sort and fields = Option.map Projection.with_id fields in
   let window ~where params = R.Collection.find stored ~selector:(Filter.to_bson (Filter.all where)) ?sort ?limit:(limit_of params) ?fields () in
@@ -212,6 +218,7 @@ let () =
     {
       Rpc.reg =
         (fun m h ->
+          once "methods" (R.method_names ()) (Method.name m);
           R.handle m (fun (inv : R.invocation) a ->
               with_invocation inv (fun () ->
                   h

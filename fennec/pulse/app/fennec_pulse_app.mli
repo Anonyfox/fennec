@@ -91,7 +91,7 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     A publication is a WINDOW when it needs to be — Meteor's [find(q, {sort, limit})]: [?sort] orders
     it and [?limit] caps it (at zero and below, nothing is sent). [?name] (default: the collection's name) lets
     one collection have several publications, e.g. ["rooms"] and ["rooms.mine"]; a component subscribes with
-    [Pulse.subscribe ~name:"rooms.mine" ()]. A publication that
+    [Pulse.subscribe ~name:"rooms.mine" ()]. Two of the same name are an [Invalid_argument]. A publication that
     takes params (a room, a page size) is {!publish_with}.
 
     A [?where] that raises refuses the subscription: [Fennec.forbidden "Members only"] is a ["403"] with that

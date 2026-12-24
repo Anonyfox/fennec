@@ -120,6 +120,8 @@ let () =
   in
   check "params that don't fit the codec are refused, and not taken for none or for all"
     (refused "widgets.newest" [ Bson.String "lots" ] = Some "These are not the params of widgets.newest. Reload the page.");
+  check "a second publication of the same name is a mistake that is told"
+    (match Pulse.publish collection ~name:"widgets.newest" with exception Invalid_argument why -> Hunt_unit.contains why "\"widgets.newest\"" | () -> false);
   let sent n =
     let count = ref 0 in
     (Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.Int n ] ~on:(fun _ -> incr count)).stop ();

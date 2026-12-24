@@ -13,6 +13,14 @@ module B = Bson
 
 module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
   let accounts_methods_registered : Accounts.t option ref = ref None
+  let built_in : string list ref = ref []
+
+  (* a method that the app has declared itself, [logout] perhaps, is the one that runs *)
+  let register_built_in methods =
+    let declared = List.filter (fun name -> not (List.mem name !built_in)) (R.method_names ()) in
+    let methods = List.filter (fun (name, _) -> not (List.mem name declared)) methods in
+    built_in := List.map fst methods;
+    R.methods methods
 
   let register_native_accounts () =
     let accounts = Accounts.current () in
@@ -28,7 +36,7 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
 
           exception Error = R.Error
 
-          let methods = R.methods
+          let methods = register_built_in
         end in
         let module Methods = Accounts.Methods (Runtime) in
         Methods.register accounts;
