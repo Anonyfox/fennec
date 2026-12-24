@@ -153,11 +153,14 @@ let create (def : 'a Def.t) (v : 'a) : 'a = T.create (collection def) v
 let save (def : 'a Def.t) (v : 'a) : 'a =
   match Sift.encode_checked (Def.codec def) v with
   | Error es -> raise (T.Invalid es)
-  | Ok bson ->
-      let id = match Bson.get bson "_id" with Some i -> i | None -> invalid_arg (Def.name def ^ ": no _id") in
-      let stored = T.collection (collection def) in
-      ignore (R.Collection.update stored ~upsert:true (Bson.doc [ ("_id", id) ]) (Update.to_bson (Update.whole (Def.codec def) bson)));
-      v
+  | Ok bson -> (
+      match Bson.get bson "_id" with
+      | None -> invalid_arg (Def.name def ^ ": no _id")
+      | Some (Bson.String "") -> create def v (* under the id "" the next new one would take its place *)
+      | Some id ->
+          let stored = T.collection (collection def) in
+          ignore (R.Collection.update stored ~upsert:true (Bson.doc [ ("_id", id) ]) (Update.to_bson (Update.whole (Def.codec def) bson)));
+          v)
 
 (** [delete def v] — remove the aggregate by its [_id]. *)
 let delete (def : 'a Def.t) (v : 'a) : unit = ignore (remove def ~where:(_by_id (_string_id def v)))

@@ -61,6 +61,11 @@ let () =
   check "and leaves a field alone that the model does not have"
     (Option.bind (Pulse.R.Collection.find_one raw ()) (fun stored -> Bson.get_int stored "legacy") = Some 7);
 
+  (* what has no id yet is new, as it is to [create]: under the id "" the second would take the place of the first *)
+  let ada = Pulse.save cards { card with id = ""; due = Some "monday" } and bob = Pulse.save cards { card with id = ""; due = None } in
+  check "saving two values without an id makes two documents"
+    (ada.id <> "" && bob.id <> "" && Pulse.get cards ada.id = Some ada && Pulse.get cards bob.id = Some bob);
+
   (* transaction rolls back on raise — the create inside vanishes (atomicity at the facade level) *)
   (try Pulse.transaction (fun () -> ignore (Pulse.create collection { id = ""; name = "ghost"; status = "x" }); failwith "boom")
    with Failure _ -> ());

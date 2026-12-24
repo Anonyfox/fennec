@@ -40,9 +40,9 @@ let () =
   let store = Merge_store.create () in
   let w = Sim.writes store ~sim:"sim_sd" ~seed:"seed_sd" in
   let count () = Array.length (Merge_store.fetch store (Def.name Task.collection) ()) in
-  let id = Sim.insert_t w Task.collection { Task.id = ""; title = "old"; body = "" } in
+  let id = (Sim.insert_t w Task.collection { Task.id = ""; title = "old"; body = "" }).id in
   check "insert_t put one row in the cache" (count () = 1);
-  Sim.save_t w Task.collection { Task.id; title = "new"; body = "" };
+  ignore (Sim.save_t w Task.collection { Task.id; title = "new"; body = "" });
   check "save_t kept the row (a full-doc update, not a remove)" (count () = 1);
   Sim.remove_t w Task.collection { Task.id; title = "new"; body = "" };
   check "remove_t tombstoned the row" (count () = 0);

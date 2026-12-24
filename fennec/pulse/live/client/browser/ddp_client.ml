@@ -692,16 +692,12 @@ let () =
       Coll_writer.create =
         (fun def v ->
           match Coll_writer.current_sim () with
-          | Some w ->
-              ignore (Fennec_pulse_live.Sim.insert_t w def v);
-              v
+          | Some w -> Fennec_pulse_live.Sim.insert_t w def v
           | None -> failwith "Fennec: a collection write ran on the client outside a method's optimistic slot");
       save =
         (fun def v ->
           match Coll_writer.current_sim () with
-          | Some w ->
-              Fennec_pulse_live.Sim.save_t w def v;
-              v
+          | Some w -> Fennec_pulse_live.Sim.save_t w def v
           | None -> failwith "Fennec: a collection write ran on the client outside a method's optimistic slot");
       delete =
         (fun def v ->

@@ -388,7 +388,7 @@ let%test "Sim.insert_t: validates with the server's checks; valid values mint th
   (match Fennec_pulse_live.Sim.insert_t w item_def { id = ""; label = "x" } with
   | exception Failure m -> String.length m > 0 (* the stub-failure containment will log this *)
   | _ -> false)
-  && (let id = Fennec_pulse_live.Sim.insert_t w item_def { id = ""; label = "Good" } in
+  && (let { id; _ } = Fennec_pulse_live.Sim.insert_t w item_def { id = ""; label = "Good" } in
       let predicted = Query.Id.random_id ~rng:(Method.Seed.stream ~seed:"sd" ~scope:"items_t") () in
       id = predicted
       && match Fur.peek (Live.find_c (Live.create ()) item_def ()) with [] -> true | _ -> false)
@@ -397,12 +397,20 @@ let%test "Sim.save_t: a doc the cache holds is updated; one it doesn't is predic
   let lv = Live.create () in
   MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"1" ~fields:[ ("label", B.str "Alpha") ];
   let w = Fennec_pulse_live.Sim.writes (Live.store lv) ~sim:"sim:s" ~seed:"ss" in
-  Fennec_pulse_live.Sim.save_t w item_def { id = "1"; label = "Alpha2" };
-  Fennec_pulse_live.Sim.save_t w item_def { id = "k9"; label = "Kept" };
+  let save v = ignore (Fennec_pulse_live.Sim.save_t w item_def v) in
+  save { id = "1"; label = "Alpha2" };
+  save { id = "k9"; label = "Kept" };
   let by id = List.find_opt (fun (x : item) -> x.id = id) (Live.read_now lv item_def ()) in
   (match by "1" with Some x -> x.label = "Alpha2" | None -> false)
   && (match by "k9" with Some x -> x.label = "Kept" | None -> false)
   && List.length (Live.read_now lv item_def ()) = 2
+
+let%test "Sim.save_t: values without an id are new ones, each with its own, as on the server" =
+  let lv = Live.create () in
+  let w = Fennec_pulse_live.Sim.writes (Live.store lv) ~sim:"sim:n" ~seed:"sn" in
+  let saved = List.map (fun label -> Fennec_pulse_live.Sim.save_t w item_def { id = ""; label }) [ "Alpha"; "Beta" ] in
+  let sorted = List.sort compare in
+  sorted (Live.read_now lv item_def ()) = sorted saved && not (List.exists (fun (v : item) -> v.id = "") saved)
 
 type den = { id : string; foxes : string list; note : string option }
 
@@ -413,7 +421,7 @@ let%test "Sim.save_t: what the value has no more is gone at once, as it will be 
   in
   let dens = Def.v "dens_t" codec and lv = Live.create () in
   MS.added (Live.store lv) ~sub:"a" ~collection:"dens_t" ~id:"1" ~fields:[ ("foxes", B.array [ B.str "kit" ]); ("note", B.str "warm") ];
-  Fennec_pulse_live.Sim.(save_t (writes (Live.store lv) ~sim:"sim:d" ~seed:"sd")) dens { id = "1"; foxes = []; note = None };
+  ignore (Fennec_pulse_live.Sim.(save_t (writes (Live.store lv) ~sim:"sim:d" ~seed:"sd")) dens { id = "1"; foxes = []; note = None });
   Live.read_now lv dens () = [ { id = "1"; foxes = []; note = None } ]
 
 (* a publication with [~fields] sends a part of each document: whoever reads, sorts or filters by more is told *)
@@ -453,10 +461,10 @@ let%test "read_now: a one-shot typed read of the cache, the sim's own writes inc
   MS.added (Live.store lv) ~sub:"a" ~collection:"items_t" ~id:"junk" ~fields:[ ("label", B.int 9) ];
   let before = Live.read_now lv item_def () in
   let w = Fennec_pulse_live.Sim.writes (Live.store lv) ~sim:"sim:r" ~seed:"sr" in
-  let id = Fennec_pulse_live.Sim.insert_t w item_def { id = ""; label = "Beta" } in
+  let beta = Fennec_pulse_live.Sim.insert_t w item_def { id = ""; label = "Beta" } in
   let after = Live.read_now lv item_def ~where:[ Filter.eq item_label "Beta" ] () in
   (match before with [ { id = "1"; label = "Alpha" } ] -> true | _ -> false)
-  && (match after with [ x ] -> x.id = id && x.label = "Beta" | _ -> false)
+  && after = [ beta ] && beta.label = "Beta"
   && List.length (Live.read_now lv item_def ~limit:1 ()) = 1
 
 (* ── server-wins under BUGGY stubs: the reveal (sub_stopped) is the arbiter, whatever the stub did ── *)
