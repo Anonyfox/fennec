@@ -141,6 +141,15 @@ let%prop "parse_assoc reads back exactly what wire_pairs writes" =
         let r = { n; ratio; tags; on; note } in
         parse_assoc round_codec (wire_pairs round_codec r) = Ok r))
 
+(* A browser sends a line break as two characters, and counts one: in a textarea's [maxlength], in its value, on a live page. *)
+let line_breaks text =
+  if not (String.contains text '\r') then text
+  else begin
+    let b = Buffer.create (String.length text) in
+    String.iteri (fun i c -> if not (c = '\r' && i + 1 < String.length text && text.[i + 1] = '\n') then Buffer.add_char b c) text;
+    Buffer.contents b
+  end
+
 (* where to read the submitted pairs from *)
 type source = Body | Query
 
@@ -150,7 +159,9 @@ type source = Body | Query
    [~ignore] drops named keys from the user input entirely. *)
 let read ?(from = Body) ?(inject = []) ?(ignore = []) (c : 'a Sift.t) (conn : Conn.t) : ('a, Sift.error list) result =
   let body = match from with Body -> Conn.body_params conn | Query -> Conn.query_params conn in
-  let body = List.filter (fun (k, _) -> (not (List.mem k ignore)) && not (List.mem_assoc k inject)) body in
+  let body =
+    List.filter_map (fun (k, v) -> if List.mem k ignore || List.mem_assoc k inject then None else Some (k, line_breaks v)) body
+  in
   parse_assoc c (inject @ body)
 
 (* the error messages attached to ONE field (by wire name) — for inline feedback when re-rendering *)
@@ -158,8 +169,8 @@ let field_errors (f : _ Sift.field) (errs : Sift.error list) : string list =
   let n = Sift.field_name f in
   List.filter_map (fun (e : Sift.error) -> match e.path with x :: _ when x = n -> Some e.msg | _ -> None) errs
 
-(* the raw value the user just submitted for [name] — repopulate an input when re-rendering *)
-let submitted (conn : Conn.t) (name : string) : string = Option.value ~default:"" (Conn.body_param conn name)
+(* what the user just submitted for [name] — repopulate an input when re-rendering *)
+let submitted (conn : Conn.t) (name : string) : string = line_breaks (Option.value ~default:"" (Conn.body_param conn name))
 
 (* The canonical validation-error summary (zod's flatten / Ecto's traverse_errors shape): top-level
    (path-less) messages separated from per-field messages keyed by wire name, first-seen order kept. *)
@@ -331,6 +342,11 @@ let%test "read ~inject overrides a client-submitted value (mass-assignment safet
     Conn.make (H.make_request ~meth:H.POST ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body:"email=a@b.com&age=30&subscribe=on&age=999" ())
   in
   match read signup_codec conn ~inject:[ ("age", "21") ] with Ok s -> s.age = 21 | Error _ -> false
+
+let%test "a line break is one character, as the textarea with its maxlength has it" =
+  let note = Sift.(record Fun.id |> field (req "note" (max_len 3 string)) Fun.id |> seal) in
+  let c = Conn.make (H.make_request ~meth:H.POST ~path:"/" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body:"note=a%0D%0Ab" ()) in
+  read note c = Ok "a\nb" && submitted c "note" = "a\nb" && Conn.body_param c "note" = Some "a\r\nb"
 
 let%test "summary groups errors by field and separates form-level ones" =
   let s = summary [ Sift.err [] "form bad"; Sift.err [ "email" ] "is required"; Sift.err [ "email" ] "is invalid"; Sift.err [ "age" ] "too small" ] in

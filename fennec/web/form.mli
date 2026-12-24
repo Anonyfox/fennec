@@ -43,7 +43,7 @@ type source = Body | Query
     type. Repeated keys feed a list field; dotted keys ([author.name]) feed an embedded record; an
     absent checkbox reads [false]; an absent non-bool field defers to the codec's
     required/optional/default rule; a coercion failure is a per-field error (its redundant "missing"
-    decode error suppressed). [~inject] supplies server-controlled fields that OVERRIDE any
+    decode error suppressed). A line break is one character, as [maxlength] counts it. [~inject] supplies server-controlled fields that OVERRIDE any
     client-submitted value (mass-assignment safety); [~ignore] drops named keys from user input.
     A form with no fields of its own — a file upload (read with [Paw.Conn.file]), a confirm button —
     takes [Sift.unit] as its codec. *)
@@ -62,7 +62,8 @@ val parse_assoc : 'a Sift.t -> (string * string) list -> ('a, Sift.error list) r
     Pass a field handle from the model's generated [Fields] module. *)
 val field_errors : _ Sift.field -> Sift.error list -> string list
 
-(** The raw value the user just submitted for [name] — repopulate an input when re-rendering. *)
+(** What the user just submitted for [name], [""] if nothing — repopulate an input when re-rendering. A line break is one ["\n"], as
+    in the textarea; the raw value is {!Paw.Conn.body_param}. *)
 val submitted : Conn.t -> string -> string
 
 (** The canonical validation-error summary (zod's [flatten] / Ecto's [traverse_errors] shape):
