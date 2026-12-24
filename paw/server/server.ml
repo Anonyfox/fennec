@@ -95,6 +95,13 @@ let framing headers =
   | Some v, [] -> if Headers.ci_equal v "chunked" then `Chunks else bad "unknown transfer-encoding"
   | Some _, _ -> bad "content-length with transfer-encoding"
 
+(* The app would see an empty form, and whoever has sent it would look for the mistake there. *)
+let check_form headers =
+  match header headers "content-type" with
+  | Some v when Multipart.is_form v && Multipart.boundary_of_content_type v = None ->
+    raise (Refused (Bad_request "multipart/form-data without a boundary of 1 to 70 characters"))
+  | _ -> ()
+
 (* a request line + headers larger than this is rejected *)
 let max_head_size = 64 * 1024
 
@@ -144,6 +151,7 @@ let read_request ~(continue : unit -> unit) ~(timeout : Eio.Time.Timeout.t) (r :
     Eio.Buf_read.consume r n;
     match
       let framing = framing hs in
+      if framing <> `Length 0 then check_form hs;
       (match header hs "expect" with Some v when contains (String.lowercase_ascii v) "100-continue" -> continue () | _ -> ());
       match framing with
       | `Chunks -> read_chunked ~timeout r
@@ -259,6 +267,13 @@ let%test_unit "what a proxy could read in another way is refused" =
   List.iter (fun v -> refused ("a chunk of " ^ v) chunked (v ^ "\r\nHello\r\n0\r\n\r\n")) [ "0_5"; "0x5"; "-5"; ""; "3" ];
   refused "one that is cut short" chunked "5\r\nHel";
   Hunt_unit.check "too much" (match (body "Content-Length: 99999999999999999999" "", body chunked "7fffffffffffffff\r\n") with Too_large _, Too_large _ -> true | _ -> false)
+
+let%test_unit "a form in parts says what stands between them" =
+  let form ?(body = "x") boundary = parse_ (Printf.sprintf "POST /x HTTP/1.1\r\nHost: a\r\nContent-Type: Multipart/Form-Data%s\r\nContent-Length: %d\r\n\r\n%s" boundary (String.length body) body) in
+  Hunt_unit.check "seventy characters" (body_of_ (form ("; boundary=" ^ String.make 70 'a')) = Some "x");
+  Hunt_unit.check "more" (is_bad_ (form ("; boundary=" ^ String.make 71 'a')));
+  Hunt_unit.check "none" (is_bad_ (form ""));
+  Hunt_unit.check "none, and nothing was sent" (body_of_ (form ~body:"" "") = Some "")
 
 (* what is read of a client that sends each part so many seconds after the one before, and then nothing more; and when, with a timeout
    of thirty seconds *)

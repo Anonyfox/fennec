@@ -185,11 +185,10 @@ let cookie (c : t) (name : string) : string option = List.assoc_opt name (cookie
 let ensure_body (c : t) : unit =
   if c.body_params = None then begin
     let ct = Option.value (Headers.get c.req.H.headers "content-type") ~default:"" in
-    let lct = String.lowercase_ascii ct in
     let params, files =
-      if String.starts_with ~prefix:"application/x-www-form-urlencoded" lct then
+      if String.starts_with ~prefix:"application/x-www-form-urlencoded" (String.lowercase_ascii ct) then
         (H.parse_query c.req.H.body, [])
-      else if String.starts_with ~prefix:"multipart/form-data" lct then
+      else if Multipart.is_form ct then
         match Multipart.boundary_of_content_type ct with
         | Some b ->
           let parts = Multipart.parse ~boundary:b c.req.H.body in

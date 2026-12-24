@@ -22,8 +22,12 @@ type part = {
   data : string;             (** the raw payload bytes *)
 }
 
-(** The boundary token from a multipart [Content-Type] value, if present. *)
+(** Whether a body with this [Content-Type] is a form in parts. *)
+val is_form : string -> bool
+
+(** What stands between the parts, as a [Content-Type] says it. It has 1 to 70 characters: the server refuses a form that says none, or a
+    longer one, with 400. *)
 val boundary_of_content_type : string -> string option
 
-(** Parse a multipart/form-data body given its boundary. *)
+(** The parts of a body. This takes time for the length of the body, whatever is in it. *)
 val parse : boundary:string -> string -> part list
