@@ -48,5 +48,16 @@ let () =
   check "a dev database that is kept is no success of fennec clean --db"
     (refuses [ "clean"; "--db" ] "  refusing without a TTY — re-run with --force to proceed." && Sys.file_exists ".fennec/db");
   check "with --force it goes" ((Command.run [ fennec; "clean"; "--db"; "--force" ]).status = WEXITED 0 && not (Sys.file_exists ".fennec/db"));
+  (* a database at an address of one's own, among other things *)
+  List.iter (fun part -> Unix.mkdir part 0o755) [ "things"; "things/shop"; "things/admin" ];
+  let kept = [ "things/letter.txt"; "things/shop/notes.txt"; "things/admin/data.mdb" ] and files = [ "things/shop/data.mdb"; "things/shop/lock.mdb" ] in
+  List.iter (fun file -> Out_channel.with_open_bin file (fun out -> output_string out "x")) (kept @ files);
+  let clean_shop () = Command.run ~env:[ ("MONGO_URL", "burrow://" ^ Filename.concat dir "things/shop") ] [ fennec; "clean"; "--db"; "--force" ] in
+  check "of a database at an address its own files go, and nothing in its folder or beside it"
+    ((clean_shop ()).status = WEXITED 0 && List.for_all Sys.file_exists kept && not (List.exists Sys.file_exists files));
+  Sys.remove "things/shop/notes.txt";
+  Out_channel.with_open_bin "things/shop/data.mdb" ignore;
+  check "a folder with nothing else goes with them" ((clean_shop ()).status = WEXITED 0 && not (Sys.file_exists "things/shop"));
+  check "where there is none, that is said" ((clean_shop ()).out |> String.split_on_char '\n' |> List.mem (Printf.sprintf "  no burrow database at %s/things/shop." dir));
   Fennec_fastlane.Dirs.remove_tree dir;
   if !failed then exit 1
