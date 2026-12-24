@@ -29,10 +29,13 @@
   zarith
   ptime
   mirage-crypto-rng.unix
+  ; only the inline tests have these, and a release has none of them
+  eio.mock
   hunt.unit
   hunt.prop)
  (inline_tests)
  (preprocess (pps hunt.ppx)))
+
 ; An archive of its own: ocamlc finds the dllpaw_stubs.so of a Paw that is installed in the switch before the one that is
 ; built here, and an older one does not have these functions.
 (foreign_library

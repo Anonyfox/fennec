@@ -24,6 +24,7 @@ type request_result =
   | Conn_eof (* clean end of stream — no (more) requests *)
   | Bad_request of string (* malformed — answer 400 and close *)
   | Too_large of string (* body/headers over a limit — answer 413 and close *)
+  | Too_slow of string (* the rest of it does not come — answer 408 and close *)
 
 (* case-insensitive lookup via {!Headers} — allocation-free compare (no lowercased copy of the key
    per call), and independent of how the parsed keys are cased *)
@@ -35,64 +36,103 @@ let contains hay needle =
   let rec go i = i + nn <= nh && (String.sub hay i nn = needle || go (i + 1)) in
   nn = 0 || go 0
 
-(* Decode a Transfer-Encoding: chunked request body. Each chunk is "<hex-size>[;ext]\r\n
-   <bytes>\r\n"; a 0-size chunk ends it (then optional trailers up to a blank line).
-   Bounded by [max_body_size]. *)
-let read_chunked (r : Eio.Buf_read.t) : (string, string) result =
-  let buf = Buffer.create 4096 in
-  let rec loop () =
-    match Eio.Buf_read.line r with
-    | exception (End_of_file | Failure _) -> Error "truncated chunked body"
-    | size_line ->
-      let hex =
-        String.trim (match String.index_opt size_line ';' with Some i -> String.sub size_line 0 i | None -> size_line)
-      in
-      (match int_of_string_opt ("0x" ^ hex) with
-       | None -> Error "bad chunk size"
-       | Some 0 ->
-         (* consume trailer headers up to the final blank line *)
-         let rec drain () =
-           match Eio.Buf_read.line r with "" -> () | _ -> drain () | exception _ -> ()
-         in
-         drain ();
-         Ok (Buffer.contents buf)
-       | Some n when n < 0 || Buffer.length buf + n > max_body_size -> Error "chunked body too large"
-       | Some n -> (
-         match Eio.Buf_read.take n r with
-         | data ->
-           Buffer.add_string buf data;
-           (match Eio.Buf_read.line r with _ -> () | exception _ -> ()); (* trailing CRLF *)
-           loop ()
-         | exception (End_of_file | Failure _) -> Error "truncated chunk data"))
-  in
-  loop ()
+(* So much of a body has to come within the timeout, whatever its size: half a kilobyte in a second, which the worst of connections
+   does. Who sends a byte now and then holds nobody's place for long. *)
+let pace = 16 * 1024
 
-(* a request line + headers larger than this is rejected (slowloris / oversized-head bound) *)
+exception Refused of request_result
+
+(* [n] bytes are there. What is there already arms no timer. *)
+let rec wait_for ~timeout r n =
+  let there = Eio.Buf_read.buffered_bytes r in
+  if there < n then begin
+    Eio.Time.Timeout.run_exn timeout (fun () -> Eio.Buf_read.ensure r (min n (there + pace)));
+    wait_for ~timeout r n
+  end
+
+(* A Transfer-Encoding: chunked body: each chunk is "<hex-size>[;ext]\r\n<bytes>\r\n", and one of size 0 ends it, then optional
+   trailers up to a blank line. *)
+let read_chunked ~timeout r =
+  let body = Buffer.create 4096 in
+  let bad what = raise (Refused (Bad_request what)) in
+  let is_hex = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false in
+  let size line =
+    let hex = String.trim (match String.index_opt line ';' with Some i -> String.sub line 0 i | None -> line) in
+    match if String.for_all is_hex hex then int_of_string_opt ("0x" ^ hex) else None with
+    | Some n when n < 0 || n > max_body_size - Buffer.length body -> raise (Refused (Too_large "chunked body too large"))
+    | Some n -> n
+    | None -> bad "bad chunk size"
+  in
+  let rec trailers () = if Eio.Buf_read.line r <> "" then trailers () in
+  (* until [goal] bytes are there, or all; [left] of a chunk are still to come *)
+  let rec read ~goal left =
+    if Buffer.length body >= goal then Some left
+    else if left = 0 then match size (Eio.Buf_read.line r) with 0 -> trailers (); None | n -> read ~goal n
+    else begin
+      let n = min left (goal - Buffer.length body) in
+      Buffer.add_string body (Eio.Buf_read.take n r);
+      if n = left && Eio.Buf_read.line r <> "" then bad "chunk longer than its size";
+      read ~goal (left - n)
+    end
+  in
+  let rec go left =
+    match Eio.Time.Timeout.run_exn timeout (fun () -> read ~goal:(Buffer.length body + pace) left) with
+    | Some left -> go left
+    | None -> Buffer.contents body
+  in
+  go 0
+
+(* How the end of the body is told. A proxy before this server that sees it at another place takes the rest of the body for the next
+   request, or the other way round (request smuggling). So what could be read in two ways is refused. *)
+let framing headers =
+  let bad what = raise (Refused (Bad_request what)) in
+  match (header headers "transfer-encoding", Headers.get_all headers "content-length") with
+  | None, [] -> `Length 0
+  | None, [ v ] when v <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) v -> (
+    match int_of_string_opt v with Some n when n <= max_body_size -> `Length n | _ -> raise (Refused (Too_large "request body too large")))
+  | None, [ _ ] -> bad "invalid content-length"
+  | None, _ -> bad "more than one content-length"
+  | Some v, [] -> if Headers.ci_equal v "chunked" then `Chunks else bad "unknown transfer-encoding"
+  | Some _, _ -> bad "content-length with transfer-encoding"
+
+(* a request line + headers larger than this is rejected *)
 let max_head_size = 64 * 1024
 
 (* [continue] is invoked just before the body is read, to honour Expect: 100-continue. [out] is a
    per-connection scratch int array (reused across requests, so parsing the head allocates nothing
    beyond the materialized strings). The head is scanned by the hand-crafted C parser ({!Http_parse});
-   the body is read here. The blocking [ensure] that grows the buffer — and ONLY it — is bounded by
-   [timeout] (a fully-buffered / pipelined head never arms a timer). *)
+   the body is read here. The next request may take [timeout] to begin, its whole head as long once
+   more, and its body as long for each [pace] of it. What is there already arms no timer, so a
+   fully-buffered / pipelined request never does. *)
 let read_request ~(continue : unit -> unit) ~(timeout : Eio.Time.Timeout.t) (r : Eio.Buf_read.t) (out : int array) : request_result =
-  let rec parse_head () =
+  let parse () =
     let cs = Eio.Buf_read.peek r in
     let n = Http_parse.parse cs.Cstruct.buffer cs.Cstruct.off cs.Cstruct.len out Http_parse.max_headers in
     if n >= 0 then `Head (cs, n)
     else if n = Http_parse.malformed then `Bad
-    else if n = Http_parse.too_many then `Too_large
-    else if cs.Cstruct.len >= max_head_size then `Too_large (* incomplete but already oversized *)
-    else
-      match Eio.Time.Timeout.run timeout (fun () -> Ok (Eio.Buf_read.ensure r (cs.Cstruct.len + 1))) with
-      | Ok () -> parse_head ()
-      | Error `Timeout -> `Eof (* idle / slow client — close *)
-      | exception (End_of_file | Eio.Buf_read.Buffer_limit_exceeded) -> if cs.Cstruct.len = 0 then `Eof else `Bad
+    else if n = Http_parse.too_many || cs.Cstruct.len >= max_head_size (* incomplete but already oversized *) then `Too_large
+    else `More cs.Cstruct.len
   in
-  match parse_head () with
+  let rec rest () = match parse () with `More n -> Eio.Buf_read.ensure r (n + 1); rest () | (`Head _ | `Bad | `Too_large) as head -> head in
+  let rec head () =
+    match parse () with
+    | `More 0 -> (
+      (* idle: the client may never want anything any more *)
+      match Eio.Time.Timeout.run_exn timeout (fun () -> Eio.Buf_read.ensure r 1) with
+      | () -> head ()
+      | exception (End_of_file | Eio.Time.Timeout) -> `Eof)
+    | `More _ -> (
+      match Eio.Time.Timeout.run_exn timeout rest with
+      | head -> head
+      | exception Eio.Time.Timeout -> `Slow
+      | exception (End_of_file | Eio.Buf_read.Buffer_limit_exceeded) -> `Bad)
+    | (`Head _ | `Bad | `Too_large) as head -> head
+  in
+  match head () with
   | `Eof -> Conn_eof
   | `Bad -> Bad_request "malformed request head"
   | `Too_large -> Too_large "request head too large"
+  | `Slow -> Too_slow "the request head does not come to an end"
   | `Head (cs, n) ->
     let buf = cs.Cstruct.buffer in
     let sub off len = Bigstringaf.substring buf ~off ~len in
@@ -102,25 +142,18 @@ let read_request ~(continue : unit -> unit) ~(timeout : Eio.Time.Timeout.t) (r :
     let rec build i acc = if i < 0 then acc else let o = 7 + (4 * i) in build (i - 1) ((sub out.(o) out.(o + 1), sub out.(o + 2) out.(o + 3)) :: acc) in
     let hs = build (out.(6) - 1) [] in
     Eio.Buf_read.consume r n;
-    let mk body = Req { meth; target; version; headers = hs; body } in
-    let te = header hs "transfer-encoding" and cl = header hs "content-length" in
-    let chunked = match te with Some v -> contains (String.lowercase_ascii v) "chunked" | None -> false in
-    (* Content-Length AND Transfer-Encoding together is a request-smuggling vector *)
-    if chunked && cl <> None then Bad_request "content-length with transfer-encoding"
-    else begin
+    match
+      let framing = framing hs in
       (match header hs "expect" with Some v when contains (String.lowercase_ascii v) "100-continue" -> continue () | _ -> ());
-      if chunked then (match read_chunked r with Ok body -> mk body | Error e -> Bad_request e)
-      else
-        match cl with
-        | None -> mk ""
-        | Some v -> (
-          match int_of_string_opt (String.trim v) with
-          | None -> Bad_request "invalid content-length"
-          | Some len when len < 0 -> Bad_request "negative content-length"
-          | Some len when len > max_body_size -> Too_large "request body too large"
-          | Some 0 -> mk ""
-          | Some len -> (match Eio.Buf_read.take len r with body -> mk body | exception (End_of_file | Failure _) -> Bad_request "truncated body"))
-    end
+      match framing with
+      | `Chunks -> read_chunked ~timeout r
+      | `Length 0 -> ""
+      | `Length n -> wait_for ~timeout r n; Eio.Buf_read.take n r
+    with
+    | body -> Req { meth; target; version; headers = hs; body }
+    | exception Refused why -> why
+    | exception Eio.Time.Timeout -> Too_slow "the request body does not come"
+    | exception (End_of_file | Eio.Buf_read.Buffer_limit_exceeded) -> Bad_request "truncated body"
 
 let to_request ~host ~scheme ~remote_ip (p : parsed) : CH.request =
   let path, query_string = CH.split_target p.target in
@@ -207,6 +240,53 @@ let%test_unit "no Expect: callback not called" =
   Hunt_unit.check "not called" (not !called)
 let%test "malformed request line"    = is_bad_ (parse_ "GARBAGE\r\n\r\n")
 
+let%test_unit "what a proxy could read in another way is refused" =
+  let body headers rest = parse_ ("POST /x HTTP/1.1\r\nHost: a\r\n" ^ headers ^ "\r\n\r\n" ^ rest) in
+  let refused what headers rest = Hunt_unit.check what (is_bad_ (body headers rest)) in
+  let chunked = "Transfer-Encoding: chunked" in
+  Hunt_unit.check "a length and chunks are fine" (body_of_ (body "Content-Length: 05" "Hello") = Some "Hello" && body_of_ (body chunked "5\r\nHello\r\n0\r\n\r\n") = Some "Hello");
+  refused "two lengths" "Content-Length: 5\r\nContent-Length: 0" "Hello";
+  List.iter (fun v -> refused ("a length of " ^ v) ("Content-Length: " ^ v) "Hello") [ "+5"; "0x5"; "1_0"; "5, 5"; "-1" ];
+  List.iter (fun v -> refused ("an encoding " ^ v) ("Transfer-Encoding: " ^ v) "5\r\nHello\r\n0\r\n\r\n") [ "xchunked"; "gzip, chunked"; "identity" ];
+  List.iter (fun v -> refused ("a chunk of " ^ v) chunked (v ^ "\r\nHello\r\n0\r\n\r\n")) [ "0_5"; "0x5"; "-5"; ""; "3" ];
+  refused "one that is cut short" chunked "5\r\nHel";
+  Hunt_unit.check "too much" (match (body "Content-Length: 99999999999999999999" "", body chunked "7fffffffffffffff\r\n") with Too_large _, Too_large _ -> true | _ -> false)
+
+(* what is read of a client that sends each part so many seconds after the one before, and then nothing more; and when, with a timeout
+   of thirty seconds *)
+let%fixture sent_ parts =
+  Fast_clock.run @@ fun ~timeout ~sleep ~now ->
+  let module Client = struct
+    type t = (float * string) list ref
+    let read_methods = []
+    let single_read parts into =
+      match !parts with
+      | [] -> Eio.Fiber.await_cancel ()
+      | (seconds, part) :: rest ->
+        sleep seconds;
+        let n = min (String.length part) (Cstruct.length into) in
+        Cstruct.blit_from_string part 0 into 0 n;
+        parts := if n = String.length part then rest else (0., String.sub part n (String.length part - n)) :: rest;
+        n
+  end in
+  let r = Eio.Buf_read.of_flow (Eio.Resource.T (ref parts, Eio.Flow.Pi.source (module Client))) ~max_size:(16 * 1024 * 1024) in
+  let request = read_request ~continue:ignore ~timeout:(timeout 30.) r (Http_parse.make_out ()) in
+  let what = match request with Req p -> `Request (String.length p.body) | Conn_eof -> `End | Too_slow _ -> `Too_slow | Bad_request _ | Too_large _ -> `Bad in
+  (what, now ())
+
+let%fixture every_ seconds part n = List.init n (fun _ -> (seconds, part))
+let%fixture post_ headers = (0., "POST /x HTTP/1.1\r\nHost: a\r\n" ^ headers ^ "\r\n\r\n")
+
+let%test "one that says nothing is let go without a word" = sent_ [] = (`End, 30.)
+let%test "a request may begin late, and still has time for its head" = sent_ [ (29., "GET / HTTP/1.1\r\n"); (29., "Host: a\r\n\r\n") ] = (`Request 0, 58.)
+let%test "a head that comes letter by letter gets no longer than one that does not come" = sent_ ((0., "GET /") :: every_ 1. "a" 100) = (`Too_slow, 30.)
+let%test "a large body may take as long as it does while it goes on" = sent_ (post_ "Content-Length: 1000000" :: every_ 25. (String.make 20_000 'x') 50) = (`Request 1_000_000, 1250.)
+let%test "one that trickles is not waited for" = sent_ (post_ "Content-Length: 1000000" :: every_ 1. "xxxx" 1000) = (`Too_slow, 30.)
+let%test "nor one that does not come" = sent_ [ post_ "Content-Length: 5" ] = (`Too_slow, 30.)
+let%test "chunks may take as long while they go on" =
+  sent_ ((post_ "Transfer-Encoding: chunked" :: every_ 25. ("4e20\r\n" ^ String.make 20_000 'x' ^ "\r\n") 50) @ [ (0., "0\r\n\r\n") ]) = (`Request 1_000_000, 1250.)
+let%test "small ones that trickle are not waited for" = sent_ (post_ "Transfer-Encoding: chunked" :: every_ 1. "1\r\nx\r\n" 1000) = (`Too_slow, 30.)
+
 (* a diagnostic line on stderr, written in ONE operation: requests fail on every domain at once, and
    [Printf.eprintf] writes each piece of its format separately, so two lines could interleave *)
 let report fmt = Printf.ksprintf (fun line -> prerr_string (line ^ "\n"); flush stderr) fmt
@@ -289,7 +369,14 @@ let run_handler ~clock ~timeout ~on_error (handler : Pipeline.t) (req : CH.reque
     if Conn.access_sink conn = None then Option.iter (report "fennec: %s %s: %s" (CH.string_of_meth req.CH.meth) req.CH.path) error;
     Conn.fail conn ?error answer
   in
-  let attempt () = try Ok (handler conn) with exn -> let backtrace = Printexc.get_raw_backtrace () in Error (`Exn (exn, backtrace)) in
+  let attempt () =
+    match handler conn with
+    | conn -> Ok conn
+    | exception exn ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      Eio.Fiber.check (); (* it is no failure of the handler that the connection is over *)
+      Error (`Exn (exn, backtrace))
+  in
   (* arming an Eio timer + cancellation scope per request is expensive (it dominated the profile), and
      a per-request handler deadline only catches a handler stuck on a slow Eio op — so it is OPT-IN
      ([timeout] <= 0 ⇒ skip it; handlers bound their own slow upstream calls when needed). Slowloris
@@ -338,10 +425,14 @@ let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its dea
   Hunt_unit.check "returns at deadline, not after 10s" (Eio.Time.now clock -. t0 < 1.0);
   Hunt_unit.check "503" (status_of_ c = 503)
 
-(* Handle one connection. [resolve ~host] returns the precompiled endpoint handler(s) to try for a
+(* Answers to requests that came in one go leave together, up to this. Beyond it the client has to take some of them first: it could
+   ask for thousands in the time that it takes nothing. *)
+let burst = 256 * 1024
+
+(* Answers the requests of one connection, one after the other. [resolve ~host] returns the precompiled endpoint handler(s) to try for a
    request: in prod (and on the dev gateway) it routes by Host pattern; on a dev convenience port it
    always returns that one endpoint's handler. Handlers are compiled ONCE at serve, never per request.
-   [scheme] is the transport scheme — "https" when {!run} terminated TLS in-process for this
+   [scheme] is the transport scheme — "https" when TLS was terminated in-process for this
    connection, else "http"; it becomes [Conn.scheme] so Secure cookies / force-https work over
    in-process HTTPS with no proxy. A paw pipeline may answer with an HTTP response OR a websocket
    upgrade (the ws is itself a paw). *)
@@ -350,29 +441,21 @@ let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its dea
    connection is also counted from its accept until its FIRST request is read — a client that just
    connected is about to send one, and must not get an empty reply. Absent (a test driving one
    connection), nothing is counted. *)
-(* TCP_NODELAY on every accepted connection (nginx's [tcp_nodelay on]). A response can leave in
-   more than one write (Buf_write hands the kernel what it has — the head, then the rest of a large
-   body); with Nagle on, a write after the first waits for the peer to ACK the one before, and the
-   peer DELAYS that ACK (up to ~100 ms on macOS, 40 ms on Linux) hoping to piggyback it. Measured on
-   Cosmolytic, one keep-alive connection: a 3.5 KB 404 rendered in 0.48 ms (p99) arrived at p99
-   62 ms. Responses are already batched into as few writes as possible, so Nagle has nothing left to
-   coalesce — it only adds the stall. *)
-let no_delay flow =
-  match Eio_unix.Resource.fd_opt flow with
-  | Some fd -> (try Eio_unix.Fd.use_exn "tcp-nodelay" fd (fun u -> Unix.setsockopt u Unix.TCP_NODELAY true) with _ -> ())
-  | None -> ()
-
-let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access : (Access.t -> unit) option) ?(drain : Drain.t option) ~scheme ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~(resolve : host:string -> Pipeline.t list) flow addr =
-  try Eio.Switch.run @@ fun sw ->
+let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_error ~(on_access : (Access.t -> unit) option) ~(drain : Drain.t option) ~scheme ~allowed ~(resolve : host:string -> Pipeline.t list) flow addr =
   (* the peer IP, computed once for the connection (all its requests share it) *)
   let remote_ip =
     match addr with `Tcp (ip, _) -> Some (Format.asprintf "%a" Eio.Net.Ipaddr.pp ip) | _ -> None
   in
   let r = Eio.Buf_read.of_flow flow ~max_size:(16 * 1024 * 1024) in
   Eio.Buf_write.with_flow flow @@ fun w ->
-  let respond_and_close resp =
+  (* it never became a conn, but operators still want to see many of these: a minimal event, without method and path *)
+  let refuse status why =
+    let resp = CH.text ~status (CH.reason_phrase status) in
     Response_writer.whole w resp ~keep_alive:false;
-    Eio.Buf_write.flush w
+    Eio.Buf_write.flush w;
+    match on_access with
+    | Some f -> ( try f (Access.make ~meth:"" ~path:"" ~status ~dur_us:0 ~bytes:(String.length resp.body) ~ip:remote_ip ~error:(Some why) ()) with _ -> ())
+    | None -> ()
   in
   (* honour Expect: 100-continue: tell the client to go ahead before we read the body *)
   let continue () = Eio.Buf_write.string w "HTTP/1.1 100 Continue\r\n\r\n"; Eio.Buf_write.flush w in
@@ -387,22 +470,11 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
   let settle_fresh () = if !fresh then (fresh := false; match drain with Some d -> Drain.depart d | None -> ()) in
   Fun.protect ~finally:settle_fresh @@ fun () ->
   let rec loop () =
-    (* read_request scans the head with the hand-crafted C parser and bounds ONLY its blocking
-       buffer-grow by [timeout]; a fully-buffered / pipelined head never arms a timer. *)
     match read_request ~continue ~timeout r out with
     | Conn_eof -> ()
-    | Bad_request msg ->
-      (* a malformed request never became a conn/req, but operators still want 400 spikes in the
-         access log — emit a minimal event (no method/path, the parse error as [error]) *)
-      respond_and_close (CH.text ~status:400 "Bad Request");
-      (match on_access with
-       | Some f -> ( try f (Access.make ~meth:"" ~path:"" ~status:400 ~dur_us:0 ~bytes:(String.length "Bad Request") ~ip:remote_ip ~error:(Some msg) ()) with _ -> ())
-       | None -> ())
-    | Too_large msg ->
-      respond_and_close (CH.text ~status:413 "Payload Too Large");
-      (match on_access with
-       | Some f -> ( try f (Access.make ~meth:"" ~path:"" ~status:413 ~dur_us:0 ~bytes:(String.length "Payload Too Large") ~ip:remote_ip ~error:(Some msg) ()) with _ -> ())
-       | None -> ())
+    | Bad_request why -> refuse 400 why
+    | Too_large why -> refuse 413 why
+    | Too_slow why -> refuse 408 why
     | Req p -> (
       (match drain with Some d -> Drain.enter d | None -> ());
       settle_fresh ();
@@ -466,7 +538,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
           else emit_access ~meth:"WS" ~error:(Some error) ~status:500 ~bytes:0 ()
         in
         let pmd = ws_handshake w p in
-        `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~pmd ~failed r w setup)
+        `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~came:(fun () -> Peer.came peer) ~pmd ~failed r w setup)
       | _ -> (
         let keep_alive = want_keep_alive p in
         (* buffered HTTP response: run before_send hooks (e.g. security headers), then
@@ -484,7 +556,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
              keeps batching its responses into the write buffer, so N pipelined requests cost a handful
              of write syscalls instead of N. (Buf_write also auto-flushes when its buffer fills, and
              with_flow flushes on close, so nothing is ever stranded.) *)
-          if not (keep_alive && Eio.Buf_read.buffered_bytes r > 0) then Eio.Buf_write.flush w;
+          if not (keep_alive && Eio.Buf_read.buffered_bytes r > 0) || Eio.Buf_write.pending_bytes w > burst then Eio.Buf_write.flush w;
           if keep_alive then `Next else `Done
         in
         match Conn.stream conn with
@@ -506,7 +578,22 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
     end
   in
   loop ()
-  with Ws_connection.Gone -> ()
+
+(* One connection from its beginning to its end. [tls] terminates TLS in-process: a client that is not up to it, wants a name that
+   there is no certificate for, or does not come to an end with it is dropped. *)
+let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ?drain ?tls ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~resolve socket addr =
+  try
+    Eio.Switch.run @@ fun sw ->
+    let peer = Peer.watched ~sw ~timeout socket in
+    let answer ~scheme flow = answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_error ~on_access ~drain ~scheme ~allowed ~resolve flow addr in
+    match tls with
+    | None -> answer ~scheme:"http" (Peer.flow peer)
+    | Some config -> (
+      match Eio.Time.Timeout.run_exn timeout (fun () -> Tls_eio.server_of_flow config (Peer.flow peer)) with
+      | flow -> answer ~scheme:"https" (flow :> Peer.socket)
+      | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+      | exception _ -> ())
+  with Peer.Gone -> ()
 
 (* ──── in-process TLS, end to end ──── *)
 
@@ -515,13 +602,15 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
    TLS handshake on loopback — no openssl, no proxy — this locks BOTH that scheme=https propagates
    (so Secure cookies / force-https work over in-process HTTPS) AND that {!Tls_termination.self_signed}
    produces a server a real client can talk to. *)
+let%fixture self_signed_ () = Tls_termination.self_signed ~hosts:[ "localhost" ] ()
+
 let%test "in-process TLS: real handshake + the handler sees scheme=https [budget 300ms: a real TLS handshake over loopback]" =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env and fs = Eio.Stdenv.fs env in
   let now () = Eio.Time.now clock in
   let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) 5.0 in
-  let cfg = Tls_termination.self_signed ~hosts:[ "localhost" ] () in
+  let cfg = self_signed_ () in
   (* an endpoint that simply echoes the request's scheme back as the body *)
   let ep = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/" (fun c -> Conn.text c (Conn.scheme c)) in
   let resolve ~host:_ = [ Endpoint.handler ep ] in
@@ -529,10 +618,7 @@ let%test "in-process TLS: real handshake + the handler sees scheme=https [budget
   let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> 0 in
   Eio.Fiber.fork ~sw (fun () ->
       Eio.Net.accept_fork ~sw sock ~on_error:(fun _ -> ()) (fun flow addr ->
-          (* terminate TLS in-process, then drive the real connection loop with scheme="https" *)
-          match (try Some (Tls_eio.server_of_flow cfg flow) with _ -> None) with
-          | Some tls_flow -> handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~scheme:"https" ~resolve tls_flow addr
-          | None -> ()));
+          handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~tls:cfg ~resolve flow addr));
   (* an inline TLS client to the EXACT bound loopback address — deterministic (no DNS / IPv4-vs-IPv6
      ambiguity). The accept-all authenticator stands in for "trust the dev cert". *)
   let authenticator : X509.Authenticator.t = fun ?ip:_ ~host:_ _ -> Ok None in
@@ -543,6 +629,20 @@ let%test "in-process TLS: real handshake + the handler sees scheme=https [budget
   let response = Eio.Buf_read.take_all (Eio.Buf_read.of_flow tls ~max_size:65536) in
   (* status line "HTTP/1.1 200 OK" + the handler's scheme echo as the body *)
   contains response " 200 " && String.length response >= 5 && String.sub response (String.length response - 5) 5 = "https"
+
+let%test_unit "one that begins no TLS, or something else, is let go [budget 300ms: makes a certificate]" =
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and tls = self_signed_ () in
+  let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) 0.01 in
+  let says words =
+    Eio.Switch.run @@ fun sw ->
+    let ours, theirs = Eio_unix.Net.socketpair_stream ~sw () in
+    Eio.Flow.copy_string words theirs;
+    let serve () = handle_conn ~now:(fun () -> 0.) ~clock ~timeout ~request_timeout:0. ~fs:(Eio.Stdenv.fs env) ~on_error:default_on_error ~tls ~resolve:(fun ~host:_ -> []) ours (`Unix "") in
+    Eio.Time.with_timeout_exn clock 5. serve
+  in
+  says "";
+  says "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"
 
 (* ──── one request over the real connection loop ──── *)
 
@@ -559,7 +659,6 @@ let%fixture exchange_ ~env ~ep request =
            ~now:(fun () -> Eio.Time.now clock)
            ~clock ~timeout ~request_timeout:5.0 ~fs:(Eio.Stdenv.fs env) ~on_error:default_on_error
            ~on_access:(fun a -> accesses := a :: !accesses)
-           ~scheme:"http"
            ~allowed:(fun ~host:_ ~path -> Endpoint.allowed_methods ep ~path)
            ~resolve:(fun ~host:_ -> [ Endpoint.handler ep ])));
   let client = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
@@ -595,22 +694,6 @@ let%fixture access_of_ ~env ~ep request = match exchange_ ~env ~ep request with 
 
 (* an endpoint that answers a known, large-enough body so we can assert the post-finalize byte count *)
 let body_ep_ body = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/p" (fun c -> Conn.text c body)
-
-(* Nagle off on every accepted connection: without it, a response written in two pieces waits up to
-   a delayed-ACK interval (40–200 ms) for its tail *)
-let%test "an accepted connection has TCP_NODELAY set" =
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let net = Eio.Stdenv.net env in
-  let sock = Eio.Net.listen ~sw ~reuse_addr:true ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
-  let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> 0 in
-  let nodelay flow = match Eio_unix.Resource.fd_opt flow with
-    | Some fd -> Eio_unix.Fd.use_exn "t" fd (fun u -> Unix.getsockopt u Unix.TCP_NODELAY) | None -> false in
-  let _client = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
-  let flow, _ = Eio.Net.accept ~sw sock in
-  let before = nodelay flow in
-  no_delay flow;
-  (not before) && nodelay flow
 
 let%test_unit "on_access: method/path/status/bytes captured post-finalize" =
   Eio_main.run @@ fun env ->
@@ -690,7 +773,7 @@ let%test_unit "back-compat: a mounted Logger paw logs (post-finalize) with no on
   Eio.Fiber.fork ~sw (fun () ->
       Eio.Net.accept_fork ~sw sock ~on_error:(fun _ -> ()) (fun flow addr ->
           (* NOTE: no ~on_access — the only logging path is the conn sink the paw installed *)
-          handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~scheme:"http" ~resolve flow addr));
+          handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~resolve flow addr));
   let raw = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
   Eio.Flow.copy_string "GET /p HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" raw;
   let _ = Eio.Buf_read.take_all (Eio.Buf_read.of_flow raw ~max_size:65536) in
@@ -701,29 +784,32 @@ let%test_unit "back-compat: a mounted Logger paw logs (post-finalize) with no on
   Hunt_unit.check "line carries status=200" (contains out "status=200");
   Hunt_unit.check "line carries the byte count" (contains out (Printf.sprintf "bytes=%d" (String.length "hello logger")))
 
-(* Run a {!Host_router} table, blocking. In PROD the whole table is served on ONE port
-   ([FENNEC_PORT], default 80) and selected per request by Host pattern — one process, arbitrary
-   subdomains/wildcards. In DEV the same table is served on the GATEWAY port ([FENNEC_PORT] base,
-   default 4000) with identical Host routing (prod fidelity), and EACH non-catch-all endpoint also
-   gets a forced convenience port ([base + 1 + i], declaration order) so a browser reaches it with
-   no /etc/hosts. A different base (--port) shifts the whole block, so instances never collide.
+(* TCP_NODELAY on every accepted connection (nginx's [tcp_nodelay on]). A response can leave in
+   more than one write (Buf_write hands the kernel what it has — the head, then the rest of a large
+   body); with Nagle on, a write after the first waits for the peer to ACK the one before, and the
+   peer DELAYS that ACK (up to ~100 ms on macOS, 40 ms on Linux) hoping to piggyback it. Measured on
+   Cosmolytic, one keep-alive connection: a 3.5 KB 404 rendered in 0.48 ms (p99) arrived at p99
+   62 ms. Responses are already batched into as few writes as possible, so Nagle has nothing left to
+   coalesce — it only adds the stall. *)
+let no_delay flow =
+  match Eio_unix.Resource.fd_opt flow with
+  | Some fd -> (try Eio_unix.Fd.use_exn "tcp-nodelay" fd (fun u -> Unix.setsockopt u Unix.TCP_NODELAY true) with _ -> ())
+  | None -> ()
 
-   Method-aware misses (computed only AFTER every endpoint on the host declines, never on the hot
-   path): a path declared for OTHER methods yields [405 Method Not Allowed] with an [Allow] header
-   (via the [~on_error] funnel, [Allow] guaranteed) rather than a blanket 404, and an [OPTIONS] probe
-   with no explicit handler is auto-answered [204 No Content] + [Allow]. Only a truly unknown path is
-   a 404. An explicit [OPTIONS] route or a CORS paw still wins (it answers before the dispatch declines).
-   @param dev             dev mode. Default from FENNEC_ENV.
-   @param timeout         per-request idle/header read timeout, seconds (default 30).
-   @param request_timeout per-request handler deadline in seconds; <= 0 (the default) disables it —
-          arming an Eio timer per request is costly and only catches a handler stuck on a slow Eio op,
-          so it is opt-in. Slowloris is defended at the read layer regardless. Set > 0 for a 503 cap.
-   @param max_conns       concurrent-connection cap (default 10_000).
-   @param parallelism     worker domains (per-core); auto by default, or FENNEC_PARALLELISM.
-   @param on_access       called once per finished request with its {!Access.t} (method, path, final
-          status, µs duration, post-gzip body bytes, ip, request id, error). The structured seam the
-          access log / a metrics shipper hangs off; default = a no-op (nothing logged). Effect-only.
-   @param on_listen       called post-bind with the (endpoint name, url) pairs for the banner. *)
+let%test "an accepted connection has TCP_NODELAY set" =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let net = Eio.Stdenv.net env in
+  let sock = Eio.Net.listen ~sw ~reuse_addr:true ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
+  let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> 0 in
+  let nodelay flow = match Eio_unix.Resource.fd_opt flow with
+    | Some fd -> Eio_unix.Fd.use_exn "t" fd (fun u -> Unix.getsockopt u Unix.TCP_NODELAY) | None -> false in
+  let _client = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+  let flow, _ = Eio.Net.accept ~sw sock in
+  let before = nodelay flow in
+  no_delay flow;
+  (not before) && nodelay flow
+
 (* base port, by precedence: explicit FENNEC_PORT; else dev 4000; else (prod) the PaaS-injected
    $PORT (Heroku/Render/Fly/… — you're behind their router, serving plain HTTP on the assigned
    port); else 443 when terminating TLS in-process (HTTPS, with :80 doing redirect + ACME), else 80. *)
@@ -747,13 +833,13 @@ let dev_urls ?(tls = false) router =
 
 (* peek the SNI host from a connection without consuming it (MSG_PEEK), so an on-demand handler can
    ensure that host's cert before the TLS handshake reads the same ClientHello. Fail-safe → None. *)
-let peek_sni flow =
+let peek_sni ~timeout flow =
   match Eio_unix.Resource.fd_opt flow with
   | None -> None
   | Some fd -> (
     try
       Eio_unix.Fd.use_exn "fennec-sni-peek" fd (fun ufd ->
-          (try Eio_unix.await_readable ufd with _ -> ());
+          Eio.Time.Timeout.run_exn timeout (fun () -> Eio_unix.await_readable ufd);
           let b = Bytes.create 4096 in
           match Unix.recv ufd b 0 (Bytes.length b) [ Unix.MSG_PEEK ] with n when n > 0 -> Sni.host_of_client_hello (Bytes.sub_string b 0 n) | _ -> None)
     with _ -> None)
@@ -859,7 +945,8 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
      A forced port resolves AS THE GATEWAY WOULD for that endpoint's own host (route_all of a
      representative host), so same-domain overlap peers and catch-all fall-through behave exactly like
      prod — no /etc/hosts and no Host header needed. Several same-domain endpoints each get a port,
-     and each shows the same full stack. *)
+     and each shows the same full stack. Another base (--port) moves the whole block, so that several
+     instances never collide. *)
   let binds =
     if not dev then [ (base, by_host, allowed_for) ]
     else
@@ -925,24 +1012,16 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
               (Eio_unix.Resource.fd_opt s);
           s
       in
-      let serve_conn ~scheme flow addr = handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ~scheme ~allowed ~resolve flow addr in
       let handle flow addr =
         size_minor_heap ();   (* once per worker domain; then one domain-local read *)
         no_delay flow;
         (* on-demand TLS: peek the SNI and ensure its certificate BEFORE reading the source, so a
            first connection to a new tenant domain issues the cert then handshakes with it *)
-        (match on_demand with Some ensure -> (match peek_sni flow with Some host -> (try ensure host with _ -> ()) | None -> ()) | None -> ());
+        (match on_demand with Some ensure -> (match peek_sni ~timeout flow with Some host -> (try ensure host with _ -> ()) | None -> ()) | None -> ());
         (* [tls] is a SOURCE read per connection (not a static config) so ACME renewal can swap
            the live cert with no restart; [None] (no TLS, or ACME hasn't issued yet) serves plain *)
-        match (match tls with Some src -> src () | None -> None) with
-        | None -> serve_conn ~scheme:"http" flow addr
-        | Some cfg -> (
-          (* terminate TLS for this connection; a failed handshake (a non-TLS client, an SNI
-             mismatch) drops the connection rather than erroring the whole server. The request
-             scheme is "https" — we are the TLS terminator, so it is ground truth. *)
-          match (try Some (Tls_eio.server_of_flow cfg flow) with _ -> None) with
-          | Some tls_flow -> serve_conn ~scheme:"https" tls_flow addr
-          | None -> ())
+        let tls = Option.bind tls (fun source -> source ()) in
+        handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ?tls ~allowed ~resolve flow addr
       in
       let on_error e =
         (* a client going away mid-request (reset / broken pipe / EOF) is normal (a reload abandons
@@ -1063,40 +1142,71 @@ let%test "shutdown: a connection accepted before the signal whose request arrive
         answer := Eio.Buf_read.take_all (Eio.Buf_read.of_flow c ~max_size:65536));
     contains !answer " 200 " && contains !answer "still answered"
 
-let%test "websockets that break off without a word give their places back, and a failure of the app in one is in the log" =
-  let port = free_port_ () and log = ref [] and closed = ref 0 in
+(* runs [test] beside a server for this endpoint, and ends it *)
+let%fixture beside_server_ ?timeout ?max_conns ?on_access endpoint test =
+  let port = free_port_ () in
   with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
   Eio_main.run @@ fun env ->
-  let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
+  let clock = Eio.Stdenv.clock env and listening, ready = Eio.Promise.create () in
+  let router = Result.get_ok (Host_router.build [ ("t", [ "*" ], endpoint) ]) in
+  let connect ~sw = Eio.Net.connect ~sw (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+  Eio.Switch.run @@ fun sw ->
+  Eio.Fiber.fork ~sw (fun () -> ignore (run ?timeout ?max_conns ?on_access ~dev:false ~parallelism:1 ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router));
+  Eio.Promise.await listening;
+  Fun.protect ~finally:(fun () -> Unix.kill (Unix.getpid ()) Sys.sigterm) (fun () -> test ~clock ~connect)
+
+let%test_unit "who takes nothing, or does not come to an end, holds no place for long [budget 1s: each has its time]" =
+  let path = Filename.temp_file "paw" ".bin" and large = String.make 10_000_000 'x' and log = ref [] in
+  Out_channel.with_open_bin path (fun out -> output_string out large);
+  Fun.protect ~finally:(fun () -> Sys.remove path) @@ fun () ->
+  let endpoint =
+    Endpoint.make ~name:"t" ~hosts:[ "*" ] ()
+    |> Endpoint.get "/" (fun c -> Conn.text c "still answered")
+    |> Endpoint.get "/large" (fun c -> Conn.text c large)
+    |> Endpoint.get "/file" (fun c -> Conn.send_file c ~path ())
+    |> Endpoint.get "/stream" (fun c -> Conn.send_chunked c ~content_type:"text/plain" (fun emit -> while true do emit large done))
+  in
+  let get path = "GET " ^ path ^ " HTTP/1.1\r\nHost: x\r\n\r\n" in
+  let test ~clock ~connect =
+    (* there is one place, and somebody waits for it *)
+    let then_another (what, words) =
+      Eio.Switch.run @@ fun sw ->
+      let say words = let c = connect ~sw in Eio.Flow.copy_string words c; c in
+      ignore (say words);
+      let first_line () = Eio.Buf_read.line (Eio.Buf_read.of_flow (say (get "/")) ~max_size:65536) in
+      match Eio.Time.with_timeout_exn clock 2. first_line with
+      | line -> Hunt_unit.check what (contains line " 200 ")
+      | exception Eio.Time.Timeout -> Hunt_unit.check (what ^ " holds its place") false
+    in
+    List.iter then_another
+      [ ("nothing taken of a page", get "/large"); ("nothing of a file", get "/file"); ("nothing of a stream", get "/stream"); ("nothing said", "");
+        ("half a head", "GET / HTTP/1.1\r\nHo"); ("half a body", "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9\r\n\r\nhalf") ]
+  in
+  beside_server_ ~timeout:0.05 ~max_conns:1 ~on_access:(fun a -> log := (a.path, a.status) :: !log) endpoint test;
+  Hunt_unit.check "what the log has of them" (List.filter (fun (path, _) -> path <> "/") (List.rev !log) = [ ("/large", 200); ("/file", 200); ("/stream", 200); ("", 408); ("", 408) ])
+
+let%test_unit "websockets that break off without a word give their places back, and a failure of the app in one is in the log" =
+  let log = ref [] and closed = ref 0 in
   let join (ch : Ws_channel.t) = ch.on_text <- failwith; ch.on_close <- (fun () -> incr closed) in
-  let ep = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.use (Websocket.make "/ws" join) |> Endpoint.get "/" (fun c -> Conn.text c "still answered") in
-  match Host_router.build [ ("t", [ "*" ], ep) ] with
-  | Error _ -> false
-  | Ok router ->
-    let answer = ref "" in
-    Eio.Switch.run (fun sw ->
-        let listening, ready = Eio.Promise.create () in
-        let on_access a = log := a :: !log in
-        Eio.Fiber.fork ~sw (fun () -> ignore (run ~dev:false ~parallelism:1 ~max_conns:2 ~on_access ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router));
-        Eio.Promise.await listening;
-        let ask ?(say = ignore) head =
-          Eio.Switch.run @@ fun sw ->
-          let c = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
-          Eio.Flow.copy_string (head ^ "\r\nHost: x\r\n\r\n") c;
-          let r = Eio.Buf_read.of_flow c ~max_size:65536 in
-          let first = Eio.Buf_read.line r in
-          say c; first
-        in
-        let upgrade = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" in
-        Fun.protect ~finally:(fun () -> Unix.kill (Unix.getpid ()) Sys.sigterm) (fun () ->
-            Eio.Time.with_timeout_exn clock 2.0 (fun () ->
-                for _ = 1 to 5 do ignore (ask upgrade) done;
-                let say c = Eio.Buf_write.with_flow c (fun w -> Ws.write_masked_frame w { Ws.fin = true; rsv1 = false; opcode = Ws.Text; payload = "no such room" }) in
-                ignore (ask upgrade ~say);
-                answer := ask "GET / HTTP/1.1";
-                while !log = [] || !closed < 6 do Eio.Time.sleep clock 0.001 done)));
-    contains !answer " 200 " && !closed = 6
-    && List.exists (fun (a : Access.t) -> a.meth = "WS" && a.path = "/ws" && a.status = 500 && match a.error with Some e -> contains e "no such room" | None -> false) !log
+  let endpoint = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.use (Websocket.make "/ws" join) |> Endpoint.get "/" (fun c -> Conn.text c "still answered") in
+  let test ~clock ~connect =
+    let ask ?(say = ignore) head =
+      Eio.Switch.run @@ fun sw ->
+      let c = connect ~sw in
+      Eio.Flow.copy_string (head ^ "\r\nHost: x\r\n\r\n") c;
+      let first = Eio.Buf_read.line (Eio.Buf_read.of_flow c ~max_size:65536) in
+      say c; first
+    in
+    let upgrade = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" in
+    for _ = 1 to 5 do ignore (ask upgrade) done;
+    ignore (ask upgrade ~say:(fun c -> Eio.Buf_write.with_flow c (fun w -> Ws.write_masked_frame w { Ws.fin = true; rsv1 = false; opcode = Ws.Text; payload = "no such room" })));
+    Hunt_unit.check "still answered" (contains (ask "GET / HTTP/1.1") " 200 ");
+    while !log = [] || !closed < 6 do Eio.Time.sleep clock 0.001 done
+  in
+  beside_server_ ~max_conns:2 ~on_access:(fun a -> log := a :: !log) endpoint test;
+  Hunt_unit.check "each is closed once" (!closed = 6);
+  Hunt_unit.check "the failure is told"
+    (List.exists (fun (a : Access.t) -> a.meth = "WS" && a.path = "/ws" && a.status = 500 && match a.error with Some e -> contains e "no such room" | None -> false) !log)
 
 let%test "dev: a connection made while no server runs waits in the inherited socket and is answered by the next server" =
   let port = free_port_ () in

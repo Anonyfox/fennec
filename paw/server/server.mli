@@ -20,13 +20,15 @@ type request_result =
   | Conn_eof  (** clean end of stream — no (more) requests *)
   | Bad_request of string  (** malformed — answer 400 and close *)
   | Too_large of string  (** body/headers over a limit — answer 413 and close *)
+  | Too_slow of string  (** the rest of it does not come — answer 408 and close *)
 
 val read_request :
   continue:(unit -> unit) -> timeout:Eio.Time.Timeout.t -> Eio.Buf_read.t -> int array -> request_result
 (** Read one request: the head via the zero-allocation C parser ({!Http_parse} — pass a scratch array
     from [Http_parse.make_out ()], reused across requests), then the body (Content-Length or chunked,
-    smuggling-guarded). [continue] fires just before the body is read (Expect: 100-continue);
-    [timeout] bounds ONLY the blocking buffer-grow — a fully-buffered/pipelined head arms no timer.
+    smuggling-guarded). [continue] fires just before the body is read (Expect: 100-continue). Within
+    [timeout] each of these has to come: the first byte, the rest of the head, and every 16 KB of the
+    body — a fully-buffered/pipelined request arms no timer.
     Exposed for the {e paw_bench} parser benchmark and head-parsing tooling; {!run} is the server. *)
 
 (** What went wrong with a request the app did not answer — the [~on_error] funnel. A custom renderer
@@ -42,14 +44,14 @@ val default_on_error : request_error -> Http.response
 (** Plain-text renderings (500 / 503 / 404 / 405 + [Allow]); handler exceptions also log one stderr line. *)
 
 val json_on_error : request_error -> Http.response
+(** The same, as [{"error", "status"}] JSON bodies — a drop-in [~on_error] for an API
+    ([Paw.serve ~on_error:Paw.Server.json_on_error apps]). The 405 keeps its [Allow] header. *)
+
+val dev_urls : ?tls:bool -> Endpoint.t Host_router.t -> (string * string) list
 (** The (endpoint name, url) pairs {!run} will announce in dev — each endpoint at its forced port
     (base+1+i, base from FENNEC_PORT or 4000) — known BEFORE the bind, so boot code (seeding, mailing
     a link) can resolve {!Url.absolute} to the ports the server is about to listen on. [[]] for an
     impossible port plan ({!run} reports that one). *)
-val dev_urls : ?tls:bool -> Endpoint.t Host_router.t -> (string * string) list
-
-(** The same, as [{"error", "status"}] JSON bodies — a drop-in [~on_error] for an API
-    ([Paw.serve ~on_error:Paw.Server.json_on_error apps]). The 405 keeps its [Allow] header. *)
 
 val main : (Eio_unix.Stdenv.base -> 'a) -> 'a
 (** As [Eio_main.run], for a program that {!run}s a server: each connection is an open file, and it asks the
@@ -78,11 +80,19 @@ val run :
     misses (405 + [Allow], auto-OPTIONS) are computed only after every endpoint declines — off the
     hot path.
 
+    {b What a client may do.} No client can hold its place by being slow on purpose, and none loses it
+    for a bad connection, since what counts is that it goes on. Within [timeout] the TLS handshake has
+    to be done, the next request has to begin, and then its head has to be complete; of a body 16 KB
+    have to come in each [timeout], and of an answer something has to be taken in two of them — whatever
+    the size, so a phone may take an hour for a large file. A head has at most 64 KB and a body 8 MB. Websockets
+    have limits of their own, see {!Ws_channel}. Whoever does not keep to this is answered with 408 or
+    413, or is let go. What an answer waits for by itself has no limit but [request_timeout].
+
     {b Open files.} Each connection is one. When the process has as many as it may, nobody new is let in
     until some are closed, which is told on stderr. {!main} asks the system for enough of them.
 
-    @param timeout          per-request idle/head read bound, seconds (default 30) — arms only when
-                            the read actually blocks.
+    @param timeout          how long to wait for a client that does not go on, seconds (default 30) —
+                            arms only when the read actually blocks.
     @param request_timeout  per-request handler deadline, seconds; [<= 0] (default) = OFF — a
                             per-request Eio timer is costly, so the deadline is opt-in.
     @param grace            on SIGINT/SIGTERM, how long requests being answered may still run before

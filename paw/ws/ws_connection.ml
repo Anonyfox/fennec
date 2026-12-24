@@ -6,8 +6,6 @@
    that reads slowly or not at all: a laptop that sleeps, a bad network, somebody who means harm. Who falls too far behind is
    closed instead. A browser connects again and asks for what it lacks, and what it has asked for may be as long as it has to be. *)
 
-exception Gone
-
 (* so many bytes may wait beyond what the client has asked for itself *)
 let most_behind = 16 * 1024 * 1024
 
@@ -25,9 +23,9 @@ let farewell = 10.
 
 let frame ?(payload = "") opcode = { Ws.fin = true; rsv1 = false; opcode; payload }
 
-let serve ~sw ~clock ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : Ws_channel.t -> unit) =
+let serve ~sw ~clock ~came ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : Ws_channel.t -> unit) =
   let outbox : Ws.frame Eio.Stream.t = Eio.Stream.create max_int and over = Atomic.make false in
-  let written = ref 0 and taken = Eio.Condition.create () in
+  let taken = Eio.Condition.create () in
   (* nothing is too much while the client's own message is answered *)
   let waiting = Atomic.make 0 and allowed = Atomic.make max_int in
   let answered () = Atomic.set allowed (Atomic.get waiting + most_behind) in
@@ -53,37 +51,30 @@ let serve ~sw ~clock ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t) (w : 
     if not (Atomic.get over) then begin
       let size = put 0 frame in
       Eio.Buf_write.flush w;
-      incr written;
       ignore (Atomic.fetch_and_add waiting (-size));
       Eio.Condition.broadcast taken;
       write ()
     end
   in
 
-  (* It is there if it has sent something, if it has taken some of what was stuck, or if its own message is still being answered:
-     nobody reads what it sends then. *)
-  let heard = ref false in
+  (* It is there if something has come from it, or if its own message is still being answered: nobody reads what it sends then. While
+     something is on its way to it, [Peer] sees whether it goes on, and it could not say anything before it has that. *)
   let rec watch ~silent ~before =
     match Eio.Time.with_timeout clock ping_every (fun () -> Ok (Eio.Promise.await too_slow)) with
     | Ok () -> `Close 1013 (* Try Again Later *)
     | Error `Timeout ->
-      let now = (!written, Eio.Buf_write.pending_bytes w) in
-      let there = !heard || Atomic.get allowed = max_int || (snd before > 0 && now <> before) in
-      let silent = if there then 0 else silent + 1 in
-      heard := false;
+      let now = came () and is_busy = Eio.Buf_write.pending_bytes w > 0 in
+      let silent = if now <> before || is_busy || Atomic.get allowed = max_int then 0 else silent + 1 in
       if silent = patience then `Gone
       else begin
-        if snd now = 0 then post (frame Ping);
+        if not is_busy then post (frame Ping);
         watch ~silent ~before:now
       end
   in
 
   let next () =
     if Atomic.get waiting > room then until_waiting_at_most room;
-    match Ws.read_frame r with
-    | frame -> heard := true; frame
-    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-    | exception _ -> Ws.Eof
+    match Ws.read_frame r with frame -> frame | exception (Eio.Cancel.Cancelled _ as e) -> raise e | exception _ -> Ws.Eof
   in
   (* A complete message goes to the app. A compressed one inflates under the message limit (a bomb: 1009, Message Too Big); a
      corrupt one fails the connection (RFC 7692 §8: 1007) and does not reach the app as raw bytes. *)
@@ -129,7 +120,7 @@ let serve ~sw ~clock ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t) (w : 
     Eio.Condition.broadcast taken;
     try Eio.Cancel.protect ws.on_close with e -> failed e (Printexc.get_raw_backtrace ())
   in
-  let last = Fun.protect ~finally:ended (fun () -> Eio.Fiber.first (fun () -> read None) (fun () -> watch ~silent:0 ~before:(0, 0))) in
+  let last = Fun.protect ~finally:ended (fun () -> Eio.Fiber.first (fun () -> read None) (fun () -> watch ~silent:0 ~before:(came ()))) in
   let heard_of_it =
     match last with
     | `Gone -> false
@@ -139,7 +130,7 @@ let serve ~sw ~clock ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t) (w : 
   in
   if not heard_of_it then begin
     (* what the other side does not take would hold the connection for as long as it likes, unless the switch fails *)
-    Eio.Switch.fail sw Gone;
+    Eio.Switch.fail sw Peer.Gone;
     Eio.Fiber.check ()
   end
 
@@ -156,9 +147,11 @@ let%fixture serving_ ?ping_every ?(pmd = false) ?(failed = ignore) setup test =
     Eio.Fiber.fork_daemon ~sw:outer (fun () ->
         (try
            Eio.Switch.run @@ fun sw ->
-           Eio.Buf_write.with_flow server @@ fun w ->
-           serve ~sw ~clock ?ping_every ~pmd ~failed:(fun e _ -> failed e) (Eio.Buf_read.of_flow server ~max_size:max_int) w setup
-         with Gone -> ());
+           let peer = Peer.watched ~sw ~timeout:Eio.Time.Timeout.none server in
+           Eio.Buf_write.with_flow (Peer.flow peer) @@ fun w ->
+           let r = Eio.Buf_read.of_flow (Peer.flow peer) ~max_size:max_int in
+           serve ~sw ~clock ~came:(fun () -> Peer.came peer) ?ping_every ~pmd ~failed:(fun e _ -> failed e) r w setup
+         with Peer.Gone -> ());
         Eio.Resource.close server;
         Eio.Promise.resolve tell_over ();
         `Stop_daemon);

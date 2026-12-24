@@ -223,6 +223,9 @@ val invalid : ?field:string -> string -> 'a
     {[ let setup () = Pulse.publish Room.collection; if Fennec.is_dev then Demo.seed ()
        let () = Fennec.serve ~on_start:setup [ web ] ]}
 
+    [~timeout] (30 seconds) is how long a client may stand still while it sends a request or takes an answer, and
+    [~max_conns] (10,000) how many connections there may be at a time. {!Paw.Server.run} has all limits.
+
     [~tls] terminates HTTPS in-process with a BYO certificate (no reverse proxy) — see {!Tls}.
     [~acme] instead obtains + auto-renews Let's Encrypt certificates for the concrete domains — see
     {!Acme}. (Give one or the other; [~acme] takes precedence.)
