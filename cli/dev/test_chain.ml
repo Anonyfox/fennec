@@ -152,19 +152,15 @@ let cma_of ~build_prefix (l : lib) =
 (* An installed library's bytecode archive, from its install dir: the single [.cma] there, or the one
    named after the library's last path segment when the dir holds several. A dir with none has no code
    to load (a meta/umbrella package) — nothing to do. *)
-let installed_archive (l : lib) =
-  match Sys.readdir l.source_dir with
-  | exception Sys_error _ -> `Nothing
-  | entries -> (
-    let cmas = List.filter (fun f -> Filename.check_suffix f ".cma") (Array.to_list entries) in
-    let leaf = match String.rindex_opt l.name '.' with Some i -> String.sub l.name (i + 1) (String.length l.name - i - 1) | None -> l.name in
-    match cmas with
-    | [] -> `Nothing
-    | [ one ] -> `Archive (Filename.concat l.source_dir one)
-    | several -> (
-      match List.find_opt (fun f -> f = leaf ^ ".cma") several with
-      | Some f -> `Archive (Filename.concat l.source_dir f)
-      | None -> `Ambiguous))
+let on_disk dir = match Sys.readdir dir with names -> Array.to_list names | exception Sys_error _ -> []
+
+let installed_archive ~files (l : lib) =
+  let leaf = match String.rindex_opt l.name '.' with Some i -> String.sub l.name (i + 1) (String.length l.name - i - 1) | None -> l.name in
+  match List.filter (fun f -> Filename.check_suffix f ".cma") (files l.source_dir) with
+  | [] -> `Nothing
+  | [ one ] -> `Archive (Filename.concat l.source_dir one)
+  | several when List.mem (leaf ^ ".cma") several -> `Archive (Filename.concat l.source_dir (leaf ^ ".cma"))
+  | _ -> `Ambiguous
 
 (* the test module's own .cmo, from the workspace-relative exe target (e.g.
    examples/site/widget_test/widget_test.exe →
@@ -191,7 +187,7 @@ let inline_runner_cmo ~runner_target =
    - [preloaded]   : the library names the worker linked (-linkall); their closure is not reloaded
    - [test_libs]   : the test stanza's direct [(libraries …)] names
    - [target]      : the test exe's workspace-relative target (…/<name>.exe) *)
-let derive ?(build_prefix = default_build_prefix) ~describe ~preloaded ~test_libs ~target () =
+let derive ?(build_prefix = default_build_prefix) ?(files = on_disk) ~describe ~preloaded ~test_libs ~target () =
   let libs = libs_of_describe describe in
   if libs = [] then Error No_describe
   else begin
@@ -242,7 +238,7 @@ let derive ?(build_prefix = default_build_prefix) ~describe ~preloaded ~test_lib
           if not (Hashtbl.mem provided l.uid) then
             if l.local then ordered := cma_of ~build_prefix l :: !ordered
             else
-              match installed_archive l with
+              match installed_archive ~files l with
               | `Archive a -> ordered := a :: !ordered
               | `Nothing -> ()
               | `Ambiguous -> if !err = None then err := Some (No_archive l.name)
@@ -355,52 +351,31 @@ let%test "a public library's archive is named after dune's INTERNAL name (bson.c
   | Ok t -> t.cmas = [ "fennec/data/bson/bson.cma"; "app/store/app_store.cma" ]
   | Error _ -> false
 
-(* an install tree on disk: [installed_archive] only looks at file names *)
-let with_install_tree (layout : (string * string list) list) (f : string -> bool) =
-  let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-chain-%d-%d" (Unix.getpid ()) (Random.bits ())) in
-  Unix.mkdir root 0o755;
-  List.iter
-    (fun (dir, files) ->
-      let d = Filename.concat root dir in
-      Unix.mkdir d 0o755;
-      List.iter (fun file -> Out_channel.with_open_bin (Filename.concat d file) (fun _ -> ())) files)
-    layout;
-  (* removed in-process: spawning a shell for [rm -rf] was most of these tests' time *)
-  let rec remove p =
-    if Sys.is_directory p then (Array.iter (fun e -> remove (Filename.concat p e)) (Sys.readdir p); Sys.rmdir p) else Sys.remove p
-  in
-  Fun.protect ~finally:(fun () -> remove root) (fun () -> f root)
-
 let%test "an installed lib the worker lacks is loaded from its install dir; one it carries is skipped" =
-  with_install_tree [ ("fmt", [ "fmt.cma" ]); ("ext", [ "other.cma"; "sub.cma" ]) ] (fun root ->
-      let describe =
-        Printf.sprintf
-          {|((root /x) (build_context _build/default)
+  let files = function "/opam/fmt" -> [ "fmt.cma" ] | "/opam/ext" -> [ "META"; "other.cma"; "sub.cma" ] | _ -> [] in
+  let describe =
+    {|((root /x) (build_context _build/default)
  (library ((name fennec.fur) (uid u_fur) (local true) (requires (u_fmt)) (source_dir _build/default/fennec/fur)))
- (library ((name fmt) (uid u_fmt) (local false) (requires ()) (source_dir %s/fmt)))
- (library ((name ext.sub) (uid u_ext) (local false) (requires (u_fmt)) (source_dir %s/ext)))
+ (library ((name fmt) (uid u_fmt) (local false) (requires ()) (source_dir /opam/fmt)))
+ (library ((name ext.sub) (uid u_ext) (local false) (requires (u_fmt)) (source_dir /opam/ext)))
  (library ((name site_store) (uid u_store) (local true) (requires (u_ext u_fur))
    (source_dir _build/default/examples/site/web/store))))|}
-          root root
-      in
-      (* fmt rides in with the preloaded fennec.fur; ext.sub is new — and its dir holds two archives,
-         so the one named after the library's last segment is chosen *)
-      match derive ~describe ~preloaded:[ "fennec.fur" ] ~test_libs:[ "site_store" ] ~target:test_target () with
-      | Ok t -> t.cmas = [ Filename.concat root "ext/sub.cma"; "examples/site/web/store/site_store.cma" ]
-      | Error _ -> false)
+  in
+  (* fmt rides in with the preloaded fennec.fur; ext.sub is new — and its dir holds two archives,
+     so the one named after the library's last segment is chosen *)
+  match derive ~files ~describe ~preloaded:[ "fennec.fur" ] ~test_libs:[ "site_store" ] ~target:test_target () with
+  | Ok t -> t.cmas = [ "/opam/ext/sub.cma"; "examples/site/web/store/site_store.cma" ]
+  | Error _ -> false
 
 let%test "an installed lib whose dir holds several archives, none named after it, is reported" =
-  with_install_tree [ ("amb", [ "a.cma"; "b.cma" ]) ] (fun root ->
-      let describe =
-        Printf.sprintf
-          {|((root /x) (build_context _build/default)
- (library ((name amb) (uid u_amb) (local false) (requires ()) (source_dir %s/amb)))
+  let describe =
+    {|((root /x) (build_context _build/default)
+ (library ((name amb) (uid u_amb) (local false) (requires ()) (source_dir /opam/amb)))
  (library ((name app) (uid u_app) (local true) (requires (u_amb)) (source_dir _build/default/app))))|}
-          root
-      in
-      match derive ~describe ~preloaded:[] ~test_libs:[ "app" ] ~target:test_target () with
-      | Error (No_archive "amb") -> true
-      | _ -> false)
+  in
+  match derive ~files:(fun _ -> [ "a.cma"; "b.cma" ]) ~describe ~preloaded:[] ~test_libs:[ "app" ] ~target:test_target () with
+  | Error (No_archive "amb") -> true
+  | _ -> false
 
 let%test "an installed lib with no archive at all (a meta package) has nothing to load" =
   (* fixture's fmt points at a dir that does not exist: nothing loadable, not an error *)

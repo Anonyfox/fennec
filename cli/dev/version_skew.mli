@@ -10,5 +10,5 @@ val cli : string
 val check : root:string -> unit -> string option
 
 (** Whether the project at [root] uses fennec at all, by its [dune-project] or a [dune] file in one of [dirs], the folders in it
-    that are worked on. *)
-val concerns : root:string -> dirs:string list -> bool
+    that are worked on. [read] gives the text of a file, by default that on the disk. *)
+val concerns : ?read:(string -> string option) -> root:string -> dirs:string list -> unit -> bool

@@ -34,9 +34,11 @@ val error_to_string : error -> string
     - [target]      : the test exe's workspace-relative target ([…/<name>.exe])
     - [build_prefix] : the build-context prefix to strip off describe's [source_dir]s (default
                        ["_build/default/"]; the dev loop passes {!Build_dir.describe_prefix}, which is
-                       absolute under an isolated per-profile build dir) *)
+                       absolute under an isolated per-profile build dir)
+    - [files]       : the names in the folder of an installed library (default: those on the disk) *)
 val derive :
   ?build_prefix:string ->
+  ?files:(string -> string list) ->
   describe:string ->
   preloaded:string list ->
   test_libs:string list ->

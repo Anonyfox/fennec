@@ -60,23 +60,18 @@ let skew ~cli ~lib ~in_source =
   | Some lib -> Some (message ~cli ~lib)
 
 (* a project uses fennec when its [dune-project] (the .mlx dialect) or a [dune] file (a library) names it *)
-let concerns ~root ~dirs =
+let concerns ?(read = read) ~root ~dirs () =
   let names file = match read file with Some text -> Dune_watch.find_sub text "fennec" <> None | None -> false in
   names (Filename.concat root "dune-project") || List.exists (fun dir -> names (Filename.concat (Filename.concat root dir) "dune")) ("." :: dirs)
 
 let check ~root () = skew ~cli ~lib:(installed_version ()) ~in_source:(in_fennec_source root)
 
 let%test "a project that names fennec nowhere has no question to ask" =
-  let root = Filename.temp_dir "fennec-skew" "" in
-  let write name text = Out_channel.with_open_bin (Filename.concat root name) (fun oc -> output_string oc text) in
-  write "dune-project" "(lang dune 3.17)";
-  write "dune" "(executable (name server))";
-  let without = concerns ~root ~dirs:[] in
-  write "dune" "(executable (name server) (libraries fennec))";
-  let with_it = concerns ~root ~dirs:[] in
-  List.iter (fun name -> Sys.remove (Filename.concat root name)) [ "dune-project"; "dune" ];
-  Unix.rmdir root;
-  with_it && not without
+  let concerned files = concerns ~read:(fun file -> List.assoc_opt file files) ~root:"/app" ~dirs:[ "web" ] () in
+  let project = ("/app/dune-project", "(lang dune 3.17)") and server = ("/app/./dune", "(executable (name server))") in
+  (not (concerned [ project; server ]))
+  && concerned [ project; server; ("/app/web/dune", "(library (name pages) (libraries fennec.fur))") ]
+  && concerned [ ("/app/dune-project", "(dialect (name mlx) (implementation (preprocess (run fennec mlx-pp))))") ]
 
 let%test "skew: equal identities (modulo -dirty and a leading v) are no skew" =
   skew ~cli:"v0.1.0-3-gabc" ~lib:(Some "v0.1.0-3-gabc-dirty") ~in_source:false = None
