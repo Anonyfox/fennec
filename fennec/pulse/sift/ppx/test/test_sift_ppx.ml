@@ -125,6 +125,24 @@ let () =
     prerr_endline "deriving model: list bounds FAILED";
     exit 1)
 
+(* lists in lists, and options in them; the rules are for what is innermost *)
+module Board = struct
+  type t = { cells : int list list; [@min 0] [@max 9] marks : string option list; moods : string list option [@max_len 5] }
+  [@@deriving model]
+end
+
+let () =
+  let board = { Board.cells = [ []; [ 1; 2 ] ]; marks = [ None; Some "x" ]; moods = Some [ "calm" ] } in
+  let ok =
+    Sift.encode_json Board.codec board = {|{"cells":[[],[1,2]],"marks":[null,"x"],"moods":["calm"]}|}
+    && Sift.decode Board.codec (Sift.to_bson Board.codec board) = Ok board
+    && (match Sift.encode_checked Board.codec { board with cells = [ [ 1 ]; [ 10 ] ]; moods = Some [ "restless" ] } with
+       | Error errors -> List.map (fun (e : Sift.error) -> (String.concat "." e.path, e.code)) errors = [ ("cells.1.0", "max"); ("moods.0", "max_len") ]
+       | Ok _ -> false)
+  in
+  if ok then print_endline "deriving model: lists in lists OK"
+  else (prerr_endline "deriving model: lists in lists FAILED"; exit 1)
+
 (* the enum's everyday surface: its cases (named by the English plural), wire-name slugs both ways,
    human labels *)
 type category = Gear | Food [@@deriving model]

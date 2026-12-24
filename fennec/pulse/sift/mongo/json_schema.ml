@@ -37,9 +37,9 @@ let rec render (v : Sift.view) : (string * Bson.t) list =
   | V_id -> [ bson_type [ "objectId"; "string" ] ]
   | V_bson -> [] (* the dynamic escape hatch: anything *)
   | V_unit -> [ bson_type [ "null" ] ]
-  | V_list el -> [ bson_type [ "array" ]; ("items", doc (render el)) ]
+  | V_list el -> [ bson_type [ "array" ]; ("items", doc (render_inside el)) ]
   | V_option el -> render el (* optionality = absence from [required], not a type union *)
-  | V_map el -> [ bson_type [ "object" ]; ("additionalProperties", doc (render el)) ]
+  | V_map el -> [ bson_type [ "object" ]; ("additionalProperties", doc (render_inside el)) ]
   | V_check (h, inner) -> apply_hint h (render inner)
   | V_obj fields -> render_obj fields
   | V_variant (tag, cases) ->
@@ -50,6 +50,11 @@ let rec render (v : Sift.view) : (string * Bson.t) list =
                 let case_fields = (tag, true, Sift.V_check (Sift.H_enum [ name ], Sift.V_string)) :: fields in
                 doc (render_obj case_fields))
               cases)) ]
+
+(* in a list or a map a None cannot be left out: it is null there *)
+and render_inside = function
+  | Sift.V_option el -> [ ("anyOf", Bson.Array [ doc [ bson_type [ "null" ] ]; doc (render el) ]) ]
+  | v -> render v
 
 and render_obj fields =
   let required =

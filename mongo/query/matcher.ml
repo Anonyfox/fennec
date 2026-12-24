@@ -193,6 +193,7 @@ and schema_keyword (kw : string) (arg : Bson.t) (v : Bson.t) : bool =
       | _ -> true)
   | "oneOf" -> (
       match arg with Array schemas -> List.length (List.filter (fun s -> json_schema_matches s v) schemas) = 1 | _ -> true)
+  | "anyOf" -> ( match arg with Array schemas -> List.exists (fun s -> json_schema_matches s v) schemas | _ -> true)
   | _ -> true (* unknown keyword: permissive *)
 
 (* one operator against one CONCRETE value (no array fan-out) *)

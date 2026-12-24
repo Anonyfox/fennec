@@ -65,6 +65,12 @@ let%test "schema: the validator wraps as { $jsonSchema: … }; maps render addit
   get i18n "bsonType" = Some (B.String "object")
   && (match get (getd i18n "additionalProperties") "minLength" with Some (B.Int 1) -> true | _ -> false)
 
+let%test "schema: a None in a list is null, so null may be there" =
+  let s = Json_schema.json_schema (Sift.view Sift.(list (option (enum [ ("x", 1) ])))) in
+  match get (getd s "items") "anyOf" with
+  | Some (B.Array [ nothing; it ]) -> get nothing "bsonType" = Some (B.str "null") && get it "enum" = Some (B.Array [ B.str "x" ])
+  | _ -> false
+
 (* the declared-collection registry: what the server opens at boot, before any request or workflow *)
 let%test "declared: every Def.v registers, in declaration order, types hidden" =
   let first = Def.v "decl_first" codec and second = Def.v "decl_second" codec in
