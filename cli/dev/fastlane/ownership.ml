@@ -142,7 +142,7 @@ let%test "a fixed then reintroduced error is new again" =
   by (attribute t [ finding "a.ml" "E" ]) "a.ml" = [ "B" ]
 
 (* end to end, through the real journal: two agents on one dev server, A breaks a.ml *)
-let%test "two sessions on one dev: each hears its own break; the stop gate holds only the breaker, once" =
+let%test "two sessions on one dev: each hears its own break; the stop gate holds only the breaker, once [budget 250ms: a journal on disk]" =
   let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-own-e2e-%d-%d" (Unix.getpid ()) (Random.bits ())) in
   Fun.protect ~finally:(fun () -> Dirs.remove_tree dir) @@ fun () ->
   let j = Journal.start ~dir ~root:"/ws" () (* status pid = this process ⇒ a live server *) in

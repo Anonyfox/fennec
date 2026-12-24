@@ -314,4 +314,53 @@ let%test "props physically unchanged by a parent re-render skip the child's re-r
   flush_sync (fun () -> set other 2);
   text_of root = "2" && unchanged_renders.contents = 1
 
+(* =====================================================================================
+   ONE `()` TOO MANY, AND A RENDER WRITTEN OUT. `make () () = …` and `make () = fun () -> …` are one tree to the ppx, and mean
+   two things: the first is a component as with one `()`, the second is a render, all of it, whose lets follow their signals.
+   ===================================================================================== *)
+let doubled : int signal list ref = ref []
+
+module Doubled = struct
+  let make () () =
+    let n = signal 0 in
+    doubled.contents <- n :: doubled.contents;
+    <b>{string_of_int !n}</b>
+end
+
+module Doubled_with_props = struct
+  let make ~(label : string) () () =
+    let n = signal 0 in
+    doubled.contents <- n :: doubled.contents;
+    <b>{label ^ string_of_int !n}</b>
+end
+
+let%test "a component with one () too many keeps its state" =
+  doubled.contents <- [];
+  let one = Fake.create_element "" and other = Fake.create_element "" in
+  let _ = D.mount_root one (fun () -> <Doubled />) in
+  let _ = D.mount_root other (fun () -> <Doubled_with_props label="n=" />) in
+  List.iter (fun n -> flush_sync (fun () -> set n 7)) doubled.contents;
+  List.length doubled.contents = 2 && text_of one = "7" && text_of other = "n=7"
+
+let written = signal 1
+
+module Written = struct
+  let make () = fun () ->
+    let twice = string_of_int (2 * !written) in
+    <b>{twice}</b>
+end
+
+module Written_with_props = struct
+  let make ~(label : string) () = fun () ->
+    let twice = label ^ string_of_int (2 * !written) in
+    <b>{twice}</b>
+end
+
+let%test "a let in a render that is written out follows its signal" =
+  let one = Fake.create_element "" and other = Fake.create_element "" in
+  let _ = D.mount_root one (fun () -> <Written />) in
+  let _ = D.mount_root other (fun () -> <Written_with_props label="n=" />) in
+  flush_sync (fun () -> set written 4);
+  text_of one = "8" && text_of other = "n=8"
+
 let () = exit (Hunt_unit.run ())

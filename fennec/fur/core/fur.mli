@@ -598,10 +598,11 @@ module Data : sig
       app author wires nothing — the same fusion {!Pulse.publish} performs for a live publication.
 
       The fetcher is {!Server_only.fn}-wrapped, so it is leak-proof two ways: it has no {!Sift} (it can
-      never be seeded — only the value it produces is), and the fur ppx STRIPS its body from the jsoo
-      bundle (like a handler's [load]) — a secret inside it is a compile error there, and no server logic
-      reaches the client. On the client {!local}/{!model_local} are just the seeded, refetchable resource
-      reading the path. *)
+      never be seeded — only the value it produces is), and the fur ppx leaves it out of the jsoo bundle
+      (like a handler's [load]), with everything in the file that only it uses: a key, a helper, a module.
+      Where the ppx cannot tell whose something is, the build stops. What it needs of another file belongs
+      in one that the browser never gets, like a workflow. On the client {!local}/{!model_local} are just the
+      seeded, refetchable resource reading the path. *)
 
   (** A SERVER-ONLY value: NO {!Sift}, so it can never be seeded — and the fur ppx replaces its body in
       the client build, so the wrapped server logic never links into the jsoo bundle. *)

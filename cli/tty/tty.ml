@@ -1,19 +1,18 @@
 (* See tty.mli. Terminal capability detection + the low-level escape-sequence helpers the UI
    builds on. All detection happens ONCE at startup; everything else is pure string-building. *)
 
-type t = { color : bool; hyperlinks : bool; interactive : bool; width : int }
+type t = { color : bool; hyperlinks : bool; interactive : bool; width : unit -> int }
 
 let getenv k = match Sys.getenv_opt k with Some v -> v | None -> ""
 let present k = match Sys.getenv_opt k with Some v -> v <> "" | None -> false
 
-(* COLUMNS, else `tput cols`, else 80. One cheap shell-out at startup; never on the hot path. *)
-let detect_width () =
+external columns : Unix.file_descr -> int = "fennec_tty_columns" [@@noalloc]
+
+(* COLUMNS, else what the terminal says, else 80 *)
+let width () =
   match Option.bind (Sys.getenv_opt "COLUMNS") int_of_string_opt with
   | Some n when n > 0 -> n
-  | _ -> (
-    match (try Some (input_line (Unix.open_process_in "tput cols 2>/dev/null")) with _ -> None) with
-    | Some s -> ( match int_of_string_opt (String.trim s) with Some n when n > 0 -> n | _ -> 80)
-    | None -> 80)
+  | _ -> ( match columns Unix.stdout with 0 -> 80 | n -> n)
 
 (* OSC 8 hyperlink support, by terminal allow-list. Unknown terminals get a plain (still
    copy-pasteable) URL rather than risking escape soup — conservative on purpose. *)
@@ -29,10 +28,10 @@ let detect () =
   let interactive = try Unix.isatty Unix.stdout with _ -> false in
   (* colour precedence (documented): NO_COLOR > FORCE_COLOR > is-a-tty *)
   let color = if present "NO_COLOR" then false else if present "FORCE_COLOR" then true else interactive in
-  { color; hyperlinks = color && interactive && supports_hyperlinks (); interactive; width = (if interactive then detect_width () else 80) }
+  { color; hyperlinks = color && interactive && supports_hyperlinks (); interactive; width = (if interactive then width else Fun.const 80) }
 
 (* a plain capability set for non-interactive sinks (pipes, CI, tests) *)
-let plain = { color = false; hyperlinks = false; interactive = false; width = 80 }
+let plain = { color = false; hyperlinks = false; interactive = false; width = Fun.const 80 }
 
 (* ---- pure string builders ---- *)
 
@@ -69,3 +68,14 @@ let visible_width (s : string) : int =
       incr i)
   done;
   !w
+
+let input ?(paint = Fun.id) t line ~cursor =
+  let width = t.width () in
+  let whole = visible_width line and before = visible_width (String.sub line 0 cursor) in
+  (* a terminal stays in a row that is just full: one blank more, and it is in the next *)
+  let drawn = paint (if whole > 0 && whole mod width = 0 then line ^ " " else line) in
+  let row = before / width and right = before mod width in
+  (drawn ^ cr ^ cursor_up ((whole / width) - row) ^ (if right > 0 then Printf.sprintf "\027[%dC" right else ""), row)
+
+(* a line wider than the terminal goes on in the next row *)
+let rows t line = max 1 ((visible_width line + t.width () - 1) / t.width ())

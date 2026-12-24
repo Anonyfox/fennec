@@ -9,16 +9,15 @@
 
 let run ?workspace ~root ~target () : (unit, string) result =
   Fennec_dev.Build_dir.prepare_release ~root;
-  let dune =
-    Printf.sprintf "DUNE_BUILD_DIR=%s dune build%s --profile %s"
-      (Filename.quote (Fennec_dev.Build_dir.release_build_dir ~root))
-      (match workspace with Some w -> " --workspace " ^ Filename.quote w | None -> "")
-      Fennec_dev.Build_dir.release_profile
-  in
+  let build_dir = Fennec_dev.Build_dir.release_build_dir ~root in
+  let flags = (match workspace with Some w -> [ "--workspace"; w ] | None -> []) @ [ "--profile"; Fennec_dev.Build_dir.release_profile ] in
   (* what ships is what the sources say *)
-  (match Fennec_dev.Stale_copies.heal ~root ~context:(Fennec_dev.Build_dir.release_context_dir ~root) ~dune [ "." ] with
+  (match Fennec_dev.Stale_copies.heal ~env:[ ("DUNE_BUILD_DIR", build_dir) ] ~flags ~root ~context:(Fennec_dev.Build_dir.release_context_dir ~root) [ "." ] with
    | [] -> ()
    | healed -> Printf.printf "fennec release: %s\n%!" (Fennec_dev.Stale_copies.notice healed));
-  let cmd = Printf.sprintf "cd %s && %s %s" (Filename.quote root) dune (Filename.quote target) in
+  let cmd =
+    Printf.sprintf "cd %s && DUNE_BUILD_DIR=%s dune build %s" (Filename.quote root) (Filename.quote build_dir)
+      (String.concat " " (List.map Filename.quote (flags @ [ target ])))
+  in
   if Sys.command cmd = 0 then Ok ()
   else Error (Printf.sprintf "`dune build --profile %s %s` failed (see the output above)" Fennec_dev.Build_dir.release_profile target)

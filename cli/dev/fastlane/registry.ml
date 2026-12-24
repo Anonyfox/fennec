@@ -41,7 +41,7 @@ let%test "no harness is detected under dune (the detection vars are blanked)" =
 (* Offline end-to-end install check for the three newest adapters: run each install against a throwaway
    HOME and assert it wrote the exact documented config (no harness needed). Pins the per-adapter wiring
    — events, matcher, timeout unit, command, file layout — that the kit tests don't cover by themselves. *)
-let%test "gemini/cline/cursor install their documented config shapes (temp HOME)" =
+let%test "gemini/cline/cursor install their documented config shapes (temp HOME) [budget 250ms: writes a home folder]" =
   let th = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-adapter-" ^ string_of_int (Unix.getpid ())) in
   Fun.protect
     ~finally:(fun () -> Dirs.remove_tree th)

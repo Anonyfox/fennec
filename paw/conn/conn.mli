@@ -234,6 +234,11 @@ val before_send : ?last:bool -> t -> (Http.response -> Http.response) -> t
     answer's content-type wins). *)
 val respond : t -> Http.response -> t
 
+(** Answer a request whose handler raised or ran out of time. What the paws around the handler have set up stays, so the answer is
+    logged, counted and has their headers; what the handler had prepared for one of its own goes. [error] is for the access log,
+    as with {!set_error}; a refusal has none. The answer is not cached unless it says so. *)
+val fail : ?error:string -> t -> Http.response -> t
+
 (** Answer with a [text/plain] body. [status] defaults to 200. *)
 val text : ?status:int -> ?headers:(string * string) list -> t -> string -> t
 

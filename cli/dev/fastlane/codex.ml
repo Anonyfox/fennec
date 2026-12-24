@@ -96,7 +96,7 @@ let%test "trust hash is stable for a fixed command identity, and pre ≠ post" =
   let pre = trust_hash_identity ~event:"pre_tool_use" ~command:"x # fennec-fastlane" in
   String.length post = 7 + 64 && post <> pre
 
-let%test "install adds a trusted Stop gate next to pre + post; its output is Codex's block decision" =
+let%test "install adds a trusted Stop gate next to pre + post; its output is Codex's block decision [budget 250ms: writes a home folder]" =
   let home = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-codex-%d-%d" (Unix.getpid ()) (Random.bits ())) in
   Fun.protect ~finally:(fun () -> Dirs.remove_tree home) @@ fun () ->
   Dirs.with_home home @@ fun () ->

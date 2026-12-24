@@ -35,9 +35,31 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
         accounts_methods_registered := Some accounts
     end
 
+  (* a failure where the endpoint logs nothing: it is told all the same *)
+  let on_stderr (a : Paw.Access.t) = Printf.eprintf "fennec: %s %s: %s\n%!" a.meth a.path (Option.value a.error ~default:"failed")
+
+  (* Run a method or a publication. A refusal reaches the client with its code and reason. Of any other exception the client
+     hears "500" and no more; the server's log has the rest, as it has for a request. *)
+  let answer ~log ~kind name f =
+    let start = Paw.Access.now () in
+    let refuse code reason = raise (Session.Method_error { code; reason }) in
+    try f () with
+    | R.Error { code; reason } -> refuse code reason
+    | Pulse.Forbidden reason -> refuse "403" reason
+    | Pulse.Missing -> refuse "404" "Not found"
+    | Pulse.Invalid { reason; _ } -> refuse "422" reason
+    | Sift.Invalid errors -> refuse "422" (Sift.errors_to_string errors)
+    | (Session.Method_error _ | Stack_overflow | Out_of_memory | Eio.Cancel.Cancelled _) as e -> raise e
+    | e ->
+      let backtrace = Printexc.get_raw_backtrace () in
+      let error = Some (Paw.Access.failure e backtrace) in
+      log (Paw.Access.make ~meth:kind ~path:name ~status:500 ~dur_us:(Paw.Access.elapsed_us ~start) ~bytes:0 ~error ());
+      Printexc.raise_with_backtrace e backtrace
+
   (* a publication in the session's sink-fed form, backed by the delta-driven run_publication *)
-  let publication_of name : Session.publication =
+  let publication_of ~log name : Session.publication =
    fun ctx sink ->
+    answer ~log ~kind:"SUB" name @@ fun () ->
     let h =
       R.run_publication name ~user_id:ctx.Session.user_id ~params:ctx.Session.params ~on:(function
         | Rx.Added { collection; id; fields } -> sink.Session.added ~collection ~id ~fields
@@ -88,22 +110,14 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
         _seed_fallback := Some v;
         Fun.protect f ~finally:(fun () -> _seed_fallback := None)
 
-  (* a method, translating a reactive Error into the session's Method_error so its code/reason reach
-     the client instead of being collapsed to a generic 500. The session's per-call context threads
-     through: the connection's user reaches the handler's invocation, a login method's set_user_id
-     rebinds the connection, and a randomSeed binds the seeded id streams for the handler's extent. *)
-  let method_of name : Session.method_fn =
+  (* a method. The session's per-call context threads through: the connection's user reaches the
+     handler's invocation, a login method's set_user_id rebinds the connection, and a randomSeed
+     binds the seeded id streams for the handler's extent. *)
+  let method_of ~log name : Session.method_fn =
    fun ctx params ->
     let run () =
-      try
-        R.apply ~user_id:ctx.Session.user_id ~remote_ip:ctx.Session.remote_ip
-          ~set_user_id:ctx.Session.set_user_id name params
-      with
-      | R.Error { code; reason } -> raise (Session.Method_error { code; reason })
-      | Pulse.Forbidden reason -> raise (Session.Method_error { code = "403"; reason })
-      | Pulse.Missing -> raise (Session.Method_error { code = "404"; reason = "Not found" })
-      | Pulse.Invalid { reason; _ } -> raise (Session.Method_error { code = "422"; reason })
-      | Sift.Invalid errors -> raise (Session.Method_error { code = "422"; reason = Sift.errors_to_string errors })
+      answer ~log ~kind:"CALL" name @@ fun () ->
+      R.apply ~user_id:ctx.Session.user_id ~remote_ip:ctx.Session.remote_ip ~set_user_id:ctx.Session.set_user_id name params
     in
     match ctx.Session.random_seed with
     | Some (Bson.String seed) when seed <> "" -> with_seed seed run
@@ -114,15 +128,15 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
      connection — cheap (O(pubs+methods), all reads of the global tables) and CORRECT even if
      publications are registered after the first session connects; memoizing it would capture a stale
      snapshot and silently miss later registrations. The session's own mutable state is just its subs. *)
-  let registries () =
+  let registries ~log =
     register_native_accounts ();
     let pubs = Hashtbl.create 16 and methods = Hashtbl.create 16 in
-    List.iter (fun n -> Hashtbl.replace pubs n (publication_of n)) (R.publications ());
-    List.iter (fun n -> Hashtbl.replace methods n (method_of n)) (R.method_names ());
+    List.iter (fun n -> Hashtbl.replace pubs n (publication_of ~log n)) (R.publications ());
+    List.iter (fun n -> Hashtbl.replace methods n (method_of ~log n)) (R.method_names ());
     (pubs, methods)
 
-  let new_session ?user_id ?remote_ip ~session_id ~emit () =
-    let pubs, methods = registries () in
+  let new_session ?user_id ?remote_ip ?(log = on_stderr) ~session_id ~emit () =
+    let pubs, methods = registries ~log in
     (* the write fence: a method's [updated] is emitted only after R.fence reports every committed
        delta delivered — the client may then safely reveal server truth over its simulation *)
     Session.create ?user_id ?remote_ip ~fence:R.fence ~session_id ~emit ~pubs ~methods ()
@@ -130,8 +144,8 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
   let gen_session_id = function Some s -> s | None -> R.ObjectID.make ()
 
   (* raw /websocket: exactly one DDP JSON message per text frame *)
-  let serve ?user_id ?remote_ip ?session_id (ch : Ws.t) : unit =
-    let session = new_session ?user_id ?remote_ip ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Msg.encode m)) () in
+  let serve ?user_id ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
+    let session = new_session ?user_id ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Msg.encode m)) () in
     (* the DECODE is broadly guarded — a malformed frame is dropped, the connection kept. DISPATCH is
        NOT guarded here: it already handles app-level failures internally (a method exception → a 500
        Result, a failing publication → Nosub), so anything that still escapes it is a genuine
@@ -140,9 +154,9 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     ch.Ws.on_close <- (fun () -> Session.close session)
 
   (* /sockjs: DDP messages are wrapped in SockJS array frames (for the stock Meteor browser client) *)
-  let serve_sockjs ?user_id ?remote_ip ?session_id (ch : Ws.t) : unit =
+  let serve_sockjs ?user_id ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
     let session =
-      new_session ?user_id ?remote_ip ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Sockjs.wrap [ Msg.encode m ])) ()
+      new_session ?user_id ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Sockjs.wrap [ Msg.encode m ])) ()
     in
     ch.Ws.send Sockjs.open_frame;
     ch.Ws.on_text <-
@@ -164,5 +178,7 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
       (* the socket peer IP rides the whole connection into every method_ctx, so the Accounts auth
          methods can rate-limit by client IP (the WS upgrade is the only place we still hold the Conn) *)
       let remote_ip = Paw.Conn.remote_ip c in
-      Paw.Websocket.make path (fun ch -> serve ?user_id:uid ?remote_ip ch) c
+      (* a failure goes where the endpoint logs its requests *)
+      let log = Paw.Conn.access_sink c in
+      Paw.Websocket.make path (fun ch -> serve ?user_id:uid ?remote_ip ?log ch) c
 end

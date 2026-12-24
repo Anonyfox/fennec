@@ -48,10 +48,12 @@ let () =
      wait on it); consume that, then verify the SETTLE line — split across two reads — stays
      pending until the trailing fragment rejoins it. *)
   check "a complete NEW BUILD line emits Build_started" (W.poll t ~timeout:0.2 = Some W.Build_started);
+  check "it builds since a moment ago" (match W.since t with Some began -> Unix.gettimeofday () -. began < 5. | None -> false);
   w "Succ";
   check "a settle split across reads yields no event until complete" (W.poll t ~timeout:0.2 = None);
   w "ess, waiting for filesystem changes...\n";
   check "the rejoined line settles as Ok" (match drain 3 with Some (W.Settled_build { outcome = W.Ok; _ }) -> true | _ -> false);
+  check "and nothing builds any more" (W.since t = None);
   (* a final settle with NO trailing newline, then EOF, must not be lost as a bare Exited *)
   w "Had 2 errors, waiting for filesystem changes...";
   Unix.close wr;
@@ -72,6 +74,19 @@ let () =
      contract: poll on a dead watcher never blocks and always signals Exited. *)
   check "second poll after EOF → still Exited (eof is sticky)" (W.poll t2 ~timeout:0. = Some W.Exited);
   Unix.close rd2
+
+let () =
+  print_endline "Dune_watch, why dune ended:";
+  let rd, wr = Unix.pipe () in
+  let t = W.of_fd rd in
+  let rec last () = match W.poll t ~timeout:0.2 with Some W.Exited -> () | Some _ | None -> last () in
+  let said = "File \"a.ml\", line 1:\nError: Unbound value b\nHad 1 error, waiting for filesystem changes...\nError: A running dune (pid: 4711) instance has locked the build directory." in
+  ignore (Unix.write_substring wr said 0 (String.length said));
+  Unix.close wr;
+  last ();
+  check "its last words are what it said since its last build"
+    (W.last_words t = [ "Error: A running dune (pid: 4711) instance has locked the build directory." ]);
+  Unix.close rd
 
 let () =
   if !fails = 0 then print_endline "all Dune_watch tests passed."

@@ -29,7 +29,7 @@ let adapter : Harness.t =
     render_stop = Some (fun reason -> Yojson.Basic.to_string (`Assoc [ ("decision", `String "block"); ("reason", `String reason) ]))
   }
 
-let%test "install wires pre + post + a matcher-less Stop gate; uninstall leaves nothing (temp home)" =
+let%test "install wires pre + post + a matcher-less Stop gate; uninstall leaves nothing (temp home) [budget 250ms: writes a home folder]" =
   let home = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-claude-%d-%d" (Unix.getpid ()) (Random.bits ())) in
   Fun.protect ~finally:(fun () -> Dirs.remove_tree home) @@ fun () ->
   Dirs.with_home home @@ fun () ->

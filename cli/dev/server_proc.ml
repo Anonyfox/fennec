@@ -6,7 +6,7 @@
 
 module Dev_proto = Paw.Dev_proto
 
-type t = { pid : int; fd : Unix.file_descr; carry : Buffer.t; mutable eof : bool }
+type t = { pid : int; fd : Unix.file_descr; carry : Buffer.t; mutable eof : bool; mutable said : string list (* newest first *) }
 
 type parsed =
   | Urls of (string * string) list (* the server bound and reported its dev URLs, as (name, url) pairs *)
@@ -132,13 +132,21 @@ let start ~exe ~env =
     let prog, argv = command_of exe in
     let pid = Unix.create_process_env prog argv merged_env Unix.stdin wr wr in
     Unix.close wr;
-    Some { pid; fd = rd; carry = Buffer.create 256; eof = false }
+    Some { pid; fd = rd; carry = Buffer.create 256; eof = false; said = [] }
   with _ -> None
 
 let pid t = t.pid
 let output_fd t = if t.eof then None else Some t.fd
 
+let said_kept = 60
+let said t = List.rev t.said
+
 let drain t ~on_line =
+  let hear raw =
+    let line = classify_line raw in
+    (match line with App_log l -> t.said <- List.filteri (fun i _ -> i < said_kept) (l :: t.said) | _ -> ());
+    on_line line
+  in
   let rec go () =
     match (try Unix.select [ t.fd ] [] [] 0.0 with _ -> ([], [], [])) with
     | [], _, _ -> ()
@@ -152,7 +160,7 @@ let drain t ~on_line =
         Buffer.clear t.carry;
         let n = String.length s and start = ref 0 in
         for i = 0 to n - 1 do
-          if s.[i] = '\n' then (on_line (classify_line (String.sub s !start (i - !start))); start := i + 1)
+          if s.[i] = '\n' then (hear (String.sub s !start (i - !start)); start := i + 1)
         done;
         if !start < n then Buffer.add_string t.carry (String.sub s !start (n - !start));
         go ())
@@ -160,6 +168,13 @@ let drain t ~on_line =
   go ()
 
 let reap t = match (try Unix.waitpid [ Unix.WNOHANG ] t.pid with _ -> (0, Unix.WEXITED 0)) with 0, _ -> None | _, status -> Some status
+
+let ending = function
+  | Unix.WEXITED code -> Printf.sprintf "exited with code %d" code
+  | Unix.WSIGNALED signal | Unix.WSTOPPED signal -> "was killed by " ^ Sys.signal_to_string signal
+
+let%test "how a server ended: its code, or the signal's name" =
+  ending (Unix.WEXITED 2) = "exited with code 2" && ending (Unix.WSIGNALED Sys.sigsegv) = "was killed by SIGSEGV"
 
 let close t = try Unix.close t.fd with _ -> ()
 

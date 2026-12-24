@@ -1,0 +1,14 @@
+; What the browsers get of the example apps, looked at in the finished bundles: nothing that is the server's.
+(executable
+ (name check_bundles)
+ (libraries hunt.unit))
+
+(rule
+ (alias runtest)
+ (deps
+  (glob_files_rec %{project_root}/examples/site/web/*.mlx)
+  (glob_files_rec %{project_root}/examples/crm/web/*.mlx)
+  %{project_root}/examples/site/webroot
+  %{project_root}/examples/crm/webroot)
+ (action
+  (run %{exe:check_bundles.exe} %{project_root}/examples)))

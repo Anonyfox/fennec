@@ -269,13 +269,10 @@ let%test "a failed Hunt run preserves the passing count" =
    always-available fallback; the warm worker path (run_via_worker) is tried first by run_changed. *)
 let run_one ~why (r : runner) : result =
   let t0 = Unix.gettimeofday () in
-  let tmp = Filename.temp_file "fennec-dev-test-" ".log" in
-  let cmd = Printf.sprintf "%s >%s 2>&1" (Filename.quote r.exe) (Filename.quote tmp) in
-  let code = Sys.command cmd in
+  let ran = Command.run [ "/bin/sh"; "-c"; Printf.sprintf "exec %s 2>&1" (Filename.quote r.exe) ] in
   let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-  let output = try In_channel.with_open_bin tmp In_channel.input_all with _ -> "" in
-  (try Sys.remove tmp with _ -> ());
-  let passed, failed = parse_tally ~code ~output in
+  let output = ran.out in
+  let passed, failed = parse_tally ~code:(if Command.succeeded ran then 0 else 1) ~output in
   { lib = r.lib; passed; failed; output; ms; via = Cold why; dynlink_ms = 0.; run_ms = 0. }
 
 (* ═══════════════════════════════════════════════════════════════════════════ *)
@@ -308,19 +305,19 @@ let set_runners_for_test t rs = t.runners <- Some rs
 (* read `dune describe workspace`. Honour FENNEC_DUNE_DESCRIBE (a path to a pre-captured describe) for
    environments where plain `dune describe` can't resolve the intended root (e.g. a worktree nested
    inside another dune project) or for tests. Otherwise dune runs in its own describe dir — lock-free
-   while the watch runs ({!Build_dir.describe_command}) — with the root auto-resolved from cwd, the same
+   while the watch runs ({!Build_dir.describe}) — with the root auto-resolved from cwd, the same
    plain way Dune_watch runs `dune build --watch`. *)
+let given_describe () = match Sys.getenv_opt "FENNEC_DUNE_DESCRIBE" with Some "" -> None | given -> given
+let describe_graph () = Build_dir.describe [ "workspace" ]
+
+let graph_of t (described : Command.ended) =
+  if Command.succeeded described && String.trim described.out <> "" then Some (Build_dir.rebase_describe ~root:t.root described.out)
+  else None
+
 let read_describe t =
-  match Sys.getenv_opt "FENNEC_DUNE_DESCRIBE" with
-  | Some path when path <> "" -> (try Some (In_channel.with_open_text path In_channel.input_all) with _ -> None)
-  | _ -> (
-    try
-      let ic = Unix.open_process_in (Build_dir.describe_command ~root:t.root "workspace") in
-      let s = In_channel.input_all ic in
-      (match Unix.close_process_in ic with
-       | Unix.WEXITED 0 when String.trim s <> "" -> Some (Build_dir.rebase_describe ~root:t.root s)
-       | _ -> None)
-    with _ -> None)
+  match given_describe () with
+  | Some path -> (try Some (In_channel.with_open_text path In_channel.input_all) with _ -> None)
+  | None -> graph_of t (Command.run ~env:(Build_dir.describe_env ~root:t.root) (describe_graph ()))
 
 (* the cached describe, read once *)
 let fetch_describe t =
@@ -353,19 +350,14 @@ let take_replan t =
    descriptions, so they run beside the rest of the boot; the function returned waits for them. Best-effort:
    what failed is asked again when it is needed. *)
 let start_describe t =
-  if Option.fold ~none:false ~some:(( <> ) "") (Sys.getenv_opt "FENNEC_DUNE_DESCRIBE") then fun () -> ignore (fetch_describe t)
+  if given_describe () <> None then fun () -> ignore (fetch_describe t)
   else begin
-    let file () = Filename.temp_file "fennec-describe" ".csexp" in
-    let graph = file () and tests = file () in
-    let into f command = Printf.sprintf "%s > %s" command (Filename.quote f) in
     (* one after the other: they share a build dir *)
-    let both = into graph (Build_dir.describe_command ~root:t.root "workspace") ^ " ; " ^ into tests (Discover.describe_tests_command ~root:t.root) in
-    let pid = Unix.create_process "/bin/sh" [| "/bin/sh"; "-c"; both |] Unix.stdin Unix.stdout Unix.stderr in
+    let both = Command.start ~env:(Build_dir.describe_env ~root:t.root) [ describe_graph (); Discover.describe_tests ~root:t.root ] in
     fun () ->
-      (try ignore (Unix.waitpid [] pid) with Unix.Unix_error _ -> ());
-      let take f = Fun.protect ~finally:(fun () -> try Sys.remove f with Sys_error _ -> ()) (fun () -> In_channel.with_open_bin f In_channel.input_all) in
-      (match String.trim (take graph) with "" -> () | s -> t.describe <- Some (Build_dir.rebase_describe ~root:t.root s));
-      match Discover.inline_tests_of (take tests) with
+      let described = Command.wait both in
+      Option.iter (fun graph -> t.describe <- Some graph) (graph_of t (List.nth described 0));
+      match Discover.inline_tests_of (List.nth described 1) with
       | Some inline -> t.runners <- Some (discover ~inline:(Some inline) t.root t.watch_roots)
       | None -> ()
   end
@@ -502,9 +494,11 @@ let prime t = ensure t |> List.iter (fun (r : runner) -> Hashtbl.replace t.mtime
    which the watch no longer builds. The watcher holds dune's build lock, so the one way in is to ask IT
    ([dune rpc build], blocking until built). The watcher reports that build as a settle with no edit
    behind it; [rpc_settles] tells the supervisor to drop it. *)
+let rpc_build targets = Command.succeeded (Command.run ([ "dune"; "rpc"; "build" ] @ targets))
+
 let build_native t (r : runner) =
   t.rpc_settles <- t.rpc_settles + 1;
-  Sys.command (Printf.sprintf "dune rpc build %s >/dev/null 2>&1" (Filename.quote r.target)) = 0
+  rpc_build [ r.target ]
 
 let take_rpc_settles t =
   let n = t.rpc_settles in
@@ -561,7 +555,7 @@ let rewarm t (r : runner) =
       let objs = List.filter Filename.is_relative (Test_chain.objects chain) in
       t.replan <- true;
       t.rpc_settles <- t.rpc_settles + 1;
-      if objs <> [] && Sys.command ("dune rpc build " ^ String.concat " " (List.map Filename.quote objs) ^ " >/dev/null 2>&1") <> 0
+      if objs <> [] && not (rpc_build objs)
       then None
       else Result.to_option (try run_via_worker t r with _ -> Error "")
 
@@ -589,7 +583,7 @@ let run_newcomer t (r : runner) =
      if objs <> [] then begin
        t.rpc_settles <- t.rpc_settles + 1;
        t.replan <- true;
-       ignore (Sys.command ("dune rpc build " ^ String.concat " " (List.map Filename.quote objs) ^ " >/dev/null 2>&1"))
+       ignore (rpc_build objs)
      end
    | Error _ -> ());
   let res = run_one_smart t r in

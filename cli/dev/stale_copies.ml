@@ -45,12 +45,8 @@ let rec in_batches f = function
   | [] -> ()
   | files -> f (List.filteri (fun k _ -> k < 500) files); in_batches f (List.filteri (fun k _ -> k >= 500) files)
 
-let heal ~root ~context ~dune dirs =
-  let build =
-    in_batches (fun files ->
-        let targets = String.concat " " (List.map Filename.quote files) in
-        ignore (Sys.command (Printf.sprintf "cd %s && %s %s >/dev/null 2>&1" (Filename.quote root) dune targets)))
-  in
+let heal ?env ?(flags = []) ~root ~context dirs =
+  let build = in_batches (fun files -> ignore (Command.run ?env ([ "dune"; "build"; "--root"; root ] @ flags @ files))) in
   heal_with ~root ~context ~build dirs
 
 let notice files = Printf.sprintf "dune had kept an old copy of %s — replaced" (String.concat ", " files)
@@ -61,7 +57,7 @@ let%test "in batches: each file once, in order" =
   in_batches (fun batch -> seen := batch :: !seen) files;
   List.map List.length !seen = [ 201; 500; 500 ] && List.concat (List.rev !seen) = files
 
-let%test "an edit is built; a copy recorded wrongly is made again, the source left as it was" =
+let%test "an edit is built; a copy recorded wrongly is made again, the source left as it was [budget 250ms: a tree of files on disk]" =
   let root = Filename.temp_dir "fennec-stale" "" in
   let path = List.fold_left Filename.concat root in
   let write p s = Out_channel.with_open_bin p (fun oc -> output_string oc s) in

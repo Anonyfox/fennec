@@ -25,7 +25,28 @@ let assets (t : Target.t) : assets =
     | exception _ -> No_webroot
     | text -> if is_embed_source text then Embedded (Util.count_files t.Target.webroot) else Stub
 
+(* js_of_ocaml writes the map as the last line, a data: URL. *)
+let carries_source_map (bundle : string) : bool = Hunt_unit.contains bundle "//# sourceMappingURL=data:"
+
+let source_maps (t : Target.t) : string list =
+  let rec bundles dir =
+    match Sys.readdir dir with
+    | exception Sys_error _ -> []
+    | names ->
+        Array.sort compare names;
+        List.concat_map
+          (fun name ->
+            let path = Filename.concat dir name in
+            if Sys.is_directory path then bundles path else if name = "main.js" then [ path ] else [])
+          (Array.to_list names)
+  in
+  let of_the_app = List.concat_map (fun part -> bundles (Filename.concat t.Target.webroot part)) [ "_apps"; "_handlers" ] in
+  List.filter (fun path -> carries_source_map (Util.read_file path)) of_the_app
+
 (* ──── tests ──── *)
+
+let%test "a bundle with its source map in it is told from one without" =
+  carries_source_map "var a=1;\n//# sourceMappingURL=data:application/json;base64,e30=\n" && not (carries_source_map "var a=1;\n")
 
 let%test "the dev stub is not an embed" = not (is_embed_source "let lookup (_ : string) : string option = None\n")
 

@@ -1,7 +1,7 @@
-; Server RPC methods — a typed `let add x = …` is a method the client calls; the fur ppx (-method)
-; derives the wire contract and registers it at boot (linked = live, no server.ml wiring). Starts empty;
-; drop a .ml/.mlx here and it just works. The -method -data-client client mirror is in the root dune's
-; _client block. Models a method needs can live right beside it.
+; Server RPC methods — add.mlx with `let add (x : int) : int = …` is a method the client calls; the fur ppx
+; (-method) derives the wire contract from the types and registers it at boot (linked = live, no server.ml
+; wiring). Starts empty; drop a .mlx here and it just works. A plain .ml beside it is a helper that stays on
+; the server. The -method -data-client client mirror is in the root dune's _client block.
 (include_subdirs unqualified)
 (library
  (name yip_methods)

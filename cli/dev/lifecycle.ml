@@ -64,17 +64,21 @@ let wipe_dev_db ~root ~force () =
       with e -> Printf.eprintf "  could not drop %S: %s\n%!" db (Printexc.to_string e))
 
 let clean ~root ~db ~force () =
-  (* 1. build artifacts. `dune clean` wipes _build/default; fennec's ISOLATED roots (_build/<profile>.noindex)
-     are separate build roots dune clean does not know about, so remove them explicitly. The dev DB
-     (.fennec/db) is deliberately untouched here — that is the whole point of moving it out of _build. *)
-  (try ignore (Sys.command "dune clean") with _ -> ());
-  (* fennec's own isolated roots (Build_dir: `<profile>.noindex`), and the plain-named ones an older
-     fennec left *)
-  let isolated = [ "fastdev.noindex"; "release.noindex"; "fastdev"; "release" ] in
-  let removed = List.filter (fun d -> let p = Filename.concat (Filename.concat root "_build") d in let had = dir_exists p in rm_rf p; had) isolated in
-  Printf.printf "cleaned build artifacts: _build/default%s.\n%!" (String.concat "" (List.map (fun d -> " + _build/" ^ d) removed));
-  (* 2. opt-in: the dev database *)
-  if db then wipe_dev_db ~root ~force ()
+  match Pidfile.running ~root with
+  | Some pid ->
+    Printf.eprintf "fennec clean: fennec dev is running here (process %d) and builds into what would be removed. Stop it first.\n%!" pid;
+    1
+  | None -> (
+    (* all of _build, so also what `fennec dev` and `fennec release` have built in folders of their own. The dev database is not
+       in it, and that is why it is not *)
+    match Sys.command "dune clean" with
+    | 0 ->
+      Printf.printf "cleaned: _build is gone\n%!";
+      if db then wipe_dev_db ~root ~force ();
+      0
+    | code ->
+      prerr_endline "fennec clean: dune could not clean, nothing was removed";
+      code)
 
 (* ──── tests ──── *)
 

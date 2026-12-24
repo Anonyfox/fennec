@@ -5,6 +5,9 @@
 type t = { who : string; count : int }
 [@@deriving model]
 
+(* only [load] uses it, so it stays on the server with it (examples/test/bundles looks at the finished bundles) *)
+let api_key = "sk-live-d34db33f"
+
 (* SERVER: runs with the full Conn (+ Pulse + Accounts). Conn / render / static / json / redirect /
    Server_only are in scope (the ppx opens the facade locally); the whole block is stripped from the
    jsoo bundle. A handler does far more than serve HTML — it is a full HTTP action. *)
@@ -17,8 +20,8 @@ let load conn =
     | Some "" | None -> { who = "world"; count = 5 }
     | Some who ->
       (* a secret held as Server_only — no codec, so it CANNOT be seeded (a leak is a compile error) *)
-      let api_key = Server_only.wrap "sk-live-d34db33f" in
-      ignore (Server_only.get api_key);
+      let key = Server_only.wrap api_key in
+      ignore (Server_only.get key);
       { who; count = String.length who }
   in
   (* ONE handler, the SAME payload, content-negotiated into three responses — that is a full handler *)

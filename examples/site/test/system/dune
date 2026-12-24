@@ -11,7 +11,7 @@
  (name site_system_suites)
  (modules
   (:standard \ run))
- (libraries hunt fennec.e2e)
+ (libraries hunt fennec.e2e yojson str unix)
  (library_flags (-linkall))
  (preprocess
   (pps hunt.ppx)))

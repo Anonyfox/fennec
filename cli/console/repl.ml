@@ -26,7 +26,7 @@ let create ~client ~sink ?(prompt = "fennec\xc2\xbb ") () =
 let render_prompt s =
   s.sink.prompt (s.prompt_str ^ Editor.buffer s.editor) ~cursor:(String.length s.prompt_str + Editor.cursor s.editor)
 
-let feed_key s (key : Key.t) : [ `Ok | `Quit ] =
+let feed_key s (key : Key.t) : [ `Ok | `Quit | `Interrupt ] =
   match Editor.feed s.editor key with
   | Editor.Edited -> render_prompt s; `Ok
   | Editor.Nothing -> `Ok
@@ -40,9 +40,9 @@ let feed_key s (key : Key.t) : [ `Ok | `Quit ] =
     `Ok
   | Editor.Interrupt ->
     (match s.current_eval with
-     | Some id -> Console_client.send s.client (P.Cancel { id })
-     | None -> Editor.set s.editor ""; render_prompt s);
-    `Ok
+     | Some id -> Console_client.send s.client (P.Cancel { id }); `Ok
+     | None when Editor.buffer s.editor = "" -> `Interrupt
+     | None -> Editor.set s.editor ""; render_prompt s; `Ok)
   | Editor.Eof -> `Quit
   | Editor.Complete prefix ->
     s.next_id <- s.next_id + 1;
@@ -66,9 +66,12 @@ let feed_replies s (replies : P.reply list) =
 (* ── the standalone terminal renderer (print-above-prompt) ───────────────────────────────────────── *)
 
 module Direct = struct
-  type state = { mutable on_prompt : bool }
+  type state = { tty : Tty.t; mutable typed : (string * int) option (* the prompt on the screen, and the cursor in it *) }
 
-  let erase st = if st.on_prompt then (print_string "\r\027[K"; st.on_prompt <- false)
+  let erase st =
+    Option.iter (fun (line, cursor) -> print_string (Tty.cr ^ Tty.cursor_up (snd (Tty.input st.tty line ~cursor)) ^ Tty.erase_below)) st.typed;
+    st.typed <- None
+
   let put st s = erase st; print_string s; print_string "\r\n"; flush stdout
 
   let banner_line (tty : Tty.t) (b : P.banner) =
@@ -80,8 +83,9 @@ module Direct = struct
       (c "2" "open") (c "36" (String.concat " " b.opened))
 
   let make tty : sink =
-    let st = { on_prompt = false } in
+    let st = { tty; typed = None } in
     let c = Tty.sgr tty in
+    let paint = c "38;5;173" in
     {
       banner = (fun b -> put st (banner_line tty b));
       output =
@@ -89,14 +93,12 @@ module Direct = struct
           String.split_on_char '\n' text
           |> List.iter (fun l -> put st (if is_error then c "31" l else l)));
       notice = (fun msg -> put st (c "2" msg));
-      commit = (fun () -> if st.on_prompt then (print_string "\r\n"; st.on_prompt <- false; flush stdout));
+      commit = (fun () -> Option.iter (fun (line, _) -> put st (paint line)) st.typed);
       prompt =
         (fun line ~cursor ->
           erase st;
-          print_string (c "38;5;173" line);
-          print_string "\r";
-          if cursor > 0 then Printf.printf "\027[%dC" cursor;
-          st.on_prompt <- true;
+          print_string (fst (Tty.input ~paint tty line ~cursor));
+          st.typed <- Some (line, cursor);
           flush stdout);
     }
 end
@@ -125,7 +127,7 @@ let with_raw_mode f =
 let run ~sock_path =
   let tty = Tty.detect () in
   let client = Console_client.connect sock_path in
-  Console_client.send client (P.Hello { cols = tty.width });
+  Console_client.send client (P.Hello { cols = tty.width () });
   let session = create ~client ~sink:(Direct.make tty) () in
   render_prompt session;
   with_raw_mode @@ fun () ->
@@ -142,7 +144,7 @@ let run ~sock_path =
         | 0 -> quit := true
         | n ->
           List.iter
-            (fun key -> match feed_key session key with `Quit -> quit := true | `Ok -> ())
+            (fun key -> match feed_key session key with `Quit -> quit := true | `Ok | `Interrupt -> ())
             (Key.parse (Bytes.sub_string buf 0 n))
         | exception _ -> quit := true);
       if (not !quit) && List.mem cfd rs then
@@ -195,6 +197,11 @@ let%test "a completion of one candidate is applied to the buffer's leaf" =
   Editor.set dummy.editor "Pulse.fi";
   feed_replies dummy [ P.Completions { id = 1; items = [ "find" ] } ];
   Editor.buffer dummy.editor = "Pulse.find"
+
+let%test "Ctrl-C clears what is typed; with nothing typed and nothing running it is the caller's" =
+  let session = { client = Obj.magic (); editor = Editor.create (); sink = recording_sink (ref []); prompt_str = "» "; next_id = 0; current_eval = None } in
+  Editor.set session.editor "1 +";
+  feed_key session (Key.Ctrl 'c') = `Ok && Editor.buffer session.editor = "" && feed_key session (Key.Ctrl 'c') = `Interrupt
 
 let%test "engine output is rendered and the prompt redrawn" =
   let log = ref [] in

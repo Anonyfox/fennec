@@ -92,9 +92,10 @@ let load_installed () : Discover_model.snapshot =
   match List.find_opt Sys.file_exists paths with
   | Some path -> unpack (In_channel.with_open_bin path In_channel.input_all)
   | None ->
-    failwith
-      ("fennec discover: this is a dev build and its index isn't built yet — run `dune build \
-        cli/discovercmd/discover.snapshot` (looked in: " ^ String.concat ", " paths ^ ")")
+    raise
+      (Sys_error
+         ("discover has no index to answer from: this fennec is a development build, whose index is a file of its own. In \
+           fennec's repository: dune build cli/discovercmd/discover.snapshot (looked for " ^ String.concat ", " paths ^ ")"))
 
 let%test "a blob round-trips the snapshot and its words" =
   let s =

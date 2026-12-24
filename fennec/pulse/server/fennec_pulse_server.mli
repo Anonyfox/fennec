@@ -19,13 +19,21 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) : sig
       session down on close. [session_id] defaults to a fresh ObjectId. [user_id] seeds the
       connection identity for tests/custom transports; the normal framework websocket paw derives it
       from native Accounts. [remote_ip] is the client's peer IP, used by the Accounts auth methods
-      for rate limiting (the framework paw fills it from the [Conn]). *)
-  val serve : ?user_id:string -> ?remote_ip:string -> ?session_id:string -> Paw.Ws_channel.t -> unit
+      for rate limiting (the framework paw fills it from the [Conn]).
+
+      A method or a publication that refuses ({!Pulse.Forbidden}, {!Pulse.Missing}, {!Pulse.Invalid})
+      answers with that code and reason. One that fails with another exception tells the client no more
+      than ["500"]; [log] gets the rest as an event like ["500 CALL dens.rename Not_found"], with
+      ["SUB"] for a publication (default: a line on stderr; the framework paw uses the request log of
+      its endpoint). *)
+  val serve :
+    ?user_id:string -> ?remote_ip:string -> ?log:(Paw.Access.t -> unit) -> ?session_id:string -> Paw.Ws_channel.t -> unit
 
   (** [serve_sockjs ?user_id ?remote_ip ?session_id ch] is {!serve} for a SockJS channel: it sends
       the open frame, then unwraps/wraps DDP messages in SockJS array frames (for the unmodified
       Meteor browser client). *)
-  val serve_sockjs : ?user_id:string -> ?remote_ip:string -> ?session_id:string -> Paw.Ws_channel.t -> unit
+  val serve_sockjs :
+    ?user_id:string -> ?remote_ip:string -> ?log:(Paw.Access.t -> unit) -> ?session_id:string -> Paw.Ws_channel.t -> unit
 
   (** [paw ?path ()] is the websocket paw serving DDP at [path] (default [/websocket]). It
       automatically seeds the DDP session user id (and the client IP for auth rate limiting) from the

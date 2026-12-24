@@ -67,6 +67,32 @@ let make ?(ip = None) ?(req_id = None) ?(error = None) ?(version = "HTTP/1.1") ?
     ~path ~status ~dur_us ~bytes () : t =
   { ts = now (); meth; path; status; dur_us; bytes; ip; req_id; error; version; host }
 
+module Names = Map.Make (String)
+
+(* [ask], once for each name. Two domains that ask at the same time may both do it. *)
+let once ask =
+  let known = Atomic.make Names.empty in
+  fun name ->
+    match Names.find_opt name (Atomic.get known) with
+    | Some answer -> answer
+    | None ->
+      let answer = ask name in
+      Atomic.set known (Names.add name answer (Atomic.get known));
+      answer
+
+(* requests can fail by the thousand, in the same few places: the disk is asked about each source file once *)
+let is_there = once Sys.file_exists
+
+(* a place of the project's own is a relative path that is there; one in a library is not *)
+let failure ?(exists = is_there) exn backtrace =
+  let own (slot : Printexc.backtrace_slot) =
+    match Printexc.Slot.location slot with
+    | Some { filename; line_number; _ } when Filename.is_relative filename && exists filename -> Some (Printf.sprintf " (%s:%d)" filename line_number)
+    | _ -> None
+  in
+  let place = Option.bind (Printexc.backtrace_slots backtrace) (fun slots -> List.find_map own (Array.to_list slots)) in
+  Printexc.to_string exn ^ Option.value place ~default:""
+
 (* the duration rendered in milliseconds (a float), for formats/humans that prefer ms over raw µs *)
 let dur_ms (a : t) : float = float_of_int a.dur_us /. 1000.0
 
@@ -213,6 +239,23 @@ let of_compact_json (s : string) : t option =
 let sample =
   { ts = 1_700_000_000.0; meth = "GET"; path = "/users/42"; status = 200; dur_us = 1402; bytes = 2150;
     ip = Some "203.0.113.7"; req_id = Some "ab12-7"; error = None; version = "HTTP/1.1"; host = "example.com" }
+
+let%test "the disk is asked about a source file once" =
+  let asked = ref [] in
+  let there = once (fun name -> asked := name :: !asked; name = "a.ml") in
+  let answers = List.map there [ "a.ml"; "list.ml"; "a.ml"; "list.ml" ] in
+  answers = [ true; false; true; false ] && !asked = [ "list.ml"; "a.ml" ]
+
+let%test "a failure names the place in the project's own sources, not in the library function that raised" =
+  let recorded = Printexc.backtrace_status () in
+  Printexc.record_backtrace true;
+  Fun.protect ~finally:(fun () -> Printexc.record_backtrace recorded) @@ fun () ->
+  match List.assoc 2 (Sys.opaque_identity [ (1, 1) ]) with
+  | _ -> false
+  | exception e ->
+    let backtrace = Printexc.get_raw_backtrace () in
+    let told = failure ~exists:(String.ends_with ~suffix:"access.ml") e backtrace in
+    String.starts_with ~prefix:"Not_found (" told && Hunt_unit.contains told "access.ml:" && failure ~exists:(fun _ -> false) e backtrace = "Not_found"
 
 let%test "elapsed_us never negative on a backward clock" =
   (* start in the FUTURE → elapsed clamps to 0, never a negative duration *)

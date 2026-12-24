@@ -6,6 +6,9 @@
    server method. *)
 let echo (message : string) : string = message
 
+(* what stands beside a method and only the server uses stays on the server too *)
+let nothing_to_echo = "echo: message must not be empty"
+
 let%authorize echo message =
   ignore (Pulse.signed_in ());
-  if message = "" then Pulse.forbidden ~reason:"echo: message must not be empty" ()
+  if message = "" then Pulse.forbidden ~reason:nothing_to_echo ()

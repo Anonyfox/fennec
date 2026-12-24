@@ -9,7 +9,7 @@ type t = {
   color : bool;  (** emit ANSI SGR colour *)
   hyperlinks : bool;  (** emit OSC 8 hyperlinks (clickable URLs) *)
   interactive : bool;  (** stdout is a TTY — the live status region may repaint in place *)
-  width : int;  (** terminal columns (for truncation); 80 when unknown *)
+  width : unit -> int;  (** terminal columns as of now, for the window changes its size; 80 when unknown *)
 }
 
 (** Probe the real terminal. Colour follows [NO_COLOR] > [FORCE_COLOR] > is-a-tty; hyperlinks
@@ -44,3 +44,10 @@ val cr : string
 (** Number of visible columns in [s], ignoring ANSI SGR / OSC 8 sequences and counting each UTF-8
     codepoint as width 1 (sufficient for our glyphs). *)
 val visible_width : string -> int
+
+(** A line that somebody types, drawn from the start of a row with the cursor before its byte [cursor], and how many of its
+    rows are above the cursor then: a long one goes on in the next row. [paint] colours it. *)
+val input : ?paint:(string -> string) -> t -> string -> cursor:int -> string * int
+
+(** How many rows a line takes in this terminal: more than one when it is wider. *)
+val rows : t -> string -> int

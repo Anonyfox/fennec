@@ -16,6 +16,13 @@ type assets =
     the pure, testable core of {!assets}. *)
 val is_embed_source : string -> bool
 
+(** [carries_source_map bundle] — the text of a bundle has its source map in it. *)
+val carries_source_map : string -> bool
+
+(** [source_maps t] are the bundles of [t]'s apps and handlers that carry their source map. It has the text of every source
+    file in it, also of what stands in [web/] for the server alone, so a release does not ship one. *)
+val source_maps : Target.t -> string list
+
 (** [assets t] classifies the built [t] by reading its generated [assets.ml] and counting the web
     root. Best-effort: an unreadable [assets.ml] is treated as {!No_webroot}. *)
 val assets : Target.t -> assets

@@ -448,15 +448,34 @@ type t = {
 [@@deriving collection ~name:"notes"]
 ```
 
-That derives the codec, typed field handles and the collection (with its validator). Then:
+That derives the codec, typed field handles and the collection (with its validator).
 
-- **write** in a method (`web/methods/`): `Note.create { Note.id = ""; text; at = Unix.gettimeofday () }`
-- **publish** in `server.ml`'s `setup`: `Pulse.publish Note.collection` (add `~where:(fun ~user_id -> …)`
-  to filter per user; a publication that takes params is a shared `Publication.define` value, published
-  with `Pulse.publish_with` and subscribed with `Pulse.subscribe_with`)
-- **read live** in a component (the page's socket opens on its own):
-  `let ready = Pulse.subscribe ~name:"notes" () in let notes = Note.find ~sort:[%sort at desc] () in`
-  and render `!notes` — it updates as the server pushes.
+**Write** in a method:
+
+```ocaml
+(* web/methods/add_note.mlx *)
+let add_note (text : string) : Note.t =
+  Note.create { Note.id = ""; text; at = Unix.gettimeofday () }
+```
+
+**Publish** in `server.ml`'s `setup`: `Pulse.publish Note.collection` (add `~where:(fun ~user_id -> …)` to filter
+per user; a publication that takes params is a shared `Publication.define` value, published with
+`Pulse.publish_with` and subscribed with `Pulse.subscribe_with`).
+
+**Read live** in a component. The page's socket opens on its own, and `!notes` changes as the server pushes:
+
+```ocaml
+(* web/components/notes.mlx *)
+let make () =
+  let draft = signal "" in
+  let _ready = Pulse.subscribe ~name:"notes" () in
+  let notes = Note.(find ~sort:[%sort at desc] ()) in
+  <section>
+    <input placeholder="A note" value=(!draft) onInput=(draft := target_value ()) />
+    <button onClick={ignore (Pulse.call Add_note.add_note !draft); draft := ""}>Add</button>
+    <ul>{List.map (fun (n : Note.t) -> <li key=(n.id)>{n.text}</li>) !notes}</ul>
+  </section>
+```
 
 `fennec discover "TASK"` finds the rest (queries `[%q …]`, indexes `[%index …]`, projections).
 |tmpl}
@@ -521,19 +540,19 @@ let%test "the pure rules test right here" = …
 `fennec discover "TASK"` finds the rest.
 |tmpl}
 
-(* ── web/methods (starts EMPTY — drop a typed `let f x = …` and it's a live RPC, auto-registered) ─── *)
+(* ── web/methods (starts EMPTY — drop a typed `let f (x : a) : b = …` and it's a live RPC, auto-registered) ─── *)
 
 let methods_dune =
-  {tmpl|; Server RPC methods — a typed `let add x = …` is a method the client calls; the fur ppx (-method)
-; derives the wire contract and registers it at boot (linked = live, no server.ml wiring). Starts empty;
-; drop a .ml/.mlx here and it just works. The -method -data-client client mirror is in the root dune's
-; _client block. Models a method needs can live right beside it.
+  {tmpl|; Server RPC methods — add.mlx with `let add (x : int) : int = …` is a method the client calls; the fur ppx
+; (-method) derives the wire contract from the types and registers it at boot (linked = live, no server.ml
+; wiring). Starts empty; drop a .mlx here and it just works. A plain .ml beside it is a helper that stays on
+; the server. The -method -data-client client mirror is in the root dune's _client block.
 (include_subdirs unqualified)
 (library
  (name app_methods)
  (wrapped false)
  (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client app_collections
-  fennec.accounts)
+  app_workflows fennec.accounts)
  (preprocess (pps fennec.fur.ppx -method))
  (flags (:standard -open Fur)))
 |tmpl}
@@ -549,7 +568,7 @@ let handlers_dune =
 (library
  (name app_handlers)
  (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift app_components app_documents
-   app_styles)
+   app_styles app_collections app_workflows)
  ; the chrome every form handler renders in — the app's document shell + scoped styles, declared once (a
  ; handler may still declare its own [let template] / [let styles])
  (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles App_styles.css))
@@ -610,9 +629,11 @@ __STANZA__
 
 (package
  (name __NAME__)
+ ; an app installs nothing: `fennec release` builds what you ship
+ (allow_empty)
  (depends
   (ocaml (>= 5.2))
-  (dune (>= 3.16))
+  (dune (>= 3.17))
   ; the runtime framework (Fennec.serve, Fur, Paw) — one package, all the fennec.* libs
   fennec
   ; the CLI + the .mlx dialect toolchain: the `fennec` binary IS `fennec mlx-pp` / `route-gen` /
@@ -655,7 +676,7 @@ drop a file in the right folder and it's live:
 | `web/components/` | shared single-file `.mlx` **components** (colocated `[%%style]` + inline `let%test`) — an island like `counter.mlx`, or static SSR like `welcome.mlx`. |
 | `web/documents/` | the `<html>` **document shell(s)**; an app picks one in its `main.mlx` (`let template = Default.make`). |
 | `web/handlers/` | standalone `.mlx` **handlers** mounted by hand in `server.ml` — a form (`view` + `submit` over a Sift codec) or an SPA endpoint (`load` + `view`). |
-| `web/methods/` | typed server **methods** the client calls (RPC) — a plain `let add x = …`, no boilerplate. |
+| `web/methods/` | typed server **methods** the client calls (RPC) — `add.mlx` with a plain `let add (x : int) : int = …`; the types are the wire contract, the body stays on the server with all that only it uses. |
 | `collections/` | the app's **data**: one `[@@deriving collection]` record per file, isomorphic (server + browser). Publish it in `server.ml`'s `setup`, write it in a method, read it live in a component — see `collections/README.md`. |
 | `workflows/` | the **business logic**: `let[@workflow] f arg` runs in one transaction; `[@after]` reactions and `[@cron]` schedules hang off it. Server-only, tested inline — see `workflows/README.md`. |
 
@@ -677,9 +698,38 @@ shipped JS — the price of never touching the plumbing.)
 
 ## Adding a form
 
-`web/handlers/<name>.mlx` is a form when it defines `type t` + `let codec` + `view` + `submit`; mount it in
-`server.ml` with `Paw.form "/path" Handlers.<Name>.serve` behind the Session + Csrf paws. The Sift model
-(`type t = { … } [@@deriving model]`) lives right beside it in the same folder — no separate `store/`.
+`web/handlers/<name>.mlx` is a form when it defines its model `type t`, `view` and `submit`. The model checks what
+is sent and gives the browser's own checks their attributes; what is wrong is shown again, with the input kept:
+
+```ocaml
+(* web/handlers/contact.mlx *)
+type t = {
+  email : string; [@trim] [@non_empty] [@email]
+  text : string; [@trim] [@non_empty] [@max_len 2000]
+}
+[@@deriving model]
+
+let view (f : Form.ctx) =
+  <form method="post" action="/contact">
+    {Form.flash f}
+    {Form.csrf f}
+    <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") />
+    {Form.error f "email"}
+    <textarea name="text" attrs=(Form.input_attrs Fields.text)>{Form.value f "text"}</textarea>
+    {Form.error f "text"}
+    <button>Send</button>
+  </form>
+
+let submit _conn (sent : t) =
+  redirect "/contact" ~flash:("Thank you, " ^ sent.email)
+```
+
+`server.ml` mounts it, in front of `Paw.app`:
+
+```ocaml
+  |> Paw.use (Paw.under [ "/contact" ] (Paw.seq [ Paw.Session.make (); Paw.Csrf.make () ]))
+  |> Paw.form "/contact" App_handlers.Contact.serve
+```
 
 ## Data and business logic
 
@@ -689,8 +739,12 @@ MongoDB via `MONGO_URL` in production).
 
 ## Mail
 
-`Fennec.Mail.send` — one `MAIL_URL` knob in production. In development every mail the app delivers lands
-in the dev mailbox at `/_fennec/mailbox`, nothing to set up.
+One `MAIL_URL` knob in production. In development every mail the app delivers lands in the dev mailbox at
+`/_fennec/mailbox`, nothing to set up:
+
+```ocaml
+Fennec.Mail.(send (make ~from:(Address.v "shop@example.com") ~to_:[ Address.v email ] ~subject:"Hello" ~text:"…" ()))
+```
 
 ## Editor not lighting up on `.mlx`?
 
@@ -734,9 +788,11 @@ let files ~(name : string) : (string * string) list =
 
 let write_file = Scaffold.write_file
 
-(* a project name must be a sane directory name: no slashes / leading dot / control chars *)
+(* a project name must be a sane directory name: no slashes / leading dot / control chars. And the package gets it: opam wants
+   a letter in there *)
 let valid_project_name (s : string) : bool =
-  s <> "" && s.[0] <> '.'
+  s <> "" && s.[0] <> '.' && s.[0] <> '-'
+  && String.exists (fun c -> c >= 'a' && c <= 'z') (Scaffold.lib_name_of s)
   && String.for_all (fun c -> c <> '/' && c <> '\\' && c <> '\000') s
   && not (String.contains s ' ')
 
@@ -746,7 +802,7 @@ let dir_is_empty dir =
 let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
   if not (valid_project_name name) then begin
     Printf.eprintf
-      "fennec new: invalid project name %S — use a directory-safe name (letters, digits, - or _)\n"
+      "fennec new: invalid project name %S — use a directory-safe name (letters, digits, - or _, at least one letter)\n"
       name;
     1
   end

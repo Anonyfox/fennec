@@ -32,7 +32,7 @@ let paths ~root ~name ~src_dir : t =
     webroot = in_src "webroot" }
 
 let resolve () : (t, string) result =
-  match Discover.find () with
+  match Fennec_dev.Ui.during "reading the project" Discover.find with
   | Error _ as e -> e
   | Ok d -> Ok (paths ~root:d.Discover.root ~name:d.Discover.name ~src_dir:d.Discover.src_dir)
 

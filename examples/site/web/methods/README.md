@@ -23,15 +23,20 @@ That is the whole method. The fur ppx reads the signature and does the rest:
   runs. You write no `~args`/`~result`, no codecs, no name string.
 - **The body is server-only, stripped from the client *categorically*.** It lives in a slot the client
   build simply doesn't include — so whatever it touches (workflows, secrets, C-backed libraries) can
-  never reach the bundle. This isn't a per-line annotation you can forget; it's the whole function.
+  never reach the bundle. This isn't a per-line annotation you can forget; it's the whole function, and
+  with it whatever else stands in the file and only the server uses: a key, a helper, a module. The
+  browser gets the call and what the call needs (a codec, what an optimistic guess uses). (Dune's plain
+  `dev` profile, as in `dune build` and `fennec dev --debug`, adds a source map to a bundle, and that has
+  the text of all your sources; `fennec dev` and a release make none.)
 - **No `inv` parameter.** The caller is ambient — `Pulse.user_id ()` (Meteor's `this.userId`) inside the
   body or a `let%authorize` guard, `Pulse.signed_in ()` where there must be one (an anonymous caller is
   refused "Sign in first"), `Pulse.forbidden ()` to deny, `Pulse.not_found ()` for what isn't there (or
   isn't there for this caller) — not a threaded argument. A method just
   declares its real params. (Everything lives on the one `Pulse` facade — same module as `Pulse.call`.)
 
-A binding that is already a value (e.g. a hand-written `Pulse.method_ …`) is left untouched — the
-combinator stays available as an escape hatch.
+A hand-written `Pulse.method_ …` is left as it is — the combinator stays available as an escape hatch,
+with its handler in `~server`. Anything else under the file's name is a build error: nobody could tell
+which part of it is the server's.
 
 ## Calling a method
 
@@ -107,5 +112,7 @@ RPC verb → **workflows** for the orchestrated process. Edge → process; trans
   guess (if any) shows immediately. No userland code.
 - **Server truth wins.** The optimistic guess is reconciled to the server's data when its write arrives;
   validation and authorization are enforced server-side regardless of what the client predicted.
-- **One method per file.** The filename-named function is the method; other top-level bindings are
-  server-only helpers.
+- **One method per file.** The filename-named function is the method. A helper beside it stays on the
+  server, unless the optimistic guess uses it. In the browser it has the type `only_on_the_server`, so
+  a component that names it is told: what both sides use belongs in `collections/` or a component. A
+  plain `.ml` in this folder is a helper that several methods share, and the browser never gets it.

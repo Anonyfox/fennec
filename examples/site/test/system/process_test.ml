@@ -34,6 +34,27 @@ let%system "SIGKILL frees the port, restart binds, second reaps first, clean exi
   S.wait_until ~timeout:10.0 (fun () -> not (S.port_open port));
   S.check "clean shutdown left nothing listening" (not (S.port_open port))
 
+(* dune saves what it has built when it ends: one that is killed with the rest would take what the edit made for current,
+   now and at every later start *)
+let%system "killed between an edit and its undoing, the next start serves what the source says" = fun sb ->
+  let page = Filename.concat (Fennec_e2e.app_dir ()) "web/apps/main/index.mlx" in
+  let written = "Welcome to the Fennec site" and undone = "in no source any more" in
+  let dev = Fennec_e2e.dev sb in
+  Fennec_e2e.ready dev;
+  S.with_edit sb page (fun text -> String.concat undone (Str.split_delim (Str.regexp_string written) text)) (fun () ->
+      S.wait_output dev ~timeout:60. "index.mlx";
+      Unix.kill (- S.pid dev) Sys.sigkill);
+  let next = Fennec_e2e.dev sb in
+  Fennec_e2e.ready next;
+  let shown = (S.request 4001 "/").body in
+  S.check "the page is the one that is written" (S.contains shown written && not (S.contains shown undone))
+
+let%system "fennec clean takes no build away from a running fennec dev" = fun sb ->
+  let dev = Fennec_e2e.dev sb in
+  Fennec_e2e.ready dev;
+  let said = S.refuse sb ~cwd:(Fennec_e2e.app_dir ()) ~code:1 [ Fennec_e2e.fennec (); "clean" ] in
+  S.check "it says what is in the way" (S.contains said "fennec dev is running here")
+
 let%system "a leftover of our own server is auto-reclaimed" = fun sb ->
   let server_bc = match Fennec_e2e.server_bc () with Some b -> b | None -> failwith "FENNEC_SERVER_BC not set by the harness" in
   (* a stray copy of OUR server holds :4000. Give it a backend (MONGO_URL): a bare server.bc — run
@@ -41,7 +62,7 @@ let%system "a leftover of our own server is auto-reclaimed" = fun sb ->
      it would die on boot and never hold the port. [:memory:] boots instantly and leaves nothing behind
      when the reclaim SIGKILLs it. *)
   let leftover =
-    S.spawn sb ~cwd:(Fennec_e2e.app_dir ()) ~env:[ ("FENNEC_ENV", "development"); ("MONGO_URL", ":memory:") ] [ server_bc ]
+    S.spawn sb ~cwd:(Fennec_e2e.app_dir ()) ~env:[ ("FENNEC_ENV", "development"); ("MONGO_URL", ":memory:"); ("TMPDIR", S.dir sb) ] [ server_bc ]
   in
   S.wait_ready leftover ~port ();
   (* fennec dev starts; reaching "ready" means it bound the port — only possible by reclaiming the

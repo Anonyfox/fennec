@@ -3,7 +3,15 @@
    parsed diagnostics. {!agent_event} encodes it for the agent journal ({!Agent_event}). One type, so
    the human UI and the agent journal can never disagree about what just happened. *)
 
-type served_change = Backend_restart | Full_reload | Css_only | No_served_change
+type crash = { ending : string; said : string list }
+
+type served_change =
+  | Backend_restart
+  | Backend_slow
+  | Backend_crash of crash
+  | Full_reload
+  | Css_only
+  | No_served_change
 
 (* warm test worker timing: the child's Dynlink time + the test-run time, summed across libs *)
 type warm_timing = { dynlink_ms : float; run_ms : float }
@@ -44,10 +52,10 @@ type t =
   | Ready of ready
   | Build_ok of build_ok
   | Build_failed of build_failed
-  | Watcher_restart
-  | Watcher_exit
-  | Server_crash of string
-  | Server_restart of string
+  | Watcher_restart of string list
+  | Watcher_exit of string list
+  | Server_crash of crash
+  | Server_restart
   | Stopped
 
 let trigger_label = function
@@ -73,13 +81,16 @@ let with_written ~is_dir ~written = function
   | v -> v
 
 let served_kind = function
-  | Backend_restart -> "reload"
+  | Backend_restart | Backend_slow -> "reload"
+  | Backend_crash _ -> "server_crash"
   | Full_reload -> "reload"
   | Css_only -> "css"
   | No_served_change -> "idle"
 
 let served_text = function
   | Backend_restart -> "backend restart"
+  | Backend_slow -> "backend restart · the server is not up yet"
+  | Backend_crash { ending; _ } -> "the server does not start: it " ^ ending
   | Full_reload -> "reload"
   | Css_only -> "css"
   | No_served_change -> "build ok · no served change"
@@ -107,8 +118,9 @@ let tests_text = function
 
 let diagnostic_text (p : Diagnostics.problem) =
   let loc = if p.col > 0 then Printf.sprintf "%s:%d:%d" p.file p.line p.col else Printf.sprintf "%s:%d" p.file p.line in
-  let lines = [ loc ] @ p.excerpt @ [ p.message ] @ p.related in
-  lines |> List.map String.trim |> List.filter (fun s -> s <> "") |> String.concat "\n"
+  (* the excerpt keeps its blanks: the mark under the line stands on them *)
+  let lines = (loc :: p.excerpt) @ List.map String.trim (p.message :: p.related) in
+  lines |> List.filter (fun s -> String.trim s <> "") |> String.concat "\n"
 
 let first_diagnostic_text diagnostics raw =
   match diagnostics with
@@ -116,6 +128,16 @@ let first_diagnostic_text diagnostics raw =
   | [] ->
     raw |> String.split_on_char '\n' |> List.map String.trim |> List.filter (fun s -> s <> "") |> fun lines ->
     String.concat "\n" (List.filteri (fun i _ -> i < 8) lines)
+
+(* what a server said before it ended, from the error that ended it on; without one, its last lines *)
+let last_words said =
+  let rec from_error = function l :: _ as rest when String.starts_with ~prefix:"Fatal error" l -> rest | _ :: rest -> from_error rest | [] -> [] in
+  let shown = 12 in
+  match from_error said with
+  | [] -> List.filteri (fun i _ -> i >= List.length said - shown) said
+  | error -> List.filteri (fun i _ -> i < shown) error
+
+let with_last_words head said = String.concat "\n" (head :: (if said = [] then [] else "" :: last_words said))
 
 let summary = function
   | Ready { url; dir } -> Printf.sprintf "ready · %s · watching %s" url dir
@@ -128,6 +150,7 @@ let summary = function
     let affected = Affected.short b.affected in
     let lines = if affected = "" then [ base ] else [ base; "affected: " ^ affected ] in
     let lines = match tests_text b.tests with None -> lines | Some t -> lines @ [ t ] in
+    let lines = match b.served with Backend_crash { said = _ :: _ as said; _ } -> lines @ ("" :: last_words said) | _ -> lines in
     String.concat "\n" lines
   | Build_failed b ->
     let head =
@@ -137,10 +160,10 @@ let summary = function
     let affected = Affected.short b.affected in
     let lines = if affected = "" then [ head ] else [ head; "affected: " ^ affected ] in
     String.concat "\n" (lines @ [ ""; first_diagnostic_text b.diagnostics b.raw ])
-  | Watcher_restart -> "dune watcher exited · restarting"
-  | Watcher_exit -> "dune --watch keeps exiting · restart `fennec dev`"
-  | Server_crash msg -> msg
-  | Server_restart msg -> msg
+  | Watcher_restart said -> with_last_words "dune watcher exited · restarting" said
+  | Watcher_exit said -> with_last_words "dune --watch keeps exiting · restart `fennec dev`" said
+  | Server_crash { ending; said } -> with_last_words ("the server " ^ ending) said
+  | Server_restart -> "the server is up again"
   | Stopped -> "stopped"
 
 (* warm-path fields: a "warm" marker + the child's dynlink/run split, so an agent/hook sees the worker
@@ -168,7 +191,7 @@ let fields = function
     [ ("serving", string_of_bool b.last_good_serving);
       ("affected", Affected.short b.affected);
       ("diagnostics", string_of_int (List.length b.diagnostics)) ]
-  | Watcher_restart | Watcher_exit | Server_crash _ | Server_restart _ | Stopped -> []
+  | Watcher_restart _ | Watcher_exit _ | Server_crash _ | Server_restart | Stopped -> []
 
 (* A settle that answers no edit: every trigger is a DIRECTORY listing change (a file appeared or
    vanished — the fastlane's sync cookie, an editor's swap file, a new file nothing builds from), nothing
@@ -187,30 +210,44 @@ let is_churn ~is_dir = function
   | _ -> false
 
 (* The verdict's problems as line-free findings, for per-session feedback + the stop gate: each parsed
-   diagnostic of a failed build, each failing test of a failed run. A failed build whose output did not
-   parse still yields ONE finding (its first output line), so a session is never told "fixed" while the
-   build is red. *)
+   diagnostic of a failed build, a server that does not start, each failing test of a failed run. A failed
+   build whose output did not parse still yields ONE finding (its first output line), so a session is never
+   told "fixed" while the build is red. *)
 let findings = function
   | Build_failed { diagnostics = []; raw; _ } ->
     let text = first_diagnostic_text [] raw in
     [ Fennec_fastlane.Finding.of_diagnostic ~file:"" ~message:text ~text ]
   | Build_failed b ->
     List.map (fun (p : Diagnostics.problem) -> Fennec_fastlane.Finding.of_diagnostic ~file:p.file ~message:p.message ~text:(diagnostic_text p)) b.diagnostics
-  | Build_ok { tests = Tests_failed { failures; _ }; _ } ->
-    List.concat_map
-      (fun (lib, output) ->
-        String.split_on_char '\n' (Dune_watch.strip_ansi output) |> List.filter_map (Fennec_fastlane.Finding.of_test_line ~lib))
-      failures
+  | Build_ok { served; tests; _ } ->
+    let crash =
+      match served with
+      | Backend_crash { said; _ } ->
+        let words = last_words said in
+        let message = match words with error :: _ -> error | [] -> served_text served in
+        [ Fennec_fastlane.Finding.of_diagnostic ~file:"" ~message ~text:(String.concat "\n" (served_text served :: words)) ]
+      | _ -> []
+    in
+    let failing =
+      match tests with
+      | Tests_failed { failures; _ } ->
+        List.concat_map
+          (fun (lib, output) ->
+            String.split_on_char '\n' (Dune_watch.strip_ansi output) |> List.filter_map (Fennec_fastlane.Finding.of_test_line ~lib))
+          failures
+      | _ -> []
+    in
+    crash @ failing
   | _ -> []
 
 let agent_event = function
   | Ready _ as v -> ("ready", summary v, [], None, fields v)
   | Build_ok b as v -> (served_kind b.served, summary v, b.trigger, b.build_ms, fields v)
   | Build_failed b as v -> ("build_failed", summary v, b.trigger, None, fields v)
-  | Watcher_restart as v -> ("watcher_restart", summary v, [], None, [])
-  | Watcher_exit as v -> ("watcher_exit", summary v, [], None, [])
+  | Watcher_restart _ as v -> ("watcher_restart", summary v, [], None, [])
+  | Watcher_exit _ as v -> ("watcher_exit", summary v, [], None, [])
   | Server_crash _ as v -> ("server_crash", summary v, [], None, [])
-  | Server_restart _ as v -> ("server_restart", summary v, [], None, [])
+  | Server_restart as v -> ("server_restart", summary v, [], None, [])
   | Stopped as v -> ("stopped", summary v, [], None, [])
 
 (* Warm (summed timing) iff EVERY re-run lib took the worker; else Cold with each cold lib's reason *)
@@ -269,7 +306,7 @@ let%test "build failed summary carries focused diagnostic" =
   let diagnostics = Diagnostics.parse "File \"a.ml\", line 2, characters 3-8:\n2 | value\n    ^^^^^\nError: Unbound value value\n" in
   let v = Build_failed { trigger = [ "a.ml changed" ]; diagnostics; raw = ""; last_good_serving = true; affected = Affected.classify [ "a.ml changed" ] } in
   let s = summary v in
-  Hunt_unit.contains s "last good build still serving" && Hunt_unit.contains s "a.ml:2:4"
+  Hunt_unit.contains s "last good build still serving" && Hunt_unit.contains s "a.ml:2:4\n2 | value\n    ^^^^^\nError"
 
 let%test "test fields always say how tests ran: warm with its timing, cold with why" =
   let warm = test_fields (Tests_passed { passed = 42; libs = 1; ms = 9.; via = Warm { dynlink_ms = 7.; run_ms = 2. } }) in
@@ -321,6 +358,21 @@ let%test "findings: each failing test of a failed run; a clean verdict has none"
   let ok tests = Build_ok { trigger = [ "x.ml changed" ]; served = Full_reload; build_ms = None; tests; affected = Affected.classify [] } in
   List.map (fun (f : Fennec_fastlane.Finding.t) -> f.key) (findings (ok tests)) = [ "test|lib|a"; "test|lib|b" ]
   && findings (ok Tests_not_changed) = []
+
+let%test "a server that an edit keeps from starting: the edit, how it ended, its error with the place, one finding" =
+  let raised = [ "Fatal error: exception Failure(\"no\")"; "Called from Server in file \"server.ml\", line 3, characters 8-22" ] in
+  let trigger = [ "server.ml changed" ] in
+  let v = Build_ok { trigger; served = Backend_crash { ending = "exited with code 2"; said = "starting" :: raised }; build_ms = None; tests = Tests_not_changed; affected = Affected.classify [] } in
+  let kind, summary, about, _, _ = agent_event v in
+  kind = "server_crash" && about = trigger
+  && summary = "server.ml changed · the server does not start: it exited with code 2\n\n" ^ String.concat "\n" raised
+  && match findings v with [ f ] -> Hunt_unit.contains f.key "Failure" && Hunt_unit.contains f.text "server.ml" | _ -> false
+
+let%test "a server that ends in silence, and one with much to say" =
+  let many = List.init 40 string_of_int in
+  summary (Server_crash { ending = "was killed by SIGSEGV"; said = [] }) = "the server was killed by SIGSEGV"
+  && last_words many = List.filteri (fun i _ -> i >= 28) many
+  && last_words (many @ ("Fatal error: x" :: many)) = "Fatal error: x" :: List.filteri (fun i _ -> i < 11) many
 
 let%test "a verdict names the files the session wrote, not dune's directory event" =
   let is_dir p = p = "." || p = "web" in

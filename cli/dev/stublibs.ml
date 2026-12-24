@@ -20,17 +20,6 @@ let opam_stublibs () =
     | Some lib when lib <> "" -> Some (Filename.concat lib "stublibs")
     | _ -> None)
 
-(* the dune-project root: the cwd, or an ancestor holding [dune-project] (a monorepo example is run
-   from a subdir while [_build] sits at the ancestor) *)
-let project_root () =
-  let rec up d =
-    if Sys.file_exists (Filename.concat d "dune-project") then d
-    else
-      let p = Filename.dirname d in
-      if p = d then Sys.getcwd () else up p
-  in
-  up (Sys.getcwd ())
-
 let is_dll e = String.length e > 3 && String.sub e 0 3 = "dll" && Filename.check_suffix e ".so"
 
 (* dirs under the ACTIVE build context ({!Build_dir.context_dir}: [_build/fastdev.noindex/default] in the dev
@@ -67,7 +56,13 @@ let ensure ?context () =
       Unix.putenv "CAML_LD_LIBRARY_PATH" (if cur = "" then dir else dir ^ ":" ^ cur)
   in
   if not !walked then begin
-    let ctx = match context with Some dir -> dir | None -> Build_dir.context_dir ~root:(project_root ()) in
+    let ctx =
+      match context with
+      | Some dir -> dir
+      | None ->
+        let cwd = Sys.getcwd () in
+        Build_dir.context_dir ~root:(Option.value (Build_dir.workspace_root cwd) ~default:cwd)
+    in
     List.iter add (project_stub_dirs ctx);
     walked := Sys.file_exists ctx;
     match opam_stublibs () with Some d -> add d | None -> ()

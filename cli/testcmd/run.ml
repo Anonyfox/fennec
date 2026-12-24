@@ -35,6 +35,7 @@ type options = {
   max_failures : int option;  (* stop after N suites fail; None + fail_fast = stop at the first *)
   fail_fast : bool;           (* default true; --no-fail-fast runs every suite regardless *)
   jobs : int option;          (* parallel suites; None = CPUs *)
+  manual : bool;              (* system cut: also the scenarios that run only when asked for *)
   headed : bool;              (* browser cut: show the window *)
   screenshots : string option;(* browser cut: PNG-on-failure dir *)
   base_port : int;            (* per-suite instance block base *)
@@ -50,7 +51,7 @@ type options = {
 let default_options =
   (* base 8200: clear of dev's 4000 AND of macOS's port 7000 (AirPlay/ControlCenter) *)
   { suite = Unit; grep = None; max_failures = None; fail_fast = true;
-    jobs = None; headed = false; screenshots = None; base_port = 8200;
+    jobs = None; manual = false; headed = false; screenshots = None; base_port = 8200;
     mongo = false; strict = false; private_ = false; promote = false; paths = [] }
 
 (* how many suite failures to tolerate before we stop launching the rest. An explicit
@@ -73,36 +74,43 @@ let preview ?(max = 120) s =
   let s = String.map (fun c -> if c = '\n' || c = '\t' then ' ' else c) s in
   if String.length s <= max then s else String.sub s 0 (max - 1) ^ "\u{2026}"
 
-(* the workspace [dir] is in, as dune finds it: the outermost directory with a [dune-project] or [dune-workspace] *)
-let rec workspace_root dir =
-  let parent = Filename.dirname dir in
-  let above = if parent = dir then None else workspace_root parent in
-  let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
-  if above = None && marked then Some dir else above
-
 (* the fast gate: dune already builds + runs every @runtest test and returns the right exit
-   code. fennec is the only dune-aware process here (no nested watcher), so this is safe. We
-   pre-check for a dune project so the common "ran it in the wrong directory" mistake gets a
-   fennec-flavored hint instead of dune's raw "cannot find root / dune init project NAME". *)
+   code. fennec is the only dune-aware process here (no nested watcher), so this is safe. *)
+let the_server () = Fennec_dev.Ui.during "reading the project" Discover.find
+
+(* a cut's servers run as bytecode, which has to find the C libraries that the build before it made (the mongo driver's, those of
+   a package) *)
+let find_stubs () = Fennec_dev.Stublibs.(invalidate (); ensure ())
+
 (* a source dune once copied wrongly would be tested wrongly until its next edit *)
 let heal_copies ~root dirs =
-  match Fennec_dev.Stale_copies.heal ~root ~context:(Fennec_dev.Build_dir.context_dir ~root) ~dune:"dune build" dirs with
+  match Fennec_dev.Stale_copies.heal ~root ~context:(Fennec_dev.Build_dir.context_dir ~root) dirs with
   | [] -> ()
   | healed -> Printf.eprintf "fennec test: %s\n%!" (Fennec_dev.Stale_copies.notice healed)
 
 let run_unit () =
-  match workspace_root (Sys.getcwd ()) with
-  | None ->
-    Printf.eprintf "fennec test: not inside a project (no dune-project found here or above). Run it from your Fennec app.\n%!";
-    1
-  | Some root -> heal_copies ~root [ "." ]; Sys.command "dune build @runtest"
+  match Fennec_dev.Build_dir.here () with
+  | Error why -> Printf.eprintf "fennec test: %s\n%!" why; 1
+  | Ok root -> heal_copies ~root [ "." ]; Sys.command "dune build @runtest"
 
 (* the argv we hand a suite executable, derived from the options + cut. We pass only what a
    cut uses:
    - http takes --grep (a test runs when its name contains it);
-   - browser takes --grep and --headed/--screenshots/--jobs;
+   - browser takes --grep and --headed/--screenshots. Not --jobs, which is for suites: the tests of one share its instance, and
+     one would see what another does;
    - unit goes through dune (@runtest), so it takes no argv here. *)
 let grep_args (o : options) = match o.grep with Some g -> [ "--grep"; g ] | None -> []
+
+(* what `fennec test` says itself: coloured for a person, plain in a pipe or a file *)
+let worded ~colour text = if colour then text else Fennec_dev.Dune_watch.strip_ansi text
+
+let say fmt =
+  let colour = (Tty.detect ()).color in
+  Printf.ksprintf (fun text -> print_string (worded ~colour text); flush stdout) fmt
+
+let%test "no colour in a file" =
+  let text = "\027[1m\u{25b6} http\027[0m" in
+  worded ~colour:false text = "\u{25b6} http" && worded ~colour:true text = text
 
 let suite_args ~(cut : suite) (o : options) : string list =
   match cut with
@@ -111,10 +119,13 @@ let suite_args ~(cut : suite) (o : options) : string list =
     grep_args o
     @ (if o.headed then [ "--headed" ] else [])
     @ (match o.screenshots with Some d -> [ "--screenshots"; d ] | None -> [])
-    @ (match o.jobs with Some j -> [ "--jobs"; string_of_int j ] | None -> [])
   (* one at a time: each scenario is a [fennec dev] on this one project, its ports and its build folder *)
-  | System -> "--jobs" :: "1" :: grep_args o
+  | System -> "--jobs" :: "1" :: (if o.manual then [ "--manual" ] else []) @ grep_args o
   | Unit | Docs | All -> [] (* unit goes through dune; docs runs in-process (no runner exe) *)
+
+let%test "--manual reaches the runner of the system cut" =
+  let args manual = suite_args ~cut:System { default_options with manual } in
+  List.mem "--manual" (args true) && not (List.mem "--manual" (args false))
 
 (* ──── suite_of_string tests ──── *)
 
@@ -145,11 +156,11 @@ let%test "browser: grep passes through" =
   suite_args ~cut:Browser { default_options with grep = Some "checkout" } = [ "--grep"; "checkout" ]
 let%test "browser: screenshots dir passes through" =
   suite_args ~cut:Browser { default_options with screenshots = Some "shots" } = [ "--screenshots"; "shots" ]
-let%test "browser: jobs pass through" =
-  suite_args ~cut:Browser { default_options with jobs = Some 3 } = [ "--jobs"; "3" ]
+let%test "browser: jobs are for suites, not for the tests of one" =
+  suite_args ~cut:Browser { default_options with jobs = Some 3 } = []
 let%test "browser: stable flag order" =
-  suite_args ~cut:Browser { default_options with grep = Some "g"; headed = true; screenshots = Some "d"; jobs = Some 2 }
-  = [ "--grep"; "g"; "--headed"; "--screenshots"; "d"; "--jobs"; "2" ]
+  suite_args ~cut:Browser { default_options with grep = Some "g"; headed = true; screenshots = Some "d" }
+  = [ "--grep"; "g"; "--headed"; "--screenshots"; "d" ]
 let%test "http: grep passes through, browser-only flags don't" =
   suite_args ~cut:Http { default_options with grep = Some "x"; headed = true; screenshots = Some "d" } = [ "--grep"; "x" ]
 let%test "http: no grep -> no argv" =
@@ -239,7 +250,7 @@ let run_one_suite ~server_exe ~runner_exe ~(args : string list) ~mongo ~stream ~
      file's tests — against this suite's own dedicated instance (per-file isolation preserved). *)
   let args = "--only-file" :: suite.Suites.name :: args in
   let buf = Buffer.create 256 in
-  let emit s = if stream then (print_string s; flush stdout) else Buffer.add_string buf s in
+  let emit s = if stream then say "%s" s else Buffer.add_string buf s in
   emit (Printf.sprintf "\n\027[1m\u{25b6} %s\027[0m \027[2m(:%d)\027[0m\n" suite.Suites.name inst.Instance.port);
   let code =
     match Port.foreign_holder ~exe:server_exe inst.Instance.port with
@@ -311,10 +322,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
      `fennec dev` is on its own `_build/fastdev.noindex` (see {!Fennec_dev.Build_dir}) with its own dune lock, so
      it is NOT affected — `fennec test` and `fennec dev` run in parallel. *)
   ignore (Sys.command "dune shutdown >/dev/null 2>&1");
-  (* the per-suite instance is the bytecode server, which must dlopen its C stubs — `opam env`
-     doesn't put them on CAML_LD_LIBRARY_PATH. Reuse fennec dev's fix (same as the system cut). *)
-  Fennec_dev.Stublibs.ensure ();
-  match Discover.find () with
+  match the_server () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
     let cwd = Sys.getcwd () in
@@ -343,6 +351,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
       match Sys.command build_cmd with
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
       | _ ->
+        find_stubs ();
         let instances = Instance.allocate ~cut:(suite_to_string cut) ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
         let pairs = List.combine suites instances in
         let n = List.length pairs in
@@ -363,7 +372,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
               else begin
                 let code, block = run_one_suite ~server_exe:d.Discover.exe ~runner_exe ~args ~mongo ~stream ~suite ~inst in
                 if code <> 0 && code <> 3 then bump (); (* only real failures count toward fail-fast *)
-                if not stream then (Mutex.lock pm; print_string block; flush stdout; Mutex.unlock pm);
+                if not stream then (Mutex.lock pm; say "%s" block; Mutex.unlock pm);
                 Some (suite.Suites.name, inst.Instance.port, code)
               end)
             pairs
@@ -377,7 +386,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
         let grep_value = let rec f = function "--grep" :: v :: _ -> Some v | _ :: r -> f r | [] -> None in f args in
         if grep_value <> None && ran = [] then (
           (* a --grep that matched nothing in ANY suite — never a silent green *)
-          Printf.printf "\n\027[1;31m\u{2717} no tests matched --grep %s\027[0m\n%!" (Option.value grep_value ~default:"");
+          say "\n\027[1;31m\u{2717} no tests matched --grep %s\027[0m\n%!" (Option.value grep_value ~default:"");
           1)
         else begin
           let reports = List.map (fun (name, port, c) -> { Report.name; port; ok = c = 0 }) ran in
@@ -388,7 +397,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
             (if skipped > 0 then Printf.sprintf " \027[2m(%d skipped after fail-fast)\027[0m" skipped else "")
             ^ (if no_match_here > 0 then Printf.sprintf " \027[2m(%d file(s) with no --grep match)\027[0m" no_match_here else "")
           in
-          Printf.printf "\n\027[%sm%s %s\027[0m%s\n%!"
+          say "\n\027[%sm%s %s\027[0m%s\n%!"
             (if failed = 0 then "1;32" else "1;31")
             (if failed = 0 then "\u{2714}" else "\u{2717}")
             (Report.summary reports) tail;
@@ -424,11 +433,7 @@ let run_browser (opts : options) : int =
    Returns the runner's exit code (0 = all passed). *)
 let orchestrate_system ~(args : string list) : int =
   ignore (Sys.command "dune shutdown >/dev/null 2>&1"); (* stop any orphaned watcher → no lock clash *)
-  (* a suite may spawn the bytecode server DIRECTLY (the leftover-reclaim scenario), and a .bc must
-     dlopen its C stubs — which `opam env` does NOT put on CAML_LD_LIBRARY_PATH. Reuse fennec dev's
-     own fix so the runner inherits it and propagates it to anything it spawns. *)
-  Fennec_dev.Stublibs.ensure ();
-  match Discover.find () with
+  match the_server () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
     let cwd = Sys.getcwd () in
@@ -454,6 +459,7 @@ let orchestrate_system ~(args : string list) : int =
       (match (match Sys.command build_cmd with 0 -> Sys.command warm_cmd | n -> n) with
        | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
        | _ ->
+         find_stubs ();
          Sys.chdir cwd; (* run from the app dir (Fun.protect restores either way) *)
          let fennec_bin =
            let e = Sys.executable_name in
@@ -467,10 +473,10 @@ let orchestrate_system ~(args : string list) : int =
              (D.env_test_root, d.Discover.root);
              (Instance.rerun_env, "fennec test system") ]
          in
-         Printf.printf "\n\027[1m\u{25b6} system\027[0m\n%!";
+         say "\n\027[1m\u{25b6} system\027[0m\n%!";
          let code = run_suite_exe ~exe:runner_exe ~args ~env ~out:None in
          if code = 124 then
-           Printf.printf "  \027[31m\u{2717} system suites timed out after %.0fs — killed.\027[0m\n%!" suite_timeout;
+           say "  \027[31m\u{2717} system suites timed out after %.0fs — killed.\027[0m\n%!" suite_timeout;
          code)
 
 let run_system (opts : options) : int = orchestrate_system ~args:(suite_args ~cut:System opts)
@@ -491,8 +497,8 @@ let scaffold (args : string list) : int =
   | cut :: name :: _ ->
     (match Scaffold.create ~cwd:(Sys.getcwd ()) ~cut ~name with
      | Ok created ->
-       List.iter (fun f -> Printf.printf "  \027[32m+\027[0m %s\n" f) created;
-       Printf.printf "\n\027[2mrun it:\027[0m fennec test %s\n%!" cut;
+       List.iter (fun f -> say "  \027[32m+\027[0m %s\n" f) created;
+       say "\n\027[2mrun it:\027[0m fennec test %s\n%!" cut;
        0
      | Error m -> Printf.eprintf "fennec test new: %s\n%!" m; 1)
   | _ ->
@@ -501,11 +507,6 @@ let scaffold (args : string list) : int =
 
 let run (opts : options) : int =
   Reaper.install_signal_handlers (); (* Ctrl-C / SIGTERM → tear down every spawned instance, no orphans *)
-  (* every cut spawns the app's bytecode server; put the project's own C-stub dir (where dune stages
-     e.g. the mongo driver's libmongoc stub) on CAML_LD_LIBRARY_PATH so the bytecode can dlopen it.
-     Same fix the dev loop (Supervisor.run) and the system cut already use; doing it once here covers
-     http/browser too. Idempotent. Keeps the dev/test loop fast (bytecode + a prebuilt dll), no native. *)
-  Fennec_dev.Stublibs.ensure ();
   match opts.suite with
   | Unit -> run_unit ()
   | Http -> if run_http opts = 0 then 0 else 1

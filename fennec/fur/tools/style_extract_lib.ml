@@ -14,13 +14,15 @@ let find s sub from =
   let n = String.length s and m = String.length sub in
   let rec go i = if i + m > n then -1 else if String.sub s i m = sub then i else go (i + 1) in
   go from
+(* the text between the delimiters, and where it begins *)
 let between src d =
   let o = "{" ^ d ^ "|" and c = "|" ^ d ^ "}" in
   let i = find src o 0 in
   if i < 0 then None
   else
-    let j = find src c (i + String.length o) in
-    if j < 0 then None else Some (String.sub src (i + String.length o) (j - (i + String.length o)))
+    let from = i + String.length o in
+    let j = find src c from in
+    if j < 0 then None else Some (from, String.sub src from (j - from))
 (* Delimiters in attribute values and functional pseudo-classes are part of
    their selector. Only top-level commas separate subjects. *)
 let selector_bounds selectors =
@@ -222,11 +224,16 @@ let root_tokens css =
                  if String.length name >= 2 && name.[0] = '-' && name.[1] = '-' then Some (name, value)
                  else None))
 
-let extract path =
+(* the styles where they stand in the file, everything before them blank: what is wrong in a line of this is wrong in that
+   line of the file *)
+let in_place src from css = String.map (function '\n' -> '\n' | _ -> ' ') (String.sub src 0 from) ^ css
+
+let extract ~check path =
   let src = read path in
   match match between src "scss" with Some c -> Some c | None -> between src "css" with
   | None -> None
-  | Some css ->
+  | Some (from, css) ->
+    check ~file:path (in_place src from css);
     let scope = "fur-" ^ String.sub (Digest.to_hex (Digest.string css)) 0 6 in
     Some (scope_css scope css, inline_rules scope css)
 let rec mlx_files dir =
@@ -243,10 +250,11 @@ let rec mlx_files dir =
    the standalone [style_extract.exe] wrapper AND by [fennec style-extract]. *)
 (* Extract every component's [%%style] under [dirs] into ONE module [out]: the concatenated scoped
    CSS plus a [(scope, key, decls)] inline table with var(--brand) resolved at build time against
-   [tokens_sheet] (the app's :root sheet, if any). Called by `fennec style-extract`. *)
-let run ~out ~tokens_sheet ~dirs =
+   [tokens_sheet] (the app's :root sheet, if any). [check] sees each component's own sheet, in the lines of its file: what is
+   put together here is not parsed again before a browser does. Called by `fennec style-extract`. *)
+let run ~check ~out ~tokens_sheet ~dirs =
   let tokens = match tokens_sheet with Some f -> root_tokens (read f) | None -> [] in
-  let extracted = List.concat_map mlx_files dirs |> List.filter_map extract in
+  let extracted = List.concat_map mlx_files dirs |> List.filter_map (extract ~check) in
   let css = List.map fst extracted |> String.concat "\n" in
   (* var(--brand) is resolved to a literal HERE (build time) against the app's :root, so the runtime apply
      carries no tokens and email clients get a real value *)
@@ -287,6 +295,12 @@ let%test "scope_css: @media scopes the rules inside it and the rules after it su
 let%test "scope_css: @keyframes passes through untouched; comments never unbalance the parse" =
   scope_css "x" "/* a { brace */ @keyframes spin { from { rotate: 0 } to { rotate: 1turn } } .s { animation: spin 1s }"
   = "@keyframes spin { from { rotate: 0 } to { rotate: 1turn } }\n.s[data-fur=\"x\"] { animation: spin 1s }"
+
+let%test "in_place: a style keeps the line and the column it has in its file" =
+  let src = "let a = 1\n[%%style {scss|.a { b: c }\n.d {} |scss}]" in
+  match between src "scss" with
+  | Some (from, css) -> in_place src from css = "         \n               .a { b: c }\n.d {} "
+  | None -> false
 
 let%test "inline_rules: rules inside @media never reach the email inliner" =
   inline_rules "x" ".a { color: red } @media print { .b { color: blue } }" = [ ("x", "a", "color: red") ]

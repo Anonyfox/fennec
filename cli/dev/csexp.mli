@@ -1,0 +1,20 @@
+(** Canonical S-expressions, what dune's machine interfaces speak: an atom is [<length>:<bytes>], a list [(…)].
+
+    {[
+      Csexp.parse "(2:id1:7)" = List [ Atom "id"; Atom "7" ]
+      Csexp.to_string (List [ Atom "id"; Atom "7" ]) = "(2:id1:7)"
+    ]} *)
+
+type t = Atom of string | List of t list
+
+val to_string : t -> string
+
+(** The one value [s] begins with. Raises [Failure] on anything else, a cut-off value included. *)
+val parse : string -> t
+
+(** [take s] is the value [s] begins with and what follows it, or [None] when the rest of it has yet to come: for reading
+    from a socket. Raises [Failure] on what is no canonical S-expression. *)
+val take : string -> (t * string) option
+
+(** The value of a field of a record, [((name value) …)]. *)
+val field : string -> t -> t option

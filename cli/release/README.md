@@ -14,7 +14,7 @@ fennec release --docker   # also write a runtime ./Dockerfile
 
 ## What it guards
 
-A plain release build lets two things fail without a word:
+A plain release build lets three things go wrong without a word:
 
 1. **A non-lean binary.** A production server must link none of the heavy e2e/CDP test machinery
    (`Hunt__Cdp`/`Chrome`/`Http_client`, `Yojson`). `Lean` scans the built binary's bytes for
@@ -25,6 +25,9 @@ A plain release build lets two things fail without a word:
    (`fennec build --embed`); if the rule didn't run it silently falls back to the dev stub
    (`lookup _ = None`) and the binary 404s every asset. `Verify` reads the generated module and refuses
    the stub. An API/SSR-only server (no web root at all) is fine — there is simply nothing to embed.
+3. **The app's sources in the browser.** A source map inside of a bundle has the text of every source file, the
+   server's parts too, and whoever opens the page can read it. The release profile makes none; `Verify` refuses a
+   web root where flags of the app's own have put one in.
 
 And it surfaces the runtime **deploy contract**: the deploy-specific environment the binary needs (a
 `MONGO_URL`, the port). There is **no mode flag** — the binary is production by default. Fennec keys
@@ -46,7 +49,7 @@ Target.resolve  →  Build.run  →  gate (Lean + Verify)  →  Stage.run  →  
 | `Build` | the one-shot `dune build --profile release <target>` (dune's output streams through; in its own root `_build/release.noindex`). |
 | `Static_link` | vendor `libgmp.a` + a dune workspace adding `-ccopt -L<dir>` to the release link, so the binary needs no GMP shared library. |
 | `Portable` | the gate's deployability check: the binary's non-system dylibs/.so (otool -L / ldd), warned about. |
-| `Verify` | classify the build's `assets.ml`: `Embedded n` / `Stub` / `No_webroot`. |
+| `Verify` | classify the build's `assets.ml`: `Embedded n` / `Stub` / `No_webroot`; find the scripts that carry a source map. |
 | `Stage` | copy the artifact out of `_build/`, chmod, and `strip` it into `./dist`. |
 | `Contract` | the staged-artifact report, the run line, the env table, and the optional Dockerfile. |
 | `Release` | the orchestrator the CLI subcommand calls (`Release.run : opts -> int`). |

@@ -63,11 +63,12 @@ let () =
   check "warm rebuild is deterministic" (a = b);
   Fennec_buildkit.Esbuild.dispose ctx;
 
-  (* build error surfaces as Failure *)
-  let bad = write "fk_bad.js" "import { x } from './does_not_exist.js';\n" in
-  check "build error raises Failure"
-    (try ignore (Fennec_buildkit.Esbuild.build ~entry:bad ()); false
-     with Failure _ -> true);
+  (* a mistake: the file, the line, what *)
+  let wrong f = match f () with (_ : string) -> "nothing is wrong" | exception Failure why -> why in
+  let bad = write "fk_bad.js" "// two\nimport { x } from './does_not_exist.js';\n" in
+  let why = wrong (Fennec_buildkit.Esbuild.build ~entry:bad) in
+  check "a script's mistake has its place"
+    (contains why "fk_bad.js\", line 2, characters 18-39:\nError: Could not resolve");
 
   print_endline "css:";
   let css = Fennec_buildkit.Css.transform ~minify:true ".a { color: #ffffff; }" in
@@ -78,6 +79,11 @@ let () =
       "$c: red;\n.btn { color: $c; &:hover { color: darken($c, 10%); } }"
   in
   check "compiles scss nesting + vars" (contains scss ".btn" && contains scss ":hover");
+  let mistaken name text = let sheet = write name text in (sheet, wrong (fun () -> Fennec_buildkit.Css.(if Filename.check_suffix name "scss" then scss_path sheet else bundle_path sheet))) in
+  let placed (sheet, why) ~at what = contains why (Printf.sprintf "File \"%s\", line %s:\nError: %s" sheet at what) in
+  check "a sheet's mistake has its place" (placed (mistaken "fk_bad.css" ".a { color: red }\n.b { color red }\n") ~at:"2, characters 10-11" "Unexpected token Ident(\"red\")");
+  check "an import of nothing too" (placed (mistaken "fk_lone.css" "@layer a;\n@import \"./nowhere.css\";\n") ~at:"2, characters 0-1" "No such file");
+  check "and one in scss" (placed (mistaken "fk_bad.scss" "$c: red;\n.a { color: $d }\n") ~at:"2, characters 12-13" "Undefined variable");
 
   print_endline "image:";
   let bmp = tiny_bmp () in

@@ -10,6 +10,7 @@
   test_tty
   test_pool
   test_reaper
+  test_lifeline
   test_dev_db)
  (modules
   test_dune_watch
@@ -18,8 +19,17 @@
   test_tty
   test_pool
   test_reaper
+  test_lifeline
   test_dev_db)
- (libraries fennec_dev fennec_tty fennec-paw fennec_testcmd unix))
+ (libraries fennec_dev fennec_fastlane fennec_tty fennec-paw fennec_testcmd unix))
+
+; What only the whole program shows: a command in the wrong place, or typed by hand.
+(test
+ (name test_typed)
+ (modules test_typed)
+ (libraries fennec_dev fennec_fastlane unix)
+ (action
+  (run %{test} %{exe:../fennec.exe})))
 
 ; The PRIMARY proof for the warm test worker: a direct socket drive (no dev server). It spawns the
 ; worker and runs the example's COMPONENT inline-test chain + the wwfix reload fixtures, asserting the

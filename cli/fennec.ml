@@ -36,11 +36,7 @@ let rec mkdir_p dir =
     (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ())
   end
 
-let rec project_root dir =
-  if Sys.file_exists (Filename.concat dir "dune-project") then dir
-  else
-    let parent = Filename.dirname dir in
-    if parent = dir then Sys.getcwd () else project_root parent
+let project_root dir = Option.value (Fennec_dev.Build_dir.workspace_root dir) ~default:dir
 
 let human_size n =
   if n < 1024 then Printf.sprintf "%d B" n
@@ -178,7 +174,7 @@ let run inputs outdir minify format global_name external_ sourcemap banner banne
        flush stdout;
        0
      with Failure msg ->
-       Printf.eprintf "fennec build: %s\n" msg;
+       prerr_endline (if Fennec_dev.Mistake.has_place msg then Fennec_dev.Mistake.explain msg else "fennec build: " ^ msg);
        1)
 
 (* ---- cmdliner wiring ---- *)
@@ -555,7 +551,7 @@ let dev_cmd =
   in
   let port_arg =
     let doc =
-      "Base port for the dev server (default 8020). The host-routed gateway listens here and each \
+      "Base port for the dev server (default 4000). The host-routed gateway listens here and each \
        non-default endpoint gets the next port up. A distinct $(b,--port) runs a fully isolated \
        instance — useful for parallel worktrees/agents — since it shifts the whole port block."
     in
@@ -598,8 +594,8 @@ let dev_cmd =
   let debug_arg =
     let doc =
       "Build the dev loop with debug info ($(b,-g), the standard $(b,dev) profile) so exceptions carry \
-       line-numbered backtraces. Off by default: the fast loop omits $(b,-g), which is the bulk of the \
-       per-edit relink time."
+       line-numbered backtraces, and the browser gets source maps, which have the text of all your \
+       sources. Off by default: the fast loop omits $(b,-g), which is the bulk of the per-edit relink time."
     in
     Arg.(value & flag & info [ "debug" ] ~doc)
   in
@@ -607,7 +603,8 @@ let dev_cmd =
     let doc =
       "Also open an interactive REPL pinned to the bottom of the dev feed (like $(b,iex -S mix \
        phx.server)): the dev loop streams above, you evaluate against the live app below. Builds and \
-       runs the project's $(b,console) target (a sibling process sharing the backend on disk)."
+       runs the project's $(b,console) target (a sibling process sharing the backend on disk). Ctrl-D \
+       leaves the REPL, Ctrl-C on its empty line ends $(b,fennec dev)."
     in
     Arg.(value & flag & info [ "console" ] ~doc)
   in
@@ -617,7 +614,7 @@ let dev_cmd =
     Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug);
     (* --console: build the project's sibling `console.bc` (derived from the server exe path) and hand
        its path to the supervisor, which spawns it and weaves a REPL prompt into the dev UI. *)
-    let console_bc_for ~root ~exe =
+    let console_bc_for ~ui ~root ~exe =
       if not console then None
       else
         let rel =
@@ -629,8 +626,14 @@ let dev_cmd =
           let src = String.concat "/" (List.filteri (fun i _ -> i < List.length rest - 1) rest) in
           let target = Filename.concat src "console.bc" in
           let console_bc = Filename.concat (Filename.dirname exe) "console.bc" in
-          if Sys.command (Printf.sprintf "cd %s && dune build %s" (Filename.quote root) (Filename.quote target)) = 0 then Some console_bc
-          else (Printf.eprintf "fennec dev --console: could not build %s — the app needs a `console` target (see `fennec console`)\n%!" target; None)
+          Fennec_dev.Ui.meanwhile ui "building the console";
+          let built = Fennec_dev.Command.run [ "dune"; "build"; "--root"; root; target ] in
+          if Fennec_dev.Command.succeeded built then Some console_bc
+          else begin
+            Fennec_dev.Ui.notice ui Warn (Printf.sprintf "--console: could not build %s — the app needs a `console` target (see `fennec console`)" target);
+            List.iter (Fennec_dev.Ui.app ui) (String.split_on_char '\n' (String.trim built.err));
+            None
+          end
         | _ -> None
     in
     (* what dune watches: an explicit --target if given, else the app's own [dev] alias — the
@@ -662,13 +665,23 @@ let dev_cmd =
          We deliberately do NOT scan the process table by name (e.g. `pgrep -f 'fennec dev'`):
          a command-line substring match would SIGKILL unrelated processes like
          `vim fennec dev notes.txt`, and the pidfile already covers the legitimate case. *)
-      ignore (Sys.command "dune shutdown >/dev/null 2>&1");
+      let ui = Fennec_dev.Ui.create () in
+      Fennec_dev.Ui.start ui;
+      Fennec_dev.Ending.on_signals ();
+      Fennec_dev.Ending.add (fun () -> Fennec_dev.Ui.stopped ui);
+      Fennec_dev.Ending.add Fennec_dev.Command.stop_all;
+      Fennec_dev.Ui.meanwhile ui "reading the project";
+      ignore (Fennec_dev.Command.run [ "dune"; "shutdown" ]);
       Fennec_dev.Pidfile.reap_stale ~cwd:(Sys.getcwd ());
       (* opt-in nuclear heal: a full `dune clean` (after the daemon is stopped) for the rare case
          where _build is corrupt in a way a normal restart can't fix. The next build is from
          scratch — fast for an opam-installed fennec (only your app rebuilds), slow with vendored
          deps. Announced because it can pause a while. *)
-      if clean then (Printf.printf "fennec dev: dune clean (full rebuild)…\n%!"; ignore (Sys.command "dune clean >/dev/null 2>&1"));
+      if clean then begin
+        Fennec_dev.Ui.notice ui Info "dune clean: a full rebuild";
+        let cleaned = Fennec_dev.Command.run [ "dune"; "clean" ] in
+        if not (Fennec_dev.Command.succeeded cleaned) then Fennec_dev.Ui.notice ui Warn ("dune could not clean — " ^ String.trim cleaned.err)
+      end;
       ignore mongo;
       let agent = agent || attach in
       (* Auto-install the persistent, project-agnostic fastlane hook for EVERY known harness whenever
@@ -681,7 +694,7 @@ let dev_cmd =
           (* the dev server is a separate process (no harness env to detect), so install into ALL
              harnesses PRESENT on this machine — never the absent ones, so we don't litter configs *)
           let results = Fennec_fastlane.Attach.install ~harnesses:(Fennec_fastlane.Registry.installed ()) () in
-          Printf.printf "%s\n%!" (Fennec_fastlane.Attach.report results))
+          List.iter (Fennec_dev.Ui.app ui) (String.split_on_char '\n' (Fennec_fastlane.Attach.report results)))
       in
       match exe with
       | Some exe_path ->
@@ -696,13 +709,13 @@ let dev_cmd =
            server's precise build targets. With no --target we watch [@@default] — broader than the
            discovered path's scoped [server.bc + webroot], so each edit rebuilds more than strictly
            needed, but it's CORRECT: @@default includes the web root, so client livereload still
-           works. Pass --target to scope it. (Supervisor.run blocks until killed; 0 is for the type.) *)
-        let console_bc = console_bc_for ~root ~exe:exe_path in
-        Fennec_dev.Supervisor.run ?port ?agent_dir ?console_bc ~targets:(match target with Some t -> [ t ] | None -> [ "@@default" ]) ~exe:exe_path ~assets;
-        0
+           works. Pass --target to scope it. *)
+        let console_bc = console_bc_for ~ui ~root ~exe:exe_path in
+        Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console_bc ~targets:(match target with Some t -> [ t ] | None -> [ "@@default" ]) ~exe:exe_path ~assets ()
       | None -> (
         match Discover.find () with
         | Error msg ->
+          Fennec_dev.Ui.working ui None;
           Printf.eprintf "fennec dev: %s\n" msg;
           1
         | Ok d ->
@@ -712,9 +725,8 @@ let dev_cmd =
             match agent_dir with Some d -> Some d | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root:d.Discover.root) else None
           in
           install_hooks ();
-          let console_bc = console_bc_for ~root:d.Discover.root ~exe:d.Discover.exe in
-          Fennec_dev.Supervisor.run ?port ?agent_dir ?console_bc ~targets:(dev_targets d) ~exe:d.Discover.exe ~assets;
-          0)
+          let console_bc = console_bc_for ~ui ~root:d.Discover.root ~exe:d.Discover.exe in
+          Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console_bc ~targets:(dev_targets d) ~exe:d.Discover.exe ~assets ())
     end
   in
   let doc = "Run the dev server with livereload" in
@@ -801,7 +813,8 @@ let agent_cmd =
       Arg.(value & flag & info [ "quiet" ] ~doc:"Snapshot silently — for the pre-tool hook; do not print the id.")
     in
     let go dir quiet =
-      let input = try In_channel.input_all stdin with _ -> "" in
+      (* a harness tells its hook which edit it is about, and closes its end; a terminal never does *)
+      let input = if quiet then try In_channel.input_all stdin with _ -> "" else "" in
       (* SAME resolution as the hook, so the pre-edit mark and the post-edit hook share one journal *)
       let id = Fennec_fastlane.Journal.mark ~dir:(Fennec_fastlane.Journal.resolve_dir ?override:dir ~input ()) ~input in
       (* --quiet is the pre-tool hook path: emit a valid no-op JSON object ({}) that every harness's
@@ -1059,14 +1072,7 @@ let discover_cmd =
    serves an eval socket; this process is the terminal driver that connects to it. If a console is
    already running for this project, we attach to that one instead of spawning a second. *)
 let console_cmd =
-  let socket_answers sock =
-    match try Some (Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0) with _ -> None with
-    | None -> false
-    | Some fd ->
-      let ok = try Unix.connect fd (Unix.ADDR_UNIX sock); true with _ -> false in
-      (try Unix.close fd with _ -> ());
-      ok
-  in
+  let module App = Fennec_dev.Console_app in
   let eval_arg =
     let doc =
       "Evaluate $(docv) (one OCaml toplevel phrase) against the app and exit — no REPL: print what it \
@@ -1102,9 +1108,9 @@ let console_cmd =
   let kept sock = Printf.printf "%s=%s\nfennec console: ready\n%!" Paw.Dev_proto.env_console_sock sock in
   let go eval keep port =
     match Sys.getenv_opt Paw.Dev_proto.env_console_sock with
-    | Some sock when eval <> None && socket_answers sock -> session eval sock
+    | Some sock when eval <> None && App.answers sock -> session eval sock
     | _ ->
-    match Fennec_dev.Discover.find () with
+    match Fennec_dev.Ui.during "reading the project" Fennec_dev.Discover.find with
     | Error e -> Printf.eprintf "fennec console: %s\n%!" e; 1
     | Ok d ->
       (* the dev server's data and secret (both keyed off the directory `fennec dev` runs in), so the
@@ -1112,13 +1118,16 @@ let console_cmd =
          MONGO_URL (a test's sandbox) wins *)
       Fennec_dev.Dev_db.ensure_console ~root:(Sys.getcwd ()) ~base_port:port;
       let sock = Fennec_console.Paths.socket ~root:d.Fennec_dev.Discover.root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
-      if socket_answers sock then (if keep then (kept sock; 0) else session eval sock) (* attach to the running one on this data *)
+      if App.answers sock then (if keep then (kept sock; 0) else session eval sock) (* attach to the running one on this data *)
       else begin
         let console_target = Filename.concat d.Fennec_dev.Discover.src_dir "console.bc" in
         let console_bc = Filename.concat (Filename.dirname d.Fennec_dev.Discover.exe) "console.bc" in
-        if eval = None then Printf.printf "fennec console: building…\n%!";
         (* build from the workspace root so the root-relative target resolves regardless of the cwd *)
-        if Sys.command (Printf.sprintf "cd %s && dune build %s" (Filename.quote d.Fennec_dev.Discover.root) (Filename.quote console_target)) <> 0 then begin
+        let built =
+          Fennec_dev.(Ui.during "building the console" (fun () -> Command.run [ "dune"; "build"; "--root"; d.Discover.root; console_target ]))
+        in
+        if not (Fennec_dev.Command.succeeded built) then begin
+          prerr_string (line built.err);
           Printf.eprintf
             "fennec console: could not build %s — the app needs a `console` target (a scaffold has one):\n\
             \  (rule (target console.ml) (action (with-stdout-to console.ml (echo \"let () = Fennec.console_run ()\\n\"))))\n\
@@ -1130,27 +1139,10 @@ let console_cmd =
         else begin
           Fennec_dev.Stublibs.ensure (); (* CAML_LD_LIBRARY_PATH so the bytecode console finds its C stubs *)
           Fennec_dev.Dev_secret.ensure ~root:(Sys.getcwd ()) ();
-          Unix.putenv Paw.Dev_proto.env_console_sock sock;
-          Unix.putenv Paw.Dev_proto.env_dev_parent (string_of_int (Unix.getpid ())); (* it self-exits if we die *)
-          Unix.putenv Paw.Dev_proto.env_mode "development";
-          (try Sys.remove sock with _ -> ());
-          let log = Filename.concat (Filename.get_temp_dir_name ()) "fennec-console.log" in
-          let logfd = Unix.openfile log [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
-          let devnull = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
-          let pid = Unix.create_process console_bc [| console_bc |] devnull logfd logfd in
-          Unix.close logfd; Unix.close devnull;
-          let rec wait n = if socket_answers sock then true else if n <= 0 then false else (Unix.sleepf 0.01; wait (n - 1)) in
-          if not (wait 1000) then begin
-            Printf.eprintf "fennec console: the console did not start — see %s\n%!" log;
-            (try Unix.kill pid Sys.sigterm with _ -> ());
-            1
-          end
-          else
-            Fun.protect
-              ~finally:(fun () ->
-                (try Unix.kill pid Sys.sigterm with _ -> ());
-                (try Sys.remove sock with _ -> ()))
-              (fun () -> if keep then (kept sock; ignore (Unix.waitpid [] pid); 1) else session eval sock)
+          Fennec_dev.Ending.on_signals ();
+          match Fennec_dev.Ui.during "starting the app" (fun () -> App.start ~program:console_bc ~socket:sock) with
+          | Error said -> Printf.eprintf "fennec console: the app did not start\n%s%!" (line said); 1
+          | Ok app -> Fun.protect ~finally:(fun () -> App.stop app) (fun () -> if keep then (kept sock; App.wait app; 1) else session eval sock)
         end
       end
   in
@@ -1257,7 +1249,16 @@ let style_extract_cmd =
                       ~doc:"The app :root token sheet; $(b,var(--brand)) is resolved against it at build time.") in
   let dirs = Arg.(value & pos_right 0 string [] & info [] ~docv:"DIR"
                     ~doc:"Component source directories to scan for $(b,[%%style]).") in
-  let go out tokens_sheet dirs = Fennec_fur_tools.Style_extract_lib.run ~out ~tokens_sheet ~dirs; 0 in
+  let go out tokens_sheet dirs =
+    let wrong = ref 0 in
+    let check ~file sheet =
+      match Fennec_buildkit.Css.transform sheet with
+      | (_ : string) -> ()
+      | exception Failure what -> incr wrong; prerr_endline (Fennec_dev.Mistake.explain ~file what)
+    in
+    Fennec_fur_tools.Style_extract_lib.run ~check ~out ~tokens_sheet ~dirs;
+    min 1 !wrong
+  in
   let doc = "(internal) extract + scope component [%%style] into one module (run by dune)" in
   Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ out $ tokens $ dirs)
 
@@ -1276,6 +1277,7 @@ let test_cmd =
   let max_failures_arg = Arg.(value & opt (some int) None & info [ "max-failures"; "x" ] ~docv:"N" ~doc:"Stop after $(docv) suites fail.") in
   let no_fail_fast_arg = Arg.(value & flag & info [ "no-fail-fast" ] ~doc:"Run every suite even after a failure (default stops at the first).") in
   let jobs_arg = Arg.(value & opt (some int) None & info [ "jobs"; "j" ] ~docv:"N" ~doc:"Parallel suites (default: CPUs; $(b,-j1) forces serial).") in
+  let manual_arg = Arg.(value & flag & info [ "manual" ] ~doc:"System cut: also run the $(b,let%system_manual) scenarios.") in
   let headed_arg = Arg.(value & flag & info [ "headed" ] ~doc:"Browser cut: show the browser window.") in
   let screenshots_arg = Arg.(value & opt (some string) None & info [ "screenshots" ] ~docv:"DIR" ~doc:"Browser cut: write a PNG on failure into $(docv).") in
   let port_arg = Arg.(value & opt int R.default_options.base_port & info [ "port" ] ~docv:"BASE" ~doc:"Base port for per-suite instance blocks.") in
@@ -1284,9 +1286,9 @@ let test_cmd =
   let promote_arg = Arg.(value & flag & info [ "promote" ] ~doc:"Docs cut: move each doc that lives only in a $(b,.ml) up into the sibling $(b,.mli), where it renders. Idempotent; the $(b,.mli) wins on conflict.") in
   let discover_arg = Arg.(value & flag & info [ "discover" ] ~doc:"Docs cut: also check the embedded discover snapshot against golden task queries.") in
   let mongo_arg = Arg.(value & flag & info [ "mongo" ] ~doc:"Use real MongoDB for http/browser app tests: launch one isolated managed $(b,mongod) replica set per suite and pass its URL as $(b,MONGO_URL). Without this flag, spawned app instances use explicit $(b,MONGO_URL=:memory:) for fast deterministic tests. If mongod is unavailable, the requested suite fails clearly.") in
-  let go positionals grep max_failures no_fail_fast jobs headed screenshots base_port strict private_ promote discover mongo =
+  let go positionals grep max_failures no_fail_fast jobs manual headed screenshots base_port strict private_ promote discover mongo =
     let opts ?(paths = []) suite =
-      { R.suite; grep; max_failures; fail_fast = not no_fail_fast; jobs; headed;
+      { R.suite; grep; max_failures; fail_fast = not no_fail_fast; jobs; manual; headed;
         screenshots; base_port; mongo; strict; private_; promote; paths }
     in
     let discover_gate code =
@@ -1347,7 +1349,7 @@ let test_cmd =
     @ discovery_man
   in
   Cmd.v (Cmd.info "test" ~doc ~man)
-    Term.(const go $ pos_arg $ grep_arg $ max_failures_arg $ no_fail_fast_arg $ jobs_arg $ headed_arg $ screenshots_arg $ port_arg $ strict_arg $ private_arg $ promote_arg $ discover_arg $ mongo_arg)
+    Term.(const go $ pos_arg $ grep_arg $ max_failures_arg $ no_fail_fast_arg $ jobs_arg $ manual_arg $ headed_arg $ screenshots_arg $ port_arg $ strict_arg $ private_arg $ promote_arg $ discover_arg $ mongo_arg)
 
 (* Generate (to stdout) a module running the executable {@ocaml[ ]} doc examples from the .mli
    interfaces in a directory. Not run by hand — wired by a one-time dune (rule), the route-gen
@@ -1375,14 +1377,18 @@ let clean_cmd =
   let force =
     Arg.(value & flag & info [ "force"; "f" ] ~doc:"Skip the confirmation prompt (required for --db in CI / non-interactive shells).")
   in
-  let go db force = Fennec_dev.Lifecycle.clean ~root:(project_root (Sys.getcwd ())) ~db ~force (); 0 in
+  let go db force =
+    match Fennec_dev.Build_dir.here () with
+    | Error why -> Printf.eprintf "fennec clean: %s\n%!" why; 1
+    | Ok root -> Fennec_dev.Lifecycle.clean ~root ~db ~force ()
+  in
   let doc = "Remove build artifacts; with --db, also reset the dev database" in
   let man =
     [ `S Manpage.s_description;
       `P
-        "Remove the build outputs PLUS the dev loop's isolated $(b,_build/fastdev.noindex) and $(b,fennec release)'s $(b,_build/release.noindex) (which a bare \
-         $(b,dune clean) misses). The dev database is left alone — it lives outside $(b,_build) on \
-         purpose, so a clean never costs you your dev data.";
+        "Remove all that was built, for $(b,fennec dev), $(b,fennec test) and $(b,fennec release) alike. The dev \
+         database is left alone — it lives outside $(b,_build) on purpose, so a clean never costs you your dev data. \
+         Not while $(b,fennec dev) runs here, which builds into what would be removed.";
       `P
         "With $(b,--db) it ALSO resets the dev database: the embedded $(b,.fennec/db) by default, or — \
          if $(b,MONGO_URL) points at a real mongo — that one database, dropped via the driver. It NEVER \
@@ -1390,7 +1396,7 @@ let clean_cmd =
          $(b,fennec_test_*) names), so it can't trip over a test run. Destructive, so it prompts to \
          confirm (or needs $(b,--force) in CI / non-interactive shells).";
       `S Manpage.s_examples;
-      `Pre "  fennec clean                   # drop build artifacts (both profiles); keep dev data";
+      `Pre "  fennec clean                   # drop build artifacts; keep dev data";
       `Pre "  fennec clean --db              # also reset the dev database (prompts to confirm)";
       `Pre "  fennec clean --db --force      # ... without the prompt (CI)" ]
   in
@@ -1430,4 +1436,17 @@ let main_cmd =
   in
   Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd ]
 
-let () = exit (Cmd.eval' main_cmd)
+let () =
+  match Array.to_list Sys.argv with
+  (* not a command for the parser: the options that follow are the held program's *)
+  | _ :: command :: mark :: program when command = Fennec_dev.Lifeline.command -> exit (Fennec_dev.Lifeline.hold ~mark program)
+  | _ ->
+    (* what the machine refuses (a folder that cannot be written, a full disk) is no mistake of fennec's, and is told as what
+       it is; one who asks for backtraces gets the exception *)
+    let refused what why = Printf.eprintf "fennec: %s%s\n%!" what why; 1 in
+    exit
+      (match Cmd.eval' ~catch:false main_cmd with
+       | code -> code
+       | exception Sys_error why when not (Printexc.backtrace_status ()) -> refused "" why
+       | exception Unix.Unix_error (why, call, what) when not (Printexc.backtrace_status ()) ->
+         refused ((if what = "" then call else what) ^ ": ") (Unix.error_message why))

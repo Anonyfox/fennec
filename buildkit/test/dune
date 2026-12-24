@@ -1,4 +1,21 @@
 (test
  (name test_buildkit)
+ (modules test_buildkit)
  (modes native)
  (libraries fennec_buildkit))
+
+(test
+ (name test_link_flags)
+ (modules test_link_flags)
+ (libraries unix)
+ (deps ../native/emit_flags.sh)
+ (action
+  (run %{test} ../native/emit_flags.sh)))
+
+(test
+ (name test_shared_cargo)
+ (modules test_shared_cargo)
+ (libraries unix)
+ (deps ../native/build.sh)
+ (action
+  (run %{test} ../native/build.sh)))

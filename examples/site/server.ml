@@ -43,6 +43,8 @@ let download_path =
   close_out oc;
   p
 
+let () = at_exit (fun () -> Sys.remove download_path)
+
 (* a custom paw — trivial to write and unit-test: stamp every response *)
 let powered_by : Paw.t =
  fun c ->

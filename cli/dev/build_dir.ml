@@ -24,6 +24,16 @@
    `.metadata_never_index` marker inside one is ignored; verified). The name is inert everywhere else.
    `_build/default` stays dune's own, exactly what a bare `dune build` uses. *)
 
+let rec workspace_root dir =
+  let parent = Filename.dirname dir in
+  let above = if parent = dir then None else workspace_root parent in
+  let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
+  if above = None && marked then Some dir else above
+
+let here () =
+  Option.to_result (workspace_root (Sys.getcwd ()))
+    ~none:"not inside a project (no dune-project found here or above). Run it from your Fennec app, or start one: fennec new NAME"
+
 (* an isolated build root fennec owns *)
 let isolated ~root name = Filename.concat (Filename.concat root "_build") (name ^ ".noindex")
 
@@ -46,12 +56,23 @@ let profile () = match Sys.getenv_opt "FENNEC_DEV_PROFILE" with Some p when p <>
 
 let is_default_profile p = p = "dev" || p = "default"
 
+let%test "workspace_root: the outermost project, as for dune" =
+  let app = Filename.temp_dir "fennec-root" "" in
+  let inner = Filename.concat app "lib" in
+  Unix.mkdir inner 0o755;
+  let projects = List.map (fun dir -> Filename.concat dir "dune-project") [ app; inner ] in
+  List.iter (fun file -> Out_channel.with_open_bin file ignore) projects;
+  let found = workspace_root inner in
+  List.iter Sys.remove projects;
+  List.iter Unix.rmdir [ inner; app ];
+  found = Some app
+
 (* EVERY dune command the dev loop runs carries this flag. A build dir is bound to ONE profile: a dune
    invocation under another profile (even a read-only `dune describe` — it preprocesses to answer)
    re-runs every ppx in the workspace for that profile and flips the dir. `fennec dev` booted a
    describe without it between two with it: 24 s + 23 s of ppx churn before the watch started
    (measured on this monorepo; cosmolytic's 11–57 s boots). *)
-let profile_flag () = "--profile " ^ Filename.quote (profile ())
+let profile_flag () = [ "--profile"; profile () ]
 
 (* the profile `fennec dev` runs under: `fastdev` (dev minus -g, fast relinks + isolated build dir) by
    default, or `dev` with --debug (restores -g backtraces, shares `_build/default`). The dev command
@@ -70,6 +91,10 @@ let dune_build_dir ~root =
    exes, the worker .bc, and to prefix the worker's workspace-relative load chain. *)
 let context_dir ~root =
   match dune_build_dir ~root with Some d -> Filename.concat d "default" | None -> Filename.concat (Filename.concat root "_build") "default"
+
+let in_build_root ~root name = Filename.concat (Filename.dirname (context_dir ~root)) name
+let dune_record ~root = in_build_root ~root ".db"
+let watching ~root = in_build_root ~root ".fennec-watching"
 
 (* `fennec release` builds the native production artifact under `--profile release`, in its OWN build
    root `_build/release.noindex` (cargo's target/release). A build dir is bound to one profile: sharing
@@ -98,9 +123,8 @@ let describe_prefix ~root =
    paths back onto the dev loop's dir. *)
 let describe_dir ~root = isolated ~root "describe"
 
-let describe_command ~root args =
-  Printf.sprintf "DUNE_BUILD_DIR=%s dune describe %s %s 2>/dev/null" (Filename.quote (describe_dir ~root)) args
-    (profile_flag ())
+let describe_env ~root = [ ("DUNE_BUILD_DIR", describe_dir ~root) ]
+let describe args = [ "dune"; "describe" ] @ args @ profile_flag ()
 
 let replace_all ~sub ~by s =
   let ls = String.length sub and n = String.length s in
@@ -193,9 +217,8 @@ let%test "retarget: a path outside _build/default is unchanged" =
 let%test "retarget: default profile is a no-op (shares _build/default)" =
   with_profile "dev" (fun () -> retarget ~root:"/ws" "/ws/_build/default/x.bc" = "/ws/_build/default/x.bc")
 
-let%test "profile_flag names the ACTIVE profile (the dir's one profile), quoted" =
-  with_profile "fastdev" (fun () -> profile_flag ()) = "--profile 'fastdev'"
-  && with_profile "" (fun () -> profile_flag ()) = "--profile 'dev'"
+let%test "profile_flag names the ACTIVE profile (the dir's one profile)" =
+  with_profile "fastdev" profile_flag = [ "--profile"; "fastdev" ] && with_profile "" profile_flag = [ "--profile"; "dev" ]
 
 let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered" =
   let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-bd-%d" (Unix.getpid ())) in

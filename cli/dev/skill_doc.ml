@@ -246,7 +246,7 @@ let%test "human render is the raw guide when colour is off (pipes/agents/tests)"
   render_human () = render ()
 
 let%test "pretty render tints headers + strips markdown noise, keeps the content" =
-  let t = { Tty.color = true; hyperlinks = false; interactive = true; width = 80 } in
+  let t = { Tty.plain with color = true; interactive = true } in
   let p = pretty t (render ()) in
   Hunt_unit.contains p "\027[" (* emitted ANSI *)
   && Hunt_unit.contains p "Fennec"

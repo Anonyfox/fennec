@@ -37,9 +37,15 @@ val output_fd : t -> Unix.file_descr option
     to [on_line]. A partial trailing line is carried to the next call. *)
 val drain : t -> on_line:(parsed -> unit) -> unit
 
+(** The last of the application's own lines, oldest first: what a server said before it ended. *)
+val said : t -> string list
+
 (** WNOHANG check: [Some status] (and the pid is reaped) if the server exited on its own; [None] if
     it is still alive. *)
 val reap : t -> Unix.process_status option
+
+(** How it ended, in words: ["exited with code 2"], ["was killed by SIGSEGV"]. *)
+val ending : Unix.process_status -> string
 
 (** Close the read pipe — after a self-exit already reaped via {!reap}. *)
 val close : t -> unit

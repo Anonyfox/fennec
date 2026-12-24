@@ -138,7 +138,7 @@ let try_connect socket_path ~timeout =
   let deadline = Unix.gettimeofday () +. timeout in
   let rec go () =
     if not (Sys.file_exists socket_path) then
-      if Unix.gettimeofday () < deadline then (Unix.sleepf 0.02; go ()) else None
+      if Unix.gettimeofday () < deadline then (Command.sleep 0.02; go ()) else None
     else
       match
         let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
@@ -147,7 +147,7 @@ let try_connect socket_path ~timeout =
       with
       | Some fd -> Some fd
       | None -> None
-      | exception _ -> if Unix.gettimeofday () < deadline then (Unix.sleepf 0.02; go ()) else None
+      | exception _ -> if Unix.gettimeofday () < deadline then (Command.sleep 0.02; go ()) else None
   in
   go ()
 

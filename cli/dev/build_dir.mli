@@ -29,7 +29,7 @@ val dev_loop_build_command : root:string -> string list -> string
 (** [--profile <active profile>], for EVERY dune command the dev loop runs: a build dir is bound to one
     profile, and a command under another one (even [dune describe]) re-preprocesses the whole
     workspace and flips the dir — tens of seconds, twice. *)
-val profile_flag : unit -> string
+val profile_flag : unit -> string list
 
 (** [Some dir] to export as [DUNE_BUILD_DIR] for the active profile, or [None] to leave dune on its
     standard [_build] (the [dev]/[default] case, which then shares with [dune build]). *)
@@ -38,6 +38,20 @@ val dune_build_dir : root:string -> string option
 (** The absolute build CONTEXT directory (where artifacts land) for the active profile — e.g.
     [<root>/_build/default] or [<root>/_build/fastdev.noindex/default]. *)
 val context_dir : root:string -> string
+
+(** The workspace that [dir] is in, as dune finds it: the outermost folder above it with a [dune-project] or a
+    [dune-workspace]. Its [_build] is the one that is built into, also for a project inside of another. *)
+val workspace_root : string -> string option
+
+(** The workspace of the current directory, or what to say when there is none:
+    {[ match Build_dir.here () with Ok root -> build root | Error why -> prerr_endline ("fennec clean: " ^ why) ]} *)
+val here : unit -> (string, string) result
+
+(** Where dune keeps what it has built in the active build root, and the file that is there from the start of a
+    [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
+val dune_record : root:string -> string
+
+val watching : root:string -> string
 
 (** The profile [fennec release] builds under: ["release"] (native, optimized, inline tests stripped). *)
 val release_profile : string
@@ -59,11 +73,13 @@ val prepare_release : root:string -> unit
     {!dune_build_dir}: relative ["_build/default/"] on the default dir, absolute otherwise. *)
 val describe_prefix : root:string -> string
 
-(** [dune describe <args>] as a shell command run in the describe dir — a build dir of its own
-    ([_build/describe.noindex]), so it never waits on the lock the live [dune build --watch] holds. *)
-val describe_command : root:string -> string -> string
+(** [dune describe <args>] for {!Command}, and what it takes in the environment to run in a build dir of its own
+    ([_build/describe.noindex]), so that it never waits on the lock the live [dune build --watch] holds. *)
+val describe : string list -> string list
 
-(** Map the paths of a {!describe_command} output back onto the dev loop's build dir. *)
+val describe_env : root:string -> (string * string) list
+
+(** Map the paths of a {!describe} output back onto the dev loop's build dir. *)
 val rebase_describe : root:string -> string -> string
 
 (** Export [DUNE_BUILD_DIR] into this process's environment so every dune child (watch, worker build,

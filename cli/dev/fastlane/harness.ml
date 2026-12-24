@@ -422,7 +422,7 @@ let%test "an installed fennec is used as it is (no copy)" =
       let dest = Filename.concat d "state/fennec" in
       resolve_hook_exe ~exe:"/usr/local/bin/fennec" ~dest = "/usr/local/bin/fennec" && not (Sys.file_exists dest))
 
-let%test "a build artifact is copied to the stable path, executable and byte-identical" =
+let%test "a build artifact is copied to the stable path, executable and byte-identical [budget 250ms: copies a program on disk]" =
   with_tmp_dir_ (fun d ->
       let art_dir = Filename.concat d "_build/default/cli" in
       ignore (Sys.command ("mkdir -p " ^ Filename.quote art_dir));

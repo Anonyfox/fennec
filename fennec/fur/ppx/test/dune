@@ -8,8 +8,20 @@
 ;                         `fun () ->`): proves SSR-once / render-many over Fur.Reconcile — setup
 ;                         runs once, render re-runs reactively, per-instance isolation, on_mount
 ;                         disposes on unmount. The setup-vs-render boundary, proven by behaviour.
+;   test_method         — a file of web/methods/: what is a method, and what is told about one that is none.
+;   test_browser_copy   — what the browser gets of a file that has a part for the server (a method, a handler, a
+;                         Data.local, an app's shell). The proof on the finished bundles of an app:
+;                         examples/test/bundles.
+(tests
+ (names test_method test_browser_copy)
+ (modules compiled test_method test_browser_copy)
+ (libraries fennec_fur_ppx ppxlib str hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))
+
 (tests
  (names test_fur_jsx test_component_shape)
+ (modules test_fur_jsx test_component_shape)
  (libraries fennec.fur fennec.fur.html hunt.unit)
  (preprocess
   (pps fennec.fur.ppx))

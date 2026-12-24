@@ -11,20 +11,14 @@ let path_for ~root = Filename.concat root rel
 
 let record path pids =
   (* write-then-rename so a crash mid-write can't leave the next run a torn file (rename is
-     atomic on POSIX); dedup since the recorded tree overlaps across calls *)
+     atomic on POSIX); in the order given: the supervisor is first, and hears first that it has to end *)
   try
     let tmp = path ^ ".tmp" in
     let oc = open_out tmp in
-    output_string oc (render (List.sort_uniq compare pids));
+    output_string oc (render pids);
     close_out oc;
     Sys.rename tmp path
   with _ -> ()
-
-let rec find_root dir =
-  if Sys.file_exists (Filename.concat dir "dune-project") then Some dir
-  else
-    let parent = Filename.dirname dir in
-    if parent = dir then None else find_root parent
 
 let read_all path = try Some (In_channel.with_open_bin path In_channel.input_all) with _ -> None
 
@@ -67,16 +61,13 @@ let is_fennec_proc pid = match proc_comm pid with None -> false | Some name -> c
 let comm_is_fennec (comm : string) : bool = starts_with (Filename.basename comm) "fennec"
 let is_fennec_cli pid = match proc_comm pid with None -> false | Some name -> comm_is_fennec name
 
-(* dune holds the build-dir lock; it frees the moment the process exits, so we identify dune procs to
-   wait them out before the next `dune --watch` starts (else it queues behind a dying one). *)
-let comm_is_dune (comm : string) : bool = Filename.basename comm = "dune"
-let is_dune pid = match proc_comm pid with None -> false | Some name -> comm_is_dune name
-
-(* cheap liveness probe (no [ps]) for the bounded wait loops; ESRCH ⇒ gone *)
-let proc_alive pid = match Unix.kill pid 0 with () -> true | exception _ -> false
+let running ~root =
+  match read_all (path_for ~root) with
+  | None -> None
+  | Some body -> ( match parse body with first :: _ when is_fennec_cli first -> Some first | _ -> None)
 
 let reap_stale ~cwd =
-  match find_root cwd with
+  match Build_dir.workspace_root cwd with
   | None -> ()
   | Some root -> (
     let path = path_for ~root in
@@ -88,30 +79,16 @@ let reap_stale ~cwd =
       let supervisors = List.filter is_fennec_cli recorded in
       List.iter (fun p -> try Unix.kill p Sys.sigterm with _ -> ()) supervisors;
       (* 2. wait for that clean exit — the handler removes this pidfile once it is DONE (server stopped,
-         dune --watch fully shut down so the lock is free + the build dir consistent). Poll the FILE,
-         not process liveness: a reaped child can linger as a zombie until ITS parent reaps it, which we
-         are not, so a [kill 0] poll would over-wait. Bounded; a previous run that died without removing
-         the file (a crash / kill -9) just falls through to the backstop below. *)
-      if supervisors <> [] then begin
-        let i = ref 0 in
-        while !i < 20 && Sys.file_exists path do
-          Unix.sleepf 0.1;
-          incr i
-        done
-      end;
+         dune --watch fully shut down so the lock is free + the build dir consistent). After a kill -9 nobody
+         removes it: then until the process that holds its dune has ended, which it does once dune has saved
+         ({!Lifeline}). By name, not by [kill 0]: a zombie waits for its parent, which we are not. *)
+      let rec wait since =
+        if Sys.file_exists path && Unix.gettimeofday () -. since < Lifeline.patience +. 1. && List.exists is_fennec_cli supervisors
+        then (Command.sleep 0.05; wait since)
+      in
+      wait (Unix.gettimeofday ());
       (* 3. BACKSTOP: SIGKILL anything of OURS still alive — a hung supervisor, or orphans a previous
          `kill -9` left with no supervisor to reap them. The identity gate keeps a recycled pid (now an
          unrelated process) safe. *)
       List.iter (fun pid -> if is_fennec_proc pid then (try Unix.kill pid Sys.sigkill with _ -> ())) recorded;
-      (try Sys.remove path with _ -> ());
-      (* 4. wait out the dune procs so their build lock is actually free before the caller starts a new
-         watch (replaces the old fixed 0.3s, which was both too long for a clean handoff and too short
-         for a busy one). *)
-      let dunes = List.filter is_dune recorded in
-      if dunes <> [] then begin
-        let i = ref 0 in
-        while !i < 40 && List.exists proc_alive dunes do
-          Unix.sleepf 0.05;
-          incr i
-        done
-      end)
+      try Sys.remove path with _ -> ())

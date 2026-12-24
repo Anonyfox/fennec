@@ -402,9 +402,7 @@ let%test "malformed request line"    = is_bad_ (parse_ "GARBAGE\r\n\r\n")
 let report fmt = Printf.ksprintf (fun line -> prerr_string (line ^ "\n"); flush stderr) fmt
 
 let default_on_error : request_error -> CH.response = function
-  | Handler_exception (exn, _) ->
-    report "fennec: handler error: %s" (Printexc.to_string exn);
-    CH.text ~status:500 "Internal Server Error"
+  | Handler_exception _ -> CH.text ~status:500 "Internal Server Error"
   | Handler_timeout _ -> CH.text ~status:503 "Service Unavailable"
   | No_route _ -> CH.text ~status:404 "Not Found"
   | Method_not_allowed (_, allowed) -> { (CH.text ~status:405 "Method Not Allowed") with CH.headers = [ ("allow", allow_header allowed) ] }
@@ -422,7 +420,7 @@ let json_error ?(extra_headers = []) ~status msg =
   { CH.status; headers = ("content-type", "application/json; charset=utf-8") :: extra_headers; body = Printf.sprintf {|{"error":"%s","status":%d}|} (json_escape msg) status }
 
 let json_on_error : request_error -> CH.response = function
-  | Handler_exception (exn, _) -> report "fennec: handler error: %s" (Printexc.to_string exn); json_error ~status:500 "Internal Server Error"
+  | Handler_exception _ -> json_error ~status:500 "Internal Server Error"
   | Handler_timeout _ -> json_error ~status:503 "Service Unavailable"
   | No_route _ -> json_error ~status:404 "Not Found"
   | Method_not_allowed (_, allowed) -> json_error ~status:405 "Method Not Allowed" ~extra_headers:[ ("allow", allow_header allowed) ]
@@ -472,15 +470,24 @@ let%test_unit "a custom on_error 405 is backstopped with Allow" =
    IO. A thrown exception is caught. Both flow to the error funnel. (It bounds the handler's
    logic; a streamed body — send_chunked/SSE — is produced afterwards, so SSE isn't cut.) *)
 let run_handler ~clock ~timeout ~on_error (handler : Pipeline.t) (req : CH.request) : Conn.t =
-  let attempt () = try Ok (Pipeline.run_conn handler req) with exn -> Error (`Exn exn) in
+  let conn = Conn.make req in
+  let failed error what =
+    let answer = on_error what in
+    (* some exceptions the app answers as a refusal, a 404 or 403: these are no failures *)
+    let error = if answer.CH.status >= 500 then Some error else None in
+    (* the access log tells a failure; without one it is told here, so that none is silent *)
+    if Conn.access_sink conn = None then Option.iter (report "fennec: %s %s: %s" (CH.string_of_meth req.CH.meth) req.CH.path) error;
+    Conn.fail conn ?error answer
+  in
+  let attempt () = try Ok (handler conn) with exn -> let backtrace = Printexc.get_raw_backtrace () in Error (`Exn (exn, backtrace)) in
   (* arming an Eio timer + cancellation scope per request is expensive (it dominated the profile), and
      a per-request handler deadline only catches a handler stuck on a slow Eio op — so it is OPT-IN
      ([timeout] <= 0 ⇒ skip it; handlers bound their own slow upstream calls when needed). Slowloris
      is still defended at the read layer (see [loop]). *)
   match (if timeout <= 0. then attempt () else Eio.Time.with_timeout clock timeout attempt) with
   | Ok conn -> conn
-  | Error `Timeout -> Conn.set_error (Conn.respond (Conn.make req) (on_error (Handler_timeout req))) "handler timeout"
-  | Error (`Exn exn) -> Conn.set_error (Conn.respond (Conn.make req) (on_error (Handler_exception (exn, req)))) (Printexc.to_string exn)
+  | Error `Timeout -> failed "handler timeout" (Handler_timeout req)
+  | Error (`Exn (exn, backtrace)) -> failed (Access.failure exn backtrace) (Handler_exception (exn, req))
 
 (* ──── run_handler ──── *)
 
@@ -498,6 +505,19 @@ let%test "hung handler → 503 [budget 250ms: waits out its 50 ms deadline]" =
 let%test "throwing handler → 500" =
   Eio_main.run @@ fun env ->
   status_of_ (run_handler ~clock:(Eio.Stdenv.clock env) ~on_error:default_on_error ~timeout:1.0 (fun _ -> failwith "boom") req_) = 500
+
+let%test_unit "a failed request keeps what the paws around its handler set up, and nothing that it had prepared itself" =
+  Eio_main.run @@ fun env ->
+  let logger c = Conn.before_send (Conn.request_access_log c ignore) (fun r -> { r with CH.headers = ("x-paw", "1") :: r.CH.headers }) in
+  let handler c = ignore (Conn.set_header (logger c) "x-own" "1"); failwith "boom" in
+  let c = run_handler ~clock:(Eio.Stdenv.clock env) ~on_error:default_on_error ~timeout:1.0 handler req_ in
+  let sent = Headers.get (Conn.apply_before_send c (Option.get (Conn.resp c))).CH.headers in
+  Hunt_unit.check "it is logged, with its reason" (Conn.access_sink c <> None && Conn.error c = Some {|Failure("boom")|});
+  Hunt_unit.check "a paw's header is there, the handler's is not" (sent "x-paw" = Some "1" && sent "x-own" = None);
+  Hunt_unit.check "nobody caches it" (sent "cache-control" = Some "no-store");
+  let refuse = function Handler_exception _ -> CH.text ~status:404 "Not here" | e -> default_on_error e in
+  let c = run_handler ~clock:(Eio.Stdenv.clock env) ~on_error:refuse ~timeout:1.0 handler req_ in
+  Hunt_unit.check "a refusal is an answer, not a failure" (status_of_ c = 404 && Conn.error c = None)
 
 let%test_unit "sub-fibers cancelled at deadline [budget 250ms: waits out its deadline]" =
   Eio_main.run @@ fun env ->

@@ -1,9 +1,8 @@
 (** Cross-run orphan reaping.
 
-    The supervised server and warm test worker self-exit when orphaned, but the external
-    [dune build --watch] can't — so a force-killed `fennec dev` would leave a stale dune holding the
-    build lock that breaks the NEXT run. Each run records its child pids in [_build/.fennec_dev.pids];
-    the next run reaps whatever the previous one left, making startup self-healing.
+    What a force-killed `fennec dev` leaves ends by itself (the server, the workers, dune through
+    {!Lifeline}), in its own time. Each run records its child pids in [_build/.fennec_dev.pids]; the next
+    run ends and waits for whatever the previous one left, so that no two fight for the build lock or a port.
 
     Reaping is GRACEFUL-first: it SIGTERMs the previous supervisor so its own handler stops the server,
     dune --watch (releasing the build lock and leaving a CONSISTENT build dir) and the rest in order,
@@ -29,9 +28,12 @@ val render : int list -> string
 (** The pidfile path for the dune project rooted at [root]. *)
 val path_for : root:string -> string
 
-(** Write [pids] to [path] (best-effort). *)
+(** Write [pids] to [path], the supervisor's first (best-effort). *)
 val record : string -> int list -> unit
 
-(** Walk up from [cwd] to the dune project root, SIGKILL any pids its pidfile records, and
-    remove the file. A no-op outside a dune project. Best-effort; never raises. *)
+(** The process of the [fennec dev] that runs in the workspace [root], if one does. *)
+val running : root:string -> int option
+
+(** End what the pidfile of the workspace around [cwd] records, and remove the file. A no-op outside of one. Best-effort;
+    never raises. *)
 val reap_stale : cwd:string -> unit

@@ -1,0 +1,144 @@
+(* See command.mli. *)
+
+type ended = { status : Unix.process_status; out : string; err : string }
+
+let succeeded e = e.status = Unix.WEXITED 0
+
+(* our end of a pipe, and what came through it; the end is closed once the program has closed its own *)
+type pipe = { fd : Unix.file_descr; said : Buffer.t; mutable is_open : bool }
+type running = { pid : int; out : pipe; err : pipe }
+type t = { env : string array; mutable now : running option; mutable next : string list list; mutable past : ended list }
+
+let jobs : t list ref = ref []
+let idle = ref ignore
+let while_waiting f = idle := f
+
+let environment added =
+  let replaced entry = List.exists (fun (name, _) -> String.starts_with ~prefix:(name ^ "=") entry) added in
+  let own = List.filter (fun entry -> not (replaced entry)) (Array.to_list (Unix.environment ())) in
+  Array.of_list (List.map (fun (name, value) -> name ^ "=" ^ value) added @ own)
+
+let spawn env argv =
+  let out, their_out = Unix.pipe ~cloexec:true () and err, their_err = Unix.pipe ~cloexec:true () in
+  let nothing = Unix.openfile "/dev/null" [ O_RDONLY; O_CLOEXEC ] 0 in
+  Fun.protect
+    ~finally:(fun () -> List.iter Unix.close [ nothing; their_out; their_err ])
+    (fun () ->
+      match Unix.create_process_env (List.hd argv) (Array.of_list argv) env nothing their_out their_err with
+      | pid -> { pid; out = { fd = out; said = Buffer.create 4096; is_open = true }; err = { fd = err; said = Buffer.create 256; is_open = true } }
+      | exception e -> Unix.close out; Unix.close err; raise e)
+
+let rec next t =
+  match t.next with
+  | [] -> t.now <- None; jobs := List.filter (fun job -> job != t) !jobs
+  | argv :: rest -> (
+    t.next <- rest;
+    match spawn t.env argv with
+    | running -> t.now <- Some running
+    | exception Unix.Unix_error (why, _, _) ->
+      t.past <- { status = WEXITED 127; out = ""; err = List.hd argv ^ ": " ^ Unix.error_message why } :: t.past;
+      next t)
+
+let close pipe = if pipe.is_open then (pipe.is_open <- false; Unix.close pipe.fd)
+
+let read pipe =
+  let chunk = Bytes.create 65536 in
+  match Unix.read pipe.fd chunk 0 (Bytes.length chunk) with
+  | 0 -> close pipe
+  | n -> Buffer.add_subbytes pipe.said chunk 0 n
+  | exception Unix.Unix_error (EINTR, _, _) -> ()
+
+(* what has come through by now *)
+let rec drain pipe =
+  if pipe.is_open then
+    match Unix.select [ pipe.fd ] [] [] 0. with
+    | [], _, _ -> ()
+    | _ -> read pipe; drain pipe
+    | exception Unix.Unix_error (EINTR, _, _) -> drain pipe
+
+let ended t r status =
+  List.iter (fun pipe -> drain pipe; close pipe) [ r.out; r.err ];
+  t.past <- { status; out = Buffer.contents r.out.said; err = Buffer.contents r.err.said } :: t.past;
+  next t
+
+let pipes r = List.filter (fun pipe -> pipe.is_open) [ r.out; r.err ]
+
+(* one turn for all that runs: draw, wait for a word or [seconds], hear it, go on with the next program *)
+let turn seconds =
+  !idle ();
+  let running = List.filter_map (fun t -> Option.map (fun r -> (t, r)) t.now) !jobs in
+  let ends = List.concat_map (fun (_, r) -> pipes r) running in
+  let ready = match Unix.select (List.map (fun p -> p.fd) ends) [] [] seconds with fds, _, _ -> fds | exception Unix.Unix_error (EINTR, _, _) -> [] in
+  List.iter (fun pipe -> if List.mem pipe.fd ready then read pipe) ends;
+  List.iter
+    (fun (t, r) ->
+      (* a program that has closed both is ending; one that ended may have left a child behind which holds them open *)
+      let flags = if pipes r = [] then [] else [ Unix.WNOHANG ] in
+      if pipes r = [] || ready = [] then
+        match Unix.waitpid flags r.pid with
+        | 0, _ | (exception Unix.Unix_error (EINTR, _, _)) -> ()
+        | _, status -> ended t r status)
+    running
+
+let start ?(env = []) programs =
+  let t = { env = environment env; now = None; next = programs; past = [] } in
+  jobs := t :: !jobs;
+  next t;
+  t
+
+let rec wait t = if t.now = None then List.rev t.past else (turn 0.1; wait t)
+let run ?env argv = List.hd (wait (start ?env [ argv ]))
+
+let sleep seconds =
+  let until = Unix.gettimeofday () +. seconds in
+  let rec go () =
+    let left = until -. Unix.gettimeofday () in
+    if left > 0. then (turn (Float.min left 0.1); go ())
+  in
+  go ()
+
+let stop_all () =
+  idle := ignore;
+  let running = List.filter_map (fun t -> t.next <- []; Option.map (fun r -> r.pid) t.now) !jobs in
+  let tell signal pid = try Unix.kill pid signal with Unix.Unix_error _ -> () in
+  List.iter (tell Sys.sigterm) running;
+  let until = Unix.gettimeofday () +. 2. in
+  while !jobs <> [] && Unix.gettimeofday () < until do turn 0.02 done;
+  List.iter (fun t -> Option.iter (fun r -> tell Sys.sigkill r.pid) t.now) !jobs;
+  List.iter (fun t -> ignore (wait t)) !jobs
+
+(* ──── tests ──── *)
+
+let shell line = [ "/bin/sh"; "-c"; line ]
+
+let%test "what it wrote and how it ended" =
+  run (shell "echo out; echo err >&2; exit 3") = { status = WEXITED 3; out = "out\n"; err = "err\n" }
+
+let%test "more than a pipe holds" = String.length (run (shell "head -c 300000 /dev/zero")).out = 300_000
+
+let%test "a program that is not there" = (run [ "no-such-program" ]).status = WEXITED 127
+
+let%test "the environment is fennec's own with what was added" =
+  (run ~env:[ ("HOME", "elsewhere") ] (shell "echo $HOME $PATH")).out = "elsewhere " ^ Sys.getenv "PATH" ^ "\n"
+
+let%test "one after the other, while something else is awaited [budget 500ms: starts three programs]" =
+  let two = start [ shell "echo 1"; shell "echo 2" ] in
+  ignore (run (shell "sleep 0.1"));
+  two.now = None && List.map (fun (e : ended) -> e.out) (wait two) = [ "1\n"; "2\n" ]
+
+let%test "a wait is not deaf [budget 800ms: waits long enough for three turns]" =
+  let turns = ref 0 in
+  while_waiting (fun () -> incr turns);
+  ignore (run (shell "sleep 0.3"));
+  while_waiting ignore;
+  !turns >= 3
+
+let%test "a child left behind does not hold the wait up [budget 800ms: hears of it at the next turn]" =
+  let began = Unix.gettimeofday () in
+  (run (shell "sleep 5 & echo done")).out = "done\n" && Unix.gettimeofday () -. began < 4.
+
+let%test "stopped: nothing runs on, the next one never starts" =
+  let two = start [ shell "exec sleep 30"; shell "echo never" ] in
+  let pid = (Option.get two.now).pid in
+  stop_all ();
+  !jobs = [] && List.length (wait two) = 1 && match Unix.kill pid 0 with () -> false | exception Unix.Unix_error _ -> true

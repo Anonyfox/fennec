@@ -11,64 +11,30 @@
    app dir finds that app), and the artifact path is derived from dune's own layout. The textual
    serve-call scan is a heuristic for discovery only; correctness is guaranteed at runtime. *)
 
-(* ---- a tiny canonical-S-expression (csexp) reader: atoms are "<len>:<bytes>", lists "(...)" *)
-type sexp = A of string | L of sexp list
-
-let parse (s : string) : sexp =
-  let pos = ref 0 and n = String.length s in
-  let rec node () =
-    if !pos >= n then failwith "csexp: unexpected end";
-    match s.[!pos] with
-    | '(' ->
-      incr pos;
-      let rec items acc =
-        if !pos < n && s.[!pos] = ')' then (incr pos; L (List.rev acc)) else items (node () :: acc)
-      in
-      items []
-    | c when c >= '0' && c <= '9' ->
-      let start = !pos in
-      (* read ONLY decimal digits (so int_of_string can't be fed a 0x.. / _ form), then require
-         the ':' separator and bounds-check the length before slicing *)
-      while !pos < n && s.[!pos] >= '0' && s.[!pos] <= '9' do incr pos done;
-      if !pos >= n || s.[!pos] <> ':' then failwith "csexp: malformed length";
-      let len = int_of_string (String.sub s start (!pos - start)) in
-      incr pos;
-      if len < 0 || !pos + len > n then failwith "csexp: length out of bounds";
-      let a = String.sub s !pos len in
-      pos := !pos + len;
-      A a
-    | c -> failwith (Printf.sprintf "csexp: unexpected %C" c)
-  in
-  node ()
+open Csexp
 
 (* ---- navigation helpers over the parsed tree ---- *)
 
 (* every node shaped [(head . rest)], anywhere in the tree, as its [rest] *)
-let find_records (head : string) (tree : sexp) : sexp list =
+let find_records (head : string) (tree : Csexp.t) : Csexp.t list =
   let out = ref [] in
   let rec go t =
-    (match t with L (A h :: r :: _) when h = head -> out := r :: !out | _ -> ());
-    match t with L items -> List.iter go items | A _ -> ()
+    (match t with List (Atom h :: r :: _) when h = head -> out := r :: !out | _ -> ());
+    match t with List items -> List.iter go items | Atom _ -> ()
   in
   go tree;
   List.rev !out
 
-(* the [rest] of the first [(key . rest)] field directly inside a record *)
-let field (key : string) (record : sexp) : sexp list option =
-  match record with
-  | L fields -> List.find_map (function L (A k :: rest) when k = key -> Some rest | _ -> None) fields
-  | _ -> None
-
 let names_of rec_ =
-  match field "names" rec_ with Some [ L l ] -> List.filter_map (function A x -> Some x | _ -> None) l | _ -> []
+  match field "names" rec_ with Some (List l) -> List.filter_map (function Atom x -> Some x | _ -> None) l | _ -> []
 
 let module_impls rec_ : string list =
   match field "modules" rec_ with
-  | Some [ L mods ] ->
-    List.filter_map (fun m -> match field "impl" m with Some [ L [ A p ] ] -> Some p | _ -> None) mods
+  | Some (List mods) ->
+    List.filter_map (fun m -> match field "impl" m with Some (List [ Atom p ]) -> Some p | _ -> None) mods
   | _ -> []
 
-let root_of tree = match find_records "root" tree with A r :: _ -> Some r | _ -> None
+let root_of tree = match find_records "root" tree with Atom r :: _ -> Some r | _ -> None
 
 (* ---- the search ---- *)
 
@@ -172,22 +138,11 @@ let strip_build p =
     String.sub p (String.length pfx) (String.length p - String.length pfx)
   else p
 
-let slurp_cmd (cmd : string) : string * Unix.process_status =
-  let ic = Unix.open_process_in cmd in
-  let buf = Buffer.create 65536 and chunk = Bytes.create 65536 in
-  let rec go () =
-    let k = input ic chunk 0 (Bytes.length chunk) in
-    if k > 0 then (Buffer.add_subbytes buf chunk 0 k; go ())
-  in
-  go ();
-  let status = Unix.close_process_in ic in
-  (Buffer.contents buf, status)
-
 (* Dune knows which inline runners exist even before their first build. *)
 let inline_test_libraries = function
-  | L tests -> List.filter_map (fun test ->
+  | List tests -> List.filter_map (fun test ->
       match field "enabled" test, field "name" test, field "source_dir" test, field "target" test with
-      | Some [A "true"], Some [A lib], Some [A dir], Some [A alias]
+      | Some (Atom "true"), Some (Atom lib), Some (Atom dir), Some (Atom alias)
         when String.starts_with ~prefix:"@" alias &&
              Filename.basename (String.sub alias 1 (String.length alias - 1)) = "runtest-" ^ lib ->
         Some (dir, lib)
@@ -196,18 +151,17 @@ let inline_test_libraries = function
 
 (* in the describe dir: lock-free while the dev loop's watch runs (runners are re-discovered when a
    library joins the graph) *)
-let describe_tests_command ~root = Build_dir.describe_command ~root (Printf.sprintf "tests --root %s --format csexp" (Filename.quote root))
-let inline_tests_of output = try Some (inline_test_libraries (parse output)) with Failure _ -> None
+let describe_tests ~root = Build_dir.describe [ "tests"; "--root"; root; "--format"; "csexp" ]
 
-let inline_tests ~root =
-  match slurp_cmd (describe_tests_command ~root) with
-  | output, Unix.WEXITED 0 -> inline_tests_of output
-  | _ -> None
+let inline_tests_of (described : Command.ended) =
+  if Command.succeeded described then try Some (inline_test_libraries (parse described.out)) with Failure _ -> None else None
+
+let inline_tests ~root = inline_tests_of (Command.run ~env:(Build_dir.describe_env ~root) (describe_tests ~root))
 
 let%test "inline runner discovery excludes disabled and conventional tests" =
-  let entry enabled target = L [L [A "enabled"; A enabled]; L [A "name"; A "cards"];
-    L [A "source_dir"; A "web"]; L [A "target"; A target]] in
-  inline_test_libraries (L [entry "true" "@web/runtest-cards"; entry "false" "@web/runtest-cards";
+  let entry enabled target = List [List [Atom "enabled"; Atom enabled]; List [Atom "name"; Atom "cards"];
+    List [Atom "source_dir"; Atom "web"]; List [Atom "target"; Atom target]] in
+  inline_test_libraries (List [entry "true" "@web/runtest-cards"; entry "false" "@web/runtest-cards";
     entry "true" "_build/default/web/cards.exe"]) = ["web","cards"]
 
 (* cwd relative to the workspace root ("" when at the root); None if cwd is outside root *)
@@ -224,12 +178,13 @@ let under ~scope dir = scope = "" || dir = scope || (String.length dir > String.
 
 (* find the single server executable in the cwd subtree, or a clean error message *)
 let find () : (t, string) result =
-  let out, status = slurp_cmd "dune describe --format csexp 2>/dev/null" in
-  (* separate "dune itself failed" (not a project / not on PATH) from "dune ran but we couldn't
+  Result.bind (Build_dir.here ()) @@ fun _ ->
+  let described = Command.run [ "dune"; "describe"; "--format"; "csexp" ] in
+  (* separate "dune itself failed" (a dune file with a mistake, no dune) from "dune ran but we couldn't
      parse it" (a dune version whose `describe` shape we don't understand) — the fixes differ. *)
-  if status <> Unix.WEXITED 0 then Error "could not run `dune describe` — is this a dune project, and is dune on PATH?"
+  if not (Command.succeeded described) then Error ("dune could not read this project (`dune describe`):\n\n" ^ String.trim described.err)
   else
-  match (try Some (parse out) with _ -> None) with
+  match (try Some (parse described.out) with Failure _ -> None) with
   | None -> Error "could not parse `dune describe` output — unsupported dune version?"
   | Some tree -> (
     match root_of tree with
