@@ -28,7 +28,7 @@ let spawn ~exe ~(env : (string * string) list) : t =
   let log_path = Filename.temp_file "fennec_test_" ".log" in
   let fd = Unix.openfile log_path [ Unix.O_WRONLY; Unix.O_CREAT; Unix.O_TRUNC ] 0o644 in
   (* through its interpreter, like the dev loop: a freshly built image is never exec'd directly *)
-  let prog, argv = Fennec_dev.Server_proc.command_of exe in
+  let prog, argv = Fennec_dev.Artifact.command_of exe in
   let pid = Unix.create_process_env prog argv (env_array env) Unix.stdin fd fd in
   Reaper.track pid; (* so Ctrl-C tears this server down even though we're mid-run *)
   Unix.close fd;
