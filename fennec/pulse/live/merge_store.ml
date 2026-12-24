@@ -198,13 +198,11 @@ let recompute t cv id dv =
        sim (or a real removal) recomputes it back into existence / out entirely *)
     ignore (C.remove_id cv.store id)
   else begin
-    (* still present → INSERT overwrites the store entry with the full merged doc and leaves [rorder]
-       untouched when the id is already there (insert only conses a NEW id), so the common change/add
-       path no longer pays the O(n) rorder compaction a remove+insert would *)
+    (* still present: the full merged doc takes the place of the one in the store *)
     let kvs =
       Hashtbl.fold (fun f entries acc -> match entries with { gone = false; value; _ } :: _ -> (f, value) :: acc | _ -> acc) dv.fields []
     in
-    ignore (C.insert cv.store (Bson.Document (("_id", id_val) :: kvs)))
+    C.put cv.store (Bson.Document (("_id", id_val) :: kvs))
   end;
   bump t cv
 

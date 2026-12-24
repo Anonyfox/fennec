@@ -97,8 +97,12 @@ val on_drained : t -> (unit -> unit) -> unit
 
 (** {2 Mutations} (each emits a change event) *)
 
-(** [insert t d] inserts [d], minting an [_id] if absent, and returns the id. *)
+(** [insert t d] inserts [d], minting an [_id] if absent, and returns the id. If there is a document with that [_id] already,
+    {!Unique_violation} is raised and that one stays as it is. *)
 val insert : t -> doc -> string
+
+(** [put t d] inserts [d], or lets it take the place of the document with its [_id]: for a copy of what a server says. *)
+val put : t -> doc -> unit
 
 (** [update t ?multi ?upsert selector modifier] applies [modifier] to documents matching [selector]
     and returns the number affected. [~multi:true] updates all matches (default: the first only);

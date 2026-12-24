@@ -345,6 +345,43 @@ let%test "unique index: insert collision, remove frees the key, update retargets
   let c_taken = (try ignore (C.insert c (d [ ("email", Bson.str "c") ])); false with C.Unique_violation _ -> true) in
   collision && reusable && upd_collide && upd_ok && b_free && c_taken
 
+let%test "put lets a document take the place of the one with its _id, and an observer hears what has changed" =
+  let c = C.create () in
+  C.ensure_index c ~name:"by_nick" ~fields:[ "nick" ] ~unique:true ~sparse:false;
+  let heard = ref [] in
+  let say what id fields = heard := (what, id, fields) :: !heard in
+  let _ = C.observe_changes (C.find c ()) ~added:(say "added") ~changed:(fun id fields _ -> say "changed" id fields) () in
+  let one nick town = d [ ("_id", Bson.str "1"); ("nick", Bson.str nick); ("town", Bson.str town) ] in
+  C.put c (one "ada" "Ulm");
+  C.put c (d [ ("_id", Bson.str "2"); ("nick", Bson.str "bob") ]);
+  C.put c (one "ada" "Bonn");
+  let is_taken = match C.put c (one "bob" "Bonn") with () -> false | exception C.Unique_violation name -> name = "by_nick" in
+  is_taken
+  && C.fetch (C.find c ()) = [ one "ada" "Bonn"; d [ ("_id", Bson.str "2"); ("nick", Bson.str "bob") ] ]
+  && List.length !heard = 3
+  && List.hd !heard = ("changed", "1", d [ ("town", Bson.str "Bonn") ])
+
+let%test "a second document with the same _id is refused, and the first one stays" =
+  let c = C.create () in
+  let _ = C.insert c (d [ ("_id", Bson.str "a"); ("v", i 1) ]) in
+  let refused f = match f () with _ -> false | exception C.Unique_violation name -> name = "_id_" in
+  refused (fun () -> C.insert c (d [ ("_id", Bson.str "a"); ("v", i 2) ]))
+  && refused (fun () -> string_of_int (C.update c ~upsert:true (d [ ("_id", Bson.str "a"); ("v", i 2) ]) (d [ ("$set", d [ ("w", i 3) ]) ])))
+  && C.find_one c () = Some (d [ ("_id", Bson.str "a"); ("v", i 1) ])
+
+let%test "a unique index on a list: each value of it is taken for all other documents" =
+  let c = C.create () in
+  C.ensure_index c ~name:"u" ~fields:[ "emails" ] ~unique:true ~sparse:true;
+  let person name emails = d [ ("_id", Bson.str name); ("emails", Bson.Array (List.map Bson.str emails)) ] in
+  let taken f = match f () with _ -> false | exception C.Unique_violation _ -> true in
+  let give name emails () = C.update c (d [ ("_id", Bson.str name) ]) (d [ ("$set", person name emails) ]) in
+  let _ = C.insert c (person "ada" [ "a"; "b"; "b" ]) in
+  let _ = C.insert c (person "bob" [ "c" ]) in
+  taken (fun () -> C.insert c (person "eve" [ "x"; "b" ]))
+  && taken (give "bob" [ "c"; "a" ])
+  && (not (taken (give "ada" [ "b" ])))
+  && not (taken (give "bob" [ "c"; "a" ]))
+
 let%test "ensure_index reserves keys already present in the store" =
   let c = C.create () in
   let _ = C.insert c (d [ ("email", Bson.str "z") ]) in

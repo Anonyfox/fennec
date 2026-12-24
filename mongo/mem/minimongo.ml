@@ -64,12 +64,14 @@ let create ?(gen_id = fun () -> Query.Id.random_id ()) () =
    accelerate scans yet (a noted perf seam); unique indexes are ENFORCED on insert/update. *)
 exception Unique_violation of string
 
-(* the key tuple a unique index reads from a doc (top-level fields) *)
-let key_of fields d = List.map (fun f -> get d f) fields
-
-(* a sparse index ignores a document that has NONE of its key fields — so several docs that all omit the
-   field do not collide on the same "absent" key tuple ([get] yields [None] for an absent field). *)
-let all_absent fields d = List.for_all (fun f -> get d f = None) fields
+(* The key tuples a unique index reads from a doc (top-level fields). Of a field that holds a list, each of its values is one: an
+   address that stands in the list of one document is taken for all others. A sparse index ignores a document that has NONE of its key
+   fields — so several docs that all omit the field do not collide on the same "absent" key tuple ([get] yields [None] for an absent
+   field). *)
+let keys_of ~sparse fields d =
+  let values f = match get d f with Some (Bson.Array (_ :: _ as vs)) -> List.map Option.some (List.sort_uniq compare vs) | v -> [ v ] in
+  if sparse && List.for_all (fun f -> get d f = None) fields then []
+  else List.fold_right (fun f rest -> List.concat_map (fun v -> List.map (List.cons v) rest) (values f)) fields [ [] ]
 
 let with_lock m f =
   Mutex.lock m;
@@ -90,7 +92,7 @@ let ensure_index t ~name ~fields ~unique ~sparse =
            matching the prior behavior of validating only on subsequent writes, never on ensure. A sparse
            index never maps a document that omits all its key fields. *)
         let m = Hashtbl.create 64 in
-        Hashtbl.iter (fun id d -> if not (sparse && all_absent fields d) then Hashtbl.replace m (key_of fields d) id) t.store;
+        Hashtbl.iter (fun id d -> List.iter (fun key -> Hashtbl.replace m key id) (keys_of ~sparse fields d)) t.store;
         t.uniq <- (name, (fields, sparse, m)) :: t.uniq
       end)
 
@@ -106,10 +108,8 @@ let index_names t = List.map fst t.indexes
 let check_unique_unlocked t ~self_id (d : doc) =
   List.iter
     (fun (name, (fields, sparse, m)) ->
-      if not (sparse && all_absent fields d) then
-        match Hashtbl.find_opt m (key_of fields d) with
-        | Some other when other <> self_id -> raise (Unique_violation name)
-        | _ -> ())
+      let is_taken key = match Hashtbl.find_opt m key with Some other -> other <> self_id | None -> false in
+      if List.exists is_taken (keys_of ~sparse fields d) then raise (Unique_violation name))
     t.uniq
 
 (* keep the unique side-maps in sync with a committed change — call under [t.lock], AFTER the store
@@ -117,14 +117,9 @@ let check_unique_unlocked t ~self_id (d : doc) =
 let index_commit t ~id ~old ~nw =
   List.iter
     (fun (_name, (fields, sparse, m)) ->
-      (match old with
-      | Some o when not (sparse && all_absent fields o) -> (
-          let ko = key_of fields o in
-          match Hashtbl.find_opt m ko with Some i when i = id -> Hashtbl.remove m ko | _ -> ())
-      | _ -> ());
-      match nw with
-      | Some n when not (sparse && all_absent fields n) -> Hashtbl.replace m (key_of fields n) id
-      | _ -> ())
+      let keys doc = Option.fold ~none:[] ~some:(keys_of ~sparse fields) doc in
+      List.iter (fun key -> if Hashtbl.find_opt m key = Some id then Hashtbl.remove m key) (keys old);
+      List.iter (fun key -> Hashtbl.replace m key id) (keys nw))
     t.uniq
 
 (* ---- $jsonSchema validation (dev/test parity with mongod's installed validator) --------------
@@ -175,11 +170,12 @@ let ensure_id t (d : doc) : string * doc =
 let insert_unlocked t (d : doc) : string =
   let id, d = ensure_id t d in
   check_valid_unlocked t d;
+  (* the name that a MongoDB gives to the index on [_id] *)
+  if Hashtbl.mem t.store id then raise (Unique_violation "_id_");
   check_unique_unlocked t ~self_id:id d;
-  let prev = Hashtbl.find_opt t.store id in
-  if prev = None then t.rorder <- id :: t.rorder;
+  t.rorder <- id :: t.rorder;
   Hashtbl.replace t.store id d;
-  index_commit t ~id ~old:prev ~nw:(Some d);
+  index_commit t ~id ~old:None ~nw:(Some d);
   Fanout.enqueue t.fan { op = Insert; id; new_doc = Some d; old_doc = None };
   id
 
@@ -187,6 +183,23 @@ let insert t (d : doc) : string =
   let id = with_lock t.lock (fun () -> insert_unlocked t d) in
   Fanout.pump t.fan;
   id
+
+(* commit [nw] in the place of [old] — call under [t.lock] *)
+let replace_unlocked t ~id ~old nw =
+  (* moderate: enforce the validator only when the pre-image was already valid *)
+  if valid_unlocked t old && not (valid_unlocked t nw) then raise (Validation_error id);
+  check_unique_unlocked t ~self_id:id nw;
+  Hashtbl.replace t.store id nw;
+  index_commit t ~id ~old:(Some old) ~nw:(Some nw);
+  Fanout.enqueue t.fan { op = Update; id; new_doc = Some nw; old_doc = Some old }
+
+let put t (d : doc) =
+  with_lock t.lock (fun () ->
+      let id, d = ensure_id t d in
+      match Hashtbl.find_opt t.store id with
+      | None -> ignore (insert_unlocked t d)
+      | Some old -> replace_unlocked t ~id ~old d);
+  Fanout.pump t.fan
 
 (* A pure point-lookup selector [{_id: <String|ObjectId>}] — the overwhelmingly common shape, which
    resolves to a single O(1) hash lookup instead of an O(n) scan. Restricted to String/ObjectId (the
@@ -245,13 +258,8 @@ let update t ?(multi = false) ?(upsert = false) (selector : doc) (modifier : doc
                       | None, Some idv -> Document (("_id", idv) :: Query.Diff.kvs_of nw)
                       | _ -> nw
                     in
-                    (* moderate: enforce the validator only when the pre-image was already valid *)
-                    if valid_unlocked t old && not (valid_unlocked t nw) then raise (Validation_error id);
-                    check_unique_unlocked t ~self_id:id nw;
-                    Hashtbl.replace t.store id nw;
-                    index_commit t ~id ~old:(Some old) ~nw:(Some nw);
-                    incr n;
-                    Fanout.enqueue t.fan { op = Update; id; new_doc = Some nw; old_doc = Some old })
+                    replace_unlocked t ~id ~old nw;
+                    incr n)
               ms;
             !n)
   in
