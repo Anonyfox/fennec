@@ -68,6 +68,7 @@ let iter_aggregate ?size ?collation c = Burrow_db.iter_aggregate ?size ?collatio
 let distinct ?collation c = Burrow_db.distinct ?collation (it c)
 let observe_changes c = Burrow_db.observe_changes (it c)
 let observe c = Burrow_db.observe (it c)
+let observe_count ?collation c = Burrow_db.observe_count ?collation (it c)
 let watch c = Burrow_db.watch (it c)
 let fence c = Burrow_db.fence (it c)
 let ensure_index ?partial ?expire_after ?options ?collation c = Burrow_db.ensure_index ?partial ?expire_after ?options ?collation (it c)
