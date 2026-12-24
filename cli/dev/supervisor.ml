@@ -431,6 +431,8 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   in
 
   let has_settled = ref false and testing = ref None in
+  (* when the server binary was linked that the last green build was judged with *)
+  let judged = ref 0. in
   let on_build_ok triggers dur =
     mark "build-settled";
     (* a [dune] file changed, or no server runs yet and this build has whatever changed before it: maybe a
@@ -462,7 +464,9 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     (* dune already rolling another build (a still-running edit burst): its artifact is being
        rewritten. Do nothing — the next settle restarts once, on a stable image. Coalesces the
        storm AND dodges a half-written load, with no wait: it's a state check, not a debounce. *)
-    if Dune_watch.is_building !dw then ()
+    let stable = not (Dune_watch.is_building !dw) and before = !judged in
+    if stable then judged := mtime exe;
+    if not stable then ()
     else if !server = Down && not !is_ready then
       (* the first start: the URL banner ([Ui.ready]) tells of it, when the server reports its ports *)
       if Sys.file_exists exe then start_or_restart (fun () -> ()) else Ui.notice ui Ui.Info "built — waiting for the server binary…"
@@ -471,9 +475,9 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       | Down -> start_or_restart restarted (* it had crashed *)
       | Up up ->
         if mtime exe > up.last_exe then start_or_restart restarted
-        else if !early then begin
-          (* restarted mid-build on this very image: the bundles are finished now — let browsers in,
-             and take the settled assets as the baseline for the next cycle's CSS/JS diff *)
+        else if up.last_exe > before then begin
+          (* it runs on this build's binary already: started mid-build, or by a try after a crash. The bundles are
+             finished now — let browsers in, and take the settled assets as the baseline for the next cycle's CSS/JS diff *)
           release_early ();
           Assets.seed assets;
           restarted ()

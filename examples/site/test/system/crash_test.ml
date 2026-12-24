@@ -31,4 +31,10 @@ let%system "an edit that keeps the server from starting is told as that, and its
   S.check "shown once, however often it is tried" (said = 1);
   let repair = next crash in
   S.check "the repair is told" (kind repair = "reload" && S.contains (summary repair) "server.ml");
-  S.check "and true" ((S.request 4001 "/").status = 200)
+  S.check "and true" ((S.request 4001 "/").status = 200);
+  (* repaired while the server is tried again and again: a try is the first to find the new binary, before its build is done *)
+  let tries = Filename.concat (S.dir sb) "tries" in
+  let counted = Printf.sprintf "let () = Out_channel.with_open_gen [ Open_append; Open_creat ] 0o644 %S (fun out -> output_char out '.'); failwith \"no way in\"\n" tries in
+  S.with_edit sb server (( ^ ) counted) (fun () -> S.wait_until ~timeout:30. (fun () -> S.exists sb "tries" && String.length (S.read sb "tries") >= 4));
+  S.wait_until ~timeout:30. (fun () -> List.mem (kind (latest sb)) [ "reload"; "idle" ]);
+  S.check "such a repair is told the same way" (kind (latest sb) = "reload" && S.contains (summary (latest sb)) "server.ml")
