@@ -33,39 +33,48 @@ let job_names () = List.map (fun (j : job) -> j.jname) !jobs
 
 (* ---- cron parsing (5 fields: minute hour day-of-month month day-of-week, UTC) ----------------- *)
 
-(* one comma-separated field → a membership predicate over its value range. Supports [*], [a], [a-b],
-   [*/n], [a-b/n] and comma lists of those. *)
-let cron_field ~lo ~hi spec : int -> bool =
-  let one part =
-    let base, step =
-      match String.split_on_char '/' part with
-      | [ b ] -> (b, 1)
-      | [ b; s ] -> (b, int_of_string s)
-      | _ -> invalid_arg ("cron: bad step in " ^ part)
-    in
-    let a, b =
-      if base = "*" then (lo, hi)
-      else
-        match String.split_on_char '-' base with
-        | [ x ] -> let v = int_of_string x in (v, v)
-        | [ x; y ] -> (int_of_string x, int_of_string y)
-        | _ -> invalid_arg ("cron: bad range in " ^ part)
-    in
-    let step = max 1 step in
-    fun v -> v >= a && v <= b && (v - a) mod step = 0
-  in
-  let preds = String.split_on_char ',' spec |> List.map one in
-  fun v -> List.exists (fun p -> p v) preds
-
+(* What can never fire is refused, for nobody would find out that it does not. *)
 let cron_matcher (expr : string) : Unix.tm -> bool =
+  let wrong fmt = Printf.ksprintf (fun why -> invalid_arg (Printf.sprintf "cron: %s, in %S" why expr)) fmt in
+  (* one field → a membership predicate over its value range. Supports [*], [a], [a-b], a step behind each of them ([a/n] goes on
+     to the end) and comma lists of those. *)
+  let field what ~lo ~hi ?(note = "") spec =
+    let number text =
+      match int_of_string_opt text with Some n when n >= lo && n <= hi -> n | _ -> wrong "%s is no %s (%d to %d%s)" text what lo hi note
+    in
+    let one part =
+      let base, step =
+        match String.index_opt part '/' with
+        | None -> (part, None)
+        | Some i -> (
+          match int_of_string_opt (String.sub part (i + 1) (String.length part - i - 1)) with
+          | Some n when n > 0 -> (String.sub part 0 i, Some n)
+          | _ -> wrong "a step is at least 1")
+      in
+      let first, last =
+        match String.split_on_char '-' base with
+        | [ "*" ] -> (lo, hi)
+        | [ from; upto ] -> (number from, number upto)
+        | _ -> (number base, if step = None then number base else hi)
+      in
+      if first > last then wrong "%s goes backwards" base;
+      fun v -> v >= first && v <= last && (v - first) mod Option.value step ~default:1 = 0
+    in
+    let preds = List.map one (String.split_on_char ',' spec) in
+    fun v -> List.exists (fun p -> p v) preds
+  in
   match List.filter (fun s -> s <> "") (String.split_on_char ' ' expr) with
   | [ mi; ho; dom; mo; dow ] ->
-      let fmin = cron_field ~lo:0 ~hi:59 mi in
-      let fhour = cron_field ~lo:0 ~hi:23 ho in
-      let fdom = cron_field ~lo:1 ~hi:31 dom in
-      let fmonth = cron_field ~lo:1 ~hi:12 mo in
-      let fdow = cron_field ~lo:0 ~hi:6 dow in
+      let fmin = field "minute" ~lo:0 ~hi:59 mi in
+      let fhour = field "hour" ~lo:0 ~hi:23 ho in
+      let fdom = field "day of the month" ~lo:1 ~hi:31 dom in
+      let fmonth = field "month" ~lo:1 ~hi:12 mo in
+      let fdow = field "day of the week" ~lo:0 ~hi:7 ~note:", Sunday is both" dow in
+      let fdow day = fdow day || (day = 0 && fdow 7) in
       let dom_restricted = dom <> "*" and dow_restricted = dow <> "*" in
+      let days = [| 31; 29; 31; 30; 31; 30; 31; 31; 30; 31; 30; 31 |] in
+      let exists month = fmonth month && List.exists fdom (List.init days.(month - 1) succ) in
+      if (not dow_restricted) && not (List.exists exists (List.init 12 succ)) then wrong "there is no such day";
       fun tm ->
         (* standard crontab quirk: when BOTH day-of-month and day-of-week are restricted, the day
            matches if EITHER does; otherwise both must match. *)
@@ -74,7 +83,7 @@ let cron_matcher (expr : string) : Unix.tm -> bool =
           else fdom tm.Unix.tm_mday && fdow tm.Unix.tm_wday
         in
         fmin tm.Unix.tm_min && fhour tm.Unix.tm_hour && fmonth (tm.Unix.tm_mon + 1) && day_ok
-  | _ -> invalid_arg ("cron: expected 5 space-separated fields, got: " ^ expr)
+  | _ -> invalid_arg (Printf.sprintf "cron: expected five fields (minute hour day month weekday), got %S" expr)
 
 (* exposed for testing: does [expr] fire at unix time [t] (interpreted UTC)? *)
 let cron_matches expr t = (cron_matcher expr) (Unix.gmtime t)
@@ -82,6 +91,7 @@ let cron_matches expr t = (cron_matcher expr) (Unix.gmtime t)
 (* ---- registration (the ppx emits these from [@every] / [@cron]) ------------------------------- *)
 
 let every seconds ~name body =
+  if not (seconds > 0.) then invalid_arg (Printf.sprintf "every: %g seconds, for the job %s" seconds name);
   jobs := !jobs @ [ { jname = name; sched = Every seconds; body; last_slot = None; running = false } ]
 
 let cron expr ~name body =

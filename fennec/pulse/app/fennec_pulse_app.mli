@@ -167,7 +167,8 @@ module Schedule : sig
   (** [every seconds ~name body] runs [body] every [seconds] (one slot per duration window). *)
   val every : float -> name:string -> (unit -> unit) -> unit
 
-  (** [cron expr ~name body] runs [body] on a 5-field UTC crontab schedule. *)
+  (** [cron expr ~name body] runs [body] on a 5-field UTC crontab schedule. One that can never fire (hour 24, the 30th of
+      February) keeps the server from starting, as one with a mistake does. *)
   val cron : string -> name:string -> (unit -> unit) -> unit
 
   (** The names of every registered job ([let[@cron …] digest () = …] registers ["digest"]) — to check

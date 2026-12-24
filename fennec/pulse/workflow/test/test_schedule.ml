@@ -35,6 +35,26 @@ let () =
   check "hour field: 0 0 matches midnight" (S.cron_matches "0 0 * * *" 0.);
   check "hour field: 0 0 rejects 00:10" (not (S.cron_matches "0 0 * * *" 600.));
 
+  let sunday = 3. *. 86400. (* the first one of 1970 *) in
+  check "Sunday is 0 and 7" (S.cron_matches "0 0 * * 0" sunday && S.cron_matches "0 0 * * 7" sunday && S.cron_matches "0 0 * * 5-7" sunday);
+  check "and Monday is neither" (not (S.cron_matches "0 0 * * 7" (sunday +. 86400.)));
+  check "from the 5th minute on, every fifteen" (List.map (fun minute -> S.cron_matches "5/15 * * * *" (minute *. 60.)) [ 0.; 5.; 20.; 50.; 55. ] = [ false; true; true; true; false ]);
+  let refused expr = match S.cron_matches expr 0. with _ -> None | exception Invalid_argument why -> Some why | exception e -> Some ("raised " ^ Printexc.to_string e) in
+  List.iter
+    (fun (expr, why) ->
+      let got = refused expr in
+      check (Printf.sprintf "%S is refused (%s)" expr (Option.value got ~default:"no")) (got = Some why))
+    [ ("0 24 * * *", {|cron: 24 is no hour (0 to 23), in "0 24 * * *"|});
+      ("60 * * * *", {|cron: 60 is no minute (0 to 59), in "60 * * * *"|});
+      ("0 0 0 * *", {|cron: 0 is no day of the month (1 to 31), in "0 0 0 * *"|});
+      ("0 0 * JAN *", {|cron: JAN is no month (1 to 12), in "0 0 * JAN *"|});
+      ("0 7 * * MON", {|cron: MON is no day of the week (0 to 7, Sunday is both), in "0 7 * * MON"|});
+      ("0 22-6 * * *", {|cron: 22-6 goes backwards, in "0 22-6 * * *"|});
+      ("*/0 * * * *", {|cron: a step is at least 1, in "*/0 * * * *"|});
+      ("0 0 30 2 *", {|cron: there is no such day, in "0 0 30 2 *"|});
+      ("@daily", {|cron: expected five fields (minute hour day month weekday), got "@daily"|}) ];
+  check "every so many seconds, but not every none" (match S.every 0. ~name:"never" ignore with () -> false | exception Invalid_argument _ -> true);
+
   (* the at-most-once claim: first wins, a second attempt at the same (job, slot) is Taken *)
   let coll = D.mem (Minimongo.create ()) in
   uniq coll;
