@@ -46,8 +46,10 @@ and the verified-value wrappers such as `login_with_oidc_completion`, `login_wit
 inventing temporary login state. Direct login helpers stay convenient for no-MFA apps and tests; they
 reject step-up as a normal Accounts error instead of accidentally creating a session.
 
-After TOTP, backup-code, passkey, or another second factor returns an `mfa_verification`, the app calls
-`complete_login_step_up` with the branch token. That checks the verification user before consuming the
+A code of an authenticator or a backup code goes to `complete_login_step_up_totp` or
+`complete_login_step_up_backup` with the branch token; wrong ones are counted, for this sign-in and for the
+account. After a passkey or another second factor returns an `mfa_verification`, the app calls
+`complete_login_step_up` with it. That checks the verification user before consuming the
 signed challenge, checks the required assurance, preserves the original first-factor strategy, and
 issues the final signed session. The session stores only verified factor names, so later route guards
 can satisfy MFA requirements without persisting server-side session state. Browser apps can mount the

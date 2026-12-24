@@ -650,21 +650,23 @@ only hashes; `consume_backup_code` removes the matched hash and returns user-bou
 verification.
 
 For login step-up, the completion branch or built-in route helper gives the app an `mfaToken`.
-After the second factor verifies, exchange that token and assurance for the final login session:
+Exchange that token and a code for the final login session:
 
 ```ocaml
-match Fennec.Accounts.verify_totp_factor accounts enrollment_id ~code with
+match Fennec.Accounts.complete_login_step_up_totp accounts mfa_token ~totp_id ~code with
+| Ok (_user, session) ->
+    Paw.Conn.redirect (Fennec.Accounts.set_login_cookie accounts conn session) "/"
 | Error e ->
     Paw.Conn.text ~status:403 conn (Fennec.Accounts.string_of_error e)
-| Ok verification -> (
-    match Fennec.Accounts.complete_login_step_up accounts mfa_token verification with
-    | Ok (_user, session) ->
-        conn |> Fennec.Accounts.set_login_cookie accounts session |> Paw.Conn.redirect "/"
-    | Error e ->
-        Paw.Conn.text ~status:403 conn (Fennec.Accounts.string_of_error e))
 ```
 
-`complete_login_step_up` consumes the single-use challenge, checks the supplied assurance against the
+`complete_login_step_up_backup` does the same with a backup code. Both look at the code only while the
+sign-in waits for it and only for the factors of whoever signs in. The fifth wrong code ends the
+sign-in, and it counts for the account as well: after five wrong ones in a row there is one try every
+three minutes, however often somebody signs in with the password.
+
+For any other factor, `complete_login_step_up` takes the `mfa_verification` that says it was checked. It
+consumes the single-use challenge, checks the supplied assurance against the
 signed requirement, verifies that the second factor belongs to the challenge user before consuming the
 token, preserves the original first-factor strategy, and issues a signed session whose later requests
 satisfy MFA route guards without a store read unless `validate_every_request=true`. Apps that want the
@@ -727,7 +729,7 @@ The built-in Accounts DDP methods:
   `{id, token}`, and rebinds connection user id
 - `completeLoginStepUp {mfaToken, totpId, code}` -> verifies TOTP, consumes the pending MFA challenge,
   returns `{id, token}`, and rebinds connection user id
-- `completeLoginStepUp {mfaToken, userId, backupCode}` -> consumes one backup code, consumes the
+- `completeLoginStepUp {mfaToken, backupCode}` -> consumes one backup code, consumes the
   pending MFA challenge, returns `{id, token}`, and rebinds connection user id
 
 When a login-like method verifies the first factor but active MFA exists, it returns

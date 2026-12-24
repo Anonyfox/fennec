@@ -555,6 +555,8 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
   and `createUser` DDP methods — **5 attempts / 10 s** by default (Meteor's `DDPRateLimiter`),
   keyed on **both** the client IP and the login selector, so neither a single IP nor a single
   account can be hammered. A throttled attempt spends nothing; retune or disable via the limiter.
+  Codes of a second factor are counted for the account: after five wrong ones in a row there is one try
+  every three minutes, and each sign-in is over after five wrong ones of its own.
 
 - **SSO transport.** The provider presets' default token-exchange runs over the framework's
   prod-safe outbound HTTPS client (tls-eio + x509 + ca-certs, peer **verified against the OS trust

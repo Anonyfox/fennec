@@ -160,8 +160,16 @@ val consume : t -> purpose:purpose -> ?code:string -> token -> (record, error) r
 (** Read a record by public id. This never exposes token material. *)
 val find : t -> string -> (record option, error) result
 
-(** What a token is for, without using it up. It does not say whether the token is genuine: only {!consume} does. *)
-val about : t -> token -> record option
+(** What a token is for, without using it up, or why it is worth nothing any more. It does not say whether the token is genuine: only
+    {!consume} does. *)
+val about : t -> purpose:purpose -> token -> (record, error) result
+
+(** Count a wrong answer to what the token asks for, when that is not its own [code]: the digits of an authenticator, say. With the last
+    of its [max_attempts] the token is worth nothing any more. *)
+val wrong_answer : t -> purpose:purpose -> token -> unit
+
+(** What a store's [consume] answers before it looks at the hash, for one that you write yourself: [None] while the record is good. *)
+val refusal : record -> purpose:purpose -> now:float -> error option
 
 (** Revoke one challenge by id. Returns [true] when an active record was changed. *)
 val revoke : t -> string -> (bool, error) result

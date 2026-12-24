@@ -147,6 +147,13 @@ val issue_step_up :
   requirement ->
   (step_up, error) result
 
+(** Whose sign-in the token stands for, while it still waits for the second factor. It does not say whether the token is genuine: only
+    {!consume_step_up} does. *)
+val pending_step_up : t -> ?expected_user:string -> Challenge.token -> (step_up_state, error) result
+
+(** Count a wrong code. After five of them the sign-in is over, and the first factor is asked for again. *)
+val wrong_answer : t -> Challenge.token -> unit
+
 (** Consume a step-up challenge after a second factor has verified. *)
 val consume_step_up : t -> ?expected_user:string -> Challenge.token -> (step_up_state, error) result
 

@@ -218,8 +218,26 @@ let consume t ~purpose ?code token =
       let secret_hash = hash_secret t ~purpose ~id ?code secret in
       t.store.consume id purpose ~secret_hash ~now:(t.now ()))
 
+(* no secret has this hash, so the store counts a wrong attempt, in the one step in which it does that *)
+let wrong_answer t ~purpose token =
+  Result.iter (fun (id, _) -> ignore (t.store.consume id purpose ~secret_hash:"" ~now:(t.now ()))) (parse_token token)
+
+let refusal (r : record) ~purpose ~now =
+  if r.purpose <> purpose then Some Wrong_purpose
+  else if r.revoked_at <> None then Some Revoked
+  else if r.consumed_at <> None then Some Already_consumed
+  else if now > r.expires_at then Some Expired
+  else if option_exists (fun max -> r.attempts >= max) r.max_attempts then Some Too_many_attempts
+  else None
+
 let find t id = t.store.find id
-let about t token = Option.join (Result.to_option (Result.bind (parse_token token) (fun (id, _) -> t.store.find id)))
+
+let about t ~purpose token =
+  Result.bind (parse_token token) (fun (id, _) ->
+      Result.bind (t.store.find id) (function
+        | None -> Error Invalid_token
+        | Some r -> Option.fold ~none:(Ok r) ~some:Result.error (refusal r ~purpose ~now:(t.now ()))))
+
 let revoke t id = t.store.revoke id ~now:(t.now ())
 let revoke_user t ?purpose user_id = t.store.revoke_user ?purpose user_id ~now:(t.now ())
 let revoke_email t ?purpose email = t.store.revoke_email ?purpose (normalize_email email) ~now:(t.now ())
@@ -247,19 +265,13 @@ let memory_store () =
     locked (fun () ->
         match Hashtbl.find_opt rows id with
         | None -> Error Invalid_token
-        | Some (r, _) when r.purpose <> purpose -> Error Wrong_purpose
-        | Some (r, _) when r.revoked_at <> None -> Error Revoked
-        | Some (r, _) when r.consumed_at <> None -> Error Already_consumed
-        | Some (r, _) when now > r.expires_at -> Error Expired
-        | Some (r, _) when option_exists (fun max -> r.attempts >= max) r.max_attempts -> Error Too_many_attempts
-        | Some (r, hash) when not (constant_eq hash secret_hash) ->
-          let attempts = r.attempts + 1 in
-          let r = replace { r with attempts } hash in
-          if option_exists (fun max -> attempts >= max) r.max_attempts then Error Too_many_attempts
-          else Error Invalid_token
-        | Some (r, hash) ->
-          let r = replace { r with consumed_at = Some now } hash in
-          Ok r)
+        | Some (r, hash) -> (
+          match refusal r ~purpose ~now with
+          | Some e -> Error e
+          | None when constant_eq hash secret_hash -> Ok (replace { r with consumed_at = Some now } hash)
+          | None ->
+            let r = replace { r with attempts = r.attempts + 1 } hash in
+            Error (Option.value (refusal r ~purpose ~now) ~default:Invalid_token)))
   in
   let revoke id ~now =
     locked (fun () ->
@@ -400,6 +412,19 @@ let%test_unit "a token that belongs with a code opens nothing without it, and a 
   let guess code = consume t ~purpose:Email_login ~code guessed.token in
   Hunt_unit.check "after too many wrong ones not with the right one"
     (List.map guess [ "000000"; "111111"; "123456" ] = [ Error Invalid_token; Error Too_many_attempts; Error Too_many_attempts ])
+
+let%test "a wrong answer to what a token asks is an attempt, too, and a token that is over says so" =
+  let t, set_now = test_service () in
+  let purpose = Mfa_step_up in
+  let issued = Result.get_ok (create t ~purpose ~max_attempts:2 ()) in
+  let about () = Result.map (fun r -> r.id) (about t ~purpose issued.token) in
+  let first = about () in
+  wrong_answer t ~purpose issued.token;
+  let second = about () in
+  wrong_answer t ~purpose issued.token;
+  let after = about () and used = consume t ~purpose issued.token in
+  set_now 1e9;
+  first = Ok issued.record.id && second = first && after = Error Too_many_attempts && used = Error Too_many_attempts && about () = Error Expired
 
 let%test "revoke_user only revokes matching active challenges" =
   let t, _ = test_service () in

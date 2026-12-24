@@ -201,8 +201,7 @@ let email_otp_paw t ?(token_param = "token") ?(code_param = "code") ?allow_signu
       | Some token, Some code -> (
         (* throttle OTP-code guesses (IP + the OTP token id) so the low-entropy 6-digit code can't be
            brute-forced over the token's lifetime; a throttled attempt looks like a bad code (no oracle) *)
-        let id = match String.index_opt token '.' with Some i -> String.sub token 0 i | None -> token in
-        match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:("otp:" ^ id) with
+        match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(token_rate_key "otp" token) with
         | Error _ -> Conn.redirect c error
         | Ok () ->
           redirect_identity_completion t c ?mfa_required ~success ~error
@@ -210,29 +209,21 @@ let email_otp_paw t ?(token_param = "token") ?(code_param = "code") ?allow_signu
                ~token:(Challenge.token_of_string token) ~code ()))
       | _ -> Conn.redirect c error)
 
-let redirect_mfa_completion t c ~success ~error mfa_token verification =
-  match verification with
-  | Error _ -> Conn.redirect c error
-  | Ok verification -> (
-    match complete_login_step_up t (Challenge.token_of_string mfa_token) verification with
-    | Error _ -> Conn.redirect c error
-    | Ok (_, session) -> Conn.redirect (set_login_cookie t c session) success)
-
-let mfa_totp_paw t ?(mfa_token_param = "mfaToken") ?(factor_param = "factor") ?(code_param = "code") ~path
-    ~success ~error () =
+let step_up_code_paw t ~mfa_token_param ~code_param ~path ~success ~error complete =
   Paw.Route.post path (fun c ->
-      match (Conn.param c mfa_token_param, Conn.param c factor_param, Conn.param c code_param) with
-      | Some mfa_token, Some factor, Some code ->
-        redirect_mfa_completion t c ~success ~error mfa_token (verify_totp_factor t factor ~code)
+      match (Conn.param c mfa_token_param, Conn.param c code_param) with
+      | Some token, Some code when Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(token_rate_key "step-up" token) = Ok () -> (
+        match complete c (Challenge.token_of_string token) ~code with
+        | Error _ -> Conn.redirect c error
+        | Ok (_, session) -> Conn.redirect (set_login_cookie t c session) success)
       | _ -> Conn.redirect c error)
 
-let mfa_backup_code_paw t ?(mfa_token_param = "mfaToken") ?(user_param = "userId")
-    ?(code_param = "code") ~path ~success ~error () =
-  Paw.Route.post path (fun c ->
-      match (Conn.param c mfa_token_param, Conn.param c user_param, Conn.param c code_param) with
-      | Some mfa_token, Some uid, Some code ->
-        redirect_mfa_completion t c ~success ~error mfa_token (consume_backup_code t uid ~code)
-      | _ -> Conn.redirect c error)
+let mfa_totp_paw t ?(mfa_token_param = "mfaToken") ?(factor_param = "factor") ?(code_param = "code") ~path ~success ~error () =
+  step_up_code_paw t ~mfa_token_param ~code_param ~path ~success ~error (fun c token ~code ->
+      complete_login_step_up_totp t token ~totp_id:(Option.value (Conn.param c factor_param) ~default:"") ~code)
+
+let mfa_backup_code_paw t ?(mfa_token_param = "mfaToken") ?(code_param = "code") ~path ~success ~error () =
+  step_up_code_paw t ~mfa_token_param ~code_param ~path ~success ~error (fun _ token ~code -> complete_login_step_up_backup t token ~code)
 
 let route_redirect c fallback requested = Conn.redirect c (Option.value requested ~default:fallback)
 

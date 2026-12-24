@@ -179,6 +179,25 @@ let complete_login_step_up t token verification =
                 (* what the first factor has opened is over when the password is changed before the second one comes *)
                 if List.assoc_opt "epoch" state.data = Some (Bson.Int user.auth_epoch) then finish_login t ~factors ~strategy user
                 else Error (Login_rejected "The account was changed a moment ago, sign in again"))))
+
+(* Between whoever has the password of somebody else and the account there is a code of six digits. So nobody gets to try one, or to use
+   up the tries of others, who has not come past the first factor; and a wrong one counts for this sign-in, in the store, besides for the
+   account ({!looking_at_a_code}). *)
+let complete_login_step_up_code t token verify =
+  let mfa = mfa_service t in
+  Result.bind (Result.map_error mfa_enrollment_error (Mfa.pending_step_up mfa token)) (fun waiting ->
+      match verify waiting.Mfa.user_id with
+      | Ok verification -> complete_login_step_up t token verification
+      | Error _ as e -> Mfa.wrong_answer mfa token; e)
+
+let complete_login_step_up_totp t token ~totp_id ~code =
+  complete_login_step_up_code t token (fun uid ->
+      match t.store.mfa.Mfa.find totp_id with
+      | Some enrollment when enrollment.user_id = uid -> verify_totp_factor t totp_id ~code
+      | _ -> Error (Login_rejected "Not an authenticator of this account"))
+
+let complete_login_step_up_backup t token ~code = complete_login_step_up_code t token (fun uid -> consume_backup_code t uid ~code)
+
 let reset_password_completion t token ~password =
   Result.bind (reset_password_user t token ~password) (complete_login_unless_mfa t ~strategy:"resetPassword")
 

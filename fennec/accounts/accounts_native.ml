@@ -681,6 +681,28 @@ let test_active_totp user_id =
   | Ok enrollment -> enrollment
   | Error e -> failwith (Mfa.string_of_error e)
 
+(* Accounts that have an authenticator, so signing in waits for a code. [account name] gives the factor, its codes (now and some steps
+   later) and a way to sign in with the password; [later] lets time pass for those who count the wrong ones. *)
+let with_authenticators_ () =
+  let clock = ref 0. in
+  let rate_limit = Throttle.make ~now:(fun () -> !clock) ~login:(Throttle.limit ~max_attempts:1_000 ~window:1.) () in
+  let a = make ~secret:"accounts-test-secret" ~store:(Store.minimongo ()) ~password_hasher:test_hasher ~rate_limit () in
+  let account name =
+    let u = Result.get_ok (create_user a ~username:name ~password:"pw" ()) in
+    let setup = Result.get_ok (enroll_totp a u.id) in
+    let at time = Mfa.totp_code ~time setup.totp in
+    let factor = (Result.get_ok (confirm_totp_enrollment a setup.enrollment.id ~time:1_000. ~code:(at 1_000.))).id in
+    let sign_in () =
+      match login_with_password_completion a (By_username name) ~password:"pw" with
+      | Ok (Step_up_required waiting) -> waiting.step_up.token
+      | _ -> failwith "no second factor was asked for"
+    in
+    (u.id, factor, (fun ?(steps = 0) () -> at (now () +. (30. *. float_of_int steps))), sign_in)
+  in
+  (a, account, fun seconds -> clock := !clock +. seconds)
+
+let no_code_ codes = List.find (fun code -> not (List.mem code codes)) [ "000000"; "111111"; "222222"; "333333" ]
+
 let identity_ok = function Ok x -> x | Error e -> failwith (Identity.string_of_error e)
 
 

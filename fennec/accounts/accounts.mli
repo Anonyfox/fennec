@@ -1386,7 +1386,10 @@ val enroll_totp :
 val confirm_totp_enrollment : t -> ?time:float -> string -> code:string -> (Mfa.enrollment, error) result
 
 (** Verify an active TOTP factor, persist the anti-replay counter, and return user-bound fresh
-    assurance.
+    assurance. For a sign-in that waits for it take {!complete_login_step_up_totp}.
+
+    After five wrong codes in a row, here or in {!consume_backup_code}, the account has one try every
+    three minutes, until one is right (the [code] of the [rate_limit] that {!make} takes).
 
     [time] is useful for deterministic tests and custom clocking; production callers normally omit
     it. *)
@@ -1399,7 +1402,8 @@ val disable_mfa_enrollment : t -> user_id -> string -> (Mfa.enrollment, error) r
     replaced atomically at the Accounts store facet. *)
 val regenerate_backup_codes : t -> ?count:int -> ?bytes:int -> user_id -> (mfa_backup_setup, error) result
 
-(** Consume one backup code and return user-bound single-factor recovery assurance. *)
+(** Consume one backup code and return user-bound single-factor recovery assurance. For a sign-in that
+    waits for it take {!complete_login_step_up_backup}. *)
 val consume_backup_code : t -> user_id -> code:string -> (mfa_verification, error) result
 
 (** Verify a passkey assertion as a second factor, persist the updated credential counter, and
@@ -1426,6 +1430,21 @@ val verify_passkey_factor :
     replayed, wrong-user, or insufficient-factor attempts without burning another user's pending
     step-up. *)
 val complete_login_step_up : t -> Challenge.token -> mfa_verification -> (user * token, error) result
+
+(** Complete a sign-in that waits for its second factor with a code of the authenticator [totp_id].
+
+    The code is only looked at if the sign-in still waits and the authenticator is that of whoever
+    signs in. The fifth wrong code ends the sign-in, and the account has no new tries by beginning
+    another one.
+    {[
+      match complete_login_step_up_totp accounts step_up.step_up.token ~totp_id ~code with
+      | Ok (user, token) -> set_login_cookie accounts conn token
+      | Error e -> show (string_of_error e)
+    ]} *)
+val complete_login_step_up_totp : t -> Challenge.token -> totp_id:string -> code:string -> (user * token, error) result
+
+(** The same with one of the backup codes of whoever signs in. *)
+val complete_login_step_up_backup : t -> Challenge.token -> code:string -> (user * token, error) result
 
 (** Create or replace an organization record. *)
 val create_org :
@@ -2125,7 +2144,7 @@ val email_otp_paw :
 
     Reads [mfa_token_param] (default ["mfaToken"]), [factor_param] (default ["factor"]), and
     [code_param] (default ["code"]). On success it consumes the step-up challenge, sets the Accounts
-    cookie, and redirects to [success]. *)
+    cookie, and redirects to [success]. Wrong codes are counted as {!complete_login_step_up_totp} says. *)
 val mfa_totp_paw :
   t ->
   ?mfa_token_param:string ->
@@ -2139,13 +2158,11 @@ val mfa_totp_paw :
 
 (** POST route helper for completing a pending login step-up with a backup code.
 
-    Reads [mfa_token_param] (default ["mfaToken"]), [user_param] (default ["userId"]), and
-    [code_param] (default ["code"]). The signed step-up challenge still enforces the target user, so
-    a mismatched [userId] cannot complete another account's login. *)
+    Reads [mfa_token_param] (default ["mfaToken"]) and [code_param] (default ["code"]). Whose codes
+    they are is known from the token. *)
 val mfa_backup_code_paw :
   t ->
   ?mfa_token_param:string ->
-  ?user_param:string ->
   ?code_param:string ->
   path:string ->
   success:string ->

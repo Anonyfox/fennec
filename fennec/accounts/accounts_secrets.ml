@@ -171,6 +171,10 @@ let selector_rate_key = function
   | By_email e -> "email:" ^ normalize_email e
   | By_username u -> "username:" ^ normalize_username u
 
+(* a token is known to a limit by the half of it that is no secret *)
+let token_rate_key kind token =
+  kind ^ ":" ^ (match String.index_opt token '.' with Some i -> String.sub token 0 i | None -> token)
+
 let find_by_selector t = function
   | By_id id -> t.store.users.find_user_by_id id
   | By_email e -> t.store.users.find_user_by_email (normalize_email e)

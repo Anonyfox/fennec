@@ -276,21 +276,17 @@ module Codec = Accounts_codec
         ~failed:(fun why -> Challenge.Store_error why)
     in
     let consume id purpose ~secret_hash ~now =
-      let all_tried (r : Challenge.record) = option_exists (fun max -> r.attempts >= max) r.max_attempts in
       let used =
         with_lock mutex (fun () ->
             change id (fun ((r : Challenge.record), hash) ->
-                if r.purpose <> purpose then Error Challenge.Wrong_purpose
-                else if r.revoked_at <> None then Error Challenge.Revoked
-                else if r.consumed_at <> None then Error Challenge.Already_consumed
-                else if now > r.expires_at then Error Challenge.Expired
-                else if all_tried r then Error Challenge.Too_many_attempts
-                else if hash <> secret_hash then Ok ({ r with attempts = r.attempts + 1 }, hash)
-                else Ok ({ r with consumed_at = Some now }, hash)))
+                match Challenge.refusal r ~purpose ~now with
+                | Some e -> Error e
+                | None when hash <> secret_hash -> Ok ({ r with attempts = r.attempts + 1 }, hash)
+                | None -> Ok ({ r with consumed_at = Some now }, hash)))
       in
       Result.bind used (fun (r, _) ->
           if r.consumed_at <> None then Ok r
-          else Error (if all_tried r then Challenge.Too_many_attempts else Challenge.Invalid_token))
+          else Error (Option.value (Challenge.refusal r ~purpose ~now) ~default:Challenge.Invalid_token))
     in
     let take_back id ~now =
       match change id (fun (r, hash) -> if active r then Ok ({ r with revoked_at = Some now }, hash) else Error Challenge.Revoked) with

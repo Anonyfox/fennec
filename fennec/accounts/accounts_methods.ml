@@ -106,11 +106,8 @@ struct
       | Error retry -> too_many retry
     in
     let throttle_step_up inv token =
-      (* charged BEFORE verifying the second factor — keyed on the step-up token id (+ the per-IP login
-         bucket) so a fixed mfaToken can't be used to online-guess the 6-digit TOTP / backup code. The
-         token TTL already bounds the window; this bounds the rate. *)
-      let id = match String.index_opt token '.' with Some i -> String.sub token 0 i | None -> token in
-      match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:("step-up:" ^ id) with
+      (* whoever tries codes for many accounts from one address; for the one account they are counted where they are looked at *)
+      match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:(token_rate_key "step-up" token) with
       | Ok () -> ()
       | Error retry -> too_many retry
     in
@@ -133,9 +130,6 @@ struct
       | Error e -> forbidden (client_message e)
       | Ok (Complete_login (u, token)) -> signed_in_doc inv u token
       | Ok (Step_up_required step_up) -> mfa_doc step_up
-    in
-    let complete_step_up_doc inv mfa_token verification =
-      login_doc inv (Result.bind verification (complete_login_step_up t (Challenge.token_of_string mfa_token)))
     in
     let current_user_method inv = function
       | [] -> (
@@ -209,8 +203,7 @@ struct
                 (* passwordless sign-in: consume the OTP token+code → session. Throttled by IP + the OTP
                    token id like the OTP paw (S2). Step-up via passwordless isn't carried over DDP here
                    (errors); such users complete via the HTTP paw. *)
-                let id = match String.index_opt token '.' with Some i -> String.sub token 0 i | None -> token in
-                ( match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:("otp:" ^ id) with
+                ( match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:(token_rate_key "otp" token) with
                 | Error retry -> too_many retry
                 | Ok () -> (
                   match
@@ -297,12 +290,11 @@ struct
         | None -> bad_request "completeLoginStepUp expects mfaToken"
         | Some mfa_token ->
           throttle_step_up inv mfa_token;
-          ( match (doc_get_string d "totpId", doc_get_string d "code", doc_get_string d "userId", doc_get_string d "backupCode") with
-          | Some totp_id, Some code, _, _ ->
-            complete_step_up_doc inv mfa_token (verify_totp_factor t totp_id ~code)
-          | _, _, Some user_id, Some code ->
-            complete_step_up_doc inv mfa_token (consume_backup_code t user_id ~code)
-          | _ -> bad_request "completeLoginStepUp expects {mfaToken, totpId, code} or {mfaToken, userId, backupCode}" ))
+          let token = Challenge.token_of_string mfa_token in
+          ( match (doc_get_string d "totpId", doc_get_string d "code", doc_get_string d "backupCode") with
+          | Some totp_id, Some code, _ -> login_doc inv (complete_login_step_up_totp t token ~totp_id ~code)
+          | _, _, Some code -> login_doc inv (complete_login_step_up_backup t token ~code)
+          | _ -> bad_request "completeLoginStepUp expects {mfaToken, totpId, code} or {mfaToken, backupCode}" ))
       | _ -> bad_request "completeLoginStepUp expects one document argument"
     in
     let forgot_password_method inv = function
@@ -663,6 +655,21 @@ let%test "methods: completeLoginStepUp throttles brute-forced second-factor code
           | _ -> false)
         | _ -> false
         | exception Test_methods_runtime.Error _ -> false)))
+
+let%test_unit "methods: signing in anew gives no new tries at a second factor" =
+  Test_methods_runtime.registered := [];
+  let a, account, later = with_authenticators_ () in
+  let _, factor, code, _ = account "ada" in
+  Test_methods.register a;
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
+  let call name args = match find_registered_ name inv args with Bson.Document fields -> Ok fields | _ -> Ok [] | exception Test_methods_runtime.Error { reason; _ } -> Error reason in
+  let sign_in () = List.assoc "mfaToken" (Result.get_ok (call "login" [ Bson.str "ada"; Bson.str "pw" ])) in
+  let try_ token code = Result.map ignore (call "completeLoginStepUp" [ Bson.doc [ ("mfaToken", token); ("totpId", Bson.str factor); ("code", Bson.str code) ] ]) in
+  let wrong = no_code_ [ code (); code ~steps:1 () ] in
+  List.iter (fun _ -> Hunt_unit.check_eq "a wrong one" ~expected:(Error "Incorrect MFA code") ~got:(try_ (sign_in ()) wrong)) [ 1; 2; 3; 4; 5 ];
+  Hunt_unit.check_eq "the sixth, though it is right" ~expected:(Error "Too many codes were wrong, try again in 3 minutes") ~got:(try_ (sign_in ()) (code ()));
+  later 180.;
+  Hunt_unit.check_eq "three minutes later" ~expected:(Ok ()) ~got:(try_ (sign_in ()) (code ()))
 
 let%test "methods: createUser rebinds the invocation user_id and returns a resumable token" =
   Test_methods_runtime.registered := [];

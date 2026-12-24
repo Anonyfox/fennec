@@ -21,6 +21,9 @@ let limit ~max_attempts ~window =
 let default_login = limit ~max_attempts:5 ~window:10.
 let default_create_user = limit ~max_attempts:5 ~window:10.
 
+(* Whoever reads a code off a phone gets it right within a few tries. At 480 a day it takes a year and more to guess one. *)
+let default_code = limit ~max_attempts:5 ~window:900.
+
 (* each bucket carries its own rule so the shared table can hold buckets from differently-configured
    rules and still refill / sweep each by its own capacity and rate *)
 type bucket = { mutable tokens : float; mutable last : float; lim : limit }
@@ -30,6 +33,7 @@ type t = {
   exempt : string -> bool;
   login : limit;
   create_user : limit;
+  code : limit;
   table : (string, bucket) Hashtbl.t;
   mu : Mutex.t;
   now : unit -> float;
@@ -37,8 +41,8 @@ type t = {
 }
 
 let make ?(now = Unix.gettimeofday) ?(enabled = true) ?(exempt = fun _ -> false) ?(login = default_login)
-    ?(create_user = default_create_user) () =
-  { enabled; exempt; login; create_user; table = Hashtbl.create 256; mu = Mutex.create (); now;
+    ?(create_user = default_create_user) ?(code = default_code) () =
+  { enabled; exempt; login; create_user; code; table = Hashtbl.create 256; mu = Mutex.create (); now;
     last_sweep = neg_infinity }
 
 (* how often the per-request path may run the O(n) GC sweep (seconds) *)
@@ -97,6 +101,10 @@ let charge t (specs : (string * limit) list) : (unit, int) result =
 
 let allowed t ~key rule = charge t [ (key, rule) ]
 
+let code_key account = "code\000account\000" ^ account
+let code_allowed t ~account = allowed t ~key:(code_key account) t.code
+let code_fitted t ~account = Mutex.protect t.mu (fun () -> Hashtbl.remove t.table (code_key account))
+
 let exempted t = function Some ip -> t.exempt ip | None -> false
 
 let login_allowed t ~ip ~account =
@@ -129,6 +137,18 @@ let%test "whoever tries many accounts, each from another address of the same net
   let logins = List.init 6 (fun n -> login_allowed t ~ip:(from n) ~account:(Printf.sprintf "email:%d@x" n)) and signups = List.init 6 (fun n -> create_user_allowed t ~ip:(from n)) in
   let passed = List.length (List.filter (( = ) (Ok ())) logins) and made = List.length (List.filter (( = ) (Ok ())) signups) in
   passed = 5 && made = 5 && login_allowed t ~ip:(Some "2001:db8:1:3::1") ~account:"email:9@x" = Ok ()
+
+let%test "only wrong codes count, for the account, and then one can be tried every three minutes" =
+  let now = ref 0. in
+  let t = make ~now:(fun () -> !now) () in
+  let tries account n = List.length (List.filter (fun _ -> code_allowed t ~account = Ok ()) (List.init n Fun.id)) in
+  let four = tries "ada" 4 in
+  code_fitted t ~account:"ada";
+  let five = tries "ada" 9 and other = tries "bob" 1 in
+  now := 179.;
+  let too_early = tries "ada" 1 in
+  now := 181.;
+  (four, five, other, too_early, tries "ada" 2) = (4, 5, 1, 0, 1)
 
 let%test "a limit of one's own, for each key, and what is over can be tried again when it says" =
   let now = ref 0. in

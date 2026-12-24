@@ -2621,6 +2621,43 @@ let%test "mfa_totp_paw completes step-up and sets a login cookie" =
           | [] -> false)
         | _ -> false)))
 
+let%test_unit "whoever has the password of somebody else gets to try a few codes and no more" =
+  let a, account, later = with_authenticators_ () in
+  let uid, factor, code, sign_in = account "ada" in
+  let backup = List.nth (Result.get_ok (regenerate_backup_codes a ~count:2 uid)).codes in
+  let pages = Paw.seq [ mfa_totp_paw a ~path:"/code" ~success:"/" ~error:"/again" (); mfa_backup_code_paw a ~path:"/backup" ~success:"/" ~error:"/again" () ] in
+  let opens page token code =
+    let form = Printf.sprintf "mfaToken=%s&factor=%s&code=%s" (H.percent_encode (Challenge.token_to_string token)) factor code in
+    Paw.Headers.mem (Paw.run pages (post_form_ page form)).H.headers "set-cookie"
+  in
+  let wrong = no_code_ [ code (); code ~steps:1 (); code ~steps:2 () ] in
+  let guess page times token = Hunt_unit.check "a wrong one" (not (List.exists (fun _ -> opens page token wrong) (List.init times Fun.id))) in
+  let typo = sign_in () in
+  guess "/code" 4 typo;
+  Hunt_unit.check "after four wrong ones the right one" (opens "/code" typo (code ()));
+  let again = sign_in () in
+  guess "/backup" 4 again;
+  Hunt_unit.check "and then the count begins anew" (opens "/backup" again (backup 0));
+  let guessed = sign_in () in
+  guess "/code" 3 guessed;
+  guess "/backup" 2 guessed;
+  Hunt_unit.check "after five not even the right one, and signing in anew gives no new tries"
+    (not (opens "/code" (sign_in ()) (code ~steps:1 ()) || opens "/backup" (sign_in ()) (backup 1)));
+  later 900.;
+  Hunt_unit.check "that sign-in is over" (not (opens "/code" guessed (code ~steps:1 ())));
+  Hunt_unit.check "but some minutes later another one is good" (opens "/code" (sign_in ()) (code ~steps:1 ()))
+
+let%test_unit "whoever has not come past the password can neither try a code nor use up the tries of its owner" =
+  let a, account, _ = with_authenticators_ () in
+  let _, factor, code, ada = account "ada" and _, _, _, eve = account "eve" in
+  let right = code () in
+  let tries token code = Result.is_ok (complete_login_step_up_totp a token ~totp_id:factor ~code) in
+  let made_up = Challenge.token_of_string "made.up" in
+  List.iter (fun token -> ignore (tries token (no_code_ [ right ]))) (made_up :: List.init 9 (fun _ -> eve ()));
+  Hunt_unit.check "not by a token that is none" (not (tries made_up right));
+  Hunt_unit.check "nor by the sign-in of somebody else" (not (tries (eve ()) right));
+  Hunt_unit.check "and the code is still good for its owner" (tries (ada ()) right)
+
 let%test "mfa_backup_code_paw completes step-up and consumes one backup code" =
   let a = make ~secret:"accounts-test-secret" ~store:(Store.minimongo ()) ~password_hasher:test_hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
@@ -2633,7 +2670,7 @@ let%test "mfa_backup_code_paw completes step-up and consumes one backup code" =
       | code :: _, Ok (Step_up_required step_up) ->
         let body =
           "mfaToken=" ^ H.percent_encode (Challenge.token_to_string step_up.step_up.token)
-          ^ "&userId=" ^ H.percent_encode user.id ^ "&code=" ^ H.percent_encode code
+          ^ "&code=" ^ H.percent_encode code
         in
         let r =
           Paw.run

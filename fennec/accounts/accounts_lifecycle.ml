@@ -559,11 +559,26 @@ let confirm_totp_enrollment t ?time id ~code =
                   ~metadata:[ ("status", "active"); ("factor", "totp") ];
                 Ok next)))
 
+(* A code has a few digits, and whoever has the password may sign in as often as they like. So the wrong ones count for the account,
+   by whatever way they come. *)
+let looking_at_a_code t uid check =
+  match Throttle.code_allowed t.rate_limit ~account:uid with
+  | Error seconds ->
+    let minutes = (seconds + 59) / 60 in
+    Error (Login_rejected (Printf.sprintf "Too many codes were wrong, try again in %d minute%s" minutes (if minutes = 1 then "" else "s")))
+  | Ok () ->
+    let answer = check () in
+    (match answer with
+    | Ok _ -> Throttle.code_fitted t.rate_limit ~account:uid
+    | Error e -> record_audit ~target_user_id:uid ~mechanism:Audit.Mfa t Audit.Mfa_step_up (Audit.User uid) (Audit.Failure (string_of_error e)));
+    answer
+
 let verify_totp_factor t ?time id ~code =
   match t.store.mfa.Mfa.find id with
   | None -> Error User_not_found
   | Some enrollment when enrollment.status <> Mfa.Active -> Error (Login_rejected "MFA enrollment is not active")
   | Some current ->
+    looking_at_a_code t current.user_id @@ fun () ->
     Result.bind (totp_of_enrollment t current) (fun totp ->
         Result.bind
           (Result.map_error mfa_enrollment_error
@@ -611,6 +626,7 @@ let consume_backup_code t uid ~code =
   | None -> Error User_not_found
   | Some enrollment when enrollment.status <> Mfa.Active -> Error (Login_rejected "Backup codes are not active")
   | Some current ->
+    looking_at_a_code t uid @@ fun () ->
     let mfa = mfa_service t in
     Result.bind
       (Result.map_error mfa_enrollment_error (Mfa.consume_backup_code mfa ~hashes:current.backup_hashes ~code))
@@ -855,9 +871,9 @@ let issue_password_reset t ?ttl raw_email =
 
 (* Whether a password may be the one that a link is for. This comes before the link is used up: whoever hears that it is too short has to
    be able to try again. What is wrong with a link that is none, [consume] says. *)
-let validate_password_for t challenges token password =
-  let uid = Option.bind (Challenge.about challenges token) (fun (r : Challenge.record) -> r.metadata.user_id) in
-  match Option.map (find_required_user t) uid with
+let validate_password_for t challenges ~purpose token password =
+  let record = Result.to_option (Challenge.about challenges ~purpose token) in
+  match Option.map (find_required_user t) (Option.bind record (fun r -> r.metadata.user_id)) with
   | Some (Ok user) -> validate_password_policy t ?email:(primary_email user) ?username:user.username password
   | Some (Error _) | None -> Ok ()
 
@@ -875,7 +891,7 @@ let reset_password_user t token ~password =
   | Some hasher ->
     let ( let* ) = Result.bind in
     let challenges = challenge_service t () in
-    let* () = validate_password_for t challenges token password in
+    let* () = validate_password_for t challenges ~purpose:Challenge.Password_reset token password in
     let* record =
       Result.map_error
         (fun e -> Login_rejected (Challenge.string_of_error e))
@@ -1028,7 +1044,7 @@ let enroll_account_user t token ~password =
   | Some hasher ->
     let ( let* ) = Result.bind in
     let challenges = challenge_service t () in
-    let* () = validate_password_for t challenges token password in
+    let* () = validate_password_for t challenges ~purpose:Challenge.Recovery token password in
     let* uid, record = consume_enrollment challenges token in
     let* () = Result.bind (find_required_user t uid) (still_reaches record) in
     (* for the first password, and for no other: such a link is good for a month *)
