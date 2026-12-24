@@ -237,11 +237,21 @@ let%test "resync_wrap: skips matching docs, passes changed/new ones, removes the
 let%test "doc hash: field order does not matter; values do" =
   Doc_hash.fields [ ("a", B.int 1); ("b", B.str "x") ] = Doc_hash.fields [ ("b", B.str "x"); ("a", B.int 1) ]
   && Doc_hash.fields [ ("a", B.int 1) ] <> Doc_hash.fields [ ("a", B.int 2) ]
+  && Doc_hash.fields [ ("seen", B.float 1766563300.) ] <> Doc_hash.fields [ ("seen", B.float 1766563900.5) ]
+  && Doc_hash.fields [ ("a", B.str {|x",b:"y|}) ] <> Doc_hash.fields [ ("a", B.str "x"); ("b", B.str "y") ]
 
-(* PIN the wire fingerprint: it is shared across client/server, so the canonical bytes must never
-   drift silently. [{name:"Ada",age:36}] → canon "{age:36,name:\"Ada\"}" → md5/12hex. *)
+let%test "doc hash: a document has the same one before and after the wire" =
+  let fields =
+    [ ("whole", B.float 1e6); ("part", B.float 0.1); ("large", B.Int64 9_007_199_254_740_993L); ("at", B.Date 1766563300123L);
+      ("in", B.doc [ ("name", B.Symbol "s"); ("none", B.Null) ]) ]
+  in
+  match Message.decode (Message.encode (Added { collection = "c"; id = "1"; fields; sub = None })) with
+  | Added { fields = arrived; _ } -> Doc_hash.fields arrived = Doc_hash.fields fields
+  | _ -> false
+
+(* An open page has its own copy of this code, which can be older than the server's. *)
 let%test "doc hash: fingerprint value is stable (wire contract)" =
-  Doc_hash.fields [ ("name", B.str "Ada"); ("age", B.int 36) ] = "bb5c33313341"
+  Doc_hash.fields [ ("name", B.str "Ada"); ("age", B.int 36) ] = "54818a7623c9"
 
 let%test "wire: Sub round-trips the have payload; absent stays None" =
   (match Message.decode (Message.encode (Message.Sub { id = "s"; name = "n"; params = []; have = Some [ ("c", [ ("1", "abc") ]) ] })) with
