@@ -135,6 +135,11 @@ let attach_identity identity_store ?verified_at ~created_at ~user_id key =
    and every idempotent re-seed of a demo user at boot — pay it for nothing. *)
 let create_user t ?id ?username ?email ?password ?profile () =
   let base = user_with_defaults ?id ?username ?email ?profile () in
+  Result.bind
+    (match List.find_opt (fun e -> Result.is_error (Email.normalize e.address)) base.emails with
+    | Some e -> Error (Invalid_user (Printf.sprintf "%S is no email address" e.address))
+    | None -> Ok ())
+  @@ fun () ->
   let password_ok =
     match password with
     | None -> Ok None

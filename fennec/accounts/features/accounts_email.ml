@@ -32,29 +32,8 @@ let make ~secret ~challenge =
          (String.length secret));
   { secret; challenge }
 
-let contains pred s =
-  let found = ref false in
-  String.iter (fun c -> if pred c then found := true) s;
-  !found
-
 let normalize raw =
-  let email = String.lowercase_ascii (String.trim raw) in
-  let at_count = ref 0 in
-  String.iter (fun c -> if c = '@' then incr at_count) email;
-  match String.index_opt email '@' with
-  | None -> Error (Invalid_email raw)
-  | Some 0 -> Error (Invalid_email raw)
-  | Some i when i = String.length email - 1 -> Error (Invalid_email raw)
-  | Some i
-    when !at_count <> 1
-         || contains
-              (function
-                | ' ' | '\t' | '\n' | '\r' -> true
-                | _ -> false)
-              email
-         || String.sub email (i + 1) (String.length email - i - 1) = "" ->
-    Error (Invalid_email raw)
-  | Some _ -> Ok email
+  match Identity.email ~verified:false raw with Ok key -> Ok (Identity.subject key) | Error _ -> Error (Invalid_email raw)
 
 let address_to_string a = a
 
@@ -185,7 +164,7 @@ let issue_otp t ?ttl ?(digits = 6) b =
 
 let normalize_code code =
   let code = String.trim code in
-  if code = "" || contains (function '0' .. '9' -> false | _ -> true) code then Error Invalid_otp_code
+  if code = "" || String.exists (function '0' .. '9' -> false | _ -> true) code then Error Invalid_otp_code
   else Ok code
 
 let consume_otp t ~token ~code =

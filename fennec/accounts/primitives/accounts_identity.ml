@@ -92,23 +92,10 @@ let key ~kind ~scope ?namespace ?verification subject =
 
 let password () = key ~kind:Password ~scope:Per_user "password"
 
-let valid_email email =
-  match String.index_opt email '@' with
-  | None -> false
-  | Some 0 -> false
-  | Some i when i = String.length email - 1 -> false
-  | Some _ ->
-    not
-      (String.exists
-         (function
-           | ' ' | '\t' | '\n' | '\r' -> true
-           | _ -> false)
-         email)
-
 let email ~verified raw =
   let email = lower_trim raw in
   if email = "" then Error (Blank "email")
-  else if not (valid_email email) then Error (Invalid_email raw)
+  else if not (Fennec_mail.Address.valid (Fennec_mail.Address.v email)) then Error (Invalid_email raw)
   else
     let verification = if verified then Verified else Unverified in
     Ok (key ~kind:Email ~scope:Global ~verification email)

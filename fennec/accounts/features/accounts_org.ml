@@ -231,11 +231,7 @@ let membership ?(now = Unix.gettimeofday) ?(status = Active_member) ?(role = "me
       in
       Ok { org_id; user_id; role; status; external_id; created_at = now (); updated_at = None }
 
-let normalize_email raw =
-  let email = String.lowercase_ascii (String.trim raw) in
-  match String.index_opt email '@' with
-  | Some i when i > 0 && i < String.length email - 1 -> Ok email
-  | _ -> Error (Blank "email")
+let normalize_email raw = match Accounts_identity.email ~verified:false raw with Ok key -> Ok (Accounts_identity.subject key) | Error _ -> Error (Blank "email")
 
 let invite ?(now = Unix.gettimeofday) ?(ttl = 604800.) ?(status = Invite_pending) ?accepted_at ?revoked_at
     ~id ~org_id ~email ~role ~token_hash () =

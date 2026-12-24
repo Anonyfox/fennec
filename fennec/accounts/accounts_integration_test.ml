@@ -44,6 +44,16 @@ let%test "create_user stores a password user" =
   | Ok u -> u.username = Some "Ada" && List.exists (fun e -> e.address = "ada@example.com") u.emails
   | Error _ -> false
 
+let%test "create_user: what is no address makes no account, whose owner could never be reached" =
+  let a = test_accounts () in
+  let refused email =
+    match create_user a ~username:"ada" ~email ~password:"pw" () with
+    | Error (Invalid_user why) -> why = Printf.sprintf "%S is no email address" (String.lowercase_ascii email)
+    | _ -> false
+  in
+  List.for_all refused [ "ada"; "ada example.com"; "ada@example.com, bob@example.com"; "ada@example.com>\r\nRCPT TO:<bob@example.com" ]
+  && Result.is_ok (create_user a ~username:"ada" ~email:" Ada+shop@example.com " ~password:"pw" ())
+
 let%test "create_user with password fails before persistence when no hasher is configured" =
   let store = memory_store () in
   let a = make ~secret:"accounts-test-secret" ~store () in

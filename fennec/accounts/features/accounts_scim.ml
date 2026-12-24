@@ -133,24 +133,11 @@ let normalize_display_name raw =
   | Some "" | None -> None
   | Some name -> Some name
 
-let valid_email email =
-  match String.index_opt email '@' with
-  | None -> false
-  | Some 0 -> false
-  | Some i when i = String.length email - 1 -> false
-  | Some _ ->
-    not
-      (String.exists
-         (function
-           | ' ' | '\t' | '\n' | '\r' -> true
-           | _ -> false)
-         email)
-
 let normalize_email raw =
-  let email = String.lowercase_ascii (trim raw) in
-  if email = "" then Error (Invalid_user "email cannot be blank")
-  else if valid_email email then Ok email
-  else Error (Invalid_user ("invalid email: " ^ raw))
+  match Identity.email ~verified:false raw with
+  | Ok key -> Ok (Identity.subject key)
+  | Error (Identity.Blank _) -> Error (Invalid_user "email cannot be blank")
+  | Error _ -> Error (Invalid_user ("invalid email: " ^ raw))
 
 let uniq_sorted values = List.sort_uniq String.compare values
 
