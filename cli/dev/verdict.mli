@@ -62,6 +62,9 @@ type t =
   | Server_restart  (** a server that had ended serves again *)
   | Stopped
 
+(** The path that a trigger phrase names: ["web/x.ml"] of ["web/x.ml changed, and 2 more changes"]. *)
+val trigger_path : string -> string
+
 (** The verdict's problems as line-free findings (each diagnostic of a failed build — one from its raw
     output when none parsed —, a server that an edit keeps from starting, each failing test). [[]] for a
     clean verdict. *)

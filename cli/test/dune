@@ -32,9 +32,9 @@
   (run %{test} %{exe:../fennec.exe})))
 
 ; The PRIMARY proof for the warm test worker: a direct socket drive (no dev server). It spawns the
-; worker and runs the example's COMPONENT inline-test chain + the wwfix reload fixtures, asserting the
+; worker and runs the example's COMPONENT inline-test chain + the wwfix fixtures, asserting the
 ; component tests run scoped + at low ms, a cross-file chain, changed-module reload across one worker,
-; and the kill→fallback path. Its own executable (it takes %{workspace_root} as an arg and needs
+; and what becomes of runs that never end and of workers that have gone. Its own executable (it takes %{workspace_root} as an arg and needs
 ; explicit artifact deps), driven by the rule below so `dune runtest` exercises it.
 (executable
  (name test_warm_worker)
@@ -70,6 +70,7 @@
   wwfix/v1/wwfix_v1.cma
   wwfix/v2/wwfix_v2.cma
   wwfix/ext/wwfix_ext.cma
+  wwfix/endless/wwfix_endless.cma
   test_warm_worker.exe)
  (action
   ; the REAL install paths of an archive the worker lacks (str) and one it links (unix)

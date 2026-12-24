@@ -41,7 +41,7 @@ type console = {
 
 (* What the agent knows of the server. A green build's verdict is true once the server that it started serves, so it waits for
    that ([On_trial], since when); a server that is down is told once, not with every try ([Told_down]). *)
-type standing = Serves | On_trial of Verdict.build_ok * float | Told_down
+type standing = Serves | On_trial of Untold.t * float | Told_down
 
 (* how long a verdict waits for a server that neither serves nor ends *)
 let trial = 5.
@@ -125,25 +125,21 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
 
   (* The WARM TEST WORKER: a resident bytecode process that Dynlinks the freshly compiled app objects
      per edit instead of cold-launching a relinked native test exe. It inherits CAML_LD_LIBRARY_PATH for
-     its C stubs. If the worker binary isn't present or won't start, [spawn] is None and the dev loop
-     silently stays on the cold path (Dev_tests.run_one). *)
+     its C stubs. Without its program the tests run cold; nobody waits for it but the first run. *)
   let test_worker = ref None in
+  let use_worker worker =
+    Option.iter Test_worker.shutdown !test_worker;
+    test_worker := worker;
+    Dev_tests.set_worker dev_tests worker
+  in
   let start_test_worker () =
+    use_worker None;
     Stublibs.ensure ();
-    match Test_worker.spawn ~root:(Sys.getcwd ()) () with
-    | Some w -> test_worker := Some w; Dev_tests.set_worker dev_tests (Some w)
-    | None -> test_worker := None; Dev_tests.set_worker dev_tests None
+    use_worker (Test_worker.spawn ~root:(Sys.getcwd ()) ())
   in
-  let stop_test_worker () =
-    (match !test_worker with Some w -> Test_worker.shutdown w | None -> ());
-    test_worker := None;
-    Dev_tests.set_worker dev_tests None
-  in
-  (* a framework edit (a trigger OUTSIDE the watched app roots) means the worker's preloaded image is
-     stale; restart it so subsequent runs are warm again (a stale worker would otherwise fall back via
-     a Dynlink digest mismatch — correct, just cold). Also re-derive chains (the lib graph may shift). *)
-  let restart_test_worker () = stop_test_worker (); Dev_tests.invalidate_chains dev_tests; start_test_worker () in
-  Ending.add stop_test_worker;
+  Ending.add (fun () -> use_worker None);
+  (* in Fennec's own repository it is a program of the workspace, and has to be linked anew when the framework changes *)
+  let own_worker = if Sys.file_exists "cli/dev/worker/fennec_test_worker.ml" then [ "cli/dev/worker/fennec_test_worker.bc" ] else [] in
   (* Build the worker in the dev profile NOW — lock-free, before the watch below takes the build lock —
      so its preloaded framework matches, CRC-wise, the app .cma's the watch builds in the SAME profile.
      A profile skew is exactly what makes the worker's Dynlink reject with "interface mismatch on …".
@@ -152,8 +148,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   let described = Dev_tests.start_describe dev_tests in
   Ui.meanwhile ui "building";
   if Dune_watch.distrust () then Ui.notice ui Ui.Info "dune was killed before it had saved what it built — building everything again";
-  if Sys.file_exists "cli/dev/worker/fennec_test_worker.ml" then
-    ignore (Command.run ([ "dune"; "build" ] @ Build_dir.profile_flag () @ [ "cli/dev/worker/fennec_test_worker.bc" ]));
+  if own_worker <> [] then ignore (Command.run ([ "dune"; "build" ] @ Build_dir.profile_flag () @ own_worker));
   mark "worker-build";
   (* before the watch takes the lock: a source dune once copied wrongly would be served wrongly forever *)
   (match Stale_copies.heal ~flags:(Build_dir.profile_flag ()) ~root ~context:(Build_dir.context_dir ~root) (if watch_roots = [] then [ "." ] else watch_roots) with
@@ -168,36 +163,16 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   mark "describe";
   (* plan the test targets only now: what a runner needs built depends on the worker (warm ⇒ just the
      bytecode objects it loads, never the native runner exe) and on the describe just primed *)
-  let initial_test_targets = Dev_tests.targets dev_tests in
+  let watched_tests = ref (Dev_tests.targets dev_tests) in
   Dev_tests.prime dev_tests;
-  let tests_wired = ref (initial_test_targets <> []) in
-  let watched_tests = ref initial_test_targets in
-  let dw = ref (Dune_watch.start (targets @ initial_test_targets)) in
+  let watch () = Dune_watch.start (targets @ own_worker @ !watched_tests) in
+  let dw = ref (watch ()) in
   (* WAIT for dune --watch to actually exit, don't just signal it: dune holds the build-dir lock and
      only releases it (and leaves a CONSISTENT build dir) once it finishes its current action and
      shuts down. Exiting while it is still winding down would hand the next `fennec dev` a held lock
      and a half-written build dir. [Dune_watch.stop] is SIGTERM → wait → SIGKILL. *)
-  Ending.add (fun () -> Dune_watch.stop !dw);
+  Ending.add (fun () -> ignore (Dune_watch.stop !dw));
   let dune = Dune_progress.of_build_dir (Filename.dirname (Build_dir.context_dir ~root)) in
-  (* settles to DROP: builds Dev_tests asked the watcher for (a native runner after a warm-path
-     failure) report as settles with no edit behind them. Reset by any real settle or watcher restart,
-     so a stale count can never swallow a genuine one. *)
-  let rpc_settles = ref 0 in
-  (* restart the watch with the current test plan when it differs (the worker restarted, chains
-     re-derived) — e.g. a runner that lost its warm chain needs its native exe in the watch again *)
-  let replan_watch () =
-    !tests_wired
-    && begin
-      let fresh = Dev_tests.targets dev_tests in
-      fresh <> !watched_tests
-      && begin
-        watched_tests := fresh;
-        Dune_watch.stop !dw;
-        dw := Dune_watch.start (targets @ fresh);
-        true
-      end
-    end
-  in
   mark "watch-start";
   let control_path = tmp_socket "fennec-lr" in
   Ending.add (fun () -> Sys.remove control_path);
@@ -213,22 +188,20 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   (* the module graph dune recorded (its ocamldep [.d] files) — read afresh for a verdict, and only when
      a question needs it: which session's edit an error depends on, which pages an edit reaches *)
   let graph () = lazy (Depgraph.load ~context:(Build_dir.context_dir ~root) ~roots:watch_roots) in
+  (* dune names only a burst's first change ("x changed, and 2 more changes"); the sessions' marks
+     name every file they wrote since the last verdict *)
+  let written () = match ownership with Some o -> Fennec_fastlane.Ownership.pending_files o | None -> [] in
   let classify ?backend triggers =
     let g = graph () in
-    (* dune names only a burst's first change ("x changed, and 2 more changes"); the sessions' marks
-       name every file they wrote since the last verdict *)
-    let written = match ownership with Some o -> List.map (fun f -> f ^ " changed") (Fennec_fastlane.Ownership.pending_files o) | None -> [] in
-    Affected.classify ?backend ~dependents:(fun p -> Depgraph.dependents (Lazy.force g) p) (triggers @ written)
+    Affected.classify ?backend ~dependents:(fun p -> Depgraph.dependents (Lazy.force g) p) (triggers @ List.map (fun f -> f ^ " changed") (written ()))
   in
+  let is_dir p = try Sys.is_directory (Filename.concat root p) with _ -> false in
   let emit_verdict verdict =
     match agent with
     | None -> ()
     | Some a ->
-      let is_dir p = try Sys.is_directory (Filename.concat root p) with _ -> false in
-      (* the verdict names what the sessions wrote (dune names only a burst's first change — often just
-         the directory); read before attribution below consumes the pending writes *)
-      let written = match ownership with Some o -> Fennec_fastlane.Ownership.pending_files o | None -> [] in
-      let kind, summary, trigger, ms, fields = Verdict.agent_event (Verdict.with_written ~is_dir ~written verdict) in
+      (* the verdict names what the sessions wrote; read before attribution below consumes the pending writes *)
+      let kind, summary, trigger, ms, fields = Verdict.agent_event (Verdict.with_written ~is_dir ~written:(written ()) verdict) in
       (* a cycle no edit stands behind (listing-only, nothing served, no tests) is tagged, so the
          post-edit hook never mistakes it for an edit's verdict — see {!Verdict.is_churn}; judged on
          dune's own triggers *)
@@ -257,7 +230,10 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   Ending.add (fun () -> emit_verdict Verdict.Stopped);
   let is_ready = ref false in
   let standing = ref Serves in
-  let pending_agent_success = ref None in
+  let untold = ref None in
+  let verdict_of (news : Untold.t) = Untold.verdict news ~affected:(classify ~backend:(news.served = Verdict.Backend_restart) news.trigger) in
+  (* the verdict that waits for its server is told with the next one *)
+  let take_back () = match !standing with On_trial (news, _) -> untold := Some news; standing := Serves | Serves | Told_down -> () in
   let gateway_url = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) dev_base in
   (* FENNEC_DEV_PARENT lets the server watch THIS supervisor and self-exit if we die (even on
      SIGKILL), so it can never be left holding the dev port. FENNEC_DEV_UI asks the server to
@@ -313,6 +289,24 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
     let test_worker_pid = match !test_worker with Some w -> [ Test_worker.pid w ] | None -> [] in
     Pidfile.record pidfile
       ([ Unix.getpid (); Dune_watch.pid !dw; worker_pid ] @ test_worker_pid @ mongo_pid @ server_pid)
+  in
+  (* what has changed in builds that nothing was done with: a newer one was there already *)
+  let changes = ref [] in
+  let changed_too triggers = changes := !changes @ List.filter (fun file -> not (List.mem file !changes)) triggers in
+  (* What the tests need may be other targets than the watch has: a library was added, a runner cannot run warm any more. A dune that
+     watches is asked for nothing else than its own targets (3.23): an edit saved while it builds something for `dune rpc build` is
+     built by nobody, and when it builds already that request is never answered, nor any other after it. So it is started anew, and
+     what waits for these targets waits for its first build. *)
+  let replan_watch () =
+    let fresh = Dev_tests.targets dev_tests in
+    fresh <> !watched_tests
+    && begin
+      changed_too (Dune_watch.stop !dw);
+      watched_tests := fresh;
+      dw := watch ();
+      record_pids ();
+      true
+    end
   in
   let serving () = match !server with Up _ -> true | Down -> false in
 
@@ -403,14 +397,15 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
      anything ends, for the terminal is given back first. *)
   let console = ref None in
   let teardown_console () =
+    let open_one = !console in
+    console := None;
     Option.iter
       (fun { client; app; keyboard; _ } ->
         Option.iter (fun was -> try Unix.tcsetattr Unix.stdin Unix.TCSANOW was with Unix.Unix_error _ -> ()) keyboard;
         Ui.commit_prompt ui (* drop the prompt line from the live UI *);
         Fennec_console.Console_client.close client;
         Option.iter Console_app.stop app)
-      !console;
-    console := None
+      open_one
   in
   (* it keeps the code it was started with; that is said once *)
   let tell_old_console () =
@@ -423,19 +418,6 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   Ending.add teardown_console (* restore the terminal (raw → cooked) before anything prints *);
   Ending.add (fun () -> Ui.working ui (Some { what = "stopping"; since = now (); steps = Fun.const None }));
   record_pids ();
-
-  (* a trigger touches the FRAMEWORK (not the watched app) when its path lies outside every app
-     watch_root — then the worker's preloaded image is stale and must be restarted. (A trigger string
-     looks like "<path> changed"; we test path membership in a watch_root.) *)
-  let trigger_under_watch_root trg =
-    let path = match String.index_opt trg ' ' with Some i -> String.sub trg 0 i | None -> trg in
-    (watch_roots = [] && Filename.is_relative path && not (String.starts_with ~prefix:"../" path))
-    || List.exists (fun root -> path = root || (String.length path > String.length root && String.sub path 0 (String.length root + 1) = root ^ "/")) watch_roots
-  in
-  let framework_changed triggers =
-    (* only meaningful while a worker is up; and ignore the test targets themselves *)
-    !test_worker <> None && triggers <> [] && not (List.exists trigger_under_watch_root triggers)
-  in
 
   (* ═══════════ build outcomes: a green settle (restart / reload / css / tests) or a failure ═══════════ *)
 
@@ -453,48 +435,81 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
     | _ -> ()
   in
 
-  let has_settled = ref false and testing = ref None in
+  let has_settled = ref false in
   (* when the server binary was linked that the last green build was judged with *)
   let judged = ref 0. in
+  (* a [dune] file has changed since the last green build: maybe there is a new C-stub library, or one with tests *)
+  let has_new_stanzas = ref false in
+
+  (* a build is done that comes after the one that was handled last. A hook that asks whether dune has heard of everything writes a file into
+     the project's folder, and that is none *)
+  let is_overtaken () =
+    List.exists
+      (function Dune_watch.Settled_build { triggers; _ } -> triggers <> [ ". changed" ] | Exited -> true | Build_started -> false)
+      (Dune_watch.news !dw)
+  in
+  (* Told at once, or when the server that it has started serves. Not while a newer build runs: whoever waits for that one's verdict would
+     take this for it *)
+  let tell tests =
+    let tell (news : Untold.t) =
+      let news = Untold.after (Some news) { news with tests } in
+      untold := None;
+      if news.served <> Verdict.No_served_change then standing := On_trial (news, now ())
+      else if is_overtaken () || Dune_watch.is_building !dw then untold := Some news
+      else emit_verdict (Verdict.Build_ok (verdict_of news))
+    in
+    Option.iter tell !untold
+  in
+  (* how many more to try: when two in a row have ended before they ran a single test, so will the next one *)
+  let workers_left = ref 2 in
+  (* The tests that a build concerns, once the server and the browsers have it. A newer one ends them: they run with that *)
+  let rec test () =
+    if not (replan_watch ()) then
+      match Dev_tests.run_changed ~unless:is_overtaken dev_tests with
+      | Nothing_changed -> tell None
+      | Ran tests ->
+        Ui.tested ui ~passed:tests.total_passed ~failed:tests.total_failed ~libs:(List.length tests.results) ~ms:tests.ms;
+        List.iter
+          (fun (r : Dev_tests.result) -> if r.failed > 0 then Ui.notice ui Ui.Warn (Printf.sprintf "test failures in %s:\n%s" r.lib (String.trim r.output)))
+          tests.results;
+        tell (Some tests)
+      | Unwanted -> ()
+      | Not_loaded (runner, why) ->
+        (* while dune builds, its files are of two builds *)
+        if not (is_overtaken () || Dune_watch.is_building !dw) then (Dev_tests.not_loaded dev_tests runner why; test ())
+      | Worker_ended ->
+        if Option.fold ~none:false ~some:Test_worker.has_answered !test_worker then workers_left := 2;
+        decr workers_left;
+        if !workers_left > 0 then start_test_worker () else use_worker None;
+        test ()
+  in
+
   let on_build_ok triggers dur =
     mark "build-settled";
-    (* a [dune] file changed, or no server runs yet and this build has whatever changed before it: maybe a
+    (* no server runs yet and this build has whatever changed before it, or there are new stanzas: maybe a
        new C-stub library, so the next spawn looks for stub dirs again *)
-    let is_dune trg = Filename.basename (match String.index_opt trg ' ' with Some i -> String.sub trg 0 i | None -> trg) = "dune" in
-    if !server = Down || List.exists is_dune triggers then Stublibs.invalidate ();
+    if !server = Down || !has_new_stanzas then Stublibs.invalidate ();
     Crash_limiter.reset limiter;
     dune_exits := 0;
-    (* a framework edit invalidates the worker's once-linked image: restart it so the next test run is
-       warm again (a stale worker would otherwise just fall back via a Dynlink digest mismatch). *)
-    if framework_changed triggers then (restart_test_worker (); ignore (replan_watch ()));
-    let agent_success = ref None in
-    let just_wired_tests = ref false in
-    let remember_agent served =
-      agent_success :=
-        Some
-          { Verdict.trigger = triggers;
-            served;
-            build_ms = dur;
-            tests = Verdict.Tests_not_changed;
-            affected = classify ~backend:(served = Verdict.Backend_restart) triggers }
-    in
+    let news served = untold := Some (Untold.after !untold { trigger = triggers; served; build_ms = dur; tests = None }) in
     let restarted () =
       (* whatever was told of the server before this one is out of date; the verdict below tells of this one *)
       standing := Serves;
       Ui.rebuilt ui ~trigger:triggers ~ms:dur;
       tell_old_console ();
-      remember_agent Verdict.Backend_restart
+      news Verdict.Backend_restart
     in
     (* dune already rolling another build (a still-running edit burst): its artifact is being
        rewritten. Do nothing — the next settle restarts once, on a stable image. Coalesces the
        storm AND dodges a half-written load, with no wait: it's a state check, not a debounce. *)
     let stable = not (Dune_watch.is_building !dw) and before = !judged in
     if stable then judged := mtime exe;
-    if not stable then ()
+    if not stable then changed_too triggers
     else if !server = Down && not !is_ready then
       (* the first start: the URL banner ([Ui.ready]) tells of it, when the server reports its ports *)
       if Sys.file_exists exe then start_or_restart (fun () -> ()) else Ui.notice ui Ui.Info "built — waiting for the server binary…"
     else begin
+      take_back ();
       (match !server with
       | Down -> start_or_restart restarted (* it had crashed *)
       | Up up ->
@@ -511,90 +526,32 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
           | Assets.Reload ->
             ping control_path "reload";
             Ui.reloaded ui ~trigger:triggers ~ms:dur;
-            remember_agent Verdict.Full_reload
+            news Verdict.Full_reload
           | Assets.Css_only ->
             ping control_path "css";
             Ui.restyled ui ~trigger:triggers ~ms:dur;
-            remember_agent Verdict.Css_only
+            news Verdict.Css_only
           (* nothing the server cares about changed — but if this green build FIXED a prior error
              (a revert to identical bytes), clear the stuck panel; otherwise stay silent *)
           | Assets.Nothing ->
             Ui.resolved ui ~ms:dur;
-            remember_agent Verdict.No_served_change));
-      (* after the first successful settle, wire inline test runner targets into the watch so
-         dune rebuilds them on every change. Only restart the watcher once (idempotent). *)
-      if not !tests_wired then begin
-        let test_targets = Dev_tests.targets dev_tests in
-        if test_targets <> [] then begin
-          tests_wired := true;
-          just_wired_tests := true;
-          (* restart the watcher with the expanded target list — dune now builds what each runner
-             needs (the worker's bytecode objects, or a native exe) alongside the server *)
-          watched_tests := test_targets;
-          Dune_watch.stop !dw;
-          dw := Dune_watch.start (targets @ test_targets);
-          record_pids ()
-        end
-      end;
-      (* run inline test runners whose exe mtime advanced since the last settle *)
-      let tests =
-        testing := Some (now ());
-        let ran = Dev_tests.run_changed dev_tests in
-        testing := None;
-        rpc_settles := !rpc_settles + Dev_tests.take_rpc_settles dev_tests;
-        (* a library joined the graph: the watch now builds its objects too (its restart's initial
-           build is no edit — drop that settle) *)
-        if Dev_tests.take_replan dev_tests && replan_watch () then incr rpc_settles;
-        match ran with
-        | None -> None
-        | Some s ->
-          Ui.tested ui ~passed:s.Dev_tests.total_passed ~failed:s.Dev_tests.total_failed
-            ~libs:(List.length s.Dev_tests.results) ~ms:s.Dev_tests.ms;
-          List.iter (fun (r : Dev_tests.result) ->
-            if r.Dev_tests.failed > 0 then
-              Ui.notice ui Ui.Warn (Printf.sprintf "test failures in %s:\n%s" r.Dev_tests.lib (String.trim r.Dev_tests.output)))
-            s.Dev_tests.results;
-          Some s
-      in
-      if !just_wired_tests then pending_agent_success := !agent_success
-      else
-      let agent_success =
-        match (!pending_agent_success, tests) with
-        | Some pending, Some _ ->
-          pending_agent_success := None;
-          Some pending
-        | Some pending, None ->
-          (* Do not strand a hook if the follow-up settle after wiring tests did not produce
-             a changed runner. It is still the completed green verdict for the edit. *)
-          pending_agent_success := None;
-          Some pending
-        | None, _ -> !agent_success
-      in
-      Option.iter
-        (fun (build : Verdict.build_ok) ->
-          let tests =
-            match (!standing, Verdict.tests_of_summary tests) with
-            (* the verdict that this one takes the place of was not told, and its tests did not run again *)
-            | On_trial ({ tests = Tests_failed _ as failed; _ }, _), Verdict.Tests_not_changed -> failed
-            | _, tests -> tests
-          in
-          let build = { build with tests } in
-          if build.served = Verdict.No_served_change then emit_verdict (Verdict.Build_ok build) else standing := On_trial (build, now ()))
-        agent_success
+            news Verdict.No_served_change));
+      if !has_new_stanzas then (has_new_stanzas := false; ignore (Dev_tests.refresh dev_tests));
+      (match !test_worker with Some worker when not (Test_worker.is_current worker) -> start_test_worker () | Some _ | None -> ());
+      (* nothing to tell: the server binary is being written, and the build that does so is going to be told *)
+      if !untold <> None then test ()
     end
   in
 
   let on_build_failed _n triggers messages =
-    pending_agent_success := None;
-    (* the verdict on the build before is out of date *)
-    (match !standing with On_trial _ -> standing := Serves | Serves | Told_down -> ());
+    take_back ();
     (* a library the watch still builds for a test was deleted (or renamed): dune can't build the
        target the plan names, and every edit would fail the same way until a restart. That is not the
        app's error: re-read the library graph and re-plan — the restarted watch's first build is the
        edit's real verdict. *)
-    if !tests_wired && Dune_watch.find_sub messages "Don't know how to build" <> None
-       && (Dev_tests.refresh dev_tests; replan_watch ())
-    then Ui.notice ui Ui.Info "the library graph changed — re-planned the watch"
+    if Dune_watch.find_sub messages "Don't know how to build" <> None
+       && (ignore (Dev_tests.refresh dev_tests); replan_watch ())
+    then (changed_too triggers; Ui.notice ui Ui.Info "the library graph changed — re-planned the watch")
     else begin
     Ui.failed ui ~raw:messages ~trigger:triggers ~serving:(serving ());
     emit_verdict
@@ -626,15 +583,15 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
       Ui.notice ui Ui.Warn ("dune watcher exited — restarting" ^ if is_news then because else "");
       emit_verdict (Verdict.Watcher_restart said);
       Command.sleep 0.5;
-      rpc_settles := 0;
-      watched_tests := (if !tests_wired then Dev_tests.targets dev_tests else []);
-      dw := Dune_watch.start (targets @ !watched_tests);
+      changed_too (Dune_watch.stop !dw);
+      watched_tests := Dev_tests.targets dev_tests;
+      dw := watch ();
       record_pids ())
   in
 
   let tell_down crash =
     (match !standing with
-     | On_trial (build, _) -> emit_verdict (Verdict.Build_ok { build with served = Backend_crash crash })
+     | On_trial (news, _) -> emit_verdict (Verdict.Build_ok { (verdict_of news) with served = Backend_crash crash })
      | Serves -> emit_verdict (Verdict.Server_crash crash)
      | Told_down -> ());
     standing := Told_down
@@ -704,17 +661,21 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
     Dune_progress.close dune;
     (* the saves up to now are in this build *)
     if !awaited <> None then await_save ();
+    let is_dune file = Filename.basename file = "dune" in
+    (* of many changes dune names one, and of a new file its folder *)
+    let is_vague trigger = let path = Verdict.trigger_path trigger in trigger <> path ^ " changed" || is_dir path in
+    if List.exists is_dune (List.map Verdict.trigger_path triggers @ written ()) || (List.exists is_vague triggers && Dev_tests.has_new_stanzas dev_tests)
+    then has_new_stanzas := true;
     match outcome with
     | Dune_watch.Ok -> on_build_ok triggers duration_ms
     | Dune_watch.Errors n -> on_build_failed n triggers messages
   in
   let handle = function
     | Dune_watch.Build_started -> heard := []; emit_building ()
-    (* a build WE asked the watcher for (no edit behind it): not a cycle — drop it *)
-    | Dune_watch.Settled_build { triggers = []; _ } when !rpc_settles > 0 -> decr rpc_settles
     | Dune_watch.Settled_build { outcome; triggers; duration_ms; messages } ->
-      (* a real cycle supersedes any outstanding drop count (the burst collapse may have eaten it) *)
-      if triggers <> [] then rpc_settles := 0;
+      changed_too triggers;
+      let triggers = !changes in
+      changes := [];
       dispatch_settle outcome triggers duration_ms messages
     | Dune_watch.Exited -> on_dune_exit ()
   in
@@ -724,7 +685,10 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
      so draining without this guard spins forever at 100% CPU. *)
   let rec newest ev = match ev with
     | Dune_watch.Exited -> ev (* nothing newer than death *)
-    | _ -> match (try Dune_watch.poll !dw ~timeout:0. with _ -> None) with Some e -> newest e | None -> ev in
+    | _ ->
+      match (try Dune_watch.poll !dw ~timeout:0. with _ -> None) with
+      | None -> ev
+      | Some next -> (match ev with Settled_build { triggers; _ } -> changed_too triggers | Build_started | Exited -> ()); newest next in
   (* did the server exit on its own? reap it (WNOHANG) and report a crash on the instance. *)
   let check_server () =
     match !server with
@@ -770,11 +734,11 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
 
   (* when the console is active, wait on stdin + its socket so keystrokes are responsive, then poll
      dune non-blockingly; with no console, the original 0.2s dune-driven wait. *)
-  let pump_console () =
+  let pump_console ~wait =
     match !console with
     | None -> false
     | Some { session; _ } ->
-      (match Fennec_console.Repl.turn session ~wait:0.15 with
+      (match Fennec_console.Repl.turn session ~wait with
        | `Ok -> ()
        | `Interrupt -> Ending.now ()
        | `Quit -> teardown_console (); Ui.notice ui Ui.Info "the console is closed (Ctrl-C ends fennec dev)"
@@ -792,20 +756,21 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
     | Some since, _ -> later "building" since of_dune
     | None, Up _ when not !is_ready -> first "starting the server" unknown
     | None, Up up when not !booted -> later "starting the server" up.since unknown
-    | None, _ -> Option.bind !testing (fun since -> later "testing" since unknown)
+    | None, _ -> Option.bind (Dev_tests.running dev_tests) (fun (lib, since) -> later ("testing " ^ lib) since unknown)
   in
   let judge () =
     match !standing with
-    | On_trial (build, _) when !booted ->
-      (* not while the next build runs: whoever waits for that one's verdict would take this for it *)
-      if not (Dune_watch.is_building !dw) then (standing := Serves; emit_verdict (Verdict.Build_ok build))
-    | On_trial (build, since) when now () -. since > trial ->
+    | On_trial (news, _) when !booted ->
+      (* not while the next build runs: see [tell] *)
+      if not (Dune_watch.is_building !dw) then (standing := Serves; emit_verdict (Verdict.Build_ok (verdict_of news)))
+    | On_trial (news, since) when now () -. since > trial ->
       standing := Told_down;
-      emit_verdict (Verdict.Build_ok { build with served = Backend_slow })
+      emit_verdict (Verdict.Build_ok { (verdict_of news) with served = Backend_slow })
     | Serves | On_trial _ | Told_down -> ()
   in
   let look_after () = drain_server (); judge (); Ui.working ui (work ()) in
-  Command.while_waiting look_after (* a test that runs cold keeps no request and no banner waiting *);
+  (* tests that run keep no request, no banner and no key waiting *)
+  Command.while_waiting (fun () -> look_after (); ignore (pump_console ~wait:0.));
   let heed_saves () =
     match !awaited with
     | Some saves when (not (Dune_watch.is_building !dw)) && Saves.again saves -> start_or_restart (fun () -> ())
@@ -820,7 +785,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
        noticed until the burst quieted. *)
     check_server ();
     heed_saves ();
-    if pump_console () then (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ())
+    if pump_console ~wait:0.15 then (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ())
     else begin
       (* wait on dune AND the server together: a server line (its "bound" report, a request) is read
          the moment it is printed, not after the next dune event or the 0.2s tick *)

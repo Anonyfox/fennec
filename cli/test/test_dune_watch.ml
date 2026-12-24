@@ -60,6 +60,24 @@ let () =
   check "a newline-less final settle is flushed on EOF" (match drain 4 with Some (W.Settled_build { outcome = W.Errors 2; _ }) -> true | _ -> false);
   Unix.close rd
 
+(* what is going to be said, for who does something else meanwhile and wants to know whether that is still wanted *)
+let () =
+  print_endline "Dune_watch.news (over a pipe):";
+  let rd, wr = Unix.pipe () in
+  let t = W.of_fd rd in
+  let writes s = ignore (Unix.write_substring wr s 0 (String.length s)) in
+  let is_first = function Some (W.Settled_build { outcome = W.Ok; triggers = [ "a.ml changed" ]; _ }) -> true | _ -> false in
+  check "nothing yet, and nobody waits for it" (W.news t = []);
+  writes "********** NEW BUILD (a.ml changed) **********\nSuccess, waiting for filesystem changes...\n";
+  writes "********** NEW BUILD (b.ml changed) **********\n";
+  let all = W.news t in
+  check "a build from its beginning to its end, and that the next one runs"
+    (List.length all = 3 && List.hd all = W.Build_started && is_first (List.nth_opt all 1) && List.nth all 2 = W.Build_started);
+  check "asked again, the same" (W.news t = all);
+  check "and all of it is still polled" (W.poll t ~timeout:0. = Some W.Build_started && is_first (W.poll t ~timeout:0.));
+  Unix.close wr;
+  check "dune has ended" (W.news t = [ W.Build_started; W.Exited ])
+
 (* regression: after EOF, poll must return Exited but NOT spin — the supervisor's `newest`
    drains with timeout:0. in a loop, so if poll keeps returning Some Exited on a dead fd,
    `newest` recurses forever → 100% CPU. Verify Exited is returned, then the fd is inert. *)

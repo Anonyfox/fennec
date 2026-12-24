@@ -78,9 +78,10 @@ val last_words : t -> string list
 (** The process to supervise and clean up: the one that holds dune ({!Lifeline.pid}). *)
 val pid : t -> int
 
-(** Stop the watcher and wait until dune has ended, in order if it can. Closes the read pipe. Safe to call
-    multiple times. *)
-val stop : t -> unit
+(** Stop the watcher and wait until dune has ended, in order if it can. Closes the read pipe. What had changed by then, without that
+    a settled build was polled for it: the first build of the next watcher has it, and does not say so. Stopped already, it does
+    nothing. *)
+val stop : t -> string list
 
 (** The read end of dune's stderr, to wait on together with other inputs (then {!poll} with a zero
     timeout). *)
@@ -89,6 +90,9 @@ val fd : t -> Unix.file_descr
 (** Block up to [timeout] seconds for the next event; [None] on timeout (so the caller
     can also poll the server's health). Never raises. *)
 val poll : t -> timeout:float -> event option
+
+(** What {!poll} is going to say of all that dune has written by now. Never waits. *)
+val news : t -> event list
 
 (** Whether dune is currently mid-build — a build started ("NEW BUILD") that has not yet
     settled. A caller defers acting on a just-settled build while a newer one is in flight: the
