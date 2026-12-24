@@ -4,12 +4,12 @@ let all : (unit -> unit) list ref = ref []
 let add f = all := f :: !all
 let begun = ref false
 
-let now () =
+let now ?(code = 0) () =
   if not !begun then begin
     begun := true;
     List.iter (fun f -> try f () with _ -> ()) !all
   end;
-  exit 0
+  exit code
 
 let on_signals () =
   let leads_here = Sys.Signal_handle (fun _ -> now ()) in

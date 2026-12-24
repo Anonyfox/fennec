@@ -71,6 +71,10 @@ val distrust : unit -> bool
     the other end, then [poll]). [pid] is 0. Not for production use. *)
 val of_fd : Unix.file_descr -> t
 
+(** What dune has said since its last build was done, without its lines about builds. After {!Exited} that is why it ended:
+    [[ "Error: A running dune (pid: 4711) instance has locked the build directory. …" ]]. *)
+val last_words : t -> string list
+
 (** The process to supervise and clean up: the one that holds dune ({!Lifeline.pid}). *)
 val pid : t -> int
 

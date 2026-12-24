@@ -13,5 +13,5 @@ val add : (unit -> unit) -> unit
 (** Ctrl-C, a [kill] and a closed terminal lead to {!now}. *)
 val on_signals : unit -> unit
 
-(** Do it all and leave. A second call, a second Ctrl-C, leaves at once. *)
-val now : unit -> 'a
+(** Do it all and leave, with 0 or the exit [code] of what went wrong. A second call, a second Ctrl-C, leaves at once. *)
+val now : ?code:int -> unit -> 'a

@@ -50,8 +50,8 @@ type t =
   | Ready of ready
   | Build_ok of build_ok
   | Build_failed of build_failed
-  | Watcher_restart
-  | Watcher_exit
+  | Watcher_restart of string list  (** dune ended, with these last words, and is started again *)
+  | Watcher_exit of string list  (** dune does not stay up, and nobody tries again *)
   | Server_crash of crash  (** a server ended, and not because of an edit just made *)
   | Server_restart  (** a server that had ended serves again *)
   | Stopped

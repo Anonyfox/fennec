@@ -581,17 +581,22 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
 
   (* ═══════════ failure recovery: watcher exit, code crash, a held dev port ═══════════ *)
 
+  let why_dune_ended = ref [] in
   let on_dune_exit () =
     incr dune_exits;
+    let said = Dune_watch.last_words !dw in
+    let because = if said = [] then "" else ":\n" ^ String.concat "\n" said in
+    let is_news = said <> !why_dune_ended in
+    why_dune_ended := said;
     (* a healthy dune --watch never exits on its own; if it keeps dying, the build environment is
        broken and respawning every 0.5s would just spin and spam. Give up cleanly after a few. *)
     if !dune_exits > 5 then (
-      Ui.notice ui Ui.Error "dune --watch keeps exiting — fix the build environment, then restart `fennec dev`";
-      emit_verdict Verdict.Watcher_exit;
-      Ending.now ())
+      Ui.notice ui Ui.Error ("dune --watch keeps exiting — fix the build environment, then restart `fennec dev`" ^ because);
+      emit_verdict (Verdict.Watcher_exit said);
+      Ending.now ~code:1 ())
     else (
-      Ui.notice ui Ui.Warn "dune watcher exited — restarting";
-      emit_verdict Verdict.Watcher_restart;
+      Ui.notice ui Ui.Warn ("dune watcher exited — restarting" ^ if is_news then because else "");
+      emit_verdict (Verdict.Watcher_restart said);
       Command.sleep 0.5;
       rpc_settles := 0;
       watched_tests := (if !tests_wired then Dev_tests.targets dev_tests else []);

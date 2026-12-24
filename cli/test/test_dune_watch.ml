@@ -76,5 +76,18 @@ let () =
   Unix.close rd2
 
 let () =
+  print_endline "Dune_watch, why dune ended:";
+  let rd, wr = Unix.pipe () in
+  let t = W.of_fd rd in
+  let rec last () = match W.poll t ~timeout:0.2 with Some W.Exited -> () | Some _ | None -> last () in
+  let said = "File \"a.ml\", line 1:\nError: Unbound value b\nHad 1 error, waiting for filesystem changes...\nError: A running dune (pid: 4711) instance has locked the build directory." in
+  ignore (Unix.write_substring wr said 0 (String.length said));
+  Unix.close wr;
+  last ();
+  check "its last words are what it said since its last build"
+    (W.last_words t = [ "Error: A running dune (pid: 4711) instance has locked the build directory." ]);
+  Unix.close rd
+
+let () =
   if !fails = 0 then print_endline "all Dune_watch tests passed."
   else (Printf.printf "%d FAILED\n" !fails; exit 1)

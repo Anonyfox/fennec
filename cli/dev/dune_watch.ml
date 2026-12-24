@@ -83,6 +83,7 @@ let pid t = Option.fold ~none:0 ~some:Lifeline.pid t.held
 let fd t = t.fd
 let is_building t = t.building
 let since t = t.since
+let last_words t = List.filter (( <> ) "") (String.split_on_char '\n' (Buffer.contents t.msg))
 
 let stop t =
   Option.iter

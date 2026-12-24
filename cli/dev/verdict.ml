@@ -52,8 +52,8 @@ type t =
   | Ready of ready
   | Build_ok of build_ok
   | Build_failed of build_failed
-  | Watcher_restart
-  | Watcher_exit
+  | Watcher_restart of string list
+  | Watcher_exit of string list
   | Server_crash of crash
   | Server_restart
   | Stopped
@@ -137,6 +137,8 @@ let last_words said =
   | [] -> List.filteri (fun i _ -> i >= List.length said - shown) said
   | error -> List.filteri (fun i _ -> i < shown) error
 
+let with_last_words head said = String.concat "\n" (head :: (if said = [] then [] else "" :: last_words said))
+
 let summary = function
   | Ready { url; dir } -> Printf.sprintf "ready · %s · watching %s" url dir
   | Build_ok b ->
@@ -158,9 +160,9 @@ let summary = function
     let affected = Affected.short b.affected in
     let lines = if affected = "" then [ head ] else [ head; "affected: " ^ affected ] in
     String.concat "\n" (lines @ [ ""; first_diagnostic_text b.diagnostics b.raw ])
-  | Watcher_restart -> "dune watcher exited · restarting"
-  | Watcher_exit -> "dune --watch keeps exiting · restart `fennec dev`"
-  | Server_crash { ending; said } -> String.concat "\n" (("the server " ^ ending) :: (if said = [] then [] else "" :: last_words said))
+  | Watcher_restart said -> with_last_words "dune watcher exited · restarting" said
+  | Watcher_exit said -> with_last_words "dune --watch keeps exiting · restart `fennec dev`" said
+  | Server_crash { ending; said } -> with_last_words ("the server " ^ ending) said
   | Server_restart -> "the server is up again"
   | Stopped -> "stopped"
 
@@ -189,7 +191,7 @@ let fields = function
     [ ("serving", string_of_bool b.last_good_serving);
       ("affected", Affected.short b.affected);
       ("diagnostics", string_of_int (List.length b.diagnostics)) ]
-  | Watcher_restart | Watcher_exit | Server_crash _ | Server_restart | Stopped -> []
+  | Watcher_restart _ | Watcher_exit _ | Server_crash _ | Server_restart | Stopped -> []
 
 (* A settle that answers no edit: every trigger is a DIRECTORY listing change (a file appeared or
    vanished — the fastlane's sync cookie, an editor's swap file, a new file nothing builds from), nothing
@@ -242,8 +244,8 @@ let agent_event = function
   | Ready _ as v -> ("ready", summary v, [], None, fields v)
   | Build_ok b as v -> (served_kind b.served, summary v, b.trigger, b.build_ms, fields v)
   | Build_failed b as v -> ("build_failed", summary v, b.trigger, None, fields v)
-  | Watcher_restart as v -> ("watcher_restart", summary v, [], None, [])
-  | Watcher_exit as v -> ("watcher_exit", summary v, [], None, [])
+  | Watcher_restart _ as v -> ("watcher_restart", summary v, [], None, [])
+  | Watcher_exit _ as v -> ("watcher_exit", summary v, [], None, [])
   | Server_crash _ as v -> ("server_crash", summary v, [], None, [])
   | Server_restart as v -> ("server_restart", summary v, [], None, [])
   | Stopped as v -> ("stopped", summary v, [], None, [])
