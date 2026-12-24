@@ -63,6 +63,8 @@ type t = {
   mutable ip_override : string option;                     (* real client IP, set by a trusted-proxy paw *)
   mutable scheme_override : string option;                 (* forwarded scheme, set by a trusted-proxy paw *)
   mutable path_params : (string * string) list;           (* captured by a :param / *splat route *)
+  mutable guard : (t -> t) option;                         (* who is asked before a route's handler runs,
+                                                              and has not been asked yet: see {!enter} *)
   mutable error : string option;                           (* a short error message when the request
                                                               failed through the funnel (handler
                                                               exception / timeout); read into the
@@ -80,7 +82,7 @@ let make (req : H.request) : t =
   { req; started_at = Access.now (); status = 200; resp_headers = []; resp_body = ""; state = Unset;
     upgrade = None; stream = None; before_send = []; before_send_last = []; assigns = Assigns.empty; query_params = None;
     cookies = None; body_params = None; files = None; meth_override = None; ip_override = None;
-    scheme_override = None; path_params = []; error = None; access_sink = None }
+    scheme_override = None; path_params = []; guard = None; error = None; access_sink = None }
 
 (* ============================ server-facing consumption ====================== *)
 (* What the server reads off a finished conn to write the response. Not usually
@@ -305,6 +307,44 @@ let override_scheme (c : t) (s : string) : t = c.scheme_override <- Some s; c
 
 (* set the captured path params (used by a :param/route) *)
 let set_path_params (c : t) (ps : (string * string) list) : t = c.path_params <- ps; c
+
+(* ---- between a route and its handler ---- *)
+
+let guard (c : t) (paw : t -> t) : t = c.guard <- Some paw; c
+
+(* a route has matched: what guards it is asked first, once *)
+let enter (c : t) (handler : t -> t) : t =
+  match c.guard with
+  | None -> handler c
+  | Some guard ->
+    c.guard <- None;
+    let c = guard c in
+    if answered c then c else handler c
+
+(* does the answer give away something? Not one that refuses or sends elsewhere, and not what a browser asks beforehand *)
+let gives (c : t) : bool =
+  match c.state with Set -> c.status < 300 && meth c <> H.OPTIONS | Streaming | Upgraded -> true | Unset | Halted -> false
+
+(* somebody has answered without [enter]: the answer is kept back while the guard is asked *)
+let check_answer (c : t) : t =
+  if c.guard = None || not (gives c) then c
+  else begin
+    let status = c.status and headers = c.resp_headers and body = c.resp_body and state = c.state and upgrade = c.upgrade and stream = c.stream in
+    c.status <- 200;
+    c.resp_headers <- [];
+    c.resp_body <- "";
+    c.state <- Unset;
+    c.upgrade <- None;
+    c.stream <- None;
+    enter c (fun c ->
+        c.status <- status;
+        c.resp_headers <- c.resp_headers @ headers;
+        c.resp_body <- body;
+        c.state <- state;
+        c.upgrade <- upgrade;
+        c.stream <- stream;
+        c)
+  end
 
 (* register a hook run on the final response just before sending. O(1): we prepend and
    reverse on apply, so hooks run in registration order (FIFO). This is how a paw

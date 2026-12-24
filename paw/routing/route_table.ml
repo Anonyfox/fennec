@@ -57,7 +57,7 @@ let conflicts (routes : route list) : string list =
 
 (* run the handler whose method satisfies [m] among a path's routes; decline (return the conn) if none
    does. Top-level + option-free, for the static fast path. *)
-let rec run_meth m conn = function [] -> conn | (rm, h) :: rest -> if Route_match.meth_matches rm m then h conn else run_meth m conn rest
+let rec run_meth m conn = function [] -> conn | (rm, h) :: rest -> if Route_match.meth_matches rm m then Conn.enter conn h else run_meth m conn rest
 
 (* like {!run_meth} but reports "no method matched" so the caller can fall through to dynamic routes *)
 let rec find_meth m = function [] -> None | (rm, h) :: rest -> if Route_match.meth_matches rm m then Some h else find_meth m rest
@@ -66,7 +66,7 @@ let rec find_meth m = function [] -> None | (rm, h) :: rest -> if Route_match.me
 let rec match_dynamic m names conn = function
   | [] -> conn
   | (rm, pattern, h) :: rest ->
-    if Route_match.meth_matches rm m then (match Paw_pattern.read pattern names with Some ps -> h (Conn.set_path_params conn ps) | None -> match_dynamic m names conn rest)
+    if Route_match.meth_matches rm m then (match Paw_pattern.read pattern names with Some ps -> Conn.enter (Conn.set_path_params conn ps) h | None -> match_dynamic m names conn rest)
     else match_dynamic m names conn rest
 
 (* the dispatch paw — built once, run per request *)
@@ -77,7 +77,7 @@ let dispatch (t : t) : handler =
   else fun conn ->
     let p = Conn.path conn and m = Conn.meth conn in
     match Hashtbl.find_opt t.static p with
-    | Some hs -> ( match find_meth m hs with Some h -> h conn | None -> match_dynamic m (Paw_path.split p) conn t.dynamic)
+    | Some hs -> ( match find_meth m hs with Some h -> Conn.enter conn h | None -> match_dynamic m (Paw_path.split p) conn t.dynamic)
     | None -> match_dynamic m (Paw_path.split p) conn t.dynamic
 
 (* ──── route_table ──── *)

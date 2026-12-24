@@ -42,9 +42,9 @@ let warm_data () =
     !_recorded_mounts
 
 (* The render — no Eio I/O (the [?source] fetcher is in-process). This is the shape
-   [Endpoint.app] consumes directly (path -> (html, status) option): [Some (html, 200)] for a matched
-   page, [Some (html, 404)] when the path fell to the app's not_found page (rest__.mlx), [None] when no
-   mount claims the host (fall through to the endpoint's own 404). It STILL wraps in [Fur.Data.with_context]:
+   [Endpoint.app] consumes directly (path -> page option): [None] when no mount claims the path (fall
+   through to the endpoint's own 404), else the page, which is rendered when it is asked for: 200 for a
+   matched one, 404 when the path fell to the app's not_found page (rest__.mlx). It STILL wraps in [Fur.Data.with_context]:
    a pure render does not yield, but it DOES run in parallel across domains on the real server, so the
    per-request globals it touches (Data seed + Head registry) must be fiber-local or two concurrent
    renders would race on — and leak — them. (Router active/current is set fresh below each call.)
@@ -58,12 +58,10 @@ let warm_data () =
    [?styles] is inlined into the document <style> (the extracted, scoped [%%style] of the
    app's components). Asset URLs (js/css <link>/<script>) stay the document template's
    concern; ctx.client_js is left empty (external bundle, served by the framework). *)
-let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list) : string -> (string * int) option =
+let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list) =
   record_mounts mounts;   (* eager (runs at this labeled-args application): enables boot-time {!warm_data} *)
   fun (request : string) ->
-  match dispatch mounts request with
-  | None -> None
-  | Some m ->
+  dispatch mounts request |> Option.map @@ fun (m : Fur.mount) () ->
     (* per-request isolation: each render gets its own fiber-local seed table + Head registry + a clone
        of the app router (its own path signal), so parallel renders across domains never share or leak
        any of them — title/meta, data seeds, OR the active route *)
@@ -126,4 +124,4 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list)
        crawlers and clients see a real not-found, not a soft-404 (200). A matched page is 200. *)
     let status = if Fur.Router.rendered_not_found router then 404 else 200 in
     let size = 4096 + String.length body + String.length ctx.data + String.length styles in
-    Some (Fur.document ~size (m.document ctx), status)
+    `Html (status, Fur.document ~size (m.document ctx))

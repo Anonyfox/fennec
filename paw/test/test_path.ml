@@ -52,7 +52,7 @@ let all =
     ("a route as a paw", use (Route.get path yes), is "yes");
     ("a route with a parameter as a paw", use (Route.get "/admin/users/:id" yes), is "yes");
     ("the methods that there are", post path yes, is " 405 ");
-    ("pages", app ~at:"/admin" (fun target -> if target = path then Some ("yes", 200) else None), is "yes");
+    ("pages", app ~at:"/admin" (fun target -> if target = path then Some (fun () -> `Html (200, "yes")) else None), is "yes");
     ("a websocket", use (Websocket.make path ignore), is " 101 ");
     ("a probe", use (Health.make ~path ~body:"yes" ()), is "yes");
     ("a file in the program", use (Static.make (Embedded ("path", fun name -> if "/" ^ name = path then Some "yes" else None))), is "yes");

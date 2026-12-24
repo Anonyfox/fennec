@@ -53,11 +53,11 @@ let run (p : t) (req : H.request) : H.response =
 let on (m : H.meth) (pattern : string) (h : t) : t =
   let pattern = Paw_pattern.of_string pattern in
   match Paw_pattern.path pattern with
-  | Some path -> fun c -> if Route_match.meth_matches m (Conn.meth c) && Conn.path c = path then h c else c
+  | Some path -> fun c -> if Route_match.meth_matches m (Conn.meth c) && Conn.path c = path then Conn.enter c h else c
   | None ->
     fun c ->
       if not (Route_match.meth_matches m (Conn.meth c)) then c
-      else match Paw_pattern.read pattern (Paw_path.split (Conn.path c)) with Some ps -> h (Conn.set_path_params c ps) | None -> c
+      else match Paw_pattern.read pattern (Paw_path.split (Conn.path c)) with Some ps -> Conn.enter (Conn.set_path_params c ps) h | None -> c
 
 let get path h = on H.GET path h
 let post path h = on H.POST path h
@@ -68,7 +68,7 @@ let patch path h = on H.PATCH path h
 (* a fallthrough paw from a [request -> response option] (e.g. static files): answers when
    it yields Some, else declines *)
 let fallthrough (f : H.request -> H.response option) : t =
- fun c -> match f (Conn.req c) with Some r -> Conn.respond c r | None -> c
+ fun c -> match f (Conn.req c) with Some r -> Conn.enter c (fun c -> Conn.respond c r) | None -> c
 
 (* ──── helpers ──── *)
 

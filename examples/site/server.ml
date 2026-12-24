@@ -2,10 +2,10 @@
    localhost port). The whole operational surface: a shared paw pipeline (logger,
    security headers, a custom paw, ONE shared static web root), API routes, the app's
    SSR render via [Endpoint.app], and — on the admin endpoint — basic auth in the
-   MATCHED phase (so it only fires when a route matched, never on a 404).
+   MATCHED phase (asked between a route that matches and its handler, never on a 404).
    In prod endpoints are selected by Host pattern; in dev each gets its own port.
 
-   The render is [Fur_ssr.handler] — synchronous (no Eio): exactly the (path -> html
+   The render is [Fur_ssr.handler] — synchronous (no Eio): exactly the (path -> page
    option) shape [Endpoint.app] consumes. It is given ~styles (the inlined component
    [%%style], from Site_styles) and ~source (the in-process data fetcher below), so the
    main app gets server-rendered data + fast-render seeds. The SAME web lib is

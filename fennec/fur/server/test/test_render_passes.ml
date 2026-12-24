@@ -19,16 +19,17 @@ let () =
   in
   let source = function "fox-name" -> Some "Vixen" | _ -> None in
   let handle = Fur_ssr.handler ~source ~mounts:[ mount ] in
+  let answer path = match (Option.get (handle path)) () with `Html (status, body) -> (body, status) in
   let contains s sub =
     let n = String.length s and m = String.length sub in
     let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
     go 0
   in
-  let body, status = Option.get (handle "/") in
+  let body, status = answer "/" in
   if not (status = 200 && contains body "the book") then failwith ("the page did not render: " ^ body);
   if !setups <> 1 then failwith (Printf.sprintf "a page with no data rendered %d times, not once" !setups);
   setups := 0;
-  let body, _ = Option.get (handle "/fox") in
+  let body, _ = answer "/fox" in
   if not (contains body "Vixen") then failwith ("the served page is not the one with its data: " ^ body);
   if !setups <> 2 then failwith (Printf.sprintf "a page with one round of data rendered %d times, not twice" !setups);
   print_endline "test_render_passes: a page with no data renders once, a page with data once per round — OK"

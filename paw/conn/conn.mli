@@ -251,6 +251,22 @@ val set_path_params : t -> (string * string) list -> t
     body as written (the dev livereload script goes into the page a {!Status_pages} rendered). *)
 val before_send : ?last:bool -> t -> (Http.response -> Http.response) -> t
 
+(** {1 Between a route and its handler} — for a paw of your own that answers a path. The routes do this themselves. *)
+
+(** [enter c handler] — this request is ours: whoever guards the endpoint ({!Endpoint.use_matched}) is asked first, and [handler] runs if they
+    do not answer.
+    {[
+      let version c = if Conn.path c = "/version" then Conn.enter c (fun c -> Conn.text c "1.4") else c
+    ]} *)
+val enter : t -> (t -> t) -> t
+
+(** [guard c paw] — [paw] is asked by {!enter}, once. An endpoint does this with its matched phase. *)
+val guard : t -> (t -> t) -> t
+
+(** If somebody has answered without {!enter}, the guard is asked now, before the answer goes out: what was done is done, but what they do not
+    let through is not told. Nobody is asked about an answer that refuses, redirects or is one to [OPTIONS]. *)
+val check_answer : t -> t
+
 (** {1 Answerers} — set a response and short-circuit the rest of the pipeline. *)
 
 (** Answer with a full {!Http.response} (pre-set headers are preserved; the
