@@ -78,8 +78,8 @@ survives. LiveView needs JS hooks the moment you want client-side interactivity;
 ARE client code. Typed end-to-end vs Dialyzer-optional.
 
 **Their structural advantage we don't have:** clustering. fennec is multicore on ONE node; Phoenix
-PubSub spans nodes natively. Our seam: a Fanout backend over a shared bus (the mux makes per-node
-cost low, but cross-node invalidation is unbuilt).
+PubSub spans nodes natively. Our seam: a Fanout backend over a shared bus (a live query costs a node
+once, but cross-node invalidation is unbuilt).
 
 ## 4. Next.js
 
@@ -197,8 +197,8 @@ guides-and-tutorial culture (Rails, Django, Laravel), error-message friendliness
 - **Background jobs, mailers, storage, i18n, OpenAPI, deeper observability** — later features, not
   the current story. Named, not forgotten.
 - **Multi-node fan-out — explicit NON-GOAL.** The scaling story is: a high-performance baseline ×
-  vertical scaling on the multicore effects runtime (one process saturates a big box; the observe
-  multiplexer makes live-query cost per-query, not per-viewer). When horizontal is ever needed, it
+  vertical scaling on the multicore effects runtime (one process saturates a big box; a live query
+  costs once, not once per viewer). When horizontal is ever needed, it
   is the boring kind: more servers behind a load balancer — and fennec is unusually good at boring
   LB because servers are STATELESS per session by design: a client landing on a different node
   heals completely from client state (resubscribe + delta resync + outbox flush; sticky sessions

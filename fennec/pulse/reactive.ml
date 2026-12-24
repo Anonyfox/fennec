@@ -4,10 +4,9 @@
    any backend and prove feature parity.
 
    Folds in the backend-agnostic features: idGeneration, document transform, cursor options
-   (sort/skip/limit/fields), ObjectID, ordered observe, multi-collection publish/subscribe with a
-   merge box, allow/deny, methods, and EJSON structural ops. Reactivity is callback-driven (the
-   backend's observe_changes); there is no Tracker here — the client supplies its own reactive
-   graph (e.g. Fur signals). *)
+   (sort/skip/limit/fields), ObjectID, ordered observe, multi-collection publications, methods, and
+   EJSON structural ops. Reactivity is callback-driven (the backend's observe_changes); there is no
+   Tracker here — the client supplies its own reactive graph (e.g. Fur signals). *)
 
 type doc = Bson.t
 type live_handle = { stop : unit -> unit }
@@ -156,27 +155,12 @@ module type REACTIVE = sig
 
   val publish : string -> (publication -> cursor_kind) -> unit
 
-  type subscription = {
-    documents : unit -> (string * doc) list;
-    documents_of : string -> (string * doc) list;
-    collections : unit -> string list;
-    is_ready : unit -> bool;
-    stop : unit -> unit;
-  }
-
-  val subscribe : string -> subscription
   val publications : unit -> string list
   val method_names : unit -> string list
 
   val run_publication :
     string -> user_id:string option -> params:doc list -> on:(beat -> unit) -> live_handle
 
-  (** number of active SHARED backend observes (the RX9 multiplexer) — an operational gauge of
-      distinct live queries, not subscriptions *)
-  val live_query_count : unit -> int
-
-  (** the write fence: run [k] once every delta already committed has been DELIVERED to the live
-      subscribers (a method's [updated] rides this) *)
   val fence : (unit -> unit) -> unit
 
   module EJSON : sig
@@ -278,9 +262,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   module Collection = struct
     type t = {
       backend : B.collection;
-      uid : int;
-          (* unique per collection HANDLE — keys the observe multiplexer (RX9), so two same-named or
-             two unnamed handles never collide onto one shared observe *)
+      uid : int; (* unique per handle *)
       name : string;
       id_generation : id_generation;
       transform : (doc -> doc) option;
@@ -295,9 +277,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
       cur_transform : cursor_transform;
     }
 
-    (* atomic: [create] may be called concurrently from multiple server domains (dynamic per-tenant
-       collections), and [uid] keys the observe multiplexer — a torn/duplicated counter would collide
-       two handles onto one shared observe. fetch_and_add is the one safe primitive here. *)
+    (* several server domains may create collections at the same time, one for each tenant perhaps *)
     let _uid_counter = Atomic.make 0
 
     let create ?(id_generation = STRING) ?transform ?name backend =
@@ -423,7 +403,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
        server: per the DDP spec the ordered messages "are not currently used by Meteor"; clients
        re-sort in minimongo). transform is applied to documents handed to callbacks.
        The database tells what becomes of a document, and not at which place: for that the sorted
-       window is fetched again on each event and compared (pure). *)
+       window is fetched again and compared (pure). *)
     let rec observe (cur : cursor) ?(added = fun _ -> ()) ?(changed = fun _ _ -> ())
         ?(removed = fun _ -> ()) ?added_at ?changed_at ?removed_at ?moved_to () : live_handle =
       let tf d = apply_tf cur d in
@@ -496,15 +476,16 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
             | None -> ());
         prev := nw
       in
-      (* The window is read anew for what happens, and by one at a time: whoever comes meanwhile leaves word that it has to be read
-         once more. That is also all that comes of the documents which the backend tells of at first. *)
+      (* The window is read anew once all that a write or a transaction has changed is told, and by one at a time: whoever comes
+         meanwhile leaves word that it has to be read once more. That is also all that comes of the documents which the backend tells of
+         at first. *)
       let asked = Atomic.make 1 in
       let rec read tell_them =
         let seen = Atomic.get asked in
         (try tell_them (snap ()) with e -> Atomic.set asked 0; raise e);
         if Atomic.fetch_and_add asked (-seen) > seen then read tell
       in
-      let happened () = if Atomic.fetch_and_add asked 1 = 0 then read tell in
+      let happened () = if Atomic.fetch_and_add asked 1 = 0 then B.fence cur.coll.backend (fun () -> read tell) in
       let h =
         B.observe_changes cur.coll.backend cur.q
           ~added:(fun _ _ -> happened ())
@@ -519,7 +500,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
        regretted; fennec never ships it. *)
   end
 
-  (* ---- publish / subscribe (multi-collection merge box) ---- *)
+  (* ---- publications ---- *)
   type cursor_kind =
     | Cursor of Collection.cursor
     | Cursors of Collection.cursor list
@@ -533,260 +514,52 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
 
   let _pubs : (string, publication -> cursor_kind) Hashtbl.t = Hashtbl.create 16
   let publish name f = with_lock _reg_lock (fun () -> Hashtbl.replace _pubs name f)
-
-  type subscription = {
-    documents : unit -> (string * doc) list;
-    documents_of : string -> (string * doc) list;
-    collections : unit -> string list;
-    is_ready : unit -> bool;
-    stop : unit -> unit;
-  }
-
-  (* reconstruct the [_id] field with the collection's id type — a MONGO collection's _id is an
-     Object_id, not a String, so the merge box must not coerce it *)
-  let with_id id_gen id fields =
-    let idv = match id_gen with MONGO -> Bson.Object_id id | STRING -> Bson.String id in
-    Bson.Document (("_id", idv) :: Bson.fields fields)
-
-  let subscribe name : subscription =
-    match with_lock _reg_lock (fun () -> Hashtbl.find_opt _pubs name) with
-    | None -> failwith (Printf.sprintf "subscribe: no publication %S" name)
-    | Some f ->
-        (* merge box: collection name -> (id -> doc). A multi-collection publication is fed by
-           several observes whose deltas may arrive on different fibers, and the getters read from
-           the caller's — one box-local lock covers both (the callbacks do nothing else under it). *)
-        let box_lock = Mutex.create () in
-        let boxes : (string, (string, doc) Hashtbl.t) Hashtbl.t = Hashtbl.create 8 in
-        let box_for coll =
-          match Hashtbl.find_opt boxes coll with
-          | Some b -> b
-          | None -> let b = Hashtbl.create 64 in Hashtbl.replace boxes coll b; b
-        in
-        let stoppers = ref [] in
-        let observe_one (cur : Collection.cursor) =
-          let coll = Collection.(cur.coll.name) in
-          let id_gen = Collection.(cur.coll.id_generation) in
-          let h =
-            Collection.observe_changes cur
-              ~added:(fun id fields ->
-                with_lock box_lock (fun () -> Hashtbl.replace (box_for coll) id (with_id id_gen id fields)))
-              ~changed:(fun id fields cleared ->
-                with_lock box_lock (fun () ->
-                    let b = box_for coll in
-                    let base =
-                      match Hashtbl.find_opt b id with Some d -> d | None -> Bson.Document []
-                    in
-                    Hashtbl.replace b id
-                      (Query.Diff.merge_doc base ~updated:(Bson.fields fields) ~removed:cleared)))
-              ~removed:(fun id -> with_lock box_lock (fun () -> Hashtbl.remove (box_for coll) id))
-              ()
-          in
-          stoppers := h.stop :: !stoppers
-        in
-        (match f { user_id = None; params = [] } with
-         | Cursor c -> observe_one c
-         | Cursors cs -> List.iter observe_one cs);
-        let docs_of coll =
-          with_lock box_lock (fun () ->
-              match Hashtbl.find_opt boxes coll with
-              | Some b -> Hashtbl.fold (fun k v acc -> (k, v) :: acc) b []
-              | None -> [])
-        in
-        {
-          documents =
-            (fun () ->
-              with_lock box_lock (fun () ->
-                  Hashtbl.fold
-                    (fun _ b acc -> Hashtbl.fold (fun k v a -> (k, v) :: a) b acc)
-                    boxes []));
-          documents_of = docs_of;
-          collections =
-            (fun () -> with_lock box_lock (fun () -> Hashtbl.fold (fun k _ acc -> k :: acc) boxes []));
-          is_ready = (fun () -> true);
-          stop = (fun () -> List.iter (fun s -> s ()) !stoppers);
-        }
-
   let publications () = with_lock _reg_lock (fun () -> Hashtbl.fold (fun k _ acc -> k :: acc) _pubs [])
   let method_names () = with_lock _reg_lock (fun () -> Hashtbl.fold (fun k _ acc -> k :: acc) _methods [])
 
-  (* ---- the observe multiplexer (RX9) ---------------------------------------
-     ONE backend observe per (collection-handle, query), shared across every subscription with that
-     exact query: N sessions watching the same feed cost one observe + one selector eval per mutation
-     (fanned to all N), not N. Keyed by (uid, query), byte for byte: a key that rounds a number, or puts
-     what a query sorts by in another order, shows somebody what another one has asked for. Refcounted —
-     the last subscriber out stops the observe and drops the entry.
+  (* the collections that subscriptions observe, by uid, and how many do: a fence has to know whom to ask *)
+  let _live_lock = Mutex.create ()
+  let _live : (int, B.collection * int) Hashtbl.t = Hashtbl.create 16
 
-     CONCURRENCY: the sinks ride a {!Fanout} — beats enqueue under [mlock] atomically with the
-     [live]-table update (so a late joiner's snapshot is exactly the delivered prefix) and deliver
-     outside all locks, in order; a joiner mid-replay is a {!Hearer}, which keeps them for it. Lock order is strictly
-     _mux_lock → mlock → (fanout's own); the backend observe is built and stopped outside both. *)
-  module Fanout = Burrow_core.Fanout
-  module Hearer = Burrow_core.Hearer
+  let count_live (c : Collection.t) change =
+    with_lock _live_lock (fun () ->
+        let n = change + Option.fold ~none:0 ~some:snd (Hashtbl.find_opt _live c.uid) in
+        if n = 0 then Hashtbl.remove _live c.uid else Hashtbl.replace _live c.uid (c.backend, n))
 
-  type mux = {
-    fan : beat Fanout.t; (* the subscriber sinks *)
-    mlock : Mutex.t; (* guards [live] + [handle], atomic with the fan enqueue *)
-    live : (string, (string, doc) Hashtbl.t) Hashtbl.t; (* id -> field table (late-joiner replay) *)
-    mutable handle : live_handle option; (* None while the backend observe is still being built *)
-    collection : string;
-    backend_fence : (unit -> unit) -> unit; (* fences the BACKEND delivery hop feeding this mux *)
-  }
+  (* Begins to observe, and returns what ends that. *)
+  let observe_live c begin_ =
+    count_live c 1;
+    match begin_ () with
+    | exception e -> count_live c (-1); raise e
+    | { Burrow_core.Backend.stop } ->
+        let over = Atomic.make false in
+        fun () -> if not (Atomic.exchange over true) then begin stop (); count_live c (-1) end
 
-  let _mux_lock = Mutex.create ()
-  let _muxes : (string, mux) Hashtbl.t = Hashtbl.create 64
+  let observe_cursor ~on (cur : Collection.cursor) =
+    let collection = cur.coll.name in
+    observe_live cur.coll (fun () ->
+        B.observe_changes cur.coll.backend cur.q
+          ~added:(fun id fields -> on (Added { collection; id; fields = Bson.fields fields }))
+          ~changed:(fun id fields cleared -> on (Changed { collection; id; fields = Bson.fields fields; cleared }))
+          ~removed:(fun id -> on (Removed { collection; id })))
 
-  (* active shared observes — an operational gauge of how effectively the multiplexer is collapsing
-     subscriptions (one entry per distinct (collection-handle, query), regardless of subscriber count) *)
-  let live_query_count () = with_lock _mux_lock (fun () -> Hashtbl.length _muxes)
-
-  (* The WRITE FENCE: run [k] once every delta already committed has been DELIVERED to the live
-     subscribers — so a method's [updated] (the client's cue to drop its optimistic simulation) can
-     never overtake the method's own data deltas. Deltas cross two fan-out hops (the backend change
-     stream → the mux handlers → the mux fan → the sinks), so the fence drains them IN ORDER: phase 1
-     waits on every live query's backend hop (whose drain pumps into the mux fans), phase 2 on the
-     mux fans themselves. Exact for the in-memory backend; best-effort over mongod (its fence is
-     immediate — see fennec_pulse_mongo). With no live queries there is nothing in flight: immediate. *)
-  let fence (k : unit -> unit) : unit =
-    let muxes = with_lock _mux_lock (fun () -> Hashtbl.fold (fun _ m acc -> m :: acc) _muxes []) in
-    match muxes with
-    | [] -> k ()
-    | _ ->
-        let n = List.length muxes in
-        let pending2 = Atomic.make n in
-        let phase2 () =
-          List.iter
-            (fun m ->
-              Fanout.on_drained m.fan (fun () -> if Atomic.fetch_and_add pending2 (-1) = 1 then k ()))
-            muxes
-        in
-        let pending1 = Atomic.make n in
-        List.iter
-          (fun m -> m.backend_fence (fun () -> if Atomic.fetch_and_add pending1 (-1) = 1 then phase2 ()))
-          muxes
-
-  (* subscribe [on] to the shared observe for [cur]; returns an idempotent unsubscribe that
-     refcounts the mux *)
-  let mux_subscribe (cur : Collection.cursor) ~on : unit -> unit =
-    let coll = Collection.(cur.coll.name) in
-    let key = Marshal.to_string (Collection.(cur.coll.uid), cur.q) [ No_sharing ] in
-    (* find-or-create AND sink registration run under the table lock, so a concurrent teardown's
-       count-check-and-remove can never interleave with a joiner *)
-    let mux, joiner, sub, replay =
-      with_lock _mux_lock (fun () ->
-          match Hashtbl.find_opt _muxes key with
-          | Some mux ->
-              (* late joiner: snapshot [live] atomically with a BUFFERING registration — beats landing
-                 after this instant queue up and flush, in order, after the snapshot replay *)
-              with_lock mux.mlock (fun () ->
-                  let joiner = Hearer.create on in
-                  let sub = Fanout.subscribe mux.fan (Hearer.tell joiner) in
-                  let replay =
-                    Hashtbl.fold
-                      (fun id tbl acc -> (id, Hashtbl.fold (fun k v a -> (k, v) :: a) tbl []) :: acc)
-                      mux.live []
-                  in
-                  (mux, Some joiner, sub, replay))
-          | None ->
-              let backend = Collection.(cur.coll.backend) in
-              let mux =
-                { fan = Fanout.create (); mlock = Mutex.create (); live = Hashtbl.create 64;
-                  handle = None; collection = coll; backend_fence = (fun k -> B.fence backend k) }
-              in
-              Hashtbl.replace _muxes key mux;
-              (* the first subscriber is live from the start: the only producer into this fan is the
-                 backend observe built below, so nothing can be missed or reordered *)
-              (mux, None, Fanout.subscribe mux.fan on, []))
-    in
-    (* drop this mux's table entry iff it still owns it (a teardown+rebuild may have replaced it) *)
-    let evict_if_owner () =
-      match Hashtbl.find_opt _muxes key with
-      | Some m when m == mux -> Hashtbl.remove _muxes key
-      | _ -> ()
-    in
-    (match joiner with
-     | None ->
-       (* build the shared backend observe OUTSIDE all locks. Its synchronous replay flows through
-          [beat] into the fan and reaches this first subscriber before this returns (RX7:
-          ready-after-return). A same-key subscriber arriving mid-replay is buffering: it gets the
-          prefix from its [live] snapshot and the rest from its buffer — complete either way. *)
-       let beat update mk =
-         with_lock mux.mlock (fun () ->
-             update ();
-             Fanout.enqueue mux.fan mk);
-         Fanout.pump mux.fan
-       in
-       let set_fields tbl fs = List.iter (fun (k, v) -> Hashtbl.replace tbl k v) fs in
-       let h =
-         Collection.observe_changes cur
-           ~added:(fun id fields ->
-             let fs = Bson.fields fields in
-             beat
-               (fun () ->
-                 let tbl = Hashtbl.create 8 in
-                 set_fields tbl fs;
-                 Hashtbl.replace mux.live id tbl)
-               (Added { collection = coll; id; fields = fs }))
-           ~changed:(fun id fields cleared ->
-             let fs = Bson.fields fields in
-             beat
-               (fun () ->
-                 match Hashtbl.find_opt mux.live id with
-                 | Some tbl ->
-                     List.iter (Hashtbl.remove tbl) cleared;
-                     set_fields tbl fs
-                 | None ->
-                     let tbl = Hashtbl.create 8 in
-                     set_fields tbl fs;
-                     Hashtbl.replace mux.live id tbl)
-               (Changed { collection = coll; id; fields = fs; cleared }))
-           ~removed:(fun id ->
-             beat (fun () -> Hashtbl.remove mux.live id) (Removed { collection = coll; id }))
-           ()
-       in
-       (* publish the handle; if every subscriber left while we were building, tear down now *)
-       let orphaned =
-         with_lock _mux_lock (fun () ->
-             with_lock mux.mlock (fun () -> mux.handle <- Some h);
-             if Fanout.count mux.fan = 0 then (evict_if_owner (); true) else false)
-       in
-       if orphaned then h.stop ()
-     | Some joiner ->
-       (* deliver the snapshot OUTSIDE the locks, then flush whatever buffered meanwhile. A beat the
-          snapshot already covers re-delivers harmlessly (the client merge box is idempotent). *)
-       List.iter (fun (id, fields) -> on (Added { collection = mux.collection; id; fields })) replay;
-       Hearer.ready joiner);
-    (* idempotent: a stale double-stop can't tear down (or evict) a mux it no longer belongs to *)
-    let stopped = ref false in
-    fun () ->
-      if not !stopped then begin
-        stopped := true;
-        let to_stop =
-          with_lock _mux_lock (fun () ->
-              Fanout.unsubscribe mux.fan sub;
-              if Fanout.count mux.fan = 0 then begin
-                evict_if_owner ();
-                with_lock mux.mlock (fun () -> mux.handle)
-              end
-              else None)
-        in
-        (* the backend observe is stopped OUTSIDE the mux locks (it takes the collection's own);
-           when [handle] is still None the builder's orphan check (above) stops it instead *)
-        match to_stop with Some h -> h.stop () | None -> ()
-      end
-
-  (* Run a publication's cursors with field-level observe deltas delivered as beats (the [collection]
-     is per-doc), each backed by a SHARED observe (the multiplexer above). The delta-driven entry a
-     DDP session uses — no merge box; the caller emits [ready] after this returns (the shared observe
-     replays existing docs synchronously — as a fresh observe's [added]s, or a late joiner's [live]
-     replay — during this call). *)
   let run_publication name ~user_id ~params ~on : live_handle =
-    match Hashtbl.find_opt _pubs name with
-    | None -> { stop = (fun () -> ()) }
+    match with_lock _reg_lock (fun () -> Hashtbl.find_opt _pubs name) with
+    | None -> { stop = ignore }
     | Some f ->
-        let stoppers = ref [] in
-        let observe_one cur = stoppers := mux_subscribe cur ~on :: !stoppers in
-        (match f { user_id; params } with Cursor c -> observe_one c | Cursors cs -> List.iter observe_one cs);
-        { stop = (fun () -> List.iter (fun s -> s ()) !stoppers) }
+        let begun = ref [] in
+        let stop () = List.iter (fun stop -> stop ()) !begun in
+        let observe cur = begun := observe_cursor ~on cur :: !begun in
+        (try match f { user_id; params } with Cursor c -> observe c | Cursors cs -> List.iter observe cs
+         with e -> stop (); raise e);
+        { stop }
+
+  let fence k =
+    match with_lock _live_lock (fun () -> Hashtbl.fold (fun _ (backend, _) all -> backend :: all) _live []) with
+    | [] -> k ()
+    | live ->
+        let left = Atomic.make (List.length live) in
+        List.iter (fun backend -> B.fence backend (fun () -> if Atomic.fetch_and_add left (-1) = 1 then k ())) live
 
   (* ---- EJSON structural ops (pure) ---- *)
   module EJSON = struct

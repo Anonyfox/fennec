@@ -218,9 +218,9 @@ module type REACTIVE = sig
     (** Document-level observation: sort/skip/limit are honored and callbacks receive whole
         documents — the full Meteor callback family: [added]/[added_at doc index before],
         [changed]/[changed_at new old index], [removed]/[removed_at doc index], and
-        [moved_to doc from_index to_index before]. Whoever asks for places, by one of the last four,
-        has the window fetched again and compared for each change; without them nothing is fetched
-        again. This is the in-process ordered API; the DDP {e wire} stays unordered (exactly like
+        [moved_to doc from_index to_index before]. For who asks for places, by one of the last four, the
+        window is fetched again and compared, once for all that a write or a transaction has changed; without
+        them nothing is fetched again. This is the in-process ordered API; the DDP {e wire} stays unordered (exactly like
         Meteor's own server — per the DDP spec, the ordered messages "are not currently used by
         Meteor"; clients re-sort in minimongo, so publish the fields you sort by). *)
     val observe :
@@ -265,52 +265,22 @@ module type REACTIVE = sig
       live data. *)
   val publish : string -> (publication -> cursor_kind) -> unit
 
-  (** A live subscription: read the merged documents (all, or per collection), the collection names,
-      readiness, and a [stop]. *)
-  type subscription = {
-    documents : unit -> (string * doc) list;
-    documents_of : string -> (string * doc) list;
-    collections : unit -> string list;
-    is_ready : unit -> bool;
-    stop : unit -> unit;
-  }
-
-  (** [subscribe name] is a server-side {e snapshot / inspection} helper, NOT the live transport.
-      It runs the named publication with EMPTY params into a per-collection merge box and returns a
-      {!subscription} whose [documents]/[documents_of] are snapshot getters (current merged state) and
-      whose [is_ready] is always [true]. It does not stream and cannot carry subscription arguments.
-      For anything real — parameterized subscriptions, live per-document deltas, the DDP session —
-      use {!run_publication} ([~params], delta-driven, multiplexer-shared); that is what a session
-      feeds its sink from (DATAFLOW.md §5b). Reach for [subscribe] only to snapshot a no-arg
-      publication in-process (e.g. a test or an admin inspector). *)
-  val subscribe : string -> subscription
-
   (** The names of the registered publications (e.g. to wire a transport). *)
   val publications : unit -> string list
 
   (** The names of the registered methods. *)
   val method_names : unit -> string list
 
-  (** [run_publication name ~user_id ~params ~on] runs the named publication's cursors, delivering
-      each field-level observe delta to [on] as a {!beat}. This is the delta-driven entry a DDP
-      session feeds its sink from; [user_id] is threaded from the native Accounts session. Each
-      cursor is backed by a SHARED backend observe (the multiplexer): every subscription with the
-      same (collection, query) rides one observe, yet [on] still receives the full initial state
-      synchronously before this returns. An unknown publication yields a no-op handle. *)
+  (** [run_publication name ~user_id ~params ~on] observes the cursors of a publication for one subscription. [on]
+      hears of each document that is there, before this returns, and from then on of each change, as {!beat}s. This is what
+      a DDP session does, with the [user_id] of its Accounts session. However many subscribe to the same query, the database
+      works out once what a write means for it. An unknown publication sends nothing. *)
   val run_publication :
     string -> user_id:string option -> params:doc list -> on:(beat -> unit) -> live_handle
 
-  (** Number of active SHARED backend observes — the observe multiplexer collapses every subscription
-      with the same (collection, query) onto one, so this counts distinct live queries, not
-      subscriptions. An operational scalability gauge. *)
-  val live_query_count : unit -> int
-
-  (** [fence k] — the write fence: runs [k] once every delta already committed has been DELIVERED to
-      the live subscribers, draining the two fan-out hops in order (backend change stream, then the
-      multiplexer fans). The DDP session sends a method's [updated] through this, so the client's cue
-      to drop its optimistic simulation can never overtake the method's own data deltas. Exact on the
-      in-memory backend; best-effort over mongod (whose stream delivery is asynchronous — see the
-      driver's fence note). Immediate when nothing is in flight. *)
+  (** [fence k] runs [k] once the subscriptions know of all that this program has written until now. A session sends a
+      method's [updated] through it: at that the client drops what it has shown for the method in advance, so it must have
+      what the method did by then. It runs at once if nothing is on its way. *)
   val fence : (unit -> unit) -> unit
 
   (** Pure EJSON structural operations. *)

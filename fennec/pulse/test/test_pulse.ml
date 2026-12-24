@@ -1,8 +1,7 @@
 (* The Meteor feature suite, run against the in-memory reactive instance. CRUD, query options,
-   projection, upsert, idGeneration, document transform, the observe engine, multi-collection
-   publish/subscribe with the merge box, methods (the one blessed client write path), ObjectID, and
-   EJSON — the surface a reactive app builds on. Publications use unique names per test (the
-   registry is module-global). *)
+   projection, upsert, idGeneration, document transform, the observe engine, publications,
+   methods (the one blessed client write path), ObjectID, and EJSON — the surface a reactive app
+   builds on. Publications use unique names per test (the registry is module-global). *)
 
 open Fennec_pulse
 module Backend = Burrow_core.Backend
@@ -108,29 +107,43 @@ let%test "observe_changes: added, changed, removed-on-move-out" =
   h.stop ();
   initial && changed && removed
 
-(* ── publish / subscribe ── *)
-let%test "publish/subscribe merge box sees the live insert" =
+(* ── publications ── *)
+
+(* what a client has of a publication, and what ends its subscription *)
+let client ?(user_id = None) ?(params = []) name =
+  let docs = Hashtbl.create 8 in
+  let on = function
+    | Reactive.Added { id; fields; _ } -> Hashtbl.replace docs id fields
+    | Changed { id; fields; cleared; _ } ->
+        let kept = List.filter (fun (name, _) -> not (List.mem name cleared || List.mem_assoc name fields)) (Hashtbl.find docs id) in
+        Hashtbl.replace docs id (kept @ fields)
+    | Removed { id; _ } -> Hashtbl.remove docs id
+  in
+  (docs, R.run_publication name ~user_id ~params ~on)
+
+let ids docs = List.sort compare (List.of_seq (Hashtbl.to_seq_keys docs))
+
+let%test "a publication sends what is there, and then what comes" =
   let feed = coll "feed" in
-  let _ = C.insert feed (doc [ ("n", i 1) ]) in
+  let add id = ignore (C.insert feed (doc [ ("_id", B.str id) ])) in
+  add "a";
   R.publish "feed_pub" (fun _ -> R.Cursor (R.cursor feed ()));
-  let sub = R.subscribe "feed_pub" in
-  let one = sub.R.is_ready () && List.length (sub.R.documents ()) = 1 in
-  let _ = C.insert feed (doc [ ("n", i 2) ]) in
-  let two = List.length (sub.R.documents ()) = 2 in
-  let scoped = List.length (sub.R.documents_of "feed") = 2 && sub.R.collections () = [ "feed" ] in
-  sub.R.stop ();
-  one && two && scoped
+  let docs, live = client "feed_pub" in
+  let begun = ids docs in
+  add "b";
+  live.stop ();
+  add "c";
+  begun = [ "a" ] && ids docs = [ "a"; "b" ]
+
 let%test "publish projection hides a field, including after a live update" =
   let pf = coll "pf" in
   let id = C.insert pf (doc [ ("n", i 1); ("hush", B.String "x") ]) in
   R.publish "pf_pub" (fun _ -> R.Cursor (R.cursor pf ~fields:(doc [ ("n", i 1) ]) ()));
-  let sub = R.subscribe "pf_pub" in
-  let hidden () = List.for_all (fun (_, d) -> B.get d "hush" = None) (sub.R.documents ()) in
-  let before = hidden () in
-  let _ = C.update pf (doc [ ("_id", B.String id) ]) (doc [ ("$set", doc [ ("hush", B.String "y"); ("n", i 2) ]) ]) in
-  let after = hidden () in
-  sub.R.stop ();
-  before && after
+  let docs, live = client "pf_pub" in
+  let begun = Hashtbl.find docs id in
+  ignore (C.update pf (doc [ ("_id", B.String id) ]) (doc [ ("$set", doc [ ("hush", B.String "y"); ("n", i 2) ]) ]));
+  live.stop ();
+  begun = [ ("n", i 1) ] && Hashtbl.find docs id = [ ("n", i 2) ]
 
 (* ── methods (THE client write path — no allow/deny in fennec, by decree) / ObjectID / EJSON ── *)
 let%test "call runs a registered method" =
@@ -198,19 +211,6 @@ let%test "EJSON clone + key-order-insensitive equals" =
   R.EJSON.equals (R.EJSON.clone v) v
   && R.EJSON.equals (doc [ ("a", i 1); ("b", i 2) ]) (doc [ ("b", i 2); ("a", i 1) ])
 
-let%test "publish preserves the Object_id _id type for a MONGO collection" =
-  let c = coll ~id_generation:R.MONGO "mids" in
-  let _ = C.insert c (doc [ ("n", i 1) ]) in
-  R.publish "mids_pub" (fun _ -> R.Cursor (R.cursor c ()));
-  let sub = R.subscribe "mids_pub" in
-  let ok =
-    match sub.R.documents () with
-    | [ (_, d) ] -> ( match B.get d "_id" with Some (B.Object_id _) -> true | _ -> false)
-    | _ -> false
-  in
-  sub.R.stop ();
-  ok
-
 (* ── parameterized publications: the publication closure receives the subscription's params ── *)
 let%test "a publication receives its subscription params (parameterized cursor)" =
   let posts = coll "posts_param" in
@@ -256,36 +256,32 @@ let%test "a publication receives the native Accounts user_id" =
   h.stop ();
   !seen = [ "mine" ] && !seen_anon = []
 
-(* ── RX9: the observe multiplexer — one shared backend observe per (collection, query) ── *)
-let%test "mux: same-query subscriptions share ONE observe; a distinct query gets its own; teardown frees" =
-  let c = coll "mux_share" in
-  let _ = C.insert c (doc [ ("v", i 1) ]) in
-  R.publish "mux_p" (fun _ -> R.Cursor (C.find c ()));
-  R.publish "mux_q" (fun _ -> R.Cursor (C.find c ~selector:(doc [ ("v", i 1) ]) ()));
-  let before = R.live_query_count () in
-  let s1 = R.run_publication "mux_p" ~user_id:None ~params:[] ~on:(fun _ -> ()) in
-  let s2 = R.run_publication "mux_p" ~user_id:None ~params:[] ~on:(fun _ -> ()) in
-  (* same (collection, query) as s1 → shared *)
-  let s3 = R.run_publication "mux_q" ~user_id:None ~params:[] ~on:(fun _ -> ()) in
-  (* different query → its own observe *)
-  let shared = R.live_query_count () = before + 2 in
-  s1.stop ();
-  s2.stop ();
-  s3.stop ();
-  shared && R.live_query_count () = before
+(* ── many who observe the same ── *)
+let%test "each subscription to the same query hears of a write, a late one of what is there, and one that ends leaves the others" =
+  let c = coll "same" in
+  let add id = ignore (C.insert c (doc [ ("_id", B.str id) ])) in
+  R.publish "same_p" (fun _ -> R.Cursor (C.find c ()));
+  let first, one = client "same_p" and second, two = client "same_p" in
+  add "a";
+  let late, three = client "same_p" in
+  let begun = ids late in
+  one.stop ();
+  one.stop ();
+  add "b";
+  two.stop ();
+  three.stop ();
+  ids first = [ "a" ] && ids second = [ "a"; "b" ] && begun = [ "a" ] && ids late = [ "a"; "b" ]
 
-let%test "mux: of queries that are nearly the same each shows what it asks for" =
-  let c = coll "mux_near" in
+let%test "of queries that are nearly the same each shows what it asks for" =
+  let c = coll "near" in
   let quoted = {|b",r:"c|} in
   List.iter
     (fun (id, at, rank, name) -> ignore (C.insert c (doc [ ("_id", B.str id); ("at", B.float at); ("rank", i rank); ("name", B.str name) ])))
     [ ("early", 1766563300.25, 2, "a"); ("late", 1766563300.75, 1, quoted) ];
   let show query =
-    let seen = ref [] in
-    R.publish "mux_near_p" (fun _ -> R.Cursor query);
-    let on = function Reactive.Added { id; _ } -> seen := id :: !seen | _ -> () in
-    let h = R.run_publication "mux_near_p" ~user_id:None ~params:[] ~on in
-    (h, List.sort compare !seen)
+    R.publish "near_p" (fun _ -> R.Cursor query);
+    let docs, live = client "near_p" in
+    (live, ids docs)
   in
   let since at = C.find c ~selector:(doc [ ("at", doc [ ("$gte", B.float at) ]) ]) () in
   let first_by fields = C.find c ~sort:(doc (List.map (fun f -> (f, i 1)) fields)) ~limit:1 () in
@@ -297,50 +293,58 @@ let%test "mux: of queries that are nearly the same each shows what it asks for" 
   List.iter (fun ((h : Reactive.live_handle), _) -> h.stop ()) shown;
   List.map snd shown = [ [ "early"; "late" ]; [ "late" ]; [ "early" ]; [ "late" ]; []; [ "late" ] ]
 
-let%test "mux: a single mutation fans to ALL sharers, and a late joiner gets the current state" =
-  let c = coll "mux_fan" in
-  R.publish "mux_fan_p" (fun _ -> R.Cursor (C.find c ()));
-  let got1 = ref 0 and got2 = ref 0 in
-  let s1 = R.run_publication "mux_fan_p" ~user_id:None ~params:[] ~on:(fun _ -> incr got1) in
-  let s2 = R.run_publication "mux_fan_p" ~user_id:None ~params:[] ~on:(fun _ -> incr got2) in
-  let _ = C.insert c (doc [ ("v", i 9) ]) in
-  (* one mutation → fanned to BOTH subscribers *)
-  let fanned = !got1 >= 1 && !got2 >= 1 in
-  let late = ref 0 in
-  let s3 = R.run_publication "mux_fan_p" ~user_id:None ~params:[] ~on:(fun _ -> incr late) in
-  (* late joiner gets the existing doc replayed (≥1 beat) without re-observing the backend *)
-  let late_got = !late >= 1 in
-  s1.stop ();
-  s2.stop ();
-  s3.stop ();
-  fanned && late_got
+(* A database that tells later, when it is let go. *)
+module Later = struct
+  include Burrow_core.Memory
 
-let%test "mux: a stale double-stop is idempotent — it cannot evict a fresh same-key mux" =
-  let c = coll "mux_evict" in
-  R.publish "mux_evict_p" (fun _ -> R.Cursor (C.find c ()));
-  let before = R.live_query_count () in
-  let s1 = R.run_publication "mux_evict_p" ~user_id:None ~params:[] ~on:(fun _ -> ()) in
-  s1.stop ();
-  (* mux torn down; a fresh subscription rebuilds it under the SAME key *)
-  let s2 = R.run_publication "mux_evict_p" ~user_id:None ~params:[] ~on:(fun _ -> ()) in
-  s1.stop ();
-  (* this STALE second stop of s1 must be a no-op — not evict s2's fresh mux *)
-  let ok = R.live_query_count () = before + 1 in
-  s2.stop ();
-  ok && R.live_query_count () = before
+  let on_their_way = ref []
+  let fence _ f = on_their_way := f :: !on_their_way
+  let let_go () = match !on_their_way with f :: rest -> on_their_way := rest; f () | [] -> ()
+end
+
+let%test "a fence waits for each collection that somebody observes, and for no other" =
+  let module R = Reactive.Make (Later) in
+  let publish name = R.publish name (fun _ -> R.Cursor (R.cursor (R.Collection.create ~name (Minimongo.create ())) ())) in
+  let subscribe name = R.run_publication name ~user_id:None ~params:[] ~on:ignore in
+  let opened = ref 0 in
+  let fence () = R.fence (fun () -> incr opened) in
+  List.iter publish [ "a"; "b" ];
+  fence ();
+  let nobody = !opened = 1 in
+  let a = subscribe "a" and again = subscribe "a" and b = subscribe "b" in
+  again.stop ();
+  again.stop ();
+  fence ();
+  Later.let_go ();
+  let one = !opened = 1 in
+  Later.let_go ();
+  let both = !opened = 2 in
+  a.stop ();
+  b.stop ();
+  fence ();
+  nobody && one && both && !opened = 3
+
+let%test "a publication of which one part fails leaves none of the others behind" =
+  let module R = Reactive.Make (Later) in
+  let part fields = R.cursor (R.Collection.create (Minimongo.create ())) ~fields () in
+  let refused = doc [ ("a", i 1); ("b", i 0) ] in
+  R.publish "parts" (fun _ -> R.Cursors [ part (doc []); part refused ]);
+  let opened = ref false in
+  match R.run_publication "parts" ~user_id:None ~params:[] ~on:ignore with
+  | _ -> false
+  | exception Burrow_core.Refused.Refused _ -> R.fence (fun () -> opened := true); !opened
 
 let%test "collections: two anonymous collections get distinct synthetic names (no \"\" wire collision)" =
   let a = C.create (Minimongo.create ()) and b = C.create (Minimongo.create ()) in
   let na = C.name a and nb = C.name b in
   na <> nb && na <> "" && nb <> ""
 
-let%test "mux (multicore): concurrent same-key subscribers across domains all see every doc; teardown drains" =
-  let c = coll "mux_mc" in
+let%test "whoever subscribes in another domain while there are writes sees all of them" =
+  let c = coll "storm" in
   for k = 0 to 19 do
     ignore (C.insert c (doc [ ("_id", B.str (string_of_int k)) ]))
   done;
-  R.publish "mux_mc_p" (fun _ -> R.Cursor (C.find c ()));
-  let before = R.live_query_count () in
+  R.publish "storm_p" (fun _ -> R.Cursor (C.find c ()));
   let writing = Atomic.make true in
   let writer =
     Domain.spawn (fun () ->
@@ -358,7 +362,7 @@ let%test "mux (multicore): concurrent same-key subscribers across domains all se
         Domain.spawn (fun () ->
             let seen = Hashtbl.create 256 in
             let h =
-              R.run_publication "mux_mc_p" ~user_id:None ~params:[]
+              R.run_publication "storm_p" ~user_id:None ~params:[]
                 ~on:(function
                   | Reactive.Added { id; _ } -> Hashtbl.replace seen id ()
                   | _ -> ())
@@ -376,8 +380,7 @@ let%test "mux (multicore): concurrent same-key subscribers across domains all se
   in
   let seen_counts = List.map Domain.join counts in
   Domain.join writer;
-  (* every subscriber converged on all 120 docs; the mux table drained back to baseline *)
-  List.for_all (fun n -> n = 120) seen_counts && R.live_query_count () = before
+  List.for_all (fun n -> n = 120) seen_counts
 
 let%test "ordered observe: moved_to carries from/to indexes and changed_at the current index" =
   let c = coll "ord_obs" in
@@ -419,7 +422,7 @@ let%test "observe tells what becomes of the documents in its window, and fetches
   let first, later = List.partition (fun (what, _, _) -> what = "added") (List.rev !told) in
   first = [ a 1 "added"; b "added"; ("added", Some "c", Some (-1)) ] && later = [ a 1 "was"; a 0 "is"; b "removed" ]
 
-let%test "ordered observe reads its window once to begin and once for each change, and hands out what the transform makes" =
+let%test "ordered observe reads its window once to begin and once for each write, and hands out what the transform makes" =
   let finds = ref 0 in
   let module Counted = struct
     include Burrow_core.Memory
@@ -431,16 +434,18 @@ let%test "ordered observe reads its window once to begin and once for each chang
   let c = C.create ~transform:named (Minimongo.create ()) in
   let add id = ignore (C.insert c (doc [ ("_id", B.str id) ])) in
   List.iter add [ "a"; "c"; "d" ];
-  let told = ref [] in
+  let told = ref [] and changed = ref 0 in
   let h =
     C.observe (C.find c ~sort:(doc [ ("_id", i 1) ]) ()) ()
       ~added_at:(fun d at _ -> told := (B.get_string d "name", at) :: !told; if at = 0 then add "b")
+      ~changed_at:(fun _ _ _ -> incr changed)
   in
   let begun = !finds in
   add "e";
+  ignore (C.update c ~multi:true (doc []) (doc [ ("$set", doc [ ("n", i 1) ]) ]));
   h.stop ();
   List.rev !told = [ (Some "den a", 0); (Some "den c", 1); (Some "den d", 2); (Some "den b", 1); (Some "den e", 4) ]
-  && begun = 2 && !finds = 3
+  && !changed = 5 && begun = 2 && !finds = 4
 
 let%test "publication: a sorted+limited cursor maintains its top-N over the wire (window, not a leak)" =
   let c = coll "win_pub" in
@@ -463,14 +468,11 @@ let%test "publication: a sorted+limited cursor maintains its top-N over the wire
   s.stop ();
   init_ok && windowed
 
-let%test "mux: a publication feeding Cursors [] is a no-op stream (ready, zero beats, no observe)" =
-  R.publish "mux_empty_p" (fun _ -> R.Cursors []);
-  let before = R.live_query_count () in
-  let n = ref 0 in
-  let s = R.run_publication "mux_empty_p" ~user_id:None ~params:[] ~on:(fun _ -> incr n) in
-  let ok = !n = 0 && R.live_query_count () = before in
-  s.stop ();
-  ok && R.live_query_count () = before
+let%test "a publication of nothing sends nothing" =
+  R.publish "empty_p" (fun _ -> R.Cursors []);
+  let docs, live = client "empty_p" in
+  live.stop ();
+  ids docs = []
 
 (* ── the TYPED collection runtime: validating writes, skip-policy reads, Filter/M end to end ── *)
 module T = Fennec_pulse.Typed.Make (R)

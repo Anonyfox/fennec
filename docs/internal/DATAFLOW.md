@@ -211,13 +211,11 @@ Ports `ocaml-light/meteor/core` (transport-agnostic; depends only on the mongo p
   raw `/websocket` and the sockjs paths. **§5b decision (as-built):** the server is *stateless per
   session* — it forwards each observe delta **tagged with the sub id** (extended mode) rather than
   keeping a per-session document copy + diff; the CLIENT merges (the per-`(coll,id)` merge box with
-  per-field precedence + refcounted removal). There is no server-side per-session merge box on the
-  wire path; `Reactive.subscribe` is a server-side SNAPSHOT / inspection helper (its own merge box,
-  `is_ready` always true), used by no transport. The backend observe IS shared, though: one observe
-  per (collection-handle, query), refcounted across every subscription with that query (the RX9
-  multiplexer) — so a mutation is matched once and fanned to all subscribers (the broadcast shape
-  costs O(1) selector evals, not O(sessions)). `Reactive.live_query_count` gauges how many are active;
-  a late joiner gets the mux's current state replayed synchronously, so [ready]-after-return holds.
+  per-field precedence + refcounted removal). There is no server-side per-session merge box. Those who
+  observe the same query are one live query to the database, so a mutation is matched once and told to
+  all of them (the broadcast shape costs O(1) selector evals, not O(sessions)). What a query shows is
+  kept in memory only if it is a window, one with a limit or a skip; whoever joins another one reads it.
+  Each hears of all that is there before `run_publication` returns, so [ready]-after-return holds.
 - **Methods**: a dispatch table `invocation -> Bson.t list -> Bson.t`. **v1 server-only** (no client
   stub, no `updated` barrier beyond the trivial "writes done" signal). Placeholder comments mark the
   latency-comp seam (§9).
@@ -239,16 +237,14 @@ Events ride **`Minimongo.Fanout`** — an ordered fan-out monitor: an event enqu
 the commit that caused it (under the producer's lock), and a single drainer delivers outside all
 locks, in commit order. A new subscriber registers *buffering* under the same lock acquisition as
 its snapshot, replays, then flips ready — events landing mid-replay buffer, never lost or reordered.
-The buffer's prefix may overlap the snapshot, so consumers are **idempotent under re-delivery**
-(the mux's live table overwrites identically; the client merge box re-adds idempotently — the same
-tolerance reconnect-resync already relies on). One documented consequence: under concurrent writers
+What the snapshot had already is not told again. One documented consequence: under concurrent writers
 a mutation may return before its event is delivered (the active drainer carries it).
 
 Where each layer stands: **minimongo** — per-collection lock, change stream on Fanout, aggregate
 snapshots then runs its pipeline (and the cross-collection `$lookup` resolver) outside the lock, so
-collection locks never nest. **reactive** — registries behind one lock; the mux's beats enqueue
-atomically with its late-joiner `live` table under the mux lock ((uid, query) tuple keys; anonymous
-collections get unique `_anon<uid>` wire names). **merge store** — one lock per store; listener
+collection locks never nest. **reactive** — registries behind one lock, the table of the collections
+that somebody observes behind another (anonymous collections get unique `_anon<uid>` wire names).
+**merge store** — one lock per store; listener
 fires strictly after release (a listener may re-enter `fetch`). **driver live** — registry lock with
 IO (fetch/watch/stream-stop, which all SUSPEND on Eio) strictly outside it; subscriber registration
 and cache snapshot in one section; ordered observe is single-flight with a run-again flag.
@@ -257,7 +253,7 @@ by one writer fiber, and permessage-deflate opens a fresh zlib stream per messag
 deliberately unlocked: single mutable scalar reads (e.g. a Fur signal value from a shared SSR
 client) — memory-safe under OCaml's model, at worst momentarily stale; all *structural* state is
 locked. Proven by multi-domain hammer tests at each layer (exact final counts, legal per-id
-transition sequences, zero duplicates in subscriber views, mux table draining to baseline).
+transition sequences, zero duplicates in subscriber views).
 
 ---
 

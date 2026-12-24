@@ -25,8 +25,8 @@ module Make (R : Reactive.REACTIVE) : sig
       is logged unless [~strict], which fails boot). *)
   val attach : ?strict:bool -> 'a Def.t -> R.backend_collection -> 'a t
 
-  (** Wrap an EXISTING reactive collection as a typed handle — cheap, no IO, no new mux uid (lets a
-      facade cache one reactive collection and re-wrap per call). *)
+  (** Wrap an EXISTING reactive collection as a typed handle — cheap, no IO (lets a facade cache one
+      reactive collection and re-wrap per call). *)
   val of_reactive : 'a Def.t -> R.Collection.t -> 'a t
 
   (** Reconcile declared indexes against a reactive collection (the boot lifecycle step). *)

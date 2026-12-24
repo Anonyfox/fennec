@@ -11,8 +11,7 @@ module T = Fennec_pulse.Typed.Make (R)
 (* No app-level lifecycle: [Fennec.serve] installs the ambient Eio switch and (for a burrow:// authority)
    opens the mongosh wire endpoint at boot — all from MONGO_URL. Collections resolve via [D.collection]. *)
 
-(* one reactive collection per name (stable mux uid; indexes reconciled once on creation), re-wrapped
-   per call as a cheap typed handle *)
+(* one reactive collection per name (its indexes are reconciled when it is made), re-wrapped per call as a cheap typed handle *)
 let _reactives : (string, R.Collection.t) Hashtbl.t = Hashtbl.create 16
 
 let collection (def : 'a Def.t) : 'a T.t =

@@ -53,7 +53,7 @@ docs pass (client re-adds idempotently); at `ready`, every held doc the replay d
 explicit `removed` — replacing the client's tentative/quiesce pass for that resubscription.
 Capability-gated adaptively: the client sends `have` only after seeing a v2 beacon (`fennecUser`),
 so first connects and stock-Meteor servers get the classic full replay + quiescence. Publications
-and the multiplexer are untouched — the filter is one per-session sink wrapper. Cost model: a warm
+are untouched — the filter is one per-session sink wrapper. Cost model: a warm
 reconnect uploads ~30 bytes/doc held and downloads only changed/new docs, instead of re-downloading
 the subscription.
 

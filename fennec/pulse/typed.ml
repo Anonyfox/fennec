@@ -40,8 +40,8 @@ module Make (R : Reactive.REACTIVE) = struct
           try R.Collection.drop_index coll ~name with _ -> ())
       have
 
-  (* wrap an EXISTING reactive collection as a typed handle — cheap, no IO, no new mux uid (so the
-     ambient server facade can cache one reactive collection and re-wrap per call) *)
+  (* wrap an EXISTING reactive collection as a typed handle — cheap, no IO (so the ambient
+     server facade can cache one reactive collection and re-wrap per call) *)
   let of_reactive (def : 'a Def.t) (coll : R.Collection.t) : 'a t = { def; coll }
 
   let reconcile = reconcile_indexes
