@@ -50,13 +50,12 @@ let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lea
   (* a view that found no record ([Fur.not_found ()] — /import/<a batch that isn't there>) is a real 404,
      as a routed page is; an explicit [~status] wins *)
   let status =
-    match status with
-    | Some s -> s
-    | None -> (
-      match Fur.Per_render.get scoped_router with Some r when Fur.Router.rendered_not_found r -> 404 | _ -> 200)
+    match (status, Fur.Per_render.get scoped_router) with
+    | None, Some r when Fur.Router.rendered_not_found r -> Some 404
+    | _ -> status
   in
   let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; lang = Option.value (Fur.Head.resolved_lang ()) ~default:""; data = ""; body; styles; client_js = ""; bundle = ""; islands = Fur.Island.used () } in
-  Conn.html ~status conn (Fur.document (template ctx))
+  Conn.html ?status conn (Fur.document (template ctx))
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
    own template, with a 404 *)
@@ -68,7 +67,7 @@ let missing_view () =
       Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
 
 (* answer a vnode FRAGMENT (no document shell) — partials / progressive swaps *)
-let fragment ?(status = 200) (conn : Conn.t) (view : Fur.vnode) : Conn.t = Conn.html ~status conn (Fur.to_html view)
+let fragment ?status (conn : Conn.t) (view : Fur.vnode) : Conn.t = Conn.html ?status conn (Fur.to_html view)
 
 (* redirect, optionally flashing a message into the session for the next page (post-redirect-get) *)
 let redirect ?status ?flash ?alert (conn : Conn.t) (url : string) : Conn.t =
@@ -130,15 +129,16 @@ let%test "a handler's view reads the request's query and path params, like a pag
   html c view in
   contains out "<p>employer|acme|/join/acme</p>"
 
-let%test "a view that found no record answers 404 — only inside its own scope, and ~status wins" =
-  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/import/nope" ()) in
+let%test "a view that found no record answers 404 — only inside its own scope, and ~status wins; else the status set before it" =
+  let conn () = Conn.make (H.make_request ~meth:H.GET ~path:"/import/nope" ()) in
   let status_of conn = match Conn.resp conn with Some r -> r.H.status | None -> 0 in
   let missing () = Fur.not_found (); Fur.text "Not found" in
-  let a = status_of (scope c (fun () -> html c (missing ()))) in
-  let b = status_of (scope c (fun () -> html c (Fur.text "here"))) in
-  let d = status_of (scope c (fun () -> html ~status:410 c (missing ()))) in
-  let e = status_of (html c (Fur.text "outside any scope")) in
-  a = 404 && b = 200 && d = 410 && e = 200
+  let a = let c = conn () in status_of (scope c (fun () -> html c (missing ()))) in
+  let b = let c = conn () in status_of (scope c (fun () -> html c (Fur.text "here"))) in
+  let d = let c = conn () in status_of (scope c (fun () -> html ~status:410 c (missing ()))) in
+  let e = status_of (html (conn ()) (Fur.text "outside any scope")) in
+  let f = status_of (html (Conn.set_status 201 (conn ())) (Fur.text "made")) in
+  a = 404 && b = 200 && d = 410 && e = 200 && f = 201
 
 let%test "method_field emits the override input; csrf_field is empty without the paw" =
   contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}

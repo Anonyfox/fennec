@@ -42,6 +42,7 @@ let allocate ?(cut = "http") ~base (suites : string list) : t list =
         server_env =
           [
             (D.env_port, string_of_int port);
+            (D.env_host, "127.0.0.1");
             (D.env_dev_livereload, "0");
             (D.env_quick_hash, "1");
             (* report the forced per-endpoint ports (the [fennec:urls] line the boot step captures)

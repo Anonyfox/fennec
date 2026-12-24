@@ -1034,6 +1034,8 @@ let method_limit ~name (vb : value_binding) : expression option =
       else
         let loc = a.attr_loc in
         match a.attr_payload with
+        | PStr [ { pstr_desc = Pstr_eval ([%expr 0, [%e? _]], _); _ } ] ->
+            Location.raise_errorf ~loc "fennec: a limit of 0 at once would let nobody call this method. Without [@limit] everybody may, as often as they like"
         | PStr [ { pstr_desc = Pstr_eval ([%expr [%e? burst], [%e? per_second]], _); _ } ] ->
             Some
               [%expr

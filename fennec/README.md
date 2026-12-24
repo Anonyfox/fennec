@@ -72,13 +72,16 @@ No nginx, no reverse proxy; pure-OCaml TLS (`tls` / `x509` / `mirage-crypto`), n
 | `Fennec.serve …` | you get |
 |---|---|
 | `[eps]` | plain HTTP — `:80` in prod; `$PORT` / `FENNEC_PORT` behind a proxy or PaaS |
-| `~tls:(Tls.of_files ~cert ~key)` | your own certificate — `:443` + a `:80`→https redirect |
-| `~acme:(Acme.auto ())` | automatic Let's Encrypt for every declared domain — renewed, zero-downtime hot-reload |
-| `~acme:(Acme.auto ~dns_provider …)` | + **wildcard** certs via DNS-01 (`*.tenant.app`) |
-| `~acme:(Acme.auto ~on_demand …)` | + per-customer domains issued **on first connect** |
+| `~tls:(Tls.of_files ~cert ~key)` | your own certificate — `:443`, and `:80` sends everybody on to it |
+| `~acme:(Acme.auto ())` | certificates of Let's Encrypt for all `~hosts` of the endpoints, ordered and renewed while the server runs |
+| `~acme:(Acme.auto ~dns_provider …)` | + **wildcards** (`*.tenant.app`), proven through your DNS |
+| `~acme:(Acme.auto ~on_demand …)` | + the domains of customers, each **when somebody comes for it** |
 
-Dev-safe (ACME no-ops in dev — never hits Let's Encrypt). Pluggable cert store: `file` (default) ·
-`memory` · a custom value (k8s Secret / S3 / Redis), with a multi-instance lease. Self-contained
+The server begins at once, and a name is served as soon as its certificate has come; the log says when,
+or why not and when the next try is. Each name is looked after by itself, so one that does not lead here
+yet keeps no other waiting. In development nothing is ever ordered. Certificates are kept in
+`$FENNEC_ACME_DIR` (else `~/.local/state/fennec/acme`): in a container that has to be a volume. A store
+of your own (`Paw.Cert_store`) shares them among several servers, of which one orders. Self-contained
 binaries link `libgmp` statically across the mac / linux (incl. musl) matrix.
 
 ## Fur — the isomorphic UI — `fennec.fur`

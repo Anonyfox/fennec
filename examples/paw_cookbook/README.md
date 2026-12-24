@@ -13,8 +13,8 @@ Every one is a small delta on the same shape: `Paw.serve [ endpoints ]`.
 | `sessions.ml` | signed sessions + CSRF + static files + cookies |
 | `websocket.ml` | a WebSocket endpoint beside HTTP routes |
 | `virtual_hosts.ml` | many apps on one port, routed by Host; per-host Basic auth |
-| `tls_byo_cert.ml` | in-process TLS from your own certificate + force-HTTPS |
-| `https_acme.ml` | automatic HTTPS via Let's Encrypt — `serve ~acme` |
+| `tls_byo_cert.ml` | HTTPS with your own certificate + HSTS |
+| `https_acme.ml` | automatic HTTPS: certificates of Let's Encrypt, `serve ~acme` |
 
 Read top to bottom for a guided tour: start at the hello, add middleware, then state, then real-time, then multi-tenant routing, then TLS, then automatic certificates. The handler bodies are stubs — the routing, middleware, and serve wiring are the point.
 

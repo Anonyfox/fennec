@@ -16,38 +16,26 @@
    new connection, so they queue for the next server while the first one stops. A plain bind is still
    refused against either socket, so a second server never slips onto a port. Where a platform will
    not let the hold join (Linux groups SO_REUSEPORT sockets at bind time), it simply binds after the
-   stop instead, as before. *)
+   stop instead, as before. With FENNEC_HOST for every address macOS gives new connections to the
+   first-bound one: there the end of the first server, and only of that one, can reset one. *)
 
-type t = { mutable held : (int * Unix.file_descr) list }
+type t = { where : Paw.Listener.t; mutable held : (int * Unix.file_descr) list (* a port once for each address *) }
 
-let create () = { held = [] }
+let create where = { where; held = [] }
 
 (* a Unix fd IS its int; the stdlib only hides the type *)
 let int_of_fd (fd : Unix.file_descr) : int = Obj.magic fd
 
-let bind_port port =
-  match Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 with
-  | exception Unix.Unix_error _ -> None
-  | fd -> (
-    try
-      Unix.setsockopt fd Unix.SO_REUSEADDR true;
-      Unix.setsockopt fd Unix.SO_REUSEPORT true;
-      Unix.bind fd (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-      Unix.listen fd 128;
-      Some fd
-    with Unix.Unix_error _ ->
-      (* held by something else: the server binds it itself and reports a conflict the usual way *)
-      (try Unix.close fd with Unix.Unix_error _ -> ());
-      None)
+(* none where something else holds it: the server binds it itself and reports a conflict the usual way *)
+let bind_port t port = match Paw.Listener.open_ ~beside:true t.where ~port with Ok sockets -> List.map (fun fd -> (port, fd)) sockets | Error _ -> []
 
 let hold t ports =
   let ports = List.sort_uniq compare ports in
   let keep, release = List.partition (fun (p, _) -> List.mem p ports) t.held in
   List.iter (fun (_, fd) -> try Unix.close fd with Unix.Unix_error _ -> ()) release;
-  let fresh = List.filter_map (fun p -> if List.mem_assoc p keep then None else Option.map (fun fd -> (p, fd)) (bind_port p)) ports in
-  t.held <- keep @ fresh
+  t.held <- keep @ List.concat_map (fun p -> if List.mem_assoc p keep then [] else bind_port t p) ports
 
-let ports t = List.map fst t.held
+let ports t = List.sort_uniq compare (List.map fst t.held)
 let env_value t = Paw.Dev_proto.encode_listen_fds (List.map (fun (p, fd) -> (p, int_of_fd fd)) t.held)
 
 let inheritable t f =
@@ -72,8 +60,10 @@ let%test "a dev url's port is read back; a url without one is None" =
   && port_of_url "https://localhost:9135/admin" = Some 9135
   && port_of_url "http://localhost" = None
 
+let%fixture for_this_machine_ () = create (Result.get_ok (Paw.Listener.of_env ~dev:true))
+
 let%test "hold binds each port once, keeps it across calls, and releases a port no longer wanted" =
-  let t = create () in
+  let t = for_this_machine_ () in
   (* two free ports, found by binding 0 and releasing *)
   let free () =
     let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
@@ -88,7 +78,7 @@ let%test "hold binds each port once, keeps it across calls, and releases a port 
   hold t [ a ];
   let kept = List.assoc_opt a t.held = Some first && not (List.mem_assoc b t.held) in
   (* the released port is free again *)
-  let reusable = match bind_port b with Some fd -> Unix.close fd; true | None -> false in
+  let reusable = match bind_port t b with [ (_, fd) ] -> Unix.close fd; true | _ -> false in
   let encoded = Paw.Dev_proto.parse_listen_fds (env_value t) = [ (a, int_of_fd first) ] in
   release_all t;
   kept && reusable && encoded && ports t = []
@@ -108,7 +98,7 @@ let%test "the first server's own port is taken over before it stops: new connect
         Unix.setsockopt s Unix.SO_REUSEADDR true;
         match Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, port)) with () -> false | exception Unix.Unix_error _ -> true)
   in
-  let t = create () in
+  let t = for_this_machine_ () in
   hold t [ port ];
   let joined = ports t = [ port ] in
   let darwin = try let ic = Unix.open_process_in "uname -s" in let s = input_line ic in ignore (Unix.close_process_in ic); s = "Darwin" with _ -> false in

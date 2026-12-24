@@ -5,13 +5,14 @@
 ;   rate_limit — the token-bucket brute-force throttle
 ;   roles      — role → permission declarations
 ;   audit      — the redacting audit log
-; Each is standalone (own types + memory store); the features and the engine build ON these.
+; Each is standalone (own types + memory store); the features and the engine build ON these. Of Paw it is only what a
+; client's address counts as.
 ; Inline unit tests are colocated (the house pattern) and run against in-memory stores.
 (library
  (name fennec_accounts_primitives)
  (public_name fennec.accounts.primitives)
  (wrapped false)
- (libraries fennec.bson base64 digestif unix hunt.unit hunt.prop)
+ (libraries fennec.bson fennec-paw base64 digestif unix hunt.unit hunt.prop)
  ; the PBKDF2 key stretch: one C call, the same speed in bytecode (dev) as native
  (foreign_stubs
   (language c)

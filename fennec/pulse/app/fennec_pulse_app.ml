@@ -241,9 +241,16 @@ let () =
   (* the one caller: a method's invocation, a publication's socket, else the request's signed-in user *)
   (Fennec_accounts.Accounts.invocation_caller :=
      fun () -> match _current_invocation () with Some i -> Some i.R.user_id | None -> _bound_caller ());
-  Rpc.install_context
-    ~user_id:Fennec_accounts.Accounts.me
-    ~remote_ip:(fun () -> match _current_invocation () with Some i -> i.R.remote_ip | None -> None)
+  let user_id = Fennec_accounts.Accounts.me in
+  let remote_ip () = match _current_invocation () with Some i -> i.R.remote_ip | None -> None in
+  (* what a method's [@limit] takes a token from *)
+  let calls = Accounts_rate_limit.make () in
+  let charge ~name ~burst ~per_second =
+    let caller = match (user_id (), remote_ip ()) with Some user, _ -> user | None, Some ip -> "ip:" ^ Paw.Ip.counts_as ip | None, None -> "" in
+    let rule = Accounts_rate_limit.limit ~max_attempts:burst ~window:(float_of_int burst /. per_second) in
+    Accounts_rate_limit.allowed calls ~key:(name ^ "\000" ^ caller) rule = Ok ()
+  in
+  Rpc.install_context ~user_id ~remote_ip ~charge
 
 (* ---- the always-on current-user publication -------------------------------------------------
 

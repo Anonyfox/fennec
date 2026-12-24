@@ -96,21 +96,24 @@ end
     [serve endpoints] builds a {!Host_router} from [endpoints] and runs it over Eio, owning the event
     loop (the [app.listen] of Paw).
 
-    HTTPS is per-domain and mostly transparent: [?tls] terminates TLS in-process from a loaded
-    certificate ({!Tls_termination} — one SAN cert, or several certs SNI-selected per domain via
-    {!Tls_termination.of_file_pairs}); [?acme] obtains and renews Let's Encrypt certificates
-    automatically for the domains the router answers (on-demand for new tenants). With {e either}, in
-    production the app serves HTTPS on :443 and a :80 front 301-redirects HTTP→HTTPS (and answers the
-    ACME HTTP-01 challenge) — so a BYO cert gets the same auto-upgrade as ACME. The listen port comes
-    from [$FENNEC_PORT] (else 4000 in dev, [$PORT], or 443/80 when terminating TLS).
+    HTTPS needs one argument: [?tls] is a certificate of your own ({!Tls_termination}, also several, of
+    which each visitor gets the one for the name that is asked for), and [?acme] orders them from Let's
+    Encrypt for the hosts of the endpoints and keeps them up ({!Acme}). With either one a server in
+    production serves https at port 443, and at port 80 sends everybody on to it.
 
-    A clashing route table or a busy port prints a message and exits. For finer control — your own Eio
-    env, a prebuilt router — use {!Host_router.build} + {!Server.run}. *)
+    It listens at every address of the machine in production, IPv4 and IPv6, and in development for
+    this machine only; [FENNEC_HOST] sets another address. The port comes from [FENNEC_PORT], else in
+    production from [PORT], else it is 80, or 443 with a certificate, and 4000 in development;
+    [FENNEC_HTTP_PORT] sets the one that sends visitors on. A line on stderr says where it listens,
+    unless [?on_listen] does something else with that.
+
+    A clashing route table, a busy port or an address that is none prints a message and exits. For finer
+    control — your own Eio env, a prebuilt router — use {!Host_router.build} + {!Server.run}. *)
 val serve :
   ?tls:Tls_termination.t ->
   ?acme:Acme.config ->
   ?on_error:(Server.request_error -> Http.response) ->
-  ?on_listen:((string * string) list -> unit) ->
+  ?on_listen:(Server.listening -> unit) ->
   Endpoint.t list ->
   unit
 
@@ -159,7 +162,8 @@ include module type of struct
   let files = Conn.files
 end
 
-(** Set the response status. *)
+(** Set the status code of the response. The answer that follows has it: [c |> Paw.set_status 201 |> Paw.json body]. Alone it
+    answers with an empty body. *)
 val set_status : int -> Conn.t -> Conn.t
 
 (** Add a response header. *)
@@ -198,7 +202,7 @@ val text : ?status:int -> ?headers:(string * string) list -> string -> Conn.t ->
     [Paw.send ~content_type:"application/rss+xml; charset=utf-8" xml], an image, a calendar file. *)
 val send : ?status:int -> ?headers:(string * string) list -> content_type:string -> string -> Conn.t -> Conn.t
 
-(** Answer with a redirect to a URL (302 by default). *)
+(** Answer with a redirect to a URL: by default 303 after a POST (or any unsafe method), 302 after a GET. *)
 val redirect : ?status:int -> string -> Conn.t -> Conn.t
 
 (** Stream a file from disk as the response. [download:name] serves it as a saved attachment. *)
@@ -209,8 +213,9 @@ val send_file : ?content_type:string -> ?download:string -> path:string -> Conn.
 val download : ?content_type:string -> filename:string -> string -> Conn.t -> Conn.t
 
 (** Answer with a Server-Sent Events stream. [push data] sends a [data] event (optionally [~event]
-    named, [~id]'d, with a [~retry] hint); the producer loops, pushing as events occur. For comment
-    heartbeats and full control drop to {!Sse.stream}.
+    named, [~id]'d, with a [~retry] hint); the producer loops, pushing as events occur, and is cancelled when
+    the browser goes away. When nothing happens a comment keeps the connection open. For full control drop to
+    {!Sse.stream}.
 
     {[ let live c = c |> Paw.sse (fun ~push -> Stream.iter (fun e -> push ~event:"msg" e) feed) ]} *)
 val sse : (push:(?event:string -> ?id:string -> ?retry:int -> string -> unit) -> unit) -> Conn.t -> Conn.t
@@ -332,6 +337,10 @@ module Gzip = Gzip
 (** Deterministic dev port allocation from a base port (gateway + one port per endpoint). *)
 module Port_plan = Port_plan
 
+(** At which address a server listens: every one of the machine in production, only this machine's own
+    one in development, or what [FENNEC_HOST] says. *)
+module Listener = Listener
+
 (** {1 Routing & virtual hosts} *)
 
 (** A named app: a route table plus a two-phase paw pipeline (an always-run phase and a
@@ -445,9 +454,12 @@ module Trusted_proxy = Trusted_proxy
     media types the endpoint serves (Plug's [:accepts]). *)
 module Accepts = Accepts
 
-(** Allow or deny a request by client IP — exact IPs or IPv4 CIDR. Pairs with {!Trusted_proxy} to
+(** Allow or deny a request by client IP — addresses and ranges of IPv4 and IPv6. Pairs with {!Trusted_proxy} to
     filter the real client behind a proxy; for admin/internal endpoints and sender-pinned webhooks. *)
 module Ip_filter = Ip_filter
+
+(** What a client's address says, for rules and limits of your own: whether it is in a range, and whom it counts as. *)
+module Ip = Ip
 
 (** {2 Response shaping & assets} *)
 
@@ -491,22 +503,23 @@ module Ws_channel = Ws_channel
 (** In-process TLS termination from a cert chain + key, with SNI selection for multi-tenant hosts. *)
 module Tls_termination = Tls_termination
 
-(** Extract the SNI hostname from a TLS ClientHello (for on-demand certificate selection). *)
+(** The name that a client wants, from the first thing it says with TLS. *)
 module Sni = Sni
 
-(** A pluggable storage seam for the ACME account key + issued certificates (file, memory, or your
-    own backend). *)
+(** Where the certificate of a server comes from, for {!Server.run}. *)
+module Https = Https
+
+(** Where automatic HTTPS keeps its account and its certificates: files, or a place of your own. *)
 module Cert_store = Cert_store
 
-(** Automatic HTTPS via ACME / Let's Encrypt: HTTP-01 per domain, a renewal loop, optional DNS-01
-    for wildcards, and on-demand issuance. *)
+(** Automatic HTTPS: certificates of Let's Encrypt for the hosts of the endpoints, ordered and renewed while the server runs, for
+    wildcards and for the domains of customers too. *)
 module Acme = Acme
 
 (** A minimal outbound HTTPS client (used by {!Acme}). *)
 module Https_client = Https_client
 
-(** The low-level ACME protocol client behind {!Acme}. Exposed for the pebble end-to-end wire test;
-    most consumers want {!Acme}, the managed on-demand certificate source. *)
+(** One order of a certificate, which {!Acme} makes when there is a need. *)
 module Acme_client = Acme_client
 
 (** {1 Dev} *)

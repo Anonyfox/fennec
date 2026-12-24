@@ -9,6 +9,12 @@ let env_table =
       "Data backend: burrow://<dir> (embedded, persistent), mongodb://… (real mongod), or :memory: \
        (ephemeral, in-process). Unset → no DB (database features fail when first used)." );
     ("FENNEC_PORT", "Base listen port. Precedence: FENNEC_PORT, else $PORT (PaaS), else 443/80.");
+    ( "FENNEC_HOST",
+      "The address to listen at. Unset → every one of the machine or container, IPv4 and IPv6. \
+       127.0.0.1 behind a proxy on the same machine, so that nobody comes past it." );
+    ( "FENNEC_ACME_DIR",
+      "With ~acme: the folder of the certificates. Unset → ~/.local/state/fennec/acme. It has to outlive \
+       the server, so in a container it is a volume: the same certificate is given only a few times a week." );
     ("MAIL_URL", "Outbound email transport (an SMTP URL). Unset → emails are logged to stdout.");
     ( "FENNEC_SECRET",
       "Signing secret for sessions, CSRF and accounts (≥16 bytes, e.g. `openssl rand -base64 32`; the \
@@ -35,7 +41,7 @@ let render ~path ~bytes ~embedded =
   p "  run it (it is production by default — no mode flag needed):\n";
   p "    MONGO_URL=<url> %s\n\n" path;
   p "  runtime environment:\n";
-  List.iter (fun (k, desc) -> p "    %-13s  %s\n" k desc) env_table;
+  List.iter (fun (k, desc) -> p "    %-15s  %s\n" k desc) env_table;
   Buffer.contents buf
 
 let dockerfile ~name ~bin =
@@ -57,7 +63,9 @@ RUN apt-get update \
 WORKDIR /app
 COPY %s /app/%s
 
-# The native binary is production by default — no FENNEC_ENV needed.
+# The native binary is production by default — no FENNEC_ENV needed. It listens at every address of the
+# container, so `docker run -p 80:8080` reaches it. An app with ~acme has https there and needs port 80 beside it,
+# and a volume for its certificates: `docker run -p 443:8080 -p 80:80 -v certificates:/acme -e FENNEC_ACME_DIR=/acme`.
 ENV FENNEC_PORT=8080
 EXPOSE 8080
 
@@ -76,6 +84,12 @@ let%test "the run line needs no mode flag — production by default" =
   let s = render ~path:"./dist/server" ~bytes:1000 ~embedded:(Some 3) in
   (not (Hunt_unit.contains s "FENNEC_ENV=production"))
   && Hunt_unit.contains s "MONGO_URL=<url> ./dist/server"
+
+let%test "the contract says where the server listens" =
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_HOST"
+
+let%test "the contract says that certificates have to outlive the server" =
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_ACME_DIR" && Hunt_unit.contains (dockerfile ~name:"server" ~bin:"dist/server") "-v certificates:/acme"
 
 let%test "the contract names the app secret production requires" =
   Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_SECRET"

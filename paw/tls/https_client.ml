@@ -30,19 +30,24 @@ let header_get headers k =
 let default_authenticator () =
   match Ca_certs.authenticator () with Ok a -> a | Error (`Msg m) -> failwith ("https_client: no system trust store — " ^ m)
 
+(* the first of its addresses that answers: a name often has one of IPv6 too, which this machine may have no way to *)
+let rec connect ~sw net host = function
+  | [] -> failwith ("cannot resolve " ^ host)
+  | [ address ] -> Eio.Net.connect ~sw net address
+  | address :: others -> ( try Eio.Net.connect ~sw net address with Eio.Io (Eio.Net.E (Connection_failure _), _) -> connect ~sw net host others)
+
 let request ~net ?authenticator ~meth ?(headers = []) ?(body = "") url : response =
   let tls, host, port, path = parse_url url in
   (* the Host header must carry the non-default port, or the server (e.g. ACME) builds back-reference
      URLs without it *)
   let host_header = if (tls && port = 443) || ((not tls) && port = 80) then host else Printf.sprintf "%s:%d" host port in
   Eio.Switch.run @@ fun sw ->
-  let addr = match Eio.Net.getaddrinfo_stream ~service:(string_of_int port) net host with a :: _ -> a | [] -> failwith ("https_client: cannot resolve " ^ host) in
-  let raw = Eio.Net.connect ~sw net addr in
+  let raw = connect ~sw net host (Eio.Net.getaddrinfo_stream ~service:(string_of_int port) net host) in
   (* one conversation, whatever the flow (a TLS session or the raw socket) *)
   let converse flow =
     let req =
       (* a User-Agent is mandatory at Let's Encrypt (and pebble); Connection: close keeps it one-shot *)
-      Printf.sprintf "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: fennec-acme/0.0.1\r\nConnection: close\r\nContent-Length: %d\r\n%s\r\n%s" meth path host_header
+      Printf.sprintf "%s %s HTTP/1.1\r\nHost: %s\r\nUser-Agent: fennec-paw\r\nConnection: close\r\nContent-Length: %d\r\n%s\r\n%s" meth path host_header
         (String.length body)
         (String.concat "" (List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n") headers))
         body

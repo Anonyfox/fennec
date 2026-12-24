@@ -3,6 +3,7 @@
     tokens/sec, and one attempt spends one token. Mirrors Meteor's [DDPRateLimiter] defaults — 5
     attempts / 10 s — but keys on BOTH the client IP and the login selector (account), so neither a
     single IP spraying many accounts nor many IPs hammering one account can grind the password path.
+    A client with IPv6 counts as its network, {!Paw.Ip.counts_as}: it has 2^64 addresses to take turns with.
 
     This is deliberately distinct from {!Rate_limit} (the HTTP middleware): that keys only on the
     socket peer and throttles the WebSocket {e upgrade}, whereas every login [method] travels over one
@@ -42,6 +43,11 @@ val make :
   ?create_user:limit ->
   unit ->
   t
+
+(** [allowed t ~key rule] charges [key] one attempt under a rule of your own; [Error retry_after] as with {!login_allowed}. A
+    key has one rule, the first that it was charged with.
+    {[ match allowed t ~key:("howl " ^ user) (limit ~max_attempts:10 ~window:60.) with Ok () -> howl () | Error seconds -> wait seconds ]} *)
+val allowed : t -> key:string -> limit -> (unit, int) result
 
 (** [login_allowed t ~ip ~account] charges one login attempt against the per-account bucket and, when
     [ip] is known, the per-IP bucket. [Ok ()] spends one token from each; [Error retry_after] (seconds,

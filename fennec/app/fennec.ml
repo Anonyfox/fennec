@@ -254,7 +254,7 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   Accounts.start ();
   (* an instance of [fennec test]: its accounts are made up, and gone in a moment. Never in a production build *)
   if is_dev && Sys.getenv_opt Dev_proto.env_quick_hash = Some "1" then Atomic.set Accounts.Password.default_iterations 1000;
-  Eio_main.run @@ fun env ->
+  Paw.Server.main @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
   let net = Eio.Stdenv.net env in
@@ -400,68 +400,12 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
      sleep), after the switch is live and BEFORE any connection is served. This is where an app
      creates resources that need the runtime — e.g. a real-mongo backend's collections and their
      observe loops, which fork into [sw] and live for the server's lifetime. *)
-  (* TLS source the server reads per connection. ~acme runs the ACME lifecycle here (before the
-     server binds): it forks the :80 HTTP-01 listener and blocks on the initial issue (or loads a
-     cached cert), so :443 has a cert before its first connection; the renewal loop then hot-reloads
-     [cert_ref]. ~tls (BYO cert) is a constant source. The certifiable domains are the router's
-     concrete (Exact) hosts unless overridden — wildcards/catch-all are reported by Acme.run. *)
-  let challenges : (string, string) Hashtbl.t = Hashtbl.create 8 in
-  (* guards the shared challenge table + the issuer's cert tables against concurrent access from the
-     :80 front and worker-domain on-demand issuance (the per-connection source itself is lock-free). *)
-  let tls_lock = Mutex.create () in
-  (* ACME issues REAL certificates, so it runs only in production (FENNEC_ENV=production); FENNEC_ACME=1/0
-     force on/off. In dev, ~acme no-ops (plain HTTP) — a dev build never touches Let's Encrypt. ~tls (a
-     BYO cert) always applies, dev or prod. *)
-  let acme_active =
-    match (acme, Sys.getenv_opt "FENNEC_ACME") with
-    | _, Some ("0" | "off" | "false" | "no") -> false
-    | Some _, Some ("1" | "on" | "true" | "yes") -> true
-    | Some _, _ -> not is_dev (* ~acme given, FENNEC_ACME unset/unrecognized → production only *)
-    | None, _ -> false
+  (* what an authority gives is ordered once the server listens, for it looks there *)
+  let https =
+    match Paw.Https.choose ~dev:is_dev ~net ~clock:(Eio.Stdenv.clock env) ?tls ?acme endpoints with
+    | Ok https -> https
+    | Error why -> Printf.eprintf "fennec: %s\n%!" why; exit 1
   in
-  let tls_source, on_demand =
-    if acme_active then (
-      let cfg = Option.get acme in
-      (* certifiable domains from the router: concrete hosts always (HTTP-01); wildcards too (a
-         [Suffix] ".app.com" → "*.app.com") when a DNS provider is configured (DNS-01) *)
-      let derived =
-        List.concat_map
-          (fun e ->
-            List.filter_map
-              (fun h ->
-                match Paw.Host_pattern.of_string h with
-                | Ok (Paw.Host_pattern.Exact d) -> Some d
-                | Ok (Paw.Host_pattern.Suffix s) when Paw.Acme.dns_enabled cfg -> Some ("*" ^ s)
-                | _ -> None)
-              (Endpoint.hosts e))
-          endpoints
-        |> List.sort_uniq compare
-      in
-      let domains = match Paw.Acme.domains_override cfg with Some d -> d | None -> derived in
-      let r = Paw.Acme.run ~sw ~clock:(Eio.Stdenv.clock env) ~net:(Eio.Stdenv.net env) ~lock:tls_lock ~domains ~challenges cfg in
-      (Some r.Paw.Acme.source, r.Paw.Acme.on_demand))
-    else match tls with Some t -> (Some (fun () -> Some t), None) | None -> (None, None)
-  in
-  (* opt-in zero-config local HTTPS: in dev with no BYO/ACME cert, FENNEC_DEV_TLS=1 terminates TLS on
-     the dev port with a throwaway self-signed cert for localhost (+ the endpoints' Exact hosts), so a
-     dev can exercise HTTPS-only behaviour (Secure cookies, HSTS, redirects) locally with no cert to
-     manage. Built once, presented as a constant source. Never engaged in production. *)
-  let tls_source =
-    match tls_source with
-    | Some _ -> tls_source
-    | None when is_dev && (match Sys.getenv_opt "FENNEC_DEV_TLS" with Some ("1" | "on" | "true" | "yes") -> true | _ -> false) ->
-      let hosts =
-        "localhost"
-        :: List.concat_map (fun e -> List.filter_map (fun h -> match Paw.Host_pattern.of_string h with Ok (Paw.Host_pattern.Exact d) -> Some d | _ -> None) (Endpoint.hosts e)) endpoints
-        |> List.sort_uniq compare
-      in
-      let cfg = Paw.Tls_termination.self_signed ~hosts () in
-      Some (fun () -> Some cfg)
-    | None -> None
-  in
-  (* in TLS-mode production the app is on :443; a :80 front does the HTTP→HTTPS redirect (+ serves
-     the ACME challenge from the shared table). Dev keeps a single plain/forced port — no :80. *)
-  if Option.is_some tls_source && not is_dev then Paw.Acme.serve_http_front ~sw ~net:(Eio.Stdenv.net env) ~lock:tls_lock ~challenges;
   (* fail at boot on an ambiguous route table — a (method, exact path) declared twice — rather than
      silently shadowing the second handler at runtime *)
   (match List.concat_map Endpoint.conflicts endpoints with [] -> () | cs -> List.iter (fun c -> Printf.eprintf "fennec: %s\n%!" c) cs; exit 1);
@@ -478,7 +422,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
   (* the app's absolute URLs (Paw.Url), registered BEFORE on_start so a seed or a boot-time mail links
      right: in production each endpoint's exact host; in dev the ports the server is about to bind (the
      port plan is deterministic — announce re-registers what actually bound) *)
-  if is_dev then Paw.Url.register (Paw.Server.dev_urls ?tls:(Option.map (fun _ -> true) tls_source) router)
+  if is_dev then Paw.Url.register (Paw.Server.dev_urls ~tls:(Option.is_some https) router)
   else
     Paw.Url.register
       (List.filter_map
@@ -486,7 +430,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
            List.find_map
              (fun h -> match Paw.Host_pattern.of_string h with Ok (Paw.Host_pattern.Exact d) -> Some d | _ -> None)
              (Endpoint.hosts e)
-           |> Option.map (fun d -> (Endpoint.name e, (if Option.is_some tls_source then "https://" else "http://") ^ d)))
+           |> Option.map (fun d -> (Endpoint.name e, (if Option.is_some https then "https://" else "http://") ^ d)))
          endpoints);
   (match on_start with Some f -> f () | None -> ());
   (match Pulse.mistakes () with [] -> () | several -> List.iter (Printf.eprintf "fennec: %s\n%!") several; exit 1);
@@ -496,17 +440,17 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
   (* start the effects-outbox delivery worker (a no-op when no effect handler is registered — an app
      with no fire-and-forget effects pays nothing — and only in the HTTP-serving server) *)
   Fennec_pulse_workflow.Outbox.start ~sw ~clock:(Eio.Stdenv.clock env);
-  (* announce only AFTER the server actually binds (Server.run calls [on_listen] post-listen) with
-     the (endpoint name, url) pairs it allocated — a failed bind never prints a misleading "ready"
-     line first. The dev supervisor owns the terminal: report named URLs for its banner, else stay quiet. *)
-  let announce (named : (string * string) list) =
-    if is_dev then Paw.Url.register named;
+  (* announce only AFTER the server actually binds (Server.run calls [on_listen] post-listen) — a
+     failed bind never prints a misleading "ready" line first. The dev supervisor owns the terminal:
+     report named URLs for its banner, else say where it listens. *)
+  let announce (listening : Paw.Server.listening) =
+    if is_dev then Paw.Url.register listening.urls;
     match (if is_dev then Sys.getenv_opt Dev_proto.env_dev_ui else None) with
-    | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line named)
-    | _ -> Printf.eprintf "%s serving %d endpoint(s)%s\n%!" Dev_proto.chatter_prefix (List.length named) (if livereload_on then " (dev: livereload on)" else "")
+    | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line listening.urls)
+    | _ -> Printf.eprintf "%s %s%s\n%!" Dev_proto.chatter_prefix (Paw.Server.in_words listening) (if livereload_on then " (dev: livereload on)" else "")
   in
   let on_error = answer_refusals (Option.value on_error ~default:Paw.Server.default_on_error) in
-  match Paw.Server.run ~timeout ~max_conns ?tls:tls_source ?on_demand ~on_error ~dev:is_dev ~on_listen:announce ~env router with
+  match Paw.Server.run ~timeout ~max_conns ?https ~on_error ~dev:is_dev ~on_listen:announce ~env router with
   | Ok () -> ()
   | Error (`Port_in_use port) ->
     Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);

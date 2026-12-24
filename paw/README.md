@@ -42,8 +42,8 @@ The whole public API is the single `Paw` module (`paw.mli` is its table of conte
 | `pipeline/` | the `Paw` algebra (`seq`/`run`) + the route verbs (`get`/`post`/… with `:name` / `*rest` captures) |
 | `routing/` | `Endpoint` (a named app) and Host-header routing (`Host_router`, `Host_pattern`) |
 | `middleware/` | the battery — see below |
-| `ws/` | WebSockets (RFC 6455): frame codec, the upgrade paw, the channel |
-| `server/` | the Eio HTTP/1.1 acceptor, response finalization, gzip/deflate, dev port planning |
+| `ws/` | WebSockets (RFC 6455): frame codec, the upgrade paw, the channel. Sending never waits: a client that reads slowly or not at all holds nobody up, and one that vanished is found by a ping |
+| `server/` | the Eio HTTP/1.1 acceptor, response finalization, gzip/deflate, dev port planning. A client that does not go on loses its place, one with a bad connection does not: `Server.run` says which limits there are |
 | `tls/` | in-process TLS termination, SNI, and automatic HTTPS via ACME / Let's Encrypt |
 | `dev/` | live-reload and the dev control wire |
 
@@ -58,11 +58,13 @@ Each is a `make` returning a `Paw.t`, so it drops into any `seq` or `Endpoint`:
 - **Authentication** — `Basic_auth` · `Bearer_auth` · `Webhook` (verify inbound HMAC signatures — GitHub/Slack/generic)
 - **Traffic shaping & limits** — `Rate_limit` · `Body_limit`
 - **Observability** — `Logger` · `Request_id` · `Metrics` · `Response_time` (`Server-Timing` header)
-- **Request hygiene** — `Method_override` · `Normalize_path` (trailing-slash 308) · `Trusted_proxy` (real client IP/scheme from `X-Forwarded-*`) · `Accepts` (406 content negotiation) · `Ip_filter` (allow/deny by IP or IPv4 CIDR)
+- **Request hygiene** — `Method_override` · `Normalize_path` (trailing-slash 308) · `Trusted_proxy` (real client IP/scheme from `X-Forwarded-*`) · `Accepts` (406 content negotiation) · `Ip_filter` (allow/deny by address or range, IPv4 and IPv6)
 - **Response shaping & assets** — `Static` · `Cache_control` · `Set_header` · `Status_pages` (bodies for empty error responses)
 - **Operations** — `Health` (a liveness probe)
 
 ### Built-in behaviours (no wiring)
+
+A production server listens at every address of the machine, IPv4 and IPv6, a development one for this machine only, and either says so when it starts. `FENNEC_HOST` sets another address and `FENNEC_PORT` the port.
 
 The server already does the HTTP-correct thing on a miss: a path that exists for other methods returns **`405` with an `Allow` header** (not a blanket 404), and an **`OPTIONS`** probe with no explicit handler is auto-answered **`204` + `Allow`**. An explicit `OPTIONS` route or a `Cors` paw still wins.
 
@@ -74,8 +76,8 @@ All lifted to top-level `Paw.*` (conn-last, so they pipe): `Paw.text` · `Paw.ht
 
 ## Batteries that usually need wiring
 
-- **Automatic HTTPS** — `Paw.Acme` obtains and renews Let's Encrypt certificates (HTTP-01, optional DNS-01 for wildcards, on-demand issuance), backed by a pluggable `Cert_store`.
-- **TLS termination** — `Paw.Tls_termination` loads a cert chain + key and selects per host via SNI; pass it to `Server.run ~tls`.
+- **Automatic HTTPS** — `Paw.serve ~acme:(Paw.Acme.auto ())` orders certificates of Let's Encrypt for the `~hosts` of the endpoints and renews them while the server runs: over port 80, through the DNS for wildcards, or for the domain of a customer when somebody comes for it. They are kept in a folder, or in a `Cert_store` of your own.
+- **TLS with your own certificate** — `Paw.Tls_termination` loads one or several, and `Paw.serve ~tls` gives each visitor the one for the name that is asked for. With either one port 80 sends everybody on to https.
 - **Virtual hosts** — one `Host_router` table serves many apps on one port, selected by the `Host` header (exact, `*.`wildcard, or catch-all).
 
 ## Performance

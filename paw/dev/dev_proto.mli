@@ -71,12 +71,24 @@ val env_console_interfaces : string
 (** [FENNEC_PORT] — the base port: dev allocates its block from here, prod listens on it. *)
 val env_port : string
 
+(** [FENNEC_HOST] — the address to listen at; unset it is this machine's own one in development, and every one in production.
+    See {!Listener}. *)
+val env_host : string
+
+(** [FENNEC_HTTP_PORT] — beside https the port of plain HTTP, whose visitors are sent on; unset it is 80. See {!Https}. *)
+val env_http_port : string
+
+(** What a variable says that is on ([1], [on], [true], [yes]) or off ([0], [off], [false], [no]): [Ok None] when it is not set, and
+    an [Error] in words when it says something else. *)
+val switch : string -> (bool option, string) result
+
 (** [FENNEC_PARALLELISM] — optional worker-domain (per-core) count; auto by default. *)
 val env_parallelism : string
 
 (** [FENNEC_LISTEN_FDS] — [port=fd,…]: listening sockets [fennec dev] holds across server restarts
     and hands to each new server (dev only), so a connection made during a restart waits in the
-    kernel's backlog instead of being refused. Encoded with {!encode_listen_fds}. *)
+    kernel's backlog instead of being refused. A port is there once for each address. Encoded with
+    {!encode_listen_fds}. *)
 val env_listen_fds : string
 
 val encode_listen_fds : (int * int) list -> string

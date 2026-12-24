@@ -10,6 +10,7 @@
  (foreign_stubs
   (language c)
   (names http_parse_stubs)) ; the hand-crafted zero-copy request-head parser (http/http_parse_stubs.c)
+ (foreign_archives paw_open_files)
  (libraries
   unix
   eio
@@ -28,8 +29,18 @@
   zarith
   ptime
   mirage-crypto-rng.unix
+  ; only the inline tests have these, and a release has none of them
+  eio.mock
   hunt.unit
   hunt.prop)
  (inline_tests)
  (preprocess (pps hunt.ppx)))
+
+; An archive of its own: ocamlc finds the dllpaw_stubs.so of a Paw that is installed in the switch before the one that is
+; built here, and an older one does not have these functions.
+(foreign_library
+ (archive_name paw_open_files)
+ (language c)
+ (names open_files_stubs))
+
 (include_subdirs unqualified)

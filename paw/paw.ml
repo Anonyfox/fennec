@@ -55,87 +55,23 @@ end
 
 (** {1 Serve — the one-call entry point} *)
 
-(* [serve endpoints] = build the host router + run the Eio acceptor, owning the event loop — the
-   [app.listen] of Paw. ?tls terminates TLS in-process from a loaded cert (SNI-selected per domain
-   among the cert's SANs / several certs); ?acme manages Let's Encrypt certs automatically (per
-   router domain, on-demand, renewed). With EITHER, production serves HTTPS on :443 and a :80 front
-   redirects HTTP->HTTPS (and answers the ACME HTTP-01 challenge), so in-process HTTPS is transparent.
-   A clashing route table or a busy port fails loudly. Drop to Host_router.build + Server.run for your
-   own Eio env / prebuilt router. *)
-let serve ?tls ?acme ?on_error ?on_listen endpoints =
-  let run ~env ~tls ~on_demand router =
-    match Server.run ?tls ?on_demand ?on_error ?on_listen ~env router with
-    | Ok () -> ()
-    | Error (`Port_in_use port) ->
-      Printf.eprintf "paw: port %d is already in use\n%!" port;
-      exit 1
-    | Error (`Bad_plan msg) ->
-      Printf.eprintf "paw: %s\n%!" msg;
-      exit 1
-  in
-  (* fail at boot on an ambiguous route table — a (method, exact path) declared twice — rather than
-     silently shadowing the second handler at runtime *)
-  (match List.concat_map Endpoint.conflicts endpoints with [] -> () | cs -> List.iter (fun c -> Printf.eprintf "paw: %s\n%!" c) cs; exit 1);
+(* Builds the router of the hosts and runs the server, with an event loop of its own. What cannot work ends it before it listens: two
+   handlers for one route, a port that somebody else has, a setting that nobody can understand. For an event loop or a router that is
+   there already, there are Host_router.build and Server.run. *)
+let serve ?tls ?acme ?on_error ?(on_listen = fun listening -> Printf.eprintf "paw: %s\n%!" (Server.in_words listening)) endpoints =
+  let refuse why = Printf.eprintf "paw: %s\n%!" why; exit 1 in
+  (match List.concat_map Endpoint.conflicts endpoints with [] -> () | several -> refuse (String.concat "\npaw: " several));
   match Host_router.build (List.map (fun e -> (Endpoint.name e, Endpoint.hosts e, e)) endpoints) with
-  | Error errs ->
-    prerr_endline (Host_router.describe_errors errs);
-    exit 1
+  | Error several -> refuse (Host_router.describe_errors several)
   | Ok router -> (
-    Eio_main.run @@ fun env ->
-    Eio.Switch.run @@ fun sw ->
-    let is_dev = Dev_proto.is_dev () in
-    let net = Eio.Stdenv.net env in
-    (* the ACME HTTP-01 token table; shared with the issuer when ~acme is set, empty for a BYO cert
-       (then the :80 front is redirect-only). [tls_lock] guards it (and the issuer's cert tables)
-       against concurrent access from the :80 front + worker-domain on-demand issuance. *)
-    let challenges : (string, string) Hashtbl.t = Hashtbl.create 8 in
-    let tls_lock = Mutex.create () in
-    let tls_source, on_demand =
-      match acme with
-      | Some cfg ->
-        (* certify the concrete hosts the router answers; wildcards too once a DNS provider is set *)
-        let derived =
-          List.concat_map
-            (fun e ->
-              List.filter_map
-                (fun h ->
-                  match Host_pattern.of_string h with
-                  | Ok (Host_pattern.Exact d) -> Some d
-                  | Ok (Host_pattern.Suffix s) when Acme.dns_enabled cfg -> Some ("*" ^ s)
-                  | _ -> None)
-                (Endpoint.hosts e))
-            endpoints
-          |> List.sort_uniq compare
-        in
-        let domains = match Acme.domains_override cfg with Some d -> d | None -> derived in
-        let ({ source; on_demand } : Acme.running) =
-          Acme.run ~sw ~clock:(Eio.Stdenv.clock env) ~net ~lock:tls_lock ~domains ~challenges cfg
-        in
-        (Some source, on_demand)
-      | None -> (Option.map (fun t () -> Some t) tls, None)
-    in
-    (* opt-in zero-config local HTTPS: in dev with no BYO/ACME cert, FENNEC_DEV_TLS=1 terminates TLS
-       on the dev port with a throwaway self-signed cert for localhost (+ the endpoints' Exact hosts),
-       so HTTPS-only behaviour (Secure cookies, HSTS, redirects) is testable locally with no cert to
-       manage. Built once, presented as a constant source. *)
-    let tls_source =
-      match tls_source with
-      | Some _ -> tls_source
-      | None when is_dev && (match Sys.getenv_opt "FENNEC_DEV_TLS" with Some ("1" | "on" | "true" | "yes") -> true | _ -> false) ->
-        let hosts =
-          "localhost"
-          :: List.concat_map (fun e -> List.filter_map (fun h -> match Host_pattern.of_string h with Ok (Host_pattern.Exact d) -> Some d | _ -> None) (Endpoint.hosts e)) endpoints
-          |> List.sort_uniq compare
-        in
-        let cfg = Tls_termination.self_signed ~hosts () in
-        Some (fun () -> Some cfg)
-      | None -> None
-    in
-    (* in TLS-mode production the app is on :443; a :80 front 301-redirects HTTP→HTTPS (and serves the
-       ACME HTTP-01 challenge from the shared table — empty, so redirect-only, for a BYO cert), so
-       in-process HTTPS is transparent for both ACME and BYO. Dev keeps a single plain/forced port. *)
-    if Option.is_some tls_source && not is_dev then Acme.serve_http_front ~sw ~net ~lock:tls_lock ~challenges;
-    run ~env ~tls:tls_source ~on_demand router)
+    Server.main @@ fun env ->
+    match Https.choose ~dev:(Dev_proto.is_dev ()) ~net:(Eio.Stdenv.net env) ~clock:(Eio.Stdenv.clock env) ?tls ?acme endpoints with
+    | Error why -> refuse why
+    | Ok https -> (
+      match Server.run ?https ?on_error ~on_listen ~env router with
+      | Ok () -> ()
+      | Error (`Port_in_use port) -> refuse (Printf.sprintf "port %d is already in use" port)
+      | Error (`Bad_plan why) -> refuse why))
 
 (* render framework errors (404/405/500/503) as JSON instead of plain text — for an API,
    [Paw.serve ~on_error:Paw.json_errors apps]. The default (plain text) needs no wiring. *)
@@ -181,7 +117,7 @@ let respond resp c = Conn.respond c resp
 let html ?status ?headers body c = Conn.html ?status ?headers c body
 let json ?status ?headers body c = Conn.json ?status ?headers c body
 let text ?status ?headers body c = Conn.text ?status ?headers c body
-let send ?status ?headers ~content_type body c = Conn.respond c (Http.respond ?status ?headers ~content_type body)
+let send ?status ?headers ~content_type body c = Conn.send ?status ?headers ~content_type c body
 
 let%test "send: the one content type it names, the headers beside it" =
   let c = send ~content_type:"application/rss+xml" ~headers:[ ("cache-control", "max-age=60") ] "<rss/>"
@@ -196,7 +132,7 @@ let send_file ?content_type ?download ~path c = Conn.send_file c ?content_type ?
 let download ?content_type ~filename body c = Conn.download c ?content_type ~filename body
 
 (* Server-Sent Events with a labelled [push] for the common case (data events, optionally named) — no
-   need to spell out {!Sse.data}. Reach for {!Sse.stream} directly for comment heartbeats / full control. *)
+   need to spell out {!Sse.data}. Reach for {!Sse.stream} directly for full control. *)
 let sse (producer : push:(?event:string -> ?id:string -> ?retry:int -> string -> unit) -> unit) c =
   Sse.stream c (fun ~push -> producer ~push:(fun ?event ?id ?retry data -> push (Sse.data ?event ?id ?retry data)))
 
@@ -246,6 +182,7 @@ module Server = Server
 module Responder = Responder
 module Gzip = Gzip
 module Port_plan = Port_plan
+module Listener = Listener
 
 (** {1 Routing & virtual hosts} *)
 module Endpoint = Endpoint
@@ -297,6 +234,7 @@ module Normalize_path = Normalize_path
 module Trusted_proxy = Trusted_proxy
 module Accepts = Accepts
 module Ip_filter = Ip_filter
+module Ip = Ip
 
 (** {2 Response shaping & assets} *)
 module Static = Static
@@ -320,12 +258,12 @@ module Websocket = Websocket
 module Tls_termination = Tls_termination
 
 module Sni = Sni
+module Https = Https
 module Cert_store = Cert_store
 module Acme = Acme
 module Https_client = Https_client
 
-(** The ACME protocol client behind {!Acme}. Exposed for the pebble e2e wire test; most
-    consumers want {!Acme} (the managed, on-demand certificate source). *)
+(** One order of a certificate, which {!Acme} makes when there is a need. *)
 module Acme_client = Acme_client
 
 (** {1 Dev} *)

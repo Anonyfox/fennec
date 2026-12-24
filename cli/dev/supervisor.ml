@@ -66,7 +66,9 @@ let ping control_path frame =
   with _ -> ()
 
 let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
-  if not (Sys.file_exists "dune-project") then (Ui.working ui None; ef "fennec dev: run from a dune project root (no dune-project here)\n"; exit 1);
+  let refuse why = Ui.working ui None; ef "fennec dev: %s\n" why; exit 1 in
+  if not (Sys.file_exists "dune-project") then refuse "run from a dune project root (no dune-project here)";
+  let where = match Paw.Listener.of_env ~dev:true with Ok where -> where | Error why -> refuse why in
   (* Per-profile build dir (cargo-style): export DUNE_BUILD_DIR BEFORE any dune runs, so the dev loop's
      `fastdev` artifacts land in their own `_build/fastdev.noindex` and never invalidate `dune build`/`fennec
      test`'s `_build/default` (and vice-versa). The server exe (+ its sibling assets dir) is re-pointed
@@ -255,7 +257,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   let is_ready = ref false in
   let standing = ref Serves in
   let pending_agent_success = ref None in
-  let gateway_url = Printf.sprintf "http://localhost:%d" dev_base in
+  let gateway_url = Printf.sprintf "http://%s:%d" (Paw.Listener.host where) dev_base in
   (* FENNEC_DEV_PARENT lets the server watch THIS supervisor and self-exit if we die (even on
      SIGKILL), so it can never be left holding the dev port. FENNEC_DEV_UI asks the server to
      report its named dev URLs (a [fennec:urls] line) so the supervisor owns the clickable URLs. *)
@@ -271,7 +273,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   in
   let server = ref Down in
   (* the dev ports, held across restarts once the server has reported them (see {!Held_ports}) *)
-  let held = Held_ports.create () in
+  let held = Held_ports.create where in
   Ending.add (fun () -> Held_ports.release_all held);
   Ending.add (fun () -> match !server with Up up -> Server_proc.stop up.proc | Down -> ());
   let known_ports = ref [] in

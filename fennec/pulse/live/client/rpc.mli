@@ -25,9 +25,17 @@ val user_id : unit -> string option
 (** The ambient caller's peer IP when the transport knows it ([None] off-connection). *)
 val remote_ip : unit -> string option
 
+(** Whether the ambient caller has a token left in [name]'s bucket, which it pays with. Always, where no
+    server is linked. *)
+val charge : name:string -> burst:int -> per_second:float -> bool
+
 (** Server seam (like {!install}): the facade installs readers over the invocation it binds around each
-    handler. Userland does not call this. *)
-val install_context : user_id:(unit -> string option) -> remote_ip:(unit -> string option) -> unit
+    handler, and what {!charge} does. Userland does not call this. *)
+val install_context :
+  user_id:(unit -> string option) ->
+  remote_ip:(unit -> string option) ->
+  charge:(name:string -> burst:int -> per_second:float -> bool) ->
+  unit
 
 (** Raised by a handler (or its [let%authorize] guard) to DENY a call. The server turns it into a clean
     method error — code ["403"], [reason] carried through — that reaches the client, rather than a

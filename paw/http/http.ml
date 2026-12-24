@@ -50,6 +50,8 @@ let reason_phrase = function
   | 505 -> "HTTP Version Not Supported"
   | _ -> ""
 
+let has_body status = status >= 200 && status <> 204 && status <> 304
+
 let%test "reason 200" = reason_phrase 200 = "OK"
 let%test "reason 201" = reason_phrase 201 = "Created"
 let%test "reason 404" = reason_phrase 404 = "Not Found"

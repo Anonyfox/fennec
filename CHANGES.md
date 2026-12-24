@@ -11,9 +11,9 @@ The fennec packages are versioned together from this monorepo.
   rate-limit, sessions, CSRF, basic-auth, force-https).
 - Fur — isomorphic UI: signals, a vdom + reconciler, SSR, js_of_ocaml hydration, a typed file-tree
   router, a `<Head>` manager, data resources with fast-render seeds.
-- Automatic HTTPS, in-process: TLS termination with your own cert (`~tls`); automatic, multi-tenant
-  Let's Encrypt (`~acme` — HTTP-01, DNS-01 wildcards, on-demand per-customer domains) with
-  zero-downtime renewal and a pluggable cert store (file / memory / external).
+- HTTPS without a proxy: with your own certificate (`~tls`), or with those of Let's Encrypt (`~acme`), which
+  are ordered and renewed while the server runs, for wildcards and for the domains of customers too, and kept
+  in a folder or a store of your own.
 - **Pulse** — reactive data, end to end: DDP publish/subscribe over WebSocket, change-stream-backed
   live queries (each change a *Beat*), SSR-with-live-data. The daily API stays Meteor-compatible.
 

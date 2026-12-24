@@ -1,5 +1,5 @@
-(* In-process TLS with your own certificate (no Let's Encrypt). [Force_https] adds HSTS and
-   upgrades any plain request; [serve ~tls] terminates TLS in the server itself. *)
+(* HTTPS with a certificate of your own. [serve ~tls] serves it at port 443 and sends everybody on to there who comes
+   to port 80; [Force_https] adds HSTS, so that a browser does not even ask there the next time. *)
 
 let app =
   Paw.endpoint ~hosts:[ "example.com" ] ()

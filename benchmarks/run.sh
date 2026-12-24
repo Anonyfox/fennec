@@ -39,7 +39,7 @@ start_go()     { cd "$ROOT/benchmarks/go"     && PORT="$PORT" exec ./server; }
 start_rust()   { cd "$ROOT/benchmarks/rust"   && PORT="$PORT" exec ./target/release/paw-bench-rust; }
 start_node()   { cd "$ROOT/benchmarks/node"   && PORT="$PORT" exec node server.js; }
 start_elixir() { cd "$ROOT/benchmarks/elixir" && MIX_ENV=prod PORT="$PORT" exec mix run --no-halt; }
-start_paw()    { cd "$ROOT" && FENNEC_ENV=production FENNEC_PORT="$PORT" exec ./_build/default/benchmarks/paw/server.exe; }
+start_paw()    { cd "$ROOT" && FENNEC_ENV=production FENNEC_HOST=127.0.0.1 FENNEC_PORT="$PORT" exec ./_build/default/benchmarks/paw/server.exe; }
 
 measure() { wrk -t"$THREADS" -c"$CONNS" -d"${DUR}s" "$@" 2>/dev/null | awk '/Requests\/sec/{print $2}'; }
 

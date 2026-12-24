@@ -95,6 +95,8 @@ let charge t (specs : (string * limit) list) : (unit, int) result =
           Error (List.fold_left (fun acc b -> if b.tokens >= 1.0 then acc else max acc (retry_after b)) 1 buckets))
   end
 
+let allowed t ~key rule = charge t [ (key, rule) ]
+
 let exempted t = function Some ip -> t.exempt ip | None -> false
 
 let login_allowed t ~ip ~account =
@@ -102,13 +104,13 @@ let login_allowed t ~ip ~account =
   else
   charge t
     (("login\000account\000" ^ account, t.login)
-    :: (match ip with Some ip -> [ ("login\000ip\000" ^ ip, t.login) ] | None -> []))
+    :: (match ip with Some ip -> [ ("login\000ip\000" ^ Paw.Ip.counts_as ip, t.login) ] | None -> []))
 
 let create_user_allowed t ~ip =
   if exempted t ip then Ok ()
   else
   (* unknown IP → one shared bucket, so a missing source address fails CLOSED (one shared limit) *)
-  charge t [ ("createUser\000ip\000" ^ (match ip with Some ip -> ip | None -> "\000anon"), t.create_user) ]
+  charge t [ ("createUser\000ip\000" ^ (match ip with Some ip -> Paw.Ip.counts_as ip | None -> "\000anon"), t.create_user) ]
 
 (* ──── accounts_rate_limit tests ──── *)
 
@@ -121,6 +123,20 @@ let%test "an exempt caller is never charged, everyone else still is" =
   List.for_all (fun _ -> local () = Ok () && create_user_allowed t ~ip:(Some "127.0.0.1") = Ok ()) (List.init 20 Fun.id)
   && List.for_all (fun _ -> login_allowed t ~ip ~account:"email:bo@x" = Ok ()) [ 1; 2; 3; 4; 5 ]
   && Result.is_error (login_allowed t ~ip ~account:"email:bo@x")
+
+let%test "whoever tries many accounts, each from another address of the same network, is stopped" =
+  let t = fixed 0. and from n = Some (Printf.sprintf "2001:db8:1:2::%x" n) in
+  let logins = List.init 6 (fun n -> login_allowed t ~ip:(from n) ~account:(Printf.sprintf "email:%d@x" n)) and signups = List.init 6 (fun n -> create_user_allowed t ~ip:(from n)) in
+  let passed = List.length (List.filter (( = ) (Ok ())) logins) and made = List.length (List.filter (( = ) (Ok ())) signups) in
+  passed = 5 && made = 5 && login_allowed t ~ip:(Some "2001:db8:1:3::1") ~account:"email:9@x" = Ok ()
+
+let%test "a limit of one's own, for each key, and what is over can be tried again when it says" =
+  let now = ref 0. in
+  let t = make ~now:(fun () -> !now) () and rule = limit ~max_attempts:2 ~window:4. in
+  let howl who = allowed t ~key:("howl " ^ who) rule in
+  let at_once = List.map howl [ "ada"; "ada"; "bob" ] and more = howl "ada" in
+  now := 2.;
+  at_once = [ Ok (); Ok (); Ok () ] && more = Error 2 && howl "ada" = Ok () && howl "ada" = Error 2
 
 let%test "limit rejects non-positive configuration" =
   let bad f = match f () with exception Invalid_argument _ -> true | _ -> false in

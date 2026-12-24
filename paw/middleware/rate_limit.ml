@@ -11,7 +11,7 @@ type bucket = { mutable tokens : float; mutable last : float }
    single shared "anon" bucket — so a misconfigured proxy fails CLOSED (one shared limit) not open *)
 let default_key c =
   match Conn.remote_ip c with
-  | Some ip -> ip
+  | Some ip -> Ip.counts_as ip
   | None -> (
     match Conn.req_header c "x-forwarded-for" with
     | Some f -> ( match String.split_on_char ',' f with x :: _ when String.trim x <> "" -> String.trim x | _ -> "anon")
@@ -83,6 +83,15 @@ let%test "within capacity passes; over capacity → 429" =
   let rl = make ~key:(fun _ -> "k") ~capacity:2 ~per_second:0. ~now:(fun () -> 0.) () in
   let one () = status_ (rl (Conn.make (req_ "/x"))) in
   one () = 200 && one () = 200 && one () = 429
+
+let%test "whoever takes another address of the same network for each request counts once" =
+  let rl = make ~capacity:2 ~per_second:0. ~now:(fun () -> 0.) () in
+  let from ip = status_ (rl (Conn.make (H.make_request ~meth:H.GET ~path:"/x" ~remote_ip:(Some ip) ()))) in
+  let first = from "2001:db8:1:2::1" in
+  let second = from "2001:db8:1:2::2" in
+  let third = from "2001:db8:1:2:ffff::3" in
+  let neighbour = from "2001:db8:1:3::1" in
+  [ first; second; third; neighbour ] = [ 200; 200; 429; 200 ]
 
 let%test "bucket refills over time" =
   let clock = ref 0. in

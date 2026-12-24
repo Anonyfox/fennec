@@ -231,7 +231,7 @@ of the data vertical is multicore-safe — by ONE structural discipline, not sca
 
 > **Locks guard snapshots and commits — never callbacks, never IO, never nested.**
 > Deadlock is impossible by shape (no lock ordering to maintain); re-entrancy needs no reentrant
-> locks (observers run with no lock held); a delivery that suspends on socket IO blocks only itself.
+> locks (observers run with no lock held); a delivery never waits for a socket.
 
 Events ride **`Minimongo.Fanout`** — an ordered fan-out monitor: an event enqueues ATOMICALLY with
 the commit that caused it (under the producer's lock), and a single drainer delivers outside all
@@ -248,8 +248,11 @@ that somebody observes behind another (anonymous collections get unique `_anon<u
 fires strictly after release (a listener may re-enter `fetch`). **driver live** — registry lock with
 IO (fetch/watch/stream-stop, which all SUSPEND on Eio) strictly outside it; subscriber registration
 and cache snapshot in one section; ordered observe is single-flight with a run-again flag.
-**Ws.send** — already serialized: every frame goes through a domain-safe `Eio.Stream` outbox drained
-by one writer fiber, and permessage-deflate opens a fresh zlib stream per message. What stays
+**Ws_connection** — `send` puts a message into the connection's domain-safe outbox and never waits; one
+fiber of that connection compresses and writes, so a client that reads slowly or not at all holds up
+neither the writer nor the other observers. Once 16 MB wait beyond the answers to its own messages it is
+closed (1013); it reconnects, and the resync gives it what it lacks. A client that vanished without a
+word is found by a ping, after two minutes of silence. What stays
 deliberately unlocked: single mutable scalar reads (e.g. a Fur signal value from a shared SSR
 client) — memory-safe under OCaml's model, at worst momentarily stale; all *structural* state is
 locked. Proven by multi-domain hammer tests at each layer (exact final counts, legal per-id

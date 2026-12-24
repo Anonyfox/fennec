@@ -1,24 +1,23 @@
 open Ppxlib
 open Discover_model
 
-let doc_text attrs =
-  List.find_map
-    (fun (a : attribute) ->
-      if a.attr_name.txt <> "ocaml.doc" then None
-      else
-        match a.attr_payload with
-        | PStr
-            [
-              {
-                pstr_desc =
-                  Pstr_eval
-                    ({ pexp_desc = Pexp_constant (Pconst_string (s, _, _)); _ }, _);
-                _;
-              };
-            ] ->
-          Some (String.trim s)
-        | _ -> None)
-    attrs
+let comment (a : attribute) =
+  match a.attr_payload with
+  | PStr [ { pstr_desc = Pstr_eval ({ pexp_desc = Pexp_constant (Pconst_string (s, _, _)); _ }, _); _ } ] -> Some (String.trim s)
+  | _ -> None
+
+let doc_text attrs = List.find_map (fun (a : attribute) -> if a.attr_name.txt = "ocaml.doc" then comment a else None) attrs
+
+(* An interface without what stands from one [(**/**)] to the next. That is for other modules of the same package, and odoc renders
+   nothing of it. *)
+let shown (sg : signature) =
+  let hidden = ref false in
+  List.filter
+    (fun (it : signature_item) ->
+      match it.psig_desc with
+      | Psig_attribute a when comment a = Some "/*" -> hidden := not !hidden; false
+      | _ -> not !hidden)
+    sg
 
 let line loc = loc.Location.loc_start.pos_lnum
 
@@ -168,7 +167,7 @@ let rec signature_items ?(functors = no_functors) ~package ~library ~root ~path 
           };
         ]
       | _ -> [])
-    sg
+    (shown sg)
 
 (* A file's leading floating doc — [(** … *)] then a blank line, so OCaml keeps it as [ocaml.text]
    instead of attaching it to the first item — documents the MODULE the file is. *)
@@ -288,7 +287,7 @@ let module_aliases contents =
             | Pmty_signature inner -> walk (path ^ ".") inner
             | _ -> [])
           | _ -> [])
-        sg
+        (shown sg)
     in
     walk "" sg
 
@@ -298,3 +297,8 @@ let%test "module aliases are read at their nested path, both alias forms" =
      module Fur : sig\n  include module type of struct include Fur end\n  module Handler : module type of Fennec_web.Handler\nend\n\
      module Tls : sig val x : int end\nmodule T : module type of struct include Y end"
   = [ ("Mail", "Fennec_mail"); ("Accounts", "Fennec_accounts.Accounts"); ("Sift", "Sift"); ("Fur.Handler", "Fennec_web.Handler") ]
+
+let%test "what stands between two (**/**) is for the package itself, and no answer to anybody" =
+  let src = "val a : int\n\n(**/**)\n\nval b : int\nmodule C : sig\n  val c : int\nend\nmodule D = Other\n\n(**/**)\n\nmodule E : sig\n  val e : int\n\n  (**/**)\n\n  val f : int\nend" in
+  List.map (fun i -> i.path) (parse_interface ~package:"p" ~library:"l" ~root:"M" ~file:"m.mli" ~contents:src ()) = [ "M.a"; "M.E"; "M.E.e" ]
+  && module_aliases src = []

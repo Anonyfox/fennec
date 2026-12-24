@@ -568,15 +568,13 @@ runner), run against in-memory stores (minimongo). The leaves and features test 
 engine-level integration + HTTP/DDP-system suite lives in **`accounts_integration_test.ml`** — a
 dedicated test module rather than inline, because its shared in-memory fixture sits at the
 `Accounts_native` (`Store`) layer, *above* the whole engine, so it cannot be pushed down into the
-engine leaves. Two system tests live under [`test/`](test/):
+engine leaves. A system test lives under [`test/`](test/):
 
 - `test/accounts_backends_test.ml` — drives the **public** Accounts API over the embedded
   `burrow://` engine (a temp dir, no `mongod`) and asserts backend parity: password login + token +
   username login, case-insensitive unique email/username, sparse username indexes, per-session
   revocation, and RBAC-guard equivalence. Runs under `dune runtest`; fails the build if accounts
   ever breaks on burrow.
-- `test/acme_pebble_test.ml` — an end-to-end ACME proof against a local pebble server, gated on
-  `FENNEC_ACME_TEST_DIR` (skips otherwise); run manually / in CI with pebble up.
 
 Run the suite:
 

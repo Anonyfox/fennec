@@ -321,14 +321,13 @@ let fail ?error (c : t) (r : H.response) : t =
   c.upgrade <- None;
   respond c r
 
-let text ?(status = 200) ?(headers = []) (c : t) (body : string) : t =
-  respond c (H.text ~status ~headers body)
+(* without a status of its own an answer has the one that was set before it: 200, unless [set_status] was there *)
+let send ?status ?headers ~content_type (c : t) (body : string) : t =
+  respond c (H.respond ~status:(Option.value status ~default:c.status) ?headers ~content_type body)
 
-let html ?(status = 200) ?(headers = []) (c : t) (body : string) : t =
-  respond c (H.html ~status ~headers body)
-
-let json ?(status = 200) ?(headers = []) (c : t) (body : string) : t =
-  respond c (H.json ~status ~headers body)
+let text ?status ?headers = send ?status ?headers ~content_type:"text/plain; charset=utf-8"
+let html ?status ?headers = send ?status ?headers ~content_type:"text/html; charset=utf-8"
+let json ?status ?headers = send ?status ?headers ~content_type:"application/json"
 
 (* answer with a redirect: a Location header + a 3xx status (302 by default) *)
 (* the default status follows the request: after a POST (or any unsafe method) it is 303 See Other —
@@ -337,6 +336,7 @@ let redirect ?status (c : t) (location : string) : t =
   let status =
     match status with
     | Some s -> s
+    | None when c.status / 100 = 3 -> c.status
     | None -> ( match c.req.H.meth with H.GET | H.HEAD -> 302 | _ -> 303)
   in
   c.resp_headers <- ("location", location) :: c.resp_headers;
@@ -365,8 +365,7 @@ let send_file (c : t) ?content_type ?download ~(path : string) () : t =
    content type defaults to [filename]'s MIME type. *)
 let download (c : t) ?content_type ~(filename : string) (body : string) : t =
   let ct = match content_type with Some t -> t | None -> Mime.of_path filename in
-  let c = set_header c "content-disposition" (attachment_disposition filename) in
-  respond c { H.status = 200; headers = [ ("content-type", ct) ]; body }
+  send (set_header c "content-disposition" (attachment_disposition filename)) ~content_type:ct body
 
 (* stream a chunked (Transfer-Encoding: chunked) body: [produce emit] is run by the
    server, calling [emit] for each chunk. Use content-type "text/event-stream" for SSE. *)
@@ -600,6 +599,16 @@ let%test "status answers" =
 let%test "status code" =
   let c = set_status 204 (make (req_ "/")) in
   (match resp c with Some r -> r.H.status | None -> 0) = 204
+
+let%test_unit "an answer has the status that was set before it, unless it names one itself" =
+  let sent what expected build = Hunt_unit.check_eq what ~expected:(string_of_int expected) ~got:(string_of_int (Option.get (resp (build (make (req_ "/"))))).status) in
+  sent "a text" 200 (fun c -> text c "hi");
+  sent "a created one" 201 (fun c -> json (set_status 201 c) "{}");
+  sent "its own" 202 (fun c -> json ~status:202 (set_status 201 c) "{}");
+  sent "a page" 404 (fun c -> html (set_status 404 c) "<h1>lost</h1>");
+  sent "a download" 206 (fun c -> download (set_status 206 c) ~filename:"a.csv" "a,b");
+  sent "a redirect for good" 301 (fun c -> redirect (set_status 301 c) "/new");
+  sent "a redirect is one" 302 (fun c -> redirect (set_status 200 c) "/new")
 
 let%test "halt answers" =
   answered (halt (make (req_ "/")))

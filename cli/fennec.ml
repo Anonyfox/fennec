@@ -411,7 +411,7 @@ let release_cmd =
       `P
         "A single self-contained native binary, production by default. For a web app the JS/CSS/static \
          web root is embedded, so there is nothing else to deploy; an API/SSR-only server simply has no \
-         web root. Run it with a $(b,MONGO_URL) (or none, for an in-memory backend) — no mode flag. \
+         web root. Run it with a $(b,MONGO_URL) — no mode flag. \
          $(b,FENNEC_ENV=development) is available only if you want to run the native build in dev mode." ]
   in
   Cmd.v (Cmd.info "release" ~doc ~man)
