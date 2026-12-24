@@ -25,7 +25,7 @@ let ordered t = List.sort compare (List.map (fun order -> order.name) t.orders)
 
 (* ──── certificates ──── *)
 
-let made_up = [ X509.Distinguished_name.(Relative_distinguished_name.singleton (CN "A made-up authority")) ]
+let made_up = [ X509.Distinguished_name.(Relative_distinguished_name.singleton (CN (Common_name.v "A made-up authority"))) ]
 let in_days days = Option.get (Ptime.of_float_s (Float.round (Unix.time () +. (days *. 86400.))))
 let sign key request extensions = Result.get_ok (X509.Signing_request.sign request ~valid_from:(in_days (-1.)) ~valid_until:(in_days 90.) ~extensions key made_up)
 

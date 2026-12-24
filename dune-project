@@ -64,14 +64,18 @@
   (eio
    (>= 1.0))
   eio_main
-  tls
-  tls-eio
-  x509
+  (tls
+   (>= 2.1.5))
+  (tls-eio
+   (>= 2.1.5))
+  (x509
+   (>= 1.2.0))
   ca-certs
   domain-name
   zarith
   ptime
   mirage-crypto
+  mirage-crypto-pk
   mirage-crypto-rng
   digestif
   base64
@@ -167,9 +171,12 @@
   dune
   eio
   eio_main
-  tls
-  tls-eio
-  x509
+  (tls
+   (>= 2.1.5))
+  (tls-eio
+   (>= 2.1.5))
+  (x509
+   (>= 1.2.0))
   ca-certs
   digestif
   base64
