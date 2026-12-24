@@ -12,7 +12,7 @@ type t = { id : string; name : string; status : string } [@@deriving model]
 let collection = Def.v "widgets" codec
 
 module Card = struct
-  type t = { id : string; title : string; due : string option; tags : string list } [@@deriving model]
+  type t = { id : string; title : string; [@trim] due : string option; tags : string list } [@@deriving model]
 end
 
 let cards = Def.v "cards" Card.codec
@@ -39,7 +39,8 @@ let () =
   ignore (Pulse.delete collection keyed);
 
   (* what the value has no more, the stored document loses; what the model does not know of, it keeps *)
-  let card = Pulse.create cards { id = ""; title = "Dig"; due = Some "Monday"; tags = [ "sand"; "night" ] } in
+  let card = Pulse.create cards { id = ""; title = " Dig "; due = Some "Monday"; tags = [ "sand"; "night" ] } in
+  check "create gives back what is stored" (card.title = "Dig" && Pulse.get cards card.id = Some card);
   let raw = Pulse.T.collection (Pulse.collection cards) in
   ignore (Pulse.R.Collection.update raw (Bson.doc []) (Bson.doc [ ("$set", Bson.doc [ ("legacy", Bson.int 7) ]) ]));
   ignore (Pulse.save cards { card with due = None; tags = [] });

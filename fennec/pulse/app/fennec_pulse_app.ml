@@ -144,9 +144,7 @@ let find (def : 'a Def.t) ?where ?sort ?skip ?limit () : 'a list = T.find (colle
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
     {!T.Invalid} on a bad value (rolling back the enclosing transaction). *)
-let create (def : 'a Def.t) (v : 'a) : 'a =
-  let id = insert def v in
-  match get def id with Some stored -> stored | None -> v
+let create (def : 'a Def.t) (v : 'a) : 'a = T.create (collection def) v
 
 (** [save def v] — persist a full aggregate by its [_id] (the transition mechanism: read, change,
     save) and return it — inserted under that id when it isn't stored yet (an upsert: a save is never

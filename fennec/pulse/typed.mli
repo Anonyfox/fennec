@@ -46,6 +46,9 @@ module Make (R : Reactive.REACTIVE) : sig
   (** Validating insert: raises {!Invalid} rather than writing a bad document. Returns the [_id]. *)
   val insert : 'a t -> 'a -> string
 
+  (** {!insert}, and the value as it is stored: with its [_id], and what the shape makes of it (trimmed, …). *)
+  val create : 'a t -> 'a -> 'a
+
   (** The substrate's reactive cursor (sorted/windowed) — plugs into [publish] unchanged.
       [?project] trims to a {!Projection.t}'s fields on the wire (the publication ships only those). *)
   val cursor :
