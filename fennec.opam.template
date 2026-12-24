@@ -1,4 +1,6 @@
-# Until hunt is on opam: `opam install . --deps-only` takes it from its repository. Remove before publishing fennec.
+# Until they are on opam: `opam install . --deps-only` takes them from their repositories. Remove before publishing fennec.
 pin-depends: [
   ["hunt.dev" "git+https://github.com/fennec-ml/hunt.git"]
+  ["burrow.dev" "git+https://github.com/fennec-ml/burrow.git"]
+  ["burrow-mongoc.dev" "git+https://github.com/fennec-ml/burrow.git"]
 ]
