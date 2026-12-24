@@ -151,7 +151,7 @@ let inline_test_libraries = function
 
 (* in the describe dir: lock-free while the dev loop's watch runs (runners are re-discovered when a
    library joins the graph) *)
-let describe_tests ~root = Build_dir.describe [ "tests"; "--root"; root; "--format"; "csexp" ]
+let describe_tests ~root = Build_dir.describe [ "tests"; "--root"; root ]
 
 let inline_tests_of (described : Command.ended) =
   if Command.succeeded described then try Some (inline_test_libraries (parse described.out)) with Failure _ -> None else None
