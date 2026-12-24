@@ -87,14 +87,9 @@ let () =
       Out_channel.with_open_bin worker_file (fun copy -> Out_channel.output_string copy (In_channel.input_all built)));
   Unix.putenv "FENNEC_TEST_WORKER" worker_file;
 
-  let fresh_worker () =
-    let started = Unix.gettimeofday () in
-    let worker = Fennec_dev.Test_worker.spawn ~root:bd () in
-    (worker, (Unix.gettimeofday () -. started) *. 1000.)
-  in
-  let worker, fresh_ms = fresh_worker () in
-  (match worker with
-   | None -> check (Printf.sprintf "the worker answers (nothing after %.1f s)" (fresh_ms /. 1000.)) false
+  let started = Unix.gettimeofday () in
+  (match Fennec_dev.Test_worker.spawn ~root:bd () with
+   | None -> check (Printf.sprintf "the worker answers (nothing after %.1f s)" (Unix.gettimeofday () -. started)) false
    | Some w ->
      check "worker spawns + handshakes" true;
 
@@ -112,21 +107,11 @@ let () =
         Printf.printf "    [measured] example: total=%.1fms dynlink=%.1fms run=%.1fms (%d component checks)\n%!"
           r.total_ms r.dynlink_ms r.run_ms (component_checks r.output));
 
-     (* the SAME chain again in the same worker (warm-warm) must also be green + scoped, and quick. What a warm run saves is
-        a fresh start, so it is judged against one of this very moment: the machine's other work slows both. One pair of ten
-        that nothing disturbs is enough to tell, while a real regression slows every one. *)
-     let rec pair left fresh_ms =
-       match Fennec_dev.Test_worker.run w ~chain:example_chain with
-       | Some r when r.exit_code = 0 && component_checks r.output >= 10 && not (str_contains r.output "fennec/") ->
-         if left > 1 && r.total_ms >= fresh_ms /. 3. then begin
-           let other, fresh_ms = fresh_worker () in
-           Option.iter Fennec_dev.Test_worker.shutdown other;
-           pair (left - 1) fresh_ms
-         end
-         else check (Printf.sprintf "A2: a warm run (%.1f ms) takes a fraction of a fresh worker (%.1f ms)" r.total_ms fresh_ms) (r.total_ms < fresh_ms /. 3.)
-       | _ -> check "A2: example re-run in same worker still green + scoped" false
-     in
-     pair 10 fresh_ms;
+     (* the SAME chain again in the same worker (warm-warm) must also be green + scoped *)
+     (match Fennec_dev.Test_worker.run w ~chain:example_chain with
+      | Some r -> check "A2: example re-run in same worker still green + scoped"
+          (r.exit_code = 0 && component_checks r.output >= 10 && not (str_contains r.output "fennec/"))
+      | None -> check "A2: example re-run in same worker still green + scoped" false);
 
      (* ── B. cross-file chain (dep .cma before the leaf that references it) ──────────────────── *)
      let chain_v1 =
@@ -232,7 +217,24 @@ let () =
      check "D: run returns None after the worker is killed (→ caller falls back)"
        (Fennec_dev.Test_worker.run w ~chain:example_chain = None);
 
-     Fennec_dev.Test_worker.shutdown w);
+     Fennec_dev.Test_worker.shutdown w;
+
+     (* ── H. what stays warm is worth it: a run takes a fraction of a worker's start ──────────
+        In processor time, which the machine's other work adds nothing to; the clock counts all of it. *)
+     let taken () = let t = Unix.times () in (t.tms_cutime +. t.tms_cstime) *. 1000. in
+     let worker_that_runs times =
+       let before = taken () in
+       Option.iter (fun w ->
+           for _ = 1 to times do ignore (Fennec_dev.Test_worker.run w ~chain:example_chain) done;
+           Fennec_dev.Test_worker.shutdown w)
+         (Fennec_dev.Test_worker.spawn ~root:bd ());
+       taken () -. before
+     in
+     let once = worker_that_runs 1 in
+     let run = (worker_that_runs 6 -. once) /. 5. in
+     let start = once -. run in
+     check (Printf.sprintf "H: a run (%.1f ms of processor time) takes less than half of a worker's start (%.1f ms)" run start)
+       (0. < run && run < start /. 2.));
 
   if !failures = 0 then (Printf.printf "all warm-worker drive checks passed.\n%!"; exit 0)
   else (Printf.printf "%d warm-worker drive checks FAILED.\n%!" !failures; exit 1)
