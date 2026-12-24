@@ -607,9 +607,19 @@ let live_props_body ~props prelude ~render_of =
 
 let dedup l = List.fold_left (fun acc x -> if List.mem x acc then acc else acc @ [ x ]) [] l
 
+(* [make … () () = …], with one [()] too many. The tree is that of [make … () = fun () -> …], whose second [()] is the render
+   thunk's; the place tells them apart, since "= fun" does not fit into three characters. Without that one the component is
+   what its author means: what stands before the markup is setup, and its signals live on. *)
+let without_surplus_unit params =
+  match List.rev params with
+  | b :: (a :: _ as rest)
+    when param_is_unit a && param_is_unit b && b.pparam_loc.loc_start.pos_cnum - a.pparam_loc.loc_end.pos_cnum < 4 -> List.rev rest
+  | _ -> params
+
 let wrap_make_expr e =
   match e.pexp_desc with
   | Pexp_function (params, constr, Pfunction_body body) ->
+    let params = without_surplus_unit params in
     let last_two_unit = match List.rev params with
       | a :: b :: _ -> param_is_unit a && param_is_unit b | _ -> false in
     let final_unit = match List.rev params with p :: _ -> param_is_unit p | [] -> false in
@@ -621,12 +631,11 @@ let wrap_make_expr e =
       (if (not last_two_unit) && not (is_fun_expr (trailing body)) then
          { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (wrap_render_body body)) }
        else e)
-    else if last_two_unit then
-      (* [make ~props () = fun () -> jsx] (the parser merged the thunk's [()]): no setup *)
-      let params = List.rev (List.tl (List.rev params)) in
-      { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (live_props_body ~props body ~render_of:Fun.id)) }
-    else if explicit_thunk then
-      (* [make ~props () = <setup> in fun () -> jsx] *)
+    else if last_two_unit || explicit_thunk then
+      (* [make ~props () = fun () -> …] (the parser merged the thunk's [()]) is all render: there is no setup. And
+         [make ~props () = <setup> in fun () -> …] *)
+      let loc = body.pexp_loc in
+      let params, body = if last_two_unit then (List.rev (List.tl (List.rev params)), [%expr fun () -> [%e body]]) else (params, body) in
       let render_of r = match r.pexp_desc with Pexp_function (_, _, Pfunction_body r) -> r | _ -> r in
       { e with pexp_desc = Pexp_function (params, constr, Pfunction_body (live_props_body ~props body ~render_of)) }
     else if is_fun_expr (trailing body) then e
