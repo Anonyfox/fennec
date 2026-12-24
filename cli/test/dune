@@ -23,6 +23,14 @@
   test_mongo_rs)
  (libraries fennec_dev fennec_fastlane fennec_tty fennec-paw fennec_testcmd unix))
 
+; What only the program itself shows: how a command treats its input.
+(test
+ (name test_agent_mark)
+ (modules test_agent_mark)
+ (libraries fennec_fastlane unix)
+ (action
+  (run %{test} %{exe:../fennec.exe})))
+
 ; The PRIMARY proof for the warm test worker: a direct socket drive (no dev server). It spawns the
 ; worker and runs the example's COMPONENT inline-test chain + the wwfix reload fixtures, asserting the
 ; component tests run scoped + at low ms, a cross-file chain, changed-module reload across one worker,

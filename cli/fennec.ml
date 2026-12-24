@@ -813,7 +813,8 @@ let agent_cmd =
       Arg.(value & flag & info [ "quiet" ] ~doc:"Snapshot silently — for the pre-tool hook; do not print the id.")
     in
     let go dir quiet =
-      let input = try In_channel.input_all stdin with _ -> "" in
+      (* a harness tells its hook which edit it is about, and closes its end; a terminal never does *)
+      let input = if quiet then try In_channel.input_all stdin with _ -> "" else "" in
       (* SAME resolution as the hook, so the pre-edit mark and the post-edit hook share one journal *)
       let id = Fennec_fastlane.Journal.mark ~dir:(Fennec_fastlane.Journal.resolve_dir ?override:dir ~input ()) ~input in
       (* --quiet is the pre-tool hook path: emit a valid no-op JSON object ({}) that every harness's
