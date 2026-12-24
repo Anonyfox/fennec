@@ -3,6 +3,7 @@
 
 (test
  (name test_pulse_live)
+ (modules test_pulse_live)
  (libraries
   fennec.pulse.live
   fennec.pulse.method
@@ -16,3 +17,16 @@
   hunt.unit)
  (preprocess
   (pps hunt.ppx)))
+
+; What only a browser does, run as JavaScript. (No effect is performed here, so its compiler need not ask about them.)
+
+(test
+ (name test_in_a_browser)
+ (modules test_in_a_browser)
+ (modes js)
+ (js_of_ocaml
+  (link_flags
+   (:standard -w no-missing-effects-backend)))
+ (enabled_if %{bin-available:node})
+ (libraries fennec.fur fennec.pulse.live.client
+  fennec.pulse.live.client.browser fennec.pulse.sift))
