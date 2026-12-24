@@ -61,7 +61,8 @@ cleanup, identity unlinking, org lockout, and account recovery cleanup. They onl
 records and can be restricted by purpose.
 
 `gc_expired` deletes expired records. Expired records are also rejected during `consume`, so garbage
-collection is operational cleanup rather than a correctness dependency.
+collection is operational cleanup rather than a correctness dependency. Each new challenge does it for
+those that expired more than a week ago: until then a late visitor hears that the link has expired.
 
 ## Memory Store
 

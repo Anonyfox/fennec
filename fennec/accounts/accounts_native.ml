@@ -138,67 +138,37 @@ let memory_user_store () =
   in
   { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; renew_password_hash; set_password_hash_and_bump; bump_auth_epoch }
 
-(* In-process login-token store for the memory backend: a [sid]-keyed table of
-   ([session_info] * hashed-token). Mirrors {!memory_user_store}; cannot fail. *)
+(* In-process login-token store for the memory backend: the session of each hashed token. Mirrors {!memory_user_store}; cannot fail. *)
 let memory_token_store () : token_store =
-  let rows : (string, session_info * string) Hashtbl.t = Hashtbl.create 64 in
+  let rows : (string, session_info) Hashtbl.t = Hashtbl.create 64 in
   let m = Mutex.create () in
   let locked f = Mutex.lock m; Fun.protect ~finally:(fun () -> Mutex.unlock m) f in
-  let record (s : session_info) ~hashed = locked (fun () -> Hashtbl.replace rows s.session_id (s, hashed); Ok ()) in
-  let find_live ~sid ~hashed ~now =
+  let update hashed change =
     locked (fun () ->
-        match Hashtbl.find_opt rows sid with
-        (* constant-time hash compare (defense-in-depth: post-HMAC-verify, but free) *)
-        | Some ((info : session_info), h) when info.expires_at > now && constant_eq h hashed -> Ok (Some info)
-        | _ -> Ok None)
-  in
-  let list_for_user user_id ~now =
-    locked (fun () ->
-        Ok
-          (Hashtbl.fold
-             (fun _ ((info : session_info), _) acc ->
-               if info.user_id = user_id && info.expires_at > now then info :: acc else acc)
-             rows []
-          |> List.sort (fun (a : session_info) (b : session_info) -> compare b.created_at a.created_at)))
-  in
-  let touch ~sid ~now =
-    locked (fun () ->
-        (match Hashtbl.find_opt rows sid with
-        | Some (info, h) -> Hashtbl.replace rows sid ({ info with last_active_at = now }, h)
-        | None -> ());
-        Ok ())
-  in
-  let shorten ~sid ~until =
-    locked (fun () ->
-        let row = Hashtbl.find_opt rows sid in
-        Option.iter (fun ((info : session_info), h) -> Hashtbl.replace rows sid ({ info with expires_at = Float.min until info.expires_at }, h)) row;
+        let row = Hashtbl.find_opt rows hashed in
+        Option.iter (fun info -> Hashtbl.replace rows hashed (change info)) row;
         Ok (Option.is_some row))
   in
-  let revoke ~sid =
+  let delete goes =
     locked (fun () ->
-        let existed = Hashtbl.mem rows sid in
-        Hashtbl.remove rows sid;
-        Ok existed)
+        let before = Hashtbl.length rows in
+        Hashtbl.filter_map_inplace (fun _ info -> if goes info then None else Some info) rows;
+        Ok (before - Hashtbl.length rows))
   in
-  let revoke_user user_id ?keep () =
-    locked (fun () ->
-        let to_remove =
-          Hashtbl.fold
-            (fun sid ((info : session_info), _) acc ->
-              if info.user_id = user_id && Some sid <> keep then sid :: acc else acc)
-            rows []
-        in
-        List.iter (Hashtbl.remove rows) to_remove;
-        Ok (List.length to_remove))
+  let record s ~hashed = locked (fun () -> Hashtbl.replace rows hashed s; Ok ()) in
+  let find_live ~sid ~hashed ~now =
+    let is_live (i : session_info) = i.session_id = sid && i.expires_at > now in
+    locked (fun () -> Ok (Option.bind (Hashtbl.find_opt rows hashed) (fun i -> if is_live i then Some i else None)))
   in
-  let gc_expired ~now =
-    locked (fun () ->
-        let to_remove =
-          Hashtbl.fold (fun sid ((info : session_info), _) acc -> if info.expires_at <= now then sid :: acc else acc) rows []
-        in
-        List.iter (Hashtbl.remove rows) to_remove;
-        Ok (List.length to_remove))
+  let list_for_user user_id ~now =
+    let is_theirs (i : session_info) = i.user_id = user_id && i.expires_at > now in
+    locked (fun () -> Ok (List.filter is_theirs (List.of_seq (Hashtbl.to_seq_values rows))))
   in
+  let touch ~hashed ~now = Result.map ignore (update hashed (fun i -> { i with last_active_at = now })) in
+  let shorten ~hashed ~until = update hashed (fun i -> { i with expires_at = Float.min until i.expires_at }) in
+  let revoke ~sid = Result.map (fun n -> n > 0) (delete (fun i -> i.session_id = sid)) in
+  let revoke_user user_id ?keep () = delete (fun i -> i.user_id = user_id && Some i.session_id <> keep) in
+  let gc_expired ~now = delete (fun i -> i.expires_at <= now) in
   { record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired }
 
 let memory_store () =
@@ -243,8 +213,8 @@ module Store = struct
         record = (fun _ ~hashed:_ -> error);
         find_live = (fun ~sid:_ ~hashed:_ ~now:_ -> error);
         list_for_user = (fun _ ~now:_ -> error);
-        touch = (fun ~sid:_ ~now:_ -> error);
-        shorten = (fun ~sid:_ ~until:_ -> error);
+        touch = (fun ~hashed:_ ~now:_ -> error);
+        shorten = (fun ~hashed:_ ~until:_ -> error);
         revoke = (fun ~sid:_ -> error);
         revoke_user = (fun _ ?keep:_ () -> error);
         gc_expired = (fun ~now:_ -> error);
@@ -384,7 +354,8 @@ module Store = struct
       idx users_c ~iname:"uniq_username_lower" ~keys:(k1 "usernameLower") ~unique:true ~sparse:true ();
       idx users_c ~iname:"uniq_email_lower" ~keys:(k1 "emailsLower") ~unique:true ~sparse:true ();
       idx tokens_c ~iname:"by_user" ~keys:(k1 "userId") ();
-      idx tokens_c ~iname:"by_hash" ~keys:(k1 "hashedToken") ();
+      idx tokens_c ~iname:"by_session" ~keys:(k1 "sid") ();
+      idx tokens_c ~iname:"by_expiry" ~keys:(k1 "expiresAt") ();
       idx identities_c ~iname:"by_user" ~keys:(k1 "userId") ();
       idx identities_c ~iname:"by_stable_key" ~keys:(k1 "stableKey") ();
       idx challenges_c ~iname:"by_expiry" ~keys:(k1 "expiresAt") ();

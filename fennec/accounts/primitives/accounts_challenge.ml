@@ -173,6 +173,9 @@ let parse_token token =
     let secret = String.sub token (i + 1) (String.length token - i - 1) in
     Ok (id, secret)
 
+(* so long somebody who comes late still hears that it has expired, and not that there is no such link *)
+let kept_after_expiry = 7. *. 86_400.
+
 let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
   let metadata = normalize_metadata metadata in
   let ttl = match ttl with Some ttl -> ttl | None -> t.ttl in
@@ -186,6 +189,8 @@ let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
             let id = b64e (secure_random t.id_bytes) in
             let secret = b64e (secure_random t.token_bytes) in
             let created_at = t.now () in
+            (* each new one clears away the old ones, there is nobody else who would *)
+            ignore (t.store.gc_expired ~now:(created_at -. kept_after_expiry));
             let record =
               {
                 id;
@@ -403,6 +408,19 @@ let%test "revoke_email normalizes email and can filter by purpose" =
     && consume t ~purpose:Email_login login.token = Error Revoked
     && Result.is_ok (consume t ~purpose:Password_reset reset.token)
   | _ -> false
+
+let%test "a new challenge clears away those that expired more than a week ago" =
+  let now, set = test_clock () in
+  let t = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~ttl:60. ~now () in
+  let create () = Result.get_ok (create t ~purpose:Email_login ()) in
+  let day = 86_400. in
+  let first = create () in
+  set (now () +. (6. *. day));
+  let second = create () in
+  let late = consume t ~purpose:Email_login first.token in
+  set (now () +. (2. *. day));
+  let _ = create () in
+  late = Error Expired && find t first.record.id = Ok None && find t second.record.id = Ok (Some second.record)
 
 let%test "gc_expired removes only expired records" =
   let t, set_now = test_service ~ttl:10. () in

@@ -214,7 +214,8 @@ type user_store = {
 (** Public metadata for one live session in the server-side login-token store ("active sessions").
 
     [session_id] is the [sid] carried in the signed session token — a non-secret random id, safe to
-    show in a UI and to pass to {!revoke_session}. The hashed token is never exposed. *)
+    show in a UI and to pass to {!revoke_session}. It stays the same when the session gets a new token, and so do [created_at] and
+    [strategy]: they say when and how somebody signed in. The hashed token is never exposed. *)
 type session_info = {
   session_id : string;
   user_id : user_id;
@@ -224,9 +225,9 @@ type session_info = {
   strategy : string;
 }
 
-(** The server-side login-token store. Only HASHED tokens are persisted (the [session_id]/[sid] is
-    the non-secret row key). It is the source of truth for per-session revocation on the token-
-    presentation paths (resume, {!verify_token}, and per-request when [validate_every_request] is on).
+(** The server-side login-token store, with one row for each token. Only HASHED tokens are persisted. A session has more than one
+    while it is renewed: the old token is good for a minute more, for the other tabs. It is the source of truth for per-session
+    revocation on the token-presentation paths (resume, {!verify_token}, and per-request when [validate_every_request] is on).
 
     Application code uses {!list_sessions} / {!revoke_session} / {!revoke_other_sessions} rather than
     this record directly; it remains visible for tests and advanced inspection like {!user_store}.
@@ -236,10 +237,10 @@ type token_store = {
   record : session_info -> hashed:string -> (unit, error) result;
   find_live : sid:string -> hashed:string -> now:float -> (session_info option, error) result;
   list_for_user : user_id -> now:float -> (session_info list, error) result;
-  touch : sid:string -> now:float -> (unit, error) result;
-  shorten : sid:string -> until:float -> (bool, error) result;
-      (** Lets a session end at [until], unless it ends earlier. [false] if there is no such session any more: it does not come back. *)
-  revoke : sid:string -> (bool, error) result;
+  touch : hashed:string -> now:float -> (unit, error) result;
+  shorten : hashed:string -> until:float -> (bool, error) result;
+      (** Lets a token end at [until], unless it ends earlier. [false] if there is no such token any more: it does not come back. *)
+  revoke : sid:string -> (bool, error) result;  (** Ends a session: all of its tokens. *)
   revoke_user : user_id -> ?keep:string -> unit -> (int, error) result;
   gc_expired : now:float -> (int, error) result;
 }
@@ -1873,7 +1874,7 @@ val logout_other_clients_and_refresh : t -> user_id -> (user * token, error) res
     when [validate_every_request=true]. A successful verify refreshes the session's last-active time. *)
 val verify_token : t -> token -> (user_id, error) result
 
-(** List a user's live sessions (non-revoked, non-expired) for an "active sessions" UI. Each entry
+(** List a user's live sessions (non-revoked, non-expired) for an "active sessions" UI, the one that was active last first. Each entry
     carries the [session_id] to pass to {!revoke_session} plus created/expiry/last-active metadata.
     The hashed token is never exposed. *)
 val list_sessions : t -> user_id -> (session_info list, error) result

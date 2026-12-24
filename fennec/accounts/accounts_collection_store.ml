@@ -542,72 +542,37 @@ module Codec = Accounts_codec
     in
     ({ find_connection; list_connections; upsert_connection; delete_connection; find_user; list_users; upsert_user; delete_user; find_group; list_groups; upsert_group; delete_group } : Scim.store)
 
-  (* The login-token facet over any backend collection. Rows are keyed by [sid] ([_id]); only the
-     SHA-256 of the token is stored. All deletes/finds use plain [_id]/[userId] equality selectors so
-     the behavior is identical on minimongo / Burrow / mongod (no operator-coverage assumptions). *)
-  let token_store mutex c =
-    let record (s : session_info) ~hashed =
-      with_lock mutex (fun () -> map_store_error (c.tokens.insert_one (Codec.token_to_doc s ~hashed)))
-    in
+  (* The login tokens over any backend collection, each in one step, so there is nothing to lock. *)
+  let token_store c =
+    let is_user id = ("userId", Bson.str id) in
+    let delete selector = map_store_error (c.tokens.delete_many (Bson.doc selector)) in
+    let record (s : session_info) ~hashed = map_store_error (c.tokens.insert_one (Codec.token_to_doc s ~hashed)) in
     let find_live ~sid ~hashed ~now =
-      with_lock mutex (fun () ->
-          match c.tokens.find_one (id_selector sid) with
-          | None -> Ok None
-          | Some doc -> (
-            match Codec.session_info_of_doc doc with
-            (* constant-time hash compare (defense-in-depth: post-HMAC-verify, but free) *)
-            | Some info
-              when info.expires_at > now
-                   && (match doc_get_string doc "hashedToken" with Some h -> constant_eq h hashed | None -> false) ->
-              Ok (Some info)
-            | _ -> Ok None))
+      let is_live (i : session_info) = i.session_id = sid && i.expires_at > now in
+      let found = Option.bind (c.tokens.find_one (id_selector hashed)) Codec.session_info_of_doc in
+      Ok (if Option.fold ~none:false ~some:is_live found then found else None)
     in
     let list_for_user user_id ~now =
-      with_lock mutex (fun () ->
-          Ok
-            (c.tokens.find (Bson.doc [ ("userId", Bson.str user_id) ])
-            |> List.filter_map Codec.session_info_of_doc
-            |> List.filter (fun (i : session_info) -> i.expires_at > now)
-            |> List.sort (fun (a : session_info) (b : session_info) -> compare b.created_at a.created_at)))
+      Ok
+        (c.tokens.find (Bson.doc [ is_user user_id ])
+        |> List.filter_map Codec.session_info_of_doc
+        |> List.filter (fun (i : session_info) -> i.expires_at > now))
     in
-    let touch ~sid ~now =
-      with_lock mutex (fun () ->
-          match c.tokens.update_one ~filter:(id_selector sid) ~update:(set_doc [ ("lastActiveAt", Bson.float now) ]) with
-          | Ok _ -> Ok ()
-          | Error e -> Error (Store_error e))
+    let touch ~hashed ~now =
+      let update = set_doc [ ("lastActiveAt", Bson.float now) ] in
+      Result.map ignore (map_store_error (c.tokens.update_one ~filter:(id_selector hashed) ~update))
     in
-    let shorten ~sid ~until =
+    let shorten ~hashed ~until =
       let update = Bson.doc [ ("$min", Bson.doc [ ("expiresAt", Bson.float until) ]) ] in
-      let is_there n = n > 0 || c.tokens.find_one (id_selector sid) <> None in
-      Result.map is_there (map_store_error (c.tokens.update_one ~filter:(id_selector sid) ~update))
+      let is_there n = n > 0 || c.tokens.find_one (id_selector hashed) <> None in
+      Result.map is_there (map_store_error (c.tokens.update_one ~filter:(id_selector hashed) ~update))
     in
-    let revoke ~sid =
-      with_lock mutex (fun () -> map_store_error (Result.map (fun n -> n > 0) (c.tokens.delete_many (id_selector sid))))
-    in
-    let delete_sid sid acc =
-      match acc with
-      | Error _ as e -> e
-      | Ok n -> ( match c.tokens.delete_many (id_selector sid) with Ok d -> Ok (n + d) | Error e -> Error (Store_error e))
-    in
+    let revoke ~sid = Result.map (fun n -> n > 0) (delete [ ("sid", Bson.str sid) ]) in
     let revoke_user user_id ?keep () =
-      with_lock mutex (fun () ->
-          match keep with
-          | None -> map_store_error (c.tokens.delete_many (Bson.doc [ ("userId", Bson.str user_id) ]))
-          | Some keep ->
-            c.tokens.find (Bson.doc [ ("userId", Bson.str user_id) ])
-            |> List.filter_map (fun doc -> doc_get_string doc "_id")
-            |> List.filter (fun sid -> sid <> keep)
-            |> List.fold_left (fun acc sid -> delete_sid sid acc) (Ok 0))
+      let others = Option.map (fun sid -> ("sid", Bson.doc [ ("$ne", Bson.str sid) ])) keep in
+      delete (is_user user_id :: Option.to_list others)
     in
-    let gc_expired ~now =
-      with_lock mutex (fun () ->
-          c.tokens.find (Bson.doc [])
-          |> List.filter_map (fun doc ->
-                 match Codec.session_info_of_doc doc with
-                 | Some info when info.expires_at <= now -> Some info.session_id
-                 | _ -> None)
-          |> List.fold_left (fun acc sid -> delete_sid sid acc) (Ok 0))
-    in
+    let gc_expired ~now = delete [ ("expiresAt", Bson.doc [ ("$lte", Bson.float now) ]) ] in
     ({ record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired } : token_store)
 
   let make ?(ensure_indexes = fun () -> ()) collections =
@@ -644,7 +609,7 @@ module Codec = Accounts_codec
     in
     {
       users = user_store mutex collections;
-      tokens = token_store mutex collections;
+      tokens = token_store collections;
       identities = identity_store mutex collections;
       challenges = challenge_store mutex collections;
       passkeys = passkey_store mutex collections;

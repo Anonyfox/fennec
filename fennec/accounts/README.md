@@ -521,8 +521,10 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
 
 - **Sessions.** The browser session is a **signed cookie** carrying only non-secret identity
   metadata (HMAC-SHA256 over the encoded session). Normal request authentication is stateless and
-  horizontal — zero store reads on the fast path. The token store keeps only **hashed** tokens
-  keyed by a non-secret `session_id`; it is the source of truth for **per-session revocation**.
+  horizontal — zero store reads on the fast path. The token store keeps only **hashed** tokens,
+  each with the non-secret `session_id` of its session. A session gets a new token whenever a page
+  resumes it and keeps its id, so `revoke_session` ends it with all of its tokens; it is the source of
+  truth for **per-session revocation**. What has expired is cleared away with the next sign-in.
   `verify_token` (and resume) **always** consult that row, so `revoke_session` / `logout` /
   `logout_other_clients` take effect immediately on those paths; `validate_every_request` (off by
   default) additionally re-checks the row + the `auth_epoch` on *every* request. Recording a session

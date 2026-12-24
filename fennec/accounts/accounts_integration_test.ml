@@ -604,7 +604,7 @@ let%test "resume rotation keeps the presented token alive for the grace window (
     | Error _ -> false
     | Ok (_, shared) -> (
       let old_deadline () =
-        match list_sessions a u.id with
+        match a.store.tokens.list_for_user u.id ~now:0. with
         | Ok rows -> List.fold_left (fun m (r : session_info) -> Float.min m r.expires_at) infinity rows
         | Error _ -> nan
       in
@@ -797,6 +797,37 @@ let%test "revoke_session removes one session, leaves the others, and bumps no ep
         | _ -> false)
       | _ -> false)
     | _ -> false)
+
+let%test_unit "a session stays the same one when it is renewed" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let on (store_name, (store : store)) =
+    let check what holds = Hunt_unit.check (store_name ^ ": " ^ what) holds in
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let u = ok "create" (create_user a ~username:"ada" ~password:"pw" ()) in
+    let sign_in () = snd (ok "sign in" (login_with_password a (By_username "ada") ~password:"pw")) in
+    let renew token = snd (ok "renew" (login_with_token a token)) in
+    let sessions () = ok "sessions" (list_sessions a u.id) in
+    let lives token = Result.is_ok (verify_token a token) in
+    let long_ago : session_info =
+      { session_id = "old"; user_id = "somebody"; created_at = 1.; expires_at = 2.; last_active_at = 1.; strategy = "password" }
+    in
+    ignore (ok "an old row" (store.tokens.record long_ago ~hashed:"old"));
+    let phone = sign_in () in
+    check "a sign-in clears away what has expired, of everybody" (store.tokens.shorten ~hashed:"old" ~until:1. = Ok false);
+    let listed = List.hd (sessions ()) in
+    let laptop = sign_in () in
+    let second = renew phone in
+    let third = renew second and other_tab = renew phone in
+    check "each device is in the list once" (List.length (sessions ()) = 2);
+    let same (s : session_info) = s.session_id = listed.session_id in
+    let now = List.find same (sessions ()) in
+    check "with the time and the way of the sign-in" (now.created_at = listed.created_at && now.strategy = "password");
+    check "all of its tokens are good for a while" (List.for_all lives [ phone; second; third; other_tab ]);
+    check "it is signed out by the name that it had at first" (revoke_session a ~user_id:u.id ~session_id:listed.session_id = Ok true);
+    check "with all of its tokens" (not (List.exists lives [ phone; second; third; other_tab ]));
+    check "the other device stays" (lives laptop && List.length (sessions ()) = 1)
+  in
+  List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
 
 let%test "revoke_session is scoped to the owner and refuses unknown ids" =
   let store = memory_store () in
@@ -1386,7 +1417,7 @@ let%test_unit "two changes of one account at the same moment: neither undoes the
   let memory = memory_store () and database = Store.minimongo () and here, there, _ = test_two_servers () in
   List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
 
-let%test_unit "what ends the sessions of an account also ends one that is just coming to be" =
+let%test_unit "what ends the sessions of an account also ends one that is just coming to be [budget 250ms: forty accounts]" =
   let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
   let on (where, here, there) =
     let accounts ?(password_hasher = test_hasher) store = make ~secret:"accounts-test-secret" ~store ~password_hasher () in
@@ -1441,7 +1472,7 @@ let%test_unit "what ends the sessions of an account also ends one that is just c
   let memory = memory_store () and database = Store.minimongo () and here, there, _ = test_two_servers () in
   List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
 
-let%test_unit "at whatever moment another server steps in: what may happen once happens once [budget 500ms: some hundred turns]" =
+let%test_unit "at whatever moment another server steps in: what may happen once happens once [budget 1500ms: some hundred turns]" =
   let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
   let here, there, between = test_two_servers () in
   let a = make ~secret:"accounts-test-secret" ~store:here ~password_hasher:test_hasher () in
@@ -1575,7 +1606,13 @@ let%test_unit "at whatever moment another server steps in: what may happen once 
   sessions "a sign-in and a new password" sign_in new_password;
   sessions "a sign-in while the account is closed" sign_in close;
   sessions "a session that is renewed, and a new password" renew new_password;
-  sessions "a session that is renewed while the account is closed" renew close
+  sessions "a session that is renewed while the account is closed" renew close;
+  let sign_out (u : user) old =
+    let is_it (s : session_info) = Result.map (fun (now : session) -> now.sid) (verify_session b old) = Ok s.session_id in
+    let session = List.find is_it (ok "sessions" (list_sessions b u.id)) in
+    revoke_session b ~user_id:u.id ~session_id:session.session_id
+  in
+  sessions "a session that is renewed while it is signed out" renew sign_out
 
 let%test "on_login_failure fires (allowed=false, tagged reason) on unknown account + wrong password, not on success" =
   let seen = ref [] in

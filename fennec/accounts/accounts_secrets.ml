@@ -58,6 +58,8 @@ let encode_session s =
       ("epoch", string_of_int s.auth_epoch);
       ("strategy", s.strategy);
       ("factors", encode_mfa_factors s.factors);
+      (* no two tokens are the same, also if two tabs renew one session in the same second *)
+      ("nonce", random_id ~bytes:9 ());
     ]
 
 let decode_session payload =
@@ -89,16 +91,15 @@ let verify_session t token =
   | Some s when now () > s.exp -> Error Invalid_token
   | Some s -> Ok s
 
-(* The server-side revocation gate: a verified session is only honored if its [sid] still has a live,
-   non-expired row whose stored hash matches the presented token. This is what makes per-session
+(* The server-side revocation gate: a verified session is only honored if the presented token still has a live,
+   non-expired row. This is what makes per-session
    revocation and early server-side expiry possible (consequences a/c). Consulted on the token-
    presentation paths ([verify_token], resume) always, and in [paw] only when
    [validate_every_request] — the stateless cookie fast path stays zero-read by default. *)
 let token_live t (s : session) token =
   match t.store.tokens.find_live ~sid:s.sid ~hashed:(sha256_hex token) ~now:(now ()) with
   | Error _ as e -> e
-  | Ok (Some _) -> Ok ()
-  | Ok None -> Error Invalid_token
+  | Ok found -> Option.to_result ~none:Invalid_token found
 
 (* ---- MFA-secret seal: authenticated HMAC keystream, fail-closed ---- *)
 let seal_key t = hmac_sha256 ~key:(signing_secret t) "fennec.accounts.mfa.seal.v1"

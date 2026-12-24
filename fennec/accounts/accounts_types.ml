@@ -135,8 +135,8 @@ type token_store = {
   record : session_info -> hashed:string -> (unit, error) result;
   find_live : sid:string -> hashed:string -> now:float -> (session_info option, error) result;
   list_for_user : user_id -> now:float -> (session_info list, error) result;
-  touch : sid:string -> now:float -> (unit, error) result;
-  shorten : sid:string -> until:float -> (bool, error) result;
+  touch : hashed:string -> now:float -> (unit, error) result;
+  shorten : hashed:string -> until:float -> (bool, error) result;
   revoke : sid:string -> (bool, error) result;
   revoke_user : user_id -> ?keep:string -> unit -> (int, error) result;
   gc_expired : now:float -> (int, error) result;

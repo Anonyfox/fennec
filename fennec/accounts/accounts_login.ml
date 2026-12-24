@@ -14,16 +14,19 @@ open Accounts_runtime
 open Accounts_request
 open Accounts_lifecycle
 
-let issue_session t ?(factors = []) ~strategy (u : user) =
+(* The next token of the session that it [renews], or the first one of a new session. *)
+let issue_session t ?(factors = []) ?renews ~strategy (u : user) =
   let iat = now () in
-  { uid = u.id; sid = random_id (); iat; exp = iat +. t.lifetime; auth_epoch = u.auth_epoch; strategy; factors }
+  let sid = match renews with Some (old : session_info) -> old.session_id | None -> random_id () in
+  { uid = u.id; sid; iat; exp = iat +. t.lifetime; auth_epoch = u.auth_epoch; strategy; factors }
 
-let session_info_of_session (s : session) : session_info =
-  { session_id = s.sid; user_id = s.uid; created_at = s.iat; expires_at = s.exp; last_active_at = s.iat; strategy = s.strategy }
-
-(* Persist the token row for a freshly minted session (only the SHA-256 of the token is stored). The
-   [sid] becomes the row key, so a later [token_live] / [list_sessions] / [revoke_session] can find it. *)
-let record_session t (s : session) token = t.store.tokens.record (session_info_of_session s) ~hashed:(sha256_hex token)
+(* Persist the token row (only the SHA-256 of the token is stored), so a later [token_live] / [list_sessions] / [revoke_session] can
+   find it. What has expired goes on this occasion: every page that is opened renews a session, and nobody else would clear up. *)
+let record_session t ?renews (s : session) token =
+  let created_at, strategy = match renews with Some (old : session_info) -> (old.created_at, old.strategy) | None -> (s.iat, s.strategy) in
+  ignore (t.store.tokens.gc_expired ~now:s.iat);
+  t.store.tokens.record ~hashed:(sha256_hex token)
+    { session_id = s.sid; user_id = s.uid; created_at; expires_at = s.exp; last_active_at = s.iat; strategy }
 
 (* Whatever ends the sessions of an account changes the account first and takes their rows away then. So whoever has written a row and
    finds the account as it was has one that will be taken away like the others. If it is another account by now, the row may have come
@@ -33,7 +36,7 @@ let is_as_it_was t (u : user) =
   | Ok (Some now) -> now.auth_epoch = u.auth_epoch && user_can_login now.status
   | Ok None | Error _ -> false
 
-let finish_login t ?factors ~strategy (u : user) =
+let finish_login t ?factors ?renews ~strategy (u : user) =
   if not (user_can_login u.status) then (
     observe_login_failure t { strategy; user = Some u; allowed = false; reason = Some "account_inactive" };
     Error (Login_rejected "Account is not active"))
@@ -50,11 +53,11 @@ let finish_login t ?factors ~strategy (u : user) =
     Error e
   | Error _ as e -> e
   | Ok () ->
-    let s = issue_session t ?factors ~strategy u in
+    let s = issue_session t ?factors ?renews ~strategy u in
     let token = sign t s in
     (* Fail-closed: a login that cannot persist its session record is not a durable login. Stricter
        than [append_audit]'s best-effort, because the token row is the security source of truth. *)
-    (match record_session t s token with
+    (match record_session t ?renews s token with
     | Error _ as e -> e
     | Ok () when not (is_as_it_was t u) ->
       ignore (t.store.tokens.revoke ~sid:s.sid);
@@ -463,21 +466,20 @@ let login_with_token t token =
   | Error _ as e -> e
   | Ok s -> (
     (* The presented resume token must still have a live row (gate revocation/early-expiry), then we
-       mint + record the replacement and ROTATE: the old [sid] row is retired after {!resume_grace}
-       (the active-sessions list is one-per-chain again once it lapses). Record-before-retire =
-       fail-open on a crash (the user stays logged in via the new token rather than losing both). A row that is
-       gone by then was revoked meanwhile, and so is what came out of it. *)
-    match Result.bind (token_live t s token) (fun () -> t.store.users.find_user_by_id s.uid) with
+       mint + record the replacement and ROTATE: the old token's row is retired after {!resume_grace}.
+       Record-before-retire = fail-open on a crash (the user stays logged in via the new token rather than
+       losing both). A row that is gone by then was revoked meanwhile, and the session with it. *)
+    match Result.bind (token_live t s token) (fun live -> Result.map (fun u -> (live, u)) (t.store.users.find_user_by_id s.uid)) with
     | Error _ as e -> e
-    | Ok None -> Error User_not_found
-    | Ok (Some u) when u.auth_epoch <> s.auth_epoch -> Error Invalid_token
-    | Ok (Some u) ->
-      Result.bind (finish_login t ~strategy:"resume" u) (fun (user, successor) ->
-          match t.store.tokens.shorten ~sid:s.sid ~until:(now () +. resume_grace) with
+    | Ok (_, None) -> Error User_not_found
+    | Ok (_, Some u) when u.auth_epoch <> s.auth_epoch -> Error Invalid_token
+    | Ok (live, Some u) ->
+      Result.bind (finish_login t ~renews:live ~strategy:"resume" u) (fun renewed ->
+          match t.store.tokens.shorten ~hashed:(sha256_hex token) ~until:(now () +. resume_grace) with
           | Ok false ->
-            Result.iter (fun (s : session) -> ignore (t.store.tokens.revoke ~sid:s.sid)) (verify_session t successor);
+            ignore (t.store.tokens.revoke ~sid:s.sid);
             Error Invalid_token
-          | Ok true | Error _ -> Ok (user, successor)))
+          | Ok true | Error _ -> Ok renewed))
 
 let set_login_cookie t c ?(same_site = Cookie.Lax) ?(http_only = true) ?secure token =
   (* Secure-by-default on HTTPS, exactly as the Session middleware — so the login cookie can't leak over
@@ -521,12 +523,22 @@ let verify_token t token =
        revocation gate is UNCONDITIONAL here — independent of [validate_every_request]. *)
     match token_live t s token with
     | Error _ as e -> e
-    | Ok () ->
-      ignore (t.store.tokens.touch ~sid:s.sid ~now:(now ()));
+    | Ok _ ->
+      ignore (t.store.tokens.touch ~hashed:(sha256_hex token) ~now:(now ()));
       Ok s.uid)
 
-(* List a user's live (non-revoked, non-expired) sessions for an "active sessions" UI. *)
-let list_sessions t uid = t.store.tokens.list_for_user uid ~now:(now ())
+(* List a user's live (non-revoked, non-expired) sessions for an "active sessions" UI. One that was just renewed has two tokens: the
+   one that lives longer speaks for it. *)
+let list_sessions t uid =
+  let longest tokens (i : session_info) =
+    match List.find_opt (fun (other : session_info) -> other.session_id = i.session_id) tokens with
+    | Some other when other.expires_at >= i.expires_at -> tokens
+    | _ -> i :: List.filter (fun (other : session_info) -> other.session_id <> i.session_id) tokens
+  in
+  let active_last (a : session_info) (b : session_info) = compare b.last_active_at a.last_active_at in
+  Result.map
+    (fun tokens -> List.sort active_last (List.fold_left longest [] tokens))
+    (t.store.tokens.list_for_user uid ~now:(now ()))
 
 (* Revoke one specific session by its [session_id], scoped to its owner (a user cannot revoke another
    user's session by guessing an id). Returns [true] when a live session was found and removed. No
