@@ -482,6 +482,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
            |> Option.map (fun d -> (Endpoint.name e, (if Option.is_some tls_source then "https://" else "http://") ^ d)))
          endpoints);
   (match on_start with Some f -> f () | None -> ());
+  (match Pulse.mistakes () with [] -> () | several -> List.iter (Printf.eprintf "fennec: %s\n%!") several; exit 1);
   (* start the at-most-once scheduler for any [@cron]/[@every] jobs (a no-op when there are none, and
      only in the HTTP-serving server — never the console). After [on_start] so seeding runs first. *)
   Fennec_pulse_workflow.Schedule.start ~sw ~clock:(Eio.Stdenv.clock env);
