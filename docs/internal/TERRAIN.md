@@ -206,7 +206,7 @@ guides-and-tutorial culture (Rails, Django, Laravel), error-message friendliness
   database IS the bus, no Redis adapter, no cluster protocol.
 - **Resilience model, vs BEAM's "let it crash":** fennec's answer is typed error elimination first,
   fiber containment second. A method exception → a 500 Result (connection lives); a publication
-  exception → Nosub (client stops loading); a callback exception is contained inside the Fanout
+  exception → Nosub (not ready, and the page can say why); a callback exception is contained inside the Fanout
   drainer; a dead socket tears down its session's observers (proven, RX2). The blast radius of a
   crash is one fiber/one request — and crucially there are almost no long-lived stateful processes
   TO supervise, because state lives in collections, not in process heaps. That is the precise

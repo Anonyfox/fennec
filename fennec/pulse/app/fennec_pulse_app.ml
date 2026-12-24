@@ -87,20 +87,25 @@ let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields 
         | exception Fur.Missing -> [ Filter.none ]
       in
       R.Cursor (window ~where pub.params));
-  (* the SSR seed: the same window, grouped under the COLLECTION it fills *)
-  Ddp_client.publish ~name (fun params -> [ (coll, R.Collection.fetch (window ~where:(where ~user_id:(ssr_viewer ()) params) params)) ])
+  (* the SSR seed: the same window, grouped under the COLLECTION it fills. The page of one that fails is shown without it, so
+     the log of the request has to say so *)
+  Ddp_client.publish ~name (fun params ->
+      RT.logged ?log:(Option.bind (Paw.Conn.current ()) Paw.Conn.access_sink) ~kind:"SUB" name (fun () ->
+          [ (coll, R.Collection.fetch (window ~where:(where ~user_id:(ssr_viewer ()) params) params)) ]))
 
 let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
   register ~name:(Option.value name ~default:(Def.name def)) ~where:(fun ~user_id _ -> where ~user_id) ?sort
     ~limit_of:(fun _ -> limit) ?fields def
 
-(* params that don't fit the publication's codec (a hand-made or stale client) see nothing *)
 let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
+  let read params =
+    match Publication.decode p params with
+    | Some v -> v
+    | None -> raise (Fur.Invalid { field = None; reason = "These are not the params of " ^ Publication.name p ^ ". Reload the page." })
+  in
   register ~name:(Publication.name p) ?sort ?fields def
-    ~where:(fun ~user_id params ->
-      match Publication.decode p params with Some v -> where ~user_id v | None -> [ Filter.none ])
-    ~limit_of:(fun params ->
-      match (limit, Publication.decode p params) with Some f, Some v -> Some (f v) | _ -> None)
+    ~where:(fun ~user_id params -> where ~user_id (read params))
+    ~limit_of:(fun params -> Option.map (fun limit -> limit (read params)) limit)
 
 (* register a typed method handler (the one client write path) *)
 let method_ m handler = R.handle m handler

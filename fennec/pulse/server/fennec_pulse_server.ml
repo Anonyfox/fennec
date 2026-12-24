@@ -36,25 +36,34 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     end
 
   (* a failure where the endpoint logs nothing: it is told all the same *)
-  let on_stderr (a : Paw.Access.t) = Printf.eprintf "fennec: %s %s: %s\n%!" a.meth a.path (Option.value a.error ~default:"failed")
+  let on_stderr (a : Paw.Access.t) =
+    Printf.eprintf "fennec: %d %s %s%s\n%!" a.status a.meth a.path (match a.error with Some error -> ": " ^ error | None -> "")
 
-  (* Run a method or a publication. A refusal reaches the client with its code and reason. Of any other exception the client
-     hears "500" and no more; the server's log has the rest, as it has for a request. *)
-  let answer ~log ~kind name f =
+  (* what the client hears of a method or a publication that refuses: a code and the reason *)
+  let refusal = function
+    | R.Error { code; reason } | Session.Method_error { code; reason } -> Some (code, reason)
+    | Pulse.Forbidden reason -> Some ("403", reason)
+    | Pulse.Missing -> Some ("404", "Not found")
+    | Pulse.Invalid { reason; _ } -> Some ("422", reason)
+    | Sift.Invalid errors -> Some ("422", Sift.errors_to_string errors)
+    | _ -> None
+
+  let logged ?(log = on_stderr) ~kind name f =
     let start = Paw.Access.now () in
-    let refuse code reason = raise (Session.Method_error { code; reason }) in
     try f () with
-    | R.Error { code; reason } -> refuse code reason
-    | Pulse.Forbidden reason -> refuse "403" reason
-    | Pulse.Missing -> refuse "404" "Not found"
-    | Pulse.Invalid { reason; _ } -> refuse "422" reason
-    | Sift.Invalid errors -> refuse "422" (Sift.errors_to_string errors)
-    | (Session.Method_error _ | Stack_overflow | Out_of_memory | Eio.Cancel.Cancelled _) as e -> raise e
+    | (Stack_overflow | Out_of_memory | Eio.Cancel.Cancelled _) as e -> raise e
     | e ->
       let backtrace = Printexc.get_raw_backtrace () in
-      let error = Some (Paw.Access.failure e backtrace) in
-      log (Paw.Access.make ~meth:kind ~path:name ~status:500 ~dur_us:(Paw.Access.elapsed_us ~start) ~bytes:0 ~error ());
+      if refusal e = None then begin
+        let error = Some (Paw.Access.failure e backtrace) in
+        log (Paw.Access.make ~meth:kind ~path:name ~status:500 ~dur_us:(Paw.Access.elapsed_us ~start) ~bytes:0 ~error ())
+      end;
       Printexc.raise_with_backtrace e backtrace
+
+  (* Of a failure the client hears "500" and no more; the server's log has the rest, as it has for a request. *)
+  let answer ~log ~kind name f =
+    try logged ~log ~kind name f
+    with e -> ( match refusal e with Some (code, reason) -> raise (Session.Method_error { code; reason }) | None -> raise e)
 
   (* a publication in the session's sink-fed form, backed by the delta-driven run_publication *)
   let publication_of ~log name : Session.publication =
@@ -137,9 +146,13 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
 
   let new_session ?user_id ?remote_ip ?(log = on_stderr) ~session_id ~emit () =
     let pubs, methods = registries ~log in
+    let unknown kind name =
+      let meth = match kind with `Sub -> "SUB" | `Method -> "CALL" in
+      log (Paw.Access.make ~meth ~path:name ~status:404 ~dur_us:0 ~bytes:0 ())
+    in
     (* the write fence: a method's [updated] is emitted only after R.fence reports every committed
        delta delivered — the client may then safely reveal server truth over its simulation *)
-    Session.create ?user_id ?remote_ip ~fence:R.fence ~session_id ~emit ~pubs ~methods ()
+    Session.create ?user_id ?remote_ip ~fence:R.fence ~unknown ~session_id ~emit ~pubs ~methods ()
 
   let gen_session_id = function Some s -> s | None -> R.ObjectID.make ()
 

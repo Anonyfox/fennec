@@ -41,6 +41,7 @@ type sub_state = {
   params : Bson.t list;
   mutable refcount : int;
   ready_sig : bool Fur.signal;
+  mutable refusal : (string * string) option; (* why the server sends nothing: a code and the reason *)
 }
 
 type subscription = { ready : bool Fur.signal; stop : unit -> unit }
@@ -69,6 +70,7 @@ type t = {
   sims : (string, string) Hashtbl.t;
   status_sig : [ `Connected | `Connecting | `Waiting ] Fur.signal; (* for offline affordances *)
   pending_sig : int Fur.signal; (* buffered/unacknowledged method count ("saving… N pending") *)
+  refused_sig : (string * (string * string)) list Fur.signal; (* the names of the refused subscriptions, and why *)
   mutable awaiting_pong : bool; (* heartbeat: set on ping, cleared by ANY incoming frame *)
   mutable v2 : bool; (* the server spoke a v2 extension (fennecUser) → delta resync is safe *)
   (* PWA persistence (tier 2+3): the storage namespace, None = off. Sub snapshots persist (debounced
@@ -158,7 +160,30 @@ let schedule_persist t =
       1_000
   end
 
-let mark_ready t id = match Hashtbl.find_opt t.by_id id with Some st -> Fur.set st.ready_sig true | None -> ()
+let set_refusal t st refusal =
+  if st.refusal <> refusal then begin
+    st.refusal <- refusal;
+    Fur.set t.refused_sig
+      (List.sort compare
+         (Hashtbl.fold (fun _ st all -> match st.refusal with Some why -> (st.name, why) :: all | None -> all) t.by_id []))
+  end
+
+let mark_ready t id =
+  match Hashtbl.find_opt t.by_id id with
+  | None -> ()
+  | Some st -> set_refusal t st None; Fur.set st.ready_sig true
+
+(* A subscription that the server refuses, or that failed there, has no documents. It is not ready with none: that would say to
+   whoever reads the page that there is nothing. *)
+let mark_refused t id (e : Msg.error) =
+  match Hashtbl.find_opt t.by_id id with
+  | None -> ()
+  | Some st ->
+    let reason = Option.value e.reason ~default:"" in
+    MS.sub_stopped (Live.store t.live) id;
+    Fur.set st.ready_sig false;
+    set_refusal t st (Some (e.code, reason));
+    Firebug.console##error (Js.string (Printf.sprintf "fennec: the subscription to %S is refused (%s): %s" st.name e.code reason))
 
 (* Re-send a [Sub] for every active subscription over [send], with the v2 delta-resync payload (WHAT
    WE HOLD) when the server is v2 — the server then skips matching docs and, at [ready], emits explicit
@@ -243,12 +268,8 @@ let handle t raw =
                 Hashtbl.replace t.dirty_subs id ())
               subs;
             persist_subs t (* a clean truth point: snapshot the readied subs immediately *)
-        | Msg.Nosub { id; error } ->
-            (* a FAILED sub (error=Some) — GC the docs it contributed so they don't linger; an
-               error=None nosub is the server's Unsub ack (already cleaned on stop). Either way, stop
-               "loading" rather than hang. *)
-            (match error with Some _ -> MS.sub_stopped box id | None -> ());
-            mark_ready t id
+        | Msg.Nosub { id; error = Some why } -> mark_refused t id why
+        | Msg.Nosub { id; error = None } -> mark_ready t id (* the end of a subscription, mostly one that we stopped *)
         | Msg.Ping { id } -> t.send_if_open (Msg.encode (Msg.Pong { id }))
         | Msg.Result { id; error; result } ->
             (* acknowledged: never re-sent, and resolve the awaiting caller (call_result/call_m) *)
@@ -413,7 +434,7 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
     { live = Live.create (); subs = Hashtbl.create 16; by_id = Hashtbl.create 16;
       subc = 0; methodc = 0; session_id = None; methods_pending = Hashtbl.create 16; unacked = [];
       send_if_open = (fun _ -> ()); sims = Hashtbl.create 8; status_sig = Fur.signal `Connecting;
-      pending_sig = Fur.signal 0; awaiting_pong = false; v2 = false; persist; outbox = [];
+      pending_sig = Fur.signal 0; refused_sig = Fur.signal []; awaiting_pong = false; v2 = false; persist; outbox = [];
       persist_scheduled = false; dirty_subs = Hashtbl.create 8; closed = false; ws = None }
   in
   _default := Some t; (* the ambient page connection *)
@@ -551,7 +572,7 @@ let subscribe t ~name ?(params = []) () : subscription =
         st
     | None ->
         t.subc <- t.subc + 1;
-        let st = { id = "s" ^ string_of_int t.subc; name; params; refcount = 1; ready_sig = Fur.signal false } in
+        let st = { id = "s" ^ string_of_int t.subc; name; params; refcount = 1; ready_sig = Fur.signal false; refusal = None } in
         Hashtbl.replace t.subs key st;
         Hashtbl.replace t.by_id st.id st;
         (* flicker-free hydration: if the SSR embedded this sub's docs (Fur's seed table), install
@@ -589,6 +610,7 @@ let subscribe t ~name ?(params = []) () : subscription =
       stopped := true;
       st.refcount <- st.refcount - 1;
       if st.refcount <= 0 then begin
+        set_refusal t st None;
         Hashtbl.remove t.subs key;
         Hashtbl.remove t.by_id st.id;
         (match t.persist with Some ns -> Kv.del ~ns ("sub:" ^ key) | None -> ());
@@ -661,6 +683,7 @@ let aggregate t = Live.aggregate t.live
 (* offline affordances: the connection state and the buffered-write count, as Fur signals *)
 let status t = t.status_sig
 let pending_writes t = t.pending_sig
+let refused t = t.refused_sig
 
 (* wipe this client's persisted namespace (snapshots + outbox) — the identity-change hook: call it
    on logout/user-switch so one user's cache never leaks to the next *)

@@ -41,6 +41,15 @@ val status : unit -> [ `Connected | `Connecting | `Waiting ] Fur.signal
 
 val pending_writes : unit -> int Fur.signal
 
+(** The subscriptions of this page that the server refused, each with a code and the reason, as in the
+    [Error] of a {!call}: ["403"] for [Fennec.forbidden "Members only"], ["404"] for a name that nobody
+    publishes, ["500"] for a publication that failed. Such a subscription never becomes ready.
+
+    {[ match List.assoc_opt "dens" !(Pulse.refused ()) with
+       | Some (_, reason) -> <p>{reason}</p>
+       | None -> if !ready then <Dens /> else <p>"Loading…"</p> ]} *)
+val refused : unit -> (string * (string * string)) list Fur.signal
+
 (** The per-model client view (Meteor's collection object): bind once, then call verbs with no
     handle. [module Tasks = Pulse.Collection (Task)] then [Tasks.find ~where:[%q …] ()] /
     [Tasks.project [%fields …] ()]. Reads only (writes go through methods), and live: [find] returns a

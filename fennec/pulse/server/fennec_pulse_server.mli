@@ -25,9 +25,13 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) : sig
       answers with that code and reason. One that fails with another exception tells the client no more
       than ["500"]; [log] gets the rest as an event like ["500 CALL dens.rename Not_found"], with
       ["SUB"] for a publication (default: a line on stderr; the framework paw uses the request log of
-      its endpoint). *)
+      its endpoint). A name that nobody registered is there as a ["404"]. *)
   val serve :
     ?user_id:string -> ?remote_ip:string -> ?log:(Paw.Access.t -> unit) -> ?session_id:string -> Paw.Ws_channel.t -> unit
+
+  (** [logged ?log ~kind name f] is [f ()], and a failure of it is told to [log] as {!serve} tells it,
+      before it goes on to the caller. A refusal is no failure. *)
+  val logged : ?log:(Paw.Access.t -> unit) -> kind:string -> string -> (unit -> 'a) -> 'a
 
   (** [serve_sockjs ?user_id ?remote_ip ?session_id ch] is {!serve} for a SockJS channel: it sends
       the open frame, then unwraps/wraps DDP messages in SockJS array frames (for the unmodified

@@ -113,13 +113,13 @@ let () =
   check "a row entering the window pushes the last one out" (shown () = [ "z"; "zz" ]);
   check "publish ?name: one collection, several publications"
     (List.mem "widgets.newest" (Pulse.R.publications ()));
-  (* params the publication's codec refuses (a hand-made client) see nothing, rather than everything *)
-  let stray = ref 0 in
-  let _h2 =
-    Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.String "lots" ] ~on:(function
-      | Fennec_pulse.Reactive.Added _ -> incr stray | _ -> ())
+  let refused name params =
+    match Pulse.R.run_publication name ~user_id:None ~params ~on:ignore with
+    | exception Fur.Invalid { reason; _ } -> Some reason
+    | _ -> None
   in
-  check "a subscription whose params don't fit the codec gets an empty window" (!stray = 0);
+  check "params that don't fit the codec are refused, and not taken for none or for all"
+    (refused "widgets.newest" [ Bson.String "lots" ] = Some "These are not the params of widgets.newest. Reload the page.");
   let sent n =
     let count = ref 0 in
     (Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.Int n ] ~on:(fun _ -> incr count)).stop ();
@@ -160,6 +160,20 @@ let () =
   check "a part of a list alone does not bring the other fields along"
     (List.for_all (fun (_, fields) -> fields = [ "visits" ]) live && List.for_all (fun d -> names_in d = [ "_id"; "visits" ]) page
      && List.length live = 3 && List.length page = 3);
+
+  (* a page is shown without a publication that fails, and its request says so in the log *)
+  let page ~where =
+    let logged = ref [] in
+    let request = Paw.Http.make_request ~meth:Paw.Http.GET ~path:"/" ~headers:[] () in
+    let conn = Paw.Conn.request_access_log (Paw.Conn.make request) (fun a -> logged := (a.Paw.Access.status, a.meth, a.path) :: !logged) in
+    let name = Printf.sprintf "dens.%d" (List.length (Pulse.R.publications ())) in
+    Pulse.publish dens ~name ~where;
+    let ready = Fur.Data.with_context (fun () -> Paw.Conn.with_current conn (fun () -> Fur.peek (Ddp_client.subscribe (Ddp_client.default ()) ~name ()).ready)) in
+    (ready, List.map (fun (status, meth, path) -> (status, meth, path = name)) !logged)
+  in
+  check "a publication that fails in the first page is in the log" (page ~where:(fun ~user_id:_ -> raise Not_found) = (false, [ (500, "SUB", true) ]));
+  check "one that refuses is not" (page ~where:(fun ~user_id:_ -> raise (Fur.Forbidden "Members only")) = (false, []));
+  check "and one that works neither" (page ~where:(fun ~user_id:_ -> []) = (true, []));
 
   (* the database adds up, the rows have a type *)
   let sums stages = Pulse.aggregate dens Sum.codec ~where:Den.([%q score < 9.]) stages in
