@@ -49,10 +49,8 @@ let%test "POST" =
 let%test "value with internal colon + spaces trimmed" =
   match parse_str "GET / HTTP/1.1\r\nX:   a: b   \r\n\r\n" with `Ok (_, _, _, _, [ (k, v) ]) -> k = "X" && v = "a: b" | _ -> false
 let%test "tab OWS trimmed" = (match parse_str "GET / HTTP/1.1\r\nX:\tv\t\r\n\r\n" with `Ok (_, _, _, _, [ (_, v) ]) -> v = "v" | _ -> false)
-let%test "bare LF line endings tolerated" =
-  match parse_str "GET / HTTP/1.1\nHost: x\n\n" with `Ok (_, m, _, _, hs) -> m = "GET" && hs = [ ("Host", "x") ] | _ -> false
-let%test "colon-less header line skipped (lenient, as before)" =
-  match parse_str "GET / HTTP/1.1\r\ngarbage line\r\nHost: x\r\n\r\n" with `Ok (_, _, _, _, hs) -> hs = [ ("Host", "x") ] | _ -> false
+let%test "an empty value, and one that is no ASCII" =
+  match parse_str "GET / HTTP/1.0\r\nX:\r\nY: gr\xc3\xbcn\r\n\r\n" with `Ok (_, _, _, "HTTP/1.0", hs) -> hs = [ ("X", ""); ("Y", "gr\xc3\xbcn") ] | _ -> false
 let%test "extra body bytes after the head are NOT consumed" =
   match parse_str "GET / HTTP/1.1\r\n\r\nBODYBODY" with `Ok (n, _, _, _, _) -> n = String.length "GET / HTTP/1.1\r\n\r\n" | _ -> false
 
@@ -77,6 +75,43 @@ let%test "every prefix is incomplete until the head completes (no crash, no fals
 let%test "malformed: empty method (leading space)" = parse_str " / HTTP/1.1\r\n\r\n" = `Err malformed
 let%test "malformed: no version (CR right after target space)" = parse_str "GET /\r\n\r\n" = `Err malformed
 let%test "malformed: CR not followed by LF in request line" = parse_str "GET / HTTP/1.1\rX\r\n\r\n" = `Err malformed
+
+(* Each of these has been read in two ways by a proxy and a server behind it. Then one of them sees a request where the other one sees a
+   body or a header, and a request for /admin gets past the proxy that keeps /admin. *)
+let%test_unit "malformed: whatever is not as it is written down" =
+  let refused what head = Hunt_unit.check what (parse_str (head ^ "\r\n\r\n") = `Err malformed) in
+  let header what line = refused what ("POST / HTTP/1.1\r\nHost: a\r\n" ^ line ^ "\r\nAccept: */*") in
+  header "a blank before the colon" "Content-Length : 5";
+  header "a tab before the colon" "Transfer-Encoding\t: chunked";
+  header "a line that goes on with the one before" "X: a\r\n Content-Length: 5";
+  header "a blank before a name" " Content-Length: 5";
+  header "a blank in a name" "Content Length: 5";
+  header "a NUL in a name" "Content-Length\000: 5";
+  header "a letter that no name has" "Content-Length\xc2\xa0: 5";
+  header "no name" ": 5";
+  header "no colon" "Content-Length 5";
+  header "a line that ends with LF alone" "X: a\nContent-Length: 5";
+  header "with CR alone" "X: a\rContent-Length: 5";
+  header "with CR twice" "X: a\r\r\nContent-Length: 5";
+  header "a NUL in a value" "X: a\000b";
+  header "another control character" "Transfer-Encoding: \011\012chunked";
+  refused "a head that ends with LF alone" "GET / HTTP/1.1\nHost: a\n\n";
+  refused "a blank in the address" "GET /a b HTTP/1.1\r\nHost: a";
+  refused "a NUL in the address" "GET /a\000 HTTP/1.1\r\nHost: a";
+  refused "a tab instead of a blank" "GET\t/ HTTP/1.1\r\nHost: a";
+  refused "a method that is none" "GE(T / HTTP/1.1\r\nHost: a";
+  List.iter (fun version -> refused version ("GET / " ^ version ^ "\r\nHost: a")) [ "HTTP/2.0"; "HTTP/1.2"; "HTTP/1.x"; "HTTP/1.10"; "HTTP/1.1 "; "http/1.1"; "HTTP/11"; "HTTP/1."; "" ]
+
+let%test "a control character is found wherever it stands, and nothing else is taken for one" =
+  let taken value = match parse_str ("GET / HTTP/1.1\r\nX: " ^ value ^ "\r\n\r\n") with `Ok _ -> true | `Err _ -> false in
+  List.for_all
+    (fun place ->
+      List.for_all
+        (fun code ->
+          let c = Char.chr code in
+          taken (String.init 21 (fun i -> if i = place then c else 'a')) = (c = '\t' || (c >= ' ' && c <> '\127')))
+        (List.init 256 Fun.id))
+    (List.init 21 Fun.id)
 
 (* ──── http_parse: too many headers ──── *)
 

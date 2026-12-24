@@ -51,27 +51,34 @@ let rec wait_for ~timeout r n =
   end
 
 (* A Transfer-Encoding: chunked body: each chunk is "<hex-size>[;ext]\r\n<bytes>\r\n", and one of size 0 ends it, then optional
-   trailers up to a blank line. *)
+   trailers up to a blank line. What stands behind a size is passed over, but a line ends with CR LF and has no control characters:
+   whoever sees its end elsewhere takes other bytes for the next request. *)
 let read_chunked ~timeout r =
   let body = Buffer.create 4096 in
   let bad what = raise (Refused (Bad_request what)) in
   let is_hex = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false in
+  let line () =
+    let text = Eio.Buf_read.take_while (fun c -> c = '\t' || (c >= ' ' && c <> '\127')) r in
+    match Eio.Buf_read.string "\r\n" r with () -> text | exception Failure _ -> bad "a chunk that does not end where it should"
+  in
   let size line =
-    let hex = String.trim (match String.index_opt line ';' with Some i -> String.sub line 0 i | None -> line) in
-    match if String.for_all is_hex hex then int_of_string_opt ("0x" ^ hex) else None with
+    let rec digits i = if i < String.length line && is_hex line.[i] then digits (i + 1) else i in
+    let hex = String.sub line 0 (digits 0) in
+    let more = String.sub line (String.length hex) (String.length line - String.length hex) in
+    match if more = "" || String.starts_with ~prefix:";" (String.trim more) then int_of_string_opt ("0x" ^ hex) else None with
     | Some n when n < 0 || n > max_body_size - Buffer.length body -> raise (Refused (Too_large "chunked body too large"))
     | Some n -> n
     | None -> bad "bad chunk size"
   in
-  let rec trailers () = if Eio.Buf_read.line r <> "" then trailers () in
+  let rec trailers () = if line () <> "" then trailers () in
   (* until [goal] bytes are there, or all; [left] of a chunk are still to come *)
   let rec read ~goal left =
     if Buffer.length body >= goal then Some left
-    else if left = 0 then match size (Eio.Buf_read.line r) with 0 -> trailers (); None | n -> read ~goal n
+    else if left = 0 then match size (line ()) with 0 -> trailers (); None | n -> read ~goal n
     else begin
       let n = min left (goal - Buffer.length body) in
       Buffer.add_string body (Eio.Buf_read.take n r);
-      if n = left && Eio.Buf_read.line r <> "" then bad "chunk longer than its size";
+      if n = left && line () <> "" then bad "chunk longer than its size";
       read ~goal (left - n)
     end
   in
@@ -84,16 +91,25 @@ let read_chunked ~timeout r =
 
 (* How the end of the body is told. A proxy before this server that sees it at another place takes the rest of the body for the next
    request, or the other way round (request smuggling). So what could be read in two ways is refused. *)
-let framing headers =
+let framing ~version headers =
   let bad what = raise (Refused (Bad_request what)) in
-  match (header headers "transfer-encoding", Headers.get_all headers "content-length") with
-  | None, [] -> `Length 0
-  | None, [ v ] when v <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) v -> (
+  match (Headers.get_all headers "transfer-encoding", Headers.get_all headers "content-length") with
+  | [], [] -> `Length 0
+  | [], [ v ] when v <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) v -> (
     match int_of_string_opt v with Some n when n <= max_body_size -> `Length n | _ -> raise (Refused (Too_large "request body too large")))
-  | None, [ _ ] -> bad "invalid content-length"
-  | None, _ -> bad "more than one content-length"
-  | Some v, [] -> if Headers.ci_equal v "chunked" then `Chunks else bad "unknown transfer-encoding"
-  | Some _, _ -> bad "content-length with transfer-encoding"
+  | [], [ _ ] -> bad "invalid content-length"
+  | [], _ -> bad "more than one content-length"
+  | [ v ], [] when Headers.ci_equal v "chunked" && version <> "HTTP/1.0" -> `Chunks
+  | _, [] -> bad "unknown transfer-encoding"
+  | _, _ -> bad "content-length with transfer-encoding"
+
+(* It says which app a request is for, so there is one (RFC 9112 §3.2). Before HTTP/1.1 nobody had to say it. *)
+let check_host ~version headers =
+  match Headers.get_all headers "host" with
+  | [ _ ] -> ()
+  | [] when version = "HTTP/1.0" -> ()
+  | [] -> raise (Refused (Bad_request "no host"))
+  | _ -> raise (Refused (Bad_request "more than one host"))
 
 (* The app would see an empty form, and whoever has sent it would look for the mistake there. *)
 let check_form headers =
@@ -150,7 +166,8 @@ let read_request ~(continue : unit -> unit) ~(timeout : Eio.Time.Timeout.t) (r :
     let hs = build (out.(6) - 1) [] in
     Eio.Buf_read.consume r n;
     match
-      let framing = framing hs in
+      check_host ~version hs;
+      let framing = framing ~version hs in
       if framing <> `Length 0 then check_form hs;
       (match header hs "expect" with Some v when contains (String.lowercase_ascii v) "100-continue" -> continue () | _ -> ());
       match framing with
@@ -262,9 +279,17 @@ let%test_unit "what a proxy could read in another way is refused" =
   let chunked = "Transfer-Encoding: chunked" in
   Hunt_unit.check "a length and chunks are fine" (body_of_ (body "Content-Length: 05" "Hello") = Some "Hello" && body_of_ (body chunked "5\r\nHello\r\n0\r\n\r\n") = Some "Hello");
   refused "two lengths" "Content-Length: 5\r\nContent-Length: 0" "Hello";
+  refused "the same one twice" "Content-Length: 5\r\nContent-Length: 5" "Hello";
+  refused "two encodings" (chunked ^ "\r\nTransfer-Encoding: identity") "5\r\nHello\r\n0\r\n\r\n";
+  refused "a blank before the colon" "Content-Length : 5" "Hello";
+  Hunt_unit.check "chunks before HTTP/1.1" (is_bad_ (parse_ ("POST /x HTTP/1.0\r\n" ^ chunked ^ "\r\n\r\n0\r\n\r\n")));
   List.iter (fun v -> refused ("a length of " ^ v) ("Content-Length: " ^ v) "Hello") [ "+5"; "0x5"; "1_0"; "5, 5"; "-1" ];
   List.iter (fun v -> refused ("an encoding " ^ v) ("Transfer-Encoding: " ^ v) "5\r\nHello\r\n0\r\n\r\n") [ "xchunked"; "gzip, chunked"; "identity" ];
-  List.iter (fun v -> refused ("a chunk of " ^ v) chunked (v ^ "\r\nHello\r\n0\r\n\r\n")) [ "0_5"; "0x5"; "-5"; ""; "3" ];
+  List.iter (fun v -> refused ("a chunk of " ^ v) chunked (v ^ "\r\nHello\r\n0\r\n\r\n")) [ "0_5"; "0x5"; "-5"; "+5"; " 5"; "5 "; ""; "3"; "10000000000000005"; "5;a\nb"; "5;a\rb"; "5;\000" ];
+  List.iter (fun (what, chunks) -> refused what chunked chunks)
+    [ ("a size that ends with LF alone", "5\nHello\r\n0\r\n\r\n"); ("a chunk that does", "5\r\nHello\n0\r\n\r\n"); ("one that ends with something else", "5\r\nHelloXX0\r\n\r\n");
+      ("an end that does", "5\r\nHello\r\n0\n\n"); ("a line behind it that does", "5\r\nHello\r\n0\r\nSum: 1\nX: 2\r\n\r\n") ];
+  Hunt_unit.check "what is said beside a size, and behind the last" (body_of_ (body chunked "5 ; a=\"b c\"\r\nHello\r\n0;z\r\nSum: 1\r\n\r\n") = Some "Hello");
   refused "one that is cut short" chunked "5\r\nHel";
   Hunt_unit.check "too much" (match (body "Content-Length: 99999999999999999999" "", body chunked "7fffffffffffffff\r\n") with Too_large _, Too_large _ -> true | _ -> false)
 
@@ -274,6 +299,13 @@ let%test_unit "a form in parts says what stands between them" =
   Hunt_unit.check "more" (is_bad_ (form ("; boundary=" ^ String.make 71 'a')));
   Hunt_unit.check "none" (is_bad_ (form ""));
   Hunt_unit.check "none, and nothing was sent" (body_of_ (form ~body:"" "") = Some "")
+
+let%test_unit "a request says which host it is for, and once" =
+  let ask version hosts = parse_ ("GET / " ^ version ^ "\r\n" ^ String.concat "" (List.map (Printf.sprintf "Host: %s\r\n") hosts) ^ "\r\n") in
+  Hunt_unit.check "one" (body_of_ (ask "HTTP/1.1" [ "a" ]) = Some "");
+  Hunt_unit.check "none" (is_bad_ (ask "HTTP/1.1" []));
+  Hunt_unit.check "two" (is_bad_ (ask "HTTP/1.1" [ "a"; "b" ]) && is_bad_ (ask "HTTP/1.0" [ "a"; "a" ]));
+  Hunt_unit.check "none before HTTP/1.1" (body_of_ (ask "HTTP/1.0" []) = Some "")
 
 (* what is read of a client that sends each part so many seconds after the one before, and then nothing more; and when, with a timeout
    of thirty seconds *)
