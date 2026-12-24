@@ -1256,7 +1256,7 @@ let test_cmd =
     Arg.(value & pos_all string [] & info [] ~docv:"SUITE"
            ~doc:"Which cut: unit (default), http, browser, system, docs, all — $(b,docs PATH...) checks doc-coverage; $(b,new <cut> <name>) scaffolds a suite.")
   in
-  let grep_arg = Arg.(value & opt (some string) None & info [ "grep"; "g" ] ~docv:"RE" ~doc:"Run only tests whose name (the $(b,let%http)/$(b,let%browser)/$(b,let%system) label) contains $(docv). A filter that matches nothing fails — never a silent pass.") in
+  let grep_arg = Arg.(value & opt (some string) None & info [ "grep"; "g" ] ~docv:"TEXT" ~doc:"Run only tests whose name (the $(b,let%http)/$(b,let%browser)/$(b,let%system) label) contains $(docv). A filter that matches nothing fails — never a silent pass.") in
   let max_failures_arg = Arg.(value & opt (some int) None & info [ "max-failures"; "x" ] ~docv:"N" ~doc:"Stop after $(docv) suites fail.") in
   let no_fail_fast_arg = Arg.(value & flag & info [ "no-fail-fast" ] ~doc:"Run every suite even after a failure (default stops at the first).") in
   let jobs_arg = Arg.(value & opt (some int) None & info [ "jobs"; "j" ] ~docv:"N" ~doc:"Parallel suites (default: CPUs; $(b,-j1) forces serial).") in
@@ -1288,8 +1288,14 @@ let test_cmd =
     match positionals with
     | "new" :: rest -> R.scaffold rest               (* fennec test new <cut> <name> — scaffold a suite *)
     | "docs" :: paths -> discover_gate (R.run (opts ~paths R.Docs))  (* trailing positionals are paths to check *)
+    | ([] | [ "unit" ]) when grep <> None ->
+      prerr_endline "fennec test: --grep is for http, browser and system: of the unit tests those run that a change concerns, and all of these";
+      1
     | [] -> R.run (opts R.Unit)
-    | suite :: _ ->
+    | suite :: word :: _ ->
+      Printf.eprintf "fennec test: %s takes no %S. Only the tests with it in their name: fennec test %s --grep %s\n" suite word suite (Filename.quote word);
+      1
+    | [ suite ] ->
       (match R.suite_of_string suite with
        | Error msg -> Printf.eprintf "fennec test: %s\n" msg; 1
        | Ok suite -> R.run (opts suite))
