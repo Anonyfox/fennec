@@ -210,9 +210,6 @@ let retry_after ~now (answer : Https_client.response) =
 
 (* ──── one order ──── *)
 
-(* so long for one answer, in seconds *)
-let patience = 30.
-
 (* the authority asks to be asked again: every two seconds, for a minute *)
 let rec until ?(tries = 30) ~clock ~what answer =
   match answer () with
@@ -226,10 +223,9 @@ let obtain ~net ~clock ?authenticator ?dns ~directory ~account_key ?email ~show 
   let now () = Eio.Time.now clock in
   let refused answer = stop ?again_in:(retry_after ~now:(now ()) answer) "the authority says: %s" (snd (problem answer)) in
   let ask ?headers ?body meth url =
-    match Eio.Time.with_timeout_exn clock patience (fun () -> Https_client.request ~net ?authenticator ~meth ?headers ?body url) with
-    | answer -> Option.iter (( := ) nonce) (Https_client.header_get answer.headers "replay-nonce"); answer
-    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-    | exception e -> stop "%s: %s" url (in_words e)
+    let answer = Https_client.request ~net ?authenticator ~meth ?headers ?body url in
+    Option.iter (( := ) nonce) (Https_client.header_get answer.headers "replay-nonce");
+    answer
   in
   (* each request is signed with the key of the account, and has the nonce of the answer before. One that is not good any more is no
      fault of anybody: with the new one it is tried again. *)

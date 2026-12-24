@@ -26,6 +26,7 @@
   x509
   ca-certs
   domain-name
+  ipaddr
   zarith
   ptime
   mirage-crypto-rng.unix

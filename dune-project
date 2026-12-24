@@ -199,6 +199,7 @@
   ptime
   mirage-crypto-rng
   domain-name
+  ipaddr
   bigstringaf
   zlib
   yojson

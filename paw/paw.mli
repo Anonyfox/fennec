@@ -516,8 +516,11 @@ module Cert_store = Cert_store
     wildcards and for the domains of customers too. *)
 module Acme = Acme
 
-(** A minimal outbound HTTPS client (used by {!Acme}). *)
+(** Calls to other servers over HTTP: an API, a webhook, the provider of a sign-in. *)
 module Https_client = Https_client
+
+(** A connection to another server, for a protocol of your own. *)
+module Dial = Dial
 
 (** One order of a certificate, which {!Acme} makes when there is a need. *)
 module Acme_client = Acme_client

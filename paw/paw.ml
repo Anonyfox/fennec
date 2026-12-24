@@ -261,6 +261,7 @@ module Sni = Sni
 module Https = Https
 module Cert_store = Cert_store
 module Acme = Acme
+module Dial = Dial
 module Https_client = Https_client
 
 (** One order of a certificate, which {!Acme} makes when there is a need. *)
