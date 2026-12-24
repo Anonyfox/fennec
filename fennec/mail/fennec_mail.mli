@@ -114,6 +114,6 @@ val deliver : t -> (unit, error) result
 
 (** Send an email through the ambient transport (or {!log_transport} if {!boot} has not run). Runs the
     {!on_before_send} hooks first. Inside a workflow or reaction the message is delivered from the outbox
-    once the transaction commits, exactly once — a failing delivery is retried (up to 12 attempts, then
-    logged as given up). *)
+    once the transaction commits, exactly once — one that fails is told in the log and tried again, with
+    growing pauses, for three days. *)
 val send : t -> (unit, error) result

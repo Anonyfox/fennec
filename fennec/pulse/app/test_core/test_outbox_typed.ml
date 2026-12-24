@@ -17,11 +17,10 @@ end
 let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
-  ignore env;
   D.set_switch sw;
   let got = ref [] in
   let click = Pulse.Outbox.define "click" Click.codec (fun ~id c -> got := (id, c) :: !got) in
-  let tick () = Raw.tick (D.collection ~name:Raw.coll_name ()) ~now:1000 in
+  let tick () = Raw.tick ~clock:(Eio.Stdenv.clock env) (D.collection ~name:Raw.coll_name ()) in
   Pulse.Outbox.send click { Click.slug = "dune"; hops = 3; tags = [ "a"; "b" ] };
   tick ();
   (match !got with
@@ -35,6 +34,6 @@ let () =
   Raw.enqueue ~kind:"click" ~payload:(Bson.doc [ ("slug", Bson.int 7) ]);
   tick ();
   check "a payload the codec can't read never reaches the deliverer" (!got = []);
-  check "it stays owed (retried, then dead-lettered at the poison cap)"
+  check "it stays owed"
     (D.count (D.collection ~name:Raw.coll_name ()) (Bson.doc []) = 1);
   print_endline "Pulse.Outbox: all checks passed"

@@ -2,7 +2,7 @@
    [emit] records the intent in the effects outbox; the registered deliverer (the outbox's resident
    worker, off every request path) POSTs it SIGNED. At-least-once delivery × the intent id as the
    consumer's idempotency key (the X-Trails-Delivery header) = the honest exactly-once story; a
-   delivery that keeps failing dead-letters at the outbox's poison cap — stated, not hidden.
+   delivery that fails is tried again, with growing pauses, for three days.
 
    The signature is Paw.Webhook.sign over the RAW body — the exact counterpart of the
    Paw.Webhook.verify a consumer runs, so the two ends can never drift. *)
@@ -21,10 +21,11 @@ module Delivery = struct
   type t = { url : string; secret : string; body : string; at : string } [@@deriving model]
 end
 
-(* the deliverer: sign over the raw body, POST, and let the outbox's retry/poison protocol handle the
-   rest — any non-2xx (and any transport error) is a raise, i.e. "retry me next tick". *)
+(* the deliverer: sign over the raw body, POST, and let the outbox handle the rest — any non-2xx (and
+   any transport error) is a raise, i.e. "try me again later". Several go beside each other: a consumer
+   who is slow holds up none of the others. *)
 let delivery =
-  Fennec.Pulse.Outbox.define "webhook" Delivery.codec (fun ~id { Delivery.url; secret; body; at } ->
+  Fennec.Pulse.Outbox.define ~at_once:8 "webhook" Delivery.codec (fun ~id { Delivery.url; secret; body; at } ->
       let net = Fennec.net () in
       let headers =
         [ ("content-type", "application/json");

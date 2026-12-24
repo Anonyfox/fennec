@@ -411,13 +411,13 @@ module Outbox = struct
 
   let defined : (string, unit) Hashtbl.t = Hashtbl.create 8
 
-  let define kind codec deliver =
+  let define ?at_once kind codec deliver =
     if Hashtbl.mem defined kind then invalid_arg (Printf.sprintf "Pulse.Outbox.define: %S is defined twice" kind);
     Hashtbl.replace defined kind ();
-    Fennec_pulse_workflow.Outbox.register ~kind (fun ~id payload ->
+    Fennec_pulse_workflow.Outbox.register ~kind ?at_once (fun ~id payload ->
         match Sift.decode codec payload with
         | Ok v -> deliver ~id v
-        | Error es -> failwith (Printf.sprintf "outbox %S: the stored payload no longer reads: %s" kind (Sift.errors_to_string es)));
+        | Error es -> failwith ("the stored payload no longer reads: " ^ Sift.errors_to_string es));
     { kind; codec }
 
   let send t v = Fennec_pulse_workflow.Outbox.enqueue ~kind:t.kind ~payload:(Sift.to_bson t.codec v)

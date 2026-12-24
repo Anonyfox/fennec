@@ -64,9 +64,9 @@ let mail_of_bson (d : B.t) : Mail.t =
 
 (* [install ()] registers the outbox's mail deliverer ([Mail.deliver]: the ambient transport plus the dev
    mailbox tee — no re-defer) and the deferred-send gate. A transport [Error] RAISES so the outbox
-   retries; a permanently-bad message dead-letters after the worker's attempt cap. *)
+   retries. A few go beside each other, which a mail server takes, and a large one holds up none of the others. *)
 let install () =
-  Outbox.register ~kind:"mail" (fun ~id:_ payload ->
+  Outbox.register ~kind:"mail" ~at_once:4 (fun ~id:_ payload ->
       match Mail.deliver (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
   Mail.set_deferred_send (fun m ->
       if Tx.current () <> None || Workflow.in_effect () then (
