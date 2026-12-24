@@ -5,7 +5,7 @@
     Surfacing it is half the point of the command: the binary is the easy part. *)
 
 (** The runtime environment the production binary reads, in the order shown to the user: the
-    deploy-specific values first ([MONGO_URL], [FENNEC_PORT], [FENNEC_HOST], [MAIL_URL]), then [FENNEC_ENV] {e last} —
+    deploy-specific values first ([MONGO_URL], [FENNEC_PORT], [FENNEC_HOST], [FENNEC_ACME_DIR], [MAIL_URL]), then [FENNEC_ENV] {e last} —
     the optional override it now is (a native release is already production; set [development] only to
     run it in dev mode locally). *)
 val env_table : (string * string) list

@@ -579,18 +579,23 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
   in
   loop ()
 
-(* One connection from its beginning to its end. [tls] terminates TLS in-process: a client that is not up to it, wants a name that
-   there is no certificate for, or does not come to an end with it is dropped. *)
-let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ?drain ?tls ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~resolve socket addr =
+(* One connection from its beginning to its end. With [https] it begins with TLS: a client that is not up to it, wants a name that there
+   is no certificate for, or does not come to an end with it is dropped. The name is in the first thing it says. *)
+let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ?drain ?https ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~resolve socket addr =
   try
     Eio.Switch.run @@ fun sw ->
     let peer = Peer.watched ~sw ~timeout socket in
     let answer ~scheme flow = answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_error ~on_access ~drain ~scheme ~allowed ~resolve flow addr in
-    match tls with
+    match https with
     | None -> answer ~scheme:"http" (Peer.flow peer)
-    | Some config -> (
-      match Eio.Time.Timeout.run_exn timeout (fun () -> Tls_eio.server_of_flow config (Peer.flow peer)) with
-      | flow -> answer ~scheme:"https" (flow :> Peer.socket)
+    | Some https -> (
+      let begun () =
+        let wanted = Sni.host_of_client_hello (Peer.beginning peer ~whole:Sni.is_whole) in
+        Option.map (fun certificate -> Tls_eio.server_of_flow certificate (Peer.flow peer)) (Https.certificate https wanted)
+      in
+      match Eio.Time.Timeout.run_exn timeout begun with
+      | Some flow -> answer ~scheme:"https" (flow :> Peer.socket)
+      | None -> ()
       | exception (Eio.Cancel.Cancelled _ as e) -> raise e
       | exception _ -> ())
   with Peer.Gone -> ()
@@ -618,7 +623,7 @@ let%test "in-process TLS: real handshake + the handler sees scheme=https [budget
   let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> 0 in
   Eio.Fiber.fork ~sw (fun () ->
       Eio.Net.accept_fork ~sw sock ~on_error:(fun _ -> ()) (fun flow addr ->
-          handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~tls:cfg ~resolve flow addr));
+          handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~https:(Https.from (fun _ -> Some cfg)) ~resolve flow addr));
   (* an inline TLS client to the EXACT bound loopback address — deterministic (no DNS / IPv4-vs-IPv6
      ambiguity). The accept-all authenticator stands in for "trust the dev cert". *)
   let authenticator : X509.Authenticator.t = fun ?ip:_ ~host:_ _ -> Ok None in
@@ -633,12 +638,13 @@ let%test "in-process TLS: real handshake + the handler sees scheme=https [budget
 let%test_unit "one that begins no TLS, or something else, is let go [budget 300ms: makes a certificate]" =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and tls = self_signed_ () in
+  let https = Https.from (fun _ -> Some tls) in
   let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) 0.01 in
   let says words =
     Eio.Switch.run @@ fun sw ->
     let ours, theirs = Eio_unix.Net.socketpair_stream ~sw () in
     Eio.Flow.copy_string words theirs;
-    let serve () = handle_conn ~now:(fun () -> 0.) ~clock ~timeout ~request_timeout:0. ~fs:(Eio.Stdenv.fs env) ~on_error:default_on_error ~tls ~resolve:(fun ~host:_ -> []) ours (`Unix "") in
+    let serve () = handle_conn ~now:(fun () -> 0.) ~clock ~timeout ~request_timeout:0. ~fs:(Eio.Stdenv.fs env) ~on_error:default_on_error ~https ~resolve:(fun ~host:_ -> []) ours (`Unix "") in
     Eio.Time.with_timeout_exn clock 5. serve
   in
   says "";
@@ -811,9 +817,9 @@ let%test "an accepted connection has TCP_NODELAY set" =
   (not before) && nodelay flow
 
 (* What it tells when it listens. *)
-type listening = { addresses : string list; urls : (string * string) list }
+type listening = { addresses : string list; plain : string list; urls : (string * string) list }
 
-let in_words { addresses; urls } =
+let in_words { addresses; plain; urls } =
   let rec listed = function [] -> "" | [ one ] -> one | [ one; other ] -> one ^ " and " ^ other | one :: others -> one ^ ", " ^ listed others in
   let own address = List.exists (Dev_proto.starts_with address) [ "127."; "[::1]" ] in
   String.concat ""
@@ -823,12 +829,15 @@ let in_words { addresses; urls } =
       (if urls = [] then "on " else ", on ");
       listed addresses;
       (if List.for_all own addresses then ", for this machine only" else "");
+      (if plain = [] then "" else Printf.sprintf ". Who comes to %s with plain HTTP is sent there" (listed plain));
     ]
 
 let%test "what a server tells: every address, in development where each endpoint is, and whether others can come" =
-  in_words { addresses = [ "0.0.0.0:8080"; "[::]:8080" ]; urls = [] } = "serving on 0.0.0.0:8080 and [::]:8080"
-  && in_words { addresses = [ "127.0.0.1:8080" ]; urls = [] } = "serving on 127.0.0.1:8080, for this machine only"
-  && in_words { addresses = [ "127.0.0.1:4000"; "127.0.0.1:4001"; "127.0.0.1:4002" ]; urls = [ ("web", "http://localhost:4001"); ("admin", "http://localhost:4002") ] }
+  in_words { addresses = [ "0.0.0.0:8080"; "[::]:8080" ]; plain = []; urls = [] } = "serving on 0.0.0.0:8080 and [::]:8080"
+  && in_words { addresses = [ "0.0.0.0:443"; "[::]:443" ]; plain = [ "0.0.0.0:80"; "[::]:80" ]; urls = [] }
+     = "serving on 0.0.0.0:443 and [::]:443. Who comes to 0.0.0.0:80 and [::]:80 with plain HTTP is sent there"
+  && in_words { addresses = [ "127.0.0.1:8080" ]; plain = []; urls = [] } = "serving on 127.0.0.1:8080, for this machine only"
+  && in_words { addresses = [ "127.0.0.1:4000"; "127.0.0.1:4001"; "127.0.0.1:4002" ]; plain = []; urls = [ ("web", "http://localhost:4001"); ("admin", "http://localhost:4002") ] }
      = "serving web at http://localhost:4001 and admin at http://localhost:4002, on 127.0.0.1:4000, 127.0.0.1:4001 and 127.0.0.1:4002, for this machine only"
 
 (* where it listens, and at which ports: in production there is one *)
@@ -847,19 +856,6 @@ let named_urls ~tls (where, plan) entries =
 let dev_urls ?(tls = false) router =
   let entries = Host_router.entries router in
   match place ~dev:true ~tls entries with Ok place -> named_urls ~tls place entries | Error _ -> []
-
-(* peek the SNI host from a connection without consuming it (MSG_PEEK), so an on-demand handler can
-   ensure that host's cert before the TLS handshake reads the same ClientHello. Fail-safe → None. *)
-let peek_sni ~timeout flow =
-  match Eio_unix.Resource.fd_opt flow with
-  | None -> None
-  | Some fd -> (
-    try
-      Eio_unix.Fd.use_exn "fennec-sni-peek" fd (fun ufd ->
-          Eio.Time.Timeout.run_exn timeout (fun () -> Eio_unix.await_readable ufd);
-          let b = Bytes.create 4096 in
-          match Unix.recv ufd b 0 (Bytes.length b) [ Unix.MSG_PEEK ] with n when n > 0 -> Sni.host_of_client_hello (Bytes.sub_string b 0 n) | _ -> None)
-    with _ -> None)
 
 (* The minor heap a server domain allocates into: 1M words (8 MB) instead of the runtime's 256K. In
    OCaml 5 every minor collection stops EVERY domain, so it costs the whole server, and the more cores
@@ -895,7 +891,7 @@ let main serve = Open_files.allow_enough (); Eio_main.run serve
 
 let has_too_many_files = function Eio.Io (Eio.Exn.X (Eio_unix.Unix_error ((Unix.EMFILE | Unix.ENFILE), _, _)), _) -> true | _ -> false
 
-let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : listening) -> ()) ~env (router : Endpoint.t Host_router.t) =
+let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?https ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : listening) -> ()) ~env (router : Endpoint.t Host_router.t) =
   let dev = match dev with Some d -> d | None -> Dev_proto.is_dev () in
   (* every paw keyed by the app secret resolves it now: a missing production secret fails the boot *)
   Secret.check ();
@@ -915,7 +911,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
   let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) timeout in
   let places = Eio.Semaphore.make max_conns in
   let entries = Host_router.entries router in
-  match place ~dev ~tls:(tls <> None) entries with
+  match place ~dev ~tls:(https <> None) entries with
   | Error msg -> Error (`Bad_plan msg)
   | Ok ((where, plan) as place) ->
   let exception Cannot_listen of [ `Bad_plan of string | `Port_in_use of int ] in
@@ -1011,16 +1007,10 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
         if dev then List.iter (fun socket -> try Unix.setsockopt socket Unix.SO_REUSEPORT true with Unix.Unix_error _ -> ()) sockets;
         sockets)
   in
-  let handle ~resolve ~allowed flow addr =
+  let handle ?https ?allowed ~resolve flow addr =
     size_minor_heap ();   (* once per worker domain; then one domain-local read *)
     no_delay flow;
-    (* on-demand TLS: peek the SNI and ensure its certificate BEFORE reading the source, so a
-       first connection to a new tenant domain issues the cert then handshakes with it *)
-    (match on_demand with Some ensure -> (match peek_sni ~timeout flow with Some host -> (try ensure host with _ -> ()) | None -> ()) | None -> ());
-    (* [tls] is a SOURCE read per connection (not a static config) so ACME renewal can swap
-       the live cert with no restart; [None] (no TLS, or ACME hasn't issued yet) serves plain *)
-    let tls = Option.bind tls (fun source -> source ()) in
-    handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ?tls ~allowed ~resolve flow addr
+    handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ?https ?allowed ~resolve flow addr
   in
   let on_error e =
     (* a client going away mid-request (reset / broken pipe / EOF) is normal (a reload abandons
@@ -1034,19 +1024,34 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
       report "fennec: %d files are open, and this process may not have more, so nobody can connect until some are closed. Each connection is one: raise the limit (ulimit -n, LimitNOFILE for systemd), or have fewer of them (max_conns)." (Open_files.limit ())
     else report "fennec: nobody can connect just now: %s" (Printexc.to_string e)
   in
-  let opened =
-    List.concat_map
-      (fun (port, resolve, allowed) ->
-        let door socket = (socket, ((Eio_unix.Net.import_socket_listening ~sw ~close_unix:true socket :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t), handle ~resolve ~allowed)) in
-        List.map door (sockets port))
-      binds
+  let door handle socket = (socket, ((Eio_unix.Net.import_socket_listening ~sw ~close_unix:true socket :> [ `Generic | `Unix ] Eio.Net.listening_socket_ty Eio.Resource.t), handle)) in
+  let opened = List.concat_map (fun (port, resolve, allowed) -> List.map (door (handle ?https ~allowed ~resolve)) (sockets port)) binds in
+  (* beside https the port of plain HTTP. What it is for can be done without, so a server that cannot have it goes on. *)
+  let beside https =
+    let its_port = Port_plan.gateway plan in
+    match Https.plain_port https ~dev ~https:its_port with
+    | Error why -> raise (Cannot_listen (`Bad_plan why))
+    | Ok None -> []
+    | Ok (Some port) -> (
+      let answer = Https.answer_plain https ~plain:port ~https:its_port in
+      let handle flow addr = handle ~resolve:(fun ~host:_ -> [ answer ]) flow addr in
+      match Listener.open_ ~set_by:Dev_proto.env_http_port where ~port with
+      | Ok sockets -> List.map (door handle) sockets
+      | Error why ->
+        let why = match why with `Port_in_use port -> Printf.sprintf "port %d is in use by another program" port | `Bad_plan why -> why in
+        Https.tell (why ^ ". So nobody who comes with plain HTTP is sent here, and no authority can look there whether a name is yours");
+        [])
   in
+  let plain = Option.fold ~none:[] ~some:beside https in
   (* stop accepting when the drain begins; once it is quiet, cancel the rest (idle connections,
      websockets) instead of waiting for clients that will never hang up *)
-  let accept () = Acceptor.run ~domain_mgr ~domains:parallelism ~clock ~places ~stop:(Drain.stopped drain) ~on_error ~on_trouble (List.map snd opened) in
+  let accept () = Acceptor.run ~domain_mgr ~domains:parallelism ~clock ~places ~stop:(Drain.stopped drain) ~on_error ~on_trouble (List.map snd (opened @ plain)) in
   Eio.Fiber.fork ~sw (fun () -> Eio.Fiber.first accept (fun () -> Eio.Promise.await drained));
   (* only here: it does listen (a failed bind has left above) *)
-  on_listen { addresses = List.concat_map (fun (socket, _) -> Listener.told socket) opened; urls = (if dev then named_urls ~tls:(tls <> None) place entries else []) };
+  let told doors = List.concat_map (fun (socket, _) -> Listener.told socket) doors in
+  on_listen { addresses = told opened; plain = told plain; urls = (if dev then named_urls ~tls:(https <> None) place entries else []) };
+  (* an authority can look now *)
+  Option.iter (Https.keep ~sw) https;
   Ok ()
   with Cannot_listen why -> Error (why :> [ `Bad_plan of string | `Port_in_use of int ]))
 

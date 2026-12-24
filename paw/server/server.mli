@@ -52,6 +52,7 @@ type listening = {
   addresses : string list;
       (** each address with its port: ["127.0.0.1:4000"], or for all that there are of IPv4 and of IPv6 ["0.0.0.0:8080"] and
           ["[::]:8080"] *)
+  plain : string list;  (** beside https, where plain HTTP is answered with the way to it *)
   urls : (string * string) list;
       (** (endpoint name, url) for each in development, where each has a port of its own. None in production: all share one there, and
           the host of a request says which it is for. *)
@@ -78,8 +79,7 @@ val run :
   ?max_conns:int ->
   ?parallelism:int ->
   ?dev:bool ->
-  ?tls:(unit -> Tls.Config.server option) ->
-  ?on_demand:(string -> unit) ->
+  ?https:Https.t ->
   ?on_error:(request_error -> Http.response) ->
   ?on_access:(Access.t -> unit) ->
   ?on_listen:(listening -> unit) ->
@@ -115,9 +115,9 @@ val run :
                             Who comes when all are taken waits in the system's queue.
     @param parallelism      worker domains; auto (1 in dev, all cores in prod) or FENNEC_PARALLELISM.
     @param dev              dev mode; default from the build/env ({!Dev_proto.is_dev}).
-    @param tls              a per-connection source of the live TLS config (ACME renewal swaps certs
-                            with no restart); [None]/absent = plain HTTP.
-    @param on_demand        ensure a host's certificate before its TLS handshake (SNI is peeked).
+    @param https            where its certificate comes from, see {!Https}; absent = plain HTTP. In production
+                            port 80 is open beside it ([FENNEC_HTTP_PORT] sets another one), and whoever
+                            comes there is sent on.
     @param on_error         render a {!request_error}; default {!default_on_error}.
     @param on_access        called once per finished request with its {!Access.t} (final status,
                             µs duration, post-gzip bytes). ZERO-COST when absent: with no sink, the

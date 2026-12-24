@@ -1,0 +1,32 @@
+(include_subdirs no)
+
+; Real servers that order certificates, from an authority that is made up here.
+
+(test
+ (name test_certificates)
+ (modules test_certificates authority)
+ (libraries
+  fennec-paw
+  base64
+  digestif
+  domain-name
+  eio
+  eio_main
+  eio.unix
+  hunt.unit
+  mirage-crypto-pk
+  mirage-crypto-rng.unix
+  ptime
+  ptime.clock.os
+  tls
+  tls-eio
+  unix
+  x509
+  zarith))
+
+; The same order at a real one, when somebody has it.
+
+(executable
+ (name with_pebble)
+ (modules with_pebble)
+ (libraries fennec-paw eio eio_main mirage-crypto-rng.unix unix x509))

@@ -138,35 +138,39 @@ module Tls : sig
   val of_pem : cert:string -> key:string -> t
 end
 
-(** Set up HTTPS automatically via ACME (Let's Encrypt): HTTP-01 for the host router's concrete domains, a
-    cert stored via {!Paw.Cert_store} (the default is a file store; an ephemeral or multi-replica
-    deployment passes its own — a k8s Secret / S3 / DB — as [~store]), and zero-downtime renewal.
-    Pass {!Acme.auto} to {!serve} as [~acme]. See {!Paw.Acme}. *)
+(** Set up HTTPS automatically: certificates of Let's Encrypt for the hosts that the endpoints name, ordered when the
+    server begins and anew in good time, while it runs.
+
+    {[
+      let web = Paw.endpoint ~hosts:[ "example.com"; "www.example.com" ] () in
+      Fennec.serve ~acme:(Acme.auto ()) [ web ]
+    ]}
+
+    The names have to lead to this machine, and it has to be reached from the internet at the ports 80 and 443. In
+    development nothing is ordered, and the app has plain HTTP. {!Paw.Acme} says what else there is to know. *)
 module Acme : sig
-  (** ACME configuration. *)
+  (** What an app says about it. *)
   type config = Paw.Acme.config
 
-  (** A DNS provider for DNS-01 / wildcard certs — implement over your provider (Cloudflare /
-      Route 53 / …). [upsert_txt] sets the TXT record [name] to [value]; [remove_txt] deletes it. *)
+  (** What sets and removes a TXT record at the provider of your DNS, which a certificate for a wildcard needs. *)
   type dns_provider = Paw.Acme.dns_provider = { upsert_txt : name:string -> value:string -> unit; remove_txt : name:string -> unit }
 
-  (** [auto ?email ?store ?staging ?domains ?directory ?dns_provider ()] — automatic certificates.
-      Never raises; a missing email leaves HTTPS off. Env overrides code: [FENNEC_ACME_EMAIL],
-      [FENNEC_ACME_STAGING], [FENNEC_ACME_DIR] (store). ACME runs in production only unless
-      [FENNEC_ACME=1] forces it; in dev it no-ops to plain HTTP.
+  (** Certificates for the hosts of the endpoints. The environment has the last word: [FENNEC_ACME_EMAIL],
+      [FENNEC_ACME_STAGING], and [FENNEC_ACME] with 1 or 0 for ordering any at all.
 
-      [store] — where account keys + issued certs live. The whole story, in place:
-      - {b default}: atomic [0600] files (survives restarts); move it with [FENNEC_ACME_DIR]
-        or [~store:(Cert_store.file ~dir)].
-      - {b ephemeral} (tests, throwaway boxes): [~store:(Cert_store.memory ())].
-      - {b multi-replica / external} (k8s Secret, S3, DB): build the four-op
-        {!Paw.Cert_store.t} record yourself — [with_lease] is what dedups issuance across replicas.
-      ([Cert_store] is Paw's, reached by the usual [open Paw].)
+      {b Where they are kept} has to outlive the server, because an authority gives the same certificate only a few times
+      in a week: a folder, [$FENNEC_ACME_DIR] or else [~/.local/state/fennec/acme], which in a container has to be a
+      volume. For several servers that share no folder make a {!Paw.Cert_store.t} of your own, over a database or a
+      Kubernetes secret, say.
 
-      [domains] overrides the router-derived set; [staging] uses Let's Encrypt staging. [dns_provider]
-      enables DNS-01 so wildcard hosts (e.g. ["*.app.com"]) are certified. [on_demand] enables
-      on-demand issuance: an HTTPS connection for an SNI host the callback approves gets its cert
-      issued on first connect and cached — for runtime-added per-tenant / customer domains. *)
+      @param email whom Let's Encrypt may write to; it does not need to know
+      @param store where they are kept
+      @param staging Let's Encrypt's authority for trying out, whose certificates nobody trusts
+      @param domains instead of the hosts of the endpoints
+      @param directory another authority that speaks ACME
+      @param dns_provider proves each name through the DNS, and so also a wildcard such as ["*.example.com"]
+      @param on_demand says whether a host that no endpoint names may have one, too: the domain of a customer, which gets
+      its certificate when somebody comes for it for the first time *)
   val auto :
     ?email:string ->
     ?store:Paw.Cert_store.t ->
@@ -226,9 +230,9 @@ val invalid : ?field:string -> string -> 'a
     [~timeout] (30 seconds) is how long a client may stand still while it sends a request or takes an answer, and
     [~max_conns] (10,000) how many connections there may be at a time. {!Paw.Server.run} has all limits.
 
-    [~tls] terminates HTTPS in-process with a BYO certificate (no reverse proxy) — see {!Tls}.
-    [~acme] instead obtains + auto-renews Let's Encrypt certificates for the concrete domains — see
-    {!Acme}. (Give one or the other; [~acme] takes precedence.)
+    [~tls] serves https with a certificate of your own ({!Tls}), and [~acme] with those that it orders from Let's Encrypt
+    for the hosts of the endpoints ({!Acme}); that one wins when both are there. In production port 443 has the app then,
+    and port 80 sends everybody on to it.
 
     Accounts is native: Fennec prepends the identity paw to every endpoint ({!anonymous} ones excepted) and live/DDP wiring
     exposes [user_id] plus built-in Accounts methods without manual paws or method registration.

@@ -96,17 +96,16 @@ end
     [serve endpoints] builds a {!Host_router} from [endpoints] and runs it over Eio, owning the event
     loop (the [app.listen] of Paw).
 
-    HTTPS is per-domain and mostly transparent: [?tls] terminates TLS in-process from a loaded
-    certificate ({!Tls_termination} — one SAN cert, or several certs SNI-selected per domain via
-    {!Tls_termination.of_file_pairs}); [?acme] obtains and renews Let's Encrypt certificates
-    automatically for the domains the router answers (on-demand for new tenants). With {e either}, in
-    production the app serves HTTPS on :443 and a :80 front 301-redirects HTTP→HTTPS (and answers the
-    ACME HTTP-01 challenge) — so a BYO cert gets the same auto-upgrade as ACME.
+    HTTPS needs one argument: [?tls] is a certificate of your own ({!Tls_termination}, also several, of
+    which each visitor gets the one for the name that is asked for), and [?acme] orders them from Let's
+    Encrypt for the hosts of the endpoints and keeps them up ({!Acme}). With either one a server in
+    production serves https at port 443, and at port 80 sends everybody on to it.
 
     It listens at every address of the machine in production, IPv4 and IPv6, and in development for
     this machine only; [FENNEC_HOST] sets another address. The port comes from [FENNEC_PORT], else in
-    production from [PORT], else it is 80, or 443 with a certificate, and 4000 in development. A line on
-    stderr says where it listens, unless [?on_listen] does something else with that.
+    production from [PORT], else it is 80, or 443 with a certificate, and 4000 in development;
+    [FENNEC_HTTP_PORT] sets the one that sends visitors on. A line on stderr says where it listens,
+    unless [?on_listen] does something else with that.
 
     A clashing route table, a busy port or an address that is none prints a message and exits. For finer
     control — your own Eio env, a prebuilt router — use {!Host_router.build} + {!Server.run}. *)
@@ -504,22 +503,23 @@ module Ws_channel = Ws_channel
 (** In-process TLS termination from a cert chain + key, with SNI selection for multi-tenant hosts. *)
 module Tls_termination = Tls_termination
 
-(** Extract the SNI hostname from a TLS ClientHello (for on-demand certificate selection). *)
+(** The name that a client wants, from the first thing it says with TLS. *)
 module Sni = Sni
 
-(** A pluggable storage seam for the ACME account key + issued certificates (file, memory, or your
-    own backend). *)
+(** Where the certificate of a server comes from, for {!Server.run}. *)
+module Https = Https
+
+(** Where automatic HTTPS keeps its account and its certificates: files, or a place of your own. *)
 module Cert_store = Cert_store
 
-(** Automatic HTTPS via ACME / Let's Encrypt: HTTP-01 per domain, a renewal loop, optional DNS-01
-    for wildcards, and on-demand issuance. *)
+(** Automatic HTTPS: certificates of Let's Encrypt for the hosts of the endpoints, ordered and renewed while the server runs, for
+    wildcards and for the domains of customers too. *)
 module Acme = Acme
 
 (** A minimal outbound HTTPS client (used by {!Acme}). *)
 module Https_client = Https_client
 
-(** The low-level ACME protocol client behind {!Acme}. Exposed for the pebble end-to-end wire test;
-    most consumers want {!Acme}, the managed on-demand certificate source. *)
+(** One order of a certificate, which {!Acme} makes when there is a need. *)
 module Acme_client = Acme_client
 
 (** {1 Dev} *)

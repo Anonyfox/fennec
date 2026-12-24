@@ -20,15 +20,17 @@ let read ~dev = function
 let set name = Option.value (Sys.getenv_opt name) ~default:""
 let of_env ~dev = read ~dev (set Dev_proto.env_host)
 
+let port_of name =
+  match (set name, int_of_string_opt (set name)) with
+  | "", _ -> None
+  | _, Some port when 0 < port && port < 1 lsl 16 -> Some (Ok port)
+  | text, _ -> Some (Error (Printf.sprintf "%s is %S, and a port is a number from 1 to 65535" name text))
+
 let port ~dev ~tls =
-  let from name =
-    match (set name, int_of_string_opt (set name)) with
-    | "", _ -> None
-    | _, Some port when 0 < port && port < 1 lsl 16 -> Some (Ok port)
-    | text, _ -> Some (Error (Printf.sprintf "%s is %S, and a port is a number from 1 to 65535" name text))
-  in
   let usual = Ok (if dev then 4000 else if tls then 443 else 80) in
-  match (from Dev_proto.env_port, if dev then None else from "PORT") with Some port, _ | None, Some port -> port | None, None -> usual
+  match (port_of Dev_proto.env_port, if dev then None else port_of "PORT") with Some port, _ | None, Some port -> port | None, None -> usual
+
+let plain_port () = Option.value (port_of Dev_proto.env_http_port) ~default:(Ok 80)
 
 (* ──── the sockets ──── *)
 
@@ -77,12 +79,12 @@ let at ~beside addresses port =
 
 let listening sockets = try List.iter (fun socket -> Unix.listen socket waiting) sockets; sockets with e -> shut sockets; raise e
 
-let open_ ?(beside = false) t ~port =
+let open_ ?(beside = false) ?(set_by = Dev_proto.env_port) t ~port =
   match listening (match t with Everywhere -> [ everywhere ~beside port ] | At addresses -> at ~beside addresses port) with
   | sockets -> Ok sockets
   | exception Unix.Unix_error (EADDRINUSE, _, _) -> Error (`Port_in_use port)
   | exception Unix.Unix_error (EACCES, _, _) ->
-    Error (`Bad_plan (Printf.sprintf "port %d needs more rights than this user has (on Linux those of root, or cap_net_bind_service). %s=8080 sets another one" port Dev_proto.env_port))
+    Error (`Bad_plan (Printf.sprintf "port %d needs more rights than this user has (on Linux those of root, or cap_net_bind_service). %s=8080 sets another one" port set_by))
   | exception Unix.Unix_error ((EADDRNOTAVAIL | EAFNOSUPPORT), _, _) ->
     Error (`Bad_plan (Printf.sprintf "%s is %S, and that is no address of this machine" Dev_proto.env_host (set Dev_proto.env_host)))
 

@@ -1,77 +1,101 @@
-(* Pluggable storage for the ACME account key + issued certificates. The right backing genuinely
-   depends on the deployment: a writable volume (VM / docker volume / k8s PVC) → {!file}; an
-   ephemeral or multi-replica deployment → an external shared store (the app implements {!t} over a
-   k8s Secret / S3 / Redis / a DB) so a restart doesn't re-issue and replicas share one cert. The
-   framework ships [file] (the default) + [memory] (dev/test) and exposes the seam.
-
-   Keys are opaque namespaced strings; values are PEM or JSON text. [with_lease] is the multi-
-   instance dedup primitive — only the holder runs the thunk, so N replicas don't all order certs at
-   once (Let's Encrypt's duplicate-cert rate limit is low). *)
+(* Where the account with an authority and its certificates are kept. Which place is right depends on where the app runs, so it is a
+   record of functions that an app can make for itself. *)
 
 type t = {
   get : string -> string option;
   put : string -> string -> unit;
   delete : string -> unit;
   with_lease : string -> (unit -> unit) -> bool;
-      (* run the thunk holding a lease on [key]; [false] if another holder has it. Single-process
-         stores always grant it; a shared store implements a real distributed lock. *)
 }
 
-(* ---- memory: dev / test / ephemeral (lost on restart → re-issues; fine for those) ---- *)
-let memory () : t =
-  let tbl : (string, string) Hashtbl.t = Hashtbl.create 16 in
-  let mu = Mutex.create () in
-  let locked f = Mutex.lock mu; Fun.protect ~finally:(fun () -> Mutex.unlock mu) f in
+(* one at a time for each key, within this process *)
+let one_at_a_time () =
+  let held = Hashtbl.create 8 and lock = Mutex.create () in
+  fun key f ->
+    let mine = Mutex.protect lock (fun () -> (not (Hashtbl.mem held key)) && (Hashtbl.add held key (); true)) in
+    mine && Fun.protect ~finally:(fun () -> Mutex.protect lock (fun () -> Hashtbl.remove held key)) f
+
+let memory () =
+  let kept = Hashtbl.create 16 and lock = Mutex.create () and alone = one_at_a_time () in
   {
-    get = (fun k -> locked (fun () -> Hashtbl.find_opt tbl k));
-    put = (fun k v -> locked (fun () -> Hashtbl.replace tbl k v));
-    delete = (fun k -> locked (fun () -> Hashtbl.remove tbl k));
-    with_lease = (fun _ f -> f (); true) (* single process: always granted *);
+    get = (fun key -> Mutex.protect lock (fun () -> Hashtbl.find_opt kept key));
+    put = (fun key text -> Mutex.protect lock (fun () -> Hashtbl.replace kept key text));
+    delete = (fun key -> Mutex.protect lock (fun () -> Hashtbl.remove kept key));
+    with_lease = (fun key f -> alone key (fun () -> f (); true));
   }
 
-(* ---- file: the default for a persistent volume. Atomic temp+rename, 0600, under [dir] ---- *)
-let file ~dir : t =
-  (try if not (Sys.file_exists dir) then Unix.mkdir dir 0o700 with _ -> ());
-  (* a key maps to a filename with separators flattened, so it can never escape [dir] *)
-  let path k = Filename.concat dir (String.map (fun c -> if c = '/' || c = '\\' || c = Filename.dir_sep.[0] then '_' else c) k) in
-  let get k = let p = path k in if Sys.file_exists p then Some (In_channel.with_open_bin p In_channel.input_all) else None in
-  let put k v =
-    let p = path k in
-    let tmp = p ^ ".tmp" in
-    Out_channel.with_open_bin tmp (fun oc -> output_string oc v);
-    (try Unix.chmod tmp 0o600 with _ -> ());
-    Sys.rename tmp p (* atomic within the dir *)
+let rec make_folder path =
+  if not (Sys.file_exists path) then begin
+    make_folder (Filename.dirname path);
+    try Unix.mkdir path 0o700 with Unix.Unix_error (EEXIST, _, _) -> ()
+  end
+
+(* The system's locks on files hold only other processes off. *)
+let alone_here = one_at_a_time ()
+
+let file ~dir =
+  let path key = Filename.concat dir (String.map (function ('a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '.' | '-') as c -> c | _ -> '_') key) in
+  let get key =
+    match In_channel.with_open_bin (path key) In_channel.input_all with
+    | text -> Some text
+    | exception Sys_error _ when not (Sys.file_exists (path key)) -> None
   in
-  let delete k = try Sys.remove (path k) with _ -> () in
-  (* a coarse cross-process lease via an O_EXCL lockfile (good enough on a shared POSIX volume); the
-     thunk runs iff we created the lockfile, and we always remove it afterwards *)
-  let with_lease k f =
-    let lock = path (k ^ ".lock") in
-    match (try Some (Unix.openfile lock [ Unix.O_CREAT; Unix.O_EXCL; Unix.O_WRONLY ] 0o600) with Unix.Unix_error (Unix.EEXIST, _, _) -> None) with
-    | None -> false
-    | Some fd -> Fun.protect ~finally:(fun () -> (try Unix.close fd with _ -> ()); (try Sys.remove lock with _ -> ())) (fun () -> f (); true)
+  (* for nobody else to read from the first moment on, and there as a whole or not at all, also when the power fails *)
+  let put key text =
+    make_folder dir;
+    let made, out = Filename.open_temp_file ~mode:[ Open_binary ] ~perms:0o600 ~temp_dir:dir "new-" ".tmp" in
+    try
+      output_string out text;
+      flush out;
+      Unix.fsync (Unix.descr_of_out_channel out);
+      close_out out;
+      Sys.rename made (path key)
+    with e -> close_out_noerr out; (try Sys.remove made with Sys_error _ -> ()); raise e
+  in
+  let delete key = try Sys.remove (path key) with Sys_error _ when not (Sys.file_exists (path key)) -> () in
+  (* A lock and not the mere existence of the file, which stays: the system takes the lock away when its process ends, in whatever way. *)
+  let with_lease key f =
+    let path = path (key ^ ".lock") in
+    alone_here path @@ fun () ->
+    make_folder dir;
+    let file = Unix.openfile path [ O_RDWR; O_CREAT; O_CLOEXEC ] 0o600 in
+    Fun.protect ~finally:(fun () -> Unix.close file) @@ fun () ->
+    match Unix.lockf file F_TLOCK 0 with
+    | () -> f (); true
+    | exception Unix.Unix_error ((EAGAIN | EACCES), _, _) -> false
+    | exception Unix.Unix_error (code, _, _) -> raise (Sys_error (Printf.sprintf "%s cannot be locked (%s), so nobody could tell whether another process orders, too" path (Unix.error_message code)))
   in
   { get; put; delete; with_lease }
 
-(* ──── cert_store tests ──── *)
+(* ──── tests ──── *)
 
-let%test "memory: put/get/delete round-trip + lease grants" =
-  let s = memory () in
-  s.put "a" "1";
-  let ran = ref false in
-  let granted = s.with_lease "a" (fun () -> ran := true) in
-  s.get "a" = Some "1" && (s.delete "a"; s.get "a" = None) && granted && !ran
+let%fixture in_a_new_folder_ test =
+  let top = Filename.temp_dir "paw-store" "" in
+  let rec remove path =
+    if Sys.is_directory path then (Array.iter (fun name -> remove (Filename.concat path name)) (Sys.readdir path); Sys.rmdir path) else Sys.remove path
+  in
+  Fun.protect ~finally:(fun () -> remove top) (fun () -> test (Filename.concat top "of/a/new/machine"))
 
-let%test "file: persists atomically + a held lease blocks a second acquire" =
-  let dir = Filename.temp_dir "fennec_cs_" "" in
-  Fun.protect
-    ~finally:(fun () -> (try Sys.rmdir dir with _ -> ()))
-    (fun () ->
-      let s = file ~dir in
-      s.put "acct/key" "PEM";
-      let ok = s.get "acct/key" = Some "PEM" in
-      (* while a lease is held, a nested acquire of the same key is refused *)
-      let nested_refused = ref false in
-      let outer = s.with_lease "acct/key" (fun () -> nested_refused := not (s.with_lease "acct/key" (fun () -> ()))) in
-      s.delete "acct/key";
-      ok && outer && !nested_refused && s.get "acct/key" = None)
+let%test_unit "each kind keeps what it is given, and gives a lease to one at a time" =
+  let same what store =
+    Hunt_unit.check (what ^ ": nothing at first") (store.get "a/key" = None);
+    store.put "a/key" "one";
+    store.put "a/key" "two";
+    Hunt_unit.check (what ^ ": the last one") (store.get "a/key" = Some "two" && store.get "another" = None);
+    let inner = ref true and other = ref false in
+    let outer = store.with_lease "a/key" (fun () -> inner := store.with_lease "a/key" ignore; other := store.with_lease "another" ignore) in
+    Hunt_unit.check (what ^ ": one lease of a key") (outer && (not !inner) && !other && store.with_lease "a/key" ignore);
+    store.delete "a/key";
+    store.delete "a/key";
+    Hunt_unit.check (what ^ ": gone") (store.get "a/key" = None)
+  in
+  same "memory" (memory ());
+  in_a_new_folder_ (fun dir -> same "file" (file ~dir))
+
+let%test_unit "the folder is made with those above it when something is to be kept, and all of it is for its owner alone" =
+  in_a_new_folder_ @@ fun dir ->
+  let store = file ~dir and rights path = (Unix.stat path).st_perm in
+  Hunt_unit.check "not before" (store.get "account.pem" = None && not (Sys.file_exists dir));
+  store.put "account.pem" "secret";
+  Hunt_unit.check "nobody else can read it" (rights dir = 0o700 && rights (Filename.dirname dir) = 0o700 && rights (Filename.concat dir "account.pem") = 0o600);
+  Hunt_unit.check "nothing is left of how it was written" (Sys.readdir dir = [| "account.pem" |])

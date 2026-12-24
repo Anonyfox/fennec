@@ -126,9 +126,6 @@ module Json = struct
   let to_list_opt = function List l -> Some l | _ -> None
 end
 
-(* opt-in wire tracing (FENNEC_ACME_DEBUG=1) — invaluable when an ACME server misbehaves *)
-let dbg fmt = if Sys.getenv_opt "FENNEC_ACME_DEBUG" <> None then Printf.eprintf ("[acme] " ^^ fmt ^^ "\n%!") else Printf.ifprintf stderr fmt
-
 (* ---- base64url (no padding) + SHA-256 ---- *)
 let b64url s = Base64.encode_string ~pad:false ~alphabet:Base64.uri_safe_alphabet s
 let sha256 s = Digestif.SHA256.(to_raw_string (digest_string s))
@@ -165,115 +162,141 @@ let jws ~key ~auth ~nonce ~url ~payload =
   let p = b64url header and pl = b64url payload in
   Printf.sprintf {|{"protected":"%s","payload":"%s","signature":"%s"}|} p pl (sign_rs256 key (p ^ "." ^ pl))
 
-(* ---- the CSR (with a Subject Alternative Name for every domain) ---- *)
-let make_csr server_key domains =
-  let san = X509.General_name.(singleton DNS domains) in
-  let exts = X509.Signing_request.Ext.(singleton Extensions (X509.Extension.(singleton Subject_alt_name (false, san)))) in
-  match X509.Signing_request.create (Common_name.subject (List.hd domains)) ~extensions:exts server_key with Ok c -> c | Error (`Msg m) -> failwith ("acme: CSR — " ^ m)
+(* ---- the request that the authority signs ---- *)
+let signing_request key name =
+  let names = X509.General_name.(singleton DNS [ name ]) in
+  let extensions = X509.Signing_request.Ext.(singleton Extensions X509.Extension.(singleton Subject_alt_name (false, names))) in
+  match X509.Signing_request.create (Common_name.subject name) ~extensions key with
+  | Ok request -> b64url (X509.Signing_request.encode_der request)
+  | Error (`Msg why) -> failwith why
 
-(* ---- response helpers ---- *)
-let parse body = try Json.parse body with _ -> failwith "acme: malformed JSON from the server"
+(* ──── what goes wrong ──── *)
+
+type failure = { why : string; checked : bool; again_in : float option }
+
+exception Stopped of failure
+
+let stop ?(checked = false) ?again_in fmt = Printf.ksprintf (fun why -> raise (Stopped { why; checked; again_in })) fmt
+
+let rec in_words = function
+  | Fun.Finally_raised e -> in_words e
+  | Failure why | Sys_error why -> why
+  | Unix.Unix_error (code, _, what) -> (if what = "" then "" else what ^ ": ") ^ Unix.error_message code
+  | Eio.Time.Timeout -> "no answer in time"
+  | Eio.Io (Eio.Net.E (Connection_failure (Refused _)), _) -> "nobody listens there"
+  | e -> String.concat " " (List.map String.trim (String.split_on_char '\n' (Printexc.to_string e)))
+
+let failure = function Stopped failure -> failure | e -> { why = in_words e; checked = false; again_in = None }
+
+(* ──── what it answers ──── *)
+
 let str j k = Option.bind (Json.member k j) Json.to_string_opt
 let list j k = match Option.bind (Json.member k j) Json.to_list_opt with Some l -> l | None -> []
-let must j k = match str j k with Some v -> v | None -> failwith ("acme: response missing " ^ k)
+let must j k = match str j k with Some v -> v | None -> stop "the answer of the authority has no %s" k
 
-let poll ~clock ~what get_status =
-  let rec go n =
-    if n <= 0 then failwith ("acme: " ^ what ^ " did not complete in time")
-    else
-      match get_status () with
-      | `Valid v -> v
-      | `Invalid body -> failwith (Printf.sprintf "acme: %s invalid — %s" what body)
-      | `Pending -> Eio.Time.sleep clock 2.0; go (n - 1)
-  in
-  go 30
+let parse (answer : Https_client.response) =
+  try Json.parse answer.body with Json.Error _ -> stop "the authority answered %d, and what it said is no JSON" answer.status
 
-(* [obtain] runs the full HTTP-01 flow for [domains] (one SAN cert). [provision ~token ~key_auth]
-   must make the token reachable at /.well-known/acme-challenge/<token> (the manager's :80 listener
-   does this); [cleanup ~token] removes it. Returns (cert-chain PEM, server-key PEM). *)
-let obtain ~net ~clock ?authenticator ?solve_dns01 ~directory ~account_key ~email ~domains ~provision ~cleanup () : (string * string, string) result =
+(* RFC 7807: the kind of a problem, and in words what it is *)
+let problem (answer : Https_client.response) =
+  match Json.parse answer.body with
+  | json -> (Option.value (str json "type") ~default:"", Option.value (str json "detail") ~default:(Printf.sprintf "it answered %d" answer.status))
+  | exception Json.Error _ -> ("", Printf.sprintf "it answered %d" answer.status)
+
+(* a number of seconds, or a date *)
+let retry_after ~now (answer : Https_client.response) =
+  Option.bind (Https_client.header_get answer.headers "retry-after") (fun text ->
+      match int_of_string_opt text with Some seconds -> Some (float seconds) | None -> Option.map (fun date -> date -. now) (Http_date.parse text))
+
+(* ──── one order ──── *)
+
+(* so long for one answer, in seconds *)
+let patience = 30.
+
+(* the authority asks to be asked again: every two seconds, for a minute *)
+let rec until ?(tries = 30) ~clock ~what answer =
+  match answer () with
+  | Some answer -> answer
+  | None when tries = 0 -> stop "the authority did not come to an end with %s within a minute" what
+  | None -> Eio.Time.sleep clock 2.; until ~tries:(tries - 1) ~clock ~what answer
+
+let obtain ~net ~clock ?authenticator ?dns ~directory ~account_key ?email ~show name =
   Mirage_crypto_rng_unix.use_default ();
-  let nonce = ref "" and kid = ref None in
-  let req ~meth ?headers ?body url = Https_client.request ~net ?authenticator ~meth ?headers ?body url in
-  let refresh (r : Https_client.response) = match Https_client.header_get r.headers "replay-nonce" with Some n -> nonce := n | None -> () in
-  let post ~url ?(payload = "") auth =
-    let body = jws ~key:account_key ~auth ~nonce:!nonce ~url ~payload in
-    let r = req ~meth:"POST" ~headers:[ ("Content-Type", "application/jose+json") ] ~body url in
-    refresh r;
-    r
+  let nonce = ref "" and account = ref None in
+  let now () = Eio.Time.now clock in
+  let refused answer = stop ?again_in:(retry_after ~now:(now ()) answer) "the authority says: %s" (snd (problem answer)) in
+  let ask ?headers ?body meth url =
+    match Eio.Time.with_timeout_exn clock patience (fun () -> Https_client.request ~net ?authenticator ~meth ?headers ?body url) with
+    | answer -> Option.iter (( := ) nonce) (Https_client.header_get answer.headers "replay-nonce"); answer
+    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+    | exception e -> stop "%s: %s" url (in_words e)
   in
-  let the_kid () = match !kid with Some k -> `Kid k | None -> failwith "acme: no account yet" in
-  let post_get url = post ~url (the_kid ()) (* POST-as-GET: empty payload, kid-authenticated *) in
-  try
-    dbg "GET directory %s" directory;
-    let dir_resp = req ~meth:"GET" directory in
-    dbg "directory status=%d body=%d bytes: %s" dir_resp.status (String.length dir_resp.body) dir_resp.body;
-    let dir = parse dir_resp.body in
-    let new_nonce = must dir "newNonce" and new_account = must dir "newAccount" and new_order = must dir "newOrder" in
-    dbg "directory ok; HEAD nonce";
-    refresh (req ~meth:"HEAD" new_nonce);
-    dbg "nonce=%s" !nonce;
-    (* account *)
-    let acct = post ~url:new_account ~payload:(Printf.sprintf {|{"termsOfServiceAgreed":true,"contact":["mailto:%s"]}|} email) `Jwk in
-    dbg "newAccount status=%d" acct.status;
-    if acct.status >= 400 then failwith ("acme: newAccount — " ^ acct.body);
-    kid := (match Https_client.header_get acct.headers "location" with Some u -> Some u | None -> failwith "acme: no account URL");
-    (* order *)
-    let ids = String.concat "," (List.map (fun d -> Printf.sprintf {|{"type":"dns","value":"%s"}|} d) domains) in
-    let oresp = post ~url:new_order ~payload:(Printf.sprintf {|{"identifiers":[%s]}|} ids) (the_kid ()) in
-    if oresp.status >= 400 then failwith ("acme: newOrder — " ^ oresp.body);
-    let order_url = match Https_client.header_get oresp.headers "location" with Some u -> u | None -> failwith "acme: no order URL" in
-    let order = parse oresp.body in
-    let finalize = must order "finalize" in
-    let authzs = List.filter_map Json.to_string_opt (list order "authorizations") in
-    dbg "newOrder status=%d finalize=%s authzs=%d" oresp.status finalize (List.length authzs);
-    (* each authorization: solve http-01 if offered, else dns-01 (which is the only challenge ACME
-       offers for a wildcard — it needs a DNS provider) *)
-    let solve_authz authz_url =
-      let authz = parse (post_get authz_url).body in
-      let identifier = match Json.member "identifier" authz with Some o -> Option.value (str o "value") ~default:"" | None -> "" in
-      let challenges = list authz "challenges" in
-      let find ty = List.find_opt (fun c -> str c "type" = Some ty) challenges in
-      let wait_valid () =
-        poll ~clock ~what:("authorization " ^ identifier) (fun () ->
-            let resp = post_get authz_url in
-            match str (parse resp.body) "status" with Some "valid" -> `Valid () | Some "invalid" -> `Invalid resp.body | _ -> `Pending)
-      in
-      match (find "http-01", find "dns-01", solve_dns01) with
-      | Some c, _, _ ->
-        let token = must c "token" and chal_url = must c "url" in
-        dbg "authz %s: http-01 token=%s" identifier token;
-        provision ~token ~key_auth:(token ^ "." ^ thumbprint account_key);
-        Fun.protect ~finally:(fun () -> cleanup ~token) (fun () -> ignore (post ~url:chal_url ~payload:"{}" (the_kid ())); ignore (wait_valid ()))
-      | None, Some c, Some solve ->
-        (* RFC 8555 §8.4: the TXT value is base64url(SHA-256(keyAuthorization)) at _acme-challenge.<id> *)
-        let token = must c "token" and chal_url = must c "url" in
-        let txt = b64url (sha256 (token ^ "." ^ thumbprint account_key)) in
-        dbg "authz %s: dns-01 _acme-challenge.%s=%s" identifier identifier txt;
-        let undo = solve ~name:("_acme-challenge." ^ identifier) ~value:txt in
-        Fun.protect ~finally:undo (fun () ->
-            Eio.Time.sleep clock 3.0 (* let the record propagate before triggering validation *);
-            ignore (post ~url:chal_url ~payload:"{}" (the_kid ()));
-            ignore (wait_valid ()))
-      | None, Some _, None -> failwith (Printf.sprintf "acme: %s offers only DNS-01 (a wildcard?) — configure a DNS provider via Acme.auto ~dns_provider" identifier)
-      | _ -> failwith (Printf.sprintf "acme: no solvable challenge for %s" identifier)
+  (* each request is signed with the key of the account, and has the nonce of the answer before. One that is not good any more is no
+     fault of anybody: with the new one it is tried again. *)
+  let rec post ?(tries = 3) ?(payload = "") url =
+    let auth = match !account with Some url -> `Kid url | None -> `Jwk in
+    let answer = ask "POST" url ~headers:[ ("Content-Type", "application/jose+json") ] ~body:(jws ~key:account_key ~auth ~nonce:!nonce ~url ~payload) in
+    if answer.status < 400 then answer
+    else if fst (problem answer) = "urn:ietf:params:acme:error:badNonce" && tries > 0 then post ~tries:(tries - 1) ~payload url
+    else refused answer
+  in
+  (* The authority gives a token, and looks for it with the thumbprint of the account at a place that only who has the name can change. *)
+  let prove url =
+    let look () = parse (post url) in
+    let first = look () in
+    let offered kind = List.find_opt (fun challenge -> str challenge "type" = Some kind) (list first "challenges") in
+    let proven_by challenge ~hint =
+      ignore (post ~payload:"{}" (must challenge "url"));
+      until ~clock ~what:"the check" @@ fun () ->
+      let now = look () in
+      match str now "status" with
+      | Some "valid" -> Some ()
+      | Some "pending" -> None
+      | _ ->
+        let why = List.find_map (fun challenge -> Option.bind (Json.member "error" challenge) (fun error -> str error "detail")) (list now "challenges") in
+        stop ~checked:true "the authority could not check the name: %s. %s" (Option.value why ~default:"it does not say why") hint
     in
-    List.iter solve_authz authzs;
-    (* finalize with the CSR, then download the issued chain *)
-    let server_key = X509.Private_key.generate ~bits:2048 `RSA in
-    let csr_der = X509.Signing_request.encode_der (make_csr server_key domains) in
-    dbg "authz validated; finalizing";
-    let fin = post ~url:finalize ~payload:(Printf.sprintf {|{"csr":"%s"}|} (b64url csr_der)) (the_kid ()) in
-    dbg "finalize status=%d" fin.status;
-    if fin.status >= 400 then failwith ("acme: finalize — " ^ fin.body);
-    let cert_url =
-      poll ~clock ~what:"order" (fun () ->
-          let resp = post_get order_url in
-          let o = parse resp.body in
-          match str o "status" with Some "valid" -> `Valid (must o "certificate") | Some "invalid" -> `Invalid resp.body | _ -> `Pending)
+    let proof challenge = must challenge "token" ^ "." ^ thumbprint account_key in
+    match (str first "status", offered "http-01", offered "dns-01", dns) with
+    | Some "valid", _, _, _ -> () (* it was proven for another order a while ago *)
+    | _, _, Some challenge, Some publish ->
+      let record = "_acme-challenge." ^ (if String.starts_with ~prefix:"*." name then String.sub name 2 (String.length name - 2) else name) in
+      let remove = publish ~name:record ~value:(b64url (sha256 (proof challenge))) in
+      (* one that stays harms nobody, and is no reason to do without the certificate *)
+      let tidy () = Eio.Cancel.protect (fun () -> try Eio.Time.with_timeout_exn clock 10. remove with _ -> ()) in
+      Fun.protect ~finally:tidy (fun () -> proven_by challenge ~hint:(Printf.sprintf "It looks for the TXT record %s." record))
+    | _, Some challenge, _, _ ->
+      show (proof challenge);
+      proven_by challenge ~hint:(Printf.sprintf "http://%s has to lead to this server from the internet, at port 80." name)
+    | _, None, Some _, None -> stop "it can only be proven with a record in its DNS, for which there has to be a ~dns_provider"
+    | _ -> stop "the authority offers no way to prove the name that is known here"
+  in
+  match
+    let found = ask "GET" directory in
+    let directory = if found.status < 400 then parse found else refused found in
+    ignore (ask "HEAD" (must directory "newNonce"));
+    let contact = match email with Some address -> Printf.sprintf {|,"contact":["mailto:%s"]|} address | None -> "" in
+    let made = post (must directory "newAccount") ~payload:(Printf.sprintf {|{"termsOfServiceAgreed":true%s}|} contact) in
+    let where (answer : Https_client.response) = match Https_client.header_get answer.headers "location" with Some url -> url | None -> stop "the authority does not say where to go on" in
+    account := Some (where made);
+    let ordered = post (must directory "newOrder") ~payload:(Printf.sprintf {|{"identifiers":[{"type":"dns","value":"%s"}]}|} name) in
+    let order = parse ordered in
+    List.iter prove (List.filter_map Json.to_string_opt (list order "authorizations"));
+    let key = X509.Private_key.generate ~bits:2048 `RSA in
+    ignore (post (must order "finalize") ~payload:(Printf.sprintf {|{"csr":"%s"}|} (signing_request key name)));
+    let certificate =
+      until ~clock ~what:"the certificate" @@ fun () ->
+      let now = parse (post (where ordered)) in
+      match str now "status" with
+      | Some "valid" -> Some (must now "certificate")
+      | Some ("pending" | "ready" | "processing") -> None
+      | _ -> stop "the authority gives no certificate: %s" (Option.value (Option.bind (Json.member "error" now) (fun error -> str error "detail")) ~default:"it does not say why")
     in
-    Ok ((post_get cert_url).body, X509.Private_key.encode_pem server_key)
-  with Failure m -> Error m | e -> Error (Printexc.to_string e)
+    X509.Private_key.encode_pem key ^ (post certificate).body
+  with
+  | pem -> Ok pem
+  | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+  | exception e -> Error (failure e)
 
 (* ──── acme_client crypto tests (pinned to known vectors) ──── *)
 
@@ -383,4 +406,4 @@ let%test "Json: absent field is None; malformed input raises" =
   let j = Json.parse {|{"a":"1"}|} in
   str j "missing" = None
   && list j "missing" = []
-  && (match Json.parse "{" with exception Json.Error _ -> true | exception _ -> true | _ -> false)
+  && (match Json.parse "{" with exception Json.Error _ -> true | _ -> false)

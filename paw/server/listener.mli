@@ -17,9 +17,13 @@ val of_env : dev:bool -> (t, string) result
     80 without. *)
 val port : dev:bool -> tls:bool -> (int, string) result
 
+(** Beside TLS, the port of plain HTTP: from [FENNEC_HTTP_PORT], else 80. *)
+val plain_port : unit -> (int, string) result
+
 (** Sockets that listen on this port, one of them for IPv4 and IPv6 together where the system can. None is left open with an [Error].
-    @param beside also where another process has the port, if that allows it ([SO_REUSEPORT]). *)
-val open_ : ?beside:bool -> t -> port:int -> (Unix.file_descr list, [> `Port_in_use of int | `Bad_plan of string ]) result
+    @param beside also where another process has the port, if that allows it ([SO_REUSEPORT])
+    @param set_by the variable that sets the port, for the words of an [Error]; else [FENNEC_PORT] *)
+val open_ : ?beside:bool -> ?set_by:string -> t -> port:int -> (Unix.file_descr list, [> `Port_in_use of int | `Bad_plan of string ]) result
 
 (** What such a socket is told as: ["127.0.0.1:8080"]. One for every address is two: ["0.0.0.0:8080"] and ["[::]:8080"]. *)
 val told : Unix.file_descr -> string list

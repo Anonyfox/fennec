@@ -75,6 +75,13 @@ val env_port : string
     See {!Listener}. *)
 val env_host : string
 
+(** [FENNEC_HTTP_PORT] — beside https the port of plain HTTP, whose visitors are sent on; unset it is 80. See {!Https}. *)
+val env_http_port : string
+
+(** What a variable says that is on ([1], [on], [true], [yes]) or off ([0], [off], [false], [no]): [Ok None] when it is not set, and
+    an [Error] in words when it says something else. *)
+val switch : string -> (bool option, string) result
+
 (** [FENNEC_PARALLELISM] — optional worker-domain (per-core) count; auto by default. *)
 val env_parallelism : string
 

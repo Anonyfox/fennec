@@ -5,7 +5,13 @@
 exception Gone
 
 type socket = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
-type t = { socket : socket; mutable came : int; mutable taken : int; mutable sending : int }
+type t = {
+  socket : socket;
+  mutable ahead : Cstruct.t; (* what has been looked at, and is still to be read *)
+  mutable came : int;
+  mutable taken : int;
+  mutable sending : int;
+}
 
 let came t = t.came
 
@@ -19,9 +25,17 @@ module Counted = struct
   let read_methods = []
 
   let single_read t into =
-    let n = Eio.Flow.single_read t.socket into in
-    t.came <- t.came + n;
-    n
+    if Cstruct.is_empty t.ahead then begin
+      let n = Eio.Flow.single_read t.socket into in
+      t.came <- t.came + n;
+      n
+    end
+    else begin
+      let n = min (Cstruct.length t.ahead) (Cstruct.length into) in
+      Cstruct.blit t.ahead 0 into 0 n;
+      t.ahead <- Cstruct.shift t.ahead n;
+      n
+    end
 
   (* one that fails stays among those that are being sent: the socket takes nothing any more *)
   let single_write t what =
@@ -51,8 +65,19 @@ let as_flow : (t, [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ]) Eio.Resource.
 
 let flow t = Eio.Resource.T (t, as_flow)
 
+let rec beginning t ~whole =
+  let so_far = Cstruct.to_string t.ahead in
+  if whole so_far then so_far
+  else begin
+    let more = Cstruct.create small in
+    let n = Eio.Flow.single_read t.socket more in
+    t.came <- t.came + n;
+    t.ahead <- Cstruct.append t.ahead (Cstruct.sub more 0 n);
+    beginning t ~whole
+  end
+
 let watched ~sw ~timeout socket =
-  let t = { socket = (socket :> socket); came = 0; taken = 0; sending = 0 } in
+  let t = { socket = (socket :> socket); ahead = Cstruct.empty; came = 0; taken = 0; sending = 0 } in
   let rec look before =
     Eio.Time.Timeout.sleep timeout;
     Eio.Time.Timeout.sleep timeout;
@@ -100,3 +125,19 @@ let%test_unit "what comes is counted, and one that is sent nothing may be silent
     with n -> n | exception Gone -> -1
   in
   Hunt_unit.check_eq "bytes" ~expected:"5" ~got:(string_of_int ended)
+
+let%test_unit "one can look at how it begins, and nothing of that is lost" =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  let ours, theirs = Eio_unix.Net.socketpair_stream ~sw () in
+  let peer = watched ~sw ~timeout:(Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) 5.) ours in
+  let say () = Eio.Flow.copy_string "hel" theirs; Eio.Fiber.yield (); Eio.Flow.copy_string "lo you" theirs; Eio.Flow.shutdown theirs `Send in
+  let look () =
+    let first = beginning peer ~whole:(fun text -> String.length text >= 5) in
+    Hunt_unit.check "enough of it" (String.length first >= 5 && String.starts_with ~prefix:first "hello you");
+    Hunt_unit.check "the same once more" (beginning peer ~whole:(fun _ -> true) = first);
+    let into = Cstruct.create 2 in
+    Hunt_unit.check "and then all of it is read" (Eio.Flow.single_read (flow peer) into = 2 && Cstruct.to_string into ^ Eio.Flow.read_all (flow peer) = "hello you");
+    Hunt_unit.check_eq "counted once" ~expected:"9" ~got:(string_of_int (came peer))
+  in
+  Eio.Fiber.both say look

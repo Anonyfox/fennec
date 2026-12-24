@@ -25,5 +25,8 @@ val watched : sw:Eio.Switch.t -> timeout:Eio.Time.Timeout.t -> [> Eio.Flow.two_w
 (** To read from it and to send to it. *)
 val flow : t -> socket
 
+(** What it says first, once that is [whole]. All of it is still to be read. *)
+val beginning : t -> whole:(string -> bool) -> string
+
 (** So many bytes have come from it. *)
 val came : t -> int

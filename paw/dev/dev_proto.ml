@@ -25,8 +25,17 @@ let env_console_sock = "FENNEC_CONSOLE_SOCK" (* path of the console eval unix so
 let env_console_interfaces = "FENNEC_CONSOLE_INTERFACES" (* the folders whose interfaces the console types a phrase against, parted by colons *)
 let env_port = "FENNEC_PORT" (* the base port: dev allocates the block from here; prod listens on it *)
 let env_host = "FENNEC_HOST" (* the address it listens at: by itself this machine's own one in dev, every one in prod *)
+let env_http_port = "FENNEC_HTTP_PORT" (* with TLS: the port where plain HTTP is answered with the way to https *)
 let env_parallelism = "FENNEC_PARALLELISM" (* optional worker-domain (per-core) override; auto by default *)
 let env_listen_fds = "FENNEC_LISTEN_FDS" (* "port=fd,…": listening sockets the dev supervisor holds across restarts *)
+
+(* one that is on or off; a word that says neither is told, and not taken for one of both *)
+let switch name =
+  match Sys.getenv_opt name with
+  | None | Some "" -> Ok None
+  | Some ("1" | "on" | "true" | "yes") -> Ok (Some true)
+  | Some ("0" | "off" | "false" | "no") -> Ok (Some false)
+  | Some other -> Error (Printf.sprintf "%s is %S, and it can be 1 or 0" name other)
 
 (* [port=fd,port=fd] — the listening sockets `fennec dev` keeps open across server restarts and hands
    to each new server, so a connection made during a restart waits in the backlog instead of being
@@ -195,6 +204,7 @@ let%test "env_mode name"        = env_mode = "FENNEC_ENV"
 let%test "env_livereload name"  = env_livereload = "FENNEC_LIVERELOAD"
 let%test "env_port name"        = env_port = "FENNEC_PORT"
 let%test "env_host name"        = env_host = "FENNEC_HOST"
+let%test "env_http_port name"   = env_http_port = "FENNEC_HTTP_PORT"
 let%test "env_parallelism name" = env_parallelism = "FENNEC_PARALLELISM"
 let%test "env_test_url name"    = env_test_url = "HUNT_URL"
 let%test "env_test_endpoints name" = env_test_endpoints = "HUNT_ENDPOINTS"

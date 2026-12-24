@@ -49,6 +49,11 @@ let host_of_client_hello (buf : string) : string option =
             in
             walk p
 
+let is_whole buf =
+  let n = String.length buf in
+  let size = if n >= 5 then String.get_uint16_be buf 3 else 0 in
+  (n > 0 && buf.[0] <> '\x16') || (n >= 5 && (size > 1 lsl 14 || n >= 5 + size))
+
 (* ──── sni tests ──── *)
 
 (* build a minimal but well-formed ClientHello carrying [host] in the SNI extension, so the parser
@@ -82,3 +87,8 @@ let%test "SNI parser is fail-safe on junk / truncation / non-handshake" =
   host_of_client_hello "" = None
   && host_of_client_hello "\x17\x03\x03\x00\x01x" = None (* not a handshake record *)
   && host_of_client_hello (String.sub (build_client_hello "x.com") 0 20) = None (* truncated *)
+
+let%test "a hello is whole with its last byte, and what is none needs no more" =
+  let hello = build_client_hello "example.com" in
+  let but_the_last = String.sub hello 0 (String.length hello - 1) in
+  is_whole hello && is_whole "\x16\x03\x01\xff\xff" && (not (is_whole but_the_last)) && (not (is_whole "\x16\x03")) && (not (is_whole "")) && is_whole "GET / HTTP/1.1"

@@ -76,8 +76,8 @@ All lifted to top-level `Paw.*` (conn-last, so they pipe): `Paw.text` · `Paw.ht
 
 ## Batteries that usually need wiring
 
-- **Automatic HTTPS** — `Paw.Acme` obtains and renews Let's Encrypt certificates (HTTP-01, optional DNS-01 for wildcards, on-demand issuance), backed by a pluggable `Cert_store`.
-- **TLS termination** — `Paw.Tls_termination` loads a cert chain + key and selects per host via SNI; pass it to `Server.run ~tls`.
+- **Automatic HTTPS** — `Paw.serve ~acme:(Paw.Acme.auto ())` orders certificates of Let's Encrypt for the `~hosts` of the endpoints and renews them while the server runs: over port 80, through the DNS for wildcards, or for the domain of a customer when somebody comes for it. They are kept in a folder, or in a `Cert_store` of your own.
+- **TLS with your own certificate** — `Paw.Tls_termination` loads one or several, and `Paw.serve ~tls` gives each visitor the one for the name that is asked for. With either one port 80 sends everybody on to https.
 - **Virtual hosts** — one `Host_router` table serves many apps on one port, selected by the `Host` header (exact, `*.`wildcard, or catch-all).
 
 ## Performance
