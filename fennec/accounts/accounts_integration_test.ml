@@ -2963,16 +2963,17 @@ let%test "oidc route helpers redirect to provider then resolve callback" =
     r.H.status = 302 && location_ r = Some "/" && Paw.Headers.mem r.H.headers "set-cookie"
 
 (* An answer of a provider comes by an address. Eve lets the provider answer her, keeps the address for herself, and gets Ada to open it. *)
-let%fixture providers_ a =
-  let oauth = oauth_provider_ () and oidc = oidc_connection_ () in
+let%fixture providers_ ?(oidc = oidc_connection_ ()) a =
+  let oauth = oauth_provider_ () in
   let subject code = if code = "" then Error (Login_rejected "no code") else Ok code in
   let oauth_facts _ ~code =
     Result.map (fun subject -> external_identity (Result.get_ok (Identity.oauth ~provider:"github" ~subject))) (subject code)
   in
   let oidc_facts (state : Oidc.state) ~code =
     let claims subject =
+      let email = if String.contains subject '@' then Some subject else None in
       { Oidc.issuer = "https://idp.test"; subject; audience = [ "client" ]; authorized_party = None; expires_at = now () +. 600.; not_before = None;
-        issued_at = None; nonce = Some state.nonce; email = None; email_verified = None; hosted_domain = None; tenant = None; groups = [] }
+        issued_at = None; nonce = Some state.nonce; email; email_verified = Some (email <> None); hosted_domain = Some "acme.test"; tenant = None; groups = [] }
     in
     Result.bind (subject code) (fun subject ->
         Result.map_error (fun e -> Login_rejected (Oidc.string_of_error e)) (Oidc.validate_claims oidc state (claims subject)))
@@ -3023,6 +3024,27 @@ let%test_unit "the answer of a provider counts in the browser that has asked, an
       check "her own answer is taken" (not (refused (answer browser back ~state ~who:"ada")) && List.length (keys ()) = 1);
       check "once" (refused (answer browser back ~state ~who:"ada")))
     [ ("/oauth", "/oauth/callback"); ("/oauth", "/oauth/popup"); ("/oidc", "/oidc/callback") ]
+
+let%test_unit "the provider of a customer opens the accounts of its own people, and of nobody else" =
+  let a = test_accounts () in
+  let account email = (Result.get_ok (comes_by_ "google" a email)).user.id in
+  let ada = account "ada@example.com" and bob = account "bob@acme.test" in
+  let keys user_id = List.length (a.store.identities.Identity.list ~user_id ()) in
+  let says ?domains who =
+    let acme =
+      Result.get_ok
+        (Oidc.connection ~id:"acme" ~issuer:"https://idp.test" ~authorize_url:"https://idp.test/auth" ~client_id:"client"
+           ~redirect_uri:"https://app.test/oidc/callback" ~org_id:"acme" ?domains ())
+    in
+    let ask, answer = providers_ ~oidc:acme a in
+    let browser = browser_ () in
+    location_ (answer browser "/oidc/callback" ~state:(ask browser "/oidc") ~who)
+  in
+  let before = keys ada in
+  Hunt_unit.check "somebody else's" (says ~domains:[ "acme.test" ] "ada@example.com" = Some "/error");
+  Hunt_unit.check "nor if nobody has said for whom it speaks" (says "ada@example.com" = Some "/error" && says "bob@acme.test" = Some "/error");
+  Hunt_unit.check "nothing is added to it" (keys ada = before && keys bob = before);
+  Hunt_unit.check "one of theirs" (says ~domains:[ "acme.test" ] "bob@acme.test" = Some "/home" && keys bob = before + 1)
 
 let%test "after a sign-in with a provider one gets to an address of this site, and to no other" =
   let a = test_accounts () in

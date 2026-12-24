@@ -51,7 +51,8 @@ let corp =
 
 Connection ids are lowercased and become the SAML identity namespace. Domains are admission hints,
 not identity proof. `trust_email` controls whether assertion emails become verified email evidence;
-leave it false unless the IdP connection policy is explicitly trusted.
+leave it false unless the IdP connection policy is explicitly trusted. Whoever runs an IdP can have it say
+any address, so with an `org_id` it needs the `domains` that this organization has.
 `allow_jit` is returned on the verified principal so account-linking code can enforce provisioning
 policy without threading separate connection state through the callback.
 

@@ -48,6 +48,11 @@ and `code_challenge` are reserved and rejected there.
 `domains` is an admission/routing policy for enterprise connections. Domain ownership alone is not
 login proof and must not replace issuer/subject identity.
 
+Set them for every provider that a customer runs, once you have checked that the domains are theirs. Such
+a provider can say any address, and that it has verified it. Its word counts for the addresses in
+`domains` only, and for a connection with an `org_id` and no `domains` for none. Otherwise one customer
+could sign in to the accounts of another.
+
 ## Authorization
 
 `authorize` creates PKCE material, generates a nonce, stores both in a single-use
@@ -146,7 +151,7 @@ Validation checks:
 
 `principal.identity` is the durable login identity. `principal.email_identity` is optional merge
 evidence. It is verified only when the provider claim explicitly says `email_verified = true` and
-the application trusts the connection.
+the connection speaks for the domain of the address (see `domains`).
 
 ## Enterprise SSO
 

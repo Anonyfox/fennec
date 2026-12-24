@@ -79,7 +79,12 @@ val make : challenge:Challenge.t -> t
 
     [id] is normalized to lowercase identity namespace form. [issuer], [authorize_url],
     [client_id], and [redirect_uri] must be non-blank. [openid] is always present in [scopes].
-    [extra_params] may not override standard OAuth/OIDC parameters. *)
+    [extra_params] may not override standard OAuth/OIDC parameters.
+
+    With [domains] only people of these are let in, and the provider's word that an address is verified
+    counts for these. Name them for the provider of a customer: whoever runs it can have it say any
+    address. With an [org_id] and no [domains] its word counts for no address, so nobody is signed in to
+    an account that is there already because of one. *)
 val connection :
   ?scopes:string list ->
   ?extra_params:(string * string) list ->

@@ -60,6 +60,8 @@ let connection ?org_id ?(domains = []) ?external_id_attribute ?(email_attribute 
   else if sso_url = "" then Error (Invalid_connection "sso_url cannot be blank")
   else if entity_id = "" then Error (Invalid_connection "entity_id cannot be blank")
   else if acs_url = "" then Error (Invalid_connection "acs_url cannot be blank")
+  else if trust_email && Option.bind org_id nonblank_opt <> None && clean_domains domains = [] then
+    Error (Invalid_connection "trust_email needs the domains of the organization, for its provider can say any address")
   else
     Ok
       {
@@ -892,6 +894,13 @@ let assertion ?(issuer = "https://idp.example/saml") ?(audience = "https://app.t
     attributes;
     session_index;
   }
+
+let%test "the provider of an organization is not trusted with every address there is" =
+  let connect ?org_id ?domains () =
+    connection ?org_id ?domains ~trust_email:true ~id:"corp" ~issuer:"https://idp.example" ~sso_url:"https://idp.example/sso" ~entity_id:"app"
+      ~acs_url:"https://app.example/acs" ()
+  in
+  Result.is_error (connect ~org_id:"corp" ()) && Result.is_ok (connect ~org_id:"corp" ~domains:[ "corp.test" ] ()) && Result.is_ok (connect ())
 
 let%test "connection normalizes id and domains" =
   let c = test_connection () in
