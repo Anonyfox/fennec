@@ -27,20 +27,17 @@ let version_of_dune_package text =
            Some (String.sub l (String.length p) (String.length l - String.length p - 1))
          else None)
 
-(* the installed fennec library's dune-package: the opam switch first (no subprocess — OPAM_SWITCH_PREFIX
-   is in every opam env), then OCAMLPATH entries *)
-let installed_version () =
-  let candidates =
-    (match Sys.getenv_opt "OPAM_SWITCH_PREFIX" with Some p -> [ Filename.concat p "lib" ] | None -> [])
-    @ (match Sys.getenv_opt "OCAMLPATH" with Some p -> String.split_on_char ':' p | None -> [])
+let read file = try Some (In_channel.with_open_bin file In_channel.input_all) with Sys_error _ -> None
+
+(* the version of the fennec library that dune takes: the first in OCAMLPATH, else that of the opam switch (no subprocess —
+   OPAM_SWITCH_PREFIX is in every opam env) *)
+let installed_version ?(env = Sys.getenv_opt) ?(read = read) () =
+  let places =
+    (match env "OCAMLPATH" with Some p -> String.split_on_char ':' p | None -> [])
+    @ (match env "OPAM_SWITCH_PREFIX" with Some p -> [ Filename.concat p "lib" ] | None -> [])
   in
-  List.find_map
-    (fun lib ->
-      let f = Filename.concat (Filename.concat lib "fennec") "dune-package" in
-      match In_channel.with_open_bin f In_channel.input_all with
-      | text -> version_of_dune_package text
-      | exception Sys_error _ -> None)
-    candidates
+  let dune_package lib = read (Filename.concat (Filename.concat lib "fennec") "dune-package") in
+  Option.bind (List.find_map dune_package places) version_of_dune_package
 
 (* is [dir] (or an ancestor) the fennec source workspace — where the libraries build from source? *)
 let rec in_fennec_source dir =
@@ -64,7 +61,7 @@ let skew ~cli ~lib ~in_source =
 
 (* a project uses fennec when its [dune-project] (the .mlx dialect) or a [dune] file (a library) names it *)
 let concerns ~root ~dirs =
-  let names file = match In_channel.with_open_bin file In_channel.input_all with text -> Dune_watch.find_sub text "fennec" <> None | exception Sys_error _ -> false in
+  let names file = match read file with Some text -> Dune_watch.find_sub text "fennec" <> None | None -> false in
   names (Filename.concat root "dune-project") || List.exists (fun dir -> names (Filename.concat (Filename.concat root dir) "dune")) ("." :: dirs)
 
 let check ~root () = skew ~cli ~lib:(installed_version ()) ~in_source:(in_fennec_source root)
@@ -94,6 +91,16 @@ let%test "skew: stands down in a source workspace, for an unknown CLI, or with n
   skew ~cli:"a" ~lib:(Some "b") ~in_source:true = None
   && skew ~cli:"unknown" ~lib:(Some "b") ~in_source:false = None
   && skew ~cli:"a" ~lib:None ~in_source:false = None
+
+let%test "the library that dune takes is asked: the first in OCAMLPATH, also one without a version, then the switch's" =
+  let read = function
+    | "switch/lib/fennec/dune-package" -> Some "(name fennec)\n(version v1)"
+    | "near/fennec/dune-package" -> Some "(name fennec)\n(version v2)"
+    | "nearest/fennec/dune-package" -> Some "(name fennec)"
+    | _ -> None
+  in
+  let version path = installed_version ~read ~env:(function "OPAM_SWITCH_PREFIX" -> Some "switch" | "OCAMLPATH" -> path | _ -> None) () in
+  List.map version [ None; Some "empty:near"; Some "nearest:near" ] = [ Some "v1"; Some "v2"; None ]
 
 let%test "version_of_dune_package reads the (version …) stanza" =
   version_of_dune_package "(lang dune 3.23)\n(name fennec)\n(version v0.0.1-839-g422d121-dirty)\n(sections"
