@@ -1,4 +1,4 @@
-(** Calls to other servers over HTTP: an API, a webhook, the provider of a sign-in.
+(** Call another server over HTTP: an external API, a webhook, another service, the provider of a sign-in.
 
     {[
       let rate ~net =
@@ -13,8 +13,8 @@
     An answer is the whole answer, with whatever status: also a 404, a 500 or a redirect, which is not followed. What is none is a
     [Failure] with a sentence that names the server, and never what stands in the URL behind it, for that may be a secret:
     - a URL that leads nowhere, a server that cannot be reached, a certificate that is not accepted;
-    - a server that does not answer the call within [patience] (30 seconds), or stands still for so long. As long as it goes on there
-      is no limit;
+    - a timeout: a server that does not answer the call within [patience] (30 seconds), or stands still for so long. As long as it
+      goes on there is no limit;
     - an answer that is cut off, that is longer than [at_most] (8 MB), or that is no HTTP.
 
     [Host] and [User-Agent] are sent unless [headers] has them; [Connection], [Content-Length] and [Transfer-Encoding] are always the
@@ -26,8 +26,8 @@ type response = { status : int; headers : (string * string) list; body : string 
 (** [header_get headers name] — the first header named [name] (case-insensitive). *)
 val header_get : (string * string) list -> string -> string option
 
-(** [request ~net ~meth ?headers ?body url] makes one call. [net] is [Fennec.net ()] in an app. [authenticator] is for the server of
-    a test, or for one with an authority of its own. *)
+(** [request ~net ~meth ?headers ?body url] sends a request to another server and waits for its answer. [net] is [Fennec.net ()] in
+    an app. [authenticator] is for the server of a test, or for one with an authority of its own. *)
 val request :
   net:_ Eio.Net.t ->
   ?authenticator:X509.Authenticator.t ->

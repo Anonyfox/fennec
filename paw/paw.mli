@@ -516,7 +516,8 @@ module Cert_store = Cert_store
     wildcards and for the domains of customers too. *)
 module Acme = Acme
 
-(** Calls to other servers over HTTP: an API, a webhook, the provider of a sign-in. *)
+(** Call another server over HTTP: an external API, a webhook, another service, the provider of a sign-in. One that does not
+    answer runs into a timeout. *)
 module Https_client = Https_client
 
 (** A connection to another server, for a protocol of your own. *)

@@ -1064,7 +1064,7 @@ val grant_role : t -> ?actor:Audit.actor -> ?request:Audit.request -> user_id ->
 val revoke_role :
   t -> ?actor:Audit.actor -> ?request:Audit.request -> user_id -> Roles.Role.t -> (user, error) result
 
-(** Check a user's current app-wide role grants. *)
+(** Check whether a user has a role, app-wide. *)
 val has_role : t -> user_id -> Roles.Role.t -> (bool, error) result
 
 (** Does the user's app-wide roles grant [permission] under the held {!policy} (passed to {!make})?
