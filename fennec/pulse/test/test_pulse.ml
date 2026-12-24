@@ -629,6 +629,22 @@ let%test "a filter finds a document by what the model reads, also where the docu
              holds (lt Fox.rank 2) (fun f -> f.rank < 2); holds (lte Fox.rank 1) (fun f -> f.rank <= 1);
              holds (gt Fox.rank 1) (fun f -> f.rank > 1); holds (gte Fox.rank 1) (fun f -> f.rank >= 1); holds (gt Fox.rank 0) (fun f -> f.rank > 0) ]
 
+let%test "a list of lists is empty when it has no list in it, and not when it has an empty one" =
+  let cells = Sift.(opt_list "cells" (list int)) and marks = Sift.(opt_list "marks" (option string)) in
+  let codec = Sift.(seal (record (fun id c m -> (id, c, m)) |> field doc_id (fun (id, _, _) -> id) |> field cells (fun (_, c, _) -> c) |> field marks (fun (_, _, m) -> m))) in
+  let h = T.attach (Def.v "boards" codec) (Minimongo.create ()) in
+  List.iter (fun board -> ignore (T.insert h board)) [ ("a", [], []); ("b", [ [] ], [ None ]); ("c", [ []; [ 1 ] ], [ Some "x"; None ]); ("d", [ [ 1 ] ], [ Some "x" ]) ];
+  ignore (R.Collection.insert (T.collection h) (doc [ ("_id", B.str "e"); ("cells", B.array []); ("marks", B.array []) ]));
+  let all = T.find h () in
+  let holds filter meant = List.sort compare (T.find h ~where:[ filter ] ()) = List.sort compare (List.filter meant all) in
+  List.length all = 5
+  && List.for_all Fun.id
+       Filter.[ holds (eq cells []) (fun (_, c, _) -> c = []); holds (ne cells []) (fun (_, c, _) -> c <> []); holds (size cells 0) (fun (_, c, _) -> c = []);
+                holds (eq cells [ [] ]) (fun (_, c, _) -> c = [ [] ]); holds (in_ cells [ []; [ [] ] ]) (fun (_, c, _) -> c = [] || c = [ [] ]);
+                holds (nin cells [ []; [ [] ] ]) (fun (_, c, _) -> not (c = [] || c = [ [] ]));
+                holds (has cells []) (fun (_, c, _) -> List.mem [] c); holds (contains_all cells [ []; [ 1 ] ]) (fun (_, c, _) -> List.mem [] c && List.mem [ 1 ] c);
+                holds (eq marks []) (fun (_, _, m) -> m = []); holds (ne marks []) (fun (_, _, m) -> m <> []); holds (has marks None) (fun (_, _, m) -> List.mem None m) ]
+
 let%test "contains is a search for what somebody typed, and not a pattern" =
   let def = Def.v "books" Sift.(seal (record (fun id title -> (id, title)) |> field doc_id fst |> field (req "title" string) snd)) in
   let h = T.attach def (Minimongo.create ()) and title = Sift.(req "title" string) in

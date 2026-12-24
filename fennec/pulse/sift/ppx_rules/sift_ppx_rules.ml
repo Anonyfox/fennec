@@ -229,8 +229,8 @@ let validators ~loc (ld : label_declaration) : (expression -> expression) list =
       opt a_max (fun (e, msg) c -> app (num_bound `Max) ?msg [ e ] c);
       opt check_attr (fun (e, msg) c -> app [%expr Sift.check] ?msg [ e ] c) ]
 
-(* the base codec expression for a core type (primitives + list/option of primitives) *)
-let rec base_codec ~loc (ct : core_type) : expression option =
+(* the codec expression for a core type that is no list and no option *)
+let base_codec ~loc (ct : core_type) : expression option =
   match ct.ptyp_desc with
   | Ptyp_constr ({ txt = Lident "string"; _ }, []) -> Some [%expr Sift.string]
   | Ptyp_constr ({ txt = Lident "int"; _ }, []) -> Some [%expr Sift.int]
@@ -238,7 +238,6 @@ let rec base_codec ~loc (ct : core_type) : expression option =
   | Ptyp_constr ({ txt = Lident "bool"; _ }, []) -> Some [%expr Sift.bool]
   | Ptyp_constr ({ txt = Lident "int64"; _ }, []) -> Some [%expr Sift.date]
   | Ptyp_constr ({ txt = Ldot (Lident "Bson", "t"); _ }, []) -> Some [%expr Sift.bson]
-  | Ptyp_constr ({ txt = Lident ("list" | "option"); _ }, [ el ]) -> base_codec ~loc el
   (* an embedded model: a field typed [M.t] (M a derived record or enum) → its codec is [M.codec] *)
   | Ptyp_constr ({ txt = Ldot (m, "t"); _ }, []) when m <> Lident "Bson" ->
       Some (Ast_builder.Default.pexp_ident ~loc { txt = Ldot (m, "codec"); loc })
@@ -265,18 +264,20 @@ let field_spec ~loc (ld : label_declaration) : expression =
   let wire = match given with Some k -> k | None -> strip_keyword_escape fname in
   let is_list = match ld.pld_type.ptyp_desc with Ptyp_constr ({ txt = Lident "list"; _ }, _) -> true | _ -> false in
   let is_option = match ld.pld_type.ptyp_desc with Ptyp_constr ({ txt = Lident "option"; _ }, _) -> true | _ -> false in
-  let base =
-    match base_codec ~loc ld.pld_type with
-    | Some c -> c
-    | None ->
+  (* The field's rules are for what is innermost: for each item of a list, and for each number of a list of lists. *)
+  let rec codec ct =
+    match (ct.ptyp_desc, base_codec ~loc ct) with
+    | Ptyp_constr ({ txt = Lident "list"; _ }, [ el ]), _ -> [%expr Sift.list [%e codec el]]
+    | Ptyp_constr ({ txt = Lident "option"; _ }, [ el ]), _ -> [%expr Sift.option [%e codec el]]
+    | _, Some base -> List.fold_left (fun acc wrap -> wrap acc) base (validators ~loc ld)
+    | _, None ->
         Location.raise_errorf ~loc:ld.pld_loc
-          "fennec.collection: unsupported field type for %s (primitives, list/option of those, an \
+          "fennec.collection: unsupported field type for %s (primitives, lists and options of those, an \
            embedded M.t whose module M also derives model, or an enum [type x = A | B \
            [@@deriving model]] in scope or as M.x — else use the hand-written builder)"
           fname
   in
-  (* wrap the base codec with the field's validation attributes (innermost-first chain) *)
-  let base = List.fold_left (fun acc wrap -> wrap acc) base (validators ~loc ld) in
+  let base = codec (match ld.pld_type.ptyp_desc with Ptyp_constr ({ txt = Lident ("list" | "option"); _ }, [ el ]) -> el | _ -> ld.pld_type) in
   let list_checks = if is_list then list_validators ~loc ld else [] in
   let has names = List.exists (fun a -> List.mem a.attr_name.txt (List.map short names)) ld.pld_attributes in
   if (not is_list) && has rules_of_a_list then refuse ("[@min_items], [@max_items] and [@unique_items] are for a list, and " ^ fname ^ " is none");

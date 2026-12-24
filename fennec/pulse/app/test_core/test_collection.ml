@@ -144,8 +144,13 @@ let () =
   in
   check "params that don't fit the codec are refused, and not taken for none or for all"
     (refused "widgets.newest" [ Bson.String "lots" ] = Some "These are not the params of widgets.newest. Reload the page.");
-  check "a second publication of the same name is a mistake that is told"
-    (match Pulse.publish collection ~name:"widgets.newest" with exception Invalid_argument why -> Hunt_unit.contains why "\"widgets.newest\"" | () -> false);
+  let sends name = let several = ref 0 in (Pulse.R.run_publication name ~user_id:None ~params:[] ~on:(fun _ -> incr several)).stop (); !several in
+  Pulse.publish collection ~name:"widgets.some" ~limit:1;
+  check "one of each name is as it should be" (Pulse.mistakes () = []);
+  Pulse.publish collection ~name:"widgets.some" ~limit:2;
+  check "of two with one name the later one runs: a test sets the app up anew, and so does the console" (sends "widgets.some" = 2);
+  check "but no server starts with them"
+    (match Pulse.mistakes () with [ why ] -> Hunt_unit.contains why "two publications with the name \"widgets.some\"" | _ -> false);
   let sent n =
     let count = ref 0 in
     (Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.Int n ] ~on:(fun _ -> incr count)).stop ();

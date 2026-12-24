@@ -75,10 +75,17 @@ let _as_caller (u : string option) f =
   match Eio.Fiber.with_binding _caller_key u f with v -> v | exception Stdlib.Effect.Unhandled _ -> f ()
 let _bound_caller () = try Eio.Fiber.get _caller_key with Stdlib.Effect.Unhandled _ -> None
 
-(* the later one would take the place of the first, and send what its pages do not expect *)
+(* Of two with one name the later one takes the place of the first, and sends what its pages do not expect. But that a name comes
+   again is no mistake by itself: a test sets the app up once more, somebody says a publication anew in the console. It is one when a server
+   starts with both. *)
+let twice : string list Atomic.t = Atomic.make []
+
 let once what names name =
   if List.mem name names then
-    invalid_arg (Printf.sprintf "Pulse: there are two %s with the name %S, and only one of them can answer. Give one another name." what name)
+    let why = Printf.sprintf "there are two %s with the name %S, and only one of them can answer. Give one another name." what name in
+    Atomic.set twice (Atomic.get twice @ [ why ])
+
+let mistakes () = Atomic.get twice
 
 (* the one registration: the live publication AND its SSR seed, over the raw wire params *)
 let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields (def : 'a Def.t) =
