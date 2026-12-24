@@ -35,9 +35,10 @@ let find_archive (pkg, archive) =
     (fun d -> let f = Filename.concat d archive in if Sys.file_exists f then Some f else None)
     (candidate_dirs pkg)
 
-(* the workspace file's text — pure, so the exact stanza is tested *)
+(* the workspace file's text — pure, so the exact stanza is tested. Two read the folder's name: dune, and
+   the shell that the compiler links with *)
 let workspace_text ~lib_dir =
-  Printf.sprintf "(lang dune 3.0)\n(env (release (link_flags (:standard -ccopt -L%s))))\n" lib_dir
+  Printf.sprintf "(lang dune 3.0)\n(env (release (link_flags (:standard -ccopt %S))))\n" ("-L" ^ Filename.quote lib_dir)
 
 let copy src dst =
   let data = In_channel.with_open_bin src In_channel.input_all in
@@ -59,5 +60,7 @@ let prepare ~root =
     end
 
 let%test "the workspace adds the static dir to the RELEASE link only" =
-  workspace_text ~lib_dir:"/ws/_build/release.noindex/.fennec-static"
-  = "(lang dune 3.0)\n(env (release (link_flags (:standard -ccopt -L/ws/_build/release.noindex/.fennec-static))))\n"
+  workspace_text ~lib_dir:"/my foxes/_build/release.noindex/.fennec-static"
+  = {|(lang dune 3.0)
+(env (release (link_flags (:standard -ccopt "-L'/my foxes/_build/release.noindex/.fennec-static'"))))
+|}
