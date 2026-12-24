@@ -24,7 +24,7 @@ let replaced ~by what text =
   | [ before; after ] -> before ^ by ^ after
   | _ -> failwith (Printf.sprintf "%S does not stand there once" what)
 
-let%system "the code in the READMEs of a new project builds and serves" = fun sb ->
+let%system "the code in the READMEs of a new project builds and serves, in a folder of any name" = fun sb ->
   ignore (S.succeed sb ~cwd:(Fennec_e2e.root ()) ~timeout:600. [ "dune"; "build"; "@install" ]);
   let installed = Fennec_e2e.root () / "_build/install/default" in
   (* what an opam switch does for the libraries that are installed in it *)
@@ -32,9 +32,11 @@ let%system "the code in the READMEs of a new project builds and serves" = fun sb
     [ ("OCAMLPATH", installed / "lib"); ("CAML_LD_LIBRARY_PATH", installed / "lib/stublibs"); ("PATH", (installed / "bin") ^ ":" ^ Sys.getenv "PATH") ]
   in
   let fennec = installed / "bin/fennec" in
-  let said = S.succeed sb ~env [ fennec; "new"; "hare" ] in
+  let home = "my foxes 100%" in
+  Sys.mkdir (S.dir sb / home) 0o755;
+  let said = S.succeed sb ~env ~cwd:(S.dir sb / home) [ fennec; "new"; "hare" ] in
   S.check "no word of another version" (not (S.contains said "warning"));
-  let read file = S.read sb ("hare" / file) and write file text = S.write sb ("hare" / file) text in
+  let read file = S.read sb (home / "hare" / file) and write file text = S.write sb (home / "hare" / file) text in
   let code = blocks (read "README.md") @ blocks (read "collections/README.md") in
   let files = List.filter_map (fun code -> Option.map (fun file -> (file, code)) (file_of code)) code in
   S.check "a form, a collection, a method and a component" (List.length files = 4);
@@ -46,7 +48,7 @@ let%system "the code in the READMEs of a new project builds and serves" = fun sb
   |> write "server.ml";
   read "web/apps/main/index.mlx" |> replaced "<Counter />" ~by:"<Counter />\n    <Notes />" |> write "web/apps/main/index.mlx";
   let port = S.free_port sb in
-  let dev = S.spawn sb ~env:(("TMPDIR", S.dir sb) :: env) ~cwd:(S.dir sb / "hare") [ fennec; "dev"; "--port"; string_of_int port ] in
+  let dev = S.spawn sb ~env:(("TMPDIR", S.dir sb) :: env) ~cwd:(S.dir sb / home / "hare") [ fennec; "dev"; "--port"; string_of_int port ] in
   let says what = S.contains (S.output dev) what in
   S.wait_until ~timeout:240. (fun () -> List.exists says [ "· watching "; "build failed"; "does not stay up" ] || not (S.alive dev));
   S.check "it builds and starts" (says "· watching ");

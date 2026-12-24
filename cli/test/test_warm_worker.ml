@@ -153,22 +153,32 @@ let () =
         only edit by bumping the library .cma's mtime (the runner .cmo and the native exe are untouched).
         Asserts a WARM, scoped summary of the component tests — and that the native exe is never the
         trigger for a warm runner. *)
-     (* source_dirs use the real _build/default-relative form describe emits (Test_chain strips that
-        prefix to workspace-relative, then run_via_worker re-roots under <src_root>/_build/default).
-        site_components requires site_store + site_styles + site_methods + fennec.fur.server (its real deps). *)
-     let describe =
-       {|((root /r) (build_context _build/default)
- (library ((name site_styles) (uid u_sty) (local true) (requires ()) (source_dir _build/default/examples/site/_client/styles)))
- (library ((name site_store) (uid u_sto) (local true) (requires (u_fur)) (source_dir _build/default/examples/site/web/store)))
- (library ((name site_methods) (uid u_mth) (local true) (requires (u_sto u_fur)) (source_dir _build/default/examples/site/web/methods)))
- (library ((name site_components) (uid u_cmp) (local true) (requires (u_sto u_sty u_mth u_srv u_fur)) (source_dir _build/default/examples/site/web/components)))
- (library ((name fennec.fur) (uid u_fur) (local true) (requires ()) (source_dir _build/default/fennec/fur)))
- (library ((name fennec.fur.server) (uid u_srv) (local true) (requires (u_fur)) (source_dir _build/default/fennec/fur/server)))
- (library ((name fennec.pulse.sift) (uid u_sft) (local true) (requires ()) (source_dir _build/default/fennec/pulse/sift))))|}
-     in
      (* the SOURCE project root (parent of _build/default): run_via_worker re-roots the .cma/.cmo under
         <src_root>/_build/default. *)
      let src_root = Filename.dirname (Filename.dirname bd) in
+     (* site_components requires site_store + site_styles + site_methods + fennec.fur.server (its real deps) *)
+     let library name dir requires =
+       let open Fennec_dev.Csexp in
+       let is field value = List [ Atom field; value ] in
+       List
+         [ Atom "library";
+           List
+             [ is "name" (Atom name); is "uid" (Atom name); is "local" (Atom "true");
+               is "requires" (List (List.map (fun name -> Atom name) requires));
+               is "source_dir" (Atom (Fennec_dev.Build_dir.describe_prefix ~root:src_root ^ dir)) ] ]
+     in
+     let describe =
+       Fennec_dev.Csexp.to_string
+         (List
+            [ library "site_styles" "examples/site/_client/styles" [];
+              library "site_store" "examples/site/web/store" [ "fennec.fur" ];
+              library "site_methods" "examples/site/web/methods" [ "site_store"; "fennec.fur" ];
+              library "site_components" "examples/site/web/components"
+                [ "site_store"; "site_styles"; "site_methods"; "fennec.fur.server"; "fennec.fur" ];
+              library "fennec.fur" "fennec/fur" [];
+              library "fennec.fur.server" "fennec/fur/server" [ "fennec.fur" ];
+              library "fennec.pulse.sift" "fennec/pulse/sift" [] ])
+     in
      let watch_roots = [ "examples/site" ] in
      let dt = Fennec_dev.Dev_tests.create ~watch_roots ~root:src_root () in
      Fennec_dev.Dev_tests.set_worker dt (Some w);

@@ -1,4 +1,4 @@
-(** Derive a dev-loop test's Dynlink chain from [dune describe workspace].
+(** Derive a dev-loop test's Dynlink chain from [dune describe workspace --format csexp].
 
     The warm test worker ({!Test_worker}) keeps the stable framework linked once and Dynlinks the rest per
     edit. This module computes that rest: every library in the test's closure the worker does not already
@@ -27,18 +27,17 @@ val error_to_string : error -> string
 
 (** [derive ~describe ~preloaded ~test_libs ~target] computes the chain, or an {!error}.
 
-    - [describe]    : the output of [dune describe workspace]
+    - [build_prefix] : what the paths of the describe begin with, before the workspace-relative part
+                       ({!Build_dir.describe_prefix})
+    - [describe]    : what [dune describe workspace --format csexp] says
     - [preloaded]   : library names linked into the worker; their closure is provided, never reloaded
     - [test_libs]   : the test stanza's direct [(libraries …)] names (describe omits [(test)] stanzas,
                       so these come from the caller parsing the test's [dune])
     - [target]      : the test exe's workspace-relative target ([…/<name>.exe])
-    - [build_prefix] : the build-context prefix to strip off describe's [source_dir]s (default
-                       ["_build/default/"]; the dev loop passes {!Build_dir.describe_prefix}, which is
-                       absolute under an isolated per-profile build dir)
     - [files]       : the names in the folder of an installed library (default: those on the disk) *)
 val derive :
-  ?build_prefix:string ->
   ?files:(string -> string list) ->
+  build_prefix:string ->
   describe:string ->
   preloaded:string list ->
   test_libs:string list ->
@@ -59,7 +58,7 @@ val inline_runner_cmo : runner_target:string -> string
     {!derive}'s closure seeded by [lib] itself (so [lib]'s own [.cma] is in the chain), capped with
     {!inline_runner_cmo} instead of an authored test module. *)
 val derive_inline :
-  ?build_prefix:string ->
+  build_prefix:string ->
   describe:string ->
   preloaded:string list ->
   lib:string ->
@@ -67,7 +66,7 @@ val derive_inline :
   unit ->
   (t, error) result
 
-(** Parse the [library] entries out of a [dune describe workspace] document. Exposed for callers that
+(** Parse the [library] entries out of what [dune describe workspace --format csexp] says. Exposed for callers that
     want the graph directly; [derive] is the usual entry point. *)
 type lib = {
   name : string;              (** the public name when the library has one *)

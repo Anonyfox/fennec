@@ -69,18 +69,15 @@ val release_context_dir : root:string -> string
     next build is a full one, once — dune keys its state on absolute paths). Call before a release build. *)
 val prepare_release : root:string -> unit
 
-(** The prefix to strip off a [dune describe] [source_dir] to recover a workspace-relative path. Tracks
-    {!dune_build_dir}: relative ["_build/default/"] on the default dir, absolute otherwise. *)
-val describe_prefix : root:string -> string
-
-(** [dune describe <args>] for {!Command}, and what it takes in the environment to run in a build dir of its own
-    ([_build/describe.noindex]), so that it never waits on the lock the live [dune build --watch] holds. *)
+(** [dune describe <args>] for {!Command}, answered in the form that {!Csexp} reads, and what it takes in the
+    environment to run in a build dir of its own ([_build/describe.noindex]), so that it never waits on the lock the
+    live [dune build --watch] holds. *)
 val describe : string list -> string list
 
 val describe_env : root:string -> (string * string) list
 
-(** Map the paths of a {!describe} output back onto the dev loop's build dir. *)
-val rebase_describe : root:string -> string -> string
+(** What its paths begin with, before the workspace-relative part. *)
+val describe_prefix : root:string -> string
 
 (** Export [DUNE_BUILD_DIR] into this process's environment so every dune child (watch, worker build,
     describe) targets the per-profile root — first renaming an older fennec's plain-named root
