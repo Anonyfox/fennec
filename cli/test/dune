@@ -23,11 +23,11 @@
   test_mongo_rs)
  (libraries fennec_dev fennec_fastlane fennec_tty fennec-paw fennec_testcmd unix))
 
-; What only the program itself shows: how a command treats its input.
+; What only the whole program shows: a command in the wrong place, or typed by hand.
 (test
- (name test_agent_mark)
- (modules test_agent_mark)
- (libraries fennec_fastlane unix)
+ (name test_typed)
+ (modules test_typed)
+ (libraries fennec_dev fennec_fastlane unix)
  (action
   (run %{test} %{exe:../fennec.exe})))
 

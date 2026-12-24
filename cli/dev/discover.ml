@@ -178,8 +178,9 @@ let under ~scope dir = scope = "" || dir = scope || (String.length dir > String.
 
 (* find the single server executable in the cwd subtree, or a clean error message *)
 let find () : (t, string) result =
+  Result.bind (Build_dir.here ()) @@ fun _ ->
   let described = Command.run [ "dune"; "describe"; "--format"; "csexp" ] in
-  (* separate "dune itself failed" (no project, a dune file with a mistake, no dune) from "dune ran but we couldn't
+  (* separate "dune itself failed" (a dune file with a mistake, no dune) from "dune ran but we couldn't
      parse it" (a dune version whose `describe` shape we don't understand) — the fixes differ. *)
   if not (Command.succeeded described) then Error ("dune could not read this project (`dune describe`):\n\n" ^ String.trim described.err)
   else

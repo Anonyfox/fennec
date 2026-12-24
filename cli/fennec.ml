@@ -1377,7 +1377,11 @@ let clean_cmd =
   let force =
     Arg.(value & flag & info [ "force"; "f" ] ~doc:"Skip the confirmation prompt (required for --db in CI / non-interactive shells).")
   in
-  let go db force = Fennec_dev.Lifecycle.clean ~root:(project_root (Sys.getcwd ())) ~db ~force () in
+  let go db force =
+    match Fennec_dev.Build_dir.here () with
+    | Error why -> Printf.eprintf "fennec clean: %s\n%!" why; 1
+    | Ok root -> Fennec_dev.Lifecycle.clean ~root ~db ~force ()
+  in
   let doc = "Remove build artifacts; with --db, also reset the dev database" in
   let man =
     [ `S Manpage.s_description;
@@ -1436,4 +1440,13 @@ let () =
   match Array.to_list Sys.argv with
   (* not a command for the parser: the options that follow are the held program's *)
   | _ :: command :: mark :: program when command = Fennec_dev.Lifeline.command -> exit (Fennec_dev.Lifeline.hold ~mark program)
-  | _ -> exit (Cmd.eval' main_cmd)
+  | _ ->
+    (* what the machine refuses (a folder that cannot be written, a full disk) is no mistake of fennec's, and is told as what
+       it is; one who asks for backtraces gets the exception *)
+    let refused what why = Printf.eprintf "fennec: %s%s\n%!" what why; 1 in
+    exit
+      (match Cmd.eval' ~catch:false main_cmd with
+       | code -> code
+       | exception Sys_error why when not (Printexc.backtrace_status ()) -> refused "" why
+       | exception Unix.Unix_error (why, call, what) when not (Printexc.backtrace_status ()) ->
+         refused ((if what = "" then call else what) ^ ": ") (Unix.error_message why))

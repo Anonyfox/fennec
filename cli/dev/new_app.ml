@@ -734,9 +734,11 @@ let files ~(name : string) : (string * string) list =
 
 let write_file = Scaffold.write_file
 
-(* a project name must be a sane directory name: no slashes / leading dot / control chars *)
+(* a project name must be a sane directory name: no slashes / leading dot / control chars. And the package gets it: opam wants
+   a letter in there *)
 let valid_project_name (s : string) : bool =
-  s <> "" && s.[0] <> '.'
+  s <> "" && s.[0] <> '.' && s.[0] <> '-'
+  && String.exists (fun c -> c >= 'a' && c <= 'z') (Scaffold.lib_name_of s)
   && String.for_all (fun c -> c <> '/' && c <> '\\' && c <> '\000') s
   && not (String.contains s ' ')
 
@@ -746,7 +748,7 @@ let dir_is_empty dir =
 let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
   if not (valid_project_name name) then begin
     Printf.eprintf
-      "fennec new: invalid project name %S — use a directory-safe name (letters, digits, - or _)\n"
+      "fennec new: invalid project name %S — use a directory-safe name (letters, digits, - or _, at least one letter)\n"
       name;
     1
   end

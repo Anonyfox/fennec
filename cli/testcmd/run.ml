@@ -85,9 +85,7 @@ let preview ?(max = 120) s =
   if String.length s <= max then s else String.sub s 0 (max - 1) ^ "\u{2026}"
 
 (* the fast gate: dune already builds + runs every @runtest test and returns the right exit
-   code. fennec is the only dune-aware process here (no nested watcher), so this is safe. We
-   pre-check for a dune project so the common "ran it in the wrong directory" mistake gets a
-   fennec-flavored hint instead of dune's raw "cannot find root / dune init project NAME". *)
+   code. fennec is the only dune-aware process here (no nested watcher), so this is safe. *)
 let the_server () = Fennec_dev.Ui.during "reading the project" Discover.find
 
 (* a cut's servers run as bytecode, which has to find the C libraries that the build before it made (the mongo driver's, those of
@@ -101,11 +99,9 @@ let heal_copies ~root dirs =
   | healed -> Printf.eprintf "fennec test: %s\n%!" (Fennec_dev.Stale_copies.notice healed)
 
 let run_unit () =
-  match Fennec_dev.Build_dir.workspace_root (Sys.getcwd ()) with
-  | None ->
-    Printf.eprintf "fennec test: not inside a project (no dune-project found here or above). Run it from your Fennec app.\n%!";
-    1
-  | Some root -> heal_copies ~root [ "." ]; Sys.command "dune build @runtest"
+  match Fennec_dev.Build_dir.here () with
+  | Error why -> Printf.eprintf "fennec test: %s\n%!" why; 1
+  | Ok root -> heal_copies ~root [ "." ]; Sys.command "dune build @runtest"
 
 (* the argv we hand a suite executable, derived from the options + cut. We pass only what a
    cut uses:

@@ -43,6 +43,10 @@ val context_dir : root:string -> string
     [dune-workspace]. Its [_build] is the one that is built into, also for a project inside of another. *)
 val workspace_root : string -> string option
 
+(** The workspace of the current directory, or what to say when there is none:
+    {[ match Build_dir.here () with Ok root -> build root | Error why -> prerr_endline ("fennec clean: " ^ why) ]} *)
+val here : unit -> (string, string) result
+
 (** Where dune keeps what it has built in the active build root, and the file that is there from the start of a
     [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
 val dune_record : root:string -> string

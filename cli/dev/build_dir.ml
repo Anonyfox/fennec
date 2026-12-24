@@ -30,6 +30,10 @@ let rec workspace_root dir =
   let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
   if above = None && marked then Some dir else above
 
+let here () =
+  Option.to_result (workspace_root (Sys.getcwd ()))
+    ~none:"not inside a project (no dune-project found here or above). Run it from your Fennec app, or start one: fennec new NAME"
+
 (* an isolated build root fennec owns *)
 let isolated ~root name = Filename.concat (Filename.concat root "_build") (name ^ ".noindex")
 
