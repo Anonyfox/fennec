@@ -157,9 +157,10 @@ module type REACTIVE = sig
         [(doc -> doc) option option] triple-state.) *)
     type cursor_transform = Inherit | Disable | Override of (doc -> doc)
 
-    (** [find c ?selector ?sort ?skip ?limit ?fields ?transform ()] builds a cursor. [transform]
-        defaults to [Inherit]; pass [Disable] to turn the transform off for this cursor, or
-        [Override f] to set a per-cursor one. *)
+    (** [find c ?selector ?sort ?skip ?limit ?fields ?transform ()] builds a cursor. It has at most
+        [limit] documents, so none for zero and below, and all of them without a [limit]. A negative
+        [skip] skips nothing. [transform] defaults to [Inherit]; pass [Disable] to turn the transform
+        off for this cursor, or [Override f] to set a per-cursor one. *)
     val find :
       t ->
       ?selector:doc ->

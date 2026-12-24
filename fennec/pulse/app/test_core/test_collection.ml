@@ -120,6 +120,14 @@ let () =
       | Fennec_pulse.Reactive.Added _ -> incr stray | _ -> ())
   in
   check "a subscription whose params don't fit the codec gets an empty window" (!stray = 0);
+  let sent n =
+    let count = ref 0 in
+    (Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.Int n ] ~on:(fun _ -> incr count)).stop ();
+    !count
+  in
+  check "whoever subscribes to none, or to fewer, does not get all" (List.map sent [ 1; 0; -1 ] = [ 1; 0; 0 ]);
+  check "nor does a read" (Pulse.find collection ~limit:0 () = [] && Pulse.find collection ~limit:(-1) () = []);
+  check "a negative skip skips nothing" (Pulse.find collection ~sort:by_name_desc ~skip:(-1) () = Pulse.find collection ~sort:by_name_desc ());
 
   (* a part of each document *)
   let den name score = Pulse.create dens { id = ""; name; score; secret = "a key"; visits = [ "ada"; "bob" ] } in

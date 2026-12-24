@@ -466,6 +466,8 @@ let%test "read_now: a one-shot typed read of the cache, the sim's own writes inc
   (match before with [ { id = "1"; label = "Alpha" } ] -> true | _ -> false)
   && after = [ beta ] && beta.label = "Beta"
   && List.length (Live.read_now lv item_def ~limit:1 ()) = 1
+  && Live.read_now lv item_def ~limit:0 () = [] && Live.read_now lv item_def ~limit:(-1) () = []
+  && List.length (Live.read_now lv item_def ~skip:(-1) ()) = 2
 
 (* ── server-wins under BUGGY stubs: the reveal (sub_stopped) is the arbiter, whatever the stub did ── *)
 let%test "server-wins: a PHANTOM optimistic insert (server never created it) vanishes at reveal" =

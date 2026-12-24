@@ -55,7 +55,7 @@ val sub_stopped : t -> string -> unit
 (** {2 Queries & seeding} *)
 
 (** [fetch t name ?selector ?sort ?skip ?limit ?fields ()] runs a Minimongo query over the merged
-    collection and returns the matching documents. *)
+    collection and returns the matching documents, at most [limit] of them: none for zero and below. *)
 val fetch :
   t ->
   string ->

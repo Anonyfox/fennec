@@ -89,7 +89,7 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     cache never stores one person's rows for another).
 
     A publication is a WINDOW when it needs to be — Meteor's [find(q, {sort, limit})]: [?sort] orders
-    it and [?limit] caps it. [?name] (default: the collection's name) lets one collection have several
+    it and [?limit] caps it (at zero and below, nothing is sent). [?name] (default: the collection's name) lets one collection have several
     publications, e.g. ["rooms"] and ["rooms.mine"]; a component subscribes with
     [Pulse.subscribe ~name:"rooms.mine" ()]. A publication that takes params (a room, a page size) is
     {!publish_with}.
