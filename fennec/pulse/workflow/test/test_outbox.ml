@@ -24,6 +24,13 @@ end
 
 let hour = 3600.
 
+(* the log has a line for each try that fails, and here are three days of them *)
+let quietly f =
+  let log = Unix.dup Unix.stderr and nowhere = Unix.openfile "/dev/null" [ O_WRONLY ] 0 in
+  Unix.dup2 nowhere Unix.stderr;
+  Unix.close nowhere;
+  Fun.protect f ~finally:(fun () -> Unix.dup2 log Unix.stderr; Unix.close log)
+
 let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
@@ -68,7 +75,7 @@ let () =
   check "it is tried again a second later" (!tries = 2);
   tick ();
   check "and then not at once, but after two" (!tries = 2);
-  for _ = 1 to 10 * 360 do later 10.; tick () done;
+  quietly (fun () -> for _ = 1 to 10 * 360 do later 10.; tick () done);
   check (Printf.sprintf "in ten hours it was tried a few times, and not each second (%d)" !tries) (!tries > 15 && !tries < 30);
   away := false;
   later hour;
@@ -83,11 +90,12 @@ let () =
   delivered := [];
   Outbox.enqueue ~kind:"away" ~payload:(payload "late");
   let began = hand.now and ended = ref 0. in
-  for _ = 1 to 4 * 24 * 6 do
-    let before = !tries in
-    later 600.; tick ();
-    if !tries > before then ended := hand.now -. began
-  done;
+  quietly (fun () ->
+      for _ = 1 to 4 * 24 * 6 do
+        let before = !tries in
+        later 600.; tick ();
+        if !tries > before then ended := hand.now -. began
+      done);
   check (Printf.sprintf "it was tried for three days (%.1f)" (!ended /. (24. *. hour))) (!ended > 71. *. hour && !ended < 74. *. hour);
   check "and is still there" (owed () = [ "failed" ]);
   let for_days days =
