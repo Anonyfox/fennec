@@ -27,6 +27,7 @@ depends: [
   "base64"
   "zarith"
   "ptime"
+  "mirage-crypto"
   "mirage-crypto-rng"
   "domain-name"
   "ipaddr"

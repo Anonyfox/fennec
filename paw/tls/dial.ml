@@ -134,7 +134,7 @@ let secure ?authenticator t =
     (fun first ->
       let begins = Cstruct.get_char first 0 in
       if begins <> handshake && begins <> alert then fail t "speaks no TLS here: it begins with %S" (Cstruct.to_string first ~len:(min 40 (Cstruct.length first))));
-  let config ?ip () = match Tls.Config.client ~authenticator ?ip () with Ok config -> config | Error (`Msg why) -> failwith ("TLS: " ^ why) in
+  let config ?ip () = match Tls.Config.client ~ciphers:Tls_ciphers.ours ~authenticator ?ip () with Ok config -> config | Error (`Msg why) -> failwith ("TLS: " ^ why) in
   let begun =
     match (Ipaddr.of_string t.host, Result.bind (Domain_name.of_string t.host) Domain_name.host) with
     | Ok ip, _ -> Tls_eio.client_of_flow (config ~ip ()) t.flow
@@ -190,7 +190,7 @@ let%test_unit "of several addresses it is the first that answers" =
   took "none answers" 30. [ silent; silent ] "shop.test:80 does not answer";
   took "no address" 0. [] "shop.test has no address: there is no server of this name, or nobody here who can be asked for it"
 
-let%test_unit "TLS is for the server that was meant [budget 500ms: makes a certificate, and shakes hands]" =
+let%test_unit "TLS is for the server that was meant [budget 500ms: shakes hands]" =
   let certificate = Tls_termination.self_signed ~hosts:[ "localhost" ] () in
   let own = match (Tls.Config.of_server certificate).own_certificates with `Single (one :: _, _) -> one | _ -> assert false in
   let authenticator = X509.Authenticator.cert_fingerprint ~time:(fun () -> None) ~hash:`SHA256 ~fingerprint:(X509.Certificate.fingerprint `SHA256 own) in

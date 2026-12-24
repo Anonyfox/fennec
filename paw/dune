@@ -31,6 +31,7 @@
   ipaddr
   zarith
   ptime
+  mirage-crypto
   mirage-crypto-rng.unix
   ; only the inline tests have these, and a release has none of them
   eio.mock

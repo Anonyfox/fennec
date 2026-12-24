@@ -278,7 +278,8 @@ let obtain ~net ~clock ?authenticator ?dns ~directory ~account_key ?email ~show 
     let ordered = post (must directory "newOrder") ~payload:(Printf.sprintf {|{"identifiers":[{"type":"dns","value":"%s"}]}|} name) in
     let order = parse ordered in
     List.iter prove (List.filter_map Json.to_string_opt (list order "authorizations"));
-    let key = X509.Private_key.generate ~bits:2048 `RSA in
+    (* A new connection costs less than half of what it does with RSA, and every client that speaks TLS 1.2 knows this curve. *)
+    let key = X509.Private_key.generate `P256 in
     ignore (post (must order "finalize") ~payload:(Printf.sprintf {|{"csr":"%s"}|} (signing_request key name)));
     let certificate =
       until ~clock ~what:"the certificate" @@ fun () ->

@@ -635,7 +635,7 @@ let%test "in-process TLS: real handshake + the handler sees scheme=https [budget
   (* status line "HTTP/1.1 200 OK" + the handler's scheme echo as the body *)
   contains response " 200 " && String.length response >= 5 && String.sub response (String.length response - 5) 5 = "https"
 
-let%test_unit "one that begins no TLS, or something else, is let go [budget 300ms: makes a certificate]" =
+let%test_unit "one that begins no TLS, or something else, is let go" =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and tls = self_signed_ () in
   let https = Https.from (fun _ -> Some tls) in

@@ -26,7 +26,9 @@ val chain_of_pem : cert:string -> key:string -> chain
     fallback for a client sending no / an unmatched SNI). *)
 val server_of_chains : chain list -> t
 
-(** [of_files ~cert ~key] loads a PEM certificate chain and private key from the given file paths.
+(** [of_files ~cert ~key] loads a PEM certificate chain and private key from the given file paths. A key on a curve, such as
+    [openssl ecparam -name prime256v1 -genkey] makes, costs the server much less for each new connection than one of RSA, and every
+    client of today knows it.
     @raise Failure on a malformed certificate, key, or configuration. *)
 val of_files : cert:string -> key:string -> t
 

@@ -20,17 +20,17 @@ let chain_of_pem ~cert ~key : chain =
 (* a server config presenting one chain, or selecting among many by SNI (with the first as the
    fallback for a client that sends no / an unmatched SNI).
 
-   Secure by default WITHOUT tuning: we pass no [~version]/[~ciphers], so mirage-tls applies its
-   curated defaults — protocol floor TLS 1.2 (range TLS 1.2–1.3; 1.0/1.1 are not even offered) and a
-   modern ciphersuite set (no RC4/export/NULL). We deliberately do NOT pin them: mirage-tls is
-   security-maintained and its floor only ever rises, so tracking the library is safer than freezing a
+   Secure by default WITHOUT tuning: we pass no [~version], and as ciphers what mirage-tls takes by itself, in an order of our own
+   ({!Tls_ciphers}). So the floor is TLS 1.2 (1.0/1.1 are not even offered) with a modern set (no RC4/export/NULL). We deliberately
+   do NOT pin them: mirage-tls is security-maintained and its floor only ever rises, so tracking the library is safer than freezing a
    range here. A dev never has to think about protocol/cipher hardening. *)
 let server_of_chains (chains : chain list) : t =
   ensure_rng ();
+  let config certificates = or_fail "config" (Tls.Config.server ~ciphers:Tls_ciphers.ours ~certificates ()) in
   match chains with
   | [] -> failwith "fennec: TLS — no certificate"
-  | [ c ] -> or_fail "config" (Tls.Config.server ~certificates:(`Single c) ())
-  | _ -> or_fail "config" (Tls.Config.server ~certificates:(`Multiple chains) ()) (* SNI-select among the certs *)
+  | [ c ] -> config (`Single c)
+  | _ -> config (`Multiple chains) (* SNI-select among the certs *)
 
 let of_pem ~cert ~key : t = server_of_chains [ chain_of_pem ~cert ~key ]
 
@@ -62,14 +62,14 @@ let sign_itself ~hosts key =
 
 let self_signed ?(hosts = [ "localhost" ]) () : t =
   ensure_rng ();
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  let key = X509.Private_key.generate `P256 in
   server_of_chains [ ([ sign_itself ~hosts:(match hosts with [] -> [ "localhost" ] | hs -> hs) key ], key) ]
 
 (* ──── tls_termination test ──── *)
 
 (* the dev self-signed cert builds a valid config AND actually covers the requested hosts (its SAN is
    what mirage-tls matches SNI against), so https://localhost works locally with no openssl, no files. *)
-(* a FIXED 2048-bit RSA key (throwaway) for re-signing below: only [self_signed]'s own key must be generated *)
+(* a FIXED 2048-bit RSA key (throwaway): to make one takes up to 200 ms *)
 let%fixture test_key_pem = {|-----BEGIN PRIVATE KEY-----
 MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCmkek23p1esd5j
 HntoJDPspKtos8vffZ02W9LXa9qOVAvIyTNrG21ldgdIL/cFwp7AbAjhx+rX8G6d
@@ -120,12 +120,37 @@ let%test "a certificate and its key come from files; of several pairs each host 
          | `Multiple both -> List.map hosts both = [ [ "localhost" ]; [ "other.test" ] ]
          | _ -> false)
 
-let%test "self_signed builds a config whose certificate covers the requested hosts [budget 300ms: self_signed's RSA keygen is a random prime search]" =
+let%test "self_signed builds a config whose certificate covers the requested hosts" =
   ignore (self_signed ());
-  let key = match X509.Private_key.decode_pem test_key_pem with Ok k -> k | Error (`Msg m) -> failwith m in
+  let key = X509.Private_key.generate `P256 in
   let long = String.concat "." (List.init 8 (fun _ -> "a-long-name")) ^ ".test" in
   let covers hosts =
     let names = X509.Certificate.hostnames (sign_itself ~hosts key) in
     List.for_all (fun h -> X509.Host.Set.exists (fun (_, d) -> Domain_name.to_string d = h) names) hosts
   in
   covers [ "localhost"; "app.test" ] && covers [ long ]
+
+(* what both sides agree on, without a network *)
+let%fixture agreed_ server client =
+  let after state words = match Tls.Engine.handle_tls state words with Ok (state, _, `Response said, _) -> (state, said) | Error (why, _) -> failwith (Tls.Engine.string_of_failure why) in
+  let rec talk speaker listener = function
+    | None -> (speaker, listener)
+    | Some words ->
+      let listener, said = after listener words in
+      talk listener speaker said
+  in
+  let client, hello = Tls.Engine.client client in
+  let one, _ = talk client (Tls.Engine.server server) (Some hello) in
+  match Tls.Engine.epoch one with Ok epoch -> epoch.ciphersuite | Error () -> failwith "they did not come to an end"
+
+let%test "a server decides what a connection is encrypted with, for each kind of key and each version" =
+  ensure_rng ();
+  let pair key = server_of_chains [ ([ sign_itself ~hosts:[ "localhost" ] key ], key) ] in
+  let rsa = pair (Result.get_ok (X509.Private_key.decode_pem test_key_pem)) and curve = pair (X509.Private_key.generate `P256) in
+  let client version = Result.get_ok (Tls.Config.client ~authenticator:(fun ?ip:_ ~host:_ _ -> Ok None) ~version ~ciphers:(List.rev Tls_ciphers.ours) ()) in
+  let first what = List.find what Tls_ciphers.ours in
+  let newest = first Tls.Ciphersuite.ciphersuite_tls13 in
+  let older kind = first (fun one -> (not (Tls.Ciphersuite.ciphersuite_tls13 one)) && Tls.Ciphersuite.ciphersuite_keytype one = kind) in
+  List.for_all (fun server -> agreed_ server (client (`TLS_1_2, `TLS_1_3)) = newest) [ rsa; curve ]
+  && agreed_ rsa (client (`TLS_1_2, `TLS_1_2)) = older `RSA
+  && agreed_ curve (client (`TLS_1_2, `TLS_1_2)) = older `EC

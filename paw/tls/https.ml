@@ -97,7 +97,7 @@ let%fixture with_env_ vars test =
   List.iter (fun (name, value) -> Unix.putenv name value) vars;
   Fun.protect ~finally:(fun () -> List.iter (fun (name, value) -> Unix.putenv name value) before) test
 
-let%test_unit "in development nothing is ordered, and in production not without a name [budget 300ms: makes a certificate]" =
+let%test_unit "in development nothing is ordered, and in production not without a name" =
   Eio_main.run @@ fun env ->
   let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
   let acme = Acme.auto ~store:(Cert_store.memory ()) () in

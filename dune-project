@@ -71,6 +71,7 @@
   domain-name
   zarith
   ptime
+  mirage-crypto
   mirage-crypto-rng
   digestif
   base64
@@ -197,6 +198,7 @@
   base64
   zarith
   ptime
+  mirage-crypto
   mirage-crypto-rng
   domain-name
   ipaddr
