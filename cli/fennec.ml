@@ -385,7 +385,7 @@ let release_cmd =
          $(b,Fennec.serve)), build it native under the $(b,release) profile — inline tests stripped, and \
          a web app's assets baked into the binary — then assert it is $(i,prod-lean) (links none of the \
          CDP/Chrome/yojson test machinery) and that its web root actually embedded, $(b,strip) it, and \
-         stage it into $(b,./dist).";
+         stage it into $(b,dist) in the app's folder, whichever folder of the app this is run in.";
       `P
         "The build itself is plain dune: $(b,dune build --profile release) yields the same binary. \
          $(b,fennec release) adds the parts that are easy to get wrong — the right incantation, the two \

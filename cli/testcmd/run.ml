@@ -335,15 +335,15 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
   match the_server () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
-    let cwd = Sys.getcwd () in
+    let cwd = Sys.getcwd () and app = d.Discover.home in
     (* suites = the source files in the cut dir; we still discover them per-file (for per-suite
        instance allocation + the --only-file token), but they all compile into ONE runner exe. *)
-    let suites = Suites.discover ~root:d.Discover.root ~cwd ~dir in
+    let suites = Suites.discover ~root:d.Discover.root ~app ~dir in
     if suites = [] then (
-      Printf.printf "fennec test: no %s suites found (looked in %s)\n%!" (suite_to_string cut) (Filename.concat cwd dir);
+      Printf.printf "fennec test: no %s suites found (looked in %s)\n%!" (suite_to_string cut) (Filename.concat app dir);
       0 (* nothing to run is not a failure *))
     else
-      let reldir = Suites.relativize ~root:d.Discover.root ~cwd in
+      let reldir = Suites.relativize ~root:d.Discover.root app in
       let runner_exe = Suites.exe_path ~root:d.Discover.root ~reldir ~dir ~name:"run" in
       let runner_target = Suites.build_target ~reldir ~dir ~name:"run" in
       (* build the app instance and the cut's single runner in one dune invocation — fennec is the
@@ -351,8 +351,8 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
          [dev] alias (the convention every fennec app declares: server.bc + webroot where it serves
          one — an API-only app is just server.bc), the same alias `fennec dev` builds. Targets are
          root-relative, so build from the workspace root, then RESTORE the cwd: `fennec test all`
-         runs orchestrate once per cut, and a lingering chdir would make the next cut look under the
-         wrong directory. *)
+         runs orchestrate once per cut, and a lingering chdir would make the next cut ask for another
+         app. *)
       Fun.protect ~finally:(fun () -> try Sys.chdir cwd with _ -> ()) @@ fun () ->
       Sys.chdir d.Discover.root;
       let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
@@ -446,17 +446,17 @@ let orchestrate_system ~(args : string list) : int =
   match the_server () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
-    let cwd = Sys.getcwd () in
+    let cwd = Sys.getcwd () and app = d.Discover.home in
     let dir = "test/system" in
-    if not (try Sys.is_directory (Filename.concat cwd dir) with _ -> false) then (
-      Printf.printf "fennec test: no system suites found (looked in %s)\n%!" (Filename.concat cwd dir);
+    if not (try Sys.is_directory (Filename.concat app dir) with _ -> false) then (
+      Printf.printf "fennec test: no system suites found (looked in %s)\n%!" (Filename.concat app dir);
       0 (* nothing to run is not a failure *))
     else
-      let reldir = Suites.relativize ~root:d.Discover.root ~cwd in
+      let reldir = Suites.relativize ~root:d.Discover.root app in
       let runner_exe = Suites.exe_path ~root:d.Discover.root ~reldir ~dir ~name:"run" in
       let runner_target = Suites.build_target ~reldir ~dir ~name:"run" in
-      (* build from the workspace root (targets are root-relative), then RESTORE cwd: the runner
-         runs with cwd = the app dir (= FENNEC_APP_DIR), and `fennec test all` reuses cwd later. *)
+      (* build from the workspace root (targets are root-relative), run in the app dir
+         (= FENNEC_APP_DIR), then RESTORE the cwd, which `fennec test all` reuses later. *)
       Fun.protect ~finally:(fun () -> try Sys.chdir cwd with _ -> ()) @@ fun () ->
       Sys.chdir d.Discover.root;
       (* the app's [dev] alias = the instance on disk (server.bc + webroot where it serves one) *)
@@ -470,7 +470,7 @@ let orchestrate_system ~(args : string list) : int =
        | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
        | _ ->
          find_stubs ();
-         Sys.chdir cwd; (* run from the app dir (Fun.protect restores either way) *)
+         Sys.chdir app;
          let fennec_bin =
            let e = Sys.executable_name in
            if Filename.is_relative e then Filename.concat cwd e else e
@@ -478,7 +478,7 @@ let orchestrate_system ~(args : string list) : int =
          let module D = Paw.Dev_proto in
          let env =
            [ (D.env_test_bin, fennec_bin);
-             (D.env_test_app_dir, cwd);
+             (D.env_test_app_dir, app);
              (D.env_test_server_bc, d.Discover.exe);
              (D.env_test_root, d.Discover.root);
              (Instance.rerun_env, "fennec test system") ]
@@ -505,7 +505,7 @@ let run_docs ~promote (o : options) : int =
 let scaffold (args : string list) : int =
   match args with
   | cut :: name :: _ ->
-    (match Scaffold.create ~cwd:(Sys.getcwd ()) ~cut ~name with
+    (match Result.bind (the_server ()) (fun d -> Scaffold.create ~app:d.Discover.home ~cut ~name) with
      | Ok created ->
        List.iter (fun f -> say "  \027[32m+\027[0m %s\n" f) created;
        say "\n\027[2mrun it:\027[0m fennec test %s\n%!" cut;

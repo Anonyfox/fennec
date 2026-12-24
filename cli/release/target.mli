@@ -8,6 +8,7 @@ type t = {
   root : string;  (** dune workspace root (absolute) *)
   name : string;  (** the server executable's name *)
   src_dir : string;  (** its source directory, workspace-relative *)
+  home : string;  (** the app's folder (absolute), where what is made for it goes: [dist/] and the Dockerfile *)
   exe_target : string;  (** the dune target to build, workspace-relative: [<src_dir>/<name>.exe] *)
   built_exe : string;  (** the built native binary, absolute, under [_build/default] *)
   assets_ml : string;  (** the generated [assets.ml] beside it (may be absent: an API/SSR-only app) *)

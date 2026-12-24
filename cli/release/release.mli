@@ -14,9 +14,9 @@ type opts = {
 }
 
 (** Run the pipeline, streaming progress + the deploy contract (or an actionable error). With no
-    [targets] this builds for the current host: filesystem side effects relative to the cwd (the project
-    root) — it stages the stripped binary under [opts.outdir] (default [dist]) and, with [opts.docker],
-    writes a [./Dockerfile]. With [targets], it cross-builds via Docker instead (see {!Cross}): each
+    [targets] this builds for the current host: filesystem side effects in the app's folder, whichever
+    folder of the app is the current one — it stages the stripped binary under [opts.outdir] (default
+    [dist]) and, with [opts.docker], writes a [./Dockerfile]. With [targets], it cross-builds via Docker instead (see {!Cross}): each
     target's binary lands in [<outdir>/<os-arch>/], or — with [image] — is tagged as a runtime image.
     Returns the process exit code: [0] on success, [1] on any failure (discovery, build, a prod-lean
     leak, a missing web-root embed, staging, or a failed cross target). *)

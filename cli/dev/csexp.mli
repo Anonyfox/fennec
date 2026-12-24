@@ -18,3 +18,11 @@ val take : string -> (t * string) option
 
 (** The value of a field of a record, [((name value) …)]. *)
 val field : string -> t -> t option
+
+(** The same where the value is an atom, [""] if it is not there; and where it is a list, the atoms in it. *)
+val atom : string -> t -> string
+
+val atoms : string -> t -> string list
+
+(** The records of a kind in a description of dune's, [((library ((name …) …)) (executables (…)) …)]. *)
+val records : string -> t -> t list

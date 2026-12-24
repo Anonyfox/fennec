@@ -7,26 +7,12 @@
    executable whose sources call [Fennec.serve]. Zero or more than one is an error with a clean
    message — the same invariant the runtime enforces ({!Fennec.serve} refuses a second call).
 
-   Robustness: paths come from dune (not guessed), the scope is the cwd subtree (so running in an
-   app dir finds that app), and the artifact path is derived from dune's own layout. The textual
+   Robustness: paths come from dune (not guessed), the scope is the cwd subtree or the next folder above
+   it with a server (so running anywhere in an app finds that app), and the artifact path is derived from
+   dune's own layout. The textual
    serve-call scan is a heuristic for discovery only; correctness is guaranteed at runtime. *)
 
 open Csexp
-
-(* ---- navigation helpers over the parsed tree ---- *)
-
-(* every node shaped [(head . rest)], anywhere in the tree, as its [rest] *)
-let find_records (head : string) (tree : Csexp.t) : Csexp.t list =
-  let out = ref [] in
-  let rec go t =
-    (match t with List (Atom h :: r :: _) when h = head -> out := r :: !out | _ -> ());
-    match t with List items -> List.iter go items | Atom _ -> ()
-  in
-  go tree;
-  List.rev !out
-
-let names_of rec_ =
-  match field "names" rec_ with Some (List l) -> List.filter_map (function Atom x -> Some x | _ -> None) l | _ -> []
 
 let module_impls rec_ : string list =
   match field "modules" rec_ with
@@ -34,11 +20,9 @@ let module_impls rec_ : string list =
     List.filter_map (fun m -> match field "impl" m with Some (List [ Atom p ]) -> Some p | _ -> None) mods
   | _ -> []
 
-let root_of tree = match find_records "root" tree with Atom r :: _ -> Some r | _ -> None
-
 (* ---- the search ---- *)
 
-type t = { root : string; name : string; src_dir : string; exe : string; targets : string list }
+type t = { root : string; name : string; src_dir : string; home : string; exe : string; targets : string list; workspace : Csexp.t }
 
 let contains hay needle =
   let lh = String.length hay and ln = String.length needle in
@@ -176,72 +160,75 @@ let cwd_rel ~root =
 
 let under ~scope dir = scope = "" || dir = scope || (String.length dir > String.length scope && String.sub dir 0 (String.length scope + 1) = scope ^ "/")
 
-(* find the single server executable in the cwd subtree, or a clean error message *)
-let find () : (t, string) result =
-  Result.bind (Build_dir.here ()) @@ fun _ ->
+(* the servers below this folder or, where there are none, below the next one above it that has some; with that folder *)
+let rec nearest ~scope servers =
+  match List.filter (fun (_, dir) -> under ~scope dir) servers with
+  | [] when scope <> "" -> nearest servers ~scope:(match Filename.dirname scope with "." -> "" | above -> above)
+  | found -> (scope, found)
+
+let%test "from any folder of an app it is the app's server, and from the folder of several it is all of them" =
+  let blog = ("server", "examples/blog") and shop = ("server", "examples/shop") in
+  let from scope = nearest ~scope [ blog; shop ] in
+  from "examples/blog" = ("examples/blog", [ blog ]) && from "examples/blog/web/components" = ("examples/blog", [ blog ])
+  && from "examples" = ("examples", [ blog; shop ]) && from "docs" = ("", [ blog; shop ])
+
+let%test "a server in a folder of its own is the project's, whose tests are beside it" =
+  let project = [ ("server", "bin") ] in
+  List.for_all (fun scope -> nearest ~scope project = ("", project)) [ ""; "web"; "web/components"; "test/http" ]
+  && nearest ~scope:"web" [ ("server", ".") ] = ("", [ ("server", ".") ]) && nearest ~scope:"web" [] = ("", [])
+
+let describe () =
   let described = Command.run [ "dune"; "describe"; "--format"; "csexp" ] in
   (* separate "dune itself failed" (a dune file with a mistake, no dune) from "dune ran but we couldn't
      parse it" (a dune version whose `describe` shape we don't understand) — the fixes differ. *)
   if not (Command.succeeded described) then Error ("dune could not read this project (`dune describe`):\n\n" ^ String.trim described.err)
-  else
-  match (try Some (parse described.out) with Failure _ -> None) with
-  | None -> Error "could not parse `dune describe` output — unsupported dune version?"
-  | Some tree -> (
-    match root_of tree with
-    | None -> Error "could not determine the dune workspace root"
-    | Some root -> (
-      match cwd_rel ~root with
-      | None -> Error "current directory is outside the dune workspace"
-      | Some scope ->
-        (* every (server src-dir, exe name) whose source calls Fennec.serve, scoped to the cwd *)
-        let servers =
-          List.filter_map
-            (fun rec_ ->
-              let impls = module_impls rec_ |> List.map strip_build in
-              let src_dir = match impls with p :: _ -> Filename.dirname p | [] -> "" in
-              if not (under ~scope src_dir) then None
-              else
-                let serves =
-                  List.exists
-                    (fun rel ->
-                      let abs = Filename.concat root rel in
-                      match (try Some (In_channel.with_open_bin abs In_channel.input_all) with _ -> None) with
-                      | Some src -> calls_serve src
-                      | None -> false)
-                    impls
-                in
-                if serves then Some (List.nth_opt (names_of rec_) 0, src_dir) else None)
-            (find_records "executables" tree)
-          (* one record can list several names; keep distinct (name, dir) servers *)
-          |> List.filter_map (function Some n, d -> Some (n, d) | None, _ -> None)
-          |> List.sort_uniq compare
-        in
-        match servers with
-        | [] ->
-          (* this is a discovery HEURISTIC (a textual scan); a real server can be missed (e.g. it
-             calls serve through a module alias). So don't assert the user didn't call serve — say
-             what we looked for, and point at the explicit escape hatch that skips discovery. *)
-          Error
-            (Printf.sprintf
-               "no executable that calls Fennec.serve was found%s.\n\
-                If yours does (e.g. via a module alias, or `open Fennec.App`), run it explicitly:\n\
-               \  fennec dev path/to/server.bc   (the built bytecode under _build/default/…)"
-               (if scope = "" then "" else " under " ^ scope))
-        | [ (name, src_dir) ] ->
-          (* the BYTECODE exe: bytecode keeps dev cycles fast (no native codegen / C relinking
-             per edit). Spawning a .bc directly needs CAML_LD_LIBRARY_PATH for its C stubs — the
-             dev runner sets that (see Dev.run) so it doesn't depend on the parent shell. *)
-          let exe = Printf.sprintf "%s/_build/default/%s/%s.bc" root src_dir name in
-          (* the server's BYTECODE target. The caller adds the served web-root dir target (it
-             knows its name, the [--assets] dir) — together they rebuild the SSR server AND the
-             client bundle, but NOT the directory's native server.exe, whose ocamlopt pass is
-             pure waste in a bytecode dev loop. *)
-          let targets = [ Printf.sprintf "%s/%s.bc" src_dir name ] in
-          Ok { root; name; src_dir; exe; targets }
-        | many ->
-          let listed = String.concat "\n" (List.map (fun (n, d) -> Printf.sprintf "  - %s (%s)" n d) many) in
-          Error
-            (Printf.sprintf
-               "multiple server entrypoints found — only one place may start the server:\n%s\nstart \
-                the server in exactly one executable, or pass the target explicitly."
-               listed)))
+  else match parse described.out with
+    | workspace -> Ok workspace
+    | exception Failure _ -> Error "could not parse `dune describe` output — unsupported dune version?"
+
+(* every executable whose source calls Fennec.serve, by its name and its source folder *)
+let servers ~root workspace =
+  records "executables" workspace
+  |> List.filter_map (fun executables ->
+         let sources = List.map strip_build (module_impls executables) in
+         let serves source =
+           match In_channel.with_open_bin (Filename.concat root source) In_channel.input_all with
+           | text -> calls_serve text
+           | exception Sys_error _ -> false
+         in
+         match atoms "names" executables, sources with
+         | name :: _, first :: _ when List.exists serves sources -> Some (name, Filename.dirname first)
+         | _ -> None)
+  |> List.sort_uniq compare
+
+(* find the single server executable in or around the cwd, or a clean error message *)
+let find () : (t, string) result =
+  let ( let* ) = Result.bind in
+  let* _ = Build_dir.here () in
+  let* workspace = describe () in
+  let* root = match atom "root" workspace with "" -> Error "could not determine the dune workspace root" | root -> Ok root in
+  let* scope = Option.to_result ~none:"current directory is outside the dune workspace" (cwd_rel ~root) in
+  match nearest ~scope (servers ~root workspace) with
+  | app, [ (name, src_dir) ] ->
+    (* the server's BYTECODE keeps dev cycles fast: no native codegen, no C relinking per edit. The caller
+       adds the served web root's target, and together they rebuild the SSR server AND the client bundle, but
+       NOT the directory's native server.exe, whose ocamlopt pass is pure waste in a bytecode dev loop. *)
+    Ok
+      { root; name; src_dir; workspace;
+        home = (if app = "" then root else Filename.concat root app);
+        exe = Printf.sprintf "%s/_build/default/%s/%s.bc" root src_dir name;
+        targets = [ Printf.sprintf "%s/%s.bc" src_dir name ] }
+  | _, [] ->
+    (* this is a discovery HEURISTIC (a textual scan); a real server can be missed (e.g. it calls serve
+       through a module alias). So don't assert the user didn't call serve — say what we looked for, and
+       point at the explicit escape hatch that skips discovery. *)
+    Error
+      "no executable that calls Fennec.serve was found.\n\
+       If yours does (e.g. via a module alias, or `open Fennec.App`), run it explicitly:\n\
+      \  fennec dev path/to/server.bc   (the built bytecode under _build/default/…)"
+  | _, several ->
+    Error
+      (Printf.sprintf
+         "more than one executable calls Fennec.serve:\n%s\n\
+          Run it in the folder of the app you mean. One app has one executable that starts its server."
+         (String.concat "\n" (List.map (fun (name, folder) -> Printf.sprintf "  - %s (%s)" name folder) several)))
