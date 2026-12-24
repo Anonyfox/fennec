@@ -100,33 +100,25 @@ R3Ya8OtCk/wbe5qcqjjntJrN
 -----END PRIVATE KEY-----
 |}
 
-(* a real, end-to-end load: openssl self-signs certs, then [of_files] must decode its PEM chain + key
-   and build a valid server config. openssl signs with the FIXED key above — generating RSA keys is a
-   prime search with a heavy-tailed run time, which blew the budget under a loaded gate. Skips
-   (passes) where openssl is absent. *)
-let%test "of_files loads a cert (Single) + server_of_chains SNI-selects among distinct certs (Multiple) [budget 500ms: spawns openssl to sign real certs]" =
-  if Sys.command "openssl version >/dev/null 2>&1" <> 0 then true
-  else
-    let dir = Filename.temp_dir "fennec_tls_" "" in
-    let c1 = Filename.concat dir "c1.pem" and k1 = Filename.concat dir "k1.pem" in
-    let c2 = Filename.concat dir "c2.pem" and k2 = Filename.concat dir "k2.pem" in
-    let gen cn cert key =
-      Out_channel.with_open_bin key (fun oc -> output_string oc test_key_pem);
-      Printf.sprintf "openssl req -x509 -key %s -out %s -days 1 -subj /CN=%s >/dev/null 2>&1" (Filename.quote key) (Filename.quote cert) cn
-    in
-    Fun.protect
-      ~finally:(fun () -> List.iter (fun f -> try Sys.remove f with _ -> ()) [ c1; k1; c2; k2 ]; (try Sys.rmdir dir with _ -> ()))
-      (fun () ->
-        Sys.command (gen "localhost" c1 k1) = 0 && Sys.command (gen "other.test" c2 k2) = 0
-        &&
-        let read p = In_channel.with_open_bin p In_channel.input_all in
-        match
-          ignore (of_files ~cert:c1 ~key:k1) (* Single *);
-          ignore (server_of_chains [ chain_of_pem ~cert:(read c1) ~key:(read k1); chain_of_pem ~cert:(read c2) ~key:(read k2) ]) (* Multiple, as on-demand builds *)
-        with
-        | () -> true
-        | exception _ -> false)
-
+let%test "a certificate and its key come from files; of several pairs each host gets its own" =
+  ensure_rng ();
+  let dir = Filename.temp_dir "fennec_tls_" "" in
+  let file name text =
+    let path = Filename.concat dir name in
+    Out_channel.with_open_bin path (fun out -> output_string out text);
+    path
+  in
+  let key = file "key.pem" test_key_pem in
+  let of_host host = file (host ^ ".pem") (X509.Certificate.encode_pem (sign_itself ~hosts:[ host ] (X509.Private_key.decode_pem test_key_pem |> Result.get_ok))) in
+  let mine = of_host "localhost" and other = of_host "other.test" in
+  let hosts (chain, _) = List.concat_map (fun one -> List.map (fun (_, d) -> Domain_name.to_string d) (X509.Host.Set.elements (X509.Certificate.hostnames one))) chain in
+  Fun.protect
+    ~finally:(fun () -> List.iter Sys.remove [ key; mine; other ]; Sys.rmdir dir)
+    (fun () ->
+      (match (Tls.Config.of_server (of_files ~cert:mine ~key)).own_certificates with `Single one -> hosts one = [ "localhost" ] | _ -> false)
+      && match (Tls.Config.of_server (of_file_pairs [ (mine, key); (other, key) ])).own_certificates with
+         | `Multiple both -> List.map hosts both = [ [ "localhost" ]; [ "other.test" ] ]
+         | _ -> false)
 
 let%test "self_signed builds a config whose certificate covers the requested hosts [budget 300ms: self_signed's RSA keygen is a random prime search]" =
   ignore (self_signed ());
