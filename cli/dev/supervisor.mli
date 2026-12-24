@@ -21,12 +21,12 @@ val run :
   ui:Ui.t ->
   ?port:int ->
   ?agent_dir:string ->
-  ?console_bc:string ->
+  ?console:Console_app.program ->
   targets:string list ->
   exe:string ->
   assets:string ->
   unit ->
   'a
-(** [?console_bc] is the path of the project's built [console] bytecode; when given ([dev --console]),
-    the supervisor spawns it, drives its eval socket, and pins a REPL prompt as the UI's bottom line. *)
+(** [?console] is the app's console; when given ([dev --console]), the supervisor starts it, drives its eval
+    socket, and pins a REPL prompt as the UI's bottom line. *)
 (* C-stub loading for spawned bytecode servers (CAML_LD_LIBRARY_PATH) lives in {!Stublibs}. *)

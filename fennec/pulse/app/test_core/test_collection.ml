@@ -10,6 +10,12 @@ module Pulse = Fennec_pulse_app
 type t = { id : string; name : string; status : string } [@@deriving model]
 
 let collection = Def.v "widgets" codec
+
+module Card = struct
+  type t = { id : string; title : string; due : string option; tags : string list } [@@deriving model]
+end
+
+let cards = Def.v "cards" Card.codec
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 
 let () =
@@ -31,6 +37,15 @@ let () =
   check "save of an unstored id inserts it under that id"
     (keyed.id = "user-42" && match Pulse.get collection "user-42" with Some x -> x.status = "on" | None -> false);
   ignore (Pulse.delete collection keyed);
+
+  (* what the value has no more, the stored document loses; what the model does not know of, it keeps *)
+  let card = Pulse.create cards { id = ""; title = "Dig"; due = Some "Monday"; tags = [ "sand"; "night" ] } in
+  let raw = Pulse.T.collection (Pulse.collection cards) in
+  ignore (Pulse.R.Collection.update raw (Bson.doc []) (Bson.doc [ ("$set", Bson.doc [ ("legacy", Bson.int 7) ]) ]));
+  ignore (Pulse.save cards { card with due = None; tags = [] });
+  check "save clears a None and an empty list" (Pulse.get cards card.id = Some { card with due = None; tags = [] });
+  check "and leaves a field alone that the model does not have"
+    (Option.bind (Pulse.R.Collection.find_one raw ()) (fun stored -> Bson.get_int stored "legacy") = Some 7);
 
   (* transaction rolls back on raise — the create inside vanishes (atomicity at the facade level) *)
   (try Pulse.transaction (fun () -> ignore (Pulse.create collection { id = ""; name = "ghost"; status = "x" }); failwith "boom")

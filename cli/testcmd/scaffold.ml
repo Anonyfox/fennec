@@ -90,24 +90,24 @@ let validate ~cut ~name : (unit, string) result =
     Error (Printf.sprintf "suite name %S must be a lowercase identifier (a-z, 0-9, _)" name)
   else Ok ()
 
-(* Create the scaffold under [cwd]: make [test/<cut>/], write the dune + run.ml (only if absent —
+(* Create the scaffold in the app's folder: make [test/<cut>/], write the dune + run.ml (only if absent —
    so a second `new` in the same cut just adds a suite), and the starter suite (error if it already
-   exists). Returns the files actually created (cwd-relative). The only disk-touching part. *)
-let create ~cwd ~cut ~name : (string list, string) result =
+   exists). Returns the files actually created (relative to the app). The only disk-touching part. *)
+let create ~app ~cut ~name : (string list, string) result =
   match validate ~cut ~name with
   | Error _ as e -> e
   | Ok () ->
     let reldir = Filename.concat "test" cut in
     let suite_rel = Filename.concat reldir (suite_file name) in
-    if Sys.file_exists (Filename.concat cwd suite_rel) then
+    if Sys.file_exists (Filename.concat app suite_rel) then
       Error (Printf.sprintf "%s already exists" suite_rel)
     else begin
-      (try Unix.mkdir (Filename.concat cwd "test") 0o755 with _ -> ());
-      (try Unix.mkdir (Filename.concat cwd reldir) 0o755 with _ -> ());
+      (try Unix.mkdir (Filename.concat app "test") 0o755 with _ -> ());
+      (try Unix.mkdir (Filename.concat app reldir) 0o755 with _ -> ());
       let created =
         List.filter_map
           (fun (rel, contents) ->
-            let path = Filename.concat cwd rel in
+            let path = Filename.concat app rel in
             if Sys.file_exists path then None
             else (Out_channel.with_open_bin path (fun oc -> output_string oc contents); Some rel))
           (files ~dir:reldir ~cut ~name)

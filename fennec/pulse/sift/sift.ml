@@ -200,6 +200,18 @@ let patch (c : 'a t) (old : 'a) (d : delta) : ('a, error list) result =
   let kept = List.filter (fun (k, _) -> not (List.mem k touched)) kvs in
   decode c (Bson.Document (kept @ d.set))
 
+let rec field_names : type a. a shape -> string list = function
+  | TObj o -> List.map (fun (Bound_field f) -> f.name) o.members
+  | TVariant { tag; cases } -> tag :: List.concat_map (fun (Case c) -> field_names (TObj c.body)) cases
+  | TCheck (_, _, _, inner) -> field_names inner
+  | TNorm (_, inner) -> field_names inner
+  | TConv (_, _, inner) -> field_names inner
+  | TCoerce inner -> field_names inner
+  | TLazy l -> field_names (Lazy.force l)
+  | _ -> []
+
+let left_out c encoded = List.filter (fun name -> Bson.get encoded name = None) (field_names c.shape)
+
 (* ---- positional parameter lists (DDP method params) --------------------------------------------- *)
 
 type 'a args = { enc_args : 'a -> Bson.t list; dec_args : Bson.t list -> ('a, string) result }

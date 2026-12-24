@@ -117,6 +117,10 @@ val diff : 'a t -> 'a -> 'a -> delta
     receiving side of reactive sync (apply a [$set]/[$unset] update to a typed value). *)
 val patch : 'a t -> 'a -> delta -> ('a, error list) result
 
+(** The top-level fields that the shape has and this encoding of a value has not: a [None], an empty [opt_list], what
+    belongs to another case of a variant. A stored document has to lose them to be that value ({!Update.whole}). *)
+val left_out : 'a t -> Bson.t -> string list
+
 (** A random value conforming to the shape, for property testing — structural, with refinements met
     best-effort by rejection sampling (simple length/enum/range yes; a hard [pattern] or a record-level
     cross-field invariant may not be). Pure given the {!Random.State.t}, so a seeded state reproduces. *)

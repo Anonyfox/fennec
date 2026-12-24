@@ -12,20 +12,20 @@
 (** A request from a frontend to the engine. [id] correlates an {!Eval}/{!Complete} with its replies. *)
 type request =
   | Hello of { cols : int }
-      (** opening handshake; [cols] is the terminal width, for pretty-printing. The engine replies
-          with exactly one {!Banner}. *)
+      (** opening handshake; [cols] is the terminal's width, which the results are laid out for. The
+          engine replies with exactly one {!Banner}. *)
   | Eval of { id : int; phrase : string }
       (** evaluate one toplevel [phrase] (a trailing [;;] is optional — the engine adds it). *)
   | Cancel of { id : int }
-      (** cancel the in-flight {!Eval} carrying this [id] (Ctrl-C on a hung evaluation). *)
+      (** cancel the in-flight {!Eval} carrying this [id] (Ctrl-C). It is read when the phrase lets
+          something else run. One that never does is ended by SIGINT to {!banner.pid}. *)
   | Complete of { id : int; prefix : string }
       (** request completions for [prefix] (the identifier under the cursor, e.g. ["Pulse.fi"]). *)
 
 (** The welcome context, sent once in reply to {!Hello}. *)
 type banner = {
-  app : string;  (** the app / project name *)
+  pid : int;  (** the engine's process *)
   backend : string;  (** the resolved data backend (the burrow path, a mongo URL, or [:memory:]) *)
-  version : string;  (** the framework version *)
   opened : string list;  (** the modules opened by the REPL preamble (e.g. [["Fennec"; "Paw"]]) *)
 }
 
@@ -34,9 +34,9 @@ type banner = {
 type reply =
   | Banner of banner
   | Output of { id : int; text : string; is_error : bool }
-      (** a chunk of an eval's output: the toplevel result line ([- : t = v]), the phrase's own
-          printed side effects, or — when [is_error] — a type error / raised exception. May arrive
-          in several chunks; concatenate them in order. *)
+      (** what an eval came to: the toplevel's result line ([- : t = v]) or — when [is_error] — a type
+          error / raised exception. What the phrase {e prints} is not in it: that goes to the process's
+          own output, at once and with everything else the app has to say. *)
   | Done of { id : int }  (** the {!Eval} with this [id] has finished (whether it succeeded or not). *)
   | Completions of { id : int; items : string list }
 

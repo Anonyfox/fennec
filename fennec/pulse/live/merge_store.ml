@@ -21,7 +21,8 @@
 
 module C = Minimongo
 
-type field_entry = { sub : string; prec : int; value : Bson.t }
+(* [gone]: a simulation has taken the field away, whoever else has a value for it; [value] says nothing then *)
+type field_entry = { sub : string; prec : int; value : Bson.t; gone : bool }
 
 type doc_view = {
   exists_in : (string, int) Hashtbl.t; (* subId -> precedence *)
@@ -158,10 +159,10 @@ let untrack t sub collection id =
 
 (* ---- field precedence (internal) ------------------------------------------ *)
 
-let set_field dv field sub prec value =
+let set_field ?(gone = false) dv field sub prec value =
   let cur = match Hashtbl.find_opt dv.fields field with Some l -> l | None -> [] in
   let without = List.filter (fun e -> e.sub <> sub) cur in
-  let sorted = List.sort (fun a b -> compare a.prec b.prec) ({ sub; prec; value } :: without) in
+  let sorted = List.sort (fun a b -> compare a.prec b.prec) ({ sub; prec; value; gone } :: without) in
   Hashtbl.replace dv.fields field sorted
 
 let clear_field dv field sub =
@@ -195,7 +196,7 @@ let recompute t cv id dv =
   else begin
     (* still present: the full merged doc takes the place of the one in the store *)
     let kvs =
-      Hashtbl.fold (fun f entries acc -> match entries with e :: _ -> (f, e.value) :: acc | [] -> acc) dv.fields []
+      Hashtbl.fold (fun f entries acc -> match entries with { gone = false; value; _ } :: _ -> (f, value) :: acc | _ -> acc) dv.fields []
     in
     C.put cv.store (Bson.Document (("_id", id_val) :: kvs))
   end;
@@ -252,7 +253,8 @@ let changed_u t ~sub ~collection ~id ~fields ~cleared =
      drop a still-live doc. For an already-present doc this is idempotent (same sub, same prec). *)
   Hashtbl.replace dv.exists_in sub prec;
   List.iter (fun (f, v) -> set_field dv f sub prec v) fields;
-  List.iter (fun f -> clear_field dv f sub) cleared;
+  (* a subscription takes back what it said of a field; a simulation, which is ahead of them all, says that it is not there *)
+  List.iter (fun f -> if prec < 0 then set_field ~gone:true dv f sub prec Bson.Null else clear_field dv f sub) cleared;
   track t sub collection id;
   recompute t cv id dv;
   confirm_u t sub collection id

@@ -26,12 +26,17 @@ The REPL runs *inside* a server process that is linked with `-linkall`, so `Topl
 resolves the process's **own linked modules against their live runtime symbols** — no second process, no
 reloaded copy. That's what makes `Pulse.find` hit the live burrow exactly like the app does.
 
-**Typing a phrase against the RIGHT interfaces.** The toplevel needs the `.cmi` files of what is linked.
-The engine walks `_build/<profile>` for dune's `*.objs/byte` dirs but keeps only those it was BUILT
-from: a dir stays when its interfaces' digests match the CRCS section of the running bytecode exe. In a
-workspace of many apps two units share names (one app's `Pack` collection, another's `Pack` workflow);
-typing a phrase against the other one's `.cmi` would run code that does not match its type — undefined
-behaviour, not an error. (`FENNEC_CONSOLE_CMIDIRS`, a colon list, overrides the search path outright.)
+**Typing a phrase against the RIGHT interfaces.** The toplevel needs the `.cmi` files of what is linked,
+and only those: in a workspace of many apps two units share names (one app's `Pack` collection, another's
+`Pack` workflow). dune knows them. The CLI asks it (`dune describe`) what the app's `console` needs, whether
+that is built in the project or installed, and hands the folders over in `FENNEC_CONSOLE_INTERFACES`.
+
+**What a phrase prints** goes to the console's own output, a file beside the socket. The driver reads it as it
+grows, so a backfill's progress is on the screen while it runs, and all of it before the phrase's result.
+
+**Ctrl-C** ends the phrase. The engine hears of it over the socket as soon as the phrase waits for something. One
+that only counts never does: a moment later the driver sends SIGINT, which raises `Sys.Break` inside of it. What is
+typed ahead waits in the driver, for one phrase may use what the one before it defined, and Ctrl-C drops it.
 
 **One console per project AND database.** The socket is keyed by both (a `burrow://` authority is
 ignored, so the dev server's URL and a bare one for the same files agree): `fennec console` attaches to

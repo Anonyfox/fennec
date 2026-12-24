@@ -360,6 +360,11 @@ let%test "diff — no change, field change, optional set/unset" =
   && (match Sift.diff opt_c (None, []) (Some "y", []) with { Sift.set = [ ("a", B.String "y") ]; unset = [] } -> true | _ -> false)
   && (match Sift.diff opt_c (Some "x", [ 1; 2 ]) (Some "x", []) with { Sift.set = []; unset = [ "b" ] } -> true | _ -> false)
 
+let%test "left out — what an encoding does not say: None, an empty list, the other case's fields" =
+  let left c v = Sift.left_out c (Sift.to_bson c v) in
+  left opt_c (Some "x", []) = [ "b" ] && left opt_c (None, [ 1 ]) = [ "a" ] && left bag_c ("a", 1, 0.0, true, 0L, "x") = []
+  && left figure_c (Circle 1.) = [ "w"; "h" ] && left figure_c (Rect (1., 2.)) = [ "r" ]
+
 let bare_map_c = Sift.(str_map int) (* a top-level dynamic-key map (not a record wrapping one) *)
 
 let%test "diff — maps (changed/added/removed keys), variants (body + case change)" =

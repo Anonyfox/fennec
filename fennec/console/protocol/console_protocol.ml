@@ -8,7 +8,7 @@ type request =
   | Cancel of { id : int }
   | Complete of { id : int; prefix : string }
 
-type banner = { app : string; backend : string; version : string; opened : string list }
+type banner = { pid : int; backend : string; opened : string list }
 
 type reply =
   | Banner of banner
@@ -64,9 +64,9 @@ let%test "a request round-trips through frame + reader" =
 
 let%test "a reply round-trips, preserving every field" =
   let rd = Reader.for_replies () in
-  Reader.feed rd (frame_reply (Banner { app = "demo"; backend = "burrow://."; version = "0.0.1"; opened = [ "Fennec"; "Paw" ] }));
+  Reader.feed rd (frame_reply (Banner { pid = 42; backend = "burrow://."; opened = [ "Fennec"; "Paw" ] }));
   match Reader.next rd with
-  | Some (Banner { app = "demo"; opened = [ "Fennec"; "Paw" ]; _ }) -> true
+  | Some (Banner { pid = 42; backend = "burrow://."; opened = [ "Fennec"; "Paw" ] }) -> true
   | _ -> false
 
 let%test "next is None until a full frame has arrived (partial feeds buffer)" =

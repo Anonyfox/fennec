@@ -30,6 +30,15 @@ let kill pid = try Unix.kill pid Sys.sigterm with _ -> ()
 type running = { proc : Server_proc.t; since : float; mutable busy_port : int option; last_exe : float }
 type server = Down | Up of running
 
+(* The console under [--console]: its app is none where it runs for somebody else; [keyboard] is how the terminal was. *)
+type console = {
+  client : Fennec_console.Console_client.t;
+  session : Fennec_console.Repl.t;
+  app : Console_app.t option;
+  keyboard : Unix.terminal_io option;
+  mutable is_old : bool;
+}
+
 (* What the agent knows of the server. A green build's verdict is true once the server that it started serves, so it waits for
    that ([On_trial], since when); a server that is down is told once, not with every try ([Told_down]). *)
 type standing = Serves | On_trial of Verdict.build_ok * float | Told_down
@@ -56,7 +65,7 @@ let ping control_path frame =
         ignore (Unix.write_substring fd msg 0 (String.length msg)))
   with _ -> ()
 
-let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
+let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   if not (Sys.file_exists "dune-project") then (Ui.working ui None; ef "fennec dev: run from a dune project root (no dune-project here)\n"; exit 1);
   (* Per-profile build dir (cargo-style): export DUNE_BUILD_DIR BEFORE any dune runs, so the dev loop's
      `fastdev` artifacts land in their own `_build/fastdev.noindex` and never invalidate `dune build`/`fennec
@@ -385,20 +394,27 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
         | None -> Ui.notice ui Ui.Error (Printf.sprintf "could not start the server (%s missing?)" exe); record_pids ())
   in
 
-  (* ═══════════ dev --console: a REPL sidecar process woven into the dev UI ═══════════
-     The console is its OWN process (the `console` byte target, which links the engine); the supervisor
-     drives its eval socket and renders the prompt as the dev UI's bottom anchor. Defined here (before
-     [shutdown]) so teardown can restore the terminal and reap the child. *)
-  let console : (Fennec_console.Console_client.t * Fennec_console.Repl.t * Console_app.t * Unix.terminal_io option) option ref = ref None in
+  (* ═══════════ dev --console: the prompt of the app's console as the bottom line of the feed ═══════════
+     The console is its OWN process (the `console` byte target, which links the engine). Defined here, before
+     anything ends, for the terminal is given back first. *)
+  let console = ref None in
   let teardown_console () =
+    Option.iter
+      (fun { client; app; keyboard; _ } ->
+        Option.iter (fun was -> try Unix.tcsetattr Unix.stdin Unix.TCSANOW was with Unix.Unix_error _ -> ()) keyboard;
+        Ui.commit_prompt ui (* drop the prompt line from the live UI *);
+        Fennec_console.Console_client.close client;
+        Option.iter Console_app.stop app)
+      !console;
+    console := None
+  in
+  (* it keeps the code it was started with; that is said once *)
+  let tell_old_console () =
     match !console with
-    | None -> ()
-    | Some (client, _, app, saved) ->
-      (match saved with Some s -> (try Unix.tcsetattr Unix.stdin Unix.TCSANOW s with _ -> ()) | None -> ());
-      (try Ui.commit_prompt ui with _ -> ()); (* drop the prompt line from the live UI *)
-      (try Fennec_console.Console_client.close client with _ -> ());
-      Console_app.stop app;
-      console := None
+    | Some ({ is_old = false; _ } as console) ->
+      console.is_old <- true;
+      Ui.notice ui Ui.Info "the console still has the code from before this change (Ctrl-D closes it, and `fennec console` opens one with the new code)"
+    | Some _ | None -> ()
   in
   Ending.add teardown_console (* restore the terminal (raw → cooked) before anything prints *);
   Ending.add (fun () -> Ui.working ui (Some { what = "stopping"; since = now (); steps = Fun.const None }));
@@ -462,6 +478,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
       (* whatever was told of the server before this one is out of date; the verdict below tells of this one *)
       standing := Serves;
       Ui.rebuilt ui ~trigger:triggers ~ms:dur;
+      tell_old_console ();
       remember_agent Verdict.Backend_restart
     in
     (* dune already rolling another build (a still-running edit burst): its artifact is being
@@ -710,62 +727,54 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     | Down -> ()
     | Up up -> ( match Server_proc.reap up.proc with Some status -> on_server_crash up status | None -> ())
   in
-  (* spawn the console sidecar (if requested), connect its eval socket, put the terminal in raw mode,
-     and weave its prompt into [ui]. The console is its own process sharing the dev backend on disk. *)
-  let start_console cbc =
-    let sock = Fennec_console.Paths.socket ~root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
-    match Console_app.start ~program:cbc ~socket:sock with
-    | Error said ->
-      Ui.notice ui Ui.Warn "--console: the app's console did not start";
-      List.iter (Ui.app ui) (String.split_on_char '\n' said)
-    | Ok app -> (
-      match Fennec_console.Console_client.connect sock with
-      | exception _ -> Ui.notice ui Ui.Warn "--console: could not connect to the app's console"; Console_app.stop app
-      | client ->
-          let saved =
-            try
-              let s = Unix.tcgetattr Unix.stdin in
-              Unix.tcsetattr Unix.stdin Unix.TCSANOW
-                { s with c_icanon = false; c_echo = false; c_isig = false; c_icrnl = false; c_ixon = false; c_vmin = 1; c_vtime = 0 };
-              Some s
-            with _ -> None
-          in
-          let sink : Fennec_console.Repl.sink =
-            { banner = (fun (b : Console_protocol.banner) -> Ui.notice ui Ui.Info (Printf.sprintf "console ready · data %s · open %s" b.backend (String.concat " " b.opened)));
-              output = (fun ~id:_ ~text ~is_error:_ -> List.iter (fun l -> if String.trim l <> "" then Ui.app ui ("  " ^ l)) (String.split_on_char '\n' text));
-              prompt = (fun line ~cursor -> Ui.set_prompt ui line ~cursor);
-              commit = (fun () -> Ui.commit_prompt ui);
-              notice = (fun m -> Ui.notice ui Ui.Info m) }
-          in
-          let session = Fennec_console.Repl.create ~client ~sink () in
-          Fennec_console.Console_client.send client (Console_protocol.Hello { cols = 80 });
-          Fennec_console.Repl.render_prompt session;
-          console := Some (client, session, app, saved))
+  let open_console app sock =
+    match Fennec_console.Console_client.connect sock with
+    | exception Unix.Unix_error _ ->
+      Ui.notice ui Ui.Warn "--console: could not connect to the app's console";
+      Option.iter Console_app.stop app
+    | client ->
+      let keyboard = try Some (Unix.tcgetattr Unix.stdin) with Unix.Unix_error _ -> None in
+      Option.iter
+        (fun (was : Unix.terminal_io) ->
+          Unix.tcsetattr Unix.stdin Unix.TCSANOW
+            { was with c_icanon = false; c_echo = false; c_isig = false; c_icrnl = false; c_ixon = false; c_vmin = 1; c_vtime = 0 })
+        keyboard;
+      let sink : Fennec_console.Repl.sink =
+        { banner = (fun banner -> Ui.notice ui Ui.Info ("console ready · open " ^ String.concat " " banner.opened));
+          output = (fun ~is_error:_ text -> List.iter (fun l -> if String.trim l <> "" then Ui.app ui ("  " ^ l)) (String.split_on_char '\n' text));
+          prompt = (fun line ~cursor -> Ui.set_prompt ui line ~cursor);
+          commit = (fun () -> Ui.commit_prompt ui);
+          notice = (fun m -> Ui.notice ui Ui.Info m) }
+      in
+      let session = Fennec_console.Repl.create ~client ~sink () in
+      Fennec_console.Console_client.send client (Console_protocol.Hello { cols = 80 });
+      Fennec_console.Repl.render_prompt session;
+      console := Some { client; session; app; keyboard; is_old = false }
   in
-  (match console_bc with Some cbc -> start_console cbc | None -> ());
+  (* the console shares the dev server's data on disk, and leaves the endpoint for mongosh to the server *)
+  let start_console program =
+    let database = Option.map Fennec_console.Paths.without_endpoint (Sys.getenv_opt "MONGO_URL") in
+    let sock = Fennec_console.Paths.socket ~root ~db:(Option.value database ~default:"") in
+    if Console_app.answers sock then open_console None sock (* a `fennec console` on the same data runs already *)
+    else match Console_app.start ?database program ~socket:sock with
+      | Ok app -> open_console (Some app) sock
+      | Error said ->
+        Ui.notice ui Ui.Warn "--console: the app's console did not start";
+        List.iter (Ui.app ui) (String.split_on_char '\n' said)
+  in
+  Option.iter start_console console_program;
 
   (* when the console is active, wait on stdin + its socket so keystrokes are responsive, then poll
      dune non-blockingly; with no console, the original 0.2s dune-driven wait. *)
   let pump_console () =
     match !console with
     | None -> false
-    | Some (client, session, _, _) ->
-      let cfd = Fennec_console.Console_client.fd client in
-      (match (try Unix.select [ Unix.stdin; cfd ] [] [] 0.15 with _ -> ([], [], [])) with
-       | rs, _, _ ->
-         (if List.mem Unix.stdin rs then
-            let buf = Bytes.create 4096 in
-            match Unix.read Unix.stdin buf 0 4096 with
-            | 0 -> ()
-            | exception _ -> ()
-            | n ->
-              List.iter
-                (fun k -> match Fennec_console.Repl.feed_key session k with `Quit -> teardown_console () | `Interrupt -> Ending.now () | `Ok -> ())
-                (Fennec_console.Key.parse (Bytes.sub_string buf 0 n)));
-         if !console <> None && List.mem cfd rs then (
-           match Fennec_console.Console_client.receive client with
-           | `Closed -> teardown_console ()
-           | `Replies rs -> Fennec_console.Repl.feed_replies session rs));
+    | Some { session; _ } ->
+      (match Fennec_console.Repl.turn session ~wait:0.15 with
+       | `Ok -> ()
+       | `Interrupt -> Ending.now ()
+       | `Quit -> teardown_console (); Ui.notice ui Ui.Info "the console is closed (Ctrl-C ends fennec dev)"
+       | `Closed -> teardown_console (); Ui.notice ui Ui.Warn "the console has ended");
       true
   in
   (* what is being done and takes its time: the first start from its first moment on, anything after it once it has taken

@@ -76,28 +76,20 @@ let finish opts (t : Target.t) (embedded : int option) : int =
     print_string (Contract.render ~path:staged.Stage.path ~bytes:staged.Stage.bytes ~embedded);
     0
 
-let run_host opts : int =
-  match Target.resolve () with
-  | Error e -> err "%s" e
-  | Ok t -> (
-    Printf.printf "fennec release: building %s (profile %s)…\n%!" t.Target.name Fennec_dev.Build_dir.release_profile;
-    let workspace =
-      match Static_link.prepare ~root:t.Target.root with
-      | Static_link.Workspace w -> Some w
-      | Static_link.Skipped why -> Printf.eprintf "fennec release: not linking GMP statically — %s\n%!" why; None
-    in
-    match Build.run ?workspace ~root:t.Target.root ~target:t.Target.exe_target () with
-    | Error e -> err "%s" e
-    | Ok () -> (
-      match gate t with
-      | Error msg -> err "%s" msg
-      | Ok embedded ->
-        if opts.check_only then begin
-          Printf.printf "fennec release: ✓ %s is prod-lean and %s (checked — nothing staged)\n%!" t.Target.name
-            (match embedded with Some n -> Printf.sprintf "embeds %d asset(s)" n | None -> "API/SSR-only");
-          0
-        end
-        else finish opts t embedded))
+let run_host opts (t : Target.t) : int =
+  Printf.printf "fennec release: building %s (profile %s)…\n%!" t.Target.name Fennec_dev.Build_dir.release_profile;
+  let workspace =
+    match Static_link.prepare ~root:t.Target.root with
+    | Static_link.Workspace w -> Some w
+    | Static_link.Skipped why -> Printf.eprintf "fennec release: not linking GMP statically — %s\n%!" why; None
+  in
+  match Result.bind (Build.run ?workspace ~root:t.Target.root ~target:t.Target.exe_target ()) (fun () -> gate t) with
+  | Error why -> err "%s" why
+  | Ok embedded when opts.check_only ->
+    Printf.printf "fennec release: ✓ %s is prod-lean and %s (checked — nothing staged)\n%!" t.Target.name
+      (match embedded with Some n -> Printf.sprintf "embeds %d asset(s)" n | None -> "API/SSR-only");
+    0
+  | Ok embedded -> finish opts t embedded
 
 (* ── cross-platform builds (Docker) ─────────────────────────────────────────────────────────────── *)
 
@@ -105,8 +97,8 @@ let run_host opts : int =
    `<dockerfile>.dockerignore`); without it `COPY . .` would ship _build/.git/node_modules into Docker *)
 let dockerignore = "_build\n.git\ndist\n.fennec\nnode_modules\n_opam\n*.install\n"
 
-(* one target: write the generated Dockerfile (+ its .dockerignore) under .fennec/release/, run buildx
-   from the workspace root so the whole project is the build context. Docker's output streams through. *)
+(* one target: write the generated Dockerfile (+ its .dockerignore) under .fennec/release/ and run buildx
+   with the whole project as the build context. Docker's output streams through. *)
 let cross_one ~root ~base ~(t : Target.t) ~(output : Cross.output) (p : Cross.platform) : bool =
   let dir = Filename.concat root ".fennec/release" in
   Util.mkdir_p dir;
@@ -115,7 +107,7 @@ let cross_one ~root ~base ~(t : Target.t) ~(output : Cross.output) (p : Cross.pl
   write dockerfile (Cross.build_dockerfile ~base ~exe_target:t.Target.exe_target ~name:t.Target.name ~output);
   write (dockerfile ^ ".dockerignore") dockerignore;
   Printf.printf "fennec release: cross-building %s for %s …\n%!" t.Target.name (Cross.docker_platform p);
-  Sys.command (Printf.sprintf "cd %s && %s" (Filename.quote root) (Cross.buildx_command ~platform:p ~dockerfile ~context:root ~output)) = 0
+  Sys.command (Cross.buildx_command ~platform:p ~dockerfile ~context:root ~output) = 0
 
 let run_cross opts (targets : Cross.platform list) (t : Target.t) : int =
   match Cross.docker_available () with
@@ -140,10 +132,15 @@ let run_cross opts (targets : Cross.platform list) (t : Target.t) : int =
     else (Printf.eprintf "fennec release: %d of %d target(s) failed (see the build output above)\n%!" (List.length failed) (List.length targets); 1)
 
 let run opts : int =
-  if opts.targets = [] then
-    if opts.image <> None then err "--image requires --target (it builds the image inside Docker for a target platform)"
-    else run_host opts
-  else
-    match Cross.parse_targets opts.targets with
-    | Error e -> err "%s" e
-    | Ok targets -> ( match Target.resolve () with Error e -> err "%s" e | Ok t -> run_cross opts targets t)
+  let for_the_app release =
+    match Target.resolve () with
+    | Error why -> err "%s" why
+    | Ok t -> Sys.chdir t.Target.home; release t (* dist/ and the Dockerfile are the app's, whichever folder of it this is *)
+  in
+  match opts.targets, opts.image with
+  | [], Some _ -> err "--image requires --target (it builds the image inside Docker for a target platform)"
+  | [], None -> for_the_app (run_host opts)
+  | targets, _ -> (
+    match Cross.parse_targets targets with
+    | Error why -> err "%s" why
+    | Ok targets -> for_the_app (run_cross opts targets))

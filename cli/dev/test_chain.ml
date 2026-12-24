@@ -35,13 +35,6 @@ type lib = {
          read off its [.<name>.objs] include dir; None for an installed lib *)
 }
 
-let atom name body = match Csexp.field name body with Some (Csexp.Atom a) -> a | _ -> ""
-
-let atoms name body =
-  match Csexp.field name body with
-  | Some (Csexp.List items) -> List.filter_map (function Csexp.Atom a -> Some a | List _ -> None) items
-  | _ -> []
-
 (* [.../.bson.objs/byte] → Some "bson": dune keeps a library's objects in [.<internal name>.objs] *)
 let objs_name_of dir =
   let parent = Filename.basename (Filename.dirname dir) in
@@ -51,20 +44,14 @@ let objs_name_of dir =
 (* parse the whole describe doc into its [library] entries (executables/dirs ignored) *)
 let libs_of_describe text =
   match Csexp.parse text with
-  | List items ->
-    List.filter_map
-      (function
-        | Csexp.List [ Atom "library"; body ] ->
-          Some
-            { name = atom "name" body;
-              uid = atom "uid" body;
-              local = atom "local" body = "true";
-              requires = atoms "requires" body;
-              source_dir = atom "source_dir" body;
-              objs_name = List.find_map objs_name_of (atoms "include_dirs" body) }
-        | _ -> None)
-      items
-  | Atom _ | (exception Failure _) -> []
+  | exception Failure _ -> []
+  | workspace ->
+    List.map
+      (fun library ->
+        let atom name = Csexp.atom name library and atoms name = Csexp.atoms name library in
+        { name = atom "name"; uid = atom "uid"; local = atom "local" = "true"; requires = atoms "requires"; source_dir = atom "source_dir";
+          objs_name = List.find_map objs_name_of (atoms "include_dirs") })
+      (Csexp.records "library" workspace)
 
 (* ── classification ───────────────────────────────────────────────────────────────────────────── *)
 

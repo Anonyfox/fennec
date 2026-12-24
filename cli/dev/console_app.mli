@@ -2,16 +2,24 @@
     [fennec console] and [fennec dev --console] start one and talk to it.
 
     {[
-      match Console_app.start ~program:"_build/default/console.bc" ~socket with
+      match Result.bind (Console_app.build ~root ~folder:"examples/blog" workspace) (Console_app.start ~socket) with
       | Ok app -> …; Console_app.stop app
       | Error said -> prerr_endline said
     ]} *)
 
+(** Its bytecode, and where the interfaces of what it is linked from lie: a phrase is typed against them. *)
+type program = { bytecode : string; interfaces : string list }
+
+(** Build the console of the app in this folder of the project (["."] for the project itself), which has a [console] target.
+    The workspace is what {!Discover.describe} says of it. [Error] has the reason for the user, dune's or that there is no
+    such target. *)
+val build : root:string -> folder:string -> Csexp.t -> (program, string) result
+
 type t
 
 (** Start it and wait until it answers. [Error] has what it printed when it ended instead, or did not answer in a minute. It
-    ends with fennec ({!Ending}). *)
-val start : program:string -> socket:string -> (t, string) result
+    ends with fennec ({!Ending}). Its data is that of [MONGO_URL], or that at the address [database]. *)
+val start : ?database:string -> program -> socket:string -> (t, string) result
 
 (** Whether one answers there. *)
 val answers : string -> bool

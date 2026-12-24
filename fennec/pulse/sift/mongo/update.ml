@@ -20,6 +20,11 @@ let mul f (n : int) = one "$mul" (Sift.field_name f, Bson.int n)
 let mul_f f (x : float) = one "$mul" (Sift.field_name f, Bson.Float x)
 let set_on_insert f v = one "$setOnInsert" (Sift.field_name f, Sift.field_enc f v)
 let rename f ~to_ = one "$rename" (Sift.field_name f, Bson.str (Sift.field_name to_))
+let whole codec encoded : t =
+  let others = List.filter (fun (name, _) -> name <> "_id") (Bson.fields encoded) in
+  let gone = List.filter (( <> ) "_id") (Sift.left_out codec encoded) in
+  ("$set", others) :: (if gone = [] then [] else [ ("$unset", List.map (fun name -> (name, Bson.str "")) gone) ])
+
 let raw (b : Bson.t) : t =
   match b with
   | Bson.Document kvs ->

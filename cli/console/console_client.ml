@@ -2,15 +2,24 @@
 
 module P = Console_protocol
 
-type t = { fd : Unix.file_descr; reader : P.reply P.Reader.t; buf : bytes }
+type t = { fd : Unix.file_descr; reader : P.reply P.Reader.t; buf : bytes; log : In_channel.t option }
+
+(* the app's output from here on: what it said as it started has nothing to do with us *)
+let open_log socket =
+  match In_channel.open_bin (Paths.log ~socket) with
+  | log -> In_channel.seek log (In_channel.length log); Some log
+  | exception Sys_error _ -> None
+
+let over ?log fd = { fd; reader = P.Reader.for_replies (); buf = Bytes.create 8192; log }
 
 let connect path =
   let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
   (try Unix.connect fd (Unix.ADDR_UNIX path)
    with e -> (try Unix.close fd with _ -> ()); raise e);
-  { fd; reader = P.Reader.for_replies (); buf = Bytes.create 8192 }
+  over ?log:(open_log path) fd
 
 let fd t = t.fd
+let printed t = Option.fold t.log ~none:"" ~some:In_channel.input_all
 
 let send t (r : P.request) =
   let s = P.frame_request r in
@@ -28,4 +37,6 @@ let receive t =
   | exception Unix.Unix_error ((Unix.EAGAIN | Unix.EWOULDBLOCK), _, _) -> `Replies []
   | exception _ -> `Closed
 
-let close t = try Unix.close t.fd with _ -> ()
+let close t =
+  Option.iter In_channel.close t.log;
+  try Unix.close t.fd with _ -> ()

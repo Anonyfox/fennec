@@ -99,7 +99,8 @@ val snapshot_sub : t -> sub:string -> (string * Bson.t list) list
 
 (** [begin_sim t sub] registers [sub] as an optimistic SIMULATION: its precedence comes from a
     negative, descending band, so its field writes (the normal {!added}/{!changed} under this sub)
-    win over every real subscription instantly, and a later simulation wins over an earlier one.
+    win over every real subscription instantly, and a later simulation wins over an earlier one. A
+    field it has [cleared] is not there, whichever subscription has a value for it.
     Rollback is just {!sub_stopped} — the per-field precedence fallthrough reveals server truth with
     no bespoke undo machinery. *)
 val begin_sim : t -> string -> unit

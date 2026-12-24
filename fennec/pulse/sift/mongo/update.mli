@@ -31,6 +31,11 @@ val set_on_insert : 'a Sift.field -> 'a -> t
 (** Rename a field to another field of the same type ($rename). *)
 val rename : 'a Sift.field -> to_:'a Sift.field -> t
 
+(** Make a stored document this whole value, given as its codec encodes it: its fields are set, but for the [_id], and those that
+    the encoding leaves out (a [None], an empty list) are taken away. Fields that the model does not have stay. What a [save]
+    is, on the server and in its simulation. *)
+val whole : 'a Sift.t -> Bson.t -> t
+
 val all : t list -> t
 val raw : Bson.t -> t
 val to_bson : t -> Bson.t
