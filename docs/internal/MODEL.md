@@ -57,7 +57,7 @@ form, golden-tested byte-for-byte (`test_collection_ppx`).
 
 ## Validation — opt-in, stackable, airtight by path
 
-Checks are opt-in (`[@check]` / the inline catalog) and STACK in declaration order, each with its own
+Checks are opt-in (`[@check]` / the inline catalog) and STACK, each attribute once and with its own
 message; errors COLLECT (every failing field, not first-fail — forms need the full list). Two kinds:
 
 - **Structured refinements** (`min_len`/`max_len`/`pattern`/`min`/`max`/`one_of`/…) carry their meaning in
@@ -84,6 +84,7 @@ foreign writers (structured refinements via the installed `$jsonSchema`); ⑤ re
 | float sanity | nan/inf REJECTED by default | bsonType double |
 | list shape | `[@min_items n]` `[@max_items n]` `[@unique_items]` | minItems/maxItems/uniqueItems |
 | optional keys | `'a option` — absent/null → `None`; `None` omits the key | required omission |
+| a field that older documents do not have | `[@default v]` — absent → `v`, in reads and in queries | required omission |
 | dynamic-key maps | `Sift.str_map` (Mongo subdocs as dicts) | additionalProperties |
 | nested records | a field typed `M.t` where `M` also derives — paths nest (`address.zip: …`) | properties (recursive) |
 | polymorphic docs | OCaml variants over a discriminator (`Sift.variant ~tag`) | oneOf per case |

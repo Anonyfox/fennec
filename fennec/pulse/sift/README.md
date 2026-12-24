@@ -34,9 +34,13 @@ type t = {
   tags : string list;                              (* list ⇒ tolerates absence (opt_list) *)
   facts : string list; [@max_len 90] [@max_items 3] (* [@min/max/unique_items] bound the list, the rest each item *)
   note : string option;                            (* option ⇒ absent/null = None, None omits the key *)
+  priority : int; [@default 1]                     (* what a document has that was written before the field was there *)
 }
 [@@deriving collection ~name:"tasks"]
 ```
+
+An attribute that does not exist (`[@unique]`, `[@max_length 30]`) is a compile error with the names of
+those that do.
 
 That one line generates: `module Fields` (typed field handles), `let codec` (the validating codec), `let
 collection` (the declaration), and the reactive read verbs `find` / `project`. Then query it with the

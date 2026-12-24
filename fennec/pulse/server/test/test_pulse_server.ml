@@ -110,7 +110,22 @@ let%test_unit "a method or a publication that fails is in the server's log; one 
      | _ -> false);
   let told id = List.find_map (function Msg.Nosub { id = i; error = Some e } when i = id -> Some (e.Msg.code, e.reason) | _ -> None) (emitted out) in
   Hunt_unit.check "the client hears why it is refused" (told "rt_pub_refuses" = Some ("403", Some "Members only"));
-  Hunt_unit.check "and of a failure only that it is one" (told "rt_pub_fails" = Some ("500", Some "publication rt_pub_fails failed"))
+  Hunt_unit.check "and of a failure only that it is one" (told "rt_pub_fails" = Some ("500", Some "publication rt_pub_fails failed"));
+  logged := [];
+  ch.Ws.on_text (Msg.encode (Msg.Sub { id = "s9"; name = "rt_romos"; params = []; have = None }));
+  ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "rt_renmae"; params = []; id = "m9"; random_seed = None }));
+  Hunt_unit.check "a name that nobody has registered is in the log" (List.rev_map line !logged = [ "404 SUB rt_romos "; "404 CALL rt_renmae " ])
+
+let%test "a method of the app runs in the place of a built-in one with its name" =
+  let module R = Fennec_pulse.Reactive.Make (Burrow_core.Memory) in
+  let module D = Fennec_pulse_server.Make (R) in
+  R.methods [ ("logout", fun _ _ -> B.str "bye") ];
+  let ch, out = fake_channel () in
+  D.serve ~session_id:"S-own" ch;
+  let call name = ch.Ws.on_text (Msg.encode (Msg.Method { method_ = name; params = []; id = name; random_seed = None })) in
+  List.iter call [ "logout"; "currentUser" ];
+  let answers = List.filter_map (function Msg.Result { id; result; _ } -> Some (id, result) | _ -> None) (emitted out) in
+  List.assoc "logout" answers = Some (B.String "bye") && List.assoc "currentUser" answers <> None
 
 let%test "write fence: a method's data delta reaches the channel BEFORE its updated (the sim-reveal order)" =
   let feed = C.create ~name:"feed_fence" (Minimongo.create ()) in

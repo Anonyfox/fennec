@@ -47,10 +47,11 @@ type t = {
   (* the write fence: runs [k] once the data deltas already committed have been DELIVERED to this
      session's sink, so [updated] can never overtake the writes it announces (default: immediate) *)
   fence : (unit -> unit) -> unit;
+  unknown : [ `Sub | `Method ] -> string -> unit;
 }
 
-let create ?user_id ?remote_ip ?(fence = fun k -> k ()) ~session_id ~emit ~pubs ~methods () =
-  { emit; pubs; methods; subs = Hashtbl.create 16; session_id; remote_ip; user_id; fence }
+let create ?user_id ?remote_ip ?(fence = fun k -> k ()) ?(unknown = fun _ _ -> ()) ~session_id ~emit ~pubs ~methods () =
+  { emit; pubs; methods; subs = Hashtbl.create 16; session_id; remote_ip; user_id; fence; unknown }
 
 let user_id t = t.user_id
 
@@ -107,7 +108,9 @@ let dispatch (t : t) (m : Msg.t) : unit =
   | Msg.Pong _ -> ()
   | Msg.Sub { id; name; params; have } -> (
       match Hashtbl.find_opt t.pubs name with
-      | None -> t.emit (Msg.Nosub { id; error = Some (err "404" ("no publication " ^ name)) })
+      | None ->
+          t.unknown `Sub name;
+          t.emit (Msg.Nosub { id; error = Some (err "404" ("no publication " ^ name)) })
       | Some pub ->
           (* a fresh sub with an existing id replaces the old running one *)
           (match Hashtbl.find_opt t.subs id with Some h -> h.stop () | None -> ());
@@ -148,6 +151,7 @@ let dispatch (t : t) (m : Msg.t) : unit =
   | Msg.Method { id; method_; params; random_seed } -> (
       match Hashtbl.find_opt t.methods method_ with
       | None ->
+          t.unknown `Method method_;
           t.emit (Msg.Result { id; error = Some (err "404" ("no method " ^ method_)); result = None });
           t.emit (Msg.Updated { methods = [ id ] })
       | Some f ->

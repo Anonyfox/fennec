@@ -92,10 +92,15 @@ val remove : 'a Def.t -> where:Filter.t list -> int
     cache never stores one person's rows for another).
 
     A publication is a WINDOW when it needs to be — Meteor's [find(q, {sort, limit})]: [?sort] orders
-    it and [?limit] caps it. [?name] (default: the collection's name) lets one collection have several
-    publications, e.g. ["rooms"] and ["rooms.mine"]; a component subscribes with
-    [Pulse.subscribe ~name:"rooms.mine" ()]. A publication that takes params (a room, a page size) is
-    {!publish_with}.
+    it and [?limit] caps it (at zero and below, nothing is sent). [?name] (default: the collection's name) lets
+    one collection have several publications, e.g. ["rooms"] and ["rooms.mine"]; a component subscribes with
+    [Pulse.subscribe ~name:"rooms.mine" ()]. Two of the same name are an [Invalid_argument]. A publication that
+    takes params (a room, a page size) is {!publish_with}.
+
+    A [?where] that raises refuses the subscription: [Fennec.forbidden "Members only"] is a ["403"] with that
+    reason, and any other exception a ["500"] and a line in the server's log. The component that subscribed does
+    not become ready, and [Pulse.refused] has the reason. [Fennec.not_found ()] sends nothing, as if there were
+    nothing (and makes the page a 404).
 
     [?fields] sends these fields only, and the [_id]: a list does not need the whole of large documents, and
     what must not be known outside stays here. Nothing else reaches the page or the socket, so a component reads
@@ -120,8 +125,9 @@ val publish :
 (** [publish_with p def] — a publication whose subscriptions carry typed params, declared once as a
     shared {!Publication.t} ([Publication.define "room.messages" ~params:Sift.(a2 string int)]): [where]
     and [limit] receive the decoded params, so the subscription's own numbers choose the window ("load
-    older" re-subscribes with a bigger n: pagination by subscription). Params that don't fit the codec
-    see nothing. Otherwise exactly {!publish}: authorized, live, SSR-seeded.
+    older" re-subscribes with a bigger n: pagination by subscription). Params that don't fit the codec (a
+    page of an older version) are refused with a ["422"]. Otherwise exactly {!publish}: authorized, live,
+    SSR-seeded.
 
     {[ Pulse.publish_with Message.in_room Message.collection
          ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))

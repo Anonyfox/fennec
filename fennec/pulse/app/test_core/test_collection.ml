@@ -25,9 +25,24 @@ end
 
 let dens = Def.v "dens" Den.codec
 
+module Box = struct
+  type t = { id : string; eggs : int [@check ((fun n -> n mod 6 = 0), "comes in sixes")] } [@@deriving model]
+end
+
+let boxes = Def.v "boxes" Box.codec
+
 module Sum = struct
   type t = { good : bool; [@key "_id"] dens : int; score : float } [@@deriving model]
 end
+
+(* what [f] writes to stderr, and what it returns *)
+let hearing f =
+  let file, out = Filename.open_temp_file "stderr" "" and before = Unix.dup Unix.stderr in
+  Unix.dup2 (Unix.descr_of_out_channel out) Unix.stderr;
+  let v = Fun.protect f ~finally:(fun () -> flush stderr; Unix.dup2 before Unix.stderr; Unix.close before; close_out out) in
+  let said = In_channel.with_open_bin file In_channel.input_all in
+  Sys.remove file;
+  (v, said)
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 
@@ -60,6 +75,20 @@ let () =
   check "save clears a None and an empty list" (Pulse.get cards card.id = Some { card with due = None; tags = [] });
   check "and leaves a field alone that the model does not have"
     (Option.bind (Pulse.R.Collection.find_one raw ()) (fun stored -> Bson.get_int stored "legacy") = Some 7);
+
+  (* what has no id yet is new, as it is to [create]: under the id "" the second would take the place of the first *)
+  let ada = Pulse.save cards { card with id = ""; due = Some "monday" } and bob = Pulse.save cards { card with id = ""; due = None } in
+  check "saving two values without an id makes two documents"
+    (ada.id <> "" && bob.id <> "" && Pulse.get cards ada.id = Some ada && Pulse.get cards bob.id = Some bob);
+
+  (* a document that the model does not read is skipped by each read, and that is said once *)
+  let eggs n = ignore (Pulse.R.Collection.insert (Pulse.T.collection (Pulse.collection boxes)) (Bson.doc [ ("eggs", Bson.int n) ])) in
+  List.iter eggs [ 6; 7; 12; 13 ];
+  let read () = (List.length (Pulse.all boxes), List.length (Pulse.project boxes Box.([%fields eggs]) ()), Pulse.count boxes ()) in
+  let found, said = hearing read in
+  check "what the model does not read is skipped" (found = (2, 2, 4));
+  check "and the log says so, once for all of a kind"
+    (Hunt_unit.contains said "fennec: boxes" && Hunt_unit.contains said "eggs: comes in sixes" && List.length (String.split_on_char '\n' said) = 2);
 
   (* transaction rolls back on raise — the create inside vanishes (atomicity at the facade level) *)
   (try Pulse.transaction (fun () -> ignore (Pulse.create collection { id = ""; name = "ghost"; status = "x" }); failwith "boom")
@@ -108,13 +137,23 @@ let () =
   check "a row entering the window pushes the last one out" (shown () = [ "z"; "zz" ]);
   check "publish ?name: one collection, several publications"
     (List.mem "widgets.newest" (Pulse.R.publications ()));
-  (* params the publication's codec refuses (a hand-made client) see nothing, rather than everything *)
-  let stray = ref 0 in
-  let _h2 =
-    Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.String "lots" ] ~on:(function
-      | Fennec_pulse.Reactive.Added _ -> incr stray | _ -> ())
+  let refused name params =
+    match Pulse.R.run_publication name ~user_id:None ~params ~on:ignore with
+    | exception Fur.Invalid { reason; _ } -> Some reason
+    | _ -> None
   in
-  check "a subscription whose params don't fit the codec gets an empty window" (!stray = 0);
+  check "params that don't fit the codec are refused, and not taken for none or for all"
+    (refused "widgets.newest" [ Bson.String "lots" ] = Some "These are not the params of widgets.newest. Reload the page.");
+  check "a second publication of the same name is a mistake that is told"
+    (match Pulse.publish collection ~name:"widgets.newest" with exception Invalid_argument why -> Hunt_unit.contains why "\"widgets.newest\"" | () -> false);
+  let sent n =
+    let count = ref 0 in
+    (Pulse.R.run_publication "widgets.newest" ~user_id:None ~params:[ Bson.Int n ] ~on:(fun _ -> incr count)).stop ();
+    !count
+  in
+  check "whoever subscribes to none, or to fewer, does not get all" (List.map sent [ 1; 0; -1 ] = [ 1; 0; 0 ]);
+  check "nor does a read" (Pulse.find collection ~limit:0 () = [] && Pulse.find collection ~limit:(-1) () = []);
+  check "a negative skip skips nothing" (Pulse.find collection ~sort:by_name_desc ~skip:(-1) () = Pulse.find collection ~sort:by_name_desc ());
 
   (* a part of each document *)
   let den name score = Pulse.create dens { id = ""; name; score; secret = "a key"; visits = [ "ada"; "bob" ] } in
@@ -147,6 +186,20 @@ let () =
   check "a part of a list alone does not bring the other fields along"
     (List.for_all (fun (_, fields) -> fields = [ "visits" ]) live && List.for_all (fun d -> names_in d = [ "_id"; "visits" ]) page
      && List.length live = 3 && List.length page = 3);
+
+  (* a page is shown without a publication that fails, and its request says so in the log *)
+  let page ~where =
+    let logged = ref [] in
+    let request = Paw.Http.make_request ~meth:Paw.Http.GET ~path:"/" ~headers:[] () in
+    let conn = Paw.Conn.request_access_log (Paw.Conn.make request) (fun a -> logged := (a.Paw.Access.status, a.meth, a.path) :: !logged) in
+    let name = Printf.sprintf "dens.%d" (List.length (Pulse.R.publications ())) in
+    Pulse.publish dens ~name ~where;
+    let ready = Fur.Data.with_context (fun () -> Paw.Conn.with_current conn (fun () -> Fur.peek (Ddp_client.subscribe (Ddp_client.default ()) ~name ()).ready)) in
+    (ready, List.map (fun (status, meth, path) -> (status, meth, path = name)) !logged)
+  in
+  check "a publication that fails in the first page is in the log" (page ~where:(fun ~user_id:_ -> raise Not_found) = (false, [ (500, "SUB", true) ]));
+  check "one that refuses is not" (page ~where:(fun ~user_id:_ -> raise (Fur.Forbidden "Members only")) = (false, []));
+  check "and one that works neither" (page ~where:(fun ~user_id:_ -> []) = (true, []));
 
   (* the database adds up, the rows have a type *)
   let sums stages = Pulse.aggregate dens Sum.codec ~where:Den.([%q score < 9.]) stages in

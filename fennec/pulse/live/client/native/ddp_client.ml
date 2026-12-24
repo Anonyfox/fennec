@@ -44,6 +44,9 @@ let purge_storage (_ : t) = ()
 let status (_ : t) : [ `Connected | `Connecting | `Waiting ] Fur.signal = Fur.signal `Connected
 let pending_writes (_ : t) : int Fur.signal = Fur.signal 0
 
+(* the server's log has what failed here; the browser asks again, and is told *)
+let refused (_ : t) : (string * (string * string)) list Fur.signal = Fur.signal []
+
 (* the subscriptions whose documents this render has, and in which store: every component that subscribes asks, and
    every pass of the render again, and the database once *)
 let fetched : (string, Live.t) Hashtbl.t Fur.Per_render.key = Fur.Per_render.key ()

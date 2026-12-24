@@ -7,9 +7,9 @@
 (** A live connection to the DDP server. *)
 type t
 
-(** A live subscription handle. [ready] is a Fur signal — [false] until the server confirms the
-    subscription ([ready], or [nosub] when it ends/fails), then [true] — so a component can render a
-    loading state until the data is present. [stop] releases this handle; subscriptions are deduped +
+(** A live subscription handle. [ready] is a Fur signal — [false] until the documents are here, then
+    [true] — so a component can render a loading state until the data is present. One that the server
+    refuses does not become ready: {!refused} has it. [stop] releases this handle; subscriptions are deduped +
     refcounted by (name, params), so the underlying server subscription is torn down only when the
     LAST holder stops (which also clears that subscription's documents from the store). *)
 type subscription = { ready : bool Fur.signal; stop : unit -> unit }
@@ -52,6 +52,11 @@ val status : t -> [ `Connected | `Connecting | `Waiting ] Fur.signal
 (** How many method calls are currently buffered/unacknowledged (0 = everything flushed and
     confirmed) — drive a "saving… (N)" affordance. Pinned [0] on SSR/native. *)
 val pending_writes : t -> int Fur.signal
+
+(** The subscriptions of this page that the server refuses or that failed there: the name of each, with
+    a code and the reason (the same pair as in the [Error] of a call). [[]] on SSR/native, where the
+    server's log has a failure. The browser's console says them, too. *)
+val refused : t -> (string * (string * string)) list Fur.signal
 
 (** [publish ~name f] registers, for SERVER-SIDE SSR only (the browser ignores it), a publication's
     initial-document fetcher. [f params] returns the documents GROUPED BY collection —

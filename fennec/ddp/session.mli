@@ -75,11 +75,12 @@ type t
     [method_ctx] for the auth methods' rate limiting. [fence k] must run [k] only once the data
     deltas of already-committed writes have been DELIVERED to this session — the write fence that
     keeps [updated] from overtaking a method's own writes (default: immediate, for tests and
-    fenceless transports). *)
+    fenceless transports). [unknown] hears the names that are asked for and that nobody registered. *)
 val create :
   ?user_id:string ->
   ?remote_ip:string ->
   ?fence:((unit -> unit) -> unit) ->
+  ?unknown:([ `Sub | `Method ] -> string -> unit) ->
   session_id:string ->
   emit:(Message.t -> unit) ->
   pubs:(string, publication) Hashtbl.t ->

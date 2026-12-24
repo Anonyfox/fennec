@@ -37,6 +37,15 @@ let confirmed ~force msg wipe =
 let nothing_to_wipe why = Printf.printf "  %s\n%!" why; 0
 let wiped what = Printf.printf "  wiped %s\n%!" what; 0
 
+(* The files of a database, and its folder if that is empty then. The folder is one that somebody has named: nothing else in it,
+   or beside it, is ours. *)
+let database_files = [ "data.mdb"; "lock.mdb"; "sync.mdb" ]
+
+let remove_database dir =
+  match List.iter (fun file -> if Sys.file_exists file then Sys.remove file) (List.map (Filename.concat dir) database_files) with
+  | () -> (try Unix.rmdir dir with Unix.Unix_error _ -> ()); wiped (dir ^ ".")
+  | exception Sys_error why -> Printf.eprintf "  could not wipe %s\n%!" why; 1
+
 (* Reset the DEV database — never a test DB — and say how it went by the exit code. Branches on the
    resolved backend (reads MONGO_URL from the env, exactly as `fennec dev` does), so it targets the same
    DB the dev loop would use. *)
@@ -52,10 +61,10 @@ let wipe_dev_db ~root ~force () =
       confirmed ~force (Printf.sprintf "wipe the embedded dev database at %s?" dir) (fun () ->
           rm_rf dir;
           wiped (dir ^ " — the next `fennec dev` re-seeds it."))
-  | At (Burrow { dir = base; _ }) ->
-    (* an explicit burrow:// — its files live at [base] *)
-    if not (dir_exists base) then nothing_to_wipe (Printf.sprintf "no burrow dev database at %s." base)
-    else confirmed ~force (Printf.sprintf "wipe the burrow dev database at %s?" base) (fun () -> rm_rf base; wiped (base ^ "."))
+  | At (Burrow { dir; db; _ }) ->
+    let dir = Filename.concat dir db in
+    if not (Sys.file_exists (Filename.concat dir "data.mdb")) then nothing_to_wipe (Printf.sprintf "no burrow database at %s." dir)
+    else confirmed ~force (Printf.sprintf "wipe the burrow database at %s?" dir) (fun () -> remove_database dir)
   | At (Mongo { uri; db }) ->
     (* external mongo: drop ONLY the dev database [db] — never the per-suite [fennec_test_*] DBs *)
     confirmed ~force (Printf.sprintf "DROP database %S on the external mongo at %s?" db uri) (fun () ->

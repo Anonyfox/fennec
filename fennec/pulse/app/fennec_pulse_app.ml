@@ -75,8 +75,14 @@ let _as_caller (u : string option) f =
   match Eio.Fiber.with_binding _caller_key u f with v -> v | exception Stdlib.Effect.Unhandled _ -> f ()
 let _bound_caller () = try Eio.Fiber.get _caller_key with Stdlib.Effect.Unhandled _ -> None
 
+(* the later one would take the place of the first, and send what its pages do not expect *)
+let once what names name =
+  if List.mem name names then
+    invalid_arg (Printf.sprintf "Pulse: there are two %s with the name %S, and only one of them can answer. Give one another name." what name)
+
 (* the one registration: the live publication AND its SSR seed, over the raw wire params *)
 let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields (def : 'a Def.t) =
+  once "publications" (R.publications ()) name;
   let coll = Def.name def and stored = T.collection (collection def) in
   let sort = Option.map Sort.to_bson sort and fields = Option.map Projection.with_id fields in
   let window ~where params = R.Collection.find stored ~selector:(Filter.to_bson (Filter.all where)) ?sort ?limit:(limit_of params) ?fields () in
@@ -88,20 +94,25 @@ let register ~name ~where ?sort ~(limit_of : Bson.t list -> int option) ?fields 
         | exception Fur.Missing -> [ Filter.none ]
       in
       R.Cursor (window ~where pub.params));
-  (* the SSR seed: the same window, grouped under the COLLECTION it fills *)
-  Ddp_client.publish ~name (fun params -> [ (coll, R.Collection.fetch (window ~where:(where ~user_id:(ssr_viewer ()) params) params)) ])
+  (* the SSR seed: the same window, grouped under the COLLECTION it fills. The page of one that fails is shown without it, so
+     the log of the request has to say so *)
+  Ddp_client.publish ~name (fun params ->
+      RT.logged ?log:(Option.bind (Paw.Conn.current ()) Paw.Conn.access_sink) ~kind:"SUB" name (fun () ->
+          [ (coll, R.Collection.fetch (window ~where:(where ~user_id:(ssr_viewer ()) params) params)) ]))
 
 let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
   register ~name:(Option.value name ~default:(Def.name def)) ~where:(fun ~user_id _ -> where ~user_id) ?sort
     ~limit_of:(fun _ -> limit) ?fields def
 
-(* params that don't fit the publication's codec (a hand-made or stale client) see nothing *)
 let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit ?fields (def : 'a Def.t) =
+  let read params =
+    match Publication.decode p params with
+    | Some v -> v
+    | None -> raise (Fur.Invalid { field = None; reason = "These are not the params of " ^ Publication.name p ^ ". Reload the page." })
+  in
   register ~name:(Publication.name p) ?sort ?fields def
-    ~where:(fun ~user_id params ->
-      match Publication.decode p params with Some v -> where ~user_id v | None -> [ Filter.none ])
-    ~limit_of:(fun params ->
-      match (limit, Publication.decode p params) with Some f, Some v -> Some (f v) | _ -> None)
+    ~where:(fun ~user_id params -> where ~user_id (read params))
+    ~limit_of:(fun params -> Option.map (fun limit -> limit (read params)) limit)
 
 (* register a typed method handler (the one client write path) *)
 let method_ m handler = R.handle m handler
@@ -154,11 +165,14 @@ let create (def : 'a Def.t) (v : 'a) : 'a = T.create (collection def) v
 let save (def : 'a Def.t) (v : 'a) : 'a =
   match Sift.encode_checked (Def.codec def) v with
   | Error es -> raise (T.Invalid es)
-  | Ok bson ->
-      let id = match Bson.get bson "_id" with Some i -> i | None -> invalid_arg (Def.name def ^ ": no _id") in
-      let stored = T.collection (collection def) in
-      ignore (R.Collection.update stored ~upsert:true (Bson.doc [ ("_id", id) ]) (Update.to_bson (Update.whole (Def.codec def) bson)));
-      v
+  | Ok bson -> (
+      match Bson.get bson "_id" with
+      | None -> invalid_arg (Def.name def ^ ": no _id")
+      | Some (Bson.String "") -> create def v (* under the id "" the next new one would take its place *)
+      | Some id ->
+          let stored = T.collection (collection def) in
+          ignore (R.Collection.update stored ~upsert:true (Bson.doc [ ("_id", id) ]) (Update.to_bson (Update.whole (Def.codec def) bson)));
+          v)
 
 (** [delete def v] — remove the aggregate by its [_id]. *)
 let delete (def : 'a Def.t) (v : 'a) : unit = ignore (remove def ~where:(_by_id (_string_id def v)))
@@ -205,6 +219,7 @@ let () =
     {
       Rpc.reg =
         (fun m h ->
+          once "methods" (R.method_names ()) (Method.name m);
           R.handle m (fun (inv : R.invocation) a ->
               with_invocation inv (fun () ->
                   h

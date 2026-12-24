@@ -295,9 +295,11 @@ let sub_stopped t sub =
 
 (* ---- queries --------------------------------------------------------------- *)
 
-let fetch t name ?selector ?sort ?skip ?limit ?fields () : Bson.t array =
-  let st = store t name in
-  Array.of_list (C.fetch (C.find st ?selector ?sort ?skip ?limit ?fields ()))
+(* as on the server: a limit of zero is none, and not all of them *)
+let fetch t name ?selector ?sort ?(skip = 0) ?limit ?fields () : Bson.t array =
+  match limit with
+  | Some n when n <= 0 -> [||]
+  | _ -> Array.of_list (C.fetch (C.find (store t name) ?selector ?sort ~skip:(max 0 skip) ?limit ?fields ()))
 
 (* aggregation over a collection, with $lookup / $unionWith foreign collections resolved across the
    client's OTHER collections — the same multi-collection joins the server does, now on the client.

@@ -54,6 +54,16 @@ let () =
         | Error [ e ] -> e.Sift.path = [ "status" ] && e.Sift.code = "one_of"
         | _ -> false)
   in
+  let module Later = struct
+    (* what was added to a model that has documents already, and an id that is no _id *)
+    type t = { id : string; [@key "id"] rank : int; [@default 1] marks : string list; [@default [ "new" ]] } [@@deriving model]
+  end in
+  let ok =
+    ok
+    && Sift.decode_json Later.codec {|{"id":"r1"}|} = Ok { Later.id = "r1"; rank = 1; marks = [ "new" ] }
+    && Sift.encode_json Later.codec { Later.id = "r1"; rank = 2; marks = [] } = {|{"id":"r1","rank":2,"marks":[]}|}
+    && Sift.default Later.codec = { Later.id = ""; rank = 1; marks = [ "new" ] }
+  in
   if ok then print_endline "deriving model: standalone codec + Fields OK"
   else (
     prerr_endline "deriving model: FAILED";

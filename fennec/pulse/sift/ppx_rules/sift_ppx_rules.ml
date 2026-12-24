@@ -9,9 +9,10 @@
    Conventions (annotation-free common case): a field named id/_id is the _id (doc_id); a TRAILING
    UNDERSCORE is an OCaml keyword escape, stripped for the wire key (done_ -> "done"); 'a option ->
    opt (absent/null = None, None omits the key); 'a list -> opt_list (absent = []). Deviations:
-   [@key "wire"] overrides the wire key; [@check fn] wraps the field codec (stackable). Plus the inline
-   validation attributes ([@non_empty] [@max_len 200] [@one_of …] …). The exported {!model_core} is
-   what fennec's [collection] deriver reuses before adding its Mongo/store tail. *)
+   [@key "wire"] overrides the wire key; [@default v] is what an absent field is read as; [@check fn]
+   wraps the field codec. Plus the inline validation attributes ([@non_empty] [@max_len 200]
+   [@one_of …] …). Any other attribute is a mistake that is told ({!check_attributes}). The exported
+   {!model_core} is what fennec's [collection] deriver reuses before adding its Mongo/store tail. *)
 
 open Ppxlib
 
@@ -19,11 +20,20 @@ let strip_keyword_escape s =
   if String.length s > 1 && s.[String.length s - 1] = '_' then String.sub s 0 (String.length s - 1) else s
 
 (** [author_id : string; [@key "authorId"]] stores the field under a different wire key (the JSON /
-    database name) than its OCaml name — rename a field in the database without renaming it in code. *)
+    database name) than its OCaml name — rename a field in the database without renaming it in code. A
+    field called [id] is the document's [_id]; [id : string; [@key "id"]] is the plain key ["id"] of some
+    other JSON. *)
 let key_attr =
   Attribute.declare "key" Attribute.Context.label_declaration
     Ast_pattern.(single_expr_payload (estring __))
     (fun s -> s)
+
+(** [rank : int; [@default 1]] is what the field is read as where a document does not have it: a new
+    field for a model whose collection has documents already. Queries go by it, too: [[%q rank = 1]]
+    finds the older documents. Without it they are not read at all, since a field that is needed is not
+    there. (An option has [None] for that, and a list [[]].) *)
+let default_attr =
+  Attribute.declare "sift.default" Attribute.Context.label_declaration Ast_pattern.(single_expr_payload __) (fun e -> e)
 
 (* an expression payload, optionally paired with the app's own message: [e] or [(e, "msg")] *)
 let with_msg () =
@@ -32,8 +42,9 @@ let with_msg () =
       (single_expr_payload (pexp_tuple (__ ^:: estring __ ^:: nil)) |> map2 ~f:(fun e m -> (e, Some m)))
       (single_expr_payload __ |> map1 ~f:(fun e -> (e, None))))
 
-(** [quantity : int; [@check (fun n -> if n mod 6 = 0 then Ok n else Error "comes in sixes")]] adds a
-    custom validation rule to a field: a function returning [Ok v] or [Error message]. Stackable. *)
+(** [quantity : int; [@check ((fun n -> n mod 6 = 0), "comes in sixes")]] adds a custom validation rule to
+    a field: a predicate, and the app's own error message (or [[@check fun n -> n mod 6 = 0]] without
+    one). One for each field, beside the other attributes. *)
 let check_attr = Attribute.declare "check" Attribute.Context.label_declaration (with_msg ()) (fun x -> x)
 
 (* ---- validation attributes: the catalog inline on the record, so there is ONE model form -------
@@ -118,6 +129,50 @@ let a_max_items = inta "max_items"
 
 (** [tags : string list; [@unique_items]] — no item twice. *)
 let a_unique_items = flag "unique_items"
+
+let rules_of_an_item =
+  Attribute.
+    [ name a_trim; name a_lowercase; name a_non_empty; name a_min_len; name a_max_len; name a_email; name a_url; name a_slug;
+      name a_one_of; name a_matches; name a_positive; name a_min; name a_max; name check_attr ]
+
+let rules_of_a_list = Attribute.[ name a_min_items; name a_max_items; name a_unique_items ]
+let of_a_field = Attribute.[ name key_attr; name default_attr ] @ rules_of_an_item @ rules_of_a_list
+let short name = List.hd (List.rev (String.split_on_char '.' name)) (* "sift.default" is written [@default] *)
+
+(* The compiler says nothing of an attribute that nobody reads: [@unique] beside a field would leave the doubles in, and [@max_length]
+   the long texts. So each has to be one of these, or one of the compiler's own, or to say itself whose it is, [@yojson.key]. Beside
+   another deriver it may be one of that. *)
+let check_attributes ?(at = "@") (td : type_declaration) ~of_ known attributes =
+  let derivers =
+    List.concat_map
+      (fun a ->
+        match a.attr_payload with
+        | PStr [ { pstr_desc = Pstr_eval ({ pexp_desc = Pexp_tuple several; _ }, _); _ } ] when a.attr_name.txt = "deriving" -> several
+        | PStr [ { pstr_desc = Pstr_eval (one, _); _ } ] when a.attr_name.txt = "deriving" -> [ one ]
+        | _ -> [])
+      td.ptype_attributes
+  in
+  let known = List.map short known in
+  let of_the_compiler = [ "doc"; "deprecated"; "alert"; "warning"; "warnerror"; "atomic"; "deprecated_mutable" ] in
+  List.iter
+    (fun a ->
+      let name = a.attr_name.txt in
+      if List.length derivers < 2 && not (String.contains name '.' || List.mem name known || List.mem name of_the_compiler) then
+        Location.raise_errorf ~loc:a.attr_loc "fennec.model: there is no [%s%s] for %s.%s%s" at name of_
+          (if known = [] then "" else " There are " ^ String.concat ", " (List.map (Printf.sprintf "[@%s]") known) ^ ".")
+          (if List.mem name [ "unique"; "index"; "indexed" ] then
+             " An index is declared after the type: let () = [%index name] or [%index unique name]."
+           else ""))
+    attributes
+
+let check_model td labels =
+  let rec inside ct = ct.ptyp_attributes @ (match ct.ptyp_desc with Ptyp_constr (_, args) -> List.concat_map inside args | _ -> []) in
+  check_attributes td ~at:"@@" ~of_:"a model" [] (List.filter (fun a -> a.attr_name.txt <> "deriving") td.ptype_attributes);
+  List.iter
+    (fun ld ->
+      check_attributes td ~of_:"a type inside a model: it belongs to the field, after the whole type" [] (inside ld.pld_type);
+      check_attributes td ~of_:"a field of a model" of_a_field ld.pld_attributes)
+    labels
 
 (* the list-level wrapper chain (applied to the whole [Sift.list item], after the per-item chain) *)
 let list_validators ~loc (ld : label_declaration) : (expression -> expression) list =
@@ -205,7 +260,9 @@ let rec embedded_of (ct : core_type) : longident option =
 
 let field_spec ~loc (ld : label_declaration) : expression =
   let fname = ld.pld_name.txt in
-  let wire = match Attribute.get key_attr ld with Some k -> k | None -> strip_keyword_escape fname in
+  let refuse what = Location.raise_errorf ~loc:ld.pld_loc "fennec.model: %s" what in
+  let given = Attribute.get key_attr ld in
+  let wire = match given with Some k -> k | None -> strip_keyword_escape fname in
   let is_list = match ld.pld_type.ptyp_desc with Ptyp_constr ({ txt = Lident "list"; _ }, _) -> true | _ -> false in
   let is_option = match ld.pld_type.ptyp_desc with Ptyp_constr ({ txt = Lident "option"; _ }, _) -> true | _ -> false in
   let base =
@@ -221,23 +278,29 @@ let field_spec ~loc (ld : label_declaration) : expression =
   (* wrap the base codec with the field's validation attributes (innermost-first chain) *)
   let base = List.fold_left (fun acc wrap -> wrap acc) base (validators ~loc ld) in
   let list_checks = if is_list then list_validators ~loc ld else [] in
-  if (not is_list) && (Attribute.get a_min_items ld <> None || Attribute.get a_max_items ld <> None || Attribute.get a_unique_items ld <> None) then
-    Location.raise_errorf ~loc:ld.pld_loc "fennec.collection: [@min_items]/[@max_items]/[@unique_items] bound a LIST field; %s is not one" fname;
-  if (fname = "id" || fname = "_id") && not (is_list || is_option) then [%expr Sift.doc_id]
-  else
-    let w = Ast_builder.Default.estring ~loc wire in
-    if is_list && list_checks <> [] then
+  let has names = List.exists (fun a -> List.mem a.attr_name.txt (List.map short names)) ld.pld_attributes in
+  if (not is_list) && has rules_of_a_list then refuse ("[@min_items], [@max_items] and [@unique_items] are for a list, and " ^ fname ^ " is none");
+  let is_id = (fname = "id" || fname = "_id") && (given = None || (given = Some "_id" && base_kind ld.pld_type = `Str)) && not (is_list || is_option) in
+  let w = Ast_builder.Default.estring ~loc wire in
+  match Attribute.get default_attr ld with
+  | _ when is_id ->
+      if has (Attribute.name default_attr :: rules_of_an_item) then refuse (fname ^ " is the _id of the document, which has no default and no rules of its own");
+      [%expr Sift.doc_id]
+  | Some _ when is_option -> refuse (fname ^ " is an option: without a value it is None, and not a default")
+  | None when is_option -> [%expr Sift.opt [%e w] [%e base]]
+  | None when is_list && list_checks = [] -> [%expr Sift.opt_list [%e w] [%e base]]
+  | default when is_list ->
       (* bounded: the whole list is checked — an absent one is [] and must meet the bounds too *)
       let whole = List.fold_left (fun acc wrap -> wrap acc) [%expr Sift.list [%e base]] list_checks in
-      [%expr Sift.dft [%e w] [%e whole] []]
-    else if is_list then [%expr Sift.opt_list [%e w] [%e base]]
-    else if is_option then [%expr Sift.opt [%e w] [%e base]]
-    else [%expr Sift.req [%e w] [%e base]]
+      [%expr Sift.dft [%e w] [%e whole] [%e Option.value default ~default:[%expr []]]]
+  | Some default -> [%expr Sift.dft [%e w] [%e base] [%e default]]
+  | None -> [%expr Sift.req [%e w] [%e base]]
 
 (* the SHARED core both derivers emit: [module Fields = …] (typed handles + embedded re-exports) and
    [let codec = …] (the validating builder). DB-agnostic — references only [Sift]. *)
-let model_core ~loc (labels : label_declaration list) : structure =
+let model_core ~loc (td : type_declaration) (labels : label_declaration list) : structure =
   let module B = Ast_builder.Default in
+  check_model td labels;
   (* module Fields = struct
        let f = <spec> …                         (* one handle per field *)
        module <Cap g> = M.Fields …              (* per EMBEDDED field g : M.t — path navigation *)
@@ -351,8 +414,11 @@ let snake_case c =
     c;
   Buffer.contents b
 
-let enum_core ~loc ~name (cds : constructor_declaration list) : structure =
+let enum_core ~loc (td : type_declaration) (cds : constructor_declaration list) : structure =
   let module B = Ast_builder.Default in
+  let name = td.ptype_name.txt in
+  let known = Attribute.[ name enum_name_attr; name enum_label_attr ] in
+  List.iter (fun cd -> check_attributes td ~of_:"a case of an enum" known cd.pcd_attributes) cds;
   let case cd =
     (match (cd.pcd_args, cd.pcd_res) with
      | Pcstr_tuple [], None -> ()
@@ -401,8 +467,8 @@ let enum_core ~loc ~name (cds : constructor_declaration list) : structure =
 let expand_model ~ctxt (_rec : rec_flag) (tds : type_declaration list) : structure =
   let loc = Expansion_context.Deriver.derived_item_loc ctxt in
   match tds with
-  | [ { ptype_kind = Ptype_record labels; ptype_name; _ } ] when ptype_name.txt = "t" -> model_core ~loc labels
-  | [ { ptype_kind = Ptype_variant cds; ptype_name; _ } ] -> enum_core ~loc ~name:ptype_name.txt cds
+  | [ ({ ptype_kind = Ptype_record labels; ptype_name; _ } as td) ] when ptype_name.txt = "t" -> model_core ~loc td labels
+  | [ ({ ptype_kind = Ptype_variant cds; _ } as td) ] -> enum_core ~loc td cds
   | _ ->
       Location.raise_errorf ~loc
         "fennec.model: expects a single record type named t, or a variant of constant constructors (an enum)"

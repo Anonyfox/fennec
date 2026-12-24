@@ -1,5 +1,7 @@
 (** Typed modifiers over field handles — the $-operators with the strings taken out of app code.
-    Combine with {!all} (grouped by operator); {!raw} keeps the full surface reachable.
+    Combine with {!all} (grouped by operator); {!raw} keeps the full surface reachable. New values
+    meet the checks of their field, as in a save: {!to_bson}, and so each update, raises
+    [Sift.Invalid] with all that is wrong.
 
     {[ let _ = T.update tasks ~where:[%q id = x] [%set status = "done"]   (* the [%set] DSL *)
        let _ = Update.(all [ set Fields.status "done"; inc Fields.n 1; push Fields.tags "t" ]) ]}
@@ -7,7 +9,9 @@
 
 type t
 
+(** Set the field to this value. A [None] and an empty list take the field away, as a save does. *)
 val set : 'a Sift.field -> 'a -> t
+
 val unset : 'a Sift.field -> t
 val inc : int Sift.field -> int -> t
 val inc_f : float Sift.field -> float -> t

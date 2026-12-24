@@ -7,17 +7,19 @@
 
     {[ (* the DDP client runs a method's stub against the merge store as an optimistic sim *)
        let w = Sim.writes (Live.store t.live) ~sim:simid ~seed in
-       let _id = Sim.insert_t w Task.collection { id = ""; title = "buy milk"; body = "" } in
-       ignore _id   (* server's [updated] later rolls the sim back to truth via [sub_stopped] *) ]} *)
+       let task = Sim.insert_t w Task.collection { id = ""; title = "buy milk"; body = "" } in
+       ignore task.id   (* server's [updated] later rolls the sim back to truth via [sub_stopped] *) ]} *)
 
 (** Typed optimistic insert for stubs: validates with the SAME checks the server enforces (instant
     offline form errors, zero duplicated logic); an invalid value raises — contained by the
-    stub-failure machinery (logged, simulation skipped, server decides). Empty [_id] = mint. *)
-val insert_t : Method.sim_writes -> 'a Def.t -> 'a -> string
+    stub-failure machinery (logged, simulation skipped, server decides). Empty [_id] = mint. Returns
+    the value as the server's [create] does: with its [_id]. *)
+val insert_t : Method.sim_writes -> 'a Def.t -> 'a -> 'a
 
 (** Typed optimistic save: a full-document update by [_id] against the cache (mirrors the server's
-    $set-by-_id). Validates; a no-op until the client holds the doc. *)
-val save_t : Method.sim_writes -> 'a Def.t -> 'a -> unit
+    $set-by-_id), or an insert of what the cache does not hold and of what has no [_id] yet.
+    Validates, and returns the value as the server's [save] does. *)
+val save_t : Method.sim_writes -> 'a Def.t -> 'a -> 'a
 
 (** Typed optimistic delete: tombstone the doc by its [_id] for the simulation (server truth restores
     on reveal). Only the value's [_id] is used. *)

@@ -16,11 +16,13 @@ module MS = Merge_store
 (* the TYPED optimistic insert: the stub validates with the SAME battery the server enforces —
    instant offline form errors with zero duplicated logic; an invalid value raises (caught by the
    stub-failure containment: logged, simulation skipped, the server still decides) *)
-let insert_t (w : Method.sim_writes) (def : 'a Def.t) (v : 'a) : string =
+let insert_t (w : Method.sim_writes) (def : 'a Def.t) (v : 'a) : 'a =
   match Sift.encode_checked (Def.codec def) v with
   | Ok (Bson.Document kvs) ->
       let kvs = List.filter (function "_id", Bson.String "" -> false | _ -> true) kvs in
-      w.Method.insert (Def.name def) (Bson.Document kvs)
+      let id = w.Method.insert (Def.name def) (Bson.Document kvs) in
+      let stored = Bson.Document (("_id", Bson.String id) :: List.remove_assoc "_id" kvs) in
+      Result.value (Sift.decode (Def.codec def) stored) ~default:v
   | Ok _ -> invalid_arg "Sim.insert_t: codec must encode a document"
   | Error es -> failwith ("invalid document: " ^ Sift.errors_to_string es)
 
@@ -32,13 +34,15 @@ let _doc_id where kvs =
 (* TYPED optimistic save: predict a full-document update by [_id] against the cache (the client mirror of
    the server's upsert by _id, with the same modifier). Validates with the same battery. A doc the cache doesn't hold is
    predicted as an insert under that id — as the server's save inserts one it doesn't store. *)
-let save_t (w : Method.sim_writes) (def : 'a Def.t) (v : 'a) : unit =
+let save_t (w : Method.sim_writes) (def : 'a Def.t) (v : 'a) : 'a =
   match Sift.encode_checked (Def.codec def) v with
+  | Ok encoded when Bson.get encoded "_id" = Some (Bson.String "") -> insert_t w def v
   | Ok (Bson.Document kvs as encoded) ->
       let id = _doc_id "Sim.save_t" kvs in
       let sel = Bson.Document [ ("_id", Bson.String id) ] in
       let modifier = Update.to_bson (Update.whole (Def.codec def) encoded) in
-      if w.Method.update (Def.name def) sel modifier = 0 then ignore (w.Method.insert (Def.name def) (Bson.Document kvs))
+      if w.Method.update (Def.name def) sel modifier = 0 then ignore (w.Method.insert (Def.name def) (Bson.Document kvs));
+      v
   | Ok _ -> invalid_arg "Sim.save_t: codec must encode a document"
   | Error es -> failwith ("invalid document: " ^ Sift.errors_to_string es)
 

@@ -345,11 +345,16 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
     let apply_tf cur d =
       match effective_transform cur with Some f -> f d | None -> d
 
+    (* A limit is how many documents there may be, so with zero there are none. A database takes zero for "no limit", and a
+       browser that may choose the size of its window would get everything. *)
     let find c ?(selector = Bson.Document []) ?(sort = Bson.Document [])
-        ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) ?(transform = Inherit) () : cursor =
+        ?(skip = 0) ?limit ?(fields = Bson.Document []) ?(transform = Inherit) () : cursor =
+      let selector, limit =
+        match limit with None -> (selector, 0) | Some n when n > 0 -> (selector, n) | Some _ -> (Filter.(to_bson none), 0)
+      in
       {
         coll = c;
-        q = Burrow_core.Backend.query ~selector ~sort ~skip ~limit ~fields ();
+        q = Burrow_core.Backend.query ~selector ~sort ~skip:(max 0 skip) ~limit ~fields ();
         cur_transform = transform;
       }
 
@@ -524,9 +529,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
     params : doc list;
   }
 
-  let cursor coll ?(selector = Bson.Document []) ?(sort = Bson.Document [])
-      ?(skip = 0) ?(limit = 0) ?(fields = Bson.Document []) () =
-    Collection.find coll ~selector ~sort ~skip ~limit ~fields ()
+  let cursor coll ?selector ?sort ?skip ?limit ?fields () = Collection.find coll ?selector ?sort ?skip ?limit ?fields ()
 
   let _pubs : (string, publication -> cursor_kind) Hashtbl.t = Hashtbl.create 16
   let publish name f = with_lock _reg_lock (fun () -> Hashtbl.replace _pubs name f)
