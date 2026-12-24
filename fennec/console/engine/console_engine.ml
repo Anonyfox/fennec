@@ -197,6 +197,15 @@ let handle_connection ~sw flow =
 
 (* ── start: the dev hook fennec invokes (only when a socket path is provided) ─────────────────────── *)
 
+(* When the program ends, its socket and its log go with it, also if the one who started it was killed and can remove nothing. Another
+   console may have taken their place by then: only those that are ours. *)
+let leave_nothing socket =
+  let file stat = match stat () with { Unix.st_dev; st_ino; _ } -> Some (st_dev, st_ino) | exception Unix.Unix_error _ -> None in
+  let at path () = Unix.lstat path in
+  let log = Filename.remove_extension socket ^ ".log" and listens = file (at socket) in
+  let remove path ours = if ours <> None && file (at path) = ours then try Unix.unlink path with Unix.Unix_error _ -> () in
+  at_exit (fun () -> remove socket listens; remove log (file (fun () -> Unix.fstat Unix.stderr)))
+
 let start : Fennec.console_start =
  fun ~sw ~net ~sleep:_ ~endpoints ->
   ignore endpoints;
@@ -207,6 +216,7 @@ let start : Fennec.console_start =
     run_preamble ();
     (* whoever asked for a console waits for it: if it cannot listen, the program ends and says why *)
     let socket = Eio.Net.listen ~sw ~backlog:4 ~reuse_addr:true net (`Unix path) in
+    leave_nothing path;
     Eio.Fiber.fork_daemon ~sw (fun () ->
         Eio.Net.run_server socket
           (fun flow _addr -> Eio.Switch.run (fun csw -> handle_connection ~sw:csw flow))
