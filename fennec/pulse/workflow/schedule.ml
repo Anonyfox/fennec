@@ -22,12 +22,10 @@ type job = {
   sched : schedule;
   body : unit -> unit;
   mutable last_slot : int option; (* local memo: the last slot this replica acted on *)
+  mutable running : bool;
 }
 
 let jobs : job list ref = ref []
-
-(* clear the registry (tests; a future hot-reload) *)
-let reset () = jobs := []
 
 (* the names of all registered jobs (the function names the [@cron]/[@every] ppx used) — for diagnostics
    and for proving the wiring manifest force-linked a workflow that nothing else references *)
@@ -84,18 +82,24 @@ let cron_matches expr t = (cron_matcher expr) (Unix.gmtime t)
 (* ---- registration (the ppx emits these from [@every] / [@cron]) ------------------------------- *)
 
 let every seconds ~name body =
-  jobs := !jobs @ [ { jname = name; sched = Every seconds; body; last_slot = None } ]
+  jobs := !jobs @ [ { jname = name; sched = Every seconds; body; last_slot = None; running = false } ]
 
 let cron expr ~name body =
   let m = cron_matcher expr in
-  jobs := !jobs @ [ { jname = name; sched = Cron m; body; last_slot = None } ]
+  jobs := !jobs @ [ { jname = name; sched = Cron m; body; last_slot = None; running = false } ]
 
-(* the slot for a job at UTC time [now]: [Every] buckets by duration; [Cron] uses the unix-minute
-   when the expression matches, else [None] (not due this minute). *)
-let slot_of job now =
+let minute_of now = int_of_float (now /. 60.)
+
+(* the slot that is due at UTC time [now]: [Every] buckets by duration; [Cron] has the unix-minute, the latest one
+   that matches of those after [since], if there is one. *)
+let slot_of job ~since now =
   match job.sched with
   | Every dur -> Some (int_of_float (now /. dur))
-  | Cron m -> if m (Unix.gmtime now) then Some (int_of_float (now /. 60.)) else None
+  | Cron matches ->
+    let rec latest minute =
+      if minute <= since then None else if matches (Unix.gmtime (float minute *. 60.)) then Some minute else latest (minute - 1)
+    in
+    latest (minute_of now)
 
 (* ---- the at-most-once claim -------------------------------------------------------------------- *)
 
@@ -108,32 +112,35 @@ type claim = Claimed | Taken | Failed
    rather than colliding, so the (job, slot) index is what enforces the claim, uniformly across
    backends. *)
 let claim_in coll ~job ~slot ~at : claim =
-  try
-    ignore (D.insert coll (B.doc [ ("job", B.str job); ("slot", B.int slot); ("at", B.int at) ]));
-    Claimed
-  with
-  | Minimongo.Unique_violation _ -> Taken
-  | _ -> Failed (* native/burrow duplicate-key or a transient error — treat as not-claimed, retry *)
+  let claim = [ ("job", B.str job); ("slot", B.int slot) ] in
+  match D.insert coll (B.doc (claim @ [ ("at", B.int at) ])) with
+  | _ -> Claimed
+  | exception Minimongo.Unique_violation _ -> Taken
+  | exception _ -> (
+    (* each database has its own words for that; what else went wrong is tried again *)
+    match D.count coll (B.doc claim) with 0 -> Failed | _ -> Taken | exception _ -> Failed)
 
 let claim_index_ready = ref false
 let cron_coll () = D.collection ~name:claim_coll_name ()
 
+(* without it each replica would run each job, so nothing runs before it is there *)
 let ensure_claim_index coll =
   if not !claim_index_ready then begin
-    (try
-       D.ensure_index coll ~name:"uniq_job_slot"
-         ~keys:(B.doc [ ("job", B.int 1); ("slot", B.int 1) ])
-         ~unique:true ~sparse:false
-     with _ -> ());
+    D.ensure_index coll ~name:"uniq_job_slot" ~keys:(B.doc [ ("job", B.int 1); ("slot", B.int 1) ]) ~unique:true ~sparse:false;
     claim_index_ready := true
   end
 
-(* prune claims older than the retention window so [_fennec_cron] stays bounded *)
+(* clear the registry (tests; a future hot-reload), after which there may be another database, too *)
+let reset () = jobs := []; claim_index_ready := false
+
+(* Claims are pruned so that [_fennec_cron] stays bounded, but not before their slot is over: a server that starts anew would run
+   a daily job once more. *)
 let retain_seconds = 3600.
 
 let prune coll ~now =
-  try ignore (D.remove coll (B.doc [ ("at", B.doc [ ("$lt", B.int (int_of_float (now -. retain_seconds))) ]) ]))
-  with _ -> ()
+  let longest = List.fold_left (fun longest job -> match job.sched with Every seconds -> max longest seconds | Cron _ -> longest) 0. !jobs in
+  let known = B.int (int_of_float (now -. retain_seconds -. longest)) in
+  try ignore (D.remove coll (B.doc [ ("at", B.doc [ ("$lt", known) ]) ])) with _ -> ()
 
 (* the pinned "now" — the time of the tick a job is running for, or the moment {!as_of} replays. A job
    that compares against it (expire what is older than 30 days, mail what is new since the last run) is
@@ -156,24 +163,34 @@ let as_of t body =
     Fun.protect ~finally:(fun () -> pinned_fallback := prev) body
 
 
-(* a single due-check pass at [now] over [coll] — the scheduler loop body, factored out so tests can
-   drive it deterministically. A claimed job runs in its own transaction, isolated. *)
-let tick coll ~now =
+(* A single due-check pass at [now] over [coll]: each job that is due is claimed, and [run] gets what does it, in its own
+   transaction, isolated. A job never runs beside itself on one server. Whether all jobs have been seen to: one that could not be
+   claimed, or still runs from the last time, has to be looked at again. *)
+let pass coll ~since ~now ~run =
   ensure_claim_index coll;
-  List.iter
-    (fun job ->
-      match slot_of job now with
-      | None -> ()
-      | Some s ->
-          if job.last_slot <> Some s then (
-            match claim_in coll ~job:job.jname ~slot:s ~at:(int_of_float now) with
-            | Claimed ->
-                job.last_slot <- Some s;
-                (try as_of now (fun () -> Fennec_mongo_dynamic.Tx.run job.body)
-                 with e -> Printf.eprintf "fennec: scheduled job %s raised: %s\n%!" job.jname (Printexc.to_string e))
-            | Taken -> job.last_slot <- Some s (* another replica owns this slot *)
-            | Failed -> () (* transient — retry next tick *)))
-    !jobs
+  let see_to job =
+    match slot_of job ~since now with
+    | None -> true
+    | slot when slot = job.last_slot -> true
+    | Some _ when job.running -> false
+    | Some slot -> (
+      match claim_in coll ~job:job.jname ~slot ~at:(int_of_float now) with
+      | Failed -> false
+      | Taken -> job.last_slot <- Some slot; true (* another replica owns this slot *)
+      | Claimed ->
+        job.last_slot <- Some slot;
+        job.running <- true;
+        run (fun () ->
+            Fun.protect ~finally:(fun () -> job.running <- false) @@ fun () ->
+            try as_of now (fun () -> Fennec_mongo_dynamic.Tx.run job.body) with
+            | Eio.Cancel.Cancelled _ as e -> raise e
+            | e -> Printf.eprintf "fennec: scheduled job %s raised: %s\n%!" job.jname (Printexc.to_string e));
+        true)
+  in
+  List.fold_left (fun all job -> see_to job && all) true !jobs
+
+(* what is due in the minute of [now], one job after the other *)
+let tick coll ~now = ignore (pass coll ~since:(minute_of now - 1) ~now ~run:(fun job -> job ()))
 
 (* one pass over the app's own claim collection — what the resident loop runs each second, callable
    from a test with a frozen [now] *)
@@ -182,22 +199,32 @@ let run_due ~now = tick (cron_coll ()) ~now
 (* ---- the resident scheduler fiber ------------------------------------------------------------- *)
 
 let tick_interval = 1.0
-let started = ref false
+
+(* So late may a cron job still run, in minutes: its minute can pass while the database lets nobody write, or while it runs from
+   the last time. That is less than claims are kept, or two replicas could run it. *)
+let latest_start = 30
 
 (* fork the scheduler into the server's switch at boot. A no-op when there are no scheduled jobs, so
-   apps without [@cron]/[@every] pay nothing. *)
+   apps without [@cron]/[@every] pay nothing. Each job has a fiber of its own: one that takes long holds up no other. *)
 let start ~sw ~clock =
-  if (not !started) && !jobs <> [] then begin
-    started := true;
-    Eio.Fiber.fork_daemon ~sw (fun () ->
-        let rec loop last_prune =
-          let now = Eio.Time.now clock in
-          (try tick (cron_coll ()) ~now with _ -> ());
-          let last_prune =
-            if now -. last_prune > retain_seconds then (prune (cron_coll ()) ~now; now) else last_prune
-          in
-          Eio.Time.sleep clock tick_interval;
-          loop last_prune
-        in
-        loop (Eio.Time.now clock))
-  end
+  let daemon f = Eio.Fiber.fork_daemon ~sw (fun () -> f (); `Stop_daemon) in
+  let told = ref "" in
+  let rec loop ~since ~pruned =
+    let now = Eio.Time.now clock in
+    let since = max since (minute_of now - latest_start) in
+    let since =
+      match pass (cron_coll ()) ~since ~now ~run:daemon with
+      | all -> told := ""; if all then minute_of now else since
+      | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+      | exception e ->
+        let why = Printexc.to_string e in
+        if why <> !told then Printf.eprintf "fennec: the scheduled jobs cannot run: %s\n%!" why;
+        told := why;
+        since
+    in
+    let pruned = if now -. pruned > retain_seconds then (prune (cron_coll ()) ~now; now) else pruned in
+    Eio.Time.sleep clock tick_interval;
+    loop ~since ~pruned
+  in
+  let now = Eio.Time.now clock in
+  if !jobs <> [] then daemon (fun () -> loop ~since:(minute_of now - 1) ~pruned:now)

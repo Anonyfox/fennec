@@ -160,7 +160,9 @@ val transaction : (unit -> 'a) -> 'a
     {!Fennec_pulse_workflow.Workflow}. *)
 module Workflow : module type of Fennec_pulse_workflow.Workflow
 
-(** Recurring jobs that run at-most-once across replicas — the [@every] / [@cron] targets. *)
+(** Recurring jobs that run at-most-once across replicas — the [@every] / [@cron] targets. Jobs do not wait for each other,
+    and none runs beside itself: what comes due meanwhile is done once afterwards. A cron job may start up to half an hour
+    late, when the server was busy with something else at its minute; what is due while no server runs is left out. *)
 module Schedule : sig
   (** [every seconds ~name body] runs [body] every [seconds] (one slot per duration window). *)
   val every : float -> name:string -> (unit -> unit) -> unit

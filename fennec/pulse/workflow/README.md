@@ -107,8 +107,9 @@ Three layers, so a cycle is caught as early as possible:
 `Schedule` runs `@cron`/`@every` jobs at-most-once cluster-wide: each due tick a replica tries to claim
 `(job, slot)` with a unique insert into `_fennec_cron` (unique index on `(job, slot)`); only one
 replica's insert wins per slot. Lock-free (no lease → no deadlock, no orphan if a replica dies),
-self-pruning by timestamp, UTC slots, and "always succeeds" on a single server. The scheduler fiber is
-forked by `Fennec.serve` at boot (a no-op when there are no jobs; never in the console).
+self-pruning once a slot is over, UTC slots, and "always succeeds" on a single server. The scheduler fiber is
+forked by `Fennec.serve` at boot (a no-op when there are no jobs; never in the console). Each job has a fiber of its
+own, and none runs beside itself: what comes due meanwhile is done once afterwards.
 
 **Time is an argument.** Inside a job, `Schedule.now ()` is the time of the tick that started it, so a
 job compares against *that* ("expire what was published 30 days before now"), never the wall clock. A
