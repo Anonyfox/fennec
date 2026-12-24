@@ -54,7 +54,7 @@ let create ?user_id ?remote_ip ?(fence = fun k -> k ()) ~session_id ~emit ~pubs 
 
 let user_id t = t.user_id
 
-(* A method raises this for an application-level error (a code + reason the client switches on);
+(* A method or a publication raises this for an application-level error (a code + reason the client switches on);
    the session maps it to the DDP error payload. Control exceptions are re-raised; any other
    unexpected exception becomes a generic 500. *)
 exception Method_error of { code : string; reason : string }
@@ -132,12 +132,14 @@ let dispatch (t : t) (m : Msg.t) : unit =
              loop) — surface it as a Nosub error, re-raising only the control exceptions *)
           let started =
             try `Ok (pub { user_id = t.user_id; params } sink)
-            with (Stack_overflow | Out_of_memory) as e -> raise e | _ -> `Failed
+            with
+            | Method_error { code; reason } -> `Refused (code, reason)
+            | (Stack_overflow | Out_of_memory) as e -> raise e
+            | _ -> `Refused ("500", "publication " ^ name ^ " failed")
           in
           match started with
           | `Ok h -> Hashtbl.replace t.subs id h
-          | `Failed ->
-              t.emit (Msg.Nosub { id; error = Some (err "500" ("publication " ^ name ^ " failed")) }))
+          | `Refused (code, reason) -> t.emit (Msg.Nosub { id; error = Some (err code reason) }))
   | Msg.Unsub { id } ->
       (match Hashtbl.find_opt t.subs id with
        | Some h -> h.stop (); Hashtbl.remove t.subs id

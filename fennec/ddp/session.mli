@@ -54,7 +54,7 @@ type method_ctx = {
 (** A server method: a per-call {!method_ctx} and arguments to a result value. *)
 type method_fn = method_ctx -> Bson.t list -> Bson.t
 
-(** A {!method_fn} raises this for an application-level error (code + reason); the session maps it
+(** A {!method_fn} or a {!publication} raises this for an application-level error (code + reason); the session maps it
     to the DDP error payload. Control exceptions ([Stack_overflow]/[Out_of_memory]) propagate; any
     other exception becomes a generic ["500"]. *)
 exception Method_error of { code : string; reason : string }

@@ -95,6 +95,23 @@ let%test "a refusal raised in a method reaches the client as its code with the r
   answered "m-inv" "422" "Give it a name" && answered "m-forb" "403" "Not yours"
   && answered "m-model" "422" "title: is required"
 
+let%test_unit "a method or a publication that fails is in the server's log; one that refuses is not" =
+  R.methods [ ("rt_fails", fun _ _ -> raise Not_found); ("rt_refuses", fun _ _ -> raise (Fur.Forbidden "Not yours")) ];
+  R.publish "rt_pub_fails" (fun _ -> raise Not_found);
+  R.publish "rt_pub_refuses" (fun _ -> raise (Fur.Forbidden "Members only"));
+  let ch, out = fake_channel () and logged = ref [] in
+  D.serve ~log:(fun a -> logged := a :: !logged) ~session_id:"S-log" ch;
+  List.iter (fun name -> ch.Ws.on_text (Msg.encode (Msg.Method { method_ = name; params = []; id = name; random_seed = None }))) [ "rt_fails"; "rt_refuses" ];
+  List.iter (fun name -> ch.Ws.on_text (Msg.encode (Msg.Sub { id = name; name; params = []; have = None }))) [ "rt_pub_fails"; "rt_pub_refuses" ];
+  let line (a : Paw.Access.t) = Printf.sprintf "%d %s %s %s" a.status a.meth a.path (Option.value a.error ~default:"") in
+  Hunt_unit.check "both failures, with their exception"
+    (match List.rev_map line !logged with
+     | [ call; sub ] -> String.starts_with ~prefix:"500 CALL rt_fails Not_found" call && String.starts_with ~prefix:"500 SUB rt_pub_fails Not_found" sub
+     | _ -> false);
+  let told id = List.find_map (function Msg.Nosub { id = i; error = Some e } when i = id -> Some (e.Msg.code, e.reason) | _ -> None) (emitted out) in
+  Hunt_unit.check "the client hears why it is refused" (told "rt_pub_refuses" = Some ("403", Some "Members only"));
+  Hunt_unit.check "and of a failure only that it is one" (told "rt_pub_fails" = Some ("500", Some "publication rt_pub_fails failed"))
+
 let%test "write fence: a method's data delta reaches the channel BEFORE its updated (the sim-reveal order)" =
   let feed = C.create ~name:"feed_fence" (Minimongo.create ()) in
   R.publish "rt_feed_fence" (fun _ -> R.Cursor (R.cursor feed ()));
