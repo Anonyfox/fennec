@@ -132,34 +132,6 @@ let is_ws_upgrade (p : parsed) =
   | Some v -> contains (String.lowercase_ascii v) "websocket"
   | None -> false
 
-let has_header_ci headers k = Headers.mem headers k
-
-(* write the bytes directly to the buffer — no per-line Printf.sprintf allocation *)
-let bw = Eio.Buf_write.string
-let write_status_line w status =
-  bw w "HTTP/1.1 "; bw w (string_of_int status); bw w " "; bw w (CH.reason_phrase status); bw w "\r\n"
-(* defang CR/LF in a header value so no paw can split the response by reflecting client
-   input into a header (header injection / response splitting). The common case has no
-   control byte, so we only allocate when one is present. *)
-let sanitize_header_value v =
-  if String.exists (fun c -> c = '\r' || c = '\n') v then
-    String.map (fun c -> if c = '\r' || c = '\n' then ' ' else c) v
-  else v
-let write_header_line w k v = bw w k; bw w ": "; bw w (sanitize_header_value v); bw w "\r\n"
-let write_conn_header w ~keep_alive =
-  bw w "connection: "; bw w (if keep_alive then "keep-alive" else "close"); bw w "\r\n"
-
-let write_http (w : Eio.Buf_write.t) (resp : CH.response) ~keep_alive =
-  write_status_line w resp.CH.status;
-  List.iter (fun (k, v) -> write_header_line w k v) resp.CH.headers;
-  (* Responder normally sets Content-Length; add it only if absent (e.g. for the
-     bare 404 error path that bypasses the app) *)
-  if not (has_header_ci resp.CH.headers "content-length") then
-    write_header_line w "content-length" (string_of_int (String.length resp.CH.body));
-  write_conn_header w ~keep_alive;
-  bw w "\r\n";
-  bw w resp.CH.body
-
 (* returns whether permessage-deflate was negotiated for this connection *)
 let ws_handshake (w : Eio.Buf_write.t) (p : parsed) : bool =
   let key = match header p.headers "sec-websocket-key" with Some k -> k | None -> "" in
@@ -193,49 +165,6 @@ let want_keep_alive (p : parsed) : bool =
 
 module Conn = Conn
 module Headers = Headers
-
-(* Write a STREAMED response — the body is produced without buffering it in memory.
-   [resp] carries the status + headers (after before_send); its body is ignored. *)
-let write_stream w flow ~fs ~(resp : CH.response) ~keep_alive (stream : Conn.stream) =
-  let status_line () = write_status_line w resp.CH.status in
-  let write_headers hs =
-    List.iter (fun (k, v) -> write_header_line w k v) hs;
-    write_conn_header w ~keep_alive;
-    bw w "\r\n";
-    Eio.Buf_write.flush w
-  in
-  match stream with
-  | Conn.File (path, ct) -> (
-    (* size up front -> a real Content-Length (keep-alive friendly); missing file -> 404 *)
-    match try Some (Unix.stat path).Unix.st_size with _ -> None with
-    | None -> write_http w (CH.text ~status:404 "Not Found") ~keep_alive:false; Eio.Buf_write.flush w
-    | Some size ->
-      let hs =
-        Headers.put (Headers.put resp.CH.headers "content-type" ct) "content-length"
-          (string_of_int size)
-      in
-      status_line ();
-      write_headers hs;
-      (* stream the bytes straight from the file to the socket (Eio may use sendfile) *)
-      (try Eio.Path.with_open_in Eio.Path.(fs / path) (fun f -> Eio.Flow.copy f flow) with _ -> ()))
-  | Conn.Chunked (ct, produce) ->
-    let hs =
-      ("transfer-encoding", "chunked")
-      :: Headers.put (Headers.delete resp.CH.headers "content-length") "content-type" ct
-    in
-    status_line ();
-    write_headers hs;
-    let emit s =
-      if String.length s > 0 then begin
-        Eio.Buf_write.string w (Printf.sprintf "%x\r\n" (String.length s));
-        Eio.Buf_write.string w s;
-        Eio.Buf_write.string w "\r\n";
-        Eio.Buf_write.flush w
-      end
-    in
-    (try produce emit with _ -> ());
-    Eio.Buf_write.string w "0\r\n\r\n";
-    Eio.Buf_write.flush w
 
 (* ---- unified error funnel ----
    ALL request-scoped errors flow through ONE function so the developer has a single place to
@@ -442,7 +371,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
   let r = Eio.Buf_read.of_flow flow ~max_size:(16 * 1024 * 1024) in
   Eio.Buf_write.with_flow flow @@ fun w ->
   let respond_and_close resp =
-    write_http w resp ~keep_alive:false;
+    Response_writer.whole w resp ~keep_alive:false;
     Eio.Buf_write.flush w
   in
   (* honour Expect: 100-continue: tell the client to go ahead before we read the body *)
@@ -539,41 +468,41 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
         let pmd = ws_handshake w p in
         `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~pmd ~failed r w setup)
       | _ -> (
-        match Conn.stream conn with
-        | Some stream ->
-          (* a streamed response (file / chunks): run before_send over the status+headers,
-             then stream the body without buffering it (no compression/Responder pass) *)
-          let skel = Conn.resp_skeleton conn in
-          let resp = try Conn.apply_before_send conn skel with _ -> skel in
-          let keep_alive = want_keep_alive p in
-          write_stream w flow ~fs ~resp ~keep_alive stream;
-          (* the streamed body length isn't known up front (chunked) / isn't buffered here (file), so
-             [bytes] is reported as 0 — the status + timing are still logged *)
-          emit_access ~status:resp.CH.status ~bytes:0 ();
-          if keep_alive then `Next else `Done
-        | None ->
-          (* buffered HTTP response: run before_send hooks (e.g. security headers), then
-             finalize (compression, ETag/304, Date, Content-Length) *)
-          let resp =
-            match Conn.resp conn with Some r -> r | None -> CH.text ~status:404 "404 Not Found"
-          in
+        let keep_alive = want_keep_alive p in
+        (* buffered HTTP response: run before_send hooks (e.g. security headers), then
+           finalize (compression, ETag/304, Date, Content-Length) *)
+        let send ?error resp =
           (* a throwing before_send hook must not kill the connection — fall back to the
              un-hooked response *)
           let resp = try Conn.apply_before_send conn resp with _ -> resp in
           let resp = try Responder.finalize ~now:(now ()) ~req resp with _ -> resp in
-          let keep_alive = want_keep_alive p in
-          write_http w resp ~keep_alive;
+          Response_writer.whole w resp ~keep_alive;
           (* AFTER finalize: status is final, body is post-gzip — the exact on-the-wire size *)
-          emit_access ~status:resp.CH.status ~bytes:(String.length resp.CH.body) ();
+          emit_access ?error ~status:resp.CH.status ~bytes:(String.length resp.CH.body) ();
           (* Flush only when the read buffer is drained. A lone request (buffer empty, client waiting)
              flushes immediately — no added latency. A pipelined burst (more requests already buffered)
              keeps batching its responses into the write buffer, so N pipelined requests cost a handful
              of write syscalls instead of N. (Buf_write also auto-flushes when its buffer fills, and
              with_flow flushes on close, so nothing is ever stranded.) *)
-          if keep_alive then (
-            if Eio.Buf_read.buffered_bytes r = 0 then Eio.Buf_write.flush w;
-            `Next)
-          else (Eio.Buf_write.flush w; `Done))
+          if not (keep_alive && Eio.Buf_read.buffered_bytes r > 0) then Eio.Buf_write.flush w;
+          if keep_alive then `Next else `Done
+        in
+        match Conn.stream conn with
+        | None -> send (match Conn.resp conn with Some resp -> resp | None -> CH.text ~status:404 "404 Not Found")
+        | Some stream -> (
+          (* a streamed response (file / chunks): run before_send over the status+headers,
+             then stream the body without buffering it (no compression/Responder pass) *)
+          let skel = Conn.resp_skeleton conn in
+          let resp = try Conn.apply_before_send conn skel with _ -> skel in
+          let sent = ref 0 in
+          let ended ?error () = emit_access ?error ~status:resp.CH.status ~bytes:!sent () in
+          match Response_writer.stream w flow ~fs ~req ~resp ~keep_alive ~sent stream with
+          | Whole -> ended (); if keep_alive then `Next else `Done
+          | Cut error -> ended ?error:(Option.map Option.some error) (); `Done
+          | Nothing None -> send (CH.text ~status:404 "Not Found")
+          | Nothing (Some (e, backtrace)) -> send ~error:(Some (Access.failure e backtrace)) (on_error (Handler_exception (e, req)))
+          (* the client is gone, which is how most event streams end *)
+          | exception e -> ended (); raise e))
     end
   in
   loop ()
@@ -615,26 +544,32 @@ let%test "in-process TLS: real handshake + the handler sees scheme=https [budget
   (* status line "HTTP/1.1 200 OK" + the handler's scheme echo as the body *)
   contains response " 200 " && String.length response >= 5 && String.sub response (String.length response - 5) 5 = "https"
 
-(* ──── 405 / automatic OPTIONS, end to end ──── *)
+(* ──── one request over the real connection loop ──── *)
 
-(* drive one plaintext request through the real connection loop with the same [allowed] resolver the
-   server wires, and return the raw response — so the 405 / auto-OPTIONS path is proven over the wire,
-   not just in [resolve_miss]'s unit tests *)
-let serve_one_ ~env ~ep request_str =
+(* what comes back for it, and what the log has of it *)
+let%fixture exchange_ ~env ~ep request =
   Eio.Switch.run @@ fun sw ->
-  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env and fs = Eio.Stdenv.fs env in
-  let now () = Eio.Time.now clock in
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env and accesses = ref [] in
   let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) 5.0 in
-  let resolve ~host:_ = [ Endpoint.handler ep ] in
-  let allowed ~host:_ ~path = Endpoint.allowed_methods ep ~path in
   let sock = Eio.Net.listen ~sw ~reuse_addr:true ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
   let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> 0 in
   Eio.Fiber.fork ~sw (fun () ->
-      Eio.Net.accept_fork ~sw sock ~on_error:(fun _ -> ()) (fun flow addr ->
-          handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~scheme:"http" ~allowed ~resolve flow addr));
-  let raw = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
-  Eio.Flow.copy_string request_str raw;
-  Eio.Buf_read.take_all (Eio.Buf_read.of_flow raw ~max_size:65536)
+      Eio.Net.accept_fork ~sw sock ~on_error:ignore
+        (handle_conn
+           ~now:(fun () -> Eio.Time.now clock)
+           ~clock ~timeout ~request_timeout:5.0 ~fs:(Eio.Stdenv.fs env) ~on_error:default_on_error
+           ~on_access:(fun a -> accesses := a :: !accesses)
+           ~scheme:"http"
+           ~allowed:(fun ~host:_ ~path -> Endpoint.allowed_methods ep ~path)
+           ~resolve:(fun ~host:_ -> [ Endpoint.handler ep ])));
+  let client = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+  Eio.Flow.copy_string request client;
+  let answer = Eio.Buf_read.take_all (Eio.Buf_read.of_flow client ~max_size:1_000_000) in
+  (answer, !accesses)
+
+(* ──── 405 / automatic OPTIONS ──── *)
+
+let%fixture serve_one_ ~env ~ep request = fst (exchange_ ~env ~ep request)
 
 (* a GET+POST endpoint, so the path exists for GET/HEAD/POST/OPTIONS but not DELETE *)
 let getpost_ep_ () = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/" (fun c -> Conn.text c "home") |> Endpoint.post "/" (fun c -> Conn.text c "made")
@@ -654,29 +589,9 @@ let%test "wire: an unknown path is still a 404" =
   let resp = serve_one_ ~env ~ep:(getpost_ep_ ()) "DELETE /nope HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" in
   contains resp " 404 "
 
-(* ──── on_access capture: the structured event over the wire ──── *)
+(* ──── on_access: the structured event, after finalize ──── *)
 
-(* like [serve_one_] but capture the [Access.t] the server emits for the request, so the µs/bytes/
-   status/method/path capture is proven over the REAL connection loop (post-finalize), not in
-   isolation. Returns the captured event (the last one, if a keep-alive sent several). *)
-let access_of_ ~env ~ep request_str : Access.t option =
-  Eio.Switch.run @@ fun sw ->
-  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env and fs = Eio.Stdenv.fs env in
-  let now () = Eio.Time.now clock in
-  let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) 5.0 in
-  let resolve ~host:_ = [ Endpoint.handler ep ] in
-  let allowed ~host:_ ~path = Endpoint.allowed_methods ep ~path in
-  let captured = ref None in
-  let on_access a = captured := Some a in
-  let sock = Eio.Net.listen ~sw ~reuse_addr:true ~backlog:1 net (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0)) in
-  let port = match Eio.Net.listening_addr sock with `Tcp (_, p) -> p | _ -> 0 in
-  Eio.Fiber.fork ~sw (fun () ->
-      Eio.Net.accept_fork ~sw sock ~on_error:(fun _ -> ()) (fun flow addr ->
-          handle_conn ~now ~clock ~timeout ~request_timeout:5.0 ~fs ~on_error:default_on_error ~on_access ~scheme:"http" ~allowed ~resolve flow addr));
-  let raw = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
-  Eio.Flow.copy_string request_str raw;
-  let _ = Eio.Buf_read.take_all (Eio.Buf_read.of_flow raw ~max_size:65536) in
-  !captured
+let%fixture access_of_ ~env ~ep request = match exchange_ ~env ~ep request with _, access :: _ -> Some access | _, [] -> None
 
 (* an endpoint that answers a known, large-enough body so we can assert the post-finalize byte count *)
 let body_ep_ body = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.get "/p" (fun c -> Conn.text c body)
@@ -728,6 +643,25 @@ let%test "on_access: a throwing handler is logged as a 500 with the error messag
   match access_of_ ~env ~ep "GET /boom HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n" with
   | None -> false
   | Some a -> a.Access.status = 500 && (match a.Access.error with Some m -> contains m "kaboom" | None -> false)
+
+let%test_unit "of a stream the log has what went out, and why it was cut" =
+  Eio_main.run @@ fun env ->
+  let ep =
+    Endpoint.make ~name:"t" ~hosts:[ "*" ] ()
+    |> Endpoint.get "/none" (fun c -> Conn.send_file c ~path:"/no/such/file" ())
+    |> Endpoint.get "/rows" (fun c -> Conn.send_chunked c ~content_type:"text/csv" (fun emit -> emit "one,1\n"; emit "two,2\n"))
+    |> Endpoint.get "/fails" (fun c -> Conn.send_chunked c ~content_type:"text/csv" (fun emit -> emit "one,1\n"; failwith "the second row"))
+  in
+  let get path = exchange_ ~env ~ep ("GET " ^ path ^ " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n") in
+  let has what path ~status ~bytes ~error =
+    match get path with
+    | answer, [ (a : Access.t) ] ->
+      Hunt_unit.check what (a.status = status && contains answer (string_of_int status) && (bytes < 0 || a.bytes = bytes) && match (error, a.error) with None, None -> true | Some e, Some why -> contains why e | _ -> false)
+    | _ -> Hunt_unit.check what false
+  in
+  has "a file that is not there" "/none" ~status:404 ~bytes:(-1) ~error:None;
+  has "all of it" "/rows" ~status:200 ~bytes:12 ~error:None;
+  has "a part of it" "/fails" ~status:200 ~bytes:6 ~error:(Some "the second row")
 
 (* ──── back-compat: the Logger PAW logs via the server even with NO ~on_access wired ──── *)
 

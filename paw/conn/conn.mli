@@ -258,7 +258,8 @@ val send : ?status:int -> ?headers:(string * string) list -> content_type:string
 val redirect : ?status:int -> t -> string -> t
 
 (** Stream a file from disk (content type defaults to the path's MIME type). [download:name] serves it
-    as an attachment (the browser saves it as [name] rather than rendering it). *)
+    as an attachment (the browser saves it as [name] rather than rendering it). When there is no such file
+    it is a 404. *)
 val send_file : t -> ?content_type:string -> ?download:string -> path:string -> unit -> t
 
 (** Answer with in-memory bytes as a downloadable attachment — a generated CSV / PDF / export. The
@@ -267,7 +268,9 @@ val send_file : t -> ?content_type:string -> ?download:string -> path:string -> 
 val download : t -> ?content_type:string -> filename:string -> string -> t
 
 (** Stream a chunked (Transfer-Encoding: chunked) body: [produce emit] is run by the server,
-    calling [emit] per chunk. Use content-type ["text/event-stream"] for SSE. *)
+    calling [emit] per chunk, and waits there until the client takes it. When [produce] raises, the
+    connection is cut, so that the client sees that something is missing, and the log has the reason.
+    Use content-type ["text/event-stream"] for SSE. *)
 val send_chunked : t -> ?content_type:string -> ((string -> unit) -> unit) -> t
 
 (** Answer by upgrading to a websocket; [setup] receives the live channel. *)
