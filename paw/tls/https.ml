@@ -132,7 +132,7 @@ let%test "plain HTTP has a port beside https in production, and in development o
 let%test_unit "plain HTTP: who proves a name is answered, and everybody else sent to https as they came" =
   let t = { (from (fun _ -> None)) with proof = (fun ~host ~token -> if host = "example.com" && token = "abc" then Some "abc.thumb" else None) } in
   let answer ?(meth = Http.GET) ?(headers = []) ?(host = "example.com") target =
-    let path, query_string = Http.split_target target in
+    let _, path, query_string = Http.split_target target in
     match Conn.resp (answer_plain t ~plain:8080 ~https:8443 (Conn.make (Http.make_request ~meth ~headers ~host ~path ~query_string ()))) with
     | Some { status; headers; body } -> (status, Option.value (Headers.get headers "location") ~default:body)
     | None -> (0, "")

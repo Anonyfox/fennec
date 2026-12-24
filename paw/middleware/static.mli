@@ -18,7 +18,8 @@ module H = Http
 
 (** A web root.
     - [Dir path]: read from disk; results cached by mtime+size; symlinks that
-      resolve outside [path] are refused.
+      resolve outside [path] are refused, and a name has to be written as on the disk, also where
+      the system would find it in other letters.
     - [Embedded (name, lookup)]: a path → bytes function baked into the binary. [name]
       identifies the bundle so distinct embedded sources don't share cache entries.
 
@@ -26,8 +27,12 @@ module H = Http
     once; the cache is domain-safe and LRU-bounded by total body bytes. *)
 type source = Dir of string | Embedded of string * (string -> string option)
 
+(** The file below a web root that a path asks for, ["index.html"] for ["/"]: the names in it are read, so ["/a%20fox.svg"]
+    is ["a fox.svg"]. [None] if no file can be named so: a slash, a NUL or another control byte behind an escape. *)
+val key : string -> string option
+
 (** Build a response for [req] against [src]. [None] means "no such asset" (caller falls
-    through to pages / 404). A 403 is returned for an unsafe path. Without [cache_control] the
+    through to pages / 404). Without [cache_control] the
     default is content-aware — HTML revalidates ([no-cache], cheap via ETag/304, so deploys
     are seen at once) while other assets get [public, max-age=3600]; an explicit
     [cache_control] applies to every type. *)

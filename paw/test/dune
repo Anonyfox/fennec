@@ -30,3 +30,10 @@
  (name with_pebble)
  (modules with_pebble)
  (libraries fennec-paw eio eio_main mirage-crypto-rng.unix unix x509))
+
+; The same path in all the ways to write it, for everybody who goes by one.
+
+(test
+ (name test_path)
+ (modules test_path)
+ (libraries fennec-paw eio eio_main hunt.unit unix))

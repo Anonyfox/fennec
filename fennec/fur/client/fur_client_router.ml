@@ -5,11 +5,10 @@
 open Js_of_ocaml
 
 let u = Js.Unsafe.inject
-let pathname () = Js.to_string Dom_html.window##.location##.pathname
+(* in its one form, as the server has read it *)
+let pathname () = Paw_path.plain (Js.to_string Dom_html.window##.location##.pathname)
 (* what the router syncs to: the path plus the query, so [Fur.query] reads [location.search] *)
 let target () = pathname () ^ Js.to_string Dom_html.window##.location##.search
-let starts_with ~prefix s =
-  String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
 
 let install (t : Fur.Router.t) =
   (* initial relative path BEFORE hydration, so the first client render == SSR *)
@@ -35,22 +34,9 @@ let install (t : Fur.Router.t) =
                        Js.Unsafe.meth_call a "getAttribute" [| u (Js.string "href") |] in
                      Js.Opt.case hopt (fun () -> Js._true) (fun h ->
                        let href = Js.to_string h in
-                       let base = Fur.Router.base t in
-                       (* scope by the href's PATH: "/app?page=2" is as in-scope as "/app" *)
-                       let path =
-                         match String.index_from_opt href 0 '?', String.index_from_opt href 0 '#' with
-                         | Some i, Some j -> String.sub href 0 (min i j)
-                         | Some i, None | None, Some i -> String.sub href 0 i
-                         | None, None -> href
-                       in
-                       (* in scope = under the mount AND one of its routes: a link to a server page on the
-                          same host (a form, a handler, another app) is left to a full page load *)
-                       let in_scope =
-                         starts_with ~prefix:"/" href && not (starts_with ~prefix:"//" href)
-                         && (base = "" || path = base || starts_with ~prefix:(base ^ "/") path)
-                         && Fur.Router.handles t path
-                       in
-                       if in_scope then begin
+                       (* a link to a server page on the same host (a form, a handler, another app) is left to
+                          a full page load *)
+                       if Fur.Router.handles t href then begin
                          ignore (Js.Unsafe.meth_call ev "preventDefault" [||]);
                          Fur.Router.navigate href;
                          Js._false

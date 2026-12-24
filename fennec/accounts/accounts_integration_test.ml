@@ -1609,6 +1609,8 @@ let%test "scim_paw exposes discovery metadata without provisioning auth" =
   && resource_types.H.status = 200
   && schemas.H.status = 200
   && users.H.status = 401
+  && (Paw.run app (get "//scim/%55sers/")).H.status = 401
+  && (Paw.run (scim_paw (test_accounts ()) ~prefix:"//scim/" ()) (get "/scim/Users")).H.status = 401
   &&
   match (Json.parse_opt service.H.body, Json.parse_opt resource_types.H.body, Json.parse_opt schemas.H.body) with
   | Some service, Some resource_types, Some schemas ->

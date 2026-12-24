@@ -64,8 +64,14 @@ val answered : t -> bool
 
 (** {1 Request readers} *)
 
-(** The URL path (percent-decoded, without the query string). *)
+(** The path of the address, without the query. It has one form, however a client writes it: no empty names, no ["."] and
+    [".."], no slash at the end, nothing escaped that need not be. So [//admin/./users/%35/] is ["/admin/users/5"] here, and
+    a rule can compare it as it is; whether it is below another one is what {!Paw.under} asks. *)
 val path : t -> string
+
+(** The path as the client wrote it. No rule may go by this one, for there are many ways to write the same path: it is for
+    a signature that was made over it. *)
+val raw_path : t -> string
 
 (** The effective method (a method-override paw may have replaced it). *)
 val meth : t -> Http.meth

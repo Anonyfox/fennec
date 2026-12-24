@@ -61,7 +61,8 @@ let%test "reason unknown" = reason_phrase 999 = ""
 
 type request = {
   meth : meth;
-  path : string;              (* path only, no query string (raw, not percent-decoded) *)
+  path : string;              (* its one form, see {!Paw_path.plain}, without the query *)
+  raw_path : string;          (* as the client wrote it *)
   query_string : string;      (* the raw query, parsed lazily by the conn on demand *)
   headers : (string * string) list;
   body : string;
@@ -75,7 +76,7 @@ type request = {
    client) need only the essentials. *)
 let make_request ?(query_string = "") ?(headers = []) ?(body = "") ?(host = "")
     ?(scheme = "http") ?(remote_ip = None) ?(version = "HTTP/1.1") ~meth ~path () : request =
-  { meth; path; query_string; headers; body; host; scheme; remote_ip; version }
+  { meth; path = Paw_path.plain path; raw_path = path; query_string; headers; body; host; scheme; remote_ip; version }
 
 type response = { status : int; headers : (string * string) list; body : string }
 
@@ -93,49 +94,9 @@ let%test "json extra header"  = List.mem ("x","y") (json ~status:201 ~headers:[(
 let%test "text default 200"   = (text "hi").status = 200
 let%test "html ct"            = List.assoc "content-type" (html "x").headers = "text/html; charset=utf-8"
 
-(* Percent-decode a query/form component: %XX hex escapes, and '+' as a space (the
-   application/x-www-form-urlencoded convention). Allocation-free fast path when there
-   is nothing to decode. *)
-let percent_decode (s : string) : string =
-  if not (String.contains s '%' || String.contains s '+') then s
-  else begin
-    let n = String.length s in
-    let b = Buffer.create n in
-    let hex c =
-      match c with
-      | '0' .. '9' -> Char.code c - Char.code '0'
-      | 'a' .. 'f' -> Char.code c - Char.code 'a' + 10
-      | 'A' .. 'F' -> Char.code c - Char.code 'A' + 10
-      | _ -> -1
-    in
-    let i = ref 0 in
-    while !i < n do
-      (match s.[!i] with
-       | '+' -> Buffer.add_char b ' '; incr i
-       | '%' when !i + 2 < n ->
-         let h = hex s.[!i + 1] and l = hex s.[!i + 2] in
-         if h >= 0 && l >= 0 then (Buffer.add_char b (Char.chr ((h * 16) + l)); i := !i + 3)
-         else (Buffer.add_char b '%'; incr i)
-       | c -> Buffer.add_char b c; incr i)
-    done;
-    Buffer.contents b
-  end
-
-(* WHATWG's decoding, which a browser does wherever it reads a text *)
-let utf_8 (s : string) : string =
-  if String.is_valid_utf_8 s then s
-  else begin
-    let b = Buffer.create (String.length s + 8) in
-    let rec from i =
-      if i < String.length s then begin
-        let letter = String.get_utf_8_uchar s i in
-        Buffer.add_utf_8_uchar b (Uchar.utf_decode_uchar letter);
-        from (i + Uchar.utf_decode_length letter)
-      end
-    in
-    from 0;
-    Buffer.contents b
-  end
+(* as in a query or a form, where a plus means a space *)
+let percent_decode s = Paw_path.decode ~plus:' ' s
+let utf_8 = Paw_path.utf_8
 
 let%test "a text stays as it is" = utf_8 "Grüße 🦊" = "Grüße 🦊"
 let%test "U+FFFD stands for bytes that are no letter" = utf_8 "a\xffb\xc3" = "a\u{FFFD}b\u{FFFD}"
@@ -147,17 +108,7 @@ let%test "decode no-op"       = percent_decode "plain" = "plain"
 let%test "decode lone %"      = percent_decode "100%" = "100%"
 let%test "decode bad hex"     = percent_decode "%ZZ" = "%ZZ"
 
-(* Percent-encode a string, escaping everything but the RFC 3986 unreserved set
-   ([A-Za-z0-9-_.~]). The inverse of {!percent_decode} (which also accepts '+'). *)
-let percent_encode (s : string) : string =
-  let b = Buffer.create (String.length s) in
-  String.iter
-    (fun c ->
-      match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' -> Buffer.add_char b c
-      | c -> Buffer.add_string b (Printf.sprintf "%%%02X" (Char.code c)))
-    s;
-  Buffer.contents b
+let percent_encode = Paw_path.encode
 
 (* parse "a=1&b=two+words" into percent-decoded pairs *)
 let parse_query (q : string) : (string * string) list =
@@ -189,16 +140,39 @@ let%test "query only &"       = parse_query "&&&" = []
 let%test "query %20 in value" = parse_query "q=John%20Doe" = [("q", "John Doe")]
 let%test "query decoded key"  = parse_query "a%2Bb=1" = [("a+b", "1")]
 
-(* split "/path?a=1" into (path, raw query string) *)
-let split_target (target : string) : string * string =
-  match String.index_opt target '?' with
-  | Some i -> (String.sub target 0 i, String.sub target (i + 1) (String.length target - i - 1))
-  | None -> (target, "")
+(* The target of a request line: a path and a query, or a whole address, with which a proxy is asked and which a server has to
+   understand, too (RFC 9112, 3.2.2). The host in it counts then, and not the one of the header. *)
+let split_target (target : string) : string option * string * string =
+  let split from =
+    let rest = if from = 0 then target else String.sub target from (String.length target - from) in
+    match String.index_opt rest '?' with
+    | Some i -> (String.sub rest 0 i, String.sub rest (i + 1) (String.length rest - i - 1))
+    | None -> (rest, "")
+  in
+  let is_address scheme = String.length target > String.length scheme && String.lowercase_ascii (String.sub target 0 (String.length scheme)) = scheme in
+  match if String.starts_with ~prefix:"/" target then None else List.find_opt is_address [ "http://"; "https://" ] with
+  | None -> let path, query = split 0 in (None, path, query)
+  | Some scheme ->
+    let from = String.length scheme in
+    let rec ends i = if i = String.length target || target.[i] = '/' || target.[i] = '?' then i else ends (i + 1) in
+    let until = ends from in
+    let host = String.sub target from (until - from) in
+    (* who asks does not belong to the host *)
+    let host = match String.rindex_opt host '@' with Some i -> String.sub host (i + 1) (String.length host - i - 1) | None -> host in
+    let path, query = split until in
+    (Some host, path, query)
 
-let%test "split no query"     = split_target "/path" = ("/path", "")
-let%test "split with query"   = split_target "/p?a=1" = ("/p", "a=1")
-let%test "split empty query"  = split_target "/p?" = ("/p", "")
-let%test "split root"         = split_target "/" = ("/", "")
-let%test "split empty"        = split_target "" = ("", "")
-let%test "split double ?"     = split_target "/p?a?b" = ("/p", "a?b")
-let%test "split query only"   = split_target "?x=1" = ("", "x=1")
+let%test "split no query"     = split_target "/path" = (None, "/path", "")
+let%test "split with query"   = split_target "/p?a=1" = (None, "/p", "a=1")
+let%test "split empty query"  = split_target "/p?" = (None, "/p", "")
+let%test "split root"         = split_target "/" = (None, "/", "")
+let%test "split empty"        = split_target "" = (None, "", "")
+let%test "split double ?"     = split_target "/p?a?b" = (None, "/p", "a?b")
+let%test "split query only"   = split_target "?x=1" = (None, "", "x=1")
+let%test "split an address"   =
+  split_target "http://example.com:8080//p?a=http://b/" = (Some "example.com:8080", "//p", "a=http://b/")
+  && split_target "HTTPS://me:pw@example.com?a=1" = (Some "example.com", "", "a=1") && split_target "http://example.com" = (Some "example.com", "", "")
+
+let%test "a request has the one form of its path, and what the client wrote beside it" =
+  let r = make_request ~meth:GET ~path:"//admin/./users/%35/" () in
+  r.path = "/admin/users/5" && r.raw_path = "//admin/./users/%35/" && (make_request ~meth:GET ~path:"" ()).path = "/"

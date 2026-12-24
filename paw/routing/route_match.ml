@@ -7,7 +7,7 @@ module H = Http
 (* HEAD is satisfied by a GET route (the responder strips the body downstream) *)
 let meth_matches (want : H.meth) (got : H.meth) : bool = got = want || (want = H.GET && got = H.HEAD)
 
-(* path -> non-empty segments (a leading/trailing/double slash is ignored) *)
+(* the names in a path or in a pattern, both plain; "/" has none *)
 let segments (s : string) : string list = String.split_on_char '/' s |> List.filter (fun x -> x <> "")
 
 (* match pre-split pattern segments against pre-split path segments, capturing [:name] (one segment)

@@ -6,6 +6,7 @@ module Conn = Conn
 module H = Http
 
 let make ?(path = "/healthz") ?(status = 200) ?(body = "OK") () : Pipeline.t =
+ let path = Paw_path.plain path in
  fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && Conn.path c = path then Conn.text ~status c body else c
 
 (* ──── health tests ──── *)

@@ -51,6 +51,7 @@ let run (p : t) (req : H.request) : H.response =
    never per request, so dispatch is a method check plus either one string compare (static) or a
    segment match (dynamic), with no re-scan of the pattern on the hot path. *)
 let on (m : H.meth) (pattern : string) (h : t) : t =
+  let pattern = Paw_path.plain pattern in
   if Route_match.has_params pattern then
     let pat_segs = Route_match.segments pattern in
     fun c ->

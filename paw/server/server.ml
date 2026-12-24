@@ -155,8 +155,9 @@ let read_request ~(continue : unit -> unit) ~(timeout : Eio.Time.Timeout.t) (r :
     | exception Eio.Time.Timeout -> Too_slow "the request body does not come"
     | exception (End_of_file | Eio.Buf_read.Buffer_limit_exceeded) -> Bad_request "truncated body"
 
-let to_request ~host ~scheme ~remote_ip (p : parsed) : CH.request =
-  let path, query_string = CH.split_target p.target in
+let to_request ~scheme ~remote_ip (p : parsed) : CH.request =
+  let named, path, query_string = CH.split_target p.target in
+  let host = Host_pattern.normalize (match named with Some host -> host | None -> Option.value (header p.headers "host") ~default:"") in
   CH.make_request ~meth:(CH.meth_of_string p.meth) ~path ~query_string ~headers:p.headers
     ~body:p.body ~host ~scheme ~remote_ip ~version:p.version ()
 
@@ -488,9 +489,9 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
   and answer p =
     begin
       (* [scheme] is the real transport: "https" when we terminated TLS in-process, else "http"; what a
-         proxy in front says is up to the paws ({!Conn.over_https}). host is the normalized Host header. *)
-      let host = Host_pattern.normalize (match header p.headers "host" with Some h -> h | None -> "") in
-      let req = to_request ~host ~scheme ~remote_ip p in
+         proxy in front says is up to the paws ({!Conn.over_https}). *)
+      let req = to_request ~scheme ~remote_ip p in
+      let host = req.CH.host in
       (* the endpoints matching this Host, most-specific-first (overlap: several may match). Try each
          on a FRESH conn (run_handler makes one from [req]); the first to ANSWER wins, a declining one
          (no route matched — its auth/matched middleware never fired, its conn discarded) falls

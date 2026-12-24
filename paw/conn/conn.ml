@@ -113,6 +113,7 @@ let answered (c : t) : bool = c.state <> Unset
 (* ============================ request readers ================================ *)
 
 let path (c : t) : string = c.req.H.path
+let raw_path (c : t) : string = c.req.H.raw_path
 
 (* the effective method — a method-override paw may have replaced it *)
 let meth (c : t) : H.meth = match c.meth_override with Some m -> m | None -> c.req.H.meth

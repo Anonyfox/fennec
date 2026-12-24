@@ -73,13 +73,13 @@ let form path h t = let h c = Conn.with_current c (fun () -> h c) in t |> get pa
    [None] to decline the request so it falls through (to a deeper paw or the endpoint's own 404). The
    status channel is what lets an SSR app return a REAL 404 for an unmatched URL instead of a soft-404. *)
 let app ?(at = "/") (render : string -> (string * int) option) (t : t) : t =
-  let prefix_ok path = at = "/" || path = at || (String.length path > String.length at && String.sub path 0 (String.length at) = at) in
+  let at = Paw_path.plain at in
   (* the renderer gets the request TARGET — the path, plus [?query] when there is one — so an isomorphic
      app can read its search params during SSR exactly as the browser reads [location.search] *)
   let target c = match Conn.query_string c with "" -> Conn.path c | q -> Conn.path c ^ "?" ^ q in
   (* the render runs with [c] as the ambient {!Conn.current}: a page's server-only fetcher reads the
      session / cookies / signed-in user from it *)
-  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match Conn.with_current c (fun () -> render (target c)) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
+  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && Paw_path.covers at (Conn.path c) then (match Conn.with_current c (fun () -> render (target c)) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
 
 (* ---- matched-phase (runs only after a route matched) ---- *)
 
@@ -122,7 +122,8 @@ let allowed_methods (t : t) ~(path : string) : H.meth list =
   List.filter_map
     (function
       | Route { route = r; _ } ->
-        let hit = if Route_match.has_params r.Route_table.path then Option.is_some (Route_match.match_segments (Route_match.segments r.Route_table.path) segs []) else r.Route_table.path = path in
+        let pattern = Paw_path.plain r.Route_table.path in
+        let hit = if Route_match.has_params pattern then Option.is_some (Route_match.match_segments (Route_match.segments pattern) segs []) else pattern = path in
         if hit then Some r.Route_table.meth else None
       | Mw _ -> None)
     t.items

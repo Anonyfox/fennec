@@ -919,10 +919,10 @@ val query : string -> string option
 val query_params : unit -> (string * string) list
 
 (** Read the current URL path in any view — a page, a component, a layout: ["/dens/7"], absolute (the
-    app's base included), without its query. Isomorphic
-    and reactive like {!query}: the request's path during SSR, [location.pathname] in the browser, and a
-    navigation re-renders what read it. React Router's [useLocation().pathname] — what a nav bar reads
-    to highlight the active link (the section you're in). *)
+    app's base included), without its query, and in the one form of [Paw.Conn.path] (["/dens/7/"] is
+    ["/dens/7"], too). Isomorphic and reactive like {!query}: the request's path during SSR,
+    [location.pathname] in the browser, and a navigation re-renders what read it. React Router's
+    [useLocation().pathname] — what a nav bar reads to highlight the active link (the section you're in). *)
 val pathname : unit -> string
 
 (** Go to a path from code, like a clicked link: [navigate ("/p/" ^ id)]. A page of this app renders in
@@ -1050,6 +1050,9 @@ type mount = {
 
 (** The JavaScript a page of this app boots: [/_apps/<app>/main.js], or [""] for a static app. *)
 val mount_bundle : mount -> string
+
+(** The app that a path belongs to: of the mounts whose base it is at or below, the one with the longest. *)
+val mount_of : mount list -> string -> mount option
 
 (** {1 Reconciler} *)
 

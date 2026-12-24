@@ -6,4 +6,5 @@
 module Conn = Conn
 
 let make (path : string) (setup : Ws_channel.t -> unit) : Pipeline.t =
+ let path = Paw_path.plain path in
  fun c -> if Conn.path c = path then Conn.upgrade c setup else c

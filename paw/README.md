@@ -66,6 +66,8 @@ Each is a `make` returning a `Paw.t`, so it drops into any `seq` or `Endpoint`:
 
 A production server listens at every address of the machine, IPv4 and IPv6, a development one for this machine only, and either says so when it starts. `FENNEC_HOST` sets another address and `FENNEC_PORT` the port.
 
+A path has one form, however a client writes it: `//admin/./users/%35/` is `/admin/users/5` to the routes, the guards, the limits, the files and the log alike, so nobody passes a rule by with another way to write its path. `Conn.path` is that form, and `Conn.raw_path` what was written, for a signature that was made over it.
+
 The server already does the HTTP-correct thing on a miss: a path that exists for other methods returns **`405` with an `Allow` header** (not a blanket 404), and an **`OPTIONS`** probe with no explicit handler is auto-answered **`204` + `Allow`**. An explicit `OPTIONS` route or a `Cors` paw still wins.
 
 Building a JSON API? Pass the ready-made renderer — `Paw.serve ~on_error:Paw.json_errors apps` — and those framework errors come back as `{"error":…,"status":…}` instead of plain text. Give each route a `~doc:"…"` and `Paw.describe "/v1" (fun routes c -> …)` serves the endpoint's own route table (method, pattern, doc) — a self-documenting API that can't drift from the routes it serves.

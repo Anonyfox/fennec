@@ -765,9 +765,10 @@ module Data = struct
      (already absolute) is used verbatim, so a resource can sit anywhere. A name already starting with
      ["/"] is taken as the path too (so [local "/api/x"] keeps working like the old stringly key). *)
   let local_path ?path name =
-    match path with
-    | Some p -> p
-    | None -> if String.length name > 0 && name.[0] = '/' then name else "/api/" ^ name
+    Paw_path.plain
+      (match path with
+       | Some p -> p
+       | None -> if String.length name > 0 && name.[0] = '/' then name else "/api/" ^ name)
 
   (* register a co-located source under [path] (server side). Idempotent per path. *)
   let register_local ~path ~json (produce : unit -> string) =
@@ -1007,15 +1008,12 @@ module Router = struct
   let mark_not_found () = (current ()).last_not_found <- true
 
   let page ?name pattern p t =
-    t.routes <- t.routes @ [ { pattern; name = (match name with Some n -> n | None -> pattern); page = p } ];
+    t.routes <- t.routes @ [ { pattern = Paw_path.plain pattern; name = (match name with Some n -> n | None -> pattern); page = p } ];
     t
 
   let relativize base abs =
-    if base = "" || base = "/" then abs
-    else if abs = base then "/"
-    else if String.length abs > String.length base && String.sub abs 0 (String.length base) = base
-    then (let r = String.sub abs (String.length base) (String.length abs - String.length base) in if r = "" then "/" else r)
-    else abs
+    if base = "" || base = "/" || not (Paw_path.covers base abs) then abs
+    else match String.sub abs (String.length base) (String.length abs - String.length base) with "" -> "/" | rel -> rel
   let absolutize base rel =
     if base = "" || base = "/" then rel else if rel = "/" then base else base ^ rel
 
@@ -1028,11 +1026,10 @@ module Router = struct
       | Some i, None | None, Some i -> String.sub href 0 i
       | None, None -> href
     in
-    let under =
-      t.base = "" || t.base = "/" || cut = t.base
-      || (String.length cut > String.length t.base && String.sub cut 0 (String.length t.base + 1) = t.base ^ "/")
-    in
-    under && List.exists (fun r -> Matcher.match_one ~pattern:r.pattern (relativize t.base cut) <> None) t.routes
+    (* with two slashes at its beginning it names another host *)
+    let of_this_host = String.starts_with ~prefix:"/" cut && not (String.starts_with ~prefix:"//" cut) in
+    let path = Paw_path.plain cut in
+    of_this_host && Paw_path.covers t.base path && List.exists (fun r -> Matcher.match_one ~pattern:r.pattern (relativize t.base path) <> None) t.routes
 
   (* a query string → decoded pairs, like a form (see Fur_url.parse) *)
   let parse_query = Fur_url.parse
@@ -1040,7 +1037,8 @@ module Router = struct
   let base t = t.base                          (* the app's mount prefix *)
   let current_path t = get t.current          (* reactive: relative path *)
   (* [abs] is a request TARGET: the path, maybe with [?query] (and a [#fragment], which never reaches a
-     server and is ignored). Routes match the path alone; the query feeds [query]/[query_params]. *)
+     server and is ignored). Routes match the path alone; the query feeds [query]/[query_params]. The path of
+     a request is plain, and here that of the browser becomes it: both sides render the same page of it. *)
   let set_path t abs =
     let abs = match String.index_opt abs '#' with Some i -> String.sub abs 0 i | None -> abs in
     let path, q =
@@ -1048,7 +1046,7 @@ module Router = struct
       | None -> (abs, "")
       | Some i -> (String.sub abs 0 i, String.sub abs (i + 1) (String.length abs - i - 1))
     in
-    set t.current (relativize t.base path);
+    set t.current (relativize t.base (Paw_path.plain path));
     set t.search (parse_query q)
   let query_params t = get t.search           (* reactive: the current query, decoded *)
   let set_params t params = t.cur_params <- params
@@ -1078,7 +1076,7 @@ module Router = struct
   let path t fmt =
     Printf.ksprintf
       (fun rel ->
-        (match Matcher.find (List.map (fun r -> (r.pattern, ())) t.routes) rel with
+        (match Matcher.find (List.map (fun r -> (r.pattern, ())) t.routes) (Paw_path.plain rel) with
          | Some _ -> ()
          | None -> failwith (Printf.sprintf "router: path %S matches no route (use Router.ext for outer reach)" rel));
         absolutize t.base rel)
@@ -1263,6 +1261,14 @@ type mount = {
 
 (* the JavaScript a page of [m] boots: its app bundle, or none for a static app *)
 let mount_bundle m = if m.static || m.app = "" then "" else "/_apps/" ^ m.app ^ "/main.js"
+
+(* the app of a path: of those that it is below, the one with the longest base. The server asks with the path of the
+   request, the browser with that of its address *)
+let mount_of mounts path =
+  let path = Paw_path.plain path in
+  List.filter (fun m -> Paw_path.covers m.base path) mounts
+  |> List.sort (fun a b -> compare (String.length b.base) (String.length a.base))
+  |> function m :: _ -> Some m | [] -> None
 
 (* ---- Reconcile: the create / hydrate / keyed-diff algorithm, parameterized over a
    DOM BACKEND. The browser instantiates it with js_of_ocaml; tests instantiate it
@@ -1931,6 +1937,26 @@ let%test_unit "absolutize root->base" =
   Hunt_unit.check_eq "absolutize root->base"
     ~expected:"/shop" ~got:(Router.absolutize "/shop" "/")
 
+let%test "a resource is served at the one form of its path" =
+  Data.local_path "greeting" = "/api/greeting" && Data.local_path "/api//greeting/" = "/api/greeting" && Data.local_path ~path:"/a fox" "x" = "/a%20fox"
+
+let%test "relativize: a base ends where a name does" =
+  Router.relativize "/admin" "/administrator" = "/administrator"
+
+let%test "a page is the same one however its path is written, and what it reads of it, too" =
+  let dummy _ = fun () -> text "" in
+  let shop = Router.make ~base:"/shop" () |> Router.page "/" dummy |> Router.page "/products/:id" dummy in
+  Router.activate shop;
+  let mount base router = { base; root = (fun () () -> text ""); router; document = (fun _ -> text ""); app = base; static = false } in
+  let mounts = [ mount "" (Router.make ()); mount "/shop" shop ] in
+  let base_of path = Option.map (fun m -> m.base) (mount_of mounts path) in
+  List.for_all
+    (fun path ->
+      Router.set_path shop (path ^ "?page=2");
+      Router.current_path shop = "/products/7" && query "page" = Some "2" && base_of path = Some "/shop")
+    [ "/shop/products/7"; "//shop/products/7"; "/shop/./products//7/"; "/x/../%73hop/products/%37" ]
+  && base_of "/shop" = Some "/shop" && base_of "/shop/" = Some "/shop" && base_of "/shopping" = Some "" && base_of "/shop%2Fproducts" = Some ""
+
 let%test_unit "root base passthrough" =
   Hunt_unit.check_eq "root base passthrough"
     ~expected:"/x" ~got:(Router.relativize "" "/x")
@@ -1969,6 +1995,7 @@ let%test "an app handles only its own routes: a server page on the same host is 
   && (not (Router.handles root "/p/sand/settings")) && (not (Router.handles root "/logout"))
   && Router.handles shop "/shop" && Router.handles shop "/shop/products/7"
   && (not (Router.handles shop "/shop/cart"))
+  && Router.handles shop "/shop/" && (not (Router.handles root "//p/sand")) && not (Router.handles root "https://p/sand")
   (* only paths under the app's base: "/new" is not the tool's "/:pack" *)
   && (let tool = Router.make ~base:"/p" () |> Router.page "/:pack" dummy in
       Router.handles tool "/p/sand" && (not (Router.handles tool "/new")) && not (Router.handles tool "/px/sand"))

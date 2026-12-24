@@ -43,7 +43,9 @@ val pass : t
 
 (** [under prefixes paw] runs [paw] only for requests whose path is one of [prefixes] or below it
     (segment boundaries: ["/admin"] covers [/admin] and [/admin/x], never [/administrator]); every
-    other request passes through untouched. Scope a session + CSRF to the private screens so public
+    other request passes through untouched. No way to write a path passes it by: [//admin/x] and
+    [/%61dmin/x] are [/admin/x] for it as for the routes, see {!Conn.path}. Scope a session + CSRF to the
+    private screens so public
     pages carry no cookie:
     {[
       |> Paw.use (Paw.under [ "/admin"; "/account" ] (Paw.seq [ Paw.Session.make (); Paw.Csrf.make () ]))
@@ -441,8 +443,8 @@ module Response_time = Response_time
 (** Let an HTML form spoof PUT/PATCH/DELETE via a [_method] field or override header. *)
 module Method_override = Method_override
 
-(** Canonicalize the path by stripping trailing slashes, with a [308] (method/body-preserving)
-    redirect — so URLs stay canonical and routes only declare the slash-free form. *)
+(** Send whoever writes a path with too many slashes on to the one that is meant ([/foo/ → /foo]), with a [308]
+    (method/body-preserving) redirect, so that each page has one address for caches and search engines. *)
 module Normalize_path = Normalize_path
 
 (** Behind a reverse proxy / load balancer, recover the real client IP and scheme from

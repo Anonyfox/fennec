@@ -28,7 +28,12 @@ let%http "the auth matrix: 401 without / with an unknown key — machine-readabl
         ~expect:[ status 401; body_contains {|"status":401|} ]);
 
   check "garbage in the Authorization header → 401 (never a 500)" (fun () ->
-      get "/v1/trails" ~headers:[ ("authorization", "Basic not-even-bearer") ] ~expect:[ status 401 ])
+      get "/v1/trails" ~headers:[ ("authorization", "Basic not-even-bearer") ] ~expect:[ status 401 ]);
+
+  check "no way to write the path passes the key by" (fun () ->
+      List.iter
+        (fun path -> get path ~expect:[ status 401 ])
+        [ "//v1/trails"; "/v1//trails/team-offsite"; "//v1/trails/team-offsite"; "/./v1/trails/team-offsite/"; "/%76%31/trails/team-offsite"; "//v1/keys" ])
 
 let%http "trails CRUD: precise REST semantics end to end" =
  fun () ->

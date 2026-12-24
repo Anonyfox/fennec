@@ -35,10 +35,11 @@ let build (routes : route list) : t =
   let dynamic = ref [] in
   List.iter
     (fun r ->
-      if Route_match.has_params r.path then dynamic := (r.meth, Route_match.segments r.path, r.handler) :: !dynamic
+      let path = Paw_path.plain r.path in
+      if Route_match.has_params path then dynamic := (r.meth, Route_match.segments path, r.handler) :: !dynamic
       else
-        let cur = match Hashtbl.find_opt static r.path with Some l -> l | None -> [] in
-        if not (List.exists (fun (m, _) -> m = r.meth) cur) then Hashtbl.replace static r.path (cur @ [ (r.meth, r.handler) ]))
+        let cur = match Hashtbl.find_opt static path with Some l -> l | None -> [] in
+        if not (List.exists (fun (m, _) -> m = r.meth) cur) then Hashtbl.replace static path (cur @ [ (r.meth, r.handler) ]))
     routes;
   { static; dynamic = List.rev !dynamic }
 
@@ -47,9 +48,10 @@ let conflicts (routes : route list) : string list =
   let seen = Hashtbl.create 16 in
   List.filter_map
     (fun r ->
-      if Route_match.has_params r.path then None
-      else if Hashtbl.mem seen (r.meth, r.path) then Some (Printf.sprintf "route %s %s is declared more than once" (H.string_of_meth r.meth) r.path)
-      else (Hashtbl.replace seen (r.meth, r.path) (); None))
+      let path = Paw_path.plain r.path in
+      if Route_match.has_params path then None
+      else if Hashtbl.mem seen (r.meth, path) then Some (Printf.sprintf "route %s %s is declared more than once" (H.string_of_meth r.meth) path)
+      else (Hashtbl.replace seen (r.meth, path) (); None))
     routes
 
 (* run the handler whose method satisfies [m] among a path's routes; decline (return the conn) if none

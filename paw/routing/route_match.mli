@@ -6,7 +6,7 @@
     A [GET] route also answers [HEAD] (the body is stripped downstream). *)
 val meth_matches : Http.meth -> Http.meth -> bool
 
-(** [segments path] splits a path into its non-empty segments (leading/trailing/double slashes ignored). *)
+(** The names in a path or in a pattern. Both have to be plain ({!Paw_path.plain}), as the path of a request is. *)
 val segments : string -> string list
 
 (** [match_segments pattern_segs path_segs []] matches pre-split pattern segments against pre-split

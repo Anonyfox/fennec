@@ -27,29 +27,13 @@ type source = Dir of string | Embedded of string * (string -> string option)
    0.0 (epoch) is fine — clients validate via the strong ETag, not the date. *)
 let embedded_mtime = 0.0
 
-(* normalize a URL path to a safe relative lookup key:
-   - strip the leading '/'
-   - reject any segment that is "" (//), "." or ".." (path traversal), or that
-     contains a NUL or control byte (defends against open() truncation tricks)
-   - map "/" (or a trailing slash) to ".../index.html"
-   Returns None if unsafe. Note: this guards the KEY; [dir_lookup] additionally
-   verifies the RESOLVED path stays under root (symlink escape). *)
-let has_ctrl s = String.exists (fun c -> Char.code c < 0x20 || Char.code c = 0x7f) s
-
-let safe_key (url_path : string) : string option =
-  let p =
-    if String.length url_path > 0 && url_path.[0] = '/' then
-      String.sub url_path 1 (String.length url_path - 1)
-    else url_path
-  in
-  let p = if p = "" then "index.html" else p in
-  let segs = String.split_on_char '/' p in
-  let bad = List.exists (fun s -> s = "" || s = "." || s = ".." || has_ctrl s) segs in
-  if bad then None
-  else
-    (* a trailing-slash dir request -> index.html within it *)
-    let p = if String.length p > 0 && p.[String.length p - 1] = '/' then p ^ "index.html" else p in
-    Some p
+(* The steps of a path are gone by now, but a name in it may still be one behind its escapes ("..%2F..%2Fetc"), or have a NUL, where
+   open() would end it. No file here is named so. Whether a file is below the root, and not only seems to be, is for [dir_lookup]. *)
+let key (path : string) : string option =
+  let names_a_file name = name <> "." && name <> ".." && not (String.exists (fun c -> c = '/' || Char.code c < 0x20 || Char.code c = 0x7f) name) in
+  match List.map Paw_path.decode (Route_match.segments path) with
+  | [] -> Some "index.html"
+  | names -> if List.for_all names_a_file names then Some (String.concat "/" names) else None
 
 (* realpath(root) is constant for the process; resolve it once per root rather than on
    every request. Guarded — the server may run on several domains. *)
@@ -137,10 +121,24 @@ let load_file (real : string) (mtime : float) : entry option =
     Some { bytes; etag = Sem.make_etag (Digest.to_hex (Digest.string bytes)); mtime }
   with _ -> None
 
+(* Some disks find a name in other letters, too (on a Mac /PRIVATE is /private), where a rule by path sees another one, and Linux
+   finds nothing. So the name has to be the one on the disk. [realpath] says that one, but leads through links: the name of a link is
+   looked up in the directory where it lies. *)
+let is_spelt_so ~root_rp ~real key =
+  let rec below dir = function
+    | [] -> true
+    | name :: rest ->
+      let file = Filename.concat dir name in
+      let real = Unix.realpath file in
+      (real = file || ((Unix.lstat file).st_kind = S_LNK && Array.mem name (Sys.readdir dir))) && below real rest
+  in
+  real = Filename.concat root_rp key || (try below root_rp (String.split_on_char '/' key) with Unix.Unix_error _ | Sys_error _ -> false)
+
 let dir_lookup (root : string) (key : string) : entry option =
-  let path = Filename.concat root key in
-  match resolve_under_root ~root_rp:(root_realpath root) ~path with
+  let root_rp = root_realpath root in
+  match resolve_under_root ~root_rp ~path:(Filename.concat root key) with
   | None -> None
+  | Some real when not (is_spelt_so ~root_rp ~real key) -> None
   | Some real -> (
     match Unix.stat real with
     | exception _ -> cache_remove ("d:" ^ real); None
@@ -183,8 +181,8 @@ let default_cache_control (ct : string) : string =
 (* Build a response for a static asset. Returns None when there is no such asset
    (caller falls through to the next route / 404). [now] is epoch seconds. *)
 let respond ?cache_control (src : source) (req : H.request) : H.response option =
-  match safe_key req.H.path with
-  | None -> Some (H.text ~status:403 "Forbidden")
+  match key req.H.path with
+  | None -> None
   | Some key -> (
     match lookup src key with
     | None -> None
@@ -271,17 +269,19 @@ let rec mkdir_p_ d =
     mkdir_p_ (Filename.dirname d);
     try Unix.mkdir d 0o755 with _ -> ())
 
-(* ──── safe_key (pure path resolution) ──── *)
+(* ──── the file that a path names ──── *)
 
-let%test "safe_key /" = safe_key "/" = Some "index.html"
-let%test "safe_key /robots.txt" = safe_key "/robots.txt" = Some "robots.txt"
-let%test "safe_key /img/logo.svg" = safe_key "/img/logo.svg" = Some "img/logo.svg"
-let%test "safe_key .. rejected" = safe_key "/../etc/passwd" = None
-let%test "safe_key deep .. rejected" = safe_key "/img/../../etc/passwd" = None
-let%test "safe_key . segment rejected" = safe_key "/./robots.txt" = None
-let%test "safe_key double slash rejected" = safe_key "/img//logo.svg" = None
-let%test "safe_key null byte rejected" = safe_key "/robots.txt\000.png" = None
-let%test "safe_key control char rejected" = safe_key "/img/\tlogo.svg" = None
+let%test "a path names a file, as it is written on the disk" =
+  let of_ path = key (req_ path).H.path in
+  of_ "/" = Some "index.html" && of_ "/robots.txt" = Some "robots.txt" && of_ "/img/logo.svg" = Some "img/logo.svg"
+  && of_ "//img/./logo.svg" = Some "img/logo.svg" && of_ "/a%20fox/gr%C3%BCn.svg" = Some "a fox/grün.svg"
+let%test "no way leads out of the root" =
+  let of_ path = key (req_ path).H.path in
+  of_ "/../etc/passwd" = Some "etc/passwd" && of_ "/img/%2e%2e/../../etc/passwd" = Some "etc/passwd"
+  && of_ "/..%2F..%2Fetc%2Fpasswd" = None && of_ "/img/..%2Flogo.svg" = None
+let%test "a NUL ends no name, and a control byte is in none" =
+  let of_ path = key (req_ path).H.path in
+  of_ "/robots.txt%00.png" = None && of_ "/robots.txt\000.png" = None && of_ "/img/\tlogo.svg" = None
 
 (* ──── default_cache_control ──── *)
 
@@ -327,9 +327,13 @@ let%test_unit "Dir: traversal & symlink escape" =
   (try Unix.symlink "/etc/hosts" (Filename.concat root "escape") with _ -> ());
   let src = Dir root in
   let serve r = respond src r in
+  Unix.symlink "img" (Filename.concat root "pictures");
   Hunt_unit.check "symlink escape not served" (status_of_ (serve (req_ "/escape")) <> 200);
+  Hunt_unit.check "a link that stays below the root is" (status_of_ (serve (req_ "/pictures/logo.svg")) = 200);
+  Hunt_unit.check "a name in other letters is another name"
+    (List.for_all (fun path -> status_of_ (serve (req_ path)) = 0) [ "/ROBOTS.txt"; "/IMG/logo.svg"; "/Pictures/logo.svg"; "/pictures/Logo.svg" ]);
   (* cleanup *)
-  (try Sys.remove (Filename.concat root "escape") with _ -> ());
+  List.iter (fun link -> try Sys.remove (Filename.concat root link) with _ -> ()) [ "escape"; "pictures" ];
   List.iter (fun f -> try Sys.remove (Filename.concat root f) with _ -> ())
     [ "robots.txt"; "img/logo.svg" ];
   (try Unix.rmdir (Filename.concat root "img") with _ -> ());
@@ -439,7 +443,8 @@ let%test "embedded index body" = body_of_ (_eserve (req_ "/")) = "<h1>baked</h1>
 let%test "embedded mime" = hdr_ (_eserve (req_ "/")) "content-type" = Some "text/html; charset=utf-8"
 let%test "embedded js served" = status_of_ (_eserve (req_ "/app.js")) = 200
 let%test "embedded missing -> None" = status_of_ (_eserve (req_ "/nope.js")) = 0
-let%test "embedded traversal -> 403" = status_of_ (_eserve (req_ "/../etc/passwd")) = 403
+let%test "embedded: what no file can be called is for the next paw" =
+  List.for_all (fun path -> status_of_ (_eserve (req_ path)) = 0) [ "/../etc/passwd"; "/..%2Findex.html"; "/index.html%00" ]
 let%test "html default -> no-cache" = hdr_ (_eserve (req_ "/")) "cache-control" = Some "no-cache"
 let%test "js default -> public max-age" = hdr_ (_eserve (req_ "/app.js")) "cache-control" = Some "public, max-age=3600"
 let%test "explicit cache-control overrides html" =

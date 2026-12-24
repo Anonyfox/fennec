@@ -6,14 +6,10 @@
    are ALL per-request — [handler] wraps each render in [Fur.Data.with_context] and
    activate a per-request CLONE of the app router (its own path signal), so concurrent renders across
    fibers AND domains never share or leak title/meta, data seeds, or the active route. *)
-let starts_with p s = String.length s >= String.length p && String.sub s 0 (String.length p) = p
+
 (* [target] is the request path, maybe with [?query] (Paw.app hands the renderer both): mounts match the
    path alone; the router gets the whole target, so [Fur.query] works during SSR *)
-let dispatch (mounts : Fur.mount list) target =
-  let path = match String.index_opt target '?' with Some i -> String.sub target 0 i | None -> target in
-  List.filter (fun (m : Fur.mount) -> m.base = "" || path = m.base || starts_with (m.base ^ "/") path) mounts
-  |> List.sort (fun (a : Fur.mount) b -> compare (String.length b.base) (String.length a.base))
-  |> function m :: _ -> Some m | [] -> None
+let dispatch mounts target = Fur.mount_of mounts (match String.index_opt target '?' with Some i -> String.sub target 0 i | None -> target)
 
 (* ── boot-time data warm-up ─────────────────────────────────────────────────────────────────────
    A co-located {!Fur.Data.local} resource registers its server fetcher when the declaring component's

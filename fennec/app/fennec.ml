@@ -120,7 +120,10 @@ let static ~name ~assets : Paw.t =
   let serve = Paw.Static.make ?cache_control source in
   match source with
   | Embedded _ -> serve
-  | Dir root -> fun c -> Dev_assets.await ~sleep:Eio_unix.sleep ~root (Conn.path c); serve c
+  | Dir root ->
+    fun c ->
+      if Conn.path c <> "/" then Option.iter (Dev_assets.await ~sleep:Eio_unix.sleep ~root) (Paw.Static.key (Conn.path c));
+      serve c
 
 (* The dev control socket. The CLI owns ALL filesystem watching (it's the one
    process that links the native fs-event watcher); the framework watches nothing.

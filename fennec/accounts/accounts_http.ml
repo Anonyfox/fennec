@@ -474,7 +474,7 @@ let apply_scim_user t (connection : Scim.connection) (incoming : Scim.user) =
           (persist user))
 
 let scim_resource_path ~prefix path =
-  let prefix = if String.ends_with ~suffix:"/" prefix then String.sub prefix 0 (String.length prefix - 1) else prefix in
+  let prefix = match Paw_path.plain prefix with "/" -> "" | prefix -> prefix in
   if path = prefix ^ "/ServiceProviderConfig" then Some `ServiceProviderConfig
   else if path = prefix ^ "/ResourceTypes" then Some `ResourceTypes
   else if path = prefix ^ "/Schemas" then Some `Schemas

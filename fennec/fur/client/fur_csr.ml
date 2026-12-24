@@ -3,16 +3,9 @@
    the generated [mount list] — no per-app code. *)
 open Js_of_ocaml
 
-let starts_with p s = String.length s >= String.length p && String.sub s 0 (String.length p) = p
-let dispatch (mounts : Fur.mount list) path =
-  List.filter (fun (m : Fur.mount) -> m.base = "" || path = m.base || starts_with (m.base ^ "/") path) mounts
-  |> List.sort (fun (a : Fur.mount) b -> compare (String.length b.base) (String.length a.base))
-  |> function m :: _ -> Some m | [] -> None
-
 let start (mounts : Fur.mount list) =
   Fur_client_data.install ();
-  let path = Js.to_string Dom_html.window##.location##.pathname in
-  match dispatch mounts path with
+  match Fur.mount_of mounts (Fur_client_router.pathname ()) with
   | None -> ()
   | Some m ->
     Fur.Router.activate m.router;

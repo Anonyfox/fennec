@@ -210,7 +210,9 @@ let%test "gate: an anonymous visit goes to the sign-in page, the ways in stay op
     | None -> false
   in
   redirected "/" && redirected "/dens/7" && redirected "/invitee"
-  && List.for_all (fun p -> at p = None) [ "/login"; "/logout"; "/robots.txt"; "/signup"; "/invite/abc" ]
+  (* however it is written *)
+  && redirected "//dens/7" && redirected "/login/../dens/7" && redirected "/login%2F..%2Fdens%2F7"
+  && List.for_all (fun p -> at p = None) [ "/login"; "/logout"; "/robots.txt"; "/signup"; "/invite/abc"; "//login/"; "/%6Cogin" ]
 
 let%test "guards built before the config is applied do not freeze the singleton" =
   (* building a guard must not construct the native instance (that is what froze it to the defaults) *)
