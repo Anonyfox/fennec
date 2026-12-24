@@ -883,7 +883,7 @@ let test_email_helper () =
   let challenge =
     Challenge.make ~secret:"accounts-email-challenge-secret" ~store:(Challenge.memory_store ()) ()
   in
-  Email.make ~secret:"accounts-email-helper-secret" ~challenge
+  Email.make ~challenge
 let req_ ?(headers = []) path = H.make_request ~meth:H.GET ~path ~headers ()
 let post_form_ path body =
   H.make_request ~meth:H.POST ~path ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ()

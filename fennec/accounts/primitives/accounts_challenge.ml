@@ -160,8 +160,9 @@ let make ~secret ~store ?(ttl = 600.) ?(token_bytes = 32) ?(id_bytes = 16) ?(now
   if id_bytes < 8 then invalid_arg "Fennec.Accounts.Challenge.make: ~id_bytes must be at least 8";
   { secret; store; ttl; token_bytes; id_bytes; now }
 
-let hash_secret t ~purpose ~id secret =
-  b64e (hmac_sha256 ~key:t.secret (String.concat "\000" [ string_of_purpose purpose; id; secret ]))
+(* A code that belongs to the token is a part of its secret: without it the token is as good as a wrong one, wherever somebody tries it. *)
+let hash_secret t ~purpose ~id ?code secret =
+  b64e (hmac_sha256 ~key:t.secret (String.concat "\000" ([ string_of_purpose purpose; id; secret ] @ Option.to_list code)))
 
 let parse_token token =
   match String.index_opt token '.' with
@@ -176,7 +177,7 @@ let parse_token token =
 (* so long somebody who comes late still hears that it has expired, and not that there is no such link *)
 let kept_after_expiry = 7. *. 86_400.
 
-let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
+let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts ?code () =
   let metadata = normalize_metadata metadata in
   let ttl = match ttl with Some ttl -> ttl | None -> t.ttl in
   if ttl <= 0. then Error (Invalid_request "ttl must be positive")
@@ -204,7 +205,7 @@ let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
                 max_attempts;
               }
             in
-            let secret_hash = hash_secret t ~purpose ~id secret in
+            let secret_hash = hash_secret t ~purpose ~id ?code secret in
             match t.store.insert record ~secret_hash with
             | Ok () -> Ok { token = id ^ "." ^ secret; record }
             | Error (Duplicate_id duplicate) -> attempt (remaining - 1) duplicate
@@ -212,9 +213,9 @@ let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
         in
         attempt 8 "")
 
-let consume t ~purpose token =
+let consume t ~purpose ?code token =
   Result.bind (parse_token token) (fun (id, secret) ->
-      let secret_hash = hash_secret t ~purpose ~id secret in
+      let secret_hash = hash_secret t ~purpose ~id ?code secret in
       t.store.consume id purpose ~secret_hash ~now:(t.now ()))
 
 let find t id = t.store.find id
@@ -385,6 +386,20 @@ let%test "wrong secret increments attempts and enforces max_attempts" =
     consume t ~purpose:Email_login bad = Error Invalid_token
     && consume t ~purpose:Email_login bad = Error Too_many_attempts
     && consume t ~purpose:Email_login issued.token = Error Too_many_attempts
+
+let%test_unit "a token that belongs with a code opens nothing without it, and a wrong code is an attempt" =
+  let t, _ = test_service () in
+  let issued = Result.get_ok (create t ~purpose:Email_login ~code:"123456" ~max_attempts:4 ()) in
+  let opens ?code () = Result.is_ok (consume t ~purpose:Email_login ?code issued.token) in
+  Hunt_unit.check "not alone" (not (opens ()));
+  Hunt_unit.check "not with another code, or a part of it" (not (opens ~code:"000000" () || opens ~code:"12345" ()));
+  Hunt_unit.check "with its code" (opens ~code:"123456" ());
+  let plain = Result.get_ok (create t ~purpose:Email_login ()) in
+  Hunt_unit.check "nor one without a code when there is one" (Result.is_error (consume t ~purpose:Email_login ~code:"123456" plain.token));
+  let guessed = Result.get_ok (create t ~purpose:Email_login ~code:"123456" ~max_attempts:2 ()) in
+  let guess code = consume t ~purpose:Email_login ~code guessed.token in
+  Hunt_unit.check "after too many wrong ones not with the right one"
+    (List.map guess [ "000000"; "111111"; "123456" ] = [ Error Invalid_token; Error Too_many_attempts; Error Too_many_attempts ])
 
 let%test "revoke_user only revokes matching active challenges" =
   let t, _ = test_service () in

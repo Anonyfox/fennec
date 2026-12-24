@@ -3,7 +3,7 @@ module Identity = Accounts_identity
 module Bson = Bson
 
 type address = string
-type t = { secret : string; challenge : Challenge.t }
+type t = { challenge : Challenge.t }
 
 type error =
   | Invalid_email of string
@@ -25,12 +25,7 @@ let string_of_error = function
   | Challenge_error e -> Challenge.string_of_error e
   | Identity_error e -> Identity.string_of_error e
 
-let make ~secret ~challenge =
-  if String.length secret < 16 then
-    invalid_arg
-      (Printf.sprintf "Fennec.Accounts.Email.make: ~secret must be at least 16 bytes (got %d)"
-         (String.length secret));
-  { secret; challenge }
+let make ~challenge = { challenge }
 
 let normalize raw =
   match Identity.email ~verified:false raw with Ok key -> Ok (Identity.subject key) | Error _ -> Error (Invalid_email raw)
@@ -137,28 +132,16 @@ let random_code ~digits =
     in
     fill 0
 
-let b64e s = Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false s
-let hmac_sha256 ~key msg = Digestif.SHA256.(to_raw_string (hmac_string ~key msg))
-let otp_hash t code = b64e (hmac_sha256 ~key:t.secret ("email-otp\000" ^ code))
-
-let constant_eq (a : string) (b : string) : bool =
-  String.length a = String.length b
-  &&
-  let acc = ref 0 in
-  String.iteri (fun i c -> acc := !acc lor (Char.code c lxor Char.code b.[i])) a;
-  !acc = 0
-
-let otp_hash_of_record record =
-  match List.assoc_opt "otp_hash" record.Challenge.metadata.data with
-  | Some (Bson.String hash) -> Some hash
-  | _ -> None
+(* Somebody may read or type a code wrong now and then. There are only a million of them. *)
+let tries_at_a_code = 5
 
 let issue_otp t ?ttl ?(digits = 6) b =
   match random_code ~digits with
   | Error _ as e -> e
   | Ok code -> (
-    let data = [ ("otp_hash", Bson.String (otp_hash t code)) ] in
-    match Challenge.create t.challenge ~purpose:Challenge.Email_login ~metadata:(metadata ~data b) ?ttl () with
+    match
+      Challenge.create t.challenge ~purpose:Challenge.Email_login ~metadata:(metadata b) ?ttl ~code ~max_attempts:tries_at_a_code ()
+    with
     | Ok issued -> Ok { token = issued.token; code; record = issued.record; binding = b }
     | Error e -> Error (Challenge_error e))
 
@@ -168,20 +151,10 @@ let normalize_code code =
   else Ok code
 
 let consume_otp t ~token ~code =
-  match (token_id token, normalize_code code) with
-  | Error e, _ -> Error e
-  | _, Error e -> Error e
-  | Ok id, Ok code -> (
-    match Challenge.find t.challenge id with
-    | Error e -> Error (Challenge_error e)
-    | Ok None -> Error Invalid_token
-    | Ok (Some record) -> (
-      match otp_hash_of_record record with
-      | Some hash when constant_eq hash (otp_hash t code) -> (
-        match Challenge.consume t.challenge ~purpose:Challenge.Email_login token with
-        | Ok record -> Ok record
-        | Error e -> Error (Challenge_error e))
-      | _ -> Error Otp_mismatch))
+  Result.bind (normalize_code code) (fun code ->
+      match Challenge.consume t.challenge ~purpose:Challenge.Email_login ~code token with
+      | Error Challenge.Invalid_token -> Error Otp_mismatch
+      | answer -> Result.map_error (fun e -> Challenge_error e) answer)
 
 (* ---- inline tests ---- *)
 
@@ -194,7 +167,7 @@ let test_service ?(ttl = 60.) () =
   let challenge =
     Challenge.make ~secret:"email-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
   in
-  (make ~secret:"email-helper-secret" ~challenge, set_now)
+  (make ~challenge, set_now)
 
 let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
 
@@ -257,14 +230,26 @@ let%test "otp issue returns numeric code and consumes with token plus code" =
     && String.for_all (function '0' .. '9' -> true | _ -> false) otp.code
     && Result.is_ok (consume_otp t ~token:otp.token ~code:otp.code)
 
-let%test "otp wrong code does not consume challenge" =
+let%test_unit "a code may be typed wrong a few times, and then a new one is needed" =
   let t, _ = test_service () in
   let b = binding (ok (normalize "ada@example.com")) in
-  match issue_otp t ~digits:6 b with
-  | Error _ -> false
-  | Ok otp ->
-    consume_otp t ~token:otp.token ~code:"000000" = Error Otp_mismatch
-    && Result.is_ok (consume_otp t ~token:otp.token ~code:otp.code)
+  let after wrong_ones =
+    let otp = ok (issue_otp t b) in
+    let wrong = if otp.code = "000000" then "111111" else "000000" in
+    for _ = 1 to wrong_ones do ignore (consume_otp t ~token:otp.token ~code:wrong) done;
+    consume_otp t ~token:otp.token ~code:otp.code
+  in
+  Hunt_unit.check "four wrong ones" (Result.is_ok (after 4));
+  Hunt_unit.check "five" (after 5 = Error (Challenge_error Challenge.Too_many_attempts))
+
+let%test "the token of a code is no login link, and that of a link takes no code" =
+  let t, _ = test_service () in
+  let b = binding (ok (normalize "ada@example.com")) in
+  let otp = ok (issue_otp t b) and link = ok (issue_login_link t b) in
+  Result.is_error (consume_login_link t otp.token)
+  && Result.is_error (consume_otp t ~token:link.token ~code:"123456")
+  && Result.is_ok (consume_otp t ~token:otp.token ~code:otp.code)
+  && Result.is_ok (consume_login_link t link.token)
 
 let%test "otp rejects invalid digit configuration and code shape" =
   let t, _ = test_service () in

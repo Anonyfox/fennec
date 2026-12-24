@@ -5,7 +5,7 @@
     one-time-code ceremonies. It does not send mail and it does not issue Accounts session tokens.
 
     {[
-      let t = Accounts_email.make ~secret ~challenge in
+      let t = Accounts_email.make ~challenge in
       match Accounts_email.normalize " ADA@Example.COM " with
       | Error e -> prerr_endline (Accounts_email.string_of_error e)
       | Ok address -> (
@@ -24,7 +24,7 @@ module Identity = Accounts_identity
 (** Normalized email address. *)
 type address = private string
 
-(** Email helper configuration. [secret] is used only to hash OTP codes into challenge metadata. *)
+(** Email helper: the challenges behind its links and codes. *)
 type t
 
 (** Email errors. *)
@@ -41,8 +41,8 @@ type error =
 (** Human-readable error text. *)
 val string_of_error : error -> string
 
-(** Build an email helper. [secret] must be a long random string. *)
-val make : secret:string -> challenge:Challenge.t -> t
+(** Build an email helper. *)
+val make : challenge:Challenge.t -> t
 
 (** Normalize and validate an email address. Fennec lowercases addresses for account identity. *)
 val normalize : string -> (address, error) result
@@ -115,8 +115,9 @@ type otp = {
 
 (** Issue an email OTP login challenge.
 
-    [digits] defaults to 6. OTP attempts must still be rate-limited by the caller; wrong-code checks
-    happen before challenge consumption so a typo does not burn the challenge. *)
+    [digits] defaults to 6. Whoever has the [token] alone can do nothing with it. A typo does not burn
+    the challenge, but the fifth wrong code does. How many challenges somebody may ask for is up to
+    the caller. *)
 val issue_otp : t -> ?ttl:float -> ?digits:int -> binding -> (otp, error) result
 
 (** Consume an OTP challenge using the browser/session token plus emailed code. *)

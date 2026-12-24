@@ -1012,6 +1012,11 @@ let%test "methods: forgotPassword sends a reset email and is non-enumerating (al
      | [ m ] -> List.exists (fun (ad : Fennec_mail.Address.t) -> ad.email = "ada@example.com") m.Fennec_mail.to_
      | _ -> false)
 
+let first_code_ s =
+  let n = String.length s and is_digit c = c >= '0' && c <= '9' in
+  let rec go i = if i + 6 > n then None else if String.for_all is_digit (String.sub s i 6) then Some (String.sub s i 6) else go (i + 1) in
+  go 0
+
 let%test "methods: requestLoginToken emails a code; passwordless login over DDP completes the round-trip" =
   Test_methods_runtime.registered := [];
   let tr, sent = Fennec_mail.capture () in
@@ -1020,21 +1025,11 @@ let%test "methods: requestLoginToken emails a code; passwordless login over DDP 
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.40"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
-  let first_code s =
-    let n = String.length s and is_d c = c >= '0' && c <= '9' in
-    let rec go i =
-      if i + 6 > n then None
-      else if is_d s.[i] && is_d s.[i + 1] && is_d s.[i + 2] && is_d s.[i + 3] && is_d s.[i + 4] && is_d s.[i + 5] then
-        Some (String.sub s i 6)
-      else go (i + 1)
-    in
-    go 0
-  in
   ( match find_registered_ "requestLoginToken" inv [ Bson.doc [ ("email", Bson.str "ada@example.com") ] ] with
   | Bson.Document kvs -> (
     match (List.assoc_opt "token" kvs, sent ()) with
     | Some (Bson.String token), [ m ] -> (
-      match first_code (Option.value m.Fennec_mail.text ~default:"") with
+      match first_code_ (Option.value m.Fennec_mail.text ~default:"") with
       | None -> false
       | Some code -> (
         match find_registered_ "login" inv [ Bson.doc [ ("token", Bson.str token); ("code", Bson.str code) ] ] with
@@ -1047,6 +1042,35 @@ let%test "methods: requestLoginToken emails a code; passwordless login over DDP 
     | _ -> false)
   | _ -> false
   | exception Test_methods_runtime.Error _ -> false )
+
+let%test_unit "methods: whoever asks for a code is told a token, and that opens nothing without the code" =
+  Test_methods_runtime.registered := [];
+  let tr, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport tr;
+  let a = wired_with_mail_ () in
+  ignore (Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()));
+  Test_methods.register a;
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
+  let ask () =
+    match find_registered_ "requestLoginToken" inv [ Bson.doc [ ("email", Bson.str "ada@example.com") ] ] with
+    | Bson.Document [ ("token", Bson.String token) ] -> token
+    | _ -> failwith "no token"
+  in
+  let by_link token = Paw.run (Wiring.routes a) (H.make_request ~meth:H.GET ~path:"/auth/email/login-link" ~query_string:("token=" ^ H.percent_encode token) ()) in
+  Hunt_unit.check "not as if it was that of a link" (not (Paw.Headers.mem (by_link (ask ())).H.headers "set-cookie"));
+  let sign_in token code =
+    match find_registered_ "login" inv [ Bson.doc [ ("token", Bson.str token); ("code", Bson.str code) ] ] with
+    | Bson.Document _ -> true
+    | _ | (exception Test_methods_runtime.Error _) -> false
+  in
+  let mailed () = Option.get (first_code_ (Option.get (List.hd (List.rev (sent ()))).Fennec_mail.text)) in
+  let token = ask () in
+  let code = mailed () in
+  let wrong = if code = "000000" then "111111" else "000000" in
+  Hunt_unit.check "with a typo first" ((not (sign_in token wrong)) && sign_in token code);
+  let token = ask () in
+  let code = mailed () in
+  Hunt_unit.check "not after five wrong ones" (not (List.exists (sign_in token) [ wrong; wrong; wrong; wrong; wrong; code ]))
 
 let%test "methods: logout clears the invocation user_id" =
   Test_methods_runtime.registered := [];

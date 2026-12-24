@@ -74,9 +74,7 @@ let challenge_service t ?ttl () =
   | None -> Challenge.make ~secret ~store:t.store.challenges ()
   | Some ttl -> Challenge.make ~secret ~store:t.store.challenges ~ttl ()
 
-let email_service t ?ttl () =
-  let challenge = challenge_service t ?ttl () in
-  Email.make ~secret:(signing_secret t ^ "\000accounts-email") ~challenge
+let email_service t ?ttl () = Email.make ~challenge:(challenge_service t ?ttl ())
 
 (* per-instance MFA service (challenge-backed); shared by enrollment + step-up *)
 let mfa_service t =

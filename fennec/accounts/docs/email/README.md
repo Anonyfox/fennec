@@ -107,13 +107,13 @@ log in a user.
 - `issue_otp` returns both a challenge token and a numeric code.
 - Email only the `code`.
 - Keep the `token` in the browser/session/form flow and submit it back with the code.
-- The code is stored only as an HMAC inside challenge metadata.
-- Code comparison is constant-time.
-- Wrong-code checks happen before challenge consumption, so a typo does not burn the challenge.
+- The code is a part of the challenge's secret: the token alone opens nothing, by no route, and the
+  store only has a hash of both.
+- A typo does not burn the challenge, but the fifth wrong code does.
 
-Because wrong codes do not consume the challenge, callers must rate-limit OTP attempts. Use
-request-level rate limiting and, for production stores, challenge attempt caps or equivalent
-per-email/per-IP counters. Responses should avoid revealing whether an account exists.
+Whoever may ask for as many codes as they like may also guess as often. So limit how often a code is
+asked for, for each address and each client. Responses should avoid revealing whether an account
+exists.
 
 ```ocaml
 let otp = Fennec.Accounts.Email.issue_otp email_service binding |> Result.get_ok in

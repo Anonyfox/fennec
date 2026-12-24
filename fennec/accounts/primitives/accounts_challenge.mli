@@ -133,18 +133,29 @@ val make :
 
 (** Create a new challenge. [ttl] overrides the service default for one challenge.
     [max_attempts] limits wrong-secret attempts for low-entropy flows such as OTP. Rare random id
-    collisions are retried internally before [Duplicate_id] is returned. *)
+    collisions are retried internally before [Duplicate_id] is returned.
+
+    With [code] the token is one half: the other goes to somebody by another way, as a few digits in
+    a mail. Whoever has only the token has nothing, and each wrong code is an attempt, so
+    [max_attempts] belongs with it.
+    {[
+      let issued = create t ~purpose:Email_login ~code:"493027" ~max_attempts:5 () in
+      …
+      match consume t ~purpose:Email_login ~code:(what_was_typed ()) token with
+    ]} *)
 val create :
   t ->
   purpose:purpose ->
   ?metadata:metadata ->
   ?ttl:float ->
   ?max_attempts:int ->
+  ?code:string ->
   unit ->
   (issued, error) result
 
-(** Consume a token for [purpose]. On success the returned record has [consumed_at = Some _]. *)
-val consume : t -> purpose:purpose -> token -> (record, error) result
+(** Consume a token for [purpose], with the [code] that belongs to it if it has one. On success the
+    returned record has [consumed_at = Some _]. *)
+val consume : t -> purpose:purpose -> ?code:string -> token -> (record, error) result
 
 (** Read a record by public id. This never exposes token material. *)
 val find : t -> string -> (record option, error) result

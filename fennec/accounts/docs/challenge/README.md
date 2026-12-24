@@ -78,7 +78,9 @@ The framework-level API is intentionally persistence-neutral.
 - Replay after successful consume: rejected as `Already_consumed`.
 - Token leaked through referrer/logs: keep token rendering at the delivery boundary and avoid logging
   full URLs containing challenge secrets.
-- OTP brute force: use `max_attempts` and pair this primitive with caller-level rate limiting.
+- OTP brute force: give the digits to `create ~code` together with `max_attempts`, and limit how often
+  a new one can be asked for. The token without its code is a wrong secret, so a flow that takes
+  tokens of the same purpose without a code does not take this one.
 - OAuth callback after state expiry: rejected as `Expired`.
 - Browser opens the same magic link twice: first consume wins; later attempts are rejected.
 - SAML response for an unknown request id: rejected as `Invalid_token`.
