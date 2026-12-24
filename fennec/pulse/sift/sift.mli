@@ -344,8 +344,18 @@ val field_enc : 'a field -> 'a -> Bson.t
 (** Encode ONE element of a list field (for [$push]-style modifiers). *)
 val field_elem_enc : 'a list field -> 'a -> Bson.t
 
+(** What a document without the field is read as: [None] of an {!opt}, [[]] of an {!opt_list}, the default of a {!dft}.
+    Nothing, if the field is required. *)
+val field_absent : 'a field -> 'a option
+
+(** Whether the value is stored by leaving the field out: a [None], an empty {!opt_list}. *)
+val field_left_out : 'a field -> 'a -> bool
+
 (** Run the field's own checks against a value (errors carry the field name). *)
 val field_validate : 'a field -> 'a -> (unit, error list) result
+
+(** The same for ONE element of a list field. How many there may be is not asked. *)
+val field_elem_validate : 'a list field -> 'a -> (unit, error list) result
 
 (** Decode ONE field out of a document (raw decode + the field's checks) — the projection
     primitive: read a projected slice without ever constructing the full record. *)

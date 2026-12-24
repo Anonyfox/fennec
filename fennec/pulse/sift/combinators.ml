@@ -240,7 +240,13 @@ let dot (outer : _ field) (inner : 'a field) : 'a field =
 
 (* accessors for the collection vocabulary (Filter/M/Index build on field handles) *)
 let field_name f = f.key
-let field_validate f v = match run_checks f.item v with [] -> Ok () | es -> Error (List.map (at f.key) es)
+let field_absent f = f.fallback
+let field_left_out = omit_of
+let checked f = function [] -> Ok () | errors -> Error (List.map (at f.key) errors)
+let field_validate f v = checked f (run_checks f.item v)
+
+(* what is wrong with the list itself has no path: how many it holds *)
+let field_elem_validate f v = checked f (List.filter (fun e -> e.path <> []) (run_checks f.item [ v ]))
 
 (* ---- variants (tagged unions over a discriminator field) ----------------------------- *)
 

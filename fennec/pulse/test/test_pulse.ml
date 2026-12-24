@@ -602,6 +602,40 @@ let%test "raw hands down what it gets, and what is no filter, no order or no cha
       ignore (T.insert h { id = ""; title = "Apple"; done_ = false; tags = [] });
       T.count h ~where:[ Filter.any [] ] () = 0 && T.count h ~where:[ Filter.any [ Filter.eq f_title "Apple" ] ] () = 1)
 
+(* what a document has not is read as [None], as an empty list or as the default, and it is found by that *)
+module Fox = struct
+  type t = { id : string; city : string option; tags : string list; rank : int }
+
+  let city = Sift.(opt "city" string) and tags = Sift.(opt_list "tags" string) and rank = Sift.(dft "rank" int 1)
+  let codec =
+    Sift.(seal (record (fun id city tags rank -> { id; city; tags; rank })
+      |> field doc_id (fun f -> f.id) |> field city (fun f -> f.city) |> field tags (fun f -> f.tags) |> field rank (fun f -> f.rank)))
+end
+
+let foxes () =
+  let h = T.attach (Def.v "foxes" Fox.codec) (Minimongo.create ()) in
+  let raw id fields = ignore (R.Collection.insert (T.collection h) (doc (("_id", B.str id) :: fields))) in
+  ignore (T.insert h { Fox.id = "ada"; city = Some "Oslo"; tags = [ "red"; "fast" ]; rank = 3 });
+  ignore (T.insert h { Fox.id = "bob"; city = None; tags = []; rank = 1 });
+  raw "old" []; raw "new" [ ("tags", B.array []); ("rank", i 2) ];
+  h
+
+let%test "a filter finds a document by what the model reads, also where the document has nothing" =
+  let h = foxes () in
+  let all = T.find h () in
+  let holds filter meant = List.sort compare (T.find h ~where:[ filter ] ()) = List.sort compare (List.filter meant all) in
+  List.for_all Fun.id
+    Filter.[ holds (eq Fox.tags []) (fun f -> f.tags = []); holds (ne Fox.tags []) (fun f -> f.tags <> []);
+             holds (size Fox.tags 0) (fun f -> f.tags = []); holds (size Fox.tags 2) (fun f -> List.length f.tags = 2);
+             holds (in_ Fox.tags [ []; [ "blue" ] ]) (fun f -> f.tags = []); holds (nin Fox.tags [ [] ]) (fun f -> f.tags <> []);
+             holds (contains_all Fox.tags []) (fun _ -> true); holds (contains_all Fox.tags [ "red" ]) (fun f -> List.mem "red" f.tags);
+             holds (eq Fox.city None) (fun f -> f.city = None); holds (ne Fox.city None) (fun f -> f.city <> None);
+             holds (in_ Fox.city [ None; Some "Bern" ]) (fun f -> f.city = None); holds (nin Fox.city [ None ]) (fun f -> f.city <> None);
+             holds (ne Fox.city (Some "Oslo")) (fun f -> f.city <> Some "Oslo");
+             holds (eq Fox.rank 1) (fun f -> f.rank = 1); holds (ne Fox.rank 1) (fun f -> f.rank <> 1); holds (eq Fox.rank 3) (fun f -> f.rank = 3);
+             holds (lt Fox.rank 2) (fun f -> f.rank < 2); holds (lte Fox.rank 1) (fun f -> f.rank <= 1);
+             holds (gt Fox.rank 1) (fun f -> f.rank > 1); holds (gte Fox.rank 1) (fun f -> f.rank >= 1); holds (gt Fox.rank 0) (fun f -> f.rank > 0) ]
+
 (* ── indexes: declarative, reconciled at attach, unique enforced in-memory (Meteor-beating) ── *)
 type usr = { id : string; email : string; team : string }
 let uf_id = Sift.doc_id

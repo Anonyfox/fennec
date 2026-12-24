@@ -12,6 +12,8 @@
 
 type t = (string * Bson.t) list
 
+(** Each compares what the model reads. A document without the field is read as [None], as an empty list or as the field's
+    default, and is found by that: [eq Fields.city None], [eq Fields.tags []]. *)
 val eq : 'a Sift.field -> 'a -> t
 val ne : 'a Sift.field -> 'a -> t
 val lt : 'a Sift.field -> 'a -> t
@@ -25,7 +27,7 @@ val exists : 'a Sift.field -> bool -> t
 (** Array membership: the list field contains this element. *)
 val has : 'a list Sift.field -> 'a -> t
 
-(** The list field contains ALL of these elements ($all). *)
+(** The list field contains ALL of these elements ($all). So any list does, if there are none. *)
 val contains_all : 'a list Sift.field -> 'a list -> t
 
 (** The list field has exactly [n] elements ($size). *)
