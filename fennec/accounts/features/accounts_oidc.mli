@@ -84,7 +84,7 @@ val make : challenge:Challenge.t -> t
     With [domains] only people of these are let in, and the provider's word that an address is verified
     counts for these. Name them for the provider of a customer: whoever runs it can have it say any
     address. With an [org_id] and no [domains] its word counts for no address, so nobody is signed in to
-    an account that is there already because of one. *)
+    an account that is there already because of one; the server's log says so when it starts. *)
 val connection :
   ?scopes:string list ->
   ?extra_params:(string * string) list ->

@@ -701,6 +701,10 @@ let oidc_authorize_paw t ?(redirect_param = "redirect") ~path ~error (connection
       | Ok issued -> ask t c issued.Oidc.state issued.url)
 
 let oidc_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~error (connection : Oidc.connection) ~exchange () =
+  if connection.org_id <> None && connection.domains = [] then
+    Printf.eprintf
+      "[accounts] the OIDC connection %S is that of an organization and does not name the ~domains it speaks for, so its people do not get into an account that they have here already\n%!"
+      connection.id;
   Paw.Route.get path (fun c ->
       let oidc = Oidc.make ~challenge:(challenge_service t ()) in
       match Oidc.parse_callback (Conn.req c).H.query_string with
