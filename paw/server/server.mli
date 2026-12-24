@@ -4,14 +4,6 @@
    request reader over the hand-crafted C head parser — exposed for the benchmark/tooling). All
    writing, WebSocket serving, TLS termination plumbing, and dispatch internals are private. *)
 
-(** The live websocket channel a paw's upgrade callback receives — the server provides [send]
-    (serialized, safe from any fiber); the handler sets [on_text] / [on_close]. *)
-type ws = Ws_channel.t = {
-  send : string -> unit;
-  mutable on_text : string -> unit;
-  mutable on_close : unit -> unit;
-}
-
 (** One parsed request head + body, as read off the wire (header keys in original case; lookups via
     {!Headers} are case-insensitive). *)
 type parsed = {

@@ -42,7 +42,7 @@ The whole public API is the single `Paw` module (`paw.mli` is its table of conte
 | `pipeline/` | the `Paw` algebra (`seq`/`run`) + the route verbs (`get`/`post`/… with `:name` / `*rest` captures) |
 | `routing/` | `Endpoint` (a named app) and Host-header routing (`Host_router`, `Host_pattern`) |
 | `middleware/` | the battery — see below |
-| `ws/` | WebSockets (RFC 6455): frame codec, the upgrade paw, the channel |
+| `ws/` | WebSockets (RFC 6455): frame codec, the upgrade paw, the channel. Sending never waits: a client that reads slowly or not at all holds nobody up, and one that vanished is found by a ping |
 | `server/` | the Eio HTTP/1.1 acceptor, response finalization, gzip/deflate, dev port planning |
 | `tls/` | in-process TLS termination, SNI, and automatic HTTPS via ACME / Let's Encrypt |
 | `dev/` | live-reload and the dev control wire |

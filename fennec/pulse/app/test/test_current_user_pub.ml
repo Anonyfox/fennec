@@ -127,7 +127,7 @@ let () =
          B.Null);
       ("test_logout", fun (inv : R.invocation) _ -> inv.set_user_id None; B.Null) ];
   let out = ref [] in
-  let ch = { Ws.send = (fun s -> out := s :: !out); on_text = (fun _ -> ()); on_close = (fun () -> ()) } in
+  let ch = { Ws.send = (fun s -> out := s :: !out); flush = ignore; on_text = (fun _ -> ()); on_close = (fun () -> ()) } in
   let emitted () = List.rev_map Msg.decode !out in
   Srv.serve ~session_id:"S-rescope" ch;
   ch.Ws.on_text (Msg.encode (Msg.Connect { session = None; version = "1"; support = [ "1" ] }));

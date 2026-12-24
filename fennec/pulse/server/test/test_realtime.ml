@@ -1,104 +1,96 @@
-(* End-to-end proof of the realtime stack over a REAL WebSocket — no browser, fully deterministic.
-   In one Eio process: a minimal RFC 6455 server (paw's Ws codec + accept_key) wires each
-   connection to a DDP session via fennec.pulse.server over a fennec.pulse reactive instance backed by
-   fennec-mongo's in-memory engine; the client (Hunt.Websocket) performs a full
-   DDP handshake/subscribe/method round-trip and asserts the live server→client push.
+(* End-to-end proof of the realtime stack over real websockets, without a browser. In one Eio process: Paw's own server with the DDP
+   paw over a reactive instance on the in-memory engine, and clients (Hunt.Websocket) that shake hands, subscribe and call methods.
 
-   It exercises the whole server stack across a socket: RFC 6455 framing ↔ Ws_channel ↔ Session ↔
-   Reactive ↔ Minimongo observe → sub-tagged delta → frame. Run with `dune exec`. Exits 0 on PASS. *)
+   It exercises the whole server stack across a socket: HTTP upgrade ↔ RFC 6455 framing ↔ Ws_channel ↔ Session ↔ Reactive ↔
+   Minimongo observe → sub-tagged delta → frame. Exits 0 on PASS. *)
 
 module R = Fennec_pulse.Reactive.Mini
 module D = Fennec_pulse_server.Make (R)
 module Msg = Fennec_ddp.Message
-module Ws = Paw.Ws
-module Wsc = Paw.Ws_channel
 module B = Bson
 
-(* a server-side unmasked text frame written immediately *)
-let send_text flow (s : string) =
-  let n = String.length s in
-  let b = Buffer.create (n + 8) in
-  Buffer.add_char b '\x81' (* FIN + text opcode *);
-  if n < 126 then Buffer.add_char b (Char.chr n)
-  else if n < 65536 then (
-    Buffer.add_char b (Char.chr 126);
-    Buffer.add_char b (Char.chr ((n lsr 8) land 0xff));
-    Buffer.add_char b (Char.chr (n land 0xff)))
-  else (
-    Buffer.add_char b (Char.chr 127);
-    for i = 7 downto 0 do Buffer.add_char b (Char.chr ((n lsr (i * 8)) land 0xff)) done);
-  Buffer.add_string b s;
-  Eio.Flow.copy_string (Buffer.contents b) flow
+let tasks = R.Collection.create ~name:"tasks" (Minimongo.create ())
+let add title = R.Collection.insert tasks (B.doc [ ("title", B.str title) ])
 
-(* one connection: HTTP upgrade handshake, then a DDP session over the frame loop *)
-let handle_conn flow _addr =
-  let r = Eio.Buf_read.of_flow flow ~max_size:(16 * 1024 * 1024) in
-  let key = ref "" in
-  let rec hdrs () =
-    match (try Eio.Buf_read.line r with _ -> "") with
-    | "" | "\r" -> ()
-    | line ->
-        (match String.index_opt line ':' with
-        | Some i when String.lowercase_ascii (String.trim (String.sub line 0 i)) = "sec-websocket-key" ->
-            key := String.trim (String.sub line (i + 1) (String.length line - i - 1))
-        | _ -> ());
-        hdrs ()
+let check what ok = if not ok then begin Printf.printf "realtime e2e: FAIL: %s\n%!" what; exit 1 end
+
+type client = { send : Msg.t -> unit; hear : unit -> Msg.t }
+
+let rec until client wanted = let message = client.hear () in if not (wanted message) then until client wanted
+
+(* shakes hands and subscribes to the tasks *)
+let connect ~sw ~net port =
+  let ws = Hunt.Websocket.connect ~sw ~net (Printf.sprintf "ws://127.0.0.1:%d/websocket" port) in
+  let client = { send = (fun m -> Hunt.Websocket.send ws (Msg.encode m)); hear = (fun () -> Msg.decode (Hunt.Websocket.receive ws)) } in
+  client.send (Msg.Connect { session = None; version = "1"; support = [ "1" ] });
+  client.send (Msg.Sub { id = "s1"; name = "tasks"; params = []; have = None });
+  client
+
+(* subscribes as well, and never reads a byte of what it is told: Hunt's client would read ahead *)
+let deaf ~sw ~net port =
+  let flow = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+  Eio.Buf_write.with_flow flow @@ fun w ->
+  Eio.Buf_write.string w "GET /websocket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
+  let say m = Paw.Ws.write_masked_frame w { Paw.Ws.fin = true; rsv1 = false; opcode = Paw.Ws.Text; payload = Msg.encode m } in
+  say (Msg.Connect { session = None; version = "1"; support = [ "1" ] });
+  say (Msg.Sub { id = "s1"; name = "tasks"; params = []; have = None })
+
+let is_ready = function Msg.Ready _ -> true | _ -> false
+let is_added = function Msg.Added _ -> true | _ -> false
+
+let round_trip client =
+  check "the handshake is answered" (match client.hear () with Msg.Connected _ -> true | _ -> false);
+  let added = ref 0 in
+  until client (fun m -> if is_added m then incr added; is_ready m);
+  check "what is there comes before ready" (!added = 1);
+  client.send (Msg.Method { method_ = "addTask"; params = [ B.str "second" ]; id = "m1"; random_seed = None });
+  let result = ref false and pushed = ref false in
+  until client (fun m -> (match m with Msg.Result { id = "m1"; _ } -> result := true | Msg.Added _ -> pushed := true | _ -> ()); !result && !pushed)
+
+(* 8 KB that do not compress: the system itself takes some megabytes for a socket that nobody reads *)
+let long_title () = String.init 8192 (fun _ -> Char.chr (33 + Random.int 90))
+
+(* so long takes a write until each of [clients] has heard of it, in the middle of [n] writes *)
+let heard ~clock clients n =
+  let once _ =
+    let start = Eio.Time.now clock in
+    ignore (add (long_title ()));
+    List.iter (fun client -> until client is_added) clients;
+    Eio.Time.now clock -. start
   in
-  hdrs ();
-  Eio.Flow.copy_string
-    (Printf.sprintf
-       "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n"
-       (Ws.accept_key !key))
-    flow;
-  let ch = { Wsc.send = (fun s -> send_text flow s); on_text = (fun _ -> ()); on_close = (fun () -> ()) } in
-  D.serve ch;
-  let rec loop () =
-    match Ws.read_frame r with
-    | Ws.Frame { opcode = Ws.Text; payload; _ } -> ch.Wsc.on_text payload; loop ()
-    | Ws.Frame { opcode = Ws.Close; _ } | Ws.Eof -> ch.Wsc.on_close ()
-    | Ws.Frame _ -> loop () (* ping/pong/binary: ignore *)
-    | Ws.Protocol_error _ -> ch.Wsc.on_close ()
-  in
-  loop ()
+  List.nth (List.sort compare (List.init n once)) (n / 2) *. 1000.
 
 let () =
-  (* the realtime app: a published "tasks" collection (one initial doc) + an addTask method *)
-  let tasks = R.Collection.create ~name:"tasks" (Minimongo.create ()) in
-  let _ = R.Collection.insert tasks (B.doc [ ("title", B.str "first") ]) in
+  let _ = add "first" in
   R.publish "tasks" (fun _ -> R.Cursor (R.cursor tasks ()));
-  R.methods
-    [ ("addTask", fun _ args ->
-         match args with [ B.String t ] -> B.String (R.Collection.insert tasks (B.doc [ ("title", B.str t) ])) | _ -> B.Null) ];
-  Eio_main.run @@ fun env ->
-  Eio.Switch.run @@ fun sw ->
-  let net = Eio.Stdenv.net env in
-  let port = 4577 in
-  let sock = Eio.Net.listen ~sw ~backlog:8 ~reuse_addr:true net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
-  let client () =
-    let ws = Hunt.Websocket.connect ~sw ~net (Printf.sprintf "ws://127.0.0.1:%d/websocket" port) in
-    let send m = Hunt.Websocket.send ws (Msg.encode m) in
-    let recv () = Msg.decode (Hunt.Websocket.receive ws) in
-    send (Msg.Connect { session = None; version = "1"; support = [ "1" ] });
-    let connected = match recv () with Msg.Connected _ -> true | _ -> false in
-    send (Msg.Sub { id = "s1"; name = "tasks"; params = []; have = None });
-    let added = ref 0 and ready = ref false in
-    while not !ready do
-      match recv () with Msg.Added _ -> incr added | Msg.Ready _ -> ready := true | _ -> ()
-    done;
-    let initial_ok = !added = 1 && !ready in
-    send (Msg.Method { method_ = "addTask"; params = [ B.str "second" ]; id = "m1"; random_seed = None });
-    let got_result = ref false and got_push = ref false in
-    while not (!got_result && !got_push) do
-      match recv () with
-      | Msg.Result { id = "m1"; _ } -> got_result := true
-      | Msg.Added _ -> got_push := true
-      | _ -> ()
-    done;
-    let ok = connected && initial_ok && !got_result && !got_push in
-    Printf.printf
-      "realtime e2e: connected=%b initial_added=%d ready=%b method_result=%b live_push=%b => %s\n%!"
-      connected !added !ready !got_result !got_push (if ok then "PASS" else "FAIL");
-    ok
+  R.methods [ ("addTask", fun _ args -> match args with [ B.String title ] -> B.String (add title) | _ -> B.Null) ];
+  let port =
+    let s = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.bind s (Unix.ADDR_INET (Unix.inet_addr_loopback, 0));
+    let port = match Unix.getsockname s with Unix.ADDR_INET (_, port) -> port | _ -> assert false in
+    Unix.close s; port
   in
-  let ok = Eio.Fiber.first (fun () -> Eio.Net.run_server sock ~on_error:(fun _ -> ()) handle_conn) client in
-  if not ok then exit 1
+  Unix.putenv "FENNEC_PORT" (string_of_int port);
+  Unix.putenv "FENNEC_SECRET" (String.make 64 'x');
+  let app = Paw.Endpoint.make ~name:"realtime" ~hosts:[ "*" ] () |> Paw.Endpoint.use (D.paw ~user_id:(fun _ -> None) ()) in
+  let router = match Paw.Host_router.build [ ("realtime", [ "*" ], app) ] with Ok router -> router | Error _ -> assert false in
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
+  let listening, ready = Eio.Promise.create () in
+  let serve () = ignore (Paw.Server.run ~dev:false ~parallelism:1 ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router) in
+  Eio.Fiber.first serve (fun () ->
+      Eio.Promise.await listening;
+      Eio.Switch.run @@ fun sw ->
+      round_trip (connect ~sw ~net port);
+      let a = connect ~sw ~net port and b = connect ~sw ~net port in
+      List.iter (fun client -> until client is_ready) [ a; b ];
+      let alone = heard ~clock [ a; b ] 200 in
+      (* one that subscribes and never reads: whoever writes does not wait for it, and the others hear of each write as before *)
+      deaf ~sw ~net port;
+      let beside =
+        match Eio.Time.with_timeout clock 30. (fun () -> Ok (heard ~clock [ a; b ] 2500)) with
+        | Ok ms -> ms
+        | Error `Timeout -> check "the others hear of each write beside a client that never reads" false; nan
+      in
+      Printf.printf "realtime e2e: PASS; two clients hear of a write after %.2f ms, beside one that never reads after %.2f\n%!" alone beside;
+      exit 0)

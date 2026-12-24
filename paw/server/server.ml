@@ -6,14 +6,6 @@
 
 module CH = Http
 
-(* the live websocket channel type lives in core (Ws_channel) so paws can
-   reference it; the server provides the concrete [send] *)
-type ws = Ws_channel.t = {
-  send : string -> unit;
-  mutable on_text : string -> unit;
-  mutable on_close : unit -> unit;
-}
-
 type parsed = {
   meth : string;
   target : string;
@@ -187,117 +179,6 @@ let ws_handshake (w : Eio.Buf_write.t) (p : parsed) : bool =
       Sec-WebSocket-Accept: " ^ Ws.accept_key key ^ "\r\n" ^ ext ^ "\r\n");
   Eio.Buf_write.flush w;
   pmd
-
-(* drive the websocket: one writer fiber serializes all outgoing frames; the
-   reader loop handles ping/pong/close and dispatches text to [ws.on_text]. When
-   [pmd] (permessage-deflate) is negotiated, data frames are compressed (RSV1=1)
-   and incoming RSV1 frames are inflated; control frames are never compressed. *)
-let serve_ws ~sw ~pmd (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : ws -> unit) =
-  let outbox : Ws.frame Eio.Stream.t = Eio.Stream.create 256 in
-  let text_frame s =
-    if pmd then { Ws.fin = true; rsv1 = true; opcode = Ws.Text; payload = Deflate.compress s }
-    else { Ws.fin = true; rsv1 = false; opcode = Ws.Text; payload = s }
-  in
-  let ws =
-    {
-      send = (fun s -> Eio.Stream.add outbox (text_frame s));
-      on_text = (fun _ -> ());
-      on_close = (fun () -> ());
-    }
-  in
-  setup ws;
-  Eio.Fiber.fork ~sw (fun () ->
-      try
-        while true do
-          let f = Eio.Stream.take outbox in
-          Ws.write_frame w f;
-          Eio.Buf_write.flush w
-        done
-      with _ -> ());
-  (* fire [on_close] EXACTLY once, however the read loop exits — a clean Close/EOF, OR an abrupt flow
-     exception (TCP reset / a non-Eof IO error from the underlying flow) that would otherwise unwind
-     the switch WITHOUT running on_close, leaking the session's subscriptions/observers forever. *)
-  let closed = ref false in
-  let fire_close () = if not !closed then (closed := true; ws.on_close ()) in
-  let close ?code () =
-    (match code with
-     | Some c -> Eio.Stream.add outbox (Ws.close_frame ~code:c ())
-     | None -> Eio.Stream.add outbox (Ws.close_frame ()));
-    fire_close ()
-  in
-  (* deliver a complete (reassembled) data message to the app, then [k] (read on). A compressed one
-     inflates under the message limit (a bomb → 1009 Message Too Big); a corrupt stream fails the
-     connection (RFC 7692 §8: 1007) instead of reaching the app as raw bytes. *)
-  let deliver ~rsv1 (payload : string) k =
-    if not rsv1 then (ws.on_text payload; k ())
-    else
-      match Deflate.decompress ~limit:Ws.max_message_size payload with
-      | text -> ws.on_text text; k ()
-      | exception Deflate.Too_large -> close ~code:1009 ()
-      | exception Failure _ -> close ~code:1007 ()
-  in
-  (* read loop with fragmentation reassembly. [frag] is Some (opcode_rsv1, buf)
-     while a fragmented message is in progress; control frames may interleave. *)
-  let rec loop frag =
-    match Ws.read_frame r with
-    | Ws.Eof -> fire_close ()
-    | Ws.Protocol_error _ -> close ~code:1002 ()
-    | Ws.Frame { Ws.opcode = Ws.Close; _ } -> close ~code:1000 ()
-    | Ws.Frame { Ws.opcode = Ws.Ping; payload; _ } ->
-      Eio.Stream.add outbox { Ws.fin = true; rsv1 = false; opcode = Ws.Pong; payload };
-      loop frag
-    | Ws.Frame { Ws.opcode = Ws.Pong; _ } -> loop frag
-    | Ws.Frame { Ws.opcode = (Ws.Text | Ws.Binary) as op; fin; rsv1; payload } -> (
-      match frag with
-      | Some _ -> close ~code:1002 () (* new data frame mid-fragment: protocol error *)
-      | None ->
-        if fin then deliver ~rsv1 payload (fun () -> loop None)
-        else (
-          let buf = Buffer.create (String.length payload) in
-          Buffer.add_string buf payload;
-          loop (Some ((op, rsv1), buf))))
-    | Ws.Frame { Ws.opcode = Ws.Continuation; fin; payload; _ } -> (
-      match frag with
-      | None -> close ~code:1002 () (* continuation with no message started *)
-      | Some ((_, rsv1), buf) ->
-        Buffer.add_string buf payload;
-        if Buffer.length buf > Ws.max_message_size then close ~code:1009 ()
-        else if fin then deliver ~rsv1 (Buffer.contents buf) (fun () -> loop None)
-        else loop frag)
-    | Ws.Frame { Ws.opcode = Ws.Other _; _ } -> close ~code:1002 ()
-  in
-  (* whatever happens in the read loop (clean close or an abrupt flow exception), guarantee teardown *)
-  (try loop None with _ -> ());
-  fire_close ()
-
-(* one permessage-deflate session over in-memory flows: the client's masked [frames] in, what reached
-   the app and the server's raw output back. The writer fiber blocks on its outbox for good, so once
-   the read loop ends and the writer has drained, the session's switch is failed to end it. *)
-let%fixture pmd_session_ frames =
-  let input =
-    let w = Eio.Buf_write.create 1024 in
-    List.iter (fun (rsv1, payload) -> Ws.write_masked_frame w { Ws.fin = true; rsv1; opcode = Ws.Text; payload }) frames;
-    Eio.Buf_write.serialize_to_string w
-  in
-  Eio_main.run @@ fun _env ->
-  let got = ref [] and out = Buffer.create 64 in
-  Eio.Buf_write.with_flow (Eio.Flow.buffer_sink out) (fun w ->
-      try
-        Eio.Switch.run @@ fun sw ->
-        serve_ws ~sw ~pmd:true (Eio.Buf_read.of_string input) w (fun ws -> ws.on_text <- (fun t -> got := t :: !got));
-        for _ = 1 to 50 do Eio.Fiber.yield () done;
-        Eio.Switch.fail sw Exit
-      with Exit -> ());
-  (List.rev !got, Buffer.contents out)
-
-let%test "pmd: a compressed message reaches the app inflated; a corrupt one fails the connection (1007), never reaching it raw" =
-  let got, out = pmd_session_ [ (true, Deflate.compress "hello"); (true, "\xff\xff\xff"); (true, Deflate.compress "after") ] in
-  got = [ "hello" ] && contains out "\x88\x02\x03\xef"
-
-let%test "pmd: an inflate bomb closes with 1009 and is never materialised for the app [budget 400ms: deflates then inflates 16 MB of zeros]" =
-  let bomb = Deflate.compress (String.make (Ws.max_message_size + 1) '\000') in
-  let got, out = pmd_session_ [ (true, bomb); (true, Deflate.compress "after") ] in
-  String.length bomb < 64 * 1024 && got = [] && contains out "\x88\x02\x03\xf1"
 
 (* keep-alive decision honoring the protocol version (RFC 7230 §6.3):
    - HTTP/1.1 defaults to keep-alive unless "Connection: close"
@@ -553,7 +434,7 @@ let no_delay flow =
   | None -> ()
 
 let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access : (Access.t -> unit) option) ?(drain : Drain.t option) ~scheme ?(allowed = fun ~host:(_ : string) ~path:(_ : string) -> []) ~(resolve : host:string -> Pipeline.t list) flow addr =
-  Eio.Switch.run @@ fun sw ->
+  try Eio.Switch.run @@ fun sw ->
   (* the peer IP, computed once for the connection (all its requests share it) *)
   let remote_ip =
     match addr with `Tcp (ip, _) -> Some (Format.asprintf "%a" Eio.Net.Ipaddr.pp ip) | _ -> None
@@ -628,16 +509,16 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
          {!Responder.finalize}, so [bytes] is the real post-gzip body length and [status] the final
          status (e.g. a 304). [dur_us] is read here (after the work), from the conn's single start
          stamp. Effect-isolated: a throwing sink never breaks the connection. *)
-      let emit_access ~status ~bytes =
+      let emit_access ?(meth = CH.string_of_meth req.CH.meth) ?(error = Conn.error conn) ~status ~bytes () =
         (* zero-cost when unused: with no [~on_access] AND no Logger sink on the conn, the event is
            never even built — a server that logs nothing pays nothing for the seam *)
         match (on_access, Conn.access_sink conn) with
         | None, None -> ()
         | oa, sink ->
           let a =
-            Access.make ~meth:(CH.string_of_meth req.CH.meth) ~path:req.CH.path ~status
+            Access.make ~meth ~path:req.CH.path ~status
               ~dur_us:(Conn.elapsed_us conn) ~bytes ~ip:(Conn.remote_ip conn) ~req_id:(Request_id.current conn)
-              ~error:(Conn.error conn) ~version:req.CH.version ~host:req.CH.host ()
+              ~error ~version:req.CH.version ~host:req.CH.host ()
           in
           (* the generic structured seam (a metrics shipper / custom sink) AND the per-request sink the
              Logger paw installed (so a [Paw.use (Logger.make ())] line gets the accurate post-gzip
@@ -648,9 +529,15 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
       match Conn.upgrade_handler conn with
       | Some setup when is_ws_upgrade p ->
         (* a paw requested a websocket upgrade — a long-lived ws, not a request/response, so it is
-           outside the access log (it never produces a finalized HTTP response) *)
+           outside the access log (it never produces a finalized HTTP response), but for a failure of
+           the app's callbacks: that one is told, as a handler's is *)
+        let failed exn backtrace =
+          let error = Access.failure exn backtrace in
+          if on_access = None && Conn.access_sink conn = None then report "fennec: WS %s: %s" req.CH.path error
+          else emit_access ~meth:"WS" ~error:(Some error) ~status:500 ~bytes:0 ()
+        in
         let pmd = ws_handshake w p in
-        `Upgrade (fun () -> serve_ws ~sw ~pmd r w setup)
+        `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~pmd ~failed r w setup)
       | _ -> (
         match Conn.stream conn with
         | Some stream ->
@@ -662,7 +549,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
           write_stream w flow ~fs ~resp ~keep_alive stream;
           (* the streamed body length isn't known up front (chunked) / isn't buffered here (file), so
              [bytes] is reported as 0 — the status + timing are still logged *)
-          emit_access ~status:resp.CH.status ~bytes:0;
+          emit_access ~status:resp.CH.status ~bytes:0 ();
           if keep_alive then `Next else `Done
         | None ->
           (* buffered HTTP response: run before_send hooks (e.g. security headers), then
@@ -677,7 +564,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
           let keep_alive = want_keep_alive p in
           write_http w resp ~keep_alive;
           (* AFTER finalize: status is final, body is post-gzip — the exact on-the-wire size *)
-          emit_access ~status:resp.CH.status ~bytes:(String.length resp.CH.body);
+          emit_access ~status:resp.CH.status ~bytes:(String.length resp.CH.body) ();
           (* Flush only when the read buffer is drained. A lone request (buffer empty, client waiting)
              flushes immediately — no added latency. A pipelined burst (more requests already buffered)
              keeps batching its responses into the write buffer, so N pipelined requests cost a handful
@@ -690,6 +577,7 @@ let handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?(on_access 
     end
   in
   loop ()
+  with Ws_connection.Gone -> ()
 
 (* ──── in-process TLS, end to end ──── *)
 
@@ -1235,6 +1123,41 @@ let%test "shutdown: a connection accepted before the signal whose request arrive
         Eio.Flow.copy_string "GET / HTTP/1.1\r\nHost: x\r\n\r\n" c;
         answer := Eio.Buf_read.take_all (Eio.Buf_read.of_flow c ~max_size:65536));
     contains !answer " 200 " && contains !answer "still answered"
+
+let%test "websockets that break off without a word give their places back, and a failure of the app in one is in the log" =
+  let port = free_port_ () and log = ref [] and closed = ref 0 in
+  with_env_ [ (Dev_proto.env_port, string_of_int port) ] @@ fun () ->
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
+  let join (ch : Ws_channel.t) = ch.on_text <- failwith; ch.on_close <- (fun () -> incr closed) in
+  let ep = Endpoint.make ~name:"t" ~hosts:[ "*" ] () |> Endpoint.use (Websocket.make "/ws" join) |> Endpoint.get "/" (fun c -> Conn.text c "still answered") in
+  match Host_router.build [ ("t", [ "*" ], ep) ] with
+  | Error _ -> false
+  | Ok router ->
+    let answer = ref "" in
+    Eio.Switch.run (fun sw ->
+        let listening, ready = Eio.Promise.create () in
+        let on_access a = log := a :: !log in
+        Eio.Fiber.fork ~sw (fun () -> ignore (run ~dev:false ~parallelism:1 ~max_conns:2 ~on_access ~on_listen:(fun _ -> Eio.Promise.resolve ready ()) ~env router));
+        Eio.Promise.await listening;
+        let ask ?(say = ignore) head =
+          Eio.Switch.run @@ fun sw ->
+          let c = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
+          Eio.Flow.copy_string (head ^ "\r\nHost: x\r\n\r\n") c;
+          let r = Eio.Buf_read.of_flow c ~max_size:65536 in
+          let first = Eio.Buf_read.line r in
+          say c; first
+        in
+        let upgrade = "GET /ws HTTP/1.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==" in
+        Fun.protect ~finally:(fun () -> Unix.kill (Unix.getpid ()) Sys.sigterm) (fun () ->
+            Eio.Time.with_timeout_exn clock 2.0 (fun () ->
+                for _ = 1 to 5 do ignore (ask upgrade) done;
+                let say c = Eio.Buf_write.with_flow c (fun w -> Ws.write_masked_frame w { Ws.fin = true; rsv1 = false; opcode = Ws.Text; payload = "no such room" }) in
+                ignore (ask upgrade ~say);
+                answer := ask "GET / HTTP/1.1";
+                while !log = [] || !closed < 6 do Eio.Time.sleep clock 0.001 done)));
+    contains !answer " 200 " && !closed = 6
+    && List.exists (fun (a : Access.t) -> a.meth = "WS" && a.path = "/ws" && a.status = 500 && match a.error with Some e -> contains e "no such room" | None -> false) !log
 
 let%test "dev: a connection made while no server runs waits in the inherited socket and is answered by the next server" =
   let port = free_port_ () in
