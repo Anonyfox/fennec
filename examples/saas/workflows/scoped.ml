@@ -43,8 +43,8 @@ let publish ?sort ?limit (pub : 'p Publication.t) ~(pack : 'p -> string) def (wh
 (* /p/<pack>/… — the pack in the URL becomes the request's org context, or it doesn't exist for you *)
 let paw : Paw.t =
  fun c ->
-  match String.split_on_char '/' (Paw.Conn.path c) with
-  | "" :: "p" :: pack :: _ -> (
+  match Paw.Conn.path_names c with
+  | "p" :: pack :: _ -> (
     let uid = Option.value (Accounts.user_id c) ~default:"" in
     match (membership ~uid pack, Accounts.find_org (Accounts.current ()) pack) with
     | Some m, Some org -> Accounts.set_org_context c ~membership:m org

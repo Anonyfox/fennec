@@ -897,34 +897,12 @@ let%test "csrf_field: empty without a provider; with one, the token rides the fi
   Data.clear_seed ();
   empty && html = {|<input type="hidden" name="_csrf_token" value="tok-1"/>|} && seeded
 
-(* ---- Matcher: pure path-pattern matching (reused verbatim from fennec) ----
-   Stdlib only, identical on server + client. Patterns: "/", "/about",
-   "/users/:id" (named param), "/files/*" (greedy tail). *)
+(* ---- Matcher: a path and the patterns it could be of, as Paw's routes have it (Paw_pattern) ---- *)
 module Matcher = struct
   type params = (string * string) list
-  let segments (p : string) : string list =
-    String.split_on_char '/' p |> List.filter (fun s -> s <> "")
-  let match_one ~(pattern : string) (path : string) : params option =
-    let ps = segments pattern and xs = segments path in
-    let rec go ps xs acc =
-      match (ps, xs) with
-      | [], [] -> Some (List.rev acc)
-      | [ "*" ], rest -> Some (List.rev (("*", String.concat "/" rest) :: acc))
-      | pseg :: ptl, xseg :: xtl ->
-        if String.length pseg > 0 && pseg.[0] = ':' then
-          go ptl xtl ((String.sub pseg 1 (String.length pseg - 1), xseg) :: acc)
-        else if pseg = xseg then go ptl xtl acc
-        else None
-      | _ -> None
-    in
-    go ps xs []
-  let find (routes : (string * 'a) list) (path : string) : ('a * params) option =
-    let rec go = function
-      | [] -> None
-      | (pattern, v) :: rest -> (
-        match match_one ~pattern path with Some p -> Some (v, p) | None -> go rest)
-    in
-    go routes
+  let segments = Paw_path.split
+  let match_one ~pattern path : params option = Paw_pattern.read (Paw_pattern.of_string pattern) (segments path)
+  let find routes path = List.find_map (fun (pattern, v) -> Option.map (fun params -> (v, params)) (match_one ~pattern path)) routes
   let param (params : params) name = List.assoc_opt name params
 end
 
@@ -950,13 +928,12 @@ exception Forbidden of string
 exception Invalid of { field : string option; reason : string }
 
 module Router = struct
-  open Matcher
   (* a page is just a component (unit -> render). Its route params come from the
      ambient `param` accessor, so pages and components have the SAME shape. *)
   type page = unit -> (unit -> vnode)
-  type route = { pattern : string; name : string; page : page }
+  type route = { pattern : Paw_pattern.t; name : string; page : page }
   type t = { base : string; mutable routes : route list; not_found : page option;
-             current : string signal; mutable cur_params : params;
+             current : string signal; mutable cur_params : Matcher.params;
              search : (string * string) list signal;  (* the current URL's query, decoded *)
              (* set by [outlet] on every render: true when the current path matched no route (so the
                 not_found fallback — or an empty outlet — rendered). The SSR driver reads it after
@@ -1008,8 +985,13 @@ module Router = struct
   let mark_not_found () = (current ()).last_not_found <- true
 
   let page ?name pattern p t =
-    t.routes <- t.routes @ [ { pattern = Paw_path.plain pattern; name = (match name with Some n -> n | None -> pattern); page = p } ];
+    t.routes <- t.routes @ [ { pattern = Paw_pattern.of_string pattern; name = Option.value name ~default:pattern; page = p } ];
     t
+
+  (* the first route that takes a relative path, and what stands in its holes *)
+  let route t rel =
+    let names = Paw_path.split rel in
+    List.find_map (fun r -> Option.map (fun params -> (r, params)) (Paw_pattern.read r.pattern names)) t.routes
 
   let relativize base abs =
     if base = "" || base = "/" || not (Paw_path.covers base abs) then abs
@@ -1029,7 +1011,7 @@ module Router = struct
     (* with two slashes at its beginning it names another host *)
     let of_this_host = String.starts_with ~prefix:"/" cut && not (String.starts_with ~prefix:"//" cut) in
     let path = Paw_path.plain cut in
-    of_this_host && Paw_path.covers t.base path && List.exists (fun r -> Matcher.match_one ~pattern:r.pattern (relativize t.base path) <> None) t.routes
+    of_this_host && Paw_path.covers t.base path && Option.is_some (route t (relativize t.base path))
 
   (* a query string → decoded pairs, like a form (see Fur_url.parse) *)
   let parse_query = Fur_url.parse
@@ -1052,20 +1034,28 @@ module Router = struct
   let set_params t params = t.cur_params <- params
 
   (* reverse routing: build the RELATIVE path for a named route + params *)
-  let build t name (args : (string * string) list) =
+  let build t name args =
     match List.find_opt (fun r -> r.name = name) t.routes with
     | None -> failwith ("router: unknown route " ^ name)
-    | Some r ->
-      "/" ^ (Matcher.segments r.pattern
-             |> List.map (fun seg ->
-                 if String.length seg > 0 && seg.[0] = ':' then
-                   let k = String.sub seg 1 (String.length seg - 1) in
-                   (match List.assoc_opt k args with Some v -> v | None -> failwith ("router: missing param " ^ k))
-                 else if seg = "*" then Option.value ~default:"" (List.assoc_opt "*" args)
-                 else seg)
-             |> String.concat "/")
+    | Some r -> Paw_pattern.fill r.pattern args
   (* absolute (base-prefixed) href for a named route *)
   let href t name args = absolutize t.base (build t name args)
+  let at base pattern args = absolutize base Paw_pattern.(fill (of_string pattern) args)
+
+  (* What Printf makes of a format, with each hole through [hole]: of its result nobody can tell any more whether a slash is
+     one of the format or belongs to a name that was put in. *)
+  let rec print ~hole b (made : (unit, string) CamlinternalFormat.acc) =
+    let add before s = print ~hole b before; Buffer.add_string b s in
+    match made with
+    | End_of_acc -> ()
+    | Acc_string_literal (before, s) -> add before s
+    | Acc_char_literal (before, c) -> add before (String.make 1 c)
+    | Acc_data_string (before, s) -> add before (hole s)
+    | Acc_data_char (before, c) -> add before (hole (String.make 1 c))
+    | Acc_delay (before, f) -> add before (hole (f ()))
+    | Acc_formatting_lit (before, lit) -> add before (CamlinternalFormat.string_of_formatting_lit lit)
+    | Acc_formatting_gen (before, _) | Acc_flush before -> add before ""
+    | Acc_invalid_arg (_, why) -> invalid_arg why
 
   (* Typed, base-aware path building — the Phoenix [~p"/users/#{id}"] flavour, but
      leaning on OCaml's already-typed format strings (the %d/%s IS the type).
@@ -1073,14 +1063,27 @@ module Router = struct
      built path is dev-checked against the route table (a typo fails fast — "knows
      its allowed paths"). [ext] is the OUTER-REACH escape hatch: a raw url with no
      base and no check, for linking to other apps / external sites. *)
-  let path t fmt =
-    Printf.ksprintf
-      (fun rel ->
-        (match Matcher.find (List.map (fun r -> (r.pattern, ())) t.routes) (Paw_path.plain rel) with
-         | Some _ -> ()
-         | None -> failwith (Printf.sprintf "router: path %S matches no route (use Router.ext for outer reach)" rel));
-        absolutize t.base rel)
-      fmt
+  let path t (CamlinternalFormatBasics.Format (fmt, _) : ('a, unit, string) format) : 'a =
+    let link made =
+      let written hole =
+        let b = Buffer.create 64 in
+        print ~hole b made;
+        let s = Buffer.contents b in
+        let path = match Seq.find (fun (_, c) -> c = '?' || c = '#') (String.to_seqi s) with Some (i, _) -> i | None -> String.length s in
+        (Paw_path.plain (String.sub s 0 path), String.sub s path (String.length s - path))
+      in
+      let path, query = written Paw_path.encode in
+      let spread path = List.find_map (fun r -> Paw_pattern.spread r.pattern path) t.routes in
+      let path =
+        match spread path with
+        | Some path -> path
+        (* the value is one that no path can have, as ""; that is no mistake of the link, and no reason for the page to fail *)
+        | None when Option.is_some (spread (fst (written (fun v -> if Paw_path.is_name v then Paw_path.encode v else "_")))) -> path
+        | None -> failwith (Printf.sprintf "router: path %S matches no route (use Router.ext for outer reach)" path)
+      in
+      absolutize t.base path ^ query
+    in
+    CamlinternalFormat.make_printf link End_of_acc fmt
   let ext fmt = Printf.sprintf fmt
 
   (* navigation: push history via the linked platform, sync the path, run mounts.
@@ -1101,10 +1104,10 @@ module Router = struct
   let outlet t : vnode =
     comp ~cid:"__router_outlet" (fun () -> fun () ->
       let rel = get t.current in
-      match (if is_missing rel then None else Matcher.find (List.map (fun r -> (r.pattern, r)) t.routes) rel) with
+      match (if is_missing rel then None else route t rel) with
       | Some (r, params) -> t.last_not_found <- false; t.cur_params <- params; comp ~cid:rel r.page
       (* the unmatched path binds as the tail, like a matched catch-all's: no leading slash *)
-      | None -> t.last_not_found <- true; t.cur_params <- [ ("*", String.concat "/" (Matcher.segments rel)) ];
+      | None -> t.last_not_found <- true; t.cur_params <- Option.get (Matcher.match_one ~pattern:"/*" rel);
         (match t.not_found with
          | Some pg -> comp ~cid:("__nf:" ^ rel) pg
          | None -> text ""))
@@ -1985,6 +1988,32 @@ let%test_unit "typed path" =
   Router.activate t;
   Hunt_unit.check_eq "typed path"
     ~expected:"/shop/products/7" ~got:(Router.path t "/products/%d" 7)
+
+let%test_unit "a link is read as what it was made of" =
+  let page hole = fun () -> fun () -> text (Option.value (param hole) ~default:"-") in
+  let t =
+    Router.make ~base:"/shop" () |> Router.page "/" (page "") |> Router.page ~name:"tag" "/tags/:tag" (page "tag")
+    |> Router.page ~name:"docs" "/docs/*" (page "*")
+  in
+  Router.activate t;
+  let page_at link = Router.set_path t link; to_html (Router.outlet t) in
+  let there what link expected shown =
+    Hunt_unit.check_eq what ~show:Fun.id ~expected ~got:link;
+    Hunt_unit.check_eq (what ^ ", its page") ~show:Fun.id ~expected:(to_html (text shown)) ~got:(page_at link);
+    Hunt_unit.check (what ^ ", where one is") (pathname () = link)
+  in
+  there "a name" (href "tag" [ ("tag", "AC/DC") ]) "/shop/tags/AC%2FDC" "AC/DC";
+  there "the same by a format" (p "/tags/%s" "AC/DC") "/shop/tags/AC%2FDC" "AC/DC";
+  there "the same of a file" (Router.at "/shop" "/tags/:tag" [ ("tag", "AC/DC") ]) "/shop/tags/AC%2FDC" "AC/DC";
+  there "letters" (p "/tags/%s" "gr\195\188n & it's 50%?") "/shop/tags/gr%C3%BCn%20&%20it's%2050%25%3F" "gr\195\188n & it's 50%?";
+  there "a part of a name" (p "/tags/no-%d" 7) "/shop/tags/no-7" "no-7";
+  there "a rest" (p "/docs/%s" "a/b c") "/shop/docs/a/b%20c" "a/b c";
+  there "the same rest" (href "docs" [ ("*", "a/b c") ]) "/shop/docs/a/b%20c" "a/b c";
+  Hunt_unit.check_eq "a query" ~show:Fun.id ~expected:"/shop/tags/x?q=a%26b#top" ~got:(p "/tags/%s?q=%s#top" "x" "a&b");
+  Hunt_unit.check_eq "a value that no path has is no mistake of the link" ~show:Fun.id ~expected:"/shop/tags" ~got:(p "/tags/%s" "");
+  Hunt_unit.check "a typo is one" (match p "/tgas/%s" "x" with _ -> false | exception Failure why -> Hunt_unit.contains why "/tgas/x");
+  ignore (page_at "/shop/nowhere/a%20b");
+  Hunt_unit.check_eq "what no page takes" ~expected:(Some "nowhere/a b") ~got:(param "*")
 
 let%test "an app handles only its own routes: a server page on the same host is a full load" =
   let dummy _ = fun () -> text "" in

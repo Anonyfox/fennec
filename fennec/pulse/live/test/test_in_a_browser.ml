@@ -19,6 +19,15 @@ let () =
   refused "the handler of a method" ~saying:"fennec: the handler of the method \"add_note\" is in the browser's bundle" (fun () ->
       ignore (Rpc.method_ "add_note" ~args:Sift.(a1 string) ~result:Sift.string ~server:(fun _ text -> text) ()));
 
+  (* a link to a page, and what that page reads of it *)
+  let read = ref None and tag = "AC/DC gr\195\188n" in
+  let router = Fur.Router.(make () |> page "/tags/:tag" (fun () -> read := Fur.param "tag"; fun () -> Fur.text "")) in
+  Fur.Router.activate router;
+  Fur.Router.set_path router (Fur.p "/tags/%s" tag);
+  ignore (Fur.to_html (Fur.outlet ()));
+  if (Fur.pathname (), !read) <> ("/tags/AC%2FDC%20gr%C3%BCn", Some tag) then (print_endline "FAIL a name in a path is another one here"; exit 1);
+  print_endline "  ok   a name in a path is what it is on the server";
+
   (* a page whose server refuses one of its two subscriptions; the socket and the console are ours *)
   let js source = ignore (Js_of_ocaml.Js.Unsafe.eval_string source) in
   js {|globalThis.window = globalThis;

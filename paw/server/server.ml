@@ -572,6 +572,7 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
           | Cut error -> ended ?error:(Option.map Option.some error) (); `Done
           | Nothing None -> send (CH.text ~status:404 "Not Found")
           | Nothing (Some (e, backtrace)) -> send ~error:(Some (Access.failure e backtrace)) (on_error (Handler_exception (e, req)))
+          | Refused why -> send ~error:(Some why) (CH.text ~status:404 "Not Found")
           (* the client is gone, which is how most event streams end *)
           | exception e -> ended (); raise e))
     end
@@ -737,6 +738,7 @@ let%test_unit "of a stream the log has what went out, and why it was cut" =
   let ep =
     Endpoint.make ~name:"t" ~hosts:[ "*" ] ()
     |> Endpoint.get "/none" (fun c -> Conn.send_file c ~path:"/no/such/file" ())
+    |> Endpoint.get "/uploads/:name" (fun c -> Conn.send_file c ~path:("/tmp/uploads/" ^ Conn.segment c "name") ())
     |> Endpoint.get "/rows" (fun c -> Conn.send_chunked c ~content_type:"text/csv" (fun emit -> emit "one,1\n"; emit "two,2\n"))
     |> Endpoint.get "/fails" (fun c -> Conn.send_chunked c ~content_type:"text/csv" (fun emit -> emit "one,1\n"; failwith "the second row"))
   in
@@ -748,6 +750,7 @@ let%test_unit "of a stream the log has what went out, and why it was cut" =
     | _ -> Hunt_unit.check what false
   in
   has "a file that is not there" "/none" ~status:404 ~bytes:(-1) ~error:None;
+  has "one out of its folder" "/uploads/..%2F..%2Fetc%2Fhosts" ~status:404 ~bytes:(-1) ~error:(Some {|does not send "/tmp/uploads/../../etc/hosts"|});
   has "all of it" "/rows" ~status:200 ~bytes:12 ~error:None;
   has "a part of it" "/fails" ~status:200 ~bytes:6 ~error:(Some "the second row")
 

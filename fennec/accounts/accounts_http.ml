@@ -474,17 +474,19 @@ let apply_scim_user t (connection : Scim.connection) (incoming : Scim.user) =
           (persist user))
 
 let scim_resource_path ~prefix path =
-  let prefix = match Paw_path.plain prefix with "/" -> "" | prefix -> prefix in
-  if path = prefix ^ "/ServiceProviderConfig" then Some `ServiceProviderConfig
-  else if path = prefix ^ "/ResourceTypes" then Some `ResourceTypes
-  else if path = prefix ^ "/Schemas" then Some `Schemas
-  else if path = prefix ^ "/Users" then Some (`Users None)
-  else if String.starts_with ~prefix:(prefix ^ "/Users/") path then
-    Some (`Users (Some (String.sub path (String.length prefix + 7) (String.length path - String.length prefix - 7))))
-  else if path = prefix ^ "/Groups" then Some (`Groups None)
-  else if String.starts_with ~prefix:(prefix ^ "/Groups/") path then
-    Some (`Groups (Some (String.sub path (String.length prefix + 8) (String.length path - String.length prefix - 8))))
-  else None
+  let prefix = Paw_path.plain prefix in
+  if not (Paw_path.covers prefix path) then None
+  else
+    let above = if prefix = "/" then 0 else String.length prefix in
+    match Paw_path.names (String.sub path above (String.length path - above)) with
+    | [ "ServiceProviderConfig" ] -> Some `ServiceProviderConfig
+    | [ "ResourceTypes" ] -> Some `ResourceTypes
+    | [ "Schemas" ] -> Some `Schemas
+    | [ "Users" ] -> Some (`Users None)
+    | [ "Users"; id ] -> Some (`Users (Some id))
+    | [ "Groups" ] -> Some (`Groups None)
+    | [ "Groups"; id ] -> Some (`Groups (Some id))
+    | _ -> None
 
 let scim_paw t ~prefix () : Paw.t =
  fun c ->

@@ -19,7 +19,7 @@ let app =
 let () = Paw.serve [ app ]
 ```
 
-Everything is one `Paw.` away. The endpoint verbs (`endpoint`/`use`/`use_matched`/`get`/`post`/`form`/`app`) take the endpoint last, so they chain with `|>`. Inside a handler, **reads** pull a value out (`Paw.segment c "id"` — the matched route's `:id`, a plain string; `Paw.param c "q"` — path, then query, then body, an option; `Paw.bearer c` — the `Authorization: Bearer` token) and **writes** thread the conn through, conn-last, so you *pipe* the response, Elixir/Plug style:
+Everything is one `Paw.` away. The endpoint verbs (`endpoint`/`use`/`use_matched`/`get`/`post`/`form`/`app`) take the endpoint last, so they chain with `|>`. Inside a handler, **reads** pull a value out (`Paw.segment c "id"` — the matched route's `:id`, a plain string, `AC/DC` of `/tags/AC%2FDC`; `Paw.param c "q"` — path, then query, then body, an option; `Paw.bearer c` — the `Authorization: Bearer` token) and **writes** thread the conn through, conn-last, so you *pipe* the response, Elixir/Plug style:
 
 ```ocaml
 let create c =

@@ -32,7 +32,7 @@ let render ?endpoint entries =
   List.iteri
     (fun i e ->
       if i < max_urls then begin
-        let loc = if is_absolute e.loc then e.loc else Url.absolute ?endpoint e.loc in
+        let loc = if is_absolute e.loc then Paw_path.address e.loc else Url.absolute ?endpoint e.loc in
         Buffer.add_string b "<url><loc>";
         Buffer.add_string b (escape loc);
         Buffer.add_string b "</loc>";

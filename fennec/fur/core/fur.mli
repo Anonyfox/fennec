@@ -731,14 +731,13 @@ end
 
 (** {1 Routing} *)
 
-(** Pure route-pattern matching utilities (used internally by {!Router} and exposed for
-    custom routing logic or testing). Patterns may contain [:name] segments and a trailing
-    [*name] splat. *)
+(** Pure route-pattern matching utilities, for custom routing logic or testing: the patterns of {!Router} and of Paw's
+    routes. They may contain [:name] segments and a trailing [*name] splat; [*] alone is called ["*"]. *)
 module Matcher : sig
-  (** Captured path parameters: [(name, value)] pairs. *)
+  (** Captured path parameters: [(name, value)] pairs, each value as it is meant and not as an address writes it. *)
   type params = (string * string) list
 
-  (** Split a URL path into non-empty segments. Pure. *)
+  (** Split a URL path into non-empty segments, as they are written in it. Pure. *)
   val segments : string -> string list
 
   (** [match_one ~pattern path] — try one pattern against a path; [Some params] on match. *)
@@ -809,12 +808,12 @@ module Router : sig
   (** The currently matched path as a reactive value (signals re-render on navigation). *)
   val current_path : t -> string
 
-  (** [set_path t target] — update the router's current path (and query) without a browser history push.
-      [target] may carry a [?query] (and a [#fragment], ignored): routes match the path alone. *)
   (** Framework seam: install the params of a render the route table did not dispatch (the server's form
       handlers install their request's). An app never calls it. *)
   val set_params : t -> (string * string) list -> unit
 
+  (** [set_path t target] — update the router's current path (and query) without a browser history push.
+      [target] may carry a [?query] (and a [#fragment], ignored): routes match the path alone. *)
   val set_path : t -> string -> unit
 
   (** The current URL's query as decoded pairs (reactive). *)
@@ -846,15 +845,18 @@ module Router : sig
   val mark_not_found : unit -> unit
 
   (** [build t name params] — reverse routing: the relative path of the route named [name], its
-      [:segment]s filled from [params]. *)
+      [:segment]s filled from [params], each as a name of its own whatever is in it. *)
   val build : t -> string -> (string * string) list -> string
 
   (** [href t name params] — {!build}, prefixed with the app's mount base: a link to a named route.
       For a query string use {!Fur.Url.with_query}. *)
   val href : t -> string -> (string * string) list -> string
 
-  (** [path t fmt ...] — build an in-app path using a format string. Generated typed path helpers
-      call into this so dynamic route links stay compiler-checked. *)
+  (** [at base pattern params] — the path of a pattern below [base], its holes filled from [params]: what the generated
+      typed path helpers are made of. *)
+  val at : string -> string -> (string * string) list -> string
+
+  (** [path t fmt ...] — build an in-app path using a format string, see {!p}. *)
   val path : t -> ('a, unit, string) format -> 'a
 
   (** [ext fmt ...] — build a raw URL (external or absolute) without the router's base. *)
@@ -883,7 +885,7 @@ module Router : sig
       concurrent requests to one app never share the current path. The SSR driver activates the clone. *)
   val clone_for_render : t -> t
 
-  (** Look up a named segment from the currently matched route. *)
+  (** Look up a named segment from the currently matched route, see {!val:param}. *)
   val param : string -> string option
 
   (** [param_or name default] — param with a fallback string. *)
@@ -892,7 +894,10 @@ end
 
 (** {1 Ambient router helpers} *)
 
-(** [p fmt ...] — build an in-app typed path using the active router's base. *)
+(** [p fmt ...] — build an in-app typed path using the active router's base: [<a href=(p "/tags/%s?page=%d" tag 2)>]. What is
+    put in is escaped, so a tag called ["AC/DC"] has its page at [/tags/AC%2FDC], and {!param} gives ["AC/DC"] there; in
+    the rest of a catch-all page a slash parts two names. A path that no page of the app takes is a [Failure], so a typo is
+    seen at once. *)
 val p : ('a, unit, string) format -> 'a
 
 (** [ext fmt ...] — build a raw URL (including external ones) without the active router's base. *)
@@ -902,7 +907,9 @@ val ext : ('a, unit, string) format -> 'a
     (reverse routing, active router). For a query string use {!Url.with_query}. *)
 val href : string -> (string * string) list -> string
 
-(** Look up a named segment from the currently matched route, using the active router. *)
+(** Look up a named segment from the currently matched route, using the active router. It is the name as it is meant, on the
+    server and in the browser: ["gr\195\188n"] of [/tags/gr%C3%BCn]. In the rest of a catch-all page, ["*"], a slash parts two
+    names, and one that belongs to a name stays [%2F]. *)
 val param : string -> string option
 
 (** [param_or name default] — param with a fallback, using the active router. *)

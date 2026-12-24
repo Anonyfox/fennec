@@ -46,18 +46,18 @@ let run (p : t) (req : H.request) : H.response =
 
 (* a method+path route; [h] is run when it matches. A pattern with [:name]/[*name] captures path
    params onto the conn (read with {!Conn.path_param}); a plain pattern is an exact string match.
-   The matching rules live in {!Route_match} (shared with the compiled {!Route_table}); the pattern's
-   shape — whether it has params, and (if so) its segments — is computed ONCE here at construction,
+   The matching rules live in {!Paw_pattern} (shared with the compiled {!Route_table}); the pattern's
+   shape — whether it has holes, and which — is computed ONCE here at construction,
    never per request, so dispatch is a method check plus either one string compare (static) or a
    segment match (dynamic), with no re-scan of the pattern on the hot path. *)
 let on (m : H.meth) (pattern : string) (h : t) : t =
-  let pattern = Paw_path.plain pattern in
-  if Route_match.has_params pattern then
-    let pat_segs = Route_match.segments pattern in
+  let pattern = Paw_pattern.of_string pattern in
+  match Paw_pattern.path pattern with
+  | Some path -> fun c -> if Route_match.meth_matches m (Conn.meth c) && Conn.path c = path then h c else c
+  | None ->
     fun c ->
       if not (Route_match.meth_matches m (Conn.meth c)) then c
-      else match Route_match.match_segments pat_segs (Route_match.segments (Conn.path c)) [] with Some ps -> h (Conn.set_path_params c ps) | None -> c
-  else fun c -> if Route_match.meth_matches m (Conn.meth c) && Conn.path c = pattern then h c else c
+      else match Paw_pattern.read pattern (Paw_path.split (Conn.path c)) with Some ps -> h (Conn.set_path_params c ps) | None -> c
 
 let get path h = on H.GET path h
 let post path h = on H.POST path h

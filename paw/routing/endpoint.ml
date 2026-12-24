@@ -118,13 +118,11 @@ let conflicts (t : t) : string list = Route_table.conflicts (List.filter_map (fu
    endpoint on the host AFTER they all decline, to answer [405] (with [Allow]) and automatic [OPTIONS]
    instead of a blanket [404]. Middleware items contribute nothing (they carry no method). *)
 let allowed_methods (t : t) ~(path : string) : H.meth list =
-  let segs = Route_match.segments path in
+  let names = Paw_path.split path in
   List.filter_map
     (function
       | Route { route = r; _ } ->
-        let pattern = Paw_path.plain r.Route_table.path in
-        let hit = if Route_match.has_params pattern then Option.is_some (Route_match.match_segments (Route_match.segments pattern) segs []) else pattern = path in
-        if hit then Some r.Route_table.meth else None
+        if Option.is_some (Paw_pattern.read (Paw_pattern.of_string r.Route_table.path) names) then Some r.meth else None
       | Mw _ -> None)
     t.items
   |> List.sort_uniq compare

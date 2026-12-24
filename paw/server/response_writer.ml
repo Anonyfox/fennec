@@ -30,9 +30,12 @@ let whole (w : Eio.Buf_write.t) (resp : Http.response) ~keep_alive =
 
 (* ──── what is not in memory ──── *)
 
-type ended = Whole | Cut of string option | Nothing of (exn * Printexc.raw_backtrace) option
+type ended = Whole | Cut of string option | Nothing of (exn * Printexc.raw_backtrace) option | Refused of string
 
 let at_once = 64 * 1024
+
+(* A name that a visitor has written can be in it: it must not lead out of its folder, and to the system a path ends at a NUL. *)
+let leads_out path = String.contains path '\000' || List.mem ".." (String.split_on_char '/' path)
 
 (* What is there but cannot be opened is a failure, of the rights or for want of files. All else is no file. *)
 let opened ~sw ~fs path =
@@ -67,6 +70,8 @@ let stream w flow ~fs ~(req : Http.request) ~(resp : Http.response) ~keep_alive 
   in
   match stream with
   | _ when not (Http.has_body resp.status) -> whole w resp ~keep_alive; Eio.Buf_write.flush w; Whole
+  | File (path, _) when leads_out path ->
+    Refused (Printf.sprintf "send_file does not send %S: a path with \"..\" or a NUL in it could lead out of its folder" path)
   | File (path, content_type) -> (
     Eio.Switch.run @@ fun sw ->
     match opened ~sw ~fs path with
@@ -144,7 +149,12 @@ let%test_unit "of what cannot be sent there is not even a head" =
   let nothing what path expected = Hunt_unit.check what (match sent_ (File (path, "text/plain")) with "", Nothing why, 0 -> Option.is_some why = expected | _ -> false) in
   nothing "no such file" "/no/such/file" false;
   nothing "a directory" (Filename.get_temp_dir_name ()) false;
-  a_file_ "secret" (fun path -> Unix.chmod path 0; if Unix.getuid () <> 0 then nothing "one that may not be read is a failure" path true)
+  a_file_ "secret" (fun path ->
+      let refused path = Hunt_unit.check path (match sent_ (File (path, "text/plain")) with "", Refused _, 0 -> true | _ -> false) in
+      refused (Filename.concat (Filename.dirname path) (Filename.concat "x/.." (Filename.basename path)));
+      refused (path ^ "\000.png");
+      Unix.chmod path 0;
+      if Unix.getuid () <> 0 then nothing "one that may not be read is a failure" path true)
 
 let%test_unit "chunks end with an empty one, and what fails in between ends without it" =
   let hello emit = emit "hello"; emit ""; emit " world" in

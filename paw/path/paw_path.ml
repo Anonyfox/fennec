@@ -65,21 +65,36 @@ let is_plain path =
   in
   n > 0 && path.[0] = '/' && (n = 1 || from 1 1)
 
+let written = function
+  | [] -> "/"
+  | names ->
+    let b = Buffer.create 64 in
+    List.iter (fun name -> Buffer.add_char b '/'; String.iter (fun c -> if stands c then Buffer.add_char b c else escape b c) name) names;
+    Buffer.contents b
+
 let plain path =
   if is_plain path then path
-  else begin
-    let step above written =
-      match decode written with
+  else
+    let step above name =
+      match decode name with
       | "" | "." -> above
       | ".." -> ( match above with [] -> [] | _ :: rest -> rest)
       | name -> name :: above
     in
-    match List.rev (List.fold_left step [] (String.split_on_char '/' path)) with
-    | [] -> "/"
-    | names ->
-      let b = Buffer.create (String.length path) in
-      List.iter (fun name -> Buffer.add_char b '/'; String.iter (fun c -> if stands c then Buffer.add_char b c else escape b c) name) names;
-      Buffer.contents b
+    written (List.rev (List.fold_left step [] (String.split_on_char '/' path)))
+
+let split path = List.filter (fun name -> name <> "") (String.split_on_char '/' path)
+let names path = List.map decode (split path)
+let is_name = function "" | "." | ".." -> false | _ -> true
+let of_names names = written (List.filter is_name names)
+
+let address s =
+  let stands = function '"' | '<' | '>' | '\\' | '^' | '`' | '{' | '|' | '}' -> false | '!' .. '~' -> true | _ -> false in
+  if String.for_all stands s then s
+  else begin
+    let b = Buffer.create (String.length s + 16) in
+    String.iter (fun c -> if stands c then Buffer.add_char b c else escape b c) s;
+    Buffer.contents b
   end
 
 let covers above path =

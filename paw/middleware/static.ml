@@ -30,8 +30,8 @@ let embedded_mtime = 0.0
 (* The steps of a path are gone by now, but a name in it may still be one behind its escapes ("..%2F..%2Fetc"), or have a NUL, where
    open() would end it. No file here is named so. Whether a file is below the root, and not only seems to be, is for [dir_lookup]. *)
 let key (path : string) : string option =
-  let names_a_file name = name <> "." && name <> ".." && not (String.exists (fun c -> c = '/' || Char.code c < 0x20 || Char.code c = 0x7f) name) in
-  match List.map Paw_path.decode (Route_match.segments path) with
+  let names_a_file name = Paw_path.is_name name && not (String.exists (fun c -> c = '/' || Char.code c < 0x20 || Char.code c = 0x7f) name) in
+  match Paw_path.names path with
   | [] -> Some "index.html"
   | names -> if List.for_all names_a_file names then Some (String.concat "/" names) else None
 

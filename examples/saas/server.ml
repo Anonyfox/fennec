@@ -48,8 +48,8 @@ let web =
 let alpha_only =
   let guard = Accounts.require_org ~permission:"pack.manage" () in
   fun c ->
-    match String.split_on_char '/' (Conn.path c) with
-    | [ ""; "p"; _; ("settings" | "upgrade" | "danger") ] -> guard c
+    match Conn.path_names c with
+    | [ "p"; _; ("settings" | "upgrade" | "danger") ] -> guard c
     | _ -> c
 
 let back c pack = Handler.redirect c ("/p/" ^ pack ^ "/members")

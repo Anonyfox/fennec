@@ -220,6 +220,8 @@ let files (c : t) : Multipart.part list = ensure_body c; Option.value c.files ~d
 let file (c : t) (name : string) : Multipart.part option =
   List.find_opt (fun (p : Multipart.part) -> p.name = name) (files c)
 
+let path_names (c : t) : string list = List.map Paw_path.utf_8 (Paw_path.names (path c))
+
 let path_params (c : t) : (string * string) list = c.path_params
 let path_param (c : t) (k : string) : string option = List.assoc_opt k c.path_params
 
@@ -354,7 +356,7 @@ let redirect ?status (c : t) (location : string) : t =
     | None when c.status / 100 = 3 -> c.status
     | None -> ( match c.req.H.meth with H.GET | H.HEAD -> 302 | _ -> 303)
   in
-  c.resp_headers <- ("location", location) :: c.resp_headers;
+  c.resp_headers <- ("location", Paw_path.address location) :: c.resp_headers;
   c.status <- status;
   if c.state = Unset then (c.resp_body <- ""; c.state <- Set);
   c

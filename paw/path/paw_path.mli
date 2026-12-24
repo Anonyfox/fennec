@@ -20,9 +20,29 @@ val plain : string -> string
     ["/admin/users"], not ["/administrator"]; ["/"] covers all. *)
 val covers : string -> string -> bool
 
+(** The names of a plain path, as they are written in it. *)
+val split : string -> string list
+
+(** The names of a plain path, as they are meant; the bytes need not be a text, see {!utf_8}.
+    {[ Paw_path.names "/tags/AC%2FDC" = [ "tags"; "AC/DC" ] ]} *)
+val names : string -> string list
+
+(** The plain path of these names. One that is no name ({!is_name}) is left out.
+    {[ Paw_path.of_names [ "tags"; "AC/DC" ] = "/tags/AC%2FDC" ]} *)
+val of_names : string list -> string
+
+(** Whether a path can have such a name: not an empty one, and not ["."] or [".."], which mean a step also when they are
+    escaped. *)
+val is_name : string -> bool
+
 (** Escape all of a text but letters without accents, digits, [-], [.], [_] and [~]: a name in a path, or a value in a
     query. {[ "/tags/" ^ Paw_path.encode "AC/DC" = "/tags/AC%2FDC" ]} *)
 val encode : string -> string
+
+(** A whole address, with those bytes escaped that no address can have, as a browser does before it asks:
+    ["/tags/gr\195\188n?q=a b"] becomes ["/tags/gr%C3%BCn?q=a%20b"]. What is escaped already stays so, and so does what means
+    something in an address ([/], [?], [#], [&]): a name that may have one of these goes through {!encode} first. *)
+val address : string -> string
 
 (** Read escapes; what is none stays as it is. In forms and queries a plus means a space, [~plus:' ']. The bytes that
     come out need not be a text, see {!utf_8}. *)

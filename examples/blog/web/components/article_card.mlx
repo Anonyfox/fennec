@@ -18,7 +18,7 @@ let make ~(article : Article.t) () =
     <Byline article=article />
     <p class="card-excerpt">{Markdown.excerpt ~words:32 article.body}</p>
     <div class="card-tags">
-      {each article.tags (fun t -> <a class="tag" key=t href={"/tag/" ^ t}>{"#" ^ t}</a>)}
+      {each article.tags (fun t -> <a class="tag" key=t href={"/tag/" ^ Fur.Url.encode t}>{"#" ^ t}</a>)}
     </div>
   </article>
 

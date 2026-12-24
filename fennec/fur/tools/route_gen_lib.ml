@@ -85,7 +85,7 @@ let rec walk dir prefix acc =
 type planned = {
   routes : (string * string) list;  (* (pattern, page ref), in match order *)
   not_found : string option;        (* the root catch-all's page ref *)
-  paths : (string * string * string * string) list;  (* (fn name, ~args signature, format, args) *)
+  paths : (string * string * string * string) list;  (* (fn name, ~args signature, pattern, the values of its holes) *)
 }
 
 let plan ~(page_ref : string list -> string -> string) (pages : (string list * string * string) list) : planned =
@@ -104,10 +104,10 @@ let plan ~(page_ref : string list -> string -> string) (pages : (string list * s
     if not (catch <> None && List.length segs = 1) then begin
       let named = List.filter_map (function Lit s -> Some (mangle s) | Param p -> Some (mangle p) | Catch c -> Some (mangle c)) segs in
       let pname = safe_ident (match named with [] -> "root" | l -> String.concat "_" l) in
-      let args = List.filter_map (function Param p -> Some p | Catch c -> Some c | Lit _ -> None) segs in
-      let fmt = "/" ^ String.concat "/" (List.map (function Lit s -> s | Param _ | Catch _ -> "%s") segs) in
-      let args_sig = if args = [] then "()" else String.concat " " (List.map (fun a -> "~" ^ a) args) in
-      paths := (pname, args_sig, fmt, String.concat " " args) :: !paths
+      let args = List.filter_map (function Param p -> Some (p, p) | Catch c -> Some ("*", c) | Lit _ -> None) segs in
+      let args_sig = if args = [] then "()" else String.concat " " (List.map (fun (_, a) -> "~" ^ a) args) in
+      let values = String.concat "; " (List.map (fun (hole, a) -> Printf.sprintf "(%S, %s)" hole a) args) in
+      paths := (pname, args_sig, pattern, "[" ^ values ^ "]") :: !paths
     end)
     pages;
   let not_found =
@@ -125,8 +125,8 @@ let%test "plan: a nested catch-all is a real route after its siblings, deepest f
   let p = plan ~page_ref:(fun pre b -> String.concat "." (pre @ [ b ])) pages in
   p.routes = [ ("/", "index"); ("/docs/intro", "docs.intro"); ("/docs/api/*", "docs.api.rest__"); ("/docs/*", "docs.rest__"); ("/:lang/*", "lang_.rest__") ]
   && p.not_found = Some "rest__"
-  && List.mem ("docs_rest", "~rest", "/docs/%s", "rest") p.paths
-  && List.mem ("lang_rest", "~lang ~rest", "/%s/%s", "lang rest") p.paths
+  && List.mem ("docs_rest", "~rest", "/docs/*", {|[("*", rest)]|}) p.paths
+  && List.mem ("lang_rest", "~lang ~rest", "/:lang/*", {|[("lang", lang); ("*", rest)]|}) p.paths
   && not (List.exists (fun (n, _, _, _) -> n = "rest") p.paths)
 
 let%test "plan: a catch-all mid-route, or two at the root, is an error — never a silent pick" =
@@ -162,7 +162,7 @@ let gen_app dir name =
   let page_mods = List.map (fun (prefix, basename, full) -> Printf.sprintf "  module %s = struct\n%s\n  end" (modname prefix basename) (read full)) pages in
   let pl = plan ~page_ref:modname pages in
   let route_lines = List.map (fun (pattern, m) -> Printf.sprintf "    |> Router.page %S %s.make" pattern m) pl.routes in
-  let path_lines = List.map (fun (n, sig_, fmt, args) -> Printf.sprintf "    let %s %s = Router.absolutize base (Printf.sprintf %S %s)" n sig_ fmt args) pl.paths in
+  let path_lines = List.map (fun (n, sig_, pattern, values) -> Printf.sprintf "    let %s %s = Router.at base %S %s" n sig_ pattern values) pl.paths in
   let not_found = match pl.not_found with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
   let b = Buffer.create 4096 in
   (* The app is emitted as its OWN top-level module (file <app>_routes.mlx), NOT a
@@ -203,7 +203,7 @@ let emit_glue app_dir out_dir =
   let modref prefix basename = String.concat "." (List.map String.capitalize_ascii (prefix @ [ basename ])) in
   let pl = plan ~page_ref:modref pages in
   let route_lines = List.map (fun (pattern, m) -> Printf.sprintf "  |> Router.page %S %s.make" pattern m) pl.routes in
-  let path_lines = List.map (fun (n, sig_, fmt, args) -> Printf.sprintf "let %s %s = Router.absolutize Main.base (Printf.sprintf %S %s)" n sig_ fmt args) pl.paths in
+  let path_lines = List.map (fun (n, sig_, pattern, values) -> Printf.sprintf "let %s %s = Router.at Main.base %S %s" n sig_ pattern values) pl.paths in
   let not_found = match pl.not_found with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
   write (Filename.concat out_dir "routes.ml")
     (Printf.sprintf

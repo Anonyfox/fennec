@@ -5,7 +5,7 @@
       match Response_writer.stream w flow ~fs ~req ~resp ~keep_alive ~sent:(ref 0) (File ("/tmp/hares.csv", "text/csv")) with
       | Whole -> next ()
       | Cut _ -> close ()
-      | Nothing _ -> not_found ()
+      | Nothing _ | Refused _ -> not_found ()
     ]} *)
 
 (** An answer that is in memory, as {!Responder.finalize} leaves it. It stands in the buffer then, and goes out with a flush. *)
@@ -19,6 +19,7 @@ type ended =
           the reason, if something has failed. *)
   | Nothing of (exn * Printexc.raw_backtrace) option
       (** Nothing was sent, not even the head: there is no such file, or it is there and cannot be opened, for this reason. *)
+  | Refused of string  (** Nothing was sent: this name of a file could lead out of its folder. *)
 
 (** Sends the status and the headers of [resp], and then what the stream has, as far as the client takes it. To a HEAD request
     only the first two. [flow] is what [w] writes to.

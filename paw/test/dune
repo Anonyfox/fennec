@@ -37,3 +37,10 @@
  (name test_path)
  (modules test_path)
  (libraries fennec-paw eio eio_main hunt.unit unix))
+
+; What is written in a path, for whoever reads it, and the links that are made of it.
+
+(test
+ (name test_names)
+ (modules test_names)
+ (libraries fennec-paw hunt.unit))
