@@ -12,6 +12,10 @@ val string_of_meth : meth -> string
 val reason_phrase : int -> string
 (** The standard reason phrase; an unknown code yields [""] (a legal empty phrase), never a wrong one. *)
 
+val has_body : int -> bool
+(** Whether something follows the head of an answer with this status. Of a 204 and a 304 there is only the head, and a client takes
+    whatever comes after it for the next answer. *)
+
 type request = {
   meth : meth;
   path : string;  (** path only, no query string (raw, not percent-decoded) *)

@@ -1,7 +1,7 @@
 (* CORS — Cross-Origin Resource Sharing. Reflects/allows an origin, answers preflight (OPTIONS +
    Access-Control-Request-Method) with 204 + the negotiated headers, and stamps actual responses with
-   Access-Control-Allow-Origin (+ credentials / exposed headers). A request without an Origin header
-   is not a CORS request and passes through untouched. *)
+   Access-Control-Allow-Origin (+ credentials / exposed headers). Each answer says that it depends on the origin, also
+   the one to a request without an Origin header: a cache would give it to another site, whose browser blocks it. *)
 
 module Conn = Conn
 module H = Http
@@ -19,14 +19,13 @@ let allow_origin_value ~credentials origins req_origin =
 let make ?(origins = Any) ?(methods = [ "GET"; "HEAD"; "POST"; "PUT"; "PATCH"; "DELETE"; "OPTIONS" ])
     ?(headers = [ "Content-Type"; "Authorization" ]) ?(expose = []) ?(credentials = false) ?(max_age = 600) () : Pipeline.t =
  fun c ->
+  let varies = ("Vary", "Origin") in
   match Conn.req_header c "origin" with
-  | None -> c (* not a cross-origin request *)
-  | Some origin when not (allowed origins origin) -> c (* origin not allowed — emit no CORS headers; the browser blocks *)
-  | Some origin ->
+  | Some origin when allowed origins origin ->
     let allow = allow_origin_value ~credentials origins origin in
     let base =
       ("Access-Control-Allow-Origin", allow)
-      :: ("Vary", "Origin")
+      :: varies
       :: (if credentials then [ ("Access-Control-Allow-Credentials", "true") ] else [])
     in
     let is_preflight = (Conn.req c).H.meth = H.OPTIONS && Conn.req_header c "access-control-request-method" <> None in
@@ -41,6 +40,8 @@ let make ?(origins = Any) ?(methods = [ "GET"; "HEAD"; "POST"; "PUT"; "PATCH"; "
     else
       let extra = if expose = [] then [] else [ ("Access-Control-Expose-Headers", String.concat ", " expose) ] in
       Conn.before_send c (fun r -> { r with H.headers = base @ extra @ r.H.headers })
+  | _ -> (* not a cross-origin request, or one that is not allowed: without CORS headers the browser blocks it *)
+    Conn.before_send c (fun r -> { r with H.headers = varies :: r.H.headers })
 
 (* ──── cors tests ──── *)
 
@@ -65,6 +66,10 @@ let%test "preflight → 204 with methods" =
 let%test "allowlist: disallowed origin gets no CORS headers" =
   let c = (make ~origins:(These [ "https://ok.com" ]) ()) (Conn.make (req_ ~headers:[ ("origin", "https://evil.com") ] "/x")) in
   hdr_ (finalize_ c) "access-control-allow-origin" = None
+
+let%test "a cache is told of each answer that it is for one origin, or for none" =
+  let varies headers = hdr_ (finalize_ ((make ~origins:(These [ "https://ok.com" ]) ()) (Conn.make (req_ ~headers "/x")))) "vary" = Some "Origin" in
+  varies [] && varies [ ("origin", "https://ok.com") ] && varies [ ("origin", "https://evil.com") ]
 
 let%test "credentials → reflects concrete origin (never *)" =
   let c = (make ~credentials:true ()) (Conn.make (req_ ~headers:[ ("origin", "https://a.com") ] "/x")) in
