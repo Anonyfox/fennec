@@ -75,6 +75,7 @@ neither should have to parse the other's:
 | [`console_app.ml`](console_app.ml) | The app's console program, for `fennec console` and `--console`: start it, wait until it answers, leave nothing. |
 | [`assets.ml`](assets.ml) | Detect served-asset changes (CSS-only hot-swap vs full reload). |
 | [`crash_limiter.ml`](crash_limiter.ml) | Sliding-window restart limiter, so a boot-crash loop can't spin. |
+| [`saves.ml`](saves.ml) | Saves that change nothing: dune tells nothing of them, and one starts a server that is down for a reason outside of the sources. |
 | [`port.ml`](port.ml) | Who holds a TCP port, and whether the holder is *our own* leftover (safe to reclaim). |
 | [`pidfile.ml`](pidfile.ml) | Cross-run orphan reaping — two `fennec dev`s can't fight for the port. |
 | [`stublibs.ml`](stublibs.ml) | Put the project's C-stub dirs on `CAML_LD_LIBRARY_PATH` so a bytecode child can `dlopen` them. |
