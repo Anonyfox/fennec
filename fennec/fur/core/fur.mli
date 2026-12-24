@@ -619,8 +619,8 @@ module Data : sig
     val fn : (unit -> 'a) -> 'a t
   end
 
-  (** [local name ~fallback fetcher] — a text, declared in a component. (For a state of the component itself, as a
-      counter, use {!signal}.) *)
+  (** [local name ~fallback fetcher] — a text that the server fetches, declared in the component that shows it. (What only
+      this browser has belongs in a {!signal}.) *)
   val local : string -> fallback:string -> string Server_only.t -> string t
 
   (** [model_local codec name ~fallback fetcher] — a typed value, declared in a component. It goes to the browser as
