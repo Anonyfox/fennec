@@ -12,7 +12,7 @@ let dune libraries =
   Printf.sprintf "(executable (name server) (modes byte) (modules server) (libraries %s))\n(alias (name dev) (deps server.bc))\n" libraries
 
 let%system "a C library that came while nothing watched is found at the next start" = fun sb ->
-  let dev () = S.spawn sb [ Fennec_e2e.fennec (); "dev"; "--port"; string_of_int (S.free_port sb) ] in
+  let dev () = S.spawn sb ~env:[ ("TMPDIR", S.dir sb) ] [ Fennec_e2e.fennec (); "dev"; "--port"; string_of_int (S.free_port sb) ] in
   S.write sb "dune-project" "(lang dune 3.17)\n";
   S.write sb "dune" (dune "unix");
   S.write sb "server.ml" (server "1");
