@@ -28,9 +28,9 @@ module Codec = Accounts_codec
     audit : collection;
   }
 
-  let with_lock mutex f =
-    Mutex.lock mutex;
-    Fun.protect ~finally:(fun () -> Mutex.unlock mutex) f
+  (* While a database is asked the others go on, on the same domain, too. A plain [Mutex] does not let them wait there: it raises.
+     This one needs no scheduler as long as nobody has to wait. *)
+  let with_lock = Eio.Mutex.use_ro
 
   let map_store_error = function Ok x -> Ok x | Error e -> Error (Store_error e)
   let map_challenge_error = function Ok x -> Ok x | Error e -> Error (Challenge.Store_error e)
@@ -589,7 +589,7 @@ module Codec = Accounts_codec
     ({ record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired } : token_store)
 
   let make ?(ensure_indexes = fun () -> ()) collections =
-    let mutex = Mutex.create () in
+    let mutex = Eio.Mutex.create () in
     let audit =
       let append event =
         with_lock mutex (fun () ->
