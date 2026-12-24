@@ -44,20 +44,27 @@ let purge_storage (_ : t) = ()
 let status (_ : t) : [ `Connected | `Connecting | `Waiting ] Fur.signal = Fur.signal `Connected
 let pending_writes (_ : t) : int Fur.signal = Fur.signal 0
 
+(* the subscriptions whose documents this render has, and in which store: every component that subscribes asks, and
+   every pass of the render again, and the database once *)
+let fetched : (string, Live.t) Hashtbl.t Fur.Per_render.key = Fur.Per_render.key ()
+
 let subscribe t ~name ?(params = []) () : subscription =
+  let sub = Subkey.key name params in
+  let fetched = Fur.Per_render.get_or fetched (fun () -> Hashtbl.create 4) in
   let ready =
-    match Hashtbl.find_opt _pubs name with
-    | None -> false (* no SSR publication registered — the browser fills in after hydration *)
-    | Some f -> (
+    match Hashtbl.find_opt fetched sub, Hashtbl.find_opt _pubs name with
+    | Some live, _ when live == t.live -> true
+    | _, None -> false (* no SSR publication registered — the browser fills in after hydration *)
+    | _, Some f -> (
       (* a publication that says its record isn't there for this caller makes the page a 404 *)
       match (try Some (f params) with Fur.Missing as e -> raise e | _ -> None) with
       | None -> false (* the fetch couldn't run synchronously (e.g. real mongo) — degrade to loading *)
       | Some groups ->
-        let sub = Subkey.key name params in
         List.iter (fun (collection, docs) -> MS.seed (Live.store t.live) ~sub ~collection docs) groups;
         (* embed for the browser's flicker-free hydration — each collection's docs ride in the Seed
            payload as a {c;d} group, so the client installs each under its real collection *)
         Fur.Data.put_seed (seed_key name params) (Seed.encode groups);
+        Hashtbl.replace fetched sub t.live;
         true)
   in
   { ready = Fur.signal ready; stop = (fun () -> ()) }

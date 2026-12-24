@@ -5,7 +5,8 @@
    This drives the real chain end to end — real accounts, real login tokens, the real identity paw, the
    built-in [__currentUser] publication — through two renders INTERLEAVED (ada's still open while bob's
    runs, then ada's read again) and an anonymous one, and asserts nobody ever sees anybody else. Plus: a
-   signed-in response is private to its reader (Cache-Control). *)
+   signed-in response is private to its reader (Cache-Control). And however many components of a page subscribe
+   to the same documents, in however many passes of its render, the database is asked for them once. *)
 
 module A = Fennec_accounts.Accounts
 module Client = Fennec_accounts_client
@@ -63,4 +64,16 @@ let () =
   let cache c = Paw.Headers.get (Paw.Conn.apply_before_send c { H.status = 200; headers = []; body = "" }).headers "cache-control" in
   if cache ada_conn <> Some "private" then failf "a signed-in response isn't Cache-Control: private";
   if cache anon <> None then failf "an anonymous response got a cache directive it didn't ask for";
+  (* one page, three components with the same subscription and one with another *)
+  let asked = ref 0 in
+  Ddp_client.publish ~name:"dens" (fun params -> incr asked; [ ("dens", [ Bson.doc [ ("_id", Bson.str "d1"); ("params", Bson.array params) ] ]) ]);
+  let page () =
+    let subscribed params = Fur.peek (Ddp_client.subscribe (Ddp_client.default ()) ~name:"dens" ~params ()).ready in
+    let ready = List.map subscribed [ []; []; [ Bson.int 1 ]; [] ] in
+    (ready, List.length (Fur.peek ((Ddp_client.find [@alert "-deprecated"]) (Ddp_client.default ()) "dens" ())))
+  in
+  if render anon page <> ([ true; true; true; true ], 1) then failf "a component has not got what another one subscribed to before it";
+  if !asked <> 2 then failf "one page has asked %d times for two subscriptions" !asked;
+  ignore (render anon page);
+  if !asked <> 4 then failf "the next page has not asked anew";
   print_endline "ssr viewer: OK (first paint is the viewer's; renders never share; signed-in responses are private)"
