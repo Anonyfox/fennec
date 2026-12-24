@@ -39,7 +39,7 @@ let command_of path =
 
 let write_ path contents = let oc = open_out_bin path in output_string oc contents; close_out oc
 
-let%test "complete bytecode (magic trailer present) -> true" =
+let%test "complete bytecode (magic trailer present) -> true [budget 1000ms: a file on disk]" =
   let tmp = Filename.temp_file "fennec_artifact" ".bc" in
   write_ tmp (String.make 100 'x' ^ "Caml1999X036");
   let r = bytecode_ready tmp in Sys.remove tmp; r

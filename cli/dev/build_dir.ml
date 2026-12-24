@@ -197,7 +197,7 @@ let%test "retarget: default profile is a no-op (shares _build/default)" =
 let%test "profile_flag names the ACTIVE profile (the dir's one profile)" =
   with_profile "fastdev" profile_flag = [ "--profile"; "fastdev" ] && with_profile "" profile_flag = [ "--profile"; "dev" ]
 
-let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered" =
+let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered [budget 1000ms: files on disk]" =
   let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-bd-%d" (Unix.getpid ())) in
   let mk d = try Sys.mkdir d 0o755 with Sys_error _ -> () in
   (* in-process (a [rm -rf] spawn costs ~25 ms, past the unit budget) *)
