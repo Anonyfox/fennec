@@ -14,6 +14,10 @@ type attachment = {
   content : string;  (** raw bytes — base64-encoded by this module *)
 }
 
+(** The headers with a [Message-ID], if there is none among them. By it a mailbox knows a mail that it has already, so one that may
+    have to be sent twice gets it before the first time. *)
+val with_id : from:Mail_address.t -> (string * string) list -> (string * string) list
+
 (** Render a complete RFC 5322 / MIME message (headers plus a text, an optional HTML and any
     attachment parts) as the bytes to submit. Envelope-only recipients are not written to any header. *)
 val serialize :

@@ -158,8 +158,11 @@ let hand_in ~later m =
   | Error _ as refused -> refused
   | Ok () ->
     if not (List.for_all (fun h -> h m) !_hooks) then Ok () (* a before-send hook dropped it *)
-    else if !_deferred ~later m then Ok () (* the durable outbox has it, which calls [deliver] *)
-    else deliver m
+    else
+      (* The durable outbox calls [deliver]. If a server ends in the middle of that, the mail goes once more, and with the same
+         Message-ID a mailbox knows that it has it already. *)
+      let m = { m with headers = Mail_mime.with_id ~from:m.from m.headers } in
+      if !_deferred ~later m then Ok () else deliver m
 
 let send m = hand_in ~later:false m
 let send_later m = hand_in ~later:true m
@@ -232,6 +235,14 @@ let%test "a deferred (workflow) mail is captured only when the outbox DELIVERS i
   set_deferred_send (fun ~later:_ _ -> false);
   clear_dev_capture ();
   queued = Ok () && at_send = 0 && r = Ok () && !seen = 1 && List.length (sent ()) = 1
+
+let%test "a mail of the outbox has the same Message-ID, however often it is sent" =
+  let kept = ref [] in
+  set_deferred_send (fun ~later:_ m -> kept := [ m; m ]; true);
+  let made = send (make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" ()) in
+  set_deferred_send (fun ~later:_ _ -> false);
+  let id mail = List.filter (String.starts_with ~prefix:"Message-ID: ") (String.split_on_char '\n' (to_mime mail)) in
+  made = Ok () && match List.map id !kept with [ [ one ]; [ other ] ] -> one = other && String.ends_with ~suffix:"@x.com>\r" one | _ -> false
 
 let%test "on_before_send returning false drops the message via the ambient send" =
   let tr, sent = capture () in

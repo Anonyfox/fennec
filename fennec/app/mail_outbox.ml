@@ -22,6 +22,14 @@ let addrs_of_bson = function B.Array l -> List.map addr_of_bson l | _ -> []
 let opt_str = function Some s -> B.str s | None -> B.Null
 let str_opt = function B.String s -> Some s | _ -> None
 
+(* what a file holds is no text: a mongod refuses a string that is not UTF-8 *)
+let bytes_to_bson content = B.Binary { subtype = "00"; base64 = Base64.encode_string content }
+
+let bytes_of_bson = function
+  | Some (B.Binary { base64; _ }) -> Result.to_option (Base64.decode base64)
+  | Some (B.String content) -> Some content (* as it was written until December 2026 *)
+  | _ -> None
+
 let mail_to_bson (m : Mail.t) : B.t =
   B.doc
     [ ("from", addr_to_bson m.Mail.from); ("to", addrs_to_bson m.Mail.to_); ("cc", addrs_to_bson m.Mail.cc);
@@ -33,7 +41,7 @@ let mail_to_bson (m : Mail.t) : B.t =
         B.Array
           (List.map
              (fun (a : Mail.attachment) ->
-               B.doc [ ("filename", B.str a.Mail.filename); ("content_type", B.str a.Mail.content_type); ("content", B.str a.Mail.content) ])
+               B.doc [ ("filename", B.str a.Mail.filename); ("content_type", B.str a.Mail.content_type); ("content", bytes_to_bson a.Mail.content) ])
              m.Mail.attachments) ) ]
 
 let mail_of_bson (d : B.t) : Mail.t =
@@ -48,7 +56,7 @@ let mail_of_bson (d : B.t) : Mail.t =
     | B.Array l ->
       List.filter_map
         (fun a ->
-          match (B.get_string a "filename", B.get_string a "content_type", B.get_string a "content") with
+          match (B.get_string a "filename", B.get_string a "content_type", bytes_of_bson (B.get a "content")) with
           | Some f, Some ct, Some c -> Some { Mail.filename = f; content_type = ct; content = c }
           | _ -> None)
         l
@@ -73,3 +81,22 @@ let install () =
         Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
         true)
       else false)
+
+(* ──── tests ──── *)
+
+let%test_unit "a mail comes out of the outbox as it went in" =
+  let one = Mail.Address.v ~name:"Jörg" "joerg@x.com" and other = Mail.Address.v "b@x.com" in
+  let content = String.init 256 Char.chr in
+  let mail =
+    Mail.make ~from:one ~to_:[ other; one ] ~cc:[ other ] ~bcc:[ one ] ~reply_to:other ~subject:"Grüße" ~text:"Hallo" ~html:"<p>Hallo</p>"
+      ~headers:[ ("X-Id", "7") ]
+      ~attachments:[ { filename = "a.bin"; content_type = "application/octet-stream"; content } ]
+      ()
+  in
+  let kept = mail_to_bson mail in
+  Hunt_unit.check "the same" (mail_of_bson kept = mail);
+  let rec texts = function B.String s -> [ s ] | B.Document fields -> List.concat_map (fun (_, v) -> texts v) fields | B.Array l -> List.concat_map texts l | _ -> [] in
+  Hunt_unit.check "every text in it is one, or a mongod refuses it" (List.for_all String.is_valid_utf_8 (texts kept))
+
+let%test "a mail that an older version has left there is still sent" =
+  bytes_of_bson (Some (B.String "\xff\x00")) = Some "\xff\x00"

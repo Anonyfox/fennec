@@ -41,6 +41,9 @@ let domain_of (a : A.t) =
   | Some i -> String.sub a.A.email (i + 1) (String.length a.A.email - i - 1)
   | None -> "localhost"
 
+let same a b = String.lowercase_ascii a = String.lowercase_ascii b
+let with_id ~from headers = if List.exists (fun (name, _) -> same name "Message-ID") headers then headers else ("Message-ID", message_id (domain_of from)) :: headers
+
 (* ---- MIME entity model: a part is its headers + an already-encoded body, rendered uniformly ---- *)
 
 type entity = { headers : (string * string) list; body : string }
@@ -88,11 +91,12 @@ let serialize ~from ~to_ ~cc ?reply_to ~subject ?text ?html ?(headers = []) ?(at
     [ ("Date", date_header (Unix.gettimeofday ())); ("From", A.to_header from); ("To", A.header_list to_) ]
     @ (match cc with [] -> [] | _ -> [ ("Cc", A.header_list cc) ])
     @ (match reply_to with Some r -> [ ("Reply-To", A.to_header r) ] | None -> [])
-    @ [ ("Subject", Mail_words.text subject); ("Message-ID", message_id (domain_of from)) ]
+    @ [ ("Subject", Mail_words.text subject) ]
   in
-  let theirs = List.map (fun (name, value) -> (String.map (fun c -> if c <= ' ' || c > '~' || c = ':' then '-' else c) name, Mail_words.text value)) headers in
-  (* each may be there once: a mail with two Message-IDs is refused by some *)
-  let without others = List.filter (fun (name, _) -> not (List.exists (fun (other, _) -> String.lowercase_ascii name = String.lowercase_ascii other) others)) in
+  let named name = String.map (fun c -> if c <= ' ' || c > '~' || c = ':' then '-' else c) name in
+  let theirs = List.map (fun (name, value) -> (named name, Mail_words.text value)) (with_id ~from headers) in
+  (* each may be there once: a mail with two of them is refused by some *)
+  let without others = List.filter (fun (name, _) -> not (List.exists (fun (other, _) -> same name other) others)) in
   (* the body entity's own Content-Type / Transfer-Encoding live at the top level of the message *)
   let about_the_body = ("MIME-Version", "1.0") :: body_entity.headers in
   render { headers = without theirs ours @ without about_the_body theirs @ about_the_body; body = body_entity.body }

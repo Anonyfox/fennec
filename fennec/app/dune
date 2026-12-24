@@ -24,6 +24,7 @@
   fennec-mongo.bson_json
   fennec-mongo.backend
   mirage-crypto-rng.unix
+  base64
   unix
   eio
   eio_main)
