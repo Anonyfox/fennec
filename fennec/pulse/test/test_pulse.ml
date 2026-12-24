@@ -49,6 +49,25 @@ let%test "projection keeps a field, drops the rest" =
 let%test "upsert reports number_affected and inserted_id" =
   let r = C.upsert (coll "up") (doc [ ("room", i 5) ]) (doc [ ("$set", doc [ ("hit", B.Bool true) ]) ]) in
   r.C.number_affected = 1 && r.C.inserted_id <> None
+let%test "what an upsert inserts has an id as any other document, by which it is found" =
+  let is_found ?id_generation in_db =
+    let t = coll ?id_generation "up_id" in
+    let room n = doc [ ("room", i n) ] and hit n = doc [ ("$set", doc [ ("hit", i n) ]); ("$setOnInsert", doc [ ("new", B.Bool true) ]) ] in
+    let first = C.upsert t (room 5) (hit 1) in
+    let again = C.upsert t (room 5) (hit 2) in
+    let id = Option.get first.C.inserted_id in
+    again.C.number_affected = 1 && again.C.inserted_id = None
+    && Option.map (fun d -> List.sort compare (B.fields d)) (C.find_one t ~selector:(doc [ ("_id", in_db id) ]) ())
+       = Some [ ("_id", in_db id); ("hit", i 2); ("new", B.Bool true); ("room", i 5) ]
+  in
+  is_found (fun id -> B.String id) && is_found ~id_generation:R.MONGO (fun id -> B.Object_id id)
+let%test "an upsert whose selector names the id, or whose change does, takes that one" =
+  let t = coll "up_named" in
+  let made sel m = (C.upsert t sel m).C.inserted_id in
+  let seen = doc [ ("$set", doc [ ("seen", B.Bool true) ]) ] in
+  made (doc [ ("_id", B.str "a") ]) seen = Some "a"
+  && made (doc [ ("n", i 2) ]) (doc [ ("$setOnInsert", doc [ ("_id", B.str "b") ]) ]) = Some "b"
+  && C.count t () = 2
 let%test "STRING idGeneration mints a 17-char _id" =
   String.length (C.insert (coll "sc") (doc [ ("a", i 1) ])) = 17
 let%test "MONGO idGeneration mints a 24-hex _id" =
