@@ -13,8 +13,11 @@
        (* downstream: Task.find ~where:[%q status = "doing"] () *) ]}
 *)
 
+(** The declaration of a collection of ['a] documents. *)
 type 'a t
 
+(** [v ?indexes name codec] declares the collection [name] with document shape [codec] (and optional
+    indexes). Every declaration is also recorded for {!declared}. *)
 val v : ?indexes:Index.t list -> string -> 'a Sift.t -> 'a t
 
 (** A declaration with its document type hidden — for walking every declared collection. *)
@@ -24,8 +27,14 @@ type declared = Declared : 'a t -> declared
     declaration order. The server opens all of them at boot — collection, indexes, validator — before
     any request or workflow runs. *)
 val declared : unit -> declared list
+
+(** The collection's name. *)
 val name : 'a t -> string
+
+(** The document shape that writes validate against and reads decode through. *)
 val codec : 'a t -> 'a Sift.t
+
+(** The indexes passed to {!v} (see {!all_indexes} for the full set). *)
 val indexes : 'a t -> Index.t list
 
 (** The mongod validator document derived from the shape ({!Json_schema.validator}). *)

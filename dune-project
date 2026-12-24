@@ -58,7 +58,7 @@
   ("web" "framework" "eio" "isomorphic" "ssr" "websocket"))
  (depends
   (ocaml
-   (>= 5.2))
+   (>= 5.4))
   (dune
    (>= 3.16))
   (eio

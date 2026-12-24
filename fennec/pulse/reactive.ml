@@ -612,9 +612,9 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   (* ---- the observe multiplexer (RX9) ---------------------------------------
      ONE backend observe per (collection-handle, query), shared across every subscription with that
      exact query: N sessions watching the same feed cost one observe + one selector eval per mutation
-     (fanned to all N), not N. Keyed by (uid, canonical query) — a typed tuple, so same-named /
-     anonymous handles can never collide and no separator convention is needed. Refcounted — the
-     last subscriber out stops the observe and drops the entry.
+     (fanned to all N), not N. Keyed by (uid, query), byte for byte: a key that rounds a number, or puts
+     what a query sorts by in another order, shows somebody what another one has asked for. Refcounted —
+     the last subscriber out stops the observe and drops the entry.
 
      CONCURRENCY: the sinks ride a {!Fanout} — beats enqueue under [mlock] atomically with the
      [live]-table update (so a late joiner's snapshot is exactly the delivered prefix) and deliver
@@ -633,7 +633,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   }
 
   let _mux_lock = Mutex.create ()
-  let _muxes : (int * string, mux) Hashtbl.t = Hashtbl.create 64
+  let _muxes : (string, mux) Hashtbl.t = Hashtbl.create 64
 
   (* active shared observes — an operational gauge of how effectively the multiplexer is collapsing
      subscriptions (one entry per distinct (collection-handle, query), regardless of subscriber count) *)
@@ -668,7 +668,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
      refcounts the mux *)
   let mux_subscribe (cur : Collection.cursor) ~on : unit -> unit =
     let coll = Collection.(cur.coll.name) in
-    let key = (Collection.(cur.coll.uid), Query_key.of_query ~collection:coll cur.q) in
+    let key = Marshal.to_string (Collection.(cur.coll.uid), cur.q) [ No_sharing ] in
     (* find-or-create AND sink registration run under the table lock, so a concurrent teardown's
        count-check-and-remove can never interleave with a joiner *)
     let mux, joiner, sub, replay =

@@ -17,7 +17,7 @@ tags: ["web" "framework" "eio" "isomorphic" "ssr" "websocket"]
 homepage: "https://github.com/Anonyfox/fennec"
 bug-reports: "https://github.com/Anonyfox/fennec/issues"
 depends: [
-  "ocaml" {>= "5.2"}
+  "ocaml" {>= "5.4"}
   "dune" {>= "3.17" & >= "3.16"}
   "eio" {>= "1.0"}
   "eio_main"

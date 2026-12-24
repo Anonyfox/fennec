@@ -15,6 +15,7 @@ type program = { bytecode : string; interfaces : string list }
     such target. *)
 val build : root:string -> folder:string -> Csexp.t -> (program, string) result
 
+(** A console that runs. *)
 type t
 
 (** Start it and wait until it answers. [Error] has what it printed when it ended instead, or did not answer in a minute. It

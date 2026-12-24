@@ -2,6 +2,7 @@
     identity, so the same problem keeps its key while edits move it around, and the sessions whose
     edits introduced it ([by]; empty = no session claimed it, e.g. a human's edit). *)
 
+(** [key] is the identity, [text] what an agent is shown. *)
 type t = { key : string; file : string; text : string; by : string list }
 
 (** [of_diagnostic ~file ~message ~text]: keyed by [file] + the message's first line with digit runs

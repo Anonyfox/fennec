@@ -11,10 +11,10 @@ type t = {
   suite_env : (string * string) list;   (** env to run the suite ([HUNT_URL]) *)
 }
 
-(** The per-suite port stride (block size). Headroom for the dev gateway + endpoint ports. *)
 (** hunt's variable for the command a failure tells the reader to run *)
 val rerun_env : string
 
+(** The per-suite port stride (block size). Headroom for the dev gateway + endpoint ports. *)
 val stride : int
 
 (** Allocate one isolated instance per suite — suite [i] at [base + i*stride]. Deterministic

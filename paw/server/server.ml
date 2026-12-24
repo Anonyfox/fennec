@@ -966,6 +966,17 @@ let%test "a server domain allocates into a 1M-word minor heap once it has sized 
   let sized () = size_minor_heap (); (Gc.get ()).Gc.minor_heap_size in
   sized () >= minor_heap_words && Domain.join (Domain.spawn sized) >= minor_heap_words
 
+(* Another program has the port. Eio says so with the error of the system as it is on macOS, and wrapped into one of its own
+   on Linux. *)
+let is_taken = function
+  | Unix.Unix_error (Unix.EADDRINUSE, _, _) | Eio.Io (Eio.Exn.X (Eio_unix.Unix_error (Unix.EADDRINUSE, _, _)), _) -> true
+  | _ -> false
+
+let%test "a busy port is one however Eio tells of it, and nothing else is" =
+  let told e = (Unix.Unix_error (e, "bind", ""), Eio.Exn.create (Eio.Exn.X (Eio_unix.Unix_error (e, "bind", "")))) in
+  let bare, wrapped = told Unix.EADDRINUSE and other, wrapped_other = told Unix.EACCES in
+  List.map is_taken [ bare; wrapped; other; wrapped_other; Not_found ] = [ true; true; false; false; false ]
+
 let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : (string * string) list) -> ()) ~env (router : Endpoint.t Host_router.t) =
   let dev = match dev with Some d -> d | None -> Dev_proto.is_dev () in
   (* every paw keyed by the app secret resolves it now: a missing production secret fails the boot *)
@@ -1075,7 +1086,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
         | None ->
           let s =
             try Eio.Net.listen ~sw ~backlog:128 ~reuse_addr:true (Eio.Stdenv.net env) (`Tcp (Eio.Net.Ipaddr.V4.loopback, port))
-            with Unix.Unix_error (Unix.EADDRINUSE, _, _) -> raise (Port_in_use port)
+            with e when is_taken e -> raise (Port_in_use port)
           in
           (* dev, a socket of its own (the supervisor did not know the ports yet — the first boot):
              opt into SO_REUSEPORT AFTER the bind, so the supervisor can bind the same port BEFORE

@@ -5,4 +5,5 @@
     server HTML with a console warning — never a broken page. The generated islands bundle calls
     [start] with every island in [web/components]. *)
 
+(** Hydrates every marker on the page, by these islands. *)
 val start : Fur.Island.packed list -> unit

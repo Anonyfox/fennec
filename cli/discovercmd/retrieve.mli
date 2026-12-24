@@ -37,6 +37,7 @@ val find_api : snapshot -> string -> public_item option
 (** Resolve a discover API id or public path through the snapshot's runtime id table. *)
 
 val evidence : snapshot -> string list -> api_result list -> evidence_result list
+(** The places in the sources (tests, examples, routes, hazards) that fit the words of the task and the APIs found for it, the best first. *)
 
 (** The advice that applies to a task: (item id, id of the item its own doc says to use instead), for
     each advisory sentence ("for X use Y instead") the task matches. *)

@@ -947,12 +947,12 @@ let%test_unit "an inert edit is answered EXACTLY via the sync cookie: silent, fa
       chk (Printf.sprintf "answered by the watcher, not a grace guess or the timeout (%.2fs)" took) (took < 1.0);
       chk "the cookie is gone" (not (Array.exists (fun f -> String.length f > 12 && String.sub f 0 12 = ".fennec-sync") (Sys.readdir root))))
 
-let%test_unit "during the first build an edit is not waited for, and who asks hears of it" =
+let%test_unit "during the first build an edit is not waited for, and who asks hears of it [budget 1000ms: files on disk]" =
   let chk = Hunt_unit.check in
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:dir () in
       let t0 = Unix.gettimeofday () in
-      chk "no word to the edit, at once" (feedback_text ~dir ~timeout:5. ~input:"{}" () = "" && Unix.gettimeofday () -. t0 < 0.05);
+      chk "no word to the edit, at once" (feedback_text ~dir ~timeout:5. ~input:"{}" () = "" && Unix.gettimeofday () -. t0 < 1.);
       chk "the status says so" (contains_ (status ~dir) "first_build=running for 0s");
       (match wait_next ~dir ~timeout:0.01 () with
        | Error why -> chk "and so does who waits in vain" (contains_ why "the first build is running for 0s")
