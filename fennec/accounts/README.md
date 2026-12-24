@@ -529,6 +529,10 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
   `logout_other_clients` take effect immediately on those paths; `validate_every_request` (off by
   default) additionally re-checks the row + the `auth_epoch` on *every* request. Recording a session
   is **fail-closed**: if the row cannot be persisted, the login fails atomically.
+  The **live connection** of a page asks for its session when it opens and every half a minute, whatever
+  the cookie says. So it ends at most that long after the session does (signed out here or elsewhere, a new
+  password, a closed account, expired), and the page connects again as nobody. For whatever else of yours
+  stays open longer than a request there is `Accounts.session_lives`.
 
 - **MFA-secret seal.** TOTP secrets are written through `seal_mfa_secret` — an authenticated
   HMAC-keystream seal (versioned `v1`, MAC verified constant-time) keyed by the instance secret.

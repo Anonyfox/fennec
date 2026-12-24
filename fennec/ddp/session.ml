@@ -30,7 +30,8 @@ type publication = publication_ctx -> sink -> handle
 type method_ctx = {
   user_id : string option;
   remote_ip : string option;
-  set_user_id : string option -> unit;
+  login_session : string option;
+  set_user_id : ?login_session:string -> string option -> unit;
   random_seed : Bson.t option;
 }
 
@@ -44,16 +45,18 @@ type t = {
   session_id : string;
   remote_ip : string option; (* the peer's IP, when the transport knows it — constant per connection *)
   mutable user_id : string option; (* the connection's authenticated user (None = anonymous) *)
+  mutable login_session : string option; (* the Accounts session that they are signed in with, if there is one *)
   (* the write fence: runs [k] once the data deltas already committed have been DELIVERED to this
      session's sink, so [updated] can never overtake the writes it announces (default: immediate) *)
   fence : (unit -> unit) -> unit;
   unknown : [ `Sub | `Method ] -> string -> unit;
 }
 
-let create ?user_id ?remote_ip ?(fence = fun k -> k ()) ?(unknown = fun _ _ -> ()) ~session_id ~emit ~pubs ~methods () =
-  { emit; pubs; methods; subs = Hashtbl.create 16; session_id; remote_ip; user_id; fence; unknown }
+let create ?user_id ?login_session ?remote_ip ?(fence = fun k -> k ()) ?(unknown = fun _ _ -> ()) ~session_id ~emit ~pubs ~methods () =
+  { emit; pubs; methods; subs = Hashtbl.create 16; session_id; remote_ip; user_id; login_session; fence; unknown }
 
 let user_id t = t.user_id
+let login_session t = t.login_session
 
 (* A method or a publication raises this for an application-level error (a code + reason the client switches on);
    the session maps it to the DDP error payload. Control exceptions are re-raised; any other
@@ -158,8 +161,10 @@ let dispatch (t : t) (m : Msg.t) : unit =
           let ctx =
             { user_id = t.user_id;
               remote_ip = t.remote_ip;
+              login_session = t.login_session;
               set_user_id =
-                (fun u ->
+                (fun ?login_session u ->
+                  if u <> t.user_id || login_session <> None then t.login_session <- login_session;
                   if u <> t.user_id then begin
                     t.user_id <- u;
                     t.emit (Msg.User { id = u })

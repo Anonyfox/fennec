@@ -127,7 +127,7 @@ let () =
          B.Null);
       ("test_logout", fun (inv : R.invocation) _ -> inv.set_user_id None; B.Null) ];
   let out = ref [] in
-  let ch = { Ws.send = (fun s -> out := s :: !out); flush = ignore; on_text = (fun _ -> ()); on_close = (fun () -> ()) } in
+  let ch = { Ws.send = (fun s -> out := s :: !out); flush = ignore; on_text = (fun _ -> ()); on_close = (fun () -> ()); may_stay = (fun () -> true) } in
   let emitted () = List.rev_map Msg.decode !out in
   Srv.serve ~session_id:"S-rescope" ch;
   ch.Ws.on_text (Msg.encode (Msg.Connect { session = None; version = "1"; support = [ "1" ] }));
@@ -169,6 +169,17 @@ let () =
   ch.Ws.on_text (Msg.encode (Msg.Sub { id = "cu"; name = "__currentUser"; params = []; have = Some have }));
   if not (has_user_removed (emitted ())) then
     failf "after logout + re-Sub, __currentUser did not remove the user's doc";
+
+  (* ---- a connection does not outlive the session that it is signed in with, over the real [login] ---- *)
+  let may_stay () = ch.Ws.may_stay () in
+  ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "login"; params = [ B.str "Ada"; B.str "pw" ]; id = "in"; random_seed = None }));
+  let sessions () = ok "list_sessions" (A.list_sessions a uid) in
+  if List.length (sessions ()) <> 1 then failf "login did not begin a session";
+  if not (may_stay ()) then failf "a connection whose session lives may not stay";
+  ignore (A.logout_other_clients a uid);
+  if may_stay () then failf "a connection outlives its session";
+  ch.Ws.on_text (Msg.encode (Msg.Method { method_ = "logout"; params = []; id = "out"; random_seed = None }));
+  if not (may_stay ()) then failf "a connection where nobody is signed in may not stay";
 
   Unix.putenv "MONGO_URL" "";
   print_endline

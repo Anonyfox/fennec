@@ -41,13 +41,15 @@ type publication = publication_ctx -> sink -> handle
 
 (** The per-call context a method runs in: [user_id] is the connection's current user (None =
     anonymous), [remote_ip] is the client's peer IP when the transport knows it (used by the
-    Accounts auth methods for brute-force rate limiting), [set_user_id] rebinds the user for the rest
+    Accounts auth methods for brute-force rate limiting), [login_session] is the Accounts session that
+    the user is signed in with, [set_user_id ?login_session] rebinds the user for the rest
     of the connection (a login method's job — the Meteor [this.setUserId]), and [random_seed] is the
     client's seed for deterministic id minting (latency compensation). *)
 type method_ctx = {
   user_id : string option;
   remote_ip : string option;
-  set_user_id : string option -> unit;
+  login_session : string option;
+  set_user_id : ?login_session:string -> string option -> unit;
   random_seed : Bson.t option;
 }
 
@@ -68,16 +70,17 @@ val resync_wrap : have:(string * (string * string) list) list -> sink -> sink
 (** A live session. *)
 type t
 
-(** [create ?user_id ?remote_ip ?fence ~session_id ~emit ~pubs ~methods ()] builds a session: [emit]
+(** [create ?user_id ?login_session ?remote_ip ?fence ~session_id ~emit ~pubs ~methods ()] builds a session: [emit]
     sends a message to the peer; [pubs]/[methods] are the registries the session dispatches
     [sub]/[method] against. [user_id] seeds the connection's authenticated user from an HTTP/browser
-    handshake cookie before any method runs. [remote_ip] is the client's peer IP, carried into every
+    handshake cookie before any method runs, and [login_session] says with which session. [remote_ip] is the client's peer IP, carried into every
     [method_ctx] for the auth methods' rate limiting. [fence k] must run [k] only once the data
     deltas of already-committed writes have been DELIVERED to this session — the write fence that
     keeps [updated] from overtaking a method's own writes (default: immediate, for tests and
     fenceless transports). [unknown] hears the names that are asked for and that nobody registered. *)
 val create :
   ?user_id:string ->
+  ?login_session:string ->
   ?remote_ip:string ->
   ?fence:((unit -> unit) -> unit) ->
   ?unknown:([ `Sub | `Method ] -> string -> unit) ->
@@ -90,6 +93,10 @@ val create :
 
 (** The connection's current authenticated user (None = anonymous). *)
 val user_id : t -> string option
+
+(** The Accounts session that this user is signed in with. The connection is theirs for as long as that session lives; without one it is
+    for good. *)
+val login_session : t -> string option
 
 (** [dispatch t m] advances the session on an incoming message: [connect]→[connected], [sub]→ run
     the publication (sub-tagged deltas) + [ready] or [nosub], [unsub]→stop + [nosub],

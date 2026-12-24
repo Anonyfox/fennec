@@ -488,15 +488,17 @@ let set_login_cookie t c ?(same_site = Cookie.Lax) ?(http_only = true) ?secure t
   Conn.set_cookie c t.cookie token ~path:t.path ~max_age:(int_of_float t.lifetime) ~secure ~http_only
     ~same_site
 
-let logout t c =
-  let uid = user_id c in
-  observe_logout t uid;
+(* somebody signs out: the session with all of its tokens is over (best-effort), if it is known which one that is *)
+let end_session t ~user_id ~sid =
+  observe_logout t user_id;
   Option.iter
     (fun uid -> record_audit ~target_user_id:uid ~mechanism:Audit.Token t Audit.Logout (Audit.User uid) Audit.Success)
-    uid;
-  (* Revoke THIS session's row server-side (best-effort; the [sid] is present only when [paw] ran
-     upstream and accepted the cookie). The cookie is always cleared regardless. *)
-  (match Conn.get c session_key with Some (Some s) -> ignore (t.store.tokens.revoke ~sid:s.sid) | _ -> ());
+    user_id;
+  Option.iter (fun sid -> ignore (t.store.tokens.revoke ~sid)) sid
+
+let logout t c =
+  (* the session is there only when [paw] ran upstream and accepted the cookie, which is cleared regardless *)
+  end_session t ~user_id:(user_id c) ~sid:(Option.map (fun (s : session) -> s.sid) (Option.join (Conn.get c session_key)));
   Conn.assign (Conn.assign (Conn.delete_cookie c ~path:t.path t.cookie) user_id_key None) session_key None
 
 (* Bump the epoch (invalidates every signed session, current included, on the gated paths) AND prune

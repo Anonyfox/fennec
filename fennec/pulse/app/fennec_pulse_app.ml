@@ -233,6 +233,7 @@ let () =
                       Rpc.user_id = inv.user_id;
                       remote_ip = inv.remote_ip;
                       is_simulation = inv.is_simulation;
+                      login_session = inv.login_session;
                       set_user_id = inv.set_user_id;
                     }
                     a)));

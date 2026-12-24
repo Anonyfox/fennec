@@ -142,6 +142,20 @@ let paw t () : Paw.t =
       let ctx = auth_context_of_session s in
       (match assurance_of_auth_context ctx with Some assurance -> set_assurance c assurance | None -> c))
 
+let session_lives t ~user_id ~session_id =
+  match t.store.tokens.list_for_user user_id ~now:(now ()) with
+  | Ok tokens -> List.exists (fun (i : session_info) -> i.session_id = session_id) tokens
+  | Error _ -> true
+
+let connects_as t c =
+  if anonymous_here c then (None, None)
+  else
+    let c = paw t () c in
+    match auth_context c with
+    | None -> (user_id c, None)
+    | Some { user_id; session_id; _ } when session_lives t ~user_id ~session_id -> (Some user_id, Some session_id)
+    | Some _ -> (None, None)
+
 (* where an anonymous visitor is sent to sign in: [location] (the login page) carrying [next] — the page
    they were on, so {!password_login_paw} (which honours a local [next]) brings them straight back. Only
    for a GET (a POST cannot be replayed by a redirect) and never twice. *)

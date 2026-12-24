@@ -31,7 +31,8 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
             user_id : string option;
             remote_ip : string option;
             is_simulation : bool;
-            set_user_id : string option -> unit;
+            login_session : string option;
+            set_user_id : ?login_session:string -> string option -> unit;
           }
 
           exception Error = R.Error
@@ -134,7 +135,8 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
    fun ctx params ->
     let run () =
       answer ~log ~kind:"CALL" name @@ fun () ->
-      R.apply ~user_id:ctx.Session.user_id ~remote_ip:ctx.Session.remote_ip ~set_user_id:ctx.Session.set_user_id name params
+      R.apply ~user_id:ctx.Session.user_id ~remote_ip:ctx.Session.remote_ip ~login_session:ctx.Session.login_session
+        ~set_user_id:ctx.Session.set_user_id name params
     in
     match ctx.Session.random_seed with
     | Some (Bson.String seed) when seed <> "" -> with_seed seed run
@@ -152,7 +154,14 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     List.iter (fun n -> Hashtbl.replace methods n (method_of ~log n)) (R.method_names ());
     (pubs, methods)
 
-  let new_session ?user_id ?remote_ip ?(log = on_stderr) ~session_id ~emit () =
+  (* A connection ends with the login session that it stands on: somebody was signed out, has a new password, or their account is closed.
+     The browser comes back as whoever it is by then. *)
+  let may_stay session () =
+    match (Session.user_id session, Session.login_session session) with
+    | Some user_id, Some session_id -> Accounts.session_lives (Accounts.current ()) ~user_id ~session_id
+    | _ -> true
+
+  let new_session ?user_id ?login_session ?remote_ip ?(log = on_stderr) ~session_id ~emit () =
     let pubs, methods = registries ~log in
     let unknown kind name =
       let meth = match kind with `Sub -> "SUB" | `Method -> "CALL" in
@@ -160,24 +169,27 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     in
     (* the write fence: a method's [updated] is emitted only after R.fence reports every committed
        delta delivered — the client may then safely reveal server truth over its simulation *)
-    Session.create ?user_id ?remote_ip ~fence:R.fence ~unknown ~session_id ~emit ~pubs ~methods ()
+    Session.create ?user_id ?login_session ?remote_ip ~fence:R.fence ~unknown ~session_id ~emit ~pubs ~methods ()
 
   let gen_session_id = function Some s -> s | None -> R.ObjectID.make ()
 
   (* raw /websocket: exactly one DDP JSON message per text frame *)
-  let serve ?user_id ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
-    let session = new_session ?user_id ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Msg.encode m)) () in
+  let serve ?user_id ?login_session ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
+    let session =
+      new_session ?user_id ?login_session ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Msg.encode m)) ()
+    in
     (* the DECODE is broadly guarded — a malformed frame is dropped, the connection kept. DISPATCH is
        NOT guarded here: it already handles app-level failures internally (a method exception → a 500
        Result, a failing publication → Nosub), so anything that still escapes it is a genuine
        transport/logic bug and should surface (close the connection) rather than vanish silently. *)
     ch.Ws.on_text <- (fun raw -> match (try Some (Msg.decode raw) with _ -> None) with None -> () | Some m -> Session.dispatch session m);
+    ch.Ws.may_stay <- may_stay session;
     ch.Ws.on_close <- (fun () -> Session.close session)
 
   (* /sockjs: DDP messages are wrapped in SockJS array frames (for the stock Meteor browser client) *)
-  let serve_sockjs ?user_id ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
+  let serve_sockjs ?user_id ?login_session ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
     let session =
-      new_session ?user_id ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Sockjs.wrap [ Msg.encode m ])) ()
+      new_session ?user_id ?login_session ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Sockjs.wrap [ Msg.encode m ])) ()
     in
     ch.Ws.send Sockjs.open_frame;
     ch.Ws.on_text <-
@@ -185,21 +197,16 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
         List.iter
           (fun raw -> match (try Some (Msg.decode raw) with _ -> None) with None -> () | Some m -> Session.dispatch session m)
           (Sockjs.unwrap frame));
+    ch.Ws.may_stay <- may_stay session;
     ch.Ws.on_close <- (fun () -> Session.close session)
-
-  let accounts_user_id c =
-    if Accounts.anonymous_here c then None
-    else
-      let c = Accounts.paw (Accounts.current ()) () c in
-      Accounts.user_id c
 
   let paw ?(path = "/websocket") ?user_id () =
     fun c ->
-      let uid = match user_id with Some f -> f c | None -> accounts_user_id c in
+      let user_id, login_session = match user_id with Some f -> (f c, None) | None -> Accounts.connects_as (Accounts.current ()) c in
       (* the socket peer IP rides the whole connection into every method_ctx, so the Accounts auth
          methods can rate-limit by client IP (the WS upgrade is the only place we still hold the Conn) *)
       let remote_ip = Paw.Conn.remote_ip c in
       (* a failure goes where the endpoint logs its requests *)
       let log = Paw.Conn.access_sink c in
-      Paw.Websocket.make path (fun ch -> serve ?user_id:uid ?remote_ip ?log ch) c
+      Paw.Websocket.make path (fun ch -> serve ?user_id ?login_session ?remote_ip ?log ch) c
 end

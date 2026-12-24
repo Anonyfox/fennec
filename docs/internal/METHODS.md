@@ -43,7 +43,7 @@ so the hundredth method costs what the first did, at compile time and at runtime
 
 ## 2. Identity and semantics
 
-- Each call runs with `invocation = { user_id; is_simulation; set_user_id }`. `set_user_id` rebinds
+- Each call runs with `invocation = { user_id; remote_ip; is_simulation; login_session; set_user_id }`. `set_user_id` rebinds
   the **connection** for subsequent calls — a login method's job (verify however you like, then
   `inv.set_user_id (Some uid)`); off-connection it is a no-op. This is the identity *hook*, not an
   accounts system.

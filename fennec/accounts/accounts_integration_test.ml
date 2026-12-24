@@ -2115,6 +2115,24 @@ let%test "scim PATCH active:false disables the Fennec account and kills its live
   && (match find_required_user a user.id with Ok u -> u.status = Disabled | Error _ -> false)
   && attempt_fresh_login_ a user.id = Error (Login_rejected "Account is not active")
 
+let%test_unit "a connection that stays open is asked of the store: whose session is over is nobody, though the cookie is still good" =
+  let a = test_accounts () in
+  let u = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+  let _, token = Result.get_ok (finish_login a ~strategy:"password" u) in
+  let by cookie_token = Conn.make (H.make_request ~meth:H.GET ~path:"/" ~headers:[ ("cookie", a.cookie ^ "=" ^ cookie_token) ] ()) in
+  let session_id =
+    match connects_as a (by token) with Some id, Some session_id when id = u.id -> session_id | _ -> Hunt_unit.fail "who opens it"
+  in
+  let lives () = session_lives a ~user_id:u.id ~session_id in
+  Hunt_unit.check "nobody where nobody is signed in" (connects_as a (anonymous (by token)) = (None, None));
+  let renewed = snd (Result.get_ok (login_with_token a token)) in
+  Hunt_unit.check "it lives on with its next token" (lives () && snd (connects_as a (by renewed)) = Some session_id);
+  ignore (revoke_session a ~user_id:u.id ~session_id);
+  Hunt_unit.check "it is over" (not (lives ()) && connects_as a (by renewed) = (None, None));
+  Hunt_unit.check "a request believes the cookie" (user_id (paw a () (by renewed)) = Some u.id);
+  let away = make ~secret:"accounts-test-secret" ~store:(Store.unavailable ()) ~password_hasher:test_hasher () in
+  Hunt_unit.check "nobody is sent away because the store cannot be asked" (session_lives away ~user_id:u.id ~session_id)
+
 let%fixture scim_ask_ app ?body meth path =
   (Paw.run app (H.make_request ~meth ~path:("/scim/" ^ path) ~headers:scim_headers_ ?body ())).H.status
 

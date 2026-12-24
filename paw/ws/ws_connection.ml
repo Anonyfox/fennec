@@ -41,7 +41,8 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~compressed ~failed (r : Eio.Buf_
   in
   let until_waiting_at_most size = Eio.Condition.loop_no_mutex taken (fun () -> if Atomic.get waiting <= size || Atomic.get over then Some () else None) in
   let ws =
-    { Ws_channel.send = (fun payload -> post (frame Text ~payload)); flush = (fun () -> until_waiting_at_most 0); on_text = ignore; on_close = ignore }
+    { Ws_channel.send = (fun payload -> post (frame Text ~payload)); flush = (fun () -> until_waiting_at_most 0); on_text = ignore; on_close = ignore;
+      may_stay = (fun () -> true) }
   in
 
   (* What goes out in one go is compressed as one text. Nothing waits in here, so nobody else uses the deflater meanwhile. *)
@@ -75,10 +76,12 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~compressed ~failed (r : Eio.Buf_
       let now = came () and is_busy = Eio.Buf_write.pending_bytes w > 0 in
       let silent = if now <> before || is_busy || Atomic.get allowed = max_int then 0 else silent + 1 in
       if silent = patience then `Gone
-      else begin
-        if not is_busy then post (frame Ping);
-        watch ~silent ~before:now
-      end
+      else
+        match ws.may_stay () with
+        | true -> if not is_busy then post (frame Ping); watch ~silent ~before:now
+        | false -> `Close 1008 (* Policy Violation *)
+        | exception (Eio.Cancel.Cancelled _ as e) -> raise e
+        | exception e -> failed e (Printexc.get_raw_backtrace ()); `Close 1011
   in
 
   let next () =
@@ -227,6 +230,24 @@ let%test_unit "a client that vanished without a word is found out; one that answ
       Eio.Fiber.first (fun () -> Eio.Promise.await over) (fun () -> answer max_int);
       Hunt_unit.check "only the silent one is gone" (!ended = 1 && not (Eio.Promise.is_resolved there_over));
       Eio.Promise.await there_over)
+
+let%test_unit "whoever may not stay is closed, and one of whom that cannot be said, too [budget 1000ms: waits for a few looks]" =
+  let ended = ref 0 and failures = ref 0 and looks = ref 0 in
+  let may_stay = ref (fun () -> incr looks; true) in
+  let setup (ch : Ws_channel.t) = ch.may_stay <- (fun () -> !may_stay ()); ch.on_close <- (fun () -> incr ended) in
+  serving_ ~ping_every:0.01 ~failed:(fun _ -> incr failures) setup (fun ~clock:_ connect ->
+      let ends_with code =
+        let browser, over = connect () in
+        let r = ears_ browser in
+        let rec frame () = match hear_ r with first, _ when first = fst ping_ -> say_ browser ~opcode:Pong ""; frame () | other -> other in
+        Hunt_unit.check_eq "how it is closed" ~expected:(closed_ code) ~got:(frame ());
+        Eio.Promise.await over
+      in
+      may_stay := (fun () -> incr looks; !looks < 3);
+      ends_with 1008;
+      may_stay := (fun () -> failwith "the database is away");
+      ends_with 1011);
+  Hunt_unit.check "asked again and again, and closed once" (!looks = 3 && !ended = 2 && !failures = 1)
 
 let%test_unit "what a client has asked for is as long as it has to be, and takes the time it takes [budget 1000ms: 40 MB through a socket, waits]" =
   let clock_ = ref None in

@@ -842,7 +842,8 @@ val default_config : password_config
 
     {b Session source of truth.} The signed cookie stays a zero-read fast-path integrity proof (HMAC +
     expiry + [auth_epoch]). The token store is an {e additional} gate consulted on the token-
-    presentation paths — {!verify_token} and {!login_with_token} {b always}, and {!paw} per request
+    presentation paths — {!verify_token} and {!login_with_token} {b always}, the live connection of a
+    page when it opens and every half a minute, and {!paw} per request
     {e only} when [validate_every_request=true]. So {!revoke_session}/{!logout} take effect immediately
     on resume/API/opt-in-per-request, while a [validate_every_request=false] browser cookie keeps
     authenticating until it expires (the same boundary the [auth_epoch] already had). Recording a
@@ -1891,6 +1892,20 @@ val revoke_session : t -> user_id:user_id -> session_id:string -> (bool, error) 
     current session's id). Returns the number removed. *)
 val revoke_other_sessions : t -> user_id:user_id -> keep:string -> (int, error) result
 
+(** Whether a session still is good: it has not been revoked and has not expired. For what stays open longer than a request, and asks this now
+    and then: the live connection of a page does so every half a minute, and is closed when its session is over. While the store cannot be
+    asked, the answer is yes.
+    {[
+      let still_there () = Accounts.session_lives accounts ~user_id ~session_id in
+      while still_there () do Eio.Time.sleep clock 30.; tell_news () done
+    ]} *)
+val session_lives : t -> user_id:user_id -> session_id:string -> bool
+
+(** Who opens a connection that stays open with this request, and the session that they are signed in with. Unlike {!paw}, which believes
+    the signed cookie, it always asks the store: with the cookie of a session that was revoked somebody is nobody here. An endpoint with
+    {!anonymous} has nobody either. *)
+val connects_as : t -> Paw.Conn.t -> user_id option * string option
+
 (** Register Meteor-shaped DDP/Pulse methods on a compatible reactive runtime:
     ["createUser"], ["currentUser"], ["login"], ["logout"], ["logoutOtherClients"],
     ["changePassword"], ["resetPassword"], ["verifyEmail"], ["enrollAccount"], and
@@ -1908,7 +1923,8 @@ module Methods (R : sig
     user_id : string option;
     remote_ip : string option;
     is_simulation : bool;
-    set_user_id : string option -> unit;
+    login_session : string option;
+    set_user_id : ?login_session:string -> string option -> unit;
   }
 
   exception Error of { code : string; reason : string }

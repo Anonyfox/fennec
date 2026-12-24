@@ -702,7 +702,8 @@ let live = Live.paw ()
 
 Inside methods, `inv.user_id` is populated before the first call. Inside publications, `pub.user_id`
 is populated from the same connection identity and `pub.params` carries subscription arguments. A
-login method can still call `set_user_id`, preserving Meteor's connection rebinding semantics.
+login method can still call `set_user_id`, preserving Meteor's connection rebinding semantics. With
+`~login_session` (the id of an Accounts session) the connection is closed when that session is over.
 
 The built-in Accounts DDP methods:
 

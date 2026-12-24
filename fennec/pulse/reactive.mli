@@ -46,6 +46,8 @@ module type REACTIVE = sig
       when the transport knows it — the Accounts auth methods rate-limit on it), whether this is a
       client-side latency-compensation simulation, and [set_user_id] — which rebinds the CONNECTION's
       user for all subsequent calls (the job of a login method; Meteor's [this.setUserId]).
+      [login_session] is the Accounts session that the caller is signed in with. When it ends, the
+      connection is closed; [set_user_id] without one is for as long as the connection is open.
       Off-connection (direct {!call}/{!apply}, simulations) [remote_ip] is [None] and [set_user_id] is
       a no-op.
 
@@ -55,7 +57,8 @@ module type REACTIVE = sig
     user_id : string option;
     remote_ip : string option;
     is_simulation : bool;
-    set_user_id : string option -> unit;
+    login_session : string option;
+    set_user_id : ?login_session:string -> string option -> unit;
   }
 
   (** A server method: [invocation -> args -> result]. *)
@@ -68,13 +71,14 @@ module type REACTIVE = sig
       {!Error} if absent). *)
   val call : ?user_id:string option -> string -> doc list -> doc
 
-  (** [apply ?user_id ?remote_ip ?is_simulation ?set_user_id name args] is [call] with explicit
+  (** [apply ?user_id ?remote_ip ?is_simulation ?login_session ?set_user_id name args] is [call] with explicit
       invocation context. *)
   val apply :
     ?user_id:string option ->
     ?remote_ip:string option ->
     ?is_simulation:bool ->
-    ?set_user_id:(string option -> unit) ->
+    ?login_session:string option ->
+    ?set_user_id:(?login_session:string -> string option -> unit) ->
     string ->
     doc list ->
     doc

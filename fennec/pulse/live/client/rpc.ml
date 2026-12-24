@@ -11,7 +11,8 @@ type invocation = {
   user_id : string option;
   remote_ip : string option;
   is_simulation : bool;
-  set_user_id : string option -> unit;
+  login_session : string option;
+  set_user_id : ?login_session:string -> string option -> unit;
 }
 
 (* the AMBIENT caller — a server seam (like {!install}). A method body / [let%authorize] guard reads its
