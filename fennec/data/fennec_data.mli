@@ -1,6 +1,7 @@
 (** The app's database, which [MONGO_URL] names. Collections are opened by name, from anywhere in the server. *)
 
 type collection
+(** One of the app's database, or one in memory. *)
 
 val collection : name:string -> unit -> collection
 (** In the app's database. If there is none, each operation says why. *)
