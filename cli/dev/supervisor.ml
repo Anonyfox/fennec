@@ -58,7 +58,6 @@ let ping control_path frame =
 
 let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   if not (Sys.file_exists "dune-project") then (Ui.working ui None; ef "fennec dev: run from a dune project root (no dune-project here)\n"; exit 1);
-  let watched = match targets with t :: _ -> Filename.dirname t | [] -> "." in
   (* Per-profile build dir (cargo-style): export DUNE_BUILD_DIR BEFORE any dune runs, so the dev loop's
      `fastdev` artifacts land in their own `_build/fastdev.noindex` and never invalidate `dune build`/`fennec
      test`'s `_build/default` (and vice-versa). The server exe (+ its sibling assets dir) is re-pointed
@@ -109,6 +108,8 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
     in
     targets |> List.filter_map root_of_target |> List.filter (fun s -> s <> "." && s <> "")
   in
+  (* by name, for the developer: the app's folder, or the project where that is the app *)
+  let watched = match watch_roots with [] -> Filename.basename root | app :: _ -> app in
   let dev_tests = Dev_tests.create ~root:(Sys.getcwd ()) ~watch_roots () in
 
   (* The WARM TEST WORKER: a resident bytecode process that Dynlinks the freshly compiled app objects
