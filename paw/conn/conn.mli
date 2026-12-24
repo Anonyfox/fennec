@@ -152,7 +152,8 @@ val file : t -> string -> Multipart.part option
 (** Path params captured by a [:name]/[*splat] route. *)
 val path_params : t -> (string * string) list
 
-(** A named segment captured by a [:name] or [*splat] route pattern. *)
+(** Read a path parameter by its name: what a [:name] or a [*splat] of the route has captured, so [path_param c "id"] of
+    [/users/42] is [Some "42"] in the route [/users/:id]. [None] if the route has no such name. *)
 val path_param : t -> string -> string option
 
 (** A value by name, checked in order: path param, query string, then form body. *)
