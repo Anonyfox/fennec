@@ -423,8 +423,9 @@ val to_html_of : (unit -> unit -> vnode) -> string
     seam the email CSS inliner builds on — it has no email knowledge of its own. *)
 val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string option) -> vnode -> string
 
-(** [document root] — serialize the full page: [<!doctype html>] followed by {!to_html root}. *)
-val document : vnode -> string
+(** [document root] — serialize the full page: [<!doctype html>] followed by {!to_html root}. [size] is about how
+    many bytes it will be, for whoever knows. *)
+val document : ?size:int -> vnode -> string
 
 (** Wall-clock seconds since the Unix epoch, on the server AND in the browser — for code that runs on
     both, like an optimistic method stub stamping the row it predicts (the server's stamp replaces it). *)
@@ -666,10 +667,7 @@ module Data : sig
   (** Trigger a fresh fetch of the resource's data (clears the cached value until resolved). *)
   val refetch : 'a t -> unit
 
-  (** Escape a string value for safe embedding in a [<script>] tag. *)
-  val js_string : string -> string
-
-  (** Render all seed values as an inline [<script>] tag for fast-render hydration. *)
+  (** Render all seed values as the JavaScript of an inline [<script>] tag for fast-render hydration. *)
   val to_script : unit -> string
 end
 

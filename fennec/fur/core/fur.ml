@@ -473,8 +473,13 @@ let to_html_of make = to_html (make () ())   (* a component's setup () then rend
 let to_html_styled ~style v = html_with style v
 
 (* A full HTML document: the only thing to_html can't express is the doctype. A
-   server-only template is just a vnode rooted at <html>; this renders it. *)
-let document v = "<!doctype html>" ^ to_html v
+   server-only template is just a vnode rooted at <html>; this renders it. [size] is about how long it
+   gets: a buffer that is large enough from the start is not copied into larger ones while it grows. *)
+let document ?(size = 4096) v =
+  let b = Buffer.create size in
+  Buffer.add_string b "<!doctype html>";
+  html_into b None v;
+  Buffer.contents b
 
 (* ---- Head: data-driven, reactive head management (à la Vue's @unhead) ----
 
@@ -818,20 +823,37 @@ module Data = struct
   (* an explicit, dynamic refetch always hits the network (bypasses the seed) *)
   let refetch r = set r.st Loading; (Platform.data_source ()) r.key (fun json -> set r.st (Ready (r.decode json)))
 
+  (* [s] as a JavaScript string into [b], the clean runs copied whole (as [escape_into] does): the documents of a
+     live list are most of a page *)
+  let js_string_into b s =
+    let n = String.length s in
+    let flush from i = if i > from then Buffer.add_substring b s from (i - from) in
+    let rec go from i =
+      if i = n then flush from i
+      else
+        match String.unsafe_get s i with
+        | '"' -> flush from i; Buffer.add_string b "\\\""; go (i + 1) (i + 1)
+        | '\\' -> flush from i; Buffer.add_string b "\\\\"; go (i + 1) (i + 1)
+        | '\n' -> flush from i; Buffer.add_string b "\\n"; go (i + 1) (i + 1)
+        | '\r' -> flush from i; Buffer.add_string b "\\r"; go (i + 1) (i + 1)
+        | '<' -> flush from i; Buffer.add_string b "\\u003c"; go (i + 1) (i + 1)  (* never let a value close the <script> *)
+        | _ -> go from (i + 1)
+    in
+    Buffer.add_char b '"'; go 0 0; Buffer.add_char b '"'
+
   (* serialize the data context to a <script>-safe JS assignment *)
-  let js_string s =
-    let b = Buffer.create (String.length s + 2) in
-    Buffer.add_char b '"';
-    String.iter (fun c -> match c with
-      | '"' -> Buffer.add_string b "\\\"" | '\\' -> Buffer.add_string b "\\\\"
-      | '\n' -> Buffer.add_string b "\\n" | '\r' -> Buffer.add_string b "\\r"
-      | '<' -> Buffer.add_string b "\\u003c"  (* never let a value close the <script> *)
-      | c -> Buffer.add_char b c) s;
-    Buffer.add_char b '"';
-    Buffer.contents b
   let to_script () =
-    let pairs = Hashtbl.fold (fun k v acc -> (js_string k ^ ":" ^ js_string v) :: acc) (seed_table ()) [] in
-    "window.__FUR_DATA__={" ^ String.concat "," pairs ^ "}"
+    let seeds = seed_table () in
+    let quoted text = String.length text * 3 / 2 in  (* JSON is full of quotes *)
+    let b = Buffer.create (Hashtbl.fold (fun key json size -> size + quoted key + quoted json + 8) seeds 32) in
+    Buffer.add_string b "window.__FUR_DATA__={";
+    let rest = ref false in
+    Hashtbl.iter (fun key json ->
+        if !rest then Buffer.add_char b ',';
+        rest := true;
+        js_string_into b key; Buffer.add_char b ':'; js_string_into b json) seeds;
+    Buffer.add_char b '}';
+    Buffer.contents b
 end
 
 (* ---- CSRF, isomorphic: a form in ANY page — a static one, a handler, a hydrated SPA — carries the token
@@ -1216,14 +1238,14 @@ module Doc = struct
   let lang ?(default = "en") c = if c.lang = "" then default else c.lang (* the page's Head.lang *)
   let styles c = raw c.styles                               (* collected CSS *)
   let outlet c = raw c.body                                 (* the SSR'd app body *)
-  let seed c = Printf.sprintf "<script>%s</script>" c.data
+  let seed c rest = Fragment [ Raw "<script>"; Raw c.data; Raw "</script>"; Raw rest ]
   (* the page's JavaScript, whatever the page is: an inlined client (dev tooling), the app's bundle
      (a SPA — its hydration covers any island too), the islands bundle (a static page that rendered an
      island), or nothing at all *)
   let scripts c =
-    if c.client_js <> "" then raw (seed c ^ Printf.sprintf "<script>%s</script>" c.client_js)
-    else if c.bundle <> "" then raw (seed c ^ Printf.sprintf "<script src=\"%s\" defer></script>" c.bundle)
-    else if c.islands then raw (seed c ^ Printf.sprintf "<script src=\"%s\" defer></script>" Island.bundle)
+    if c.client_js <> "" then seed c (Printf.sprintf "<script>%s</script>" c.client_js)
+    else if c.bundle <> "" then seed c (Printf.sprintf "<script src=\"%s\" defer></script>" c.bundle)
+    else if c.islands then seed c (Printf.sprintf "<script src=\"%s\" defer></script>" Island.bundle)
     else raw ""
 end
 
@@ -1887,8 +1909,9 @@ let%test_unit "to_script contains pair" =
   Hunt_unit.check "to_script contains pair"
     (Hunt_unit.contains s "\"u\":\"ok\"")
 
-let%test "to_script escapes <" =
-  Data.js_string "<x>" = "\"\\u003cx>\""
+let%test "to_script: a value cannot end the <script>, nor its own string" =
+  Data.clear_seed (); Data.put_seed "u" "</script>\n\"é\\\r";
+  Data.to_script () = {|window.__FUR_DATA__={"u":"\u003c/script>\n\"é\\\r"}|}
 
 (* ──── router ──── *)
 

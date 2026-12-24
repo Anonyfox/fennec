@@ -129,4 +129,5 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list)
     (* an unmatched path renders the app's not_found page (rest__.mlx) — return it with a 404 status so
        crawlers and clients see a real not-found, not a soft-404 (200). A matched page is 200. *)
     let status = if Fur.Router.rendered_not_found router then 404 else 200 in
-    Some (Fur.document (m.document ctx), status)
+    let size = 4096 + String.length body + String.length ctx.data + String.length styles in
+    Some (Fur.document ~size (m.document ctx), status)
