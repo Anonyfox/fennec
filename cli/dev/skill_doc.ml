@@ -109,7 +109,7 @@ let render () =
       "";
       "## Mail";
       "";
-      "`Fennec.Mail.send (Mail.make ~from ~to_ ~subject ~text ?html ())` — one `MAIL_URL` knob (`smtp://`/`smtps://`; unset ⇒ logged). Inside a `[@workflow]` or an `[@after]` reaction a send is queued in the outbox and delivered exactly-once after commit. Links in a mail: `Paw.Url.absolute ?endpoint \"/orders/42\"` (the real dev port; `FENNEC_URL` / `FENNEC_URL_<NAME>` in production). In dev every DELIVERED mail lands in the built-in mailbox at `/_fennec/mailbox` on each endpoint (live, HTML sandboxed, `.eml` download) — nothing to wire. It is also the test oracle: `eventually (fun () -> get \"/_fennec/mailbox/messages.json\" ~expect:[ body_contains \"we've got it\" ])` (each `fennec test` instance has its own box).";
+      "`Fennec.Mail.send (Mail.make ~from ~to_ ~subject ~text ?html ())` — one `MAIL_URL` knob (`smtp://`/`smtps://`; unset ⇒ logged). Inside a `[@workflow]` or an `[@after]` reaction a send is queued in the outbox, delivered after the commit, and tried again for three days while the mail server is away; `Mail.send_later` does that from anywhere else, for whoever does not wait for the mail server. Links in a mail: `Paw.Url.absolute ?endpoint \"/orders/42\"` (the real dev port; `FENNEC_URL` / `FENNEC_URL_<NAME>` in production). In dev every DELIVERED mail lands in the built-in mailbox at `/_fennec/mailbox` on each endpoint (live, HTML sandboxed, `.eml` download) — nothing to wire. It is also the test oracle: `eventually (fun () -> get \"/_fennec/mailbox/messages.json\" ~expect:[ body_contains \"we've got it\" ])` (each `fennec test` instance has its own box).";
       "";
       "## Deploy";
       "";

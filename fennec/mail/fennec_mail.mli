@@ -105,9 +105,9 @@ val clear_dev_capture : unit -> unit
 
 (** Install a deferred-send hook. A message the hook ACCEPTS (returns [true]) is taken by it — the effects
     outbox — and NOT sent inline; {!Fennec.serve} wires this so a send made inside a workflow or reaction
-    is recorded in the transaction and delivered durably + exactly-once by the outbox worker. A send made
-    outside that context (the hook returns [false]) is sent inline as before. Default: no hook. *)
-val set_deferred_send : (t -> bool) -> unit
+    is recorded in the transaction and delivered durably by the outbox worker, and so is one of {!send_later}
+    ([~later:true]). Any other (the hook returns [false]) is sent inline. Default: no hook. *)
+val set_deferred_send : (later:bool -> t -> bool) -> unit
 
 (** Deliver now, through the ambient transport (and the {!set_dev_capture} tee) — skipping the
     {!on_before_send} hooks and the deferred-send gate. The effects outbox's worker calls this for a
@@ -115,7 +115,12 @@ val set_deferred_send : (t -> bool) -> unit
 val deliver : t -> (unit, error) result
 
 (** Send an email through the ambient transport (or {!log_transport} if {!boot} has not run). Runs the
-    {!on_before_send} hooks first. Inside a workflow or reaction the message is delivered from the outbox
-    once the transaction commits, exactly once — one that fails is told in the log and tried again, with
-    growing pauses, for three days. *)
+    {!on_before_send} hooks first. It comes back when the mail server has the message, or does not take it.
+    Inside a workflow or reaction the message is delivered from the outbox once the transaction commits — one
+    that fails is told in the log and tried again, with growing pauses, for three days. *)
 val send : t -> (unit, error) result
+
+(** {!send} for whoever does not wait for the mail server: the outbox has the message, as if it came from a workflow, and sends it within
+    a second. A visitor who has asked for a mail gets an answer at once then, also while the mail server is slow or away. Only a message
+    that can never be sent is an [Error]. (Without {!Fennec.serve}, as in a test, there is no outbox and it is {!send}.) *)
+val send_later : t -> (unit, error) result

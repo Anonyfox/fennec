@@ -903,7 +903,8 @@ module Wiring : sig
 end
 
 (** {1 Transactional account emails} — Meteor's [Accounts.sendVerificationEmail] family, delivered through
-    {!Fennec_mail} (the [MAIL_URL] transport; with it unset, mail is logged to stdout). *)
+    {!Fennec_mail} (the [MAIL_URL] transport; with it unset, mail is logged to stdout). The outbox sends them
+    ({!Fennec_mail.send_later}): no visitor waits for the mail server, and none is lost while it is away. *)
 
 (** The email templates — defaults + overrides, rendered with Fur (see {!Accounts_mailer}). *)
 module Mailer = Accounts_mailer
@@ -915,12 +916,12 @@ val set_email_templates : t -> Mailer.templates -> unit
 (** Verify a user's email address: issue an email-verification challenge for their primary address and
     send the rendered email (its link lands on {!verify_email}).
     [?link] builds the click URL from the token (default [Paw.Url.absolute "/verify-email?token=…"]). Returns
-    [Error msg] on no-email-on-file / unset templates / transport failure. *)
+    [Error msg] on no-email-on-file / unset templates. *)
 val send_verification_email : t -> ?link:(token:string -> string) -> user_id -> (unit, string) result
 
 (** The "forgot your password?" email: reset a forgotten password by issuing a password-reset challenge
     for [email] and sending its link. Non-enumerating: returns [Ok ()] even when no account has that
-    address. [?link] defaults to [Paw.Url.absolute "/reset-password?token=…"]; the page there finishes
+    address, and takes at least 50 ms for everybody. [?link] defaults to [Paw.Url.absolute "/reset-password?token=…"]; the page there finishes
     with {!reset_password}. *)
 val send_reset_password_email : t -> ?link:(token:string -> string) -> string -> (unit, string) result
 
@@ -1964,7 +1965,9 @@ module Advanced : sig
 
     Reads [email_param] (default ["email"]), calls {!issue_password_reset}, invokes [send] only when
     the account exists, then redirects to [success]. Missing/invalid input redirects to [error].
-    Unknown email still redirects to [success] to preserve non-enumerating UX. *)
+    Unknown email still redirects to [success] to preserve non-enumerating UX, and so does a [send] that
+    raises (the log has why). It should not wait for the mail server, or the time tells who has an account:
+    {!Fennec_mail.send_later}. *)
 val password_reset_request_paw :
   t ->
   ?email_param:string ->

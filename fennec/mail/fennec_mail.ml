@@ -138,9 +138,9 @@ let clear_dev_capture () = _dev_capture := None
 let boot ~net () = if Option.is_none !_transport then set_transport (transport_of_env ~net ())
 
 (* the effects-outbox seam: when a deferred-send hook is installed ({!Fennec.serve} wires the durable
-   outbox), a message it ACCEPTS (returns [true]) is taken by it — recorded for exactly-once async
-   delivery — instead of being sent inline. Default: no-op, so every send stays inline. *)
-let _deferred : (t -> bool) ref = ref (fun _ -> false)
+   outbox), a message it ACCEPTS (returns [true]) is taken by it — recorded, and delivered by its worker —
+   instead of being sent inline. Default: no-op, so every send stays inline. *)
+let _deferred : (later:bool -> t -> bool) ref = ref (fun ~later:_ _ -> false)
 let set_deferred_send f = _deferred := f
 
 (* the one place a message leaves: the transport, and then the dev-capture tee, so the dev mailbox shows exactly what was DELIVERED — a
@@ -153,13 +153,16 @@ let deliver m =
   sent
 
 (* one that can never be sent is told to whoever sends it, and not to the outbox, which would try for days *)
-let send m =
+let hand_in ~later m =
   match validate m with
   | Error _ as refused -> refused
   | Ok () ->
     if not (List.for_all (fun h -> h m) !_hooks) then Ok () (* a before-send hook dropped it *)
-    else if !_deferred m then Ok () (* a workflow effect: handed to the durable outbox, which calls [deliver] *)
+    else if !_deferred ~later m then Ok () (* the durable outbox has it, which calls [deliver] *)
     else deliver m
+
+let send m = hand_in ~later:false m
+let send_later m = hand_in ~later:true m
 
 (* ---- inline tests (the socket-level SMTP test lives in test/ — it needs a real Eio loop) ---- *)
 
@@ -221,12 +224,12 @@ let%test "a deferred (workflow) mail is captured only when the outbox DELIVERS i
   let delivered, sent = capture () in
   set_transport delivered;
   set_dev_capture (fun _ -> incr seen);
-  set_deferred_send (fun _ -> true);
+  set_deferred_send (fun ~later:_ _ -> true);
   let m = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
   let queued = send m in
   let at_send = !seen in
   let r = deliver m in
-  set_deferred_send (fun _ -> false);
+  set_deferred_send (fun ~later:_ _ -> false);
   clear_dev_capture ();
   queued = Ok () && at_send = 0 && r = Ok () && !seen = 1 && List.length (sent ()) = 1
 

@@ -14,20 +14,29 @@ open Accounts_request
 open Accounts_lifecycle
 open Accounts_login
 
-let send_failed c exn = Conn.text ~status:500 c ("Accounts delivery failed: " ^ Printexc.to_string exn)
+(* why it failed is for the log, and not for the visitor *)
+let tell_failed = function
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | Failure why -> tell_unless_sent (Error why)
+  | e -> tell_unless_sent (Error (Printexc.to_string e))
+
+let send_failed c e =
+  tell_failed e;
+  Conn.text ~status:500 c "The mail could not be sent. Please try again later."
 
 let password_reset_request_paw t ?(email_param = "email") ~path ~success ~error ~send () =
   Paw.Route.post path (fun c ->
       match Conn.param c email_param with
       | None -> Conn.redirect c error
       | Some email -> (
+        in_even_time @@ fun () ->
         match issue_password_reset t email with
         | Error _ -> Conn.redirect c error
         | Ok None -> Conn.redirect c success
-        | Ok (Some reset) -> (
-          match send reset with
-          | () -> Conn.redirect c success
-          | exception exn -> send_failed c exn)))
+        | Ok (Some reset) ->
+          (* a failure is not shown either: it would say that there is an account *)
+          (try send reset with e -> tell_failed e);
+          Conn.redirect c success))
 
 let append_query url params =
   let query =

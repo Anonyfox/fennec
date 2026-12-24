@@ -1,7 +1,7 @@
 (* Bridge Mail through the effects outbox — invisible machinery, installed by {!Fennec.serve}. A
    [Mail.send] made inside a workflow body (a transaction is open) or a reaction ([@after]) is recorded
-   in the outbox and delivered durably + exactly-once by the worker; a send made anywhere else (a request
-   handler, accounts) is sent inline, unchanged. This lives in the app layer because it joins Mail (a
+   in the outbox and delivered durably by the worker, and so is each [Mail.send_later]; a send made anywhere
+   else (a request handler) is sent inline, unchanged. This lives in the app layer because it joins Mail (a
    transport) and the workflow outbox (orchestration) — neither depends on the other; the bridge is two
    refs the framework wires at boot, so the layering stays clean. *)
 
@@ -68,8 +68,8 @@ let mail_of_bson (d : B.t) : Mail.t =
 let install () =
   Outbox.register ~kind:"mail" ~at_once:4 (fun ~id:_ payload ->
       match Mail.deliver (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
-  Mail.set_deferred_send (fun m ->
-      if Tx.current () <> None || Workflow.in_effect () then (
+  Mail.set_deferred_send (fun ~later m ->
+      if later || Tx.current () <> None || Workflow.in_effect () then (
         Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
         true)
       else false)

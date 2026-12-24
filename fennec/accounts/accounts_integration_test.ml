@@ -1830,6 +1830,18 @@ let%test "password_reset_request_paw sends only existing reset tokens and redire
   existing.H.status = 303 && location_ existing = Some "/sent" && Option.is_some !sent
   && missing.H.status = 303 && location_ missing = Some "/sent"
 
+let%test "password_reset_request_paw: that a mail could not be sent does not tell who has an account" =
+  let a = test_accounts () in
+  let _ = create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () in
+  let app = password_reset_request_paw a ~path:"/forgot" ~success:"/sent" ~error:"/error" ~send:(fun _ -> failwith "mail.example.com does not answer") () in
+  let answer email = let r = Paw.run app (post_form_ "/forgot" ("email=" ^ email)) in (r.H.status, location_ r, r.H.body) in
+  answer "ada%40example.com" = answer "missing%40example.com"
+
+let%test "email_otp_request_paw: why a mail could not be sent is for the log" =
+  let app = email_otp_request_paw (test_accounts ()) ~path:"/code" ~success:"/sent" ~error:"/error" ~send:(fun _ -> failwith "mail.example.com does not answer") () in
+  let r = Paw.run app (post_form_ "/code" "email=ada%40example.com") in
+  r.H.status = 500 && not (Hunt_unit.contains r.H.body "example.com")
+
 let%test "password_reset_paw sets a login cookie after consuming a reset token" =
   let a = test_accounts () in
   match create_user a ~username:"ada" ~email:"ada@example.com" ~password:"old" () with

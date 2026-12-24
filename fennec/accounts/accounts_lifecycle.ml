@@ -905,8 +905,8 @@ let consume_enrollment t token =
 
 (* ---- delivering the account emails — Meteor's Accounts.sendVerificationEmail / sendResetPasswordEmail /
    sendEnrollmentEmail. Each issues the challenge, builds the action URL (base = Paw.Url.base () — FENNEC_URL, else
-   the primary endpoint's dev port or production host; pass [~link] for a custom route), renders the configured template, and submits via
-   the ambient {!Fennec_mail} transport. Errors come back as a human string. ---- *)
+   the primary endpoint's dev port or production host; pass [~link] for a custom route), renders the configured template, and leaves the
+   mail to the outbox: nobody waits for the mail server, and none is lost while it is away. Errors come back as a human string. ---- *)
 
 (* the primary endpoint's public base (Paw.Url: FENNEC_URL, else the real dev port / production host) *)
 let mail_base_url () = Paw.Url.base ()
@@ -929,7 +929,12 @@ let deliver t (select : Mailer.templates -> Mailer.template) ~email ~url =
   | None -> Error "Accounts: email templates not configured (call set_email_templates first)"
   | Some tpls -> (
     let msg = Mailer.message ~from:tpls.Mailer.from ~site_name:tpls.Mailer.site_name (select tpls) ~email ~url in
-    match Fennec_mail.send msg with Ok () -> Ok () | Error e -> Error (Fennec_mail.string_of_error e))
+    match Fennec_mail.send_later msg with Ok () -> Ok () | Error e -> Error (Fennec_mail.string_of_error e))
+
+(* a visitor who has asked for a mail is not told why there is none *)
+let tell_unless_sent = function
+  | Ok _ -> ()
+  | Error why -> Printf.eprintf "[accounts] a mail could not be sent: %s\n%!" why
 
 let send_verification_email t ?(link = default_link "/verify-email") uid =
   match find_required_user t uid with
@@ -943,12 +948,22 @@ let send_verification_email t ?(link = default_link "/verify-email") uid =
       | Ok issued ->
         deliver t (fun tp -> tp.Mailer.verify_email) ~email ~url:(link ~token:(Challenge.token_to_string issued.Email.token))))
 
+(* What is done for an account takes a few milliseconds more than looking in vain for one, and that could be measured: so nobody has an
+   answer before fifty. Without a loop, as in a script, there is nobody who waits for one. *)
+let in_even_time work =
+  match Eio.Fiber.check () with
+  | () -> fst (Eio.Fiber.pair work (fun () -> Eio_unix.sleep 0.05))
+  | exception Effect.Unhandled _ -> work ()
+
+(* non-enumerating: neither the answer nor the time that it takes reveals whether the address has an account *)
 let send_reset_password_email t ?(link = default_link "/reset-password") email =
-  match issue_password_reset t ~ttl:t.config.reset_token_lifetime email with
-  | Error e -> Error (string_of_error e)
-  | Ok None -> Ok () (* non-enumerating: never reveal whether the address has an account *)
-  | Ok (Some pr) ->
-    deliver t (fun tp -> tp.Mailer.reset_password) ~email ~url:(link ~token:(Challenge.token_to_string pr.token))
+  in_even_time @@ fun () ->
+  if Result.is_error (Email.normalize email) then Ok ()
+  else
+    match issue_password_reset t ~ttl:t.config.reset_token_lifetime email with
+    | Error e -> Error (string_of_error e)
+    | Ok None -> Ok ()
+    | Ok (Some pr) -> deliver t (fun tp -> tp.Mailer.reset_password) ~email ~url:(link ~token:(Challenge.token_to_string pr.token))
 
 (* Meteor's Accounts.createUserVerifyingEmail: create the user, then send a verification email to that
    address in one step. The user IS created on success; delivery is best-effort (a failure does not undo
@@ -956,7 +971,7 @@ let send_reset_password_email t ?(link = default_link "/reset-password") email =
 let create_user_verifying_email t ?id ?username ~email ?password ?profile ?link () =
   Result.map
     (fun user ->
-      ignore (send_verification_email t ?link user.id);
+      tell_unless_sent (send_verification_email t ?link user.id);
       user)
     (create_user t ?id ?username ~email ?password ?profile ())
 

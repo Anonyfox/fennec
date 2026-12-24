@@ -170,7 +170,7 @@ struct
                address CAN be verified) and return a no-token "verify first" outcome — the row exists,
                but no session is minted and the invocation stays anonymous. *)
             if t.config.require_verified_email && not (List.exists (fun e -> e.verified) u.emails) then (
-              ignore (send_verification_email t u.id);
+              tell_unless_sent (send_verification_email t u.id);
               Bson.doc
                 [
                   ("id", Bson.str u.id);
@@ -183,7 +183,7 @@ struct
               | Ok (_, token) ->
                 inv.R.set_user_id (Some u.id);
                 (* Meteor's Accounts.config({sendVerificationEmail}) — best-effort, never blocks signup *)
-                if t.config.auto_send_verification_email then ignore (send_verification_email t u.id);
+                if t.config.auto_send_verification_email then tell_unless_sent (send_verification_email t u.id);
                 Bson.doc [ ("id", Bson.str u.id); ("token", Bson.str token); ("user", user_doc u) ])))
       | _ -> bad_request "createUser expects one document argument"
     in
@@ -326,7 +326,7 @@ struct
           (* throttle reset requests (IP + email) so the method can't be used to spam a mailbox;
              non-enumerating + best-effort — always returns ok, whether or not the address has an account *)
           throttle_login inv (By_email email);
-          ignore (send_reset_password_email t email);
+          tell_unless_sent (send_reset_password_email t email);
           Bson.doc [ ("ok", Bson.Bool true) ])
       | _ -> bad_request "forgotPassword expects one document argument"
     in
@@ -962,20 +962,38 @@ let%test "methods: enrollAccount sets the first password and rebinds user_id" =
         id_ok && Result.is_ok (login_with_password a (By_username "ada") ~password:"pw")
       | _ -> false)
 
-let%test "methods: forgotPassword sends a reset email and is non-enumerating (always ok)" =
+(* an app in which only ada@example.com has an account: [ok email] is whether somebody who has forgotten the password of it is told that
+   all is well *)
+let%fixture forgetful_ () =
   Test_methods_runtime.registered := [];
-  let tr, sent = Fennec_mail.capture () in
-  Fennec_mail.set_transport tr;
   let a = make ~secret:"accounts-test-secret-fp" ~store:(memory_store ()) ~password_hasher:test_hasher () in
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   let _ = create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () in
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.30"; is_simulation = false; set_user_id = (fun _ -> ()) } in
-  let ok email =
+  fun email ->
     match find_registered_ "forgotPassword" inv [ Bson.doc [ ("email", Bson.str email) ] ] with
     | Bson.Document kvs -> List.assoc_opt "ok" kvs = Some (Bson.Bool true)
     | _ -> false
+
+let%test_unit "methods: forgotPassword does not wait for the mail server, and takes as long for everybody [budget 500ms: three waits of 50 ms]" =
+  Eio_main.run @@ fun _ ->
+  let ok = forgetful_ () and kept = ref 0 in
+  Fennec_mail.set_transport (fun _ -> failwith "it has been called");
+  Fennec_mail.set_deferred_send (fun ~later _ -> if later then incr kept; later);
+  Fun.protect ~finally:(fun () -> Fennec_mail.set_deferred_send (fun ~later:_ _ -> false)) @@ fun () ->
+  let asks email =
+    let began = Unix.gettimeofday () in
+    Hunt_unit.check (email ^ " is told that all is well") (ok email);
+    Hunt_unit.check (email ^ " waits") (Unix.gettimeofday () -. began >= 0.045)
   in
+  List.iter asks [ "ada@example.com"; "nobody@example.com"; "nobody" ];
+  Hunt_unit.check "the mail for ada is kept for later" (!kept = 1)
+
+let%test "methods: forgotPassword sends a reset email and is non-enumerating (always ok)" =
+  let tr, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport tr;
+  let ok = forgetful_ () in
   (* a known and an unknown address BOTH return ok (no enumeration); only the known one delivers mail *)
   ok "ada@example.com"
   && ok "nobody@example.com"

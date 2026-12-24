@@ -30,8 +30,8 @@ let () =
   Mail.set_transport transport (* the ambient transport (direct sends) AND the outbox deliverer below *);
   Outbox.register ~kind:"mail" (fun ~id:_ payload ->
       match transport (mk (Option.value ~default:"" (B.get_string payload "subject"))) with Ok () -> () | Error _ -> failwith "x");
-  Mail.set_deferred_send (fun m ->
-      if Tx.current () <> None || Workflow.in_effect () then (
+  Mail.set_deferred_send (fun ~later m ->
+      if later || Tx.current () <> None || Workflow.in_effect () then (
         Outbox.enqueue ~kind:"mail" ~payload:(B.doc [ ("subject", B.str m.Mail.subject) ]);
         true)
       else false);
@@ -58,5 +58,11 @@ let () =
   (try Tx.run (fun () -> ignore (Mail.send (mk "ghost")); failwith "boom") with _ -> ());
   Outbox.tick ~clock coll;
   check "a rolled-back workflow send is never delivered" (sent () = 3);
+
+  (* 5. whoever does not wait for the mail server has the outbox do it, without a workflow *)
+  ignore (Mail.send_later (mk "later"));
+  check "a mail for later is not sent inline" (sent () = 3);
+  Outbox.tick ~clock coll;
+  check "the worker delivered it" (sent () = 4);
 
   Printf.printf "all mail-outbox bridge tests passed\n%!"

@@ -534,7 +534,8 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
 - **Enumeration resistance.** Password login returns one indistinguishable error for
   unknown-account vs wrong-password by default (`password.ambiguous_error_messages`; the hooks and
   audit log still see the real reason). `issue_password_reset` / `send_reset_password_email` return
-  success even for addresses with no account, so the UX cannot be used as an account oracle.
+  success even for addresses with no account, so the UX cannot be used as an account oracle. Nor can
+  the time that it takes: the mail is left to the outbox, and nobody has an answer before 50 ms.
   *Deliberate trade-off:* signup is **not** non-enumerating — `create_user` / the `createUser` method
   return a distinct `Duplicate_email` / `Duplicate_username` so the form can say "that's taken"
   (Meteor parity; a usable-signup-UX vs strict-enumeration-resistance call). Front a public signup with

@@ -548,25 +548,25 @@ module Wiring = struct
       Paw.Route.post (p "password/reset-request") (fun c ->
           match Conn.param c "email" with
           | None -> Conn.redirect c error
-          | Some email -> ignore (send_reset_password_email t ~link:reset_link email); Conn.redirect c success);
+          | Some email -> tell_unless_sent (send_reset_password_email t ~link:reset_link email); Conn.redirect c success);
       password_reset_paw t ~mfa_required ~path:(p "password/reset") ~success ~error ();
       enrollment_paw t ~mfa_required ~path:(p "password/enroll") ~success ~error ();
       (* request an email-verification email for the current user *)
       Paw.Route.post (p "email/verify-request") (fun c ->
           match user_id c with
           | None -> Conn.redirect c error
-          | Some uid -> ignore (send_verification_email t ~link:verify_link uid); Conn.redirect c success);
+          | Some uid -> tell_unless_sent (send_verification_email t ~link:verify_link uid); Conn.redirect c success);
       email_verification_paw t ~mfa_required ~path:(p "email/verify") ~success ~error ();
       (* request a magic login link / an OTP code (both naturally non-enumerating) *)
       Paw.Route.post (p "email/login-link-request") (fun c ->
           match Conn.param c "email" with
           | None -> Conn.redirect c error
-          | Some email -> ignore (send_login_token_email t email); Conn.redirect c success);
+          | Some email -> tell_unless_sent (send_login_token_email t email); Conn.redirect c success);
       email_login_link_paw t ~mfa_required ~path:(p "email/login-link") ~success ~error ();
       Paw.Route.post (p "email/otp-request") (fun c ->
           match Conn.param c "email" with
           | None -> Conn.redirect c error
-          | Some email -> ignore (send_login_token_email t email); Conn.redirect c success);
+          | Some email -> tell_unless_sent (send_login_token_email t email); Conn.redirect c success);
       email_otp_paw t ~mfa_required ~path:(p "email/otp") ~success ~error ();
     ]
 
