@@ -1,7 +1,7 @@
 (* The transparent transaction over REAL replica-set MongoDB — the libmongoc client-session path
    (session_start / *_s ops / session_commit|abort): commit on return, roll back on raise
    (insert / update / remove), and read-your-writes. Stands up a managed single-node replica set
-   (Mongo_rs); SKIPS cleanly (exit 0) when no mongod is installed, so CI without mongo stays green. *)
+   (Burrow_mongoc.Mongod); SKIPS cleanly (exit 0) when no mongod is installed, so CI without mongo stays green. *)
 
 module Mongod = Burrow_mongoc.Mongod
 module D = Fennec_data

@@ -41,4 +41,4 @@ let () =
       Unix.putenv "MONGO_URL" ":memory:";
       M.ensure_dev ~root:"/tmp/fennec_evt" ~base_port:5000 ();
       assert (Sys.getenv_opt "MONGO_URL" = Some ":memory:"));
-  print_string "mongo_rs ensure_dev (burrow:// default + per-port isolation + free mongosh port + explicit wins): OK\n"
+  print_string "dev_db ensure_dev (burrow:// default + per-port isolation + free mongosh port + explicit wins): OK\n"
