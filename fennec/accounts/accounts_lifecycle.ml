@@ -621,9 +621,11 @@ let create_org t ?(now = now) ?status ?domains ?policy ~id ~name () =
             Audit.Success ~metadata:[ ("action", "create_org") ];
           Ok org))
 
+let no_such_org = Login_rejected "Organization not found"
+
 let add_org_member t ?(now = now) ?status ?role ?external_id ~org_id ~user_id () =
   match t.store.orgs.Org.find_org org_id with
-  | None -> Error (Login_rejected "Organization not found")
+  | None -> Error no_such_org
   | Some _ ->
     Result.bind (find_required_user t user_id) (fun _ ->
         Result.bind
@@ -633,9 +635,14 @@ let add_org_member t ?(now = now) ?status ?role ?external_id ~org_id ~user_id ()
             Result.bind
               (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_membership membership))
               (fun () ->
-                record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ~mechanism:Audit.Org t
-                  Audit.Org_policy_change (Audit.User user_id) Audit.Success ~metadata:[ ("action", "add_member") ];
-                Ok membership)))
+                (* deleted meanwhile: whoever deletes it may have looked for its members before this one was there *)
+                if t.store.orgs.Org.find_org org_id = None then (
+                  ignore (t.store.orgs.Org.delete_membership ~org_id ~user_id);
+                  Error no_such_org)
+                else (
+                  record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ~mechanism:Audit.Org t
+                    Audit.Org_policy_change (Audit.User user_id) Audit.Success ~metadata:[ ("action", "add_member") ];
+                  Ok membership))))
 
 let invite_hash t token = sha256_hex (signing_secret t ^ "\000accounts-invite\000" ^ token)
 
@@ -683,24 +690,34 @@ let accept_org_invite t ?(now = now) token ~user_id =
       | Some invite
         when not (List.exists (fun email -> normalize_email email.address = invite.email) user.emails) ->
         Error (Login_rejected "Invite email does not belong to this user")
-      | Some invite ->
-        Result.bind
-          (add_org_member t ~now ~role:invite.role ~org_id:invite.org_id ~user_id ())
-          (fun membership ->
-            let invite = { invite with status = Org.Invite_accepted; accepted_at = Some (now ()) } in
-            Result.bind
-              (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_invite invite))
-              (fun () -> Ok membership)))
+      | Some invite -> (
+        (* The invite comes first: whoever takes it back at the same moment hears that it is too late, or this one does. *)
+        let accept (i : Org.invite) =
+          if i.token_hash = invite.token_hash && org_invite_open ~now i then
+            Some { i with status = Org.Invite_accepted; accepted_at = Some (now ()) }
+          else None
+        in
+        match t.store.orgs.Org.update_invite invite.id accept with
+        | Error e -> Error (Store_error e)
+        | Ok None -> Error (Login_rejected "Invite is not pending")
+        | Ok (Some _) ->
+          let joined = add_org_member t ~now ~role:invite.role ~org_id:invite.org_id ~user_id () in
+          (* good for another try, then *)
+          if Result.is_error joined then ignore (t.store.orgs.Org.update_invite invite.id (fun _ -> Some invite));
+          joined))
 
 let revoke_org_invite t ?(now = now) ?actor ?request id =
-  match t.store.orgs.Org.find_invite id with
-  | Some invite when invite.status = Org.Invite_pending ->
-    let invite = { invite with status = Org.Invite_revoked; revoked_at = Some (now ()) } in
-    Result.bind (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_invite invite)) (fun () ->
-        org_audit t ~now ?actor ?request ~org_id:invite.org_id "revoke_invite";
-        Ok invite)
-  | Some _ -> Error (Login_rejected "Invite is not pending")
-  | None -> Error (Login_rejected "Invite not found")
+  let take_back (i : Org.invite) =
+    if i.status = Org.Invite_pending then Some { i with status = Org.Invite_revoked; revoked_at = Some (now ()) } else None
+  in
+  match t.store.orgs.Org.update_invite id take_back with
+  | Error e -> Error (Store_error e)
+  | Ok (Some invite) ->
+    org_audit t ~now ?actor ?request ~org_id:invite.org_id "revoke_invite";
+    Ok invite
+  | Ok None ->
+    let is_there = t.store.orgs.Org.find_invite id <> None in
+    Error (Login_rejected (if is_there then "Invite is not pending" else "Invite not found"))
 
 let audit_log t ?target_user_id ?org_id ?kind () = Audit.list ?target_user_id ?org_id ?kind t.store.audit
 
@@ -718,15 +735,15 @@ let org_invites t ?(now = now) org_id =
   |> List.filter (fun (i : Org.invite) -> i.status = Org.Invite_pending && i.expires_at > now ())
 
 let set_org_member_role t ?(now = now) ?(actor = Audit.Anonymous) ?request ~org_id ~user_id role =
-  match t.store.orgs.Org.find_membership ~org_id ~user_id with
-  | None -> Error (Login_rejected "Not a member of this organization")
-  | Some m ->
-    Result.bind (Result.map_error (fun e -> Login_rejected (Org.string_of_error e)) (Org.normalize_role role)) (fun role ->
-        let m = { m with role; updated_at = Some (now ()) } in
-        Result.bind (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_membership m)) (fun () ->
-            record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ?request ~mechanism:Audit.Org t Audit.Role_change
-              actor Audit.Success ~metadata:[ ("role", role) ];
-            Ok m))
+  Result.bind (Result.map_error (fun e -> Login_rejected (Org.string_of_error e)) (Org.normalize_role role)) (fun role ->
+      let give (m : Org.membership) = Some { m with role; updated_at = Some (now ()) } in
+      match t.store.orgs.Org.update_membership ~org_id ~user_id give with
+      | Error e -> Error (Store_error e)
+      | Ok None -> Error (Login_rejected "Not a member of this organization")
+      | Ok (Some m) ->
+        record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ?request ~mechanism:Audit.Org t Audit.Role_change
+          actor Audit.Success ~metadata:[ ("role", role) ];
+        Ok m)
 
 let remove_org_member t ?(now = now) ?actor ?request ~org_id ~user_id () =
   match t.store.orgs.Org.delete_membership ~org_id ~user_id with
@@ -743,12 +760,12 @@ let delete_org t ?(now = now) ?actor ?request id =
   | None -> Error (Login_rejected "Organization not found")
   | Some _ ->
     let rec each f = function [] -> Ok () | x :: rest -> Result.bind (f x) (fun _ -> each f rest) in
-    let removed =
+    let without_people () =
       Result.bind (each (fun (m : Org.membership) -> orgs.Org.delete_membership ~org_id:id ~user_id:m.user_id) (orgs.Org.list_memberships ~org_id:id ()))
-        (fun () ->
-          Result.bind (each (fun (i : Org.invite) -> orgs.Org.delete_invite i.id) (orgs.Org.list_invites ~org_id:id ()))
-            (fun () -> orgs.Org.delete_org id))
+        (fun () -> each (fun (i : Org.invite) -> orgs.Org.delete_invite i.id) (orgs.Org.list_invites ~org_id:id ()))
     in
+    (* and once more for whoever joined until it was gone *)
+    let removed = Result.bind (without_people ()) (fun () -> Result.bind (orgs.Org.delete_org id) (fun _ -> without_people ())) in
     match removed with
     | Ok _ -> org_audit t ~now ?actor ?request ~org_id:id "delete_org"; Ok ()
     | Error e -> Error (Store_error e)

@@ -128,7 +128,10 @@ type store = {
   find : string -> credential option;
   list : ?user_id:string -> unit -> credential list;
   insert : credential -> (unit, string) result;
-  update : credential -> (unit, string) result;
+  update : string -> (credential -> credential option) -> (credential option, string) result;
+      (** Makes of the credential with this id, as it is when it is written, what the function makes of it. [None] if there is none or the
+          function says so: nothing is written then. The function may be asked more than once, if the credential is used at the same
+          moment. *)
   delete : string -> (bool, string) result;
 }
 
@@ -188,6 +191,10 @@ val finish_assertion :
   assertion_response ->
   token:Challenge.token ->
   (assertion, error) result
+
+(** What the credential, as it is now, becomes by an assertion: its counter, whether it is backed up, when it was used last. [None] if
+    the counter has gone on meanwhile: then there are two of this key. For {!type-store}'s [update]. *)
+val used : assertion -> credential -> credential option
 
 (** Canonical identity key for a passkey credential. *)
 val identity : credential -> (Identity.key, error) result

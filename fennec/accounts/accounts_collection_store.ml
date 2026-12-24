@@ -35,6 +35,47 @@ module Codec = Accounts_codec
   let map_store_error = function Ok x -> Ok x | Error e -> Error (Store_error e)
   let map_challenge_error = function Ok x -> Ok x | Error e -> Error (Challenge.Store_error e)
 
+  (* Makes of a document what [change] makes of it. Another server may write between the reading and the writing. So only the fields
+     that the change alters are written, and only if they still are what they were, and what else it was [decided_by]. If they are not,
+     the change is asked for again. In a field of [latest] the last one who writes is right, whatever was there. *)
+  let alter collection id ?(decided_by = []) ?(latest = []) ~of_doc ~to_doc ~none ~failed change =
+    let ( let* ) = Result.bind in
+    let names doc = List.map fst (Bson.fields doc) in
+    let rec attempt left =
+      let* was = Option.to_result ~none (collection.find_one (id_selector id)) in
+      let* before = of_doc was in
+      let* next = change before in
+      let doc = to_doc next in
+      let altered = List.filter (fun (name, v) -> not (Option.equal Bson.equal (Bson.get was name) (Some v))) (Bson.fields doc) in
+      let gone = List.filter (fun name -> Bson.get doc name = None) (names (to_doc before)) in
+      let compared = List.filter (fun name -> not (List.mem name latest)) (List.map fst altered @ gone) in
+      let as_it_was name =
+        (name, match Bson.get was name with Some v -> Bson.doc [ ("$eq", v) ] | None -> Bson.doc [ ("$exists", Bson.bool false) ])
+      in
+      let filter = Bson.doc (("_id", Bson.str id) :: List.map as_it_was (List.sort_uniq compare (compared @ decided_by))) in
+      let update =
+        (if altered = [] then [] else [ ("$set", Bson.doc altered) ])
+        @ if gone = [] then [] else [ ("$unset", Bson.doc (List.map (fun name -> (name, Bson.int 1)) gone)) ]
+      in
+      if update = [] then Ok next
+      else
+        match collection.update_one ~filter ~update:(Bson.doc update) with
+        | Ok 0 when left > 0 -> attempt (left - 1)
+        | Ok 0 -> Error (failed "it is changed by others again and again")
+        | Ok _ -> Ok next
+        | Error e -> Error (failed e)
+    in
+    attempt 10
+
+  (* the same for a change that may leave it as it is: [None] then, and also if there is no such document *)
+  let alter_if collection id ?decided_by ?latest ~of_doc ~to_doc change =
+    let of_doc doc = Result.map_error (fun _ -> None) (of_doc doc) in
+    let change x = Option.to_result ~none:None (change x) in
+    match alter collection id ?decided_by ?latest ~of_doc ~to_doc ~none:None ~failed:Option.some change with
+    | Ok next -> Ok (Some next)
+    | Error None -> Ok None
+    | Error (Some why) -> Error why
+
   let user_store mutex c =
     (* Pure single-read lookups run WITHOUT [mutex]: one [find_one] is atomic on every backend on its own
        (minimongo's per-op lock / burrow's MVCC snapshot / the thread-safe mongoc pool). [mutex] exists only
@@ -99,31 +140,16 @@ module Codec = Accounts_codec
       | None, Some name when exists_other_username u.id name -> Error (Duplicate_username (normalize_username name))
       | None, _ -> Ok ()
     in
-    (* Another server may write between the reading and the writing. So only the fields that this change alters are written, and only if
-       they still are what they were when it was decided. If somebody has altered the same ones, the change is asked for again. *)
     let update_user id change =
       let ( let* ) = Result.bind in
-      let rec attempt left =
-        let* was = Option.to_result ~none:User_not_found (c.users.find_one (id_selector id)) in
-        let* read = Codec.user_of_doc was in
-        let* u = change read in
-        let* () = validate_user_shape u in
-        let* () = not_taken u in
-        let doc = Codec.user_to_doc { u with id } in
-        let altered = List.filter (fun (name, v) -> not (Option.equal Bson.equal (Bson.get was name) (Some v))) (Bson.fields doc) in
-        let gone = List.filter (fun name -> Bson.get was name <> None && Bson.get doc name = None) Codec.optional_fields in
-        let as_it_was name = (name, Option.value ~default:(Bson.doc [ ("$exists", Bson.bool false) ]) (Bson.get was name)) in
-        let filter = Bson.doc (("_id", Bson.str id) :: List.map as_it_was (List.map fst altered @ gone)) in
-        let u = { u with id; updated_at = now () } in
-        let set = ("$set", Bson.doc (("updatedAt", Bson.float u.updated_at) :: altered)) in
-        let update = if gone = [] then [ set ] else [ set; ("$unset", Bson.doc (List.map (fun name -> (name, Bson.int 1)) gone)) ] in
-        match map_store_error (c.users.update_one ~filter ~update:(Bson.doc update)) with
-        | Ok 0 when left > 0 -> attempt (left - 1)
-        | Ok 0 -> Error (Store_error "an account is changed by others again and again")
-        | Ok _ -> Ok u
-        | Error _ as e -> e
-      in
-      with_lock mutex (fun () -> attempt 10)
+      with_lock mutex (fun () ->
+          alter c.users id ~latest:[ "updatedAt" ] ~of_doc:Codec.user_of_doc ~to_doc:(fun u -> Codec.user_to_doc u) ~none:User_not_found
+            ~failed:(fun why -> Store_error why)
+            (fun was ->
+              let* u = change was in
+              let* () = validate_user_shape u in
+              let* () = not_taken u in
+              Ok { u with id; updated_at = now () }))
     in
     let password_hash id =
       match c.users.find_one (id_selector id) with
@@ -232,67 +258,54 @@ module Codec = Accounts_codec
           | None -> Ok None
           | Some doc -> Result.map Option.some (Codec.challenge_of_doc doc))
     in
-    let update_record r secret_hash =
-      c.challenges.update_one ~filter:(id_selector r.Challenge.id)
-        ~update:(Bson.doc [ ("$set", Codec.set_fields (Codec.challenge_to_doc r ~secret_hash)) ])
+    (* A token is good for one time, and each wrong guess counts, also when two servers are asked at the same moment. *)
+    let change id =
+      let of_doc doc =
+        match (Codec.challenge_of_doc doc, Codec.secret_hash doc) with
+        | Ok r, Some hash -> Ok (r, hash)
+        | Ok _, None -> Error (Challenge.Store_error "Malformed challenge secret hash")
+        | (Error _ as e), _ -> e
+      in
+      alter c.challenges id ~decided_by:[ "consumedAt"; "revokedAt"; "attempts" ] ~of_doc
+        ~to_doc:(fun (r, secret_hash) -> Codec.challenge_to_doc r ~secret_hash)
+        ~none:Challenge.Invalid_token
+        ~failed:(fun why -> Challenge.Store_error why)
     in
     let consume id purpose ~secret_hash ~now =
+      let all_tried (r : Challenge.record) = option_exists (fun max -> r.attempts >= max) r.max_attempts in
+      let used =
+        with_lock mutex (fun () ->
+            change id (fun ((r : Challenge.record), hash) ->
+                if r.purpose <> purpose then Error Challenge.Wrong_purpose
+                else if r.revoked_at <> None then Error Challenge.Revoked
+                else if r.consumed_at <> None then Error Challenge.Already_consumed
+                else if now > r.expires_at then Error Challenge.Expired
+                else if all_tried r then Error Challenge.Too_many_attempts
+                else if hash <> secret_hash then Ok ({ r with attempts = r.attempts + 1 }, hash)
+                else Ok ({ r with consumed_at = Some now }, hash)))
+      in
+      Result.bind used (fun (r, _) ->
+          if r.consumed_at <> None then Ok r
+          else Error (if all_tried r then Challenge.Too_many_attempts else Challenge.Invalid_token))
+    in
+    let take_back id ~now =
+      match change id (fun (r, hash) -> if active r then Ok ({ r with revoked_at = Some now }, hash) else Error Challenge.Revoked) with
+      | Ok _ -> Ok true
+      | Error (Challenge.Store_error _ as e) -> Error e
+      | Error _ -> Ok false
+    in
+    let revoke id ~now = with_lock mutex (fun () -> take_back id ~now) in
+    let revoke_where ?purpose selector ~now =
       with_lock mutex (fun () ->
-          match c.challenges.find_one (id_selector id) with
-          | None -> Error Challenge.Invalid_token
-          | Some doc -> (
-            match (Codec.challenge_of_doc doc, Codec.secret_hash doc) with
-            | Error _ as e, _ -> e
-            | Ok _, None -> Error (Challenge.Store_error "Malformed challenge secret hash")
-            | Ok r, Some _ when r.purpose <> purpose -> Error Challenge.Wrong_purpose
-            | Ok r, Some _ when r.revoked_at <> None -> Error Challenge.Revoked
-            | Ok r, Some _ when r.consumed_at <> None -> Error Challenge.Already_consumed
-            | Ok r, Some _ when now > r.expires_at -> Error Challenge.Expired
-            | Ok r, Some _ when option_exists (fun max -> r.attempts >= max) r.max_attempts ->
-              Error Challenge.Too_many_attempts
-            | Ok r, Some hash when hash <> secret_hash ->
-              let attempts = r.attempts + 1 in
-              let r = { r with attempts } in
-              ignore (update_record r hash);
-              if option_exists (fun max -> attempts >= max) r.max_attempts then Error Challenge.Too_many_attempts
-              else Error Challenge.Invalid_token
-            | Ok r, Some hash ->
-              let r = { r with consumed_at = Some now } in
-              Result.bind (map_challenge_error (update_record r hash)) (fun n ->
-                  if n = 0 then Error Challenge.Invalid_token else Ok r)))
+          let taken_back doc =
+            match Codec.challenge_of_doc doc with
+            | Ok r when active r && purpose_matches purpose r -> take_back r.id ~now = Ok true
+            | _ -> false
+          in
+          Ok (List.length (List.filter taken_back (c.challenges.find (Bson.doc selector)))))
     in
-    let revoke id ~now =
-      with_lock mutex (fun () ->
-          match c.challenges.find_one (id_selector id) with
-          | None -> Ok false
-          | Some doc -> (
-            match (Codec.challenge_of_doc doc, Codec.secret_hash doc) with
-            | Ok r, Some hash when active r ->
-              let r = { r with revoked_at = Some now } in
-              Result.map (fun n -> n > 0) (map_challenge_error (update_record r hash))
-            | Ok _, _ -> Ok false
-            | Error _ as e, _ -> e))
-    in
-    let revoke_where ?purpose pred ~now =
-      with_lock mutex (fun () ->
-          let changed = ref 0 in
-          List.iter
-            (fun doc ->
-              match (Codec.challenge_of_doc doc, Codec.secret_hash doc) with
-              | Ok r, Some hash when active r && purpose_matches purpose r && pred r ->
-                let r = { r with revoked_at = Some now } in
-                (match update_record r hash with Ok n -> changed := !changed + n | Error _ -> ())
-              | _ -> ())
-            (c.challenges.find (Bson.doc []));
-          Ok !changed)
-    in
-    let revoke_user ?purpose user_id ~now =
-      revoke_where ?purpose (fun r -> r.Challenge.metadata.user_id = Some user_id) ~now
-    in
-    let revoke_email ?purpose email ~now =
-      let email = normalize_email email in
-      revoke_where ?purpose (fun r -> r.Challenge.metadata.email = Some email) ~now
-    in
+    let revoke_user ?purpose user_id ~now = revoke_where ?purpose [ ("metadata.userId", Bson.str user_id) ] ~now in
+    let revoke_email ?purpose email ~now = revoke_where ?purpose [ ("metadata.email", Bson.str (normalize_email email)) ] ~now in
     let gc_expired ~now =
       with_lock mutex (fun () ->
           map_challenge_error
@@ -316,12 +329,9 @@ module Codec = Accounts_codec
           else if c.passkeys.find_one (id_selector credential.id) <> None then Error "duplicate passkey credential id"
           else c.passkeys.insert_one (Codec.passkey_to_doc credential))
     in
-    let update (credential : Passkey.credential) =
+    let update id change =
       with_lock mutex (fun () ->
-          Result.bind
-            (c.passkeys.update_one ~filter:(id_selector credential.Passkey.id)
-               ~update:(Bson.doc [ ("$set", Codec.set_fields (Codec.passkey_to_doc credential)) ]))
-            (fun n -> if n = 0 then Error "passkey credential not found" else Ok ()))
+          alter_if c.passkeys id ~latest:[ "lastUsedAt" ] ~of_doc:Codec.passkey_of_doc ~to_doc:Codec.passkey_to_doc change)
     in
     let delete id =
       with_lock mutex (fun () ->
@@ -375,6 +385,11 @@ module Codec = Accounts_codec
       let id = org_membership_id ~org_id:membership.org_id ~user_id:membership.user_id in
       with_lock mutex (fun () -> upsert_doc c.org_memberships id (Codec.membership_to_doc membership))
     in
+    let update_membership ~org_id ~user_id change =
+      with_lock mutex (fun () ->
+          alter_if c.org_memberships (org_membership_id ~org_id ~user_id) ~latest:[ "updatedAt" ] ~of_doc:Codec.membership_of_doc
+            ~to_doc:Codec.membership_to_doc change)
+    in
     let delete_membership ~org_id ~user_id =
       with_lock mutex (fun () ->
           Result.map (fun n -> n > 0) (c.org_memberships.delete_many (id_selector (org_membership_id ~org_id ~user_id))))
@@ -404,10 +419,14 @@ module Codec = Accounts_codec
     let upsert_invite (invite : Org.invite) =
       with_lock mutex (fun () -> upsert_doc c.org_invites invite.id (Codec.invite_to_doc invite))
     in
+    let update_invite id change =
+      with_lock mutex (fun () ->
+          alter_if c.org_invites id ~decided_by:[ "tokenHash" ] ~of_doc:Codec.invite_of_doc ~to_doc:Codec.invite_to_doc change)
+    in
     let delete_invite id =
       with_lock mutex (fun () -> Result.map (fun n -> n > 0) (c.org_invites.delete_many (id_selector id)))
     in
-    ({ find_org; list_orgs; upsert_org; delete_org; find_membership; list_memberships; upsert_membership; delete_membership; find_invite; find_invite_by_token_hash; list_invites; upsert_invite; delete_invite } : Org.store)
+    ({ find_org; list_orgs; upsert_org; delete_org; find_membership; list_memberships; upsert_membership; update_membership; delete_membership; find_invite; find_invite_by_token_hash; list_invites; upsert_invite; update_invite; delete_invite } : Org.store)
 
   let mfa_store mutex c =
     let mfa_current_filter (e : Mfa.enrollment) =

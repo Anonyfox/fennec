@@ -190,9 +190,12 @@ type store = {
   find : string -> credential option;
   list : ?user_id:string -> unit -> credential list;
   insert : credential -> (unit, string) result;
-  update : credential -> (unit, string) result;
+  update : string -> (credential -> credential option) -> (credential option, string) result;
   delete : string -> (bool, string) result;
 }
+
+(* an authenticator without a counter always says 0 *)
+let rolled_back ~from count = from <> 0l && count <> 0l && Int32.compare count from <= 0
 
 let memory_store () =
   let credentials : (string, credential) Hashtbl.t = Hashtbl.create 64 in
@@ -218,12 +221,11 @@ let memory_store () =
           Hashtbl.add credentials credential.id credential;
           Ok ()))
   in
-  let update (credential : credential) =
+  let update id change =
     locked (fun () ->
-        if Hashtbl.mem credentials credential.id then (
-          Hashtbl.replace credentials credential.id credential;
-          Ok ())
-        else Error "passkey credential not found")
+        let next = Option.bind (Hashtbl.find_opt credentials id) change in
+        Option.iter (Hashtbl.replace credentials id) next;
+        Ok next)
   in
   let delete id =
     locked (fun () ->
@@ -536,9 +538,8 @@ let finish_assertion t ?(now = Unix.gettimeofday) (rp : relying_party) (credenti
             (match X509.Public_key.verify `SHA256 ~scheme:`ECDSA ~signature:response.signature credential.public_key (`Message signed) with
             | Error _ -> Error (Invalid_assertion "signature")
             | Ok () ->
-              let old_count = credential.sign_count in
               let new_count = auth.sign_count in
-              if old_count <> 0l && new_count <> 0l && Int32.compare new_count old_count <= 0 then Error Counter_rollback
+              if rolled_back ~from:credential.sign_count new_count then Error Counter_rollback
               else
                 match consume_token t Challenge.Passkey_assertion token with
                 | Error _ as e -> e
@@ -558,6 +559,11 @@ let finish_assertion t ?(now = Unix.gettimeofday) (rp : relying_party) (credenti
                       backup_eligible = auth.backup_eligible;
                       backed_up = auth.backed_up;
                     })))
+
+let used (assertion : assertion) (now : credential) =
+  let { sign_count; backup_eligible; backed_up; last_used_at; _ } : credential = assertion.credential in
+  if rolled_back ~from:now.sign_count sign_count then None
+  else Some { now with sign_count; backup_eligible; backed_up; last_used_at }
 
 let identity (credential : credential) =
   match Identity.passkey ~credential_id:credential.id ~user_handle:credential.user_handle () with
@@ -899,7 +905,10 @@ let%test "memory_store persists unique credentials and updates counters" =
   && store.find "cred-1" = Some credential
   &&
   let updated = { credential with sign_count = 2l; last_used_at = Some 2. } in
-  store.update updated = Ok ()
+  let assertion = { credential = updated; user_present = true; user_verified = true; backup_eligible = false; backed_up = false } in
+  store.update "cred-1" (used assertion) = Ok (Some updated)
+  && store.update "cred-1" (used assertion) = Ok None
+  && store.update "cred-2" (used assertion) = Ok None
   && store.find "cred-1" = Some updated
   && store.list ~user_id:"user-1" () = [ updated ]
   && store.delete "cred-1" = Ok true

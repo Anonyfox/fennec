@@ -278,7 +278,7 @@ module Store = struct
         Passkey.find = (fun _ -> None);
         list = (fun ?user_id:_ () -> []);
         insert = (fun _ -> string_error);
-        update = (fun _ -> string_error);
+        update = (fun _ _ -> string_error);
         delete = (fun _ -> string_error);
       }
     in
@@ -291,11 +291,13 @@ module Store = struct
         find_membership = (fun ~org_id:_ ~user_id:_ -> None);
         list_memberships = (fun ?org_id:_ ?user_id:_ () -> []);
         upsert_membership = (fun _ -> string_error);
+        update_membership = (fun ~org_id:_ ~user_id:_ _ -> string_error);
         delete_membership = (fun ~org_id:_ ~user_id:_ -> string_error);
         find_invite = (fun _ -> None);
         find_invite_by_token_hash = (fun _ -> None);
         list_invites = (fun ?org_id:_ ?email:_ () -> []);
         upsert_invite = (fun _ -> string_error);
+        update_invite = (fun _ _ -> string_error);
         delete_invite = (fun _ -> string_error);
       }
     in
@@ -662,14 +664,34 @@ let test_hasher =
     is_current = (fun ~hash:_ -> true);
     }
 
-(* two servers that keep their accounts in one database *)
+(* Two servers that keep their accounts in one database. What stands in the reference happens after each step that the first one takes in
+   the database. *)
 let test_two_servers () =
-  let collections = Hashtbl.create 16 in
+  let collections = Hashtbl.create 16 and between = ref ignore in
   let open_collection name =
     if not (Hashtbl.mem collections name) then Hashtbl.add collections name (Backend_dyn.mem (Minimongo.create ()));
     Hashtbl.find collections name
   in
-  (Store.backend ~open_collection (), Store.backend ~open_collection ())
+  let there = Store.backend ~open_collection () in
+  Store.ensure_indexes there;
+  let c name =
+    let step f x = let answer = f x in !between (); answer in
+    let { Collection_store.find_one; find; insert_one; update_one; delete_many } =
+      Store.backend_collection (open_collection ("accounts_" ^ name))
+    in
+    { Collection_store.find_one = step find_one;
+      find = step find;
+      insert_one = step insert_one;
+      update_one = (fun ~filter ~update -> step (fun () -> update_one ~filter ~update) ());
+      delete_many = step delete_many }
+  in
+  let here =
+    Collection_store.make ~ensure_indexes:ignore
+      { users = c "users"; tokens = c "tokens"; identities = c "identities"; challenges = c "challenges"; passkeys = c "passkeys";
+        orgs = c "orgs"; org_memberships = c "org_memberships"; org_invites = c "org_invites"; mfa_enrollments = c "mfa_enrollments";
+        scim_connections = c "scim_connections"; scim_users = c "scim_users"; scim_groups = c "scim_groups"; audit = c "audit" }
+  in
+  (here, there, between)
 
 let test_accounts () = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher ()
 

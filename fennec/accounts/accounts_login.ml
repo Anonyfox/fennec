@@ -432,11 +432,15 @@ let register_passkey_credential t credential =
               Ok link
             | Ok None -> Error (Store_error "Passkey identity was not linked"))))
 
+let keep_passkey_use t (assertion : Passkey.assertion) =
+  match t.store.passkeys.Passkey.update assertion.credential.id (Passkey.used assertion) with
+  | Ok (Some _) -> Ok ()
+  | Ok None -> Error (Login_rejected (Passkey.string_of_error Passkey.Counter_rollback))
+  | Error why -> Error (Store_error why)
+
 let login_with_passkey_assertion_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email
     ?now assertion =
-  Result.bind
-    (Result.map_error (fun e -> Store_error e)
-       (t.store.passkeys.Passkey.update assertion.Passkey.credential))
+  Result.bind (keep_passkey_use t assertion)
     (fun () ->
       login_with_passkey_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now
         assertion)
@@ -587,9 +591,7 @@ let finish_passkey_assertion_verified t relying_party ~token json =
 
 let verify_passkey_factor t relying_party ~token json =
   Result.bind (finish_passkey_assertion_verified t relying_party ~token json) (fun assertion ->
-      Result.bind
-        (Result.map_error (fun e -> Store_error e)
-           (t.store.passkeys.Passkey.update assertion.Passkey.credential))
+      Result.bind (keep_passkey_use t assertion)
         (fun () ->
           record_audit ~target_user_id:assertion.credential.user_id ~mechanism:Audit.Passkey t
             Audit.Mfa_step_up (Audit.User assertion.credential.user_id) Audit.Success

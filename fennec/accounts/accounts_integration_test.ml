@@ -1383,7 +1383,7 @@ let%test_unit "two changes of one account at the same moment: neither undoes the
     check "a name that was given up is gone" ((found ada.id).username = None);
     check "and somebody else can have it" (Result.is_ok (create_user a ~username:"ada" ~password:"pw" ()))
   in
-  let memory = memory_store () and database = Store.minimongo () and here, there = test_two_servers () in
+  let memory = memory_store () and database = Store.minimongo () and here, there, _ = test_two_servers () in
   List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
 
 let%test_unit "what ends the sessions of an account also ends one that is just coming to be" =
@@ -1438,8 +1438,144 @@ let%test_unit "what ends the sessions of an account also ends one that is just c
     let resumed = login_with_token (accounts { here with tokens = { here.tokens with find_live } }) token in
     check "one session that is taken away while it is renewed" (is_dead resumed && ok "sessions" (list_sessions a u.id) = [])
   in
-  let memory = memory_store () and database = Store.minimongo () and here, there = test_two_servers () in
+  let memory = memory_store () and database = Store.minimongo () and here, there, _ = test_two_servers () in
   List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
+
+let%test_unit "at whatever moment another server steps in: what may happen once happens once [budget 500ms: some hundred turns]" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let here, there, between = test_two_servers () in
+  let a = make ~secret:"accounts-test-secret" ~store:here ~password_hasher:test_hasher () in
+  let b = make ~secret:"accounts-test-secret" ~store:there ~password_hasher:test_hasher () in
+  let count = ref 0 in
+  let fresh name = incr count; name ^ string_of_int !count in
+  let account () = let name = fresh "ada" in ok "create" (create_user b ~username:name ~email:(name ^ "@example.com") ~password:"old" ()) in
+  (* [scenario ()] makes everything anew and gives what this server does, what the other one does, and what has to be true of both answers.
+     The other one steps in after the first step of this one in the database, in the next turn after the second, and so on. *)
+  let at_every_moment what scenario =
+    let rec turn step =
+      let this, other, right = scenario () in
+      let left = ref step and answer = ref None in
+      between := (fun () -> decr left; if !left = 0 then answer := Some (other ()));
+      let mine = Fun.protect ~finally:(fun () -> between := ignore) this in
+      match !answer with
+      | None -> Hunt_unit.check (what ^ ": there is a moment to step in") (step > 1)
+      | Some others ->
+        Hunt_unit.check (Printf.sprintf "%s, after step %d" what step) (right (Result.is_ok mine) (Result.is_ok others));
+        turn (step + 1)
+    in
+    turn 1
+  in
+  let one_of_them mine others = mine <> others in
+  at_every_moment "a link for a new password" (fun () ->
+      let u = account () in
+      let issued = Option.get (ok "issue" (issue_password_reset b (List.hd u.emails).address)) in
+      let reset t password () = reset_password t issued.token ~password in
+      (reset a "mine", reset b "others", one_of_them));
+  at_every_moment "guesses at a code" (fun () ->
+      let service store = Challenge.make ~secret:"accounts-test-secret" ~store () in
+      let issued = Result.get_ok (Challenge.create (service there.challenges) ~purpose:Challenge.Email_login ~max_attempts:3 ()) in
+      let wrong = Challenge.token_of_string (issued.record.id ^ ".wrong") in
+      let guess store () = Challenge.consume (service store) ~purpose:Challenge.Email_login wrong in
+      let attempts () = match there.challenges.find issued.record.id with Ok (Some r) -> r.attempts | _ -> -1 in
+      (guess here.challenges, guess there.challenges, fun _ _ -> attempts () = 2));
+  at_every_moment "a link that is used while it is taken back" (fun () ->
+      let service store = Challenge.make ~secret:"accounts-test-secret" ~store () in
+      let issued = Result.get_ok (Challenge.create (service there.challenges) ~purpose:Challenge.Email_login ()) in
+      let revoke () = match Challenge.revoke (service there.challenges) issued.record.id with Ok true -> Ok () | _ -> Error () in
+      ((fun () -> Result.map_error ignore (Challenge.consume (service here.challenges) ~purpose:Challenge.Email_login issued.token)), revoke, one_of_them));
+  let org () = let id = fresh "org" in ignore (ok "org" (create_org b ~id ~name:id ())); id in
+  let is_member org_id (u : user) = org_membership b ~org_id u.id <> None in
+  let invited () =
+    let u = account () and org_id = org () in
+    let issued = ok "invite" (issue_org_invite b ~org_id ~email:(List.hd u.emails).address ~role:"viewer" ()) in
+    (u, org_id, issued)
+  in
+  at_every_moment "an invite that is accepted while it is taken back" (fun () ->
+      let u, org_id, issued = invited () in
+      ( (fun () -> accept_org_invite a issued.token ~user_id:u.id),
+        (fun () -> revoke_org_invite b issued.invite.id),
+        fun mine others -> one_of_them mine others && is_member org_id u = mine ));
+  at_every_moment "an invite that is taken back while it is accepted" (fun () ->
+      let u, org_id, issued = invited () in
+      ( (fun () -> revoke_org_invite a issued.invite.id),
+        (fun () -> accept_org_invite b issued.token ~user_id:u.id),
+        fun mine others -> one_of_them mine others && is_member org_id u = others ));
+  at_every_moment "a member who gets another role and is removed" (fun () ->
+      let u = account () and org_id = org () in
+      ignore (ok "member" (add_org_member b ~org_id ~user_id:u.id ()));
+      ( (fun () -> set_org_member_role a ~org_id ~user_id:u.id "owner"),
+        (fun () -> remove_org_member b ~org_id ~user_id:u.id ()),
+        fun _ removed -> removed && not (is_member org_id u) ));
+  at_every_moment "a member of an organization that is deleted" (fun () ->
+      let u = account () and org_id = org () in
+      ( (fun () -> add_org_member a ~org_id ~user_id:u.id ()),
+        (fun () -> delete_org b org_id),
+        fun _ deleted -> deleted && not (is_member org_id u) ));
+  at_every_moment "an organization that is deleted while somebody joins" (fun () ->
+      let u = account () and org_id = org () in
+      ( (fun () -> delete_org a org_id),
+        (fun () -> add_org_member b ~org_id ~user_id:u.id ()),
+        fun deleted _ -> deleted && not (is_member org_id u) ));
+  at_every_moment "a passkey and a copy of it" (fun () ->
+      let u = account () in
+      let credential = test_passkey_credential ~id:(fresh "key") u.id in
+      ignore (ok "passkey" (register_passkey_credential b credential));
+      let used : Passkey.assertion =
+        { credential = { credential with sign_count = 2l; last_used_at = Some 2_000. }; user_present = true; user_verified = false;
+          backup_eligible = false; backed_up = false }
+      in
+      ((fun () -> login_with_passkey_assertion a used), (fun () -> login_with_passkey_assertion b used), one_of_them));
+  at_every_moment "a code of an authenticator app" (fun () ->
+      let u = account () in
+      let enrolled = ok "totp" (enroll_totp b u.id) in
+      let code time = Mfa.totp_code ~time enrolled.totp in
+      ignore (ok "confirm" (confirm_totp_enrollment b ~time:1_000. enrolled.enrollment.id ~code:(code 1_000.)));
+      let verify t () = verify_totp_factor t ~time:2_000. enrolled.enrollment.id ~code:(code 2_000.) in
+      (verify a, verify b, one_of_them));
+  at_every_moment "a backup code" (fun () ->
+      let u = account () in
+      let generated = ok "codes" (regenerate_backup_codes b u.id) in
+      let use t () = consume_backup_code t u.id ~code:(List.hd generated.codes) in
+      (use a, use b, one_of_them));
+  at_every_moment "one address for two accounts" (fun () ->
+      let email = fresh "bob" ^ "@example.com" in
+      let sign_up t () = create_user t ~email () in
+      (sign_up a, sign_up b, one_of_them));
+  at_every_moment "one identity for two accounts" (fun () ->
+      let mine = account () and others = account () in
+      let key = test_verified_email_key (fresh "eve" ^ "@example.com") in
+      let attach t (u : user) () = attach_identity t.store.identities ~created_at:1_000. ~user_id:u.id key in
+      (attach a mine, attach b others, one_of_them));
+  at_every_moment "an address that two accounts add" (fun () ->
+      let mine = account () and others = account () and email = fresh "new" ^ "@example.com" in
+      let add t (u : user) () = add_email t u.id email in
+      (add a mine, add b others, one_of_them));
+  at_every_moment "an address that is confirmed while it is removed" (fun () ->
+      let u = account () in
+      let address = (List.hd u.emails).address in
+      let issued = ok "issue" (issue_email_verification b u.id address) in
+      let has_it () = match there.users.find_user_by_id u.id with Ok (Some u) -> u.emails <> [] | _ -> true in
+      let is_linked () = there.identities.Identity.find (test_verified_email_key address) <> None in
+      ( (fun () -> verify_email a issued.token),
+        (fun () -> remove_email b ~allow_last:true u.id address),
+        fun _ removed -> removed && (not (has_it ())) && not (is_linked ()) ));
+  let sessions what this other =
+    at_every_moment what (fun () ->
+        let u = account () in
+        let old = snd (ok "sign in" (login_with_password b (By_email (List.hd u.emails).address) ~password:"old")) in
+        let made = ref [ old ] in
+        ( (fun () -> Result.map (fun (_, token) -> made := token :: !made) (this u old)),
+          (fun () -> other u old),
+          fun _ done_ -> done_ && List.for_all (fun token -> Result.is_error (verify_token b token)) !made ))
+  in
+  let sign_in (u : user) _ = login_with_password a (By_email (List.hd u.emails).address) ~password:"old" in
+  let renew _ old = login_with_token a old in
+  let new_password (u : user) _ = set_password b u.id ~password:"new" in
+  let close (u : user) _ = Result.map ignore (disable_user b u.id) in
+  sessions "a sign-in and a new password" sign_in new_password;
+  sessions "a sign-in while the account is closed" sign_in close;
+  sessions "a session that is renewed, and a new password" renew new_password;
+  sessions "a session that is renewed while the account is closed" renew close
 
 let%test "on_login_failure fires (allowed=false, tagged reason) on unknown account + wrong password, not on success" =
   let seen = ref [] in
