@@ -546,6 +546,7 @@ module Per_render : sig
   val get_or : 'a key -> (unit -> 'a) -> 'a
 end
 
+(** What a page loads: the server writes it into the page, and the browser begins with that. *)
 module Data : sig
   (** A loaded (or loading) resource of type ['a]. *)
   type 'a t
@@ -708,6 +709,7 @@ module Flash : sig
   val alert_seed_key : string
 end
 
+(** The token by which a form shows that it comes from a page of the app. *)
 module Csrf : sig
   (** The body field the token posts as ([_csrf_token], Paw.Csrf's default). *)
   val field_name : string
@@ -1006,6 +1008,7 @@ module Island : sig
   val decode : 'p t -> string -> ('p, Sift.error list) result
 end
 
+(** The parts of the HTML document around a page, for the app's document shell. *)
 module Doc : sig
   (** The collected SSR context for one render pass. [bundle]: the JavaScript the page boots ([""] = none);
       [islands]: the page rendered at least one island. *)

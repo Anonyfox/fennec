@@ -9,6 +9,7 @@
 (** How a program ended, and what it wrote. One that is not there ends with 127, as in a shell. *)
 type ended = { status : Unix.process_status; out : string; err : string }
 
+(** Whether it ended with 0. *)
 val succeeded : ended -> bool
 
 (** Programs that run one after the other, in the background. *)

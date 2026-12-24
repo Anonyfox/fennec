@@ -3,6 +3,7 @@
     loop attaches it to every verdict, so an agent learns the blast radius of its edit without
     re-deriving it. Pure and total: an unknown path classifies as nothing, never an error. *)
 
+(** What was touched: nothing of a kind is an empty list or [false]. *)
 type t = {
   paths : string list;       (** the changed paths, deduplicated, in trigger order *)
   components : string list;  (** component names under [web/components/] *)

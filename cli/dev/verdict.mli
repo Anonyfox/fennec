@@ -6,6 +6,7 @@
 (** A server that ended by itself: how ({!Server_proc.ending}), and what it said ({!Server_proc.said}). *)
 type crash = { ending : string; said : string list }
 
+(** What became of the running app after a good build. *)
 type served_change =
   | Backend_restart  (** the server was started again and serves *)
   | Backend_slow  (** it was started again and has not said yet that it serves *)
@@ -21,6 +22,7 @@ type warm_timing = { dynlink_ms : float; run_ms : float }
     [Cold] with one ["lib: reason"] per cold lib (a cold run is 10–100× slower, so the cause must show). *)
 type test_via = Warm of warm_timing | Cold of string list
 
+(** What came of the tests that the edit concerns. *)
 type test_verdict =
   | Tests_not_wired
   | Tests_not_changed
@@ -28,8 +30,10 @@ type test_verdict =
   | Tests_failed of { passed : int; failed : int; libs : int; ms : float; failures : (string * string) list; via : test_via }
       (** [failures] = [(lib, runner output)]; the verdict text keeps only the failing lines *)
 
+(** The dev server is up: its address, and the target that is watched. *)
 type ready = { url : string; dir : string }
 
+(** A build that went well, and what followed from it. *)
 type build_ok = {
   trigger : string list;  (** dune's trigger phrases (["<path> changed"]) *)
   served : served_change;
@@ -38,6 +42,7 @@ type build_ok = {
   affected : Affected.t;
 }
 
+(** A build that did not. *)
 type build_failed = {
   trigger : string list;
   diagnostics : Diagnostics.problem list;
@@ -46,6 +51,7 @@ type build_failed = {
   affected : Affected.t;
 }
 
+(** One outcome, which the agent journal and the terminal both tell. *)
 type t =
   | Ready of ready
   | Build_ok of build_ok

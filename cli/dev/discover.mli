@@ -33,7 +33,8 @@ val calls_serve : string -> bool
     unbuilt runners. None when this Dune cannot describe tests. *)
 val inline_tests : root:string -> (string * string) list option
 
-(** The two halves of {!inline_tests}, for a caller that runs dune in the background: its arguments, and what it said. *)
+(** What {!inline_tests} runs, for a caller that does so in the background. {!inline_tests_of} reads the answer. *)
 val describe_tests : root:string -> string list
 
+(** The libraries in the answer to {!describe_tests}. *)
 val inline_tests_of : Command.ended -> (string * string) list option

@@ -4,6 +4,7 @@
     to those that wrote a file it reads, else to every session that wrote anything, else to no one (an
     unclaimed edit: every session sees it). *)
 
+(** Who has introduced what, as far as the verdicts of this supervisor tell. *)
 type t
 
 (** A ledger over [dir]'s writes log; [root] relativizes the marks' absolute paths to dune's. *)

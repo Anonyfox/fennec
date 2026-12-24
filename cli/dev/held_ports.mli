@@ -3,8 +3,10 @@
     made while the old server stops and the new one boots waits in the backlog instead of being
     refused. The sockets are close-on-exec except during the server's own spawn ({!inheritable}). *)
 
+(** The ports that this process holds. *)
 type t
 
+(** None yet. *)
 val create : unit -> t
 
 (** Hold exactly [ports]: bind any not held yet (best effort — a port someone else holds is left to

@@ -8,6 +8,7 @@
       | None -> ()
     ]} *)
 
+(** A dune that may be building. *)
 type t
 
 (** [known] grows while dune finds out what there is to do. *)

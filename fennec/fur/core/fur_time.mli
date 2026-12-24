@@ -10,8 +10,13 @@
 
 (** {1 Spans} — seconds, for arithmetic on instants. *)
 
+(** [minutes 5] is [300.] *)
 val minutes : int -> float
+
+(** [hours 2] is [7200.] *)
 val hours : int -> float
+
+(** [days 7]: a week *)
 val days : int -> float
 
 (** {1 Formatting} — every one in UTC. *)
@@ -62,4 +67,5 @@ val month_names : string array
 (** ["Monday"] … ["Sunday"]; index with {!weekday}. *)
 val weekday_names : string array
 
+(** [days_in_month 2028 2] is [29]: of a year and a month from 1 to 12. *)
 val days_in_month : int -> int -> int

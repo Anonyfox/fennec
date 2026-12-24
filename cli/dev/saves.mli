@@ -4,6 +4,7 @@
     {[ let saves = Saves.since_now [ "examples/site" ] in
        … if Saves.again saves then start_the_server () ]} *)
 
+(** When each file was last saved, as far as it was looked at. *)
 type t
 
 (** Looks at the files below these folders, without the hidden ones, [_build] and [node_modules]. *)

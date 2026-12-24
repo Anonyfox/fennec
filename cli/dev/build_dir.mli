@@ -50,10 +50,10 @@ val workspace_root : string -> string option
     {[ match Build_dir.here () with Ok root -> build root | Error why -> prerr_endline ("fennec clean: " ^ why) ]} *)
 val here : unit -> (string, string) result
 
-(** Where dune keeps what it has built in the active build root, and the file that is there from the start of a
-    [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
+(** Where dune keeps what it has built in the active build root. *)
 val dune_record : root:string -> string
 
+(** The file that is there from the start of a [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
 val watching : root:string -> string
 
 (** The profile [fennec release] builds under: ["release"] (native, optimized, inline tests stripped). *)
@@ -72,11 +72,11 @@ val release_context_dir : root:string -> string
     next build is a full one, once — dune keys its state on absolute paths). Call before a release build. *)
 val prepare_release : root:string -> unit
 
-(** [dune describe <args>] for {!Command}, answered in the form that {!Csexp} reads, and what it takes in the
-    environment to run in a build dir of its own ([_build/describe.noindex]), so that it never waits on the lock the
-    live [dune build --watch] holds. *)
+(** [dune describe <args>] for {!Command}, answered in the form that {!Csexp} reads. It wants {!describe_env}. *)
 val describe : string list -> string list
 
+(** What {!describe} takes in the environment to run in a build dir of its own ([_build/describe.noindex]), so that it
+    never waits on the lock the live [dune build --watch] holds. *)
 val describe_env : root:string -> (string * string) list
 
 (** What its paths begin with, before the workspace-relative part. *)

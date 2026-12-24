@@ -5,8 +5,10 @@
       Csexp.to_string (List [ Atom "id"; Atom "7" ]) = "(2:id1:7)"
     ]} *)
 
+(** An atom is any text, a number as well. *)
 type t = Atom of string | List of t list
 
+(** The value as dune reads it. *)
 val to_string : t -> string
 
 (** The one value [s] begins with. Raises [Failure] on anything else, a cut-off value included. *)
@@ -19,9 +21,10 @@ val take : string -> (t * string) option
 (** The value of a field of a record, [((name value) …)]. *)
 val field : string -> t -> t option
 
-(** The same where the value is an atom, [""] if it is not there; and where it is a list, the atoms in it. *)
+(** The same where the value is an atom, [""] if it is not there. *)
 val atom : string -> t -> string
 
+(** The same where it is a list: the atoms in it, [[]] if it is not there. *)
 val atoms : string -> t -> string list
 
 (** The records of a kind in a description of dune's, [((library ((name …) …)) (executables (…)) …)]. *)

@@ -291,26 +291,34 @@ val trim : string t -> string t
 (** [lowercase] — normalizer: lowercase the value before checks, on decode and encode. *)
 val lowercase : string t -> string t
 
-(** [min_i n] / [max_i n] — an int bound, inclusive. *)
+(** [min_i n] — an int of at least [n]. *)
 val min_i : ?msg:string -> int -> int t -> int t
+
+(** [max_i n] — an int of at most [n]. *)
 val max_i : ?msg:string -> int -> int t -> int t
 
 (** [positive_i] — an int greater than zero. *)
 val positive_i : ?msg:string -> int t -> int t
 
-(** [min_f x] / [max_f x] — a float bound, inclusive. *)
+(** [min_f x] — a float of at least [x]. *)
 val min_f : ?msg:string -> float -> float t -> float t
+
+(** [max_f x] — a float of at most [x]. *)
 val max_f : ?msg:string -> float -> float t -> float t
 
-(** [positive] — a float greater than zero; [non_negative] — zero or more. *)
+(** [positive] — a float greater than zero. *)
 val positive : ?msg:string -> float t -> float t
+
+(** [non_negative] — a float of zero or more. *)
 val non_negative : ?msg:string -> float t -> float t
 
 (** [multiple_of step] — a float that is a whole multiple of [step] (prices in cents: [multiple_of 0.01]). *)
 val multiple_of : ?msg:string -> float -> float t -> float t
 
-(** [min_items n] / [max_items n] — a list length bound, inclusive. *)
+(** [min_items n] — a list of at least [n]. *)
 val min_items : ?msg:string -> int -> 'a list t -> 'a list t
+
+(** [max_items n] — a list of at most [n]. *)
 val max_items : ?msg:string -> int -> 'a list t -> 'a list t
 
 (** [unique_items] — a list without duplicates. *)

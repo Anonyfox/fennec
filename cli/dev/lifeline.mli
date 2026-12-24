@@ -10,6 +10,7 @@
       Unix.kill (Lifeline.pid watch) Sys.sigterm
     ]} *)
 
+(** A program that was started so. *)
 type t
 
 (** Start a program in a session of its own, where a signal to this process's group does not reach it. It is asked to end when

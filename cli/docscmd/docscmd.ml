@@ -17,27 +17,31 @@ open Ppxlib
 
 type item = { kind : string; name : string; line : int; doc : string option }
 
+let comment (a : attribute) =
+  match a.attr_payload with
+  | PStr [ { pstr_desc = Pstr_eval ({ pexp_desc = Pexp_constant (Pconst_string (s, _, _)); _ }, _); _ } ] -> Some s
+  | _ -> None
+
+(* odoc renders nothing from one [(**/**)] to the next *)
+let stop = "/*"
+
 (* the text of the first [@@ocaml.doc] attribute (the (** ... *) content), if any *)
 let doc_text (attrs : attribute list) : string option =
-  List.find_map
-    (fun (a : attribute) ->
-      if a.attr_name.txt <> "ocaml.doc" then None
-      else
-        match a.attr_payload with
-        | PStr [ { pstr_desc = Pstr_eval ({ pexp_desc = Pexp_constant (Pconst_string (s, _, _)); _ }, _); _ } ] -> Some s
-        | _ -> None)
-    attrs
+  List.find_map (fun (a : attribute) -> if a.attr_name.txt = "ocaml.doc" then List.find_opt (( <> ) stop) (Option.to_list (comment a)) else None) attrs
 
 let line (loc : Location.t) = loc.loc_start.pos_lnum
 
 (* a .mli [val]/[external] and a .ml [let]/[external] are the same export — normalize so they match *)
 let norm_kind = function "val" | "let" | "external" -> "value" | k -> k
 
-(* documentable exports of a parsed interface (.mli) *)
+(* documentable exports of a parsed interface (.mli), without those that a [(**/**)] hides *)
 let interface_items (sg : signature) : item list =
+  let hidden = ref false in
   List.concat_map
     (fun (it : signature_item) ->
       match it.psig_desc with
+      | Psig_attribute a when comment a = Some stop -> hidden := not !hidden; []
+      | _ when !hidden -> []
       | Psig_value vd -> [ { kind = "val"; name = vd.pval_name.txt; line = line vd.pval_loc; doc = doc_text vd.pval_attributes } ]
       | Psig_type (_, tds) | Psig_typesubst tds ->
         List.map (fun (td : type_declaration) -> { kind = "type"; name = td.ptype_name.txt; line = line td.ptype_loc; doc = doc_text td.ptype_attributes }) tds
@@ -99,6 +103,9 @@ let%test "undocumented val has no doc" =
 let%test "type, module, exception kinds" =
   let items = parse_sig "(** d *)\ntype t = int\nval v : t\nmodule M : sig end\nexception E" in
   List.length items = 4 && List.exists (fun i -> i.kind = "module" && i.name = "M") items
+let%test "what stands between two (**/**) is not public" =
+  let items = parse_sig "val a : int\n\n(**/**)\n\n(* a seam *)\nval b : int\ntype c\n\n(**/**)\n\n(** d *)\nval d : int" in
+  List.map (fun i -> (i.name, documented i)) items = [ ("a", false); ("d", true) ]
 let%test ".ml: let / external / module captured" =
   let ks = List.map (fun i -> i.kind) (parse_impl "let a = 1\nexternal b : int -> int = \"x\"\nmodule M = struct end") in
   ks = [ "let"; "external"; "module" ]

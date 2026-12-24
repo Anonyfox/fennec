@@ -9,6 +9,7 @@
     The ownership ledger uses {!reads} to give a new error to the session whose edit it depends on;
     {!Affected} uses {!dependents} to name the pages an edit reaches. *)
 
+(** Which files of the app read which. *)
 type t
 
 (** [load ~context ~roots] scans [<context>/<root>] for each root (the whole context for [[]]).
