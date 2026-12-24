@@ -1081,7 +1081,7 @@ let%test "link_identity attaches a provider to an existing user without issuing 
         && (Store.identities store).find key = Some link
         && List.assoc_opt "github" stored.services = Some (Bson.doc [ ("id", Bson.str "ada") ])))
 
-let%test "link_current_identity uses the authenticated request user" =
+let%test "link_current_identity uses the authenticated request user, as long as the session lives" =
   let store = Store.minimongo () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   let key = identity_ok (Identity.oauth ~provider:"github" ~subject:"ada") in
@@ -1102,7 +1102,11 @@ let%test "link_current_identity uses the authenticated request user" =
       && link_current_identity a
            (Conn.make (H.make_request ~meth:H.GET ~path:"/settings" ()))
            (external_identity key)
-         = Error User_not_found)
+         = Error User_not_found
+      &&
+      let another = identity_ok (Identity.oauth ~provider:"github" ~subject:"eve") in
+      Result.is_ok (logout_other_clients a user.id)
+      && link_current_identity a c (external_identity another) = Error User_not_found)
 
 let%test "totp helper lifecycle confirms verifies and rejects replay deterministically" =
   let store = Store.minimongo () in
@@ -2592,11 +2596,24 @@ let%test "passkey registration finish paw rejects malformed JSON cleanly" =
       in
       r.H.status = 400 && Option.is_some (Json.parse_opt r.H.body))
 
+let%test "whose session is over registers no passkey, though the cookie is still good" =
+  let a = test_accounts () in
+  let u = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+  let _, token = Result.get_ok (login_with_password a (By_id u.id) ~password:"pw") in
+  let rp = passkey_rp_ () in
+  let app = Paw.seq [ passkey_registration_options_paw a rp ~path:"/options" (); passkey_registration_finish_paw a rp ~path:"/finish" () ] in
+  let status meth path = (Paw.run app (H.make_request ~meth ~path ~headers:[ ("cookie", a.cookie ^ "=" ^ token) ] ~body:{|{"token":"bad"}|} ())).H.status in
+  let both () = (status H.GET "/options", status H.POST "/finish") in
+  let before = both () in
+  ignore (logout_other_clients a u.id);
+  before = (200, 400) && both () = (401, 401)
+
 let%test "oauth route helpers redirect to provider then resolve callback" =
   let a = test_accounts () in
   let provider = oauth_provider_ () in
   let authorize = oauth_authorize_paw a provider ~path:"/oauth/start" ~error:"/oauth/error" () in
-  let start = Paw.run authorize (req_ "/oauth/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oauth/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state ->
@@ -2609,9 +2626,7 @@ let%test "oauth route helpers redirect to provider then resolve callback" =
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oauth/callback"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oauth/callback" ("code=ok&state=" ^ H.percent_encode state)
     in
     r.H.status = 302 && location_ r = Some "/" && Paw.Headers.mem r.H.headers "set-cookie"
 
@@ -2623,7 +2638,8 @@ let%test "oauth callback role_map failure is surfaced to the audit log, login st
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   let provider = oauth_provider_ () in
   let authorize = oauth_authorize_paw a provider ~path:"/oauth/start" ~error:"/oauth/error" () in
-  let start = Paw.run authorize (req_ "/oauth/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oauth/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state ->
@@ -2637,9 +2653,7 @@ let%test "oauth callback role_map failure is surfaced to the audit log, login st
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oauth/callback"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oauth/callback" ("code=ok&state=" ^ H.percent_encode state)
     in
     (* login still succeeds — the role-map failure is non-fatal *)
     r.H.status = 302
@@ -2680,7 +2694,8 @@ let%test "oidc route helpers redirect to provider then resolve callback" =
   let a = test_accounts () in
   let connection = oidc_connection_ () in
   let authorize = oidc_authorize_paw a connection ~path:"/oidc/start" ~error:"/oidc/error" () in
-  let start = Paw.run authorize (req_ "/oidc/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oidc/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state ->
@@ -2711,11 +2726,128 @@ let%test "oidc route helpers redirect to provider then resolve callback" =
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oidc/callback"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oidc/callback" ("code=ok&state=" ^ H.percent_encode state)
     in
     r.H.status = 302 && location_ r = Some "/" && Paw.Headers.mem r.H.headers "set-cookie"
+
+(* An answer of a provider comes by an address. Eve lets the provider answer her, keeps the address for herself, and gets Ada to open it. *)
+let%fixture providers_ a =
+  let oauth = oauth_provider_ () and oidc = oidc_connection_ () in
+  let subject code = if code = "" then Error (Login_rejected "no code") else Ok code in
+  let oauth_facts _ ~code =
+    Result.map (fun subject -> external_identity (Result.get_ok (Identity.oauth ~provider:"github" ~subject))) (subject code)
+  in
+  let oidc_facts (state : Oidc.state) ~code =
+    let claims subject =
+      { Oidc.issuer = "https://idp.test"; subject; audience = [ "client" ]; authorized_party = None; expires_at = now () +. 600.; not_before = None;
+        issued_at = None; nonce = Some state.nonce; email = None; email_verified = None; hosted_domain = None; tenant = None; groups = [] }
+    in
+    Result.bind (subject code) (fun subject ->
+        Result.map_error (fun e -> Login_rejected (Oidc.string_of_error e)) (Oidc.validate_claims oidc state (claims subject)))
+  in
+  let error = "/error" and success = "/home" in
+  let app =
+    Paw.seq
+      [ paw a ();
+        oauth_authorize_paw a oauth ~path:"/oauth" ~error ();
+        oauth_callback_paw a oauth ~path:"/oauth/callback" ~success ~error ~exchange:oauth_facts ();
+        oauth_callback_popup_paw a oauth ~path:"/oauth/popup" ~exchange:oauth_facts ();
+        oidc_authorize_paw a oidc ~path:"/oidc" ~error ();
+        oidc_callback_paw a oidc ~path:"/oidc/callback" ~success ~error ~exchange:oidc_facts () ]
+  in
+  let ask browser ?(query = "") from = Option.get (query_param_ (Option.get (location_ (browser app from query))) "state") in
+  let answer browser at ~state ~who = browser app at ("code=" ^ who ^ "&state=" ^ H.percent_encode state) in
+  (ask, answer)
+
+let%test_unit "the answer of a provider counts in the browser that has asked, and for whoever has asked [budget 250ms: many accounts]" =
+  List.iter
+    (fun (from, back) ->
+      let a = test_accounts () in
+      let ask, answer = providers_ a in
+      let ada = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+      let signed_in () = [ (a.cookie, snd (Result.get_ok (login_with_password a (By_id ada.id) ~password:"pw"))) ] in
+      let keys () = List.filter (fun (l : Identity.link) -> Identity.kind l.key <> Identity.Password) (a.store.identities.Identity.list ~user_id:ada.id ()) in
+      let check what holds = Hunt_unit.check (back ^ ": " ^ what) holds in
+      let refused (r : H.response) = location_ r = Some "/error" || Hunt_unit.contains r.body {|{"error":|} in
+      (* Eve asks, without an account or with one of her own, and Ada opens the address of the answer *)
+      let eve = Result.get_ok (create_user a ~username:"eve" ~password:"pw" ()) in
+      let eves = [ (a.cookie, snd (Result.get_ok (login_with_password a (By_id eve.id) ~password:"pw"))) ] in
+      List.iter
+        (fun cookies ->
+          let state = ask (browser_ ~cookies ()) from in
+          let opened = answer (browser_ ~cookies:(signed_in ()) ()) back ~state ~who:"eve" in
+          check "Eve has no key to Ada's account" (refused opened && keys () = []);
+          check "and nobody is signed in as Eve" (refused (answer (browser_ ()) back ~state ~who:"eve")))
+        [ []; eves ];
+      (* Ada asks for herself *)
+      let browser = browser_ ~cookies:(signed_in ()) () in
+      let first = ask browser from in
+      let second = ask browser from in
+      ignore (logout_other_clients a ada.id);
+      check "who is signed out meanwhile adds no key" (refused (answer browser back ~state:first ~who:"ada") && keys () = []);
+      let browser = browser_ ~cookies:(signed_in ()) () in
+      check "nor does the question of another browser" (refused (answer browser back ~state:second ~who:"ada") && keys () = []);
+      let state = ask browser from in
+      check "her own answer is taken" (not (refused (answer browser back ~state ~who:"ada")) && List.length (keys ()) = 1);
+      check "once" (refused (answer browser back ~state ~who:"ada")))
+    [ ("/oauth", "/oauth/callback"); ("/oauth", "/oauth/popup"); ("/oidc", "/oidc/callback") ]
+
+let%test "after a sign-in with a provider one gets to an address of this site, and to no other" =
+  let a = test_accounts () in
+  let ask, answer = providers_ a in
+  let gets_to wanted =
+    let browser = browser_ () in
+    let state = ask browser "/oauth" ~query:("redirect=" ^ H.percent_encode wanted) in
+    location_ (answer browser "/oauth/callback" ~state ~who:"ada")
+  in
+  gets_to "/orders?open=1" = Some "/orders?open=1"
+  && gets_to "https://evil.example/" = Some "/home"
+  && gets_to "//evil.example/" = Some "/home"
+
+let%test_unit "a browser keeps the last few of its questions" =
+  let a = test_accounts () in
+  let ask, answer = providers_ a in
+  let browser = browser_ () in
+  let states = List.init 6 (fun _ -> ask browser "/oauth") in
+  let taken state = location_ (answer browser "/oauth/callback" ~state ~who:"ada") = Some "/home" in
+  Hunt_unit.check_eq "which are taken" ~expected:[ false; true; true; true; true; true ] ~got:(List.map taken states)
+
+let%test_unit "whoever is signed in and opens a link that was mailed to somebody else gives them no key" =
+  let a = test_accounts () in
+  let ada = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+  let _, session = Result.get_ok (login_with_password a (By_id ada.id) ~password:"pw") in
+  let mail = email_service a () in
+  let link () = (Result.get_ok (Email.issue_login_link mail (Email.binding (Result.get_ok (Email.normalize "eve@example.com"))))).token in
+  let app = Paw.seq [ paw a (); email_login_link_paw a ~allow_signup:true ~path:"/link" ~success:"/" ~error:"/error" () ] in
+  let opened = browser_ ~cookies:[ (a.cookie, session) ] () app "/link" ("token=" ^ H.percent_encode (Challenge.token_to_string (link ()))) in
+  Hunt_unit.check "it signs in whoever it was mailed to" (location_ opened = Some "/");
+  let eve = Result.get_ok (login_with_email_link a mail (link ())) in
+  Hunt_unit.check "who is somebody else" (eve.user.id <> ada.id && not eve.created)
+
+let%test_unit "an answer over SAML is only looked at from the browser that has asked, where https lets that be said" =
+  let store = memory_store () in
+  let looks = ref 0 in
+  let challenges = { store.challenges with find = (fun id -> incr looks; store.challenges.find id) } in
+  let a = make ~secret:"accounts-test-secret" ~store:{ store with challenges } ~password_hasher:test_hasher () in
+  let connection = saml_connection_ () in
+  let app =
+    Paw.seq
+      [ saml_authorize_paw a connection ~path:"/saml" ~error:"/error" ();
+        saml_callback_paw a connection ~trusted_keys:[] ~path:"/saml/acs" ~success:"/" ~error:"/error" () ]
+  in
+  let asked = Paw.run app (H.make_request ~scheme:"https" ~meth:H.GET ~path:"/saml" ()) in
+  let cookie = Option.get (Paw.Headers.get asked.H.headers "set-cookie") in
+  Hunt_unit.check "a cookie that comes along when another site posts a form" (Hunt_unit.contains cookie "SameSite=None" && Hunt_unit.contains cookie "Secure");
+  let state = Option.get (query_param_ (Option.get (location_ asked)) "RelayState") in
+  let looked_at scheme cookies =
+    let headers = ("content-type", "application/x-www-form-urlencoded") :: List.map (fun c -> ("cookie", c)) cookies in
+    looks := 0;
+    ignore (Paw.run app (H.make_request ~scheme ~meth:H.POST ~path:"/saml/acs" ~headers ~body:("RelayState=" ^ H.percent_encode state ^ "&SAMLResponse=x") ()));
+    !looks > 0
+  in
+  Hunt_unit.check "not from another one" (not (looked_at "https" []));
+  Hunt_unit.check "from that one" (looked_at "https" [ cookie_kv_ cookie ]);
+  Hunt_unit.check "there is no such cookie without https" (looked_at "http" [])
 
 let%test "saml route helper rejects malformed ACS callback by redirecting to error" =
   let a = test_accounts () in

@@ -783,6 +783,11 @@ The client contract is deliberately small:
   retries cannot double-accept stale factor state.
 - Reset/verification/magic-link tokens should be random, hashed in the store, TTL-bound, and
   single-use. They are not part of the session cookie.
+- What a provider answers counts in the browser that has asked, and for the account that has asked: the
+  authorize routes keep a hash of the state in a cookie, and the callbacks look for it first. A state
+  alone says that somebody has begun a sign-in here, and not who opens its last address.
+- What adds a way to sign in (a provider, a passkey) asks the store whether the session is alive; a
+  link or a code by mail signs in and never links.
 - OAuth/OIDC adapters should use transient signed state/PKCE cookies and store provider tokens only
   in the account store. OIDC adapters should fetch/cache JWKS and pass raw ID tokens to the native
   verifier instead of hand-rolling JWT validation.

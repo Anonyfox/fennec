@@ -145,6 +145,9 @@ directories; otherwise NameID becomes the stable subject.
 
 - Wrong connection route: rejected before consuming RelayState.
 - Expired/replayed RelayState: final consume fails closed.
+- Response posted from another browser than the one that has asked: rejected by `saml_callback_paw`
+  over https. Over plain http there is no cookie that comes along with a form of another site, so a
+  sign-in over SAML belongs behind https. A sign-in that begins at the IdP is not taken at all.
 - Tampered response: digest or signature verification fails.
 - Oversized response: rejected before XML parsing.
 - Multiple signatures: rejected.

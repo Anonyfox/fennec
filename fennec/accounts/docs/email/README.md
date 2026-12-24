@@ -132,6 +132,8 @@ The high-level Accounts module includes opt-in paws for the common browser edges
   `send` callback.
 - `email_login_link_paw`: GET endpoint that consumes the token, resolves the Accounts user, sets the
   signed login cookie, and redirects.
+  Whoever is signed in already as somebody else is signed in anew; the link does not add its address
+  to that account. (An address is added in the settings, and verified there.)
 - `email_otp_request_paw`: POST endpoint that issues an OTP code and calls an app `send` callback.
 - `email_otp_paw`: POST endpoint that consumes token+code, resolves the Accounts user, sets the
   signed login cookie, and redirects.

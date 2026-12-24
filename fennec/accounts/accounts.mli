@@ -1355,7 +1355,8 @@ val merge_identities :
 val link_identity :
   t -> ?now:(unit -> float) -> user_id -> external_identity -> (Identity.link option, error) result
 
-(** Same as {!link_identity}, using the current request user id. *)
+(** Same as {!link_identity}, for whoever sends this request, if their session is not over: the store is asked, for a cookie is good for
+    longer, and what is linked here stays. *)
 val link_current_identity :
   t -> ?now:(unit -> float) -> Conn.t -> external_identity -> (Identity.link option, error) result
 
@@ -2068,7 +2069,8 @@ val email_login_link_request_paw :
   Paw.t
 
 (** GET route helper for consuming a magic email login link, setting the Accounts cookie on
-    success. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise
+    success. Whoever opens it is signed in as the one it was sent to, also if they were signed in as
+    somebody else: a link never adds its address to that other account. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise
     without setting a login cookie. The redirect target receives [mfaToken] and [userId] query
     params. *)
 val email_login_link_paw :
@@ -2094,8 +2096,8 @@ val email_otp_request_paw :
   unit ->
   Paw.t
 
-(** POST route helper for consuming an email OTP and setting the Accounts cookie on success. When
-    active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise without
+(** POST route helper for consuming an email OTP and setting the Accounts cookie on success, as
+    {!email_login_link_paw} does with a link. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise without
     setting a login cookie. The redirect target receives [mfaToken] and [userId] query params. *)
 val email_otp_paw :
   t ->
@@ -2142,8 +2144,9 @@ val mfa_backup_code_paw :
   unit ->
   Paw.t
 
-(** JSON route helper for passkey registration options. Runs {!paw} internally and requires a
-    current user. *)
+(** JSON route helper for passkey registration options, for whoever is signed in. Here and in
+    {!passkey_registration_finish_paw} the store is asked for that: a cookie is good for longer than
+    its session, and a passkey is good for ever. Nobody signed in is a 401. *)
 val passkey_registration_options_paw : t -> Passkey.relying_party -> path:string -> unit -> Paw.t
 
 (** JSON route helper for finishing passkey registration. The request body is the browser
@@ -2156,7 +2159,8 @@ val passkey_assertion_options_paw : t -> Passkey.relying_party -> path:string ->
 
 (** JSON route helper for finishing passkey assertion/login. The request body is the browser
     assertion JSON plus ["token"] from {!passkey_assertion_options_paw}; success sets the Accounts
-    cookie and returns [{id, token, created}]. MFA step-up returns HTTP 409 with
+    cookie and returns [{id, token, created}]. It signs in and links nothing: a passkey that was
+    taken out stays out. MFA step-up returns HTTP 409 with
     [{mfaRequired: true, userId, mfaToken}] and no login cookie. *)
 val passkey_assertion_finish_paw : t -> Passkey.relying_party -> path:string -> unit -> Paw.t
 
@@ -2180,15 +2184,24 @@ val mfa_passkey_assertion_finish_paw : t -> Passkey.relying_party -> path:string
     provisioning Accounts users and org memberships from SCIM users. *)
 val scim_paw : t -> prefix:string -> unit -> Paw.t
 
-(** GET route helper that redirects to an OAuth provider.
+(** GET route helper that redirects to an OAuth provider: a sign-in, or, for whoever is signed in
+    already (the store is asked), another way to sign in to their account.
 
-    The helper derives the challenge service from [Accounts.t], binds the current user id when a
-    session cookie is already present, and stores optional [redirect_param] (default ["redirect"]) in
-    state for the callback. *)
+    [redirect_param] (default ["redirect"]) names where to go afterwards, a path of this site; an
+    address that leads elsewhere is ignored.
+
+    The browser gets a cookie, named like that of the session with [_asked] behind it, that says for
+    ten minutes which questions it has asked. {!oauth_callback_paw} takes no other answer. *)
 val oauth_authorize_paw :
   t -> ?redirect_param:string -> path:string -> error:string -> OAuth.provider -> unit -> Paw.t
 
 (** GET route helper for OAuth callbacks.
+
+    An answer counts in the browser that has asked ({!oauth_authorize_paw}), and for the account
+    that was signed in there when it asked, if it still is. Else somebody could begin a sign-in, get
+    another one to open the last address of it, and have a key to their account. For the cookie to
+    come along, a sign-in has to begin under the host name of the provider's [redirect_uri]; the
+    log says so when it does not.
 
     It parses and consumes OAuth state, then calls [exchange] with the consumed state and provider
     code. [exchange] must perform token exchange/profile validation and return canonical
@@ -2209,7 +2222,7 @@ val oauth_callback_paw :
 
 (** GET route helper for OAuth callbacks that finish {b over DDP} (Meteor's popup handshake).
 
-    Same provider exchange as {!oauth_callback_paw}, but instead of setting a cookie and redirecting
+    Same provider exchange as {!oauth_callback_paw}, and only in the browser that has asked, but instead of setting a cookie and redirecting
     it resolves the account (create/link/find + [before_external_login] veto) without minting a
     session, then returns a tiny bounce page that posts a single-use [{credentialToken,
     credentialSecret}] pair to the opener window (same-origin only) and closes. The SPA replays the
@@ -2224,11 +2237,12 @@ val oauth_callback_popup_paw :
   unit ->
   Paw.t
 
-(** GET route helper that redirects to an OIDC provider. *)
+(** GET route helper that redirects to an OIDC provider, in all else like {!oauth_authorize_paw}. *)
 val oidc_authorize_paw :
   t -> ?redirect_param:string -> path:string -> error:string -> Oidc.connection -> unit -> Paw.t
 
-(** GET route helper for OIDC callbacks.
+(** GET route helper for OIDC callbacks. Like {!oauth_callback_paw} it takes the answer from the
+    browser that has asked, and for whoever has asked there.
 
     [exchange] must exchange the authorization code, verify the ID token, validate claims against
     the consumed state/connection, and return an {!Oidc.principal}. The helper then uses
@@ -2247,7 +2261,8 @@ val oidc_callback_paw :
   unit ->
   Paw.t
 
-(** GET route helper that redirects to a SAML IdP with SP-initiated RelayState.
+(** GET route helper that redirects to a SAML IdP with SP-initiated RelayState, in all else like
+    {!oauth_authorize_paw}.
 
     [signing_key] signs the HTTP-Redirect URL when an IdP requires signed AuthnRequests. *)
 val saml_authorize_paw :
@@ -2261,6 +2276,10 @@ val saml_authorize_paw :
   Paw.t
 
 (** POST route helper for SAML ACS callbacks.
+
+    Over https the answer is only taken from the browser that has asked, as in {!oauth_callback_paw}.
+    It comes as a form that another site posts, and the only cookie that a browser sends along with
+    that ([SameSite=None]) does not exist over plain http, so there it is not looked for.
 
     Reads [RelayState] and [SAMLResponse], validates the response with [trusted_keys], resolves the
     Accounts login, sets the login cookie, and redirects. [role_map], when given, maps the verified

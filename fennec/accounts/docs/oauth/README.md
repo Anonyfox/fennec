@@ -62,6 +62,14 @@ State metadata includes:
 - optional org id for enterprise routing
 - optional post-login redirect
 
+**Tie the state to the browser.** A state that is right says that *somebody* has begun this sign-in
+here, not that it was the one who opens the callback. Whoever passes the last address of a sign-in on
+would sign others in as themselves, or link their provider account to the account that is signed in
+there. The route helpers (`oauth_authorize_paw`, `oauth_callback_paw`, `oauth_callback_popup_paw`)
+see to it with a cookie. With `authorize` and `consume_state` alone it is your part: put a hash of the
+state into an `HttpOnly` cookie when you redirect, and look for it in the callback before you consume
+the state. If the state has a `user_id`, link only while that account is still the one signed in.
+
 The raw state token is rendered only as the OAuth `state` query parameter. The stored challenge keeps
 only the hashed token secret through `Accounts.Challenge`.
 
@@ -112,6 +120,11 @@ layer. They must never be placed in the signed Accounts login cookie.
 - Callback replay: second `consume_state` fails as already consumed.
 - State expiry: callback fails closed.
 - Callback routed to the wrong provider: `expected_provider` rejects without burning state.
+- Callback opened in another browser than the one that has asked: the route helpers go to `~error`
+  without burning state, and say so on stderr.
+- Sign-in begun at `www.example.com` and ended at `example.com`: the cookie does not come along, so it
+  is the same as another browser. Begin it under the host name of the `redirect_uri`.
+- Signed out, or signed in as somebody else, while the provider was asking: nothing is linked.
 - Provider returns no email: link or create by provider subject only.
 - Provider returns unverified email: do not auto-link by email.
 - Provider email changes: keep the same provider-subject identity.

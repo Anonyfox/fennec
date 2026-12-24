@@ -175,8 +175,7 @@ let email_login_link_paw t ?(token_param = "token") ?allow_signup ?link_verified
       | None -> Conn.redirect c error
       | Some token -> (
         redirect_identity_completion t c ?mfa_required ~success ~error
-          (login_with_email_link_completion t email ?current_user_id:(user_id c) ?allow_signup
-             ?link_verified_email (Challenge.token_of_string token))))
+          (login_with_email_link_completion t email ?allow_signup ?link_verified_email (Challenge.token_of_string token))))
 
 let email_otp_request_paw t ?(email_param = "email") ~path ~success ~error ~send () =
   Paw.Route.post path (fun c ->
@@ -207,8 +206,8 @@ let email_otp_paw t ?(token_param = "token") ?(code_param = "code") ?allow_signu
         | Error _ -> Conn.redirect c error
         | Ok () ->
           redirect_identity_completion t c ?mfa_required ~success ~error
-            (login_with_email_otp_completion t email ?current_user_id:(user_id c) ?allow_signup
-               ?link_verified_email ~token:(Challenge.token_of_string token) ~code ()))
+            (login_with_email_otp_completion t email ?allow_signup ?link_verified_email
+               ~token:(Challenge.token_of_string token) ~code ()))
       | _ -> Conn.redirect c error)
 
 let redirect_mfa_completion t c ~success ~error mfa_token verification =
@@ -237,7 +236,31 @@ let mfa_backup_code_paw t ?(mfa_token_param = "mfaToken") ?(user_param = "userId
 
 let route_redirect c fallback requested = Conn.redirect c (Option.value requested ~default:fallback)
 
-let current_or_state_user c state_user = match user_id c with Some _ as uid -> uid | None -> state_user
+(* What a provider answers comes by an address, and an address can be passed on: whoever opens one that somebody else has made would be
+   signed in as them, or give them a key to the own account. So a browser keeps which questions it has asked, and an answer is only taken
+   from the one that has. Several tabs may ask at once, but the cookie does not grow without end. *)
+let asked_cookie t = t.cookie ^ "_asked"
+let question state = String.sub (sha256_hex (Challenge.token_to_string state)) 0 32
+let asked t c = match Conn.cookie c (asked_cookie t) with Some questions -> String.split_on_char '.' questions | None -> []
+
+let ask t c ?same_site state url =
+  let questions = question state :: List.filteri (fun i _ -> i < 4) (asked t c) in
+  let secure = Conn.over_https c in
+  Conn.redirect (Conn.set_cookie c (asked_cookie t) (String.concat "." questions) ~path:t.path ~max_age:600 ~secure ?same_site) url
+
+let has_asked t c state =
+  let has = List.mem (question state) (asked t c) in
+  if not has then
+    Printf.eprintf
+      "[accounts] %s: this browser has not asked for the answer that it brings. Somebody has passed the address on, or the sign-in began under \
+       another host name than it ends.\n%!"
+      (Conn.path c);
+  has
+
+(* Whom the answer is for: whoever was signed in when they asked, and still is. With nobody signed in it was a sign-in. *)
+let still_there t c = function
+  | Some uid when signed_in_now t c <> Some uid -> Error (Login_rejected "Who has asked is not signed in any more")
+  | asked_by -> Ok asked_by
 
 let json_error ?(status = 400) c reason =
   Conn.json ~status ~headers:[ ("Cache-Control", "no-store") ] c
@@ -283,8 +306,7 @@ let passkey_user_of_account (u : user) =
 
 let passkey_registration_options_paw t relying_party ~path () =
   Paw.Route.get path (fun c ->
-      let c = paw t () c in
-      match user_id c with
+      match signed_in_now t c with
       | None -> json_error ~status:401 c "Unauthorized"
       | Some uid -> (
         match
@@ -301,8 +323,7 @@ let passkey_registration_options_paw t relying_party ~path () =
 
 let passkey_registration_finish_paw t relying_party ~path () =
   Paw.Route.post path (fun c ->
-      let c = paw t () c in
-      match (user_id c, req_body_json c) with
+      match (signed_in_now t c, req_body_json c) with
       | None, _ -> json_error ~status:401 c "Unauthorized"
       | _, None -> json_error c "Malformed JSON"
       | Some uid, Some json -> (
@@ -341,7 +362,7 @@ let passkey_assertion_finish_paw t relying_party ~path () =
         match Option.map Challenge.token_of_string (json_member_string "token" json) with
         | None -> json_error c "Missing passkey token"
         | Some token -> (
-          match finish_passkey_assertion_completion t ?current_user_id:(user_id c) relying_party ~token json with
+          match finish_passkey_assertion_completion t relying_party ~token json with
           | Error e -> json_error c (client_message e)
           | Ok (Identity_step_up_required user) -> json_mfa_required c user
           | Ok (Complete_identity_login login) ->
@@ -575,10 +596,10 @@ let scim_paw t ~prefix () : Paw.t =
 let oauth_authorize_paw t ?(redirect_param = "redirect") ~path ~error provider () =
   Paw.Route.get path (fun c ->
       let oauth = OAuth.make ~challenge:(challenge_service t ()) in
-      let redirect = Conn.param c redirect_param in
-      match OAuth.authorize oauth ?user_id:(user_id c) ?redirect provider with
+      let redirect = safe_next (Conn.param c redirect_param) in
+      match OAuth.authorize oauth ?user_id:(signed_in_now t c) ?redirect provider with
       | Error _ -> Conn.redirect c error
-      | Ok issued -> Conn.redirect c issued.OAuth.url)
+      | Ok issued -> ask t c issued.OAuth.state issued.url)
 
 (* Apply a provider's optional role-map to a freshly-logged-in user. The mapped role strings are
    persisted through the same audited path as admin/SCIM role changes (a successful change emits its
@@ -598,28 +619,32 @@ let apply_role_map t role_map principal user_id =
         ~metadata:[ ("action", "sso_role_map"); ("roles", String.concat "," roles); ("error", string_of_error e) ]
         t Audit.Role_change (Audit.System "sso-role-map") (Audit.Failure (string_of_error e)))
 
+(* the answer of a provider to this browser: what was asked, who it is there, and whom that is for here *)
+let oauth_answer t c provider ~exchange =
+  let ( let* ) = Result.bind in
+  let oauth = OAuth.make ~challenge:(challenge_service t ()) in
+  match OAuth.parse_callback (Conn.req c).H.query_string with
+  | Error _ -> Error "invalid_callback"
+  | Ok (OAuth.Callback_error _) -> Error "provider_error"
+  | Ok (OAuth.Code { state; _ }) when not (has_asked t c state) -> Error "invalid_state"
+  | Ok (OAuth.Code { code; state }) ->
+    let* state = Result.map_error (fun _ -> "invalid_state") (OAuth.consume_state oauth ~expected_provider:provider.OAuth.name state) in
+    let* facts = Result.map_error (fun (_ : error) -> "exchange_failed") (exchange state ~code) in
+    let* current_user_id = Result.map_error (fun (_ : error) -> "login_rejected") (still_there t c state.OAuth.user_id) in
+    Ok (state, facts, current_user_id)
+
 let oauth_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~error provider ~exchange () =
   Paw.Route.get path (fun c ->
-      let oauth = OAuth.make ~challenge:(challenge_service t ()) in
-      match OAuth.parse_callback (Conn.req c).H.query_string with
+      match oauth_answer t c provider ~exchange with
       | Error _ -> Conn.redirect c error
-      | Ok (OAuth.Callback_error _) -> Conn.redirect c error
-      | Ok (OAuth.Code { code; state }) -> (
-        match OAuth.consume_state oauth ~expected_provider:provider.OAuth.name state with
+      | Ok (state, facts, current_user_id) -> (
+        match
+          login_with_identity t ?current_user_id ~allow_signup:true ~link_verified_email ~strategy:("oauth:" ^ provider.name) facts
+        with
         | Error _ -> Conn.redirect c error
-        | Ok state -> (
-          match exchange state ~code with
-          | Error _ -> Conn.redirect c error
-          | Ok facts -> (
-            let current_user_id = current_or_state_user c state.OAuth.user_id in
-            match
-              login_with_identity t ?current_user_id ~allow_signup:true ~link_verified_email
-                ~strategy:("oauth:" ^ provider.name) facts
-            with
-            | Error _ -> Conn.redirect c error
-            | Ok login ->
-              apply_role_map t role_map facts login.user.id;
-              route_redirect (set_login_cookie t c login.token) success state.redirect))))
+        | Ok login ->
+          apply_role_map t role_map facts login.user.id;
+          route_redirect (set_login_cookie t c login.token) success state.redirect))
 
 (* Bounce page for the OAuth-over-DDP popup: post the JSON result to the opener (same-origin only,
    via window.location.origin) and close. credentialToken/secret are URI-safe base64, so the JSON
@@ -640,42 +665,29 @@ let oauth_popup_response c (payload : Json.t) =
    reload; the SPA replays the pair through the [login {oauth}] method. *)
 let oauth_callback_popup_paw t ?(link_verified_email = true) ~path provider ~exchange () =
   Paw.Route.get path (fun c ->
-      let oauth = OAuth.make ~challenge:(challenge_service t ()) in
       let fail reason = oauth_popup_response c (Json.Obj [ ("error", Json.String reason) ]) in
-      match OAuth.parse_callback (Conn.req c).H.query_string with
-      | Error _ -> fail "invalid_callback"
-      | Ok (OAuth.Callback_error _) -> fail "provider_error"
-      | Ok (OAuth.Code { code; state }) -> (
-        match OAuth.consume_state oauth ~expected_provider:provider.OAuth.name state with
-        | Error _ -> fail "invalid_state"
-        | Ok state -> (
-          match exchange state ~code with
-          | Error _ -> fail "exchange_failed"
-          | Ok facts -> (
-            let current_user_id = current_or_state_user c state.OAuth.user_id in
-            match
-              resolve_external_user t ?current_user_id ~allow_signup:true ~link_verified_email
-                ~strategy:("oauth:" ^ provider.name) facts
-            with
-            | Error _ -> fail "login_rejected"
-            | Ok user -> (
-              match issue_oauth_credential t ~user_id:user.id ~provider:provider.name () with
-              | Error _ -> fail "credential_failed"
-              | Ok (credential_token, credential_secret) ->
-                oauth_popup_response c
-                  (Json.Obj
-                     [
-                       ("credentialToken", Json.String credential_token);
-                       ("credentialSecret", Json.String credential_secret);
-                     ]))))))
+      match oauth_answer t c provider ~exchange with
+      | Error reason -> fail reason
+      | Ok (_, facts, current_user_id) -> (
+        match
+          resolve_external_user t ?current_user_id ~allow_signup:true ~link_verified_email ~strategy:("oauth:" ^ provider.name) facts
+        with
+        | Error _ -> fail "login_rejected"
+        | Ok user -> (
+          match issue_oauth_credential t ~user_id:user.id ~provider:provider.name () with
+          | Error _ -> fail "credential_failed"
+          | Ok (credential_token, credential_secret) ->
+            oauth_popup_response c
+              (Json.Obj
+                 [ ("credentialToken", Json.String credential_token); ("credentialSecret", Json.String credential_secret) ]))))
 
 let oidc_authorize_paw t ?(redirect_param = "redirect") ~path ~error (connection : Oidc.connection) () =
   Paw.Route.get path (fun c ->
       let oidc = Oidc.make ~challenge:(challenge_service t ()) in
-      let redirect = Conn.param c redirect_param in
-      match Oidc.authorize oidc ?user_id:(user_id c) ?redirect connection with
+      let redirect = safe_next (Conn.param c redirect_param) in
+      match Oidc.authorize oidc ?user_id:(signed_in_now t c) ?redirect connection with
       | Error _ -> Conn.redirect c error
-      | Ok issued -> Conn.redirect c issued.Oidc.url)
+      | Ok issued -> ask t c issued.Oidc.state issued.url)
 
 let oidc_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~error (connection : Oidc.connection) ~exchange () =
   Paw.Route.get path (fun c ->
@@ -683,14 +695,14 @@ let oidc_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~
       match Oidc.parse_callback (Conn.req c).H.query_string with
       | Error _ -> Conn.redirect c error
       | Ok (Oidc.Callback_error _) -> Conn.redirect c error
+      | Ok (Oidc.Code { state; _ }) when not (has_asked t c state) -> Conn.redirect c error
       | Ok (Oidc.Code { code; state }) -> (
         match Oidc.consume_state oidc ~expected_connection:connection.Oidc.id state with
         | Error _ -> Conn.redirect c error
         | Ok state -> (
-          match exchange state ~code with
+          match Result.bind (exchange state ~code) (fun who -> Result.map (fun whom -> (who, whom)) (still_there t c state.Oidc.user_id)) with
           | Error _ -> Conn.redirect c error
-          | Ok principal -> (
-            let current_user_id = current_or_state_user c state.Oidc.user_id in
+          | Ok (principal, current_user_id) -> (
             match
               login_with_oidc t ?current_user_id ~allow_signup:connection.allow_jit ~link_verified_email
                 principal
@@ -703,21 +715,26 @@ let oidc_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~
 let saml_authorize_paw t ?(redirect_param = "redirect") ?signing_key ~path ~error connection () =
   Paw.Route.get path (fun c ->
       let saml = Saml.make ~challenge:(challenge_service t ()) in
-      let redirect = Conn.param c redirect_param in
-      match Saml.issue_request saml ?user_id:(user_id c) ?redirect connection with
+      let redirect = safe_next (Conn.param c redirect_param) in
+      match Saml.issue_request saml ?user_id:(signed_in_now t c) ?redirect connection with
       | Error _ -> Conn.redirect c error
       | Ok request -> (
+        let ask = ask t c ~same_site:Cookie.None_ request.relay_state in
         match signing_key with
-        | None -> Conn.redirect c (Saml.redirect_url request)
+        | None -> ask (Saml.redirect_url request)
         | Some signing_key -> (
           match Saml.signed_redirect_url request ~signing_key with
-          | Ok url -> Conn.redirect c url
+          | Ok url -> ask url
           | Error _ -> Conn.redirect c error)))
 
+(* This answer is a form that the page of the provider posts. A browser sends no cookie with that but one that is meant for it
+   ([SameSite=None]), and that one only exists over https. *)
 let saml_callback_paw t ?role_map ~path ~success ~error connection ~trusted_keys () =
   Paw.Route.post path (fun c ->
       let saml = Saml.make ~challenge:(challenge_service t ()) in
       match (Conn.param c "RelayState", Conn.param c "SAMLResponse") with
+      | Some relay_state, Some _ when Conn.over_https c && not (has_asked t c (Challenge.token_of_string relay_state)) ->
+        Conn.redirect c error
       | Some relay_state, Some saml_response -> (
         match
           Saml.consume_response saml connection ~trusted_keys
@@ -725,7 +742,7 @@ let saml_callback_paw t ?role_map ~path ~success ~error connection ~trusted_keys
         with
         | Error _ -> Conn.redirect c error
         | Ok principal -> (
-          match login_with_saml t ?current_user_id:(user_id c) principal with
+          match login_with_saml t ?current_user_id:(signed_in_now t c) principal with
           | Error _ -> Conn.redirect c error
           | Ok login ->
             apply_role_map t role_map principal login.user.id;

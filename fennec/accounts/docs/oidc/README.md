@@ -172,6 +172,9 @@ Enterprise OIDC connections can carry `org_id`, `domains`, and `allow_jit`.
 - OIDC subject changes during IdP migration: treat as an explicit identity merge/admin migration.
 - Callback routed to wrong connection: rejected without consuming state.
 - Callback replay: rejected as already consumed.
+- Callback opened in another browser than the one that has asked: rejected by the route helpers
+  without consuming state. Without them the state has to be tied to the browser by hand; see
+  [OAuth](../oauth/README.md#authorization).
 - Provider omits email: identity still works by issuer/connection/subject.
 - Provider sends unverified email: email identity is unverified merge evidence only.
 

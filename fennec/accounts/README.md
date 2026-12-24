@@ -559,8 +559,9 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
 - **SSO transport.** The provider presets' default token-exchange runs over the framework's
   prod-safe outbound HTTPS client (tls-eio + x509 + ca-certs, peer **verified against the OS trust
   store, never downgraded**), captured once at boot. OIDC presets verify the **RS256 ID-token
-  signature + iss/aud/exp/nonce** before trusting a principal; OAuth/OIDC carry PKCE + state; SAML
-  verifies the XML signature against pinned `trusted_keys`. Email is trusted as verified only when
+  signature + iss/aud/exp/nonce** before trusting a principal; OAuth/OIDC carry PKCE + state, and the
+  answer is only taken from the browser that has asked, for the account that has asked, so a sign-in
+  has to begin under the host name of its `redirect_uri`; SAML verifies the XML signature against pinned `trusted_keys`. Email is trusted as verified only when
   the provider attests it (`email_verified`). `before_external_login` is the per-login veto for
   domain/org allow-lists. *Note:* a provider `role_map` is post-login **enrichment** — it maps the
   verified principal to app roles *after* the session is minted, so it can never **deny** a login (and

@@ -156,6 +156,10 @@ let connects_as t c =
     | Some { user_id; session_id; _ } when session_lives t ~user_id ~session_id -> (Some user_id, Some session_id)
     | Some _ -> (None, None)
 
+(* Who gets another way to sign in has to be signed in now, and the store says that. A cookie is good for longer than its session, and
+   with a key of their own somebody would stay for good. *)
+let signed_in_now t c = fst (connects_as t c)
+
 (* where an anonymous visitor is sent to sign in: [location] (the login page) carrying [next] — the page
    they were on, so {!password_login_paw} (which honours a local [next]) brings them straight back. Only
    for a GET (a POST cannot be replayed by a redirect) and never twice. *)

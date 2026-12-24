@@ -475,7 +475,8 @@ let%test "oauth popup callback hands the opener a credential that completes logi
   Test_methods.register a;
   let provider = oauth_provider_ () in
   let authorize = oauth_authorize_paw a provider ~path:"/oauth/start" ~error:"/oauth/error" () in
-  let start = Paw.run authorize (req_ "/oauth/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oauth/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state -> (
@@ -488,9 +489,7 @@ let%test "oauth popup callback hands the opener a credential that completes logi
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oauth/popup"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oauth/popup" ("code=ok&state=" ^ H.percent_encode state)
     in
     (* the bounce page embeds [var d={...}] and posts it to the opener; pull the flat payload out *)
     let payload =

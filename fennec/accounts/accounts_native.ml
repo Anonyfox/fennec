@@ -890,6 +890,22 @@ let finalize_ c = Conn.apply_before_send c (Option.get (Conn.resp c))
 let cookie_kv_ set_cookie =
   match String.index_opt set_cookie ';' with Some i -> String.sub set_cookie 0 i | None -> set_cookie
 let location_ r = Paw.Headers.get r.H.headers "location"
+
+(* somebody's browser: it follows an address (a path and a query) with the cookies that it has been given *)
+let browser_ ?(cookies = []) () =
+  let jar = Hashtbl.of_seq (List.to_seq cookies) in
+  let keep header =
+    let value, until = match String.index_opt header ';' with Some i -> (String.sub header 0 i, header) | None -> (header, "") in
+    let i = String.index value '=' in
+    let name = String.sub value 0 i in
+    if Hunt_unit.contains until "Max-Age=0" then Hashtbl.remove jar name
+    else Hashtbl.replace jar name (String.sub value (i + 1) (String.length value - i - 1))
+  in
+  fun app path query ->
+    let cookies = String.concat "; " (Hashtbl.fold (fun name value all -> (name ^ "=" ^ value) :: all) jar []) in
+    let r = Paw.run app (H.make_request ~meth:H.GET ~path ~query_string:query ~headers:[ ("cookie", cookies) ] ()) in
+    List.iter (fun (name, value) -> if String.lowercase_ascii name = "set-cookie" then keep value) r.H.headers;
+    r
 let url_path_ url =
   match String.index_opt url '?' with
   | None -> url

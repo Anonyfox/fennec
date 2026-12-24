@@ -498,7 +498,7 @@ let link_identity t ?(now = now) uid (facts : external_identity) =
               Ok linked)))
 
 let link_current_identity t ?now c facts =
-  match user_id c with
+  match signed_in_now t c with
   | None -> Error User_not_found
   | Some uid -> link_identity t ?now uid facts
 
