@@ -396,6 +396,29 @@ let%test "ordered observe: moved_to carries from/to indexes and changed_at the c
   h.stop ();
   !moved = Some (2, 0) && !chg_at = 0
 
+let%test "ordered observe reads its window once to begin and once for each change, and hands out what the transform makes" =
+  let finds = ref 0 in
+  let module Counted = struct
+    include Backend.Mini
+    let find c q = incr finds; find c q
+  end in
+  let module R = Reactive.Make (Counted) in
+  let module C = R.Collection in
+  let named d = match B.get_string d "_id" with Some id -> B.doc [ ("name", B.str ("den " ^ id)) ] | None -> d in
+  let c = C.create ~transform:named (Minimongo.create ()) in
+  let add id = ignore (C.insert c (doc [ ("_id", B.str id) ])) in
+  List.iter add [ "a"; "c"; "d" ];
+  let told = ref [] in
+  let h =
+    C.observe (C.find c ~sort:(doc [ ("_id", i 1) ]) ()) ()
+      ~added_at:(fun d at _ -> told := (B.get_string d "name", at) :: !told; if at = 0 then add "b")
+  in
+  let begun = !finds in
+  add "e";
+  h.stop ();
+  List.rev !told = [ (Some "den a", 0); (Some "den c", 1); (Some "den d", 2); (Some "den b", 1); (Some "den e", 4) ]
+  && begun = 2 && !finds = 3
+
 let%test "publication: a sorted+limited cursor maintains its top-N over the wire (window, not a leak)" =
   let c = coll "win_pub" in
   let add id s = ignore (C.insert c (doc [ ("_id", B.str id); ("score", i s) ])) in
