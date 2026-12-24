@@ -137,7 +137,7 @@ let render_region t : string =
              excerpt). Both render as indented lines under the location. *)
           let frame = if p.excerpt <> [] then List.map (dim t) p.excerpt else code_frame t ~file:p.file ~line:p.line ~col:p.col in
           List.iter (fun l -> Buffer.add_string b (Printf.sprintf "     %s\n" l)) frame;
-          if p.message <> "" then Buffer.add_string b (Printf.sprintf "     %s\n" p.message);
+          if p.message <> "" then List.iter (fun line -> Buffer.add_string b (Printf.sprintf "     %s\n" line)) (String.split_on_char '\n' p.message);
           List.iter (fun l -> Buffer.add_string b (Printf.sprintf "     %s\n" (dim t l))) p.related)
         t.problems;
     Buffer.contents b

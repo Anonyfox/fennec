@@ -189,8 +189,11 @@ let parse_raw (raw : string) : problem list =
           && (l.[0] = ' ' || l.[0] = '\t' || starts_with l "Hint")
         in
         while !i < n && continues lines.(!i) do
-          Buffer.add_char msg ' ';
-          Buffer.add_string msg (String.trim lines.(!i));
+          let line = String.trim lines.(!i) in
+          (* a hint is a line of its own, and the compiler's wide gap in it is none of ours *)
+          if starts_with line "Hint" then
+            Buffer.add_string msg ("\n" ^ String.concat " " (List.filter (( <> ) "") (String.split_on_char ' ' line)))
+          else Buffer.add_string msg (" " ^ line);
           incr i
         done;
         problems := { severity; file; line; col; message = Buffer.contents msg; excerpt = body; related = [] } :: !problems
@@ -338,12 +341,12 @@ let%test "a message ends where another tool's unindented output begins; a Hint s
     "File \"hero.mlx\", line 39, characters 28-32:\n\
      Error: The value make has type tagline:string -> unit\n\
      \       but an expression was expected of type unit\n\
-     Hint: Did you mean make_?\n\
+     Hint:   Did you mean make_?\n\
      Warning [missing-debug-event]: '--source-map' is enabled but the bytecode program was compiled with no debugging information.\n"
   in
   match parse raw with
   | [ p ] ->
-    p.message = "Error: The value make has type tagline:string -> unit but an expression was expected of type unit Hint: Did you mean make_?"
+    p.message = "Error: The value make has type tagline:string -> unit but an expression was expected of type unit\nHint: Did you mean make_?"
   | _ -> false
 
 
