@@ -611,9 +611,17 @@ let begin_passkey_assertion t ?user_id ?allowed_credentials relying_party =
     (Passkey.begin_assertion passkey ?user_id ?allowed_credentials relying_party)
   |> Result.map (fun assertion -> { assertion; json = Passkey.assertion_options_json assertion })
 
+(* The link says whose a passkey is, as with every other way to sign in: one that was taken out of its account is nobody's *)
+let linked_passkey t id =
+  let ( let* ) = Option.bind in
+  let* credential = t.store.passkeys.Passkey.find id in
+  let* key = Result.to_option (Passkey.identity credential) in
+  let* link = t.store.identities.Identity.find key in
+  Some { credential with user_id = link.user_id }
+
 let finish_passkey_assertion_verified t relying_party ~token json =
   Result.bind (passkey_assertion_response_of_json json) (fun response ->
-      match t.store.passkeys.Passkey.find response.Passkey.id with
+      match linked_passkey t response.Passkey.raw_id with
       | None -> Error User_not_found
       | Some credential ->
         let passkey = Passkey.make ~challenge:(challenge_service t ()) in

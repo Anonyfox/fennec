@@ -1348,7 +1348,8 @@ val enroll_account_completion : t -> Challenge.token -> password:string -> (logi
 (** List identity links currently attached to a user. *)
 val linked_identities : t -> user_id -> (Identity.link list, error) result
 
-(** Unlink one identity from a user and bump the user's revocation epoch.
+(** Unlink one identity from a user and bump the user's revocation epoch. A passkey is deleted with
+    its link: it neither signs in any more nor counts as a second factor.
 
     By default the last usable credential cannot be removed. Pass [allow_last:true] only for
     administrative disable/delete flows that intentionally leave the user unable to login. *)

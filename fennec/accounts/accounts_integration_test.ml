@@ -564,6 +564,50 @@ let%test "unlink_identity allows removing one of several usable credentials and 
           in
           removed && verify_token a old_token = Error Invalid_token && unlinked)))
 
+(* a passkey of somebody, and what the device answers that has it when it is asked *)
+let device_ ?id user_id =
+  let credential = test_passkey_credential ?id user_id in
+  let key = X509.Private_key.generate `P256 and uses = ref 1 in
+  let credential = { credential with public_key = X509.Private_key.public key } in
+  let sha256 text = Digestif.SHA256.(to_raw_string (digest_string text)) and text s = Json.String s in
+  let answer (asked : passkey_assertion_options) =
+    incr uses;
+    let client = Json.Obj [ ("type", text "webauthn.get"); ("challenge", text asked.assertion.challenge); ("origin", text "https://app.test") ] in
+    let client = Json.to_string client and authenticator = Printf.sprintf "%s\001\000\000\000%c" (sha256 "app.test") (Char.chr !uses) in
+    let signature = Result.get_ok (X509.Private_key.sign `SHA256 ~scheme:`ECDSA key (`Message (authenticator ^ sha256 client))) in
+    Json.Obj
+      [ ("id", text (Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false credential.id)); ("rawId", text credential.id);
+        ("response", Json.Obj [ ("clientDataJSON", text client); ("authenticatorData", text authenticator); ("signature", text signature) ]) ]
+  in
+  (credential, answer)
+
+let%test_unit "a passkey that was taken out of an account neither signs in nor counts as the second factor [budget 250ms: real signatures]" =
+  let rp = passkey_rp_ () and ok = Result.get_ok in
+  let account kind store =
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let check what = Hunt_unit.check (kind ^ ": " ^ what) in
+    let user name = ok (create_user a ~username:name ~password:"pw" ()) in
+    let ada = user "ada" and eve = user "eve" in
+    let whose finish answer = let asked = ok (begin_passkey_assertion a rp) in finish ~token:asked.assertion.token (answer asked) in
+    let factor_of answer = Result.map (fun (v : mfa_verification) -> v.user_id) (whose (verify_passkey_factor a rp) answer) in
+    let signs_in answer = Result.map (fun (l : identity_login) -> l.user.id) (whose (finish_passkey_assertion a rp) answer) in
+    let is_of (u : user) answer = factor_of answer = Ok u.id && signs_in answer = Ok u.id in
+    let is_nobodys answer = Result.is_error (factor_of answer) && Result.is_error (signs_in answer) in
+    let phone, answer = device_ ~id:"phone" ada.id and laptop, still_there = device_ ~id:"laptop" ada.id in
+    List.iter (fun c -> ignore (ok (register_passkey_credential a c))) [ phone; laptop ];
+    check "it is hers" (is_of ada answer);
+    ignore (ok (unlink_identity a ada.id (ok (Passkey.identity phone))));
+    check "it is nobody's any more" (is_nobodys answer);
+    check "nothing of it is left" (List.map (fun (c : Passkey.credential) -> c.id) (store.passkeys.Passkey.list ~user_id:ada.id ()) = [ "laptop" ]);
+    ignore (ok (store.passkeys.insert phone));
+    check "nor is one that was taken out when something was left" (is_nobodys answer);
+    check "the other one is still hers" (is_of ada still_there);
+    ignore (ok (merge_identities a ~from_user_id:ada.id ~into_user_id:eve.id));
+    check "it goes along when two accounts become one" (is_of eve still_there)
+  in
+  account "in memory" (memory_store ());
+  account "in a database" (Store.minimongo ())
+
 let%test "merge_identities moves source links and revokes both users" =
   let store = memory_store () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request:true () in

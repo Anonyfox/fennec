@@ -458,6 +458,8 @@ let unlink_identity t ?allow_last uid key =
   Result.bind (find_required_user t uid) (fun _ ->
       match t.store.identities.Identity.detach ?allow_last ~user_id:uid key with
       | Identity.Detach link ->
+        (* the link is what counts ([linked_passkey]), and it is gone: this is the rest of it *)
+        if Identity.kind key = Identity.Passkey then ignore (t.store.passkeys.Passkey.delete (Identity.subject key));
         Result.map
           (fun _ ->
             record_audit ~target_user_id:uid t Audit.Identity_unlink (Audit.User uid) Audit.Success;
