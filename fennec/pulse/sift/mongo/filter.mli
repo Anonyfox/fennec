@@ -33,7 +33,12 @@ val contains_all : 'a list Sift.field -> 'a list -> t
 (** The list field has exactly [n] elements ($size). *)
 val size : _ list Sift.field -> int -> t
 
-(** [regex ?opts f re] — a string field matches the pattern ([opts] e.g. ["i"]). *)
+(** [contains f typed] — the text has this in it, whatever the case: a search for what somebody typed. [*] and [(] are only
+    signs in it. Every document, if nothing is typed yet. *)
+val contains : string Sift.field -> string -> t
+
+(** [regex ?opts f re] — a string field matches the pattern ([opts] e.g. ["i"]). Not for what somebody typed: half of what is
+    typed is no pattern, and that is {!contains}. *)
 val regex : ?opts:string -> string Sift.field -> string -> t
 
 (** Negate a clause ($nor of one). *)

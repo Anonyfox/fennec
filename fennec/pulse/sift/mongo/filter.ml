@@ -50,6 +50,17 @@ let regex ?(opts = "") f re =
   ignore (f : string Sift.field);
   let body = ("$regex", Bson.str re) :: (if opts = "" then [] else [ ("$options", Bson.str opts) ]) in
   [ (Sift.field_name f, Bson.doc body) ]
+
+(* what somebody has typed is no pattern: each sign in it stands for itself *)
+let contains f typed =
+  let sign = function
+    | ('\\' | '^' | '$' | '.' | '|' | '?' | '*' | '+' | '(' | ')' | '[' | ']' | '{' | '}') as c -> Printf.sprintf "\\%c" c
+    | c -> String.make 1 c
+  in
+  if typed = "" then all []
+  else if String.contains typed '\000' || not (String.is_valid_utf_8 typed) then none (* no text in a database has these *)
+  else regex ~opts:"i" f (String.concat "" (List.map sign (List.of_seq (String.to_seq typed))))
+
 let not_ (q : t) = [ ("$nor", Bson.Array [ Bson.Document q ]) ] (* NOR of one clause = NOT *)
 
 (* nothing at all would match every document, which a [remove] would take away *)

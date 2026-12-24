@@ -164,7 +164,8 @@ let field_handle e =
     field — checked against the record's fields at compile time (a typo is a type error, not an empty
     result). For [where], [find_one], [count], [find] and a publication's [~where]. The grammar:
     [f = v] / [<>] / [<] / [<=] / [>] / [>=]; [List.mem f vs] (f is one of vs); [has f v] (an array field
-    holds v); [f =~ "re"] (a string field matches); [not q]; [q && q]; [q || q]; [true]. *)
+    holds v); [contains f typed] (a search for what somebody typed, whatever the case); [f =~ "re"] (a string
+    field matches a pattern); [not q]; [q && q]; [q || q]; [true]; [false]. *)
 let q_expander =
   Extension.declare "q" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
@@ -175,6 +176,7 @@ let q_expander =
       let rec q_of e =
         match e.pexp_desc with
         | Pexp_construct ({ txt = Lident "true"; _ }, None) -> [%expr Filter.all []]
+        | Pexp_construct ({ txt = Lident "false"; _ }, None) -> [%expr Filter.none]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "&&"; _ }; _ }, [ (_, l); (_, r) ]) ->
             [%expr Filter.all [ [%e q_of l]; [%e q_of r] ]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "||"; _ }; _ }, [ (_, l); (_, r) ]) ->
@@ -185,13 +187,15 @@ let q_expander =
             [%expr Filter.in_ [%e field_handle f] [%e vs]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "has"; _ }; _ }, [ (_, f); (_, v) ]) ->
             [%expr Filter.has [%e field_handle f] [%e v]]
+        | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "contains"; _ }; _ }, [ (_, f); (_, typed) ]) ->
+            [%expr Filter.contains [%e field_handle f] [%e typed]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "=~"; _ }; _ }, [ (_, f); (_, re) ]) ->
             [%expr Filter.regex [%e field_handle f] [%e re]]
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "not"; _ }; _ }, [ (_, inner) ]) ->
             [%expr Filter.not_ [%e q_of inner]]
         | _ ->
             Location.raise_errorf ~loc:e.pexp_loc
-              "%%q: use f = v (<> < <= > >=), List.mem f vs, has f v, f =~ \"re\", not q, q && q, q || q"
+              "%%q: use f = v (<> < <= > >=), List.mem f vs, has f v, contains f typed, f =~ \"re\", not q, q && q, q || q, true, false"
       in
       [%expr [ [%e q_of e] ]])
 

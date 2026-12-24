@@ -636,6 +636,15 @@ let%test "a filter finds a document by what the model reads, also where the docu
              holds (lt Fox.rank 2) (fun f -> f.rank < 2); holds (lte Fox.rank 1) (fun f -> f.rank <= 1);
              holds (gt Fox.rank 1) (fun f -> f.rank > 1); holds (gte Fox.rank 1) (fun f -> f.rank >= 1); holds (gt Fox.rank 0) (fun f -> f.rank > 0) ]
 
+let%test "contains is a search for what somebody typed, and not a pattern" =
+  let def = Def.v "books" Sift.(seal (record (fun id title -> (id, title)) |> field doc_id fst |> field (req "title" string) snd)) in
+  let h = T.attach def (Minimongo.create ()) and title = Sift.(req "title" string) in
+  let titles = [ "C++ (2nd ed.)"; "A c** story"; "[Draft] 50% \\ $5 ^ {a|b}?"; "the dunes" ] in
+  List.iter (fun title -> ignore (T.insert h ("", title))) titles;
+  let found typed = List.length (T.find h ~where:[ Filter.contains title typed ] ()) in
+  List.for_all (fun title -> found title = 1 && found (String.uppercase_ascii title) = 1) titles
+  && List.map found [ ""; "c++ ("; "c**"; "."; "DUNES"; "50% \\ $5 ^ {A|B}?"; "a\000"; "\xff" ] = [ 4; 1; 1; 1; 1; 1; 0; 0 ]
+
 let%test "a change to None or to an empty list takes the field away, as a save does" =
   let h = foxes () in
   let ada change =
