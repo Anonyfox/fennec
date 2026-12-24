@@ -81,7 +81,7 @@ let serve ?tls ?acme ?on_error ?on_listen endpoints =
     prerr_endline (Host_router.describe_errors errs);
     exit 1
   | Ok router -> (
-    Eio_main.run @@ fun env ->
+    Server.main @@ fun env ->
     Eio.Switch.run @@ fun sw ->
     let is_dev = Dev_proto.is_dev () in
     let net = Eio.Stdenv.net env in

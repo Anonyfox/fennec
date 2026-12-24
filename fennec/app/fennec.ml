@@ -247,7 +247,7 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   Accounts.start ();
   (* an instance of [fennec test]: its accounts are made up, and gone in a moment. Never in a production build *)
   if is_dev && Sys.getenv_opt Dev_proto.env_quick_hash = Some "1" then Atomic.set Accounts.Password.default_iterations 1000;
-  Eio_main.run @@ fun env ->
+  Paw.Server.main @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   install_hash_pool ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env);
   let net = Eio.Stdenv.net env in

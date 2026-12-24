@@ -865,6 +865,10 @@ let%test "a busy port is one however Eio tells of it, and nothing else is" =
   let bare, wrapped = told Unix.EADDRINUSE and other, wrapped_other = told Unix.EACCES in
   List.map is_taken [ bare; wrapped; other; wrapped_other; Not_found ] = [ true; true; false; false; false ]
 
+let main serve = Open_files.allow_enough (); Eio_main.run serve
+
+let has_too_many_files = function Eio.Io (Eio.Exn.X (Eio_unix.Unix_error ((Unix.EMFILE | Unix.ENFILE), _, _)), _) -> true | _ -> false
+
 let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns = 10_000) ?parallelism ?dev ?tls ?on_demand ?(on_error = default_on_error) ?on_access ?(on_listen = fun (_ : (string * string) list) -> ()) ~env (router : Endpoint.t Host_router.t) =
   let dev = match dev with Some d -> d | None -> Dev_proto.is_dev () in
   (* every paw keyed by the app secret resolves it now: a missing production secret fails the boot *)
@@ -883,7 +887,7 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
   let now () = Eio.Time.now clock in
   let fs = Eio.Stdenv.fs env in
   let timeout = Eio.Time.Timeout.seconds (Eio.Stdenv.mono_clock env) timeout in
-  let slots = Eio.Semaphore.make max_conns in
+  let places = Eio.Semaphore.make max_conns in
   let entries = Host_router.entries router in
   let base = base_port ~dev ~tls:(tls <> None) in
   match Port_plan.of_base ~base ~count:(List.length entries) with
@@ -990,23 +994,21 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
       let serve_conn ~scheme flow addr = handle_conn ~now ~clock ~timeout ~request_timeout ~fs ~on_error ?on_access ~drain ~scheme ~allowed ~resolve flow addr in
       let handle flow addr =
         size_minor_heap ();   (* once per worker domain; then one domain-local read *)
-        Eio.Semaphore.acquire slots;
         no_delay flow;
-        Fun.protect ~finally:(fun () -> Eio.Semaphore.release slots) (fun () ->
-            (* on-demand TLS: peek the SNI and ensure its certificate BEFORE reading the source, so a
-               first connection to a new tenant domain issues the cert then handshakes with it *)
-            (match on_demand with Some ensure -> (match peek_sni flow with Some host -> (try ensure host with _ -> ()) | None -> ()) | None -> ());
-            (* [tls] is a SOURCE read per connection (not a static config) so ACME renewal can swap
-               the live cert with no restart; [None] (no TLS, or ACME hasn't issued yet) serves plain *)
-            match (match tls with Some src -> src () | None -> None) with
-            | None -> serve_conn ~scheme:"http" flow addr
-            | Some cfg -> (
-              (* terminate TLS for this connection; a failed handshake (a non-TLS client, an SNI
-                 mismatch) drops the connection rather than erroring the whole server. The request
-                 scheme is "https" — we are the TLS terminator, so it is ground truth. *)
-              match (try Some (Tls_eio.server_of_flow cfg flow) with _ -> None) with
-              | Some tls_flow -> serve_conn ~scheme:"https" tls_flow addr
-              | None -> ()))
+        (* on-demand TLS: peek the SNI and ensure its certificate BEFORE reading the source, so a
+           first connection to a new tenant domain issues the cert then handshakes with it *)
+        (match on_demand with Some ensure -> (match peek_sni flow with Some host -> (try ensure host with _ -> ()) | None -> ()) | None -> ());
+        (* [tls] is a SOURCE read per connection (not a static config) so ACME renewal can swap
+           the live cert with no restart; [None] (no TLS, or ACME hasn't issued yet) serves plain *)
+        match (match tls with Some src -> src () | None -> None) with
+        | None -> serve_conn ~scheme:"http" flow addr
+        | Some cfg -> (
+          (* terminate TLS for this connection; a failed handshake (a non-TLS client, an SNI
+             mismatch) drops the connection rather than erroring the whole server. The request
+             scheme is "https" — we are the TLS terminator, so it is ground truth. *)
+          match (try Some (Tls_eio.server_of_flow cfg flow) with _ -> None) with
+          | Some tls_flow -> serve_conn ~scheme:"https" tls_flow addr
+          | None -> ())
       in
       let on_error e =
         (* a client going away mid-request (reset / broken pipe / EOF) is normal (a reload abandons
@@ -1015,14 +1017,17 @@ let run ?(timeout = 30.0) ?(request_timeout = 0.0) ?(grace = 10.0) ?(max_conns =
         let client_gone = e = End_of_file || contains s "Connection reset" || contains s "Connection_reset" || contains s "Broken pipe" || contains s "EPIPE" in
         if not client_gone then report "fennec: connection error: %s" s
       in
+      let on_trouble e =
+        if has_too_many_files e then
+          report "fennec: %d files are open, and this process may not have more, so nobody can connect until some are closed. Each connection is one: raise the limit (ulimit -n, LimitNOFILE for systemd), or have fewer of them (max_conns)." (Open_files.limit ())
+        else report "fennec: nobody can connect just now: %s" (Printexc.to_string e)
+      in
       (* stop accepting when the drain begins; once it is quiet, cancel the rest (idle connections,
          websockets) instead of waiting for clients that will never hang up *)
       let stop = Drain.stopped drain in
       Eio.Fiber.fork ~sw (fun () ->
           Eio.Fiber.first
-            (fun () ->
-              if parallelism > 1 then Eio.Net.run_server socket handle ~additional_domains:(domain_mgr, parallelism - 1) ~stop ~on_error
-              else Eio.Net.run_server socket handle ~stop ~on_error)
+            (fun () -> Acceptor.run ~domain_mgr ~domains:parallelism ~clock ~places ~stop ~on_error ~on_trouble socket handle)
             (fun () -> Eio.Promise.await drained)))
     binds;
   (* every port is now bound — announce ONLY here (a failed bind exit 98'd above). Each endpoint is

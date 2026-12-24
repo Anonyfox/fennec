@@ -51,6 +51,11 @@ val dev_urls : ?tls:bool -> Endpoint.t Host_router.t -> (string * string) list
 (** The same, as [{"error", "status"}] JSON bodies — a drop-in [~on_error] for an API
     ([Paw.serve ~on_error:Paw.Server.json_on_error apps]). The 405 keeps its [Allow] header. *)
 
+val main : (Eio_unix.Stdenv.base -> 'a) -> 'a
+(** As [Eio_main.run], for a program that {!run}s a server: each connection is an open file, and it asks the
+    system for enough of them. That has to come before the event loop begins. {!Paw.serve} does it by itself.
+    {[ Server.main (fun env -> Server.run ~env router) ]} *)
+
 val run :
   ?timeout:float ->
   ?request_timeout:float ->
@@ -73,13 +78,17 @@ val run :
     misses (405 + [Allow], auto-OPTIONS) are computed only after every endpoint declines — off the
     hot path.
 
+    {b Open files.} Each connection is one. When the process has as many as it may, nobody new is let in
+    until some are closed, which is told on stderr. {!main} asks the system for enough of them.
+
     @param timeout          per-request idle/head read bound, seconds (default 30) — arms only when
                             the read actually blocks.
     @param request_timeout  per-request handler deadline, seconds; [<= 0] (default) = OFF — a
                             per-request Eio timer is costly, so the deadline is opt-in.
     @param grace            on SIGINT/SIGTERM, how long requests being answered may still run before
                             the server closes their connections, seconds (default 10).
-    @param max_conns        concurrent-connection cap (default 10_000).
+    @param max_conns        so many connections at a time (default 10_000), websockets and idle ones too.
+                            Who comes when all are taken waits in the system's queue.
     @param parallelism      worker domains; auto (1 in dev, all cores in prod) or FENNEC_PARALLELISM.
     @param dev              dev mode; default from the build/env ({!Dev_proto.is_dev}).
     @param tls              a per-connection source of the live TLS config (ACME renewal swaps certs
