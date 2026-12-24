@@ -17,12 +17,11 @@ let tmpdir () =
 let self_signed_tls () =
   Mirage_crypto_rng_unix.use_default ();
   let key = X509.Private_key.generate ~bits:2048 `RSA in
-  let dn = X509.Distinguished_name.[ Relative_distinguished_name.singleton (CN "localhost") ] in
-  let csr = Result.get_ok (X509.Signing_request.create dn key) in
+  let csr = Result.get_ok (X509.Signing_request.create [] key) in
   let now = Unix.gettimeofday () in
   let valid_from = Option.get (Ptime.of_float_s (now -. 86400.)) in
   let valid_until = Option.get (Ptime.of_float_s (now +. 31_536_000.)) in
-  let cert = Result.get_ok (X509.Signing_request.sign csr ~valid_from ~valid_until key dn) in
+  let cert = Result.get_ok (X509.Signing_request.sign csr ~valid_from ~valid_until key []) in
   Result.get_ok (Tls.Config.server ~certificates:(`Single ([ cert ], key)) ())
 
 let%test "libmongoc driver authenticates + runs CRUD over TLS (self-signed cert)" =

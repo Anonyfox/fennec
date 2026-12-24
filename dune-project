@@ -66,8 +66,7 @@
   eio_main
   tls
   tls-eio
-  (x509
-   (< 1.2.0))
+  x509
   ca-certs
   domain-name
   zarith
@@ -192,8 +191,7 @@
   eio_main
   tls
   tls-eio
-  (x509
-   (< 1.2.0))
+  x509
   ca-certs
   digestif
   base64

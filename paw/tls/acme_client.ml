@@ -167,11 +167,9 @@ let jws ~key ~auth ~nonce ~url ~payload =
 
 (* ---- the CSR (with a Subject Alternative Name for every domain) ---- *)
 let make_csr server_key domains =
-  let cn = List.hd domains in
-  let dn = X509.Distinguished_name.[ Relative_distinguished_name.singleton (CN cn) ] in
   let san = X509.General_name.(singleton DNS domains) in
   let exts = X509.Signing_request.Ext.(singleton Extensions (X509.Extension.(singleton Subject_alt_name (false, san)))) in
-  match X509.Signing_request.create dn ~extensions:exts server_key with Ok c -> c | Error (`Msg m) -> failwith ("acme: CSR — " ^ m)
+  match X509.Signing_request.create (Common_name.subject (List.hd domains)) ~extensions:exts server_key with Ok c -> c | Error (`Msg m) -> failwith ("acme: CSR — " ^ m)
 
 (* ---- response helpers ---- *)
 let parse body = try Json.parse body with _ -> failwith "acme: malformed JSON from the server"

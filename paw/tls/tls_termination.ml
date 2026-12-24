@@ -49,19 +49,21 @@ let of_file_pairs (pairs : (string * string) list) : t =
    FENNEC_DEV_TLS is set, never in production). It chains to no trusted CA, so a browser shows the
    usual "not secure" warning to click through — expected for a dev cert, and the point is to exercise
    the HTTPS path (Secure cookies, HSTS, redirects, SNI) locally without hand-managing a cert. *)
-let self_signed ?(hosts = [ "localhost" ]) () : t =
-  ensure_rng ();
-  let hosts = match hosts with [] -> [ "localhost" ] | hs -> hs in
-  let dn = X509.Distinguished_name.[ Relative_distinguished_name.singleton (CN (List.hd hosts)) ] in
-  let key = X509.Private_key.generate ~bits:2048 `RSA in
+let sign_itself ~hosts key =
+  let dn = Common_name.subject (List.hd hosts) in
   let csr = match X509.Signing_request.create dn key with Ok c -> c | Error (`Msg m) -> failwith ("fennec: dev TLS CSR — " ^ m) in
   (* the SAN must be supplied to [sign] — extensions carried on the CSR are ignored (x509 docs) *)
   let san = X509.General_name.(singleton DNS hosts) in
   let exts = X509.Extension.(singleton Subject_alt_name (false, san)) in
   let valid_until = match Ptime.of_float_s 4070908800.0 (* 2099-01-01: a dev cert never needs renewing *) with Some t -> t | None -> Ptime.epoch in
   match X509.Signing_request.sign csr ~valid_from:Ptime.epoch ~valid_until ~extensions:exts key dn with
-  | Ok cert -> server_of_chains [ ([ cert ], key) ]
+  | Ok cert -> cert
   | Error e -> failwith (Format.asprintf "fennec: dev TLS self-sign — %a" X509.Validation.pp_signature_error e)
+
+let self_signed ?(hosts = [ "localhost" ]) () : t =
+  ensure_rng ();
+  let key = X509.Private_key.generate ~bits:2048 `RSA in
+  server_of_chains [ ([ sign_itself ~hosts:(match hosts with [] -> [ "localhost" ] | hs -> hs) key ], key) ]
 
 (* ──── tls_termination test ──── *)
 
@@ -127,21 +129,11 @@ let%test "of_files loads a cert (Single) + server_of_chains SNI-selects among di
 
 
 let%test "self_signed builds a config whose certificate covers the requested hosts [budget 300ms: self_signed's RSA keygen is a random prime search]" =
-  match
-    ignore (self_signed ());
-    (* re-sign with a known key so we can inspect the cert's hostnames directly *)
-    let key = match X509.Private_key.decode_pem test_key_pem with Ok k -> k | Error (`Msg m) -> failwith m in
-    let dn = X509.Distinguished_name.[ Relative_distinguished_name.singleton (CN "localhost") ] in
-    let csr = match X509.Signing_request.create dn key with Ok c -> c | Error (`Msg m) -> failwith m in
-    let san = X509.General_name.(singleton DNS [ "localhost"; "app.test" ]) in
-    let exts = X509.Extension.(singleton Subject_alt_name (false, san)) in
-    let until = Option.value (Ptime.of_float_s 4070908800.0) ~default:Ptime.epoch in
-    match X509.Signing_request.sign csr ~valid_from:Ptime.epoch ~valid_until:until ~extensions:exts key dn with
-    | Error _ -> failwith "sign"
-    | Ok cert ->
-      let names = X509.Certificate.hostnames cert in
-      let has h = X509.Host.Set.exists (fun (_, d) -> Domain_name.to_string d = h) names in
-      if has "localhost" && has "app.test" then () else failwith "missing SAN"
-  with
-  | () -> true
-  | exception _ -> false
+  ignore (self_signed ());
+  let key = match X509.Private_key.decode_pem test_key_pem with Ok k -> k | Error (`Msg m) -> failwith m in
+  let long = String.concat "." (List.init 8 (fun _ -> "a-long-name")) ^ ".test" in
+  let covers hosts =
+    let names = X509.Certificate.hostnames (sign_itself ~hosts key) in
+    List.for_all (fun h -> X509.Host.Set.exists (fun (_, d) -> Domain_name.to_string d = h) names) hosts
+  in
+  covers [ "localhost"; "app.test" ] && covers [ long ]
