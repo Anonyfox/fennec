@@ -107,6 +107,21 @@ let doc_to_json (kvs : (string * Bson.t) list) : Json.t = of_doc kvs
 let json_to_doc (j : Json.t) : (string * Bson.t) list =
   match to_bson j with Bson.Document kvs -> kvs | _ -> []
 
+(* What [Json.write] makes of [of_bson], without that value in between: it is what every list costs on its way to each client. The
+   kinds that are not a matter of course go the long way, and so does whatever could look like a marker. *)
+let rec write buf (b : Bson.t) =
+  match b with
+  | String s -> Json.write_string buf s
+  | Int n when Float.abs (float_of_int n) < Json.int_cutoff -> Buffer.add_string buf (string_of_int n)
+  | Document fields -> write_doc buf fields
+  | Array values -> Json.write_list buf write values
+  | _ -> Json.write buf (of_bson b)
+
+and write_doc buf fields =
+  match fields with
+  | [ (name, _) ] | [ (name, _); _ ] when String.starts_with ~prefix:"$" name -> Json.write buf (of_doc fields)
+  | _ -> Json.write_object buf write fields
+
 (* string entry points *)
-let encode (b : Bson.t) : string = Json.to_string (of_bson b)
+let encode (b : Bson.t) : string = Json.text (fun buf -> write buf b)
 let decode (s : string) : Bson.t = to_bson (Json.parse s)

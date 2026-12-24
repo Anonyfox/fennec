@@ -58,82 +58,72 @@ type t =
   (* protocol-level error *)
   | Error_msg of { reason : string; offending : Json.t option }
 
-(* ---- small encode helpers ------------------------------------------------ *)
+(* ---- encode --------------------------------------------------------------- *)
 
-let s v = Json.String v
+(* What a field of a message holds. A document is written as it is, without a value of JSON in between ({!Ejson.write}). *)
+type part = Json of Json.t | Value of Bson.t | Values of Bson.t list | Doc of (string * Bson.t) list
+
+let s v = Some (Json (Json.String v))
+let s_opt v = Option.bind v s
 let strs xs = Json.List (List.map (fun x -> Json.String x) xs)
-let params_json ps = Json.List (List.map Ejson.of_bson ps)
-
-let some j = Some j
-let opt_field kvs = if kvs = [] then None else some (Ejson.doc_to_json kvs)
-let opt_params ps = if ps = [] then None else some (params_json ps)
-let opt_strs = function [] -> None | xs -> some (strs xs)
-let opt_before = function Some b -> some (Json.String b) | None -> some Json.Null
+let doc = function [] -> None | fields -> Some (Doc fields)
+let values = function [] -> None | values -> Some (Values values)
+let before = function Some b -> s b | None -> Some (Json Json.Null)
+let present parts = List.filter_map (fun (name, part) -> Option.map (fun part -> (name, part)) part) parts
 
 let error_to_json (e : error) : Json.t =
-  let extra_of l = List.filter_map (fun (k, v) -> Option.map (fun j -> (k, j)) v) l in
-  Json.Obj
-    (extra_of
-       [ ("error", some (s e.code));
-         ("reason", Option.map s e.reason);
-         ("message", Option.map s e.message);
-         ("errorType", some (s e.error_type)) ])
+  let text (name, v) = Option.map (fun v -> (name, Json.String v)) v in
+  Json.Obj (List.filter_map text [ ("error", Some e.code); ("reason", e.reason); ("message", e.message); ("errorType", Some e.error_type) ])
+
+let error_part e = Option.map (fun e -> Json (error_to_json e)) e
+
+let have_part =
+  Option.map (fun groups ->
+      Json (Json.Obj (List.map (fun (coll, ids) -> (coll, Json.Obj (List.map (fun (i, h) -> (i, Json.String h)) ids))) groups)))
+
+let parts (m : t) : (string * part) list =
+  let msg name parts = present (("msg", s name) :: parts) in
+  match m with
+  | Connect { session; version; support } -> msg "connect" [ ("session", s_opt session); ("version", s version); ("support", Some (Json (strs support))) ]
+  | Connected { session } -> msg "connected" [ ("session", s session) ]
+  | User { id } -> msg "fennecUser" [ ("id", s_opt id) ]
+  | Failed { version } -> msg "failed" [ ("version", s version) ]
+  | Ping { id } -> msg "ping" [ ("id", s_opt id) ]
+  | Pong { id } -> msg "pong" [ ("id", s_opt id) ]
+  | Sub { id; name; params; have } -> msg "sub" [ ("id", s id); ("name", s name); ("params", values params); ("have", have_part have) ]
+  | Unsub { id } -> msg "unsub" [ ("id", s id) ]
+  | Nosub { id; error } -> msg "nosub" [ ("id", s id); ("error", error_part error) ]
+  | Added { collection; id; fields; sub } -> msg "added" [ ("collection", s collection); ("id", s id); ("fields", doc fields); ("sub", s_opt sub) ]
+  | Changed { collection; id; fields; cleared; sub } ->
+      let cleared = if cleared = [] then None else Some (Json (strs cleared)) in
+      msg "changed" [ ("collection", s collection); ("id", s id); ("fields", doc fields); ("cleared", cleared); ("sub", s_opt sub) ]
+  | Removed { collection; id; sub } -> msg "removed" [ ("collection", s collection); ("id", s id); ("sub", s_opt sub) ]
+  | Ready { subs } -> msg "ready" [ ("subs", Some (Json (strs subs))) ]
+  | Added_before { collection; id; fields; before = b } ->
+      msg "addedBefore" [ ("collection", s collection); ("id", s id); ("fields", doc fields); ("before", before b) ]
+  | Moved_before { collection; id; before = b } -> msg "movedBefore" [ ("collection", s collection); ("id", s id); ("before", before b) ]
+  | Method { method_; params; id; random_seed } ->
+      msg "method" [ ("method", s method_); ("params", values params); ("id", s id); ("randomSeed", Option.map (fun v -> Value v) random_seed) ]
+  | Result { id; error; result } -> msg "result" [ ("id", s id); ("error", error_part error); ("result", Option.map (fun v -> Value v) result) ]
+  | Updated { methods } -> msg "updated" [ ("methods", Some (Json (strs methods))) ]
+  | Error_msg { reason; offending } -> msg "error" [ ("reason", s reason); ("offendingMessage", Option.map (fun j -> Json j) offending) ]
 
 let to_json (m : t) : Json.t =
-  let extra_of l = List.filter_map (fun (k, v) -> Option.map (fun j -> (k, j)) v) l in
-  let msg name extra = Json.Obj (("msg", s name) :: extra_of extra) in
-  match m with
-  | Connect { session; version; support } ->
-      msg "connect"
-        [ ("session", Option.map s session); ("version", some (s version));
-          ("support", some (strs support)) ]
-  | Connected { session } -> msg "connected" [ ("session", some (s session)) ]
-  | User { id } -> msg "fennecUser" [ ("id", Option.map s id) ]
-  | Failed { version } -> msg "failed" [ ("version", some (s version)) ]
-  | Ping { id } -> msg "ping" [ ("id", Option.map s id) ]
-  | Pong { id } -> msg "pong" [ ("id", Option.map s id) ]
-  | Sub { id; name; params; have } ->
-      let have_json =
-        Option.map
-          (fun groups ->
-            Json.Obj (List.map (fun (coll, ids) -> (coll, Json.Obj (List.map (fun (i, h) -> (i, s h)) ids))) groups))
-          have
-      in
-      msg "sub"
-        [ ("id", some (s id)); ("name", some (s name)); ("params", opt_params params);
-          ("have", have_json) ]
-  | Unsub { id } -> msg "unsub" [ ("id", some (s id)) ]
-  | Nosub { id; error } ->
-      msg "nosub" [ ("id", some (s id)); ("error", Option.map error_to_json error) ]
-  | Added { collection; id; fields; sub } ->
-      msg "added"
-        [ ("collection", some (s collection)); ("id", some (s id)); ("fields", opt_field fields);
-          ("sub", Option.map s sub) ]
-  | Changed { collection; id; fields; cleared; sub } ->
-      msg "changed"
-        [ ("collection", some (s collection)); ("id", some (s id));
-          ("fields", opt_field fields); ("cleared", opt_strs cleared); ("sub", Option.map s sub) ]
-  | Removed { collection; id; sub } ->
-      msg "removed" [ ("collection", some (s collection)); ("id", some (s id)); ("sub", Option.map s sub) ]
-  | Ready { subs } -> msg "ready" [ ("subs", some (strs subs)) ]
-  | Added_before { collection; id; fields; before } ->
-      msg "addedBefore"
-        [ ("collection", some (s collection)); ("id", some (s id));
-          ("fields", opt_field fields); ("before", opt_before before) ]
-  | Moved_before { collection; id; before } ->
-      msg "movedBefore"
-        [ ("collection", some (s collection)); ("id", some (s id)); ("before", opt_before before) ]
-  | Method { method_; params; id; random_seed } ->
-      msg "method"
-        [ ("method", some (s method_)); ("params", opt_params params); ("id", some (s id));
-          ("randomSeed", Option.map Ejson.of_bson random_seed) ]
-  | Result { id; error; result } ->
-      msg "result"
-        [ ("id", some (s id)); ("error", Option.map error_to_json error);
-          ("result", Option.map Ejson.of_bson result) ]
-  | Updated { methods } -> msg "updated" [ ("methods", some (strs methods)) ]
-  | Error_msg { reason; offending } ->
-      msg "error" [ ("reason", some (s reason)); ("offendingMessage", offending) ]
+  let of_part = function
+    | Json j -> j
+    | Value v -> Ejson.of_bson v
+    | Values vs -> Json.List (List.map Ejson.of_bson vs)
+    | Doc fields -> Ejson.doc_to_json fields
+  in
+  Json.Obj (List.map (fun (name, part) -> (name, of_part part)) (parts m))
+
+let write_part buf = function
+  | Json j -> Json.write buf j
+  | Value v -> Ejson.write buf v
+  | Values vs -> Json.write_list buf Ejson.write vs
+  | Doc fields -> Ejson.write_doc buf fields
+
+let encode (m : t) : string = Json.text (fun buf -> Json.write_object buf write_part (parts m))
 
 (* ---- decode -------------------------------------------------------------- *)
 
@@ -229,5 +219,4 @@ let of_json (j : Json.t) : t =
 
 (* ---- string entry points ------------------------------------------------- *)
 
-let encode (m : t) : string = Json.to_string (to_json m)
 let decode (s : string) : t = of_json (Json.parse s)

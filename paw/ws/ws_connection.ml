@@ -15,6 +15,9 @@ let room = 1024 * 1024
 (* what waits goes out in pieces of about this size, and not each frame by itself *)
 let piece = 64 * 1024
 
+(* less than this goes as it is: it has room in one packet, and the smallest would only grow *)
+let worthwhile = 1024
+
 (* so many looks without a sign of life, and the other side is gone *)
 let patience = 4
 
@@ -23,7 +26,7 @@ let farewell = 10.
 
 let frame ?(payload = "") opcode = { Ws.fin = true; rsv1 = false; opcode; payload }
 
-let serve ~sw ~clock ~came ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : Ws_channel.t -> unit) =
+let serve ~sw ~clock ~came ?(ping_every = 30.) ~compressed ~failed (r : Eio.Buf_read.t) (w : Eio.Buf_write.t) (setup : Ws_channel.t -> unit) =
   let outbox : Ws.frame Eio.Stream.t = Eio.Stream.create max_int and over = Atomic.make false in
   let taken = Eio.Condition.create () in
   (* nothing is too much while the client's own message is answered *)
@@ -41,15 +44,21 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t)
     { Ws_channel.send = (fun payload -> post (frame Text ~payload)); flush = (fun () -> until_waiting_at_most 0); on_text = ignore; on_close = ignore }
   in
 
-  let rec put size (frame : Ws.frame) =
-    Ws.write_frame w (if pmd && frame.opcode = Text then { frame with rsv1 = true; payload = Deflate.compress frame.payload } else frame);
-    let size = size + String.length frame.payload in
-    match if size < piece then Eio.Stream.take_nonblocking outbox else None with Some frame -> put size frame | None -> size
+  (* What goes out in one go is compressed as one text. Nothing waits in here, so nobody else uses the deflater meanwhile. *)
+  let put frame =
+    let together = compressed = `Together && Atomic.get waiting >= worthwhile in
+    let rec put size ~first (frame : Ws.frame) =
+      let pack = frame.opcode = Text && (together || (compressed = `Each && String.length frame.payload >= worthwhile)) in
+      Ws.write_frame w (if pack then { frame with rsv1 = true; payload = Deflate.compress ~first frame.payload } else frame);
+      let size = size + String.length frame.payload and first = first && not (pack && together) in
+      match if size < piece then Eio.Stream.take_nonblocking outbox else None with Some frame -> put size ~first frame | None -> size
+    in
+    put 0 ~first:true frame
   in
   let rec write () =
     let frame = Eio.Stream.take outbox in
     if not (Atomic.get over) then begin
-      let size = put 0 frame in
+      let size = put frame in
       Eio.Buf_write.flush w;
       ignore (Atomic.fetch_and_add waiting (-size));
       Eio.Condition.broadcast taken;
@@ -139,7 +148,7 @@ let serve ~sw ~clock ~came ?(ping_every = 30.) ~pmd ~failed (r : Eio.Buf_read.t)
 (* ──── tests: real pairs of sockets, the server's end served here, the other one in the hands of the test ──── *)
 
 (* [connect ()] is the browser's end of a new connection, and the promise that the server is done with it *)
-let%fixture serving_ ?ping_every ?(pmd = false) ?(failed = ignore) setup test =
+let%fixture serving_ ?ping_every ?(compressed = `No) ?(failed = ignore) setup test =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun outer ->
@@ -152,7 +161,7 @@ let%fixture serving_ ?ping_every ?(pmd = false) ?(failed = ignore) setup test =
            let peer = Peer.watched ~sw ~timeout:Eio.Time.Timeout.none server in
            Eio.Buf_write.with_flow (Peer.flow peer) @@ fun w ->
            let r = Eio.Buf_read.of_flow (Peer.flow peer) ~max_size:max_int in
-           serve ~sw ~clock ~came:(fun () -> Peer.came peer) ?ping_every ~pmd ~failed:(fun e _ -> failed e) r w setup
+           serve ~sw ~clock ~came:(fun () -> Peer.came peer) ?ping_every ~compressed ~failed:(fun e _ -> failed e) r w setup
          with Peer.Gone -> ());
         Eio.Resource.close server;
         Eio.Promise.resolve tell_over ();
@@ -271,23 +280,49 @@ let%test_unit "a text that is no UTF-8 closes the connection (1007) and never re
       Eio.Promise.await over);
   Hunt_unit.check "what the app got" (!got = [ "\xff\x00"; "Grüße" ])
 
-let%test_unit "pmd: messages go compressed both ways; a corrupt one closes the connection (1007) and never reaches the app" =
+let%test_unit "compressed: a corrupt message closes the connection (1007) and never reaches the app" =
   let got = ref [] in
-  serving_ ~pmd:true (fun ch -> ch.on_text <- (fun text -> got := text :: !got; ch.send text)) (fun ~clock:_ connect ->
+  serving_ ~compressed:`Together (fun ch -> ch.on_text <- (fun text -> got := text :: !got; ch.send text)) (fun ~clock:_ connect ->
       let browser, over = connect () in
       let r = ears_ browser in
       say_ browser ~rsv1:true (Deflate.compress "hello");
-      Hunt_unit.check "compressed" (match hear_ r with first, payload -> first = 0xc1 && Deflate.decompress payload = "hello");
+      Hunt_unit.check "what is small comes as it is" (hear_ r = text_ "hello");
       say_ browser ~rsv1:true "\xff\xff\xff";
       say_ browser ~rsv1:true (Deflate.compress "after");
       Hunt_unit.check "closed" (hear_ r = closed_ 1007);
       Eio.Promise.await over);
   Hunt_unit.check "only the good one" (!got = [ "hello" ])
 
-let%test_unit "pmd: an inflate bomb closes with 1009 and is never materialised for the app [budget 400ms: deflates then inflates 16 MB of zeros]" =
+let%test_unit "compressed: what goes out in one go is one text, for each client by itself" =
+  let texts = List.init 40 (Printf.sprintf "document %d of a page, which looks like all the others of it") in
+  let size = List.fold_left (fun sum text -> sum + String.length text) 0 texts in
+  serving_ ~compressed:`Together (fun ch -> ch.on_text <- (fun _ -> List.iter ch.send texts)) (fun ~clock:_ connect ->
+      let clients = List.init 2 (fun _ -> let browser, _ = connect () in (browser, ears_ browser, Deflate.browser_ ())) in
+      for _ = 1 to 3 do
+        List.iter (fun (browser, _, _) -> say_ browser "a page, please") clients;
+        List.iter (fun (_, r, inflate) ->
+            let frames = List.map (fun _ -> hear_ r) texts in
+            Hunt_unit.check "all are compressed" (List.for_all (fun (first, _) -> first = 0xc1) frames);
+            Hunt_unit.check "and come out" (List.map (fun (_, payload) -> inflate payload) frames = texts);
+            Hunt_unit.check "much smaller" (5 * List.fold_left (fun sum (_, payload) -> sum + String.length payload) 0 frames < size))
+          clients
+      done)
+
+let%test_unit "compressed: for a client that keeps nothing each message is one by itself" =
+  let long = String.concat " " (List.init 400 string_of_int) in
+  serving_ ~compressed:`Each (fun ch -> ch.on_text <- (fun _ -> List.iter ch.send [ long; "short"; long ])) (fun ~clock:_ connect ->
+      let browser, _ = connect () in
+      let r = ears_ browser in
+      say_ browser "go";
+      let alone () = match hear_ r with first, payload -> first = 0xc1 && Deflate.decompress payload = long in
+      Hunt_unit.check "the first" (alone ());
+      Hunt_unit.check "a short one" (hear_ r = text_ "short");
+      Hunt_unit.check "the last" (alone ()))
+
+let%test_unit "compressed: an inflate bomb closes with 1009 and is never materialised for the app [budget 400ms: deflates then inflates 16 MB of zeros]" =
   let bomb = Deflate.compress (String.make (Ws.max_message_size + 1) '\000') and got = ref 0 in
-  Hunt_unit.check "a small one" (String.length bomb < 64 * 1024);
-  serving_ ~pmd:true (fun ch -> ch.on_text <- (fun _ -> incr got)) (fun ~clock:_ connect ->
+  Hunt_unit.check "a small one" (String.length bomb < 128 * 1024);
+  serving_ ~compressed:`Together (fun ch -> ch.on_text <- (fun _ -> incr got)) (fun ~clock:_ connect ->
       let browser, _ = connect () in
       say_ browser ~rsv1:true bomb;
       Hunt_unit.check "closed" (hear_ (ears_ browser) = closed_ 1009));

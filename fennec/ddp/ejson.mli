@@ -33,5 +33,11 @@ val json_to_doc : Json.t -> (string * Bson.t) list
 (** [encode b] is the EJSON string of [b]. *)
 val encode : Bson.t -> string
 
+(** The same into a buffer, as [Json.write] would write {!of_bson}. *)
+val write : Buffer.t -> Bson.t -> unit
+
+(** The same of a document's fields, as [Json.write] would write {!doc_to_json}. *)
+val write_doc : Buffer.t -> (string * Bson.t) list -> unit
+
 (** [decode s] parses an EJSON string back to BSON. *)
 val decode : string -> Bson.t

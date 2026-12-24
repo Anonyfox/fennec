@@ -166,25 +166,32 @@ let is_ws_upgrade (p : parsed) =
   | Some v -> contains (String.lowercase_ascii v) "websocket"
   | None -> false
 
-(* returns whether permessage-deflate was negotiated for this connection *)
-let ws_handshake (w : Eio.Buf_write.t) (p : parsed) : bool =
+(* What the client offers (RFC 7692 §7.1), and what it is told. It has to begin each of its messages anew, which spares us an inflater
+   for every connection. We do so if it wants that. One that has room only for a smaller window gets nothing compressed. *)
+let ws_compressed = function
+  | Some offer when contains offer "permessage-deflate" && (not (contains offer "server_max_window_bits")) && !Deflate.enabled ->
+    if contains offer "server_no_context_takeover" then (`Each, "permessage-deflate; server_no_context_takeover; client_no_context_takeover")
+    else (`Together, "permessage-deflate; client_no_context_takeover")
+  | _ -> (`No, "")
+
+let%test "a websocket is compressed as the client can take it" =
+  let answer offer = ws_compressed (Some offer) in
+  answer "permessage-deflate; client_max_window_bits" = (`Together, "permessage-deflate; client_no_context_takeover")
+  && fst (answer "permessage-deflate; server_no_context_takeover") = `Each
+  && contains (snd (answer "permessage-deflate; server_no_context_takeover")) "server_no_context_takeover"
+  && answer "permessage-deflate; server_max_window_bits=10" = (`No, "")
+  && ws_compressed (Some "x-webkit-deflate-frame") = (`No, "")
+  && ws_compressed None = (`No, "")
+
+let ws_handshake (w : Eio.Buf_write.t) (p : parsed) =
   let key = match header p.headers "sec-websocket-key" with Some k -> k | None -> "" in
-  let pmd =
-    match header p.headers "sec-websocket-extensions" with
-    | Some v -> contains v "permessage-deflate" && !Deflate.enabled
-    | None -> false
-  in
-  let ext =
-    if pmd then
-      "Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; \
-       client_no_context_takeover\r\n"
-    else ""
-  in
+  let compressed, agreed = ws_compressed (header p.headers "sec-websocket-extensions") in
+  let ext = if agreed = "" then "" else "Sec-WebSocket-Extensions: " ^ agreed ^ "\r\n" in
   Eio.Buf_write.string w
     ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
       Sec-WebSocket-Accept: " ^ Ws.accept_key key ^ "\r\n" ^ ext ^ "\r\n");
   Eio.Buf_write.flush w;
-  pmd
+  compressed
 
 (* keep-alive decision honoring the protocol version (RFC 7230 §6.3):
    - HTTP/1.1 defaults to keep-alive unless "Connection: close"
@@ -536,8 +543,8 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
           if on_access = None && Conn.access_sink conn = None then report "fennec: WS %s: %s" req.CH.path error
           else emit_access ~meth:"WS" ~error:(Some error) ~status:500 ~bytes:0 ()
         in
-        let pmd = ws_handshake w p in
-        `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~came:(fun () -> Peer.came peer) ~pmd ~failed r w setup)
+        let compressed = ws_handshake w p in
+        `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~came:(fun () -> Peer.came peer) ~compressed ~failed r w setup)
       | _ -> (
         let keep_alive = want_keep_alive p in
         (* buffered HTTP response: run before_send hooks (e.g. security headers), then
