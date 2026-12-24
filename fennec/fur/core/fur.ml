@@ -766,7 +766,13 @@ module Data = struct
 
   (* register a co-located source under [path] (server side). Idempotent per path. *)
   let register_local ~path ~json (produce : unit -> string) =
-    Hashtbl.replace _local_sources path { produce; json }
+    match Sys.backend_type with
+    | Other _ ->
+        (* the ppx leaves the fetcher out of web/'s copy for the browser; here it did not, and everybody can read it *)
+        failwith
+          ("fennec: the server's fetcher of " ^ path ^ " is in the browser's bundle, with everything it uses. Write it in a \
+            component of web/, whose copy for the browser is made without it")
+    | _ -> Hashtbl.replace _local_sources path { produce; json }
 
   (* the framework drains these at boot ({!Fennec.serve} / the SSR driver): each entry is one
      auto-mounted refetch route AND one SSR seed source, both keyed by the path. *)

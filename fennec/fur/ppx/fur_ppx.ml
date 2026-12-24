@@ -293,73 +293,113 @@ let mapper = object
     else e
 end
 
-(* ---- CO-LOCATED data: strip the inline SERVER fetcher from the CLIENT (jsoo) build ----
-   A component declares its server fetcher inline as [Data.local key ~fallback (Server_only.fn body)]
-   (or [Data.model_local]). The fetcher BODY is server-only — it may read secrets, hit the DB, call
-   [compute_*]. Components compile ONCE into a shared lib that is ALSO linked into the jsoo bundle, so
-   to keep server logic out of the bundle the CLIENT build of that lib runs with [-data-client], and
-   this pass rewrites the WHOLE co-located call to its CLIENT LOWERING:
+(* ---- the parts for the server in a file that the browser has too ----
+   web/ is compiled twice. What stands for the server in a file is named here, by where it stands:
 
-     Data.local       NAME [~path P] ~fallback FB (Server_only.fn body)  ->  Data.local_client       NAME [~path P] ~fallback FB
-     Data.model_local C NAME [~path P] ~fallback FB (Server_only.fn body)  ->  Data.model_local_client C NAME [~path P] ~fallback FB
+     Data.local       NAME [~path P] ~fallback FB FETCHER        the fetcher of a component's data
+     Data.model_local CODEC NAME [~path P] ~fallback FB FETCHER
+     Pulse.method_    NAME ~args ~result [~stub] ~server:HANDLER the handler of a method
 
-   It DROPS the trailing [Server_only.fn body] argument entirely — so [body] (and everything it
-   references) never enters the client AST — and redirects to the [_client] variant, which is exactly the
-   bare seeded + refetchable {!Data.string}/{!Data.model} over the derived path. Result: zero client
-   growth (the co-located form compiles identically to the un-co-located one) AND zero server logic. It
-   is the component mirror of a handler's [-conn-client] stripping [load].
-
-   We key on the call HEAD [local]/[model_local] (any prefix: bare / [Data.] / [Fur.Data.]) and drop the
-   single trailing positional argument (the fetcher), keeping every labeled arg ([~path], [~fallback]) and
-   the leading positional ones (the name, and for [model_local] the codec) untouched. *)
+   {!Browser_copy} then leaves it out of the browser's copy, and with it everything that only it uses. A [Data.local] becomes
+   the [Data.local_client] that reads the seed and asks the same path again: no client growth over a resource whose fetcher
+   stands elsewhere. A handler's [load] is marked where handlers are lowered. *)
 let data_client = ref false
 let () = Driver.add_arg "-data-client" (Stdlib.Arg.Set data_client)
-    ~doc:"strip inline Data.local/model_local server fetchers (the client/jsoo build of a component lib)"
+    ~doc:"make the browser's copy of a file of web/: without its parts for the server and what only they use"
 
-(* is this longident a co-located [local]/[model_local] head (any module prefix)? return the client
-   lowering's longident (same prefix, [_client] suffix). *)
-let colocated_client_head (lid : Longident.t) : Longident.t option =
-  let lower base = function
-    | Lident b when b = base -> Some (Lident (b ^ "_client"))
-    | Ldot (p, b) when b = base -> Some (Ldot (p, b ^ "_client"))
+(* the client's twin of a [local]/[model_local], and how many plain arguments stand before the fetcher *)
+let client_twin (id : Longident.t) : (Longident.t * int) option =
+  let twin rename = function
+    | "local" -> Some (rename "local_client", 1)
+    | "model_local" -> Some (rename "model_local_client", 2)
     | _ -> None
   in
-  match lower "local" lid with
-  | Some _ as r -> r
-  | None -> lower "model_local" lid
+  match id with
+  | Lident name -> twin (fun name -> Lident name) name
+  | Ldot (path, name) -> twin (fun name -> Ldot (path, name)) name
+  | Lapply _ -> None
 
-(* is [e] the trailing fetcher arg we drop — a [Server_only.fn …] application (any prefix)? Restricting
-   the drop to exactly this shape keeps the rewrite from mangling an unrelated [local]-named function. *)
-let is_server_only_fn_arg e =
+let is_of_data : Longident.t -> bool = function Ldot ((Lident "Data" | Ldot (_, "Data")), _) -> true | _ -> false
+
+(* What is called in the end and all that it is given, also by [f @@ x], [x |> f] and [(f x) y]. *)
+let rec call e =
   match e.pexp_desc with
-  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = (Ldot (Ldot (_, "Server_only"), "fn") | Ldot (Lident "Server_only", "fn")); _ }; _ }, _) -> true
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "@@"; _ }; _ }, [ (Nolabel, f); last ])
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "|>"; _ }; _ }, [ last; (Nolabel, f) ]) ->
+      let f, args = call f in
+      (f, args @ [ last ])
+  | Pexp_apply (f, args) ->
+      let f, first = call f in
+      (f, first @ args)
+  | Pexp_constraint (e, _) -> call e
+  | _ -> (e, [])
+
+(* [Server_only.fn …], however it is written *)
+let is_fetcher e =
+  match call e with
+  | { pexp_desc = Pexp_ident { txt = Ldot ((Lident "Server_only" | Ldot (_, "Server_only")), "fn"); _ }; _ }, _ -> true
   | _ -> false
 
-let strip_server_only = object
+let is_method_call e =
+  match call e with { pexp_desc = Pexp_ident { txt = Lident "method_" | Ldot (_, "method_"); _ }; _ }, _ :: _ -> true | _ -> false
+
+let mark_parts_for_the_server = object
   inherit Ast_traverse.map as super
   method! expression e =
-    let e = super#expression e in
-    match e.pexp_desc with
-    | Pexp_apply (({ pexp_desc = Pexp_ident ({ txt; _ } as id); _ } as f), args) -> (
-      match colocated_client_head txt with
-      | Some client_txt ->
-        (* drop the LAST positional arg iff it is the [Server_only.fn …] fetcher; redirect to [_client]
-           and append a trailing [()] (so the [_client] variant's optional [?path] erases). *)
-        (match List.rev args with
-         | (Nolabel, last) :: rest_rev when is_server_only_fn_arg last ->
-           let loc = e.pexp_loc in
-           let f' = { f with pexp_desc = Pexp_ident { id with txt = client_txt } } in
-           { e with pexp_desc = Pexp_apply (f', List.rev rest_rev @ [ (Nolabel, [%expr ()]) ]) }
-         | _ -> e (* not a co-located fetcher call — leave it *))
-      | None ->
-        (* a [method_ … ~server:(…)] RPC declaration (web/methods/): the ~server handler is server-only,
-           so drop that labelled arg on the client build — the decl + ?stub survive isomorphically. *)
-        (match txt with
-         | Lident "method_" | Ldot (_, "method_") ->
-           { e with pexp_desc = Pexp_apply (f, List.filter (fun (l, _) -> l <> Labelled "server") args) }
-         | _ -> e))
-    | _ -> e
+    let f, args = call e in
+    let loc = e.pexp_loc in
+    super#expression
+      (match f.pexp_desc with
+      | _ when is_method_call e ->
+          let mark = function
+            | ((Labelled "server" | Optional "server") as label), handler when not (Names.is_servers handler) -> (label, Names.servers handler)
+            | arg -> arg
+          in
+          { e with pexp_desc = Pexp_apply (f, List.map mark args) }
+      | Pexp_ident ({ txt; _ } as id) -> (
+          match client_twin txt with
+          | None -> e
+          | Some (twin, before) -> (
+              let plain = List.filter_map (fun (label, arg) -> if label = Nolabel then Some arg else None) args in
+              let has_fallback = List.exists (fun (label, _) -> label = Labelled "fallback") args in
+              match List.nth_opt plain before with
+              | Some fetcher when is_fetcher fetcher || (is_of_data txt && has_fallback) ->
+                  (* the unit in the end lets go of the optional [?path] *)
+                  let args = List.map (fun (label, arg) -> (label, if arg == fetcher then Names.servers arg else arg)) args in
+                  { e with pexp_desc = Pexp_apply ({ f with pexp_desc = Pexp_ident { id with txt = twin } }, args @ [ (Nolabel, [%expr ()]) ]) }
+              | _ -> e))
+      | _ -> e)
 end
+
+(* What is still there after that is a way of writing it that nobody knows here, and would take the server's code along. *)
+let refuse_parts_for_the_server = object (self)
+  inherit Ast_traverse.iter as super
+  method! longident_loc { txt; loc } =
+    let rec has_it : Longident.t -> bool = function
+      | Lident name -> name = "Server_only"
+      | Ldot (path, name) -> name = "Server_only" || has_it path
+      | Lapply _ -> false
+    in
+    if has_it txt then
+      Location.raise_errorf ~loc
+        "fennec: this would take the server's code to the browser. Write the fetcher in the call itself, as in \
+         `Data.local \"weather\" ~fallback:\"…\" (Data.Server_only.fn (fun () -> …))`"
+  method! expression e =
+    (match e.pexp_desc with
+    | Pexp_ident { txt = Lident "method_" | Ldot (_, "method_"); loc } ->
+        Location.raise_errorf ~loc
+          "fennec: this would take the method's handler to the browser. Write the call directly, as in \
+           `Pulse.method_ \"add_note\" ~args ~result ~server:(fun caller text -> …) ()`"
+    | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "method_" | Ldot (_, "method_"); _ }; _ }, args) ->
+        List.iter (fun (_, arg) -> self#expression arg) args
+    | _ -> super#expression e)
+end
+
+let browser_copy ~always ~others str =
+  let copy = Browser_copy.make ~always ~others (mark_parts_for_the_server#structure str) in
+  refuse_parts_for_the_server#structure copy;
+  copy
+
 (* ---- THE component shape: ONE function body, no manual render thunk ----
 
    A Fur component is, at the runtime level, a SETUP thunk that returns a RENDER thunk
@@ -795,26 +835,33 @@ let desugar_handler str =
   let name = handler_name str in
   let key = estring ~loc ("handler:" ^ name) in
   let bundle = estring ~loc ("/_handlers/" ^ name ^ "/main.js") in
-  (* keep+wrap `load` (server), or strip it (client). The facade open stays LOCAL to load, so it never
-     leaks into the client compilation — and on the client load is gone entirely. *)
-  let body = List.concat_map (fun item -> match item.pstr_desc with
-    | Pstr_value (rf, [ vb ]) when pat_name vb.pvb_pat = Some "load" ->
-      if !conn_client then []
-      else
-        (* open Fennec (Accounts/Pulse/Sift…) + the Paw HTTP carrier as MODULES (so [Conn]/[Http]/[Cookie]
-           resolve bare) + Handler LAST (so [render]/[html]/[json]/[redirect] are its outcome verbs). We
-           bind Conn/Http/Cookie as modules rather than [open Paw] on purpose: opening Paw would bring its
-           [type t] (= the paw fn type) into scope and shadow the payload [type t] a [load]/[view] annotates
-           ([let p : t = …]). The opens stay LOCAL to [load] (never reach the client build). *)
-        let e = [%expr
-          let open Fennec in
-          let module Conn = Paw.Conn in
-          let module Http = Paw.Http in
-          let module Cookie = Paw.Cookie in
-          let open Fennec_fur_handler.Handler in
-          [%e vb.pvb_expr]] in
-        [ { item with pstr_desc = Pstr_value (rf, [ { vb with pvb_expr = e } ]) } ]
-    | _ -> [ item ]) str
+  (* the server gets [load] with its opens; in the browser's copy it is marked as the server's, and {!Browser_copy} leaves it
+     out, with everything that only it uses *)
+  let of_load e =
+    if !conn_client then Names.servers e
+    else
+      (* open Fennec (Accounts/Pulse/Sift…) + the Paw HTTP carrier as MODULES (so [Conn]/[Http]/[Cookie]
+         resolve bare) + Handler LAST (so [render]/[html]/[json]/[redirect] are its outcome verbs). We
+         bind Conn/Http/Cookie as modules rather than [open Paw] on purpose: opening Paw would bring its
+         [type t] (= the paw fn type) into scope and shadow the payload [type t] a [load]/[view] annotates
+         ([let p : t = …]). The opens stay LOCAL to [load] (never reach the client build). *)
+      [%expr
+        let open Fennec in
+        let module Conn = Paw.Conn in
+        let module Http = Paw.Http in
+        let module Cookie = Paw.Cookie in
+        let open Fennec_fur_handler.Handler in
+        [%e e]]
+  in
+  let body =
+    List.map
+      (fun item ->
+        match item.pstr_desc with
+        | Pstr_value (rf, vbs) ->
+            let of_binding vb = if pat_name vb.pvb_pat = Some "load" then { vb with pvb_expr = of_load vb.pvb_expr } else vb in
+            { item with pstr_desc = Pstr_value (rf, List.map of_binding vbs) }
+        | _ -> item)
+      str
   in
   let extra =
     if !conn_client then
@@ -926,13 +973,12 @@ let desugar_form_handler str =
    reads its annotated signature, DERIVES the wire contract (arg/result Sift codecs), and lowers the
    whole thing to an [Pulse.method_] call:
      - server (-method):              register the body as the handler (contract from the types);
-     - client (-method -data-client): [strip_server_only] then drops the generated ~server arg, so the
-                                       body (its workflows / C deps / secrets) never reaches the bundle —
-                                       only the decl (+ later, the optimistic slot) survive so a
-                                       component can call it.
-   The pure-server method is just a typed function; nothing else is required. A binding that is already a
-   value (e.g. a hand-written [Pulse.method_] call) is left untouched — the combinator stays available as an
-   escape hatch alongside the sugar. *)
+     - client (-method -data-client): the call without the handler. {!Browser_copy} leaves out the body (its
+                                       workflows, C deps, secrets) and what only it uses; the call and the
+                                       optimistic guess stay, so that a component can call it.
+   The pure-server method is just a typed function; nothing else is required. A hand-written [Pulse.method_]
+   call stays available beside the sugar. Any other way to write it is an error: what is not known to be a
+   method would go to the browser with its body. *)
 let method_mode = ref false
 let () = Driver.add_arg "-method" (Stdlib.Arg.Set method_mode)
     ~doc:"compile a web/methods/*.mlx file (a typed fn -> Pulse.method_ with a derived contract)"
@@ -1001,6 +1047,7 @@ let method_limit ~name (vb : value_binding) : expression option =
 let desugar_method str =
   let open Ast_builder.Default in
   let name = handler_name str in
+  let refuse loc format = Location.raise_errorf ~loc ("fennec: " ^^ format) in
   (* pass 1: pull out the optional slots, dropping their items.
      - [let%optimistic … = …] — the client's latency-compensation guess. A SEPARATE function from the
        (server-only, stripped) handler, so it can differ intelligently AND no server code can leak into
@@ -1011,20 +1058,46 @@ let desugar_method str =
        ([Pulse.user_id ()], Meteor's [this.userId] — no [inv] parameter); it raises to deny ([Pulse.forbidden]).
        The optimistic guess stays ungated and simply rolls back if the server denies — so an unauthorized
        action's optimistic row reverts, like any rejected method. *)
-  let optimistic = ref None and authorize = ref None in
-  let str =
-    List.filter
-      (fun item ->
-        match item.pstr_desc with
-        | Pstr_extension (({ txt = "optimistic"; _ }, PStr [ { pstr_desc = Pstr_value (_, [ vb ]); _ } ]), _) ->
-            optimistic := Some vb.pvb_expr;
-            false
-        | Pstr_extension (({ txt = "authorize"; _ }, PStr [ { pstr_desc = Pstr_value (_, [ vb ]); _ } ]), _) ->
-            authorize := Some vb.pvb_expr;
-            false
-        | _ -> true)
-      str
+  let slot_of item =
+    match item.pstr_desc with
+    | Pstr_extension (({ txt = ("optimistic" | "authorize") as slot; loc }, payload), _) -> (
+        match payload with
+        | PStr [ { pstr_desc = Pstr_value (_, [ vb ]); _ } ] when pat_name vb.pvb_pat = Some name -> Some (slot, vb)
+        | _ -> refuse loc "a let%%%s goes with the method of its file, under the same name: `let%%%s %s … = …`" slot slot name)
+    | _ -> None
   in
+  let slots = List.filter_map slot_of str in
+  (* A slot may use what stands above it, also below the method. So the method takes the place of the last slot. *)
+  let str =
+    let before, own, after =
+      List.fold_left
+        (fun (before, own, after) item ->
+          if Option.is_some (slot_of item) then (after @ before, own, [])
+          else if own <> [] then (before, own, item :: after)
+          else if item_defines name item then (before, [ item ], after)
+          else (item :: before, own, after))
+        ([], [], []) str
+    in
+    List.rev before @ own @ List.rev after
+  in
+  let slot wanted =
+    match List.filter (fun (slot, _) -> slot = wanted) slots with
+    | [] -> None
+    | [ (_, vb) ] -> Some vb.pvb_expr
+    | _ :: (_, again) :: _ -> refuse again.pvb_pat.ppat_loc "a method has one let%%%s, and this is another" wanted
+  in
+  let optimistic = slot "optimistic" and authorize = slot "authorize" in
+  let as_in = Printf.sprintf "as in `let %s (text : string) : unit = …`" name in
+  (match (List.filter (item_defines name) str, str) with
+  | [ { pstr_desc = Pstr_value (Nonrecursive, [ _ ]); _ } ], _ | [], [] -> ()
+  | [ { pstr_loc; _ } ], _ ->
+      refuse pstr_loc "a method stands by itself, without `rec` and `and`, %s. What it needs beside it is a helper of its own" as_in
+  | _ :: { pstr_loc; _ } :: _, _ -> refuse pstr_loc "a file has one method, and this is a second `%s`" name
+  | [], first :: _ ->
+      refuse first.pstr_loc
+        "a file of web/methods/ has the method of its name, %s. A helper that only the server uses can stand beside it, or in a \
+         plain .ml of this folder"
+        as_in);
   (* pass 2: lower the filename-named function (the server handler) into the Pulse.method_ seam, deriving
      the contract from its signature. *)
   List.map
@@ -1056,7 +1129,7 @@ let desugar_method str =
             let argpat = match List.map snd parts with [ p ] -> p | ps -> ppat_tuple ~loc ps in
             (* a [let%authorize] guard runs first, server-side, applied to the same args (deny = raise) *)
             let server_body =
-              match !authorize with
+              match authorize with
               | None -> body
               | Some guard ->
                   let arg_vars =
@@ -1099,7 +1172,7 @@ let desugar_method str =
                   in
                   let applied = pexp_apply ~loc slot_fn (List.map (fun v -> (Nolabel, evar ~loc v)) argvars) in
                   [%expr fun __w [%p stub_argpat] -> Coll_writer.with_sim __w (fun () -> ignore [%e applied])])
-                !optimistic
+                optimistic
             in
             let call =
               match stub_opt with
@@ -1114,7 +1187,24 @@ let desugar_method str =
             in
             let pvb_attributes = List.filter (fun a -> a.attr_name.txt <> "limit") vb.pvb_attributes in
             { item with pstr_desc = Pstr_value (rf, [ { vb with pvb_expr = call; pvb_attributes } ]) }
-        | _ -> item (* already a value (e.g. a hand-written Pulse.method_ combinator) — leave it *))
+        | Pexp_function _ ->
+            refuse vb.pvb_pat.ppat_loc "annotate what this method returns — the wire contract is derived from the signature, %s" as_in
+        | _ when not (is_method_call vb.pvb_expr) ->
+            (* whatever it is, nobody could say which part of it is the server's *)
+            refuse vb.pvb_expr.pexp_loc "a method is written as a function, %s, or as a call of `Pulse.method_`" as_in
+        | _ -> (
+            match (slots, List.find_opt (fun a -> a.attr_name.txt = "limit") vb.pvb_attributes) with
+            | (slot, _) :: _, _ ->
+                refuse vb.pvb_expr.pexp_loc
+                  "a let%%%s goes with a method that is written as a function. Beside `Pulse.method_` nothing would run it: put it \
+                   into ~%s"
+                  slot
+                  (if slot = "optimistic" then "stub" else "server")
+            | [], Some { attr_loc; _ } ->
+                refuse attr_loc
+                  "[@limit] goes with a method that is written as a function. Beside `Pulse.method_` nothing would charge it: call \
+                   `Pulse.limit` in its ~server"
+            | [], None -> item))
       | _ -> item)
     str
 
@@ -1127,6 +1217,24 @@ let scan_scope str = List.iter (fun item -> match item.pstr_desc with
       PStr [ { pstr_desc = Pstr_eval ({ pexp_desc = Pexp_constant (Pconst_string (css,_,_)); _ }, _); _ } ]), _) ->
     module_scope := Some (scope_of css)
   | _ -> ()) str
+(* An app's document shell is rendered by the server alone. The app's mount, which both sides have, names it, so the browser
+   gets an empty one: neither the shell nor what it reads goes along. *)
+let without_the_shell str =
+  let is_apps_main file = Filename.basename file = "main.mlx" && Filename.(basename (dirname (dirname file))) = "apps" in
+  if not (is_apps_main (input_fname str)) then str
+  else
+    let of_binding vb =
+      let loc = vb.pvb_loc in
+      if pat_name vb.pvb_pat <> Some "template" then vb
+      else { vb with pvb_expr = [%expr let _ = [%e Names.servers vb.pvb_expr] in fun _ -> Fur.raw ""] }
+    in
+    List.map
+      (fun item ->
+        match item.pstr_desc with
+        | Pstr_value (rf, vbs) -> { item with pstr_desc = Pstr_value (rf, List.map of_binding vbs) }
+        | _ -> item)
+      str
+
 let impl str =
   module_scope := None;
   (* per-file gate for the [!s] read sugar (see [in_mlx]): the original source path is preserved in
@@ -1144,20 +1252,21 @@ let impl str =
      serve+boot); a `submit` is a server-rendered FORM handler (view/submit -> get/post/serve). Sibling
      modules in the same lib (e.g. the route-gen-generated routes.ml) define neither -> the normal path. *)
   if !method_mode then
-    (* methods: derive the contract + lower the filename-named fn to Pulse.method_, then (client build only)
-       strip the generated ~server arg so the handler body never ships. SKIPS componentize. *)
-    let str = desugar_method str in
-    let str = if !data_client then strip_server_only#structure str else str in
+    (* methods: derive the contract + lower the filename-named fn to Pulse.method_. SKIPS componentize. A method is a .mlx,
+       which the browser's library copies; a plain .ml beside it is a helper of the server's. *)
+    let str = if Filename.check_suffix (input_fname str) ".mlx" then desugar_method str else str in
+    let str = if !data_client then browser_copy ~always:[ handler_name str ] ~others:`Leaves str else str in
     Hunt_ppx_rules.doctests (mapper#structure (desugar_blocks str))
   else if !handler_mode && List.exists (item_defines "load") str then
-    Hunt_ppx_rules.doctests (mapper#structure (desugar_blocks (desugar_handler str)))
+    let str = desugar_handler str in
+    let str = if !conn_client then browser_copy ~always:[ "boot" ] ~others:`Leaves str else str in
+    Hunt_ppx_rules.doctests (mapper#structure (desugar_blocks str))
   else if !handler_mode && List.exists (item_defines "submit") str then
     Hunt_ppx_rules.doctests (mapper#structure (desugar_blocks (desugar_form_handler str)))
   else
-    (* the CLIENT (jsoo) build of a component lib (-data-client): strip the inline server fetcher body
-       from every [Data.local]/[model_local] so no server logic reaches the bundle (the component mirror
-       of a handler's [load] strip). The server build leaves it untouched. *)
-    let str = if !data_client then strip_server_only#structure str else str in
+    let str =
+      if !data_client || !conn_client then browser_copy ~always:[ "view"; "make" ] ~others:`Stays (without_the_shell str) else str
+    in
     Hunt_ppx_rules.doctests (componentize (inject_params (mapper#structure (desugar_blocks str))))
 (* register the MLX transform (whole-structure) + the inline test rules (context-free) in
    ONE driver, so a library using (pps fennec.fur.ppx) pays ONE ppx process for both *)

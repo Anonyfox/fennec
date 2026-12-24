@@ -58,8 +58,15 @@ let install (r : registrar) =
 
 (* the combinator: define the method (decl + stub, isomorphic) and — when a ~server handler is given (the
    server build; the client build has it stripped) — register it. Returns the [Method.t]; call it with
-   [Pulse.call]. *)
+   [Pulse.call]. A handler that arrives in a browser stands in the bundle, readable for everybody, so it is
+   no quiet no-op there. *)
 let method_ name ~args ~result ?stub ?server () =
   let m = Method.define ?stub name ~args ~result in
-  (match server with Some h -> _register m h | None -> ());
+  (match (server, Sys.backend_type) with
+  | None, _ -> ()
+  | Some _, Other _ ->
+      failwith
+        ("fennec: the handler of the method \"" ^ name ^ "\" is in the browser's bundle, with everything it uses. Declare the \
+          method in web/methods/" ^ name ^ ".mlx: the browser's copy of such a file is made without the handler")
+  | Some h, _ -> _register m h);
   m
