@@ -67,8 +67,24 @@ let make ?(ip = None) ?(req_id = None) ?(error = None) ?(version = "HTTP/1.1") ?
     ~path ~status ~dur_us ~bytes () : t =
   { ts = now (); meth; path; status; dur_us; bytes; ip; req_id; error; version; host }
 
+module Names = Map.Make (String)
+
+(* [ask], once for each name. Two domains that ask at the same time may both do it. *)
+let once ask =
+  let known = Atomic.make Names.empty in
+  fun name ->
+    match Names.find_opt name (Atomic.get known) with
+    | Some answer -> answer
+    | None ->
+      let answer = ask name in
+      Atomic.set known (Names.add name answer (Atomic.get known));
+      answer
+
+(* requests can fail by the thousand, in the same few places: the disk is asked about each source file once *)
+let is_there = once Sys.file_exists
+
 (* a place of the project's own is a relative path that is there; one in a library is not *)
-let failure ?(exists = Sys.file_exists) exn backtrace =
+let failure ?(exists = is_there) exn backtrace =
   let own (slot : Printexc.backtrace_slot) =
     match Printexc.Slot.location slot with
     | Some { filename; line_number; _ } when Filename.is_relative filename && exists filename -> Some (Printf.sprintf " (%s:%d)" filename line_number)
@@ -223,6 +239,12 @@ let of_compact_json (s : string) : t option =
 let sample =
   { ts = 1_700_000_000.0; meth = "GET"; path = "/users/42"; status = 200; dur_us = 1402; bytes = 2150;
     ip = Some "203.0.113.7"; req_id = Some "ab12-7"; error = None; version = "HTTP/1.1"; host = "example.com" }
+
+let%test "the disk is asked about a source file once" =
+  let asked = ref [] in
+  let there = once (fun name -> asked := name :: !asked; name = "a.ml") in
+  let answers = List.map there [ "a.ml"; "list.ml"; "a.ml"; "list.ml" ] in
+  answers = [ true; false; true; false ] && !asked = [ "list.ml"; "a.ml" ]
 
 let%test "a failure names the place in the project's own sources, not in the library function that raised" =
   let recorded = Printexc.backtrace_status () in
