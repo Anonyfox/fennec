@@ -55,6 +55,9 @@ open Accounts_base
     in
     Bson.doc (List.rev fields)
 
+  (* what [user_to_doc] leaves out if there is none *)
+  let optional_fields = [ "username"; "usernameLower"; "emailsLower"; "profile" ]
+
   let set_fields doc =
     Bson.fields doc |> List.filter (fun (k, _) -> k <> "_id") |> Bson.doc
 

@@ -165,10 +165,7 @@ let create_user t ?id ?username ?email ?password ?profile () =
                       user)
                     (t.store.users.create_user user ~password_hash)))))
 
-let update_existing_user t uid f =
-  Result.bind (find_required_user t uid) (fun user ->
-      let updated = normalize_user (f user) in
-      t.store.users.update_user updated)
+let update_existing_user t uid f = t.store.users.update_user uid (fun user -> Ok (normalize_user (f user)))
 
 let set_username t uid username =
   update_existing_user t uid (fun user ->
@@ -194,16 +191,18 @@ let record_role_change t ?request ?actor ~target_user_id ~action ?role ~before ~
     Audit.Role_change actor Audit.Success
 
 let update_roles t ?actor ?request uid ~action ?role f =
-  Result.bind (find_required_user t uid) (fun user ->
-      let before = user.roles in
-      let roles = f before |> Roles.role_names |> Roles.normalize_roles in
-      Result.bind (Result.map_error role_error roles) (fun after ->
-          Result.map
-            (fun updated ->
-              if Roles.role_names before <> Roles.role_names after then
-                record_role_change t ?request ?actor ~target_user_id:uid ~action ?role ~before ~after ();
-              updated)
-            (t.store.users.update_user (normalize_user { user with roles = after }))))
+  let before = ref [] in
+  let change (user : user) =
+    before := user.roles;
+    let roles = f user.roles |> Roles.role_names |> Roles.normalize_roles in
+    Result.map (fun roles -> normalize_user { user with roles }) (Result.map_error role_error roles)
+  in
+  Result.map
+    (fun (user : user) ->
+      if Roles.role_names !before <> Roles.role_names user.roles then
+        record_role_change t ?request ?actor ~target_user_id:uid ~action ?role ~before:!before ~after:user.roles ();
+      user)
+    (t.store.users.update_user uid change)
 
 let set_roles t ?actor ?request uid roles =
   update_roles t ?actor ?request uid ~action:"replace" (fun _ -> roles)
@@ -243,9 +242,9 @@ let restore_detached_identity identity_store key link =
     (identity_store.Identity.attach ?verified_at:link.Identity.verified_at
        ~created_at:link.Identity.created_at ~user_id:link.Identity.user_id key)
 
-let update_user_after_attach t key attach updated =
+let update_user_after_attach t key attach uid change =
   Result.bind attach (fun attached ->
-      match t.store.users.update_user updated with
+      match t.store.users.update_user uid change with
       | Ok user -> Ok user
       | Error _ as e ->
         rollback_attached_identity t.store.identities key attached;
@@ -257,9 +256,9 @@ let detach_identity_for_update identity_store ?allow_last ~user_id key =
   | Identity.Link_not_found -> Ok None
   | Identity.Reject_last_credential -> Error (Login_rejected "Cannot remove the last usable credential")
 
-let update_user_after_detach t key detached updated =
+let update_user_after_detach t key detached uid change =
   Result.bind detached (fun detached ->
-      match t.store.users.update_user updated with
+      match t.store.users.update_user uid change with
       | Ok user -> Ok user
       | Error _ as e ->
         Option.iter (restore_detached_identity t.store.identities key) detached;
@@ -277,31 +276,24 @@ let add_email t ?(verified = false) uid raw_email =
   | Error e -> Error (email_error e)
   | Ok address ->
     let address = Email.address_to_string address in
-    Result.bind (find_required_user t uid) (fun user ->
+    let added (user : user) =
+      let is_it email = normalize_email email.address = address in
+      let known = List.map (fun email -> if is_it email then { address; verified = email.verified || verified } else email) user.emails in
+      Ok { user with emails = (if List.exists is_it user.emails then known else known @ [ { address; verified } ]) }
+    in
+    Result.bind (find_required_user t uid) (fun _ ->
         Result.bind
           (if verified then ensure_verified_email_available t uid address |> Result.map Option.some
            else Ok None)
           (fun key ->
-            let seen = ref false in
-            let emails =
-              List.map
-                (fun email ->
-                  if normalize_email email.address = address then (
-                    seen := true;
-                    { address; verified = email.verified || verified })
-                  else email)
-                user.emails
-            in
-            let emails = if !seen then emails else emails @ [ { address; verified } ] in
-            let updated = { user with emails } in
             match key with
-            | None -> t.store.users.update_user updated
+            | None -> t.store.users.update_user uid added
             | Some key ->
               let at = now () in
               update_user_after_attach t key
                 (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at
                    ~user_id:uid key)
-                updated))
+                uid added))
 
 let remove_email t ?allow_last uid raw_email =
   match Email.normalize raw_email with
@@ -312,14 +304,13 @@ let remove_email t ?allow_last uid raw_email =
         match List.find_opt (fun email -> normalize_email email.address = address) user.emails with
         | None -> Error (Invalid_user "Email is not on this user")
         | Some email ->
-          let emails = List.filter (fun email -> normalize_email email.address <> address) user.emails in
-          let updated = { user with emails } in
-          if not email.verified then t.store.users.update_user updated
+          let removed (user : user) = Ok { user with emails = List.filter (fun email -> normalize_email email.address <> address) user.emails } in
+          if not email.verified then t.store.users.update_user uid removed
           else
             Result.bind (email_key address) (fun key ->
                 update_user_after_detach t key
                   (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
-                  updated))
+                  uid removed))
 
 let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
   match (Email.normalize old_email, Email.normalize new_email) with
@@ -335,35 +326,29 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
             (if verified then ensure_verified_email_available t uid new_address |> Result.map Option.some
              else Ok None)
             (fun new_key ->
-              let replaced = ref false in
-              let emails =
-                user.emails
-                |> List.filter (fun email ->
-                       normalize_email email.address = old_address
-                       || normalize_email email.address <> new_address)
-                |> List.map (fun email ->
-                       if normalize_email email.address = old_address then (
-                         replaced := true;
-                         { address = new_address; verified })
-                       else email)
+              let replaced (user : user) =
+                let is one email = normalize_email email.address = one in
+                let others = List.filter (fun email -> is old_address email || not (is new_address email)) user.emails in
+                let it = { address = new_address; verified } in
+                if List.exists (is old_address) others then
+                  Ok { user with emails = List.map (fun email -> if is old_address email then it else email) others }
+                else Ok { user with emails = others @ [ it ] }
               in
-              let emails = if !replaced then emails else emails @ [ { address = new_address; verified } ] in
-              let updated = { user with emails } in
               match (old.verified && old_address <> new_address, new_key) with
-              | false, None -> t.store.users.update_user updated
+              | false, None -> t.store.users.update_user uid replaced
               | false, Some key ->
                 let at = now () in
                 update_user_after_attach t key
                   (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at
                      ~user_id:uid key)
-                  updated
+                  uid replaced
               | true, Some new_key ->
                 let at = now () in
                 Result.bind
                   (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at
                      ~user_id:uid new_key)
                   (fun attached ->
-                    match t.store.users.update_user updated with
+                    match t.store.users.update_user uid replaced with
                     | Error _ as e ->
                       rollback_attached_identity t.store.identities new_key attached;
                       e
@@ -379,7 +364,7 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
                 Result.bind (email_key old_address) (fun key ->
                     update_user_after_detach t key
                       (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
-                      updated)))
+                      uid replaced)))
 
 let set_user_status t uid status =
   Result.bind (update_existing_user t uid (fun user -> { user with status })) (fun _ ->
@@ -453,10 +438,10 @@ let change_password t ?current_sid uid ~old_password ~new_password =
 
 let add_service service user =
   match service with
-  | None -> user
+  | None -> Ok user
   | Some (name, doc) ->
     let name = String.trim name in
-    if name = "" then user else { user with services = (name, doc) :: List.remove_assoc name user.services }
+    Ok (if name = "" then user else { user with services = (name, doc) :: List.remove_assoc name user.services })
 let linked_identities t uid =
   Result.bind (find_required_user t uid) (fun _ -> Ok (t.store.identities.Identity.list ~user_id:uid ()))
 
@@ -494,14 +479,13 @@ let merge_identities t ~from_user_id ~into_user_id =
                     (t.store.users.bump_auth_epoch into_user_id))))
 
 let link_identity t ?(now = now) uid (facts : external_identity) =
-  Result.bind (find_required_user t uid) (fun user ->
+  Result.bind (find_required_user t uid) (fun _ ->
       let created_at = now () in
       let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
       Result.bind
         (attach_identity t.store.identities ?verified_at ~created_at ~user_id:uid facts.key)
         (fun linked ->
-          let user = add_service facts.service user in
-          Result.bind (t.store.users.update_user user) (fun _ ->
+          Result.bind (t.store.users.update_user uid (add_service facts.service)) (fun _ ->
               record_audit ~target_user_id:uid t Audit.Identity_link (Audit.User uid) Audit.Success;
               Ok linked)))
 
@@ -784,19 +768,12 @@ let issue_email_verification t ?ttl uid raw_email =
         let email = email_service t ?ttl () in
         Result.map_error email_error (Email.issue_verification email (Email.binding ~user_id:uid address)))
 
-let mark_email_verified user address =
+let mark_email_verified address (user : user) =
   let address = Email.address_to_string address in
-  let seen = ref false in
-  let emails =
-    List.map
-      (fun e ->
-        if normalize_email e.address = address then (
-          seen := true;
-          { address; verified = true })
-        else e)
-      user.emails
-  in
-  if !seen then Ok { user with emails } else Error (Invalid_user "Email is not on this user")
+  let is_it (email : email) = normalize_email email.address = address in
+  if List.exists is_it user.emails then
+    Ok { user with emails = List.map (fun email -> if is_it email then { address; verified = true } else email) user.emails }
+  else Error (Invalid_user "Email is not on this user")
 
 let verified_email_key address =
   match Identity.email ~verified:true (Email.address_to_string address) with
@@ -815,19 +792,17 @@ let verify_email t token =
       match Email.normalize raw_email with
       | Error e -> Error (email_error e)
       | Ok address ->
-        Result.bind (find_required_user t uid) (fun user ->
-                Result.bind (mark_email_verified user address) (fun updated ->
-                    Result.bind (verified_email_key address) (fun key ->
-                        let created_at = now () in
-                        Result.map
-                          (fun user ->
-                            record_audit ~target_user_id:uid ~mechanism:Audit.Email t
-                              Audit.Email_verification (Audit.User uid) Audit.Success;
-                            user)
-                          (update_user_after_attach t key
-                             (attach_identity_for_update t.store.identities ~verified_at:created_at
-                                ~created_at ~user_id:uid key)
-                             updated))))))
+        let verified = mark_email_verified address in
+        Result.bind (Result.bind (find_required_user t uid) verified) (fun _ ->
+            Result.bind (verified_email_key address) (fun key ->
+                let created_at = now () in
+                Result.map
+                  (fun user ->
+                    record_audit ~target_user_id:uid ~mechanism:Audit.Email t Audit.Email_verification (Audit.User uid) Audit.Success;
+                    user)
+                  (update_user_after_attach t key
+                     (attach_identity_for_update t.store.identities ~verified_at:created_at ~created_at ~user_id:uid key)
+                     uid verified)))))
 
 let issue_password_reset t ?ttl raw_email =
   match Email.normalize raw_email with

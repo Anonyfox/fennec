@@ -88,13 +88,12 @@ let memory_user_store () =
               Option.iter (Hashtbl.replace passwords u.id) password_hash;
               Ok u))
   in
-  let update_user u =
+  let update_user id change =
     locked (fun () ->
+        Result.bind (Result.bind (Option.to_result ~none:User_not_found (Hashtbl.find_opt users id)) change) @@ fun u ->
         match validate_user_shape u with
         | Error _ as e -> e
-        | Ok () ->
-          if not (Hashtbl.mem users u.id) then Error User_not_found
-          else
+        | Ok () -> (
           match
             List.find_map
               (fun e ->
@@ -108,9 +107,9 @@ let memory_user_store () =
             | Some username when exists_other_username_unlocked u.id username ->
               Error (Duplicate_username (normalize_username username))
             | _ ->
-              let updated = { u with updated_at = now () } in
-              Hashtbl.replace users u.id updated;
-              Ok updated))
+              let updated = { u with id; updated_at = now () } in
+              Hashtbl.replace users id updated;
+              Ok updated)))
   in
   let password_hash id = locked (fun () -> Ok (Hashtbl.find_opt passwords id)) in
   let renew_password_hash id ~was hash =
@@ -226,7 +225,7 @@ module Store = struct
         find_user_by_username = (fun _ -> error);
         find_user_by_service = (fun ~strategy:_ ~service_id:_ -> error);
         create_user = (fun _ ~password_hash:_ -> error);
-        update_user = (fun _ -> error);
+        update_user = (fun _ _ -> error);
         password_hash = (fun _ -> error);
         renew_password_hash = (fun _ ~was:_ _ -> error);
         set_password_hash_and_bump = (fun _ _ -> error);
@@ -656,6 +655,15 @@ let test_hasher =
     is_current = (fun ~hash:_ -> true);
     }
 
+(* two servers that keep their accounts in one database *)
+let test_two_servers () =
+  let collections = Hashtbl.create 16 in
+  let open_collection name =
+    if not (Hashtbl.mem collections name) then Hashtbl.add collections name (Backend_dyn.mem (Minimongo.create ()));
+    Hashtbl.find collections name
+  in
+  (Store.backend ~open_collection (), Store.backend ~open_collection ())
+
 let test_accounts () = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher ()
 
 let test_verified_email_key raw =
@@ -679,7 +687,7 @@ let%test "memory_store update rejects duplicate usernames" =
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   match (create_user a ~username:"ada" (), create_user a ~username:"bob" ()) with
   | Ok _, Ok bob -> (
-    match store.users.update_user { bob with username = Some "ADA" } with Error (Duplicate_username "ada") -> true | _ -> false)
+    match store.users.update_user bob.id (fun bob -> Ok { bob with username = Some "ADA" }) with Error (Duplicate_username "ada") -> true | _ -> false)
   | _ -> false
 let%test "memory_store update rejects duplicate services on the same user" =
   let store = memory_store () in
@@ -688,8 +696,8 @@ let%test "memory_store update rejects duplicate services on the same user" =
   | Error _ -> false
   | Ok u -> (
     match
-      store.users.update_user
-        { u with services = [ ("github", Bson.doc [ ("id", Bson.str "1") ]); ("github", Bson.doc [ ("id", Bson.str "2") ]) ] }
+      store.users.update_user u.id (fun u ->
+          Ok { u with services = [ ("github", Bson.doc [ ("id", Bson.str "1") ]); ("github", Bson.doc [ ("id", Bson.str "2") ]) ] })
     with
     | Error (Invalid_user "Duplicate service: github") -> true
     | _ -> false)

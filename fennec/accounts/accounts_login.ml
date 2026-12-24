@@ -183,8 +183,7 @@ let link_existing_identity t identity_store ~finish ?current_user_id ~now (facts
   let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
   let attach_and_login user =
     Result.bind (attach_identity identity_store ?verified_at ~created_at ~user_id:user.id facts.key) (fun linked ->
-        let user = add_service facts.service user in
-        Result.bind (t.store.users.update_user user) (fun user -> finish ~created:false ?linked user))
+        Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun user -> finish ~created:false ?linked user))
   in
   match current_user_id with
   | Some uid -> Result.bind (find_required_user t uid) attach_and_login
@@ -206,8 +205,7 @@ let resolve_identity_login t ?identity_store ?current_user_id ?(allow_signup = f
       let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
       let link_user user =
         Result.bind (attach_identity identity_store ?verified_at ~created_at ~user_id:user.id facts.key) (fun linked ->
-            let user = add_service facts.service user in
-            Result.bind (t.store.users.update_user user) (fun user -> finish ~created:false ?linked user))
+            Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun user -> finish ~created:false ?linked user))
       in
       match (link_verified_email, facts.email_verified, facts.email) with
       | true, true, Some email -> (
@@ -216,16 +214,14 @@ let resolve_identity_login t ?identity_store ?current_user_id ?(allow_signup = f
         | Ok (Some user) -> link_user user
         | Ok None when allow_signup ->
           Result.bind (create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile ()) (fun user ->
-              let created_user = add_service facts.service user in
-              Result.bind (t.store.users.update_user created_user) (fun created_user ->
+              Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun created_user ->
                   Result.bind
                     (attach_identity identity_store ?verified_at ~created_at ~user_id:created_user.id facts.key)
                     (fun linked -> finish ~created:true ?linked created_user)))
         | Ok None -> Error User_not_found)
       | _ when allow_signup ->
         Result.bind (create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile ()) (fun user ->
-            let created_user = add_service facts.service user in
-            Result.bind (t.store.users.update_user created_user) (fun created_user ->
+            Result.bind (t.store.users.update_user user.id (add_service facts.service)) (fun created_user ->
                 Result.bind
                   (attach_identity identity_store ?verified_at ~created_at ~user_id:created_user.id facts.key)
                   (fun linked -> finish ~created:true ?linked created_user)))

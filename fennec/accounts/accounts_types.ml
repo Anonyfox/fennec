@@ -108,7 +108,7 @@ type user_store = {
   find_user_by_username : string -> (user option, error) result;
   find_user_by_service : strategy:string -> service_id:string -> (user option, error) result;
   create_user : user -> password_hash:string option -> (user, error) result;
-  update_user : user -> (user, error) result;
+  update_user : user_id -> (user -> (user, error) result) -> (user, error) result;
   password_hash : user_id -> (string option, error) result;
   renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
   set_password_hash_and_bump : user_id -> string -> (int, error) result;

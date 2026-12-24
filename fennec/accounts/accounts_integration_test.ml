@@ -450,9 +450,9 @@ let%test "verified email attach rolls back when the user update fails" =
     {
       backing.users with
       update_user =
-        (fun user ->
+        (fun uid change ->
           if !fail_update then Error (Store_error "forced update failure")
-          else backing.users.update_user user);
+          else backing.users.update_user uid change);
     }
   in
   let store = { backing with users } in
@@ -476,9 +476,9 @@ let%test "verified email detach rolls back when the user update fails" =
     {
       backing.users with
       update_user =
-        (fun user ->
+        (fun uid change ->
           if !fail_update then Error (Store_error "forced update failure")
-          else backing.users.update_user user);
+          else backing.users.update_user uid change);
     }
   in
   let store = { backing with users } in
@@ -1345,6 +1345,46 @@ let%test_unit "a sign-in makes an old hash anew, and leaves a password alone tha
     check "the new one is the only one afterwards" (signs_in a "new" && not (signs_in a "pw"))
   in
   List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
+
+let%test_unit "two changes of one account at the same moment: neither undoes the other" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let admin = Roles.Role.admin and editor = Roles.Role.v_exn "editor" in
+  let on (where, here, there) =
+    let accounts store = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let a = accounts there in
+    let found uid = Option.get (ok "find" (there.users.find_user_by_id uid)) in
+    (* If [change] reads the account before it writes, [other] happens in between, from its beginning to its end. *)
+    let at_once name change other =
+      let u = ok "create" (create_user a ~username:name ~email:(name ^ "@example.com") ~password:"pw" ()) in
+      ignore (ok "roles" (set_roles a u.id [ admin ]));
+      let meanwhile = ref (fun () -> other u.id) in
+      let first f x = let answer = f x and now = !meanwhile in meanwhile := ignore; now (); answer in
+      let users =
+        if here == there then { here.users with find_user_by_id = first here.users.find_user_by_id }
+        else { here.users with update_user = (fun uid change -> here.users.update_user uid (first change)) }
+      in
+      change (accounts { here with users }) u;
+      !meanwhile ();
+      found u.id
+    in
+    let check what holds = Hunt_unit.check (where ^ ": " ^ what) holds in
+    let another_address b (u : user) = ignore (ok "address" (add_email b u.id ("also-" ^ (List.hd u.emails).address))) in
+    let ada = at_once "ada" another_address (fun uid -> ignore (ok "revoke" (revoke_role a uid admin))) in
+    check "a role that was taken away stays away" (ada.roles = []);
+    check "and the address is there" (List.length ada.emails = 2);
+    let bob = at_once "bob" another_address (fun uid -> ignore (ok "disable" (disable_user a uid))) in
+    check "an account that was closed stays closed" (bob.status = Disabled);
+    let eve = at_once "eve" another_address (fun uid -> ok "password" (set_password a uid ~password:"new")) in
+    check "whoever was signed out by a new password stays so" (eve.auth_epoch = 1);
+    check "and the new password is the one" (there.users.password_hash eve.id = Ok (Some "test$new"));
+    let dan = at_once "dan" (fun b u -> ignore (ok "grant" (grant_role b u.id editor))) (fun uid -> ignore (ok "revoke" (revoke_role a uid admin))) in
+    check "of two changes of the roles both count" (dan.roles = [ editor ]);
+    ignore (ok "no name" (set_username a ada.id None));
+    check "a name that was given up is gone" ((found ada.id).username = None);
+    check "and somebody else can have it" (Result.is_ok (create_user a ~username:"ada" ~password:"pw" ()))
+  in
+  let memory = memory_store () and database = Store.minimongo () and here, there = test_two_servers () in
+  List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
 
 let%test "on_login_failure fires (allowed=false, tagged reason) on unknown account + wrong password, not on success" =
   let seen = ref [] in

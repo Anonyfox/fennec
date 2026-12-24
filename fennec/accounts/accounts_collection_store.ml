@@ -38,7 +38,7 @@ module Codec = Accounts_codec
   let user_store mutex c =
     (* Pure single-read lookups run WITHOUT [mutex]: one [find_one] is atomic on every backend on its own
        (minimongo's per-op lock / burrow's MVCC snapshot / the thread-safe mongoc pool). [mutex] exists only
-       to make the multi-step read-modify-write paths below (create / update / epoch bumps) atomic; holding
+       so that two on this server do not take the same address or name at once (create / update); holding
        it across the login READ path is what serialized every concurrent login behind every write. *)
     let find_user filter =
       match c.users.find_one filter with
@@ -92,41 +92,38 @@ module Codec = Accounts_codec
                   Result.bind (map_store_error (c.users.insert_one (Codec.user_to_doc ?password_hash u))) (fun () ->
                       Ok u)))
     in
-    let update_user u =
-      with_lock mutex (fun () ->
-          match validate_user_shape u with
-          | Error _ as e -> e
-          | Ok () -> (
-            match c.users.find_one (id_selector u.id) with
-            | None -> Error User_not_found
-            | Some existing ->
-              let password_hash = doc_get_string existing "passwordHash" in
-              let duplicate_email =
-                List.find_map
-                  (fun e ->
-                    let email = normalize_email e.address in
-                    if exists_other_email u.id email then Some (Duplicate_email email) else None)
-                  u.emails
-              in
-              match duplicate_email with
-              | Some e -> Error e
-              | None -> (
-                match u.username with
-                | Some username when exists_other_username u.id username ->
-                  Error (Duplicate_username (normalize_username username))
-                | _ ->
-                  let updated = { u with updated_at = now () } in
-                  (* [emails] is always rewritten (as [] when empty), but [emailsLower] is OMITTED when empty
-                     so the sparse index can skip email-less users — so when a user's last email is removed we
-                     must $unset the stale shadow, or a lookup / uniqueness check would still match it. *)
-                  let set = ("$set", Codec.set_fields (Codec.user_to_doc ?password_hash updated)) in
-                  let update =
-                    if updated.emails = [] then Bson.doc [ set; ("$unset", Bson.doc [ ("emailsLower", Bson.int 1) ]) ]
-                    else Bson.doc [ set ]
-                  in
-                  Result.bind
-                    (map_store_error (c.users.update_one ~filter:(id_selector u.id) ~update))
-                    (fun n -> if n = 0 then Error User_not_found else Ok updated))))
+    let not_taken u =
+      let email = List.find_opt (fun (e : email) -> exists_other_email u.id (normalize_email e.address)) u.emails in
+      match (email, u.username) with
+      | Some e, _ -> Error (Duplicate_email (normalize_email e.address))
+      | None, Some name when exists_other_username u.id name -> Error (Duplicate_username (normalize_username name))
+      | None, _ -> Ok ()
+    in
+    (* Another server may write between the reading and the writing. So only the fields that this change alters are written, and only if
+       they still are what they were when it was decided. If somebody has altered the same ones, the change is asked for again. *)
+    let update_user id change =
+      let ( let* ) = Result.bind in
+      let rec attempt left =
+        let* was = Option.to_result ~none:User_not_found (c.users.find_one (id_selector id)) in
+        let* read = Codec.user_of_doc was in
+        let* u = change read in
+        let* () = validate_user_shape u in
+        let* () = not_taken u in
+        let doc = Codec.user_to_doc { u with id } in
+        let altered = List.filter (fun (name, v) -> not (Option.equal Bson.equal (Bson.get was name) (Some v))) (Bson.fields doc) in
+        let gone = List.filter (fun name -> Bson.get was name <> None && Bson.get doc name = None) Codec.optional_fields in
+        let as_it_was name = (name, Option.value ~default:(Bson.doc [ ("$exists", Bson.bool false) ]) (Bson.get was name)) in
+        let filter = Bson.doc (("_id", Bson.str id) :: List.map as_it_was (List.map fst altered @ gone)) in
+        let u = { u with id; updated_at = now () } in
+        let set = ("$set", Bson.doc (("updatedAt", Bson.float u.updated_at) :: altered)) in
+        let update = if gone = [] then [ set ] else [ set; ("$unset", Bson.doc (List.map (fun name -> (name, Bson.int 1)) gone)) ] in
+        match map_store_error (c.users.update_one ~filter ~update:(Bson.doc update)) with
+        | Ok 0 when left > 0 -> attempt (left - 1)
+        | Ok 0 -> Error (Store_error "an account is changed by others again and again")
+        | Ok _ -> Ok u
+        | Error _ as e -> e
+      in
+      with_lock mutex (fun () -> attempt 10)
     in
     let password_hash id =
       match c.users.find_one (id_selector id) with
@@ -136,45 +133,17 @@ module Codec = Accounts_codec
     (* one step in the database, which another server may be writing to *)
     let renew_password_hash id ~was hash =
       let filter = Bson.doc [ ("_id", Bson.str id); ("passwordHash", Bson.str was) ] in
-      with_lock mutex (fun () ->
-          Result.map ignore (map_store_error (c.users.update_one ~filter ~update:(set_doc [ ("passwordHash", Bson.str hash) ]))))
+      Result.map ignore (map_store_error (c.users.update_one ~filter ~update:(set_doc [ ("passwordHash", Bson.str hash) ])))
     in
-    let set_password_hash_and_bump id hash =
-      with_lock mutex (fun () ->
-          match c.users.find_one (id_selector id) with
-          | None -> Error User_not_found
-          | Some doc -> (
-            match Codec.user_of_doc doc with
-            | Error _ as e -> e
-            | Ok u ->
-              let epoch = u.auth_epoch + 1 in
-              Result.bind
-                (map_store_error
-                   (c.users.update_one ~filter:(id_selector id)
-                      ~update:
-                        (set_doc
-                           [
-                             ("passwordHash", Bson.str hash);
-                             ("authEpoch", Bson.int epoch);
-                             ("updatedAt", Bson.float (now ()));
-                           ])))
-                (fun n -> if n = 0 then Error User_not_found else Ok epoch)))
+    let bump ?(set = []) id =
+      let update = Bson.doc [ ("$inc", Bson.doc [ ("authEpoch", Bson.int 1) ]); ("$set", Bson.doc (("updatedAt", Bson.float (now ())) :: set)) ] in
+      match map_store_error (c.users.update_one ~filter:(id_selector id) ~update) with
+      | Ok 0 -> Error User_not_found
+      | Ok _ -> Result.bind (find_user_by_id id) (fun u -> Option.to_result ~none:User_not_found (Option.map (fun (u : user) -> u.auth_epoch) u))
+      | Error _ as e -> e
     in
-    let bump_auth_epoch id =
-      with_lock mutex (fun () ->
-          match c.users.find_one (id_selector id) with
-          | None -> Error User_not_found
-          | Some doc -> (
-            match Codec.user_of_doc doc with
-            | Error _ as e -> e
-            | Ok u ->
-              let epoch = u.auth_epoch + 1 in
-              Result.bind
-                (map_store_error
-                   (c.users.update_one ~filter:(id_selector id)
-                      ~update:(set_doc [ ("authEpoch", Bson.int epoch); ("updatedAt", Bson.float (now ())) ])))
-                (fun n -> if n = 0 then Error User_not_found else Ok epoch)))
-    in
+    let set_password_hash_and_bump id hash = bump id ~set:[ ("passwordHash", Bson.str hash) ] in
+    let bump_auth_epoch id = bump id in
     { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; renew_password_hash; set_password_hash_and_bump; bump_auth_epoch }
 
   let identity_store mutex c =

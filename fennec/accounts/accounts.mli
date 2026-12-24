@@ -201,7 +201,9 @@ type user_store = {
   find_user_by_username : string -> (user option, error) result;
   find_user_by_service : strategy:string -> service_id:string -> (user option, error) result;
   create_user : user -> password_hash:string option -> (user, error) result;
-  update_user : user -> (user, error) result;
+  update_user : user_id -> (user -> (user, error) result) -> (user, error) result;
+      (** Makes of the account as it is what the function makes of it. The function is asked again if somebody else has changed the
+          account meanwhile, so it must not do anything else, nor ask the store. *)
   password_hash : user_id -> (string option, error) result;
   renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
       (** Another hash of the same password. If the account does not have the hash that it [was] any more, nothing happens. *)
