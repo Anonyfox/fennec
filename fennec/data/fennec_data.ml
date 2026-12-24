@@ -14,7 +14,13 @@ let connect ~sw ?net (url : Url.t) =
   | Burrow ({ endpoint = Some e; _ } as b), Some net -> (
     try Burrow_db.connect_to ~sw ~net url
     with (Unix.Unix_error _ | Eio.Io _) as why ->
-      Printf.eprintf "[fennec] no port for mongosh at %s:%d: %s\n%!" e.host e.port (Printexc.to_string why);
+      let why =
+        match why with
+        | Unix.Unix_error (EADDRINUSE, _, _) -> "another program has it"
+        | Unix.Unix_error (code, _, _) -> Unix.error_message code
+        | why -> Printexc.to_string why
+      in
+      Printf.eprintf "[fennec] no port for mongosh at %s:%d: %s\n%!" e.host e.port why;
       Burrow_db.connect_to ~sw (Burrow { b with endpoint = None }))
   | Burrow b, None -> Burrow_db.connect_to ~sw (Burrow { b with endpoint = None })
   | (Burrow _ | Mongo _), _ -> Burrow_db.connect_to ~sw url
