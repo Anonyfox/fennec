@@ -76,7 +76,7 @@ let start ?dir ?port ~root () =
   write_file events "";
   write_file errors "";
   write_file status
-    (Printf.sprintf "pid=%d\nroot=%s\nevents=%s\nerrors=%s\nstarted_at=%.0f\n%s" (Unix.getpid ()) root events errors
+    (Printf.sprintf "pid=%d\nroot=%s\nevents=%s\nerrors=%s\nstarted_at=%.3f\n%s" (Unix.getpid ()) root events errors
        (Unix.gettimeofday ()) (match port with None -> "" | Some p -> Printf.sprintf "port=%d\n" p));
   write_file (cursor_path ~dir) "0\n";
   write_file (errors_cursor_path ~dir) "0\n";
@@ -426,7 +426,7 @@ let first_build ~dir =
   | `Alive when latest_event_line ~dir = None ->
     let text = In_channel.with_open_text (status_path ~dir) In_channel.input_all in
     Option.bind (find_status_field text "started_at") float_of_string_opt
-    |> Option.map (fun started -> Printf.sprintf "running for %.0fs" (Float.max 0. (Unix.gettimeofday () -. started)) (* it is written down in milliseconds, up as well as down *))
+    |> Option.map (fun started -> Printf.sprintf "running for %ds" (int_of_float (Unix.gettimeofday () -. started))) (* the whole seconds that are over *)
   | _ -> None
 
 let dead_message pid =
