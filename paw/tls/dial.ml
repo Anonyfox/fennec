@@ -89,13 +89,16 @@ let rec first_of ~sleep ~sw net = function
         Eio.Fiber.first (fun () -> sleep 0.25) (fun () -> Eio.Promise.await failed);
         try first_of ~sleep ~sw net others with Eio.Io _ as e -> Eio.Promise.await failed; raise e)
 
-let open_ ~sleep ~net ~patience ~host ~port use =
+let open_ ~sleep ~net ~patience ?(public = false) ~host ~port use =
   let name = Printf.sprintf (if String.contains host ':' then "[%s]:%d" else "%s:%d") host port in
   Eio.Switch.run @@ fun sw ->
   let address, socket =
     match Eio.Net.getaddrinfo_stream ~service:(string_of_int port) net host with
     | [] -> say host "has no address: there is no server of this name, or nobody here who can be asked for it"
     | addresses -> (
+      let may_be_called = function `Tcp (address, _) -> (not public) || Ip.is_public address | `Unix _ -> not public in
+      let addresses = List.filter may_be_called addresses in
+      if addresses = [] then say host "is in a private network, and only the internet is called here";
       match Eio.Fiber.first (fun () -> Some (first_of ~sleep ~sw net addresses)) (fun () -> sleep (Float.min patience 30.); None) with
       | Some (`Tcp (address, _), socket) -> (Ip.to_string (Ip.plain address), (socket :> flow))
       | Some (`Unix path, socket) -> (path, (socket :> flow))
@@ -112,7 +115,7 @@ let open_ ~sleep ~net ~patience ~host ~port use =
   | exception Tls_eio.Tls_failure why -> say name "speaks no TLS that is understood here: %s" (Tls.Engine.string_of_failure why)
   | exception Tls_eio.Tls_alert why -> say name "does not go on with TLS: %s" (Tls.Packet.alert_type_to_string why)
 
-let connect ~net ?(patience = 30.) ~host ~port use = open_ ~sleep:Eio_unix.sleep ~net ~patience ~host ~port use
+let connect ~net ?(patience = 30.) ?public ~host ~port use = open_ ~sleep:Eio_unix.sleep ~net ~patience ?public ~host ~port use
 
 (* Read once: that takes 30 ms, and another program on macOS. *)
 let trusted =
@@ -189,6 +192,18 @@ let%test_unit "of several addresses it is the first that answers" =
   took "none is there" 0. [ far; refused ] "shop.test:80 cannot be reached: nobody listens there";
   took "none answers" 30. [ silent; silent ] "shop.test:80 does not answer";
   took "no address" 0. [] "shop.test has no address: there is no server of this name, or nobody here who can be asked for it"
+
+let%test_unit "where a user says, only the internet is called" =
+  let ours = `Tcp (Eio.Net.Ipaddr.V4.loopback, 80) and theirs = `Tcp (Eio.Net.Ipaddr.of_raw "\008\008\008\008", 80) in
+  Fast_clock.run @@ fun ~timeout:_ ~sleep ~now:_ ->
+  let net = Eio_mock.Net.make "net" in
+  let call addresses =
+    Eio_mock.Net.on_getaddrinfo net [ `Return addresses ];
+    Eio_mock.Net.on_connect net [ `Return (Eio_mock.Flow.make "server") ];
+    match open_ ~sleep ~net ~patience:30. ~public:true ~host:"hook.test" ~port:80 address with address -> address | exception Failure why -> why
+  in
+  Hunt_unit.check_eq "a name that leads to this machine" ~expected:"hook.test is in a private network, and only the internet is called here" ~got:(call [ ours ]);
+  Hunt_unit.check_eq "one that leads to both" ~expected:"8.8.8.8" ~got:(call [ ours; theirs ])
 
 let%test_unit "TLS is for the server that was meant [budget 500ms: shakes hands]" =
   let certificate = Tls_termination.self_signed ~hosts:[ "localhost" ] () in

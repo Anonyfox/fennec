@@ -28,19 +28,39 @@ type event = Data of { data : string; event : string option; id : string option;
 let data ?event ?id ?retry data = Data { data; event; id; retry }
 let comment text = Comment text
 
-(* strip a trailing CR so a "\r\n"-delimited payload doesn't emit blank [data:] lines *)
-let chomp_cr s = let n = String.length s in if n > 0 && s.[n - 1] = '\r' then String.sub s 0 (n - 1) else s
+(* To a browser a line ends at \n, at \r\n and at \r alone: whatever a user has written stays in the field it was put into. *)
+let is_break c = c = '\n' || c = '\r'
 
-(* the SSE wire form. A field value must not contain a newline, so multi-line [data] becomes one
-   [data:] line per line; the trailing blank line dispatches the event. *)
+(* the text as lines of this field *)
+let put_lines b field text =
+  let n = String.length text in
+  let rec line from i =
+    if i < n && not (is_break text.[i]) then line from (i + 1)
+    else begin
+      Buffer.add_string b field;
+      Buffer.add_substring b text from (i - from);
+      Buffer.add_char b '\n';
+      if i < n then let next = if text.[i] = '\r' && i + 1 < n && text.[i + 1] = '\n' then i + 2 else i + 1 in line next next
+    end
+  in
+  line 0 0
+
+(* a name or an id has one line; an id with a NUL is one that browsers pass over *)
+let one_line text = String.map (fun c -> if is_break c || c = '\000' then ' ' else c) text
+
+(* the SSE wire form: the blank line at the end dispatches the event *)
 let to_wire = function
-  | Comment text -> ": " ^ text ^ "\n\n"
+  | Comment text ->
+    let b = Buffer.create (String.length text + 8) in
+    put_lines b ": " text;
+    Buffer.add_char b '\n';
+    Buffer.contents b
   | Data { data; event; id; retry } ->
     let b = Buffer.create (String.length data + 16) in
-    Option.iter (fun e -> Buffer.add_string b "event: "; Buffer.add_string b e; Buffer.add_char b '\n') event;
-    Option.iter (fun i -> Buffer.add_string b "id: "; Buffer.add_string b i; Buffer.add_char b '\n') id;
+    Option.iter (fun e -> Buffer.add_string b "event: "; Buffer.add_string b (one_line e); Buffer.add_char b '\n') event;
+    Option.iter (fun i -> Buffer.add_string b "id: "; Buffer.add_string b (one_line i); Buffer.add_char b '\n') id;
     Option.iter (fun r -> Buffer.add_string b "retry: "; Buffer.add_string b (string_of_int r); Buffer.add_char b '\n') retry;
-    List.iter (fun line -> Buffer.add_string b "data: "; Buffer.add_string b (chomp_cr line); Buffer.add_char b '\n') (String.split_on_char '\n' data);
+    put_lines b "data: " data;
     Buffer.add_char b '\n';
     Buffer.contents b
 
@@ -66,6 +86,9 @@ let%test "plain data event" = to_wire (data "hello") = "data: hello\n\n"
 let%test "named event with id" = to_wire (data ~event:"tick" ~id:"7" "x") = "event: tick\nid: 7\ndata: x\n\n"
 let%test "multi-line data is one data: per line" = to_wire (data "a\nb") = "data: a\ndata: b\n\n"
 let%test "CRLF payload doesn't leak a CR" = to_wire (data "a\r\nb") = "data: a\ndata: b\n\n"
+let%test "whatever stands in a field, it begins no other one" =
+  to_wire (data ~event:"a\ndata: b" ~id:"1\r\n\r\nid: 2" "x\revent: y\n") = "event: a data: b\nid: 1    id: 2\ndata: x\ndata: event: y\ndata: \n\n"
+  && to_wire (comment "a\ndata: b") = ": a\n: data: b\n\n"
 let%test "retry hint" = to_wire (data ~retry:3000 "x") = "retry: 3000\ndata: x\n\n"
 let%test "comment keepalive" = to_wire (comment "ping") = ": ping\n\n"
 

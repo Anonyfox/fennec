@@ -33,7 +33,8 @@ let delivery =
           ("x-trails-delivery", id); (* the consumer's idempotency key — at-least-once made harmless *)
           ("x-trails-timestamp", at) ]
       in
-      let r = Paw.Https_client.request ~net ~meth:"POST" ~headers ~body url in
+      (* the address is a user's: it must not lead to what only this server can reach. On a developer's machine the consumer is there too *)
+      let r = Paw.Https_client.request ~net ~public:(not Fennec.is_dev) ~meth:"POST" ~headers ~body url in
       if r.Paw.Https_client.status < 200 || r.status >= 300 then failwith (Printf.sprintf "webhook %s answered %d" url r.status))
 
 (* owe one signed delivery to [hook] — never awaited, never on a request path *)

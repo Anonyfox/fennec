@@ -25,8 +25,9 @@ type t
 (** [connect ~net ~host ~port use] calls the server and gives it to [use]; when [use] is through, or has raised, the connection is
     closed. [host] is a name or an address; of several addresses the first that answers is taken. [patience] is how many seconds the
     server may stand still (30), for one that thinks about its answers for longer; to answer the call it never has more than thirty.
-    [net] is [Fennec.net ()] in an app. *)
-val connect : net:_ Eio.Net.t -> ?patience:float -> host:string -> port:int -> (t -> 'a) -> 'a
+    [net] is [Fennec.net ()] in an app. With [public] only addresses of the internet are called ({!Ip.is_public}), for a host that a
+    user has named: what counts is where the name leads to at this moment. *)
+val connect : net:_ Eio.Net.t -> ?patience:float -> ?public:bool -> host:string -> port:int -> (t -> 'a) -> 'a
 
 (** The address that has answered, as [203.0.113.7] or [2001:db8::1]: for the rules of {!Ip}. *)
 val address : t -> string

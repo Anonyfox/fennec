@@ -129,10 +129,10 @@ let answer server ~meth ~at_most =
     | _ -> fail "sends an answer without a length: %S" (String.concat ", " lengths)));
   { status; headers; body = Buffer.contents body }
 
-let request ~net ?authenticator ?patience ?(at_most = 8 * 1024 * 1024) ~meth ?(headers = []) ?(body = "") url =
+let request ~net ?authenticator ?patience ?public ?(at_most = 8 * 1024 * 1024) ~meth ?(headers = []) ?(body = "") url =
   let place = place url in
   let asked = asked place ~meth ~headers ~body in
-  Dial.connect ~net ?patience ~host:place.host ~port:place.port @@ fun server ->
+  Dial.connect ~net ?patience ?public ~host:place.host ~port:place.port @@ fun server ->
   let server = if place.secure then Dial.secure ?authenticator server else server in
   (* it may answer before it has taken all, and take no more *)
   Eio.Fiber.first

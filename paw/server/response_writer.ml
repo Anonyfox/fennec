@@ -7,11 +7,16 @@ let put = Eio.Buf_write.string
    input into a header (header injection / response splitting). The common case has no
    control byte, so we only allocate when one is present. *)
 let harmless v =
-  if String.exists (fun c -> c = '\r' || c = '\n') v then
-    String.map (fun c -> if c = '\r' || c = '\n' then ' ' else c) v
+  let ends c = c = '\r' || c = '\n' || c = '\000' in
+  if String.exists ends v then String.map (fun c -> if ends c then ' ' else c) v
   else v
 
-let put_header w k v = put w k; put w ": "; put w (harmless v); put w "\r\n"
+(* a name as well, which has no colon and no space either *)
+let harmless_name k =
+  let ends = function '\000' .. ' ' | ':' | '\x7f' -> true | _ -> false in
+  if String.exists ends k then String.map (fun c -> if ends c then '-' else c) k else k
+
+let put_header w k v = put w (harmless_name k); put w ": "; put w (harmless v); put w "\r\n"
 
 let head w ~status ~headers ~keep_alive =
   put w "HTTP/1.1 "; put w (string_of_int status); put w " "; put w (Http.reason_phrase status); put w "\r\n";
@@ -121,6 +126,11 @@ let%fixture body_ wire =
   from 0
 
 let%fixture head_has_ line wire = List.mem line (String.split_on_char '\n' wire |> List.map String.trim)
+
+let%test "neither a value nor a name of a header begins another one" =
+  let header k v = let b = Buffer.create 100 in Eio_main.run (fun _ -> Eio.Buf_write.with_flow (Eio.Flow.buffer_sink b) (fun w -> put_header w k v)); Buffer.contents b in
+  header "x-tag" "a\r\nset-cookie: b" = "x-tag: a  set-cookie: b\r\n"
+  && header "x-a: b\r\nset-cookie" "c" = "x-a--b--set-cookie: c\r\n"
 
 let%fixture a_file_ content use =
   let path = Filename.temp_file "paw" ".txt" in

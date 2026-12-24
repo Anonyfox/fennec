@@ -47,6 +47,25 @@ let within ranges text =
   | None -> false
   | Some address -> List.exists (fun { start; bits } -> String.length start = String.length address && begin_alike start address bits) ranges
 
+(* Of IPv4 all but what RFC 6890 and its registry keep back; of IPv6 only what is given out, without what stands for other networks
+   (Teredo, 6to4) or for none. *)
+let kept_v4 =
+  List.map range
+    [ "0.0.0.0/8"; "10.0.0.0/8"; "100.64.0.0/10"; "127.0.0.0/8"; "169.254.0.0/16"; "172.16.0.0/12"; "192.0.0.0/24"; "192.0.2.0/24"; "192.88.99.0/24";
+      "192.168.0.0/16"; "198.18.0.0/15"; "198.51.100.0/24"; "203.0.113.0/24"; "224.0.0.0/3" ]
+
+let given_v6 = [ range "2000::/3" ]
+let kept_v6 = List.map range [ "2001::/23"; "2001:db8::/32"; "2002::/16"; "3fff::/20" ]
+
+(* 64:ff9b::203.0.113.7 is how a network without IPv4 reaches that address *)
+let translated = "\x00\x64\xff\x9b" ^ String.make 8 '\000'
+
+let is_public address =
+  let text = to_string (plain address) and bytes = (plain address :> string) in
+  if String.length bytes = 4 then not (within kept_v4 text)
+  else if String.starts_with ~prefix:translated bytes then not (within kept_v4 (to_string (Eio.Net.Ipaddr.of_raw (String.sub bytes 12 4))))
+  else within given_v6 text && not (within kept_v6 text)
+
 let counts_as text =
   if not (String.contains text ':') then text
   else
@@ -75,6 +94,13 @@ let%test_unit "what is no range is refused when it is made" =
   let is_refused text = Hunt_unit.check_raises (Printf.sprintf "%S" text) (function Invalid_argument _ -> true | _ -> false) (fun () -> range text) in
   List.iter is_refused
     [ ""; "10.0.0"; "10.0.0.0/33"; "10.0.0.0/-1"; "10.0.0.0/"; "10.0.0.0/8/8"; "example.com"; "2001:db8::/129"; "300.1.1.1" ]
+
+let%test_unit "what everybody can call, and what only those can who stand in the same network" =
+  let is text = match bytes text with Some bytes -> is_public (Eio.Net.Ipaddr.of_raw bytes) | None -> invalid_arg text in
+  List.iter (fun ip -> Hunt_unit.check (ip ^ " is public") (is ip)) [ "8.8.8.8"; "172.32.0.1"; "100.128.0.1"; "2606:4700::1111"; "64:ff9b::808:808"; "::ffff:8.8.8.8" ];
+  List.iter (fun ip -> Hunt_unit.check (ip ^ " is not") (not (is ip)))
+    [ "127.0.0.1"; "10.1.2.3"; "172.16.0.1"; "192.168.1.1"; "169.254.169.254"; "100.64.0.1"; "0.0.0.0"; "224.0.0.1"; "255.255.255.255"; "::1"; "::";
+      "::ffff:10.0.0.1"; "::10.0.0.1"; "fe80::1"; "fd00:ec2::254"; "ff02::1"; "64:ff9b::a9fe:a9fe"; "2002:a00:1::"; "2001:0:1::1" ]
 
 let%test "whoever has a whole network of addresses counts once" =
   counts_as "2001:db8:1:2:3:4:5:6" = "2001:db8:1:2::/64"
