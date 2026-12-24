@@ -4,7 +4,7 @@
    only [fx_]-named indexes are ever auto-dropped (never _id_ or a hand-made index). *)
 
 type key = { field : string; direction : int; has_value : Bson.t option (* what a document fulfils that has a value there; none if each has *) }
-type t = { keys : key list; unique : bool }
+type t = Keys of { keys : key list; unique : bool } | Columns of string list (* fields, sorted: their order says nothing *)
 
 (* To a database all documents without a value have the same one there, null, and an empty list is a value, too. So a text or a number
    is asked for, and of the other types that there is anything. *)
@@ -18,25 +18,39 @@ let has_value f =
   if not (Sift.field_may_miss f) then None
   else Some (Bson.doc [ (match lowest (Sift.field_view f) with Some value -> ("$gte", value) | None -> ("$exists", Bson.Bool true)) ])
 
-let one direction f = { keys = [ { field = Sift.field_name f; direction; has_value = has_value f } ]; unique = false }
+let keys = function Keys { keys; _ } -> keys | Columns _ -> invalid_arg "Index: an index of columns has no keys, so it is neither unique nor a part of one"
+
+let one direction f = Keys { keys = [ { field = Sift.field_name f; direction; has_value = has_value f } ]; unique = false }
 let asc f = one 1 f
 let desc f = one (-1) f
-let compound keys = { keys = List.concat_map (fun i -> i.keys) keys; unique = false }
-let unique i = { i with unique = true }
+let compound is = Keys { keys = List.concat_map keys is; unique = false }
+let unique i = Keys { keys = keys i; unique = true }
+let columns is = Columns (List.sort_uniq compare (List.map (fun k -> k.field) (List.concat_map keys is)))
 
-let keys_bson i = Bson.Document (List.map (fun k -> (k.field, Bson.int k.direction)) i.keys)
-let is_unique i = i.unique
+let each value fields = Bson.Document (List.map (fun field -> (field, value)) fields)
 
-let partial i =
-  match if i.unique then List.filter_map (fun k -> Option.map (fun has -> (k.field, has)) k.has_value) i.keys else [] with
-  | [] -> None
-  | clauses -> Some (Bson.Document clauses)
+let keys_bson = function
+  | Keys { keys; _ } -> Bson.Document (List.map (fun k -> (k.field, Bson.int k.direction)) keys)
+  | Columns _ -> each (Bson.str "columnstore") [ "$**" ]
 
-(* the deterministic fennec name: fx_<u|up|m>_<field_dir__field_dir…> — stable + spec-encoding, so
-   reconcile is name-based and a spec change is a new name *)
+let options = function Keys _ -> [] | Columns fields -> [ ("wildcardProjection", each (Bson.int 1) fields) ]
+let is_unique = function Keys { unique; _ } -> unique | Columns _ -> false
+
+let partial = function
+  | Keys { keys; unique = true } -> (
+    match List.filter_map (fun k -> Option.map (fun has -> (k.field, has)) k.has_value) keys with
+    | [] -> None
+    | clauses -> Some (Bson.Document clauses))
+  | Keys _ | Columns _ -> None
+
+(* the deterministic fennec name: fx_<u|up|m>_<field_dir__field_dir…>, or fx_c_<field__field…> — stable +
+   spec-encoding, so reconcile is name-based and a spec change is a new name *)
 let name i =
-  let kind = if partial i <> None then "up" else if i.unique then "u" else "m" in
-  Printf.sprintf "fx_%s_%s" kind (String.concat "__" (List.map (fun k -> Printf.sprintf "%s_%d" k.field k.direction) i.keys))
+  let named kind parts = Printf.sprintf "fx_%s_%s" kind (String.concat "__" parts) in
+  match i with
+  | Columns fields -> named "c" fields
+  | Keys { keys; unique } ->
+    named (if partial i <> None then "up" else if unique then "u" else "m") (List.map (fun k -> Printf.sprintf "%s_%d" k.field k.direction) keys)
 
 let is_fennec_name s = String.length s >= 3 && String.sub s 0 3 = "fx_"
 

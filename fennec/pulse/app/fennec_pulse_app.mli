@@ -225,7 +225,8 @@ val project :
 
 (** [aggregate def row ?where stages] — sums, averages, visits a day: the database works the pipeline out over the
     documents that match, and gives back its rows, which are read by the codec [row] of a model of yours. The stages
-    are MongoDB's. Raises [Failure] when a row is not as [row] says.
+    are MongoDB's. Raises [Failure] when a row is not as [row] says. Over many documents an index of columns with all the
+    fields that it asks for, [let () = [%index columns (source, at)]] beside the model, makes that ten times less work.
 
     {[ module Source = struct type t = { name : string; [@key "_id"] visits : int } [@@deriving model] end
 

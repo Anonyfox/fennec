@@ -220,12 +220,14 @@ let sort_expander =
 (* [%index unique email; title; desc created; unique (team, slug)] — declares the model's indexes,
    reading bare field names (resolved against Fields in scope, like the other DSLs). A bare field is
    an ascending single-key index; [unique x] marks it unique; [desc x] descends; a TUPLE is a
-   compound key. Expands to [Def.index collection [ … ]] — no Def/Index/asc/Fields tokens visible. *)
+   compound key; [columns (…)] has these fields side by side. Expands to [Def.index collection [ … ]] —
+   no Def/Index/asc/Fields tokens visible. *)
 (** [let () = [%index unique email; desc created; unique (team, slug)]] declares a collection's
     database indexes next to its record: a bare field is ascending, [desc] descends, [author.email] is a field of an embedded
     record or of those in a list, a tuple is a compound key. [unique] enforces uniqueness (a duplicate insert fails, and any
     number may be without a value in an option or a list). Created at boot — speeds up the queries that filter or sort on
-    those fields. *)
+    those fields. [columns (source, at, ms)] is for charts: sums and averages by group that ask for nothing else read these
+    fields side by side and nothing else of a record. *)
 let index_expander =
   Extension.declare "index" Extension.Context.expression Ast_pattern.(single_expr_payload __)
     (fun ~loc ~path:_ e ->
@@ -238,6 +240,11 @@ let index_expander =
             [%expr Index.desc [%e field_handle f]]
         | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%index: a key is a field (email, or author.email of an embedded record) or `desc field`"
       in
+      let column e =
+        match e.pexp_desc with
+        | Pexp_ident _ | Pexp_field _ -> key e
+        | _ -> Location.raise_errorf ~loc:e.pexp_loc "%%index: the columns are fields, as in `columns (source, at, visitor.country)`"
+      in
       let body e =
         (* the index's key(s): a tuple is a compound key, otherwise a single key *)
         match e.pexp_desc with
@@ -248,6 +255,9 @@ let index_expander =
         match e.pexp_desc with
         | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "unique"; _ }; _ }, [ (_, inner) ]) ->
             [%expr Index.unique [%e body inner]]
+        | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "columns"; _ }; _ }, [ (_, inner) ]) ->
+            let fields = match inner.pexp_desc with Pexp_tuple es -> es | _ -> [ inner ] in
+            [%expr Index.columns [%e B.elist ~loc (List.map column fields)]]
         | _ -> body e
       in
       let rec items e = match e.pexp_desc with Pexp_sequence (a, b) -> items a @ items b | _ -> [ one e ] in

@@ -3,8 +3,8 @@
     The NAME encodes the spec under an [fx_] prefix so reconcile is name-based and only
     fennec-managed indexes are ever auto-dropped.
 
-    {[ let () = [%index unique email; team; desc created; unique (team, slug) ]   (* the [%index] DSL *)
-       let () = Def.index collection Index.[ unique (asc Fields.email) ]          (* explicit form *) ]}
+    {[ let () = [%index unique email; team; desc created; unique (team, slug); columns (team, role, seats) ]   (* the [%index] DSL *)
+       let () = Def.index collection Index.[ unique (asc Fields.email) ]                                       (* explicit form *) ]}
 *)
 
 (** One declared index. *)
@@ -22,6 +22,13 @@ val compound : t list -> t
 (** Mark unique: no two documents have the same value there, in every database, the one in memory too. An option that is
     [None] and an empty list are no value: there may be any number of documents without one. *)
 val unique : t -> t
+
+(** An index of columns: these fields of all documents, side by side. It finds no document, but a count, a sum and a group
+    that ask for nothing else are answered out of it without reading the documents. Which way each of them is given makes no
+    difference. Burrow has such an index; on a MongoDB there is none, and the answers are the same.
+
+    {[ let () = Def.index collection Index.[ columns [ asc Fields.source; asc Fields.at; asc Fields.ms ] ] ]} *)
+val columns : t list -> t
 
 (** Register a collection's indexes by name (used by {!Def.index}; the runtime reconciles them at
     boot), beside those that were registered before. Prefer {!Def.index} which supplies the name. *)
@@ -44,3 +51,6 @@ val partial : t -> Bson.t option
 
 (** The Mongo key spec ([{ field: 1|-1, … }]). *)
 val keys_bson : t -> Bson.t
+
+(** What else belongs to it: of {!columns} which they are. *)
+val options : t -> (string * Bson.t) list

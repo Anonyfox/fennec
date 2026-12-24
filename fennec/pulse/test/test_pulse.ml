@@ -732,6 +732,15 @@ let%test "index declarations of one collection add up, and the same one again co
   let h = T.attach def (Minimongo.create ()) in
   List.sort compare (R.Collection.index_names (T.collection h)) = [ "fx_m_team_1"; "fx_u_email_1" ]
 
+let%test "an index of columns is declared like the others, whether the database has such or not" =
+  let h = T.attach (Def.v "usrs5" usr_codec ~indexes:Index.[ columns [ asc uf_team; asc uf_email ]; asc uf_team ]) ~strict:true (Minimongo.create ()) in
+  let teams () = List.length (T.find h ~where:[ Filter.eq uf_team "red" ] ()) in
+  ignore (T.insert h { id = ""; email = "a@x.io"; team = "red" });
+  teams () = 1 && List.mem "fx_m_team_1" (R.Collection.index_names (T.collection h))
+  && (match T.attach (Def.v "usrs6" usr_codec ~indexes:Index.[ unique (columns [ asc uf_team ]) ]) (Minimongo.create ()) with
+      | exception Invalid_argument why -> Hunt_unit.contains why "neither unique"
+      | _ -> false)
+
 let%test "a unique index is for those that have a value: any number may be without one" =
   let nick = Sift.(opt "nick" string) and mails = Sift.(opt_list "mails" string) and badge = Sift.(opt "badge" int) in
   let codec =

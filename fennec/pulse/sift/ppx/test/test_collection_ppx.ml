@@ -216,6 +216,20 @@ let%test "[%index]: a field of an embedded record, and a unique one speaks of th
       ("fx_up_editor.email_1", Some (B.doc [ ("editor.email", B.doc [ ("$gte", B.str "") ]) ]));
       ("fx_up_readers.email_1___id_-1", Some (B.doc [ ("readers.email", B.doc [ ("$gte", B.str "") ]) ])) ]
 
+(* [columns (…)]: what sums and groups ask for, side by side *)
+module Indexed_columns = struct
+  type t = { id : string; source : string; ms : int; owner : Author.t } [@@deriving collection ~name:"indexed_columns"]
+  let () = [%index columns (source, ms, owner.name); columns ms; source]
+end
+
+let%test "[%index]: columns, in whatever order they are named" =
+  let field name = (name, B.int 1) in
+  List.map (fun i -> (Index.name i, Index.keys_bson i, Index.options i)) (Def.all_indexes Indexed_columns.collection)
+  = [ ("fx_c_ms__owner.name__source", B.doc [ ("$**", B.str "columnstore") ], [ ("wildcardProjection", B.doc [ field "ms"; field "owner.name"; field "source" ]) ]);
+      ("fx_c_ms", B.doc [ ("$**", B.str "columnstore") ], [ ("wildcardProjection", B.doc [ field "ms" ]) ]);
+      ("fx_m_source_1", B.doc [ field "source" ], []) ]
+  && not (List.exists Index.is_unique (Def.all_indexes Indexed_columns.collection))
+
 let%test "[%index]: declares the right indexes (unique/asc/desc/compound) on the collection" =
   let names = List.sort compare (List.map Index.name (Def.all_indexes Indexed.collection)) in
   names = List.sort compare

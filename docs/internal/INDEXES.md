@@ -48,3 +48,7 @@ reconciled at boot, enforced in-memory and in mongod.
 `unique` on an option or a list speaks of the documents that have a value there: a user without a
 nickname is no double of another one without. To a database both have the value null, so such an index
 is a partial one (`{nickname: {$gte: ""}}`), and its name begins with `fx_up_`.
+
+`columns (source, at, ms)` is Burrow's index of columns (`{"$**": "columnstore"}` with a
+`wildcardProjection`, named `fx_c_…`): it finds no document, but `Pulse.aggregate` and a count that ask
+for nothing else are answered out of it. In memory and on a MongoDB there is none, and nothing is said.
