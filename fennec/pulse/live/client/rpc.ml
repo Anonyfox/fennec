@@ -21,9 +21,11 @@ type invocation = {
    file. *)
 let _ctx_user_id : (unit -> string option) ref = ref (fun () -> None)
 let _ctx_remote_ip : (unit -> string option) ref = ref (fun () -> None)
-let install_context ~user_id ~remote_ip = _ctx_user_id := user_id; _ctx_remote_ip := remote_ip
+let _ctx_charge : (name:string -> burst:int -> per_second:float -> bool) ref = ref (fun ~name:_ ~burst:_ ~per_second:_ -> true)
+let install_context ~user_id ~remote_ip ~charge = _ctx_user_id := user_id; _ctx_remote_ip := remote_ip; _ctx_charge := charge
 let user_id () = !_ctx_user_id ()
 let remote_ip () = !_ctx_remote_ip ()
+let charge ~name ~burst ~per_second = !_ctx_charge ~name ~burst ~per_second
 
 (* the deny channel: a guard/handler raises [Forbidden]; the server (fennec.pulse.server) translates it
    into a DDP method error (403) so the client sees a clean rejection. Declared here — beside the caller

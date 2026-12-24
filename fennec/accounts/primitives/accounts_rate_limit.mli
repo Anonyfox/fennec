@@ -43,6 +43,11 @@ val make :
   unit ->
   t
 
+(** [allowed t ~key rule] charges [key] one attempt under a rule of your own; [Error retry_after] as with {!login_allowed}. A
+    key has one rule, the first that it was charged with.
+    {[ match allowed t ~key:("howl " ^ user) (limit ~max_attempts:10 ~window:60.) with Ok () -> howl () | Error seconds -> wait seconds ]} *)
+val allowed : t -> key:string -> limit -> (unit, int) result
+
 (** [login_allowed t ~ip ~account] charges one login attempt against the per-account bucket and, when
     [ip] is known, the per-IP bucket. [Ok ()] spends one token from each; [Error retry_after] (seconds,
     [>= 1]) means a bucket was empty and {e nothing} was spent — a throttled attempt does not deplete

@@ -42,6 +42,12 @@ let%test "a guard, a guess or a limit that nothing would run is told" =
   && is_told ~that:"under the same name" "let%authorize add text = () let add_note (text : string) : unit = Note.add text"
   && is_told ~that:"a method has one let%authorize" (authorize ^ authorize ^ "let add_note (text : string) : unit = Note.add text")
 
+let%test "a limit that is none, or that would let nobody in, is told" =
+  let limited rule = "let[@limit " ^ rule ^ "] add_note (text : string) : unit = Note.add text" in
+  is_fine (limited "1, 1.")
+  && is_told ~that:"would let nobody call this method" (limited "0, 1.")
+  && is_told ~that:"write a method's rate limit as [@limit burst, per_second]" (limited "10")
+
 let%test "a guard sees what stands above it, also what stands below the method" =
   let server =
     on_the_server Method "web/methods/add_note.mlx"

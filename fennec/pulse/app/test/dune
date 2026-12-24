@@ -28,3 +28,15 @@
  (deps test_ssr_viewer.exe)
  (action
   (run ./test_ssr_viewer.exe)))
+
+; Whom a method's [@limit] counts (test_call_limit.ml).
+(executable
+ (name test_call_limit)
+ (modules test_call_limit)
+ (libraries fennec.pulse.app fennec.pulse.live.client fennec.pulse.method fennec.pulse.sift fennec-mongo.bson))
+
+(rule
+ (alias runtest)
+ (deps test_call_limit.exe)
+ (action
+  (run ./test_call_limit.exe)))

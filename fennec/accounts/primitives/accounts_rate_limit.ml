@@ -95,6 +95,8 @@ let charge t (specs : (string * limit) list) : (unit, int) result =
           Error (List.fold_left (fun acc b -> if b.tokens >= 1.0 then acc else max acc (retry_after b)) 1 buckets))
   end
 
+let allowed t ~key rule = charge t [ (key, rule) ]
+
 let exempted t = function Some ip -> t.exempt ip | None -> false
 
 let login_allowed t ~ip ~account =
@@ -121,6 +123,14 @@ let%test "an exempt caller is never charged, everyone else still is" =
   List.for_all (fun _ -> local () = Ok () && create_user_allowed t ~ip:(Some "127.0.0.1") = Ok ()) (List.init 20 Fun.id)
   && List.for_all (fun _ -> login_allowed t ~ip ~account:"email:bo@x" = Ok ()) [ 1; 2; 3; 4; 5 ]
   && Result.is_error (login_allowed t ~ip ~account:"email:bo@x")
+
+let%test "a limit of one's own, for each key, and what is over can be tried again when it says" =
+  let now = ref 0. in
+  let t = make ~now:(fun () -> !now) () and rule = limit ~max_attempts:2 ~window:4. in
+  let howl who = allowed t ~key:("howl " ^ who) rule in
+  let at_once = List.map howl [ "ada"; "ada"; "bob" ] and more = howl "ada" in
+  now := 2.;
+  at_once = [ Ok (); Ok (); Ok () ] && more = Error 2 && howl "ada" = Ok () && howl "ada" = Error 2
 
 let%test "limit rejects non-positive configuration" =
   let bad f = match f () with exception Invalid_argument _ -> true | _ -> false in
