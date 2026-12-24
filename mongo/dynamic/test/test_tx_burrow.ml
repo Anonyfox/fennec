@@ -148,4 +148,27 @@ let () =
           ignore (D.insert (coll "p9_declared") (person "y"))));
   check "burrow: a boot-opened collection's first in-tx use commits" (count (coll "p9_declared") = 1);
 
+  (* 10. an index and a validator take the write lock that the workflow holds, too: refused at once, not
+     waited for. Afterwards they are made. *)
+  let c = coll "p10" in
+  let by_name = B.doc [ ("name", B.int 1) ] in
+  let schema =
+    [ ("an index", fun () -> D.ensure_index c ~name:"by_name" ~keys:by_name ~unique:false ~sparse:false);
+      ("a validator", fun () -> D.ensure_validator c (Some (B.doc [ ("name", B.doc [ ("$type", B.str "string") ]) ])));
+      ("the end of an index", fun () -> D.drop_index c ~name:"by_name") ]
+  in
+  List.iter
+    (fun (what, change) ->
+      let refused =
+        bounded ("burrow: " ^ what ^ " in-tx") (fun () ->
+            match Tx.run (fun () -> ignore (D.insert c (person "ada")); change ()) with
+            | () -> false
+            | exception Failure why -> contains why "before the workflow runs")
+      in
+      check ("burrow: " ^ what ^ " in-tx is refused, and says what to do") refused;
+      check "burrow: the refused workflow rolled back" (count c = 0);
+      bounded ("burrow: " ^ what ^ " after it") change)
+    schema;
+  check "burrow: the index is gone at the end" (not (List.mem "by_name" (D.index_names c)));
+
   Printf.printf "all burrow transaction tests passed\n%!"

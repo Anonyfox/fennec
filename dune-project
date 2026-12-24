@@ -58,7 +58,7 @@
   ("web" "framework" "eio" "isomorphic" "ssr" "websocket"))
  (depends
   (ocaml
-   (>= 5.2))
+   (>= 5.4))
   (dune
    (>= 3.16))
   (eio
@@ -66,7 +66,8 @@
   eio_main
   tls
   tls-eio
-  x509
+  (x509
+   (< 1.2.0))
   ca-certs
   domain-name
   zarith
@@ -191,7 +192,8 @@
   eio_main
   tls
   tls-eio
-  x509
+  (x509
+   (< 1.2.0))
   ca-certs
   digestif
   base64

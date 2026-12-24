@@ -10,6 +10,7 @@
          | Ok m -> ignore (Messages.create m); Handler.redirect conn "/thanks" ~flash:"Sent!"
          | Error errs -> Handler.html ~status:422 conn (Contact_form.view ~errors:errs ()) ]} *)
 
+(** The connection type handlers take (Paw's, re-exported). *)
 module Conn = Paw.Conn
 
 (** A minimal static document shell (head with charset + responsive viewport + resolved metadata, scoped

@@ -358,22 +358,27 @@ module Dynamic = struct
   (* the single MONGO_URL parser ({!Runtime.backend}) picks the engine: minimongo (:memory:), the
      embedded Burrow engine (burrow://, data dir = base/db from the URL path), or the native driver
      (mongodb://). The db comes from the URL, not from app code. *)
-  (* Creating a collection is DDL — a new LMDB sub-DB — and LMDB cannot open one while THIS fiber's
-     workflow holds its parent write txn (one writer per environment; nesting on one thread is
-     forbidden). An existing collection resolves lock-free, so only a FIRST touch inside the
-     transaction is impossible: refuse it with the fix in the message, never wait forever. Declared
-     collections open at boot, so a real app never reaches the refusal. *)
-  let embedded_outside_tx ~sw ~dir ~name =
-    let eng = embedded_engine ~sw dir in
-    match (Burrow_engine.collection_opt eng name, Tx.current ()) with
-    | None, Some { Tx.burrow = Some (e, _); _ } when e == eng ->
+  (* A new collection, an index and a validator are DDL, and take the engine's one write lock. THIS fiber's
+     workflow holds it from its first write to its end, so it would wait for itself: refuse it with the fix in
+     the message, never wait forever. What an app declares is made at boot, so a real app never reaches the
+     refusal. *)
+  let outside_tx eng what instead =
+    match Tx.current () with
+    | Some { Tx.burrow = Some (held, _); _ } when held == eng ->
       failwith
         (Printf.sprintf
-           "Fennec: collection %S is used for the first time inside a transaction on the embedded (burrow) \
-            backend; creating a collection cannot join an open transaction. Declare it with [@@deriving \
-            collection] (declared collections open at boot), or touch it once before the workflow runs."
-           name)
-    | _ -> embedded_collection ~sw ~dir ~name
+           "Fennec: %s inside a transaction on the embedded (burrow) backend, and that cannot join an open transaction. %s"
+           what instead)
+    | _ -> ()
+
+  (* an existing collection resolves lock-free, so only a FIRST touch inside the transaction is impossible *)
+  let embedded_outside_tx ~sw ~dir ~name =
+    let eng = embedded_engine ~sw dir in
+    if Burrow_engine.collection_opt eng name = None then
+      outside_tx eng
+        (Printf.sprintf "collection %S is used for the first time" name)
+        "Declare it with [@@deriving collection] (declared collections open at boot), or touch it once before the workflow runs.";
+    embedded_collection ~sw ~dir ~name
 
   let from_env ?poll ~sw ~name () =
     match Runtime.backend () with
@@ -490,13 +495,17 @@ module Dynamic = struct
     match c with
     | Mem m -> Mini.ensure_index m ~name ~keys ~unique ~sparse
     | Native r -> ensure_index r ~name ~keys ~unique ~sparse
-    | Embedded e -> Burrow_engine.ensure_index e.eng e.ecoll ~name ~keys ~unique ~sparse
+    | Embedded e ->
+      outside_tx e.eng (Printf.sprintf "index %S is made" name) "Declare it with [%index] (declared ones are made at boot), or make it before the workflow runs.";
+      Burrow_engine.ensure_index e.eng e.ecoll ~name ~keys ~unique ~sparse
     | Missing message -> unavailable message
   let drop_index c ~name =
     match c with
     | Mem m -> Mini.drop_index m ~name
     | Native r -> drop_index r ~name
-    | Embedded e -> Burrow_engine.drop_index e.eng e.ecoll ~name
+    | Embedded e ->
+      outside_tx e.eng (Printf.sprintf "index %S is dropped" name) "Drop it before the workflow runs.";
+      Burrow_engine.drop_index e.eng e.ecoll ~name
     | Missing message -> unavailable message
   let index_names c =
     match c with
@@ -509,7 +518,9 @@ module Dynamic = struct
     match c with
     | Mem m -> Mini.ensure_validator m v
     | Native r -> ensure_validator r v
-    | Embedded e -> Burrow_engine.set_validator e.eng e.ecoll v
+    | Embedded e ->
+      outside_tx e.eng "a validator is set" "Set it before the workflow runs.";
+      Burrow_engine.set_validator e.eng e.ecoll v
     | Missing message -> unavailable message
 end
 

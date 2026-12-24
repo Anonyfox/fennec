@@ -77,4 +77,6 @@ type lib = {
   objs_name : string option;  (** dune's internal name — the archive's — from its [.<name>.objs] dir *)
 }
 
+(** Parse the output of [dune describe workspace] into its libraries, with their inline-test
+    dependencies and source directories. *)
 val libs_of_describe : string -> lib list

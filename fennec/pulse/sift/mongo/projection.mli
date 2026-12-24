@@ -9,6 +9,7 @@
        (* o#title works; o#body is a COMPILE error (not in the projection) *) ]}
 *)
 
+(** A typed projection whose decoded value is the object ['o]. *)
 type 'o t
 
 (** Used by the ppx; userland writes [\[%fields …\]]. *)
@@ -20,4 +21,5 @@ val project_doc : 'o t -> Bson.t
 (** The same with the [_id] in any case: what a publication sends, whose documents are told apart by it. *)
 val with_id : 'o t -> Bson.t
 
+(** Decode a projected document into the typed object. *)
 val decode : 'o t -> Bson.t -> ('o, Sift.error list) result

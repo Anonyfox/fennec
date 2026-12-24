@@ -10,18 +10,36 @@
        let _ = Filter.[ eq Fields.status "doing"; gte Fields.priority 2 ] ]}
 *)
 
+(** A list of selector clauses; a list of clauses means all of them must match. *)
 type t = (string * Bson.t) list
 
-(** Each compares what the model reads. A document without the field is read as [None], as an empty list or as the field's
-    default, and is found by that: [eq Fields.city None], [eq Fields.tags []]. *)
+(** The field equals the value ([$eq]). This one and those below compare what the model reads: a document without the
+    field is read as [None], as an empty list or as the field's default, and is found by that: [eq Fields.city None],
+    [eq Fields.tags []]. *)
 val eq : 'a Sift.field -> 'a -> t
+
+(** The field differs from the value ([$ne]). *)
 val ne : 'a Sift.field -> 'a -> t
+
+(** The field is less than the value ([$lt]). *)
 val lt : 'a Sift.field -> 'a -> t
+
+(** The field is less than or equal to the value ([$lte]). *)
 val lte : 'a Sift.field -> 'a -> t
+
+(** The field is greater than the value ([$gt]). *)
 val gt : 'a Sift.field -> 'a -> t
+
+(** The field is greater than or equal to the value ([$gte]). *)
 val gte : 'a Sift.field -> 'a -> t
+
+(** The field equals one of the values ([$in]). *)
 val in_ : 'a Sift.field -> 'a list -> t
+
+(** The field equals none of the values ([$nin]). *)
 val nin : 'a Sift.field -> 'a list -> t
+
+(** The field is present ([true]) or absent ([false]) ([$exists]). *)
 val exists : 'a Sift.field -> bool -> t
 
 (** Array membership: the list field contains this element. *)
@@ -53,6 +71,7 @@ val any : t list -> t
 (** A selector as the database takes it, such as [{name: {$type: "string"}}]. Raises [Invalid_argument] for what is no document. *)
 val raw : Bson.t -> t
 
+(** The Mongo selector document. *)
 val to_bson : t -> Bson.t
 
 (** The clause no document matches — a publication's answer to a caller who may see none of it:

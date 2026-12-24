@@ -265,6 +265,9 @@ let parse_tally ~code ~output =
 let%test "a failed Hunt run preserves the passing count" =
   parse_tally ~code:1 ~output:"  1 of 12 tests failed\n" = (11, 1)
 
+let%test "the colours and marks of a terminal are no part of the count" =
+  parse_tally ~code:0 ~output:"  \027[32m✓\027[0m  adds up \027[2m(0.1ms)\027[0m\n  \027[32m12 tests passed\027[0m in 3.1 ms\n" = (12, 0)
+
 (* run one runner the COLD way: exec its native exe, capture output, parse the tally. This is the
    always-available fallback; the warm worker path (run_via_worker) is tried first by run_changed. *)
 let run_one ~why (r : runner) : result =
