@@ -94,6 +94,7 @@ neither should have to parse the other's:
 | [`ui.ml`](ui.ml) | The terminal UI: event log + live problem region + live HTTP lines. |
 | [`tty.ml`](../tty/tty.ml) | Terminal capability detection + escape helpers. |
 | [`diagnostics.ml`](diagnostics.ml) | Parse a failed build's text into a focused, framed diagnostic. |
+| [`mistake.ml`](mistake.ml) | A mistake in a style or a script, told at the place in the file that was written. |
 
 **Output — agents**
 | File | Role |

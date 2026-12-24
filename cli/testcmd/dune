@@ -13,6 +13,7 @@
   threads.posix
   fennec-paw
   fennec_dev
+  fennec_tty
   fennec-mongo.mongod
   fennec-mongo.driver
   hunt.unit

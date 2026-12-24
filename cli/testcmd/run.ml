@@ -115,6 +115,17 @@ let run_unit () =
    - unit goes through dune (@runtest), so it takes no argv here. *)
 let grep_args (o : options) = match o.grep with Some g -> [ "--grep"; g ] | None -> []
 
+(* what `fennec test` says itself: coloured for a person, plain in a pipe or a file *)
+let worded ~colour text = if colour then text else Fennec_dev.Dune_watch.strip_ansi text
+
+let say fmt =
+  let colour = (Tty.detect ()).color in
+  Printf.ksprintf (fun text -> print_string (worded ~colour text); flush stdout) fmt
+
+let%test "no colour in a file" =
+  let text = "\027[1m\u{25b6} http\027[0m" in
+  worded ~colour:false text = "\u{25b6} http" && worded ~colour:true text = text
+
 let suite_args ~(cut : suite) (o : options) : string list =
   match cut with
   | Http -> grep_args o
@@ -253,7 +264,7 @@ let run_one_suite ~server_exe ~runner_exe ~(args : string list) ~mongo ~stream ~
      file's tests — against this suite's own dedicated instance (per-file isolation preserved). *)
   let args = "--only-file" :: suite.Suites.name :: args in
   let buf = Buffer.create 256 in
-  let emit s = if stream then (print_string s; flush stdout) else Buffer.add_string buf s in
+  let emit s = if stream then say "%s" s else Buffer.add_string buf s in
   emit (Printf.sprintf "\n\027[1m\u{25b6} %s\027[0m \027[2m(:%d)\027[0m\n" suite.Suites.name inst.Instance.port);
   let code =
     match Port.foreign_holder ~exe:server_exe inst.Instance.port with
@@ -375,7 +386,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
               else begin
                 let code, block = run_one_suite ~server_exe:d.Discover.exe ~runner_exe ~args ~mongo ~stream ~suite ~inst in
                 if code <> 0 && code <> 3 then bump (); (* only real failures count toward fail-fast *)
-                if not stream then (Mutex.lock pm; print_string block; flush stdout; Mutex.unlock pm);
+                if not stream then (Mutex.lock pm; say "%s" block; Mutex.unlock pm);
                 Some (suite.Suites.name, inst.Instance.port, code)
               end)
             pairs
@@ -389,7 +400,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
         let grep_value = let rec f = function "--grep" :: v :: _ -> Some v | _ :: r -> f r | [] -> None in f args in
         if grep_value <> None && ran = [] then (
           (* a --grep that matched nothing in ANY suite — never a silent green *)
-          Printf.printf "\n\027[1;31m\u{2717} no tests matched --grep %s\027[0m\n%!" (Option.value grep_value ~default:"");
+          say "\n\027[1;31m\u{2717} no tests matched --grep %s\027[0m\n%!" (Option.value grep_value ~default:"");
           1)
         else begin
           let reports = List.map (fun (name, port, c) -> { Report.name; port; ok = c = 0 }) ran in
@@ -400,7 +411,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
             (if skipped > 0 then Printf.sprintf " \027[2m(%d skipped after fail-fast)\027[0m" skipped else "")
             ^ (if no_match_here > 0 then Printf.sprintf " \027[2m(%d file(s) with no --grep match)\027[0m" no_match_here else "")
           in
-          Printf.printf "\n\027[%sm%s %s\027[0m%s\n%!"
+          say "\n\027[%sm%s %s\027[0m%s\n%!"
             (if failed = 0 then "1;32" else "1;31")
             (if failed = 0 then "\u{2714}" else "\u{2717}")
             (Report.summary reports) tail;
@@ -476,10 +487,10 @@ let orchestrate_system ~(args : string list) : int =
              (D.env_test_root, d.Discover.root);
              (Instance.rerun_env, "fennec test system") ]
          in
-         Printf.printf "\n\027[1m\u{25b6} system\027[0m\n%!";
+         say "\n\027[1m\u{25b6} system\027[0m\n%!";
          let code = run_suite_exe ~exe:runner_exe ~args ~env ~out:None in
          if code = 124 then
-           Printf.printf "  \027[31m\u{2717} system suites timed out after %.0fs — killed.\027[0m\n%!" suite_timeout;
+           say "  \027[31m\u{2717} system suites timed out after %.0fs — killed.\027[0m\n%!" suite_timeout;
          code)
 
 let run_system (opts : options) : int = orchestrate_system ~args:(suite_args ~cut:System opts)
@@ -500,8 +511,8 @@ let scaffold (args : string list) : int =
   | cut :: name :: _ ->
     (match Scaffold.create ~cwd:(Sys.getcwd ()) ~cut ~name with
      | Ok created ->
-       List.iter (fun f -> Printf.printf "  \027[32m+\027[0m %s\n" f) created;
-       Printf.printf "\n\027[2mrun it:\027[0m fennec test %s\n%!" cut;
+       List.iter (fun f -> say "  \027[32m+\027[0m %s\n" f) created;
+       say "\n\027[2mrun it:\027[0m fennec test %s\n%!" cut;
        0
      | Error m -> Printf.eprintf "fennec test new: %s\n%!" m; 1)
   | _ ->
