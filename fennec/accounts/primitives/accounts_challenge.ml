@@ -218,6 +218,7 @@ let consume t ~purpose token =
       t.store.consume id purpose ~secret_hash ~now:(t.now ()))
 
 let find t id = t.store.find id
+let about t token = Option.join (Result.to_option (Result.bind (parse_token token) (fun (id, _) -> t.store.find id)))
 let revoke t id = t.store.revoke id ~now:(t.now ())
 let revoke_user t ?purpose user_id = t.store.revoke_user ?purpose user_id ~now:(t.now ())
 let revoke_email t ?purpose email = t.store.revoke_email ?purpose (normalize_email email) ~now:(t.now ())

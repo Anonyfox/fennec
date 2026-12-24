@@ -278,6 +278,22 @@ let%test "password policy applies to create change set and reset flows" =
     | Error _ | Ok None -> false
     | Ok (Some reset) -> Result.is_error (reset_password a reset.token ~password:"weak")
 
+let%test_unit "a password that the rules refuse does not use up the link" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let policy = Password.policy ~min_length:8 () in
+  let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher ~password_policy:policy () in
+  let try_twice what set token =
+    let refused = function Error (Login_rejected why) -> Hunt_unit.contains why "8" | _ -> false in
+    Hunt_unit.check (what ^ ": a short one is refused, and why") (refused (set a token ~password:"short"));
+    Hunt_unit.check (what ^ ": and the next one is taken") (Result.is_ok (set a token ~password:"a longer one"));
+    Hunt_unit.check (what ^ ": once") (Result.is_error (set a token ~password:"another long one"))
+  in
+  let ada = ok "create" (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"at the start" ()) in
+  try_twice "a new password" reset_password (Option.get (ok "issue" (issue_password_reset a "ada@example.com"))).token;
+  ignore ada;
+  let bob = ok "create" (create_user a ~username:"bob" ~email:"bob@example.com" ()) in
+  try_twice "the first password" enroll_account (ok "issue" (issue_enrollment a bob.id)).token
+
 let%test "reset_password consumes a single-use token and returns a fresh session" =
   let store = memory_store () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request:true () in

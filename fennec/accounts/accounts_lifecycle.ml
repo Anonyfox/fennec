@@ -839,33 +839,36 @@ let issue_password_reset t ?ttl raw_email =
       |> Result.map (fun issued ->
              Some ({ token = issued.Challenge.token; record = issued.record; user } : password_reset)))
 
+(* Whether a password may be the one that a link is for. This comes before the link is used up: whoever hears that it is too short has to
+   be able to try again. What is wrong with a link that is none, [consume] says. *)
+let validate_password_for t challenges token password =
+  let uid = Option.bind (Challenge.about challenges token) (fun (r : Challenge.record) -> r.metadata.user_id) in
+  match Option.map (find_required_user t) uid with
+  | Some (Ok user) -> validate_password_policy t ?email:(primary_email user) ?username:user.username password
+  | Some (Error _) | None -> Ok ()
+
 let reset_password_user t token ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
   | Some hasher ->
+    let ( let* ) = Result.bind in
     let challenges = challenge_service t () in
-    match Challenge.consume challenges ~purpose:Challenge.Password_reset token with
-    | Error e -> Error (Login_rejected (Challenge.string_of_error e))
-    | Ok record -> (
-      match record.Challenge.metadata.user_id with
-      | None -> Error (Login_rejected "Password reset did not bind a user")
-      | Some uid ->
-        Result.bind (find_required_user t uid) (fun reset_user ->
-            match
-              validate_password_policy t ?email:(primary_email reset_user) ?username:reset_user.username
-                password
-            with
-            | Error _ as e -> e
-            | Ok () ->
-              Result.bind (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password)) (fun _ ->
-                Result.bind (find_required_user t uid) (fun user ->
-                    ensure_password_identity t user;
-                    (* a reset is a security action: terminate every pre-existing session *)
-                    revoke_all_sessions t uid;
-                    record_audit ~target_user_id:uid ~mechanism:Audit.Password t Audit.Password_reset
-                      (Audit.User uid) Audit.Success;
-                    Ok user)))
-      )
+    let* () = validate_password_for t challenges token password in
+    let* record =
+      Result.map_error
+        (fun e -> Login_rejected (Challenge.string_of_error e))
+        (Challenge.consume challenges ~purpose:Challenge.Password_reset token)
+    in
+    let* uid = Option.to_result ~none:(Login_rejected "Password reset did not bind a user") record.metadata.user_id in
+    let* _ = find_required_user t uid in
+    let* _ = t.store.users.set_password_hash_and_bump uid (hasher.hash ~password) in
+    let* user = find_required_user t uid in
+    ensure_password_identity t user;
+    (* a reset is a security action: terminate every pre-existing session *)
+    revoke_all_sessions t uid;
+    record_audit ~target_user_id:uid ~mechanism:Audit.Password t Audit.Password_reset (Audit.User uid) Audit.Success;
+    Ok user
+
 let issue_enrollment t ?ttl uid =
   Result.bind (find_required_user t uid) (fun user ->
       match t.store.users.password_hash uid with
@@ -887,8 +890,7 @@ let issue_enrollment t ?ttl uid =
         |> Result.map (fun issued ->
                ({ token = issued.Challenge.token; record = issued.record; user } : enrollment)))
 
-let consume_enrollment t token =
-  let challenges = challenge_service t () in
+let consume_enrollment challenges token =
   match Challenge.consume challenges ~purpose:Challenge.Recovery token with
   | Error e -> Error (Login_rejected (Challenge.string_of_error e))
   | Ok record -> (
@@ -997,16 +999,15 @@ let enroll_account_user t token ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
   | Some hasher ->
-    Result.bind (consume_enrollment t token) (fun uid ->
-        Result.bind (find_required_user t uid) (fun user ->
-            Result.bind
-              (validate_password_policy t ?email:(primary_email user) ?username:user.username password)
-              (fun () ->
-                Result.bind (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password)) (fun _ ->
-                    Result.bind (find_required_user t uid) (fun user ->
-                        ensure_password_identity t user;
-                        (* enrollment sets the first password: terminate any pre-existing session *)
-                        revoke_all_sessions t uid;
-                        record_audit ~target_user_id:uid ~mechanism:Audit.Password t
-                          (Audit.Custom "enrollment") (Audit.User uid) Audit.Success;
-                        Ok user)))))
+    let ( let* ) = Result.bind in
+    let challenges = challenge_service t () in
+    let* () = validate_password_for t challenges token password in
+    let* uid = consume_enrollment challenges token in
+    let* _ = find_required_user t uid in
+    let* _ = t.store.users.set_password_hash_and_bump uid (hasher.hash ~password) in
+    let* user = find_required_user t uid in
+    ensure_password_identity t user;
+    (* enrollment sets the first password: terminate any pre-existing session *)
+    revoke_all_sessions t uid;
+    record_audit ~target_user_id:uid ~mechanism:Audit.Password t (Audit.Custom "enrollment") (Audit.User uid) Audit.Success;
+    Ok user

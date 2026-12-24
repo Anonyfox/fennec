@@ -281,10 +281,10 @@ that tradeoff explicit instead of hiding it.
 
 ### Login-token store (active sessions)
 
-Every issued session is also recorded server-side in the `accounts_tokens` collection — keyed by the
-`sid` already carried in the signed cookie, storing only the **SHA-256 of the token** (never the raw
-token) plus `userId`, `createdAt`, `expiresAt`, `lastActiveAt`, and `strategy`. It is indexed on
-`userId` and `hashedToken` and works identically on minimongo, Burrow, and mongod.
+Every issued session is also recorded server-side in the `accounts_tokens` collection — one row for
+each token, keyed by the **SHA-256 of the token** (never the raw token), with the `sid` already carried
+in the signed cookie, which stays the same when a session is renewed, plus `userId`, `createdAt`, `expiresAt`, `lastActiveAt`, and `strategy`. It is indexed on
+`userId`, `sid` and `expiresAt` and works identically on minimongo, Burrow, and mongod.
 
 The signed cookie stays the zero-read fast-path integrity proof. The token store is an *additional*
 gate, and the decision on where to consult it is deliberate:
@@ -830,7 +830,7 @@ Accounts persistence is deliberately Mongo-shaped:
   `accounts_mfa_enrollments`, `accounts_scim_connections`, `accounts_scim_users`,
   `accounts_scim_groups`, and `accounts_audit`.
 - `Store.ensure_indexes store`: idempotently creates unique/sparse user indexes, login-token
-  `userId`/`hashedToken` indexes, identity lookup indexes, challenge expiry/user/email indexes,
+  `userId`/`sid`/`expiresAt` indexes, identity lookup indexes, challenge expiry/user/email indexes,
   passkey credential indexes, org/domain indexes, MFA user indexes, SCIM tenant indexes, and audit
   query indexes for Mongo. It is a no-op for Minimongo.
 - Invariants stay in store operations: create user with initial password hash, password hash plus

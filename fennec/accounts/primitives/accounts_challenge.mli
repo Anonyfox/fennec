@@ -149,6 +149,9 @@ val consume : t -> purpose:purpose -> token -> (record, error) result
 (** Read a record by public id. This never exposes token material. *)
 val find : t -> string -> (record option, error) result
 
+(** What a token is for, without using it up. It does not say whether the token is genuine: only {!consume} does. *)
+val about : t -> token -> record option
+
 (** Revoke one challenge by id. Returns [true] when an active record was changed. *)
 val revoke : t -> string -> (bool, error) result
 
