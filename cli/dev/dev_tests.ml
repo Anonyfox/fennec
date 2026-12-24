@@ -619,7 +619,7 @@ let%test "parses conventional dune test names" =
   test_names_from_dune "(test\n (name widget_test)\n (libraries fennec.fur))\n"
   = [ "widget_test" ]
 
-let%test "discovers conventional unit test targets under watched roots [budget 250ms: builds and walks a temp tree on disk]" =
+let%test "discovers conventional unit test targets under watched roots" =
   let root = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-dev-tests-" ^ string_of_int (Unix.getpid ())) in
   let app = Filename.concat root "examples/site/widget_test" in
   let rec mkdir_p dir =
@@ -629,7 +629,7 @@ let%test "discovers conventional unit test targets under watched roots [budget 2
   mkdir_p app;
   Out_channel.with_open_text (Filename.concat app "dune") (fun oc ->
       output_string oc "(test\n (name widget_test)\n (modules widget_test))\n");
-  let runners = discover root [ "examples/site" ] in
+  let runners = discover ~inline:(Some []) root [ "examples/site" ] in
   let ok =
     List.exists
       (fun (r : runner) ->

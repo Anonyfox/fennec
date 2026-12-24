@@ -193,7 +193,7 @@ let run ~ui ?port ?agent_dir ?console_bc ~targets ~exe ~assets () =
   Ending.add (fun () -> Option.iter Mongo_rs.stop mongo);
   mark "mongo-backend";
   Dev_secret.ensure ~root:(Sys.getcwd ()) ();
-  if Version_skew.concerns ~root ~dirs:watch_roots then Option.iter (Ui.notice ui Ui.Warn) (Version_skew.check ~root ());
+  if Version_skew.concerns ~root ~dirs:watch_roots () then Option.iter (Ui.notice ui Ui.Warn) (Version_skew.check ~root ());
   (* the supervisor owns [Verdict] (shared with the human UI); encode it into the fastlane's generic
      scalar event so the fastlane lib stays free of the verdict type. *)
   (* who broke what: attributed here, in the journal's one writer, from the sessions' pre-edit marks *)
