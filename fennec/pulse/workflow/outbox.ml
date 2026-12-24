@@ -90,8 +90,7 @@ let deliver ~clock coll ~kind (one : deliverer) intent =
       else begin
         ignore (change ~due:now [ ("status", B.str "failed"); ("attempts", B.int 0); ("why", B.str why) ]);
         tell "%s %s could not be delivered for three days, and is not tried any more: %s. It stays in %s for %d days: with the status \"pending\" it is sent after all."
-          kind id why coll_name (kept / 86_400);
-        ignore (D.remove coll (B.doc [ ("status", B.str "failed"); ("due", B.doc [ ("$lt", B.int (now - kept)) ]) ]))
+          kind id why coll_name (kept / 86_400)
       end
 
 (* All that is due of a kind, as many at once as it allows; [fork] runs what delivers one. The number of them. *)
@@ -137,4 +136,11 @@ let start ~sw ~clock =
     in
     go_on ()
   in
-  Hashtbl.iter (fun kind one -> daemon (work kind one)) deliverers
+  let rec forget () =
+    let known = B.doc [ ("$lt", B.int (seconds clock - kept)) ] in
+    (try ignore (D.remove (outbox_coll ()) (B.doc [ ("status", B.str "failed"); ("due", known) ])) with Eio.Cancel.Cancelled _ as e -> raise e | _ -> ());
+    Eio.Time.sleep clock 86_400.;
+    forget ()
+  in
+  Hashtbl.iter (fun kind one -> daemon (work kind one)) deliverers;
+  daemon forget

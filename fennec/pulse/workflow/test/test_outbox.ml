@@ -90,10 +90,21 @@ let () =
   done;
   check (Printf.sprintf "it was tried for three days (%.1f)" (!ended /. (24. *. hour))) (!ended > 71. *. hour && !ended < 74. *. hour);
   check "and is still there" (owed () = [ "failed" ]);
+  let for_days days =
+    Eio.Switch.run (fun sw ->
+        Outbox.start ~sw ~clock;
+        settle ();
+        for _ = 1 to days do after 86_400. done)
+  in
+  for_days 28;
+  check "for four weeks" (owed () = [ "failed" ]);
   away := false;
   ignore (D.update coll ~multi:true ~upsert:false (B.doc []) (B.doc [ ("$set", B.doc [ ("status", B.str "pending") ]) ]));
   tick ();
   check "who wants it to be sent after all can have that" (!delivered = [ "late" ] && owed () = []);
+  ignore (D.insert coll (B.doc [ ("kind", B.str "away"); ("status", B.str "failed"); ("due", B.int (int_of_float hand.now)) ]));
+  for_days 33;
+  check "after thirty days it is gone" (owed () = []);
 
   (* 5. what is slow holds up no other kind; and of its own only as many as it does not allow at once *)
   Outbox.reset ();
