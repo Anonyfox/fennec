@@ -286,18 +286,6 @@ let%test "Collection.forget removes a collection from the $lookup registry" =
   let empty_after = match lk () with [ row ] -> B.get row "c" = Some (B.Array []) | _ -> false in
   joined_before && empty_after
 
-(* ── RX9: the observe-multiplexer query key — same (collection, query) ⇒ same key ⇒ one shared
-   observe; key order widens sharing, distinct queries stay distinct ── *)
-let%test "query_key: a selector's key ORDER doesn't change the key (wider observe sharing)" =
-  let q sel = Query_key.of_query ~collection:"t" (Backend.query ~selector:sel ()) in
-  q (doc [ ("a", i 1); ("b", i 2) ]) = q (doc [ ("b", i 2); ("a", i 1) ])
-
-let%test "query_key: a different selector / collection / limit yields a different key" =
-  let q ?(coll = "t") ?(limit = 0) sel = Query_key.of_query ~collection:coll (Backend.query ~selector:sel ~limit ()) in
-  q (doc [ ("a", i 1) ]) <> q (doc [ ("a", i 2) ])
-  && q (doc []) <> q ~coll:"u" (doc [])
-  && q (doc []) <> q ~limit:5 (doc [])
-
 (* ── RX9: the observe multiplexer — one shared backend observe per (collection, query) ── *)
 let%test "mux: same-query subscriptions share ONE observe; a distinct query gets its own; teardown frees" =
   let c = coll "mux_share" in
@@ -315,6 +303,29 @@ let%test "mux: same-query subscriptions share ONE observe; a distinct query gets
   s2.stop ();
   s3.stop ();
   shared && R.live_query_count () = before
+
+let%test "mux: of queries that are nearly the same each shows what it asks for" =
+  let c = coll "mux_near" in
+  let quoted = {|b",r:"c|} in
+  List.iter
+    (fun (id, at, rank, name) -> ignore (C.insert c (doc [ ("_id", B.str id); ("at", B.float at); ("rank", i rank); ("name", B.str name) ])))
+    [ ("early", 1766563300.25, 2, "a"); ("late", 1766563300.75, 1, quoted) ];
+  let show query =
+    let seen = ref [] in
+    R.publish "mux_near_p" (fun _ -> R.Cursor query);
+    let on = function Reactive.Added { id; _ } -> seen := id :: !seen | _ -> () in
+    let h = R.run_publication "mux_near_p" ~user_id:None ~params:[] ~on in
+    (h, List.sort compare !seen)
+  in
+  let since at = C.find c ~selector:(doc [ ("at", doc [ ("$gte", B.float at) ]) ]) () in
+  let first_by fields = C.find c ~sort:(doc (List.map (fun f -> (f, i 1)) fields)) ~limit:1 () in
+  let named fields = C.find c ~selector:(doc (List.map (fun (f, v) -> (f, B.str v)) fields)) () in
+  let shown =
+    List.map show
+      [ since 1766563300.; since 1766563300.5; first_by [ "at"; "rank" ]; first_by [ "rank"; "at" ]; named [ ("name", "b"); ("r", "c") ]; named [ ("name", quoted) ] ]
+  in
+  List.iter (fun ((h : Reactive.live_handle), _) -> h.stop ()) shown;
+  List.map snd shown = [ [ "early"; "late" ]; [ "late" ]; [ "early" ]; [ "late" ]; []; [ "late" ] ]
 
 let%test "mux: a single mutation fans to ALL sharers, and a late joiner gets the current state" =
   let c = coll "mux_fan" in

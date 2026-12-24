@@ -66,15 +66,8 @@ let coll_key q = q.coll.Collection.db ^ "." ^ q.coll.Collection.name
 let ev_id (ev : Change_stream.event) =
   Q.Diff.id_to_string (Option.value ~default:Bson.Null (Bson.get ev.Change_stream.document_key "_id"))
 
-(* canonical query key so identical (selector,opts) dedup to one view *)
-let rec canon (d : Bson.t) : Bson.t =
-  match d with
-  | Bson.Document kvs ->
-      Bson.Document (List.sort (fun (a, _) (b, _) -> String.compare a b) (List.map (fun (k, v) -> (k, canon v)) kvs))
-  | Bson.Array xs -> Bson.Array (List.map canon xs)
-  | x -> x
-
-let query_key q = Bson_json.to_string (canon (Bson.Document [ ("s", q.selector); ("o", build_opts q) ]))
+(* one view for all who ask exactly the same: what a query sorts by has an order *)
+let query_key q = Bson_json.to_string (Bson.Document [ ("s", q.selector); ("o", build_opts q) ])
 
 (* drive a change stream on a daemon fiber; close performed by the daemon itself after a poll cycle
    (libmongoc is not safe for concurrent close vs watch_next) *)

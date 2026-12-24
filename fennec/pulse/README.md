@@ -29,7 +29,7 @@ rollback on raise, read-your-writes, on every backend natively — and its **rea
 ## How the live pipeline works
 
 ```
-write → Backend.observe_changes → Reactive (per-query live sets, keyed by Query_key)
+write → Backend.observe_changes → Reactive (one live set for all who ask the same query)
       → Merge_store (per-session union of subscriptions, minimal added/changed/removed)
       → DDP over the websocket → the client's minimongo cache → Fur signals re-render
 ```
@@ -47,7 +47,7 @@ write → Backend.observe_changes → Reactive (per-query live sets, keyed by Qu
 
 | Lib | Role |
 |---|---|
-| `fennec.pulse` | the engine: `Reactive` (live queries, pubs, methods) · `Typed` (codec-bound collections) · `Query_key` |
+| `fennec.pulse` | the engine: `Reactive` (live queries, pubs, methods) · `Typed` (codec-bound collections) |
 | `fennec.pulse.app` | the facade userland opens: `collection` / `publish` / `method_` / `insert` / `update` / `where` / `transaction` / `serve_ddp` |
 | `fennec.pulse.live` (+ `.live.client`) | the merge box + DDP server glue; the browser/native DDP clients |
 | `fennec.pulse.method` | typed method definitions (shared by server dispatch + client stubs) |
