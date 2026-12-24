@@ -12,10 +12,23 @@ type t = { id : string; name : string; status : string } [@@deriving model]
 let collection = Def.v "widgets" codec
 
 module Card = struct
-  type t = { id : string; title : string; due : string option; tags : string list } [@@deriving model]
+  type t = { id : string; title : string; [@trim] due : string option; tags : string list } [@@deriving model]
 end
 
 let cards = Def.v "cards" Card.codec
+
+module Den = struct
+  type t = { id : string; name : string; score : float; secret : string; visits : string list } [@@deriving model]
+
+  let card = [%fields name; score]
+end
+
+let dens = Def.v "dens" Den.codec
+
+module Sum = struct
+  type t = { good : bool; [@key "_id"] dens : int; score : float } [@@deriving model]
+end
+
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 
 let () =
@@ -39,7 +52,8 @@ let () =
   ignore (Pulse.delete collection keyed);
 
   (* what the value has no more, the stored document loses; what the model does not know of, it keeps *)
-  let card = Pulse.create cards { id = ""; title = "Dig"; due = Some "Monday"; tags = [ "sand"; "night" ] } in
+  let card = Pulse.create cards { id = ""; title = " Dig "; due = Some "Monday"; tags = [ "sand"; "night" ] } in
+  check "create gives back what is stored" (card.title = "Dig" && Pulse.get cards card.id = Some card);
   let raw = Pulse.T.collection (Pulse.collection cards) in
   ignore (Pulse.R.Collection.update raw (Bson.doc []) (Bson.doc [ ("$set", Bson.doc [ ("legacy", Bson.int 7) ]) ]));
   ignore (Pulse.save cards { card with due = None; tags = [] });
@@ -101,5 +115,46 @@ let () =
       | Fennec_pulse.Reactive.Added _ -> incr stray | _ -> ())
   in
   check "a subscription whose params don't fit the codec gets an empty window" (!stray = 0);
+
+  (* a part of each document *)
+  let den name score = Pulse.create dens { id = ""; name; score; secret = "a key"; visits = [ "ada"; "bob" ] } in
+  let _low = den "low" 1. and _middle = den "middle" 5. and high = den "high" 9. in
+  let best = Den.([%sort score desc]) in
+  check "project reads only the fields that are asked for, in the order and the window of a find"
+    (List.map (fun d -> (d#name, d#score)) (Pulse.project dens Den.card ~sort:best ~limit:2 ()) = [ ("high", 9.); ("middle", 5.) ]);
+
+  (* a publication of some fields: nothing else goes over the socket or into the page *)
+  let sent name =
+    let live = ref [] in
+    let on = function Fennec_pulse.Reactive.Added { id; fields; _ } -> live := (id, List.map fst fields) :: !live | _ -> () in
+    (Pulse.R.run_publication name ~user_id:None ~params:[] ~on).stop ();
+    let page =
+      Fur.Data.with_context (fun () ->
+          let client = Ddp_client.default () in
+          ignore (Ddp_client.subscribe client ~name ());
+          (Fur.peek ((Ddp_client.find [@alert "-deprecated"]) client "dens" ()), Fur.Data.to_script ()))
+    in
+    (List.sort compare !live, page)
+  in
+  let names_in document = List.sort compare (List.map fst (Bson.fields document)) in
+  Pulse.publish dens ~name:"dens.best" ~sort:best ~limit:2 ~fields:Den.card;
+  let live, (page, script) = sent "dens.best" in
+  check "live, a publication with fields sends these" (List.map snd live = [ [ "name"; "score" ]; [ "name"; "score" ] ] && List.mem_assoc high.id live);
+  check "so does the first page, with the ids" (List.map names_in page = [ [ "_id"; "name"; "score" ]; [ "_id"; "name"; "score" ] ]);
+  check "and what is not sent is nowhere in it" (Hunt_unit.contains script "high" && not (Hunt_unit.contains script "a key"));
+  Pulse.publish dens ~name:"dens.visits" ~fields:Den.([%fields slice visits 1]);
+  let live, (page, _) = sent "dens.visits" in
+  check "a part of a list alone does not bring the other fields along"
+    (List.for_all (fun (_, fields) -> fields = [ "visits" ]) live && List.for_all (fun d -> names_in d = [ "_id"; "visits" ]) page
+     && List.length live = 3 && List.length page = 3);
+
+  (* the database adds up, the rows have a type *)
+  let sums stages = Pulse.aggregate dens Sum.codec ~where:Den.([%q score < 9.]) stages in
+  let by_goodness n = Bson.(doc [ ("$group", doc [ ("_id", doc [ ("$gte", array [ str "$score"; int 5 ]) ]); ("dens", n); ("score", doc [ ("$sum", str "$score") ]) ]) ]) in
+  let in_order = Bson.(doc [ ("$sort", doc [ ("_id", int 1) ]) ]) in
+  check "aggregate reads the rows of a pipeline over what matches"
+    (sums [ by_goodness Bson.(doc [ ("$sum", int 1) ]); in_order ] = [ { Sum.good = false; dens = 1; score = 1. }; { good = true; dens = 1; score = 5. } ]);
+  check "a row that is not as the codec says is a mistake that is told"
+    (match sums [ by_goodness Bson.(doc [ ("$push", str "$name") ]) ] with exception Failure why -> Hunt_unit.contains why "dens" | _ -> false);
 
   Printf.printf "all facade data-verb tests passed\n%!"

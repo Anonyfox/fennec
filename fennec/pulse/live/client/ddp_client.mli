@@ -104,7 +104,7 @@ val find_c :
 (** The PROJECTED typed live query: [find_p client Task.collection [%fields title; body] ()] yields
     [< title : string; body : string > array] — Meteor's [{ fields: {…} }], type-checked. The
     projected object exposes ONLY the chosen fields (a projected-away field is a compile error, not
-    [undefined]); the server ships only those fields too. *)
+    [undefined]). What the server sends is said by the publication ([Pulse.publish ~fields]). *)
 val find_p :
   t -> 'a Def.t -> 'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 

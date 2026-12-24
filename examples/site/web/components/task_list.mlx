@@ -28,9 +28,9 @@ let added = ref 0
 let make () =
   (* subscribe for this component's lifetime (auto-stops on cleanup) — Meteor's Meteor.subscribe *)
   let ready = Pulse.subscribe ~name:"tasks" () in
-  (* the collection IS the object — no client, no handle. PROJECTED live read ships/types ONLY title
-     (Meteor's { fields: { title: 1 } }); [t#title] works, [t#body] is a compile error. *)
-  let tasks = project [%fields title] ~where:[%q title <> ""] ~sort:[%sort title asc] () in
+  (* the collection IS the object — no client, no handle. [line] is a part of a task (Meteor's
+     { fields: { title: 1 } }), and the only one that is sent: [t#title] works, [t#body] is a compile error. *)
+  let tasks = project line ~where:[%q title <> ""] ~sort:[%sort title asc] () in
   let add_task () =
     incr added;
     (* the TYPED method call — a wrong argument type is a compile error (Meteor's Meteor.call) *)

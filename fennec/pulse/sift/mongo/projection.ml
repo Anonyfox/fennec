@@ -12,4 +12,7 @@ let v ~(fields : (string * Bson.t) list) ~(decode : Bson.t -> ('o, Sift.error li
   { project_doc = Bson.Document fields; decode }
 
 let project_doc t = t.project_doc
+
+(* the [_id] is named, and not only no longer left out: alone, a [$slice] cuts its list and leaves all other fields in *)
+let with_id t = Bson.Document (("_id", Bson.Int 1) :: List.filter (fun (name, _) -> name <> "_id") (Bson.fields t.project_doc))
 let decode t b = t.decode b

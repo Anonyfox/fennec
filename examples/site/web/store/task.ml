@@ -10,8 +10,8 @@ type t = {
 }
 [@@deriving collection ~name:"tasks"]
 
-(* the client view of the collection — bind once here, then `open Task` and use `Tasks.find …`
-   anywhere with no client/handle threading (Meteor's `Tasks`). Reads only; writes are methods. *)
+(* what the list shows of a task: its publication sends no more (server.ml), and the list reads no more *)
+let line = [%fields title]
+
 (* declared indexes — co-located, reconciled at boot (Meteor's Tasks.createIndex, typed) *)
 let () = [%index title]
-

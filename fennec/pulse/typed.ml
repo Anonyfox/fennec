@@ -64,19 +64,22 @@ module Make (R : Reactive.REACTIVE) = struct
   let def t = t.def
   let validate t v = Sift.validate (Def.codec t.def) v
 
-  let insert t v =
+  (* the document of a new value. An EMPTY [_id] means "mint one for me" (the [{ id = ""; … }] convention) — it is
+     left out so the substrate's id_generation does its job; a non-empty id passes through *)
+  let fresh t v =
     match Sift.encode_checked (Def.codec t.def) v with
-    | Ok b ->
-        (* an EMPTY [_id] means "mint one for me" (the [{ id = ""; … }] convention) — strip it so
-           the substrate's id_generation does its job; a non-empty id passes through *)
-        let b =
-          match b with
-          | Bson.Document kvs ->
-              Bson.Document (List.filter (function "_id", Bson.String "" -> false | _ -> true) kvs)
-          | x -> x
-        in
-        R.Collection.insert t.coll b
+    | Ok (Bson.Document kvs) -> Bson.Document (List.filter (function "_id", Bson.String "" -> false | _ -> true) kvs)
+    | Ok other -> other
     | Error es -> raise (Invalid es)
+
+  let insert t v = R.Collection.insert t.coll (fresh t v)
+
+  (* the value as it is stored is the document that was sent, read as any other: nobody has to be asked for it *)
+  let create t v =
+    let sent = fresh t v in
+    let id = R.Collection.insert t.coll sent in
+    let stored = if Bson.get sent "_id" = None then Bson.Document (("_id", Bson.str id) :: Bson.fields sent) else sent in
+    Result.value (Sift.decode (Def.codec t.def) stored) ~default:v
 
   (* [~where] is a LIST of clauses — Filter.[ eq a 1; gt b 2 ] reads as AND (Filter.all) *)
   let sel where = match Filter.all where with [] -> None | q -> Some (Filter.to_bson q)
@@ -116,6 +119,16 @@ module Make (R : Reactive.REACTIVE) = struct
     (r.R.Collection.number_affected, r.R.Collection.inserted_id)
 
   let remove t ~where = R.Collection.remove t.coll (Filter.to_bson (Filter.all where))
+
+  (* rows are what the pipeline makes of the documents, so one that its codec does not take is a mistake in one of the
+     two, and not a stray document to be skipped *)
+  let aggregate t row ?(where = []) stages : 'row list =
+    let matching = match sel where with None -> [] | Some selector -> [ Bson.doc [ ("$match", selector) ] ] in
+    R.Collection.aggregate t.coll (matching @ stages)
+    |> List.map (fun found ->
+           match Sift.decode row found with
+           | Ok v -> v
+           | Error es -> failwith (Printf.sprintf "aggregate %s: a row is not as its codec says — %s" (Def.name t.def) (Sift.errors_to_string es)))
 
   (* distinct values of one field across the matching docs, decoded to the field's type (values
      that don't decode are skipped — the read policy) *)

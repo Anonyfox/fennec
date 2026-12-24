@@ -407,8 +407,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
         ?(moved_to = fun _ _ _ _ -> ()) () : live_handle =
       let tf d = apply_tf cur d in
       let snap () = List.map (fun d -> (Query.Diff.doc_id d, d)) (raw_fetch cur) in
-      let order = ref (List.map fst (snap ())) in
-      let prev = ref (snap ()) in
+      let order = ref [] and prev = ref [] in
       let index_in lst id =
         let rec go i = function
           | [] -> -1
@@ -418,17 +417,20 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
         go 0 lst
       in
       let index_of id = index_in !order id in
-      List.iteri (fun i (_, d) -> added (tf d); added_at (tf d) i None) !prev;
-      let recompute () =
-        let nw = snap () in
+      let begin_with nw =
+        order := List.map fst nw;
+        prev := nw;
+        List.iteri (fun i (_, d) -> added (tf d); added_at (tf d) i None) nw
+      in
+      let tell nw =
         let nw_order = List.map fst nw in
         Ordered.diff ~old_list:!prev ~new_list:nw
           ~added_before:(fun id _ before ->
             (match List.assoc_opt id nw with
              | Some d ->
                  order := nw_order;
-                 added d;
-                 added_at d (index_of id) before
+                 added (tf d);
+                 added_at (tf d) (index_of id) before
              | None -> ()))
           ~changed:(fun id _ _ ->
             match (List.assoc_opt id nw, List.assoc_opt id !prev) with
@@ -456,12 +458,22 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
             | None -> ());
         prev := nw
       in
+      (* The window is read anew for what happens, and by one at a time: whoever comes meanwhile leaves word that it has to be read
+         once more. That is also all that comes of the documents which the backend tells of at first. *)
+      let asked = Atomic.make 1 in
+      let rec read tell_them =
+        let seen = Atomic.get asked in
+        (try tell_them (snap ()) with e -> Atomic.set asked 0; raise e);
+        if Atomic.fetch_and_add asked (-seen) > seen then read tell
+      in
+      let happened () = if Atomic.fetch_and_add asked 1 = 0 then read tell in
       let h =
         B.observe_changes cur.coll.backend cur.q
-          ~added:(fun _ _ -> recompute ())
-          ~changed:(fun _ _ _ -> recompute ())
-          ~removed:(fun _ -> recompute ())
+          ~added:(fun _ _ -> happened ())
+          ~changed:(fun _ _ _ -> happened ())
+          ~removed:(fun _ -> happened ())
       in
+      (try read begin_with with e -> h.Burrow_core.Backend.stop (); raise e);
       { stop = h.Burrow_core.Backend.stop }
 
     (* NO allow/deny, deliberately: client writes go through METHODS, full stop — the one blessed

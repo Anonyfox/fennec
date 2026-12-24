@@ -17,4 +17,7 @@ val v : fields:(string * Bson.t) list -> decode:(Bson.t -> ('o, Sift.error list)
 (** The Mongo projection document ([{a:1, b:1}]) — what the cursor/wire trims by. *)
 val project_doc : 'o t -> Bson.t
 
+(** The same with the [_id] in any case: what a publication sends, whose documents are told apart by it. *)
+val with_id : 'o t -> Bson.t
+
 val decode : 'o t -> Bson.t -> ('o, Sift.error list) result

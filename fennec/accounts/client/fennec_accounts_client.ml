@@ -407,10 +407,10 @@ let%test "live __currentUser sub derives user/user_id and tracks a server-side d
     | Some { id = "live-u"; username = Some "ada"; profile = Some p; _ } -> B.get_string p "displayName" = Some "Ada"
     | _ -> false
   in
-  (* a SERVER-SIDE change to the user document: a new profile, re-seeded over the same sub (params vary
-     so the native stub re-runs the fetcher and re-merges the changed doc into accounts_users) *)
+  (* a SERVER-SIDE change to the user document: a new profile, re-seeded over the same sub in another render
+     (within one, the fetcher runs once) and merged into accounts_users *)
   current := user_doc (B.doc [ ("displayName", B.str "Ada Lovelace"); ("theme", B.str "dark") ]);
-  ignore (Ddp_client.subscribe t.ddp ~name:"__currentUser" ());
+  Fur.Data.with_context (fun () -> ignore (Ddp_client.subscribe t.ddp ~name:"__currentUser" ()));
   let changed_profile_ok =
     match Fur.peek t.user_sig with
     | Some { id = "live-u"; profile = Some p; _ } ->

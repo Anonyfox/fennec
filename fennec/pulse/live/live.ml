@@ -71,74 +71,69 @@ let find t name ?selector ?sort ?skip ?limit ?fields () : Bson.t list Fur.signal
   Fur.on_cleanup stop;
   result
 
-(* the TYPED reactive read over a collection declaration: the same live signal as [find], decoded
-   at the boundary with the skip policy — documents that no longer match the declared shape are
-   skipped (foreign garbage, legacy docs), warned ONCE per doc id so dev sees it without the UI
-   ever crashing on it. *)
-let find_c t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a list Fur.signal =
+(* ---- the typed reads ---- *)
+
+(* the fields of a document that a selector or an order names *)
+let rec named = function
+  | Bson.Document clauses ->
+      List.concat_map
+        (fun (name, value) -> if String.starts_with ~prefix:"$" name then named value else [ List.hd (String.split_on_char '.' name) ])
+        clauses
+  | Bson.Array parts -> List.concat_map named parts
+  | _ -> []
+
+(* a publication with [~fields] sends a part of each document. Whoever sorts or filters by something else gets no error, only
+   the wrong rows, so that is said: of a field that each document of the model has, and this one has not *)
+let tell_unsent t def ~asked document =
+  let is_required field =
+    match Sift.view (Def.codec def) with
+    | V_obj members -> List.exists (fun (name, required, _) -> name = field && required) members
+    | _ -> false
+  in
+  List.iter
+    (fun field ->
+      if Bson.get document field = None && is_required field then
+        warn_once t (Def.name def ^ " by " ^ field)
+          (Printf.sprintf "fennec: %s are sorted or filtered by %s, which their publication does not send. Add it to its ~fields" (Def.name def) field))
+    asked
+
+(* a read of the cache, to be done again and again. A document that [decode] does not take is skipped, so that a page never
+   crashes on foreign garbage or a legacy document, and said once *)
+let read t def ~decode ?(where = []) ?sort ?skip ?limit () =
   let name = Def.name def in
-  let codec = Def.codec def in
   let selector = match Filter.all where with [] -> None | q -> Some (Filter.to_bson q) in
   let sort = Option.map Sort.to_bson sort in
-  let v = version_signal t name in
-  (* single pass over the fetched array, straight into the list a component renders *)
-  let snap () =
+  let unsure = ref (List.filter_map Fun.id [ selector; sort ] |> List.concat_map named) in
+  let skip_malformed document errors =
+    let key = name ^ ":" ^ match Bson.get document "_id" with Some (Bson.String s) -> s | _ -> "?" in
+    let hint = if List.for_all (fun (e : Sift.error) -> e.code = "required") errors then ". Does its publication send only some ~fields?" else "" in
+    warn_once t key (Printf.sprintf "fennec: a document is skipped, %s: %s%s" key (Sift.errors_to_string errors) hint)
+  in
+  fun () ->
+    if !unsure <> [] then
+      Array.iter (fun first -> tell_unsent t def ~asked:!unsure first; unsure := []) (Merge_store.fetch t.store name ~limit:1 ());
     Merge_store.fetch t.store name ?selector ?sort ?skip ?limit ()
     |> Array.to_seq
-    |> Seq.filter_map (fun d ->
-           match Sift.decode codec d with
-           | Ok x -> Some x
-           | Error es ->
-               let key = name ^ ":" ^ (match Bson.get d "_id" with Some (Bson.String s) -> s | _ -> "?") in
-               warn_once t key ("fennec/typed: skipping malformed doc " ^ key ^ " — " ^ Sift.errors_to_string es);
-               None)
+    |> Seq.filter_map (fun document ->
+           match decode document with
+           | Ok v -> Some v
+           | Error errors -> skip_malformed document errors; None)
     |> List.of_seq
-  in
+
+(* the read as a signal, read anew when the collection changes *)
+let live t def read =
+  let v = version_signal t (Def.name def) in
   let result = Fur.signal [] in
-  let stop = Fur.watch (fun () -> ignore (Fur.get v); Fur.set result (snap ())) in
+  let stop = Fur.watch (fun () -> ignore (Fur.get v); Fur.set result (read ())) in
   Fur.on_cleanup stop;
   result
 
-(* the same typed read, ONCE and not reactive — what a method's optimistic slot (or a one-shot client
-   read) sees: the cache as it stands, the slot's own predicted writes included. Malformed rows are
-   skipped (warned once), like the live read. *)
-let read_now t (def : 'a Def.t) ?(where = []) ?sort ?skip ?limit () : 'a list =
-  let name = Def.name def and codec = Def.codec def in
-  let selector = match Filter.all where with [] -> None | q -> Some (Filter.to_bson q) in
-  let sort = Option.map Sort.to_bson sort in
-  Merge_store.fetch t.store name ?selector ?sort ?skip ?limit ()
-  |> Array.to_list
-  |> List.filter_map (fun d ->
-         match Sift.decode codec d with
-         | Ok x -> Some x
-         | Error es ->
-             let key = name ^ ":" ^ (match Bson.get d "_id" with Some (Bson.String s) -> s | _ -> "?") in
-             warn_once t key ("fennec/typed: skipping malformed doc " ^ key ^ " — " ^ Sift.errors_to_string es);
-             None)
+let find_c t def ?where ?sort ?skip ?limit () = live t def (read t def ~decode:(Sift.decode (Def.codec def)) ?where ?sort ?skip ?limit ())
+let find_p t def p ?where ?sort ?skip ?limit () = live t def (read t def ~decode:(Projection.decode p) ?where ?sort ?skip ?limit ())
 
-(* the PROJECTED typed live read: the projection's object type, decoded from the cache slice;
-   malformed rows skipped + warned once (same policy as find_c). [name] is the collection. *)
-let find_p t (name : string) (p : 'o Projection.t) ?(where = []) ?sort ?skip ?limit () : 'o list Fur.signal =
-  let selector = match Filter.all where with [] -> None | q -> Some (Filter.to_bson q) in
-  let sort = Option.map Sort.to_bson sort in
-  let v = version_signal t name in
-  let snap () =
-    Merge_store.fetch t.store name ?selector ?sort ?skip ?limit ()
-    |> Array.to_seq
-    |> Seq.filter_map (fun d ->
-           match Projection.decode p d with
-           | Ok x -> Some x
-           | Error es ->
-               let key = name ^ ":" ^ (match Bson.get d "_id" with Some (Bson.String s) -> s | _ -> "?") in
-               warn_once t key
-                 ("fennec/typed: skipping malformed projection " ^ key ^ " — " ^ Sift.errors_to_string es);
-               None)
-    |> List.of_seq
-  in
-  let result = Fur.signal [] in
-  let stop = Fur.watch (fun () -> ignore (Fur.get v); Fur.set result (snap ())) in
-  Fur.on_cleanup stop;
-  result
+(* ONCE and not reactive — what a method's optimistic slot (or a one-shot client read) sees: the cache as it stands, the
+   slot's own predicted writes included *)
+let read_now t def ?where ?sort ?skip ?limit () = read t def ~decode:(Sift.decode (Def.codec def)) ?where ?sort ?skip ?limit () ()
 
 (* the foreign collections a pipeline reads via $lookup.from / $unionWith — so [aggregate]'s signal
    recomputes when one of THEM changes too, not just the primary collection (else a join goes stale) *)

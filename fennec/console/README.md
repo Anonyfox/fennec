@@ -5,12 +5,12 @@ burrow in dev) — into an OCaml toplevel and drops you into a REPL, like `iex -
 You evaluate against the **live runtime**, with the app's own modules in scope:
 
 ```
-fennec» Pulse.find Task.collection (Sift.Filter.empty)
-fennec» Accounts.create_user (Accounts.current ()) ~username:"alice" ~email:"a@x.com" ()
-fennec» Web_app.Routes.mount
+fennec» Task.where Task.([%q title =~ "^Buy"])
+fennec» Accounts.create_user (Accounts.current ()) ~username:"ada" ~email:"ada@example.com" ()
+fennec» Main_app.Routes.mount
 ```
 
-Three ways in:
+Three ways in, from any folder of the app:
 
 - **`fennec console`** — a standalone REPL (no HTTP server), on the dev database of `fennec dev`'s
   default port (`--port N` for another; an explicit `MONGO_URL` wins).
@@ -77,8 +77,8 @@ same RBAC policy — a phrase is authorized exactly as a request is.
 - The console is a **sibling process** sharing the backend on disk (rails-console parity). It does not
   share the running server's *in-memory* state — that would need the dev server itself to embed the
   engine, which `Discover`'s "exactly one `Fennec.serve`" invariant currently precludes.
-- Under `dev --console`, the console is built and spawned once at startup; app-code edits do not hot-
-  reload into it (restart the console for fresh code).
+- Under `dev --console`, the console keeps the code that it began with. The feed says so at the first change
+  of it: Ctrl-D closes that console, and `fennec console` opens one with the new code.
 - **Custom printers are wired.** A few framework types (`Paw.Conn`, `Bson`) carry a `pp` annotated
   `[@@ocaml.toplevel_printer]` (so `dune utop` users get them too); the engine installs them at boot so
   a connection or a BSON document reads at a glance instead of as `<abstr>`. Add a type by adding its

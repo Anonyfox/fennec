@@ -46,6 +46,9 @@ module Make (R : Reactive.REACTIVE) : sig
   (** Validating insert: raises {!Invalid} rather than writing a bad document. Returns the [_id]. *)
   val insert : 'a t -> 'a -> string
 
+  (** {!insert}, and the value as it is stored: with its [_id], and what the shape makes of it (trimmed, …). *)
+  val create : 'a t -> 'a -> 'a
+
   (** The substrate's reactive cursor (sorted/windowed) — plugs into [publish] unchanged.
       [?project] trims to a {!Projection.t}'s fields on the wire (the publication ships only those). *)
   val cursor :
@@ -74,6 +77,10 @@ module Make (R : Reactive.REACTIVE) : sig
   (** Typed upsert: update if matched, insert otherwise ([$setOnInsert] covers insert-only fields).
       Returns (number affected, newly-minted id if it inserted). *)
   val upsert : 'a t -> ?multi:bool -> where:Filter.t list -> Update.t -> int * string option
+
+  (** The rows of a pipeline over the matching documents, each read by [row]. Raises [Failure] when one is not as
+      [row] says, with what is wrong. *)
+  val aggregate : 'a t -> 'row Sift.t -> ?where:Filter.t list -> Bson.t list -> 'row list
 
   (** Distinct values of one field across matching docs, decoded to the field's type (undecodable
       values skipped). *)
