@@ -130,7 +130,17 @@ let () =
   if guarded role_r (plain ()) <> Some 403 then failf "require_role ~redirect bounced a signed-in non-admin to the login page";
   if guarded perm_r (plain ()) <> Some 403 then failf "require_permission ~redirect bounced a signed-in user without the grant";
 
+  (* 8. those who come at the same moment: while one waits for the disk, the others are at the store of the accounts as well *)
+  let ten what f =
+    let refused i = match f (Printf.sprintf "guest%d" i) with Ok _ -> None | Error e -> Some (A.string_of_error e) | exception e -> Some (Printexc.to_string e) in
+    match List.filter_map Fun.id (Eio.Fiber.List.map refused (List.init 10 Fun.id)) with
+    | [] -> ()
+    | why :: _ as refused -> failf "ten %s at the same moment, and %d of them could not: %s" what (List.length refused) why
+  in
+  ten "signed up" (fun username -> A.create_user a ~username ~password:"pw" ());
+  ten "signed in" (fun username -> A.login_with_password a (A.By_username username) ~password:"pw");
+
   Unix.putenv "MONGO_URL" "";
   print_endline
     "accounts/burrow parity: OK (password login + token + username login + unique email + sparse usernames + \
-     per-session revocation + RBAC guard equivalence)"
+     per-session revocation + RBAC guard equivalence + ten at once)"
