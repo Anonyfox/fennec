@@ -123,10 +123,7 @@ let saml ~connection ~name_id ?external_id () =
           | None -> Ok (key ~kind:Saml ~scope:Global ~namespace:connection name_id)))
 
 let passkey ~credential_id ?user_handle () =
-  (* credential_id is RAW BINARY (a WebAuthn credential id), so it must NOT be whitespace-trimmed: a boundary
-     byte that happens to be an ASCII whitespace value (0x09/0a/0b/0c/0d/20) would be silently dropped,
-     corrupting the identity subject (and letting two distinct ids collide). Reject only a genuinely empty id;
-     keep every byte otherwise. *)
+  (* the id as the browser writes it: nothing in it is there by mistake, so nothing is trimmed *)
   if credential_id = "" then Error (Blank "credential_id")
   else
     match user_handle with

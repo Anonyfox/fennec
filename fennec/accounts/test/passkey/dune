@@ -1,0 +1,15 @@
+; Passkeys over their routes, with the device of a real browser. Skipped where there is no Chrome.
+
+(executable
+ (name server)
+ (modules server)
+ (libraries fennec.accounts fennec-paw mirage-crypto-rng.unix))
+
+(library
+ (name passkey_test)
+ (modules passkey_test)
+ (libraries hunt)
+ (inline_tests
+  (deps server.exe))
+ (preprocess
+  (pps hunt.ppx)))

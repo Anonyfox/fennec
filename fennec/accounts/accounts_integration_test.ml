@@ -570,14 +570,15 @@ let device_ ?id user_id =
   let key = X509.Private_key.generate `P256 and uses = ref 1 in
   let credential = { credential with public_key = X509.Private_key.public key } in
   let sha256 text = Digestif.SHA256.(to_raw_string (digest_string text)) and text s = Json.String s in
+  let bytes s = text (Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false s) in
   let answer (asked : passkey_assertion_options) =
     incr uses;
     let client = Json.Obj [ ("type", text "webauthn.get"); ("challenge", text asked.assertion.challenge); ("origin", text "https://app.test") ] in
     let client = Json.to_string client and authenticator = Printf.sprintf "%s\001\000\000\000%c" (sha256 "app.test") (Char.chr !uses) in
     let signature = Result.get_ok (X509.Private_key.sign `SHA256 ~scheme:`ECDSA key (`Message (authenticator ^ sha256 client))) in
     Json.Obj
-      [ ("id", text (Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false credential.id)); ("rawId", text credential.id);
-        ("response", Json.Obj [ ("clientDataJSON", text client); ("authenticatorData", text authenticator); ("signature", text signature) ]) ]
+      [ ("id", text credential.id); ("rawId", text credential.id);
+        ("response", Json.Obj [ ("clientDataJSON", bytes client); ("authenticatorData", bytes authenticator); ("signature", bytes signature) ]) ]
   in
   (credential, answer)
 

@@ -2,7 +2,7 @@
 
 `Fennec.Accounts.Passkey` implements the native WebAuthn/passkey ceremony primitive for
 phishing-resistant login and MFA. It owns challenge state, RP/origin policy, client-data checks,
-authenticator-data parsing, `none` attestation verification, COSE ES256 public-key extraction,
+authenticator-data parsing, `none` attestation verification, public-key extraction (ES256, and RS256 for Windows Hello),
 assertion signature verification, sign-counter policy, and canonical passkey identity evidence.
 
 The module deliberately does not persist credentials, choose users, merge identities, or issue
@@ -17,15 +17,14 @@ linking layer.
 - User-present flag required.
 - User-verified flag required when RP policy enables `user_verification`.
 - Registration with `fmt = "none"` attestation.
-- COSE ES256/P-256 public keys.
-- Assertion ECDSA/SHA-256 signature verification.
+- ES256 (P-256) and RS256 public keys, and the signatures made with them.
 - Single-use, purpose-bound challenges through `Challenge.Passkey_registration` and
   `Challenge.Passkey_assertion`.
 - Discoverable login support by allowing assertion challenges with no allowlist.
 - Sign-counter rollback rejection when both stored and new counters are non-zero.
 - Backup eligibility/state flags are preserved.
 
-Attestation trust chains, enterprise attestation policy, non-ES256 algorithms, user persistence,
+Attestation trust chains, enterprise attestation policy, other algorithms, user persistence,
 credential uniqueness, last-factor removal policy, and session issuance stay outside this module.
 
 ## Relying Party
@@ -77,8 +76,8 @@ with
 | Error err -> ...
 ```
 
-The response fields are decoded byte strings, except `id`, which is the browser's base64url
-credential id. The module checks `id` against `raw_id`, validates client data, parses CBOR
+The response has the bytes decoded, except `id`, which is the browser's base64url text wherever a
+credential is named. The module checks `id` against the attestation, validates client data, parses CBOR
 attestation, extracts the public key, checks flags and RP ID hash, then consumes the challenge.
 Invalid responses do not burn the challenge.
 
@@ -147,15 +146,30 @@ The high-level Accounts module includes JSON paws for browser ceremonies:
   Accounts user, sets the signed login cookie, and returns the normal login payload. It never links:
   a passkey that was taken out of an account does not come back by being used.
 
-Apps still own the browser-side WebAuthn JavaScript, UI copy, and step-up policy, but not the
-challenge/counter/session plumbing.
+Apps own the page and its words. What the page does is short, since both sides speak the browser's own
+JSON (base64url for all bytes), and nothing has to be converted:
 
-These paws do not work with a browser yet. A browser's `credential.toJSON()` has its bytes as
-base64url, and the paws take them as they come; the options have the ids of credentials as raw bytes.
-So every ceremony over them is refused. The functions below them (`begin_passkey_registration`,
-`finish_passkey_registration`, `begin_passkey_assertion`, `finish_passkey_assertion`,
-`verify_passkey_factor`) work with a JSON value whose fields are the decoded bytes, all but `id`, as
-above.
+```js
+const post = (url, body) =>
+  fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+
+async function addPasskey() {
+  const o = await (await fetch('/auth/passkey/register/options')).json();
+  const credential = await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(o.publicKey) });
+  return post('/auth/passkey/register', { ...credential.toJSON(), token: o.token });
+}
+
+async function signIn() {
+  const o = await (await fetch('/auth/passkey/login/options')).json();
+  const credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(o.publicKey) });
+  return post('/auth/passkey/login', { ...credential.toJSON(), token: o.token });
+}
+```
+
+`addPasskey` throws an `InvalidStateError` when this device has a passkey for the account already.
+As a second factor it is `/auth/passkey/mfa/options` and `/auth/passkey/mfa`, with the `mfaToken` of
+the first one beside the `token`. Browsers have passkeys on `localhost` and over HTTPS only.
+`fennec/accounts/test/passkey` is a whole app that does all of this, and its test in a real browser.
 
 ## Edge Cases
 
@@ -177,4 +191,6 @@ above.
 
 Inline tests cover RP/user validation, registration challenge metadata, `none` attestation with
 ES256 credential extraction, wrong-origin retry without challenge burn, assertion signature
-verification, counter update, counter rollback rejection, and high-level malformed JSON handling.
+verification, counter update, counter rollback rejection, a key of Windows Hello, the options as the
+browser parses them, and high-level malformed JSON handling. `fennec/accounts/test/passkey` goes the
+whole way in Chromium: added, signed in, second factor, taken out.

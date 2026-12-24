@@ -87,6 +87,7 @@ type registration = {
   record : Challenge.record;
   rp : relying_party;
   user : user;
+  registered : string list;
 }
 
 type assertion_challenge = {
@@ -128,11 +129,11 @@ let assertion_metadata (rp : relying_party) ?user_id ?redirect ?(allowed_credent
       ];
   }
 
-let begin_registration (t : t) ?ttl ?redirect rp user =
+let begin_registration (t : t) ?ttl ?redirect ?(registered = []) rp user =
   match Challenge.create t.challenge ~purpose:Challenge.Passkey_registration ~metadata:(registration_metadata rp user ?redirect ()) ?ttl () with
   | Error e -> Error (Challenge_error e)
   | Ok issued ->
-    Ok { challenge = challenge_of_token issued.token; token = issued.token; record = issued.record; rp; user }
+    Ok { challenge = challenge_of_token issued.token; token = issued.token; record = issued.record; rp; user; registered }
 
 let begin_assertion (t : t) ?ttl ?user_id ?redirect ?(allowed_credentials = []) rp =
   match Challenge.create t.challenge ~purpose:Challenge.Passkey_assertion ~metadata:(assertion_metadata rp ?user_id ?redirect ~allowed_credentials ()) ?ttl () with
@@ -163,7 +164,6 @@ type credential = {
 
 type registration_response = {
   id : string;
-  raw_id : string;
   client_data_json : string;
   attestation_object : string;
   transports : string list;
@@ -171,7 +171,6 @@ type registration_response = {
 
 type assertion_response = {
   id : string;
-  raw_id : string;
   client_data_json : string;
   authenticator_data : string;
   signature : string;
@@ -323,7 +322,8 @@ let cbor_uint s i addl =
     if v < 0 then None else Some (v, i + 4)
   | _ -> None
 
-let parse_cbor s =
+(* the value that [s] begins with, and where it ends *)
+let cbor_first s =
   let n = String.length s in
   let rec item i =
     if i >= n then None
@@ -378,9 +378,9 @@ let parse_cbor s =
         | _ -> None)
       | _ -> None
   in
-  match item 0 with
-  | Some (v, i) when i = n -> Some v
-  | _ -> None
+  item 0
+
+let parse_cbor s = match cbor_first s with Some (v, i) when i = String.length s -> Some v | _ -> None
 
 let cbor_find_text key = function
   | Cbor_map fields -> List.find_map (function Cbor_text k, v when k = key -> Some v | _ -> None) fields
@@ -398,6 +398,15 @@ let cose_key_to_public_key cbor =
     match Mirage_crypto_ec.P256.Dsa.pub_of_octets ("\004" ^ x ^ y) with
     | Ok key -> Ok (`P256 key : X509.Public_key.t)
     | Error _ -> Error (Invalid_attestation "public_key"))
+  | Some 3, Some (-257), _, _, _ -> (
+    (* RSA, as the TPM behind Windows Hello has it: the modulus stands at -1, the exponent at -2 *)
+    match (Option.bind (cbor_find_int (-1) cbor) bytes_value, Option.bind (cbor_find_int (-2) cbor) bytes_value) with
+    | Some n, Some e when String.length n >= 256 -> (
+      let number = Mirage_crypto_pk.Z_extra.of_octets_be in
+      match Mirage_crypto_pk.Rsa.pub ~e:(number e) ~n:(number n) with
+      | Ok key -> Ok (`RSA key : X509.Public_key.t)
+      | Error _ -> Error (Invalid_attestation "public_key"))
+    | _ -> Error (Invalid_attestation "public_key"))
   | _, Some alg, _, _, _ -> Error (Unsupported_algorithm (string_of_int alg))
   | _ -> Error (Invalid_attestation "cose_key")
 
@@ -421,6 +430,7 @@ let parse_auth_data ?(require_attested = false) bytes =
     let backup_eligible = flags land 0x08 <> 0 in
     let backed_up = flags land 0x10 <> 0 in
     let has_attested = flags land 0x40 <> 0 in
+    let has_extensions = flags land 0x80 <> 0 in
     if require_attested && not has_attested then Error (Invalid_attestation "attested_credential_data")
     else
       let sign_count = int32_be bytes 33 in
@@ -434,9 +444,10 @@ let parse_auth_data ?(require_attested = false) bytes =
           else
             let credential_id = String.sub bytes cred_start cred_len in
             let key_bytes = String.sub bytes key_start (n - key_start) in
-            (match parse_cbor key_bytes with
+            (match cbor_first key_bytes with
             | None -> Error (Invalid_attestation "cose_key")
-            | Some cose -> (
+            | Some (_, behind) when (behind < String.length key_bytes) <> has_extensions -> Error (Invalid_attestation "cose_key")
+            | Some (cose, _) -> (
               match cose_key_to_public_key cose with
               | Error _ as e -> e
               | Ok public_key ->
@@ -448,7 +459,7 @@ let parse_auth_data ?(require_attested = false) bytes =
                     backup_eligible;
                     backed_up;
                     sign_count;
-                    attested_credential = Some (credential_id, public_key);
+                    attested_credential = Some (b64url credential_id, public_key);
                   }))
       else
         Ok
@@ -494,7 +505,7 @@ let finish_registration t ?(now = Unix.gettimeofday) (rp : relying_party) (respo
                 match auth.attested_credential with
                 | None -> Error (Invalid_attestation "credential")
                 | Some (credential_id, public_key) ->
-                  if credential_id <> response.raw_id || (response.id <> "" && response.id <> b64url response.raw_id) then Error (Invalid_attestation "credential_id")
+                  if credential_id <> response.id then Error (Invalid_attestation "credential_id")
                   else
                     match consume_token t Challenge.Passkey_registration token with
                     | Error _ as e -> e
@@ -521,7 +532,7 @@ let finish_assertion t ?(now = Unix.gettimeofday) (rp : relying_party) (credenti
   | Ok state ->
     let challenge = challenge_of_token token in
     if state.rp_id <> rp.id then Error Invalid_state
-    else if response.raw_id <> credential.id || (response.id <> "" && response.id <> b64url response.raw_id) then Error (Invalid_assertion "credential_id")
+    else if response.id <> credential.id then Error (Invalid_assertion "credential_id")
     else if state.allowed_credentials <> [] && not (List.exists (( = ) credential.id) state.allowed_credentials) then Error (Invalid_assertion "allowed_credentials")
     else if option_exists (( <> ) credential.user_handle) response.user_handle then Error (Invalid_assertion "user_handle")
     else
@@ -535,7 +546,8 @@ let finish_assertion t ?(now = Unix.gettimeofday) (rp : relying_party) (credenti
           | Error _ as e -> e
           | Ok () ->
             let signed = response.authenticator_data ^ sha256 response.client_data_json in
-            (match X509.Public_key.verify `SHA256 ~scheme:`ECDSA ~signature:response.signature credential.public_key (`Message signed) with
+            let scheme = match credential.public_key with `RSA _ -> `RSA_PKCS1 | _ -> `ECDSA in
+            (match X509.Public_key.verify `SHA256 ~scheme ~signature:response.signature credential.public_key (`Message signed) with
             | Error _ -> Error (Invalid_assertion "signature")
             | Ok () ->
               let new_count = auth.sign_count in
@@ -574,9 +586,10 @@ let identity (credential : credential) =
    The credential-creation / credential-request options JSON the browser's [navigator.credentials]
    expects, and the parsers for the responses it posts back. These are the WebAuthn protocol's own
    field names, so they belong with the rest of the passkey protocol here rather than being hand-built
-   by the HTTP layer reaching into [registration]/[assertion_challenge]/[*_response] internals. *)
+   by the HTTP layer reaching into [registration]/[assertion_challenge]/[*_response] internals.
+   JSON has no bytes: they are base64url there, in both directions. *)
 
-let json_opt_string key = function Some value -> [ (key, Json.String value) ] | None -> []
+let of_b64url s = Result.to_option (Base64.decode ~alphabet:Base64.uri_safe_alphabet ~pad:false s)
 
 let json_member_string key json =
   match Json.member key json with Some (Json.String s) -> Some s | _ -> None
@@ -586,8 +599,13 @@ let json_member_list_strings key json =
   | None -> []
   | Some xs -> List.filter_map Json.to_string_opt xs
 
-let nested_response json key =
-  match Json.member "response" json with Some response -> json_member_string key response | None -> None
+let response_bytes json key =
+  Option.bind (Option.bind (Json.member "response" json) (json_member_string key)) of_b64url
+
+let credentials_json ids =
+  Json.List (List.map (fun id -> Json.Obj [ ("type", Json.String "public-key"); ("id", Json.String id) ]) ids)
+
+let algorithm n = Json.Obj [ ("type", Json.String "public-key"); ("alg", Json.Number n) ]
 
 (* PublicKeyCredentialCreationOptions, plus the single-use registration [token] the caller echoes back. *)
 let registration_options_json (issued : registration) =
@@ -603,14 +621,19 @@ let registration_options_json (issued : registration) =
                ( "user",
                  Json.Obj
                    [
-                     ("id", Json.String issued.user.handle);
+                     ("id", Json.String (b64url issued.user.handle));
                      ("name", Json.String issued.user.name);
                      ("displayName", Json.String issued.user.display_name);
                    ] );
-               ( "pubKeyCredParams",
-                 Json.List [ Json.Obj [ ("type", Json.String "public-key"); ("alg", Json.Number (-7.)) ] ] );
+               ("pubKeyCredParams", Json.List [ algorithm (-7.); algorithm (-257.) ]);
+               ("excludeCredentials", credentials_json issued.registered);
                ( "authenticatorSelection",
-                 Json.Obj [ ("userVerification", Json.String (if issued.rp.user_verification then "required" else "preferred")) ] );
+                 Json.Obj
+                   [
+                     (* kept on the device with its user: whoever signs in need not say first who they are *)
+                     ("residentKey", Json.String "preferred");
+                     ("userVerification", Json.String (if issued.rp.user_verification then "required" else "preferred"));
+                   ] );
                ("attestation", Json.String "none");
              ] );
        ])
@@ -623,43 +646,32 @@ let assertion_options_json (issued : assertion_challenge) =
          ("token", Json.String (Challenge.token_to_string issued.token));
          ( "publicKey",
            Json.Obj
-             ([
+             [
                 ("challenge", Json.String issued.challenge);
                 ("rpId", Json.String issued.rp.id);
-                ( "allowCredentials",
-                  Json.List
-                    (List.map
-                       (fun id -> Json.Obj [ ("type", Json.String "public-key"); ("id", Json.String id) ])
-                       issued.allowed_credentials) );
+                ("allowCredentials", credentials_json issued.allowed_credentials);
                 ( "userVerification",
                   Json.String (if issued.rp.user_verification then "required" else "preferred") );
-              ]
-             @ json_opt_string "userId" issued.user_id) );
+             ] );
        ])
 
-(* Parse the browser's AuthenticatorAttestationResponse. [None] when a required field is missing. *)
+(* What [toJSON] of the browser's credential gives. [None] when a required field is missing or is no base64url. *)
 let registration_response_of_json json : registration_response option =
-  match
-    ( json_member_string "id" json,
-      json_member_string "rawId" json,
-      nested_response json "clientDataJSON",
-      nested_response json "attestationObject" )
-  with
-  | Some id, Some raw_id, Some client_data_json, Some attestation_object ->
-    Some { id; raw_id; client_data_json; attestation_object; transports = json_member_list_strings "transports" json }
+  match (json_member_string "id" json, response_bytes json "clientDataJSON", response_bytes json "attestationObject") with
+  | Some id, Some client_data_json, Some attestation_object ->
+    let transports = Option.fold ~none:[] ~some:(json_member_list_strings "transports") (Json.member "response" json) in
+    Some { id; client_data_json; attestation_object; transports }
   | _ -> None
 
-(* Parse the browser's AuthenticatorAssertionResponse. [None] when a required field is missing. *)
 let assertion_response_of_json json : assertion_response option =
   match
     ( json_member_string "id" json,
-      json_member_string "rawId" json,
-      nested_response json "clientDataJSON",
-      nested_response json "authenticatorData",
-      nested_response json "signature" )
+      response_bytes json "clientDataJSON",
+      response_bytes json "authenticatorData",
+      response_bytes json "signature" )
   with
-  | Some id, Some raw_id, Some client_data_json, Some authenticator_data, Some signature ->
-    Some { id; raw_id; client_data_json; authenticator_data; signature; user_handle = nested_response json "userHandle" }
+  | Some id, Some client_data_json, Some authenticator_data, Some signature ->
+    Some { id; client_data_json; authenticator_data; signature; user_handle = response_bytes json "userHandle" }
   | _ -> None
 
 (* ---- inline tests ---- *)
@@ -764,7 +776,6 @@ let%test "finish_registration accepts none attestation ES256 credential" =
     let response =
       {
         id = b64url credential_id;
-        raw_id = credential_id;
         client_data_json = client_data "webauthn.create" reg.challenge "https://example.com";
         attestation_object = attestation_object (auth_data ~attested:(credential_id, public_key) rp.id);
         transports = [ "internal" ];
@@ -772,12 +783,12 @@ let%test "finish_registration accepts none attestation ES256 credential" =
     in
     (match finish_registration t ~now:(fun () -> 1_000.) rp response ~token:reg.token ~user_id:user.id with
     | Ok cred ->
-      cred.id = credential_id
+      cred.id = b64url credential_id
       && cred.user_id = "user_1"
       && cred.user_handle = "handle_1"
       && cred.sign_count = 1l
       && cred.last_used_at = None
-      && (match identity cred with Ok key -> Identity.kind key = Identity.Passkey && Identity.subject key = credential_id | _ -> false)
+      && (match identity cred with Ok key -> Identity.kind key = Identity.Passkey && Identity.subject key = cred.id | _ -> false)
     | Error _ -> false)
 
 let%test "finish_registration rejects wrong origin without consuming challenge" =
@@ -794,7 +805,6 @@ let%test "finish_registration rejects wrong origin without consuming challenge" 
     let response origin =
       {
         id = b64url credential_id;
-        raw_id = credential_id;
         client_data_json = client_data "webauthn.create" reg.challenge origin;
         attestation_object = attestation_object (auth_data ~attested:(credential_id, public_key) rp.id);
         transports = [];
@@ -809,7 +819,7 @@ let%test "finish_assertion verifies signature and updates counter" =
   let public_key = X509.Private_key.public priv in
   let t, _ = test_service () in
   let rp = test_rp () in
-  let credential_id = secure_random 16 in
+  let credential_id = b64url (secure_random 16) in
   let credential =
     {
       id = credential_id;
@@ -836,8 +846,7 @@ let%test "finish_assertion verifies signature and updates counter" =
     in
     let response =
       {
-        id = b64url credential_id;
-        raw_id = credential_id;
+        id = credential_id;
         client_data_json;
         authenticator_data;
         signature;
@@ -854,7 +863,7 @@ let%test "finish_assertion rejects counter rollback" =
   let public_key = X509.Private_key.public priv in
   let t, _ = test_service () in
   let rp = test_rp () in
-  let credential_id = secure_random 16 in
+  let credential_id = b64url (secure_random 16) in
   let credential =
     {
       id = credential_id;
@@ -879,7 +888,7 @@ let%test "finish_assertion rejects counter rollback" =
       | Ok s -> s
       | Error (`Msg m) -> failwith m
     in
-    let response = { id = b64url credential_id; raw_id = credential_id; client_data_json; authenticator_data; signature; user_handle = None } in
+    let response = { id = credential_id; client_data_json; authenticator_data; signature; user_handle = None } in
     finish_assertion t rp credential response ~token:challenge.token = Error Counter_rollback
 
 let%test "memory_store persists unique credentials and updates counters" =
@@ -913,3 +922,64 @@ let%test "memory_store persists unique credentials and updates counters" =
   && store.list ~user_id:"user-1" () = [ updated ]
   && store.delete "cred-1" = Ok true
   && store.find "cred-1" = None
+
+let member_at json path = List.fold_left (fun json key -> Option.bind json (Json.member key)) (Some json) path
+let is_at json path value = member_at json path = Some value
+
+let%test_unit "what a browser is asked has its bytes as base64url" =
+  let t, _ = test_service () in
+  let person = ok (user ~id:"user_1" ~handle:"\001\255?>" ~name:"ada" ()) in
+  let read json = Option.get (Json.parse_opt json) in
+  let known id = Json.List [ Json.Obj [ ("type", Json.String "public-key"); ("id", Json.String id) ] ] in
+  let asked = read (registration_options_json (ok (begin_registration t ~registered:[ "AP8" ] (test_rp ()) person))) in
+  Hunt_unit.check "the user's handle" (is_at asked [ "publicKey"; "user"; "id" ] (Json.String "Af8_Pg"));
+  Hunt_unit.check "what they have already" (is_at asked [ "publicKey"; "excludeCredentials" ] (known "AP8"));
+  let asked = read (assertion_options_json (ok (begin_assertion t ~allowed_credentials:[ "AP8" ] (test_rp ())))) in
+  Hunt_unit.check "what may sign in" (is_at asked [ "publicKey"; "allowCredentials" ] (known "AP8"))
+
+let%test_unit "an answer that is no base64url is none" =
+  let answer signature =
+    let text s = Json.String s in
+    Json.Obj
+      [ ("id", text "AP8"); ("rawId", text "AP8");
+        ("response", Json.Obj [ ("clientDataJSON", text "e30"); ("authenticatorData", text "_w"); ("signature", text signature); ("userHandle", Json.Null) ]) ]
+  in
+  (match assertion_response_of_json (answer "-_8") with
+  | Some got ->
+    Hunt_unit.check "decoded"
+      (got = { id = "AP8"; client_data_json = "{}"; authenticator_data = "\255"; signature = "\251\255"; user_handle = None })
+  | None -> Hunt_unit.check "it is read" false);
+  List.iter (fun wrong -> Hunt_unit.check wrong (assertion_response_of_json (answer wrong) = None)) [ "+/8"; "not base64" ]
+
+let%test_unit "a key of Windows Hello, and what an authenticator adds behind a key [budget 3000ms: makes an RSA key]" =
+  Mirage_crypto_rng_unix.use_default ();
+  let priv = X509.Private_key.generate ~bits:2048 `RSA in
+  let n, e =
+    match X509.Private_key.public priv with
+    | `RSA key -> Mirage_crypto_pk.(Z_extra.to_octets_be key.Rsa.n, Z_extra.to_octets_be key.Rsa.e)
+    | _ -> assert false
+  in
+  let minus_257 = "\x39\x01\x00" in
+  let cose = cbor_map [ (cbor_int 1, cbor_int 3); (cbor_int 3, minus_257); (cbor_neg (-1), cbor_bytes n); (cbor_neg (-2), cbor_bytes e) ] in
+  let data flags behind = sha256 "example.com" ^ String.make 1 (Char.chr flags) ^ "\000\000\000\001" ^ String.make 16 '\000' ^ "\000\002\000\255" ^ cose ^ behind in
+  let extensions = cbor_map [ (cbor_text "credProtect", cbor_int 2) ] in
+  let read flags behind = Result.map (fun (a : auth_data) -> a.attested_credential) (parse_auth_data ~require_attested:true (data flags behind)) in
+  let key = X509.Private_key.public priv in
+  Hunt_unit.check "the key alone" (read 0x41 "" = Ok (Some ("AP8", key)));
+  Hunt_unit.check "with extensions" (read 0xc1 extensions = Ok (Some ("AP8", key)));
+  Hunt_unit.check "bytes that nothing announces" (Result.is_error (read 0x41 extensions));
+  Hunt_unit.check "extensions that are not there" (Result.is_error (read 0xc1 ""));
+  let t, _ = test_service () in
+  let rp = test_rp () in
+  let asked = ok (begin_assertion t rp) in
+  let client_data_json = client_data "webauthn.get" asked.challenge "https://example.com" and authenticator_data = auth_data ~flags:0x01 rp.id in
+  let signature = Result.get_ok (X509.Private_key.sign `SHA256 ~scheme:`RSA_PKCS1 priv (`Message (authenticator_data ^ sha256 client_data_json))) in
+  let credential =
+    { id = "AP8"; user_id = "user_1"; user_handle = "handle_1"; public_key = key; sign_count = 0l; backup_eligible = false; backed_up = false;
+      transports = []; created_at = 0.; last_used_at = None }
+  in
+  let signs_in signature =
+    finish_assertion t rp credential { id = "AP8"; client_data_json; authenticator_data; signature; user_handle = None } ~token:asked.token
+  in
+  Hunt_unit.check "not with another signature" (Result.is_error (signs_in (String.map (fun c -> Char.chr (255 - Char.code c)) signature)));
+  Hunt_unit.check "signs in" (Result.is_ok (signs_in signature))

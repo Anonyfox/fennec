@@ -1,7 +1,7 @@
 (** Passkeys and WebAuthn ceremony verification.
 
     This module owns the Fennec-native WebAuthn server primitive: registration/assertion challenge
-    state, client-data checks, authenticator-data parsing, COSE ES256 public-key extraction,
+    state, client-data checks, authenticator-data parsing, public-key extraction (ES256, RS256),
     signature verification, sign-counter policy, and typed credential facts for persistence. It does
     not choose users, persist credentials, merge identities, or issue Accounts session tokens.
 
@@ -78,6 +78,7 @@ type registration = {
   record : Challenge.record;
   rp : relying_party;
   user : user;
+  registered : string list;
 }
 
 (** Challenge issued for an assertion ceremony. *)
@@ -90,9 +91,10 @@ type assertion_challenge = {
   allowed_credentials : string list;
 }
 
-(** Create a single-use registration ceremony. *)
+(** Create a single-use registration ceremony. [registered] are the ids of the passkeys that the user has already: a device that
+    holds one of them makes no second one. *)
 val begin_registration :
-  t -> ?ttl:float -> ?redirect:string -> relying_party -> user -> (registration, error) result
+  t -> ?ttl:float -> ?redirect:string -> ?registered:string list -> relying_party -> user -> (registration, error) result
 
 (** Create a single-use assertion ceremony.
 
@@ -106,7 +108,7 @@ val begin_assertion :
   relying_party ->
   (assertion_challenge, error) result
 
-(** Persistable passkey credential facts. *)
+(** Persistable passkey credential facts. [id] is the credential's id as the browser writes it: base64url, without padding. *)
 type credential = {
   id : string;
   user_id : string;
@@ -138,19 +140,17 @@ type store = {
 (** Mutex-guarded in-memory passkey credential store. *)
 val memory_store : unit -> store
 
-(** Browser registration response payload. *)
+(** Browser registration response payload: [id] as the browser writes it, the others as bytes. *)
 type registration_response = {
   id : string;
-  raw_id : string;
   client_data_json : string;
   attestation_object : string;
   transports : string list;
 }
 
-(** Browser assertion response payload. *)
+(** Browser assertion response payload: [id] as the browser writes it, the others as bytes. *)
 type assertion_response = {
   id : string;
-  raw_id : string;
   client_data_json : string;
   authenticator_data : string;
   signature : string;
@@ -166,7 +166,7 @@ type assertion = {
   backed_up : bool;
 }
 
-(** Finish registration for the ["none"] attestation profile and ES256 credentials.
+(** Finish registration for the ["none"] attestation profile and ES256 or RS256 credentials.
 
     The challenge is consumed only after client data, RP ID hash, flags, attested credential data, and
     COSE key are valid. *)
@@ -179,7 +179,7 @@ val finish_registration :
   user_id:string ->
   (credential, error) result
 
-(** Finish assertion for ES256 credentials.
+(** Finish assertion for ES256 and RS256 credentials.
 
     The challenge is consumed only after client data, RP ID hash, flags, credential id, signature,
     and sign-counter policy are valid. *)
@@ -199,18 +199,16 @@ val used : assertion -> credential -> credential option
 (** Canonical identity key for a passkey credential. *)
 val identity : credential -> (Identity.key, error) result
 
-(** Browser-ready [PublicKeyCredentialCreationOptions] JSON for a registration ceremony (WebAuthn field
-    names), with the single-use [token] the caller echoes back on finish. *)
+(** What the browser is asked for a registration: [{"token", "publicKey"}]. The page gives [publicKey] to
+    [PublicKeyCredential.parseCreationOptionsFromJSON], and sends the single-use [token] back on finish. *)
 val registration_options_json : registration -> string
 
-(** Browser-ready [PublicKeyCredentialRequestOptions] JSON for an assertion ceremony, with the
-    single-use [token]. *)
+(** The same for an assertion; [publicKey] is for [PublicKeyCredential.parseRequestOptionsFromJSON]. *)
 val assertion_options_json : assertion_challenge -> string
 
-(** Parse the browser's [AuthenticatorAttestationResponse] JSON into a {!registration_response}.
-    [None] when a required field is missing or malformed. *)
+(** Read what [toJSON()] of the credential gives that [navigator.credentials.create] has made. [None] when a required field is
+    missing or is no base64url. *)
 val registration_response_of_json : Burrow_core.Json.t -> registration_response option
 
-(** Parse the browser's [AuthenticatorAssertionResponse] JSON into an {!assertion_response}.
-    [None] when a required field is missing or malformed. *)
+(** The same for the credential of [navigator.credentials.get]. *)
 val assertion_response_of_json : Burrow_core.Json.t -> assertion_response option

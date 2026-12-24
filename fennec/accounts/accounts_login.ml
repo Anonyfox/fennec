@@ -577,10 +577,11 @@ let revoke_other_sessions t ~user_id ~keep = t.store.tokens.revoke_user user_id 
 (* The browser WebAuthn wire shapes now live in {!Accounts_passkey} (their protocol owner); the engine
    builds the typed ceremony and renders/parses through the feature, mapping a malformed response to the
    engine's stable [Login_rejected] error. *)
-let begin_passkey_registration t relying_party user =
+let begin_passkey_registration t relying_party (user : Passkey.user) =
   let passkey = Passkey.make ~challenge:(challenge_service t ()) in
   Result.map_error (fun e -> Login_rejected (Passkey.string_of_error e))
-    (Passkey.begin_registration passkey relying_party user)
+    (Passkey.begin_registration passkey relying_party user
+       ~registered:(List.map (fun (c : Passkey.credential) -> c.id) (t.store.passkeys.Passkey.list ~user_id:user.id ())))
   |> Result.map (fun registration ->
          { registration; json = Passkey.registration_options_json registration })
 
@@ -621,7 +622,7 @@ let linked_passkey t id =
 
 let finish_passkey_assertion_verified t relying_party ~token json =
   Result.bind (passkey_assertion_response_of_json json) (fun response ->
-      match linked_passkey t response.Passkey.raw_id with
+      match linked_passkey t response.Passkey.id with
       | None -> Error User_not_found
       | Some credential ->
         let passkey = Passkey.make ~challenge:(challenge_service t ()) in
