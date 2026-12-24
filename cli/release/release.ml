@@ -44,6 +44,12 @@ let gate (t : Target.t) : (int option, string) result =
          "fennec release: warning: the binary links non-system shared libraries the deploy box must have: %s\n%!"
          (String.concat ", " libs));
     match Verify.assets t with
+    | _ when Verify.source_maps t <> [] ->
+      Error
+        (Printf.sprintf
+           "%s carries its source map, and that has the text of all your sources, also of what stands in web/ for the\n\
+           \  server alone. Take the source map out of the release profile (js_of_ocaml's `sourcemap` in your dune files)."
+           (String.concat ", " (Verify.source_maps t)))
     | Verify.Embedded n -> Ok (Some n)
     | Verify.No_webroot -> Ok None
     | Verify.Stub ->

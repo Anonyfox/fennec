@@ -594,8 +594,8 @@ let dev_cmd =
   let debug_arg =
     let doc =
       "Build the dev loop with debug info ($(b,-g), the standard $(b,dev) profile) so exceptions carry \
-       line-numbered backtraces. Off by default: the fast loop omits $(b,-g), which is the bulk of the \
-       per-edit relink time."
+       line-numbered backtraces, and the browser gets source maps, which have the text of all your \
+       sources. Off by default: the fast loop omits $(b,-g), which is the bulk of the per-edit relink time."
     in
     Arg.(value & flag & info [ "debug" ] ~doc)
   in
