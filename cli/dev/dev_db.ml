@@ -36,7 +36,7 @@ let%test "the wire port is 27017 when free, the next free one when taken, none w
    or advertise it. LMDB is multi-process safe, so what the console writes, the server reads. *)
 let ensure_console ~root ~base_port =
   if not (Fennec_address.is_set ()) then
-    Unix.putenv Fennec_address.variable ("burrow://" ^ Filename.concat (dev_embedded_dir ~root ~base_port) Fennec_address.default_db)
+    Unix.putenv Fennec_address.variable (Fennec_address.on_disk (Filename.concat (dev_embedded_dir ~root ~base_port) Fennec_address.default_db))
 
 let ensure_dev ?(free = loopback_free) ~root ~base_port () =
   if not (Fennec_address.is_set ()) then begin
@@ -47,12 +47,7 @@ let ensure_dev ?(free = loopback_free) ~root ~base_port () =
        resolver. The path is absolute (db = "fennec"); a real mongod is still opt-in via an explicit
        MONGO_URL, and `fennec test --mongo` still launches one per suite. *)
     let path = Filename.concat (dev_embedded_dir ~root ~base_port) Fennec_address.default_db in
-    let url =
-      match pick_wire_port ~free () with
-      | Some port -> Printf.sprintf "burrow://localhost:%d%s" port path
-      | None -> "burrow://" ^ path
-    in
-    Unix.putenv Fennec_address.variable url
+    Unix.putenv Fennec_address.variable (Fennec_address.on_disk ?port:(pick_wire_port ~free ()) path)
   end
 
 (* a one-line summary of the resolved data backend (from MONGO_URL) for the dev ready banner *)

@@ -9,6 +9,10 @@ val memory : string
 val default_db : string
 (** ["fennec"], for a [mongodb://] address without a database. [FENNEC_DB] overrides it. *)
 
+val on_disk : ?port:int -> string -> string
+(** The address of the database in a folder, given by its absolute path, with a port for mongosh if one is given.
+    {[ on_disk ~port:27017 "/home/me/100% sand/db/main" = "burrow://localhost:27017/home/me/100%25 sand/db/main" ]} *)
+
 type t = Missing of string  (** and what to do about it *) | At of Burrow_core.Url.t
 
 val current : unit -> t
