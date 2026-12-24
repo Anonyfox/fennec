@@ -366,9 +366,18 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
                       (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
                       uid replaced)))
 
+(* A new password, or the end of an account, bumps the epoch, which only invalidates live sessions on the
+   epoch-GATED paths ([validate_every_request], [login_with_token]). The zero-read bearer ([verify_token])
+   path and [list_sessions] are epoch-blind for a token row that is still present, so the bump alone lets a
+   stolen token outlive it. Pruning the token ROWS closes that: revoke every (or every-but-one) live session
+   so a pre-existing token is dead on those paths too. Best-effort — the account is the source of truth and is
+   already committed; a revoke failure must not undo a successful reset. *)
+let revoke_all_sessions t uid = ignore (t.store.tokens.revoke_user uid ())
+
 let set_user_status t uid status =
   Result.bind (update_existing_user t uid (fun user -> { user with status })) (fun _ ->
       Result.bind (t.store.users.bump_auth_epoch uid) (fun _ ->
+          if not (user_can_login status) then revoke_all_sessions t uid;
           Result.bind (find_required_user t uid) (fun user ->
               record_audit ~target_user_id:uid
                 ~metadata:[ ("status", string_of_user_status status) ] t (Audit.Custom "user_status")
@@ -379,14 +388,6 @@ let suspend_user t uid = set_user_status t uid Suspended
 let disable_user t uid = set_user_status t uid Disabled
 let restore_user t uid = set_user_status t uid Active
 let delete_user t uid = set_user_status t uid Deleted
-
-(* A password write bumps the epoch, which only invalidates live sessions on the epoch-GATED paths
-   ([validate_every_request], [login_with_token]). The zero-read bearer ([verify_token]) path and
-   [list_sessions] are epoch-blind for a token row that is still present, so the bump alone lets a
-   stolen token outlive a reset. Pruning the token ROWS closes that: revoke every (or every-but-one)
-   live session so a pre-existing token is dead on those paths too. Best-effort — the password hash is
-   the source of truth and is already committed; a revoke failure must not undo a successful reset. *)
-let revoke_all_sessions t uid = ignore (t.store.tokens.revoke_user uid ())
 
 let set_password t uid ~password =
   match t.password_hasher with

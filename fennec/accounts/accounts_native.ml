@@ -168,6 +168,12 @@ let memory_token_store () : token_store =
         | None -> ());
         Ok ())
   in
+  let shorten ~sid ~until =
+    locked (fun () ->
+        let row = Hashtbl.find_opt rows sid in
+        Option.iter (fun ((info : session_info), h) -> Hashtbl.replace rows sid ({ info with expires_at = Float.min until info.expires_at }, h)) row;
+        Ok (Option.is_some row))
+  in
   let revoke ~sid =
     locked (fun () ->
         let existed = Hashtbl.mem rows sid in
@@ -193,7 +199,7 @@ let memory_token_store () : token_store =
         List.iter (Hashtbl.remove rows) to_remove;
         Ok (List.length to_remove))
   in
-  { record; find_live; list_for_user; touch; revoke; revoke_user; gc_expired }
+  { record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired }
 
 let memory_store () =
   {
@@ -238,6 +244,7 @@ module Store = struct
         find_live = (fun ~sid:_ ~hashed:_ ~now:_ -> error);
         list_for_user = (fun _ ~now:_ -> error);
         touch = (fun ~sid:_ ~now:_ -> error);
+        shorten = (fun ~sid:_ ~until:_ -> error);
         revoke = (fun ~sid:_ -> error);
         revoke_user = (fun _ ?keep:_ () -> error);
         gc_expired = (fun ~now:_ -> error);

@@ -1386,6 +1386,61 @@ let%test_unit "two changes of one account at the same moment: neither undoes the
   let memory = memory_store () and database = Store.minimongo () and here, there = test_two_servers () in
   List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
 
+let%test_unit "what ends the sessions of an account also ends one that is just coming to be" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let on (where, here, there) =
+    let accounts ?(password_hasher = test_hasher) store = make ~secret:"accounts-test-secret" ~store ~password_hasher () in
+    let a = accounts there in
+    let check what holds = Hunt_unit.check (where ^ ": " ^ what) holds in
+    let count = ref 0 in
+    let account () =
+      incr count;
+      ok "create" (create_user a ~username:(Printf.sprintf "ada%d" !count) ~password:"old" ())
+    in
+    let sign_in b (u : user) = login_with_password b (By_username (Option.get u.username)) ~password:"old" in
+    let is_dead = function Ok (_, token) -> Result.is_error (verify_token a token) | Error _ -> true in
+    let once other = let left = ref 1 in fun () -> if !left > 0 then begin decr left; other () end in
+    let ends =
+      [ ("a new password", fun (u : user) -> ok "password" (set_password a u.id ~password:"new"));
+        ("the end of all sessions", fun u -> ok "all" (logout_other_clients a u.id));
+        ("the end of the account", fun u -> ignore (ok "disable" (disable_user a u.id))) ]
+    in
+    let each (what, it) =
+      let u = account () in
+      let other = once (fun () -> it u) in
+      let verify ~password ~hash = let right = test_hasher.verify ~password ~hash in other (); right in
+      check ("a sign-in under way, and " ^ what) (is_dead (sign_in (accounts ~password_hasher:{ test_hasher with verify } here) u));
+      let u = account () in
+      let _, token = ok "sign in" (sign_in a u) in
+      let other = once (fun () -> it u) in
+      let find_user_by_id id = let found = here.users.find_user_by_id id in other (); found in
+      let resumed = login_with_token (accounts { here with users = { here.users with find_user_by_id } }) token in
+      check ("a session that is renewed, and " ^ what) (is_dead resumed && Result.is_error (verify_token a token));
+      let u = account () in
+      let signed_in = sign_in a u in
+      it u;
+      check ("a session that is there, and " ^ what) (is_dead signed_in);
+      let u = account () in
+      ok "second factor" (Result.map_error (fun e -> Store_error e) (here.mfa.Mfa.upsert (test_active_totp u.id)));
+      match login_with_password_completion (accounts here) (By_username (Option.get u.username)) ~password:"old" with
+      | Ok (Step_up_required { step_up; _ }) ->
+        it u;
+        let verified : mfa_verification = { user_id = u.id; assurance = Mfa.assurance [ Mfa.Totp ] } in
+        check ("a sign-in that waits for the second factor, and " ^ what) (is_dead (complete_login_step_up a step_up.token verified))
+      | _ -> Hunt_unit.fail "a second factor should have been asked for"
+    in
+    List.iter each ends;
+    let u = account () in
+    let _, token = ok "sign in" (sign_in a u) in
+    let sid = (List.hd (ok "sessions" (list_sessions a u.id))).session_id in
+    let other = once (fun () -> ignore (ok "revoke" (there.tokens.revoke ~sid))) in
+    let find_live ~sid ~hashed ~now = let found = here.tokens.find_live ~sid ~hashed ~now in other (); found in
+    let resumed = login_with_token (accounts { here with tokens = { here.tokens with find_live } }) token in
+    check "one session that is taken away while it is renewed" (is_dead resumed && ok "sessions" (list_sessions a u.id) = [])
+  in
+  let memory = memory_store () and database = Store.minimongo () and here, there = test_two_servers () in
+  List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
+
 let%test "on_login_failure fires (allowed=false, tagged reason) on unknown account + wrong password, not on success" =
   let seen = ref [] in
   let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher () in

@@ -25,6 +25,14 @@ let session_info_of_session (s : session) : session_info =
    [sid] becomes the row key, so a later [token_live] / [list_sessions] / [revoke_session] can find it. *)
 let record_session t (s : session) token = t.store.tokens.record (session_info_of_session s) ~hashed:(sha256_hex token)
 
+(* Whatever ends the sessions of an account changes the account first and takes their rows away then. So whoever has written a row and
+   finds the account as it was has one that will be taken away like the others. If it is another account by now, the row may have come
+   too late for that. *)
+let is_as_it_was t (u : user) =
+  match t.store.users.find_user_by_id u.id with
+  | Ok (Some now) -> now.auth_epoch = u.auth_epoch && user_can_login now.status
+  | Ok None | Error _ -> false
+
 let finish_login t ?factors ~strategy (u : user) =
   if not (user_can_login u.status) then (
     observe_login_failure t { strategy; user = Some u; allowed = false; reason = Some "account_inactive" };
@@ -48,6 +56,10 @@ let finish_login t ?factors ~strategy (u : user) =
        than [append_audit]'s best-effort, because the token row is the security source of truth. *)
     (match record_session t s token with
     | Error _ as e -> e
+    | Ok () when not (is_as_it_was t u) ->
+      ignore (t.store.tokens.revoke ~sid:s.sid);
+      observe_login_failure t { attempt with allowed = false; reason = Some "account_changed" };
+      Error (Login_rejected "The account was changed a moment ago, sign in again")
     | Ok () ->
       observe_login t u;
       record_audit ~target_user_id:u.id ?mechanism:(mechanism_of_strategy strategy) t
@@ -62,12 +74,12 @@ let has_active_mfa t user =
   t.store.mfa.Mfa.list ~user_id:user.id ()
   |> List.exists (fun (enrollment : Mfa.enrollment) -> enrollment.status = Mfa.Active)
 
-let login_step_up t ~strategy user =
+let login_step_up t ~strategy (user : user) =
   match Mfa.requirement Mfa.Multi_factor with
   | Error e -> Error (Login_rejected (Mfa.string_of_error e))
   | Ok requirement -> (
     let mfa = Mfa.make ~secret:(signing_secret t ^ "\000accounts-mfa") ~challenge:(challenge_service t ()) in
-    let data = [ ("strategy", Bson.String strategy) ] in
+    let data = [ ("strategy", Bson.String strategy); ("epoch", Bson.Int user.auth_epoch) ] in
     match Mfa.issue_step_up mfa ~data ~user_id:user.id requirement with
     | Error e -> Error (Login_rejected (Mfa.string_of_error e))
     | Ok step_up -> Ok { user; step_up })
@@ -160,7 +172,10 @@ let complete_login_step_up t token verification =
         in
         let combined = Mfa.assurance ~now:(fun () -> assurance.authenticated_at) combined_factors in
         Result.bind (Result.map_error mfa_enrollment_error (Mfa.require state.requirement combined)) (fun () ->
-            Result.bind (find_required_user t state.user_id) (fun user -> finish_login t ~factors ~strategy user)))
+            Result.bind (find_required_user t state.user_id) (fun user ->
+                (* what the first factor has opened is over when the password is changed before the second one comes *)
+                if List.assoc_opt "epoch" state.data = Some (Bson.Int user.auth_epoch) then finish_login t ~factors ~strategy user
+                else Error (Login_rejected "The account was changed a moment ago, sign in again"))))
 let reset_password_completion t token ~password =
   Result.bind (reset_password_user t token ~password) (complete_login_unless_mfa t ~strategy:"resetPassword")
 
@@ -439,17 +454,6 @@ let login_with_passkey_assertion t ?identity_store ?current_user_id ?allow_signu
    old token is dead, so a leaked token's reuse window stays tiny. *)
 let resume_grace = 60.
 
-(* rotate [s]'s row away: shrink its expiry to the grace window (never extend it — a sibling resuming
-   inside the window leaves the original deadline). [record] is an insert, so revoke-then-record. *)
-let retire_after_grace t (s : session) token =
-  let hashed = sha256_hex token in
-  let now = now () in
-  match t.store.tokens.find_live ~sid:s.sid ~hashed ~now with
-  | Ok (Some info) when info.expires_at > now +. resume_grace ->
-    ignore (t.store.tokens.revoke ~sid:s.sid);
-    ignore (t.store.tokens.record { info with expires_at = now +. resume_grace } ~hashed)
-  | _ -> ()
-
 let login_with_token t token =
   match verify_session t token with
   | Error _ as e -> e
@@ -457,17 +461,19 @@ let login_with_token t token =
     (* The presented resume token must still have a live row (gate revocation/early-expiry), then we
        mint + record the replacement and ROTATE: the old [sid] row is retired after {!resume_grace}
        (the active-sessions list is one-per-chain again once it lapses). Record-before-retire =
-       fail-open on a crash (the user stays logged in via the new token rather than losing both). *)
+       fail-open on a crash (the user stays logged in via the new token rather than losing both). A row that is
+       gone by then was revoked meanwhile, and so is what came out of it. *)
     match Result.bind (token_live t s token) (fun () -> t.store.users.find_user_by_id s.uid) with
     | Error _ as e -> e
     | Ok None -> Error User_not_found
     | Ok (Some u) when u.auth_epoch <> s.auth_epoch -> Error Invalid_token
-    | Ok (Some u) -> (
-      match finish_login t ~strategy:"resume" u with
-      | Ok _ as ok ->
-        retire_after_grace t s token;
-        ok
-      | Error _ as e -> e))
+    | Ok (Some u) ->
+      Result.bind (finish_login t ~strategy:"resume" u) (fun (user, successor) ->
+          match t.store.tokens.shorten ~sid:s.sid ~until:(now () +. resume_grace) with
+          | Ok false ->
+            Result.iter (fun (s : session) -> ignore (t.store.tokens.revoke ~sid:s.sid)) (verify_session t successor);
+            Error Invalid_token
+          | Ok true | Error _ -> Ok (user, successor)))
 
 let set_login_cookie t c ?(same_site = Cookie.Lax) ?(http_only = true) ?secure token =
   (* Secure-by-default on HTTPS, exactly as the Session middleware — so the login cookie can't leak over

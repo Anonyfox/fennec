@@ -237,6 +237,8 @@ type token_store = {
   find_live : sid:string -> hashed:string -> now:float -> (session_info option, error) result;
   list_for_user : user_id -> now:float -> (session_info list, error) result;
   touch : sid:string -> now:float -> (unit, error) result;
+  shorten : sid:string -> until:float -> (bool, error) result;
+      (** Lets a session end at [until], unless it ends earlier. [false] if there is no such session any more: it does not come back. *)
   revoke : sid:string -> (bool, error) result;
   revoke_user : user_id -> ?keep:string -> unit -> (int, error) result;
   gc_expired : now:float -> (int, error) result;
@@ -1255,7 +1257,7 @@ val replace_email :
   t -> ?allow_last:bool -> ?verified:bool -> user_id -> old_email:string -> new_email:string -> (user, error) result
 
 (** Set lifecycle status and bump the revocation epoch. Non-[Active] users cannot start new
-    sessions, and validated sessions are rejected after the epoch bump. *)
+    sessions, and those that they have end as after {!set_password}. *)
 val set_user_status : t -> user_id -> user_status -> (user, error) result
 
 (** Mark an account temporarily inactive. *)

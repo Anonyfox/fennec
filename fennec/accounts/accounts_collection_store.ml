@@ -557,6 +557,11 @@ module Codec = Accounts_codec
           | Ok _ -> Ok ()
           | Error e -> Error (Store_error e))
     in
+    let shorten ~sid ~until =
+      let update = Bson.doc [ ("$min", Bson.doc [ ("expiresAt", Bson.float until) ]) ] in
+      let is_there n = n > 0 || c.tokens.find_one (id_selector sid) <> None in
+      Result.map is_there (map_store_error (c.tokens.update_one ~filter:(id_selector sid) ~update))
+    in
     let revoke ~sid =
       with_lock mutex (fun () -> map_store_error (Result.map (fun n -> n > 0) (c.tokens.delete_many (id_selector sid))))
     in
@@ -584,7 +589,7 @@ module Codec = Accounts_codec
                  | _ -> None)
           |> List.fold_left (fun acc sid -> delete_sid sid acc) (Ok 0))
     in
-    ({ record; find_live; list_for_user; touch; revoke; revoke_user; gc_expired } : token_store)
+    ({ record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired } : token_store)
 
   let make ?(ensure_indexes = fun () -> ()) collections =
     let mutex = Mutex.create () in
