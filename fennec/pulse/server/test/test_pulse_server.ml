@@ -12,7 +12,7 @@ module B = Bson
 
 let fake_channel () =
   let out = ref [] in
-  let ch = { Ws.send = (fun s -> out := s :: !out); flush = ignore; on_text = (fun _ -> ()); on_close = (fun () -> ()) } in
+  let ch = { Ws.send = (fun s -> out := s :: !out); flush = ignore; on_text = (fun _ -> ()); on_close = (fun () -> ()); may_stay = (fun () -> true) } in
   (ch, out)
 
 let emitted out = List.rev_map Msg.decode !out

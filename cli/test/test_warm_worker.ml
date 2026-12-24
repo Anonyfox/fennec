@@ -9,8 +9,11 @@
      B. a CROSS-FILE chain works (a dep .cma Dynlinked before the leaf module that uses it);
      C. CHANGED-MODULE reload across two requests to ONE worker — load Widget v1, then Widget v2 (same
         module name) — with no "already loaded" conflict, because each run forks;
-     D. the FALLBACK fires: once the worker is killed, [run]/[healthy] return None/false so the caller
-        can drop to the cold path.
+     D. a worker that was killed, or that ends at its start, is told to the caller, who starts another or
+        goes the cold way;
+     I. a run that never ends is ended once nobody wants it, and the next one is served at once;
+     K. nothing of a run stays behind when the worker is ended, and a program that a run leaves behind
+        keeps nobody waiting.
 
    Artifacts are forced to exist by the rule's (deps …). dune runs this rule's action inside the build
    tree (cwd = …/_build/default/cli/test), so we anchor on the BUILD ROOT — the ancestor dir that
@@ -81,14 +84,16 @@ let () =
 
   let started = Unix.gettimeofday () in
   (match Fennec_dev.Test_worker.spawn ~root:bd () with
-   | None -> check (Printf.sprintf "the worker answers (nothing after %.1f s)" (Unix.gettimeofday () -. started)) false
+   | None -> check "there is a worker" false
    | Some w ->
-     check "worker spawns + handshakes" true;
+     check (Printf.sprintf "nobody waits for a worker that begins (%.0f ms)" ((Unix.gettimeofday () -. started) *. 1000.))
+       (not (Fennec_dev.Test_worker.has_answered w));
 
      (* ── A. the example component inline tests, warm ───────────────────────────────────────── *)
      (match Fennec_dev.Test_worker.run w ~chain:example_chain with
-      | None -> check "A: example component tests run via worker" false
-      | Some r ->
+      | Error _ -> check "A: example component tests run via worker" false
+      | Ok r ->
+        check "A: and it has answered" (Fennec_dev.Test_worker.has_answered w);
         check "A: example exit code 0" (r.exit_code = 0);
         if r.exit_code <> 0 then Printf.printf "    exit %d, saying:\n%s\n%!" r.exit_code r.output;
         check "A: ran the inline component tests (>= 10)" (component_checks r.output >= 10);
@@ -101,17 +106,17 @@ let () =
 
      (* the SAME chain again in the same worker (warm-warm) must also be green + scoped *)
      (match Fennec_dev.Test_worker.run w ~chain:example_chain with
-      | Some r -> check "A2: example re-run in same worker still green + scoped"
+      | Ok r -> check "A2: example re-run in same worker still green + scoped"
           (r.exit_code = 0 && component_checks r.output >= 10 && not (str_contains r.output "fennec/"))
-      | None -> check "A2: example re-run in same worker still green + scoped" false);
+      | Error _ -> check "A2: example re-run in same worker still green + scoped" false);
 
      (* ── B. cross-file chain (dep .cma before the leaf that references it) ──────────────────── *)
      let chain_v1 =
        [ bp "cli/test/wwfix/dep/wwfix_dep.cma"; bp "cli/test/wwfix/v1/.wwfix_v1.objs/byte/widget.cmo" ]
      in
      (match Fennec_dev.Test_worker.run w ~chain:chain_v1 with
-      | None -> check "B: cross-file chain runs" false
-      | Some r ->
+      | Error _ -> check "B: cross-file chain runs" false
+      | Ok r ->
         check "B: cross-file chain exit 0" (r.exit_code = 0);
         check "B: leaf saw the dep's marker (dep loaded first)" (str_contains r.output "WW:marker");
         check "B: ran v1" (str_contains r.output "v1"));
@@ -121,8 +126,8 @@ let () =
        [ bp "cli/test/wwfix/dep/wwfix_dep.cma"; bp "cli/test/wwfix/v2/.wwfix_v2.objs/byte/widget.cmo" ]
      in
      (match Fennec_dev.Test_worker.run w ~chain:chain_v2 with
-      | None -> check "C: reload v2 runs" false
-      | Some r ->
+      | Error _ -> check "C: reload v2 runs" false
+      | Ok r ->
         check "C: reload v2 exit 0 (no module-already-loaded conflict)" (r.exit_code = 0);
         check "C: v2 body actually ran (fresh bytes, not the cached v1)" (str_contains r.output "v2"));
 
@@ -134,13 +139,13 @@ let () =
       | Some str_cma, Some unix_cma ->
         let leaf = bp "cli/test/wwfix/ext/.wwfix_ext.objs/byte/ext_widget.cmo" in
         (match Fennec_dev.Test_worker.run w ~chain:[ str_cma; leaf ] with
-         | None -> check "F: an installed archive the worker lacks loads" false
-         | Some r ->
+         | Error _ -> check "F: an installed archive the worker lacks loads" false
+         | Ok r ->
            check "F: an installed archive the worker lacks loads (exit 0)" (r.exit_code = 0);
            check "F: the leaf used it (Str ran in the worker)" (str_contains r.output "bonono"));
         (match Fennec_dev.Test_worker.run w ~chain:[ unix_cma; str_cma; leaf ] with
-         | None -> check "G: an already-linked archive is satisfied" false
-         | Some r -> check "G: an already-linked archive is satisfied (exit 0, leaf ran)" (r.exit_code = 0 && str_contains r.output "bonono"))
+         | Error _ -> check "G: an already-linked archive is satisfied" false
+         | Ok r -> check "G: an already-linked archive is satisfied (exit 0, leaf ran)" (r.exit_code = 0 && str_contains r.output "bonono"))
       | _ -> check "F/G: dune passed the str/unix install paths (WWFIX_STR_CMA, WWFIX_UNIX_CMA)" false);
 
      (* ── E. INTEGRATED dev-loop edit: Dev_tests.run_changed through the worker ──────────────────
@@ -195,11 +200,11 @@ let () =
      (* the converse first: touching ONLY the native exe is no reason to re-run a warm runner *)
      bump exe_abs;
      check "E: a warm runner ignores its native exe (never built in the warm loop)"
-       (Fennec_dev.Dev_tests.run_changed dt = None);
+       (Fennec_dev.Dev_tests.run_changed dt = Nothing_changed);
      bump (bp "examples/site/web/components/site_components.cma");
      (match Fennec_dev.Dev_tests.run_changed dt with
-      | None -> check "E: integrated run_changed produced a result" false
-      | Some s ->
+      | Nothing_changed | Unwanted | Not_loaded _ | Worker_ended -> check "E: integrated run_changed produced a result" false
+      | Ran s ->
         check "E: integrated run is green + scoped (>= 10 passed, 0 failed)"
           (s.Fennec_dev.Dev_tests.total_passed >= 10 && s.Fennec_dev.Dev_tests.total_failed = 0);
         let warm = List.for_all (fun (r : Fennec_dev.Dev_tests.result) -> r.Fennec_dev.Dev_tests.via = Fennec_dev.Dev_tests.Warm) s.Fennec_dev.Dev_tests.results in
@@ -212,14 +217,48 @@ let () =
              r.Fennec_dev.Dev_tests.ms r.Fennec_dev.Dev_tests.dynlink_ms r.Fennec_dev.Dev_tests.run_ms
          | [] -> ()));
 
-     (* ── D. fallback: kill the worker, then run/healthy must give up cleanly ────────────────── *)
-     (try Unix.kill (Fennec_dev.Test_worker.pid w) Sys.sigkill with _ -> ());
-     Unix.sleepf 0.2;
-     check "D: healthy is false after the worker is killed" (not (Fennec_dev.Test_worker.healthy w));
-     check "D: run returns None after the worker is killed (→ caller falls back)"
-       (Fennec_dev.Test_worker.run w ~chain:example_chain = None);
+     (* ── I, K. runs that do not end, or leave something behind ──────────────────────────────── *)
+     let endless = [ bp "cli/test/wwfix/endless/.wwfix_endless.objs/byte/endless.cmo" ] in
+     let pid_file = Filename.temp_file "wwfix" ".pid" in
+     at_exit (fun () -> Sys.remove pid_file);
+     let who () = int_of_string_opt (In_channel.with_open_bin pid_file In_channel.input_all) in
+     let lives pid = match Unix.kill pid 0 with () -> true | exception Unix.Unix_error _ -> false in
+     let settings = [ ("WWFIX_PID", pid_file) ] in
+     (* nobody wants it any more as soon as it runs *)
+     let runs = ref None in
+     let once_it_runs f () = runs := who (); if !runs <> None then f (); !runs <> None in
+     let left = Fennec_dev.Test_worker.run w ~settings ~unless:(once_it_runs ignore) ~chain:endless in
+     check "I: a run that never ends is left" (left = Error Unwanted);
+     (match Fennec_dev.Test_worker.run w ~chain:example_chain with
+      | Ok r -> check "I: the next one is served, by the same worker" (r.exit_code = 0)
+      | Error _ -> check "I: the next one is served, by the same worker" false);
+     check "I: and nothing is left of the one before" (match !runs with Some pid -> not (lives pid) | None -> false);
+     Out_channel.with_open_bin pid_file ignore;
+     (match Fennec_dev.Test_worker.run w ~settings:(("WWFIX_LEAVES", "a program") :: settings) ~chain:endless with
+      | Ok r ->
+        let pid = Option.get (who ()) in
+        check "K: a program that a run leaves behind keeps nobody waiting" (r.exit_code = 0 && str_contains r.output "begun" && lives pid);
+        Unix.kill pid Sys.sigkill
+      | Error _ -> check "K: a program that a run leaves behind keeps nobody waiting" false);
 
+     (* ── D. a worker that has gone ──────────────────────────────────────────────────────────── *)
+     Unix.kill (Fennec_dev.Test_worker.pid w) Sys.sigkill;
+     check "D: a worker that was killed is told, not waited for" (Fennec_dev.Test_worker.run w ~chain:example_chain = Error Ended);
+     check "D: it had been of use" (Fennec_dev.Test_worker.has_answered w);
      Fennec_dev.Test_worker.shutdown w;
+     let broken = Filename.temp_file "fennec-worker" ".sh" in
+     at_exit (fun () -> Sys.remove broken);
+     Out_channel.with_open_bin broken (fun file -> output_string file "#!/bin/sh\nexit 3\n");
+     Unix.chmod broken 0o755;
+     Unix.putenv "FENNEC_TEST_WORKER" broken;
+     let w = Option.get (Fennec_dev.Test_worker.spawn ~root:bd ()) in
+     check "D: one that ends at its start, too" (Fennec_dev.Test_worker.run w ~chain:example_chain = Error Ended);
+     check "D: and that has been of no use" (not (Fennec_dev.Test_worker.has_answered w));
+     Unix.putenv "FENNEC_TEST_WORKER" worker_file;
+     Out_channel.with_open_bin pid_file ignore;
+     let w = Option.get (Fennec_dev.Test_worker.spawn ~root:bd ()) in
+     ignore (Fennec_dev.Test_worker.run w ~settings ~unless:(once_it_runs (fun () -> Fennec_dev.Test_worker.shutdown w)) ~chain:endless);
+     check "K: the worker ends, and takes the run with it" (match !runs with Some pid -> not (lives pid) | None -> false);
 
      (* ── H. what stays warm is worth it: a run takes a fraction of a worker's start ──────────
         In processor time, which the machine's other work adds nothing to; the clock counts all of it. *)

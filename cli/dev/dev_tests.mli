@@ -3,7 +3,16 @@
     After a green settle from [dune build --watch], the supervisor calls {!run_changed}
     to re-execute only the runners whose inputs changed. Test results are captured
     (not streamed to stdout) so the supervisor can render them in its own UI. Tests run
-    AFTER the server restart/livereload — they never gate the page. *)
+    AFTER the server restart/livereload — they never gate the page, and a newer build ends them.
+
+    {[
+      let tests = Dev_tests.create ~root () in
+      let watch = Dune_watch.start (app @ Dev_tests.targets tests) in
+      (* after each good build: *)
+      match Dev_tests.run_changed tests ~unless:(fun () -> Dune_watch.news watch <> []) with
+      | Ran summary -> Printf.printf "%d passed, %d failed" summary.total_passed summary.total_failed
+      | Nothing_changed | Unwanted | Not_loaded _ | Worker_ended -> ()
+    ]} *)
 
 (** A discovered inline test runner. *)
 type runner = {
@@ -16,8 +25,9 @@ type runner = {
 type t
 
 (** Discover inline test runners under [root] (the workspace root). Uses [dune describe tests] before the watch starts,
-    falling back to existing runner artifacts on older Dune versions. Returns build targets to add to [dune build --watch]. *)
-val create : ?watch_roots:string list -> root:string -> unit -> t
+    falling back to existing runner artifacts on older Dune versions. A suite that has not ended after [patience] seconds is stopped
+    and told: 300, or thirty times what [HUNT_LIMIT_S] gives a single test. *)
+val create : ?watch_roots:string list -> ?patience:float -> root:string -> unit -> t
 
 (** What the watch must build for the tests. With a warm worker attached, a runner whose chain derives
     contributes exactly the bytecode objects the worker loads (its local libraries' [.cma]s + the runner
@@ -31,32 +41,21 @@ val targets : t -> string list
     the watch loop starts. A missing input reads [0.0], so its first build still counts as a change. *)
 val prime : t -> unit
 
-(** How many builds this module requested THROUGH the running watcher ([dune rpc build] of a native
-    runner, after a warm-path failure) since the last call. The watcher reports each as a settle with no
-    edit behind it; the supervisor drops that many. Resets the count. *)
-val take_rpc_settles : t -> int
-
-(** Attach (or detach with [None]) the resident warm test worker. While set, {!run_changed} tries the
-    worker first per runner and falls back to the cold native exe on any miss. *)
+(** Attach (or detach with [None]) the resident warm test worker. While set, every runner that has a chain runs in it, any other one
+    as its native exe. What a worker before this one could not load is tried again. *)
 val set_worker : t -> Test_worker.t option -> unit
-
-(** Reset the per-target chains (they re-derive from the cached [dune describe]). The describe itself
-    is re-read where staleness shows: a chain that fails to load re-reads it (lock-free, in its own
-    build dir) and, when the library graph moved, retries warm on the new chain. *)
-val invalidate_chains : t -> unit
 
 (** Start reading what dune knows of the workspace (libraries, test runners) at dev-server boot, so the
     first edit's tests start warm. It runs in the background until the function returned is called, which
     waits for it. Best-effort: a failure just leaves cold-fallback. *)
 val start_describe : t -> unit -> unit
 
-(** Re-read the library graph now (a build named a target that no longer exists); when it moved, the
-    chains and runners re-derive and {!take_replan} answers true. *)
-val refresh : t -> unit
+(** Whether a dune file of the app was added, written or removed since the library graph was read. Walks through its folders. *)
+val has_new_stanzas : t -> bool
 
-(** Whether a describe re-read since the last call changed what the warm path loads — the watch must
-    then be re-planned ({!targets}) so later edits rebuild the new objects. Resets the flag. *)
-val take_replan : t -> bool
+(** Re-read the library graph now, for {!has_new_stanzas} or a build named a target that no longer exists. Whether it moved: then
+    chains and runners re-derive, and {!targets} may be others. *)
+val refresh : t -> bool
 
 (** How a {!result} was produced: [Cold] = the native exe one-shot; [Warm] = the resident worker. *)
 type via = Warm | Cold of string (** why it could not run warm: no worker, no chain (and why), a load failure *)
@@ -77,11 +76,28 @@ type result = {
 (** Aggregated result across all re-run libraries: per-lib {!result} list plus total tallies. *)
 type summary = { results : result list; total_passed : int; total_failed : int; ms : float }
 
-(** Re-run every runner whose inputs advanced since the last call (warm via the worker when attached +
-    derivable, else cold — a warm runner whose worker run fails gets its native exe built on demand
-    through the watcher). Returns [None] if nothing changed. Captures output so the dev UI can display
-    it without interleaving stdout. *)
-val run_changed : t -> summary option
+(** Two rounds as one: of a library that ran in both, the later result. *)
+val join : summary -> summary -> summary
+
+(** What became of a round. *)
+type round =
+  | Nothing_changed
+  | Ran of summary
+  | Unwanted  (** a newer build was done before the round was *)
+  | Not_loaded of runner * string
+      (** the worker could not load what this runner is made of, and why: {!not_loaded}, and what {!targets} says then has to be built *)
+  | Worker_ended  (** it has to be started again, or given up *)
+
+(** Run every runner whose inputs have changed since it last ran in a round that came to its end, one after the other. [unless] is
+    asked about ten times a second whether nobody wants the round any more: what runs then is ended, whatever it does. *)
+val run_changed : ?unless:(unit -> bool) -> t -> round
+
+(** A chain that did not load: either the library graph has moved, or this worker cannot carry the runner, which runs cold from now
+    on. {!targets} are others afterwards, or the round is worth a second try. *)
+val not_loaded : t -> runner -> string -> unit
+
+(** The library whose tests run now, and since when. *)
+val running : t -> (string * float) option
 
 (**/**)
 

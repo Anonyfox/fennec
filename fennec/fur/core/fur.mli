@@ -590,76 +590,62 @@ module Data : sig
       {!Sift.encode_json} produced — wire shape = model shape, no second serializer. *)
   val model : 'a Sift.t -> string -> ?client_only:bool -> fallback:'a -> unit -> 'a t
 
-  (** {2 Co-located resources — the SERVER fetcher declared inline}
+  (** {2 The data of a component, its fetcher beside it}
 
-      {!string} / {!model} key a resource to a path, but the path's VALUE still lives elsewhere
-      (server.ml): an SSR seed source AND a separate HTTP route, both keyed by a magic string — the
-      data is invisible from the component. {!local} / {!model_local} kill that split: the component
-      declares the server fetcher {b in the same file}, server-only, and the framework auto-registers
-      BOTH the SSR seed source and the HTTP refetch route (path derived from the name, or [~path]). The
-      app author wires nothing — the same fusion {!Pulse.publish} performs for a live publication.
+      {!string} and {!model} name an address, and what is there stands elsewhere: a route, and the [?source] of
+      the page's handler. With {!local} and {!model_local} the component says itself how the server comes by its
+      data, and nothing else has to be written:
 
-      The fetcher is {!Server_only.fn}-wrapped, so it is leak-proof two ways: it has no {!Sift} (it can
-      never be seeded — only the value it produces is), and the fur ppx leaves it out of the jsoo bundle
-      (like a handler's [load]), with everything in the file that only it uses: a key, a helper, a module.
-      Where the ppx cannot tell whose something is, the build stops. What it needs of another file belongs
-      in one that the browser never gets, like a workflow. On the client {!local}/{!model_local} are just the
-      seeded, refetchable resource reading the path. *)
+      {@ocaml skip[
+        let weather = Data.local ("weather-" ^ city) ~fallback:"…" (Data.Server_only.fn (fun () -> Weather.of_city city))
+        let view = <p onClick=(Data.refetch weather)>{Data.value weather}</p>
+      ]}
 
-  (** A SERVER-ONLY value: NO {!Sift}, so it can never be seeded — and the fur ppx replaces its body in
-      the client build, so the wrapped server logic never links into the jsoo bundle. *)
+      It is there on the first paint of a page. {!refetch} asks the page that is open for this one value, by the
+      page's own address, and the server renders that page for it: so who may not see the page does not get its data
+      either, and the fetcher knows the same visitor ([Paw.Conn.current ()], the signed-in user) and the same props. A
+      name stands for one value of a page; make it of what the value depends on, as the city here. Declare it in a
+      component that the server renders on that page. A part that only a click shows cannot have one: use a method, or a
+      route and {!string}.
+
+      The browser never gets the fetcher, nor what only the fetcher uses in this file: a key, a helper, a module. Where the
+      ppx cannot tell whose something is, the build stops. What the fetcher needs of another file belongs in
+      one that the browser does not get, like a workflow. *)
+
+  (** What stays on the server: it has no {!Sift}, so it cannot get into a page. *)
   module Server_only : sig
     type 'a t
 
-    (** [fn f] wraps a server fetcher [f] (run on the server to produce a resource's value). *)
+    (** [fn f] — [f] is run on the server when a page is rendered, and when the browser asks for the value again.
+        What it gives goes to the browser, whether the page shows it or not: ask in [f] who may have it. *)
     val fn : (unit -> 'a) -> 'a t
   end
 
-  (** [local name ?path ~fallback fetch] — a STRING resource whose SERVER fetcher is declared INLINE.
-      The served path is [~path] (verbatim) or ["/api/" ^ name] (a [name] already starting with ["/"] is
-      taken as the path). Declaring it registers [fetch] as both the SSR seed source and the auto-mounted
-      refetch route for that path; the returned resource reads the seed and refetches the path exactly
-      like {!string}. On the client the ppx strips [fetch] — only the path crosses. "Local" names where
-      the fetcher is declared, not where the value lives: for a component's local UI state (a counter, a
-      toggle) use {!signal} instead. *)
-  val local : string -> ?path:string -> fallback:string -> string Server_only.t -> string t
+  (** [local name ~fallback fetcher] — a text that the server fetches, declared in the component that shows it. (What only
+      this browser has belongs in a {!signal}.) *)
+  val local : string -> fallback:string -> string Server_only.t -> string t
 
-  (** [model_local codec name ?path ~fallback fetch] — the TYPED twin of {!local} over a {!Sift} codec:
-      the inline server [fetch] yields an ['a], seeded with {!Sift.encode_json} and decoded back with
-      {!Sift.decode_json} — typed end to end, no stringly key, no manual decode. The same codec drives
-      the registered SSR seed and the mounted route, so wire shape = model shape on both surfaces. *)
-  val model_local : 'a Sift.t -> string -> ?path:string -> fallback:'a -> 'a Server_only.t -> 'a t
+  (** [model_local codec name ~fallback fetcher] — a typed value, declared in a component. It goes to the browser as
+      {!Sift.encode_json} writes it. *)
+  val model_local : 'a Sift.t -> string -> fallback:'a -> 'a Server_only.t -> 'a t
 
-  (** The CLIENT lowering of {!local}/{!model_local}, emitted by the fur ppx ([-data-client]) — NOT for
-      userland. They take no fetcher (it is stripped) and skip the server-only registration, so a
-      co-located resource compiles on the client to exactly the bare {!string}/{!model} over the derived
-      path: zero client growth versus the un-co-located form. *)
-  val local_client : string -> ?path:string -> fallback:string -> unit -> string t
+  (** What the ppx makes of {!local} and {!model_local} in the browser's copy. Not for you. *)
+  val local_client : string -> fallback:string -> string t
 
-  val model_local_client : 'a Sift.t -> string -> ?path:string -> fallback:'a -> unit -> 'a t
+  val model_local_client : 'a Sift.t -> string -> fallback:'a -> 'a t
 
-  (** {3 The registry the framework drains (not userland)} *)
+  (** {3 For whoever renders a page} *)
 
-  (** One registered co-located source: an opaque handle the framework's route mounter + SSR source
-      read through {!src_produce} / {!src_is_json}. *)
-  type local_src
+  (** [asked target] — the address of a page may name one of its values: the address without that, and the value's key. *)
+  val asked : string -> string * string option
 
-  (** Run a source's inline fetcher and return its bytes (the seed value / the route body). *)
-  val src_produce : local_src -> string
+  (** [fetch key] — the value whose fetcher a component of this render ({!with_context}) has declared, if one has. The
+      fetcher runs once for a render; then the value is in the page's seeds. *)
+  val fetch : string -> [ `Json of string | `Text of string ] option
 
-  (** [true] when the source's bytes are JSON ({!model_local}) — the auto-mounted route serves
-      [application/json]; [false] is the plain-string {!local}, served [text/plain]. *)
-  val src_is_json : local_src -> bool
-
-  (** Derive the served path from a name + optional [~path] (the rule {!local}/{!model_local} use). *)
-  val local_path : ?path:string -> string -> string
-
-  (** All registered co-located sources as [(path, src)] pairs: each is one auto-mounted refetch route
-      AND one SSR seed source. {!Fennec.serve} and the SSR driver drain this at boot. *)
-  val local_sources : unit -> (string * local_src) list
-
-  (** The source registered for a path, if any — the SSR driver's in-process source consults this. *)
-  val local_source : string -> local_src option
+  (** [answer key] — what the browser gets that has asked for one value of a page which has been rendered: its status and
+      its text. Nobody else may keep it: send it with [Cache-Control: no-store]. *)
+  val answer : string -> [> `Json of int * string | `Text of int * string ]
 
   (** The current resolved value of a resource (the fallback while loading). *)
   val value : 'a t -> 'a
@@ -733,14 +719,13 @@ end
 
 (** {1 Routing} *)
 
-(** Pure route-pattern matching utilities (used internally by {!Router} and exposed for
-    custom routing logic or testing). Patterns may contain [:name] segments and a trailing
-    [*name] splat. *)
+(** Pure route-pattern matching utilities, for custom routing logic or testing: the patterns of {!Router} and of Paw's
+    routes. They may contain [:name] segments and a trailing [*name] splat; [*] alone is called ["*"]. *)
 module Matcher : sig
-  (** Captured path parameters: [(name, value)] pairs. *)
+  (** Captured path parameters: [(name, value)] pairs, each value as it is meant and not as an address writes it. *)
   type params = (string * string) list
 
-  (** Split a URL path into non-empty segments. Pure. *)
+  (** Split a URL path into non-empty segments, as they are written in it. Pure. *)
   val segments : string -> string list
 
   (** [match_one ~pattern path] — try one pattern against a path; [Some params] on match. *)
@@ -811,12 +796,12 @@ module Router : sig
   (** The currently matched path as a reactive value (signals re-render on navigation). *)
   val current_path : t -> string
 
-  (** [set_path t target] — update the router's current path (and query) without a browser history push.
-      [target] may carry a [?query] (and a [#fragment], ignored): routes match the path alone. *)
   (** Framework seam: install the params of a render the route table did not dispatch (the server's form
       handlers install their request's). An app never calls it. *)
   val set_params : t -> (string * string) list -> unit
 
+  (** [set_path t target] — update the router's current path (and query) without a browser history push.
+      [target] may carry a [?query] (and a [#fragment], ignored): routes match the path alone. *)
   val set_path : t -> string -> unit
 
   (** The current URL's query as decoded pairs (reactive). *)
@@ -848,15 +833,18 @@ module Router : sig
   val mark_not_found : unit -> unit
 
   (** [build t name params] — reverse routing: the relative path of the route named [name], its
-      [:segment]s filled from [params]. *)
+      [:segment]s filled from [params], each as a name of its own whatever is in it. *)
   val build : t -> string -> (string * string) list -> string
 
   (** [href t name params] — {!build}, prefixed with the app's mount base: a link to a named route.
       For a query string use {!Fur.Url.with_query}. *)
   val href : t -> string -> (string * string) list -> string
 
-  (** [path t fmt ...] — build an in-app path using a format string. Generated typed path helpers
-      call into this so dynamic route links stay compiler-checked. *)
+  (** [at base pattern params] — the path of a pattern below [base], its holes filled from [params]: what the generated
+      typed path helpers are made of. *)
+  val at : string -> string -> (string * string) list -> string
+
+  (** [path t fmt ...] — build an in-app path using a format string, see {!p}. *)
   val path : t -> ('a, unit, string) format -> 'a
 
   (** [ext fmt ...] — build a raw URL (external or absolute) without the router's base. *)
@@ -885,7 +873,7 @@ module Router : sig
       concurrent requests to one app never share the current path. The SSR driver activates the clone. *)
   val clone_for_render : t -> t
 
-  (** Look up a named segment from the currently matched route. *)
+  (** Look up a named segment from the currently matched route, see {!val:param}. *)
   val param : string -> string option
 
   (** [param_or name default] — param with a fallback string. *)
@@ -894,7 +882,10 @@ end
 
 (** {1 Ambient router helpers} *)
 
-(** [p fmt ...] — build an in-app typed path using the active router's base. *)
+(** [p fmt ...] — build an in-app typed path using the active router's base: [<a href=(p "/tags/%s?page=%d" tag 2)>]. What is
+    put in is escaped, so a tag called ["AC/DC"] has its page at [/tags/AC%2FDC], and {!param} gives ["AC/DC"] there; in
+    the rest of a catch-all page a slash parts two names. A path that no page of the app takes is a [Failure], so a typo is
+    seen at once. *)
 val p : ('a, unit, string) format -> 'a
 
 (** [ext fmt ...] — build a raw URL (including external ones) without the active router's base. *)
@@ -904,7 +895,9 @@ val ext : ('a, unit, string) format -> 'a
     (reverse routing, active router). For a query string use {!Url.with_query}. *)
 val href : string -> (string * string) list -> string
 
-(** Look up a named segment from the currently matched route, using the active router. *)
+(** Look up a named segment from the currently matched route, using the active router. It is the name as it is meant, on the
+    server and in the browser: ["gr\195\188n"] of [/tags/gr%C3%BCn]. In the rest of a catch-all page, ["*"], a slash parts two
+    names, and one that belongs to a name stays [%2F]. *)
 val param : string -> string option
 
 (** [param_or name default] — param with a fallback, using the active router. *)
@@ -921,10 +914,10 @@ val query : string -> string option
 val query_params : unit -> (string * string) list
 
 (** Read the current URL path in any view — a page, a component, a layout: ["/dens/7"], absolute (the
-    app's base included), without its query. Isomorphic
-    and reactive like {!query}: the request's path during SSR, [location.pathname] in the browser, and a
-    navigation re-renders what read it. React Router's [useLocation().pathname] — what a nav bar reads
-    to highlight the active link (the section you're in). *)
+    app's base included), without its query, and in the one form of [Paw.Conn.path] (["/dens/7/"] is
+    ["/dens/7"], too). Isomorphic and reactive like {!query}: the request's path during SSR,
+    [location.pathname] in the browser, and a navigation re-renders what read it. React Router's
+    [useLocation().pathname] — what a nav bar reads to highlight the active link (the section you're in). *)
 val pathname : unit -> string
 
 (** Go to a path from code, like a clicked link: [navigate ("/p/" ^ id)]. A page of this app renders in
@@ -1052,6 +1045,9 @@ type mount = {
 
 (** The JavaScript a page of this app boots: [/_apps/<app>/main.js], or [""] for a static app. *)
 val mount_bundle : mount -> string
+
+(** The app that a path belongs to: of the mounts whose base it is at or below, the one with the longest. *)
+val mount_of : mount list -> string -> mount option
 
 (** {1 Reconciler} *)
 

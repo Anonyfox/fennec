@@ -74,7 +74,7 @@ Convenient in spring, catastrophic by summer when the wall lets go.
 Dig the store *up-slope* of the sleeping chamber, even if it costs you a few extra lengths of tunnel.
 Future-you, standing in a pile of last season's seeds, will thank present-you.|md};
 
-    article ~slug:"the-hawk-schedule" ~title:"The hawk schedule" ~author:"vera" ~tags:[ "field" ]
+    article ~slug:"the-hawk-schedule" ~title:"The hawk schedule" ~author:"vera" ~tags:[ "field"; "sky & sand" ]
       ~date:"2026-02-18 08:00:00"
       {md|The hawks keep better time than we do. Here is roughly when they work, based on a season of
 nervous observation from a very small hole.

@@ -24,6 +24,55 @@ let%test "EJSON preserves Int64 type and magnitude beyond 2^53" =
   | B.Document [ ("small", B.Int64 7L); ("big", B.Int64 b) ] -> Int64.equal b big
   | _ -> false
 
+(* ── straight into the text ── *)
+
+let any_value =
+  let open Hunt_prop.Gen in
+  let name = oneof [ oneof_list [ "$date"; "$type"; "$value"; "$binary"; "$escape"; "$oid"; ""; "a"; "ü" ]; string_size (int_bound 5) ] in
+  let number = oneof [ float; map (fun n -> float_of_int n /. 100.) int; oneof_list [ nan; infinity; 0.1; 1e15; 1e300; -0. ] ] in
+  let whole = oneof [ int; int_range (-1000) 1000; oneof_list [ min_int; max_int; 0 ] ] in
+  let plain =
+    oneof
+      [
+        oneof_list B.[ Null; Bool true; Bool false; Min_key; Max_key; Object_id "65f0c0ffee65f0c0ffee65f0"; Decimal128 "12.90"; Int64 9_007_199_254_740_993L ];
+        map (fun n -> B.Int n) whole; map (fun f -> B.Float f) number; map (fun s -> B.String s) (string_size (int_bound 12));
+        map (fun n -> B.Date (Int64.of_int n)) whole; map (fun s -> B.Symbol s) (string_size (int_bound 3));
+      ]
+  in
+  let fields value = list_size (int_bound 4) (pair name value) in
+  sized (fix (fun any size ->
+      if size = 0 then plain
+      else
+        let part = any (size / 4) in
+        oneof [ plain; map B.array (list_size (int_bound 4) part); map B.doc (fields part); map (fun scope -> B.Code_with_scope ("f()", scope)) (fields part) ]))
+
+let%prop "what is written straight is what its value of JSON would be" =
+  Hunt_prop.forall ~print:(fun v -> Json.to_string (Ejson.of_bson v)) any_value (fun v ->
+      let same m = Message.encode m = Json.to_string (Message.to_json m) in
+      Ejson.encode v = Json.to_string (Ejson.of_bson v)
+      && same (Message.Added { collection = "c"; id = "1"; fields = [ ("$date", v) ]; sub = Some "s" })
+      && same (Message.Changed { collection = "c"; id = "1"; fields = [ ("a", v); ("b", v); ("$c", v) ]; cleared = [ "d" ]; sub = None })
+      && same (Message.Method { method_ = "m"; params = [ v; v ]; id = "1"; random_seed = Some v })
+      && same (Message.Result { id = "1"; error = None; result = Some v }))
+
+let%prop "a number has as many digits as it needs, and comes back as it was" =
+  Hunt_prop.forall ~print:string_of_float Hunt_prop.Gen.(oneof [ float; map (fun n -> float_of_int n /. 100.) (int_bound 10_000_000) ]) (fun f ->
+      match Json.parse (Json.to_string (Json.Number f)) with Json.Number back -> back = f | _ -> not (Float.is_finite f))
+
+let%test "a price is written as a price" = Ejson.encode (B.array [ B.float 0.1; B.float 12.99; B.float 48.137154; B.float (1. /. 3.) ]) = "[0.1,12.99,48.137154,0.33333333333333331]"
+
+(* A browser hangs up on a frame that is no UTF-8, and asks again: one such text in a collection would shut out whoever subscribes. *)
+let%test "what goes out is UTF-8: U+FFFD stands for bytes that are no letter" =
+  let written s = Json.to_string (Json.String s) in
+  written "Gr\xc3\xbc\xc3\x9fe, \"\xf0\x9f\xa6\x8a\"\n" = "\"Grüße, \\\"🦊\\\"\\n\""
+  && written "a\xffb" = "\"a\u{FFFD}b\""
+  && written (String.sub "Grü" 0 3) = "\"Gr\u{FFFD}\""
+  && written "\xff\001" = "\"\u{FFFD}\\u0001\"" && written "" = "\"\""
+
+let%test "what comes in is UTF-8, or no message" =
+  Json.parse_opt "\"Gr\xc3\xbc\xc3\x9fe\"" = Some (Json.String "Grüße")
+  && Json.parse_opt "\"a\xffb\"" = None && Json.parse_opt "\"a\xc3" = None && Json.parse_opt "\"a\xc3\"" = None
+
 (* ── message codec ── *)
 let%test "Message round-trips a sub-tagged added" =
   match Message.decode (Message.encode (Message.Added { collection = "c"; id = "1"; fields = [ ("n", B.int 1) ]; sub = Some "s1" })) with

@@ -24,7 +24,7 @@ let make ~(article : Article.t) () =
     <Byline article=article />
     <div class="prose">{Fur.raw (Markdown.to_html article.body)}</div>
     <div class="post-tags">
-      {each article.tags (fun t -> <a class="tag" key=t href={"/tag/" ^ t}>{"#" ^ t}</a>)}
+      {each article.tags (fun t -> <a class="tag" key=t href={"/tag/" ^ Fur.Url.encode t}>{"#" ^ t}</a>)}
     </div>
   </article>
 

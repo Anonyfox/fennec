@@ -65,5 +65,6 @@ val delete : string -> t -> t
 val patch : string -> t -> t
 
 (** A paw from a [request -> response option] (e.g. static files): answers on [Some], else
-    declines. *)
+    declines. It is asked before anybody knows whether the request may have the answer, so it only
+    looks and changes nothing. *)
 val fallthrough : (Http.request -> Http.response option) -> t

@@ -11,20 +11,18 @@ type t = Pipeline.t
 let seq = Pipeline.seq
 let pass = Pipeline.pass
 
-(* [prefix] itself or a path below it, on a segment boundary ("/admin" covers "/admin", "/admin/",
-   "/admin/x" — never "/administrator"); "/" or "" covers everything *)
-let covers prefix path =
-  let n = String.length prefix in
-  n <= 1
-  || String.starts_with ~prefix path
-     && (String.length path = n || path.[n] = '/' || prefix.[n - 1] = '/')
+(* is a request at one of these paths, or below it? *)
+let at prefixes =
+  let prefixes = List.map Paw_path.plain prefixes in
+  fun c -> List.exists (fun above -> Paw_path.covers above (Conn.path c)) prefixes
 
-let under prefixes paw c = if List.exists (fun p -> covers p (Conn.path c)) prefixes then paw c else c
-let except prefixes paw c = if List.exists (fun p -> covers p (Conn.path c)) prefixes then c else paw c
+let under prefixes = let is_there = at prefixes in fun paw c -> if is_there c then paw c else c
+let except prefixes = let is_there = at prefixes in fun paw c -> if is_there c then c else paw c
 
 let%test "under: a prefix covers itself and below, on segment boundaries only" =
-  covers "/admin" "/admin" && covers "/admin" "/admin/x" && covers "/admin/" "/admin/x"
-  && (not (covers "/admin" "/administrator")) && (not (covers "/admin" "/")) && covers "/" "/anything"
+  let covers above path = at [ above ] (Conn.make (Http.make_request ~meth:Http.GET ~path ())) in
+  covers "/admin" "/admin" && covers "/admin" "/admin/x" && covers "/admin/" "/admin/x" && covers "/admin/" "/admin"
+  && (not (covers "/admin" "/administrator")) && (not (covers "/admin" "/")) && covers "/" "/anything" && covers "" "/anything"
 let%test "except: everything but the named prefixes" =
   let hits = ref 0 in
   let tag : t = fun c -> incr hits; c in
@@ -261,6 +259,7 @@ module Sni = Sni
 module Https = Https
 module Cert_store = Cert_store
 module Acme = Acme
+module Dial = Dial
 module Https_client = Https_client
 
 (** One order of a certificate, which {!Acme} makes when there is a need. *)

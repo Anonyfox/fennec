@@ -115,12 +115,12 @@ let store : store option Atomic.t = Atomic.make None
 
 (* ──── capture ──── *)
 
-let addrs l = String.concat ", " (List.map Mail.Address.to_header l)
+let addrs l = String.concat ", " (List.map Mail.Address.to_string l)
 
 let of_mail (m : Mail.t) =
-  { id = ""; at = Unix.gettimeofday (); from = Mail.Address.to_header m.Mail.from; to_ = addrs m.Mail.to_;
+  { id = ""; at = Unix.gettimeofday (); from = Mail.Address.to_string m.Mail.from; to_ = addrs m.Mail.to_;
     cc = addrs m.Mail.cc; bcc = addrs m.Mail.bcc;
-    reply_to = (match m.Mail.reply_to with Some a -> Mail.Address.to_header a | None -> "");
+    reply_to = (match m.Mail.reply_to with Some a -> Mail.Address.to_string a | None -> "");
     subject = m.Mail.subject; text = Option.value ~default:"" m.Mail.text; html = Option.value ~default:"" m.Mail.html;
     eml = (try Mail.to_mime m with _ -> "");
     attachments =
@@ -337,7 +337,7 @@ let paw : Paw.t =
 (* ──── tests ──── *)
 
 let _mail ?html ?(subject = "Hello <you>") () =
-  Mail.make ~from:(Mail.Address.v ~name:"Shop" "shop@x.test") ~to_:[ Mail.Address.v "a@x.test" ] ~subject ~text:"hi & bye"
+  Mail.make ~from:(Mail.Address.v ~name:"Café" "shop@x.test") ~to_:[ Mail.Address.v "a@x.test" ] ~subject ~text:"hi & bye"
     ?html ()
 
 let%test "the page escapes what the mail says and frames HTML in a sandbox" =
@@ -359,7 +359,7 @@ let%test "the in-process store keeps the newest first and caps at keep" =
 let%test "the JSON feed carries what a test asserts on" =
   let m = { (of_mail (_mail ())) with id = "1" } in
   let j = messages_json [ m ] in
-  Hunt_unit.contains j {|"subject":"Hello <you>"|} && Hunt_unit.contains j {|"to":"a@x.test"|}
+  List.for_all (Hunt_unit.contains j) [ {|"subject":"Hello <you>"|}; {|"to":"a@x.test"|}; {|"from":"Café <shop@x.test>"|} ]
 
 let%test "links in the text body are clickable; trailing punctuation stays text" =
   linkify "Verify: https://x.test/verify?token=a&b=1. Thanks <3"

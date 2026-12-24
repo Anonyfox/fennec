@@ -18,7 +18,10 @@ val has_body : int -> bool
 
 type request = {
   meth : meth;
-  path : string;  (** path only, no query string (raw, not percent-decoded) *)
+  path : string;
+      (** the one form of its path, without the query: rules, routes, files and the log all go by this one. However a
+          client writes it, [//admin/./users/%35/] is ["/admin/users/5"] here. See {!Paw_path.plain}. *)
+  raw_path : string;  (** as the client wrote it, for whoever has to check a signature over it *)
   query_string : string;  (** the raw query, parsed lazily by the conn on demand *)
   headers : (string * string) list;
   body : string;
@@ -41,7 +44,7 @@ val make_request :
   unit ->
   request
 (** Build a request; the connection metadata defaults sensibly so tests (and a client) need only the
-    essentials. *)
+    essentials. [path] is as a client writes it. *)
 
 type response = { status : int; headers : (string * string) list; body : string }
 
@@ -56,11 +59,15 @@ val percent_decode : string -> string
 (** Decode [%XX] escapes and ['+'] as space (the form-urlencoded convention). Allocation-free when
     there is nothing to decode; malformed escapes pass through literally. *)
 
+val utf_8 : string -> string
+(** The text itself if it is one, and U+FFFD in place of bytes that are no letter: what a browser makes of them. *)
+
 val percent_encode : string -> string
 (** Escape everything but the RFC 3986 unreserved set ([A-Za-z0-9-_.~]). *)
 
 val parse_query : string -> (string * string) list
 (** Parse ["a=1&b=two+words"] into percent-decoded pairs (a bare key yields [("k", "")]). *)
 
-val split_target : string -> string * string
-(** Split ["/path?a=1"] into [(path, raw_query)]. *)
+val split_target : string -> string option * string * string
+(** What the line of a request asks for: ["/path?a=1"] is [(None, "/path", "a=1")]. A proxy is asked with a whole address,
+    and a server has to understand that, too: ["http://example.com/path"] is [(Some "example.com", "/path", "")]. *)

@@ -160,8 +160,9 @@ let make ~secret ~store ?(ttl = 600.) ?(token_bytes = 32) ?(id_bytes = 16) ?(now
   if id_bytes < 8 then invalid_arg "Fennec.Accounts.Challenge.make: ~id_bytes must be at least 8";
   { secret; store; ttl; token_bytes; id_bytes; now }
 
-let hash_secret t ~purpose ~id secret =
-  b64e (hmac_sha256 ~key:t.secret (String.concat "\000" [ string_of_purpose purpose; id; secret ]))
+(* A code that belongs to the token is a part of its secret: without it the token is as good as a wrong one, wherever somebody tries it. *)
+let hash_secret t ~purpose ~id ?code secret =
+  b64e (hmac_sha256 ~key:t.secret (String.concat "\000" ([ string_of_purpose purpose; id; secret ] @ Option.to_list code)))
 
 let parse_token token =
   match String.index_opt token '.' with
@@ -173,7 +174,10 @@ let parse_token token =
     let secret = String.sub token (i + 1) (String.length token - i - 1) in
     Ok (id, secret)
 
-let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
+(* so long somebody who comes late still hears that it has expired, and not that there is no such link *)
+let kept_after_expiry = 7. *. 86_400.
+
+let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts ?code () =
   let metadata = normalize_metadata metadata in
   let ttl = match ttl with Some ttl -> ttl | None -> t.ttl in
   if ttl <= 0. then Error (Invalid_request "ttl must be positive")
@@ -186,6 +190,8 @@ let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
             let id = b64e (secure_random t.id_bytes) in
             let secret = b64e (secure_random t.token_bytes) in
             let created_at = t.now () in
+            (* each new one clears away the old ones, there is nobody else who would *)
+            ignore (t.store.gc_expired ~now:(created_at -. kept_after_expiry));
             let record =
               {
                 id;
@@ -199,7 +205,7 @@ let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
                 max_attempts;
               }
             in
-            let secret_hash = hash_secret t ~purpose ~id secret in
+            let secret_hash = hash_secret t ~purpose ~id ?code secret in
             match t.store.insert record ~secret_hash with
             | Ok () -> Ok { token = id ^ "." ^ secret; record }
             | Error (Duplicate_id duplicate) -> attempt (remaining - 1) duplicate
@@ -207,12 +213,31 @@ let create t ~purpose ?(metadata = empty_metadata) ?ttl ?max_attempts () =
         in
         attempt 8 "")
 
-let consume t ~purpose token =
+let consume t ~purpose ?code token =
   Result.bind (parse_token token) (fun (id, secret) ->
-      let secret_hash = hash_secret t ~purpose ~id secret in
+      let secret_hash = hash_secret t ~purpose ~id ?code secret in
       t.store.consume id purpose ~secret_hash ~now:(t.now ()))
 
+(* no secret has this hash, so the store counts a wrong attempt, in the one step in which it does that *)
+let wrong_answer t ~purpose token =
+  Result.iter (fun (id, _) -> ignore (t.store.consume id purpose ~secret_hash:"" ~now:(t.now ()))) (parse_token token)
+
+let refusal (r : record) ~purpose ~now =
+  if r.purpose <> purpose then Some Wrong_purpose
+  else if r.revoked_at <> None then Some Revoked
+  else if r.consumed_at <> None then Some Already_consumed
+  else if now > r.expires_at then Some Expired
+  else if option_exists (fun max -> r.attempts >= max) r.max_attempts then Some Too_many_attempts
+  else None
+
 let find t id = t.store.find id
+
+let about t ~purpose token =
+  Result.bind (parse_token token) (fun (id, _) ->
+      Result.bind (t.store.find id) (function
+        | None -> Error Invalid_token
+        | Some r -> Option.fold ~none:(Ok r) ~some:Result.error (refusal r ~purpose ~now:(t.now ()))))
+
 let revoke t id = t.store.revoke id ~now:(t.now ())
 let revoke_user t ?purpose user_id = t.store.revoke_user ?purpose user_id ~now:(t.now ())
 let revoke_email t ?purpose email = t.store.revoke_email ?purpose (normalize_email email) ~now:(t.now ())
@@ -240,19 +265,13 @@ let memory_store () =
     locked (fun () ->
         match Hashtbl.find_opt rows id with
         | None -> Error Invalid_token
-        | Some (r, _) when r.purpose <> purpose -> Error Wrong_purpose
-        | Some (r, _) when r.revoked_at <> None -> Error Revoked
-        | Some (r, _) when r.consumed_at <> None -> Error Already_consumed
-        | Some (r, _) when now > r.expires_at -> Error Expired
-        | Some (r, _) when option_exists (fun max -> r.attempts >= max) r.max_attempts -> Error Too_many_attempts
-        | Some (r, hash) when not (constant_eq hash secret_hash) ->
-          let attempts = r.attempts + 1 in
-          let r = replace { r with attempts } hash in
-          if option_exists (fun max -> attempts >= max) r.max_attempts then Error Too_many_attempts
-          else Error Invalid_token
-        | Some (r, hash) ->
-          let r = replace { r with consumed_at = Some now } hash in
-          Ok r)
+        | Some (r, hash) -> (
+          match refusal r ~purpose ~now with
+          | Some e -> Error e
+          | None when constant_eq hash secret_hash -> Ok (replace { r with consumed_at = Some now } hash)
+          | None ->
+            let r = replace { r with attempts = r.attempts + 1 } hash in
+            Error (Option.value (refusal r ~purpose ~now) ~default:Invalid_token)))
   in
   let revoke id ~now =
     locked (fun () ->
@@ -380,6 +399,33 @@ let%test "wrong secret increments attempts and enforces max_attempts" =
     && consume t ~purpose:Email_login bad = Error Too_many_attempts
     && consume t ~purpose:Email_login issued.token = Error Too_many_attempts
 
+let%test_unit "a token that belongs with a code opens nothing without it, and a wrong code is an attempt" =
+  let t, _ = test_service () in
+  let issued = Result.get_ok (create t ~purpose:Email_login ~code:"123456" ~max_attempts:4 ()) in
+  let opens ?code () = Result.is_ok (consume t ~purpose:Email_login ?code issued.token) in
+  Hunt_unit.check "not alone" (not (opens ()));
+  Hunt_unit.check "not with another code, or a part of it" (not (opens ~code:"000000" () || opens ~code:"12345" ()));
+  Hunt_unit.check "with its code" (opens ~code:"123456" ());
+  let plain = Result.get_ok (create t ~purpose:Email_login ()) in
+  Hunt_unit.check "nor one without a code when there is one" (Result.is_error (consume t ~purpose:Email_login ~code:"123456" plain.token));
+  let guessed = Result.get_ok (create t ~purpose:Email_login ~code:"123456" ~max_attempts:2 ()) in
+  let guess code = consume t ~purpose:Email_login ~code guessed.token in
+  Hunt_unit.check "after too many wrong ones not with the right one"
+    (List.map guess [ "000000"; "111111"; "123456" ] = [ Error Invalid_token; Error Too_many_attempts; Error Too_many_attempts ])
+
+let%test "a wrong answer to what a token asks is an attempt, too, and a token that is over says so" =
+  let t, set_now = test_service () in
+  let purpose = Mfa_step_up in
+  let issued = Result.get_ok (create t ~purpose ~max_attempts:2 ()) in
+  let about () = Result.map (fun r -> r.id) (about t ~purpose issued.token) in
+  let first = about () in
+  wrong_answer t ~purpose issued.token;
+  let second = about () in
+  wrong_answer t ~purpose issued.token;
+  let after = about () and used = consume t ~purpose issued.token in
+  set_now 1e9;
+  first = Ok issued.record.id && second = first && after = Error Too_many_attempts && used = Error Too_many_attempts && about () = Error Expired
+
 let%test "revoke_user only revokes matching active challenges" =
   let t, _ = test_service () in
   let m1 = { empty_metadata with user_id = Some "u1" } in
@@ -403,6 +449,19 @@ let%test "revoke_email normalizes email and can filter by purpose" =
     && consume t ~purpose:Email_login login.token = Error Revoked
     && Result.is_ok (consume t ~purpose:Password_reset reset.token)
   | _ -> false
+
+let%test "a new challenge clears away those that expired more than a week ago" =
+  let now, set = test_clock () in
+  let t = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~ttl:60. ~now () in
+  let create () = Result.get_ok (create t ~purpose:Email_login ()) in
+  let day = 86_400. in
+  let first = create () in
+  set (now () +. (6. *. day));
+  let second = create () in
+  let late = consume t ~purpose:Email_login first.token in
+  set (now () +. (2. *. day));
+  let _ = create () in
+  late = Error Expired && find t first.record.id = Ok None && find t second.record.id = Ok (Some second.record)
 
 let%test "gc_expired removes only expired records" =
   let t, set_now = test_service ~ttl:10. () in

@@ -14,20 +14,29 @@ open Accounts_request
 open Accounts_lifecycle
 open Accounts_login
 
-let send_failed c exn = Conn.text ~status:500 c ("Accounts delivery failed: " ^ Printexc.to_string exn)
+(* why it failed is for the log, and not for the visitor *)
+let tell_failed = function
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | Failure why -> tell_unless_sent (Error why)
+  | e -> tell_unless_sent (Error (Printexc.to_string e))
+
+let send_failed c e =
+  tell_failed e;
+  Conn.text ~status:500 c "The mail could not be sent. Please try again later."
 
 let password_reset_request_paw t ?(email_param = "email") ~path ~success ~error ~send () =
   Paw.Route.post path (fun c ->
       match Conn.param c email_param with
       | None -> Conn.redirect c error
       | Some email -> (
+        in_even_time @@ fun () ->
         match issue_password_reset t email with
         | Error _ -> Conn.redirect c error
         | Ok None -> Conn.redirect c success
-        | Ok (Some reset) -> (
-          match send reset with
-          | () -> Conn.redirect c success
-          | exception exn -> send_failed c exn)))
+        | Ok (Some reset) ->
+          (* a failure is not shown either: it would say that there is an account *)
+          (try send reset with e -> tell_failed e);
+          Conn.redirect c success))
 
 let append_query url params =
   let query =
@@ -166,8 +175,7 @@ let email_login_link_paw t ?(token_param = "token") ?allow_signup ?link_verified
       | None -> Conn.redirect c error
       | Some token -> (
         redirect_identity_completion t c ?mfa_required ~success ~error
-          (login_with_email_link_completion t email ?current_user_id:(user_id c) ?allow_signup
-             ?link_verified_email (Challenge.token_of_string token))))
+          (login_with_email_link_completion t email ?allow_signup ?link_verified_email (Challenge.token_of_string token))))
 
 let email_otp_request_paw t ?(email_param = "email") ~path ~success ~error ~send () =
   Paw.Route.post path (fun c ->
@@ -193,42 +201,57 @@ let email_otp_paw t ?(token_param = "token") ?(code_param = "code") ?allow_signu
       | Some token, Some code -> (
         (* throttle OTP-code guesses (IP + the OTP token id) so the low-entropy 6-digit code can't be
            brute-forced over the token's lifetime; a throttled attempt looks like a bad code (no oracle) *)
-        let id = match String.index_opt token '.' with Some i -> String.sub token 0 i | None -> token in
-        match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:("otp:" ^ id) with
+        match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(token_rate_key "otp" token) with
         | Error _ -> Conn.redirect c error
         | Ok () ->
           redirect_identity_completion t c ?mfa_required ~success ~error
-            (login_with_email_otp_completion t email ?current_user_id:(user_id c) ?allow_signup
-               ?link_verified_email ~token:(Challenge.token_of_string token) ~code ()))
+            (login_with_email_otp_completion t email ?allow_signup ?link_verified_email
+               ~token:(Challenge.token_of_string token) ~code ()))
       | _ -> Conn.redirect c error)
 
-let redirect_mfa_completion t c ~success ~error mfa_token verification =
-  match verification with
-  | Error _ -> Conn.redirect c error
-  | Ok verification -> (
-    match complete_login_step_up t (Challenge.token_of_string mfa_token) verification with
-    | Error _ -> Conn.redirect c error
-    | Ok (_, session) -> Conn.redirect (set_login_cookie t c session) success)
-
-let mfa_totp_paw t ?(mfa_token_param = "mfaToken") ?(factor_param = "factor") ?(code_param = "code") ~path
-    ~success ~error () =
+let step_up_code_paw t ~mfa_token_param ~code_param ~path ~success ~error complete =
   Paw.Route.post path (fun c ->
-      match (Conn.param c mfa_token_param, Conn.param c factor_param, Conn.param c code_param) with
-      | Some mfa_token, Some factor, Some code ->
-        redirect_mfa_completion t c ~success ~error mfa_token (verify_totp_factor t factor ~code)
+      match (Conn.param c mfa_token_param, Conn.param c code_param) with
+      | Some token, Some code when Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(token_rate_key "step-up" token) = Ok () -> (
+        match complete c (Challenge.token_of_string token) ~code with
+        | Error _ -> Conn.redirect c error
+        | Ok (_, session) -> Conn.redirect (set_login_cookie t c session) success)
       | _ -> Conn.redirect c error)
 
-let mfa_backup_code_paw t ?(mfa_token_param = "mfaToken") ?(user_param = "userId")
-    ?(code_param = "code") ~path ~success ~error () =
-  Paw.Route.post path (fun c ->
-      match (Conn.param c mfa_token_param, Conn.param c user_param, Conn.param c code_param) with
-      | Some mfa_token, Some uid, Some code ->
-        redirect_mfa_completion t c ~success ~error mfa_token (consume_backup_code t uid ~code)
-      | _ -> Conn.redirect c error)
+let mfa_totp_paw t ?(mfa_token_param = "mfaToken") ?(factor_param = "factor") ?(code_param = "code") ~path ~success ~error () =
+  step_up_code_paw t ~mfa_token_param ~code_param ~path ~success ~error (fun c token ~code ->
+      complete_login_step_up_totp t token ~totp_id:(Option.value (Conn.param c factor_param) ~default:"") ~code)
+
+let mfa_backup_code_paw t ?(mfa_token_param = "mfaToken") ?(code_param = "code") ~path ~success ~error () =
+  step_up_code_paw t ~mfa_token_param ~code_param ~path ~success ~error (fun _ token ~code -> complete_login_step_up_backup t token ~code)
 
 let route_redirect c fallback requested = Conn.redirect c (Option.value requested ~default:fallback)
 
-let current_or_state_user c state_user = match user_id c with Some _ as uid -> uid | None -> state_user
+(* What a provider answers comes by an address, and an address can be passed on: whoever opens one that somebody else has made would be
+   signed in as them, or give them a key to the own account. So a browser keeps which questions it has asked, and an answer is only taken
+   from the one that has. Several tabs may ask at once, but the cookie does not grow without end. *)
+let asked_cookie t = t.cookie ^ "_asked"
+let question state = String.sub (sha256_hex (Challenge.token_to_string state)) 0 32
+let asked t c = match Conn.cookie c (asked_cookie t) with Some questions -> String.split_on_char '.' questions | None -> []
+
+let ask t c ?same_site state url =
+  let questions = question state :: List.filteri (fun i _ -> i < 4) (asked t c) in
+  let secure = Conn.over_https c in
+  Conn.redirect (Conn.set_cookie c (asked_cookie t) (String.concat "." questions) ~path:t.path ~max_age:600 ~secure ?same_site) url
+
+let has_asked t c state =
+  let has = List.mem (question state) (asked t c) in
+  if not has then
+    Printf.eprintf
+      "[accounts] %s: this browser has not asked for the answer that it brings. Somebody has passed the address on, or the sign-in began under \
+       another host name than it ends.\n%!"
+      (Conn.path c);
+  has
+
+(* Whom the answer is for: whoever was signed in when they asked, and still is. With nobody signed in it was a sign-in. *)
+let still_there t c = function
+  | Some uid when signed_in_now t c <> Some uid -> Error (Login_rejected "Who has asked is not signed in any more")
+  | asked_by -> Ok asked_by
 
 let json_error ?(status = 400) c reason =
   Conn.json ~status ~headers:[ ("Cache-Control", "no-store") ] c
@@ -274,8 +297,7 @@ let passkey_user_of_account (u : user) =
 
 let passkey_registration_options_paw t relying_party ~path () =
   Paw.Route.get path (fun c ->
-      let c = paw t () c in
-      match user_id c with
+      match signed_in_now t c with
       | None -> json_error ~status:401 c "Unauthorized"
       | Some uid -> (
         match
@@ -292,8 +314,7 @@ let passkey_registration_options_paw t relying_party ~path () =
 
 let passkey_registration_finish_paw t relying_party ~path () =
   Paw.Route.post path (fun c ->
-      let c = paw t () c in
-      match (user_id c, req_body_json c) with
+      match (signed_in_now t c, req_body_json c) with
       | None, _ -> json_error ~status:401 c "Unauthorized"
       | _, None -> json_error c "Malformed JSON"
       | Some uid, Some json -> (
@@ -332,7 +353,7 @@ let passkey_assertion_finish_paw t relying_party ~path () =
         match Option.map Challenge.token_of_string (json_member_string "token" json) with
         | None -> json_error c "Missing passkey token"
         | Some token -> (
-          match finish_passkey_assertion_completion t ?current_user_id:(user_id c) relying_party ~token json with
+          match finish_passkey_assertion_completion t relying_party ~token json with
           | Error e -> json_error c (client_message e)
           | Ok (Identity_step_up_required user) -> json_mfa_required c user
           | Ok (Complete_identity_login login) ->
@@ -400,82 +421,93 @@ let scim_connection_for_request t c =
     | None -> Error (Login_rejected "Invalid SCIM bearer token")
     | Some connection -> Ok connection)
 
-let ensure_scim_account t (connection : Scim.connection) (incoming : Scim.user) =
-  Result.bind (Scim.identity connection incoming |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-    (fun key ->
-      let linked = t.store.identities.Identity.find key in
-      let email = match incoming.emails with email :: _ -> Some email | [] -> None in
-      let ensure_user () =
-        match linked with
-        | Some link -> find_required_user t link.Identity.user_id
-        | None ->
-          Result.bind (create_user t ~username:incoming.user_name ?email ()) (fun user ->
-              Result.bind
-                (attach_identity t.store.identities ~verified_at:(now ()) ~created_at:(now ())
-                   ~user_id:user.id key)
-                (fun _ -> Ok user))
-      in
-      Result.bind (ensure_user ()) (fun user ->
-          Result.bind
-            (Scim.membership connection ~user_id:user.id incoming
-            |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-            (fun membership ->
-              Result.bind
-                (Result.map_error (fun e -> Store_error e)
-                   (t.store.orgs.Org.upsert_membership membership))
-                (fun () -> Ok user))))
+let scim_result r = Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)) r
+let store_result r = Result.map_error (fun e -> Store_error e) r
 
-(* Resolve the Fennec user behind a SCIM user (via its tenant-scoped identity key) and OFFBOARD it:
-   disable the account (bumps the revocation epoch, so the gated paths reject it) AND prune its live
-   session rows (so the zero-read paths reject it too). This is what an IdP deprovision / DELETE must
-   do — flipping the SCIM sync row alone leaves the Fennec account Active with live sessions. The user
-   may already be gone (no link); that is a no-op. Best-effort; never fails the SCIM response. *)
-let scim_offboard_account t (connection : Scim.connection) (scim_user : Scim.user) =
-  match Scim.identity connection scim_user with
-  | Error _ -> ()
-  | Ok key -> (
-    match t.store.identities.Identity.find key with
-    | None -> ()
-    | Some link ->
-      let uid = link.Identity.user_id in
-      ignore (disable_user t uid);
-      ignore (t.store.tokens.revoke_user uid ()))
+(* the account that is linked with a person of a directory *)
+let scim_linked t key = Option.map (fun link -> link.Identity.user_id) (t.store.identities.Identity.find key)
 
-let apply_scim_user t (connection : Scim.connection) (incoming : Scim.user) =
-  let connection_id = connection.id in
-  let existing = t.store.scim.Scim.find_user ~connection_id ~external_id:incoming.external_id in
-  Result.bind
-    (Scim.plan_user connection ~existing ~incoming
-    |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-    (fun plan ->
-      let persist user =
-        Result.bind
-          (Result.map_error (fun e -> Store_error e)
-             (t.store.scim.Scim.upsert_user ~connection_id user))
-          (fun () -> Result.map (fun _ -> user) (ensure_scim_account t connection user))
-      in
-      match plan with
-      | Scim.No_user_change -> Ok incoming
-      | Scim.Create_user user | Scim.Update_user { after = user; _ } -> persist user
-      | Scim.Deprovision_user { after = user; _ } ->
-        (* persist the synced row first (keeps the directory state), THEN offboard the account: an
-           [active=false] deprovision disables the Fennec user + kills its sessions. *)
-        Result.map
-          (fun user -> scim_offboard_account t connection user; user)
-          (persist user))
+let create_scim_account t key (user : Scim.user) =
+  let created =
+    Result.bind (create_user t ~username:user.user_name ?email:(List.nth_opt user.emails 0) ()) (fun account ->
+        attach_identity t.store.identities ~verified_at:(now ()) ~created_at:(now ()) ~user_id:account.id key
+        |> Result.map (fun _ -> account.id))
+  in
+  match created with
+  | Ok _ -> created
+  | Error e -> Option.to_result ~none:e (scim_linked t key) (* another request about the same person was faster *)
+
+(* Whoever the directory counts in is a member and can sign in. Whoever it does not is no member and cannot, and their sessions are over.
+   What has been decided here stays: the role of a member, and that an account is suspended. *)
+let set_scim_access t (connection : Scim.connection) ~user_id (user : Scim.user) =
+  let ( let* ) = Result.bind in
+  let* said = scim_result (Scim.membership connection ~user_id user) in
+  let turn (m : Org.membership) = Some { m with status = said.status; external_id = said.external_id; updated_at = Some (now ()) } in
+  let* member = store_result (t.store.orgs.Org.update_membership ~org_id:said.org_id ~user_id turn) in
+  let* () = if member = None && user.active then store_result (t.store.orgs.upsert_membership said) else Ok () in
+  let was, status = if user.active then (Disabled, Active) else (Active, Disabled) in
+  match change_user_status t user_id ~is_meant:(( = ) was) status with
+  | Error User_not_found when not user.active -> Ok ()
+  | changed -> Result.map ignore changed
+
+(* The account follows what the directory says of a person by now. It is made when the directory counts them in for the first time. If that
+   was so already ([was]), nothing is touched: what has been changed here since then holds. *)
+let rec follow_scim_user t (connection : Scim.connection) ~was (user : Scim.user) =
+  let ( let* ) = Result.bind in
+  let* key = scim_result (Scim.identity connection user) in
+  let was_active = Option.fold ~none:false ~some:(fun (was : Scim.user) -> was.active) was in
+  let* () =
+    match scim_linked t key with
+    | None when not user.active -> Ok ()
+    | Some _ when user.active && was_active -> Ok ()
+    | Some user_id -> set_scim_access t connection ~user_id user
+    | None -> Result.bind (create_scim_account t key user) (fun user_id -> set_scim_access t connection ~user_id user)
+  in
+  (* another request may have said something else meanwhile, or that there is no such person any more *)
+  match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id:user.external_id with
+  | Some now when now.active <> user.active -> follow_scim_user t connection ~was:(Some user) now
+  | None when user.active && connection.allow_deprovision -> follow_scim_user t connection ~was:(Some user) { user with active = false }
+  | _ -> Ok user
+
+(* What [change] makes of the person whom the directory knows by then, in one step: a request that gives them another name and one that
+   deactivates them cannot undo each other. Tells what they were before, too. *)
+let change_scim_user t (connection : Scim.connection) ~external_id change =
+  let was = ref None in
+  let step existing =
+    was := existing;
+    Result.bind (change existing) (fun incoming ->
+        Scim.plan_user connection ~existing ~incoming
+        |> Result.map (function
+             | Scim.No_user_change -> incoming
+             | Create_user user | Update_user { after = user; _ } | Deprovision_user { after = user; _ } -> user))
+  in
+  Result.map (fun user -> (!was, user)) (t.store.scim.Scim.change_user ~connection_id:connection.id ~external_id step)
+
+let change_scim_group t (connection : Scim.connection) ~external_id change =
+  t.store.scim.Scim.change_group ~connection_id:connection.id ~external_id (fun existing ->
+      Result.bind (change existing) (fun incoming ->
+          Result.map (fun _ -> incoming) (Scim.plan_group ~existing ~incoming:(Some incoming))))
+
+let delete_scim_user t (connection : Scim.connection) ~external_id =
+  let ( let* ) = Result.bind in
+  let* gone = scim_result (Scim.user ~external_id ~user_name:external_id ~active:false ()) in
+  let* _ = store_result (t.store.scim.Scim.delete_user ~connection_id:connection.id ~external_id) in
+  if connection.allow_deprovision then Result.map ignore (follow_scim_user t connection ~was:None gone) else Ok ()
 
 let scim_resource_path ~prefix path =
-  let prefix = if String.ends_with ~suffix:"/" prefix then String.sub prefix 0 (String.length prefix - 1) else prefix in
-  if path = prefix ^ "/ServiceProviderConfig" then Some `ServiceProviderConfig
-  else if path = prefix ^ "/ResourceTypes" then Some `ResourceTypes
-  else if path = prefix ^ "/Schemas" then Some `Schemas
-  else if path = prefix ^ "/Users" then Some (`Users None)
-  else if String.starts_with ~prefix:(prefix ^ "/Users/") path then
-    Some (`Users (Some (String.sub path (String.length prefix + 7) (String.length path - String.length prefix - 7))))
-  else if path = prefix ^ "/Groups" then Some (`Groups None)
-  else if String.starts_with ~prefix:(prefix ^ "/Groups/") path then
-    Some (`Groups (Some (String.sub path (String.length prefix + 8) (String.length path - String.length prefix - 8))))
-  else None
+  let prefix = Paw_path.plain prefix in
+  if not (Paw_path.covers prefix path) then None
+  else
+    let above = if prefix = "/" then 0 else String.length prefix in
+    match Paw_path.names (String.sub path above (String.length path - above)) with
+    | [ "ServiceProviderConfig" ] -> Some `ServiceProviderConfig
+    | [ "ResourceTypes" ] -> Some `ResourceTypes
+    | [ "Schemas" ] -> Some `Schemas
+    | [ "Users" ] -> Some (`Users None)
+    | [ "Users"; id ] -> Some (`Users (Some id))
+    | [ "Groups" ] -> Some (`Groups None)
+    | [ "Groups"; id ] -> Some (`Groups (Some id))
+    | _ -> None
 
 let scim_paw t ~prefix () : Paw.t =
  fun c ->
@@ -488,6 +520,23 @@ let scim_paw t ~prefix () : Paw.t =
     match scim_connection_for_request t c with
     | Error e -> json_error ~status:401 c (client_message e)
     | Ok connection -> (
+      let answer ?status show = function
+        | Ok resource -> Conn.json ?status c (Json.to_string (show resource))
+        | Error (Scim.Unknown_resource as e) -> json_error ~status:404 c (Scim.string_of_error e)
+        | Error (Store_error e) -> json_error c (client_message (Store_error e))
+        | Error e -> json_error c (Scim.string_of_error e)
+      in
+      let answer_user ?status = function
+        | Error _ as e -> answer Scim.scim_user_json e
+        | Ok (was, (user : Scim.user)) -> (
+          match follow_scim_user t connection ~was user with
+          | Ok user -> answer ?status Scim.scim_user_json (Ok user)
+          | Error e ->
+            (* somebody who could not get an account is not known either, or the directory would take it for done *)
+            if was = None then ignore (t.store.scim.Scim.delete_user ~connection_id:connection.id ~external_id:user.external_id);
+            json_error c (client_message e))
+      in
+      let patched patch ops = function None -> Error Scim.Unknown_resource | Some resource -> patch resource ops in
       match (Conn.meth c, resource, req_body_json c) with
       | H.GET, `Users None, _ ->
         json_ok c
@@ -497,44 +546,20 @@ let scim_paw t ~prefix () : Paw.t =
                 (List.map Scim.scim_user_json
                    (t.store.scim.Scim.list_users ~connection_id:connection.id ())) );
           ]
-      | H.GET, `Users (Some external_id), _ -> (
-        match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM user not found"
-        | Some user -> Conn.json c (Json.to_string (Scim.scim_user_json user)))
-      | H.POST, `Users None, Some json | H.PUT, `Users (Some _), Some json -> (
-        match
-          Result.bind
-            (Scim.scim_user_of_json json |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-            (apply_scim_user t connection)
-        with
-        | Error e -> json_error c (client_message e)
-        | Ok user -> Conn.json ~status:201 c (Json.to_string (Scim.scim_user_json user)))
-      | H.PATCH, `Users (Some external_id), Some json -> (
-        match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM user not found"
-        | Some user -> (
-          match
-            Result.bind
-              (Scim.scim_user_patch_of_json json |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-              (fun ops ->
-                Scim.apply_user_patch user ops
-                |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-          with
-          | Error e -> json_error c (client_message e)
-          | Ok patched when patched.Scim.external_id <> external_id ->
-            json_error c "SCIM PATCH cannot change externalId"
-          | Ok patched -> (
-            match apply_scim_user t connection patched with
-            | Error e -> json_error c (client_message e)
-            | Ok user -> Conn.json c (Json.to_string (Scim.scim_user_json user)))))
-      | H.DELETE, `Users (Some external_id), _ ->
-        (* a SCIM DELETE is a hard deprovision: offboard the Fennec account (disable + revoke sessions)
-           — resolved from the stored row BEFORE we drop it — then remove the SCIM sync row. *)
-        (match t.store.scim.Scim.find_user ~connection_id:connection.id ~external_id with
-        | Some scim_user -> scim_offboard_account t connection scim_user
-        | None -> ());
-        ignore (t.store.scim.Scim.delete_user ~connection_id:connection.id ~external_id);
-        Conn.text ~status:204 c ""
+      | H.GET, `Users (Some external_id), _ ->
+        t.store.scim.find_user ~connection_id:connection.id ~external_id
+        |> Option.to_result ~none:Scim.Unknown_resource
+        |> answer Scim.scim_user_json
+      | H.POST, `Users None, Some json | H.PUT, `Users (Some _), Some json ->
+        let put (user : Scim.user) = change_scim_user t connection ~external_id:user.external_id (fun _ -> Ok user) in
+        answer_user ~status:201 (Result.bind (Scim.scim_user_of_json json) put)
+      | H.PATCH, `Users (Some external_id), Some json ->
+        let patch ops = change_scim_user t connection ~external_id (patched Scim.apply_user_patch ops) in
+        answer_user (Result.bind (Scim.scim_user_patch_of_json json) patch)
+      | H.DELETE, `Users (Some external_id), _ -> (
+        match delete_scim_user t connection ~external_id with
+        | Ok () -> Conn.text ~status:204 c ""
+        | Error e -> json_error c (client_message e))
       | H.GET, `Groups None, _ ->
         json_ok c
           [
@@ -543,35 +568,16 @@ let scim_paw t ~prefix () : Paw.t =
                 (List.map Scim.scim_group_json
                    (t.store.scim.Scim.list_groups ~connection_id:connection.id ())) );
           ]
-      | H.GET, `Groups (Some external_id), _ -> (
-        match t.store.scim.Scim.find_group ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM group not found"
-        | Some group -> Conn.json c (Json.to_string (Scim.scim_group_json group)))
-      | H.POST, `Groups None, Some json | H.PUT, `Groups (Some _), Some json -> (
-        match Scim.scim_group_of_json json with
-        | Error e -> json_error c (Scim.string_of_error e)
-        | Ok group -> (
-          match t.store.scim.Scim.upsert_group ~connection_id:connection.id group with
-          | Error e -> json_error c e
-          | Ok () -> Conn.json ~status:201 c (Json.to_string (Scim.scim_group_json group))))
-      | H.PATCH, `Groups (Some external_id), Some json -> (
-        match t.store.scim.Scim.find_group ~connection_id:connection.id ~external_id with
-        | None -> json_error ~status:404 c "SCIM group not found"
-        | Some group -> (
-          match
-            Result.bind
-              (Scim.scim_group_patch_of_json json |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-              (fun ops ->
-                Scim.apply_group_patch group ops
-                |> Result.map_error (fun e -> Login_rejected (Scim.string_of_error e)))
-          with
-          | Error e -> json_error c (client_message e)
-          | Ok patched when patched.Scim.external_id <> external_id ->
-            json_error c "SCIM PATCH cannot change externalId"
-          | Ok patched -> (
-            match t.store.scim.Scim.upsert_group ~connection_id:connection.id patched with
-            | Error e -> json_error c e
-            | Ok () -> Conn.json c (Json.to_string (Scim.scim_group_json patched)))))
+      | H.GET, `Groups (Some external_id), _ ->
+        t.store.scim.find_group ~connection_id:connection.id ~external_id
+        |> Option.to_result ~none:Scim.Unknown_resource
+        |> answer Scim.scim_group_json
+      | H.POST, `Groups None, Some json | H.PUT, `Groups (Some _), Some json ->
+        let put (group : Scim.group) = change_scim_group t connection ~external_id:group.external_id (fun _ -> Ok group) in
+        answer ~status:201 Scim.scim_group_json (Result.bind (Scim.scim_group_of_json json) put)
+      | H.PATCH, `Groups (Some external_id), Some json ->
+        let patch ops = change_scim_group t connection ~external_id (patched Scim.apply_group_patch ops) in
+        answer Scim.scim_group_json (Result.bind (Scim.scim_group_patch_of_json json) patch)
       | H.DELETE, `Groups (Some external_id), _ ->
         ignore (t.store.scim.Scim.delete_group ~connection_id:connection.id ~external_id);
         Conn.text ~status:204 c ""
@@ -581,10 +587,10 @@ let scim_paw t ~prefix () : Paw.t =
 let oauth_authorize_paw t ?(redirect_param = "redirect") ~path ~error provider () =
   Paw.Route.get path (fun c ->
       let oauth = OAuth.make ~challenge:(challenge_service t ()) in
-      let redirect = Conn.param c redirect_param in
-      match OAuth.authorize oauth ?user_id:(user_id c) ?redirect provider with
+      let redirect = safe_next (Conn.param c redirect_param) in
+      match OAuth.authorize oauth ?user_id:(signed_in_now t c) ?redirect provider with
       | Error _ -> Conn.redirect c error
-      | Ok issued -> Conn.redirect c issued.OAuth.url)
+      | Ok issued -> ask t c issued.OAuth.state issued.url)
 
 (* Apply a provider's optional role-map to a freshly-logged-in user. The mapped role strings are
    persisted through the same audited path as admin/SCIM role changes (a successful change emits its
@@ -604,28 +610,32 @@ let apply_role_map t role_map principal user_id =
         ~metadata:[ ("action", "sso_role_map"); ("roles", String.concat "," roles); ("error", string_of_error e) ]
         t Audit.Role_change (Audit.System "sso-role-map") (Audit.Failure (string_of_error e)))
 
+(* the answer of a provider to this browser: what was asked, who it is there, and whom that is for here *)
+let oauth_answer t c provider ~exchange =
+  let ( let* ) = Result.bind in
+  let oauth = OAuth.make ~challenge:(challenge_service t ()) in
+  match OAuth.parse_callback (Conn.req c).H.query_string with
+  | Error _ -> Error "invalid_callback"
+  | Ok (OAuth.Callback_error _) -> Error "provider_error"
+  | Ok (OAuth.Code { state; _ }) when not (has_asked t c state) -> Error "invalid_state"
+  | Ok (OAuth.Code { code; state }) ->
+    let* state = Result.map_error (fun _ -> "invalid_state") (OAuth.consume_state oauth ~expected_provider:provider.OAuth.name state) in
+    let* facts = Result.map_error (fun (_ : error) -> "exchange_failed") (exchange state ~code) in
+    let* current_user_id = Result.map_error (fun (_ : error) -> "login_rejected") (still_there t c state.OAuth.user_id) in
+    Ok (state, facts, current_user_id)
+
 let oauth_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~error provider ~exchange () =
   Paw.Route.get path (fun c ->
-      let oauth = OAuth.make ~challenge:(challenge_service t ()) in
-      match OAuth.parse_callback (Conn.req c).H.query_string with
+      match oauth_answer t c provider ~exchange with
       | Error _ -> Conn.redirect c error
-      | Ok (OAuth.Callback_error _) -> Conn.redirect c error
-      | Ok (OAuth.Code { code; state }) -> (
-        match OAuth.consume_state oauth ~expected_provider:provider.OAuth.name state with
+      | Ok (state, facts, current_user_id) -> (
+        match
+          login_with_identity t ?current_user_id ~allow_signup:true ~link_verified_email ~strategy:("oauth:" ^ provider.name) facts
+        with
         | Error _ -> Conn.redirect c error
-        | Ok state -> (
-          match exchange state ~code with
-          | Error _ -> Conn.redirect c error
-          | Ok facts -> (
-            let current_user_id = current_or_state_user c state.OAuth.user_id in
-            match
-              login_with_identity t ?current_user_id ~allow_signup:true ~link_verified_email
-                ~strategy:("oauth:" ^ provider.name) facts
-            with
-            | Error _ -> Conn.redirect c error
-            | Ok login ->
-              apply_role_map t role_map facts login.user.id;
-              route_redirect (set_login_cookie t c login.token) success state.redirect))))
+        | Ok login ->
+          apply_role_map t role_map facts login.user.id;
+          route_redirect (set_login_cookie t c login.token) success state.redirect))
 
 (* Bounce page for the OAuth-over-DDP popup: post the JSON result to the opener (same-origin only,
    via window.location.origin) and close. credentialToken/secret are URI-safe base64, so the JSON
@@ -646,42 +656,29 @@ let oauth_popup_response c (payload : Json.t) =
    reload; the SPA replays the pair through the [login {oauth}] method. *)
 let oauth_callback_popup_paw t ?(link_verified_email = true) ~path provider ~exchange () =
   Paw.Route.get path (fun c ->
-      let oauth = OAuth.make ~challenge:(challenge_service t ()) in
       let fail reason = oauth_popup_response c (Json.Obj [ ("error", Json.String reason) ]) in
-      match OAuth.parse_callback (Conn.req c).H.query_string with
-      | Error _ -> fail "invalid_callback"
-      | Ok (OAuth.Callback_error _) -> fail "provider_error"
-      | Ok (OAuth.Code { code; state }) -> (
-        match OAuth.consume_state oauth ~expected_provider:provider.OAuth.name state with
-        | Error _ -> fail "invalid_state"
-        | Ok state -> (
-          match exchange state ~code with
-          | Error _ -> fail "exchange_failed"
-          | Ok facts -> (
-            let current_user_id = current_or_state_user c state.OAuth.user_id in
-            match
-              resolve_external_user t ?current_user_id ~allow_signup:true ~link_verified_email
-                ~strategy:("oauth:" ^ provider.name) facts
-            with
-            | Error _ -> fail "login_rejected"
-            | Ok user -> (
-              match issue_oauth_credential t ~user_id:user.id ~provider:provider.name () with
-              | Error _ -> fail "credential_failed"
-              | Ok (credential_token, credential_secret) ->
-                oauth_popup_response c
-                  (Json.Obj
-                     [
-                       ("credentialToken", Json.String credential_token);
-                       ("credentialSecret", Json.String credential_secret);
-                     ]))))))
+      match oauth_answer t c provider ~exchange with
+      | Error reason -> fail reason
+      | Ok (_, facts, current_user_id) -> (
+        match
+          resolve_external_user t ?current_user_id ~allow_signup:true ~link_verified_email ~strategy:("oauth:" ^ provider.name) facts
+        with
+        | Error _ -> fail "login_rejected"
+        | Ok user -> (
+          match issue_oauth_credential t ~user_id:user.id ~provider:provider.name () with
+          | Error _ -> fail "credential_failed"
+          | Ok (credential_token, credential_secret) ->
+            oauth_popup_response c
+              (Json.Obj
+                 [ ("credentialToken", Json.String credential_token); ("credentialSecret", Json.String credential_secret) ]))))
 
 let oidc_authorize_paw t ?(redirect_param = "redirect") ~path ~error (connection : Oidc.connection) () =
   Paw.Route.get path (fun c ->
       let oidc = Oidc.make ~challenge:(challenge_service t ()) in
-      let redirect = Conn.param c redirect_param in
-      match Oidc.authorize oidc ?user_id:(user_id c) ?redirect connection with
+      let redirect = safe_next (Conn.param c redirect_param) in
+      match Oidc.authorize oidc ?user_id:(signed_in_now t c) ?redirect connection with
       | Error _ -> Conn.redirect c error
-      | Ok issued -> Conn.redirect c issued.Oidc.url)
+      | Ok issued -> ask t c issued.Oidc.state issued.url)
 
 let oidc_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~error (connection : Oidc.connection) ~exchange () =
   Paw.Route.get path (fun c ->
@@ -689,14 +686,14 @@ let oidc_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~
       match Oidc.parse_callback (Conn.req c).H.query_string with
       | Error _ -> Conn.redirect c error
       | Ok (Oidc.Callback_error _) -> Conn.redirect c error
+      | Ok (Oidc.Code { state; _ }) when not (has_asked t c state) -> Conn.redirect c error
       | Ok (Oidc.Code { code; state }) -> (
         match Oidc.consume_state oidc ~expected_connection:connection.Oidc.id state with
         | Error _ -> Conn.redirect c error
         | Ok state -> (
-          match exchange state ~code with
+          match Result.bind (exchange state ~code) (fun who -> Result.map (fun whom -> (who, whom)) (still_there t c state.Oidc.user_id)) with
           | Error _ -> Conn.redirect c error
-          | Ok principal -> (
-            let current_user_id = current_or_state_user c state.Oidc.user_id in
+          | Ok (principal, current_user_id) -> (
             match
               login_with_oidc t ?current_user_id ~allow_signup:connection.allow_jit ~link_verified_email
                 principal
@@ -709,21 +706,26 @@ let oidc_callback_paw t ?(link_verified_email = true) ?role_map ~path ~success ~
 let saml_authorize_paw t ?(redirect_param = "redirect") ?signing_key ~path ~error connection () =
   Paw.Route.get path (fun c ->
       let saml = Saml.make ~challenge:(challenge_service t ()) in
-      let redirect = Conn.param c redirect_param in
-      match Saml.issue_request saml ?user_id:(user_id c) ?redirect connection with
+      let redirect = safe_next (Conn.param c redirect_param) in
+      match Saml.issue_request saml ?user_id:(signed_in_now t c) ?redirect connection with
       | Error _ -> Conn.redirect c error
       | Ok request -> (
+        let ask = ask t c ~same_site:Cookie.None_ request.relay_state in
         match signing_key with
-        | None -> Conn.redirect c (Saml.redirect_url request)
+        | None -> ask (Saml.redirect_url request)
         | Some signing_key -> (
           match Saml.signed_redirect_url request ~signing_key with
-          | Ok url -> Conn.redirect c url
+          | Ok url -> ask url
           | Error _ -> Conn.redirect c error)))
 
+(* This answer is a form that the page of the provider posts. A browser sends no cookie with that but one that is meant for it
+   ([SameSite=None]), and that one only exists over https. *)
 let saml_callback_paw t ?role_map ~path ~success ~error connection ~trusted_keys () =
   Paw.Route.post path (fun c ->
       let saml = Saml.make ~challenge:(challenge_service t ()) in
       match (Conn.param c "RelayState", Conn.param c "SAMLResponse") with
+      | Some relay_state, Some _ when Conn.over_https c && not (has_asked t c (Challenge.token_of_string relay_state)) ->
+        Conn.redirect c error
       | Some relay_state, Some saml_response -> (
         match
           Saml.consume_response saml connection ~trusted_keys
@@ -731,7 +733,7 @@ let saml_callback_paw t ?role_map ~path ~success ~error connection ~trusted_keys
         with
         | Error _ -> Conn.redirect c error
         | Ok principal -> (
-          match login_with_saml t ?current_user_id:(user_id c) principal with
+          match login_with_saml t ?current_user_id:(signed_in_now t c) principal with
           | Error _ -> Conn.redirect c error
           | Ok login ->
             apply_role_map t role_map principal login.user.id;

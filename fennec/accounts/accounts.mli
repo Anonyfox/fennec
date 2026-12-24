@@ -160,14 +160,16 @@ val token_to_string : token -> string
 
 (** A password hasher. This is the same shape as {!Password.hasher}. Production code should pass
     Argon2id/scrypt/bcrypt here; tests can pass a deterministic hasher. Accounts core never falls
-    back to an insecure hash silently. *)
+    back to an insecure hash silently. A hash that the hasher would make in another way today is replaced
+    when its account signs in. *)
 type password_hasher = Password.hasher
 
 (** A built-in PBKDF2-HMAC-SHA256 password hasher.
 
     Argon2id remains the preferred adapter when an application wants that dependency, but this gives
     Accounts a secure, dependency-light password strategy out of the box. [iterations] defaults to
-    [600_000] (the OWASP-2023 floor). Hashes are encoded as [pbkdf2-sha256$iterations$salt$derived]. *)
+    [600_000] (the OWASP-2023 floor). Hashes are encoded as [pbkdf2-sha256$iterations$salt$derived].
+    Raise it at any time: each account gets a new hash when it signs in. *)
 val password_hasher : ?iterations:int -> unit -> password_hasher
 
 (** Errors returned by Accounts operations. They are intentionally stable and small so HTTP handlers,
@@ -199,17 +201,23 @@ type user_store = {
   find_user_by_username : string -> (user option, error) result;
   find_user_by_service : strategy:string -> service_id:string -> (user option, error) result;
   create_user : user -> password_hash:string option -> (user, error) result;
-  update_user : user -> (user, error) result;
+  update_user : user_id -> (user -> (user, error) result) -> (user, error) result;
+      (** Makes of the account as it is what the function makes of it. The function is asked again if somebody else has changed the
+          account meanwhile, so it must not do anything else, nor ask the store. *)
   password_hash : user_id -> (string option, error) result;
-  set_password_hash : user_id -> string -> (unit, error) result;
-  set_password_hash_and_bump : user_id -> string -> (int, error) result;
+  renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
+      (** Another hash of the same password. If the account does not have the hash that it [was] any more, nothing happens. *)
+  set_password_hash_and_bump : user_id -> ?was:string option -> string option -> (int, error) result;
+      (** The hash of a new password, and everybody is signed out with it. Who has decided this by the password that the account has, or by
+          its having none, says so with [was]: if that is not so any more, nothing happens, and it is an [Error Invalid_password]. *)
   bump_auth_epoch : user_id -> (int, error) result;
 }
 
 (** Public metadata for one live session in the server-side login-token store ("active sessions").
 
     [session_id] is the [sid] carried in the signed session token — a non-secret random id, safe to
-    show in a UI and to pass to {!revoke_session}. The hashed token is never exposed. *)
+    show in a UI and to pass to {!revoke_session}. It stays the same when the session gets a new token, and so do [created_at] and
+    [strategy]: they say when and how somebody signed in. The hashed token is never exposed. *)
 type session_info = {
   session_id : string;
   user_id : user_id;
@@ -219,9 +227,9 @@ type session_info = {
   strategy : string;
 }
 
-(** The server-side login-token store. Only HASHED tokens are persisted (the [session_id]/[sid] is
-    the non-secret row key). It is the source of truth for per-session revocation on the token-
-    presentation paths (resume, {!verify_token}, and per-request when [validate_every_request] is on).
+(** The server-side login-token store, with one row for each token. Only HASHED tokens are persisted. A session has more than one
+    while it is renewed: the old token is good for a minute more, for the other tabs. It is the source of truth for per-session
+    revocation on the token-presentation paths (resume, {!verify_token}, and per-request when [validate_every_request] is on).
 
     Application code uses {!list_sessions} / {!revoke_session} / {!revoke_other_sessions} rather than
     this record directly; it remains visible for tests and advanced inspection like {!user_store}.
@@ -231,8 +239,10 @@ type token_store = {
   record : session_info -> hashed:string -> (unit, error) result;
   find_live : sid:string -> hashed:string -> now:float -> (session_info option, error) result;
   list_for_user : user_id -> now:float -> (session_info list, error) result;
-  touch : sid:string -> now:float -> (unit, error) result;
-  revoke : sid:string -> (bool, error) result;
+  touch : hashed:string -> now:float -> (unit, error) result;
+  shorten : hashed:string -> until:float -> (bool, error) result;
+      (** Lets a token end at [until], unless it ends earlier. [false] if there is no such token any more: it does not come back. *)
+  revoke : sid:string -> (bool, error) result;  (** Ends a session: all of its tokens. *)
   revoke_user : user_id -> ?keep:string -> unit -> (int, error) result;
   gc_expired : now:float -> (int, error) result;
 }
@@ -481,9 +491,9 @@ type password_config = {
   forbid_client_account_creation : bool;
       (** reject the client [createUser] DDP method; server-side {!create_user} still works *)
   ambiguous_error_messages : bool;
-      (** password login returns one indistinguishable error for unknown-account vs wrong-password (the
-          {!on_login_failure} hooks and the audit log still see the real reason). On by default (secure);
-          set [false] for Meteor-style specific errors. *)
+      (** a password login that fails says the same, whether the password is wrong, or there is no such account, or it has no password
+          because its owner comes through Google, say (the {!on_login_failure} hooks and the audit log still see the real reason). On by
+          default (secure); set [false] for Meteor-style specific errors. *)
   auto_send_verification_email : bool;
       (** auto-send a verification email when the client [createUser] DDP method creates a user with an
           email — Meteor's [sendVerificationEmail]. Best-effort (never blocks signup); off by default. *)
@@ -834,7 +844,8 @@ val default_config : password_config
 
     {b Session source of truth.} The signed cookie stays a zero-read fast-path integrity proof (HMAC +
     expiry + [auth_epoch]). The token store is an {e additional} gate consulted on the token-
-    presentation paths — {!verify_token} and {!login_with_token} {b always}, and {!paw} per request
+    presentation paths — {!verify_token} and {!login_with_token} {b always}, the live connection of a
+    page when it opens and every half a minute, and {!paw} per request
     {e only} when [validate_every_request=true]. So {!revoke_session}/{!logout} take effect immediately
     on resume/API/opt-in-per-request, while a [validate_every_request=false] browser cookie keeps
     authenticating until it expires (the same boundary the [auth_epoch] already had). Recording a
@@ -903,7 +914,8 @@ module Wiring : sig
 end
 
 (** {1 Transactional account emails} — Meteor's [Accounts.sendVerificationEmail] family, delivered through
-    {!Fennec_mail} (the [MAIL_URL] transport; with it unset, mail is logged to stdout). *)
+    {!Fennec_mail} (the [MAIL_URL] transport; with it unset, mail is logged to stdout). The outbox sends them
+    ({!Fennec_mail.send_later}): no visitor waits for the mail server, and none is lost while it is away. *)
 
 (** The email templates — defaults + overrides, rendered with Fur (see {!Accounts_mailer}). *)
 module Mailer = Accounts_mailer
@@ -915,12 +927,12 @@ val set_email_templates : t -> Mailer.templates -> unit
 (** Verify a user's email address: issue an email-verification challenge for their primary address and
     send the rendered email (its link lands on {!verify_email}).
     [?link] builds the click URL from the token (default [Paw.Url.absolute "/verify-email?token=…"]). Returns
-    [Error msg] on no-email-on-file / unset templates / transport failure. *)
+    [Error msg] on no-email-on-file / unset templates. *)
 val send_verification_email : t -> ?link:(token:string -> string) -> user_id -> (unit, string) result
 
 (** The "forgot your password?" email: reset a forgotten password by issuing a password-reset challenge
     for [email] and sending its link. Non-enumerating: returns [Ok ()] even when no account has that
-    address. [?link] defaults to [Paw.Url.absolute "/reset-password?token=…"]; the page there finishes
+    address, and takes at least 50 ms for everybody. [?link] defaults to [Paw.Url.absolute "/reset-password?token=…"]; the page there finishes
     with {!reset_password}. *)
 val send_reset_password_email : t -> ?link:(token:string -> string) -> string -> (unit, string) result
 
@@ -1063,7 +1075,7 @@ val grant_role : t -> ?actor:Audit.actor -> ?request:Audit.request -> user_id ->
 val revoke_role :
   t -> ?actor:Audit.actor -> ?request:Audit.request -> user_id -> Roles.Role.t -> (user, error) result
 
-(** Check a user's current app-wide role grants. *)
+(** Check whether a user has a role, app-wide. *)
 val has_role : t -> user_id -> Roles.Role.t -> (bool, error) result
 
 (** Does the user's app-wide roles grant [permission] under the held {!policy} (passed to {!make})?
@@ -1249,7 +1261,7 @@ val replace_email :
   t -> ?allow_last:bool -> ?verified:bool -> user_id -> old_email:string -> new_email:string -> (user, error) result
 
 (** Set lifecycle status and bump the revocation epoch. Non-[Active] users cannot start new
-    sessions, and validated sessions are rejected after the epoch bump. *)
+    sessions, and those that they have end as after {!set_password}. *)
 val set_user_status : t -> user_id -> user_status -> (user, error) result
 
 (** Mark an account temporarily inactive. *)
@@ -1270,7 +1282,9 @@ val delete_user : t -> user_id -> (user, error) result
     paths — and the user must re-authenticate. Newly issued logins use the new hash. *)
 val set_password : t -> user_id -> password:string -> (unit, error) result
 
-(** Change a password after proving the current password. Rotates the hash, bumps the revocation epoch,
+(** Change a password after proving the current password. The new one is only set in the place of the one
+    that was proved: if somebody has set another meanwhile, by a link for example, that one stays, and it is
+    an [Error Invalid_password]. Rotates the hash, bumps the revocation epoch,
     and revokes the user's OTHER live sessions, keeping the calling one when [current_sid] names a
     session still in scope (mirrors {!logout_other_clients}); without [current_sid] every session is
     revoked (security-first — a re-login is acceptable). Does not issue a new login token. *)
@@ -1290,18 +1304,28 @@ val verify_email : t -> Challenge.token -> (user, error) result
 (** Issue a password-reset challenge for [email].
 
     Missing emails return [Ok None] so handlers can keep a non-enumerating UX. Existing users return
-    a token record for the application mailer to deliver. *)
+    a token record for the application mailer to deliver.
+
+    The link is good for the password that the account has now, and as long as the account has this
+    address. Once another password is set, by whatever way, or the address is taken off, what still
+    lies in a mailbox sets none. An address that is not verified, on an account that has another one
+    which is, opens nothing: it may be a slip, and somebody else's. *)
 val issue_password_reset : t -> ?ttl:float -> string -> (password_reset option, error) result
 
 (** Consume a password-reset challenge, set the new password, bump the revocation epoch, and return
-    a fresh signed session token for the changed user. *)
+    a fresh signed session token for the changed user.
+
+    The link was mailed, so whoever has it proves the address. If the account had no verified one, it is
+    theirs from now on, as with {!login_with_identity}. *)
 val reset_password : t -> Challenge.token -> password:string -> (user * token, error) result
 
 (** Issue an initial-password enrollment challenge for a passwordless user. Existing password users
     are rejected so enrollment cannot silently rotate a credential. *)
 val issue_enrollment : t -> ?ttl:float -> user_id -> (enrollment, error) result
 
-(** Consume an enrollment challenge, set the first password, and return a fresh signed session. *)
+(** Consume an enrollment challenge, set the first password, and return a fresh signed session. If the
+    account has got a password meanwhile, or lost the address that the link was sent to, it is refused.
+    The address counts as verified afterwards, as with {!reset_password}. *)
 val enroll_account : t -> Challenge.token -> password:string -> (user * token, error) result
 
 (** MFA-aware variants used by route helpers and websocket methods.
@@ -1324,7 +1348,8 @@ val enroll_account_completion : t -> Challenge.token -> password:string -> (logi
 (** List identity links currently attached to a user. *)
 val linked_identities : t -> user_id -> (Identity.link list, error) result
 
-(** Unlink one identity from a user and bump the user's revocation epoch.
+(** Unlink one identity from a user and bump the user's revocation epoch. A passkey is deleted with
+    its link: it neither signs in any more nor counts as a second factor.
 
     By default the last usable credential cannot be removed. Pass [allow_last:true] only for
     administrative disable/delete flows that intentionally leave the user unable to login. *)
@@ -1345,7 +1370,8 @@ val merge_identities :
 val link_identity :
   t -> ?now:(unit -> float) -> user_id -> external_identity -> (Identity.link option, error) result
 
-(** Same as {!link_identity}, using the current request user id. *)
+(** Same as {!link_identity}, for whoever sends this request, if their session is not over: the store is asked, for a cookie is good for
+    longer, and what is linked here stays. *)
 val link_current_identity :
   t -> ?now:(unit -> float) -> Conn.t -> external_identity -> (Identity.link option, error) result
 
@@ -1366,7 +1392,10 @@ val enroll_totp :
 val confirm_totp_enrollment : t -> ?time:float -> string -> code:string -> (Mfa.enrollment, error) result
 
 (** Verify an active TOTP factor, persist the anti-replay counter, and return user-bound fresh
-    assurance.
+    assurance. For a sign-in that waits for it take {!complete_login_step_up_totp}.
+
+    After five wrong codes in a row, here or in {!consume_backup_code}, the account has one try every
+    three minutes, until one is right (the [code] of the [rate_limit] that {!make} takes).
 
     [time] is useful for deterministic tests and custom clocking; production callers normally omit
     it. *)
@@ -1379,7 +1408,8 @@ val disable_mfa_enrollment : t -> user_id -> string -> (Mfa.enrollment, error) r
     replaced atomically at the Accounts store facet. *)
 val regenerate_backup_codes : t -> ?count:int -> ?bytes:int -> user_id -> (mfa_backup_setup, error) result
 
-(** Consume one backup code and return user-bound single-factor recovery assurance. *)
+(** Consume one backup code and return user-bound single-factor recovery assurance. For a sign-in that
+    waits for it take {!complete_login_step_up_backup}. *)
 val consume_backup_code : t -> user_id -> code:string -> (mfa_verification, error) result
 
 (** Verify a passkey assertion as a second factor, persist the updated credential counter, and
@@ -1406,6 +1436,21 @@ val verify_passkey_factor :
     replayed, wrong-user, or insufficient-factor attempts without burning another user's pending
     step-up. *)
 val complete_login_step_up : t -> Challenge.token -> mfa_verification -> (user * token, error) result
+
+(** Complete a sign-in that waits for its second factor with a code of the authenticator [totp_id].
+
+    The code is only looked at if the sign-in still waits and the authenticator is that of whoever
+    signs in. The fifth wrong code ends the sign-in, and the account has no new tries by beginning
+    another one.
+    {[
+      match complete_login_step_up_totp accounts step_up.step_up.token ~totp_id ~code with
+      | Ok (user, token) -> set_login_cookie accounts conn token
+      | Error e -> show (string_of_error e)
+    ]} *)
+val complete_login_step_up_totp : t -> Challenge.token -> totp_id:string -> code:string -> (user * token, error) result
+
+(** The same with one of the backup codes of whoever signs in. *)
+val complete_login_step_up_backup : t -> Challenge.token -> code:string -> (user * token, error) result
 
 (** Create or replace an organization record. *)
 val create_org :
@@ -1538,6 +1583,13 @@ val login_with_strategy_completion : t -> string -> credentials:Bson.t -> (login
     - verified email auto-link, only when [link_verified_email=true] and the identity email is
       verified.
     - JIT signup, only when [allow_signup=true].
+
+    Anybody can type any address into a form. So an account that has the address, but has never had a
+    verified one, goes to whoever comes with it here, and what has opened it before opens it no more: its
+    password, providers, passkeys and sessions; the audit log says [account_handed_over]. An account with
+    a second factor is not given away: that is asked for, and nothing is linked. And where the address is
+    beside another one that is verified, it was only typed in: it is taken off there, and whoever comes
+    with it signs up.
 
     The provider-specific protocol work stays in the provider modules; this function owns the common
     user/session/linking outcome. By default it uses the identity facet inside the Accounts store;
@@ -1865,7 +1917,7 @@ val logout_other_clients_and_refresh : t -> user_id -> (user * token, error) res
     when [validate_every_request=true]. A successful verify refreshes the session's last-active time. *)
 val verify_token : t -> token -> (user_id, error) result
 
-(** List a user's live sessions (non-revoked, non-expired) for an "active sessions" UI. Each entry
+(** List a user's live sessions (non-revoked, non-expired) for an "active sessions" UI, the one that was active last first. Each entry
     carries the [session_id] to pass to {!revoke_session} plus created/expiry/last-active metadata.
     The hashed token is never exposed. *)
 val list_sessions : t -> user_id -> (session_info list, error) result
@@ -1881,6 +1933,20 @@ val revoke_session : t -> user_id:user_id -> session_id:string -> (bool, error) 
 (** Revoke all of a user's sessions except [keep] (e.g. "log out my other devices", keeping the
     current session's id). Returns the number removed. *)
 val revoke_other_sessions : t -> user_id:user_id -> keep:string -> (int, error) result
+
+(** Whether a session still is good: it has not been revoked and has not expired. For what stays open longer than a request, and asks this now
+    and then: the live connection of a page does so every half a minute, and is closed when its session is over. While the store cannot be
+    asked, the answer is yes.
+    {[
+      let still_there () = Accounts.session_lives accounts ~user_id ~session_id in
+      while still_there () do Eio.Time.sleep clock 30.; tell_news () done
+    ]} *)
+val session_lives : t -> user_id:user_id -> session_id:string -> bool
+
+(** Who opens a connection that stays open with this request, and the session that they are signed in with. Unlike {!paw}, which believes
+    the signed cookie, it always asks the store: with the cookie of a session that was revoked somebody is nobody here. An endpoint with
+    {!anonymous} has nobody either. *)
+val connects_as : t -> Paw.Conn.t -> user_id option * string option
 
 (** Register Meteor-shaped DDP/Pulse methods on a compatible reactive runtime:
     ["createUser"], ["currentUser"], ["login"], ["logout"], ["logoutOtherClients"],
@@ -1899,7 +1965,8 @@ module Methods (R : sig
     user_id : string option;
     remote_ip : string option;
     is_simulation : bool;
-    set_user_id : string option -> unit;
+    login_session : string option;
+    set_user_id : ?login_session:string -> string option -> unit;
   }
 
   exception Error of { code : string; reason : string }
@@ -1964,7 +2031,9 @@ module Advanced : sig
 
     Reads [email_param] (default ["email"]), calls {!issue_password_reset}, invokes [send] only when
     the account exists, then redirects to [success]. Missing/invalid input redirects to [error].
-    Unknown email still redirects to [success] to preserve non-enumerating UX. *)
+    Unknown email still redirects to [success] to preserve non-enumerating UX, and so does a [send] that
+    raises (the log has why). It should not wait for the mail server, or the time tells who has an account:
+    {!Fennec_mail.send_later}. *)
 val password_reset_request_paw :
   t ->
   ?email_param:string ->
@@ -2041,7 +2110,8 @@ val email_login_link_request_paw :
   Paw.t
 
 (** GET route helper for consuming a magic email login link, setting the Accounts cookie on
-    success. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise
+    success. Whoever opens it is signed in as the one it was sent to, also if they were signed in as
+    somebody else: a link never adds its address to that other account. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise
     without setting a login cookie. The redirect target receives [mfaToken] and [userId] query
     params. *)
 val email_login_link_paw :
@@ -2067,8 +2137,8 @@ val email_otp_request_paw :
   unit ->
   Paw.t
 
-(** POST route helper for consuming an email OTP and setting the Accounts cookie on success. When
-    active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise without
+(** POST route helper for consuming an email OTP and setting the Accounts cookie on success, as
+    {!email_login_link_paw} does with a link. When active MFA exists, redirects to [mfa_required] when supplied or [error] otherwise without
     setting a login cookie. The redirect target receives [mfaToken] and [userId] query params. *)
 val email_otp_paw :
   t ->
@@ -2087,7 +2157,7 @@ val email_otp_paw :
 
     Reads [mfa_token_param] (default ["mfaToken"]), [factor_param] (default ["factor"]), and
     [code_param] (default ["code"]). On success it consumes the step-up challenge, sets the Accounts
-    cookie, and redirects to [success]. *)
+    cookie, and redirects to [success]. Wrong codes are counted as {!complete_login_step_up_totp} says. *)
 val mfa_totp_paw :
   t ->
   ?mfa_token_param:string ->
@@ -2101,13 +2171,11 @@ val mfa_totp_paw :
 
 (** POST route helper for completing a pending login step-up with a backup code.
 
-    Reads [mfa_token_param] (default ["mfaToken"]), [user_param] (default ["userId"]), and
-    [code_param] (default ["code"]). The signed step-up challenge still enforces the target user, so
-    a mismatched [userId] cannot complete another account's login. *)
+    Reads [mfa_token_param] (default ["mfaToken"]) and [code_param] (default ["code"]). Whose codes
+    they are is known from the token. *)
 val mfa_backup_code_paw :
   t ->
   ?mfa_token_param:string ->
-  ?user_param:string ->
   ?code_param:string ->
   path:string ->
   success:string ->
@@ -2115,8 +2183,9 @@ val mfa_backup_code_paw :
   unit ->
   Paw.t
 
-(** JSON route helper for passkey registration options. Runs {!paw} internally and requires a
-    current user. *)
+(** JSON route helper for passkey registration options, for whoever is signed in. Here and in
+    {!passkey_registration_finish_paw} the store is asked for that: a cookie is good for longer than
+    its session, and a passkey is good for ever. Nobody signed in is a 401. *)
 val passkey_registration_options_paw : t -> Passkey.relying_party -> path:string -> unit -> Paw.t
 
 (** JSON route helper for finishing passkey registration. The request body is the browser
@@ -2129,7 +2198,8 @@ val passkey_assertion_options_paw : t -> Passkey.relying_party -> path:string ->
 
 (** JSON route helper for finishing passkey assertion/login. The request body is the browser
     assertion JSON plus ["token"] from {!passkey_assertion_options_paw}; success sets the Accounts
-    cookie and returns [{id, token, created}]. MFA step-up returns HTTP 409 with
+    cookie and returns [{id, token, created}]. It signs in and links nothing: a passkey that was
+    taken out stays out. MFA step-up returns HTTP 409 with
     [{mfaRequired: true, userId, mfaToken}] and no login cookie. *)
 val passkey_assertion_finish_paw : t -> Passkey.relying_party -> path:string -> unit -> Paw.t
 
@@ -2153,15 +2223,24 @@ val mfa_passkey_assertion_finish_paw : t -> Passkey.relying_party -> path:string
     provisioning Accounts users and org memberships from SCIM users. *)
 val scim_paw : t -> prefix:string -> unit -> Paw.t
 
-(** GET route helper that redirects to an OAuth provider.
+(** GET route helper that redirects to an OAuth provider: a sign-in, or, for whoever is signed in
+    already (the store is asked), another way to sign in to their account.
 
-    The helper derives the challenge service from [Accounts.t], binds the current user id when a
-    session cookie is already present, and stores optional [redirect_param] (default ["redirect"]) in
-    state for the callback. *)
+    [redirect_param] (default ["redirect"]) names where to go afterwards, a path of this site; an
+    address that leads elsewhere is ignored.
+
+    The browser gets a cookie, named like that of the session with [_asked] behind it, that says for
+    ten minutes which questions it has asked. {!oauth_callback_paw} takes no other answer. *)
 val oauth_authorize_paw :
   t -> ?redirect_param:string -> path:string -> error:string -> OAuth.provider -> unit -> Paw.t
 
 (** GET route helper for OAuth callbacks.
+
+    An answer counts in the browser that has asked ({!oauth_authorize_paw}), and for the account
+    that was signed in there when it asked, if it still is. Else somebody could begin a sign-in, get
+    another one to open the last address of it, and have a key to their account. For the cookie to
+    come along, a sign-in has to begin under the host name of the provider's [redirect_uri]; the
+    log says so when it does not.
 
     It parses and consumes OAuth state, then calls [exchange] with the consumed state and provider
     code. [exchange] must perform token exchange/profile validation and return canonical
@@ -2182,7 +2261,7 @@ val oauth_callback_paw :
 
 (** GET route helper for OAuth callbacks that finish {b over DDP} (Meteor's popup handshake).
 
-    Same provider exchange as {!oauth_callback_paw}, but instead of setting a cookie and redirecting
+    Same provider exchange as {!oauth_callback_paw}, and only in the browser that has asked, but instead of setting a cookie and redirecting
     it resolves the account (create/link/find + [before_external_login] veto) without minting a
     session, then returns a tiny bounce page that posts a single-use [{credentialToken,
     credentialSecret}] pair to the opener window (same-origin only) and closes. The SPA replays the
@@ -2197,11 +2276,12 @@ val oauth_callback_popup_paw :
   unit ->
   Paw.t
 
-(** GET route helper that redirects to an OIDC provider. *)
+(** GET route helper that redirects to an OIDC provider, in all else like {!oauth_authorize_paw}. *)
 val oidc_authorize_paw :
   t -> ?redirect_param:string -> path:string -> error:string -> Oidc.connection -> unit -> Paw.t
 
-(** GET route helper for OIDC callbacks.
+(** GET route helper for OIDC callbacks. Like {!oauth_callback_paw} it takes the answer from the
+    browser that has asked, and for whoever has asked there.
 
     [exchange] must exchange the authorization code, verify the ID token, validate claims against
     the consumed state/connection, and return an {!Oidc.principal}. The helper then uses
@@ -2220,7 +2300,8 @@ val oidc_callback_paw :
   unit ->
   Paw.t
 
-(** GET route helper that redirects to a SAML IdP with SP-initiated RelayState.
+(** GET route helper that redirects to a SAML IdP with SP-initiated RelayState, in all else like
+    {!oauth_authorize_paw}.
 
     [signing_key] signs the HTTP-Redirect URL when an IdP requires signed AuthnRequests. *)
 val saml_authorize_paw :
@@ -2234,6 +2315,10 @@ val saml_authorize_paw :
   Paw.t
 
 (** POST route helper for SAML ACS callbacks.
+
+    Over https the answer is only taken from the browser that has asked, as in {!oauth_callback_paw}.
+    It comes as a form that another site posts, and the only cookie that a browser sends along with
+    that ([SameSite=None]) does not exist over plain http, so there it is not looked for.
 
     Reads [RelayState] and [SAMLResponse], validates the response with [trusted_keys], resolves the
     Accounts login, sets the login cookie, and redirects. [role_map], when given, maps the verified

@@ -2,7 +2,7 @@
    protocol layer (EJSON codec, message codec) is shared between native and JavaScript with no
    Yojson/Js.Json target split. UTF-8 is passed through verbatim on output (only the quote,
    backslash and control chars are escaped); backslash-u escapes on input are decoded to UTF-8
-   (including surrogate pairs). Numbers round-trip as integers when integral. Sized for protocol
+   (including surrogate pairs). What is no UTF-8 neither comes in nor goes out. Numbers round-trip as integers when integral. Sized for protocol
    frames. *)
 
 type t =
@@ -15,61 +15,79 @@ type t =
 
 (* ---- serialize ----------------------------------------------------------- *)
 
-let escape_string (buf : Buffer.t) (s : string) =
+let escaped = function
+  | '"' -> "\\\""
+  | '\\' -> "\\\\"
+  | '\n' -> "\\n"
+  | '\r' -> "\\r"
+  | '\t' -> "\\t"
+  | '\b' -> "\\b"
+  | '\012' -> "\\f"
+  | c -> Printf.sprintf "\\u%04x" (Char.code c)
+
+(* What needs no escape goes in runs. JSON is UTF-8, and a browser hangs up on a frame that is not: for bytes that are no letter
+   (an app that has cut a text in the middle of one, say) stands U+FFFD, as wherever a browser reads them. *)
+let write_string (buf : Buffer.t) (s : string) =
+  let rec run start i =
+    if i = String.length s then Buffer.add_substring buf s start (i - start)
+    else
+      match String.unsafe_get s i with
+      | ('"' | '\\' | '\000' .. '\031') as c -> instead start i (escaped c) (i + 1)
+      | '\032' .. '\127' -> run start (i + 1)
+      | _ ->
+          let letter = String.get_utf_8_uchar s i in
+          let next = i + Uchar.utf_decode_length letter in
+          if Uchar.utf_decode_is_valid letter then run start next else instead start i "\xef\xbf\xbd" next
+  and instead start i text next =
+    Buffer.add_substring buf s start (i - start);
+    Buffer.add_string buf text;
+    run next next
+  in
   Buffer.add_char buf '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string buf "\\\""
-      | '\\' -> Buffer.add_string buf "\\\\"
-      | '\n' -> Buffer.add_string buf "\\n"
-      | '\r' -> Buffer.add_string buf "\\r"
-      | '\t' -> Buffer.add_string buf "\\t"
-      | '\b' -> Buffer.add_string buf "\\b"
-      | '\012' -> Buffer.add_string buf "\\f"
-      | c when Char.code c < 0x20 ->
-          Buffer.add_string buf (Printf.sprintf "\\u%04x" (Char.code c))
-      | c -> Buffer.add_char buf c (* UTF-8 bytes pass through unescaped *))
-    s;
+  run 0 0;
   Buffer.add_char buf '"'
 
 (* the integral cutoff shared by serialize and (in Ejson) the Int/Float decode boundary *)
 let int_cutoff = 1e15
+
+external format : string -> float -> string = "caml_format_float"
 
 let number_to_string (f : float) : string =
   (* JSON has no NaN/Infinity; match JSON.stringify and emit null rather than invalid wire bytes *)
   if not (Float.is_finite f) then "null"
   else if Float.is_integer f && Float.abs f < int_cutoff then string_of_int (int_of_float f)
   else
-    (* shortest round-trippable-ish form; protocol numbers are small/simple *)
-    Printf.sprintf "%.17g" f
+    (* 0.1 is 0.10000000000000001 with all digits that a double can need, and almost no number needs them *)
+    let short = format "%.15g" f in
+    if float_of_string short = f then short else format "%.17g" f
+
+let write_all buf write_one = List.iteri (fun i one -> if i > 0 then Buffer.add_char buf ','; write_one one)
+
+let write_list buf write xs =
+  Buffer.add_char buf '[';
+  write_all buf (write buf) xs;
+  Buffer.add_char buf ']'
+
+let write_object buf write fields =
+  Buffer.add_char buf '{';
+  write_all buf (fun (name, value) -> write_string buf name; Buffer.add_char buf ':'; write buf value) fields;
+  Buffer.add_char buf '}'
 
 let rec write (buf : Buffer.t) (j : t) =
   match j with
   | Null -> Buffer.add_string buf "null"
-  | Bool true -> Buffer.add_string buf "true"
-  | Bool false -> Buffer.add_string buf "false"
+  | Bool b -> Buffer.add_string buf (string_of_bool b)
   | Number f -> Buffer.add_string buf (number_to_string f)
-  | String s -> escape_string buf s
-  | List xs ->
-      Buffer.add_char buf '[';
-      List.iteri (fun i x -> if i > 0 then Buffer.add_char buf ','; write buf x) xs;
-      Buffer.add_char buf ']'
-  | Obj kvs ->
-      Buffer.add_char buf '{';
-      List.iteri
-        (fun i (k, v) ->
-          if i > 0 then Buffer.add_char buf ',';
-          escape_string buf k;
-          Buffer.add_char buf ':';
-          write buf v)
-        kvs;
-      Buffer.add_char buf '}'
+  | String s -> write_string buf s
+  | List xs -> write_list buf write xs
+  | Obj kvs -> write_object buf write kvs
 
-let to_string (j : t) : string =
+let text writer =
   let buf = Buffer.create 256 in
-  write buf j;
+  writer buf;
   Buffer.contents buf
+
+let to_string (j : t) : string = text (fun buf -> write buf j)
 
 (* ---- parse --------------------------------------------------------------- *)
 
@@ -161,6 +179,12 @@ let parse (s : string) : t =
               add_utf8 buf cp;
               loop ()
           | _ -> fail "bad escape")
+      | '\128' .. '\255' ->
+          let letter = String.get_utf_8_uchar s (!pos - 1) in
+          if not (Uchar.utf_decode_is_valid letter) then fail "no UTF-8";
+          Buffer.add_utf_8_uchar buf (Uchar.utf_decode_uchar letter);
+          pos := !pos - 1 + Uchar.utf_decode_length letter;
+          loop ()
       | c -> Buffer.add_char buf c; loop ()
     in
     loop ();

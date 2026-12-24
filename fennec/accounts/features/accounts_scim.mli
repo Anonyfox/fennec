@@ -13,10 +13,11 @@
       let incoming =
         Result.get_ok (Accounts_scim.user ~external_id:"okta-123" ~user_name:"ada" ())
       in
-      match Accounts_scim.plan_user conn ~existing:None ~incoming with
-      | Ok (Accounts_scim.Create_user u) -> store.upsert_user ~connection_id:conn.id u
-      | Ok _ -> Ok ()
-      | Error e -> Error (Accounts_scim.string_of_error e)
+      store.change_user ~connection_id:conn.id ~external_id:incoming.external_id (fun existing ->
+          match Accounts_scim.plan_user conn ~existing ~incoming with
+          | Ok No_user_change -> Ok incoming
+          | Ok (Create_user user | Update_user { after = user; _ } | Deprovision_user { after = user; _ }) -> Ok user
+          | Error e -> Error e)
     ]} *)
 
 (** The identity-link store that maps SCIM external ids to canonical users. *)
@@ -32,8 +33,10 @@ type error =
   | Invalid_user of string
   | Invalid_group of string
   | Invalid_patch of string
+  | Unknown_resource
   | Identity_error of Identity.error
   | Org_error of Org.error
+  | Store_error of string
 
 (** Human-readable error text. *)
 val string_of_error : error -> string
@@ -232,11 +235,14 @@ type store = {
   delete_connection : string -> (bool, string) result;
   find_user : connection_id:string -> external_id:string -> user option;
   list_users : ?connection_id:string -> unit -> user list;
-  upsert_user : connection_id:string -> user -> (unit, string) result;
+  change_user : connection_id:string -> external_id:string -> (user option -> (user, error) result) -> (user, error) result;
+      (** Makes what the function makes of the person as they are by then ([None]: not known yet), in one step: of two changes at once both
+          count, and only one of two finds nobody. The function can be asked more than once. *)
   delete_user : connection_id:string -> external_id:string -> (bool, string) result;
   find_group : connection_id:string -> external_id:string -> group option;
   list_groups : ?connection_id:string -> unit -> group list;
-  upsert_group : connection_id:string -> group -> (unit, string) result;
+  change_group : connection_id:string -> external_id:string -> (group option -> (group, error) result) -> (group, error) result;
+      (** Like [change_user]. *)
   delete_group : connection_id:string -> external_id:string -> (bool, string) result;
 }
 

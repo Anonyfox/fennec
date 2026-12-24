@@ -1,6 +1,7 @@
 (** A tiny, pure JSON value + parser + serializer — Stdlib only, so the whole DDP layer compiles
-    identically to native and JavaScript. UTF-8 passes through verbatim on output; [\u] escapes
-    (including surrogate pairs) decode on input. Sized for protocol frames, not large documents.
+    identically to native and JavaScript. UTF-8 passes through verbatim on output, and U+FFFD stands for
+    bytes that are none; [\u] escapes (including surrogate pairs) decode on input. Sized for protocol
+    frames, not large documents.
 
     {[
       (* parse at the network boundary with the non-raising form, then read a field *)
@@ -21,10 +22,30 @@ type t =
 (** Serialize a JSON value to a string. *)
 val to_string : t -> string
 
+(** {1 Straight into a buffer}
+
+    For who has something else than a {!t} and needs none ({!Ejson} writes documents so):
+    {[ Json.text (fun buf -> Buffer.add_char buf '['; Json.write_string buf "a"; Buffer.add_char buf ']') ]} *)
+
+(** What the writer writes. *)
+val text : (Buffer.t -> unit) -> string
+
+(** A value. *)
+val write : Buffer.t -> t -> unit
+
+(** A string, with its quotes. *)
+val write_string : Buffer.t -> string -> unit
+
+(** An object of these fields, each value written by the function. *)
+val write_object : Buffer.t -> (Buffer.t -> 'a -> unit) -> (string * 'a) list -> unit
+
+(** A list of these, each written by the function. *)
+val write_list : Buffer.t -> (Buffer.t -> 'a -> unit) -> 'a list -> unit
+
 (** Raised by {!parse} on malformed input. *)
 exception Parse_error of string
 
-(** Parse a JSON string. @raise Parse_error on malformed/trailing input. Non-finite numbers
+(** Parse a JSON string. @raise Parse_error on malformed/trailing input, also on a text that is no UTF-8. Non-finite numbers
     serialize as [null] (JSON has no NaN/Infinity); nesting is bounded; malformed [\u] surrogates
     decode to U+FFFD. *)
 val parse : string -> t

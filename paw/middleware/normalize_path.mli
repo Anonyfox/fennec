@@ -1,7 +1,7 @@
-(** Canonicalize request paths by stripping trailing slashes ([/foo/ → /foo], [/a/b/// → /a/b]) with a
-    redirect, so URLs stay canonical for caches and search engines and routes only declare the
-    slash-free form. The redirect defaults to [308] (permanent, method- and body-preserving, so a POST
-    survives). Root [/] is left untouched, and a path without a trailing slash declines instantly.
+(** Send a request with too many slashes in its path, or with a ["."] or [".."] in it, on to the path that is meant
+    ([/foo/ → /foo], [/a//b → /a/b]), so that caches and search engines know one address for each page. It would be
+    answered without this, too: {!Conn.path} has one form, however a client writes it. The redirect defaults to [308]
+    (permanent, method- and body-preserving, so a POST survives).
 
     {[ endpoint |> Endpoint.prepend (Normalize_path.make ()) |> … ]} *)
 

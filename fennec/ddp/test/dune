@@ -3,6 +3,6 @@
 
 (test
  (name test_ddp)
- (libraries fennec.ddp fennec.bson hunt.unit)
+ (libraries fennec.ddp fennec.bson hunt.unit hunt.prop)
  (preprocess
   (pps hunt.ppx)))

@@ -16,4 +16,7 @@ type t = {
   mutable on_text : string -> unit;
       (** set it to hear of each message, one after the other. If it raises, the log has the failure and the websocket is closed. *)
   mutable on_close : unit -> unit;  (** set it to hear, once, that the websocket is closed, however that came *)
+  mutable may_stay : unit -> bool;
+      (** set it to be asked every thirty seconds, for as long as somebody is signed in, for example. Once it says no, the websocket is
+          closed. A browser connects again, as whoever it is by then. *)
 }

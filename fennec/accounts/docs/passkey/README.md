@@ -137,17 +137,25 @@ last-used timestamp.
 
 The high-level Accounts module includes JSON paws for browser ceremonies:
 
-- `passkey_registration_options_paw`: requires the current Accounts session and returns browser
-  registration options plus the single-use server token.
+- `passkey_registration_options_paw`: requires a session that is alive (the store is asked, not only
+  the cookie) and returns browser registration options plus the single-use server token.
 - `passkey_registration_finish_paw`: consumes browser credential JSON, verifies the ceremony,
   stores the credential, and attaches the passkey identity.
 - `passkey_assertion_options_paw`: returns login/assertion options; when a session is present it
   scopes the allow-list to that user's credentials, otherwise it allows discoverable credentials.
 - `passkey_assertion_finish_paw`: verifies the assertion, persists the updated counter, resolves the
-  Accounts user, sets the signed login cookie, and returns the normal login payload.
+  Accounts user, sets the signed login cookie, and returns the normal login payload. It never links:
+  a passkey that was taken out of an account does not come back by being used.
 
 Apps still own the browser-side WebAuthn JavaScript, UI copy, and step-up policy, but not the
 challenge/counter/session plumbing.
+
+These paws do not work with a browser yet. A browser's `credential.toJSON()` has its bytes as
+base64url, and the paws take them as they come; the options have the ids of credentials as raw bytes.
+So every ceremony over them is refused. The functions below them (`begin_passkey_registration`,
+`finish_passkey_registration`, `begin_passkey_assertion`, `finish_passkey_assertion`,
+`verify_passkey_factor`) work with a JSON value whose fields are the decoded bytes, all but `id`, as
+above.
 
 ## Edge Cases
 
@@ -156,6 +164,8 @@ challenge/counter/session plumbing.
 - Challenge replay: final consume fails closed.
 - Credential id mismatch: rejected.
 - Credential not in the allowlist: rejected.
+- Credential that was taken out of its account (`unlink_identity`): rejected, for a sign-in and as a
+  second factor.
 - User handle mismatch: rejected.
 - Signature mismatch: rejected.
 - Counter rollback: rejected when both counters are non-zero.

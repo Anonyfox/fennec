@@ -49,6 +49,6 @@ let submit conn () =
   match Paw.Conn.file conn "sheet" with
   | None -> again [ ("sheet", "Choose a CSV file") ]
   | Some p -> (
-    let name = match p.filename with Some n when n <> "" -> Filename.basename n | _ -> "sheet.csv" in
+    let name = match p.filename with Some n when n <> "" -> n | _ -> "sheet.csv" in
     let b = Sheet.stage_import (Fennec.Accounts.signed_in ()) name p.data in
     redirect ("/import/" ^ b.id))

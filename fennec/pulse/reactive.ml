@@ -33,7 +33,8 @@ module type REACTIVE = sig
     user_id : string option;
     remote_ip : string option;
     is_simulation : bool;
-    set_user_id : string option -> unit;
+    login_session : string option;
+    set_user_id : ?login_session:string -> string option -> unit;
   }
 
   type method_handler = invocation -> doc list -> doc
@@ -45,7 +46,8 @@ module type REACTIVE = sig
     ?user_id:string option ->
     ?remote_ip:string option ->
     ?is_simulation:bool ->
-    ?set_user_id:(string option -> unit) ->
+    ?login_session:string option ->
+    ?set_user_id:(?login_session:string -> string option -> unit) ->
     string ->
     doc list ->
     doc
@@ -200,7 +202,8 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
         (* the client's peer IP when the transport knows it — the Accounts auth methods rate-limit on
            it; [None] off-connection (direct [call]/[apply]) *)
     is_simulation : bool;
-    set_user_id : string option -> unit;
+    login_session : string option;
+    set_user_id : ?login_session:string -> string option -> unit;
         (* rebinds the CONNECTION's user for subsequent calls (a login method's job — Meteor's
            [this.setUserId]); a no-op off-connection (direct [call]/[apply], simulations) *)
   }
@@ -212,11 +215,12 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   let methods defs =
     with_lock _reg_lock (fun () -> List.iter (fun (n, h) -> Hashtbl.replace _methods n h) defs)
 
-  let apply ?(user_id = None) ?(remote_ip = None) ?(is_simulation = false) ?(set_user_id = fun _ -> ()) name
+  let apply ?(user_id = None) ?(remote_ip = None) ?(is_simulation = false) ?(login_session = None)
+      ?(set_user_id = fun ?login_session:_ _ -> ()) name
       (args : doc list) : doc =
     match with_lock _reg_lock (fun () -> Hashtbl.find_opt _methods name) with
     | None -> error ~reason:(Printf.sprintf "Method '%s' not found" name) "404"
-    | Some h -> h { user_id; remote_ip; is_simulation; set_user_id } args (* the handler runs outside the lock *)
+    | Some h -> h { user_id; remote_ip; is_simulation; login_session; set_user_id } args (* the handler runs outside the lock *)
 
   (* the seeded-id provider — server glue (fennec.pulse.server) installs a per-method-call lookup so
      [Collection]'s id minting draws from the client's randomSeed streams (latency compensation: the

@@ -32,6 +32,8 @@ let%http "the public read side renders — and drafts never leak" =
 
   check "tag + author pages render; an unknown author is a real 404" (fun () ->
       get "/tag/engineering" ~expect:[ status 200; body_contains "#engineering"; body_contains "Shoring a tunnel" ];
+      get "/post/the-hawk-schedule" ~expect:[ status 200; body_contains {|href="/tag/sky%20%26%20sand"|} ];
+      get "/tag/sky%20%26%20sand" ~expect:[ status 200; body_contains "#sky &amp; sand"; body_contains "The hawk schedule" ];
       get "/authors/vera" ~expect:[ status 200; body_contains "Vera Swift"; body_contains "Field correspondent" ];
       get "/authors/nobody-here" ~expect:[ status 404 ]);
 

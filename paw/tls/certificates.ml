@@ -1,7 +1,7 @@
 (* The life of certificates that an authority gives for a while. Each name has one of its own and is looked after by itself, so that one
    that cannot be checked keeps no other from its certificate. *)
 
-type held = { config : Tls.Config.server; from : float; until : float }
+type held = { pem : string; config : Tls.Config.server; from : float; until : float }
 
 type site = {
   name : string;
@@ -41,7 +41,7 @@ let read pem =
   | Ok (own :: _) -> (
     let from, until = X509.Certificate.validity own in
     match Tls_termination.of_pem ~cert:pem ~key:pem with
-    | config -> Some { config; from = Ptime.to_float_s from; until = Ptime.to_float_s until }
+    | config -> Some { pem; config; from = Ptime.to_float_s from; until = Ptime.to_float_s until }
     | exception Failure _ -> None)
   | Ok [] | Error _ -> None
 
@@ -49,10 +49,13 @@ let hold t site held =
   site.held <- Some held;
   t.tell (Printf.sprintf "%s has a certificate until %s" site.name (day held.until))
 
-(* a newer one than there is, which another process may have got *)
-let take t site =
-  match Option.bind (t.store.get (site.name ^ ".pem")) read with
-  | Some held when Option.fold ~none:true ~some:(fun (has : held) -> has.until < held.until) site.held -> hold t site held
+(* The newer one is for both, this process and the store: another process may have got it, or the store could not take it when it came. *)
+let agree t site =
+  let key = site.name ^ ".pem" and until = Option.fold ~none:neg_infinity ~some:(fun (one : held) -> one.until) in
+  let kept = Option.bind (t.store.get key) read in
+  match (kept, site.held) with
+  | Some kept, held when kept.until > until held -> hold t site kept
+  | kept, Some held when held.until > until kept -> t.store.put key held.pem
   | _ -> ()
 
 (* a third of its time is left to get the next one, whether that is a month or two days *)
@@ -91,11 +94,11 @@ let order t site : (unit, Acme_client.failure) result =
       Error failure)
 
 let rec look ?(tries = 300) t site =
-  take t site;
+  agree t site;
   if not (due t site) then Ok ()
   else begin
     let outcome = ref None in
-    ignore (t.store.with_lease (below site.name) (fun () -> take t site; outcome := Some (if due t site then order t site else Ok ())));
+    ignore (t.store.with_lease (below site.name) (fun () -> agree t site; outcome := Some (if due t site then order t site else Ok ())));
     match !outcome with
     | Some outcome -> outcome
     | None when tries = 0 -> Error { why = "another order for it has been under way for ten minutes"; checked = false; again_in = None }
@@ -120,6 +123,8 @@ let look_after t site =
     t.tell
       (match site.held with
       | None -> Printf.sprintf "no certificate for %s yet, the next try is in %s: %s" site.name (span pause) why
+      | Some { until; _ } when not (due t site) ->
+        Printf.sprintf "the certificate for %s until %s could not be kept, so that a server which starts anew has to order another. The next try is in %s: %s" site.name (day until) (span pause) why
       | Some { until; _ } ->
         Printf.sprintf "no new certificate for %s, whose old one %s on %s, the next try is in %s: %s" site.name (if t.now () < until then "ends" else "ended") (day until) (span pause) why));
   site.busy <- false;
@@ -160,7 +165,8 @@ let known t name =
   let any_below = match String.index_opt name '.' with Some dot -> "*" ^ String.sub name dot (String.length name - dot) | None -> name in
   Mutex.protect t.lock (fun () -> match Hashtbl.find_opt t.sites name with Some site -> Some site | None -> Hashtbl.find_opt t.sites any_below)
 
-let is_host name = match Domain_name.of_string name with Ok name -> Result.is_ok (Domain_name.host name) | Error _ -> false
+(* "" and "." are names, too: of the root of all domains *)
+let is_host name = match Domain_name.of_string name with Ok name -> Domain_name.count_labels name > 0 && Result.is_ok (Domain_name.host name) | Error _ -> false
 let site ~declared name = { name; declared; held = None; busy = declared; failed = 0; next = 0. }
 
 (* nobody looks after it: somebody has come for it before, and there was none to be had *)
@@ -183,8 +189,10 @@ let certificate t wanted =
     | Some site when not (is_idle t site) -> after_the_look site
     | Some _ | None -> if is_host name && approved t name ~else_:false then after_the_look (wish t name) else first ())
 
+(* anybody asks, for any host: a store that an app has made gets to see nothing but names *)
 let proof t ~host ~token =
-  match t.store.get (host ^ ".challenge") with
+  let host = String.lowercase_ascii host in
+  match if is_host host then t.store.get (host ^ ".challenge") else None with
   | Some shown when token <> "" && String.starts_with ~prefix:(token ^ ".") shown -> Some shown
   | _ -> None
 
@@ -192,8 +200,8 @@ let make ~now ~sleep ~tell ~store ~order ?(on_demand = fun _ -> false) names =
   let sites = Hashtbl.create 8 in
   let declared = List.map (fun name -> let site = site ~declared:true name in Hashtbl.replace sites name site; site) names in
   let t = { store; order; approves = on_demand; now; sleep; tell; declared; sites; lock = Mutex.create (); wishes = Eio.Stream.create max_int; changed = Eio.Condition.create () } in
-  (* a store that cannot be read is told of when it is looked after *)
-  List.iter (fun site -> try take t site with Sys_error _ | Unix.Unix_error _ -> ()) declared;
+  (* what is wrong with a store is told of when the name is looked after *)
+  List.iter (fun site -> try agree t site with Eio.Cancel.Cancelled _ as e -> raise e | _ -> ()) declared;
   t
 
 (* ──── tests ──── *)
@@ -324,6 +332,16 @@ let%test_unit "what proves a name can be seen while it is ordered, by all who ha
   in
   ignore (lives_ ~store ~for_:0. ~authority:shows looks)
 
+let%test "a store that an app has made is only asked for names of hosts, whatever somebody writes into a request" =
+  let asked = ref [] in
+  let store = { (Cert_store.memory ()) with get = (fun key -> asked := key :: !asked; None) } in
+  let looks t ~sleep:_ =
+    asked := [];
+    List.iter (fun host -> ignore (proof t ~host ~token:"token")) [ ""; "."; "../../account"; "a.test/../b"; "a b"; "x'; drop table"; "*.a.test"; "a\000b"; String.make 300 'a'; "A.test" ]
+  in
+  ignore (lives_ ~store ~names:[] ~for_:0. ~authority:(gives_ ()) looks);
+  !asked = [ "a.test.challenge" ]
+
 let%test_unit "a wildcard is for all names right below it" =
   let below t ~sleep =
     sleep 1.;
@@ -381,6 +399,51 @@ let%test_unit "a store that keeps nothing is told of, and the certificate is ser
   let broken = { (Cert_store.memory ()) with put = (fun _ _ -> raise (Sys_error "/certificates: No space left on device")) } in
   let _, log = lives_ ~store:broken ~for_:1. ~authority:(gives_ ()) (fun t ~sleep:_ -> Hunt_unit.check "served" (certificate t (Some "a.test") <> None)) in
   Hunt_unit.check "told" (List.exists (fun line -> String.ends_with ~suffix:"/certificates: No space left on device" line) log)
+
+let%test_unit "a store that is away when the server starts keeps it from nothing, however it says so" =
+  let away = ref true and store = Cert_store.memory () in
+  store.put "a.test.pem" (given_ ~now:0. "a.test");
+  let get key = if !away then failwith "the database does not answer" else store.get key in
+  let orders, log =
+    lives_ ~store:{ store with get } ~for_:0. ~authority:(refuses_ ()) (fun t ~sleep ->
+        Hunt_unit.check "none yet" (certificate t (Some "a.test") = None);
+        away := false;
+        sleep 31.;
+        Hunt_unit.check "and then the one it has" (certificate t (Some "a.test") <> None))
+  in
+  Hunt_unit.check "no order" (orders = []);
+  Hunt_unit.check "told" (List.mem "no certificate for a.test yet, the next try is in 30 s: the database does not answer" log)
+
+let%test_unit "a certificate that the store did not take is put there as soon as it takes one, and not ordered again" =
+  let store = Cert_store.memory () and full = ref true and tries = ref 0 in
+  let put key text =
+    if String.ends_with ~suffix:".pem" key then (incr tries; if !full then raise (Sys_error "/certificates: No space left on device"));
+    store.put key text
+  in
+  let orders, log =
+    lives_ ~store:{ store with put } ~for_:hour ~authority:(gives_ ()) (fun t ~sleep ->
+        sleep 40.;
+        Hunt_unit.check "served all the while" (certificate t (Some "a.test") <> None);
+        Hunt_unit.check_eq "tried at once and after half a minute" ~expected:"2" ~got:(string_of_int !tries);
+        full := false)
+  in
+  Hunt_unit.check "one order" (times orders = [ 0. ]);
+  Hunt_unit.check_eq "and once more, a minute later" ~expected:"3" ~got:(string_of_int !tries);
+  Hunt_unit.check "the log says what is wrong, and with which"
+    (List.mem "the certificate for a.test until 1970-04-01 could not be kept, so that a server which starts anew has to order another. The next try is in 30 s: /certificates: No space left on device" log);
+  let orders, _ = lives_ ~store ~for_:1. ~authority:(refuses_ ()) (fun t ~sleep:_ -> Hunt_unit.check "there for the next server" (certificate t (Some "a.test") <> None)) in
+  Hunt_unit.check "which orders none" (orders = [])
+
+let%test_unit "whoever has a newer one than the store gives it, and an older one never takes its place" =
+  let store = Cert_store.memory () and newer = given_ ~now:(10. *. days) "a.test" and older = given_ ~now:0. "a.test" in
+  store.put "a.test.pem" newer;
+  let looks t ~sleep =
+    store.put "a.test.pem" older;
+    sleep (71. *. days);
+    Hunt_unit.check "what is served" (certificate t (Some "a.test") <> None)
+  in
+  let orders, _ = lives_ ~store ~for_:0. ~authority:(gives_ ()) looks in
+  Hunt_unit.check "it goes by the newer one" (times orders = [ 70. *. days ])
 
 let%test "nothing breaks with what is no certificate, or one for another key" =
   let one = given_ ~now:0. "a.test" and other = given_ ~now:0. "a.test" in

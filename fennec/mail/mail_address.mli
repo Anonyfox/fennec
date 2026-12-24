@@ -16,12 +16,19 @@ val v : ?name:string -> string -> t
     taken as the bare address. *)
 val of_string : string -> t
 
+(** Whether it is one address, as it can be sent to: somebody at some place, and nothing else. {!Fennec_mail.send} refuses a mail with
+    one that is none, so what a visitor writes into a form can be given to it. *)
+val valid : t -> bool
+
 (** The bare address for the SMTP envelope ([MAIL FROM] / [RCPT TO]) — no display name, no angle brackets. *)
 val email : t -> string
 
+(** As somebody reads it: [Jörg Bär <joerg@example.com>], or the address alone. *)
+val to_string : t -> string
+
 (** The RFC 5322 header form: ["email"] when there is no name, else ["phrase <email>"] with the phrase
-    quoted (ASCII specials) or RFC 2047 'B'-encoded (non-ASCII), so a header is always 7-bit clean. *)
+    quoted (ASCII specials) or RFC 2047 'B'-encoded (anything else that is not plain). *)
 val to_header : t -> string
 
-(** [header_list addrs] joins [to_header] of each with [", "] — the value of a [To]/[Cc] header. *)
+(** [header_list addrs] is [to_header] of each, one on a line — the value of a [To]/[Cc] header. *)
 val header_list : t list -> string

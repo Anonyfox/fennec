@@ -1,13 +1,12 @@
 (* Supervisor-side client for the resident warm test worker (cli/dev/worker/fennec_test_worker.ml).
 
-   It owns the worker's lifecycle and the wire: locate + spawn the bytecode binary, handshake, send a
-   Dynlink chain and read the captured result back, health-check, and shut it down. It also owns the
-   FALLBACK DECISION — every public entry point returns an option/None on any failure (worker missing,
-   spawn failed, socket error, malformed reply) so the caller can drop to the cold [Dev_tests.run_one]
-   path. A worker absence or crash must be invisible except for speed.
+   It owns the worker's process and the wire: locate + start the bytecode binary, send a Dynlink chain and
+   read the captured result back, end what is not wanted any more. Nothing here waits without looking after
+   the dev loop ({!Command.while_waiting}), and nothing raises: a worker that has gone is an [Error], and
+   the caller starts another one or goes the cold way.
 
-   Pure protocol (encode/decode of the RUN request + RESULT reply) is split out and unit-tested; the
-   rest is IO. The wire format mirrors the worker binary's exactly (see its header). *)
+   Pure protocol (encode/decode of the request + RESULT reply) is split out and unit-tested; the rest is
+   IO. The wire format mirrors the worker binary's exactly (see its header). *)
 
 let starts_with ~prefix s =
   String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
@@ -56,10 +55,14 @@ type result = {
   run_ms : float;    (* time to load the test .cmo (the test run) in the child *)
 }
 
+type failure = Unwanted | Ended
+
 (* ── wire encode/decode (pure — unit-tested) ─────────────────────────────────────────────────────*)
 
-(* a RUN request: "RUN\n" then one object path per line, then a blank line *)
-let encode_run (chain : string list) = "RUN\n" ^ String.concat "\n" chain ^ "\n\n"
+(* what the environment of the run says, a blank line, one object path per line, a blank line *)
+let encode_run ~settings chain =
+  let block lines = String.concat "" (List.map (fun line -> line ^ "\n") lines) ^ "\n" in
+  block (List.map (fun (name, value) -> name ^ "=" ^ value) settings) ^ block chain
 
 (* parse a "RESULT <child_exit> <total_us> <dynlink_us> <run_us> <out_len>" header line *)
 let decode_result_header line =
@@ -70,16 +73,27 @@ let decode_result_header line =
     | _ -> None)
   | _ -> None
 
-(* ── the live worker handle ──────────────────────────────────────────────────────────────────────*)
+(* ── the worker's process ────────────────────────────────────────────────────────────────────────*)
 
 type t = {
   pid : int;
+  exe : string;
+  linked : float; (* when that was *)
   socket_path : string;
-  mutable conn : Unix.file_descr option;  (* one persistent connection; reopened on demand *)
-  mutable dead : bool;
+  mutable ended : bool; (* and reaped: its pid may be another's by now *)
+  mutable has_answered : bool;
 }
 
 let pid t = t.pid
+let has_answered t = t.has_answered
+let linked exe = try (Unix.stat exe).st_mtime with Unix.Unix_error _ -> 0.
+let is_current t = linked t.exe = t.linked
+
+let has_ended t =
+  t.ended
+  || match Unix.waitpid [ Unix.WNOHANG ] t.pid with
+     | 0, _ | (exception Unix.Unix_error (EINTR, _, _)) -> false
+     | _ | (exception Unix.Unix_error _) -> t.ended <- true; true
 
 (* ── locating the worker binary ──────────────────────────────────────────────────────────────────
    Resolve the development worker in order:
@@ -96,183 +110,74 @@ let candidate_paths ~root =
 
 let find_worker_exe ~root = List.find_opt Sys.file_exists (candidate_paths ~root)
 
-(* a short, unique unix-socket path (socket paths cap ~100 bytes) *)
-let tmp_socket () =
-  let name = Printf.sprintf "fennec-tw-%d.sock" (Unix.getpid ()) in
-  let p = Filename.concat (Filename.get_temp_dir_name ()) name in
-  if String.length p <= 100 then p else Filename.concat "/tmp" name
+(* [Stublibs.ensure ()] must have run already (the worker dlopens the project's C stubs via
+   CAML_LD_LIBRARY_PATH, which spawned children inherit). *)
+let spawn ~root () =
+  (* writing to the socket of a worker that has just died would end US: an error is what we want *)
+  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with _ -> ());
+  Option.bind (find_worker_exe ~root) @@ fun exe ->
+  let socket_path = Fennec_console.Paths.temporary (Printf.sprintf "fennec-tw-%d.sock" (Unix.getpid ())) in
+  (* The worker's own stdout/stderr is internal diagnostics ("listening on …", per-run timing) that
+     duplicates the [Ui.tested] line — pure noise on the dev terminal, where it leaked raw before.
+     FENNEC_DEV_DEBUG=1 shows it when debugging the worker. *)
+  let debug = match Sys.getenv_opt "FENNEC_DEV_DEBUG" with Some ("1" | "on" | "true" | "yes") -> true | _ -> false in
+  let nothing = Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
+  let log = if debug then Unix.stderr else nothing in
+  let program, argv = Artifact.command_of exe in
+  let started = try Some (Unix.create_process program (Array.append argv [| socket_path |]) nothing log log) with Unix.Unix_error _ -> None in
+  Unix.close nothing;
+  Option.map (fun pid -> { pid; exe; linked = linked exe; socket_path; ended = false; has_answered = false }) started
 
-(* ── blocking line / body IO over the connection ─────────────────────────────────────────────────*)
+let shutdown t =
+  let tell signal = if not (has_ended t) then try Unix.kill t.pid signal with Unix.Unix_error _ -> () in
+  tell Sys.sigterm;
+  (* it ends a run that goes on first, and gives that a second *)
+  let until = Unix.gettimeofday () +. 2. in
+  while (not (has_ended t)) && Unix.gettimeofday () < until do Command.sleep 0.01 done;
+  tell Sys.sigkill;
+  while not (has_ended t) do Command.sleep 0.01 done;
+  try Sys.remove t.socket_path with Sys_error _ -> ()
+
+(* ── run a chain ─────────────────────────────────────────────────────────────────────────────────
+   The child's own non-zero exit is an answer like any other, with [exit_code <> 0]. *)
+
+(* one that was just started listens when it is linked, and that takes what the machine needs *)
+let rec connect t ~unless =
+  let fd = Unix.socket ~cloexec:true Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  match Unix.connect fd (Unix.ADDR_UNIX t.socket_path) with
+  | () -> Ok fd
+  | exception Unix.Unix_error _ ->
+    Unix.close fd;
+    if has_ended t then Error Ended else if unless () then Error Unwanted else (Command.sleep 0.02; connect t ~unless)
 
 let write_all fd s =
   let n = String.length s in
   let rec go off = if off < n then go (off + Unix.write_substring fd s off (n - off)) in
   go 0
 
-let read_line_fd fd =
-  let b = Buffer.create 128 in
-  let one = Bytes.create 1 in
-  let rec go () =
-    match Unix.read fd one 0 1 with
-    | 0 -> if Buffer.length b = 0 then None else Some (Buffer.contents b)
-    | _ -> if Bytes.get one 0 = '\n' then Some (Buffer.contents b) else (Buffer.add_char b (Bytes.get one 0); go ())
-    | exception Unix.Unix_error (Unix.EINTR, _, _) -> go ()
-  in
-  go ()
-
-let read_exactly fd len =
-  let b = Bytes.create len in
-  let rec go off =
-    if off >= len then Some (Bytes.unsafe_to_string b)
-    else
-      match Unix.read fd b off (len - off) with
-      | 0 -> None (* short read: connection closed early *)
-      | n -> go (off + n)
-      | exception Unix.Unix_error (Unix.EINTR, _, _) -> go off
-  in
-  go 0
-
-(* ── connect (with a short retry while the worker binds its socket) ───────────────────────────────*)
-
-let try_connect socket_path ~timeout =
-  let deadline = Unix.gettimeofday () +. timeout in
-  let rec go () =
-    if not (Sys.file_exists socket_path) then
-      if Unix.gettimeofday () < deadline then (Command.sleep 0.02; go ()) else None
-    else
-      match
-        let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-        (try Unix.connect fd (Unix.ADDR_UNIX socket_path); Some fd
-         with e -> (try Unix.close fd with _ -> ()); raise e)
-      with
-      | Some fd -> Some fd
-      | None -> None
-      | exception _ -> if Unix.gettimeofday () < deadline then (Command.sleep 0.02; go ()) else None
-  in
-  go ()
-
-let conn_of t =
-  match t.conn with
-  | Some fd -> Some fd
-  | None ->
-    (match try_connect t.socket_path ~timeout:1.0 with
-     | Some fd -> t.conn <- Some fd; Some fd
-     | None -> None)
-
-let drop_conn t = match t.conn with Some fd -> (try Unix.close fd with _ -> ()); t.conn <- None | None -> ()
-
-(* ── spawn + handshake ───────────────────────────────────────────────────────────────────────────
-   [Stublibs.ensure ()] must have run already (the worker dlopens the project's C stubs via
-   CAML_LD_LIBRARY_PATH, which spawned children inherit). *)
-let spawn ?worker_exe ~root () =
-  (* writing to the worker's socket after it dies (e.g. a SHUTDOWN/PING racing its exit) would deliver
-     SIGPIPE and kill US; ignore it so those writes fail as catchable EPIPE → fallback instead. *)
-  (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with _ -> ());
-  let exe = match worker_exe with Some e -> Some e | None -> find_worker_exe ~root in
-  match exe with
+let answer fd =
+  let answered = Unix.in_channel_of_descr fd in
+  match decode_result_header (input_line answered) with
   | None -> None
-  | Some exe ->
-    let socket_path = tmp_socket () in
-    (try Unix.unlink socket_path with _ -> ());
-    (match
-       (* The worker's own stdout/stderr is internal diagnostics ("listening on …", per-run timing) that
-          duplicates the [Ui.tested] line — pure noise on the dev terminal, where it leaked raw before.
-          Send it to /dev/null (readiness is detected by the socket + PING/PONG below, NOT these lines);
-          set FENNEC_DEV_DEBUG=1 to see it when debugging the worker. stdin is always /dev/null. *)
-       let devnull_in = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
-       let debug = match Sys.getenv_opt "FENNEC_DEV_DEBUG" with Some ("1" | "on" | "true" | "yes") -> true | _ -> false in
-       let log = if debug then Unix.stderr else Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
-       let prog, argv = Artifact.command_of exe in
-       let pid = Unix.create_process prog (Array.append argv [| socket_path |]) devnull_in log log in
-       (try Unix.close devnull_in with _ -> ());
-       (if not debug then try Unix.close log with _ -> ());
-       pid
-     with
-     | exception _ -> None
-     | pid ->
-       let t = { pid; socket_path; conn = None; dead = false } in
-       (* handshake: wait for the socket + a PONG. give the heavy -linkall image time to boot. *)
-       (match try_connect socket_path ~timeout:8.0 with
-        | None -> (try Unix.kill pid Sys.sigterm with _ -> ()); None
-        | Some fd ->
-          t.conn <- Some fd;
-          (try
-             write_all fd "PING\n";
-             match read_line_fd fd with
-             | Some "PONG" -> Some t
-             | _ -> drop_conn t; (try Unix.kill pid Sys.sigterm with _ -> ()); None
-           with _ -> drop_conn t; (try Unix.kill pid Sys.sigterm with _ -> ()); None)))
+  | Some (exit_code, total_us, dynlink_us, run_us, length) ->
+    Some
+      { exit_code; output = really_input_string answered length; total_ms = total_us /. 1000.; dynlink_ms = dynlink_us /. 1000.; run_ms = run_us /. 1000. }
 
-(* ── health ──────────────────────────────────────────────────────────────────────────────────────*)
-
-(* alive AND answering PING (a wedged worker counts as dead → caller falls back) *)
-let healthy t =
-  if t.dead then false
-  else
-    (* reap check: did the worker process exit? *)
-    match (try Unix.waitpid [ Unix.WNOHANG ] t.pid with _ -> (0, Unix.WEXITED 0)) with
-    | 0, _ -> (
-      match conn_of t with
-      | None -> t.dead <- true; false
-      | Some fd -> (
-        try
-          write_all fd "PING\n";
-          match read_line_fd fd with Some "PONG" -> true | _ -> drop_conn t; false
-        with _ -> drop_conn t; false))
-    | _ -> t.dead <- true; false
-
-(* ── run a chain ─────────────────────────────────────────────────────────────────────────────────
-   Returns None on ANY transport failure (so the caller falls back); the worker child's own non-zero
-   exit is a SUCCESSFUL transport returning a result with [exit_code <> 0] (a real test failure, not a
-   fallback case). *)
-let run t ~chain =
-  if t.dead then None
-  else
-    match conn_of t with
-    | None -> None
-    | Some fd -> (
-      try
-        write_all fd (encode_run chain);
-        match read_line_fd fd with
-        | None -> drop_conn t; None
-        | Some header -> (
-          match decode_result_header header with
-          | None -> drop_conn t; None
-          | Some (exit_code, total_us, dynlink_us, run_us, out_len) -> (
-            match read_exactly fd out_len with
-            | None -> drop_conn t; None
-            | Some output ->
-              Some
-                { exit_code;
-                  output;
-                  total_ms = total_us /. 1000.;
-                  dynlink_ms = dynlink_us /. 1000.;
-                  run_ms = run_us /. 1000. }))
-      with _ -> drop_conn t; None)
-
-(* ── shutdown ────────────────────────────────────────────────────────────────────────────────────*)
-
-let shutdown t =
-  t.dead <- true;
-  (match conn_of t with
-   | Some fd -> ( try write_all fd "SHUTDOWN\n"; ignore (read_line_fd fd) with _ -> ())
-   | None -> ());
-  drop_conn t;
-  (try Unix.kill t.pid Sys.sigterm with _ -> ());
-  (try ignore (Unix.waitpid [] t.pid) with _ -> ());
-  (try Sys.remove t.socket_path with _ -> ())
+let run ?(settings = []) ?(unless = Command.never) t ~chain =
+  Result.bind (connect t ~unless) @@ fun fd ->
+  Fun.protect ~finally:(fun () -> Unix.close fd) @@ fun () ->
+  match write_all fd (encode_run ~settings chain); if Command.readable ~unless fd then Ok (answer fd) else Error Unwanted with
+  | Ok (Some result) -> t.has_answered <- true; Ok result
+  | Error unwanted -> Error unwanted (* it hears that we hang up *)
+  | Ok None | (exception (End_of_file | Sys_error _ | Unix.Unix_error _)) -> shutdown t; Error Ended
 
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 (*  Tests — pure wire encode/decode                                          *)
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 
-let%test "encode_run frames the chain with a trailing blank line" =
-  encode_run [ "a.cma"; "b.cmo" ] = "RUN\na.cma\nb.cmo\n\n"
-
-let%test "encode_run of an empty chain still terminates on a blank line" =
-  (* RUN, an empty body line, then the blank terminator — the worker's read_chain stops at the first
-     blank line ⇒ empty chain. (Not a real case: a chain always has at least the test .cmo.) *)
-  encode_run [] = "RUN\n\n\n"
+let%test "a request: what the environment says, and what to load, each up to a blank line" =
+  encode_run ~settings:[ ("HUNT_LIMIT_S", "10") ] [ "a.cma"; "b.cmo" ] = "HUNT_LIMIT_S=10\n\na.cma\nb.cmo\n\n"
+  && encode_run ~settings:[] [ "b.cmo" ] = "\nb.cmo\n\n"
 
 let%test "decode_result_header parses a well-formed header" =
   match decode_result_header "RESULT 0 23000 17000 4000 1899" with

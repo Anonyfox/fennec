@@ -19,7 +19,7 @@ let app =
 let () = Paw.serve [ app ]
 ```
 
-Everything is one `Paw.` away. The endpoint verbs (`endpoint`/`use`/`use_matched`/`get`/`post`/`form`/`app`) take the endpoint last, so they chain with `|>`. Inside a handler, **reads** pull a value out (`Paw.segment c "id"` — the matched route's `:id`, a plain string; `Paw.param c "q"` — path, then query, then body, an option; `Paw.bearer c` — the `Authorization: Bearer` token) and **writes** thread the conn through, conn-last, so you *pipe* the response, Elixir/Plug style:
+Everything is one `Paw.` away. The endpoint verbs (`endpoint`/`use`/`use_matched`/`get`/`post`/`form`/`app`) take the endpoint last, so they chain with `|>`. Inside a handler, **reads** pull a value out (`Paw.segment c "id"` — the matched route's `:id`, a plain string, `AC/DC` of `/tags/AC%2FDC`; `Paw.param c "q"` — path, then query, then body, an option; `Paw.bearer c` — the `Authorization: Bearer` token) and **writes** thread the conn through, conn-last, so you *pipe* the response, Elixir/Plug style:
 
 ```ocaml
 let create c =
@@ -65,6 +65,8 @@ Each is a `make` returning a `Paw.t`, so it drops into any `seq` or `Endpoint`:
 ### Built-in behaviours (no wiring)
 
 A production server listens at every address of the machine, IPv4 and IPv6, a development one for this machine only, and either says so when it starts. `FENNEC_HOST` sets another address and `FENNEC_PORT` the port.
+
+A path has one form, however a client writes it: `//admin/./users/%35/` is `/admin/users/5` to the routes, the guards, the limits, the files and the log alike, so nobody passes a rule by with another way to write its path. `Conn.path` is that form, and `Conn.raw_path` what was written, for a signature that was made over it.
 
 The server already does the HTTP-correct thing on a miss: a path that exists for other methods returns **`405` with an `Allow` header** (not a blanket 404), and an **`OPTIONS`** probe with no explicit handler is auto-answered **`204` + `Allow`**. An explicit `OPTIONS` route or a `Cors` paw still wins.
 

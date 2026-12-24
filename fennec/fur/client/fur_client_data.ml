@@ -19,13 +19,29 @@ let install () =
         keys);
   (* a real async GET: the key IS the URL. Resolves on a later tick (the response),
      exercising the loading -> ready transition; same-origin, so it reaches the app's
-     own /api/* routes. *)
+     own /api/* routes.
+
+     The key of a component's own data is a query alone ("?fennec-data=…"): the page that is open has it, so it is asked
+     by its own address, with this behind its own query. What comes back as a page is no value: somebody was sent to the
+     login, say. *)
   Fur.Data.set_source
     (fun key k ->
+      let of_this_page = String.starts_with ~prefix:"?" key in
+      let address =
+        if not of_this_page then key
+        else
+          let here = Dom_html.window##.location in
+          let query = Js.to_string here##.search in
+          Js.to_string here##.pathname
+          ^ if String.length query < 2 then key else query ^ "&" ^ String.sub key 1 (String.length key - 1)
+      in
       let xhr = XmlHttpRequest.create () in
-      xhr##_open (Js.string "GET") (Js.string key) Js._true;
+      xhr##_open (Js.string "GET") (Js.string address) Js._true;
+      let is_page () =
+        String.starts_with ~prefix:"text/html" (Js.Opt.case (xhr##getResponseHeader (Js.string "content-type")) (fun () -> "") Js.to_string)
+      in
       xhr##.onreadystatechange :=
         Js.wrap_callback (fun () ->
-            if xhr##.readyState = XmlHttpRequest.DONE && xhr##.status = 200 then
+            if xhr##.readyState = XmlHttpRequest.DONE && xhr##.status = 200 && not (of_this_page && is_page ()) then
               k (Js.to_string (Js.Opt.get xhr##.responseText (fun () -> Js.string ""))));
       xhr##send Js.null)

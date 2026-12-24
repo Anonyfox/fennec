@@ -1,0 +1,8 @@
+; Fixture for the warm test worker: a module whose own beginning never ends, or leaves a program of its own behind. It says in the
+; file $WWFIX_PID who that is.
+
+(library
+ (name wwfix_endless)
+ (wrapped false)
+ (modes byte)
+ (libraries unix))

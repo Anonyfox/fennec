@@ -14,18 +14,29 @@ open Accounts_runtime
 open Accounts_request
 open Accounts_lifecycle
 
-let issue_session t ?(factors = []) ~strategy (u : user) =
+(* The next token of the session that it [renews], or the first one of a new session. *)
+let issue_session t ?(factors = []) ?renews ~strategy (u : user) =
   let iat = now () in
-  { uid = u.id; sid = random_id (); iat; exp = iat +. t.lifetime; auth_epoch = u.auth_epoch; strategy; factors }
+  let sid = match renews with Some (old : session_info) -> old.session_id | None -> random_id () in
+  { uid = u.id; sid; iat; exp = iat +. t.lifetime; auth_epoch = u.auth_epoch; strategy; factors }
 
-let session_info_of_session (s : session) : session_info =
-  { session_id = s.sid; user_id = s.uid; created_at = s.iat; expires_at = s.exp; last_active_at = s.iat; strategy = s.strategy }
+(* Persist the token row (only the SHA-256 of the token is stored), so a later [token_live] / [list_sessions] / [revoke_session] can
+   find it. What has expired goes on this occasion: every page that is opened renews a session, and nobody else would clear up. *)
+let record_session t ?renews (s : session) token =
+  let created_at, strategy = match renews with Some (old : session_info) -> (old.created_at, old.strategy) | None -> (s.iat, s.strategy) in
+  ignore (t.store.tokens.gc_expired ~now:s.iat);
+  t.store.tokens.record ~hashed:(sha256_hex token)
+    { session_id = s.sid; user_id = s.uid; created_at; expires_at = s.exp; last_active_at = s.iat; strategy }
 
-(* Persist the token row for a freshly minted session (only the SHA-256 of the token is stored). The
-   [sid] becomes the row key, so a later [token_live] / [list_sessions] / [revoke_session] can find it. *)
-let record_session t (s : session) token = t.store.tokens.record (session_info_of_session s) ~hashed:(sha256_hex token)
+(* Whatever ends the sessions of an account changes the account first and takes their rows away then. So whoever has written a row and
+   finds the account as it was has one that will be taken away like the others. If it is another account by now, the row may have come
+   too late for that. *)
+let is_as_it_was t (u : user) =
+  match t.store.users.find_user_by_id u.id with
+  | Ok (Some now) -> now.auth_epoch = u.auth_epoch && user_can_login now.status
+  | Ok None | Error _ -> false
 
-let finish_login t ?factors ~strategy (u : user) =
+let finish_login t ?factors ?renews ~strategy (u : user) =
   if not (user_can_login u.status) then (
     observe_login_failure t { strategy; user = Some u; allowed = false; reason = Some "account_inactive" };
     Error (Login_rejected "Account is not active"))
@@ -42,12 +53,16 @@ let finish_login t ?factors ~strategy (u : user) =
     Error e
   | Error _ as e -> e
   | Ok () ->
-    let s = issue_session t ?factors ~strategy u in
+    let s = issue_session t ?factors ?renews ~strategy u in
     let token = sign t s in
     (* Fail-closed: a login that cannot persist its session record is not a durable login. Stricter
        than [append_audit]'s best-effort, because the token row is the security source of truth. *)
-    (match record_session t s token with
+    (match record_session t ?renews s token with
     | Error _ as e -> e
+    | Ok () when not (is_as_it_was t u) ->
+      ignore (t.store.tokens.revoke ~sid:s.sid);
+      observe_login_failure t { attempt with allowed = false; reason = Some "account_changed" };
+      Error (Login_rejected "The account was changed a moment ago, sign in again")
     | Ok () ->
       observe_login t u;
       record_audit ~target_user_id:u.id ?mechanism:(mechanism_of_strategy strategy) t
@@ -58,16 +73,12 @@ let finish_login t ?factors ~strategy (u : user) =
    again to "log in" would double the signup's cost for nothing *)
 let login_new_user t (u : user) = finish_login t ~strategy:"password" u
 
-let has_active_mfa t user =
-  t.store.mfa.Mfa.list ~user_id:user.id ()
-  |> List.exists (fun (enrollment : Mfa.enrollment) -> enrollment.status = Mfa.Active)
-
-let login_step_up t ~strategy user =
+let login_step_up t ~strategy (user : user) =
   match Mfa.requirement Mfa.Multi_factor with
   | Error e -> Error (Login_rejected (Mfa.string_of_error e))
   | Ok requirement -> (
     let mfa = Mfa.make ~secret:(signing_secret t ^ "\000accounts-mfa") ~challenge:(challenge_service t ()) in
-    let data = [ ("strategy", Bson.String strategy) ] in
+    let data = [ ("strategy", Bson.String strategy); ("epoch", Bson.Int user.auth_epoch) ] in
     match Mfa.issue_step_up mfa ~data ~user_id:user.id requirement with
     | Error e -> Error (Login_rejected (Mfa.string_of_error e))
     | Ok step_up -> Ok { user; step_up })
@@ -76,45 +87,41 @@ let complete_login_unless_mfa t ~strategy user =
   if has_active_mfa t user then Result.map (fun step_up -> Step_up_required step_up) (login_step_up t ~strategy user)
   else Result.map (fun (user, token) -> Complete_login (user, token)) (finish_login t ~strategy user)
 
-(* Account-enumeration timing defense: when the selector matches no user, still verify the password against
-   a precomputed dummy hash so a missing account costs the same PBKDF2 as a wrong password — no timing
-   oracle reveals whether an email/username exists. The dummy hash is memoised per process and the verify
-   result is always discarded, so a hasher mismatch (e.g. across test hashers) is harmless. *)
-let _enum_guard_hash : string option Atomic.t = Atomic.make None
-let enumeration_guard (hasher : password_hasher) ~password =
-  let hash =
-    match Atomic.get _enum_guard_hash with
-    | Some h -> h
-    | None ->
-      let h = try hasher.hash ~password:"fennec-account-enumeration-guard" with _ -> "" in
-      Atomic.set _enum_guard_hash (Some h);
-      h
-  in
-  (try ignore (hasher.verify ~password ~hash) with _ -> ())
+(* Nobody is to find out here who has an account, neither from what a login says that fails nor from how long it takes. So where there
+   is no password to compare with, the same work is done for nobody. The first time that is to make such a hash, which costs as much. *)
+let compare_with_nobodys t (hasher : password_hasher) ~password =
+  match Atomic.get t.nobodys_password with
+  | Some hash -> ignore (hasher.verify ~password ~hash)
+  | None -> Atomic.set t.nobodys_password (Some (hasher.hash ~password:"the password of nobody"))
+
+(* The password is at hand now: a hash that took less work than one of today, or comes from elsewhere, is made anew. Whoever has
+   changed the password in the meantime is not to lose the new one, so the hash is only replaced if it still is the one that fitted. *)
+let renew_hash t (hasher : password_hasher) (u : user) ~password ~was =
+  if not (hasher.is_current ~hash:was) then
+    match t.store.users.renew_password_hash u.id ~was (hasher.hash ~password) with
+    | Ok () -> ()
+    | Error e -> Printf.eprintf "[accounts] the old hash of a password stays until the next sign-in: %s\n%!" (string_of_error e)
 
 let login_with_password_completion t selector ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
   | Some hasher -> (
-    match find_by_selector t selector with
+    let refuse ?user reason error =
+      observe_login_failure t { strategy = "password"; user; allowed = false; reason = Some reason };
+      record_audit ?target_user_id:(Option.map (fun (u : user) -> u.id) user) ~mechanism:Audit.Password t Audit.Login_failure Audit.Anonymous
+        (Audit.Failure reason);
+      Error (if t.config.ambiguous_error_messages then Invalid_password else error)
+    in
+    let with_its_hash = function None -> Ok None | Some (u : user) -> Result.map (fun hash -> Some (u, hash)) (t.store.users.password_hash u.id) in
+    match Result.bind (find_by_selector t selector) with_its_hash with
     | Error _ as e -> e
-    | Ok None ->
-      enumeration_guard hasher ~password;
-      observe_login_failure t { strategy = "password"; user = None; allowed = false; reason = Some "user_not_found" };
-      record_audit ~mechanism:Audit.Password t Audit.Login_failure Audit.Anonymous
-        (Audit.Failure "user_not_found");
-      Error (if t.config.ambiguous_error_messages then Invalid_password else User_not_found)
-    | Ok (Some u) -> (
-      match t.store.users.password_hash u.id with
-      | Error _ as e -> e
-      | Ok None -> Error Password_not_configured
-      | Ok (Some hash) ->
-        if not (hasher.verify ~password ~hash) then (
-          observe_login_failure t { strategy = "password"; user = Some u; allowed = false; reason = Some "invalid_password" };
-          record_audit ~target_user_id:u.id ~mechanism:Audit.Password t Audit.Login_failure
-            Audit.Anonymous (Audit.Failure "invalid_password");
-          Error Invalid_password)
-        else complete_login_unless_mfa t ~strategy:"password" u))
+    | Ok None -> compare_with_nobodys t hasher ~password; refuse "user_not_found" User_not_found
+    | Ok (Some (u, None)) -> compare_with_nobodys t hasher ~password; refuse ~user:u "no_password" Password_not_configured
+    | Ok (Some (u, Some hash)) when hasher.verify ~password ~hash ->
+      let answer = complete_login_unless_mfa t ~strategy:"password" u in
+      if Result.is_ok answer then renew_hash t hasher u ~password ~was:hash;
+      answer
+    | Ok (Some (u, Some _)) -> refuse ~user:u "invalid_password" Invalid_password)
 
 let require_complete_login = function
   | Ok (Complete_login (user, token)) -> Ok (user, token)
@@ -164,7 +171,29 @@ let complete_login_step_up t token verification =
         in
         let combined = Mfa.assurance ~now:(fun () -> assurance.authenticated_at) combined_factors in
         Result.bind (Result.map_error mfa_enrollment_error (Mfa.require state.requirement combined)) (fun () ->
-            Result.bind (find_required_user t state.user_id) (fun user -> finish_login t ~factors ~strategy user)))
+            Result.bind (find_required_user t state.user_id) (fun user ->
+                (* what the first factor has opened is over when the password is changed before the second one comes *)
+                if List.assoc_opt "epoch" state.data = Some (Bson.Int user.auth_epoch) then finish_login t ~factors ~strategy user
+                else Error (Login_rejected "The account was changed a moment ago, sign in again"))))
+
+(* Between whoever has the password of somebody else and the account there is a code of six digits. So nobody gets to try one, or to use
+   up the tries of others, who has not come past the first factor; and a wrong one counts for this sign-in, in the store, besides for the
+   account ({!looking_at_a_code}). *)
+let complete_login_step_up_code t token verify =
+  let mfa = mfa_service t in
+  Result.bind (Result.map_error mfa_enrollment_error (Mfa.pending_step_up mfa token)) (fun waiting ->
+      match verify waiting.Mfa.user_id with
+      | Ok verification -> complete_login_step_up t token verification
+      | Error _ as e -> Mfa.wrong_answer mfa token; e)
+
+let complete_login_step_up_totp t token ~totp_id ~code =
+  complete_login_step_up_code t token (fun uid ->
+      match t.store.mfa.Mfa.find totp_id with
+      | Some enrollment when enrollment.user_id = uid -> verify_totp_factor t totp_id ~code
+      | _ -> Error (Login_rejected "Not an authenticator of this account"))
+
+let complete_login_step_up_backup t token ~code = complete_login_step_up_code t token (fun uid -> consume_backup_code t uid ~code)
+
 let reset_password_completion t token ~password =
   Result.bind (reset_password_user t token ~password) (complete_login_unless_mfa t ~strategy:"resetPassword")
 
@@ -182,77 +211,80 @@ let enroll_account t token ~password =
 
 let verify_email_completion t token =
   Result.bind (verify_email t token) (complete_login_unless_mfa t ~strategy:"verifyEmail")
-let link_existing_identity t identity_store ~finish ?current_user_id ~now (facts : external_identity) =
-  let created_at = now () in
-  let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
-  let attach_and_login user =
-    Result.bind (attach_identity identity_store ?verified_at ~created_at ~user_id:user.id facts.key) (fun linked ->
-        let user = add_service facts.service user in
-        Result.bind (t.store.users.update_user user) (fun user -> finish ~created:false ?linked user))
-  in
-  match current_user_id with
-  | Some uid -> Result.bind (find_required_user t uid) attach_and_login
-  | None -> (
-    match identity_store.Identity.find facts.key with
-    | Some link -> Result.bind (find_required_user t link.user_id) (finish ~created:false)
-    | None -> Error User_not_found)
 
-let resolve_identity_login t ?identity_store ?current_user_id ?(allow_signup = false)
-    ?(link_verified_email = false) ?(now = now) ~strategy facts ~finish =
+(* beforeExternalLogin veto (Meteor parity): every hook must return true for an external (OAuth/OIDC/SAML) login to proceed. *)
+let before_external_login_allowed t ~strategy ~identity ~user =
+  if List.for_all (fun h -> h ~strategy ~identity ~user) t.before_external_login_hooks then Ok ()
+  else Error (Login_rejected "external login rejected by before_external_login hook")
+
+(* a provider that has checked the address of an account says so, or whoever has come has shown it by what was mailed there *)
+let note_address t (facts : external_identity) (user : user) =
+  match facts.email with
+  | Some address when facts.email_verified && not (has_proved user address) && List.exists (fun (e : email) -> normalize_email e.address = address) user.emails ->
+    Result.value (add_email t ~verified:true user.id address) ~default:user
+  | _ -> user
+
+(* Whose account it is that somebody comes to from outside: the one that they are signed in with, the one that they have come to before, the
+   one that has their address, or a new one. The hooks are asked once, before anything of an account changes. *)
+let resolve_identity_login t ?identity_store ?current_user_id ?(allow_signup = false) ?(link_verified_email = false) ?(now = now) ~strategy
+    (facts : external_identity) ~(finish : created:bool -> ?linked:Identity.link -> user -> (_, error) result) =
+  let ( let* ) = Result.bind in
   let identity_store = Option.value identity_store ~default:t.store.identities in
+  let allowed user = before_external_login_allowed t ~strategy ~identity:facts ~user in
+  let link (user : user) =
+    let at = now () in
+    let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some at else None in
+    let* linked = attach_identity identity_store ?verified_at ~created_at:at ~user_id:user.id facts.key in
+    let* user = t.store.users.update_user user.id (add_service facts.service) in
+    Ok (linked, note_address t facts user)
+  in
+  let come_in user =
+    let* linked, user = link user in
+    finish ~created:false ?linked user
+  in
+  let sign_up () =
+    if not allow_signup then Error User_not_found
+    else
+      let* user = create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile () in
+      let* linked, user = link user in
+      let* () = allowed user in
+      finish ~created:true ?linked user
+  in
+  let come_by address =
+    let* holder = t.store.users.find_user_by_email address in
+    match holder with
+    | None -> sign_up ()
+    | Some user when is_proved user && not (has_proved user address) ->
+      (* somebody has typed it in who has another one that is theirs: they keep their account, and the address goes to its owner *)
+      if not allow_signup then Error User_not_found
+      else
+        let* _ = remove_email t user.id address in
+        let came_in = sign_up () in
+        if Result.is_error came_in then ignore (add_email t user.id address);
+        came_in
+    | Some user ->
+      let* () = allowed user in
+      if is_proved user then come_in user
+      else if has_active_mfa t user then finish ~created:false user
+      else Result.bind (hand_over t user address) come_in
+  in
   if String.trim strategy = "" then Error (Strategy_not_found strategy)
   else
-    match link_existing_identity t identity_store ~finish ?current_user_id ~now facts with
-    | Ok _ as ok -> ok
-    | Error (Login_rejected _ as e) -> Error e
-    | Error User_not_found -> (
-      let created_at = now () in
-      let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
-      let link_user user =
-        Result.bind (attach_identity identity_store ?verified_at ~created_at ~user_id:user.id facts.key) (fun linked ->
-            let user = add_service facts.service user in
-            Result.bind (t.store.users.update_user user) (fun user -> finish ~created:false ?linked user))
-      in
-      match (link_verified_email, facts.email_verified, facts.email) with
-      | true, true, Some email -> (
-        match t.store.users.find_user_by_email email with
-        | Error _ as e -> e
-        | Ok (Some user) -> link_user user
-        | Ok None when allow_signup ->
-          Result.bind (create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile ()) (fun user ->
-              let created_user = add_service facts.service user in
-              Result.bind (t.store.users.update_user created_user) (fun created_user ->
-                  Result.bind
-                    (attach_identity identity_store ?verified_at ~created_at ~user_id:created_user.id facts.key)
-                    (fun linked -> finish ~created:true ?linked created_user)))
-        | Ok None -> Error User_not_found)
-      | _ when allow_signup ->
-        Result.bind (create_user t ?username:facts.username ?email:facts.email ?profile:facts.profile ()) (fun user ->
-            let created_user = add_service facts.service user in
-            Result.bind (t.store.users.update_user created_user) (fun created_user ->
-                Result.bind
-                  (attach_identity identity_store ?verified_at ~created_at ~user_id:created_user.id facts.key)
-                  (fun linked -> finish ~created:true ?linked created_user)))
-      | _ -> Error User_not_found)
-    | Error _ as e -> e
+    match (current_user_id, identity_store.Identity.find facts.key, facts.email) with
+    | Some uid, _, _ ->
+      let* user = find_required_user t uid in
+      let* () = allowed user in
+      come_in user
+    | None, Some link, _ ->
+      let* user = find_required_user t link.user_id in
+      let* () = allowed user in
+      finish ~created:false (note_address t facts user)
+    | None, None, Some address when link_verified_email && facts.email_verified -> come_by address
+    | None, None, _ -> sign_up ()
 
-(* beforeExternalLogin veto (Meteor parity): every hook must return true for an external (OAuth/OIDC/
-   SAML) login to proceed. Shared by the redirect mint chokepoint below and the OAuth-over-DDP resolve
-   step so both honour the same veto with identical arguments. *)
-let before_external_login_allowed t ~strategy ~identity ~user =
-  List.for_all (fun h -> h ~strategy ~identity ~user) t.before_external_login_hooks
-
-let login_with_identity_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now
-    ~strategy facts =
-  (* the veto fires once at the mint chokepoint with the resolved user; a false vote aborts before a
-     session is issued *)
-  let finish ~created ?linked user =
-    if before_external_login_allowed t ~strategy ~identity:facts ~user then
-      finish_identity_login_completion t ~strategy ~created ?linked user
-    else Error (Login_rejected "external login rejected by before_external_login hook")
-  in
-  resolve_identity_login t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now ~strategy
-    facts ~finish
+let login_with_identity_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now ~strategy facts =
+  let finish ~created ?linked user = finish_identity_login_completion t ~strategy ~created ?linked user in
+  resolve_identity_login t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now ~strategy facts ~finish
 
 let require_complete_identity_login = function
   | Ok (Complete_identity_login login) -> Ok login
@@ -274,11 +306,7 @@ let login_with_identity t ?identity_store ?current_user_id ?allow_signup ?link_v
    the method — so no orphan login token is ever issued, and no secret is stored in the challenge. *)
 let resolve_external_user t ?current_user_id ?(allow_signup = false) ?(link_verified_email = false) ~strategy
     facts =
-  let finish ~created:_ ?linked:_ user =
-    if before_external_login_allowed t ~strategy ~identity:facts ~user then Ok user
-    else Error (Login_rejected "external login rejected by before_external_login hook")
-  in
-  resolve_identity_login t ?current_user_id ~allow_signup ~link_verified_email ~strategy facts ~finish
+  resolve_identity_login t ?current_user_id ~allow_signup ~link_verified_email ~strategy facts ~finish:(fun ~created:_ ?linked:_ user -> Ok user)
 
 (* Issue the handoff. The challenge token's wire shape is "<id>.<secret>"; we surface the id as the
    public credentialToken and the secret as the credentialSecret, so an opener that only learns the
@@ -425,11 +453,15 @@ let register_passkey_credential t credential =
               Ok link
             | Ok None -> Error (Store_error "Passkey identity was not linked"))))
 
+let keep_passkey_use t (assertion : Passkey.assertion) =
+  match t.store.passkeys.Passkey.update assertion.credential.id (Passkey.used assertion) with
+  | Ok (Some _) -> Ok ()
+  | Ok None -> Error (Login_rejected (Passkey.string_of_error Passkey.Counter_rollback))
+  | Error why -> Error (Store_error why)
+
 let login_with_passkey_assertion_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email
     ?now assertion =
-  Result.bind
-    (Result.map_error (fun e -> Store_error e)
-       (t.store.passkeys.Passkey.update assertion.Passkey.credential))
+  Result.bind (keep_passkey_use t assertion)
     (fun () ->
       login_with_passkey_completion t ?identity_store ?current_user_id ?allow_signup ?link_verified_email ?now
         assertion)
@@ -447,52 +479,44 @@ let login_with_passkey_assertion t ?identity_store ?current_user_id ?allow_signu
    old token is dead, so a leaked token's reuse window stays tiny. *)
 let resume_grace = 60.
 
-(* rotate [s]'s row away: shrink its expiry to the grace window (never extend it — a sibling resuming
-   inside the window leaves the original deadline). [record] is an insert, so revoke-then-record. *)
-let retire_after_grace t (s : session) token =
-  let hashed = sha256_hex token in
-  let now = now () in
-  match t.store.tokens.find_live ~sid:s.sid ~hashed ~now with
-  | Ok (Some info) when info.expires_at > now +. resume_grace ->
-    ignore (t.store.tokens.revoke ~sid:s.sid);
-    ignore (t.store.tokens.record { info with expires_at = now +. resume_grace } ~hashed)
-  | _ -> ()
-
 let login_with_token t token =
   match verify_session t token with
   | Error _ as e -> e
   | Ok s -> (
     (* The presented resume token must still have a live row (gate revocation/early-expiry), then we
-       mint + record the replacement and ROTATE: the old [sid] row is retired after {!resume_grace}
-       (the active-sessions list is one-per-chain again once it lapses). Record-before-retire =
-       fail-open on a crash (the user stays logged in via the new token rather than losing both). *)
-    match Result.bind (token_live t s token) (fun () -> t.store.users.find_user_by_id s.uid) with
+       mint + record the replacement and ROTATE: the old token's row is retired after {!resume_grace}.
+       Record-before-retire = fail-open on a crash (the user stays logged in via the new token rather than
+       losing both). A row that is gone by then was revoked meanwhile, and the session with it. *)
+    match Result.bind (token_live t s token) (fun live -> Result.map (fun u -> (live, u)) (t.store.users.find_user_by_id s.uid)) with
     | Error _ as e -> e
-    | Ok None -> Error User_not_found
-    | Ok (Some u) when u.auth_epoch <> s.auth_epoch -> Error Invalid_token
-    | Ok (Some u) -> (
-      match finish_login t ~strategy:"resume" u with
-      | Ok _ as ok ->
-        retire_after_grace t s token;
-        ok
-      | Error _ as e -> e))
+    | Ok (_, None) -> Error User_not_found
+    | Ok (_, Some u) when u.auth_epoch <> s.auth_epoch -> Error Invalid_token
+    | Ok (live, Some u) ->
+      Result.bind (finish_login t ~renews:live ~strategy:"resume" u) (fun renewed ->
+          match t.store.tokens.shorten ~hashed:(sha256_hex token) ~until:(now () +. resume_grace) with
+          | Ok false ->
+            ignore (t.store.tokens.revoke ~sid:s.sid);
+            Error Invalid_token
+          | Ok true | Error _ -> Ok renewed))
 
 let set_login_cookie t c ?(same_site = Cookie.Lax) ?(http_only = true) ?secure token =
-  (* Secure-by-default on HTTPS (honouring X-Forwarded-Proto), exactly as the Session middleware — so the
-     login cookie can't leak over plaintext http. Caller can still force it with ~secure. *)
-  let secure = match secure with Some b -> b | None -> Session.forwarded_scheme c = "https" in
+  (* Secure-by-default on HTTPS, exactly as the Session middleware — so the login cookie can't leak over
+     plaintext http. Caller can still force it with ~secure. *)
+  let secure = match secure with Some b -> b | None -> Conn.over_https c in
   Conn.set_cookie c t.cookie token ~path:t.path ~max_age:(int_of_float t.lifetime) ~secure ~http_only
     ~same_site
 
-let logout t c =
-  let uid = user_id c in
-  observe_logout t uid;
+(* somebody signs out: the session with all of its tokens is over (best-effort), if it is known which one that is *)
+let end_session t ~user_id ~sid =
+  observe_logout t user_id;
   Option.iter
     (fun uid -> record_audit ~target_user_id:uid ~mechanism:Audit.Token t Audit.Logout (Audit.User uid) Audit.Success)
-    uid;
-  (* Revoke THIS session's row server-side (best-effort; the [sid] is present only when [paw] ran
-     upstream and accepted the cookie). The cookie is always cleared regardless. *)
-  (match Conn.get c session_key with Some (Some s) -> ignore (t.store.tokens.revoke ~sid:s.sid) | _ -> ());
+    user_id;
+  Option.iter (fun sid -> ignore (t.store.tokens.revoke ~sid)) sid
+
+let logout t c =
+  (* the session is there only when [paw] ran upstream and accepted the cookie, which is cleared regardless *)
+  end_session t ~user_id:(user_id c) ~sid:(Option.map (fun (s : session) -> s.sid) (Option.join (Conn.get c session_key)));
   Conn.assign (Conn.assign (Conn.delete_cookie c ~path:t.path t.cookie) user_id_key None) session_key None
 
 (* Bump the epoch (invalidates every signed session, current included, on the gated paths) AND prune
@@ -519,12 +543,22 @@ let verify_token t token =
        revocation gate is UNCONDITIONAL here — independent of [validate_every_request]. *)
     match token_live t s token with
     | Error _ as e -> e
-    | Ok () ->
-      ignore (t.store.tokens.touch ~sid:s.sid ~now:(now ()));
+    | Ok _ ->
+      ignore (t.store.tokens.touch ~hashed:(sha256_hex token) ~now:(now ()));
       Ok s.uid)
 
-(* List a user's live (non-revoked, non-expired) sessions for an "active sessions" UI. *)
-let list_sessions t uid = t.store.tokens.list_for_user uid ~now:(now ())
+(* List a user's live (non-revoked, non-expired) sessions for an "active sessions" UI. One that was just renewed has two tokens: the
+   one that lives longer speaks for it. *)
+let list_sessions t uid =
+  let longest tokens (i : session_info) =
+    match List.find_opt (fun (other : session_info) -> other.session_id = i.session_id) tokens with
+    | Some other when other.expires_at >= i.expires_at -> tokens
+    | _ -> i :: List.filter (fun (other : session_info) -> other.session_id <> i.session_id) tokens
+  in
+  let active_last (a : session_info) (b : session_info) = compare b.last_active_at a.last_active_at in
+  Result.map
+    (fun tokens -> List.sort active_last (List.fold_left longest [] tokens))
+    (t.store.tokens.list_for_user uid ~now:(now ()))
 
 (* Revoke one specific session by its [session_id], scoped to its owner (a user cannot revoke another
    user's session by guessing an id). Returns [true] when a live session was found and removed. No
@@ -577,9 +611,17 @@ let begin_passkey_assertion t ?user_id ?allowed_credentials relying_party =
     (Passkey.begin_assertion passkey ?user_id ?allowed_credentials relying_party)
   |> Result.map (fun assertion -> { assertion; json = Passkey.assertion_options_json assertion })
 
+(* The link says whose a passkey is, as with every other way to sign in: one that was taken out of its account is nobody's *)
+let linked_passkey t id =
+  let ( let* ) = Option.bind in
+  let* credential = t.store.passkeys.Passkey.find id in
+  let* key = Result.to_option (Passkey.identity credential) in
+  let* link = t.store.identities.Identity.find key in
+  Some { credential with user_id = link.user_id }
+
 let finish_passkey_assertion_verified t relying_party ~token json =
   Result.bind (passkey_assertion_response_of_json json) (fun response ->
-      match t.store.passkeys.Passkey.find response.Passkey.id with
+      match linked_passkey t response.Passkey.raw_id with
       | None -> Error User_not_found
       | Some credential ->
         let passkey = Passkey.make ~challenge:(challenge_service t ()) in
@@ -589,9 +631,7 @@ let finish_passkey_assertion_verified t relying_party ~token json =
 
 let verify_passkey_factor t relying_party ~token json =
   Result.bind (finish_passkey_assertion_verified t relying_party ~token json) (fun assertion ->
-      Result.bind
-        (Result.map_error (fun e -> Store_error e)
-           (t.store.passkeys.Passkey.update assertion.Passkey.credential))
+      Result.bind (keep_passkey_use t assertion)
         (fun () ->
           record_audit ~target_user_id:assertion.credential.user_id ~mechanism:Audit.Passkey t
             Audit.Mfa_step_up (Audit.User assertion.credential.user_id) Audit.Success

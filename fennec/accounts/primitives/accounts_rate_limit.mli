@@ -31,16 +31,20 @@ val default_login : limit
 (** Default signup throttle: 5 createUser calls per 10 seconds. *)
 val default_create_user : limit
 
-(** [make ?now ?enabled ?login ?create_user ()] builds the limiter. [enabled] (default [true]) gates
-    the whole thing — [false] makes every check pass (an escape hatch / "off" switch). [login] and
-    [create_user] default to {!default_login} / {!default_create_user}. [now] overrides the clock
-    (for tests). A caller whose IP [exempt] approves is never charged (default: none is). *)
+(** Default for the codes of a second factor: five wrong ones at once, and then one every three minutes. *)
+val default_code : limit
+
+(** [make ?now ?enabled ?login ?create_user ?code ()] builds the limiter. [enabled] (default [true]) gates
+    the whole thing — [false] makes every check pass (an escape hatch / "off" switch). [login],
+    [create_user] and [code] default to {!default_login}, {!default_create_user}, {!default_code}. [now]
+    overrides the clock (for tests). A caller whose IP [exempt] approves is never charged (default: none is). *)
 val make :
   ?now:(unit -> float) ->
   ?enabled:bool ->
   ?exempt:(string -> bool) ->
   ?login:limit ->
   ?create_user:limit ->
+  ?code:limit ->
   unit ->
   t
 
@@ -54,6 +58,13 @@ val allowed : t -> key:string -> limit -> (unit, int) result
     [>= 1]) means a bucket was empty and {e nothing} was spent — a throttled attempt does not deplete
     the other dimension's budget. [account] is any stable key for the selector (e.g. ["email:ada@x"]). *)
 val login_allowed : t -> ip:string option -> account:string -> (unit, int) result
+
+(** [code_allowed t ~account] charges the account one code of its second factor, before it is looked at. It is the account that counts and
+    not the address: whoever gets this far has the password, and may come from many places. Say {!code_fitted} when the code was right. *)
+val code_allowed : t -> account:string -> (unit, int) result
+
+(** A code was right: the count of the wrong ones begins anew. *)
+val code_fitted : t -> account:string -> unit
 
 (** [create_user_allowed t ~ip] charges one signup against the per-IP bucket (a shared fail-closed
     bucket when [ip] is unknown). [Error retry_after] when throttled. *)

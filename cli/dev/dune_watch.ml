@@ -67,7 +67,7 @@ type event =
   | Exited
 
 type t = {
-  held : Lifeline.t option; (* none over a plain pipe *)
+  mutable held : Lifeline.t option; (* none over a plain pipe, and none that was stopped *)
   fd : Unix.file_descr; (* read end of dune's stderr *)
   carry : Buffer.t; (* partial trailing line between reads *)
   mutable triggers : string list; (* reversed, since the last settle *)
@@ -84,18 +84,6 @@ let fd t = t.fd
 let is_building t = t.building
 let since t = t.since
 let last_words t = List.filter (( <> ) "") (String.split_on_char '\n' (Buffer.contents t.msg))
-
-let stop t =
-  Option.iter
-    (fun held ->
-      let pid = Lifeline.pid held in
-      (try Unix.kill pid Sys.sigterm with Unix.Unix_error _ -> ());
-      (* it ends when dune has, and sees to that *)
-      let rec wait () = try ignore (Unix.waitpid [] pid) with Unix.Unix_error (Unix.EINTR, _, _) -> wait () | Unix.Unix_error _ -> () in
-      wait ();
-      Lifeline.close held;
-      try Unix.close t.fd with Unix.Unix_error _ -> ())
-    t.held
 
 let now () = Unix.gettimeofday ()
 
@@ -191,12 +179,29 @@ let read_once t =
     drain_lines t
   | exception _ -> t.eof <- true
 
+let is_readable t timeout = match Unix.select [ t.fd ] [] [] timeout with [], _, _ | (exception Unix.Unix_error _) -> false | _ -> true
+
 let poll t ~timeout : event option =
-  if not (Queue.is_empty t.queue) then Some (Queue.pop t.queue)
-  else if t.eof then Some Exited
-  else
-    match (try Unix.select [ t.fd ] [] [] timeout with _ -> ([], [], [])) with
-    | [], _, _ -> None
-    | _ ->
-      read_once t;
-      if not (Queue.is_empty t.queue) then Some (Queue.pop t.queue) else if t.eof then Some Exited else None
+  if Queue.is_empty t.queue && (not t.eof) && is_readable t timeout then read_once t;
+  if not (Queue.is_empty t.queue) then Some (Queue.pop t.queue) else if t.eof then Some Exited else None
+
+let news t =
+  while (not t.eof) && is_readable t 0. do read_once t done;
+  List.of_seq (Queue.to_seq t.queue) @ if t.eof then [ Exited ] else []
+
+let stop t =
+  match t.held with
+  | None -> []
+  | Some held ->
+    let pid = Lifeline.pid held in
+    (try Unix.kill pid Sys.sigterm with Unix.Unix_error _ -> ());
+    (* it ends when dune has, and sees to that *)
+    let rec wait () = try ignore (Unix.waitpid [] pid) with Unix.Unix_error (Unix.EINTR, _, _) -> wait () | Unix.Unix_error _ -> () in
+    wait ();
+    Lifeline.close held;
+    let of_event = function Settled_build { triggers; _ } -> triggers | Build_started | Exited -> [] in
+    let unheard = List.concat_map of_event (news t) @ List.rev t.triggers in
+    t.held <- None;
+    t.eof <- true;
+    (try Unix.close t.fd with Unix.Unix_error _ -> ());
+    unheard

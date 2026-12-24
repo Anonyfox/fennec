@@ -15,7 +15,7 @@ let () =
       document = (fun (ctx : Fur.Doc.ctx) -> Fur.raw ctx.body); app = "book"; static = false }
   in
   let handle = Fur_ssr.handler ~mounts:[ mount ] in
-  let answer path = Option.get (handle path) in
+  let answer path = match (Option.get (handle path)) () with `Html (status, body) -> (body, status) | _ -> failwith "no page" in
   let contains s sub =
     let n = String.length s and m = String.length sub in
     let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in

@@ -21,6 +21,7 @@ the full `Accounts` service.
 type hasher = {
   hash : password:string -> string;
   verify : password:string -> hash:string -> bool;
+  is_current : hash:string -> bool;
 }
 ```
 
@@ -31,8 +32,11 @@ comparison. Hashes are encoded as:
 pbkdf2-sha256$iterations$salt$derived
 ```
 
-The default iteration count is `210_000`. Applications that want Argon2id/scrypt/bcrypt can pass a
+The default iteration count is `600_000`. Applications that want Argon2id/scrypt/bcrypt can pass a
 custom value with the same `hasher` shape to `Fennec.Accounts.make`.
+
+A sign-in that succeeds replaces a hash that is not `is_current`: one with another iteration count, or
+one from elsewhere that your own `verify` understands.
 
 The top-level `Fennec.Accounts.password_hasher` remains as a compatibility alias for
 `Fennec.Accounts.Password.password_hasher`.
@@ -74,11 +78,15 @@ Password rotation is handled by `Fennec.Accounts.set_password`, which hashes the
 calls the store's atomic `set_password_hash_and_bump` operation. Existing sessions are invalidated
 according to the Accounts epoch-validation policy.
 
-Password reset should be built from:
+It sets the password whatever there was before. Where somebody decides by the old one, use what is made
+for it, for a password can be set by another way in the same moment:
 
-- `Fennec.Accounts.Challenge` with purpose `Password_reset`
-- this module's `validate`
-- `Fennec.Accounts.set_password`
+- `Fennec.Accounts.change_password`: the old password is proved, and the new one is set in its place
+  only.
+- `Fennec.Accounts.issue_password_reset` and `reset_password`: a link by mail. It is good for the
+  password that was there when it was sent and for an address that is still on the account, and it proves
+  that address.
+- `Fennec.Accounts.issue_enrollment` and `enroll_account`: a link for the first password.
 
 Reset request endpoints must not reveal whether an email exists. Challenge consumption is
 single-use, purpose-bound, and TTL-bound in `Accounts.Challenge`.

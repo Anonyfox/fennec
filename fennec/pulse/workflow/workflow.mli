@@ -17,5 +17,5 @@ val exec :
 
 (** [true] while a post-commit reaction/effect (an [@after] hook) is running. An effect verb (e.g.
     [Mail.send]) reads it to know it is in an effect context and should hand the effect to the durable
-    outbox — even though the transaction has already committed ([Tx.current () = None] by then). *)
+    outbox — even though the transaction has already committed. *)
 val in_effect : unit -> bool

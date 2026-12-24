@@ -51,27 +51,34 @@ let rec wait_for ~timeout r n =
   end
 
 (* A Transfer-Encoding: chunked body: each chunk is "<hex-size>[;ext]\r\n<bytes>\r\n", and one of size 0 ends it, then optional
-   trailers up to a blank line. *)
+   trailers up to a blank line. What stands behind a size is passed over, but a line ends with CR LF and has no control characters:
+   whoever sees its end elsewhere takes other bytes for the next request. *)
 let read_chunked ~timeout r =
   let body = Buffer.create 4096 in
   let bad what = raise (Refused (Bad_request what)) in
   let is_hex = function '0' .. '9' | 'a' .. 'f' | 'A' .. 'F' -> true | _ -> false in
+  let line () =
+    let text = Eio.Buf_read.take_while (fun c -> c = '\t' || (c >= ' ' && c <> '\127')) r in
+    match Eio.Buf_read.string "\r\n" r with () -> text | exception Failure _ -> bad "a chunk that does not end where it should"
+  in
   let size line =
-    let hex = String.trim (match String.index_opt line ';' with Some i -> String.sub line 0 i | None -> line) in
-    match if String.for_all is_hex hex then int_of_string_opt ("0x" ^ hex) else None with
+    let rec digits i = if i < String.length line && is_hex line.[i] then digits (i + 1) else i in
+    let hex = String.sub line 0 (digits 0) in
+    let more = String.sub line (String.length hex) (String.length line - String.length hex) in
+    match if more = "" || String.starts_with ~prefix:";" (String.trim more) then int_of_string_opt ("0x" ^ hex) else None with
     | Some n when n < 0 || n > max_body_size - Buffer.length body -> raise (Refused (Too_large "chunked body too large"))
     | Some n -> n
     | None -> bad "bad chunk size"
   in
-  let rec trailers () = if Eio.Buf_read.line r <> "" then trailers () in
+  let rec trailers () = if line () <> "" then trailers () in
   (* until [goal] bytes are there, or all; [left] of a chunk are still to come *)
   let rec read ~goal left =
     if Buffer.length body >= goal then Some left
-    else if left = 0 then match size (Eio.Buf_read.line r) with 0 -> trailers (); None | n -> read ~goal n
+    else if left = 0 then match size (line ()) with 0 -> trailers (); None | n -> read ~goal n
     else begin
       let n = min left (goal - Buffer.length body) in
       Buffer.add_string body (Eio.Buf_read.take n r);
-      if n = left && Eio.Buf_read.line r <> "" then bad "chunk longer than its size";
+      if n = left && line () <> "" then bad "chunk longer than its size";
       read ~goal (left - n)
     end
   in
@@ -84,16 +91,32 @@ let read_chunked ~timeout r =
 
 (* How the end of the body is told. A proxy before this server that sees it at another place takes the rest of the body for the next
    request, or the other way round (request smuggling). So what could be read in two ways is refused. *)
-let framing headers =
+let framing ~version headers =
   let bad what = raise (Refused (Bad_request what)) in
-  match (header headers "transfer-encoding", Headers.get_all headers "content-length") with
-  | None, [] -> `Length 0
-  | None, [ v ] when v <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) v -> (
+  match (Headers.get_all headers "transfer-encoding", Headers.get_all headers "content-length") with
+  | [], [] -> `Length 0
+  | [], [ v ] when v <> "" && String.for_all (function '0' .. '9' -> true | _ -> false) v -> (
     match int_of_string_opt v with Some n when n <= max_body_size -> `Length n | _ -> raise (Refused (Too_large "request body too large")))
-  | None, [ _ ] -> bad "invalid content-length"
-  | None, _ -> bad "more than one content-length"
-  | Some v, [] -> if Headers.ci_equal v "chunked" then `Chunks else bad "unknown transfer-encoding"
-  | Some _, _ -> bad "content-length with transfer-encoding"
+  | [], [ _ ] -> bad "invalid content-length"
+  | [], _ -> bad "more than one content-length"
+  | [ v ], [] when Headers.ci_equal v "chunked" && version <> "HTTP/1.0" -> `Chunks
+  | _, [] -> bad "unknown transfer-encoding"
+  | _, _ -> bad "content-length with transfer-encoding"
+
+(* It says which app a request is for, so there is one (RFC 9112 §3.2). Before HTTP/1.1 nobody had to say it. *)
+let check_host ~version headers =
+  match Headers.get_all headers "host" with
+  | [ _ ] -> ()
+  | [] when version = "HTTP/1.0" -> ()
+  | [] -> raise (Refused (Bad_request "no host"))
+  | _ -> raise (Refused (Bad_request "more than one host"))
+
+(* The app would see an empty form, and whoever has sent it would look for the mistake there. *)
+let check_form headers =
+  match header headers "content-type" with
+  | Some v when Multipart.is_form v && Multipart.boundary_of_content_type v = None ->
+    raise (Refused (Bad_request "multipart/form-data without a boundary of 1 to 70 characters"))
+  | _ -> ()
 
 (* a request line + headers larger than this is rejected *)
 let max_head_size = 64 * 1024
@@ -143,7 +166,9 @@ let read_request ~(continue : unit -> unit) ~(timeout : Eio.Time.Timeout.t) (r :
     let hs = build (out.(6) - 1) [] in
     Eio.Buf_read.consume r n;
     match
-      let framing = framing hs in
+      check_host ~version hs;
+      let framing = framing ~version hs in
+      if framing <> `Length 0 then check_form hs;
       (match header hs "expect" with Some v when contains (String.lowercase_ascii v) "100-continue" -> continue () | _ -> ());
       match framing with
       | `Chunks -> read_chunked ~timeout r
@@ -155,8 +180,9 @@ let read_request ~(continue : unit -> unit) ~(timeout : Eio.Time.Timeout.t) (r :
     | exception Eio.Time.Timeout -> Too_slow "the request body does not come"
     | exception (End_of_file | Eio.Buf_read.Buffer_limit_exceeded) -> Bad_request "truncated body"
 
-let to_request ~host ~scheme ~remote_ip (p : parsed) : CH.request =
-  let path, query_string = CH.split_target p.target in
+let to_request ~scheme ~remote_ip (p : parsed) : CH.request =
+  let named, path, query_string = CH.split_target p.target in
+  let host = Host_pattern.normalize (match named with Some host -> host | None -> Option.value (header p.headers "host") ~default:"") in
   CH.make_request ~meth:(CH.meth_of_string p.meth) ~path ~query_string ~headers:p.headers
     ~body:p.body ~host ~scheme ~remote_ip ~version:p.version ()
 
@@ -165,25 +191,32 @@ let is_ws_upgrade (p : parsed) =
   | Some v -> contains (String.lowercase_ascii v) "websocket"
   | None -> false
 
-(* returns whether permessage-deflate was negotiated for this connection *)
-let ws_handshake (w : Eio.Buf_write.t) (p : parsed) : bool =
+(* What the client offers (RFC 7692 §7.1), and what it is told. It has to begin each of its messages anew, which spares us an inflater
+   for every connection. We do so if it wants that. One that has room only for a smaller window gets nothing compressed. *)
+let ws_compressed = function
+  | Some offer when contains offer "permessage-deflate" && (not (contains offer "server_max_window_bits")) && !Deflate.enabled ->
+    if contains offer "server_no_context_takeover" then (`Each, "permessage-deflate; server_no_context_takeover; client_no_context_takeover")
+    else (`Together, "permessage-deflate; client_no_context_takeover")
+  | _ -> (`No, "")
+
+let%test "a websocket is compressed as the client can take it" =
+  let answer offer = ws_compressed (Some offer) in
+  answer "permessage-deflate; client_max_window_bits" = (`Together, "permessage-deflate; client_no_context_takeover")
+  && fst (answer "permessage-deflate; server_no_context_takeover") = `Each
+  && contains (snd (answer "permessage-deflate; server_no_context_takeover")) "server_no_context_takeover"
+  && answer "permessage-deflate; server_max_window_bits=10" = (`No, "")
+  && ws_compressed (Some "x-webkit-deflate-frame") = (`No, "")
+  && ws_compressed None = (`No, "")
+
+let ws_handshake (w : Eio.Buf_write.t) (p : parsed) =
   let key = match header p.headers "sec-websocket-key" with Some k -> k | None -> "" in
-  let pmd =
-    match header p.headers "sec-websocket-extensions" with
-    | Some v -> contains v "permessage-deflate" && !Deflate.enabled
-    | None -> false
-  in
-  let ext =
-    if pmd then
-      "Sec-WebSocket-Extensions: permessage-deflate; server_no_context_takeover; \
-       client_no_context_takeover\r\n"
-    else ""
-  in
+  let compressed, agreed = ws_compressed (header p.headers "sec-websocket-extensions") in
+  let ext = if agreed = "" then "" else "Sec-WebSocket-Extensions: " ^ agreed ^ "\r\n" in
   Eio.Buf_write.string w
     ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\
       Sec-WebSocket-Accept: " ^ Ws.accept_key key ^ "\r\n" ^ ext ^ "\r\n");
   Eio.Buf_write.flush w;
-  pmd
+  compressed
 
 (* keep-alive decision honoring the protocol version (RFC 7230 §6.3):
    - HTTP/1.1 defaults to keep-alive unless "Connection: close"
@@ -246,11 +279,33 @@ let%test_unit "what a proxy could read in another way is refused" =
   let chunked = "Transfer-Encoding: chunked" in
   Hunt_unit.check "a length and chunks are fine" (body_of_ (body "Content-Length: 05" "Hello") = Some "Hello" && body_of_ (body chunked "5\r\nHello\r\n0\r\n\r\n") = Some "Hello");
   refused "two lengths" "Content-Length: 5\r\nContent-Length: 0" "Hello";
+  refused "the same one twice" "Content-Length: 5\r\nContent-Length: 5" "Hello";
+  refused "two encodings" (chunked ^ "\r\nTransfer-Encoding: identity") "5\r\nHello\r\n0\r\n\r\n";
+  refused "a blank before the colon" "Content-Length : 5" "Hello";
+  Hunt_unit.check "chunks before HTTP/1.1" (is_bad_ (parse_ ("POST /x HTTP/1.0\r\n" ^ chunked ^ "\r\n\r\n0\r\n\r\n")));
   List.iter (fun v -> refused ("a length of " ^ v) ("Content-Length: " ^ v) "Hello") [ "+5"; "0x5"; "1_0"; "5, 5"; "-1" ];
   List.iter (fun v -> refused ("an encoding " ^ v) ("Transfer-Encoding: " ^ v) "5\r\nHello\r\n0\r\n\r\n") [ "xchunked"; "gzip, chunked"; "identity" ];
-  List.iter (fun v -> refused ("a chunk of " ^ v) chunked (v ^ "\r\nHello\r\n0\r\n\r\n")) [ "0_5"; "0x5"; "-5"; ""; "3" ];
+  List.iter (fun v -> refused ("a chunk of " ^ v) chunked (v ^ "\r\nHello\r\n0\r\n\r\n")) [ "0_5"; "0x5"; "-5"; "+5"; " 5"; "5 "; ""; "3"; "10000000000000005"; "5;a\nb"; "5;a\rb"; "5;\000" ];
+  List.iter (fun (what, chunks) -> refused what chunked chunks)
+    [ ("a size that ends with LF alone", "5\nHello\r\n0\r\n\r\n"); ("a chunk that does", "5\r\nHello\n0\r\n\r\n"); ("one that ends with something else", "5\r\nHelloXX0\r\n\r\n");
+      ("an end that does", "5\r\nHello\r\n0\n\n"); ("a line behind it that does", "5\r\nHello\r\n0\r\nSum: 1\nX: 2\r\n\r\n") ];
+  Hunt_unit.check "what is said beside a size, and behind the last" (body_of_ (body chunked "5 ; a=\"b c\"\r\nHello\r\n0;z\r\nSum: 1\r\n\r\n") = Some "Hello");
   refused "one that is cut short" chunked "5\r\nHel";
   Hunt_unit.check "too much" (match (body "Content-Length: 99999999999999999999" "", body chunked "7fffffffffffffff\r\n") with Too_large _, Too_large _ -> true | _ -> false)
+
+let%test_unit "a form in parts says what stands between them" =
+  let form ?(body = "x") boundary = parse_ (Printf.sprintf "POST /x HTTP/1.1\r\nHost: a\r\nContent-Type: Multipart/Form-Data%s\r\nContent-Length: %d\r\n\r\n%s" boundary (String.length body) body) in
+  Hunt_unit.check "seventy characters" (body_of_ (form ("; boundary=" ^ String.make 70 'a')) = Some "x");
+  Hunt_unit.check "more" (is_bad_ (form ("; boundary=" ^ String.make 71 'a')));
+  Hunt_unit.check "none" (is_bad_ (form ""));
+  Hunt_unit.check "none, and nothing was sent" (body_of_ (form ~body:"" "") = Some "")
+
+let%test_unit "a request says which host it is for, and once" =
+  let ask version hosts = parse_ ("GET / " ^ version ^ "\r\n" ^ String.concat "" (List.map (Printf.sprintf "Host: %s\r\n") hosts) ^ "\r\n") in
+  Hunt_unit.check "one" (body_of_ (ask "HTTP/1.1" [ "a" ]) = Some "");
+  Hunt_unit.check "none" (is_bad_ (ask "HTTP/1.1" []));
+  Hunt_unit.check "two" (is_bad_ (ask "HTTP/1.1" [ "a"; "b" ]) && is_bad_ (ask "HTTP/1.0" [ "a"; "a" ]));
+  Hunt_unit.check "none before HTTP/1.1" (body_of_ (ask "HTTP/1.0" []) = Some "")
 
 (* what is read of a client that sends each part so many seconds after the one before, and then nothing more; and when, with a timeout
    of thirty seconds *)
@@ -487,12 +542,10 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
       | exception e -> leave (); raise e)
   and answer p =
     begin
-      (* [scheme] is the real transport: "https" when we terminated TLS in-process, else "http" — so
-         Secure cookies / force-https Just Work over in-process HTTPS. Behind a TLS-terminating proxy
-         (plaintext transport here), a force-https / session paw still reads X-Forwarded-Proto, which
-         takes precedence. host is the normalized Host header. *)
-      let host = Host_pattern.normalize (match header p.headers "host" with Some h -> h | None -> "") in
-      let req = to_request ~host ~scheme ~remote_ip p in
+      (* [scheme] is the real transport: "https" when we terminated TLS in-process, else "http"; what a
+         proxy in front says is up to the paws ({!Conn.over_https}). *)
+      let req = to_request ~scheme ~remote_ip p in
+      let host = req.CH.host in
       (* the endpoints matching this Host, most-specific-first (overlap: several may match). Try each
          on a FRESH conn (run_handler makes one from [req]); the first to ANSWER wins, a declining one
          (no route matched — its auth/matched middleware never fired, its conn discarded) falls
@@ -537,8 +590,8 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
           if on_access = None && Conn.access_sink conn = None then report "fennec: WS %s: %s" req.CH.path error
           else emit_access ~meth:"WS" ~error:(Some error) ~status:500 ~bytes:0 ()
         in
-        let pmd = ws_handshake w p in
-        `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~came:(fun () -> Peer.came peer) ~pmd ~failed r w setup)
+        let compressed = ws_handshake w p in
+        `Upgrade (fun () -> Ws_connection.serve ~sw ~clock ~came:(fun () -> Peer.came peer) ~compressed ~failed r w setup)
       | _ -> (
         let keep_alive = want_keep_alive p in
         (* buffered HTTP response: run before_send hooks (e.g. security headers), then
@@ -573,6 +626,7 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
           | Cut error -> ended ?error:(Option.map Option.some error) (); `Done
           | Nothing None -> send (CH.text ~status:404 "Not Found")
           | Nothing (Some (e, backtrace)) -> send ~error:(Some (Access.failure e backtrace)) (on_error (Handler_exception (e, req)))
+          | Refused why -> send ~error:(Some why) (CH.text ~status:404 "Not Found")
           (* the client is gone, which is how most event streams end *)
           | exception e -> ended (); raise e))
     end
@@ -635,7 +689,7 @@ let%test "in-process TLS: real handshake + the handler sees scheme=https [budget
   (* status line "HTTP/1.1 200 OK" + the handler's scheme echo as the body *)
   contains response " 200 " && String.length response >= 5 && String.sub response (String.length response - 5) 5 = "https"
 
-let%test_unit "one that begins no TLS, or something else, is let go [budget 300ms: makes a certificate]" =
+let%test_unit "one that begins no TLS, or something else, is let go" =
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and tls = self_signed_ () in
   let https = Https.from (fun _ -> Some tls) in
@@ -738,6 +792,7 @@ let%test_unit "of a stream the log has what went out, and why it was cut" =
   let ep =
     Endpoint.make ~name:"t" ~hosts:[ "*" ] ()
     |> Endpoint.get "/none" (fun c -> Conn.send_file c ~path:"/no/such/file" ())
+    |> Endpoint.get "/uploads/:name" (fun c -> Conn.send_file c ~path:("/tmp/uploads/" ^ Conn.segment c "name") ())
     |> Endpoint.get "/rows" (fun c -> Conn.send_chunked c ~content_type:"text/csv" (fun emit -> emit "one,1\n"; emit "two,2\n"))
     |> Endpoint.get "/fails" (fun c -> Conn.send_chunked c ~content_type:"text/csv" (fun emit -> emit "one,1\n"; failwith "the second row"))
   in
@@ -749,6 +804,7 @@ let%test_unit "of a stream the log has what went out, and why it was cut" =
     | _ -> Hunt_unit.check what false
   in
   has "a file that is not there" "/none" ~status:404 ~bytes:(-1) ~error:None;
+  has "one out of its folder" "/uploads/..%2F..%2Fetc%2Fhosts" ~status:404 ~bytes:(-1) ~error:(Some {|does not send "/tmp/uploads/../../etc/hosts"|});
   has "all of it" "/rows" ~status:200 ~bytes:12 ~error:None;
   has "a part of it" "/fails" ~status:200 ~bytes:6 ~error:(Some "the second row")
 

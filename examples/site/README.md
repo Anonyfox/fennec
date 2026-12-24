@@ -84,7 +84,7 @@ examples/site/
 | `<Counter/>` | LOCAL signal state (per-instance), `+=`/`-=`, live after hydration |
 | `store/` + `<Todo_list/>` + `<Stats/>` | GLOBAL state — shared signals, reactive across components |
 | `<Todo_list/>` | controlled input, `onInput`/`onKeydown` + ambient `target_value`/`key`, `each` with stable `key` |
-| `<Greeting/>` | isomorphic data: `Data.string` + fast-render seed (no flash) + `refetch` (real XHR) |
+| `<Greeting/>` | the data of a component: `Data.local` with its fetcher beside it, there on the first paint, + `refetch` (asks the page again) |
 | `<Browser_box/>` | `~client_only` data + `on_mount` (browser-only lifecycle) |
 | `<Visits/>` | `Browser.local_get/set` (localStorage), SSR-safe |
 | `layout.mlx` | typed links: `p "/about"` (in-app) and `ext "https://…"` (outward) |

@@ -5,4 +5,5 @@ type t = {
   flush : unit -> unit;
   mutable on_text : string -> unit;
   mutable on_close : unit -> unit;
+  mutable may_stay : unit -> bool;
 }

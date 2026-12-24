@@ -157,7 +157,7 @@ let%test "methods: the invocation carries user_id and can rebind it via set_user
   let rebound = ref None in
   let anon = R.call "whoami" [] = B.Null in
   let as_user = R.apply ~user_id:(Some "u1") "whoami" [] = B.str "u1" in
-  let _ = R.apply ~set_user_id:(fun u -> rebound := u) "login" [] in
+  let _ = R.apply ~set_user_id:(fun ?login_session:_ u -> rebound := u) "login" [] in
   anon && as_user && !rebound = Some "alice"
 (* ── the typed method layer: one shared value; the codec IS the validation ── *)
 

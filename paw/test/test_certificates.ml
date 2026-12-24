@@ -88,6 +88,9 @@ let on_a_new_machine world =
   let kept = Array.to_list (Sys.readdir folder_) in
   let has ending = List.exists (String.ends_with ~suffix:ending) kept in
   check "account and certificates are kept, and nothing of the proofs" (has "account.pem" && has "a.test.pem" && has "b.test.pem" && not (has ".challenge"));
+  check "with keys on a curve, which cost least"
+    (let key name = X509.Private_key.decode_pem (In_channel.with_open_bin (Filename.concat folder_ name) In_channel.input_all) in
+     List.for_all (fun name -> match key name with Ok (`P256 _) -> true | _ -> false) (List.filter (String.ends_with ~suffix:".test.pem") kept));
   check "for their owner alone" ((Unix.stat folder_).st_perm = 0o700 && List.for_all (fun name -> (Unix.stat (Filename.concat folder_ name)).st_perm = 0o600) kept);
   end_ first;
   let second = begin_ world ~folder [ "a.test"; "b.test" ] in

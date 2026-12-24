@@ -25,3 +25,11 @@
  (name test_render_passes)
  (modules test_render_passes)
  (libraries fennec.fur fennec.fur.server))
+
+; the data of a component is asked of its page, behind whatever guards that
+(test
+ (name test_page_data)
+ (modules test_page_data)
+ (libraries fennec.fur fennec.fur.server fennec-paw fennec.pulse.sift base64 eio eio_main hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))

@@ -1,38 +1,9 @@
-(* URLs built and read the same way on the server and in the browser: no Paw (server-only), no JS. *)
+(* URLs built and read the same way on the server and in the browser: no JS. *)
 
-let encode s =
-  let b = Buffer.create (String.length s + 8) in
-  String.iter
-    (fun c ->
-      match c with
-      | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '-' | '_' | '.' | '~' -> Buffer.add_char b c
-      | c -> Buffer.add_string b (Printf.sprintf "%%%02X" (Char.code c)))
-    s;
-  Buffer.contents b
+let encode = Paw_path.encode
 
-let hex c =
-  match c with
-  | '0' .. '9' -> Some (Char.code c - 48)
-  | 'a' .. 'f' -> Some (Char.code c - 87)
-  | 'A' .. 'F' -> Some (Char.code c - 55)
-  | _ -> None
-
-let decode s =
-  if not (String.contains s '%' || String.contains s '+') then s
-  else
-    let b = Buffer.create (String.length s) and n = String.length s in
-    let rec go i =
-      if i < n then
-        match s.[i] with
-        | '+' -> Buffer.add_char b ' '; go (i + 1)
-        | '%' when i + 2 < n -> (
-          match (hex s.[i + 1], hex s.[i + 2]) with
-          | Some h, Some l -> Buffer.add_char b (Char.chr ((h * 16) + l)); go (i + 3)
-          | _ -> Buffer.add_char b '%'; go (i + 1))
-        | c -> Buffer.add_char b c; go (i + 1)
-    in
-    go 0;
-    Buffer.contents b
+(* a query string is a text: for bytes that are no letter stands U+FFFD, as with a browser's own URLSearchParams *)
+let decode s = Paw_path.(utf_8 (decode ~plus:' ' s))
 
 let query pairs =
   List.filter_map (fun (k, v) -> if v = "" then None else Some (encode k ^ "=" ^ encode v)) pairs |> String.concat "&"
@@ -50,7 +21,7 @@ let parse q =
 
 let%test "encode keeps only the unreserved characters; decode reads it back, + as a space" =
   encode "a b/c&d=é~" = "a%20b%2Fc%26d%3D%C3%A9~" && decode (encode "a b/c&d=é~") = "a b/c&d=é~"
-  && decode "two+words" = "two words" && decode "plain" = "plain"
+  && decode "two+words" = "two words" && decode "plain" = "plain" && decode "a%FFb" = "a\u{FFFD}b"
 
 let%test "a query leaves out what is unset; with_query adds the ? only when there is one" =
   query [ ("q", "salt flats"); ("region", ""); ("page", "2") ] = "q=salt%20flats&page=2"

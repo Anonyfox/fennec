@@ -79,8 +79,8 @@ examples/api/
 - **Key hygiene**: store only a hash; show the key once at mint; prefix keys (`trl_…`) so they're
   greppable in leaks; constant-time compare (the pattern accounts already uses).
 - **Webhook correctness**: sign with HMAC-SHA256 over the raw body, send `X-Trails-Signature` +
-  an id + timestamp; document replay-window verification; deliveries retry via the outbox and give
-  up to a dead-letter log line — state at-least-once + idempotency-key semantics honestly.
+  an id + timestamp; document replay-window verification; deliveries retry via the outbox for three
+  days — state at-least-once + idempotency-key semantics honestly.
 - **The redirect hot path**: one indexed point-read + an enqueued count — verify with a quick
   micro-measure that stats add no visible latency; it's this app's covenant moment.
 - **Self-description**: `/v1` returns the route list with method, path, auth, and a one-liner —

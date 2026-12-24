@@ -13,6 +13,10 @@
     few seconds, and the log says when that is, or why not and when the next try is. A name that cannot be checked keeps no other
     waiting. In development nothing is ordered and the app has plain HTTP; [FENNEC_ACME=1] orders there too, and [0] nowhere.
 
+    {b How many there can be.} Each name has a certificate of its own, and Let's Encrypt gives fifty in a week for a domain with all
+    names below it. Who has more names below one domain than that takes a wildcard, [~hosts:[ "*.example.com" ]] with a [~dns_provider]:
+    that is one certificate. Domains of customers do not count together.
+
     {b Where they are kept} matters: an authority gives the same certificate only a few times in a week, so the folder has to outlive
     the server. A container needs a volume for it. It is [$FENNEC_ACME_DIR], else [fennec/acme] in [$XDG_STATE_HOME] or in
     [~/.local/state]. {!Cert_store} has other places, for several servers that share nothing but a database, say.

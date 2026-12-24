@@ -63,12 +63,14 @@ let ended t r status =
 
 let pipes r = List.filter (fun pipe -> pipe.is_open) [ r.out; r.err ]
 
-(* one turn for all that runs: draw, wait for a word or [seconds], hear it, go on with the next program *)
-let turn seconds =
+(* one turn for all that runs: draw, wait for a word or [seconds], hear it, go on with the next program. Whether there is something to
+   read from [also] is all that is said of that *)
+let turn ?also seconds =
   !idle ();
   let running = List.filter_map (fun t -> Option.map (fun r -> (t, r)) t.now) !jobs in
   let ends = List.concat_map (fun (_, r) -> pipes r) running in
-  let ready = match Unix.select (List.map (fun p -> p.fd) ends) [] [] seconds with fds, _, _ -> fds | exception Unix.Unix_error (EINTR, _, _) -> [] in
+  let all = Option.to_list also @ List.map (fun p -> p.fd) ends in
+  let ready = match Unix.select all [] [] seconds with fds, _, _ -> fds | exception Unix.Unix_error (EINTR, _, _) -> [] in
   List.iter (fun pipe -> if List.mem pipe.fd ready then read pipe) ends;
   List.iter
     (fun (t, r) ->
@@ -78,7 +80,8 @@ let turn seconds =
         match Unix.waitpid flags r.pid with
         | 0, _ | (exception Unix.Unix_error (EINTR, _, _)) -> ()
         | _, status -> ended t r status)
-    running
+    running;
+  match also with Some fd -> List.mem fd ready | None -> false
 
 let start ?(env = []) programs =
   let t = { env = environment env; now = None; next = programs; past = [] } in
@@ -86,26 +89,41 @@ let start ?(env = []) programs =
   next t;
   t
 
-let rec wait t = if t.now = None then List.rev t.past else (turn 0.1; wait t)
-let run ?env argv = List.hd (wait (start ?env [ argv ]))
+let rec wait t = if t.now = None then List.rev t.past else (ignore (turn 0.1); wait t)
 
 let sleep seconds =
   let until = Unix.gettimeofday () +. seconds in
   let rec go () =
     let left = until -. Unix.gettimeofday () in
-    if left > 0. then (turn (Float.min left 0.1); go ())
+    if left > 0. then (ignore (turn (Float.min left 0.1)); go ())
   in
   go ()
 
+(* asked to, and killed when they have not after so many seconds *)
+let finish ~within ts =
+  let tell signal = List.iter (fun t -> Option.iter (fun r -> try Unix.kill r.pid signal with Unix.Unix_error _ -> ()) t.now) ts in
+  List.iter (fun t -> t.next <- []) ts;
+  tell Sys.sigterm;
+  let until = Unix.gettimeofday () +. within in
+  while List.exists (fun t -> t.now <> None) ts && Unix.gettimeofday () < until do ignore (turn 0.02) done;
+  tell Sys.sigkill;
+  List.iter (fun t -> ignore (wait t)) ts
+
+let never () = false
+
+let run ?env ?(unless = never) argv =
+  let t = start ?env [ argv ] in
+  while t.now <> None do
+    ignore (turn 0.1);
+    if t.now <> None && unless () then finish ~within:1. [ t ]
+  done;
+  List.hd t.past
+
+let rec readable ?(unless = never) fd = turn ~also:fd 0.1 || ((not (unless ())) && readable ~unless fd)
+
 let stop_all () =
   idle := ignore;
-  let running = List.filter_map (fun t -> t.next <- []; Option.map (fun r -> r.pid) t.now) !jobs in
-  let tell signal pid = try Unix.kill pid signal with Unix.Unix_error _ -> () in
-  List.iter (tell Sys.sigterm) running;
-  let until = Unix.gettimeofday () +. 2. in
-  while !jobs <> [] && Unix.gettimeofday () < until do turn 0.02 done;
-  List.iter (fun t -> Option.iter (fun r -> tell Sys.sigkill r.pid) t.now) !jobs;
-  List.iter (fun t -> ignore (wait t)) !jobs
+  finish ~within:2. !jobs
 
 (* ──── tests ──── *)
 
@@ -127,13 +145,13 @@ let with_signal f =
   let waits = shell (Printf.sprintf "for i in $(seq 100); do [ -s %s ] && exit 0; sleep 0.02; done; exit 1" (Filename.quote file)) in
   Fun.protect ~finally:(fun () -> Sys.remove file) (fun () -> f file waits)
 
-let%test "one after the other, while something else is awaited [budget 1000ms: starts some programs]" =
+let%test "one after the other, while something else is awaited [budget 10s: starts some programs]" =
   with_signal (fun file waits_for_the_second ->
       let two = start [ shell "echo 1"; shell ("echo 2 | tee " ^ Filename.quote file) ] in
       let awaited = run waits_for_the_second in
       succeeded awaited && List.map (fun (e : ended) -> e.out) (wait two) = [ "1\n"; "2\n" ])
 
-let%test "a wait is not deaf [budget 1000ms: starts some programs]" =
+let%test "a wait is not deaf [budget 10s: starts some programs]" =
   with_signal (fun file waits_for_three_turns ->
       let turns = ref 0 in
       while_waiting (fun () -> incr turns; if !turns = 3 then Out_channel.with_open_bin file (fun file -> output_string file "3"));
@@ -141,9 +159,26 @@ let%test "a wait is not deaf [budget 1000ms: starts some programs]" =
       while_waiting ignore;
       succeeded awaited)
 
-let%test "a child left behind does not hold the wait up [budget 1000ms: hears of it at the next turn]" =
+let%test "a child left behind does not hold the wait up [budget 10s: hears of it at the next turn]" =
   let began = Unix.gettimeofday () in
   (run (shell "sleep 5 & echo done")).out = "done\n" && Unix.gettimeofday () -. began < 4.
+
+let%test "ended before its time, once nobody wants it: what it said by then is there [budget 10s: starts a program]" =
+  let begun = Filename.temp_file "fennec-command" "" in
+  let ended = run ~unless:(fun () -> not (Sys.file_exists begun)) (shell (Printf.sprintf "echo begun; rm %s; exec sleep 30" (Filename.quote begun))) in
+  ended = { status = WSIGNALED Sys.sigterm; out = "begun\n"; err = "" }
+
+let%test "and killed, when it does not listen [budget 10s: that takes a second]" =
+  (run ~unless:(fun () -> true) (shell "trap '' TERM; while :; do sleep 0.05; done")).status = WSIGNALED Sys.sigkill
+
+let%test "a wait for something to read, or until nobody wants that any more [budget 10s: two turns]" =
+  let ours, theirs = Unix.pipe ~cloexec:true () in
+  let turns = ref 0 in
+  let nothing = readable ~unless:(fun () -> incr turns; !turns = 2) ours in
+  ignore (Unix.write_substring theirs "x" 0 1);
+  let something = readable ~unless:(fun () -> incr turns; true) ours in
+  List.iter Unix.close [ ours; theirs ];
+  (not nothing) && something && !turns = 2
 
 let%test "stopped: nothing runs on, the next one never starts" =
   let two = start [ shell "exec sleep 30"; shell "echo never" ] in

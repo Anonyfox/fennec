@@ -1,6 +1,7 @@
 type hasher = {
   hash : password:string -> string;
   verify : password:string -> hash:string -> bool;
+  is_current : hash:string -> bool;
 }
 
 let secure_random (n : int) : string =
@@ -53,8 +54,9 @@ let default_iterations = Atomic.make 600_000
 
 let password_hasher ?iterations () =
   if Option.fold ~none:false ~some:(fun n -> n <= 0) iterations then invalid_arg "Fennec.Accounts.Password.password_hasher: iterations must be positive";
+  let rounds () = match iterations with Some n -> n | None -> Atomic.get default_iterations in
   let hash ~password =
-    let iterations = match iterations with Some n -> n | None -> Atomic.get default_iterations in
+    let iterations = rounds () in
     let salt = secure_random 16 in
     let derived = stretch ~password ~salt ~iterations in
     String.concat "$" [ "pbkdf2-sha256"; string_of_int iterations; b64e salt; b64e derived ]
@@ -68,7 +70,10 @@ let password_hasher ?iterations () =
       | _ -> false)
     | _ -> false
   in
-  { hash; verify }
+  let is_current ~hash =
+    match String.split_on_char '$' hash with "pbkdf2-sha256" :: n :: _ -> int_of_string_opt n = Some (rounds ()) | _ -> false
+  in
+  { hash; verify; is_current }
 
 let hasher = password_hasher
 
@@ -232,6 +237,12 @@ let%test "password_hasher rejects invalid hashes and iterations" =
   (not (h.verify ~password:"pw" ~hash:"not-a-hash"))
   && (not (h.verify ~password:"pw" ~hash:"pbkdf2-sha256$0$salt$derived"))
   && raises_invalid_arg (fun () -> password_hasher ~iterations:0 ())
+
+let%test "a hash is a current one as long as a new one would have as many rounds" =
+  let few = password_hasher ~iterations:2 () and more = password_hasher ~iterations:3 () in
+  let hash = few.hash ~password:"pw" in
+  few.is_current ~hash && more.verify ~password:"pw" ~hash
+  && not (more.is_current ~hash || few.is_current ~hash:"$2b$10$N9qo8uLOickgx2ZMRZoMye" || few.is_current ~hash:"")
 
 let%test "default hasher uses the OWASP-2023 iteration floor (600k) [budget 1500ms: running 600k PBKDF2 iterations is the point]" =
   let h = password_hasher () in

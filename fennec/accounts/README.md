@@ -515,41 +515,61 @@ Match the code, not the marketing — these are the actual guarantees (`accounts
 
 - **Password hashing.** PBKDF2-HMAC-SHA256, **600 000 iterations** by default (the OWASP-2023
   floor), random per-user salt, stored as `pbkdf2-sha256$<iters>$<salt>$<derived>`. Verification is
-  **constant-time** (`constant_eq` accumulates a difference over the full length).
+  **constant-time** (`constant_eq` accumulates a difference over the full length). A hash with another
+  number of iterations is replaced when its account signs in, so you can raise it at any time. The same
+  brings hashes along from elsewhere: a hasher whose `verify` knows them, too (see `Accounts.Password.hasher`).
 
 - **Sessions.** The browser session is a **signed cookie** carrying only non-secret identity
   metadata (HMAC-SHA256 over the encoded session). Normal request authentication is stateless and
-  horizontal — zero store reads on the fast path. The token store keeps only **hashed** tokens
-  keyed by a non-secret `session_id`; it is the source of truth for **per-session revocation**.
+  horizontal — zero store reads on the fast path. The token store keeps only **hashed** tokens,
+  each with the non-secret `session_id` of its session. A session gets a new token whenever a page
+  resumes it and keeps its id, so `revoke_session` ends it with all of its tokens; it is the source of
+  truth for **per-session revocation**. What has expired is cleared away with the next sign-in.
   `verify_token` (and resume) **always** consult that row, so `revoke_session` / `logout` /
   `logout_other_clients` take effect immediately on those paths; `validate_every_request` (off by
   default) additionally re-checks the row + the `auth_epoch` on *every* request. Recording a session
   is **fail-closed**: if the row cannot be persisted, the login fails atomically.
+  The **live connection** of a page asks for its session when it opens and every half a minute, whatever
+  the cookie says. So it ends at most that long after the session does (signed out here or elsewhere, a new
+  password, a closed account, expired), and the page connects again as nobody. For whatever else of yours
+  stays open longer than a request there is `Accounts.session_lives`.
 
 - **MFA-secret seal.** TOTP secrets are written through `seal_mfa_secret` — an authenticated
   HMAC-keystream seal (versioned `v1`, MAC verified constant-time) keyed by the instance secret.
   Unsealing is **fail-closed**: any value that is not a valid `v1` seal reads as absent, never as
   plaintext, so a tampered or unsealed stored value can't defeat the seal.
 
-- **Enumeration resistance.** Password login returns one indistinguishable error for
-  unknown-account vs wrong-password by default (`password.ambiguous_error_messages`; the hooks and
-  audit log still see the real reason). `issue_password_reset` / `send_reset_password_email` return
-  success even for addresses with no account, so the UX cannot be used as an account oracle.
+- **Enumeration resistance.** A password login that fails says the same, and does the same work,
+  whether the password is wrong, there is no such account, or it has no password because its owner
+  comes through Google, say (`password.ambiguous_error_messages`, on by default; the hooks and the
+  audit log still see the real reason). Only an account that has not signed in since you raised the
+  iterations answers faster than the others. `issue_password_reset` / `send_reset_password_email` return
+  success even for addresses with no account, so the UX cannot be used as an account oracle. Nor can
+  the time that it takes: the mail is left to the outbox, and nobody has an answer before 50 ms.
   *Deliberate trade-off:* signup is **not** non-enumerating — `create_user` / the `createUser` method
   return a distinct `Duplicate_email` / `Duplicate_username` so the form can say "that's taken"
   (Meteor parity; a usable-signup-UX vs strict-enumeration-resistance call). Front a public signup with
   the throttle (already on) and, if you need it, a CAPTCHA.
 
+- **Somebody else's address.** Whoever proves an address, by a provider that has checked it, a mailed
+  code or a link for a password, does not share an account with somebody who has only typed it in. An
+  account that never had a verified address goes to them without the password, the providers, the passkeys
+  and the sessions of before, and the audit log says so; with a second factor it stays closed
+  ([the rules](docs/identity/README.md#whose-account-it-is)).
+
 - **Brute-force throttle.** A token-bucket limiter (`Accounts_rate_limit.make`) guards the `login`
   and `createUser` DDP methods — **5 attempts / 10 s** by default (Meteor's `DDPRateLimiter`),
   keyed on **both** the client IP and the login selector, so neither a single IP nor a single
   account can be hammered. A throttled attempt spends nothing; retune or disable via the limiter.
+  Codes of a second factor are counted for the account: after five wrong ones in a row there is one try
+  every three minutes, and each sign-in is over after five wrong ones of its own.
 
 - **SSO transport.** The provider presets' default token-exchange runs over the framework's
   prod-safe outbound HTTPS client (tls-eio + x509 + ca-certs, peer **verified against the OS trust
   store, never downgraded**), captured once at boot. OIDC presets verify the **RS256 ID-token
-  signature + iss/aud/exp/nonce** before trusting a principal; OAuth/OIDC carry PKCE + state; SAML
-  verifies the XML signature against pinned `trusted_keys`. Email is trusted as verified only when
+  signature + iss/aud/exp/nonce** before trusting a principal; OAuth/OIDC carry PKCE + state, and the
+  answer is only taken from the browser that has asked, for the account that has asked, so a sign-in
+  has to begin under the host name of its `redirect_uri`; SAML verifies the XML signature against pinned `trusted_keys`. Email is trusted as verified only when
   the provider attests it (`email_verified`). `before_external_login` is the per-login veto for
   domain/org allow-lists. *Note:* a provider `role_map` is post-login **enrichment** — it maps the
   verified principal to app roles *after* the session is minted, so it can never **deny** a login (and

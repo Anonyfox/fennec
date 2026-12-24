@@ -22,8 +22,15 @@ val start : ?env:(string * string) list -> string list list -> t
 (** Wait for all of them. *)
 val wait : t -> ended list
 
-(** Run one program to its end. *)
-val run : ?env:(string * string) list -> string list -> ended
+(** Run one program to its end. [unless] is asked about ten times a second whether nobody wants it any more: then it is ended before its
+    time, asked to at first and killed a second later. *)
+val run : ?env:(string * string) list -> ?unless:(unit -> bool) -> string list -> ended
+
+(** What [unless] is where nothing else is said: it is wanted to its end. *)
+val never : unit -> bool
+
+(** Wait until there is something to read, be it the end. [false] if [unless], asked as often, came first. *)
+val readable : ?unless:(unit -> bool) -> Unix.file_descr -> bool
 
 (** Fennec's own environment with these added or replaced. *)
 val environment : (string * string) list -> string array

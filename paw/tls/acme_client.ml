@@ -210,9 +210,6 @@ let retry_after ~now (answer : Https_client.response) =
 
 (* ──── one order ──── *)
 
-(* so long for one answer, in seconds *)
-let patience = 30.
-
 (* the authority asks to be asked again: every two seconds, for a minute *)
 let rec until ?(tries = 30) ~clock ~what answer =
   match answer () with
@@ -226,10 +223,9 @@ let obtain ~net ~clock ?authenticator ?dns ~directory ~account_key ?email ~show 
   let now () = Eio.Time.now clock in
   let refused answer = stop ?again_in:(retry_after ~now:(now ()) answer) "the authority says: %s" (snd (problem answer)) in
   let ask ?headers ?body meth url =
-    match Eio.Time.with_timeout_exn clock patience (fun () -> Https_client.request ~net ?authenticator ~meth ?headers ?body url) with
-    | answer -> Option.iter (( := ) nonce) (Https_client.header_get answer.headers "replay-nonce"); answer
-    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-    | exception e -> stop "%s: %s" url (in_words e)
+    let answer = Https_client.request ~net ?authenticator ~meth ?headers ?body url in
+    Option.iter (( := ) nonce) (Https_client.header_get answer.headers "replay-nonce");
+    answer
   in
   (* each request is signed with the key of the account, and has the nonce of the answer before. One that is not good any more is no
      fault of anybody: with the new one it is tried again. *)
@@ -282,7 +278,8 @@ let obtain ~net ~clock ?authenticator ?dns ~directory ~account_key ?email ~show 
     let ordered = post (must directory "newOrder") ~payload:(Printf.sprintf {|{"identifiers":[{"type":"dns","value":"%s"}]}|} name) in
     let order = parse ordered in
     List.iter prove (List.filter_map Json.to_string_opt (list order "authorizations"));
-    let key = X509.Private_key.generate ~bits:2048 `RSA in
+    (* A new connection costs less than half of what it does with RSA, and every client that speaks TLS 1.2 knows this curve. *)
+    let key = X509.Private_key.generate `P256 in
     ignore (post (must order "finalize") ~payload:(Printf.sprintf {|{"csr":"%s"}|} (signing_request key name)));
     let certificate =
       until ~clock ~what:"the certificate" @@ fun () ->

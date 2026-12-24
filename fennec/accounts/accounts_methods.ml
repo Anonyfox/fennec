@@ -69,7 +69,7 @@ let ddp_session_doc t user_id =
 
 module Methods (R : sig
   type doc = Bson.t
-  type invocation = { user_id : string option; remote_ip : string option; is_simulation : bool; set_user_id : string option -> unit }
+  type invocation = { user_id : string option; remote_ip : string option; is_simulation : bool; login_session : string option; set_user_id : ?login_session:string -> string option -> unit }
   exception Error of { code : string; reason : string }
   val methods : (string * (invocation -> doc list -> doc)) list -> unit
 end) =
@@ -106,11 +106,8 @@ struct
       | Error retry -> too_many retry
     in
     let throttle_step_up inv token =
-      (* charged BEFORE verifying the second factor — keyed on the step-up token id (+ the per-IP login
-         bucket) so a fixed mfaToken can't be used to online-guess the 6-digit TOTP / backup code. The
-         token TTL already bounds the window; this bounds the rate. *)
-      let id = match String.index_opt token '.' with Some i -> String.sub token 0 i | None -> token in
-      match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:("step-up:" ^ id) with
+      (* whoever tries codes for many accounts from one address; for the one account they are counted where they are looked at *)
+      match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:(token_rate_key "step-up" token) with
       | Ok () -> ()
       | Error retry -> too_many retry
     in
@@ -122,25 +119,17 @@ struct
           ("mfaToken", Bson.str (Challenge.token_to_string step_up.step_up.token));
         ]
     in
-    let login_doc inv = function
-      | Error e -> forbidden (client_message e)
-      | Ok (u, token) ->
-        inv.R.set_user_id (Some u.id);
-        Bson.doc [ ("id", Bson.str u.id); ("token", Bson.str token) ]
+    (* the connection is theirs for as long as the session of this token lives *)
+    let signed_in_doc inv ?(more = []) (u : user) token =
+      let login_session = Option.map (fun (s : session) -> s.sid) (Result.to_option (verify_session t token)) in
+      inv.R.set_user_id ?login_session (Some u.id);
+      Bson.doc (("id", Bson.str u.id) :: ("token", Bson.str token) :: more)
     in
+    let login_doc inv = function Error e -> forbidden (client_message e) | Ok (u, token) -> signed_in_doc inv u token in
     let login_completion_doc inv = function
       | Error e -> forbidden (client_message e)
-      | Ok (Complete_login (u, token)) ->
-        inv.R.set_user_id (Some u.id);
-        Bson.doc [ ("id", Bson.str u.id); ("token", Bson.str token) ]
+      | Ok (Complete_login (u, token)) -> signed_in_doc inv u token
       | Ok (Step_up_required step_up) -> mfa_doc step_up
-    in
-    let complete_step_up_doc inv mfa_token verification =
-      match Result.bind verification (complete_login_step_up t (Challenge.token_of_string mfa_token)) with
-      | Error e -> forbidden (client_message e)
-      | Ok (user, token) ->
-        inv.R.set_user_id (Some user.id);
-        Bson.doc [ ("id", Bson.str user.id); ("token", Bson.str token) ]
     in
     let current_user_method inv = function
       | [] -> (
@@ -170,7 +159,7 @@ struct
                address CAN be verified) and return a no-token "verify first" outcome — the row exists,
                but no session is minted and the invocation stays anonymous. *)
             if t.config.require_verified_email && not (List.exists (fun e -> e.verified) u.emails) then (
-              ignore (send_verification_email t u.id);
+              tell_unless_sent (send_verification_email t u.id);
               Bson.doc
                 [
                   ("id", Bson.str u.id);
@@ -181,10 +170,9 @@ struct
               match finish_login t ~strategy:"createUser" u with
               | Error e -> forbidden (client_message e)
               | Ok (_, token) ->
-                inv.R.set_user_id (Some u.id);
                 (* Meteor's Accounts.config({sendVerificationEmail}) — best-effort, never blocks signup *)
-                if t.config.auto_send_verification_email then ignore (send_verification_email t u.id);
-                Bson.doc [ ("id", Bson.str u.id); ("token", Bson.str token); ("user", user_doc u) ])))
+                if t.config.auto_send_verification_email then tell_unless_sent (send_verification_email t u.id);
+                signed_in_doc inv ~more:[ ("user", user_doc u) ] u token)))
       | _ -> bad_request "createUser expects one document argument"
     in
     let login_method inv = function
@@ -215,18 +203,15 @@ struct
                 (* passwordless sign-in: consume the OTP token+code → session. Throttled by IP + the OTP
                    token id like the OTP paw (S2). Step-up via passwordless isn't carried over DDP here
                    (errors); such users complete via the HTTP paw. *)
-                let id = match String.index_opt token '.' with Some i -> String.sub token 0 i | None -> token in
-                ( match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:("otp:" ^ id) with
+                ( match Throttle.login_allowed t.rate_limit ~ip:inv.R.remote_ip ~account:(token_rate_key "otp" token) with
                 | Error retry -> too_many retry
                 | Ok () -> (
                   match
-                    login_with_email_otp t (email_service t ()) ~allow_signup:true
+                    login_with_email_otp t (email_service t ()) ~allow_signup:(not t.config.forbid_client_account_creation)
                       ~token:(Challenge.token_of_string token) ~code ()
                   with
                   | Error e -> forbidden (client_message e)
-                  | Ok login ->
-                    inv.R.set_user_id (Some login.user.id);
-                    Bson.doc [ ("id", Bson.str login.user.id); ("token", Bson.str login.token) ] ) )
+                  | Ok login -> signed_in_doc inv login.user login.token ) )
               | _ -> (
                 match Bson.get d "oauth" with
                 | Some (Bson.Document _ as o) -> (
@@ -252,9 +237,8 @@ struct
     in
     let logout_method inv = function
       | [] ->
-        let uid = inv.R.user_id in
+        end_session t ~user_id:inv.R.user_id ~sid:inv.R.login_session;
         inv.R.set_user_id None;
-        observe_logout t uid;
         Bson.bool true
       | _ -> bad_request "logout expects no arguments"
     in
@@ -263,11 +247,7 @@ struct
         match inv.R.user_id with
         | None -> forbidden "Not logged in"
         | Some uid -> (
-          match logout_other_clients_and_refresh t uid with
-          | Ok (user, token) ->
-            inv.R.set_user_id (Some user.id);
-            login_doc inv (Ok (user, token))
-          | Error e -> forbidden (client_message e)))
+          login_doc inv (logout_other_clients_and_refresh t uid)))
       | _ -> bad_request "logoutOtherClients expects no arguments"
     in
     let change_password_method inv = function
@@ -275,7 +255,7 @@ struct
         match inv.R.user_id with
         | None -> forbidden "Not logged in"
         | Some uid -> (
-          match change_password t uid ~old_password ~new_password with
+          match change_password t ?current_sid:inv.R.login_session uid ~old_password ~new_password with
           | Ok () -> Bson.bool true
           | Error e -> forbidden (client_message e)))
       | _ -> bad_request "changePassword expects old and new password strings"
@@ -310,12 +290,11 @@ struct
         | None -> bad_request "completeLoginStepUp expects mfaToken"
         | Some mfa_token ->
           throttle_step_up inv mfa_token;
-          ( match (doc_get_string d "totpId", doc_get_string d "code", doc_get_string d "userId", doc_get_string d "backupCode") with
-          | Some totp_id, Some code, _, _ ->
-            complete_step_up_doc inv mfa_token (verify_totp_factor t totp_id ~code)
-          | _, _, Some user_id, Some code ->
-            complete_step_up_doc inv mfa_token (consume_backup_code t user_id ~code)
-          | _ -> bad_request "completeLoginStepUp expects {mfaToken, totpId, code} or {mfaToken, userId, backupCode}" ))
+          let token = Challenge.token_of_string mfa_token in
+          ( match (doc_get_string d "totpId", doc_get_string d "code", doc_get_string d "backupCode") with
+          | Some totp_id, Some code, _ -> login_doc inv (complete_login_step_up_totp t token ~totp_id ~code)
+          | _, _, Some code -> login_doc inv (complete_login_step_up_backup t token ~code)
+          | _ -> bad_request "completeLoginStepUp expects {mfaToken, totpId, code} or {mfaToken, backupCode}" ))
       | _ -> bad_request "completeLoginStepUp expects one document argument"
     in
     let forgot_password_method inv = function
@@ -326,7 +305,7 @@ struct
           (* throttle reset requests (IP + email) so the method can't be used to spam a mailbox;
              non-enumerating + best-effort — always returns ok, whether or not the address has an account *)
           throttle_login inv (By_email email);
-          ignore (send_reset_password_email t email);
+          tell_unless_sent (send_reset_password_email t email);
           Bson.doc [ ("ok", Bson.Bool true) ])
       | _ -> bad_request "forgotPassword expects one document argument"
     in
@@ -371,7 +350,7 @@ end
 
 module Test_methods_runtime = struct
   type doc = Bson.t
-  type invocation = { user_id : string option; remote_ip : string option; is_simulation : bool; set_user_id : string option -> unit }
+  type invocation = { user_id : string option; remote_ip : string option; is_simulation : bool; login_session : string option; set_user_id : ?login_session:string -> string option -> unit }
   exception Error of { code : string; reason : string }
   let registered : (string * (invocation -> doc list -> doc)) list ref = ref []
   let methods xs = registered := xs @ !registered
@@ -384,6 +363,31 @@ let find_registered_ name =
   | Some f -> f
   | None -> failwith ("missing registered method: " ^ name)
 
+let%test_unit "methods: a connection stands on the session that it signed in with: logout ends that one, changePassword keeps it" =
+  Test_methods_runtime.registered := [];
+  let a = test_accounts () in
+  let u = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+  Test_methods.register a;
+  (* a connection: calls a method as who it is by then *)
+  let connection () =
+    let who = ref None and session = ref None in
+    let set_user_id ?login_session u = who := u; session := login_session in
+    let call name params =
+      let inv = { Test_methods_runtime.user_id = !who; remote_ip = None; is_simulation = false; login_session = !session; set_user_id } in
+      ignore ((find_registered_ name) inv params)
+    in
+    call "login" [ Bson.str "ada"; Bson.str "pw" ];
+    let sid = Option.get !session in
+    (call, fun () -> session_lives a ~user_id:u.id ~session_id:sid)
+  in
+  let one, one_lives = connection () and _, two_lives = connection () and three, three_lives = connection () in
+  let are what expected = Hunt_unit.check what ([ one_lives (); two_lives (); three_lives () ] = expected) in
+  are "signed in" [ true; true; true ];
+  three "logout" [];
+  are "one has signed out" [ true; true; false ];
+  one "changePassword" [ Bson.str "pw"; Bson.str "another" ];
+  are "one has a new password" [ true; false; false ]
+
 let%test "methods: login {oauth} consumes a popup credential and mints a session" =
   Test_methods_runtime.registered := [];
   let a = test_accounts () in
@@ -393,7 +397,7 @@ let%test "methods: login {oauth} consumes a popup credential and mints a session
     Test_methods.register a;
     let rebound = ref None in
     let inv =
-      { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun uid -> rebound := uid) }
+      { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) }
     in
     match issue_oauth_credential a ~user_id:u.id ~provider:"github" () with
     | Error _ -> false
@@ -421,7 +425,7 @@ let%test "methods: login {oauth} rejects an unknown or replayed credential" =
   | Error _ -> false
   | Ok u ->
     Test_methods.register a;
-    let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) } in
+    let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
     let rejected ct cs =
       let arg = Bson.doc [ ("oauth", Bson.doc [ ("credentialToken", Bson.str ct); ("credentialSecret", Bson.str cs) ]) ] in
       match find_registered_ "login" inv [ arg ] with
@@ -448,7 +452,7 @@ let%test "methods: login {oauth} still demands MFA step-up for an mfa-enabled us
   | Ok u ->
     ignore (store.mfa.Mfa.upsert (test_active_totp u.id));
     Test_methods.register a;
-    let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) } in
+    let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
     ( match issue_oauth_credential a ~user_id:u.id ~provider:"github" () with
     | Error _ -> false
     | Ok (ct, cs) -> (
@@ -463,7 +467,8 @@ let%test "oauth popup callback hands the opener a credential that completes logi
   Test_methods.register a;
   let provider = oauth_provider_ () in
   let authorize = oauth_authorize_paw a provider ~path:"/oauth/start" ~error:"/oauth/error" () in
-  let start = Paw.run authorize (req_ "/oauth/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oauth/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state -> (
@@ -476,9 +481,7 @@ let%test "oauth popup callback hands the opener a credential that completes logi
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oauth/popup"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oauth/popup" ("code=ok&state=" ^ H.percent_encode state)
     in
     (* the bounce page embeds [var d={...}] and posts it to the opener; pull the flat payload out *)
     let payload =
@@ -501,7 +504,7 @@ let%test "oauth popup callback hands the opener a credential that completes logi
       let field key = match List.assoc_opt key kvs with Some (Json.String v) -> Some v | _ -> None in
       match (field "credentialToken", field "credentialSecret") with
       | Some ct, Some cs -> (
-        let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) } in
+        let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
         let arg = Bson.doc [ ("oauth", Bson.doc [ ("credentialToken", Bson.str ct); ("credentialSecret", Bson.str cs) ]) ] in
         match find_registered_ "login" inv [ arg ] with
         | Bson.Document login_kvs -> (
@@ -518,7 +521,7 @@ let%test "methods: login rebinds the invocation user_id and returns a token" =
   let _ = create_user a ~username:"ada" ~password:"pw" () in
   Test_methods.register a;
   let rebound = ref None in
-  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun u -> rebound := u) } in
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
   match find_registered_ "login" inv [ Bson.str "ada"; Bson.str "pw" ] with
   | Bson.Document kvs ->
     let id_ok = match (List.assoc_opt "id" kvs, !rebound) with Some (Bson.String a), Some b -> a = b | _ -> false in
@@ -536,7 +539,7 @@ let%test "methods: currentUser returns the canonical safe session payload" =
   | Ok u ->
     Test_methods.register a;
     let inv =
-      { Test_methods_runtime.user_id = Some u.id; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) }
+      { Test_methods_runtime.user_id = Some u.id; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
     in
     (match find_registered_ "currentUser" inv [] with
     | Bson.Document _ as doc -> (
@@ -557,7 +560,7 @@ let%test "methods: login returns MFA step-up instead of rebinding when active MF
     ignore (store.mfa.Mfa.upsert (test_active_totp u.id));
     Test_methods.register a;
     let rebound = ref None in
-    let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun uid -> rebound := uid) } in
+    let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) } in
     (match find_registered_ "login" inv [ Bson.str "ada"; Bson.str "pw" ] with
     | Bson.Document kvs ->
       !rebound = None
@@ -588,7 +591,7 @@ let%test "methods: completeLoginStepUp completes TOTP and rebinds the invocation
       | Ok active ->
         Test_methods.register a;
         let rebound = ref None in
-        let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun uid -> rebound := uid) } in
+        let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) } in
         (match find_registered_ "login" inv [ Bson.str "ada"; Bson.str "pw" ] with
         | Bson.Document kvs -> (
           match List.assoc_opt "mfaToken" kvs with
@@ -632,7 +635,7 @@ let%test "methods: completeLoginStepUp throttles brute-forced second-factor code
       | Error _ -> false
       | Ok active ->
         Test_methods.register a;
-        let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.20"; is_simulation = false; set_user_id = (fun _ -> ()) } in
+        let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.20"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
         (match find_registered_ "login" inv [ Bson.str "ada"; Bson.str "pw" ] with
         | Bson.Document kvs -> (
           match List.assoc_opt "mfaToken" kvs with
@@ -653,12 +656,27 @@ let%test "methods: completeLoginStepUp throttles brute-forced second-factor code
         | _ -> false
         | exception Test_methods_runtime.Error _ -> false)))
 
+let%test_unit "methods: signing in anew gives no new tries at a second factor" =
+  Test_methods_runtime.registered := [];
+  let a, account, later = with_authenticators_ () in
+  let _, factor, code, _ = account "ada" in
+  Test_methods.register a;
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
+  let call name args = match find_registered_ name inv args with Bson.Document fields -> Ok fields | _ -> Ok [] | exception Test_methods_runtime.Error { reason; _ } -> Error reason in
+  let sign_in () = List.assoc "mfaToken" (Result.get_ok (call "login" [ Bson.str "ada"; Bson.str "pw" ])) in
+  let try_ token code = Result.map ignore (call "completeLoginStepUp" [ Bson.doc [ ("mfaToken", token); ("totpId", Bson.str factor); ("code", Bson.str code) ] ]) in
+  let wrong = no_code_ [ code (); code ~steps:1 () ] in
+  List.iter (fun _ -> Hunt_unit.check_eq "a wrong one" ~expected:(Error "Incorrect MFA code") ~got:(try_ (sign_in ()) wrong)) [ 1; 2; 3; 4; 5 ];
+  Hunt_unit.check_eq "the sixth, though it is right" ~expected:(Error "Too many codes were wrong, try again in 3 minutes") ~got:(try_ (sign_in ()) (code ()));
+  later 180.;
+  Hunt_unit.check_eq "three minutes later" ~expected:(Ok ()) ~got:(try_ (sign_in ()) (code ()))
+
 let%test "methods: createUser rebinds the invocation user_id and returns a resumable token" =
   Test_methods_runtime.registered := [];
   let a = test_accounts () in
   Test_methods.register a;
   let rebound = ref None in
-  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun u -> rebound := u) } in
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
   match
     find_registered_ "createUser" inv
       [ Bson.doc [ ("username", Bson.str "ada"); ("password", Bson.str "pw") ] ]
@@ -677,7 +695,7 @@ let%test "methods: createUser requires a password" =
   let a = test_accounts () in
   Test_methods.register a;
   let inv =
-    { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) }
+    { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
   in
   match find_registered_ "createUser" inv [ Bson.doc [ ("username", Bson.str "ada") ] ] with
   | _ -> false
@@ -690,7 +708,7 @@ let%test "methods: createUser is rejected (403) when config.forbid_client_accoun
   configure a { default_config with forbid_client_account_creation = true };
   Test_methods.register a;
   let inv =
-    { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) }
+    { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
   in
   (* the client signup method is refused; server-side [create_user] is unaffected *)
   match find_registered_ "createUser" inv [ Bson.doc [ ("username", Bson.str "ada"); ("password", Bson.str "pw") ] ] with
@@ -707,7 +725,7 @@ let%test "methods: a Store_error is redacted to a generic message at the DDP bou
   let secret = "RAW-DRIVER-SECRET-LEAK-mongodb://user:pw@host" in
   let a = make ~secret:"accounts-test-redact" ~store:(Store.unavailable secret) ~password_hasher:test_hasher () in
   Test_methods.register a;
-  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) } in
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
   (* createUser hits the (unavailable) store, which returns Store_error secret *)
   match find_registered_ "createUser" inv [ Bson.doc [ ("username", Bson.str "ada"); ("password", Bson.str "pw") ] ] with
   | _ -> false
@@ -735,7 +753,7 @@ let%test "methods: createUser under require_verified_email sends verification + 
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   Test_methods.register a;
   let rebound = ref None in
-  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun u -> rebound := u) } in
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
   match
     find_registered_ "createUser" inv
       [ Bson.doc [ ("username", Bson.str "ada"); ("email", Bson.str "ada@example.com"); ("password", Bson.str "pw") ] ]
@@ -770,7 +788,7 @@ let%test "methods: login throttles the sixth rapid attempt with a 429 (brute-for
   let _ = create_user a ~username:"ada" ~password:"pw" () in
   Test_methods.register a;
   let inv =
-    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.7"; is_simulation = false; set_user_id = (fun _ -> ()) }
+    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.7"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
   in
   (* each wrong-password try is a normal 403 (Invalid_password) AND spends a token; the sixth is
      refused up front with 429 before the password is ever checked *)
@@ -785,7 +803,7 @@ let%test "methods: createUser throttles repeated signups from one IP with a 429"
   let a = throttled_accounts () in
   Test_methods.register a;
   let inv =
-    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.9"; is_simulation = false; set_user_id = (fun _ -> ()) }
+    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.9"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
   in
   let signup n =
     try
@@ -804,7 +822,7 @@ let%test "methods: login throttle is keyed by IP and account, not global" =
   let _ = create_user a ~username:"bob" ~password:"pw" () in
   Test_methods.register a;
   let code ip selector pw =
-    let inv = { Test_methods_runtime.user_id = None; remote_ip = Some ip; is_simulation = false; set_user_id = (fun _ -> ()) } in
+    let inv = { Test_methods_runtime.user_id = None; remote_ip = Some ip; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
     try ignore (find_registered_ "login" inv [ Bson.str selector; Bson.str pw ]); "ok"
     with Test_methods_runtime.Error { code; _ } -> code
   in
@@ -824,7 +842,7 @@ let%test "methods: login can resume an explicit token and return a replacement" 
   in
   Test_methods.register a;
   let rebound = ref None in
-  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun u -> rebound := u) } in
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
   match find_registered_ "login" inv [ Bson.doc [ ("resume", Bson.str token) ] ] with
   | Bson.Document kvs ->
     let id_ok = match (List.assoc_opt "id" kvs, !rebound) with Some (Bson.String a), Some b -> a = b | _ -> false in
@@ -839,7 +857,7 @@ let%test "methods: malformed login selectors are bad requests" =
   let a = test_accounts () in
   Test_methods.register a;
   let inv =
-    { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) }
+    { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
   in
   match find_registered_ "login" inv [ Bson.doc []; Bson.str "pw" ] with
   | _ -> false
@@ -854,7 +872,7 @@ let%test "methods: changePassword requires login and changes the password" =
   | Ok u ->
     Test_methods.register a;
     let inv =
-      { Test_methods_runtime.user_id = Some u.id; remote_ip = None; is_simulation = false; set_user_id = (fun _ -> ()) }
+      { Test_methods_runtime.user_id = Some u.id; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
     in
     (match find_registered_ "changePassword" inv [ Bson.str "old"; Bson.str "new" ] with
     | Bson.Bool true -> true
@@ -874,7 +892,7 @@ let%test "methods: resetPassword consumes a reset token and rebinds user_id" =
       Test_methods.register a;
       let rebound = ref None in
       let inv =
-        { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun uid -> rebound := uid) }
+        { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) }
       in
       (match
          find_registered_ "resetPassword" inv
@@ -899,7 +917,7 @@ let%test "methods: verifyEmail marks verified email and rebinds user_id" =
       Test_methods.register a;
       let rebound = ref None in
       let inv =
-        { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun uid -> rebound := uid) }
+        { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) }
       in
       match find_registered_ "verifyEmail" inv [ Bson.str (Challenge.token_to_string issued.token) ] with
       | Bson.Document kvs ->
@@ -925,7 +943,7 @@ let%test "methods: logoutOtherClients returns a replacement token for the curren
       Test_methods.register a;
       let rebound = ref None in
       let inv =
-        { Test_methods_runtime.user_id = Some u.id; remote_ip = None; is_simulation = false; set_user_id = (fun uid -> rebound := uid) }
+        { Test_methods_runtime.user_id = Some u.id; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) }
       in
       match find_registered_ "logoutOtherClients" inv [] with
       | Bson.Document kvs ->
@@ -951,7 +969,7 @@ let%test "methods: enrollAccount sets the first password and rebinds user_id" =
       Test_methods.register a;
       let rebound = ref None in
       let inv =
-        { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; set_user_id = (fun uid -> rebound := uid) }
+        { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) }
       in
       match
         find_registered_ "enrollAccount" inv
@@ -962,26 +980,49 @@ let%test "methods: enrollAccount sets the first password and rebinds user_id" =
         id_ok && Result.is_ok (login_with_password a (By_username "ada") ~password:"pw")
       | _ -> false)
 
-let%test "methods: forgotPassword sends a reset email and is non-enumerating (always ok)" =
+(* an app in which only ada@example.com has an account: [ok email] is whether somebody who has forgotten the password of it is told that
+   all is well *)
+let%fixture forgetful_ () =
   Test_methods_runtime.registered := [];
-  let tr, sent = Fennec_mail.capture () in
-  Fennec_mail.set_transport tr;
   let a = make ~secret:"accounts-test-secret-fp" ~store:(memory_store ()) ~password_hasher:test_hasher () in
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   let _ = create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () in
   Test_methods.register a;
-  let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.30"; is_simulation = false; set_user_id = (fun _ -> ()) } in
-  let ok email =
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.30"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
+  fun email ->
     match find_registered_ "forgotPassword" inv [ Bson.doc [ ("email", Bson.str email) ] ] with
     | Bson.Document kvs -> List.assoc_opt "ok" kvs = Some (Bson.Bool true)
     | _ -> false
+
+let%test_unit "methods: forgotPassword does not wait for the mail server, and takes as long for everybody [budget 500ms: three waits of 50 ms]" =
+  Eio_main.run @@ fun _ ->
+  let ok = forgetful_ () and kept = ref 0 in
+  Fennec_mail.set_transport (fun _ -> failwith "it has been called");
+  Fennec_mail.set_deferred_send (fun ~later _ -> if later then incr kept; later);
+  Fun.protect ~finally:(fun () -> Fennec_mail.set_deferred_send (fun ~later:_ _ -> false)) @@ fun () ->
+  let asks email =
+    let began = Unix.gettimeofday () in
+    Hunt_unit.check (email ^ " is told that all is well") (ok email);
+    Hunt_unit.check (email ^ " waits") (Unix.gettimeofday () -. began >= 0.045)
   in
+  List.iter asks [ "ada@example.com"; "nobody@example.com"; "nobody" ];
+  Hunt_unit.check "the mail for ada is kept for later" (!kept = 1)
+
+let%test "methods: forgotPassword sends a reset email and is non-enumerating (always ok)" =
+  let tr, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport tr;
+  let ok = forgetful_ () in
   (* a known and an unknown address BOTH return ok (no enumeration); only the known one delivers mail *)
   ok "ada@example.com"
   && ok "nobody@example.com"
   && (match sent () with
      | [ m ] -> List.exists (fun (ad : Fennec_mail.Address.t) -> ad.email = "ada@example.com") m.Fennec_mail.to_
      | _ -> false)
+
+let first_code_ s =
+  let n = String.length s and is_digit c = c >= '0' && c <= '9' in
+  let rec go i = if i + 6 > n then None else if String.for_all is_digit (String.sub s i 6) then Some (String.sub s i 6) else go (i + 1) in
+  go 0
 
 let%test "methods: requestLoginToken emails a code; passwordless login over DDP completes the round-trip" =
   Test_methods_runtime.registered := [];
@@ -990,22 +1031,12 @@ let%test "methods: requestLoginToken emails a code; passwordless login over DDP 
   let a = make ~secret:"accounts-test-secret-pwl" ~store:(Store.minimongo ()) ~password_hasher:test_hasher () in
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   Test_methods.register a;
-  let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.40"; is_simulation = false; set_user_id = (fun _ -> ()) } in
-  let first_code s =
-    let n = String.length s and is_d c = c >= '0' && c <= '9' in
-    let rec go i =
-      if i + 6 > n then None
-      else if is_d s.[i] && is_d s.[i + 1] && is_d s.[i + 2] && is_d s.[i + 3] && is_d s.[i + 4] && is_d s.[i + 5] then
-        Some (String.sub s i 6)
-      else go (i + 1)
-    in
-    go 0
-  in
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.40"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
   ( match find_registered_ "requestLoginToken" inv [ Bson.doc [ ("email", Bson.str "ada@example.com") ] ] with
   | Bson.Document kvs -> (
     match (List.assoc_opt "token" kvs, sent ()) with
     | Some (Bson.String token), [ m ] -> (
-      match first_code (Option.value m.Fennec_mail.text ~default:"") with
+      match first_code_ (Option.value m.Fennec_mail.text ~default:"") with
       | None -> false
       | Some code -> (
         match find_registered_ "login" inv [ Bson.doc [ ("token", Bson.str token); ("code", Bson.str code) ] ] with
@@ -1019,10 +1050,54 @@ let%test "methods: requestLoginToken emails a code; passwordless login over DDP 
   | _ -> false
   | exception Test_methods_runtime.Error _ -> false )
 
+(* a visitor who asks for a code by mail, reads the newest one, and signs in with it *)
+let%fixture by_code_ a =
+  Test_methods_runtime.registered := [];
+  let transport, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport transport;
+  Test_methods.register a;
+  let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
+  let ask address =
+    match find_registered_ "requestLoginToken" inv [ Bson.doc [ ("email", Bson.str address) ] ] with
+    | Bson.Document [ ("token", Bson.String token) ] -> token
+    | _ -> failwith "no token"
+  in
+  let mailed () = Option.get (first_code_ (Option.get (List.hd (List.rev (sent ()))).Fennec_mail.text)) in
+  let sign_in token code =
+    match find_registered_ "login" inv [ Bson.doc [ ("token", Bson.str token); ("code", Bson.str code) ] ] with
+    | Bson.Document _ -> true
+    | _ | (exception Test_methods_runtime.Error _) -> false
+  in
+  (ask, mailed, sign_in)
+
+let%test_unit "methods: whoever asks for a code is told a token, and that opens nothing without the code" =
+  let a = wired_with_mail_ () in
+  ignore (Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()));
+  let ask, mailed, sign_in = by_code_ a in
+  let by_link token = Paw.run (Wiring.routes a) (H.make_request ~meth:H.GET ~path:"/auth/email/login-link" ~query_string:("token=" ^ H.percent_encode token) ()) in
+  Hunt_unit.check "not as if it was that of a link" (not (Paw.Headers.mem (by_link (ask "ada@example.com")).H.headers "set-cookie"));
+  let token = ask "ada@example.com" in
+  let code = mailed () in
+  let wrong = if code = "000000" then "111111" else "000000" in
+  Hunt_unit.check "with a typo first" ((not (sign_in token wrong)) && sign_in token code);
+  let token = ask "ada@example.com" in
+  let code = mailed () in
+  Hunt_unit.check "not after five wrong ones" (not (List.exists (sign_in token) [ wrong; wrong; wrong; wrong; wrong; code ]))
+
+let%test_unit "methods: a mailed code makes an account only where visitors may make one" =
+  let a = wired_with_mail_ () in
+  let ask, mailed, sign_in = by_code_ a in
+  let new_one () = let token = ask "new@example.com" in sign_in token (mailed ()) in
+  let there_is_one () = a.store.users.find_user_by_email "new@example.com" <> Ok None in
+  configure a { a.config with forbid_client_account_creation = true };
+  Hunt_unit.check "not here" (not (new_one () || there_is_one ()));
+  configure a { a.config with forbid_client_account_creation = false };
+  Hunt_unit.check "here" (new_one () && there_is_one ())
+
 let%test "methods: logout clears the invocation user_id" =
   Test_methods_runtime.registered := [];
   let a = test_accounts () in
   Test_methods.register a;
   let rebound = ref (Some "ada") in
-  let inv = { Test_methods_runtime.user_id = Some "ada"; remote_ip = None; is_simulation = false; set_user_id = (fun u -> rebound := u) } in
+  let inv = { Test_methods_runtime.user_id = Some "ada"; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
   match find_registered_ "logout" inv [] with Bson.Bool true -> !rebound = None | _ -> false

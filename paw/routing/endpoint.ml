@@ -5,9 +5,9 @@
    Two pipeline phases prevent the "404 becomes 401" bug class:
    - ALWAYS paws: run on every request, matched or not. Logger, CORS, security headers, static
      file serving, route verbs, and SSR app mounts belong here.
-   - MATCHED paws: run ONLY when an always-phase paw answered the conn (i.e. a route matched).
-     Auth, rate limiting, and other business middleware belong here — they should never fire on
-     a request that didn't match any route.
+   - MATCHED paws: run once a route has matched, BETWEEN the route and its handler (see
+     {!Conn.enter}): if one of them answers, the handler never runs. Auth, rate limiting, and other
+     business middleware belong here — they never fire on a request that didn't match any route.
 
    For simple apps (no pipe_matched), the matched list is empty and behavior is identical to a
    flat pipeline — zero DX cost for the common case. *)
@@ -30,7 +30,7 @@ type t = {
   name : string;
   hosts : string list;
   items : item list; (* always-phase, declaration order *)
-  matched : Pipeline.t list; (* matched-phase: only runs when an always-phase item answered *)
+  matched : Pipeline.t list; (* matched-phase: runs between a route that matches and its handler *)
 }
 
 let make ~name ?(hosts = [ "*" ]) () : t = { name; hosts; items = []; matched = [] }
@@ -68,20 +68,34 @@ let describe ?(doc = "this description") path (f : route_info list -> Pipeline.t
    with the conn as the ambient {!Conn.current} *)
 let form path h t = let h c = Conn.with_current c (fun () -> h c) in t |> get path h |> post path h
 
-(* [render] maps a request path to [Some (html, status)] — the rendered page and the HTTP status it
-   should carry (200 for a matched page, 404 when an SSR router fell to its not_found page, etc.) — or
-   [None] to decline the request so it falls through (to a deeper paw or the endpoint's own 404). The
-   status channel is what lets an SSR app return a REAL 404 for an unmatched URL instead of a soft-404. *)
-let app ?(at = "/") (render : string -> (string * int) option) (t : t) : t =
-  let prefix_ok path = at = "/" || path = at || (String.length path > String.length at && String.sub path 0 (String.length at) = at) in
+type page = unit -> [ `Html of int * string | `Json of int * string | `Text of int * string ]
+
+(* [render] says whose a path is before anything is rendered: [None] declines the request, so it falls through (to a
+   deeper paw or the endpoint's own 404), [Some page] claims it, and [page ()] is what is there, with the HTTP status it
+   should carry (200 for a matched page, 404 when an SSR router fell to its not_found page, etc.). The status is what
+   lets an SSR app return a REAL 404 for an unmatched URL instead of a soft-404. *)
+let app ?(at = "/") (render : string -> page option) (t : t) : t =
+  let at = Paw_path.plain at in
   (* the renderer gets the request TARGET — the path, plus [?query] when there is one — so an isomorphic
      app can read its search params during SSR exactly as the browser reads [location.search] *)
   let target c = match Conn.query_string c with "" -> Conn.path c | q -> Conn.path c ^ "?" ^ q in
   (* the render runs with [c] as the ambient {!Conn.current}: a page's server-only fetcher reads the
      session / cookies / signed-in user from it *)
-  use (fun c -> if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && prefix_ok (Conn.path c) then (match Conn.with_current c (fun () -> render (target c)) with Some (html, status) -> Conn.html ~status c html | None -> c) else c) t
+  let headers = [ ("cache-control", "no-store") ] in
+  let answer page c =
+    match Conn.with_current c page with
+    | `Html (status, html) -> Conn.html ~status c html
+    | `Json (status, json) -> Conn.json ~status ~headers c json
+    | `Text (status, text) -> Conn.text ~status ~headers c text
+  in
+  use
+    (fun c ->
+      if (Conn.meth c = H.GET || Conn.meth c = H.HEAD) && Paw_path.covers at (Conn.path c) then
+        match render (target c) with Some page -> Conn.enter c (answer page) | None -> c
+      else c)
+    t
 
-(* ---- matched-phase (runs only after a route matched) ---- *)
+(* ---- matched-phase (runs between a route that matches and its handler) ---- *)
 
 let use_matched (p : Pipeline.t) (t : t) : t = { t with matched = t.matched @ [ p ] }
 let pipe_matched (paws : Pipeline.t list) (t : t) : t = List.fold_left (Fun.flip use_matched) t paws
@@ -101,13 +115,14 @@ let compile_items (items : item list) : Pipeline.t =
   flush ();
   Pipeline.seq (List.rev !paws)
 
-(* matched-phase paws run UNCONDITIONALLY (post-processing) on the already-answered conn — a plain
-   walk, NOT a short-circuiting seq (which would skip them). Top-level: no per-request closure. *)
-let rec run_all c = function [] -> c | p :: rest -> run_all (p c) rest
-
+(* the matched phase travels with the request, and whoever answers a path asks it first *)
 let handler (t : t) : Pipeline.t =
   let always = compile_items t.items in
-  match t.matched with [] -> always | matched_paws -> fun conn -> let c = always conn in if Conn.answered c then run_all c matched_paws else c
+  match t.matched with
+  | [] -> always
+  | paws ->
+    let guard = Pipeline.seq paws in
+    fun c -> Conn.check_answer (always (Conn.guard c guard))
 
 (* duplicate (method, exact path) route declarations anywhere in the endpoint — for fail-at-boot
    validation by {!Fennec.serve} / {!Paw.serve}; [] when the endpoint is clean *)
@@ -118,12 +133,11 @@ let conflicts (t : t) : string list = Route_table.conflicts (List.filter_map (fu
    endpoint on the host AFTER they all decline, to answer [405] (with [Allow]) and automatic [OPTIONS]
    instead of a blanket [404]. Middleware items contribute nothing (they carry no method). *)
 let allowed_methods (t : t) ~(path : string) : H.meth list =
-  let segs = Route_match.segments path in
+  let names = Paw_path.split path in
   List.filter_map
     (function
       | Route { route = r; _ } ->
-        let hit = if Route_match.has_params r.Route_table.path then Option.is_some (Route_match.match_segments (Route_match.segments r.Route_table.path) segs []) else r.Route_table.path = path in
-        if hit then Some r.Route_table.meth else None
+        if Option.is_some (Paw_pattern.read (Paw_pattern.of_string r.Route_table.path) names) then Some r.meth else None
       | Mw _ -> None)
     t.items
   |> List.sort_uniq compare
@@ -165,7 +179,7 @@ let%test "unmatched 404" =
    endpoint's own 404. This status channel is what lets an SSR app avoid soft-404s. *)
 let%test "app render carries a 200 status" =
   let e = make ~name:"ssr" ~hosts:[ "*" ] ()
-          |> app (fun path -> if path = "/" then Some ("<h1>home</h1>", 200) else None) in
+          |> app (fun path -> if path = "/" then Some (fun () -> `Html (200, "<h1>home</h1>")) else None) in
   let r = Pipeline.run (handler e) (req_ "/") in
   r.H.status = 200 && r.H.body = "<h1>home</h1>"
 
@@ -173,7 +187,7 @@ let%test "app render carries a 200 status" =
    without one hands over the bare path, so a path-keyed renderer is untouched *)
 let%test "app renderer gets the request target: path + ?query when present" =
   let seen = ref [] in
-  let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun t -> seen := t :: !seen; Some ("", 200)) in
+  let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun t -> Some (fun () -> seen := t :: !seen; `Html (200, ""))) in
   ignore (Pipeline.run (handler e) (H.make_request ~meth:H.GET ~path:"/den" ~query_string:"slow=1&x=a%20b" ()));
   ignore (Pipeline.run (handler e) (req_ "/den"));
   List.rev !seen = [ "/den?slow=1&x=a%20b"; "/den" ]
@@ -183,7 +197,7 @@ let%test "app renderer gets the request target: path + ?query when present" =
 let%test "app render sees its request as Conn.current (cookies readable), and only during the render" =
   let seen = ref None in
   let e = make ~name:"ssr" ~hosts:[ "*" ] ()
-          |> app (fun _ -> seen := Option.bind (Conn.current ()) (fun c -> Conn.cookie c "cart"); Some ("", 200)) in
+          |> app (fun _ -> Some (fun () -> seen := Option.bind (Conn.current ()) (fun c -> Conn.cookie c "cart"); `Html (200, ""))) in
   ignore (Pipeline.run (handler e) (H.make_request ~meth:H.GET ~path:"/" ~headers:[ ("cookie", "cart=goggles:2") ] ()));
   !seen = Some "goggles:2" && Conn.current () = None
 
@@ -195,7 +209,7 @@ let%test "a form handler runs with its conn as Conn.current" =
   !seen = Some "/checkout"
 
 let%test "app render carries a custom-body 404 (no soft-404)" =
-  let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun _ -> Some ("<h1>lost</h1>", 404)) in
+  let e = make ~name:"ssr" ~hosts:[ "*" ] () |> app (fun _ -> Some (fun () -> `Html (404, "<h1>lost</h1>"))) in
   let r = Pipeline.run (handler e) (req_ "/anything") in
   r.H.status = 404 && r.H.body = "<h1>lost</h1>"
 
@@ -282,6 +296,69 @@ let%test "flat (no pipe_matched) still works" =
 let%test "flat unmatched -> 404" =
   let e5 = make ~name:"flat" () |> get "/ok" (fun c -> Conn.text c "ok") in
   (Pipeline.run (handler e5) (req_ "/nope")).H.status = 404
+
+(* ──── the guard between a route and its handler ──── *)
+
+let guarded_by_ guard routes = handler (make ~name:"guarded" () |> routes |> use_matched guard)
+let no_ c = Conn.text ~status:401 c "no"
+
+let%test_unit "whoever is not let in has done nothing, by whatever kind of route" =
+  let done_ = ref 0 in
+  let handle c = incr done_; Conn.text c "done" in
+  let page _ = Some (fun () -> incr done_; `Html (200, "<h1>done</h1>")) in
+  let ways =
+    [ ("a route", H.DELETE, "/v1/trails", delete "/v1/trails" handle); ("one with names in it", H.POST, "/v1/trails/7", post "/v1/trails/:id" handle);
+      ("a form", H.POST, "/checkout", form "/checkout" handle); ("a page", H.GET, "/", app page); ("a page below", H.GET, "/tool/x", app ~at:"/tool" page);
+      ("a route that is a paw", H.POST, "/hook", use (Pipeline.post "/hook" handle));
+      ("a paw that says whose it is", H.POST, "/own", use (fun c -> if Conn.path c = "/own" then Conn.enter c handle else c));
+      ("several of them", H.PUT, "/a/7", use (Pipeline.seq [ Pipeline.get "/a" handle; Pipeline.put "/a/:id" handle ])) ]
+  in
+  List.iter
+    (fun (what, meth, path, routes) ->
+      let status guard = (Pipeline.run (guarded_by_ guard routes) (H.make_request ~meth ~path ())).H.status in
+      Hunt_unit.check_eq what ~show:string_of_int ~expected:401 ~got:(status no_);
+      Hunt_unit.check_eq (what ^ ": nothing was done") ~show:string_of_int ~expected:0 ~got:!done_;
+      Hunt_unit.check_eq (what ^ ", let in") ~show:string_of_int ~expected:200 ~got:(status Fun.id);
+      Hunt_unit.check_eq (what ^ ": it was done once") ~show:string_of_int ~expected:1 ~got:!done_;
+      done_ := 0)
+    ways
+
+let%test "the guard knows what the route has matched, and the handler what the guard has found out" =
+  let who = Assigns.key "who" in
+  let guard c = if Conn.path_param c "org" = Some "den" then Conn.assign c who "ada" else no_ c in
+  let e = guarded_by_ guard (get "/orgs/:org" (fun c -> Conn.text c (Conn.get_exn c who))) in
+  (Pipeline.run e (req_ "/orgs/den")).H.body = "ada" && (Pipeline.run e (req_ "/orgs/other")).H.status = 401
+
+let%test_unit "one after the other, up to the first that answers, and once for a request" =
+  let asked = ref [] in
+  let paw name answer c = asked := name :: !asked; answer c in
+  let run guards routes path =
+    asked := [];
+    let r = Pipeline.run (handler (make ~name:"g" () |> routes |> pipe_matched guards)) (req_ path) in
+    (r.H.status, List.rev !asked)
+  in
+  let twice t = t |> app (fun _ -> None) |> get "/a" (fun c -> Conn.text c "a") in
+  Hunt_unit.check "all of them, once" (run [ paw "1" Fun.id; paw "2" Fun.id ] twice "/a" = (200, [ "1"; "2" ]));
+  Hunt_unit.check "none behind the one that answers" (run [ paw "1" no_; paw "2" Fun.id ] twice "/a" = (401, [ "1" ]));
+  Hunt_unit.check "nobody asks for what there is not" (run [ paw "1" no_ ] (get "/a" (fun c -> Conn.text c "a")) "/b" = (404, []))
+
+let%test_unit "what no route has answered" =
+  let ask ?(meth = H.GET) guard first = Pipeline.run (guarded_by_ guard (use first)) (H.make_request ~meth ~path:"/" ~host:"example.com" ()) in
+  let status ?meth first = (ask ?meth no_ first).H.status in
+  let secret c = Conn.text c "secret" ~headers:[ ("set-cookie", "key=1"); ("x-of", "it") ] in
+  let kept = ask no_ secret and given = ask (fun c -> Conn.set_header c "x-guard" "1") secret in
+  Hunt_unit.check "a paw that answers by itself is checked afterwards" (kept.H.status = 401 && kept.H.body = "no");
+  Hunt_unit.check "with all that it has said" (List.for_all (fun (name, _) -> name = "content-type") kept.H.headers);
+  Hunt_unit.check "and whoever is let in gets all of it"
+    (given.H.status = 200 && given.H.body = "secret" && List.for_all (fun name -> List.mem_assoc name given.H.headers) [ "set-cookie"; "x-of"; "x-guard" ]);
+  Hunt_unit.check "a stream, too" (status (fun c -> Conn.send_chunked c (fun emit -> emit "secret")) = 401);
+  Hunt_unit.check "but nobody is asked for a password before they are sent to https" (status (Force_https.make ()) / 100 = 3);
+  Hunt_unit.check "what was refused stays refused" (status (fun c -> Conn.text ~status:413 c "too large") = 413);
+  let tries = ref 0 in
+  let guess c = incr tries; no_ c in
+  let limited = handler (make ~name:"g" () |> use (Rate_limit.make ~capacity:2 ~per_second:0.001 ()) |> get "/" (fun c -> Conn.text c "in") |> use_matched guess) in
+  Hunt_unit.check "so that a limit in front of a password counts" (List.init 5 (fun _ -> (Pipeline.run limited (req_ "/")).H.status) = [ 401; 401; 429; 429; 429 ] && !tries = 2);
+  Hunt_unit.check "and a browser that asks beforehand has no password yet" (status ~meth:H.OPTIONS (fun c -> Conn.text ~status:204 c "") = 204)
 
 (* ──── overlap: two endpoints on the SAME host, the server's dispatch (try each on a fresh conn,
    first to ANSWER wins, a decliner falls through). These prove the airtight properties the

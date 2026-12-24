@@ -191,6 +191,9 @@ type step_up_state = {
   record : Challenge.record;
 }
 
+(* Somebody may read or type a code wrong now and then. After that the first factor is asked for again. *)
+let tries_at_a_step_up = 5
+
 let issue_step_up t ?ttl ?redirect ?data ~user_id requirement =
   let user_id = String.trim user_id in
   if user_id = "" then Error (Invalid_config "user_id cannot be blank")
@@ -198,7 +201,7 @@ let issue_step_up t ?ttl ?redirect ?data ~user_id requirement =
     match
       Challenge.create t.challenge ~purpose:Challenge.Mfa_step_up
         ~metadata:(metadata ~user_id ?redirect ?data requirement)
-        ?ttl ()
+        ?ttl ~max_attempts:tries_at_a_step_up ()
     with
     | Error e -> Error (Challenge_error e)
     | Ok issued -> Ok { token = issued.token; record = issued.record; user_id; requirement }
@@ -227,32 +230,17 @@ let state_of_record ?expected_user record =
         }
     | _ -> Error Invalid_state
 
-let token_id token =
-  let raw = Challenge.token_to_string token in
-  match String.index_opt raw '.' with
-  | None -> Error Invalid_state
-  | Some 0 -> Error Invalid_state
-  | Some i -> Ok (String.sub raw 0 i)
+let step_up_state answer ?expected_user t token =
+  match answer t.challenge ~purpose:Challenge.Mfa_step_up token with
+  | Error e -> Error (Challenge_error e)
+  | Ok record -> state_of_record ?expected_user record
 
-let precheck_user t ?expected_user token =
-  match expected_user with
-  | None -> Ok ()
-  | Some _ -> (
-    match token_id token with
-    | Error _ as e -> e
-    | Ok id -> (
-      match Challenge.find t.challenge id with
-      | Error e -> Error (Challenge_error e)
-      | Ok None -> Error Invalid_state
-      | Ok (Some record) -> state_of_record ?expected_user record |> Result.map (fun _ -> ())))
+let pending_step_up t ?expected_user token = step_up_state Challenge.about ?expected_user t token
+let wrong_answer t token = Challenge.wrong_answer t.challenge ~purpose:Challenge.Mfa_step_up token
 
 let consume_step_up t ?expected_user token =
-  match precheck_user t ?expected_user token with
-  | Error _ as e -> e
-  | Ok () -> (
-    match Challenge.consume t.challenge ~purpose:Challenge.Mfa_step_up token with
-    | Error e -> Error (Challenge_error e)
-    | Ok record -> state_of_record ?expected_user record)
+  Result.bind (pending_step_up t ?expected_user token) (fun _ ->
+      step_up_state (fun challenge ~purpose token -> Challenge.consume challenge ~purpose token) ?expected_user t token)
 
 type totp = {
   secret : string;

@@ -51,7 +51,8 @@ let corp =
 
 Connection ids are lowercased and become the SAML identity namespace. Domains are admission hints,
 not identity proof. `trust_email` controls whether assertion emails become verified email evidence;
-leave it false unless the IdP connection policy is explicitly trusted.
+leave it false unless the IdP connection policy is explicitly trusted. Whoever runs an IdP can have it say
+any address, so with an `org_id` it needs the `domains` that this organization has.
 `allow_jit` is returned on the verified principal so account-linking code can enforce provisioning
 policy without threading separate connection state through the callback.
 
@@ -145,6 +146,9 @@ directories; otherwise NameID becomes the stable subject.
 
 - Wrong connection route: rejected before consuming RelayState.
 - Expired/replayed RelayState: final consume fails closed.
+- Response posted from another browser than the one that has asked: rejected by `saml_callback_paw`
+  over https. Over plain http there is no cookie that comes along with a form of another site, so a
+  sign-in over SAML belongs behind https. A sign-in that begins at the IdP is not taken at all.
 - Tampered response: digest or signature verification fails.
 - Oversized response: rejected before XML parsing.
 - Multiple signatures: rejected.

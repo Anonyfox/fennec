@@ -59,7 +59,8 @@ track the useful Meteor vocabulary (`userId`, `setUserId`, `createUser`, `login`
 - User creation receives the optional initial password hash in the same call, so Mongo persistence
   writes the user and password together.
 - Password rotation uses one store operation, `set_password_hash_and_bump`, so adapters can update
-  the password hash and revocation epoch atomically.
+  the password hash and revocation epoch atomically. Whatever was decided by the password that was
+  there says so with `~was`, and the store sets nothing if there is another one by then.
 - The framework builds ONE backend-blind store from `MONGO_URL` (minimongo / embedded Burrow / native
   mongod, the same codecs + idempotent index setup on each); there is no `Store.mongo` constructor.
   `Store.memory ()` is the fast in-process backend for tests and examples.
@@ -107,7 +108,7 @@ track the useful Meteor vocabulary (`userId`, `setUserId`, `createUser`, `login`
   - `issue_password_reset` returns `Ok None` for unknown email addresses so handlers can keep
     non-enumerating UX.
   - `reset_password` consumes the reset token, writes the new hash, bumps `auth_epoch`, and returns
-    a fresh signed session.
+    a fresh signed session. The link proves the address it was mailed to.
   - `issue_enrollment` and `enroll_account` let an admin/SSO/passwordless-created account set its
     first password without conflating enrollment with password reset.
   - `reset_password_completion`, `verify_email_completion`, and `enroll_account_completion` are the
@@ -281,10 +282,10 @@ that tradeoff explicit instead of hiding it.
 
 ### Login-token store (active sessions)
 
-Every issued session is also recorded server-side in the `accounts_tokens` collection — keyed by the
-`sid` already carried in the signed cookie, storing only the **SHA-256 of the token** (never the raw
-token) plus `userId`, `createdAt`, `expiresAt`, `lastActiveAt`, and `strategy`. It is indexed on
-`userId` and `hashedToken` and works identically on minimongo, Burrow, and mongod.
+Every issued session is also recorded server-side in the `accounts_tokens` collection — one row for
+each token, keyed by the **SHA-256 of the token** (never the raw token), with the `sid` already carried
+in the signed cookie, which stays the same when a session is renewed, plus `userId`, `createdAt`, `expiresAt`, `lastActiveAt`, and `strategy`. It is indexed on
+`userId`, `sid` and `expiresAt` and works identically on minimongo, Burrow, and mongod.
 
 The signed cookie stays the zero-read fast-path integrity proof. The token store is an *additional*
 gate, and the decision on where to consult it is deliberate:
@@ -526,7 +527,9 @@ The resolver order is deliberately small and explicit:
 
 1. `current_user_id` links the new identity to the already logged-in user.
 2. An existing `Identity.store` link logs in that user.
-3. Verified email can link only when `link_verified_email=true`.
+3. Verified email can link only when `link_verified_email=true`. An account that has the address but no
+   verified one is handed over (`hand_over`), and where the address stands beside a verified one it is
+   taken off, see "Whose Account It Is" in `fennec/accounts/docs/identity/README.md`.
 4. New user creation happens only when `allow_signup=true`.
 
 Unverified email never auto-links. Provider-subject equality is exact identity ownership, not an
@@ -649,21 +652,23 @@ only hashes; `consume_backup_code` removes the matched hash and returns user-bou
 verification.
 
 For login step-up, the completion branch or built-in route helper gives the app an `mfaToken`.
-After the second factor verifies, exchange that token and assurance for the final login session:
+Exchange that token and a code for the final login session:
 
 ```ocaml
-match Fennec.Accounts.verify_totp_factor accounts enrollment_id ~code with
+match Fennec.Accounts.complete_login_step_up_totp accounts mfa_token ~totp_id ~code with
+| Ok (_user, session) ->
+    Paw.Conn.redirect (Fennec.Accounts.set_login_cookie accounts conn session) "/"
 | Error e ->
     Paw.Conn.text ~status:403 conn (Fennec.Accounts.string_of_error e)
-| Ok verification -> (
-    match Fennec.Accounts.complete_login_step_up accounts mfa_token verification with
-    | Ok (_user, session) ->
-        conn |> Fennec.Accounts.set_login_cookie accounts session |> Paw.Conn.redirect "/"
-    | Error e ->
-        Paw.Conn.text ~status:403 conn (Fennec.Accounts.string_of_error e))
 ```
 
-`complete_login_step_up` consumes the single-use challenge, checks the supplied assurance against the
+`complete_login_step_up_backup` does the same with a backup code. Both look at the code only while the
+sign-in waits for it and only for the factors of whoever signs in. The fifth wrong code ends the
+sign-in, and it counts for the account as well: after five wrong ones in a row there is one try every
+three minutes, however often somebody signs in with the password.
+
+For any other factor, `complete_login_step_up` takes the `mfa_verification` that says it was checked. It
+consumes the single-use challenge, checks the supplied assurance against the
 signed requirement, verifies that the second factor belongs to the challenge user before consuming the
 token, preserves the original first-factor strategy, and issues a signed session whose later requests
 satisfy MFA route guards without a store read unless `validate_every_request=true`. Apps that want the
@@ -702,7 +707,8 @@ let live = Live.paw ()
 
 Inside methods, `inv.user_id` is populated before the first call. Inside publications, `pub.user_id`
 is populated from the same connection identity and `pub.params` carries subscription arguments. A
-login method can still call `set_user_id`, preserving Meteor's connection rebinding semantics.
+login method can still call `set_user_id`, preserving Meteor's connection rebinding semantics. With
+`~login_session` (the id of an Accounts session) the connection is closed when that session is over.
 
 The built-in Accounts DDP methods:
 
@@ -725,7 +731,7 @@ The built-in Accounts DDP methods:
   `{id, token}`, and rebinds connection user id
 - `completeLoginStepUp {mfaToken, totpId, code}` -> verifies TOTP, consumes the pending MFA challenge,
   returns `{id, token}`, and rebinds connection user id
-- `completeLoginStepUp {mfaToken, userId, backupCode}` -> consumes one backup code, consumes the
+- `completeLoginStepUp {mfaToken, backupCode}` -> consumes one backup code, consumes the
   pending MFA challenge, returns `{id, token}`, and rebinds connection user id
 
 When a login-like method verifies the first factor but active MFA exists, it returns
@@ -782,6 +788,11 @@ The client contract is deliberately small:
   retries cannot double-accept stale factor state.
 - Reset/verification/magic-link tokens should be random, hashed in the store, TTL-bound, and
   single-use. They are not part of the session cookie.
+- What a provider answers counts in the browser that has asked, and for the account that has asked: the
+  authorize routes keep a hash of the state in a cookie, and the callbacks look for it first. A state
+  alone says that somebody has begun a sign-in here, and not who opens its last address.
+- What adds a way to sign in (a provider, a passkey) asks the store whether the session is alive; a
+  link or a code by mail signs in and never links.
 - OAuth/OIDC adapters should use transient signed state/PKCE cookies and store provider tokens only
   in the account store. OIDC adapters should fetch/cache JWKS and pass raw ID tokens to the native
   verifier instead of hand-rolling JWT validation.
@@ -830,7 +841,7 @@ Accounts persistence is deliberately Mongo-shaped:
   `accounts_mfa_enrollments`, `accounts_scim_connections`, `accounts_scim_users`,
   `accounts_scim_groups`, and `accounts_audit`.
 - `Store.ensure_indexes store`: idempotently creates unique/sparse user indexes, login-token
-  `userId`/`hashedToken` indexes, identity lookup indexes, challenge expiry/user/email indexes,
+  `userId`/`sid`/`expiresAt` indexes, identity lookup indexes, challenge expiry/user/email indexes,
   passkey credential indexes, org/domain indexes, MFA user indexes, SCIM tenant indexes, and audit
   query indexes for Mongo. It is a no-op for Minimongo.
 - Invariants stay in store operations: create user with initial password hash, password hash plus

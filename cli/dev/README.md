@@ -81,11 +81,11 @@ neither should have to parse the other's:
 | [`stublibs.ml`](stublibs.ml) | Put the project's C-stub dirs on `CAML_LD_LIBRARY_PATH` so a bytecode child can `dlopen` them. |
 | [`dev_db.ml`](dev_db.ml) | Which database an app has while it is developed. |
 
-**Tests in the loop** (run only what an edit affects, warm)
+**Tests in the loop** (run only what an edit affects, warm, and keep nothing waiting: a newer build ends a round that goes on)
 | File | Role |
 |------|------|
-| [`dev_tests.ml`](dev_tests.ml) | Discover inline-test runners; after a green settle, re-run only the ones whose artifact changed. |
-| [`test_worker.ml`](test_worker.ml) | Supervisor-side client for the resident **warm test worker**. |
+| [`dev_tests.ml`](dev_tests.ml) | Discover inline-test runners; after a green settle, re-run only the ones whose artifact changed. A test that does not end is told after 10 s (`HUNT_LIMIT_S`), whatever hunt cannot end after 300 s. |
+| [`test_worker.ml`](test_worker.ml) | Supervisor-side client for the resident **warm test worker**: nobody waits for its start but the first run. |
 | [`test_chain.ml`](test_chain.ml) | Derive a test's app-local Dynlink chain from `dune describe`. |
 | [`worker/fennec_test_worker.ml`](worker/fennec_test_worker.ml) | The resident worker: forks + `Dynlink`s fresh objects per edit (~7 ms vs ~480 ms cold). |
 
@@ -103,6 +103,7 @@ neither should have to parse the other's:
 | [`journal.ml`](fastlane/journal.ml) | The agent journal: `events.jsonl` + `errors.jsonl`, `mark`/`wait`/`hook`/`status`/`errors`. |
 | [`attach.ml`](fastlane/attach.ml) | Install the guarded post-tool hook into a coding agent's settings. |
 | [`verdict.ml`](verdict.ml) | The `Verdict.t` sum type (one dev-loop outcome) + its agent-event encoding. |
+| [`untold.ml`](untold.ml) | Good builds that nobody has been told of yet, because their tests or their server took longer than the next build: they become one verdict with it. |
 
 **Shared**
 | File | Role |

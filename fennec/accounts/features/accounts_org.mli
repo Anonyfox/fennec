@@ -239,6 +239,10 @@ type store = {
   find_membership : org_id:string -> user_id:string -> membership option;
   list_memberships : ?org_id:string -> ?user_id:string -> unit -> membership list;
   upsert_membership : membership -> (unit, string) result;
+  update_membership : org_id:string -> user_id:string -> (membership -> membership option) -> (membership option, string) result;
+      (** Makes of a membership, as it is when it is written, what the function makes of it. [None] if there is none or the function
+          says so: nothing is written then, so one that was removed meanwhile stays away. The function may be asked more than once, if
+          somebody else changes the same membership. *)
   delete_membership : org_id:string -> user_id:string -> (bool, string) result;
   find_invite : string -> invite option;
   find_invite_by_token_hash : string -> invite option;
@@ -246,6 +250,8 @@ type store = {
           invite never scans the invites of every organization. *)
   list_invites : ?org_id:string -> ?email:string -> unit -> invite list;
   upsert_invite : invite -> (unit, string) result;
+  update_invite : string -> (invite -> invite option) -> (invite option, string) result;
+      (** Like [update_membership], for the invite with this id. *)
   delete_invite : string -> (bool, string) result;
 }
 

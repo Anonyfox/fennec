@@ -133,21 +133,43 @@ val make :
 
 (** Create a new challenge. [ttl] overrides the service default for one challenge.
     [max_attempts] limits wrong-secret attempts for low-entropy flows such as OTP. Rare random id
-    collisions are retried internally before [Duplicate_id] is returned. *)
+    collisions are retried internally before [Duplicate_id] is returned.
+
+    With [code] the token is one half: the other goes to somebody by another way, as a few digits in
+    a mail. Whoever has only the token has nothing, and each wrong code is an attempt, so
+    [max_attempts] belongs with it.
+    {[
+      let issued = create t ~purpose:Email_login ~code:"493027" ~max_attempts:5 () in
+      …
+      match consume t ~purpose:Email_login ~code:(what_was_typed ()) token with
+    ]} *)
 val create :
   t ->
   purpose:purpose ->
   ?metadata:metadata ->
   ?ttl:float ->
   ?max_attempts:int ->
+  ?code:string ->
   unit ->
   (issued, error) result
 
-(** Consume a token for [purpose]. On success the returned record has [consumed_at = Some _]. *)
-val consume : t -> purpose:purpose -> token -> (record, error) result
+(** Consume a token for [purpose], with the [code] that belongs to it if it has one. On success the
+    returned record has [consumed_at = Some _]. *)
+val consume : t -> purpose:purpose -> ?code:string -> token -> (record, error) result
 
 (** Read a record by public id. This never exposes token material. *)
 val find : t -> string -> (record option, error) result
+
+(** What a token is for, without using it up, or why it is worth nothing any more. It does not say whether the token is genuine: only
+    {!consume} does. *)
+val about : t -> purpose:purpose -> token -> (record, error) result
+
+(** Count a wrong answer to what the token asks for, when that is not its own [code]: the digits of an authenticator, say. With the last
+    of its [max_attempts] the token is worth nothing any more. *)
+val wrong_answer : t -> purpose:purpose -> token -> unit
+
+(** What a store's [consume] answers before it looks at the hash, for one that you write yourself: [None] while the record is good. *)
+val refusal : record -> purpose:purpose -> now:float -> error option
 
 (** Revoke one challenge by id. Returns [true] when an active record was changed. *)
 val revoke : t -> string -> (bool, error) result

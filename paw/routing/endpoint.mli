@@ -3,8 +3,9 @@
     ports in dev.
 
     {b Always-phase} paws ({!pipe}, {!use}, {!get}, {!post}, {!app}, …) run on every request.
-    {b Matched-phase} paws ({!pipe_matched}, {!use_matched}) run ONLY after an always-phase paw
-    answered (a route matched) — this prevents the "404 becomes 401" class of bugs.
+    {b Matched-phase} paws ({!pipe_matched}, {!use_matched}) run once a route has matched, between the route
+    and its handler: when one of them answers, the handler never runs, and what matches no route stays a 404
+    and does not become a 401.
 
     For protected pages or APIs, define routes/mounts first and put auth, rate limiting, or
     business middleware in the matched phase. Use the always phase for infrastructure that really
@@ -72,27 +73,40 @@ val describe : ?doc:string -> string -> (route_info list -> Pipeline.t) -> t -> 
     its conn as {!Conn.current}, so its [view] can read the session / user like a page does. *)
 val form : string -> Pipeline.t -> t -> t
 
+(** What a page is once it is rendered: its status and its text. [`Json] and [`Text] are one value of it that the browser asks for by
+    itself, and nobody keeps that ([Cache-Control: no-store]). *)
+type page = unit -> [ `Html of int * string | `Json of int * string | `Text of int * string ]
+
 (** Mount an SSR app: [render target] — the request path, plus [?query] (still encoded) when the request
-    has one — returns [Some (html, status)] — the page and the HTTP status it
-    carries (200 for a matched page, 404 when the app's router fell to its not_found page) — or [None] to
-    decline so the request falls through (to a deeper paw, or the endpoint's own 404). The status channel
-    is what turns an unmatched SSR route into a real 404 rather than a soft-404 (200). *)
-val app : ?at:string -> (string -> (string * int) option) -> t -> t
+    has one — is [None] if the path is none of the app's, so the request falls through (to a deeper paw, or
+    the endpoint's own 404), or [Some page]. [page ()] renders, once whoever guards the endpoint has let the
+    request in, with it as {!Conn.current}. The status is 200 for a matched page and 404 when the app's router
+    fell to its not_found page: a real 404 rather than a soft one.
+    {[
+      app (function "/" -> Some (fun () -> `Html (200, "<h1>home</h1>")) | _ -> None)
+    ]} *)
+val app : ?at:string -> (string -> page option) -> t -> t
 
-(** {1 Matched-phase — runs only after a route in the always-phase answered} *)
+(** {1 Matched-phase — runs between a route that matches and its handler} *)
 
-(** Append a paw that runs only after a route matched. Auth, rate limiting, and business
-    middleware belong here when protecting route handlers, SSR apps, or APIs — they should never
-    fire on an unmatched request. *)
+(** Append a paw that runs once a route has matched, before its handler does, and in place of it when it
+    answers. Auth, rate limiting, and business middleware belong here when protecting route handlers, SSR
+    apps, or APIs: they never fire on an unmatched request. It knows the route's {!Conn.path_params}, and
+    what it {!Conn.assign}s is there for the handler.
+
+    Everything that answers a path asks it: the verbs, {!form}, {!app}, {!Static}, {!Websocket}, and a paw
+    of your own that uses {!Conn.enter}. One that answers without {!Conn.enter} is only checked afterwards:
+    the answer is kept back, but what was done is done. *)
 val use_matched : Pipeline.t -> t -> t
 
-(** Append a pipeline that runs only after a route matched. Prefer this for a small stack such as
-    session loading, login checks, authorization, and response decoration around matched routes. *)
+(** Append a pipeline that runs once a route has matched, up to the first paw that answers. Prefer this for a
+    small stack such as session loading, login checks, authorization, and response decoration around matched
+    routes. *)
 val pipe_matched : Pipeline.t list -> t -> t
 
 (** {1 Introspection} *)
 
-(** The composed handler paw (always-phase → [if answered] matched-phase). Compile-once: contiguous
+(** The composed handler paw. Compile-once: contiguous
     runs of routes are compiled into an O(1) {!Route_table}, so call this at serve and reuse the
     result per request (never recompile per request). *)
 val handler : t -> Pipeline.t

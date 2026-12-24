@@ -27,7 +27,7 @@ let base ?endpoint () =
 
 let absolute ?endpoint path =
   let path = if path = "" || path.[0] = '/' then path else "/" ^ path in
-  base ?endpoint () ^ path
+  base ?endpoint () ^ Paw_path.address path
 
 (* ──── tests ──── *)
 
@@ -43,6 +43,7 @@ let%test "registered bases resolve per endpoint; the primary is the default" =
   with_env [ ("FENNEC_URL", ""); ("FENNEC_URL_WEB", ""); ("FENNEC_URL_ADMIN", "") ] @@ fun () ->
   register [ ("web", "http://localhost:9134"); ("admin", "http://localhost:9135/") ];
   absolute "/orders/1" = "http://localhost:9134/orders/1"
+  && absolute "/tags/gr\195\188n?q=a b" = "http://localhost:9134/tags/gr%C3%BCn?q=a%20b"
   && absolute ~endpoint:"admin" "stock" = "http://localhost:9135/stock"
   && base ~endpoint:"nope" () = "http://localhost"
 

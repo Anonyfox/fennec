@@ -88,13 +88,12 @@ let memory_user_store () =
               Option.iter (Hashtbl.replace passwords u.id) password_hash;
               Ok u))
   in
-  let update_user u =
+  let update_user id change =
     locked (fun () ->
+        Result.bind (Result.bind (Option.to_result ~none:User_not_found (Hashtbl.find_opt users id)) change) @@ fun u ->
         match validate_user_shape u with
         | Error _ as e -> e
-        | Ok () ->
-          if not (Hashtbl.mem users u.id) then Error User_not_found
-          else
+        | Ok () -> (
           match
             List.find_map
               (fun e ->
@@ -108,22 +107,24 @@ let memory_user_store () =
             | Some username when exists_other_username_unlocked u.id username ->
               Error (Duplicate_username (normalize_username username))
             | _ ->
-              let updated = { u with updated_at = now () } in
-              Hashtbl.replace users u.id updated;
-              Ok updated))
+              let updated = { u with id; updated_at = now () } in
+              Hashtbl.replace users id updated;
+              Ok updated)))
   in
   let password_hash id = locked (fun () -> Ok (Hashtbl.find_opt passwords id)) in
-  let set_password_hash id hash =
+  let renew_password_hash id ~was hash =
     locked (fun () ->
-        if Hashtbl.mem users id then (Hashtbl.replace passwords id hash; Ok ()) else Error User_not_found)
+        if Hashtbl.find_opt passwords id = Some was then Hashtbl.replace passwords id hash;
+        Ok ())
   in
-  let set_password_hash_and_bump id hash =
+  let set_password_hash_and_bump id ?was hash =
     locked (fun () ->
         match Hashtbl.find_opt users id with
         | None -> Error User_not_found
+        | Some _ when Option.fold was ~none:false ~some:(( <> ) (Hashtbl.find_opt passwords id)) -> Error Invalid_password
         | Some u ->
           let epoch = u.auth_epoch + 1 in
-          Hashtbl.replace passwords id hash;
+          (match hash with Some hash -> Hashtbl.replace passwords id hash | None -> Hashtbl.remove passwords id);
           Hashtbl.replace users id { u with auth_epoch = epoch; updated_at = now () };
           Ok epoch)
   in
@@ -136,64 +137,40 @@ let memory_user_store () =
           Hashtbl.replace users id { u with auth_epoch = epoch; updated_at = now () };
           Ok epoch)
   in
-  { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; set_password_hash; set_password_hash_and_bump; bump_auth_epoch }
+  { find_user_by_id; find_user_by_email; find_user_by_username; find_user_by_service; create_user; update_user; password_hash; renew_password_hash; set_password_hash_and_bump; bump_auth_epoch }
 
-(* In-process login-token store for the memory backend: a [sid]-keyed table of
-   ([session_info] * hashed-token). Mirrors {!memory_user_store}; cannot fail. *)
+(* In-process login-token store for the memory backend: the session of each hashed token. Mirrors {!memory_user_store}; cannot fail. *)
 let memory_token_store () : token_store =
-  let rows : (string, session_info * string) Hashtbl.t = Hashtbl.create 64 in
+  let rows : (string, session_info) Hashtbl.t = Hashtbl.create 64 in
   let m = Mutex.create () in
   let locked f = Mutex.lock m; Fun.protect ~finally:(fun () -> Mutex.unlock m) f in
-  let record (s : session_info) ~hashed = locked (fun () -> Hashtbl.replace rows s.session_id (s, hashed); Ok ()) in
-  let find_live ~sid ~hashed ~now =
+  let update hashed change =
     locked (fun () ->
-        match Hashtbl.find_opt rows sid with
-        (* constant-time hash compare (defense-in-depth: post-HMAC-verify, but free) *)
-        | Some ((info : session_info), h) when info.expires_at > now && constant_eq h hashed -> Ok (Some info)
-        | _ -> Ok None)
+        let row = Hashtbl.find_opt rows hashed in
+        Option.iter (fun info -> Hashtbl.replace rows hashed (change info)) row;
+        Ok (Option.is_some row))
+  in
+  let delete goes =
+    locked (fun () ->
+        let before = Hashtbl.length rows in
+        Hashtbl.filter_map_inplace (fun _ info -> if goes info then None else Some info) rows;
+        Ok (before - Hashtbl.length rows))
+  in
+  let record s ~hashed = locked (fun () -> Hashtbl.replace rows hashed s; Ok ()) in
+  let find_live ~sid ~hashed ~now =
+    let is_live (i : session_info) = i.session_id = sid && i.expires_at > now in
+    locked (fun () -> Ok (Option.bind (Hashtbl.find_opt rows hashed) (fun i -> if is_live i then Some i else None)))
   in
   let list_for_user user_id ~now =
-    locked (fun () ->
-        Ok
-          (Hashtbl.fold
-             (fun _ ((info : session_info), _) acc ->
-               if info.user_id = user_id && info.expires_at > now then info :: acc else acc)
-             rows []
-          |> List.sort (fun (a : session_info) (b : session_info) -> compare b.created_at a.created_at)))
+    let is_theirs (i : session_info) = i.user_id = user_id && i.expires_at > now in
+    locked (fun () -> Ok (List.filter is_theirs (List.of_seq (Hashtbl.to_seq_values rows))))
   in
-  let touch ~sid ~now =
-    locked (fun () ->
-        (match Hashtbl.find_opt rows sid with
-        | Some (info, h) -> Hashtbl.replace rows sid ({ info with last_active_at = now }, h)
-        | None -> ());
-        Ok ())
-  in
-  let revoke ~sid =
-    locked (fun () ->
-        let existed = Hashtbl.mem rows sid in
-        Hashtbl.remove rows sid;
-        Ok existed)
-  in
-  let revoke_user user_id ?keep () =
-    locked (fun () ->
-        let to_remove =
-          Hashtbl.fold
-            (fun sid ((info : session_info), _) acc ->
-              if info.user_id = user_id && Some sid <> keep then sid :: acc else acc)
-            rows []
-        in
-        List.iter (Hashtbl.remove rows) to_remove;
-        Ok (List.length to_remove))
-  in
-  let gc_expired ~now =
-    locked (fun () ->
-        let to_remove =
-          Hashtbl.fold (fun sid ((info : session_info), _) acc -> if info.expires_at <= now then sid :: acc else acc) rows []
-        in
-        List.iter (Hashtbl.remove rows) to_remove;
-        Ok (List.length to_remove))
-  in
-  { record; find_live; list_for_user; touch; revoke; revoke_user; gc_expired }
+  let touch ~hashed ~now = Result.map ignore (update hashed (fun i -> { i with last_active_at = now })) in
+  let shorten ~hashed ~until = update hashed (fun i -> { i with expires_at = Float.min until i.expires_at }) in
+  let revoke ~sid = Result.map (fun n -> n > 0) (delete (fun i -> i.session_id = sid)) in
+  let revoke_user user_id ?keep () = delete (fun i -> i.user_id = user_id && Some i.session_id <> keep) in
+  let gc_expired ~now = delete (fun i -> i.expires_at <= now) in
+  { record; find_live; list_for_user; touch; shorten; revoke; revoke_user; gc_expired }
 
 let memory_store () =
   {
@@ -218,6 +195,7 @@ module Store = struct
     let error = Error store_error in
     let string_error = Error message in
     let challenge_error = Error (Challenge.Store_error message) in
+    let scim_error = Error (Scim.Store_error message) in
     let users =
       {
         find_user_by_id = (fun _ -> error);
@@ -225,10 +203,10 @@ module Store = struct
         find_user_by_username = (fun _ -> error);
         find_user_by_service = (fun ~strategy:_ ~service_id:_ -> error);
         create_user = (fun _ ~password_hash:_ -> error);
-        update_user = (fun _ -> error);
+        update_user = (fun _ _ -> error);
         password_hash = (fun _ -> error);
-        set_password_hash = (fun _ _ -> error);
-        set_password_hash_and_bump = (fun _ _ -> error);
+        renew_password_hash = (fun _ ~was:_ _ -> error);
+        set_password_hash_and_bump = (fun _ ?was:_ _ -> error);
         bump_auth_epoch = (fun _ -> error);
       }
     in
@@ -237,7 +215,8 @@ module Store = struct
         record = (fun _ ~hashed:_ -> error);
         find_live = (fun ~sid:_ ~hashed:_ ~now:_ -> error);
         list_for_user = (fun _ ~now:_ -> error);
-        touch = (fun ~sid:_ ~now:_ -> error);
+        touch = (fun ~hashed:_ ~now:_ -> error);
+        shorten = (fun ~hashed:_ ~until:_ -> error);
         revoke = (fun ~sid:_ -> error);
         revoke_user = (fun _ ?keep:_ () -> error);
         gc_expired = (fun ~now:_ -> error);
@@ -271,7 +250,7 @@ module Store = struct
         Passkey.find = (fun _ -> None);
         list = (fun ?user_id:_ () -> []);
         insert = (fun _ -> string_error);
-        update = (fun _ -> string_error);
+        update = (fun _ _ -> string_error);
         delete = (fun _ -> string_error);
       }
     in
@@ -284,11 +263,13 @@ module Store = struct
         find_membership = (fun ~org_id:_ ~user_id:_ -> None);
         list_memberships = (fun ?org_id:_ ?user_id:_ () -> []);
         upsert_membership = (fun _ -> string_error);
+        update_membership = (fun ~org_id:_ ~user_id:_ _ -> string_error);
         delete_membership = (fun ~org_id:_ ~user_id:_ -> string_error);
         find_invite = (fun _ -> None);
         find_invite_by_token_hash = (fun _ -> None);
         list_invites = (fun ?org_id:_ ?email:_ () -> []);
         upsert_invite = (fun _ -> string_error);
+        update_invite = (fun _ _ -> string_error);
         delete_invite = (fun _ -> string_error);
       }
     in
@@ -309,11 +290,11 @@ module Store = struct
         delete_connection = (fun _ -> string_error);
         find_user = (fun ~connection_id:_ ~external_id:_ -> None);
         list_users = (fun ?connection_id:_ () -> []);
-        upsert_user = (fun ~connection_id:_ _ -> string_error);
+        change_user = (fun ~connection_id:_ ~external_id:_ _ -> scim_error);
         delete_user = (fun ~connection_id:_ ~external_id:_ -> string_error);
         find_group = (fun ~connection_id:_ ~external_id:_ -> None);
         list_groups = (fun ?connection_id:_ () -> []);
-        upsert_group = (fun ~connection_id:_ _ -> string_error);
+        change_group = (fun ~connection_id:_ ~external_id:_ _ -> scim_error);
         delete_group = (fun ~connection_id:_ ~external_id:_ -> string_error);
       }
     in
@@ -375,7 +356,8 @@ module Store = struct
       idx users_c ~iname:"uniq_username_lower" ~keys:(k1 "usernameLower") ~unique:true ~sparse:true ();
       idx users_c ~iname:"uniq_email_lower" ~keys:(k1 "emailsLower") ~unique:true ~sparse:true ();
       idx tokens_c ~iname:"by_user" ~keys:(k1 "userId") ();
-      idx tokens_c ~iname:"by_hash" ~keys:(k1 "hashedToken") ();
+      idx tokens_c ~iname:"by_session" ~keys:(k1 "sid") ();
+      idx tokens_c ~iname:"by_expiry" ~keys:(k1 "expiresAt") ();
       idx identities_c ~iname:"by_user" ~keys:(k1 "userId") ();
       idx identities_c ~iname:"by_stable_key" ~keys:(k1 "stableKey") ();
       idx challenges_c ~iname:"by_expiry" ~keys:(k1 "expiresAt") ();
@@ -548,25 +530,25 @@ module Wiring = struct
       Paw.Route.post (p "password/reset-request") (fun c ->
           match Conn.param c "email" with
           | None -> Conn.redirect c error
-          | Some email -> ignore (send_reset_password_email t ~link:reset_link email); Conn.redirect c success);
+          | Some email -> tell_unless_sent (send_reset_password_email t ~link:reset_link email); Conn.redirect c success);
       password_reset_paw t ~mfa_required ~path:(p "password/reset") ~success ~error ();
       enrollment_paw t ~mfa_required ~path:(p "password/enroll") ~success ~error ();
       (* request an email-verification email for the current user *)
       Paw.Route.post (p "email/verify-request") (fun c ->
           match user_id c with
           | None -> Conn.redirect c error
-          | Some uid -> ignore (send_verification_email t ~link:verify_link uid); Conn.redirect c success);
+          | Some uid -> tell_unless_sent (send_verification_email t ~link:verify_link uid); Conn.redirect c success);
       email_verification_paw t ~mfa_required ~path:(p "email/verify") ~success ~error ();
       (* request a magic login link / an OTP code (both naturally non-enumerating) *)
       Paw.Route.post (p "email/login-link-request") (fun c ->
           match Conn.param c "email" with
           | None -> Conn.redirect c error
-          | Some email -> ignore (send_login_token_email t email); Conn.redirect c success);
+          | Some email -> tell_unless_sent (send_login_token_email t email); Conn.redirect c success);
       email_login_link_paw t ~mfa_required ~path:(p "email/login-link") ~success ~error ();
       Paw.Route.post (p "email/otp-request") (fun c ->
           match Conn.param c "email" with
           | None -> Conn.redirect c error
-          | Some email -> ignore (send_login_token_email t email); Conn.redirect c success);
+          | Some email -> tell_unless_sent (send_login_token_email t email); Conn.redirect c success);
       email_otp_paw t ~mfa_required ~path:(p "email/otp") ~success ~error ();
     ]
 
@@ -652,7 +634,37 @@ let test_hasher =
     {
     hash = (fun ~password -> "test$" ^ password);
     verify = (fun ~password ~hash -> hash = "test$" ^ password);
+    is_current = (fun ~hash:_ -> true);
     }
+
+(* Two servers that keep their accounts in one database. What stands in the reference happens after each step that the first one takes in
+   the database. *)
+let test_two_servers () =
+  let collections = Hashtbl.create 16 and between = ref ignore in
+  let open_collection name =
+    if not (Hashtbl.mem collections name) then Hashtbl.add collections name (Backend_dyn.in_memory ());
+    Hashtbl.find collections name
+  in
+  let there = Store.backend ~open_collection () in
+  Store.ensure_indexes there;
+  let c name =
+    let step f x = let answer = f x in !between (); answer in
+    let { Collection_store.find_one; find; insert_one; update_one; delete_many } =
+      Store.backend_collection (open_collection ("accounts_" ^ name))
+    in
+    { Collection_store.find_one = step find_one;
+      find = step find;
+      insert_one = step insert_one;
+      update_one = (fun ~filter ~update -> step (fun () -> update_one ~filter ~update) ());
+      delete_many = step delete_many }
+  in
+  let here =
+    Collection_store.make ~ensure_indexes:ignore
+      { users = c "users"; tokens = c "tokens"; identities = c "identities"; challenges = c "challenges"; passkeys = c "passkeys";
+        orgs = c "orgs"; org_memberships = c "org_memberships"; org_invites = c "org_invites"; mfa_enrollments = c "mfa_enrollments";
+        scim_connections = c "scim_connections"; scim_users = c "scim_users"; scim_groups = c "scim_groups"; audit = c "audit" }
+  in
+  (here, there, between)
 
 let test_accounts () = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher ()
 
@@ -669,6 +681,28 @@ let test_active_totp user_id =
   | Ok enrollment -> enrollment
   | Error e -> failwith (Mfa.string_of_error e)
 
+(* Accounts that have an authenticator, so signing in waits for a code. [account name] gives the factor, its codes (now and some steps
+   later) and a way to sign in with the password; [later] lets time pass for those who count the wrong ones. *)
+let with_authenticators_ () =
+  let clock = ref 0. in
+  let rate_limit = Throttle.make ~now:(fun () -> !clock) ~login:(Throttle.limit ~max_attempts:1_000 ~window:1.) () in
+  let a = make ~secret:"accounts-test-secret" ~store:(Store.minimongo ()) ~password_hasher:test_hasher ~rate_limit () in
+  let account name =
+    let u = Result.get_ok (create_user a ~username:name ~password:"pw" ()) in
+    let setup = Result.get_ok (enroll_totp a u.id) in
+    let at time = Mfa.totp_code ~time setup.totp in
+    let factor = (Result.get_ok (confirm_totp_enrollment a setup.enrollment.id ~time:1_000. ~code:(at 1_000.))).id in
+    let sign_in () =
+      match login_with_password_completion a (By_username name) ~password:"pw" with
+      | Ok (Step_up_required waiting) -> waiting.step_up.token
+      | _ -> failwith "no second factor was asked for"
+    in
+    (u.id, factor, (fun ?(steps = 0) () -> at (now () +. (30. *. float_of_int steps))), sign_in)
+  in
+  (a, account, fun seconds -> clock := !clock +. seconds)
+
+let no_code_ codes = List.find (fun code -> not (List.mem code codes)) [ "000000"; "111111"; "222222"; "333333" ]
+
 let identity_ok = function Ok x -> x | Error e -> failwith (Identity.string_of_error e)
 
 
@@ -677,7 +711,7 @@ let%test "memory_store update rejects duplicate usernames" =
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   match (create_user a ~username:"ada" (), create_user a ~username:"bob" ()) with
   | Ok _, Ok bob -> (
-    match store.users.update_user { bob with username = Some "ADA" } with Error (Duplicate_username "ada") -> true | _ -> false)
+    match store.users.update_user bob.id (fun bob -> Ok { bob with username = Some "ADA" }) with Error (Duplicate_username "ada") -> true | _ -> false)
   | _ -> false
 let%test "memory_store update rejects duplicate services on the same user" =
   let store = memory_store () in
@@ -686,8 +720,8 @@ let%test "memory_store update rejects duplicate services on the same user" =
   | Error _ -> false
   | Ok u -> (
     match
-      store.users.update_user
-        { u with services = [ ("github", Bson.doc [ ("id", Bson.str "1") ]); ("github", Bson.doc [ ("id", Bson.str "2") ]) ] }
+      store.users.update_user u.id (fun u ->
+          Ok { u with services = [ ("github", Bson.doc [ ("id", Bson.str "1") ]); ("github", Bson.doc [ ("id", Bson.str "2") ]) ] })
     with
     | Error (Invalid_user "Duplicate service: github") -> true
     | _ -> false)
@@ -834,8 +868,10 @@ let%test "Store.minimongo scim facet persists connection users and groups" =
     | Error _ -> assert false
   in
   scim.upsert_connection connection = Ok ()
-  && scim.upsert_user ~connection_id:connection.id user = Ok ()
-  && scim.upsert_group ~connection_id:connection.id group = Ok ()
+  && scim.change_user ~connection_id:connection.id ~external_id:"u1" (fun was -> if was = None then Ok user else Error Unknown_resource) = Ok user
+  && scim.change_group ~connection_id:connection.id ~external_id:"g1" (fun _ -> Ok group) = Ok group
+  && scim.change_user ~connection_id:connection.id ~external_id:"u2" (fun was -> Option.to_result ~none:Scim.Unknown_resource was)
+     = Error Scim.Unknown_resource
   && scim.find_connection "corp" = Some connection
   && scim.find_user ~connection_id:"corp" ~external_id:"u1" = Some user
   && scim.find_group ~connection_id:"corp" ~external_id:"g1" = Some group
@@ -869,7 +905,7 @@ let test_email_helper () =
   let challenge =
     Challenge.make ~secret:"accounts-email-challenge-secret" ~store:(Challenge.memory_store ()) ()
   in
-  Email.make ~secret:"accounts-email-helper-secret" ~challenge
+  Email.make ~challenge
 let req_ ?(headers = []) path = H.make_request ~meth:H.GET ~path ~headers ()
 let post_form_ path body =
   H.make_request ~meth:H.POST ~path ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ()
@@ -877,6 +913,22 @@ let finalize_ c = Conn.apply_before_send c (Option.get (Conn.resp c))
 let cookie_kv_ set_cookie =
   match String.index_opt set_cookie ';' with Some i -> String.sub set_cookie 0 i | None -> set_cookie
 let location_ r = Paw.Headers.get r.H.headers "location"
+
+(* somebody's browser: it follows an address (a path and a query) with the cookies that it has been given *)
+let browser_ ?(cookies = []) () =
+  let jar = Hashtbl.of_seq (List.to_seq cookies) in
+  let keep header =
+    let value, until = match String.index_opt header ';' with Some i -> (String.sub header 0 i, header) | None -> (header, "") in
+    let i = String.index value '=' in
+    let name = String.sub value 0 i in
+    if Hunt_unit.contains until "Max-Age=0" then Hashtbl.remove jar name
+    else Hashtbl.replace jar name (String.sub value (i + 1) (String.length value - i - 1))
+  in
+  fun app path query ->
+    let cookies = String.concat "; " (Hashtbl.fold (fun name value all -> (name ^ "=" ^ value) :: all) jar []) in
+    let r = Paw.run app (H.make_request ~meth:H.GET ~path ~query_string:query ~headers:[ ("cookie", cookies) ] ()) in
+    List.iter (fun (name, value) -> if String.lowercase_ascii name = "set-cookie" then keep value) r.H.headers;
+    r
 let url_path_ url =
   match String.index_opt url '?' with
   | None -> url

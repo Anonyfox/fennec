@@ -1,0 +1,8 @@
+(include_subdirs no)
+
+; What a path says, the same for a server and for the page in a browser: no dependencies, and none of its own on the machine.
+(library
+ (name paw_path)
+ (public_name fennec-paw.path)
+ (wrapped false)
+ (modes byte native))

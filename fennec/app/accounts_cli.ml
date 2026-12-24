@@ -60,18 +60,21 @@ let user_named t username =
   | Ok None -> Error (Printf.sprintf "no user named %S" username)
   | Error e -> fail_with e
 
+(* Whoever may run this vouches for the address: it counts as verified, so nobody who can read the mails there has to prove that first and
+   gets the account without its password then. *)
+let create t ~username ~email ~roles ~password =
+  let or_why made = Result.map_error A.string_of_error made in
+  let* user = or_why (A.create_user t ~username ?email ~password ()) in
+  let* _ = match email with Some address -> or_why (A.add_email t ~verified:true user.A.id address) | None -> Ok user in
+  let* () = List.fold_left (fun acc r -> let* () = acc in or_why (Result.map ignore (A.grant_role t user.A.id r))) (Ok ()) roles in
+  Ok (Printf.sprintf "created %s (%s)%s" username user.A.id
+        (if roles = [] then "" else " with " ^ String.concat ", " (List.map A.Roles.Role.name roles)))
+
 let exec t = function
   | Create { username; email; roles } ->
     let* roles = List.fold_right (fun r acc -> let* acc = acc in let* r = role r in Ok (r :: acc)) roles (Ok []) in
     let password = try read_password () with End_of_file -> "" in
-    if password = "" then Error "no password given on stdin"
-    else
-      let* user = Result.map_error A.string_of_error (A.create_user t ~username ?email ~password ()) in
-      let* () =
-        List.fold_left (fun acc r -> let* () = acc in Result.map_error A.string_of_error (Result.map ignore (A.grant_role t user.A.id r))) (Ok ()) roles
-      in
-      Ok (Printf.sprintf "created %s (%s)%s" username user.A.id
-            (if roles = [] then "" else " with " ^ String.concat ", " (List.map A.Roles.Role.name roles)))
+    if password = "" then Error "no password given on stdin" else create t ~username ~email ~roles ~password
   | Grant (username, r) ->
     let* r = role r in
     let* u = user_named t username in
@@ -95,6 +98,15 @@ let run args =
 let%test "parse: create with email and repeated roles" =
   parse [ "create"; "alice"; "--email"; "a@x.io"; "--role"; "admin"; "--role"; "editor" ]
   = Ok (Create { username = "alice"; email = Some "a@x.io"; roles = [ "admin"; "editor" ] })
+
+let%test_unit "an account that is made here has a verified address and its roles" =
+  let hasher = A.Password.{ hash = (fun ~password -> password); verify = (fun ~password ~hash -> password = hash); is_current = (fun ~hash:_ -> true) } in
+  let t = A.make ~secret:"accounts-test-secret" ~store:(A.Store.memory ()) ~password_hasher:hasher () in
+  let admin = Result.get_ok (role "admin") in
+  let said = create t ~username:"alice" ~email:(Some "a@x.io") ~roles:[ admin ] ~password:"correct-horse" in
+  let user = Result.get_ok (user_named t "alice") in
+  Hunt_unit.check "what it says" (said = Ok ("created alice (" ^ user.A.id ^ ") with admin"));
+  Hunt_unit.check "what there is" (List.map (fun (e : A.email) -> (e.address, e.verified)) user.A.emails = [ ("a@x.io", true) ] && A.has_role t user.A.id admin = Ok true)
 
 let%test "parse: grant / revoke; a bad option or shape is an error" =
   parse [ "grant"; "bo"; "admin" ] = Ok (Grant ("bo", "admin"))

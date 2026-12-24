@@ -2,9 +2,9 @@
     credentials match. Credentials are compared in constant time.
 
     For protected routes, attach this paw with {!Endpoint.use_matched} or
-    {!Endpoint.pipe_matched} after defining the routes. That guards real matches
-    while keeping unrelated paths as 404. Attach it in the always phase only when every request
-    to the endpoint should require credentials.
+    {!Endpoint.pipe_matched}. That guards real matches, whose handlers never run without the
+    credentials, while keeping unrelated paths as 404. Attach it in the always phase, in front of
+    the routes, only when every request to the endpoint should require credentials.
 
     {[
       endpoint

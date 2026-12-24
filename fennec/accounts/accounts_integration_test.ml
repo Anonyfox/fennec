@@ -44,6 +44,16 @@ let%test "create_user stores a password user" =
   | Ok u -> u.username = Some "Ada" && List.exists (fun e -> e.address = "ada@example.com") u.emails
   | Error _ -> false
 
+let%test "create_user: what is no address makes no account, whose owner could never be reached" =
+  let a = test_accounts () in
+  let refused email =
+    match create_user a ~username:"ada" ~email ~password:"pw" () with
+    | Error (Invalid_user why) -> why = Printf.sprintf "%S is no email address" (String.lowercase_ascii email)
+    | _ -> false
+  in
+  List.for_all refused [ "ada"; "ada example.com"; "ada@example.com, bob@example.com"; "ada@example.com>\r\nRCPT TO:<bob@example.com" ]
+  && Result.is_ok (create_user a ~username:"ada" ~email:" Ada+shop@example.com " ~password:"pw" ())
+
 let%test "create_user with password fails before persistence when no hasher is configured" =
   let store = memory_store () in
   let a = make ~secret:"accounts-test-secret" ~store () in
@@ -55,7 +65,6 @@ let%test "create_user passes the initial password hash to the store atomically" 
   let backing = memory_store () in
   let backing_users = backing.users in
   let password_hash_seen = ref None in
-  let set_password_called = ref false in
   let users =
     {
       backing_users with
@@ -63,10 +72,6 @@ let%test "create_user passes the initial password hash to the store atomically" 
         (fun user ~password_hash ->
           password_hash_seen := password_hash;
           backing_users.create_user user ~password_hash);
-      set_password_hash =
-        (fun _ _ ->
-          set_password_called := true;
-          Error (Store_error "set_password_hash must not be used during create_user"));
     }
   in
   let store =
@@ -77,7 +82,7 @@ let%test "create_user passes the initial password hash to the store atomically" 
   in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
-  | Ok _ -> !password_hash_seen = Some "test$pw" && not !set_password_called
+  | Ok _ -> !password_hash_seen = Some "test$pw"
   | Error _ -> false
 
 let%test "a refused create_user never stretches the password (the idempotent re-seed costs nothing)" =
@@ -214,19 +219,14 @@ let%test "set_password changes the login secret and bumps the auth epoch" =
 let%test "set_password uses the store's atomic hash-and-bump operation" =
   let backing = memory_store () in
   let backing_users = backing.users in
-  let set_password_hash_called = ref false in
   let atomic_called = ref false in
   let users =
     {
       backing_users with
-      set_password_hash =
-        (fun _ _ ->
-          set_password_hash_called := true;
-          Error (Store_error "set_password_hash must not be used during set_password"));
       set_password_hash_and_bump =
-        (fun id hash ->
+        (fun id ?was hash ->
           atomic_called := true;
-          backing_users.set_password_hash_and_bump id hash);
+          backing_users.set_password_hash_and_bump id ?was hash);
     }
   in
   let store =
@@ -238,7 +238,7 @@ let%test "set_password uses the store's atomic hash-and-bump operation" =
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   match create_user a ~username:"ada" ~password:"old" () with
   | Error _ -> false
-  | Ok u -> set_password a u.id ~password:"new" = Ok () && !atomic_called && not !set_password_hash_called
+  | Ok u -> set_password a u.id ~password:"new" = Ok () && !atomic_called
 
 let%test "change_password requires the old password and bumps the auth epoch" =
   let store = memory_store () in
@@ -277,6 +277,22 @@ let%test "password policy applies to create change set and reset flows" =
     match issue_password_reset a "ada@example.com" with
     | Error _ | Ok None -> false
     | Ok (Some reset) -> Result.is_error (reset_password a reset.token ~password:"weak")
+
+let%test_unit "a password that the rules refuse does not use up the link" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let policy = Password.policy ~min_length:8 () in
+  let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher ~password_policy:policy () in
+  let try_twice what set token =
+    let refused = function Error (Login_rejected why) -> Hunt_unit.contains why "8" | _ -> false in
+    Hunt_unit.check (what ^ ": a short one is refused, and why") (refused (set a token ~password:"short"));
+    Hunt_unit.check (what ^ ": and the next one is taken") (Result.is_ok (set a token ~password:"a longer one"));
+    Hunt_unit.check (what ^ ": once") (Result.is_error (set a token ~password:"another long one"))
+  in
+  let ada = ok "create" (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"at the start" ()) in
+  try_twice "a new password" reset_password (Option.get (ok "issue" (issue_password_reset a "ada@example.com"))).token;
+  ignore ada;
+  let bob = ok "create" (create_user a ~username:"bob" ~email:"bob@example.com" ()) in
+  try_twice "the first password" enroll_account (ok "issue" (issue_enrollment a bob.id)).token
 
 let%test "reset_password consumes a single-use token and returns a fresh session" =
   let store = memory_store () in
@@ -450,9 +466,9 @@ let%test "verified email attach rolls back when the user update fails" =
     {
       backing.users with
       update_user =
-        (fun user ->
+        (fun uid change ->
           if !fail_update then Error (Store_error "forced update failure")
-          else backing.users.update_user user);
+          else backing.users.update_user uid change);
     }
   in
   let store = { backing with users } in
@@ -476,9 +492,9 @@ let%test "verified email detach rolls back when the user update fails" =
     {
       backing.users with
       update_user =
-        (fun user ->
+        (fun uid change ->
           if !fail_update then Error (Store_error "forced update failure")
-          else backing.users.update_user user);
+          else backing.users.update_user uid change);
     }
   in
   let store = { backing with users } in
@@ -548,6 +564,50 @@ let%test "unlink_identity allows removing one of several usable credentials and 
           in
           removed && verify_token a old_token = Error Invalid_token && unlinked)))
 
+(* a passkey of somebody, and what the device answers that has it when it is asked *)
+let device_ ?id user_id =
+  let credential = test_passkey_credential ?id user_id in
+  let key = X509.Private_key.generate `P256 and uses = ref 1 in
+  let credential = { credential with public_key = X509.Private_key.public key } in
+  let sha256 text = Digestif.SHA256.(to_raw_string (digest_string text)) and text s = Json.String s in
+  let answer (asked : passkey_assertion_options) =
+    incr uses;
+    let client = Json.Obj [ ("type", text "webauthn.get"); ("challenge", text asked.assertion.challenge); ("origin", text "https://app.test") ] in
+    let client = Json.to_string client and authenticator = Printf.sprintf "%s\001\000\000\000%c" (sha256 "app.test") (Char.chr !uses) in
+    let signature = Result.get_ok (X509.Private_key.sign `SHA256 ~scheme:`ECDSA key (`Message (authenticator ^ sha256 client))) in
+    Json.Obj
+      [ ("id", text (Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false credential.id)); ("rawId", text credential.id);
+        ("response", Json.Obj [ ("clientDataJSON", text client); ("authenticatorData", text authenticator); ("signature", text signature) ]) ]
+  in
+  (credential, answer)
+
+let%test_unit "a passkey that was taken out of an account neither signs in nor counts as the second factor [budget 250ms: real signatures]" =
+  let rp = passkey_rp_ () and ok = Result.get_ok in
+  let account kind store =
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let check what = Hunt_unit.check (kind ^ ": " ^ what) in
+    let user name = ok (create_user a ~username:name ~password:"pw" ()) in
+    let ada = user "ada" and eve = user "eve" in
+    let whose finish answer = let asked = ok (begin_passkey_assertion a rp) in finish ~token:asked.assertion.token (answer asked) in
+    let factor_of answer = Result.map (fun (v : mfa_verification) -> v.user_id) (whose (verify_passkey_factor a rp) answer) in
+    let signs_in answer = Result.map (fun (l : identity_login) -> l.user.id) (whose (finish_passkey_assertion a rp) answer) in
+    let is_of (u : user) answer = factor_of answer = Ok u.id && signs_in answer = Ok u.id in
+    let is_nobodys answer = Result.is_error (factor_of answer) && Result.is_error (signs_in answer) in
+    let phone, answer = device_ ~id:"phone" ada.id and laptop, still_there = device_ ~id:"laptop" ada.id in
+    List.iter (fun c -> ignore (ok (register_passkey_credential a c))) [ phone; laptop ];
+    check "it is hers" (is_of ada answer);
+    ignore (ok (unlink_identity a ada.id (ok (Passkey.identity phone))));
+    check "it is nobody's any more" (is_nobodys answer);
+    check "nothing of it is left" (List.map (fun (c : Passkey.credential) -> c.id) (store.passkeys.Passkey.list ~user_id:ada.id ()) = [ "laptop" ]);
+    ignore (ok (store.passkeys.insert phone));
+    check "nor is one that was taken out when something was left" (is_nobodys answer);
+    check "the other one is still hers" (is_of ada still_there);
+    ignore (ok (merge_identities a ~from_user_id:ada.id ~into_user_id:eve.id));
+    check "it goes along when two accounts become one" (is_of eve still_there)
+  in
+  account "in memory" (memory_store ());
+  account "in a database" (Store.minimongo ())
+
 let%test "merge_identities moves source links and revokes both users" =
   let store = memory_store () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request:true () in
@@ -604,7 +664,7 @@ let%test "resume rotation keeps the presented token alive for the grace window (
     | Error _ -> false
     | Ok (_, shared) -> (
       let old_deadline () =
-        match list_sessions a u.id with
+        match a.store.tokens.list_for_user u.id ~now:0. with
         | Ok rows -> List.fold_left (fun m (r : session_info) -> Float.min m r.expires_at) infinity rows
         | Error _ -> nan
       in
@@ -797,6 +857,37 @@ let%test "revoke_session removes one session, leaves the others, and bumps no ep
         | _ -> false)
       | _ -> false)
     | _ -> false)
+
+let%test_unit "a session stays the same one when it is renewed" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let on (store_name, (store : store)) =
+    let check what holds = Hunt_unit.check (store_name ^ ": " ^ what) holds in
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let u = ok "create" (create_user a ~username:"ada" ~password:"pw" ()) in
+    let sign_in () = snd (ok "sign in" (login_with_password a (By_username "ada") ~password:"pw")) in
+    let renew token = snd (ok "renew" (login_with_token a token)) in
+    let sessions () = ok "sessions" (list_sessions a u.id) in
+    let lives token = Result.is_ok (verify_token a token) in
+    let long_ago : session_info =
+      { session_id = "old"; user_id = "somebody"; created_at = 1.; expires_at = 2.; last_active_at = 1.; strategy = "password" }
+    in
+    ignore (ok "an old row" (store.tokens.record long_ago ~hashed:"old"));
+    let phone = sign_in () in
+    check "a sign-in clears away what has expired, of everybody" (store.tokens.shorten ~hashed:"old" ~until:1. = Ok false);
+    let listed = List.hd (sessions ()) in
+    let laptop = sign_in () in
+    let second = renew phone in
+    let third = renew second and other_tab = renew phone in
+    check "each device is in the list once" (List.length (sessions ()) = 2);
+    let same (s : session_info) = s.session_id = listed.session_id in
+    let now = List.find same (sessions ()) in
+    check "with the time and the way of the sign-in" (now.created_at = listed.created_at && now.strategy = "password");
+    check "all of its tokens are good for a while" (List.for_all lives [ phone; second; third; other_tab ]);
+    check "it is signed out by the name that it had at first" (revoke_session a ~user_id:u.id ~session_id:listed.session_id = Ok true);
+    check "with all of its tokens" (not (List.exists lives [ phone; second; third; other_tab ]));
+    check "the other device stays" (lives laptop && List.length (sessions ()) = 1)
+  in
+  List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
 
 let%test "revoke_session is scoped to the owner and refuses unknown ids" =
   let store = memory_store () in
@@ -1015,6 +1106,113 @@ let%test "login_with_identity does not auto-link unverified email" =
     let facts = external_identity key ~email:"ada@example.com" in
     login_with_identity a ~identity_store ~link_verified_email:true ~strategy:"oidc" facts = Error User_not_found
 
+let from_ provider ?email subject =
+  let key = identity_ok (Identity.oauth ~provider ~subject) in
+  external_identity key ?email ~email_verified:(email <> None) ~service:(provider, Bson.doc [ ("id", Bson.str subject) ])
+
+let comes_by_ provider a address = login_with_identity a ~allow_signup:true ~link_verified_email:true ~strategy:provider (from_ provider ~email:address address)
+let addresses_ (u : user) = List.map (fun e -> (e.address, e.verified)) u.emails
+
+let%test_unit "whoever waits in an account that has the address of somebody else has nothing of it when they come [budget 250ms: eight accounts, each with a passkey]" =
+  let ok = function Ok x -> x | Error e -> failwith (string_of_error e) in
+  let ada = "ada@example.com" in
+  let by_a_provider a = (ok (comes_by_ "google" a ada)).user in
+  let by_a_mailed_code a =
+    let email = email_service a () in
+    let sent = Result.get_ok (Email.issue_otp email (Email.binding (Result.get_ok (Email.normalize ada)))) in
+    (ok (login_with_email_otp a email ~token:sent.token ~code:sent.code ())).user
+  in
+  let by_a_link_for_the_password a = fst (ok (reset_password a (Option.get (ok (issue_password_reset a ada))).token ~password:"adas")) in
+  let by_a_link_for_the_first_password a =
+    (* the account has none, for its owner was never there; somebody else was *)
+    let eve = Option.get (ok (a.store.users.find_user_by_email ada)) in
+    ignore (ok (a.store.users.set_password_hash_and_bump eve.id None));
+    fst (ok (enroll_account a (ok (issue_enrollment a eve.id)).token ~password:"adas"))
+  in
+  let waits_until (way, comes) (store_name, (store : store)) =
+    let check what so = Hunt_unit.check (String.concat ", " [ store_name; way; what ]) so in
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let eve = ok (create_user a ~username:"eve" ~email:ada ~password:"eves" ()) in
+    let github = from_ "github" "eve" and directory = identity_ok (Identity.scim ~org_id:"corp" ~external_id:"ada") in
+    ignore (ok (link_identity a eve.id github));
+    ignore (store.identities.Identity.attach ~created_at:1. ~user_id:eve.id directory);
+    ignore (ok (register_passkey_credential a (test_passkey_credential eve.id)));
+    ignore (ok (add_email a eve.id "eve@example.com"));
+    ignore (ok (enroll_totp a eve.id));
+    let for_the_password = (Option.get (ok (issue_password_reset a "eve@example.com"))).token in
+    let for_the_address = (ok (issue_email_verification a eve.id "eve@example.com")).token in
+    let _, session = ok (login_with_password a (By_username "eve") ~password:"eves") in
+    let u = comes a in
+    check "it is theirs" (u.id = eve.id && addresses_ u = [ (ada, true) ] && not (List.mem_assoc "github" u.services));
+    let opens_nothing what attempt = check (what ^ " opens nothing") (Result.is_error attempt) in
+    opens_nothing "the session" (verify_token a session);
+    opens_nothing "the password" (login_with_password a (By_username "eve") ~password:"eves");
+    opens_nothing "the provider" (login_with_identity a ~strategy:"github" github);
+    opens_nothing "a link for the password" (reset_password a for_the_password ~password:"eves");
+    opens_nothing "a link for the address" (verify_email a for_the_address);
+    check "no passkey is left, nor a second factor that waits" (store.passkeys.Passkey.list ~user_id:u.id () = [] && store.mfa.Mfa.list ~user_id:u.id () = []);
+    check "what the directory has linked stays" (store.identities.Identity.find directory <> None);
+    ignore (ok (set_password a u.id ~password:"hers"));
+    ignore (ok (comes_by_ "google" a ada));
+    check "and what the owner sets up stays, too" (Result.is_ok (login_with_password a (By_email ada) ~password:"hers"))
+  in
+  List.iter
+    (fun way -> List.iter (waits_until way) [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ])
+    [ ("by a provider", by_a_provider); ("by a mailed code", by_a_mailed_code); ("by a link for the password", by_a_link_for_the_password);
+      ("by a link for the first password", by_a_link_for_the_first_password) ]
+
+let%test_unit "an account with a second factor is not given away, whoever proves its address" =
+  let a, account, _ = with_authenticators_ () in
+  let uid, factor, code, _ = account "ada" in
+  ignore (add_email a uid "ada@example.com");
+  let asked = login_with_identity_completion a ~allow_signup:true ~link_verified_email:true ~strategy:"google" (from_ "google" ~email:"ada@example.com" "ada") in
+  let link = Option.get (Result.get_ok (issue_password_reset a "ada@example.com")) in
+  Hunt_unit.check "a link for the password leads to the second factor"
+    (match reset_password_completion a link.token ~password:"new" with Ok (Step_up_required _) -> true | _ -> false);
+  let kinds = List.map (fun (l : Identity.link) -> Identity.kind l.key) (Result.get_ok (linked_identities a uid)) in
+  Hunt_unit.check "nothing is linked before that" (kinds = [ Identity.Password ] && has_active_mfa a (Result.get_ok (find_required_user a uid)));
+  let asked = match asked with Ok (Identity_step_up_required waiting) -> waiting.step_up.token | _ -> failwith "a provider leads to the second factor" in
+  let again = match login_with_password_completion a (By_username "ada") ~password:"new" with Ok (Step_up_required waiting) -> waiting.step_up.token | _ -> failwith "so does the new password" in
+  Hunt_unit.check "what the first factor has opened is over with the old password" (Result.is_error (complete_login_step_up_totp a asked ~totp_id:factor ~code:(code ())));
+  Hunt_unit.check "whoever has it is in" (Result.is_ok (complete_login_step_up_totp a again ~totp_id:factor ~code:(code ~steps:1 ())))
+
+let%test_unit "an address that was only typed in opens nothing, and goes to whoever has it" =
+  let a = test_accounts () in
+  let ada = Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()) in
+  ignore (add_email a ~verified:true ada.id "ada@example.com");
+  let slip = "ad@example.com" in
+  ignore (add_email a ada.id slip);
+  let adas () = addresses_ (fst (Result.get_ok (login_with_password a (By_username "ada") ~password:"pw"))) in
+  Hunt_unit.check "no link for the password goes there" (issue_password_reset a slip = Ok None);
+  let comes ?username ~allow_signup () =
+    login_with_identity a ~allow_signup ~link_verified_email:true ~strategy:"google" { (from_ "google" ~email:slip "ad") with username }
+  in
+  Hunt_unit.check "where nobody signs up like this, nobody gets in" (comes ~allow_signup:false () = Error User_not_found);
+  Hunt_unit.check "nor with a name that is taken" (Result.is_error (comes ~username:"ada" ~allow_signup:true ()));
+  Hunt_unit.check "and Ada still has it" (adas () = [ ("ada@example.com", true); (slip, false) ]);
+  let other = Result.get_ok (comes ~allow_signup:true ()) in
+  Hunt_unit.check "its owner has an account of their own" (other.created && other.user.id <> ada.id && addresses_ other.user = [ (slip, true) ]);
+  Hunt_unit.check "and Ada has hers" (adas () = [ ("ada@example.com", true) ])
+
+let%test_unit "a provider that has checked an address proves it, so the next one takes nothing away" =
+  let a = test_accounts () in
+  let first = Result.get_ok (comes_by_ "google" a "ada@example.com") in
+  Hunt_unit.check "when somebody signs up" (addresses_ first.user = [ ("ada@example.com", true) ]);
+  let before_this_was_so (u : user) = Ok { u with emails = List.map (fun e -> { e with verified = false }) u.emails } in
+  ignore (a.store.users.update_user first.user.id before_this_was_so);
+  Hunt_unit.check "when they come back" (addresses_ (Result.get_ok (comes_by_ "google" a "ada@example.com")).user = [ ("ada@example.com", true) ]);
+  let second = Result.get_ok (comes_by_ "github" a "ada@example.com") in
+  Hunt_unit.check "it is the same account" (second.user.id = first.user.id && not second.created);
+  Hunt_unit.check "and both open it" (List.for_all (fun by -> Result.is_ok (login_with_identity a ~strategy:by (from_ by "ada@example.com"))) [ "google"; "github" ])
+
+let%test_unit "whoever the app does not let in changes nothing" =
+  let a = test_accounts () in
+  ignore (Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()));
+  let asked = ref 0 in
+  before_external_login a (fun ~strategy:_ ~identity:_ ~user:_ -> incr asked; false);
+  Hunt_unit.check "not let in" (Result.is_error (comes_by_ "google" a "ada@example.com") && !asked = 1);
+  Hunt_unit.check "the password is still good" (Result.is_ok (login_with_password a (By_username "ada") ~password:"pw"))
+
 let%test "link_identity attaches a provider to an existing user without issuing a session" =
   let store = Store.minimongo () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
@@ -1034,7 +1232,7 @@ let%test "link_identity attaches a provider to an existing user without issuing 
         && (Store.identities store).find key = Some link
         && List.assoc_opt "github" stored.services = Some (Bson.doc [ ("id", Bson.str "ada") ])))
 
-let%test "link_current_identity uses the authenticated request user" =
+let%test "link_current_identity uses the authenticated request user, as long as the session lives" =
   let store = Store.minimongo () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   let key = identity_ok (Identity.oauth ~provider:"github" ~subject:"ada") in
@@ -1055,7 +1253,11 @@ let%test "link_current_identity uses the authenticated request user" =
       && link_current_identity a
            (Conn.make (H.make_request ~meth:H.GET ~path:"/settings" ()))
            (external_identity key)
-         = Error User_not_found)
+         = Error User_not_found
+      &&
+      let another = identity_ok (Identity.oauth ~provider:"github" ~subject:"eve") in
+      Result.is_ok (logout_other_clients a user.id)
+      && link_current_identity a c (external_identity another) = Error User_not_found)
 
 let%test "totp helper lifecycle confirms verifies and rejects replay deterministically" =
   let store = Store.minimongo () in
@@ -1294,7 +1496,7 @@ let%test "helper audit events never include raw invite tokens or MFA backup code
 
 let%test "signing up then in hashes the password once, and the session is the new user's" =
   let hashes = ref 0 in
-  let hasher = Password.{ hash = (fun ~password -> incr hashes; "h$" ^ password); verify = (fun ~password:_ ~hash:_ -> true) } in
+  let hasher = { test_hasher with hash = (fun ~password -> incr hashes; test_hasher.hash ~password) } in
   let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:hasher () in
   match create_user a ~email:"new@example.com" ~password:"correct horse battery" () with
   | Error _ -> false
@@ -1303,17 +1505,375 @@ let%test "signing up then in hashes the password once, and the session is the ne
     | Ok (_, token) -> !hashes = 1 && verify_token a token = Ok u.id
     | Error _ -> false)
 
-let%test "login on an unknown account is indistinguishable from a wrong password (enumeration defense)" =
-  let verifies = ref 0 in
+let%test "a login that fails says and costs the same, whether there is such an account, or one without a password, or none" =
+  let work = ref 0 in
   let hasher =
-    Password.{ hash = (fun ~password -> "h$" ^ password); verify = (fun ~password:_ ~hash:_ -> incr verifies; false) }
+    let hash ~password = incr work; test_hasher.hash ~password and verify ~password ~hash = incr work; test_hasher.verify ~password ~hash in
+    { test_hasher with hash; verify }
   in
   let a = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:hasher () in
-  (* a login for a user that does NOT exist must (a) still invoke [verify] (the constant-work dummy) so the
-     not-found path costs the same as a wrong password (no timing oracle), AND (b) under the secure default
-     return the SAME ambiguous [Invalid_password] error as a wrong password (no message oracle) *)
-  let r = login_with_password a (By_email "ghost@example.com") ~password:"pw" in
-  r = Error Invalid_password && !verifies >= 1
+  let made = List.map Result.is_ok [ create_user a ~email:"ada@example.com" ~password:"pw" (); create_user a ~email:"grace@example.com" () ] in
+  let reasons = ref [] in
+  on_login_failure a (fun attempt -> reasons := Option.get attempt.reason :: !reasons);
+  let tried name =
+    let before = !work in
+    let answer = login_with_password a (By_email (name ^ "@example.com")) ~password:"wrong" in
+    (answer, !work - before)
+  in
+  let names = [ "nobody"; "ada"; "grace"; "nobody"; "ada"; "grace" ] in
+  made = [ true; true ]
+  && List.for_all (fun name -> tried name = (Error Invalid_password, 1)) names
+  (* who runs the server can tell them apart *)
+  && List.rev !reasons = List.map (function "nobody" -> "user_not_found" | "ada" -> "invalid_password" | _ -> "no_password") names
+
+let%test_unit "a sign-in makes an old hash anew, and leaves a password alone that was changed meanwhile" =
+  let on (store_name, store) =
+    let check what ok = Hunt_unit.check (store_name ^ ": " ^ what) ok in
+    let hasher iterations = password_hasher ~iterations () in
+    let accounts password_hasher = make ~secret:"accounts-test-secret" ~store ~password_hasher () in
+    let signs_in a password = Result.is_ok (login_with_password a (By_username "ada") ~password) in
+    let u = Result.get_ok (create_user (accounts (hasher 2)) ~username:"ada" ~password:"pw" ()) in
+    let hash () = Option.get (Result.get_ok (store.users.password_hash u.id)) in
+    let rounds () = List.nth (String.split_on_char '$' (hash ())) 1 in
+    let a = accounts (hasher 3) in
+    check "a sign-in that fails changes nothing" ((not (signs_in a "wrong")) && rounds () = "2");
+    check "one that succeeds makes the hash anew" (signs_in a "pw" && rounds () = "3");
+    let made = hash () in
+    check "the next one goes by it and leaves it" (signs_in a "pw" && hash () = made);
+    check "nobody is signed out by it" (Result.map (Option.map (fun (u : user) -> u.auth_epoch)) (store.users.find_user_by_id u.id) = Ok (Some 0));
+    let later = hasher 4 in
+    let changed_meanwhile ~password = ignore (set_password a u.id ~password:"new"); later.hash ~password in
+    check "the old password is still right when the sign-in begins" (signs_in (accounts { later with hash = changed_meanwhile }) "pw");
+    check "the new one is the only one afterwards" (signs_in a "new" && not (signs_in a "pw"))
+  in
+  List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
+
+let%test_unit "two changes of one account at the same moment: neither undoes the other" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let admin = Roles.Role.admin and editor = Roles.Role.v_exn "editor" in
+  let on (where, here, there) =
+    let accounts store = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let a = accounts there in
+    let found uid = Option.get (ok "find" (there.users.find_user_by_id uid)) in
+    (* If [change] reads the account before it writes, [other] happens in between, from its beginning to its end. *)
+    let at_once name change other =
+      let u = ok "create" (create_user a ~username:name ~email:(name ^ "@example.com") ~password:"pw" ()) in
+      ignore (ok "roles" (set_roles a u.id [ admin ]));
+      let meanwhile = ref (fun () -> other u.id) in
+      let first f x = let answer = f x and now = !meanwhile in meanwhile := ignore; now (); answer in
+      let users =
+        if here == there then { here.users with find_user_by_id = first here.users.find_user_by_id }
+        else { here.users with update_user = (fun uid change -> here.users.update_user uid (first change)) }
+      in
+      change (accounts { here with users }) u;
+      !meanwhile ();
+      found u.id
+    in
+    let check what holds = Hunt_unit.check (where ^ ": " ^ what) holds in
+    let another_address b (u : user) = ignore (ok "address" (add_email b u.id ("also-" ^ (List.hd u.emails).address))) in
+    let ada = at_once "ada" another_address (fun uid -> ignore (ok "revoke" (revoke_role a uid admin))) in
+    check "a role that was taken away stays away" (ada.roles = []);
+    check "and the address is there" (List.length ada.emails = 2);
+    let bob = at_once "bob" another_address (fun uid -> ignore (ok "disable" (disable_user a uid))) in
+    check "an account that was closed stays closed" (bob.status = Disabled);
+    let eve = at_once "eve" another_address (fun uid -> ok "password" (set_password a uid ~password:"new")) in
+    check "whoever was signed out by a new password stays so" (eve.auth_epoch = 1);
+    check "and the new password is the one" (there.users.password_hash eve.id = Ok (Some "test$new"));
+    let dan = at_once "dan" (fun b u -> ignore (ok "grant" (grant_role b u.id editor))) (fun uid -> ignore (ok "revoke" (revoke_role a uid admin))) in
+    check "of two changes of the roles both count" (dan.roles = [ editor ]);
+    ignore (ok "no name" (set_username a ada.id None));
+    check "a name that was given up is gone" ((found ada.id).username = None);
+    check "and somebody else can have it" (Result.is_ok (create_user a ~username:"ada" ~password:"pw" ()))
+  in
+  let memory = memory_store () and database = Store.minimongo () and here, there, _ = test_two_servers () in
+  List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
+
+let%test_unit "what ends the sessions of an account also ends one that is just coming to be [budget 250ms: forty accounts]" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let on (where, here, there) =
+    let accounts ?(password_hasher = test_hasher) store = make ~secret:"accounts-test-secret" ~store ~password_hasher () in
+    let a = accounts there in
+    let check what holds = Hunt_unit.check (where ^ ": " ^ what) holds in
+    let count = ref 0 in
+    let account () =
+      incr count;
+      ok "create" (create_user a ~username:(Printf.sprintf "ada%d" !count) ~password:"old" ())
+    in
+    let sign_in b (u : user) = login_with_password b (By_username (Option.get u.username)) ~password:"old" in
+    let is_dead = function Ok (_, token) -> Result.is_error (verify_token a token) | Error _ -> true in
+    let once other = let left = ref 1 in fun () -> if !left > 0 then begin decr left; other () end in
+    let ends =
+      [ ("a new password", fun (u : user) -> ok "password" (set_password a u.id ~password:"new"));
+        ("the end of all sessions", fun u -> ok "all" (logout_other_clients a u.id));
+        ("the end of the account", fun u -> ignore (ok "disable" (disable_user a u.id))) ]
+    in
+    let each (what, it) =
+      let u = account () in
+      let other = once (fun () -> it u) in
+      let verify ~password ~hash = let right = test_hasher.verify ~password ~hash in other (); right in
+      check ("a sign-in under way, and " ^ what) (is_dead (sign_in (accounts ~password_hasher:{ test_hasher with verify } here) u));
+      let u = account () in
+      let _, token = ok "sign in" (sign_in a u) in
+      let other = once (fun () -> it u) in
+      let find_user_by_id id = let found = here.users.find_user_by_id id in other (); found in
+      let resumed = login_with_token (accounts { here with users = { here.users with find_user_by_id } }) token in
+      check ("a session that is renewed, and " ^ what) (is_dead resumed && Result.is_error (verify_token a token));
+      let u = account () in
+      let signed_in = sign_in a u in
+      it u;
+      check ("a session that is there, and " ^ what) (is_dead signed_in);
+      let u = account () in
+      ok "second factor" (Result.map_error (fun e -> Store_error e) (here.mfa.Mfa.upsert (test_active_totp u.id)));
+      match login_with_password_completion (accounts here) (By_username (Option.get u.username)) ~password:"old" with
+      | Ok (Step_up_required { step_up; _ }) ->
+        it u;
+        let verified : mfa_verification = { user_id = u.id; assurance = Mfa.assurance [ Mfa.Totp ] } in
+        check ("a sign-in that waits for the second factor, and " ^ what) (is_dead (complete_login_step_up a step_up.token verified))
+      | _ -> Hunt_unit.fail "a second factor should have been asked for"
+    in
+    List.iter each ends;
+    let u = account () in
+    let _, token = ok "sign in" (sign_in a u) in
+    let sid = (List.hd (ok "sessions" (list_sessions a u.id))).session_id in
+    let other = once (fun () -> ignore (ok "revoke" (there.tokens.revoke ~sid))) in
+    let find_live ~sid ~hashed ~now = let found = here.tokens.find_live ~sid ~hashed ~now in other (); found in
+    let resumed = login_with_token (accounts { here with tokens = { here.tokens with find_live } }) token in
+    check "one session that is taken away while it is renewed" (is_dead resumed && ok "sessions" (list_sessions a u.id) = [])
+  in
+  let memory = memory_store () and database = Store.minimongo () and here, there, _ = test_two_servers () in
+  List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
+
+let%test_unit "at whatever moment another server steps in: what may happen once happens once [budget 3000ms: some hundred turns]" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let here, there, between = test_two_servers () in
+  let a = make ~secret:"accounts-test-secret" ~store:here ~password_hasher:test_hasher () in
+  let b = make ~secret:"accounts-test-secret" ~store:there ~password_hasher:test_hasher () in
+  let count = ref 0 in
+  let fresh name = incr count; name ^ string_of_int !count in
+  let account () = let name = fresh "ada" in ok "create" (create_user b ~username:name ~email:(name ^ "@example.com") ~password:"old" ()) in
+  (* [scenario ()] makes everything anew and gives what this server does, what the other one does, and what has to be true of both answers.
+     The other one steps in after the first step of this one in the database, in the next turn after the second, and so on. *)
+  let at_every_moment what scenario =
+    let rec turn step =
+      let this, other, right = scenario () in
+      let left = ref step and answer = ref None in
+      between := (fun () -> decr left; if !left = 0 then answer := Some (other ()));
+      let mine = Fun.protect ~finally:(fun () -> between := ignore) this in
+      match !answer with
+      | None -> Hunt_unit.check (what ^ ": there is a moment to step in") (step > 1)
+      | Some others ->
+        Hunt_unit.check (Printf.sprintf "%s, after step %d" what step) (right (Result.is_ok mine) (Result.is_ok others));
+        turn (step + 1)
+    in
+    turn 1
+  in
+  let one_of_them mine others = mine <> others in
+  at_every_moment "a link for a new password" (fun () ->
+      let u = account () in
+      let issued = Option.get (ok "issue" (issue_password_reset b (List.hd u.emails).address)) in
+      let reset t password () = reset_password t issued.token ~password in
+      (reset a "mine", reset b "others", one_of_them));
+  (* a password is only set in the place of the one that it was decided by: whoever comes second has to begin anew *)
+  let opens (u : user) password = Result.is_ok (login_with_password b (By_id u.id) ~password) in
+  let link_for (u : user) = (Option.get (ok "issue" (issue_password_reset b (List.hd u.emails).address))).token in
+  at_every_moment "a stranger who changes the password while its owner sets another by a link" (fun () ->
+      let u = account () in
+      let token = link_for u in
+      ( (fun () -> change_password a u.id ~old_password:"old" ~new_password:"stranger"),
+        (fun () -> reset_password b token ~password:"owner"),
+        fun changed taken_back ->
+          one_of_them changed taken_back
+          && (taken_back || Result.is_ok (reset_password b (link_for u) ~password:"owner"))
+          && opens u "owner" && not (opens u "stranger") ));
+  at_every_moment "a password that is set by a link while it is changed" (fun () ->
+      let u = account () in
+      let token = link_for u in
+      ( (fun () -> reset_password a token ~password:"mine"),
+        (fun () -> change_password b u.id ~old_password:"old" ~new_password:"others"),
+        fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others") ));
+  at_every_moment "two links for a new password" (fun () ->
+      let u = account () in
+      let first = link_for u and second = link_for u in
+      ( (fun () -> reset_password a first ~password:"mine"),
+        (fun () -> reset_password b second ~password:"others"),
+        fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others") ));
+  at_every_moment "a password that is changed twice" (fun () ->
+      let u = account () in
+      let change t new_password () = change_password t u.id ~old_password:"old" ~new_password in
+      (change a "mine", change b "others", fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others")));
+  at_every_moment "a first password that is set by two links" (fun () ->
+      let name = fresh "bob" in
+      let u = ok "create" (create_user b ~username:name ~email:(name ^ "@example.com") ()) in
+      let link () = (ok "issue" (issue_enrollment b u.id)).token in
+      let first = link () and second = link () in
+      ( (fun () -> enroll_account a first ~password:"mine"),
+        (fun () -> enroll_account b second ~password:"others"),
+        fun mine others -> one_of_them mine others && opens u (if mine then "mine" else "others") ));
+  at_every_moment "guesses at a code" (fun () ->
+      let service store = Challenge.make ~secret:"accounts-test-secret" ~store () in
+      let issued = Result.get_ok (Challenge.create (service there.challenges) ~purpose:Challenge.Email_login ~max_attempts:3 ()) in
+      let wrong = Challenge.token_of_string (issued.record.id ^ ".wrong") in
+      let guess store () = Challenge.consume (service store) ~purpose:Challenge.Email_login wrong in
+      let attempts () = match there.challenges.find issued.record.id with Ok (Some r) -> r.attempts | _ -> -1 in
+      (guess here.challenges, guess there.challenges, fun _ _ -> attempts () = 2));
+  at_every_moment "a link that is used while it is taken back" (fun () ->
+      let service store = Challenge.make ~secret:"accounts-test-secret" ~store () in
+      let issued = Result.get_ok (Challenge.create (service there.challenges) ~purpose:Challenge.Email_login ()) in
+      let revoke () = match Challenge.revoke (service there.challenges) issued.record.id with Ok true -> Ok () | _ -> Error () in
+      ((fun () -> Result.map_error ignore (Challenge.consume (service here.challenges) ~purpose:Challenge.Email_login issued.token)), revoke, one_of_them));
+  let org () = let id = fresh "org" in ignore (ok "org" (create_org b ~id ~name:id ())); id in
+  let is_member org_id (u : user) = org_membership b ~org_id u.id <> None in
+  let invited () =
+    let u = account () and org_id = org () in
+    let issued = ok "invite" (issue_org_invite b ~org_id ~email:(List.hd u.emails).address ~role:"viewer" ()) in
+    (u, org_id, issued)
+  in
+  at_every_moment "an invite that is accepted while it is taken back" (fun () ->
+      let u, org_id, issued = invited () in
+      ( (fun () -> accept_org_invite a issued.token ~user_id:u.id),
+        (fun () -> revoke_org_invite b issued.invite.id),
+        fun mine others -> one_of_them mine others && is_member org_id u = mine ));
+  at_every_moment "an invite that is taken back while it is accepted" (fun () ->
+      let u, org_id, issued = invited () in
+      ( (fun () -> revoke_org_invite a issued.invite.id),
+        (fun () -> accept_org_invite b issued.token ~user_id:u.id),
+        fun mine others -> one_of_them mine others && is_member org_id u = others ));
+  at_every_moment "a member who gets another role and is removed" (fun () ->
+      let u = account () and org_id = org () in
+      ignore (ok "member" (add_org_member b ~org_id ~user_id:u.id ()));
+      ( (fun () -> set_org_member_role a ~org_id ~user_id:u.id "owner"),
+        (fun () -> remove_org_member b ~org_id ~user_id:u.id ()),
+        fun _ removed -> removed && not (is_member org_id u) ));
+  at_every_moment "a member of an organization that is deleted" (fun () ->
+      let u = account () and org_id = org () in
+      ( (fun () -> add_org_member a ~org_id ~user_id:u.id ()),
+        (fun () -> delete_org b org_id),
+        fun _ deleted -> deleted && not (is_member org_id u) ));
+  at_every_moment "an organization that is deleted while somebody joins" (fun () ->
+      let u = account () and org_id = org () in
+      ( (fun () -> delete_org a org_id),
+        (fun () -> add_org_member b ~org_id ~user_id:u.id ()),
+        fun deleted _ -> deleted && not (is_member org_id u) ));
+  at_every_moment "a passkey and a copy of it" (fun () ->
+      let u = account () in
+      let credential = test_passkey_credential ~id:(fresh "key") u.id in
+      ignore (ok "passkey" (register_passkey_credential b credential));
+      let used : Passkey.assertion =
+        { credential = { credential with sign_count = 2l; last_used_at = Some 2_000. }; user_present = true; user_verified = false;
+          backup_eligible = false; backed_up = false }
+      in
+      ((fun () -> login_with_passkey_assertion a used), (fun () -> login_with_passkey_assertion b used), one_of_them));
+  at_every_moment "a code of an authenticator app" (fun () ->
+      let u = account () in
+      let enrolled = ok "totp" (enroll_totp b u.id) in
+      let code time = Mfa.totp_code ~time enrolled.totp in
+      ignore (ok "confirm" (confirm_totp_enrollment b ~time:1_000. enrolled.enrollment.id ~code:(code 1_000.)));
+      let verify t () = verify_totp_factor t ~time:2_000. enrolled.enrollment.id ~code:(code 2_000.) in
+      (verify a, verify b, one_of_them));
+  at_every_moment "a backup code" (fun () ->
+      let u = account () in
+      let generated = ok "codes" (regenerate_backup_codes b u.id) in
+      let use t () = consume_backup_code t u.id ~code:(List.hd generated.codes) in
+      (use a, use b, one_of_them));
+  at_every_moment "one address for two accounts" (fun () ->
+      let email = fresh "bob" ^ "@example.com" in
+      let sign_up t () = create_user t ~email () in
+      (sign_up a, sign_up b, one_of_them));
+  at_every_moment "one identity for two accounts" (fun () ->
+      let mine = account () and others = account () in
+      let key = test_verified_email_key (fresh "eve" ^ "@example.com") in
+      let attach t (u : user) () = attach_identity t.store.identities ~created_at:1_000. ~user_id:u.id key in
+      (attach a mine, attach b others, one_of_them));
+  at_every_moment "an address that two accounts add" (fun () ->
+      let mine = account () and others = account () and email = fresh "new" ^ "@example.com" in
+      let add t (u : user) () = add_email t u.id email in
+      (add a mine, add b others, one_of_them));
+  at_every_moment "an address that is confirmed while it is removed" (fun () ->
+      let u = account () in
+      let address = (List.hd u.emails).address in
+      let issued = ok "issue" (issue_email_verification b u.id address) in
+      let has_it () = match there.users.find_user_by_id u.id with Ok (Some u) -> u.emails <> [] | _ -> true in
+      let is_linked () = there.identities.Identity.find (test_verified_email_key address) <> None in
+      ( (fun () -> verify_email a issued.token),
+        (fun () -> remove_email b ~allow_last:true u.id address),
+        fun _ removed -> removed && (not (has_it ())) && not (is_linked ()) ));
+  (* what a directory says of Eve, and who joins its group *)
+  let directory ?(known = true) () =
+    let org_id = org () and name = fresh "eve" in
+    let bearer_token = "the secret of " ^ org_id in
+    ignore (there.scim.upsert_connection (Result.get_ok (Scim.connection ~id:org_id ~org_id ~bearer_token ())));
+    let says t what () =
+      let patch = Printf.sprintf {|{"Operations":[{"op":"%s","path":"%s","value":%s}]}|} in
+      let meth, path, body =
+        match what with
+        | `Eve -> (H.POST, "Users", Printf.sprintf {|{"externalId":"eve","userName":"%s","active":true}|} name)
+        | `Eve_is_gone -> (H.DELETE, "Users/eve", "")
+        | `Name -> (H.PATCH, "Users/eve", patch "replace" "displayName" {|"Eve"|})
+        | `Active now -> (H.PATCH, "Users/eve", patch "replace" "active" (string_of_bool now))
+        | `Group -> (H.POST, "Groups", {|{"externalId":"eng","displayName":"Engineering","members":["ada"]}|})
+        | `Joins who -> (H.PATCH, "Groups/eng", patch "add" "members" (Printf.sprintf {|[{"value":"%s"}]|} who))
+      in
+      let headers = [ ("authorization", "Bearer " ^ bearer_token); ("content-type", "application/json") ] in
+      let answer = Paw.run (scim_paw t ~prefix:"/scim" ()) (H.make_request ~meth ~path:("/scim/" ^ path) ~headers ~body ()) in
+      if answer.H.status < 300 then Ok () else Error answer.status
+    in
+    if known then ignore (says b `Eve ());
+    let eve () = Option.get (there.scim.find_user ~connection_id:org_id ~external_id:"eve") in
+    let is what =
+      let account = Option.get (ok "find" (there.users.find_user_by_username name)) in
+      let member = Option.map (fun (m : Org.membership) -> m.status) (there.orgs.find_membership ~org_id ~user_id:account.id) in
+      match what with
+      | `In -> account.status = Active && member = Some Org.Active_member
+      | `Out -> account.status = Disabled && member = Some Org.Disabled
+    in
+    let members () = (Option.get (there.scim.find_group ~connection_id:org_id ~external_id:"eng")).members in
+    (says, eve, is, members)
+  in
+  at_every_moment "a person who gets a name and is deactivated" (fun () ->
+      let says, eve, is, _ = directory () in
+      (says a `Name, says b (`Active false), fun mine others -> mine && others && (eve ()).display_name = Some "Eve" && is `Out));
+  at_every_moment "a person who is deactivated and gets a name" (fun () ->
+      let says, eve, is, _ = directory () in
+      (says a (`Active false), says b `Name, fun mine others -> mine && others && (eve ()).display_name = Some "Eve" && is `Out));
+  at_every_moment "a person who is activated and deactivated again" (fun () ->
+      let says, eve, is, _ = directory () in
+      ignore (says b (`Active false) ());
+      (says a (`Active true), says b (`Active false), fun mine others -> mine && others && is (if (eve ()).active then `In else `Out)));
+  at_every_moment "a person who is activated and taken out" (fun () ->
+      let says, _, is, _ = directory () in
+      ignore (says b (`Active false) ());
+      (says a (`Active true), says b `Eve_is_gone, fun _ others -> others && is `Out));
+  at_every_moment "a new person who is sent twice" (fun () ->
+      let says, _, is, _ = directory ~known:false () in
+      (says a `Eve, says b `Eve, fun mine _ -> mine && is `In));
+  at_every_moment "two who come into a group" (fun () ->
+      let says, _, _, members = directory () in
+      ignore (says b `Group ());
+      (says a (`Joins "bob"), says b (`Joins "eve"), fun mine others ->
+        mine && others && List.sort compare (members ()) = [ "ada"; "bob"; "eve" ]));
+  let sessions what this other =
+    at_every_moment what (fun () ->
+        let u = account () in
+        let old = snd (ok "sign in" (login_with_password b (By_email (List.hd u.emails).address) ~password:"old")) in
+        let made = ref [ old ] in
+        ( (fun () -> Result.map (fun (_, token) -> made := token :: !made) (this u old)),
+          (fun () -> other u old),
+          fun _ done_ -> done_ && List.for_all (fun token -> Result.is_error (verify_token b token)) !made ))
+  in
+  let sign_in (u : user) _ = login_with_password a (By_email (List.hd u.emails).address) ~password:"old" in
+  let renew _ old = login_with_token a old in
+  let new_password (u : user) _ = set_password b u.id ~password:"new" in
+  let close (u : user) _ = Result.map ignore (disable_user b u.id) in
+  sessions "a sign-in and a new password" sign_in new_password;
+  sessions "a sign-in while the account is closed" sign_in close;
+  sessions "a session that is renewed, and a new password" renew new_password;
+  sessions "a session that is renewed while the account is closed" renew close;
+  let sign_out (u : user) old =
+    let is_it (s : session_info) = Result.map (fun (now : session) -> now.sid) (verify_session b old) = Ok s.session_id in
+    let session = List.find is_it (ok "sessions" (list_sessions b u.id)) in
+    revoke_session b ~user_id:u.id ~session_id:session.session_id
+  in
+  sessions "a session that is renewed while it is signed out" renew sign_out
 
 let%test "on_login_failure fires (allowed=false, tagged reason) on unknown account + wrong password, not on success" =
   let seen = ref [] in
@@ -1599,6 +2159,8 @@ let%test "scim_paw exposes discovery metadata without provisioning auth" =
   && resource_types.H.status = 200
   && schemas.H.status = 200
   && users.H.status = 401
+  && (Paw.run app (get "//scim/%55sers/")).H.status = 401
+  && (Paw.run (scim_paw (test_accounts ()) ~prefix:"//scim/" ()) (get "/scim/Users")).H.status = 401
   &&
   match (Json.parse_opt service.H.body, Json.parse_opt resource_types.H.body, Json.parse_opt schemas.H.body) with
   | Some service, Some resource_types, Some schemas ->
@@ -1696,12 +2258,12 @@ let%test "scim_paw applies user and group PATCH operations" =
    left the Fennec user Active with a live session. *)
 let scim_headers_ = [ ("authorization", "Bearer very-secret-scim-token"); ("content-type", "application/json") ]
 
-let scim_deprovision_fixture_ () =
+let scim_deprovision_fixture_ ?allow_deprovision () =
   let store = Store.minimongo () in
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request:false () in
   let org = match create_org a ~id:"acme" ~name:"Acme" () with Ok org -> org | Error _ -> failwith "org" in
   let connection =
-    match Scim.connection ~id:"corp" ~org_id:org.id ~bearer_token:"very-secret-scim-token" () with
+    match Scim.connection ?allow_deprovision ~id:"corp" ~org_id:org.id ~bearer_token:"very-secret-scim-token" () with
     | Ok c -> c
     | Error e -> failwith (Scim.string_of_error e)
   in
@@ -1743,6 +2305,132 @@ let%test "scim PATCH active:false disables the Fennec account and kills its live
   && verify_token a token = Error Invalid_token
   && (match find_required_user a user.id with Ok u -> u.status = Disabled | Error _ -> false)
   && attempt_fresh_login_ a user.id = Error (Login_rejected "Account is not active")
+
+let%test_unit "a connection that stays open is asked of the store: whose session is over is nobody, though the cookie is still good" =
+  let a = test_accounts () in
+  let u = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+  let _, token = Result.get_ok (finish_login a ~strategy:"password" u) in
+  let by cookie_token = Conn.make (H.make_request ~meth:H.GET ~path:"/" ~headers:[ ("cookie", a.cookie ^ "=" ^ cookie_token) ] ()) in
+  let session_id =
+    match connects_as a (by token) with Some id, Some session_id when id = u.id -> session_id | _ -> Hunt_unit.fail "who opens it"
+  in
+  let lives () = session_lives a ~user_id:u.id ~session_id in
+  Hunt_unit.check "nobody where nobody is signed in" (connects_as a (anonymous (by token)) = (None, None));
+  let renewed = snd (Result.get_ok (login_with_token a token)) in
+  Hunt_unit.check "it lives on with its next token" (lives () && snd (connects_as a (by renewed)) = Some session_id);
+  ignore (revoke_session a ~user_id:u.id ~session_id);
+  Hunt_unit.check "it is over" (not (lives ()) && connects_as a (by renewed) = (None, None));
+  Hunt_unit.check "a request believes the cookie" (user_id (paw a () (by renewed)) = Some u.id);
+  let away = make ~secret:"accounts-test-secret" ~store:(Store.unavailable "away") ~password_hasher:test_hasher () in
+  Hunt_unit.check "nobody is sent away because the store cannot be asked" (session_lives away ~user_id:u.id ~session_id)
+
+let%test_unit "in every store a password is only set in the place of the one that it was decided by" =
+  let on (store_name, (store : store)) =
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+    let account ?password name = (Result.get_ok (create_user a ~username:name ?password ())).id in
+    let ada = account "ada" ~password:"pw" and bob = account "bob" in
+    let hash id = Result.get_ok (store.users.password_hash id) in
+    let adas = hash ada in
+    let sets what id was expected =
+      let before = hash id in
+      let got = store.users.set_password_hash_and_bump id ~was (Some "new") in
+      Hunt_unit.check (store_name ^ ": " ^ what) (got = expected && hash id = if Result.is_ok expected then Some "new" else before)
+    in
+    sets "another one" ada (Some "other") (Error Invalid_password);
+    sets "none, where there is one" ada None (Error Invalid_password);
+    sets "one, where there is none" bob adas (Error Invalid_password);
+    sets "that one" ada adas (Ok 1);
+    sets "none" bob None (Ok 1);
+    Hunt_unit.check (store_name ^ ": it is taken away") (store.users.set_password_hash_and_bump bob None = Ok 2 && hash bob = None);
+    Hunt_unit.check (store_name ^ ": nobody") (store.users.set_password_hash_and_bump "nobody" ~was:None (Some "new") = Error User_not_found)
+  in
+  List.iter on [ ("in memory", memory_store ()); ("in a database", Store.minimongo ()) ]
+
+let%test_unit "a link for a new password is good for the one that was there when it was sent" =
+  let a = test_accounts () in
+  let u = Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"first" ()) in
+  let link () = (Option.get (Result.get_ok (issue_password_reset a "ada@example.com"))).token in
+  let sets token password = Result.is_ok (reset_password a token ~password) in
+  let old = link () in
+  ignore (Result.get_ok (change_password a u.id ~old_password:"first" ~new_password:"second"));
+  Hunt_unit.check "not after a change" (not (sets old "stranger"));
+  let one = link () and other = link () in
+  ignore (Result.get_ok (login_with_password a (By_id u.id) ~password:"second"));
+  Hunt_unit.check "after a sign-in" (sets one "third");
+  Hunt_unit.check "not after another link" (not (sets other "stranger"));
+  Hunt_unit.check "it opens" (Result.is_ok (login_with_password a (By_id u.id) ~password:"third"));
+  let bob = Result.get_ok (create_user a ~username:"bob" ~email:"bob@example.com" ()) in
+  let first = Option.get (Result.get_ok (issue_password_reset a "bob@example.com")) in
+  Hunt_unit.check "for whoever has none yet" (sets first.token "bobs own" && Result.is_ok (login_with_password a (By_id bob.id) ~password:"bobs own"))
+
+let%test_unit "a link for a password is worth nothing in a mailbox that is not on the account any more" =
+  let a = test_accounts () in
+  let ada = Result.get_ok (create_user a ~username:"ada" ~email:"ada@old.example" ~password:"pw" ()) in
+  let bob = Result.get_ok (create_user a ~username:"bob" ~email:"bob@old.example" ()) in
+  let reset = Option.get (Result.get_ok (issue_password_reset a "ada@old.example")) in
+  let enrollment = Result.get_ok (issue_enrollment a bob.id) in
+  let moves (u : user) name = ignore (Result.get_ok (replace_email a u.id ~old_email:(name ^ "@old.example") ~new_email:(name ^ "@new.example"))) in
+  moves ada "ada";
+  moves bob "bob";
+  Hunt_unit.check "the one for a new password" (Result.is_error (reset_password a reset.token ~password:"another"));
+  Hunt_unit.check "the one for the first" (Result.is_error (enroll_account a enrollment.token ~password:"another"));
+  Hunt_unit.check "the old password is still there" (Result.is_ok (login_with_password a (By_id ada.id) ~password:"pw"))
+
+let%fixture scim_ask_ app ?body meth path =
+  (Paw.run app (H.make_request ~meth ~path:("/scim/" ^ path) ~headers:scim_headers_ ?body ())).H.status
+
+let%fixture scim_person_ ?(active = true) name =
+  Printf.sprintf {|{"externalId":"ext-1","userName":"%s","active":%b,"emails":["%s@example.com"],"groups":[]}|} name active name
+
+let%test_unit "the account follows the directory, and what has been decided here stays" =
+  let a, app, user, _ = scim_deprovision_fixture_ () in
+  let patch name value () =
+    scim_ask_ app H.PATCH "Users/ext-1" ~body:(Printf.sprintf {|{"Operations":[{"op":"replace","path":"%s","value":%s}]}|} name value)
+  in
+  let deactivate = patch "active" "false" and activate = patch "active" "true" and rename = patch "displayName" {|"Ada"|} in
+  let create () = scim_ask_ app H.POST "Users" ~body:(scim_person_ "ada") in
+  let state () =
+    match (find_required_user a user.id, a.store.orgs.find_membership ~org_id:"acme" ~user_id:user.id) with
+    | Ok u, Some m -> Printf.sprintf "%s, %s %s" (string_of_user_status u.status) (if m.status = Org.Active_member then "in as" else "out as") m.role
+    | _ -> "not found"
+  in
+  let says what asked ~answer ~expected =
+    Hunt_unit.check_eq (what ^ ": the answer") ~show:string_of_int ~expected:answer ~got:(asked ());
+    Hunt_unit.check_eq what ~show:Fun.id ~expected ~got:(state ())
+  in
+  says "deactivated" deactivate ~answer:200 ~expected:"disabled, out as member";
+  says "activated again" activate ~answer:200 ~expected:"active, in as member";
+  ignore (set_org_member_role a ~org_id:"acme" ~user_id:user.id "viewer");
+  says "another name" rename ~answer:200 ~expected:"active, in as viewer";
+  says "deleted" (fun () -> scim_ask_ app H.DELETE "Users/ext-1") ~answer:204 ~expected:"disabled, out as viewer";
+  says "and gone" rename ~answer:404 ~expected:"disabled, out as viewer";
+  says "sent anew" create ~answer:201 ~expected:"active, in as viewer";
+  ignore (disable_user a user.id);
+  says "disabled here, and sent once more" create ~answer:201 ~expected:"disabled, in as viewer";
+  ignore (suspend_user a user.id);
+  says "deactivated while it is suspended here" deactivate ~answer:200 ~expected:"suspended, out as viewer";
+  says "activated while it is suspended here" activate ~answer:200 ~expected:"suspended, in as viewer"
+
+let%test_unit "whoever cannot get an account is not known to the directory's side either, and gets one later" =
+  let a, app, ada, _ = scim_deprovision_fixture_ () in
+  ignore (scim_ask_ app H.DELETE "Users/ext-1");
+  let person = {|{"externalId":"ext-2","userName":"ada","active":true}|} in
+  let known () = scim_ask_ app H.GET "Users/ext-2" and named name = Result.get_ok (a.store.users.find_user_by_username name) in
+  Hunt_unit.check "the name is taken" (scim_ask_ app H.POST "Users" ~body:person = 400 && known () = 404);
+  ignore (set_username a ada.id (Some "ada.old"));
+  Hunt_unit.check "it is free" (scim_ask_ app H.POST "Users" ~body:person = 201 && known () = 200);
+  Hunt_unit.check "an account of its own" (match named "ada" with Some u -> u.id <> ada.id && u.status = Active | None -> false);
+  let eve active = Printf.sprintf {|{"externalId":"ext-3","userName":"eve","active":%b}|} active in
+  Hunt_unit.check "not active yet, so no account" (scim_ask_ app H.POST "Users" ~body:(eve false) = 201 && named "eve" = None);
+  Hunt_unit.check "active now" (scim_ask_ app H.PUT "Users/ext-3" ~body:(eve true) = 201 && named "eve" <> None)
+
+let%test "a directory that may not close accounts does not, whichever way it asks" =
+  let a, app, user, _ = scim_deprovision_fixture_ ~allow_deprovision:false () in
+  let is_active () = match find_required_user a user.id with Ok u -> u.status = Active | Error _ -> false in
+  scim_ask_ app H.PUT "Users/ext-1" ~body:(scim_person_ ~active:false "ada") = 201
+  && is_active ()
+  && scim_ask_ app H.DELETE "Users/ext-1" = 204
+  && is_active ()
 
 let%test "scim DELETE /Users disables the Fennec account and kills its live sessions" =
   let a, app, user, token = scim_deprovision_fixture_ () in
@@ -1819,6 +2507,18 @@ let%test "password_reset_request_paw sends only existing reset tokens and redire
   let missing = Paw.run app (post_form_ "/forgot" "email=missing%40example.com") in
   existing.H.status = 303 && location_ existing = Some "/sent" && Option.is_some !sent
   && missing.H.status = 303 && location_ missing = Some "/sent"
+
+let%test "password_reset_request_paw: that a mail could not be sent does not tell who has an account" =
+  let a = test_accounts () in
+  let _ = create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () in
+  let app = password_reset_request_paw a ~path:"/forgot" ~success:"/sent" ~error:"/error" ~send:(fun _ -> failwith "mail.example.com does not answer") () in
+  let answer email = let r = Paw.run app (post_form_ "/forgot" ("email=" ^ email)) in (r.H.status, location_ r, r.H.body) in
+  answer "ada%40example.com" = answer "missing%40example.com"
+
+let%test "email_otp_request_paw: why a mail could not be sent is for the log" =
+  let app = email_otp_request_paw (test_accounts ()) ~path:"/code" ~success:"/sent" ~error:"/error" ~send:(fun _ -> failwith "mail.example.com does not answer") () in
+  let r = Paw.run app (post_form_ "/code" "email=ada%40example.com") in
+  r.H.status = 500 && not (Hunt_unit.contains r.H.body "example.com")
 
 let%test "password_reset_paw sets a login cookie after consuming a reset token" =
   let a = test_accounts () in
@@ -2073,6 +2773,43 @@ let%test "mfa_totp_paw completes step-up and sets a login cookie" =
           | [] -> false)
         | _ -> false)))
 
+let%test_unit "whoever has the password of somebody else gets to try a few codes and no more" =
+  let a, account, later = with_authenticators_ () in
+  let uid, factor, code, sign_in = account "ada" in
+  let backup = List.nth (Result.get_ok (regenerate_backup_codes a ~count:2 uid)).codes in
+  let pages = Paw.seq [ mfa_totp_paw a ~path:"/code" ~success:"/" ~error:"/again" (); mfa_backup_code_paw a ~path:"/backup" ~success:"/" ~error:"/again" () ] in
+  let opens page token code =
+    let form = Printf.sprintf "mfaToken=%s&factor=%s&code=%s" (H.percent_encode (Challenge.token_to_string token)) factor code in
+    Paw.Headers.mem (Paw.run pages (post_form_ page form)).H.headers "set-cookie"
+  in
+  let wrong = no_code_ [ code (); code ~steps:1 (); code ~steps:2 () ] in
+  let guess page times token = Hunt_unit.check "a wrong one" (not (List.exists (fun _ -> opens page token wrong) (List.init times Fun.id))) in
+  let typo = sign_in () in
+  guess "/code" 4 typo;
+  Hunt_unit.check "after four wrong ones the right one" (opens "/code" typo (code ()));
+  let again = sign_in () in
+  guess "/backup" 4 again;
+  Hunt_unit.check "and then the count begins anew" (opens "/backup" again (backup 0));
+  let guessed = sign_in () in
+  guess "/code" 3 guessed;
+  guess "/backup" 2 guessed;
+  Hunt_unit.check "after five not even the right one, and signing in anew gives no new tries"
+    (not (opens "/code" (sign_in ()) (code ~steps:1 ()) || opens "/backup" (sign_in ()) (backup 1)));
+  later 900.;
+  Hunt_unit.check "that sign-in is over" (not (opens "/code" guessed (code ~steps:1 ())));
+  Hunt_unit.check "but some minutes later another one is good" (opens "/code" (sign_in ()) (code ~steps:1 ()))
+
+let%test_unit "whoever has not come past the password can neither try a code nor use up the tries of its owner" =
+  let a, account, _ = with_authenticators_ () in
+  let _, factor, code, ada = account "ada" and _, _, _, eve = account "eve" in
+  let right = code () in
+  let tries token code = Result.is_ok (complete_login_step_up_totp a token ~totp_id:factor ~code) in
+  let made_up = Challenge.token_of_string "made.up" in
+  List.iter (fun token -> ignore (tries token (no_code_ [ right ]))) (made_up :: List.init 9 (fun _ -> eve ()));
+  Hunt_unit.check "not by a token that is none" (not (tries made_up right));
+  Hunt_unit.check "nor by the sign-in of somebody else" (not (tries (eve ()) right));
+  Hunt_unit.check "and the code is still good for its owner" (tries (ada ()) right)
+
 let%test "mfa_backup_code_paw completes step-up and consumes one backup code" =
   let a = make ~secret:"accounts-test-secret" ~store:(Store.minimongo ()) ~password_hasher:test_hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
@@ -2085,7 +2822,7 @@ let%test "mfa_backup_code_paw completes step-up and consumes one backup code" =
       | code :: _, Ok (Step_up_required step_up) ->
         let body =
           "mfaToken=" ^ H.percent_encode (Challenge.token_to_string step_up.step_up.token)
-          ^ "&userId=" ^ H.percent_encode user.id ^ "&code=" ^ H.percent_encode code
+          ^ "&code=" ^ H.percent_encode code
         in
         let r =
           Paw.run
@@ -2135,11 +2872,24 @@ let%test "passkey registration finish paw rejects malformed JSON cleanly" =
       in
       r.H.status = 400 && Option.is_some (Json.parse_opt r.H.body))
 
+let%test "whose session is over registers no passkey, though the cookie is still good" =
+  let a = test_accounts () in
+  let u = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+  let _, token = Result.get_ok (login_with_password a (By_id u.id) ~password:"pw") in
+  let rp = passkey_rp_ () in
+  let app = Paw.seq [ passkey_registration_options_paw a rp ~path:"/options" (); passkey_registration_finish_paw a rp ~path:"/finish" () ] in
+  let status meth path = (Paw.run app (H.make_request ~meth ~path ~headers:[ ("cookie", a.cookie ^ "=" ^ token) ] ~body:{|{"token":"bad"}|} ())).H.status in
+  let both () = (status H.GET "/options", status H.POST "/finish") in
+  let before = both () in
+  ignore (logout_other_clients a u.id);
+  before = (200, 400) && both () = (401, 401)
+
 let%test "oauth route helpers redirect to provider then resolve callback" =
   let a = test_accounts () in
   let provider = oauth_provider_ () in
   let authorize = oauth_authorize_paw a provider ~path:"/oauth/start" ~error:"/oauth/error" () in
-  let start = Paw.run authorize (req_ "/oauth/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oauth/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state ->
@@ -2152,9 +2902,7 @@ let%test "oauth route helpers redirect to provider then resolve callback" =
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oauth/callback"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oauth/callback" ("code=ok&state=" ^ H.percent_encode state)
     in
     r.H.status = 302 && location_ r = Some "/" && Paw.Headers.mem r.H.headers "set-cookie"
 
@@ -2166,7 +2914,8 @@ let%test "oauth callback role_map failure is surfaced to the audit log, login st
   let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
   let provider = oauth_provider_ () in
   let authorize = oauth_authorize_paw a provider ~path:"/oauth/start" ~error:"/oauth/error" () in
-  let start = Paw.run authorize (req_ "/oauth/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oauth/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state ->
@@ -2180,9 +2929,7 @@ let%test "oauth callback role_map failure is surfaced to the audit log, login st
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oauth/callback"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oauth/callback" ("code=ok&state=" ^ H.percent_encode state)
     in
     (* login still succeeds — the role-map failure is non-fatal *)
     r.H.status = 302
@@ -2223,7 +2970,8 @@ let%test "oidc route helpers redirect to provider then resolve callback" =
   let a = test_accounts () in
   let connection = oidc_connection_ () in
   let authorize = oidc_authorize_paw a connection ~path:"/oidc/start" ~error:"/oidc/error" () in
-  let start = Paw.run authorize (req_ "/oidc/start") in
+  let browser = browser_ () in
+  let start = browser authorize "/oidc/start" "" in
   match Option.bind (location_ start) (fun url -> query_param_ url "state") with
   | None -> false
   | Some state ->
@@ -2254,11 +3002,150 @@ let%test "oidc route helpers redirect to provider then resolve callback" =
         ()
     in
     let r =
-      Paw.run callback
-        (H.make_request ~meth:H.GET ~path:"/oidc/callback"
-           ~query_string:("code=ok&state=" ^ H.percent_encode state) ())
+      browser callback "/oidc/callback" ("code=ok&state=" ^ H.percent_encode state)
     in
     r.H.status = 302 && location_ r = Some "/" && Paw.Headers.mem r.H.headers "set-cookie"
+
+(* An answer of a provider comes by an address. Eve lets the provider answer her, keeps the address for herself, and gets Ada to open it. *)
+let%fixture providers_ ?(oidc = oidc_connection_ ()) a =
+  let oauth = oauth_provider_ () in
+  let subject code = if code = "" then Error (Login_rejected "no code") else Ok code in
+  let oauth_facts _ ~code =
+    Result.map (fun subject -> external_identity (Result.get_ok (Identity.oauth ~provider:"github" ~subject))) (subject code)
+  in
+  let oidc_facts (state : Oidc.state) ~code =
+    let claims subject =
+      let email = if String.contains subject '@' then Some subject else None in
+      { Oidc.issuer = "https://idp.test"; subject; audience = [ "client" ]; authorized_party = None; expires_at = now () +. 600.; not_before = None;
+        issued_at = None; nonce = Some state.nonce; email; email_verified = Some (email <> None); hosted_domain = Some "acme.test"; tenant = None; groups = [] }
+    in
+    Result.bind (subject code) (fun subject ->
+        Result.map_error (fun e -> Login_rejected (Oidc.string_of_error e)) (Oidc.validate_claims oidc state (claims subject)))
+  in
+  let error = "/error" and success = "/home" in
+  let app =
+    Paw.seq
+      [ paw a ();
+        oauth_authorize_paw a oauth ~path:"/oauth" ~error ();
+        oauth_callback_paw a oauth ~path:"/oauth/callback" ~success ~error ~exchange:oauth_facts ();
+        oauth_callback_popup_paw a oauth ~path:"/oauth/popup" ~exchange:oauth_facts ();
+        oidc_authorize_paw a oidc ~path:"/oidc" ~error ();
+        oidc_callback_paw a oidc ~path:"/oidc/callback" ~success ~error ~exchange:oidc_facts () ]
+  in
+  let ask browser ?(query = "") from = Option.get (query_param_ (Option.get (location_ (browser app from query))) "state") in
+  let answer browser at ~state ~who = browser app at ("code=" ^ who ^ "&state=" ^ H.percent_encode state) in
+  (ask, answer)
+
+let%test_unit "the answer of a provider counts in the browser that has asked, and for whoever has asked [budget 250ms: many accounts]" =
+  List.iter
+    (fun (from, back) ->
+      let a = test_accounts () in
+      let ask, answer = providers_ a in
+      let ada = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+      let signed_in () = [ (a.cookie, snd (Result.get_ok (login_with_password a (By_id ada.id) ~password:"pw"))) ] in
+      let keys () = List.filter (fun (l : Identity.link) -> Identity.kind l.key <> Identity.Password) (a.store.identities.Identity.list ~user_id:ada.id ()) in
+      let check what holds = Hunt_unit.check (back ^ ": " ^ what) holds in
+      let refused (r : H.response) = location_ r = Some "/error" || Hunt_unit.contains r.body {|{"error":|} in
+      (* Eve asks, without an account or with one of her own, and Ada opens the address of the answer *)
+      let eve = Result.get_ok (create_user a ~username:"eve" ~password:"pw" ()) in
+      let eves = [ (a.cookie, snd (Result.get_ok (login_with_password a (By_id eve.id) ~password:"pw"))) ] in
+      List.iter
+        (fun cookies ->
+          let state = ask (browser_ ~cookies ()) from in
+          let opened = answer (browser_ ~cookies:(signed_in ()) ()) back ~state ~who:"eve" in
+          check "Eve has no key to Ada's account" (refused opened && keys () = []);
+          check "and nobody is signed in as Eve" (refused (answer (browser_ ()) back ~state ~who:"eve")))
+        [ []; eves ];
+      (* Ada asks for herself *)
+      let browser = browser_ ~cookies:(signed_in ()) () in
+      let first = ask browser from in
+      let second = ask browser from in
+      ignore (logout_other_clients a ada.id);
+      check "who is signed out meanwhile adds no key" (refused (answer browser back ~state:first ~who:"ada") && keys () = []);
+      let browser = browser_ ~cookies:(signed_in ()) () in
+      check "nor does the question of another browser" (refused (answer browser back ~state:second ~who:"ada") && keys () = []);
+      let state = ask browser from in
+      check "her own answer is taken" (not (refused (answer browser back ~state ~who:"ada")) && List.length (keys ()) = 1);
+      check "once" (refused (answer browser back ~state ~who:"ada")))
+    [ ("/oauth", "/oauth/callback"); ("/oauth", "/oauth/popup"); ("/oidc", "/oidc/callback") ]
+
+let%test_unit "the provider of a customer opens the accounts of its own people, and of nobody else" =
+  let a = test_accounts () in
+  let account email = (Result.get_ok (comes_by_ "google" a email)).user.id in
+  let ada = account "ada@example.com" and bob = account "bob@acme.test" in
+  let keys user_id = List.length (a.store.identities.Identity.list ~user_id ()) in
+  let says ?domains who =
+    let acme =
+      Result.get_ok
+        (Oidc.connection ~id:"acme" ~issuer:"https://idp.test" ~authorize_url:"https://idp.test/auth" ~client_id:"client"
+           ~redirect_uri:"https://app.test/oidc/callback" ~org_id:"acme" ?domains ())
+    in
+    let ask, answer = providers_ ~oidc:acme a in
+    let browser = browser_ () in
+    location_ (answer browser "/oidc/callback" ~state:(ask browser "/oidc") ~who)
+  in
+  let before = keys ada in
+  Hunt_unit.check "somebody else's" (says ~domains:[ "acme.test" ] "ada@example.com" = Some "/error");
+  Hunt_unit.check "nor if nobody has said for whom it speaks" (says "ada@example.com" = Some "/error" && says "bob@acme.test" = Some "/error");
+  Hunt_unit.check "nothing is added to it" (keys ada = before && keys bob = before);
+  Hunt_unit.check "one of theirs" (says ~domains:[ "acme.test" ] "bob@acme.test" = Some "/home" && keys bob = before + 1)
+
+let%test "after a sign-in with a provider one gets to an address of this site, and to no other" =
+  let a = test_accounts () in
+  let ask, answer = providers_ a in
+  let gets_to wanted =
+    let browser = browser_ () in
+    let state = ask browser "/oauth" ~query:("redirect=" ^ H.percent_encode wanted) in
+    location_ (answer browser "/oauth/callback" ~state ~who:"ada")
+  in
+  gets_to "/orders?open=1" = Some "/orders?open=1"
+  && gets_to "https://evil.example/" = Some "/home"
+  && gets_to "//evil.example/" = Some "/home"
+
+let%test_unit "a browser keeps the last few of its questions" =
+  let a = test_accounts () in
+  let ask, answer = providers_ a in
+  let browser = browser_ () in
+  let states = List.init 6 (fun _ -> ask browser "/oauth") in
+  let taken state = location_ (answer browser "/oauth/callback" ~state ~who:"ada") = Some "/home" in
+  Hunt_unit.check_eq "which are taken" ~expected:[ false; true; true; true; true; true ] ~got:(List.map taken states)
+
+let%test_unit "whoever is signed in and opens a link that was mailed to somebody else gives them no key" =
+  let a = test_accounts () in
+  let ada = Result.get_ok (create_user a ~username:"ada" ~password:"pw" ()) in
+  let _, session = Result.get_ok (login_with_password a (By_id ada.id) ~password:"pw") in
+  let mail = email_service a () in
+  let link () = (Result.get_ok (Email.issue_login_link mail (Email.binding (Result.get_ok (Email.normalize "eve@example.com"))))).token in
+  let app = Paw.seq [ paw a (); email_login_link_paw a ~allow_signup:true ~path:"/link" ~success:"/" ~error:"/error" () ] in
+  let opened = browser_ ~cookies:[ (a.cookie, session) ] () app "/link" ("token=" ^ H.percent_encode (Challenge.token_to_string (link ()))) in
+  Hunt_unit.check "it signs in whoever it was mailed to" (location_ opened = Some "/");
+  let eve = Result.get_ok (login_with_email_link a mail (link ())) in
+  Hunt_unit.check "who is somebody else" (eve.user.id <> ada.id && not eve.created)
+
+let%test_unit "an answer over SAML is only looked at from the browser that has asked, where https lets that be said" =
+  let store = memory_store () in
+  let looks = ref 0 in
+  let challenges = { store.challenges with find = (fun id -> incr looks; store.challenges.find id) } in
+  let a = make ~secret:"accounts-test-secret" ~store:{ store with challenges } ~password_hasher:test_hasher () in
+  let connection = saml_connection_ () in
+  let app =
+    Paw.seq
+      [ saml_authorize_paw a connection ~path:"/saml" ~error:"/error" ();
+        saml_callback_paw a connection ~trusted_keys:[] ~path:"/saml/acs" ~success:"/" ~error:"/error" () ]
+  in
+  let asked = Paw.run app (H.make_request ~scheme:"https" ~meth:H.GET ~path:"/saml" ()) in
+  let cookie = Option.get (Paw.Headers.get asked.H.headers "set-cookie") in
+  Hunt_unit.check "a cookie that comes along when another site posts a form" (Hunt_unit.contains cookie "SameSite=None" && Hunt_unit.contains cookie "Secure");
+  let state = Option.get (query_param_ (Option.get (location_ asked)) "RelayState") in
+  let looked_at scheme cookies =
+    let headers = ("content-type", "application/x-www-form-urlencoded") :: List.map (fun c -> ("cookie", c)) cookies in
+    looks := 0;
+    ignore (Paw.run app (H.make_request ~scheme ~meth:H.POST ~path:"/saml/acs" ~headers ~body:("RelayState=" ^ H.percent_encode state ^ "&SAMLResponse=x") ()));
+    !looks > 0
+  in
+  Hunt_unit.check "not from another one" (not (looked_at "https" []));
+  Hunt_unit.check "from that one" (looked_at "https" [ cookie_kv_ cookie ]);
+  Hunt_unit.check "there is no such cookie without https" (looked_at "http" [])
 
 let%test "saml route helper rejects malformed ACS callback by redirecting to error" =
   let a = test_accounts () in

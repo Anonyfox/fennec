@@ -11,13 +11,14 @@ type runner = {
 type t = {
   root : string;
   watch_roots : string list;
+  patience : float;  (* seconds that a suite may take *)
   mutable runners : runner list option;  (* None = not yet discovered *)
-  mtimes : (string, float) Hashtbl.t;  (* per runner TARGET: the newest mtime of what it runs from *)
-  mutable rpc_settles : int;  (* native builds requested through the watcher, whose settles aren't edits *)
+  mtimes : (string, float) Hashtbl.t;  (* per runner TARGET: the newest mtime of what it ran from, to its end *)
+  mutable running : (string * float) option;  (* the suite that runs now, and since when *)
   (* warm-path state (all optional; absence ⇒ the cold path is used, unchanged) *)
   mutable worker : Test_worker.t option;       (* set by the supervisor after it spawns the worker *)
   mutable describe : string option;            (* cached `dune describe workspace`; refreshed on a load miss *)
-  mutable replan : bool;  (* a refresh changed what the warm path loads: the watch must build the new objects *)
+  mutable stanzas : (string * float) list;     (* the app's dune files when it was read, and when each was written *)
   chains : (string, (Test_chain.t, string) Stdlib.result) Hashtbl.t;  (* per-target derived chain (or why not) *)
 }
 
@@ -86,7 +87,8 @@ let rec source_dirs acc dir depth =
     Array.fold_left
       (fun acc entry ->
         let path = Filename.concat dir entry in
-        if entry <> "_build" && entry <> ".git" && Sys.file_exists path && Sys.is_directory path then
+        (* dune looks into none of the first two either, and into the third only for nothing *)
+        if entry.[0] <> '_' && entry.[0] <> '.' && entry <> "node_modules" && (try Sys.is_directory path with Sys_error _ -> false) then
           source_dirs acc path (depth + 1)
         else acc)
       acc entries
@@ -188,15 +190,24 @@ let discover ?inline root watch_roots =
   in
   inline @ conventional |> List.sort_uniq (fun a b -> compare a.target b.target)
 
-let create ?(watch_roots = []) ~root () =
+let limit_given = Sys.getenv_opt "HUNT_LIMIT_S"
+
+(* Hunt sees to a single test. What it cannot end, an older one or a library whose own beginning never comes to its end, is ended here,
+   long after any suite on any machine is done. [HUNT_LIMIT_S] gives a test another limit, and a suite thirty times that; with 0 there
+   is none *)
+let patience_given () =
+  match Option.bind limit_given float_of_string_opt with None -> 300. | Some s when s > 0. -> 30. *. s | Some _ -> infinity
+
+let create ?(watch_roots = []) ?(patience = patience_given ()) ~root () =
   { root;
     watch_roots = List.map normalize_rel watch_roots |> uniq;
+    patience;
     runners = None;
     mtimes = Hashtbl.create 8;
-    rpc_settles = 0;
+    running = None;
     worker = None;
     describe = None;
-    replan = false;
+    stanzas = [];
     chains = Hashtbl.create 16 }
 
 (* discover lazily, returning the runner list *)
@@ -238,6 +249,21 @@ type result = {
 
 type summary = { results : result list; total_passed : int; total_failed : int; ms : float }
 
+let summary_of results =
+  let sum f = List.fold_left (fun all r -> all + f r) 0 results in
+  { results; total_passed = sum (fun r -> r.passed); total_failed = sum (fun r -> r.failed); ms = List.fold_left (fun all (r : result) -> all +. r.ms) 0. results }
+
+let join earlier later =
+  let ran_again (r : result) = List.exists (fun (again : result) -> again.lib = r.lib) later.results in
+  summary_of (List.filter (fun r -> not (ran_again r)) earlier.results @ later.results)
+
+type round =
+  | Nothing_changed
+  | Ran of summary
+  | Unwanted
+  | Not_loaded of runner * string
+  | Worker_ended
+
 (* parse a runner's pass/fail tally out of its captured output + exit code. Shared by the cold and
    warm paths so both report identically. (The hunt runner prints "<n> tests passed" on success and a
    failing tally otherwise; we also fall back to counting "ok" lines.) *)
@@ -268,33 +294,41 @@ let%test "a failed Hunt run preserves the passing count" =
 let%test "the colours and marks of a terminal are no part of the count" =
   parse_tally ~code:0 ~output:"  \027[32m✓\027[0m  adds up \027[2m(0.1ms)\027[0m\n  \027[32m12 tests passed\027[0m in 3.1 ms\n" = (12, 0)
 
-(* run one runner the COLD way: exec its native exe, capture output, parse the tally. This is the
-   always-available fallback; the warm worker path (run_via_worker) is tried first by run_changed. *)
-let run_one ~why (r : runner) : result =
+let is_inline (r : runner) = Filename.basename r.target = "inline-test-runner.exe"
+
+(* What the environment of a run says. The clock of hunt's budgets is ours alone here: nobody waits for the runners of another build. And
+   an inline test that does not end is told while whoever made the edit still waits for the verdict, which `fennec test` gives three
+   times as long; a test in a program of its own may need longer *)
+let settings r = ("HUNT_TIMING_LOCK", "off") :: (if is_inline r && limit_given = None then [ ("HUNT_LIMIT_S", "10") ] else [])
+
+let never_ended t (r : runner) via =
+  let output =
+    Printf.sprintf "✗ %s has not ended after %.0f s, and was stopped. If it needs longer: HUNT_LIMIT_S=%.0f fennec dev" r.lib t.patience
+      (t.patience /. 10.)
+  in
+  { lib = r.lib; passed = 0; failed = 1; output; ms = t.patience *. 1000.; via; dynlink_ms = 0.; run_ms = 0. }
+
+(* run one runner the COLD way: start its native exe, capture output, parse the tally *)
+let run_cold t ~unless ~why (r : runner) =
   let t0 = Unix.gettimeofday () in
-  let ran = Command.run [ "/bin/sh"; "-c"; Printf.sprintf "exec %s 2>&1" (Filename.quote r.exe) ] in
+  let is_over () = Unix.gettimeofday () -. t0 > t.patience and left = ref false in
+  let unless () = is_over () || (left := unless (); !left) in
+  let ran = Command.run ~env:(settings r) ~unless [ "/bin/sh"; "-c"; Printf.sprintf "exec %s 2>&1" (Filename.quote r.exe) ] in
   let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-  let output = ran.out in
-  let passed, failed = parse_tally ~code:(if Command.succeeded ran then 0 else 1) ~output in
-  { lib = r.lib; passed; failed; output; ms; via = Cold why; dynlink_ms = 0.; run_ms = 0. }
+  if !left then Error Unwanted
+  else if (not (Command.succeeded ran)) && ms > t.patience *. 1000. then Ok (never_ended t r (Cold why))
+  else
+    let passed, failed = parse_tally ~code:(if Command.succeeded ran then 0 else 1) ~output:ran.out in
+    Ok { lib = r.lib; passed; failed; output = ran.out; ms; via = Cold why; dynlink_ms = 0.; run_ms = 0. }
 
 (* ═══════════════════════════════════════════════════════════════════════════ *)
-(*  Warm path — try the resident worker, fall back to run_one on ANY miss       *)
+(*  Warm path — what the resident worker loads for a runner                    *)
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 
-(* the supervisor hands us the worker handle (and clears it when the worker dies / a framework lib
-   changes). [None] ⇒ every runner takes the cold path. *)
+(* the supervisor hands us the worker handle (and clears it when there is none). [None] ⇒ every runner takes the cold path. The chains
+   derive anew: what the worker before could not load, this one may *)
 let set_worker t w =
   t.worker <- w;
-  (* a fresh worker generation can change what is preloaded; the derived chains are still valid (they
-     are app-local), so we keep them — only a describe/lib-structure change invalidates, below *)
-  ()
-
-(* drop the cached describe + per-target chains. Call when a dune file or the lib graph may have
-   changed (the same trigger that restarts the worker), so the next warm run re-derives. *)
-let invalidate_chains t =
-  (* only the per-target chains reset — they re-derive from the cached describe; a describe gone stale
-     (a library added since) is caught where it shows, a chain that fails to load ({!run_one_smart}) *)
   Hashtbl.reset t.chains
 
 (* test-only: inject a describe string directly (so an integrated test can exercise the full
@@ -321,9 +355,17 @@ let fetch_describe t =
     (match d with Some _ -> t.describe <- d | None -> ());
     d
 
+let stanzas t =
+  (if t.watch_roots = [] then [ "." ] else t.watch_roots)
+  |> List.concat_map (fun dir -> source_dirs [] (Filename.concat t.root dir) 0)
+  |> List.map (fun dir -> let file = Filename.concat dir "dune" in (file, mtime file))
+
+let has_new_stanzas t = stanzas t <> t.stanzas
+
 (* re-read the describe; true when the library graph changed (the chains are then re-derived, and
    runners re-discovered — the new graph may carry a new inline-tested library) *)
-let refresh_describe t =
+let refresh t =
+  t.stanzas <- stanzas t;
   match read_describe t with
   | Some d when Some d <> t.describe ->
     t.describe <- Some d;
@@ -332,17 +374,20 @@ let refresh_describe t =
     true
   | _ -> false
 
-let refresh t = if refresh_describe t then t.replan <- true
+(* said once for each of them: a run in the cold takes a hundred times as long *)
+let runs_cold t (r : runner) why =
+  Printf.eprintf "[fennec dev] %s: no warm chain, tests run cold (%s)\n%!" r.lib why;
+  Hashtbl.replace t.chains r.target (Error why)
 
-let take_replan t =
-  let r = t.replan in
-  t.replan <- false;
-  r
+(* The graph has moved (a library was added, and the chain knows nothing of it), and the chains are derived anew. Or this worker cannot
+   carry the runner at all: then it runs cold from now on, and its native exe is what the watch builds for it. *)
+let not_loaded t r why = if not (refresh t) then runs_cold t r why
 
 (* Fill the describe cache and the list of runners at dev-server BOOT. dune takes a second for the two
    descriptions, so they run beside the rest of the boot; the function returned waits for them. Best-effort:
    what failed is asked again when it is needed. *)
 let start_describe t =
+  t.stanzas <- stanzas t;
   (* one after the other: they share a build dir *)
   let both = Command.start ~env:(Build_dir.describe_env ~root:t.root) [ describe_graph (); Discover.describe_tests ~root:t.root ] in
   fun () ->
@@ -408,7 +453,7 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
       match fetch_describe t with
       | None -> Error "no dune describe"
       | Some describe ->
-        if ends_with "/inline-test-runner.exe" r.target || r.target = "inline-test-runner.exe" then
+        if is_inline r then
           (* an (inline_tests) runner: the chain is the tested LIBRARY [r.lib] (its .cma carries the
              registrations) + its app-local deps, capped by the dune-generated runner .cmo. No dune to
              parse — the lib name comes straight off the .<lib>.inline-tests dir name. *)
@@ -435,12 +480,7 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
             | Ok chain -> Ok chain
             | Error e -> Error (Test_chain.error_to_string e)))
     in
-    (* breadcrumb: when a worker is up but a runner can't warm-path, say why ONCE (cached ⇒ once per
-       target). Makes "why did my test run cold?" debuggable instead of silent. *)
-    (match result with
-     | Error why -> Printf.eprintf "[fennec dev] %s: no warm chain, tests run cold (%s)\n%!" r.lib why
-     | Ok _ -> ());
-    Hashtbl.replace t.chains r.target result;
+    (match result with Error why -> runs_cold t r why | Ok _ -> Hashtbl.replace t.chains r.target result);
     result
 
 (* ═══════════════════════════════════════════════════════════════════════════ *)
@@ -480,130 +520,49 @@ let probe t (r : runner) =
 
 let prime t = ensure t |> List.iter (fun (r : runner) -> Hashtbl.replace t.mtimes r.target (probe t r))
 
-(* A warm runner that fails at RUNTIME (a stale worker image, a missing object) needs its native exe,
-   which the watch no longer builds. The watcher holds dune's build lock, so the one way in is to ask IT
-   ([dune rpc build], blocking until built). The watcher reports that build as a settle with no edit
-   behind it; [rpc_settles] tells the supervisor to drop it. *)
-let rpc_build targets = Command.succeeded (Command.run ([ "dune"; "rpc"; "build" ] @ targets))
+(* ═══════════════════════════════════════════════════════════════════════════ *)
+(*  A round: every runner whose inputs have changed                            *)
+(* ═══════════════════════════════════════════════════════════════════════════ *)
 
-let build_native t (r : runner) =
-  t.rpc_settles <- t.rpc_settles + 1;
-  rpc_build [ r.target ]
+let running t = t.running
 
-let take_rpc_settles t =
-  let n = t.rpc_settles in
-  t.rpc_settles <- 0;
-  n
-
-(* run one runner via the warm worker, or [Error why] — the reason the caller falls back to cold and
-   the verdict reports. Object paths are made absolute against the build root so the worker
-   (whatever its cwd) resolves them. A worker child exit_code <> 0 is a real test FAILURE (returned,
-   not a fallback). *)
-let run_via_worker t (r : runner) : (result, string) Stdlib.result =
-  match t.worker with
-  | None -> Error "no warm worker"
-  | Some w -> (
-    if not (Test_worker.healthy w) then Error "warm worker unavailable"
-    else
-      match chain_for t r with
-      | Error why -> Error why
-      | Ok chain ->
-        let abs rel = if Filename.is_relative rel then Filename.concat (Build_dir.context_dir ~root:t.root) rel else rel in
-        let objs = List.map abs (Test_chain.objects chain) in
-        (match Test_worker.run w ~chain:objs with
-         | None -> Error "the warm worker did not answer"
-         (* 75 = the worker's load-failed sentinel (chain couldn't Dynlink: framework CRC mismatch /
-            missing dep). Fall back to the cold native exe — never surface it as a red test. *)
-         | Some res when res.Test_worker.exit_code = 75 ->
-           let why = String.trim res.Test_worker.output in
-           Printf.eprintf "[fennec dev] %s: %s — the warm chain did not load\n%!" r.lib why;
-           Error (if why = "" then "the chain did not load in the warm worker" else why)
-         | Some res ->
-           let passed, failed = parse_tally ~code:res.Test_worker.exit_code ~output:res.Test_worker.output in
-           Ok
-             { lib = r.lib;
-               passed;
-               failed;
-               output = res.Test_worker.output;
-               ms = res.Test_worker.total_ms;
-               via = Warm;
-               dynlink_ms = res.Test_worker.dynlink_ms;
-               run_ms = res.Test_worker.run_ms }))
-
-(* run one runner: warm if the worker can take it, else cold. NEVER fails — cold is always available,
-   and ANY unexpected exception on the warm path drops to cold (the feature must never break the loop). *)
-(* the warm path missed: if the library graph moved since the describe was read (a library added — its
-   objects missing from the chain, "no implementation available for …"), re-derive the chain, have the
-   running watch build its new objects, and try warm again — one describe (~0.4 s) instead of a cold
-   run (~10 s on a real app). The watch is re-planned after this round so later edits rebuild them. *)
-let rewarm t (r : runner) =
-  if t.worker = None || not (refresh_describe t) then None
-  else
-    match chain_for t r with
-    | Error _ -> None
-    | Ok chain ->
-      let objs = List.filter Filename.is_relative (Test_chain.objects chain) in
-      t.replan <- true;
-      t.rpc_settles <- t.rpc_settles + 1;
-      if objs <> [] && not (rpc_build objs)
-      then None
-      else Result.to_option (try run_via_worker t r with _ -> Error "")
-
-let run_one_smart t (r : runner) : result =
-  match (try run_via_worker t r with e -> Error ("warm path raised " ^ Printexc.to_string e)) with
-  | Ok res -> res
-  | Error why ->
-  match rewarm t r with
-  | Some res -> res
-  | None when warm_chain t r = None -> run_one ~why r (* the watch keeps its native exe current *)
-  | None ->
-    if build_native t r then run_one ~why r
-    else
-      { lib = r.lib; passed = 0; failed = 1; ms = 0.; via = Cold why; dynlink_ms = 0.; run_ms = 0.;
-        output = "the warm worker could not run this suite (" ^ why ^ ") and its native test runner failed to build" }
-
-(* a runner the plan has never seen — the inline tests of a library that joined the graph after boot
-   (boot primes every runner it found). It runs at once: the verdict of the edit that linked the
-   library already carries its tests. Its objects are built through the watch first (they are not in
-   the watch's plan yet); the watch is re-planned after the round. *)
-let run_newcomer t (r : runner) =
-  (match chain_for t r with
-   | Ok chain ->
-     let objs = List.filter Filename.is_relative (Test_chain.objects chain) in
-     if objs <> [] then begin
-       t.rpc_settles <- t.rpc_settles + 1;
-       t.replan <- true;
-       ignore (rpc_build objs)
-     end
-   | Error _ -> ());
-  let res = run_one_smart t r in
-  Hashtbl.replace t.mtimes r.target (probe t r);
-  res
-
-let run_changed t =
-  let newcomers () = List.filter (fun (r : runner) -> not (Hashtbl.mem t.mtimes r.target)) (ensure t) in
-  let before = newcomers () in
-  let changed = List.filter (fun (r : runner) ->
-    not (List.memq r before)
-    && begin
-      let cur = probe t r in
-      let prev = try Hashtbl.find t.mtimes r.target with Not_found -> 0.0 in
-      Hashtbl.replace t.mtimes r.target cur;
-      cur <> prev
-    end
-  ) (ensure t) in
+(* Object paths are made absolute against the build root so the worker (whatever its cwd) resolves them. A child's exit code <> 0 is a
+   test that failed, but for 75: that is the worker's word for a chain which could not be loaded (another profile, a missing library),
+   and never a red test. *)
+let run_warm t ~unless worker chain (r : runner) =
+  let objects = List.map (built t) (Test_chain.objects chain) in
   let t0 = Unix.gettimeofday () in
-  let results = List.map (run_one_smart t) changed in
-  (* the round may itself re-read the graph (a chain that failed to load, {!rewarm}): its newcomers too *)
-  let results = results @ List.map (run_newcomer t) before in
-  let results = results @ List.map (run_newcomer t) (newcomers ()) in
-  if results = [] then None
-  else begin
-    let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
-    let total_passed = List.fold_left (fun a r -> a + r.passed) 0 results in
-    let total_failed = List.fold_left (fun a r -> a + r.failed) 0 results in
-    Some { results; total_passed; total_failed; ms }
-  end
+  let is_over () = Unix.gettimeofday () -. t0 > t.patience in
+  match Test_worker.run worker ~settings:(settings r) ~unless:(fun () -> is_over () || unless ()) ~chain:objects with
+  | Error Unwanted -> if is_over () then Ok (never_ended t r Warm) else Error Unwanted
+  | Error Ended -> Error Worker_ended
+  | Ok { exit_code = 75; output; _ } ->
+    let why = String.trim output in
+    Error (Not_loaded (r, if why = "" then "the chain did not load in the warm worker" else why))
+  | Ok { exit_code; output; total_ms; dynlink_ms; run_ms } ->
+    let passed, failed = parse_tally ~code:exit_code ~output in
+    Ok { lib = r.lib; passed; failed; output; ms = total_ms; via = Warm; dynlink_ms; run_ms }
+
+let run_one t ~unless (r : runner) =
+  t.running <- Some (r.lib, Unix.gettimeofday ());
+  match t.worker with
+  | None -> run_cold t ~unless ~why:"no warm worker" r
+  | Some worker -> ( match chain_for t r with Ok chain -> run_warm t ~unless worker chain r | Error why -> run_cold t ~unless ~why r)
+
+(* Only a round that has come to its end counts as run: whatever is left of another one runs again, with all that changes until then *)
+let run_changed ?(unless = Command.never) t =
+  let changed (r : runner) =
+    let now = probe t r in
+    if Hashtbl.find_opt t.mtimes r.target = Some now then None else Some (r, now)
+  in
+  let rec go results = function
+    | [] -> if results = [] then Nothing_changed else Ran (summary_of (List.rev results))
+    | (r, _) :: rest -> ( match run_one t ~unless r with Ok result -> go (result :: results) rest | Error left -> left)
+  in
+  let changed = List.filter_map changed (ensure t) in
+  let round = Fun.protect ~finally:(fun () -> t.running <- None) (fun () -> go [] changed) in
+  (match round with Ran _ -> List.iter (fun ((r : runner), now) -> Hashtbl.replace t.mtimes r.target now) changed | _ -> ());
+  round
 
 let%test "parses conventional dune test names" =
   test_names_from_dune "(test\n (name widget_test)\n (libraries fennec.fur))\n"
@@ -634,6 +593,25 @@ let%test "discovers conventional unit test targets under watched roots [budget 1
   (try Unix.rmdir (Filename.dirname (Filename.dirname app)) with _ -> ());
   (try Unix.rmdir root with _ -> ());
   ok
+
+let%test_unit "a dune file that is new, was written or has gone is seen, and nothing else [budget 1000ms: a tree of files on disk]" =
+  let root = Filename.temp_dir "fennec-stanzas" "" in
+  let file name = Filename.concat root name in
+  let write name = Out_channel.with_open_bin (file name) (fun out -> output_string out "(library (name cards))") in
+  List.iter (fun dir -> Sys.mkdir (file dir) 0o755) [ "app"; "app/cards"; "app/_build" ];
+  write "app/dune";
+  let t = create ~watch_roots:[ "app" ] ~root () in
+  t.stanzas <- stanzas t;
+  let seen what f = f (); let is_new = has_new_stanzas t in t.stanzas <- stanzas t; Hunt_unit.check what is_new in
+  let unseen what f = f (); Hunt_unit.check what (not (has_new_stanzas t)) in
+  unseen "nothing has changed" ignore;
+  unseen "a module" (fun () -> write "app/cards/cards.ml");
+  unseen "what dune itself has built" (fun () -> write "app/_build/dune");
+  seen "a new one" (fun () -> write "app/cards/dune");
+  seen "one that was written" (fun () -> Unix.utimes (file "app/dune") 1. 1.);
+  seen "one that has gone" (fun () -> Sys.remove (file "app/cards/dune"));
+  List.iter (fun name -> Sys.remove (file name)) [ "app/dune"; "app/cards/cards.ml"; "app/_build/dune" ];
+  List.iter (fun dir -> Sys.rmdir (file dir)) [ "app/_build"; "app/cards"; "app"; "" ]
 
 let%test "libraries_from_dune reads a (test) stanza's libraries by exe name" =
   let text =
@@ -681,11 +659,45 @@ let%test "targets with no worker: every runner keeps its native exe (the cold pa
   t.runners <- Some plan_runners_;
   targets t = [ "x/wt/widget_test.exe"; "x/.some_lib.inline-tests/inline-test-runner.exe" ]
 
-let%test "take_rpc_settles hands over the count of watcher builds that weren't edits, once" =
-  let t = create ~root:"/r" () in
-  t.rpc_settles <- 2;
-  take_rpc_settles t = 2 && take_rpc_settles t = 0
-
 let%test "byte_mirror_target puts the byte exe in a sibling byte/ dir" =
   byte_mirror_target "examples/site/widget_test/widget_test.exe"
   = "examples/site/widget_test/byte/widget_test.exe"
+
+(* a program for a runner: a shell script, which macOS does not look at first *)
+let%fixture with_suites_ ?patience scripts f =
+  let dir = Filename.temp_dir "fennec-suites" "" in
+  let file name = Filename.concat dir name in
+  let write (name, script) = Out_channel.with_open_gen [ Open_wronly; Open_creat; Open_trunc ] 0o755 (file name) (fun out -> output_string out ("#!/bin/sh\n" ^ script)) in
+  let t = create ?patience ~root:dir () in
+  set_runners_for_test t (List.map (fun (name, _) -> { lib = name; exe = file name; target = name }) scripts);
+  Fun.protect ~finally:(fun () -> List.iter (fun name -> Sys.remove (file name)) (Array.to_list (Sys.readdir dir)); Sys.rmdir dir) @@ fun () ->
+  List.iter write scripts;
+  f t ~write
+
+let%test_unit "a round that a newer build has ended counts as not run: all of it runs with the next one [budget 10s: starts programs]" =
+  with_suites_ [ ("cards", "echo 2 tests passed"); ("lists", "exec sleep 30") ] @@ fun t ~write ->
+  let lists_run () = match running t with Some ("lists", _) -> true | _ -> false in
+  Hunt_unit.check "it is ended" (run_changed ~unless:lists_run t = Unwanted);
+  Hunt_unit.check "nothing runs" (running t = None);
+  write ("lists", "echo 3 tests passed");
+  (match run_changed t with
+   | Ran { total_passed; results; _ } -> Hunt_unit.check_eq ~show:string_of_int "both have run" ~expected:5 ~got:total_passed; Hunt_unit.check "two suites" (List.length results = 2)
+   | _ -> Hunt_unit.fail "the round did not come to its end");
+  Hunt_unit.check "and then nothing has changed" (run_changed t = Nothing_changed)
+
+let%test "a suite that does not end is told by its name [budget 10s: starts a program]" =
+  with_suites_ ~patience:0.2 [ ("endless", "exec sleep 30") ] @@ fun t ~write:_ ->
+  match run_changed t with
+  | Ran { results = [ endless ]; total_failed = 1; _ } -> Hunt_unit.contains endless.output "✗ endless has not ended after 0 s, and was stopped"
+  | _ -> false
+
+let%test "a test says how long it may run, and whoever starts fennec dev may say another time" =
+  let of_library = { lib = "cards"; exe = ""; target = "web/.cards.inline-tests/inline-test-runner.exe" } in
+  List.mem ("HUNT_LIMIT_S", "10") (settings of_library) = (limit_given = None)
+  && settings { of_library with target = "cards_test/cards_test.exe" } = [ ("HUNT_TIMING_LOCK", "off") ]
+
+let%test "of two rounds, the later result of each library" =
+  let ran lib passed failed = { lib; passed; failed; output = ""; ms = 1.; via = Warm; dynlink_ms = 0.; run_ms = 0. } in
+  let both = join (summary_of [ ran "cards" 1 1; ran "lists" 0 3 ]) (summary_of [ ran "cards" 2 0 ]) in
+  List.map (fun (r : result) -> (r.lib, r.passed, r.failed)) both.results = [ ("lists", 0, 3); ("cards", 2, 0) ]
+  && both.total_passed = 2 && both.total_failed = 3 && both.ms = 2.

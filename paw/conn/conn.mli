@@ -64,8 +64,14 @@ val answered : t -> bool
 
 (** {1 Request readers} *)
 
-(** The URL path (percent-decoded, without the query string). *)
+(** The path of the address, without the query. It has one form, however a client writes it: no empty names, no ["."] and
+    [".."], no slash at the end, nothing escaped that need not be. So [//admin/./users/%35/] is ["/admin/users/5"] here, and
+    a rule can compare it as it is; whether it is below another one is what {!Paw.under} asks. *)
 val path : t -> string
+
+(** The path as the client wrote it. No rule may go by this one, for there are many ways to write the same path: it is for
+    a signature that was made over it. *)
+val raw_path : t -> string
 
 (** The effective method (a method-override paw may have replaced it). *)
 val meth : t -> Http.meth
@@ -75,6 +81,11 @@ val host : t -> string
 
 (** ["http"] or ["https"] — from the transport, or the value a trusted-proxy paw forwarded. *)
 val scheme : t -> string
+
+(** Whether the client came over HTTPS: to this server, or to a proxy in front of it which says so in [X-Forwarded-Proto]. Anybody
+    can write that header, so this is for what a client who lies only does to itself: a cookie that is marked [Secure], no redirect
+    to where the client is already. For anything else ask {!scheme}, behind {!Trusted_proxy}. *)
+val over_https : t -> bool
 
 (** The client IP — from the transport (may be a proxy address), or the real client a trusted-proxy
     paw extracted from [X-Forwarded-For]. *)
@@ -115,7 +126,8 @@ val req_header : t -> string -> string option
 (** All values of a (repeatable) request header, in order. *)
 val req_headers : t -> string -> string list
 
-(** Query params (parsed + percent-decoded lazily on first read, cached). *)
+(** Query params (parsed + percent-decoded lazily on first read, cached). Always texts: U+FFFD stands for bytes that are no UTF-8,
+    here as in {!body_params} and in the names of {!files}. *)
 val query_params : t -> (string * string) list
 
 (** A single query parameter value by name (case-sensitive). *)
@@ -149,11 +161,20 @@ val files : t -> Multipart.part list
     its filename, content type and bytes. *)
 val file : t -> string -> Multipart.part option
 
-(** Path params captured by a [:name]/[*splat] route. *)
+(** The names in the path, as they are meant, for whoever reads it without a route: [/tags/AC%2FDC] has
+    [["tags"; "AC/DC"]]. *)
+val path_names : t -> string list
+
+(** What the [:name]s and the [*splat] of the matched route have captured, see {!path_param}. *)
 val path_params : t -> (string * string) list
 
 (** Read a path parameter by its name: what a [:name] or a [*splat] of the route has captured, so [path_param c "id"] of
-    [/users/42] is [Some "42"] in the route [/users/:id]. [None] if the route has no such name. *)
+    [/users/42] is [Some "42"] in the route [/users/:id]. [None] if the route has no such name.
+
+    It is the name as it is meant: of [/tags/gr%C3%BCn] it is ["gr\195\188n"], of [/tags/AC%2FDC] it is ["AC/DC"]. So it is a
+    visitor's text like one from a form, and may have a slash in it or be more than one step up, [../..]: a file is looked
+    up by what the database says of it, or in a folder with {!Static}. A [*splat] has each of its names so, with a slash
+    between two of them; one that belongs to a name stays [%2F] there. *)
 val path_param : t -> string -> string option
 
 (** A value by name, checked in order: path param, query string, then form body. *)
@@ -230,6 +251,22 @@ val set_path_params : t -> (string * string) list -> t
     body as written (the dev livereload script goes into the page a {!Status_pages} rendered). *)
 val before_send : ?last:bool -> t -> (Http.response -> Http.response) -> t
 
+(** {1 Between a route and its handler} — for a paw of your own that answers a path. The routes do this themselves. *)
+
+(** [enter c handler] — this request is ours: whoever guards the endpoint ({!Endpoint.use_matched}) is asked first, and [handler] runs if they
+    do not answer.
+    {[
+      let version c = if Conn.path c = "/version" then Conn.enter c (fun c -> Conn.text c "1.4") else c
+    ]} *)
+val enter : t -> (t -> t) -> t
+
+(** [guard c paw] — [paw] is asked by {!enter}, once. An endpoint does this with its matched phase. *)
+val guard : t -> (t -> t) -> t
+
+(** If somebody has answered without {!enter}, the guard is asked now, before the answer goes out: what was done is done, but what they do not
+    let through is not told. Nobody is asked about an answer that refuses, redirects or is one to [OPTIONS]. *)
+val check_answer : t -> t
+
 (** {1 Answerers} — set a response and short-circuit the rest of the pipeline. *)
 
 (** Answer with a full {!Http.response} (pre-set headers are preserved; the
@@ -254,12 +291,13 @@ val json : ?status:int -> ?headers:(string * string) list -> t -> string -> t
 val send : ?status:int -> ?headers:(string * string) list -> content_type:string -> t -> string -> t
 
 (** Answer with a Location header + a 3xx status: by default the one of {!set_status}, if it is such a one, else 303 See
-    Other after a POST (or any unsafe method — post-redirect-get), 302 Found after a GET/HEAD. *)
+    Other after a POST (or any unsafe method — post-redirect-get), 302 Found after a GET/HEAD. Letters that no address can
+    have are escaped; a name that may have a slash or a question mark in it goes through {!Http.percent_encode} first. *)
 val redirect : ?status:int -> t -> string -> t
 
 (** Stream a file from disk (content type defaults to the path's MIME type). [download:name] serves it
     as an attachment (the browser saves it as [name] rather than rendering it). When there is no such file
-    it is a 404. *)
+    it is a 404; so it is with a ["../"] in [path], and the log says why: a visitor's name must not lead out of the folder. *)
 val send_file : t -> ?content_type:string -> ?download:string -> path:string -> unit -> t
 
 (** Answer with in-memory bytes as a downloadable attachment — a generated CSV / PDF / export. The

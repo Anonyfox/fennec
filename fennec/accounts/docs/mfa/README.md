@@ -39,6 +39,12 @@ The challenge is purpose-bound, single-use, TTL-bound, and carries the user id p
 requirement metadata. A wrong expected user does not consume the challenge, which lets
 callers reject confused-session attempts without destroying a valid pending step-up.
 
+A code has a few digits, so wrong ones have to be counted: call `wrong_answer` with the token, and
+after the fifth the challenge is worth nothing any more. `pending_step_up` says whose challenge it is
+while it is good. Look there first, so that nobody can try a code who has not come past the first
+factor. `Fennec.Accounts.complete_login_step_up_totp` and `complete_login_step_up_backup` do all of
+this, and count for the account besides.
+
 ## TOTP
 
 `generate_totp_secret` returns a base32 secret. `totp` validates base32 input, digit

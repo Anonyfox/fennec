@@ -163,12 +163,15 @@ val transaction : (unit -> 'a) -> 'a
     {!Fennec_pulse_workflow.Workflow}. *)
 module Workflow : module type of Fennec_pulse_workflow.Workflow
 
-(** Recurring jobs that run at-most-once across replicas — the [@every] / [@cron] targets. *)
+(** Recurring jobs that run at-most-once across replicas — the [@every] / [@cron] targets. Jobs do not wait for each other,
+    and none runs beside itself: what comes due meanwhile is done once afterwards. A cron job may start up to half an hour
+    late, when the server was busy with something else at its minute; what is due while no server runs is left out. *)
 module Schedule : sig
   (** [every seconds ~name body] runs [body] every [seconds] (one slot per duration window). *)
   val every : float -> name:string -> (unit -> unit) -> unit
 
-  (** [cron expr ~name body] runs [body] on a 5-field UTC crontab schedule. *)
+  (** [cron expr ~name body] runs [body] on a 5-field UTC crontab schedule. One that can never fire (hour 24, the 30th of
+      February) keeps the server from starting, as one with a mistake does. *)
   val cron : string -> name:string -> (unit -> unit) -> unit
 
   (** The names of every registered job ([let[@cron …] digest () = …] registers ["digest"]) — to check
@@ -313,16 +316,19 @@ end
     [send] joins the enclosing workflow's transaction (a workflow that raises owes nothing) and is
     one local insert otherwise — never awaited. A resident worker delivers off every request path,
     at least once: [id] is the intent's stable id, the idempotency key that makes a redelivery
-    harmless. A deliverer that raises is retried next tick, up to the poison cap, then dead-lettered
-    to the log; so is a stored payload its codec no longer reads. ({!Fennec.Mail.send} rides the
-    same outbox.) *)
+    harmless. When a deliverer raises, or has not come to an end after ten minutes, the log says so, and
+    it is tried again after 1, 2, 4 … seconds and then every hour, for three days: a server that is away
+    for a night gets what is owed to it. What could not be delivered by then is kept for thirty days in
+    [_fennec_outbox], with the status ["failed"] and the reason. ({!Fennec.Mail.send} rides the same outbox.) *)
 module Outbox : sig
   (** An effect carrying a ['a] payload. *)
   type 'a t
 
   (** [define kind codec deliver] — register the deliverer for effect [kind] (once, at module level;
-      a second registration of the same kind is refused at boot). *)
-  val define : string -> 'a Sift.t -> (id:string -> 'a -> unit) -> 'a t
+      a second registration of the same kind is refused at boot). The effects of one kind are delivered
+      one after the other. Where that waits for other servers, let some go beside each other with
+      [at_once], so that a slow one does not hold up the rest; other kinds are not held up in any case. *)
+  val define : ?at_once:int -> string -> 'a Sift.t -> (id:string -> 'a -> unit) -> 'a t
 
   (** [send effect v] — owe one delivery of [v]. *)
   val send : 'a t -> 'a -> unit

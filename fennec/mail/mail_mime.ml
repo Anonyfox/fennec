@@ -20,11 +20,6 @@ let b64 s =
   go 0;
   Buffer.contents buf
 
-let is_ascii s = String.for_all (fun c -> Char.code c < 0x80) s
-
-(* RFC 2047 'B' encoded-word for a non-ASCII Subject; plain ASCII passes through *)
-let encode_subject s = if is_ascii s then s else "=?UTF-8?B?" ^ Base64.encode_string s ^ "?="
-
 (* RFC 5322 date, always emitted in UTC (+0000) *)
 let months = [| "Jan"; "Feb"; "Mar"; "Apr"; "May"; "Jun"; "Jul"; "Aug"; "Sep"; "Oct"; "Nov"; "Dec" |]
 let wdays = [| "Sun"; "Mon"; "Tue"; "Wed"; "Thu"; "Fri"; "Sat" |]
@@ -39,12 +34,15 @@ let seq = Atomic.make 0
 
 let message_id domain =
   Printf.sprintf "<%.0f.%d.%d@%s>" (Unix.gettimeofday () *. 1e6) (Unix.getpid ()) (Atomic.fetch_and_add seq 1)
-    domain
+    (Mail_words.line domain)
 
 let domain_of (a : A.t) =
   match String.index_opt a.A.email '@' with
   | Some i -> String.sub a.A.email (i + 1) (String.length a.A.email - i - 1)
   | None -> "localhost"
+
+let same a b = String.lowercase_ascii a = String.lowercase_ascii b
+let with_id ~from headers = if List.exists (fun (name, _) -> same name "Message-ID") headers then headers else ("Message-ID", message_id (domain_of from)) :: headers
 
 (* ---- MIME entity model: a part is its headers + an already-encoded body, rendered uniformly ---- *)
 
@@ -62,10 +60,13 @@ let leaf ~content_type ?disposition body =
 let text_entity t = leaf ~content_type:"text/plain; charset=UTF-8" t
 let html_entity h = leaf ~content_type:"text/html; charset=UTF-8" h
 
+(* a name with other than plain letters is there twice: for who does not know RFC 2231, and as it is *)
 let attach_entity (a : attachment) =
+  let plain = String.map (fun c -> if c < ' ' || c > '~' || c = '"' || c = '\\' then '_' else c) a.filename in
+  let whole = if plain = a.filename then "" else ";\r\n filename*=UTF-8''" ^ Paw.Http.percent_encode a.filename in
   leaf
-    ~content_type:(Printf.sprintf "%s; name=\"%s\"" a.content_type a.filename)
-    ~disposition:(Printf.sprintf "attachment; filename=\"%s\"" a.filename)
+    ~content_type:(Printf.sprintf "%s;\r\n name=\"%s\"" (Mail_words.line a.content_type) plain)
+    ~disposition:(Printf.sprintf "attachment;\r\n filename=\"%s\"%s" plain whole)
     a.content
 
 let bnd = Atomic.make 0
@@ -86,15 +87,19 @@ let body_core text html =
 let serialize ~from ~to_ ~cc ?reply_to ~subject ?text ?html ?(headers = []) ?(attachments = []) () =
   let core = body_core text html in
   let body_entity = match attachments with [] -> core | atts -> multipart "mixed" (core :: List.map attach_entity atts) in
-  let top =
+  let ours =
     [ ("Date", date_header (Unix.gettimeofday ())); ("From", A.to_header from); ("To", A.header_list to_) ]
     @ (match cc with [] -> [] | _ -> [ ("Cc", A.header_list cc) ])
     @ (match reply_to with Some r -> [ ("Reply-To", A.to_header r) ] | None -> [])
-    @ [ ("Subject", encode_subject subject); ("Message-ID", message_id (domain_of from)); ("MIME-Version", "1.0") ]
-    @ headers
+    @ [ ("Subject", Mail_words.text subject) ]
   in
+  let named name = String.map (fun c -> if c <= ' ' || c > '~' || c = ':' then '-' else c) name in
+  let theirs = List.map (fun (name, value) -> (named name, Mail_words.text value)) (with_id ~from headers) in
+  (* each may be there once: a mail with two of them is refused by some *)
+  let without others = List.filter (fun (name, _) -> not (List.exists (fun (other, _) -> same name other) others)) in
   (* the body entity's own Content-Type / Transfer-Encoding live at the top level of the message *)
-  render { headers = top @ body_entity.headers; body = body_entity.body }
+  let about_the_body = ("MIME-Version", "1.0") :: body_entity.headers in
+  render { headers = without theirs ours @ without about_the_body theirs @ about_the_body; body = body_entity.body }
 
 (* ---- inline tests ---- *)
 
@@ -126,7 +131,7 @@ let%test "attachments wrap the body in multipart/mixed with a filename dispositi
       ()
   in
   contains m "Content-Type: multipart/mixed;"
-  && contains m "Content-Disposition: attachment; filename=\"r.pdf\""
+  && contains m "Content-Disposition: attachment;\r\n filename=\"r.pdf\"\r\n"
   && contains m (Base64.encode_string "%PDF")
 
 let%test "required headers are present; a non-ASCII subject is RFC-2047 encoded; Cc only when given" =
@@ -138,3 +143,43 @@ let%test "required headers are present; a non-ASCII subject is RFC-2047 encoded;
   && contains m "Message-ID: <"
   && contains m ("Subject: =?UTF-8?B?" ^ Base64.encode_string "Café" ^ "?=")
   && not (contains (serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"s" ~text:"x" ()) "Cc:")
+
+let%test_unit "a header of the program's own takes the place of ours" =
+  let mail = serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"Hi" ~text:"x" ~headers:[ ("Message-Id", "<7@x>"); ("In-Reply-To", "<6@x>"); ("content-type", "text/x") ] () in
+  let is_there once line = Hunt_unit.check line (List.length (List.filter (( = ) (line ^ "\r")) (String.split_on_char '\n' mail)) = once) in
+  is_there 1 "Message-Id: <7@x>";
+  is_there 1 "In-Reply-To: <6@x>";
+  is_there 1 "Content-Type: text/plain; charset=UTF-8";
+  Hunt_unit.check "nothing else" (not (contains mail "Message-ID:" || contains mail "content-type:"))
+
+(* the names of all headers, those of the parts too: nothing else in a mail has a line with a colon in it *)
+let%fixture names_ mail =
+  String.split_on_char '\n' (String.map (fun c -> if c = '\r' then '\n' else c) mail)
+  |> List.filter_map (fun line -> if String.starts_with ~prefix:" " line then None else Option.map (String.sub line 0) (String.index_opt line ':'))
+
+let%test_unit "no text brings a header of its own" =
+  let mail ?(subject = "Hi") ?(name = "Ada") ?(email = "ada@example.com") ?(value = "1") ?(file = "r.pdf") ?(kind = "application/pdf") () =
+    serialize ~from:(A.v ~name email) ~to_:[ A.v ~name email ] ~cc:[] ~reply_to:(A.v ~name email) ~subject ~text:"x" ~headers:[ ("X-Id", value) ]
+      ~attachments:[ { filename = file; content_type = kind; content = "x" } ]
+      ()
+  in
+  List.iter
+    (fun evil ->
+      let harmless what mail_with = Hunt_unit.check_eq (Printf.sprintf "%s: %S" what evil) ~show:(String.concat " ") ~expected:(names_ (mail ())) ~got:(names_ mail_with) in
+      harmless "subject" (mail ~subject:evil ());
+      harmless "name" (mail ~name:evil ());
+      harmless "address" (mail ~email:evil ());
+      harmless "header" (mail ~value:evil ());
+      harmless "name of a file" (mail ~file:evil ());
+      harmless "kind of a file" (mail ~kind:evil ()))
+    [ "a\r\nX-Evil: 1"; "a\nX-Evil: 1"; "a\rX-Evil: 1"; "\"\r\n\r\nX-Evil: 1"; "é\r\nX-Evil: 1" ]
+
+let%test_unit "no line is longer than a mail may have" =
+  let many = List.init 200 (fun i -> A.v ~name:(Printf.sprintf "Somebody %d" i) (Printf.sprintf "somebody.%d@example.com" i)) in
+  let mail =
+    serialize ~from:ada ~to_:many ~cc:many ~subject:(String.make 3000 'x') ~text:(String.make 3000 'x') ~headers:[ ("X-Long", String.make 3000 'x') ]
+      ~attachments:[ { filename = String.concat "" (List.init 127 (fun _ -> "é")); content_type = "text/plain"; content = "x" } ]
+      ()
+  in
+  let longest = List.fold_left (fun most line -> max most (String.length line)) 0 (String.split_on_char '\n' mail) in
+  Hunt_unit.check (Printf.sprintf "the longest line has %d letters" longest) (longest <= 998)

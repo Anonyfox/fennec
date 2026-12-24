@@ -10,8 +10,9 @@ val every : float -> name:string -> (unit -> unit) -> unit
 
 val cron : string -> name:string -> (unit -> unit) -> unit
 (** Register a job on a 5-field crontab expression (minute hour dom month dow, UTC; supports [*],
-    ranges, steps, lists, and the standard dom/dow either-matches quirk). The ppx emits this from
-    [\[@cron\]]. Raises [Invalid_argument] on a malformed expression — at registration, not at tick. *)
+    ranges, steps, lists, Sunday as 0 and 7, and the standard dom/dow either-matches quirk). The ppx emits this from
+    [\[@cron\]]. Raises [Invalid_argument], at registration, on an expression that is malformed or can never fire
+    (hour 24, the 30th of February). *)
 
 val start : sw:Eio.Switch.t -> clock:'a Eio.Time.clock -> unit
 (** Fork the resident scheduler fiber into the server's switch at boot. A no-op when no jobs are

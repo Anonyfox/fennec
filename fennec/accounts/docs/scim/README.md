@@ -66,7 +66,7 @@ stores can update memberships atomically and audit the exact directory change.
 - SCIM users can exist before first SSO login.
 - Duplicate create/update retries become no-ops when state is unchanged.
 - User and group external ids cannot be changed in-place.
-- Deprovisioning can be disabled per connection.
+- Deprovisioning can be disabled per connection, for a DELETE as well.
 - Email changes update the same SCIM identity instead of creating a new one.
 - Group membership changes are computed by external id, not global user id.
 
@@ -76,6 +76,18 @@ The pure module stays transport-neutral. The higher `Fennec.Accounts.scim_paw ~p
 mounts the JSON bearer-auth endpoint over the Accounts store and serves `/Users`, `/Users/:id`,
 `/Groups`, and `/Groups/:id` with GET/POST/PUT/PATCH/DELETE. User writes provision Accounts users,
 SCIM identities, and org memberships through the shared store.
+
+The account follows the directory. Whoever it counts in for the first time gets an account and is a member.
+Whoever it deactivates or deletes cannot sign in any more, and their sessions are over. Whoever it activates again
+gets the account back. If somebody cannot get an account, because the user name is taken, the directory gets the
+error and does not find the person either, so that it tries again.
+
+What has been decided in the app stays. A member keeps the role that they were given. A member who was taken out, or an
+account that was disabled, does not come back until the directory deactivates the person and activates them again,
+and an account that was suspended not even then.
+
+Two requests at the same moment both count, on several servers too: a new name for somebody who is being
+deactivated, or two people who come into one group.
 
 ## Out Of Scope
 

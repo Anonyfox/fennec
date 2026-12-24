@@ -64,8 +64,10 @@ val make : challenge:Challenge.t -> t
 (** Build and validate a connection.
 
     [id] is normalized to lowercase identity namespace form. [issuer], [sso_url], [entity_id], and
-    [acs_url] must be non-blank. [domains] are lowercased routing/admission hints, not identity
-    proof. *)
+    [acs_url] must be non-blank. With [domains] only people of these are let in; they are no proof of
+    who somebody is. [trust_email] (default [false]) takes the provider's word that an address is theirs,
+    and signs them in to the account that has it. Whoever runs a provider can have it say any address, so
+    that needs the [domains] if the connection has an [org_id]. *)
 val connection :
   ?org_id:string ->
   ?domains:string list ->

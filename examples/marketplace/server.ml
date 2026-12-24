@@ -76,10 +76,8 @@ let report c =
   if Option.value (Conn.body_param c "website") ~default:"" <> "" then thanks (* the honeypot: a bot, thanked *)
   else
     let reason = Option.value (Option.bind (Conn.body_param c "reason") Report.reason_of_slug) ~default:Report.Other in
-    let detail = String.trim (Option.value (Conn.body_param c "detail") ~default:"") in
-    let detail = if String.length detail > 600 then String.sub detail 0 600 else detail in
     (* a guest may report too: the report's reporter is then "" *)
-    match Reports.file slug reason detail (Option.value (Accounts.me ~conn:c ()) ~default:"") with
+    match Reports.file slug reason (Fennec.Fur.Form.submitted c "detail") (Option.value (Accounts.me ~conn:c ()) ~default:"") with
     | _ -> thanks
     | exception Reports.Not_reportable -> see_other c ("/job/" ^ slug)
 

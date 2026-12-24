@@ -17,7 +17,8 @@ let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf
 let mk subj = Mail.make ~from:(Mail.Address.v "a@x.com") ~to_:[ Mail.Address.v "b@x.com" ] ~subject:subj ~text:"hi" ()
 
 let () =
-  Eio_main.run @@ fun _env ->
+  Eio_main.run @@ fun env ->
+  let clock = Eio.Stdenv.clock env in
   Eio.Switch.run @@ fun sw ->
   D.open_on sw;
   Outbox.reset ();
@@ -28,8 +29,8 @@ let () =
   Mail.set_transport transport (* the ambient transport (direct sends) AND the outbox deliverer below *);
   Outbox.register ~kind:"mail" (fun ~id:_ payload ->
       match transport (mk (Option.value ~default:"" (B.get_string payload "subject"))) with Ok () -> () | Error _ -> failwith "x");
-  Mail.set_deferred_send (fun m ->
-      if Burrow_db.in_transaction () || Workflow.in_effect () then (
+  Mail.set_deferred_send (fun ~later m ->
+      if later || Burrow_db.in_transaction () || Workflow.in_effect () then (
         Outbox.enqueue ~kind:"mail" ~payload:(B.doc [ ("subject", B.str m.Mail.subject) ]);
         true)
       else false);
@@ -43,18 +44,24 @@ let () =
   (* 2. a send in a workflow BODY (tx open) defers — NOT inline; the worker then delivers it *)
   Burrow_db.transaction (fun () -> ignore (Mail.send (mk "in-body")));
   check "a workflow-body send did not go inline (deferred)" (sent () = 1);
-  Outbox.tick coll ~now:1000;
+  Outbox.tick ~clock coll;
   check "the worker delivered the deferred body send" (sent () = 2);
 
   (* 3. a send in a REACTION ([@after], in_effect) defers + delivers *)
   ignore (Workflow.exec ~name:"w" ~befores:[] ~afters:[ (fun () -> ignore (Mail.send (mk "in-after"))) ] () (fun () -> ()));
   check "a reaction send did not go inline (deferred)" (sent () = 2);
-  Outbox.tick coll ~now:1000;
+  Outbox.tick ~clock coll;
   check "the worker delivered the reaction send" (sent () = 3);
 
   (* 4. a ROLLED-BACK workflow's send is never delivered (the enqueue joined the transaction) *)
   (try Burrow_db.transaction (fun () -> ignore (Mail.send (mk "ghost")); failwith "boom") with _ -> ());
-  Outbox.tick coll ~now:1000;
+  Outbox.tick ~clock coll;
   check "a rolled-back workflow send is never delivered" (sent () = 3);
+
+  (* 5. whoever does not wait for the mail server has the outbox do it, without a workflow *)
+  ignore (Mail.send_later (mk "later"));
+  check "a mail for later is not sent inline" (sent () = 3);
+  Outbox.tick ~clock coll;
+  check "the worker delivered it" (sent () = 4);
 
   Printf.printf "all mail-outbox bridge tests passed\n%!"

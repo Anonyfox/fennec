@@ -296,12 +296,12 @@ end
 (* ---- the parts for the server in a file that the browser has too ----
    web/ is compiled twice. What stands for the server in a file is named here, by where it stands:
 
-     Data.local       NAME [~path P] ~fallback FB FETCHER        the fetcher of a component's data
-     Data.model_local CODEC NAME [~path P] ~fallback FB FETCHER
+     Data.local       NAME ~fallback FB FETCHER                  the fetcher of a component's data
+     Data.model_local CODEC NAME ~fallback FB FETCHER
      Pulse.method_    NAME ~args ~result [~stub] ~server:HANDLER the handler of a method
 
    {!Browser_copy} then leaves it out of the browser's copy, and with it everything that only it uses. A [Data.local] becomes
-   the [Data.local_client] that reads the seed and asks the same path again: no client growth over a resource whose fetcher
+   the [Data.local_client] that reads the seed and asks the page again: no client growth over a resource whose fetcher
    stands elsewhere. A handler's [load] is marked where handlers are lowered. *)
 let data_client = ref false
 let () = Driver.add_arg "-data-client" (Stdlib.Arg.Set data_client)
@@ -347,7 +347,6 @@ let mark_parts_for_the_server = object
   inherit Ast_traverse.map as super
   method! expression e =
     let f, args = call e in
-    let loc = e.pexp_loc in
     super#expression
       (match f.pexp_desc with
       | _ when is_method_call e ->
@@ -364,9 +363,8 @@ let mark_parts_for_the_server = object
               let has_fallback = List.exists (fun (label, _) -> label = Labelled "fallback") args in
               match List.nth_opt plain before with
               | Some fetcher when is_fetcher fetcher || (is_of_data txt && has_fallback) ->
-                  (* the unit in the end lets go of the optional [?path] *)
                   let args = List.map (fun (label, arg) -> (label, if arg == fetcher then Names.servers arg else arg)) args in
-                  { e with pexp_desc = Pexp_apply ({ f with pexp_desc = Pexp_ident { id with txt = twin } }, args @ [ (Nolabel, [%expr ()]) ]) }
+                  { e with pexp_desc = Pexp_apply ({ f with pexp_desc = Pexp_ident { id with txt = twin } }, args) }
               | _ -> e))
       | _ -> e)
 end
@@ -872,10 +870,10 @@ let desugar_handler str =
           Fennec.Fur.Data.with_context @@ fun () ->   (* per-request seed + Head isolation for this render *)
           match load conn with
           | Fennec_fur_handler.Handler.Render p ->
-              Paw.Conn.html conn
+              Fennec.Fur.Handler.respond conn
                 (Fennec_fur_handler.Handler.render_doc ~key:[%e key] ~codec ~bundle:[%e bundle] p view)
           | Fennec_fur_handler.Handler.Html p ->
-              Paw.Conn.html conn (Fennec_fur_handler.Handler.render_static (view p))
+              Fennec.Fur.Handler.respond conn (Fennec_fur_handler.Handler.render_static (view p))
           | Fennec_fur_handler.Handler.Json s -> Paw.Conn.json conn s
           | Fennec_fur_handler.Handler.Text s -> Paw.Conn.text conn s
           | Fennec_fur_handler.Handler.Redirect u -> Paw.Conn.redirect conn u

@@ -231,11 +231,7 @@ let membership ?(now = Unix.gettimeofday) ?(status = Active_member) ?(role = "me
       in
       Ok { org_id; user_id; role; status; external_id; created_at = now (); updated_at = None }
 
-let normalize_email raw =
-  let email = String.lowercase_ascii (String.trim raw) in
-  match String.index_opt email '@' with
-  | Some i when i > 0 && i < String.length email - 1 -> Ok email
-  | _ -> Error (Blank "email")
+let normalize_email raw = match Accounts_identity.email ~verified:false raw with Ok key -> Ok (Accounts_identity.subject key) | Error _ -> Error (Blank "email")
 
 let invite ?(now = Unix.gettimeofday) ?(ttl = 604800.) ?(status = Invite_pending) ?accepted_at ?revoked_at
     ~id ~org_id ~email ~role ~token_hash () =
@@ -323,11 +319,13 @@ type store = {
   find_membership : org_id:string -> user_id:string -> membership option;
   list_memberships : ?org_id:string -> ?user_id:string -> unit -> membership list;
   upsert_membership : membership -> (unit, string) result;
+  update_membership : org_id:string -> user_id:string -> (membership -> membership option) -> (membership option, string) result;
   delete_membership : org_id:string -> user_id:string -> (bool, string) result;
   find_invite : string -> invite option;
   find_invite_by_token_hash : string -> invite option;
   list_invites : ?org_id:string -> ?email:string -> unit -> invite list;
   upsert_invite : invite -> (unit, string) result;
+  update_invite : string -> (invite -> invite option) -> (invite option, string) result;
   delete_invite : string -> (bool, string) result;
 }
 
@@ -340,6 +338,12 @@ let memory_store () =
   let mutex = Mutex.create () in
   let locked f = Mutex.lock mutex; Fun.protect ~finally:(fun () -> Mutex.unlock mutex) f in
   let sorted_by f xs = List.sort (fun a b -> String.compare (f a) (f b)) xs in
+  let update table key change =
+    locked (fun () ->
+        let next = Option.bind (Hashtbl.find_opt table key) change in
+        Option.iter (Hashtbl.replace table key) next;
+        Ok next)
+  in
   let find_org id = locked (fun () -> Hashtbl.find_opt orgs id) in
   let list_orgs () =
     locked (fun () -> Hashtbl.to_seq_values orgs |> List.of_seq |> sorted_by (fun (o : org) -> o.id))
@@ -372,6 +376,7 @@ let memory_store () =
         Hashtbl.replace memberships (membership_key ~org_id:m.org_id ~user_id:m.user_id) m;
         Ok ())
   in
+  let update_membership ~org_id ~user_id change = update memberships (membership_key ~org_id ~user_id) change in
   let delete_membership ~org_id ~user_id =
     locked (fun () ->
         let key = membership_key ~org_id ~user_id in
@@ -398,6 +403,7 @@ let memory_store () =
         Hashtbl.replace invites invite.id invite;
         Ok ())
   in
+  let update_invite id change = update invites id change in
   let delete_invite id =
     locked (fun () ->
         let existed = Hashtbl.mem invites id in
@@ -412,11 +418,13 @@ let memory_store () =
     find_membership;
     list_memberships;
     upsert_membership;
+    update_membership;
     delete_membership;
     find_invite;
     find_invite_by_token_hash;
     list_invites;
     upsert_invite;
+    update_invite;
     delete_invite;
   }
 

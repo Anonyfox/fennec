@@ -516,6 +516,14 @@ let domain_allowed connection claims email =
     let email_domain = Option.bind email email_domain in
     List.exists (fun domain -> hd = Some domain || email_domain = Some domain) domains
 
+(* Whoever runs a provider can have it say any address, and that it has checked it. So one that belongs to a customer speaks for the
+   domains that are set for it, and for nobody else: somebody would be signed in to the account of another customer. [hosted_domain] is
+   the provider's word, too. *)
+let speaks_for (connection : connection) email =
+  match connection.domains with
+  | [] -> connection.org_id = None
+  | domains -> Option.fold ~none:false ~some:(fun domain -> List.mem domain domains) (email_domain email)
+
 let validate_claims ?(now = Unix.gettimeofday) ?(leeway = 60.) (connection : connection) (state : state) claims =
   let current = now () in
   if claims.issuer <> connection.issuer || state.issuer <> connection.issuer then Error (Claim_mismatch "issuer")
@@ -539,9 +547,9 @@ let validate_claims ?(now = Unix.gettimeofday) ?(leeway = 60.) (connection : con
     match Identity.oidc ~issuer:connection.issuer ~connection:connection.id ~subject:claims.subject with
     | Error e -> Error (Identity_error e)
     | Ok identity -> (
-      let email_verified = claims.email_verified = Some true in
       match claims.email with
       | Some email -> (
+        let email_verified = claims.email_verified = Some true && speaks_for connection email in
         match Identity.email ~verified:email_verified email with
         | Error e -> Error (Identity_error e)
         | Ok email_identity -> Ok { identity; email_identity = Some email_identity; email = Some (Identity.subject email_identity); email_verified; org_id = state.org_id; groups = claims.groups; claims })
@@ -805,6 +813,27 @@ let%test "validate_claims enforces domain policy" =
     | Ok state ->
       validate_claims ~now:(fun () -> 1_000.) c state (claims ~nonce:a.nonce ~email:"ada@other.test" ~email_verified:true ())
       = Error (Claim_mismatch "domain"))
+
+let%test_unit "the provider of an organization speaks for the domains of that organization, and for nobody else" =
+  let verified ?org_id ?domains ?hosted_domain email =
+    let t, _ = test_service () in
+    let c =
+      Result.get_ok
+        (connection ~id:"corp" ~issuer:"https://idp.example" ~authorize_url:"https://idp.example/authorize" ~client_id:"client"
+           ~redirect_uri:"https://app.example/callback" ?org_id ?domains ())
+    in
+    let a = Result.get_ok (authorize t c) in
+    let state = Result.get_ok (consume_state t a.state) in
+    match validate_claims ~now:(fun () -> 1_000.) c state (claims ~nonce:a.nonce ?hosted_domain ~email ~email_verified:true ()) with
+    | Ok p -> Some (p.email_verified && option_exists Identity.is_verified_email p.email_identity)
+    | Error _ -> None
+  in
+  let is what expected got = Hunt_unit.check what (got = expected) in
+  is "the app's own, for whom it likes" (Some true) (verified "ada@example.com");
+  is "for its domain" (Some true) (verified ~org_id:"corp" ~domains:[ "corp.test" ] "Ada@Corp.test");
+  is "not for another, wherever it says that somebody is at home" (Some false) (verified ~org_id:"corp" ~domains:[ "corp.test" ] ~hosted_domain:"corp.test" "ada@example.com");
+  is "nor for one below" (Some false) (verified ~org_id:"corp" ~domains:[ "corp.test" ] ~hosted_domain:"corp.test" "ada@corp.test.example.com");
+  is "without domains for nobody" (Some false) (verified ~org_id:"corp" "ada@corp.test")
 
 (* OIDC Core azp rule. Multi-audience tokens MUST carry azp = our client_id; a missing or wrong azp is
    rejected. A single-audience token with a WRONG azp (issued for another party) is rejected too; absent

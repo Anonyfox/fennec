@@ -107,13 +107,13 @@ log in a user.
 - `issue_otp` returns both a challenge token and a numeric code.
 - Email only the `code`.
 - Keep the `token` in the browser/session/form flow and submit it back with the code.
-- The code is stored only as an HMAC inside challenge metadata.
-- Code comparison is constant-time.
-- Wrong-code checks happen before challenge consumption, so a typo does not burn the challenge.
+- The code is a part of the challenge's secret: the token alone opens nothing, by no route, and the
+  store only has a hash of both.
+- A typo does not burn the challenge, but the fifth wrong code does.
 
-Because wrong codes do not consume the challenge, callers must rate-limit OTP attempts. Use
-request-level rate limiting and, for production stores, challenge attempt caps or equivalent
-per-email/per-IP counters. Responses should avoid revealing whether an account exists.
+Whoever may ask for as many codes as they like may also guess as often. So limit how often a code is
+asked for, for each address and each client. Responses should avoid revealing whether an account
+exists.
 
 ```ocaml
 let otp = Fennec.Accounts.Email.issue_otp email_service binding |> Result.get_ok in
@@ -132,6 +132,8 @@ The high-level Accounts module includes opt-in paws for the common browser edges
   `send` callback.
 - `email_login_link_paw`: GET endpoint that consumes the token, resolves the Accounts user, sets the
   signed login cookie, and redirects.
+  Whoever is signed in already as somebody else is signed in anew; the link does not add its address
+  to that account. (An address is added in the settings, and verified there.)
 - `email_otp_request_paw`: POST endpoint that issues an OTP code and calls an app `send` callback.
 - `email_otp_paw`: POST endpoint that consumes token+code, resolves the Accounts user, sets the
   signed login cookie, and redirects.
@@ -149,8 +151,8 @@ decides whether email login is allowed for a domain.
   challenges when that risk matters.
 - Multiple outstanding verification emails: either allow all until expiry or revoke older active
   challenges by user/email/purpose before issuing a new one.
-- OAuth login claims an email that exists unverified locally: do not auto-link unless the provider
-  email is explicitly verified and trusted.
+- OAuth login claims an email that exists unverified locally: nothing happens unless the provider has
+  verified it. Then it goes to whoever has come: [Whose Account It Is](../identity/README.md#whose-account-it-is).
 - Enterprise domain routes email to SSO: reject or redirect email-login initiation according to the
   org/connection policy before issuing a challenge.
 - OTP brute force: enforce per-email/per-IP throttles and short TTLs.

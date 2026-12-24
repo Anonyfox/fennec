@@ -63,6 +63,8 @@ type t = {
   mutable ip_override : string option;                     (* real client IP, set by a trusted-proxy paw *)
   mutable scheme_override : string option;                 (* forwarded scheme, set by a trusted-proxy paw *)
   mutable path_params : (string * string) list;           (* captured by a :param / *splat route *)
+  mutable guard : (t -> t) option;                         (* who is asked before a route's handler runs,
+                                                              and has not been asked yet: see {!enter} *)
   mutable error : string option;                           (* a short error message when the request
                                                               failed through the funnel (handler
                                                               exception / timeout); read into the
@@ -80,7 +82,7 @@ let make (req : H.request) : t =
   { req; started_at = Access.now (); status = 200; resp_headers = []; resp_body = ""; state = Unset;
     upgrade = None; stream = None; before_send = []; before_send_last = []; assigns = Assigns.empty; query_params = None;
     cookies = None; body_params = None; files = None; meth_override = None; ip_override = None;
-    scheme_override = None; path_params = []; error = None; access_sink = None }
+    scheme_override = None; path_params = []; guard = None; error = None; access_sink = None }
 
 (* ============================ server-facing consumption ====================== *)
 (* What the server reads off a finished conn to write the response. Not usually
@@ -113,6 +115,7 @@ let answered (c : t) : bool = c.state <> Unset
 (* ============================ request readers ================================ *)
 
 let path (c : t) : string = c.req.H.path
+let raw_path (c : t) : string = c.req.H.raw_path
 
 (* the effective method — a method-override paw may have replaced it *)
 let meth (c : t) : H.meth = match c.meth_override with Some m -> m | None -> c.req.H.meth
@@ -149,12 +152,16 @@ let req_header (c : t) (k : string) : string option = Headers.get c.req.H.header
 (* all values for a (possibly repeated) request header, in order *)
 let req_headers (c : t) (k : string) : string list = Headers.get_all c.req.H.headers k
 
+(* What somebody has written is a text, or it becomes one: a database refuses other bytes, and a browser that gets them over a
+   websocket hangs up. *)
+let texts pairs = List.map (fun (name, value) -> (H.utf_8 name, H.utf_8 value)) pairs
+
 (* query params, percent-decoded, parsed + cached on first read *)
 let query_params (c : t) : (string * string) list =
   match c.query_params with
   | Some p -> p
   | None ->
-    let p = H.parse_query c.req.H.query_string in
+    let p = texts (H.parse_query c.req.H.query_string) in
     c.query_params <- Some p;
     p
 
@@ -180,11 +187,10 @@ let cookie (c : t) (name : string) : string option = List.assoc_opt name (cookie
 let ensure_body (c : t) : unit =
   if c.body_params = None then begin
     let ct = Option.value (Headers.get c.req.H.headers "content-type") ~default:"" in
-    let lct = String.lowercase_ascii ct in
     let params, files =
-      if String.starts_with ~prefix:"application/x-www-form-urlencoded" lct then
+      if String.starts_with ~prefix:"application/x-www-form-urlencoded" (String.lowercase_ascii ct) then
         (H.parse_query c.req.H.body, [])
-      else if String.starts_with ~prefix:"multipart/form-data" lct then
+      else if Multipart.is_form ct then
         match Multipart.boundary_of_content_type ct with
         | Some b ->
           let parts = Multipart.parse ~boundary:b c.req.H.body in
@@ -194,12 +200,17 @@ let ensure_body (c : t) : unit =
                 if p.filename = None then Some (p.name, p.data) else None)
               parts
           in
-          let files = List.filter (fun (p : Multipart.part) -> p.filename <> None) parts in
+          let files =
+            List.filter_map
+              (fun (p : Multipart.part) ->
+                Option.map (fun filename -> { p with name = H.utf_8 p.name; filename = Some (H.utf_8 filename) }) p.filename)
+              parts
+          in
           (fields, files)
         | None -> ([], [])
       else ([], [])
     in
-    c.body_params <- Some params;
+    c.body_params <- Some (texts params);
     c.files <- Some files
   end
 
@@ -209,6 +220,8 @@ let body_param (c : t) (k : string) : string option = List.assoc_opt k (body_par
 let files (c : t) : Multipart.part list = ensure_body c; Option.value c.files ~default:[]
 let file (c : t) (name : string) : Multipart.part option =
   List.find_opt (fun (p : Multipart.part) -> p.name = name) (files c)
+
+let path_names (c : t) : string list = List.map Paw_path.utf_8 (Paw_path.names (path c))
 
 let path_params (c : t) : (string * string) list = c.path_params
 let path_param (c : t) (k : string) : string option = List.assoc_opt k c.path_params
@@ -221,6 +234,11 @@ let segment (c : t) (k : string) : string =
     invalid_arg
       (Printf.sprintf "Conn.segment: the matched route has no :%s (it has %s)" k
          (match c.path_params with [] -> "none" | ps -> String.concat ", " (List.map (fun (n, _) -> ":" ^ n) ps)))
+
+(* of several proxies in a row each adds its own, and the first says how the client came *)
+let over_https (c : t) : bool =
+  let first said = String.lowercase_ascii (String.trim (List.hd (String.split_on_char ',' said))) in
+  scheme c = "https" || Option.map first (req_header c "x-forwarded-proto") = Some "https"
 
 (* the token of [Authorization: Bearer <token>] — the scheme is case-insensitive (RFC 7235) *)
 let bearer (c : t) : string option =
@@ -290,6 +308,44 @@ let override_scheme (c : t) (s : string) : t = c.scheme_override <- Some s; c
 (* set the captured path params (used by a :param/route) *)
 let set_path_params (c : t) (ps : (string * string) list) : t = c.path_params <- ps; c
 
+(* ---- between a route and its handler ---- *)
+
+let guard (c : t) (paw : t -> t) : t = c.guard <- Some paw; c
+
+(* a route has matched: what guards it is asked first, once *)
+let enter (c : t) (handler : t -> t) : t =
+  match c.guard with
+  | None -> handler c
+  | Some guard ->
+    c.guard <- None;
+    let c = guard c in
+    if answered c then c else handler c
+
+(* does the answer give away something? Not one that refuses or sends elsewhere, and not what a browser asks beforehand *)
+let gives (c : t) : bool =
+  match c.state with Set -> c.status < 300 && meth c <> H.OPTIONS | Streaming | Upgraded -> true | Unset | Halted -> false
+
+(* somebody has answered without [enter]: the answer is kept back while the guard is asked *)
+let check_answer (c : t) : t =
+  if c.guard = None || not (gives c) then c
+  else begin
+    let status = c.status and headers = c.resp_headers and body = c.resp_body and state = c.state and upgrade = c.upgrade and stream = c.stream in
+    c.status <- 200;
+    c.resp_headers <- [];
+    c.resp_body <- "";
+    c.state <- Unset;
+    c.upgrade <- None;
+    c.stream <- None;
+    enter c (fun c ->
+        c.status <- status;
+        c.resp_headers <- c.resp_headers @ headers;
+        c.resp_body <- body;
+        c.state <- state;
+        c.upgrade <- upgrade;
+        c.stream <- stream;
+        c)
+  end
+
 (* register a hook run on the final response just before sending. O(1): we prepend and
    reverse on apply, so hooks run in registration order (FIFO). This is how a paw
    touches the RESPONSE (compression, security headers, logging) without answering. *)
@@ -339,7 +395,7 @@ let redirect ?status (c : t) (location : string) : t =
     | None when c.status / 100 = 3 -> c.status
     | None -> ( match c.req.H.meth with H.GET | H.HEAD -> 302 | _ -> 303)
   in
-  c.resp_headers <- ("location", location) :: c.resp_headers;
+  c.resp_headers <- ("location", Paw_path.address location) :: c.resp_headers;
   c.status <- status;
   if c.state = Unset then (c.resp_body <- ""; c.state <- Set);
   c
@@ -477,6 +533,12 @@ let%test_unit "conn scheme" =
                   ~remote_ip:(Some "1.2.3.4") ()) in
   Hunt_unit.check_eq "conn scheme" ~expected:"https" ~got:(scheme c)
 
+let%test "who came over https: the connection says so or a proxy, and a header takes nothing away" =
+  let came scheme said = over_https (make (H.make_request ~meth:H.GET ~path:"/" ~scheme ~headers:(match said with "" -> [] | said -> [ ("X-Forwarded-Proto", said) ]) ())) in
+  List.for_all (came "https") [ ""; "http"; "nonsense" ]
+  && List.for_all (came "http") [ "https"; "HTTPS"; " https , http" ]
+  && not (List.exists (came "http") [ ""; "http"; "http, https"; ","; "wss" ])
+
 let%test "conn remote_ip" =
   let c = make (H.make_request ~meth:H.GET ~path:"/" ~host:"example.com" ~scheme:"https"
                   ~remote_ip:(Some "1.2.3.4") ()) in
@@ -535,6 +597,17 @@ let%test "param prefers the query string" =
   let c = make (H.make_request ~meth:H.POST ~path:"/" ~query_string:"a=q"
                   ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body:"a=b" ()) in
   param c "a" = Some "q"
+
+let%test "what comes in is a text, or it becomes one" =
+  let conn content_type body = make (H.make_request ~meth:H.POST ~path:"/" ~query_string:"q=%FF" ~headers:[ ("content-type", content_type) ] ~body ()) in
+  let upload =
+    conn "multipart/form-data; boundary=B"
+      "--B\r\nContent-Disposition: form-data; name=\"t\"\r\n\r\na\xff\r\n--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"\xe4.txt\"\r\n\r\n\xff\x00\r\n--B--\r\n"
+  in
+  query upload "q" = Some "\u{FFFD}"
+  && body_param (conn "application/x-www-form-urlencoded" "t=a%FF&u=gr%C3%BCn") "t" = Some "a\u{FFFD}"
+  && body_param upload "t" = Some "a\u{FFFD}"
+  && match file upload "f" with Some f -> f.filename = Some "\u{FFFD}.txt" && f.data = "\xff\x00" | None -> false
 
 (* ──── multipart file upload ──── *)
 

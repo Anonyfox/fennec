@@ -43,7 +43,9 @@ val pass : t
 
 (** [under prefixes paw] runs [paw] only for requests whose path is one of [prefixes] or below it
     (segment boundaries: ["/admin"] covers [/admin] and [/admin/x], never [/administrator]); every
-    other request passes through untouched. Scope a session + CSRF to the private screens so public
+    other request passes through untouched. No way to write a path passes it by: [//admin/x] and
+    [/%61dmin/x] are [/admin/x] for it as for the routes, see {!Conn.path}. Scope a session + CSRF to the
+    private screens so public
     pages carry no cookie:
     {[
       |> Paw.use (Paw.under [ "/admin"; "/account" ] (Paw.seq [ Paw.Session.make (); Paw.Csrf.make () ]))
@@ -244,8 +246,8 @@ val endpoint : ?name:string -> ?hosts:string list -> unit -> Endpoint.t
 (** Add always-run middleware (runs on every request, including 404s). *)
 val use : t -> Endpoint.t -> Endpoint.t
 
-(** Add matched-only middleware — runs solely when a route matches, so misses still 404 (the place
-    for auth and rate limiting). *)
+(** Add matched-only middleware (the place for auth and rate limiting): it runs once a route matches, before the
+    route's handler and in place of it when it answers, so misses still 404. See {!Endpoint.use_matched}. *)
 val use_matched : t -> Endpoint.t -> Endpoint.t
 
 (** Add an always-run paw at the {e front} of the pipeline. *)
@@ -281,12 +283,16 @@ val describe : ?doc:string -> string -> (Endpoint.route_info list -> t) -> Endpo
 (** Register GET+POST for [pattern] to one handler (a form: render on GET, accept on POST). *)
 val form : string -> t -> Endpoint.t -> Endpoint.t
 
-(** Mount a [target -> (string * int) option] sub-app (an SSR renderer or embedded asset map) under [?at]
-    (default ["/"]); it answers when it returns [Some (html, status)], carrying the page and its HTTP
-    status (so an unmatched SSR route can return a real 404, not a soft-404), and declines on [None].
+(** Mount a sub-app (an SSR renderer) under [?at] (default ["/"]). [None] says that a target is none of its
+    pages, and [Some page] that it is one: [page ()] renders it, after whoever guards the endpoint has let the
+    request in, and gives its HTTP status with it (so an unmatched SSR route can return a real 404, not a
+    soft-404).
+    {[
+      Paw.app (function "/" -> Some (fun () -> `Html (200, "<h1>home</h1>")) | _ -> None)
+    ]}
     [target] is the request path plus [?query] (still encoded) when there is one — what an isomorphic
     renderer needs to read search params during SSR; a renderer keyed by path alone splits at ['?']. *)
-val app : ?at:string -> (string -> (string * int) option) -> Endpoint.t -> Endpoint.t
+val app : ?at:string -> (string -> Endpoint.page option) -> Endpoint.t -> Endpoint.t
 
 (** {1 HTTP vocabulary}
 
@@ -391,7 +397,7 @@ module Cors = Cors
 (** Conservative security headers (CSP, HSTS, [X-Content-Type-Options], …). *)
 module Security_headers = Security_headers
 
-(** Redirect plain HTTP to HTTPS (honouring [X-Forwarded-Proto]). *)
+(** Redirect plain HTTP to HTTPS (whoever came over HTTPS, also to a proxy in front, passes: {!Conn.over_https}). *)
 module Force_https = Force_https
 
 (** {2 Authentication} *)
@@ -441,8 +447,8 @@ module Response_time = Response_time
 (** Let an HTML form spoof PUT/PATCH/DELETE via a [_method] field or override header. *)
 module Method_override = Method_override
 
-(** Canonicalize the path by stripping trailing slashes, with a [308] (method/body-preserving)
-    redirect — so URLs stay canonical and routes only declare the slash-free form. *)
+(** Send whoever writes a path with too many slashes on to the one that is meant ([/foo/ → /foo]), with a [308]
+    (method/body-preserving) redirect, so that each page has one address for caches and search engines. *)
 module Normalize_path = Normalize_path
 
 (** Behind a reverse proxy / load balancer, recover the real client IP and scheme from
@@ -516,8 +522,12 @@ module Cert_store = Cert_store
     wildcards and for the domains of customers too. *)
 module Acme = Acme
 
-(** A minimal outbound HTTPS client (used by {!Acme}). *)
+(** Call another server over HTTP: an external API, a webhook, another service, the provider of a sign-in. One that does not
+    answer runs into a timeout. *)
 module Https_client = Https_client
+
+(** A connection to another server, for a protocol of your own. *)
+module Dial = Dial
 
 (** One order of a certificate, which {!Acme} makes when there is a need. *)
 module Acme_client = Acme_client

@@ -1,8 +1,9 @@
 (* The middleware battery and the two pipeline phases — same flat pipe, two verbs.
 
    The ALWAYS phase ([use]) wraps every request — including 404s: logging, a correlation id,
-   security headers, CORS. The MATCHED phase ([use_matched]) runs only when a route matches, so an
-   unknown URL still 404s instead of being throttled or measured: rate limiting and metrics. *)
+   security headers, CORS. The MATCHED phase ([use_matched]) runs between a route that matches and its
+   handler, so an unknown URL still 404s instead of being throttled or measured, and a handler never
+   runs for whom the phase has turned away: rate limiting, logins, metrics. *)
 
 let app =
   Paw.endpoint ()

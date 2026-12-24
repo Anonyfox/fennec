@@ -135,6 +135,11 @@ let attach_identity identity_store ?verified_at ~created_at ~user_id key =
    and every idempotent re-seed of a demo user at boot — pay it for nothing. *)
 let create_user t ?id ?username ?email ?password ?profile () =
   let base = user_with_defaults ?id ?username ?email ?profile () in
+  Result.bind
+    (match List.find_opt (fun e -> Result.is_error (Email.normalize e.address)) base.emails with
+    | Some e -> Error (Invalid_user (Printf.sprintf "%S is no email address" e.address))
+    | None -> Ok ())
+  @@ fun () ->
   let password_ok =
     match password with
     | None -> Ok None
@@ -160,10 +165,7 @@ let create_user t ?id ?username ?email ?password ?profile () =
                       user)
                     (t.store.users.create_user user ~password_hash)))))
 
-let update_existing_user t uid f =
-  Result.bind (find_required_user t uid) (fun user ->
-      let updated = normalize_user (f user) in
-      t.store.users.update_user updated)
+let update_existing_user t uid f = t.store.users.update_user uid (fun user -> Ok (normalize_user (f user)))
 
 let set_username t uid username =
   update_existing_user t uid (fun user ->
@@ -189,16 +191,18 @@ let record_role_change t ?request ?actor ~target_user_id ~action ?role ~before ~
     Audit.Role_change actor Audit.Success
 
 let update_roles t ?actor ?request uid ~action ?role f =
-  Result.bind (find_required_user t uid) (fun user ->
-      let before = user.roles in
-      let roles = f before |> Roles.role_names |> Roles.normalize_roles in
-      Result.bind (Result.map_error role_error roles) (fun after ->
-          Result.map
-            (fun updated ->
-              if Roles.role_names before <> Roles.role_names after then
-                record_role_change t ?request ?actor ~target_user_id:uid ~action ?role ~before ~after ();
-              updated)
-            (t.store.users.update_user (normalize_user { user with roles = after }))))
+  let before = ref [] in
+  let change (user : user) =
+    before := user.roles;
+    let roles = f user.roles |> Roles.role_names |> Roles.normalize_roles in
+    Result.map (fun roles -> normalize_user { user with roles }) (Result.map_error role_error roles)
+  in
+  Result.map
+    (fun (user : user) ->
+      if Roles.role_names !before <> Roles.role_names user.roles then
+        record_role_change t ?request ?actor ~target_user_id:uid ~action ?role ~before:!before ~after:user.roles ();
+      user)
+    (t.store.users.update_user uid change)
 
 let set_roles t ?actor ?request uid roles =
   update_roles t ?actor ?request uid ~action:"replace" (fun _ -> roles)
@@ -238,9 +242,9 @@ let restore_detached_identity identity_store key link =
     (identity_store.Identity.attach ?verified_at:link.Identity.verified_at
        ~created_at:link.Identity.created_at ~user_id:link.Identity.user_id key)
 
-let update_user_after_attach t key attach updated =
+let update_user_after_attach t key attach uid change =
   Result.bind attach (fun attached ->
-      match t.store.users.update_user updated with
+      match t.store.users.update_user uid change with
       | Ok user -> Ok user
       | Error _ as e ->
         rollback_attached_identity t.store.identities key attached;
@@ -252,9 +256,9 @@ let detach_identity_for_update identity_store ?allow_last ~user_id key =
   | Identity.Link_not_found -> Ok None
   | Identity.Reject_last_credential -> Error (Login_rejected "Cannot remove the last usable credential")
 
-let update_user_after_detach t key detached updated =
+let update_user_after_detach t key detached uid change =
   Result.bind detached (fun detached ->
-      match t.store.users.update_user updated with
+      match t.store.users.update_user uid change with
       | Ok user -> Ok user
       | Error _ as e ->
         Option.iter (restore_detached_identity t.store.identities key) detached;
@@ -272,31 +276,24 @@ let add_email t ?(verified = false) uid raw_email =
   | Error e -> Error (email_error e)
   | Ok address ->
     let address = Email.address_to_string address in
-    Result.bind (find_required_user t uid) (fun user ->
+    let added (user : user) =
+      let is_it email = normalize_email email.address = address in
+      let known = List.map (fun email -> if is_it email then { address; verified = email.verified || verified } else email) user.emails in
+      Ok { user with emails = (if List.exists is_it user.emails then known else known @ [ { address; verified } ]) }
+    in
+    Result.bind (find_required_user t uid) (fun _ ->
         Result.bind
           (if verified then ensure_verified_email_available t uid address |> Result.map Option.some
            else Ok None)
           (fun key ->
-            let seen = ref false in
-            let emails =
-              List.map
-                (fun email ->
-                  if normalize_email email.address = address then (
-                    seen := true;
-                    { address; verified = email.verified || verified })
-                  else email)
-                user.emails
-            in
-            let emails = if !seen then emails else emails @ [ { address; verified } ] in
-            let updated = { user with emails } in
             match key with
-            | None -> t.store.users.update_user updated
+            | None -> t.store.users.update_user uid added
             | Some key ->
               let at = now () in
               update_user_after_attach t key
                 (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at
                    ~user_id:uid key)
-                updated))
+                uid added))
 
 let remove_email t ?allow_last uid raw_email =
   match Email.normalize raw_email with
@@ -307,14 +304,13 @@ let remove_email t ?allow_last uid raw_email =
         match List.find_opt (fun email -> normalize_email email.address = address) user.emails with
         | None -> Error (Invalid_user "Email is not on this user")
         | Some email ->
-          let emails = List.filter (fun email -> normalize_email email.address <> address) user.emails in
-          let updated = { user with emails } in
-          if not email.verified then t.store.users.update_user updated
+          let removed (user : user) = Ok { user with emails = List.filter (fun email -> normalize_email email.address <> address) user.emails } in
+          if not email.verified then t.store.users.update_user uid removed
           else
             Result.bind (email_key address) (fun key ->
                 update_user_after_detach t key
                   (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
-                  updated))
+                  uid removed))
 
 let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
   match (Email.normalize old_email, Email.normalize new_email) with
@@ -330,35 +326,29 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
             (if verified then ensure_verified_email_available t uid new_address |> Result.map Option.some
              else Ok None)
             (fun new_key ->
-              let replaced = ref false in
-              let emails =
-                user.emails
-                |> List.filter (fun email ->
-                       normalize_email email.address = old_address
-                       || normalize_email email.address <> new_address)
-                |> List.map (fun email ->
-                       if normalize_email email.address = old_address then (
-                         replaced := true;
-                         { address = new_address; verified })
-                       else email)
+              let replaced (user : user) =
+                let is one email = normalize_email email.address = one in
+                let others = List.filter (fun email -> is old_address email || not (is new_address email)) user.emails in
+                let it = { address = new_address; verified } in
+                if List.exists (is old_address) others then
+                  Ok { user with emails = List.map (fun email -> if is old_address email then it else email) others }
+                else Ok { user with emails = others @ [ it ] }
               in
-              let emails = if !replaced then emails else emails @ [ { address = new_address; verified } ] in
-              let updated = { user with emails } in
               match (old.verified && old_address <> new_address, new_key) with
-              | false, None -> t.store.users.update_user updated
+              | false, None -> t.store.users.update_user uid replaced
               | false, Some key ->
                 let at = now () in
                 update_user_after_attach t key
                   (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at
                      ~user_id:uid key)
-                  updated
+                  uid replaced
               | true, Some new_key ->
                 let at = now () in
                 Result.bind
                   (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at
                      ~user_id:uid new_key)
                   (fun attached ->
-                    match t.store.users.update_user updated with
+                    match t.store.users.update_user uid replaced with
                     | Error _ as e ->
                       rollback_attached_identity t.store.identities new_key attached;
                       e
@@ -374,29 +364,37 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
                 Result.bind (email_key old_address) (fun key ->
                     update_user_after_detach t key
                       (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
-                      updated)))
+                      uid replaced)))
 
-let set_user_status t uid status =
-  Result.bind (update_existing_user t uid (fun user -> { user with status })) (fun _ ->
-      Result.bind (t.store.users.bump_auth_epoch uid) (fun _ ->
-          Result.bind (find_required_user t uid) (fun user ->
-              record_audit ~target_user_id:uid
-                ~metadata:[ ("status", string_of_user_status status) ] t (Audit.Custom "user_status")
-                (Audit.User uid) Audit.Success;
-              Ok user)))
+(* A new password, or the end of an account, bumps the epoch, which only invalidates live sessions on the
+   epoch-GATED paths ([validate_every_request], [login_with_token]). The zero-read bearer ([verify_token])
+   path and [list_sessions] are epoch-blind for a token row that is still present, so the bump alone lets a
+   stolen token outlive it. Pruning the token ROWS closes that: revoke every (or every-but-one) live session
+   so a pre-existing token is dead on those paths too. Best-effort — the account is the source of truth and is
+   already committed; a revoke failure must not undo a successful reset. *)
+let revoke_all_sessions t uid = ignore (t.store.tokens.revoke_user uid ())
+
+(* only an account that [is_meant] by then; another one stays as it is *)
+let change_user_status t uid ~is_meant status =
+  let ( let* ) = Result.bind in
+  let changes = ref false in
+  let change (user : user) = changes := is_meant user.status; if !changes then { user with status } else user in
+  let* user = update_existing_user t uid change in
+  if not !changes then Ok user
+  else
+    let* _ = t.store.users.bump_auth_epoch uid in
+    if not (user_can_login status) then revoke_all_sessions t uid;
+    let* user = find_required_user t uid in
+    record_audit ~target_user_id:uid ~metadata:[ ("status", string_of_user_status status) ] t (Audit.Custom "user_status") (Audit.User uid)
+      Audit.Success;
+    Ok user
+
+let set_user_status t uid status = change_user_status t uid ~is_meant:(fun _ -> true) status
 
 let suspend_user t uid = set_user_status t uid Suspended
 let disable_user t uid = set_user_status t uid Disabled
 let restore_user t uid = set_user_status t uid Active
 let delete_user t uid = set_user_status t uid Deleted
-
-(* A password write bumps the epoch, which only invalidates live sessions on the epoch-GATED paths
-   ([validate_every_request], [login_with_token]). The zero-read bearer ([verify_token]) path and
-   [list_sessions] are epoch-blind for a token row that is still present, so the bump alone lets a
-   stolen token outlive a reset. Pruning the token ROWS closes that: revoke every (or every-but-one)
-   live session so a pre-existing token is dead on those paths too. Best-effort — the password hash is
-   the source of truth and is already committed; a revoke failure must not undo a successful reset. *)
-let revoke_all_sessions t uid = ignore (t.store.tokens.revoke_user uid ())
 
 let set_password t uid ~password =
   match t.password_hasher with
@@ -415,7 +413,7 @@ let set_password t uid ~password =
               (* administrative/recovery reset: terminate every existing session *)
               revoke_all_sessions t uid;
               ())
-            (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password)))
+            (t.store.users.set_password_hash_and_bump uid (Some (hasher.hash ~password))))
 
 let change_password t ?current_sid uid ~old_password ~new_password =
   match t.password_hasher with
@@ -444,14 +442,15 @@ let change_password t ?current_sid uid ~old_password ~new_password =
                 record_audit ~target_user_id:uid ~mechanism:Audit.Password t Audit.Password_change
                   (Audit.User uid) Audit.Success;
                 ())
-              (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password:new_password))))
+              (* only in the place of the one that was right: whoever has had the account taken back meanwhile, by a link, keeps it *)
+              (t.store.users.set_password_hash_and_bump uid ~was:(Some hash) (Some (hasher.hash ~password:new_password)))))
 
 let add_service service user =
   match service with
-  | None -> user
+  | None -> Ok user
   | Some (name, doc) ->
     let name = String.trim name in
-    if name = "" then user else { user with services = (name, doc) :: List.remove_assoc name user.services }
+    Ok (if name = "" then user else { user with services = (name, doc) :: List.remove_assoc name user.services })
 let linked_identities t uid =
   Result.bind (find_required_user t uid) (fun _ -> Ok (t.store.identities.Identity.list ~user_id:uid ()))
 
@@ -459,6 +458,8 @@ let unlink_identity t ?allow_last uid key =
   Result.bind (find_required_user t uid) (fun _ ->
       match t.store.identities.Identity.detach ?allow_last ~user_id:uid key with
       | Identity.Detach link ->
+        (* the link is what counts ([linked_passkey]), and it is gone: this is the rest of it *)
+        if Identity.kind key = Identity.Passkey then ignore (t.store.passkeys.Passkey.delete (Identity.subject key));
         Result.map
           (fun _ ->
             record_audit ~target_user_id:uid t Audit.Identity_unlink (Audit.User uid) Audit.Success;
@@ -488,20 +489,59 @@ let merge_identities t ~from_user_id ~into_user_id =
                       plan)
                     (t.store.users.bump_auth_epoch into_user_id))))
 
+(* ---- addresses that nobody has proved ----
+
+   Anybody can sign up with any address, or type any into their account. So an address that was never proved says nothing about whose an
+   account is. Whoever proves that it is theirs, by what was mailed there or by a provider that has checked it, is not to share an account
+   with the one who has typed it in, nor to be kept out by them. *)
+
+(* Whoever has set up a second factor protects the account, also from somebody who can read their mail. So such a one is never given away:
+   whoever comes is asked for that factor. *)
+let has_active_mfa t (user : user) =
+  List.exists (fun (enrollment : Mfa.enrollment) -> enrollment.status = Mfa.Active) (t.store.mfa.Mfa.list ~user_id:user.id ())
+
+let is_proved (user : user) = List.exists (fun (email : email) -> email.verified) user.emails
+let has_proved (user : user) address = List.exists (fun (e : email) -> e.verified && normalize_email e.address = normalize_email address) user.emails
+
+(* Nobody has ever proved an address of this account, and now somebody has. It may be their own, or the work of somebody who waits in it for
+   them. So it is theirs from now on, with all that is in it, and nothing opens it any more that has opened it before; only what a
+   directory has linked stays, for that opens nothing. *)
+let hand_over t ?was (user : user) address =
+  let ( let* ) = Result.bind in
+  let uid = user.id in
+  let stored answer = Result.map ignore (Result.map_error (fun why -> Store_error why) answer) in
+  let all each items = List.fold_left (fun so_far item -> Result.bind so_far (fun () -> each item)) (Ok ()) items in
+  let* _ = t.store.users.set_password_hash_and_bump uid ?was None in
+  let* _ = t.store.tokens.revoke_user uid () in
+  let opened_it (link : Identity.link) = Identity.kind link.key <> Identity.Scim in
+  let links = List.filter opened_it (t.store.identities.Identity.list ~user_id:uid ()) in
+  List.iter (fun (link : Identity.link) -> ignore (t.store.identities.Identity.detach ~allow_last:true ~user_id:uid link.key)) links;
+  let* () = all (fun (c : Passkey.credential) -> stored (t.store.passkeys.Passkey.delete c.id)) (t.store.passkeys.Passkey.list ~user_id:uid ()) in
+  let* () = all (fun (e : Mfa.enrollment) -> stored (t.store.mfa.Mfa.delete e.id)) (t.store.mfa.Mfa.list ~user_id:uid ()) in
+  let* key = email_key address in
+  let at = now () in
+  let* user =
+    update_user_after_attach t key
+      (attach_identity_for_update t.store.identities ~verified_at:at ~created_at:at ~user_id:uid key)
+      uid
+      (fun user -> Ok { user with emails = [ { address = normalize_email address; verified = true } ]; services = [] })
+  in
+  record_audit ~target_user_id:uid t (Audit.Custom "account_handed_over") (Audit.User uid) Audit.Success;
+  Ok user
+
 let link_identity t ?(now = now) uid (facts : external_identity) =
-  Result.bind (find_required_user t uid) (fun user ->
+  Result.bind (find_required_user t uid) (fun _ ->
       let created_at = now () in
       let verified_at = if facts.email_verified || Identity.usable_for_login facts.key then Some created_at else None in
       Result.bind
         (attach_identity t.store.identities ?verified_at ~created_at ~user_id:uid facts.key)
         (fun linked ->
-          let user = add_service facts.service user in
-          Result.bind (t.store.users.update_user user) (fun _ ->
+          Result.bind (t.store.users.update_user uid (add_service facts.service)) (fun _ ->
               record_audit ~target_user_id:uid t Audit.Identity_link (Audit.User uid) Audit.Success;
               Ok linked)))
 
 let link_current_identity t ?now c facts =
-  match user_id c with
+  match signed_in_now t c with
   | None -> Error User_not_found
   | Some uid -> link_identity t ?now uid facts
 
@@ -561,11 +601,26 @@ let confirm_totp_enrollment t ?time id ~code =
                   ~metadata:[ ("status", "active"); ("factor", "totp") ];
                 Ok next)))
 
+(* A code has a few digits, and whoever has the password may sign in as often as they like. So the wrong ones count for the account,
+   by whatever way they come. *)
+let looking_at_a_code t uid check =
+  match Throttle.code_allowed t.rate_limit ~account:uid with
+  | Error seconds ->
+    let minutes = (seconds + 59) / 60 in
+    Error (Login_rejected (Printf.sprintf "Too many codes were wrong, try again in %d minute%s" minutes (if minutes = 1 then "" else "s")))
+  | Ok () ->
+    let answer = check () in
+    (match answer with
+    | Ok _ -> Throttle.code_fitted t.rate_limit ~account:uid
+    | Error e -> record_audit ~target_user_id:uid ~mechanism:Audit.Mfa t Audit.Mfa_step_up (Audit.User uid) (Audit.Failure (string_of_error e)));
+    answer
+
 let verify_totp_factor t ?time id ~code =
   match t.store.mfa.Mfa.find id with
   | None -> Error User_not_found
   | Some enrollment when enrollment.status <> Mfa.Active -> Error (Login_rejected "MFA enrollment is not active")
   | Some current ->
+    looking_at_a_code t current.user_id @@ fun () ->
     Result.bind (totp_of_enrollment t current) (fun totp ->
         Result.bind
           (Result.map_error mfa_enrollment_error
@@ -613,6 +668,7 @@ let consume_backup_code t uid ~code =
   | None -> Error User_not_found
   | Some enrollment when enrollment.status <> Mfa.Active -> Error (Login_rejected "Backup codes are not active")
   | Some current ->
+    looking_at_a_code t uid @@ fun () ->
     let mfa = mfa_service t in
     Result.bind
       (Result.map_error mfa_enrollment_error (Mfa.consume_backup_code mfa ~hashes:current.backup_hashes ~code))
@@ -631,9 +687,11 @@ let create_org t ?(now = now) ?status ?domains ?policy ~id ~name () =
             Audit.Success ~metadata:[ ("action", "create_org") ];
           Ok org))
 
+let no_such_org = Login_rejected "Organization not found"
+
 let add_org_member t ?(now = now) ?status ?role ?external_id ~org_id ~user_id () =
   match t.store.orgs.Org.find_org org_id with
-  | None -> Error (Login_rejected "Organization not found")
+  | None -> Error no_such_org
   | Some _ ->
     Result.bind (find_required_user t user_id) (fun _ ->
         Result.bind
@@ -643,9 +701,14 @@ let add_org_member t ?(now = now) ?status ?role ?external_id ~org_id ~user_id ()
             Result.bind
               (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_membership membership))
               (fun () ->
-                record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ~mechanism:Audit.Org t
-                  Audit.Org_policy_change (Audit.User user_id) Audit.Success ~metadata:[ ("action", "add_member") ];
-                Ok membership)))
+                (* deleted meanwhile: whoever deletes it may have looked for its members before this one was there *)
+                if t.store.orgs.Org.find_org org_id = None then (
+                  ignore (t.store.orgs.Org.delete_membership ~org_id ~user_id);
+                  Error no_such_org)
+                else (
+                  record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ~mechanism:Audit.Org t
+                    Audit.Org_policy_change (Audit.User user_id) Audit.Success ~metadata:[ ("action", "add_member") ];
+                  Ok membership))))
 
 let invite_hash t token = sha256_hex (signing_secret t ^ "\000accounts-invite\000" ^ token)
 
@@ -693,24 +756,34 @@ let accept_org_invite t ?(now = now) token ~user_id =
       | Some invite
         when not (List.exists (fun email -> normalize_email email.address = invite.email) user.emails) ->
         Error (Login_rejected "Invite email does not belong to this user")
-      | Some invite ->
-        Result.bind
-          (add_org_member t ~now ~role:invite.role ~org_id:invite.org_id ~user_id ())
-          (fun membership ->
-            let invite = { invite with status = Org.Invite_accepted; accepted_at = Some (now ()) } in
-            Result.bind
-              (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_invite invite))
-              (fun () -> Ok membership)))
+      | Some invite -> (
+        (* The invite comes first: whoever takes it back at the same moment hears that it is too late, or this one does. *)
+        let accept (i : Org.invite) =
+          if i.token_hash = invite.token_hash && org_invite_open ~now i then
+            Some { i with status = Org.Invite_accepted; accepted_at = Some (now ()) }
+          else None
+        in
+        match t.store.orgs.Org.update_invite invite.id accept with
+        | Error e -> Error (Store_error e)
+        | Ok None -> Error (Login_rejected "Invite is not pending")
+        | Ok (Some _) ->
+          let joined = add_org_member t ~now ~role:invite.role ~org_id:invite.org_id ~user_id () in
+          (* good for another try, then *)
+          if Result.is_error joined then ignore (t.store.orgs.Org.update_invite invite.id (fun _ -> Some invite));
+          joined))
 
 let revoke_org_invite t ?(now = now) ?actor ?request id =
-  match t.store.orgs.Org.find_invite id with
-  | Some invite when invite.status = Org.Invite_pending ->
-    let invite = { invite with status = Org.Invite_revoked; revoked_at = Some (now ()) } in
-    Result.bind (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_invite invite)) (fun () ->
-        org_audit t ~now ?actor ?request ~org_id:invite.org_id "revoke_invite";
-        Ok invite)
-  | Some _ -> Error (Login_rejected "Invite is not pending")
-  | None -> Error (Login_rejected "Invite not found")
+  let take_back (i : Org.invite) =
+    if i.status = Org.Invite_pending then Some { i with status = Org.Invite_revoked; revoked_at = Some (now ()) } else None
+  in
+  match t.store.orgs.Org.update_invite id take_back with
+  | Error e -> Error (Store_error e)
+  | Ok (Some invite) ->
+    org_audit t ~now ?actor ?request ~org_id:invite.org_id "revoke_invite";
+    Ok invite
+  | Ok None ->
+    let is_there = t.store.orgs.Org.find_invite id <> None in
+    Error (Login_rejected (if is_there then "Invite is not pending" else "Invite not found"))
 
 let audit_log t ?target_user_id ?org_id ?kind () = Audit.list ?target_user_id ?org_id ?kind t.store.audit
 
@@ -728,15 +801,15 @@ let org_invites t ?(now = now) org_id =
   |> List.filter (fun (i : Org.invite) -> i.status = Org.Invite_pending && i.expires_at > now ())
 
 let set_org_member_role t ?(now = now) ?(actor = Audit.Anonymous) ?request ~org_id ~user_id role =
-  match t.store.orgs.Org.find_membership ~org_id ~user_id with
-  | None -> Error (Login_rejected "Not a member of this organization")
-  | Some m ->
-    Result.bind (Result.map_error (fun e -> Login_rejected (Org.string_of_error e)) (Org.normalize_role role)) (fun role ->
-        let m = { m with role; updated_at = Some (now ()) } in
-        Result.bind (Result.map_error (fun e -> Store_error e) (t.store.orgs.Org.upsert_membership m)) (fun () ->
-            record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ?request ~mechanism:Audit.Org t Audit.Role_change
-              actor Audit.Success ~metadata:[ ("role", role) ];
-            Ok m))
+  Result.bind (Result.map_error (fun e -> Login_rejected (Org.string_of_error e)) (Org.normalize_role role)) (fun role ->
+      let give (m : Org.membership) = Some { m with role; updated_at = Some (now ()) } in
+      match t.store.orgs.Org.update_membership ~org_id ~user_id give with
+      | Error e -> Error (Store_error e)
+      | Ok None -> Error (Login_rejected "Not a member of this organization")
+      | Ok (Some m) ->
+        record_audit ~at:(now ()) ~target_user_id:user_id ~org_id ?request ~mechanism:Audit.Org t Audit.Role_change
+          actor Audit.Success ~metadata:[ ("role", role) ];
+        Ok m)
 
 let remove_org_member t ?(now = now) ?actor ?request ~org_id ~user_id () =
   match t.store.orgs.Org.delete_membership ~org_id ~user_id with
@@ -753,12 +826,12 @@ let delete_org t ?(now = now) ?actor ?request id =
   | None -> Error (Login_rejected "Organization not found")
   | Some _ ->
     let rec each f = function [] -> Ok () | x :: rest -> Result.bind (f x) (fun _ -> each f rest) in
-    let removed =
+    let without_people () =
       Result.bind (each (fun (m : Org.membership) -> orgs.Org.delete_membership ~org_id:id ~user_id:m.user_id) (orgs.Org.list_memberships ~org_id:id ()))
-        (fun () ->
-          Result.bind (each (fun (i : Org.invite) -> orgs.Org.delete_invite i.id) (orgs.Org.list_invites ~org_id:id ()))
-            (fun () -> orgs.Org.delete_org id))
+        (fun () -> each (fun (i : Org.invite) -> orgs.Org.delete_invite i.id) (orgs.Org.list_invites ~org_id:id ()))
     in
+    (* and once more for whoever joined until it was gone *)
+    let removed = Result.bind (without_people ()) (fun () -> Result.bind (orgs.Org.delete_org id) (fun _ -> without_people ())) in
     match removed with
     | Ok _ -> org_audit t ~now ?actor ?request ~org_id:id "delete_org"; Ok ()
     | Error e -> Error (Store_error e)
@@ -779,19 +852,12 @@ let issue_email_verification t ?ttl uid raw_email =
         let email = email_service t ?ttl () in
         Result.map_error email_error (Email.issue_verification email (Email.binding ~user_id:uid address)))
 
-let mark_email_verified user address =
+let mark_email_verified address (user : user) =
   let address = Email.address_to_string address in
-  let seen = ref false in
-  let emails =
-    List.map
-      (fun e ->
-        if normalize_email e.address = address then (
-          seen := true;
-          { address; verified = true })
-        else e)
-      user.emails
-  in
-  if !seen then Ok { user with emails } else Error (Invalid_user "Email is not on this user")
+  let is_it (email : email) = normalize_email email.address = address in
+  if List.exists is_it user.emails then
+    Ok { user with emails = List.map (fun email -> if is_it email then { address; verified = true } else email) user.emails }
+  else Error (Invalid_user "Email is not on this user")
 
 let verified_email_key address =
   match Identity.email ~verified:true (Email.address_to_string address) with
@@ -810,64 +876,98 @@ let verify_email t token =
       match Email.normalize raw_email with
       | Error e -> Error (email_error e)
       | Ok address ->
-        Result.bind (find_required_user t uid) (fun user ->
-                Result.bind (mark_email_verified user address) (fun updated ->
-                    Result.bind (verified_email_key address) (fun key ->
-                        let created_at = now () in
-                        Result.map
-                          (fun user ->
-                            record_audit ~target_user_id:uid ~mechanism:Audit.Email t
-                              Audit.Email_verification (Audit.User uid) Audit.Success;
-                            user)
-                          (update_user_after_attach t key
-                             (attach_identity_for_update t.store.identities ~verified_at:created_at
-                                ~created_at ~user_id:uid key)
-                             updated))))))
+        let verified = mark_email_verified address in
+        Result.bind (Result.bind (find_required_user t uid) verified) (fun _ ->
+            Result.bind (verified_email_key address) (fun key ->
+                let created_at = now () in
+                Result.map
+                  (fun user ->
+                    record_audit ~target_user_id:uid ~mechanism:Audit.Email t Audit.Email_verification (Audit.User uid) Audit.Success;
+                    user)
+                  (update_user_after_attach t key
+                     (attach_identity_for_update t.store.identities ~verified_at:created_at ~created_at ~user_id:uid key)
+                     uid verified)))))
+
+(* What a link for a new password remembers of the one that was there when it was sent. It is only good in the place of that one: a second
+   link, or one that lay in a mailbox when its owner had already changed the password, sets none. *)
+let mark_of_password = function None -> "none" | Some hash -> String.sub (sha256_hex hash) 0 32
 
 let issue_password_reset t ?ttl raw_email =
   match Email.normalize raw_email with
   | Error e -> Error (email_error e)
   | Ok address -> (
     let email = Email.address_to_string address in
-    match t.store.users.find_user_by_email email with
+    let with_its_hash = function None -> Ok None | Some (u : user) -> Result.map (fun hash -> Some (u, hash)) (t.store.users.password_hash u.id) in
+    match Result.bind (t.store.users.find_user_by_email email) with_its_hash with
     | Error _ as e -> e
     | Ok None -> Ok None
-    | Ok (Some user) ->
+    (* only typed in: a slip would open the account to whoever has that address *)
+    | Ok (Some (user, _)) when is_proved user && not (has_proved user email) -> Ok None
+    | Ok (Some (user, hash)) ->
       let challenges = challenge_service t ?ttl () in
-      let metadata = { Challenge.empty_metadata with user_id = Some user.id; email = Some email } in
+      let data = [ ("password", Bson.str (mark_of_password hash)) ] in
+      let metadata = { Challenge.empty_metadata with user_id = Some user.id; email = Some email; data } in
       Result.map_error
         (fun e -> Login_rejected (Challenge.string_of_error e))
         (Challenge.create challenges ~purpose:Challenge.Password_reset ~metadata ())
       |> Result.map (fun issued ->
              Some ({ token = issued.Challenge.token; record = issued.record; user } : password_reset)))
 
+(* Whether a password may be the one that a link is for. This comes before the link is used up: whoever hears that it is too short has to
+   be able to try again. What is wrong with a link that is none, [consume] says. *)
+let validate_password_for t challenges ~purpose token password =
+  let record = Result.to_option (Challenge.about challenges ~purpose token) in
+  match Option.map (find_required_user t) (Option.bind record (fun r -> r.metadata.user_id)) with
+  | Some (Ok user) -> validate_password_policy t ?email:(primary_email user) ?username:user.username password
+  | Some (Error _) | None -> Ok ()
+
+(* A link was sent to an address, and it is good for as long as that is one of the account: who has taken one off, for its mailbox is not
+   theirs any more, need not fear what lies in there. *)
+let still_reaches (record : Challenge.record) (user : user) =
+  let is_it address (email : email) = normalize_email email.address = normalize_email address in
+  match record.metadata.email with
+  | Some address when not (List.exists (is_it address) user.emails) -> Error (Login_rejected "The link was sent to an address that is not on this account any more")
+  | _ -> Ok ()
+
+(* Sets the password that somebody has chosen by a link, in the place of the one that [was] there. The link was mailed to an address, so
+   whoever has it proves that address, too. *)
+let set_password_by_link t (record : Challenge.record) (user : user) ~was hash =
+  let ( let* ) = Result.bind in
+  let* was =
+    match record.metadata.email with
+    | Some address when not (is_proved user || has_active_mfa t user) -> Result.map (fun _ -> None) (hand_over t ~was user address)
+    | _ -> Ok was
+  in
+  Result.map ignore (t.store.users.set_password_hash_and_bump user.id ~was (Some hash))
+
 let reset_password_user t token ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
   | Some hasher ->
+    let ( let* ) = Result.bind in
     let challenges = challenge_service t () in
-    match Challenge.consume challenges ~purpose:Challenge.Password_reset token with
-    | Error e -> Error (Login_rejected (Challenge.string_of_error e))
-    | Ok record -> (
-      match record.Challenge.metadata.user_id with
-      | None -> Error (Login_rejected "Password reset did not bind a user")
-      | Some uid ->
-        Result.bind (find_required_user t uid) (fun reset_user ->
-            match
-              validate_password_policy t ?email:(primary_email reset_user) ?username:reset_user.username
-                password
-            with
-            | Error _ as e -> e
-            | Ok () ->
-              Result.bind (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password)) (fun _ ->
-                Result.bind (find_required_user t uid) (fun user ->
-                    ensure_password_identity t user;
-                    (* a reset is a security action: terminate every pre-existing session *)
-                    revoke_all_sessions t uid;
-                    record_audit ~target_user_id:uid ~mechanism:Audit.Password t Audit.Password_reset
-                      (Audit.User uid) Audit.Success;
-                    Ok user)))
-      )
+    let* () = validate_password_for t challenges ~purpose:Challenge.Password_reset token password in
+    let* record =
+      Result.map_error
+        (fun e -> Login_rejected (Challenge.string_of_error e))
+        (Challenge.consume challenges ~purpose:Challenge.Password_reset token)
+    in
+    let* uid = Option.to_result ~none:(Login_rejected "Password reset did not bind a user") record.metadata.user_id in
+    let* user = find_required_user t uid in
+    let* () = still_reaches record user in
+    let* was = t.store.users.password_hash uid in
+    let too_late = Error (Login_rejected "The password was changed after this link was sent") in
+    let* () =
+      if List.assoc_opt "password" record.metadata.data <> Some (Bson.str (mark_of_password was)) then too_late
+      else match set_password_by_link t record user ~was (hasher.hash ~password) with Error Invalid_password -> too_late | other -> other
+    in
+    let* user = find_required_user t uid in
+    ensure_password_identity t user;
+    (* a reset is a security action: terminate every pre-existing session *)
+    revoke_all_sessions t uid;
+    record_audit ~target_user_id:uid ~mechanism:Audit.Password t Audit.Password_reset (Audit.User uid) Audit.Success;
+    Ok user
+
 let issue_enrollment t ?ttl uid =
   Result.bind (find_required_user t uid) (fun user ->
       match t.store.users.password_hash uid with
@@ -889,19 +989,18 @@ let issue_enrollment t ?ttl uid =
         |> Result.map (fun issued ->
                ({ token = issued.Challenge.token; record = issued.record; user } : enrollment)))
 
-let consume_enrollment t token =
-  let challenges = challenge_service t () in
+let consume_enrollment challenges token =
   match Challenge.consume challenges ~purpose:Challenge.Recovery token with
   | Error e -> Error (Login_rejected (Challenge.string_of_error e))
   | Ok record -> (
     match (record.Challenge.metadata.user_id, List.assoc_opt "kind" record.Challenge.metadata.data) with
-    | Some uid, Some (Bson.String "enrollment") -> Ok uid
+    | Some uid, Some (Bson.String "enrollment") -> Ok (uid, record)
     | _ -> Error (Login_rejected "Enrollment token did not bind a user"))
 
 (* ---- delivering the account emails — Meteor's Accounts.sendVerificationEmail / sendResetPasswordEmail /
    sendEnrollmentEmail. Each issues the challenge, builds the action URL (base = Paw.Url.base () — FENNEC_URL, else
-   the primary endpoint's dev port or production host; pass [~link] for a custom route), renders the configured template, and submits via
-   the ambient {!Fennec_mail} transport. Errors come back as a human string. ---- *)
+   the primary endpoint's dev port or production host; pass [~link] for a custom route), renders the configured template, and leaves the
+   mail to the outbox: nobody waits for the mail server, and none is lost while it is away. Errors come back as a human string. ---- *)
 
 (* the primary endpoint's public base (Paw.Url: FENNEC_URL, else the real dev port / production host) *)
 let mail_base_url () = Paw.Url.base ()
@@ -924,7 +1023,12 @@ let deliver t (select : Mailer.templates -> Mailer.template) ~email ~url =
   | None -> Error "Accounts: email templates not configured (call set_email_templates first)"
   | Some tpls -> (
     let msg = Mailer.message ~from:tpls.Mailer.from ~site_name:tpls.Mailer.site_name (select tpls) ~email ~url in
-    match Fennec_mail.send msg with Ok () -> Ok () | Error e -> Error (Fennec_mail.string_of_error e))
+    match Fennec_mail.send_later msg with Ok () -> Ok () | Error e -> Error (Fennec_mail.string_of_error e))
+
+(* a visitor who has asked for a mail is not told why there is none *)
+let tell_unless_sent = function
+  | Ok _ -> ()
+  | Error why -> Printf.eprintf "[accounts] a mail could not be sent: %s\n%!" why
 
 let send_verification_email t ?(link = default_link "/verify-email") uid =
   match find_required_user t uid with
@@ -938,12 +1042,22 @@ let send_verification_email t ?(link = default_link "/verify-email") uid =
       | Ok issued ->
         deliver t (fun tp -> tp.Mailer.verify_email) ~email ~url:(link ~token:(Challenge.token_to_string issued.Email.token))))
 
+(* What is done for an account takes a few milliseconds more than looking in vain for one, and that could be measured: so nobody has an
+   answer before fifty. Without a loop, as in a script, there is nobody who waits for one. *)
+let in_even_time work =
+  match Eio.Fiber.check () with
+  | () -> fst (Eio.Fiber.pair work (fun () -> Eio_unix.sleep 0.05))
+  | exception Effect.Unhandled _ -> work ()
+
+(* non-enumerating: neither the answer nor the time that it takes reveals whether the address has an account *)
 let send_reset_password_email t ?(link = default_link "/reset-password") email =
-  match issue_password_reset t ~ttl:t.config.reset_token_lifetime email with
-  | Error e -> Error (string_of_error e)
-  | Ok None -> Ok () (* non-enumerating: never reveal whether the address has an account *)
-  | Ok (Some pr) ->
-    deliver t (fun tp -> tp.Mailer.reset_password) ~email ~url:(link ~token:(Challenge.token_to_string pr.token))
+  in_even_time @@ fun () ->
+  if Result.is_error (Email.normalize email) then Ok ()
+  else
+    match issue_password_reset t ~ttl:t.config.reset_token_lifetime email with
+    | Error e -> Error (string_of_error e)
+    | Ok None -> Ok ()
+    | Ok (Some pr) -> deliver t (fun tp -> tp.Mailer.reset_password) ~email ~url:(link ~token:(Challenge.token_to_string pr.token))
 
 (* Meteor's Accounts.createUserVerifyingEmail: create the user, then send a verification email to that
    address in one step. The user IS created on success; delivery is best-effort (a failure does not undo
@@ -951,7 +1065,7 @@ let send_reset_password_email t ?(link = default_link "/reset-password") email =
 let create_user_verifying_email t ?id ?username ~email ?password ?profile ?link () =
   Result.map
     (fun user ->
-      ignore (send_verification_email t ?link user.id);
+      tell_unless_sent (send_verification_email t ?link user.id);
       user)
     (create_user t ?id ?username ~email ?password ?profile ())
 
@@ -984,16 +1098,21 @@ let enroll_account_user t token ~password =
   match t.password_hasher with
   | None -> Error Password_not_configured
   | Some hasher ->
-    Result.bind (consume_enrollment t token) (fun uid ->
-        Result.bind (find_required_user t uid) (fun user ->
-            Result.bind
-              (validate_password_policy t ?email:(primary_email user) ?username:user.username password)
-              (fun () ->
-                Result.bind (t.store.users.set_password_hash_and_bump uid (hasher.hash ~password)) (fun _ ->
-                    Result.bind (find_required_user t uid) (fun user ->
-                        ensure_password_identity t user;
-                        (* enrollment sets the first password: terminate any pre-existing session *)
-                        revoke_all_sessions t uid;
-                        record_audit ~target_user_id:uid ~mechanism:Audit.Password t
-                          (Audit.Custom "enrollment") (Audit.User uid) Audit.Success;
-                        Ok user)))))
+    let ( let* ) = Result.bind in
+    let challenges = challenge_service t () in
+    let* () = validate_password_for t challenges ~purpose:Challenge.Recovery token password in
+    let* uid, record = consume_enrollment challenges token in
+    let* user = find_required_user t uid in
+    let* () = still_reaches record user in
+    (* for the first password, and for no other: such a link is good for a month *)
+    let* () =
+      match set_password_by_link t record user ~was:None (hasher.hash ~password) with
+      | Error Invalid_password -> Error (Login_rejected "User already has a password")
+      | other -> other
+    in
+    let* user = find_required_user t uid in
+    ensure_password_identity t user;
+    (* enrollment sets the first password: terminate any pre-existing session *)
+    revoke_all_sessions t uid;
+    record_audit ~target_user_id:uid ~mechanism:Audit.Password t (Audit.Custom "enrollment") (Audit.User uid) Audit.Success;
+    Ok user

@@ -21,16 +21,14 @@ let header_get = Paw.Https_client.header_get
 
 let form_encode pairs = String.concat "&" (List.map (fun (k, v) -> H.percent_encode k ^ "=" ^ H.percent_encode v) pairs)
 
-(* the production transport: one HTTPS request per call over Paw.Https_client. A malformed URL,
-   resolution failure, or TLS error raises inside Https_client.request; we catch it and return a
-   transport-level error so the exchange fails closed (redirect to the provider's error route)
-   rather than crashing the request fiber. *)
+(* the production transport: one HTTPS request per call over Paw.Https_client. Whatever goes wrong with
+   it is a Failure; as a transport-level error the exchange fails closed (redirect to the provider's
+   error route) rather than crashing the request fiber. *)
 let default ~net ?authenticator () : transport =
  fun ~meth ~url ~headers ~body ->
   match Paw.Https_client.request ~net ?authenticator ~meth ~headers ~body url with
   | resp -> Ok resp
   | exception Failure msg -> Error msg
-  | exception exn -> Error (Printexc.to_string exn)
 
 (* the fail-closed default: no transport installed ⇒ never connect. *)
 let unconfigured : transport = fun ~meth:_ ~url:_ ~headers:_ ~body:_ -> Error "Accounts: outbound HTTP transport not configured (Fennec.serve installs it at boot)"

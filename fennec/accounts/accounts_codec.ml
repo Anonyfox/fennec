@@ -58,15 +58,14 @@ open Accounts_base
   let set_fields doc =
     Bson.fields doc |> List.filter (fun (k, _) -> k <> "_id") |> Bson.doc
 
-  (* Login-token row. [_id] is the session [sid]; [hashedToken] is the only secret-bearing field
-     (the raw token is never stored). [session_info_of_doc] drops [hashedToken] — listings never
-     surface it. *)
+  (* Login-token row. [_id] is the hash of the token (the raw token is never stored), [sid] the session that it belongs to.
+     [session_info_of_doc] drops the hash — listings never surface it. *)
   let token_to_doc (s : session_info) ~hashed =
     Bson.doc
       [
-        ("_id", Bson.str s.session_id);
+        ("_id", Bson.str hashed);
+        ("sid", Bson.str s.session_id);
         ("userId", Bson.str s.user_id);
-        ("hashedToken", Bson.str hashed);
         ("createdAt", Bson.float s.created_at);
         ("expiresAt", Bson.float s.expires_at);
         ("lastActiveAt", Bson.float s.last_active_at);
@@ -76,7 +75,7 @@ open Accounts_base
   let session_info_of_doc = function
     | Bson.Document _ as d -> (
       match
-        (doc_get_string d "_id", doc_get_string d "userId", opt_float (Bson.get d "createdAt"),
+        (doc_get_string d "sid", doc_get_string d "userId", opt_float (Bson.get d "createdAt"),
          opt_float (Bson.get d "expiresAt"))
       with
       | Some session_id, Some user_id, Some created_at, Some expires_at ->

@@ -1,7 +1,7 @@
 (* Bridge Mail through the effects outbox — invisible machinery, installed by {!Fennec.serve}. A
    [Mail.send] made inside a workflow body (a transaction is open) or a reaction ([@after]) is recorded
-   in the outbox and delivered durably + exactly-once by the worker; a send made anywhere else (a request
-   handler, accounts) is sent inline, unchanged. This lives in the app layer because it joins Mail (a
+   in the outbox and delivered durably by the worker, and so is each [Mail.send_later]; a send made anywhere
+   else (a request handler) is sent inline, unchanged. This lives in the app layer because it joins Mail (a
    transport) and the workflow outbox (orchestration) — neither depends on the other; the bridge is two
    refs the framework wires at boot, so the layering stays clean. *)
 
@@ -21,6 +21,14 @@ let addrs_of_bson = function B.Array l -> List.map addr_of_bson l | _ -> []
 let opt_str = function Some s -> B.str s | None -> B.Null
 let str_opt = function B.String s -> Some s | _ -> None
 
+(* what a file holds is no text: a mongod refuses a string that is not UTF-8 *)
+let bytes_to_bson content = B.Binary { subtype = 0; data = content }
+
+let bytes_of_bson = function
+  | Some (B.Binary { data; _ }) -> Some data
+  | Some (B.String content) -> Some content (* as it was written until December 2026 *)
+  | _ -> None
+
 let mail_to_bson (m : Mail.t) : B.t =
   B.doc
     [ ("from", addr_to_bson m.Mail.from); ("to", addrs_to_bson m.Mail.to_); ("cc", addrs_to_bson m.Mail.cc);
@@ -32,7 +40,7 @@ let mail_to_bson (m : Mail.t) : B.t =
         B.Array
           (List.map
              (fun (a : Mail.attachment) ->
-               B.doc [ ("filename", B.str a.Mail.filename); ("content_type", B.str a.Mail.content_type); ("content", B.str a.Mail.content) ])
+               B.doc [ ("filename", B.str a.Mail.filename); ("content_type", B.str a.Mail.content_type); ("content", bytes_to_bson a.Mail.content) ])
              m.Mail.attachments) ) ]
 
 let mail_of_bson (d : B.t) : Mail.t =
@@ -47,7 +55,7 @@ let mail_of_bson (d : B.t) : Mail.t =
     | B.Array l ->
       List.filter_map
         (fun a ->
-          match (B.get_string a "filename", B.get_string a "content_type", B.get_string a "content") with
+          match (B.get_string a "filename", B.get_string a "content_type", bytes_of_bson (B.get a "content")) with
           | Some f, Some ct, Some c -> Some { Mail.filename = f; content_type = ct; content = c }
           | _ -> None)
         l
@@ -63,12 +71,31 @@ let mail_of_bson (d : B.t) : Mail.t =
 
 (* [install ()] registers the outbox's mail deliverer ([Mail.deliver]: the ambient transport plus the dev
    mailbox tee — no re-defer) and the deferred-send gate. A transport [Error] RAISES so the outbox
-   retries; a permanently-bad message dead-letters after the worker's attempt cap. *)
+   retries. A few go beside each other, which a mail server takes, and a large one holds up none of the others. *)
 let install () =
-  Outbox.register ~kind:"mail" (fun ~id:_ payload ->
+  Outbox.register ~kind:"mail" ~at_once:4 (fun ~id:_ payload ->
       match Mail.deliver (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
-  Mail.set_deferred_send (fun m ->
-      if Burrow_db.in_transaction () || Workflow.in_effect () then (
+  Mail.set_deferred_send (fun ~later m ->
+      if later || Burrow_db.in_transaction () || Workflow.in_effect () then (
         Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
         true)
       else false)
+
+(* ──── tests ──── *)
+
+let%test_unit "a mail comes out of the outbox as it went in" =
+  let one = Mail.Address.v ~name:"Jörg" "joerg@x.com" and other = Mail.Address.v "b@x.com" in
+  let content = String.init 256 Char.chr in
+  let mail =
+    Mail.make ~from:one ~to_:[ other; one ] ~cc:[ other ] ~bcc:[ one ] ~reply_to:other ~subject:"Grüße" ~text:"Hallo" ~html:"<p>Hallo</p>"
+      ~headers:[ ("X-Id", "7") ]
+      ~attachments:[ { filename = "a.bin"; content_type = "application/octet-stream"; content } ]
+      ()
+  in
+  let kept = mail_to_bson mail in
+  Hunt_unit.check "the same" (mail_of_bson kept = mail);
+  let rec texts = function B.String s -> [ s ] | B.Document fields -> List.concat_map (fun (_, v) -> texts v) fields | B.Array l -> List.concat_map texts l | _ -> [] in
+  Hunt_unit.check "every text in it is one, or a mongod refuses it" (List.for_all String.is_valid_utf_8 (texts kept))
+
+let%test "a mail that an older version has left there is still sent" =
+  bytes_of_bson (Some (B.String "\xff\x00")) = Some "\xff\x00"

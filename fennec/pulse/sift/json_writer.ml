@@ -10,21 +10,36 @@
 
 open Shape
 
+let escaped = function
+  | '"' -> "\\\""
+  | '\\' -> "\\\\"
+  | '\n' -> "\\n"
+  | '\r' -> "\\r"
+  | '\t' -> "\\t"
+  | '\b' -> "\\b"
+  | '\012' -> "\\f"
+  | c -> Printf.sprintf "\\u%04x" (Char.code c)
+
+(* What needs no escape goes in runs. JSON is UTF-8: for bytes that are no letter (an app that has cut a text in the middle of
+   one, say) stands U+FFFD, as wherever a browser reads them. *)
 let escape_string (b : Buffer.t) (s : string) : unit =
+  let rec run start i =
+    if i = String.length s then Buffer.add_substring b s start (i - start)
+    else
+      match String.unsafe_get s i with
+      | ('"' | '\\' | '\000' .. '\031') as c -> instead start i (escaped c) (i + 1)
+      | '\032' .. '\127' -> run start (i + 1)
+      | _ ->
+        let letter = String.get_utf_8_uchar s i in
+        let next = i + Uchar.utf_decode_length letter in
+        if Uchar.utf_decode_is_valid letter then run start next else instead start i "\xef\xbf\xbd" next
+  and instead start i text next =
+    Buffer.add_substring b s start (i - start);
+    Buffer.add_string b text;
+    run next next
+  in
   Buffer.add_char b '"';
-  String.iter
-    (fun c ->
-      match c with
-      | '"' -> Buffer.add_string b "\\\""
-      | '\\' -> Buffer.add_string b "\\\\"
-      | '\n' -> Buffer.add_string b "\\n"
-      | '\r' -> Buffer.add_string b "\\r"
-      | '\t' -> Buffer.add_string b "\\t"
-      | '\b' -> Buffer.add_string b "\\b"
-      | '\012' -> Buffer.add_string b "\\f"
-      | c when Char.code c < 0x20 -> Buffer.add_string b (Printf.sprintf "\\u%04x" (Char.code c))
-      | c -> Buffer.add_char b c)
-    s;
+  run 0 0;
   Buffer.add_char b '"'
 
 let float_str f = if Float.is_finite f then Printf.sprintf "%.17g" f else "null"

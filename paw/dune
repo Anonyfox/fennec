@@ -2,7 +2,8 @@
 ; (http/), the connection + typed state (conn/), the paw pipeline algebra +
 ; routing (pipeline/, routing/), the Eio I/O shell (server/), the middleware
 ; battery (middleware/), websockets (ws/), TLS + automatic HTTPS / ACME (tls/),
-; and the dev wire + livereload (dev/). No cohttp, no Lwt.
+; and the dev wire + livereload (dev/). No cohttp, no Lwt. What a path says (path/) is a
+; library of its own, since the pages in a browser read paths, too.
 (library
  (name paw)
  (public_name fennec-paw)
@@ -12,6 +13,7 @@
   (names http_parse_stubs)) ; the hand-crafted zero-copy request-head parser (http/http_parse_stubs.c)
  (foreign_archives paw_open_files)
  (libraries
+  fennec-paw.path
   unix
   eio
   eio.unix
@@ -26,8 +28,10 @@
   x509
   ca-certs
   domain-name
+  ipaddr
   zarith
   ptime
+  mirage-crypto
   mirage-crypto-rng.unix
   ; only the inline tests have these, and a release has none of them
   eio.mock

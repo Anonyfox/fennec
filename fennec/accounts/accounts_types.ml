@@ -107,10 +107,10 @@ type user_store = {
   find_user_by_username : string -> (user option, error) result;
   find_user_by_service : strategy:string -> service_id:string -> (user option, error) result;
   create_user : user -> password_hash:string option -> (user, error) result;
-  update_user : user -> (user, error) result;
+  update_user : user_id -> (user -> (user, error) result) -> (user, error) result;
   password_hash : user_id -> (string option, error) result;
-  set_password_hash : user_id -> string -> (unit, error) result;
-  set_password_hash_and_bump : user_id -> string -> (int, error) result;
+  renew_password_hash : user_id -> was:string -> string -> (unit, error) result;
+  set_password_hash_and_bump : user_id -> ?was:string option -> string option -> (int, error) result;
   bump_auth_epoch : user_id -> (int, error) result;
 }
 
@@ -134,7 +134,8 @@ type token_store = {
   record : session_info -> hashed:string -> (unit, error) result;
   find_live : sid:string -> hashed:string -> now:float -> (session_info option, error) result;
   list_for_user : user_id -> now:float -> (session_info list, error) result;
-  touch : sid:string -> now:float -> (unit, error) result;
+  touch : hashed:string -> now:float -> (unit, error) result;
+  shorten : hashed:string -> until:float -> (bool, error) result;
   revoke : sid:string -> (bool, error) result;
   revoke_user : user_id -> ?keep:string -> unit -> (int, error) result;
   gc_expired : now:float -> (int, error) result;
@@ -403,6 +404,7 @@ type t = {
   secret : string Lazy.t; (* forced at first sign/verify (or at boot when accounts is declared) *)
   store : store;
   password_hasher : password_hasher option;
+  nobodys_password : string option Atomic.t; (* a hash to compare with where there is none, see {!Accounts_login} *)
   password_policy : Password.policy option;
   policy : Roles.policy;
       (* the app's role→permission map — code-declared, immutable, held once. [can]/[require_permission]

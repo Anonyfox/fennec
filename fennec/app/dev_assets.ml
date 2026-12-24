@@ -6,9 +6,9 @@ let written = 0.03
 (* the directory the file would be in, or the nearest one above it that exists *)
 let rec nearest dir = if Sys.file_exists dir then dir else nearest (Filename.dirname dir)
 
-let await ~sleep ~root path =
-  if Filename.extension path <> "" then begin
-    let file = Filename.concat root path in
+let await ~sleep ~root name =
+  if Filename.extension name <> "" then begin
+    let file = Filename.concat root name in
     let age path = Unix.gettimeofday () -. (Unix.stat path).Unix.st_mtime in
     let settled () =
       match age file with
@@ -32,11 +32,11 @@ let%test_unit "a missing asset is waited for while its directory changes, a page
         if !naps = 3 || !naps = 6 then Out_channel.with_open_bin file (fun oc -> if !naps = 6 then output_string oc "js");
         Unix.sleepf s
       in
-      await ~sleep ~root "/main.js";
+      await ~sleep ~root "main.js";
       Hunt_unit.check "it was served whole" (In_channel.with_open_bin file In_channel.input_all = "js");
       naps := 7;
-      await ~sleep ~root "/about";
+      await ~sleep ~root "about";
       Hunt_unit.check "a page does not wait" (!naps = 7);
       Unix.utimes root 1. 1.;
-      await ~sleep ~root "/none.js";
+      await ~sleep ~root "none.js";
       Hunt_unit.check "nothing changes: missing at once" (!naps = 7))
