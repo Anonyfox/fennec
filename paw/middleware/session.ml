@@ -121,18 +121,6 @@ let clear (c : Conn.t) : Conn.t =
   (match current c with Some s -> s.data <- [] | None -> ());
   c
 
-(* the request scheme as seen by the client — honouring an upstream X-Forwarded-Proto from a
-   TLS-terminating proxy (the standard prod deploy, where [Conn.scheme] is the plain inner
-   "http"). The header may list several protos ("https, http"); the first is the client-side
-   one. Without this, the session cookie's [Secure] default would be wrong behind a proxy. *)
-let forwarded_scheme (c : Conn.t) : string =
-  match Conn.req_header c "x-forwarded-proto" with
-  | Some p -> (
-    match String.split_on_char ',' p with
-    | first :: _ when String.trim first <> "" -> String.lowercase_ascii (String.trim first)
-    | _ -> Conn.scheme c)
-  | None -> Conn.scheme c
-
 (* The session paw. [secret] signs the cookie; [lifetime] is the session's max age (and
    the cookie Max-Age). With [store], the cookie holds a signed session id and the data
    lives server-side; without it, the cookie holds the signed data. *)
@@ -155,7 +143,7 @@ let make ?secret ?(cookie = "_fennec_session") ?(path = "/") ?(lifetime = 86400.
   in
   fun c ->
   let secret = signing_key () in
-  let secure = match secure with Some b -> b | None -> forwarded_scheme c = "https" in
+  let secure = match secure with Some b -> b | None -> Conn.over_https c in
   let tok = Conn.cookie c cookie in
   let loaded, loaded_exp, id =
     match store with
@@ -335,14 +323,16 @@ let%test_unit "server-side store: write and rehydrate" =
 (* ──── session Secure flag (proxy-aware) tests ──── *)
 
 let%test_unit "Secure flag proxy-aware" =
-  let cookie_for headers =
-    let c = make ~secret:secret_ () (Conn.make (req_ ~headers "/")) in
+  let cookie_for ?scheme headers =
+    let c = make ~secret:secret_ () (Conn.make (H.make_request ~meth:H.GET ~path:"/" ~headers ?scheme ())) in
     set_cookie_ (Conn.text (set c "user" "ada") "ok")
   in
   Hunt_unit.check "X-Forwarded-Proto=https -> Secure cookie"
     (Hunt_unit.contains (cookie_for [ ("X-Forwarded-Proto", "https") ]) "Secure");
   Hunt_unit.check "plain http -> cookie not Secure"
-    (not (Hunt_unit.contains (cookie_for []) "Secure"))
+    (not (Hunt_unit.contains (cookie_for []) "Secure"));
+  Hunt_unit.check "over our own https -> Secure, whatever the client says"
+    (Hunt_unit.contains (cookie_for ~scheme:"https" [ ("X-Forwarded-Proto", "http") ]) "Secure")
 
 (* ──── weak-secret guard tests ──── *)
 

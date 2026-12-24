@@ -487,10 +487,8 @@ let answer_requests ~sw ~peer ~now ~clock ~timeout ~request_timeout ~fs ~on_erro
       | exception e -> leave (); raise e)
   and answer p =
     begin
-      (* [scheme] is the real transport: "https" when we terminated TLS in-process, else "http" — so
-         Secure cookies / force-https Just Work over in-process HTTPS. Behind a TLS-terminating proxy
-         (plaintext transport here), a force-https / session paw still reads X-Forwarded-Proto, which
-         takes precedence. host is the normalized Host header. *)
+      (* [scheme] is the real transport: "https" when we terminated TLS in-process, else "http"; what a
+         proxy in front says is up to the paws ({!Conn.over_https}). host is the normalized Host header. *)
       let host = Host_pattern.normalize (match header p.headers "host" with Some h -> h | None -> "") in
       let req = to_request ~host ~scheme ~remote_ip p in
       (* the endpoints matching this Host, most-specific-first (overlap: several may match). Try each

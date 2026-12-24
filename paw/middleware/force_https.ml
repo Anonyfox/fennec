@@ -1,20 +1,8 @@
-(* Force HTTPS — redirect plain-http requests to https, honouring an upstream
-   X-Forwarded-Proto from a TLS-terminating proxy. Already-https requests pass through. *)
+(* Force HTTPS — redirect plain-http requests to https. Already-https requests pass through
+   ({!Conn.over_https}: over TLS of our own, or to a proxy in front). *)
 
 module Conn = Conn
 module H = Http
-
-(* the client-side scheme: an upstream X-Forwarded-Proto (from a TLS-terminating proxy) wins
-   over [Conn.scheme]. The header may list several ("https, http"); take the first, else a
-   value like "https, http" would never equal "https" and we'd redirect an already-secure
-   request into a loop. *)
-let client_scheme (c : Conn.t) : string =
-  match Conn.req_header c "x-forwarded-proto" with
-  | Some p -> (
-    match String.split_on_char ',' p with
-    | first :: _ when String.trim first <> "" -> String.lowercase_ascii (String.trim first)
-    | _ -> Conn.scheme c)
-  | None -> Conn.scheme c
 
 (* [status] defaults to 308 (permanent + method/body preserving) so a redirected POST keeps
    its method and body; a 301/302 would have the browser retry as GET and drop the body.
@@ -22,7 +10,7 @@ let client_scheme (c : Conn.t) : string =
    responses so the browser upgrades future requests itself (added only if absent). *)
 let make ?(status = 308) ?hsts () : Pipeline.t =
  fun c ->
-  let https = client_scheme c = "https" in
+  let https = Conn.over_https c in
   if https || Conn.host c = "" then
     match hsts with
     | Some max_age when https ->
@@ -39,7 +27,7 @@ let make ?(status = 308) ?hsts () : Pipeline.t =
 (* ──── force_https tests ──── *)
 
 module Headers_ = Headers
-let req_ ?(host = "") ?(headers = []) path = H.make_request ~meth:H.GET ~path ~headers ~host ()
+let req_ ?(host = "") ?(headers = []) ?scheme path = H.make_request ~meth:H.GET ~path ~headers ~host ?scheme ()
 let resp_of_ c = Option.value (Conn.resp c) ~default:(H.text ~status:404 "")
 let finalize_ c = Conn.apply_before_send c (resp_of_ c)
 
@@ -62,6 +50,9 @@ let%test "X-Forwarded-Proto list 'https, http' declines (no loop)" =
   let fh = make () in
   let c3 = fh (Conn.make (req_ ~host:"example.com" ~headers:[ ("x-forwarded-proto", "https, http") ] "/")) in
   not (Conn.answered c3)
+
+let%test "nobody who is here over https is sent in a circle, whatever they say" =
+  not (Conn.answered (make () (Conn.make (req_ ~host:"example.com" ~scheme:"https" ~headers:[ ("x-forwarded-proto", "http") ] "/"))))
 
 let%test_unit "hsts emitted on https response" =
   let fh2 = make ~hsts:31536000 () in

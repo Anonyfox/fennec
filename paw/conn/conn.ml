@@ -222,6 +222,11 @@ let segment (c : t) (k : string) : string =
       (Printf.sprintf "Conn.segment: the matched route has no :%s (it has %s)" k
          (match c.path_params with [] -> "none" | ps -> String.concat ", " (List.map (fun (n, _) -> ":" ^ n) ps)))
 
+(* of several proxies in a row each adds its own, and the first says how the client came *)
+let over_https (c : t) : bool =
+  let first said = String.lowercase_ascii (String.trim (List.hd (String.split_on_char ',' said))) in
+  scheme c = "https" || Option.map first (req_header c "x-forwarded-proto") = Some "https"
+
 (* the token of [Authorization: Bearer <token>] — the scheme is case-insensitive (RFC 7235) *)
 let bearer (c : t) : string option =
   match req_header c "authorization" with
@@ -476,6 +481,12 @@ let%test_unit "conn scheme" =
   let c = make (H.make_request ~meth:H.GET ~path:"/" ~host:"example.com" ~scheme:"https"
                   ~remote_ip:(Some "1.2.3.4") ()) in
   Hunt_unit.check_eq "conn scheme" ~expected:"https" ~got:(scheme c)
+
+let%test "who came over https: the connection says so or a proxy, and a header takes nothing away" =
+  let came scheme said = over_https (make (H.make_request ~meth:H.GET ~path:"/" ~scheme ~headers:(match said with "" -> [] | said -> [ ("X-Forwarded-Proto", said) ]) ())) in
+  List.for_all (came "https") [ ""; "http"; "nonsense" ]
+  && List.for_all (came "http") [ "https"; "HTTPS"; " https , http" ]
+  && not (List.exists (came "http") [ ""; "http"; "http, https"; ","; "wss" ])
 
 let%test "conn remote_ip" =
   let c = make (H.make_request ~meth:H.GET ~path:"/" ~host:"example.com" ~scheme:"https"

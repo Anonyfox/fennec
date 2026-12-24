@@ -26,11 +26,6 @@ val sign : secret:string -> string -> string
 (** Verify a signed token (constant-time), returning the payload if the signature holds. *)
 val verify : secret:string -> string -> string option
 
-(** The request scheme as the client sees it, honouring an upstream [X-Forwarded-Proto] (behind a
-    TLS-terminating proxy {!Conn.scheme} is the inner ["http"]). This is what the [Secure]
-    cookie default keys on; exposed so other cookie-issuing code (e.g. the login cookie) matches it. *)
-val forwarded_scheme : Conn.t -> string
-
 (** A server-side session store (keyed by session id). Provide your own (Redis, SQL, …) or
     use {!memory_store}. *)
 type store = {
@@ -69,8 +64,8 @@ val clear : Conn.t -> Conn.t
     resolved on first use and by the server before it binds, so building the paw at module load is
     fine — production needs [FENNEC_SECRET], see {!Secret}); [lifetime] is the max age (seconds, default
     1 day). With [store], the cookie holds a signed id and the data lives server-side;
-    without it, the cookie holds the signed data. [secure] defaults to whether the request
-    is https; the cookie is HttpOnly + SameSite=Lax by default.
+    without it, the cookie holds the signed data. [secure] defaults to
+    {!Conn.over_https}; the cookie is HttpOnly + SameSite=Lax by default.
 
     Put this paw before handlers that call {!get}, {!set}, {!delete}, or {!clear}. It only
     enables the session; it does not require a login by itself. Pair it with an auth paw or

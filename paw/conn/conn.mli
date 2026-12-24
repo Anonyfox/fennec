@@ -76,6 +76,11 @@ val host : t -> string
 (** ["http"] or ["https"] — from the transport, or the value a trusted-proxy paw forwarded. *)
 val scheme : t -> string
 
+(** Whether the client came over HTTPS: to this server, or to a proxy in front of it which says so in [X-Forwarded-Proto]. Anybody
+    can write that header, so this is for what a client who lies only does to itself: a cookie that is marked [Secure], no redirect
+    to where the client is already. For anything else ask {!scheme}, behind {!Trusted_proxy}. *)
+val over_https : t -> bool
+
 (** The client IP — from the transport (may be a proxy address), or the real client a trusted-proxy
     paw extracted from [X-Forwarded-For]. *)
 val remote_ip : t -> string option

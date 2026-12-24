@@ -1,5 +1,5 @@
-(** Force HTTPS — redirects plain-http requests to https, honouring an upstream
-    [X-Forwarded-Proto] from a TLS-terminating proxy. Already-https requests pass through.
+(** Force HTTPS — redirects plain-http requests to https. Whoever came over https, to this server
+    or to a proxy in front of it, passes ({!Conn.over_https}).
 
     {[
       Endpoint.pipe [ Force_https.make ~hsts:31536000 () ]

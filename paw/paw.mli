@@ -391,7 +391,7 @@ module Cors = Cors
 (** Conservative security headers (CSP, HSTS, [X-Content-Type-Options], …). *)
 module Security_headers = Security_headers
 
-(** Redirect plain HTTP to HTTPS (honouring [X-Forwarded-Proto]). *)
+(** Redirect plain HTTP to HTTPS (whoever came over HTTPS, also to a proxy in front, passes: {!Conn.over_https}). *)
 module Force_https = Force_https
 
 (** {2 Authentication} *)

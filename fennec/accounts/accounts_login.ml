@@ -478,9 +478,9 @@ let login_with_token t token =
       | Error _ as e -> e))
 
 let set_login_cookie t c ?(same_site = Cookie.Lax) ?(http_only = true) ?secure token =
-  (* Secure-by-default on HTTPS (honouring X-Forwarded-Proto), exactly as the Session middleware — so the
-     login cookie can't leak over plaintext http. Caller can still force it with ~secure. *)
-  let secure = match secure with Some b -> b | None -> Session.forwarded_scheme c = "https" in
+  (* Secure-by-default on HTTPS, exactly as the Session middleware — so the login cookie can't leak over
+     plaintext http. Caller can still force it with ~secure. *)
+  let secure = match secure with Some b -> b | None -> Conn.over_https c in
   Conn.set_cookie c t.cookie token ~path:t.path ~max_age:(int_of_float t.lifetime) ~secure ~http_only
     ~same_site
 
