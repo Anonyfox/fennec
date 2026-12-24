@@ -13,9 +13,9 @@ open Sift_ppx_rules
 let expand ~ctxt (_rec : rec_flag) (tds : type_declaration list) (cname : string) : structure =
   let loc = Expansion_context.Deriver.derived_item_loc ctxt in
   match tds with
-  | [ { ptype_kind = Ptype_record labels; ptype_name; _ } ] when ptype_name.txt = "t" ->
+  | [ ({ ptype_kind = Ptype_record labels; ptype_name; _ } as td) ] when ptype_name.txt = "t" ->
       let module B = Ast_builder.Default in
-      let core = model_core ~loc labels in
+      let core = model_core ~loc td labels in
       let coll = [%stri let collection = Def.v [%e B.estring ~loc cname] codec] in
       (* the verbs, directly on the model module — no functor, no handle threaded, the collection IS the
          object (Meteor's Tasks.find / Tasks.insert). Two families:

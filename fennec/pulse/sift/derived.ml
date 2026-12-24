@@ -127,7 +127,7 @@ and hash_variant : type r. r case list -> int -> r -> int =
 (* ---- a sensible default/zero value from the shape (form initial values, fixtures) --------------- *)
 
 (* leaves zero out; containers are empty; a record is built from its fields' defaults (via the same
-   constructor decode threads — so required fields get their leaf default); a variant defaults to its
+   constructor decode threads — a field's own default where it has one, else the one of its type); a variant defaults to its
    first case. Terminates on recursive shapes ([fix]) because the recursion goes through a list/option,
    which default to []/None WITHOUT defaulting an element. *)
 let rec default : type a. a shape -> a =
@@ -149,9 +149,11 @@ let rec default : type a. a shape -> a =
   | TConv (_, proj, inner) -> ( match proj (default inner) with Ok b -> b | Error m -> invalid_arg ("Sift.default: conversion rejects the default value: " ^ m))
   | TCoerce inner -> default inner
   | TLazy l -> default (Lazy.force l)
-  | TObj o -> ( match o.decode_src { read_field = (fun f -> Ok (default f.item)) } with Ok v -> v | Error _ -> invalid_arg "Sift.default: record")
+  | TObj o -> ( match o.decode_src { read_field = (fun f -> Ok (default_field f)) } with Ok v -> v | Error _ -> invalid_arg "Sift.default: record")
   | TVariant { cases = []; _ } -> invalid_arg "Sift.default: variant has no cases"
-  | TVariant { cases = Case c :: _; _ } -> ( match c.body.decode_src { read_field = (fun f -> Ok (default f.item)) } with Ok a -> c.inject a | Error _ -> invalid_arg "Sift.default: variant")
+  | TVariant { cases = Case c :: _; _ } -> ( match c.body.decode_src { read_field = (fun f -> Ok (default_field f)) } with Ok a -> c.inject a | Error _ -> invalid_arg "Sift.default: variant")
+
+and default_field : type a. a field -> a = fun f -> match f.fallback with Some v -> v | None -> default f.item
 
 (* ---- arbitrary: a random value conforming to the shape (property testing) ----------------------
 
