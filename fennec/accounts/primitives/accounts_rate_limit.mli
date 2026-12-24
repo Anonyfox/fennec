@@ -3,6 +3,7 @@
     tokens/sec, and one attempt spends one token. Mirrors Meteor's [DDPRateLimiter] defaults — 5
     attempts / 10 s — but keys on BOTH the client IP and the login selector (account), so neither a
     single IP spraying many accounts nor many IPs hammering one account can grind the password path.
+    A client with IPv6 counts as its network, {!Paw.Ip.counts_as}: it has 2^64 addresses to take turns with.
 
     This is deliberately distinct from {!Rate_limit} (the HTTP middleware): that keys only on the
     socket peer and throttles the WebSocket {e upgrade}, whereas every login [method] travels over one

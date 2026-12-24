@@ -297,6 +297,7 @@ module Normalize_path = Normalize_path
 module Trusted_proxy = Trusted_proxy
 module Accepts = Accepts
 module Ip_filter = Ip_filter
+module Ip = Ip
 
 (** {2 Response shaping & assets} *)
 module Static = Static

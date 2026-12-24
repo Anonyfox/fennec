@@ -10,13 +10,8 @@
 module Conn = Conn
 module H = Http
 
-let starts_with pre s = String.length s >= String.length pre && String.sub s 0 (String.length pre) = pre
-
 (* loopback + RFC1918 private + IPv6 loopback/ULA — the ranges a reverse proxy realistically sits in *)
-let default_trusted ip =
-  let ip = String.lowercase_ascii ip in
-  starts_with "127." ip || starts_with "10." ip || starts_with "192.168." ip || ip = "::1" || starts_with "fc" ip || starts_with "fd" ip
-  || (starts_with "172." ip && match String.split_on_char '.' ip with _ :: o2 :: _ -> ( match int_of_string_opt o2 with Some n -> n >= 16 && n <= 31 | None -> false) | _ -> false)
+let default_trusted = Ip.within (List.map Ip.range [ "127.0.0.0/8"; "10.0.0.0/8"; "172.16.0.0/12"; "192.168.0.0/16"; "::1"; "fc00::/7" ])
 
 (* some proxies add the port, which is another one for each connection: 203.0.113.7:51234, [2001:db8::1]:51234 *)
 let without_port entry =
@@ -72,6 +67,8 @@ let%test "no XFF: remote_ip stays the transport peer" =
 let%test "a port that a proxy adds is no part of the address" =
   List.map without_port [ "203.0.113.7:51234"; "[2001:db8::1]:443"; "[2001:db8::1]"; "2001:db8::1"; "203.0.113.7"; "[" ]
   = [ "203.0.113.7"; "2001:db8::1"; "2001:db8::1"; "2001:db8::1"; "203.0.113.7"; "[" ]
+let%test "a trusted proxy is one however its address is written, and what only looks like an address is none" =
+  List.for_all default_trusted [ "::ffff:10.0.0.1"; "FD00::1"; "::1" ] && not (List.exists default_trusted [ "10.example.com"; "fdx"; "2001:db8::1"; "unknown" ])
 let%test "172.16/12 is trusted, 172.32 is not" = default_trusted "172.16.0.1" && default_trusted "172.31.255.1" && not (default_trusted "172.32.0.1")
 let%test "custom trusted predicate" =
   Conn.remote_ip (make ~trusted:(fun ip -> ip = "198.51.100.1") () (conn_ ~peer:"198.51.100.1" ~headers:[ ("x-forwarded-for", "203.0.113.7") ] ())) = Some "203.0.113.7"

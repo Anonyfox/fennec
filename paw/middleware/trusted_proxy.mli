@@ -17,6 +17,6 @@ val default_trusted : string -> bool
 
 (** Build the paw. [trusted] decides whether a connecting peer (and each forwarded hop) is a trusted
     proxy whose forwarding headers may be believed — default {!default_trusted}; pass your own to trust
-    a specific load-balancer subnet. [for_header] / [proto_header] override the header names (defaults
-    ["x-forwarded-for"] / ["x-forwarded-proto"]). *)
+    a specific load-balancer subnet: [~trusted:(Ip.within [ Ip.range "203.0.113.0/24" ])]. [for_header] /
+    [proto_header] override the header names (defaults ["x-forwarded-for"] / ["x-forwarded-proto"]). *)
 val make : ?trusted:(string -> bool) -> ?for_header:string -> ?proto_header:string -> unit -> Pipeline.t

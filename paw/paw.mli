@@ -447,9 +447,12 @@ module Trusted_proxy = Trusted_proxy
     media types the endpoint serves (Plug's [:accepts]). *)
 module Accepts = Accepts
 
-(** Allow or deny a request by client IP — exact IPs or IPv4 CIDR. Pairs with {!Trusted_proxy} to
+(** Allow or deny a request by client IP — addresses and ranges of IPv4 and IPv6. Pairs with {!Trusted_proxy} to
     filter the real client behind a proxy; for admin/internal endpoints and sender-pinned webhooks. *)
 module Ip_filter = Ip_filter
+
+(** What a client's address says, for rules and limits of your own: whether it is in a range, and whom it counts as. *)
+module Ip = Ip
 
 (** {2 Response shaping & assets} *)
 

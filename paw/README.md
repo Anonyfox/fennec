@@ -58,7 +58,7 @@ Each is a `make` returning a `Paw.t`, so it drops into any `seq` or `Endpoint`:
 - **Authentication** — `Basic_auth` · `Bearer_auth` · `Webhook` (verify inbound HMAC signatures — GitHub/Slack/generic)
 - **Traffic shaping & limits** — `Rate_limit` · `Body_limit`
 - **Observability** — `Logger` · `Request_id` · `Metrics` · `Response_time` (`Server-Timing` header)
-- **Request hygiene** — `Method_override` · `Normalize_path` (trailing-slash 308) · `Trusted_proxy` (real client IP/scheme from `X-Forwarded-*`) · `Accepts` (406 content negotiation) · `Ip_filter` (allow/deny by IP or IPv4 CIDR)
+- **Request hygiene** — `Method_override` · `Normalize_path` (trailing-slash 308) · `Trusted_proxy` (real client IP/scheme from `X-Forwarded-*`) · `Accepts` (406 content negotiation) · `Ip_filter` (allow/deny by address or range, IPv4 and IPv6)
 - **Response shaping & assets** — `Static` · `Cache_control` · `Set_header` · `Status_pages` (bodies for empty error responses)
 - **Operations** — `Health` (a liveness probe)
 

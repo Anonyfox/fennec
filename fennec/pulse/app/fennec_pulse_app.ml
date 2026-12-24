@@ -246,7 +246,7 @@ let () =
   (* what a method's [@limit] takes a token from *)
   let calls = Accounts_rate_limit.make () in
   let charge ~name ~burst ~per_second =
-    let caller = match (user_id (), remote_ip ()) with Some user, _ -> user | None, Some ip -> "ip:" ^ ip | None, None -> "" in
+    let caller = match (user_id (), remote_ip ()) with Some user, _ -> user | None, Some ip -> "ip:" ^ Paw.Ip.counts_as ip | None, None -> "" in
     let rule = Accounts_rate_limit.limit ~max_attempts:burst ~window:(float_of_int burst /. per_second) in
     Accounts_rate_limit.allowed calls ~key:(name ^ "\000" ^ caller) rule = Ok ()
   in
