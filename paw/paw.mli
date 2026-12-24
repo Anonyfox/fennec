@@ -159,7 +159,8 @@ include module type of struct
   let files = Conn.files
 end
 
-(** Set the response status. *)
+(** Set the status code of the response. The answer that follows has it: [c |> Paw.set_status 201 |> Paw.json body]. Alone it
+    answers with an empty body. *)
 val set_status : int -> Conn.t -> Conn.t
 
 (** Add a response header. *)

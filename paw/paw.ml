@@ -181,7 +181,7 @@ let respond resp c = Conn.respond c resp
 let html ?status ?headers body c = Conn.html ?status ?headers c body
 let json ?status ?headers body c = Conn.json ?status ?headers c body
 let text ?status ?headers body c = Conn.text ?status ?headers c body
-let send ?status ?headers ~content_type body c = Conn.respond c (Http.respond ?status ?headers ~content_type body)
+let send ?status ?headers ~content_type body c = Conn.send ?status ?headers ~content_type c body
 
 let%test "send: the one content type it names, the headers beside it" =
   let c = send ~content_type:"application/rss+xml" ~headers:[ ("cache-control", "max-age=60") ] "<rss/>"

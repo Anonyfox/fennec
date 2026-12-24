@@ -181,8 +181,9 @@ val get_exn : t -> 'a Assigns.key -> 'a
 
 (** {1 Response builders} — mutate the response WITHOUT answering; the pipeline continues. *)
 
-(** Set the status. With no prior response this answers with that status and an empty body;
-    after an answering paw it just overrides the code. *)
+(** Set the status code of the response. The answer that follows has it, unless it names one itself; after an answer it
+    replaces the code, and alone it answers with an empty body.
+    {[ json (set_status 201 c) body ]} *)
 val set_status : int -> t -> t
 
 (** Add a response header (accumulates; survives a later answering paw). *)
@@ -240,17 +241,20 @@ val respond : t -> Http.response -> t
     as with {!set_error}; a refusal has none. The answer is not cached unless it says so. *)
 val fail : ?error:string -> t -> Http.response -> t
 
-(** Answer with a [text/plain] body. [status] defaults to 200. *)
+(** Answer with a [text/plain] body. [status] defaults to the one of {!set_status}, else 200. *)
 val text : ?status:int -> ?headers:(string * string) list -> t -> string -> t
 
-(** Answer with a [text/html; charset=utf-8] body. [status] defaults to 200. *)
+(** Answer with a [text/html; charset=utf-8] body. [status] as with {!text}. *)
 val html : ?status:int -> ?headers:(string * string) list -> t -> string -> t
 
-(** Answer with an [application/json] body. [status] defaults to 200. *)
+(** Answer with an [application/json] body. [status] as with {!text}. *)
 val json : ?status:int -> ?headers:(string * string) list -> t -> string -> t
 
-(** Answer with a Location header + a 3xx status: by default 303 See Other after a POST (or any unsafe
-    method — post-redirect-get), 302 Found after a GET/HEAD. *)
+(** Answer with a body of any other type. [status] as with {!text}. *)
+val send : ?status:int -> ?headers:(string * string) list -> content_type:string -> t -> string -> t
+
+(** Answer with a Location header + a 3xx status: by default the one of {!set_status}, if it is such a one, else 303 See
+    Other after a POST (or any unsafe method — post-redirect-get), 302 Found after a GET/HEAD. *)
 val redirect : ?status:int -> t -> string -> t
 
 (** Stream a file from disk (content type defaults to the path's MIME type). [download:name] serves it
