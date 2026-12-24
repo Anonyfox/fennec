@@ -52,10 +52,11 @@ let log_transport ?(out = print_string) () : transport =
     let body = match (m.text, m.html) with Some t, _ -> t | None, Some h -> h | None, None -> "" in
     let buf = Buffer.create 512 in
     Buffer.add_string buf "\n───── \xe2\x9c\x89 fennec mail (logged — MAIL_URL unset) ─────\n";
-    Buffer.add_string buf ("From:    " ^ Address.to_header m.from ^ "\n");
-    Buffer.add_string buf ("To:      " ^ Address.header_list m.to_ ^ "\n");
-    if m.cc <> [] then Buffer.add_string buf ("Cc:      " ^ Address.header_list m.cc ^ "\n");
-    if m.bcc <> [] then Buffer.add_string buf ("Bcc:     " ^ Address.header_list m.bcc ^ "\n");
+    let all addresses = String.concat ", " (List.map Address.to_string addresses) in
+    Buffer.add_string buf ("From:    " ^ all [ m.from ] ^ "\n");
+    Buffer.add_string buf ("To:      " ^ all m.to_ ^ "\n");
+    if m.cc <> [] then Buffer.add_string buf ("Cc:      " ^ all m.cc ^ "\n");
+    if m.bcc <> [] then Buffer.add_string buf ("Bcc:     " ^ all m.bcc ^ "\n");
     Buffer.add_string buf ("Subject: " ^ m.subject ^ "\n");
     if m.attachments <> [] then
       Buffer.add_string buf
@@ -142,11 +143,14 @@ let boot ~net () = if Option.is_none !_transport then set_transport (transport_o
 let _deferred : (t -> bool) ref = ref (fun _ -> false)
 let set_deferred_send f = _deferred := f
 
-(* the one place a message leaves: the dev-capture tee (so the dev mailbox shows exactly what was
-   DELIVERED — a workflow mail whose transaction rolled back never appears), then the transport *)
+(* the one place a message leaves: the transport, and then the dev-capture tee, so the dev mailbox shows exactly what was DELIVERED — a
+   workflow mail whose transaction rolled back never appears, nor one that the mail server did not take *)
 let deliver m =
-  (match !_dev_capture with Some f -> ( try f m with _ -> ()) | None -> ());
-  match !_transport with Some tr -> tr m | None -> log_transport () m
+  let sent = match !_transport with Some tr -> tr m | None -> log_transport () m in
+  (match (sent, !_dev_capture) with
+  | Ok (), Some show -> ( try show m with Eio.Cancel.Cancelled _ as e -> raise e | _ -> ())
+  | _ -> ());
+  sent
 
 (* one that can never be sent is told to whoever sends it, and not to the outbox, which would try for days *)
 let send m =
@@ -175,6 +179,12 @@ let%test_unit "what a MAIL_URL says" =
   refused "smtp://" {|"" is no host that can be called (one with other letters is written as xn--…)|};
   refused "smtp://user@mail.example.com" "there is a user in it, but no password: smtp://user:password@host"
 
+let%test "the log shows a mail as somebody reads it" =
+  let shown = ref "" in
+  let mail = make ~from:(Address.v ~name:"Jörg" "a@x.com") ~to_:[ Address.v "b@x.com"; Address.v "c@x.com" ] ~subject:"Schöne Grüße" ~text:"Hallo" () in
+  log_transport ~out:(( := ) shown) () mail = Ok ()
+  && Hunt_unit.contains !shown "From:    Jörg <a@x.com>\nTo:      b@x.com, c@x.com\nSubject: Schöne Grüße\n\nHallo\n"
+
 let%test "capture transport records sent messages; validate rejects no-recipient / no-body" =
   let tr, sent = capture () in
   let good = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
@@ -196,6 +206,15 @@ let%test "set_dev_capture tees a copy to the observer AND still runs the ambient
   set_transport delivered;
   (* the tee saw it AND the transport delivered it — both, not either *)
   r = Ok () && List.length !seen = 1 && List.length (sent ()) = 1
+
+let%test "what the mail server does not take is not shown as delivered, however often it is tried" =
+  let seen = ref 0 and away = Error (Transport_error "away") in
+  set_transport (fun _ -> away);
+  set_dev_capture (fun _ -> incr seen);
+  let m = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
+  let tried = [ deliver m; deliver m ] in
+  clear_dev_capture ();
+  tried = [ away; away ] && !seen = 0
 
 let%test "a deferred (workflow) mail is captured only when the outbox DELIVERS it, never at send" =
   let seen = ref 0 in

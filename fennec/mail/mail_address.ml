@@ -43,6 +43,11 @@ let encode_name name =
   let name = Mail_words.line name in
   if has_specials name && Mail_words.plain name then quote name else Mail_words.text name
 
+let to_string t =
+  match t.name with
+  | None -> t.email
+  | Some name -> (if has_specials name then quote name else name) ^ " <" ^ t.email ^ ">"
+
 let to_header t =
   let email = Mail_words.line t.email in
   match t.name with None -> email | Some n -> encode_name n ^ " <" ^ email ^ ">"
@@ -62,6 +67,10 @@ let%test "named address renders as a 5322 phrase" =
 let%test "a name with specials is quoted; a non-ASCII name is RFC-2047 encoded" =
   to_header (v ~name:"Lovelace, Ada" "ada@x.com") = "\"Lovelace, Ada\" <ada@x.com>"
   && to_header (v ~name:"Adèle" "a@x.com") = "=?UTF-8?B?" ^ Base64.encode_string "Adèle" ^ "?= <a@x.com>"
+
+let%test "as somebody reads it, a name has its own letters" =
+  List.map to_string [ v "ada@x.com"; v ~name:"Jörg Bär" "joerg@x.com"; v ~name:"Bär, Jörg" "joerg@x.com" ]
+  = [ "ada@x.com"; "Jörg Bär <joerg@x.com>"; "\"Bär, Jörg\" <joerg@x.com>" ]
 
 let%test "of_string parses both forms and ignores surrounding space" =
   let a = of_string "  Ada <ada@example.com> " and b = of_string "bob@example.com" in

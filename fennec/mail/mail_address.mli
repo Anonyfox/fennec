@@ -23,6 +23,9 @@ val valid : t -> bool
 (** The bare address for the SMTP envelope ([MAIL FROM] / [RCPT TO]) — no display name, no angle brackets. *)
 val email : t -> string
 
+(** As somebody reads it: [Jörg Bär <joerg@example.com>], or the address alone. *)
+val to_string : t -> string
+
 (** The RFC 5322 header form: ["email"] when there is no name, else ["phrase <email>"] with the phrase
     quoted (ASCII specials) or RFC 2047 'B'-encoded (anything else that is not plain). *)
 val to_header : t -> string
