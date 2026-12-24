@@ -57,7 +57,7 @@ form, golden-tested byte-for-byte (`test_collection_ppx`).
 
 ## Validation — opt-in, stackable, airtight by path
 
-Checks are opt-in (`[@check]` / the inline catalog) and STACK in declaration order, each with its own
+Checks are opt-in (`[@check]` / the inline catalog) and STACK, each attribute once and with its own
 message; errors COLLECT (every failing field, not first-fail — forms need the full list). Two kinds:
 
 - **Structured refinements** (`min_len`/`max_len`/`pattern`/`min`/`max`/`one_of`/…) carry their meaning in

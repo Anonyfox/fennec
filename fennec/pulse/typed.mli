@@ -2,7 +2,8 @@
     delegate to the dynamic substrate; this layer adds only the boundary translation: writes
     VALIDATE (an invalid value raises {!Make.Invalid} with collected, path-tagged errors and never
     reaches the database), reads DECODE with the skip policy (documents that no longer match the
-    declared shape are skipped — [find_results] exposes every verdict for code that must care).
+    declared shape are skipped, and the first of each kind is told on stderr — [find_results] exposes
+    every verdict for code that must care).
 
     {[ module T = Fennec_pulse.Typed.Make (RData)
        let tasks = T.attach Task.collection backend          (* boot, next to publish *)

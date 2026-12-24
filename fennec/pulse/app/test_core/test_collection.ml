@@ -25,9 +25,24 @@ end
 
 let dens = Def.v "dens" Den.codec
 
+module Box = struct
+  type t = { id : string; eggs : int [@check ((fun n -> n mod 6 = 0), "comes in sixes")] } [@@deriving model]
+end
+
+let boxes = Def.v "boxes" Box.codec
+
 module Sum = struct
   type t = { good : bool; [@key "_id"] dens : int; score : float } [@@deriving model]
 end
+
+(* what [f] writes to stderr, and what it returns *)
+let hearing f =
+  let file, out = Filename.open_temp_file "stderr" "" and before = Unix.dup Unix.stderr in
+  Unix.dup2 (Unix.descr_of_out_channel out) Unix.stderr;
+  let v = Fun.protect f ~finally:(fun () -> flush stderr; Unix.dup2 before Unix.stderr; Unix.close before; close_out out) in
+  let said = In_channel.with_open_bin file In_channel.input_all in
+  Sys.remove file;
+  (v, said)
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 
@@ -65,6 +80,15 @@ let () =
   let ada = Pulse.save cards { card with id = ""; due = Some "monday" } and bob = Pulse.save cards { card with id = ""; due = None } in
   check "saving two values without an id makes two documents"
     (ada.id <> "" && bob.id <> "" && Pulse.get cards ada.id = Some ada && Pulse.get cards bob.id = Some bob);
+
+  (* a document that the model does not read is skipped by each read, and that is said once *)
+  let eggs n = ignore (Pulse.R.Collection.insert (Pulse.T.collection (Pulse.collection boxes)) (Bson.doc [ ("eggs", Bson.int n) ])) in
+  List.iter eggs [ 6; 7; 12; 13 ];
+  let read () = (List.length (Pulse.all boxes), List.length (Pulse.project boxes Box.([%fields eggs]) ()), Pulse.count boxes ()) in
+  let found, said = hearing read in
+  check "what the model does not read is skipped" (found = (2, 2, 4));
+  check "and the log says so, once for all of a kind"
+    (Hunt_unit.contains said "fennec: boxes" && Hunt_unit.contains said "eggs: comes in sixes" && List.length (String.split_on_char '\n' said) = 2);
 
   (* transaction rolls back on raise — the create inside vanishes (atomicity at the facade level) *)
   (try Pulse.transaction (fun () -> ignore (Pulse.create collection { id = ""; name = "ghost"; status = "x" }); failwith "boom")

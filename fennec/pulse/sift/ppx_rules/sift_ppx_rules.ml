@@ -10,7 +10,7 @@
    UNDERSCORE is an OCaml keyword escape, stripped for the wire key (done_ -> "done"); 'a option ->
    opt (absent/null = None, None omits the key); 'a list -> opt_list (absent = []). Deviations:
    [@key "wire"] overrides the wire key; [@default v] is what an absent field is read as; [@check fn]
-   wraps the field codec (stackable). Plus the inline validation attributes ([@non_empty] [@max_len 200]
+   wraps the field codec. Plus the inline validation attributes ([@non_empty] [@max_len 200]
    [@one_of …] …). Any other attribute is a mistake that is told ({!check_attributes}). The exported
    {!model_core} is what fennec's [collection] deriver reuses before adding its Mongo/store tail. *)
 
@@ -42,8 +42,9 @@ let with_msg () =
       (single_expr_payload (pexp_tuple (__ ^:: estring __ ^:: nil)) |> map2 ~f:(fun e m -> (e, Some m)))
       (single_expr_payload __ |> map1 ~f:(fun e -> (e, None))))
 
-(** [quantity : int; [@check (fun n -> if n mod 6 = 0 then Ok n else Error "comes in sixes")]] adds a
-    custom validation rule to a field: a function returning [Ok v] or [Error message]. Stackable. *)
+(** [quantity : int; [@check ((fun n -> n mod 6 = 0), "comes in sixes")]] adds a custom validation rule to
+    a field: a predicate, and the app's own error message (or [[@check fun n -> n mod 6 = 0]] without
+    one). One for each field, beside the other attributes. *)
 let check_attr = Attribute.declare "check" Attribute.Context.label_declaration (with_msg ()) (fun x -> x)
 
 (* ---- validation attributes: the catalog inline on the record, so there is ONE model form -------

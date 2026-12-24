@@ -6,8 +6,8 @@
      [Invalid] with the collected, path-tagged errors — an invalid value cannot reach the database
      through the typed layer (a method handler letting it escape yields a 422-style error, not a
      silent bad write);
-   - reads DECODE with the skip policy: [find]/[find_one] silently skip documents that no longer
-     match the declared shape (foreign garbage, legacy docs after a tightened rule) — the UI never
+   - reads DECODE with the skip policy: [find]/[find_one] skip documents that no longer match the
+     declared shape (foreign garbage, legacy docs after a tightened rule) and say so once — the UI never
      crashes on them; [find_results] exposes every decode verdict for code that must care;
    - [cursor] yields the substrate's reactive cursor (sorted/windowed/projected) so typed
      collections plug into [publish] unchanged. *)
@@ -89,23 +89,40 @@ module Make (R : Reactive.REACTIVE) = struct
     let fields = Option.map Projection.project_doc project in
     R.Collection.find t.coll ?selector:(sel where) ?sort:(srt sort) ?skip ?limit ?fields ()
 
-  (* a PROJECTED read: only the projection's fields cross the boundary, decoded into its object
-     type; malformed rows skipped (the same policy as [find]) *)
+  (* A document that is skipped looks to everybody as if it were not there. So the log has the first one of each kind: one line,
+     and not ten thousand, for a field that is new in the model. *)
+  let told = Hashtbl.create 8 and told_lock = Mutex.create ()
+
+  let tell_skipped t document errors =
+    let kind = (Def.name t.def, List.map (fun (e : Sift.error) -> (List.nth_opt e.path 0, e.code)) errors) in
+    let is_new = Mutex.protect told_lock (fun () -> (not (Hashtbl.mem told kind)) && (Hashtbl.replace told kind (); true)) in
+    if is_new then
+      Printf.eprintf "fennec: %s %s is skipped wherever it is read, and so is each other one like it: %s%s\n%!" (Def.name t.def)
+        (match Bson.get document "_id" with Some id -> Bson.to_string id | None -> "without an _id")
+        (Sift.errors_to_string errors)
+        (if List.for_all (fun (e : Sift.error) -> e.code = "required") errors then
+           ". Give a field that is new in the model a [@default …], or make it an option"
+         else "")
+
+  let read t decode document =
+    match decode document with
+    | Ok v -> Some v
+    | Error errors -> tell_skipped t document errors; None
+
+  let read_all t decode cursor = List.filter_map (read t decode) (R.Collection.fetch cursor)
+
+  (* a PROJECTED read: only the projection's fields cross the boundary, decoded into its object type *)
   let find_p t (p : 'o Projection.t) ?(where = []) ?sort ?skip ?limit () : 'o list =
-    R.Collection.fetch (cursor t ~where ?sort ?skip ?limit ~project:p ())
-    |> List.filter_map (fun d -> match Projection.decode p d with Ok v -> Some v | Error _ -> None)
+    read_all t (Projection.decode p) (cursor t ~where ?sort ?skip ?limit ~project:p ())
 
   let find t ?(where = []) ?sort ?skip ?limit () : 'a list =
-    R.Collection.fetch (cursor t ~where ?sort ?skip ?limit ())
-    |> List.filter_map (fun d -> match Sift.decode (Def.codec t.def) d with Ok v -> Some v | Error _ -> None)
+    read_all t (Sift.decode (Def.codec t.def)) (cursor t ~where ?sort ?skip ?limit ())
 
   let find_results t ?(where = []) ?sort ?skip ?limit () =
     R.Collection.fetch (cursor t ~where ?sort ?skip ?limit ()) |> List.map (Sift.decode (Def.codec t.def))
 
   let find_one t ?(where = []) ?sort () : 'a option =
-    match R.Collection.find_one t.coll ?selector:(sel where) ?sort:(srt sort) () with
-    | Some d -> ( match Sift.decode (Def.codec t.def) d with Ok v -> Some v | Error _ -> None)
-    | None -> None
+    Option.bind (R.Collection.find_one t.coll ?selector:(sel where) ?sort:(srt sort) ()) (read t (Sift.decode (Def.codec t.def)))
 
   let count t ?(where = []) () = R.Collection.count t.coll ?selector:(sel where) ()
 
