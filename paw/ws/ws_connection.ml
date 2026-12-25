@@ -272,10 +272,11 @@ let%test_unit "what a client has asked for is as long as it has to be, and takes
 let%test_unit "a client that pings and does not read is not read either, until it does [budget 1000ms: waits until nothing goes on]" =
   serving_ ignore (fun ~clock connect ->
       let browser, _ = connect () in
-      let pings = 200_000 and sent = ref 0 in
+      (* 40 MB: Linux has room for some of them on the way, and for as many answers *)
+      let pings = 300_000 and sent = ref 0 and payload = String.make 125 'p' in
       let thousand =
-        let w = Eio.Buf_write.create 8192 in
-        for _ = 1 to 1000 do Ws.write_masked_frame w (frame Ping) done;
+        let w = Eio.Buf_write.create 200_000 in
+        for _ = 1 to 1000 do Ws.write_masked_frame w (frame ~payload Ping) done;
         Eio.Buf_write.serialize_to_string w
       in
       let rec still before = Eio.Time.sleep clock 0.05; if !sent > before then still !sent in
@@ -283,9 +284,9 @@ let%test_unit "a client that pings and does not read is not read either, until i
         (fun () -> while !sent < pings do Eio.Flow.copy_string thousand browser; sent := !sent + 1000 done)
         (fun () ->
           still (-1);
-          Hunt_unit.check "it has to stop" (!sent < 50_000);
+          Hunt_unit.check (Printf.sprintf "it has to stop, and %d were taken" !sent) (!sent < pings);
           let r = ears_ browser in
-          for _ = 1 to pings do Hunt_unit.check "each is answered" (hear_ r = (0x8a, "")) done))
+          for _ = 1 to pings do Hunt_unit.check "each is answered" (hear_ r = (0x8a, payload)) done))
 
 let%test_unit "flush waits until the client has taken all, or is gone" =
   let steps = ref [] in

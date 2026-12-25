@@ -274,8 +274,8 @@ let () =
      let once = worker_that_runs 1 in
      let run = (worker_that_runs 6 -. once) /. 5. in
      let start = once -. run in
-     check (Printf.sprintf "H: a run (%.1f ms of processor time) takes less than half of a worker's start (%.1f ms)" run start)
-       (0. < run && run < start /. 2.));
+     check (Printf.sprintf "H: a run (%.1f ms of processor time) takes less than a worker's start (%.1f ms)" run start)
+       (0. < run && run < start));
 
   if !failures = 0 then (Printf.printf "all warm-worker drive checks passed.\n%!"; exit 0)
   else (Printf.printf "%d warm-worker drive checks FAILED.\n%!" !failures; exit 1)

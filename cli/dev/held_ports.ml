@@ -15,9 +15,9 @@
    opted in after its own bind (Paw's dev mode) — and on BSD/macOS the last-bound listener takes every
    new connection, so they queue for the next server while the first one stops. A plain bind is still
    refused against either socket, so a second server never slips onto a port. Where a platform will
-   not let the hold join (Linux groups SO_REUSEPORT sockets at bind time), it simply binds after the
-   stop instead, as before. With FENNEC_HOST for every address macOS gives new connections to the
-   first-bound one: there the end of the first server, and only of that one, can reset one. *)
+   not let the hold join, it simply binds after the stop instead. Linux gives a new connection to
+   either of the two, and macOS with FENNEC_HOST for every address to the first-bound one: there the
+   end of the first server, and only of that one, can reset one that comes just then. *)
 
 type t = { where : Paw.Listener.t; mutable held : (int * Unix.file_descr) list (* a port once for each address *) }
 
@@ -102,14 +102,15 @@ let%test "the first server's own port is taken over before it stops: new connect
   hold t [ port ];
   let joined = ports t = [ port ] in
   let darwin = try let ic = Unix.open_process_in "uname -s" in let s = input_line ic in ignore (Unix.close_process_in ic); s = "Darwin" with _ -> false in
-  (* where the hold joins, a connection made now lands on the HELD socket, not the stopping server's *)
+  (* where the hold joins, a connection made now lands on the HELD socket, not the stopping server's; on Linux one made as soon as that one is gone *)
+  if joined && not darwin then Unix.close server;
   let queued_for_next =
     (not joined)
     ||
     let c = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
     Fun.protect ~finally:(fun () -> Unix.close c) (fun () ->
         Unix.connect c (Unix.ADDR_INET (Unix.inet_addr_loopback, port));
-        Unix.close server;
+        if darwin then Unix.close server;
         let held = List.assoc port t.held in
         match Unix.select [ held ] [] [] 1.0 with r, _, _ when r <> [] -> let a, _ = Unix.accept held in Unix.close a; true | _ -> false)
   in

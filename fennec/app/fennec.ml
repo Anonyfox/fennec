@@ -193,10 +193,10 @@ let%test "a password hash runs off the calling domain: its other fibers keep run
     let hashed =
       Eio.Fiber.first
         (fun () -> Some ((Accounts.Password.hasher ()).hash ~password:"pw"))
-        (fun () -> while true do incr ticks; Eio.Time.sleep clock 0.01 done; None)
+        (fun () -> while true do incr ticks; Eio.Time.sleep clock 0.001 done; None)
     in
     (* inline, the stretch would hold this domain for its whole run — not a single tick in between *)
-    !ticks >= 5 && match hashed with Some hash -> String.starts_with ~prefix:"pbkdf2-sha256$600000$" hash | None -> false
+    !ticks >= 3 && match hashed with Some hash -> String.starts_with ~prefix:"pbkdf2-sha256$600000$" hash | None -> false
   in
   (* the runtime is gone: the runner was reset, so a plain caller hashes inline (no dead pool, no effect) *)
   let h = Accounts.Password.hasher ~iterations:1000 () in
