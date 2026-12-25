@@ -344,7 +344,7 @@ let set_runners_for_test t rs = t.runners <- Some rs
    `dune build --watch`. *)
 let describe_graph () = Build_dir.describe [ "workspace" ]
 let graph_of (described : Command.ended) = if Command.succeeded described && described.out <> "" then Some described.out else None
-let read_describe t = graph_of (Command.run ~env:(Build_dir.describe_env ~root:t.root) (describe_graph ()))
+let read_describe t = graph_of (Build_dir.ask ~root:t.root [ "workspace" ])
 
 (* the cached describe, read once *)
 let fetch_describe t =

@@ -42,7 +42,7 @@ let build ~root ~folder workspace =
          \   (libraries <your server's libraries> fennec.console.engine))"
          target)
   | Some interfaces ->
-    let build = Command.run [ "dune"; "build"; "--root"; root; target ] in
+    let build = Build_dir.in_turn ~context:(absolute built) ~worked:Command.succeeded (fun () -> Command.run [ "dune"; "build"; "--root"; root; target ]) in
     if Command.succeeded build then Ok { bytecode = absolute (Filename.concat built target); interfaces = List.map absolute interfaces }
     else Error (String.trim build.err)
 

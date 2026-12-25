@@ -107,8 +107,8 @@ let dune_record ~root = in_build_root ~root ".db"
 let watching ~root = in_build_root ~root ".fennec-watching"
 
 (* Dune lets nobody else into a build folder while it builds there, and has its number in the lock for so long. *)
-let is_taken ~root =
-  match In_channel.with_open_bin (in_build_root ~root ".lock") In_channel.input_all with
+let is_taken folder =
+  match In_channel.with_open_bin (Filename.concat folder ".lock") In_channel.input_all with
   | exception Sys_error _ -> false
   | holder -> (
     match int_of_string_opt (String.trim holder) with
@@ -116,30 +116,45 @@ let is_taken ~root =
     | Some pid -> ( match Unix.kill pid 0 with () -> true | exception Unix.Unix_error (error, _, _) -> error = EPERM))
 
 let%test "a build folder is taken while the dune in its lock runs" =
-  let root = Filename.temp_dir "fennec-lock" "" in
-  let lock = in_build_root ~root ".lock" in
-  let folder = Filename.dirname lock in
-  Unix.mkdir folder 0o755;
-  let taken_by holder = Out_channel.with_open_bin lock (fun out -> output_string out holder); is_taken ~root in
-  let nobody = is_taken ~root in
+  let folder = Filename.temp_dir "fennec-lock" "" in
+  let lock = Filename.concat folder ".lock" in
+  let taken_by holder = Out_channel.with_open_bin lock (fun out -> output_string out holder); is_taken folder in
+  let nobody = is_taken folder in
   let ended = Unix.create_process "true" [| "true" |] Unix.stdin Unix.stdout Unix.stderr in
   ignore (Unix.waitpid [] ended);
   let said = List.map taken_by [ ""; string_of_int (Unix.getpid ()) ^ "\n"; string_of_int ended ] in
-  Sys.remove lock; Unix.rmdir folder; Unix.rmdir root;
+  Sys.remove lock; Unix.rmdir folder;
   (not nobody) && said = [ false; true; false ]
 
 let patience = 120.
 
-(* two that start in the same moment both find the folder free, and one of them is refused by dune *)
-let rec in_turn ~root ~worked dune =
-  if is_taken ~root then begin
-    Printf.eprintf "fennec: another dune is building here, waiting for it\n%!";
+(* Of several fennecs one at a time: two that start in the same moment both find dune's folder free, and by the time that one is
+   refused the other may have ended. The system lets go of the file when its process ends, however it does. *)
+let alone folder ~waiting run =
+  match Unix.openfile (Filename.concat folder ".fennec-turn") [ O_CREAT; O_RDWR; O_CLOEXEC ] 0o644 with
+  | exception Unix.Unix_error _ -> run ()  (* nothing is built yet *)
+  | turn ->
+    let rec wait () = try Unix.lockf turn F_LOCK 0 with Unix.Unix_error (EINTR, _, _) -> wait () in
+    Fun.protect ~finally:(fun () -> Unix.close turn) (fun () ->
+        (try Unix.lockf turn F_TLOCK 0 with Unix.Unix_error ((EAGAIN | EACCES), _, _) -> waiting (); wait ());
+        run ())
+
+(* a dune that somebody starts by hand knows nothing of that *)
+let rec after_others folder ~waiting ~worked dune =
+  if is_taken folder then begin
+    waiting ();
     let until = Unix.gettimeofday () +. patience in
-    while is_taken ~root && Unix.gettimeofday () < until do Command.sleep 0.1 done
+    while is_taken folder && Unix.gettimeofday () < until do Command.sleep 0.1 done
   end;
-  let was_free = not (is_taken ~root) in
+  let was_free = not (is_taken folder) in
   let ended = dune () in
-  if worked ended || (not was_free) || not (is_taken ~root) then ended else in_turn ~root ~worked dune
+  if worked ended || (not was_free) || not (is_taken folder) then ended else after_others folder ~waiting ~worked dune
+
+let one_after_another folder ~waiting ~worked dune = alone folder ~waiting (fun () -> after_others folder ~waiting ~worked dune)
+
+let in_turn ~context ~worked dune =
+  let waiting () = Printf.eprintf "fennec: another dune is building here, waiting for it\n%!" in
+  one_after_another (Filename.dirname context) ~waiting ~worked dune
 
 (* `fennec release` builds the native production artifact under `--profile release`, in its OWN build
    root `_build/release.noindex` (cargo's target/release). A build dir is bound to one profile: sharing
@@ -164,6 +179,12 @@ let describe_dir ~root = isolated ~root "describe"
 let describe_prefix ~root = Filename.concat (describe_dir ~root) "default/"
 let describe_env ~root = [ ("DUNE_BUILD_DIR", describe_dir ~root) ]
 let describe args = [ "dune"; "describe" ] @ args @ ("--format" :: "csexp" :: profile_flag ())
+
+(* it takes a second, and so does whoever is before it: not worth a word *)
+let ask ~root args =
+  let there folder = try Unix.mkdir folder 0o755 with Unix.Unix_error _ -> () in
+  there (Filename.concat root "_build"); there (describe_dir ~root);
+  one_after_another (describe_dir ~root) ~waiting:ignore ~worked:Command.succeeded (fun () -> Command.run ~env:(describe_env ~root) (describe args))
 
 (* export DUNE_BUILD_DIR into THIS process's env so every dune child (watch, worker build, describe)
    builds into the per-profile root. A no-op for the [dev] profile (dune's default is already right). *)

@@ -17,9 +17,9 @@ val rerun_env : string
 (** The per-suite port stride (block size). Headroom for the dev gateway + endpoint ports. *)
 val stride : int
 
-(** Allocate one isolated instance per suite — suite [i] at [base + i*stride]. Deterministic
-    and collision-free: re-running with the same inputs yields the same ports. *)
-val allocate : ?cut:string -> base:int -> string list -> t list
+(** Allocate one isolated instance per suite — suite [i] at [base + i*stride], where a block that is not [free] is left
+    out. Collision-free, and with the same blocks free it yields the same ports. [free] is asked once of each. *)
+val allocate : ?cut:string -> ?free:(int -> bool) -> base:int -> string list -> t list
 
 (** [suite_env_with_endpoints inst pairs] — [inst]'s {!suite_env} extended with the endpoint map
     ([HUNT_ENDPOINTS]) captured at boot (the app's [fennec:urls] report), so a suite can

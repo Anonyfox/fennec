@@ -2,7 +2,7 @@
    servers. Each suite gets its OWN port block and its OWN server process (and, later, its own
    database), so suites never share state and can run concurrently with reproducible results.
 
-   Suite [i] takes the block starting at [base + i*stride]. The stride leaves headroom for the
+   Suite [i] takes the block starting at [base + i*stride], or the next one that is free. The stride leaves headroom for the
    app's dev port block (a gateway port plus one forced port per endpoint), so neighbouring
    suites' blocks never overlap regardless of how many endpoints the app declares.
 
@@ -30,10 +30,10 @@ let url_for port = Printf.sprintf "http://localhost:%d" port
 (* what a failure tells the reader to run: this command, not the runner behind it *)
 let rerun_env = "HUNT_RERUN"
 
-let allocate ?(cut = "http") ~base (suites : string list) : t list =
-  List.mapi
-    (fun i suite ->
-      let port = base + (i * stride) in
+let allocate ?(cut = "http") ?(free = fun _ -> true) ~base (suites : string list) : t list =
+  let blocks = Seq.filter free (Seq.iterate (( + ) stride) base) in
+  List.map2
+    (fun port suite ->
       let url = url_for port in
       {
         suite;
@@ -57,7 +57,7 @@ let allocate ?(cut = "http") ~base (suites : string list) : t list =
           ];
         suite_env = [ (D.env_test_url, url); (rerun_env, "fennec test " ^ cut) ];
       })
-    suites
+    (List.of_seq (Seq.take (List.length suites) blocks)) suites
 
 (* the suite env for this instance, plus the endpoint map captured at boot ([pairs] from
    {!Boot.wait_ready} — the app's [fennec:urls] report) so a suite can address endpoints by name.
@@ -96,6 +96,9 @@ let%test "deterministic (re-run gives identical ports)" =
 
 let%test "a different base shifts the block" =
   (List.hd (allocate ~base:9000 [ "a" ])).port = 9000
+
+let%test "a block that is not free is left out" =
+  List.map (fun i -> i.port) (allocate ~free:(fun port -> port <> 7000 && port <> 7200) ~base:7000 [ "a"; "b" ]) = [ 7100; 7300 ]
 
 let%test "empty suite list -> no instances" =
   allocate ~base:7000 [] = []

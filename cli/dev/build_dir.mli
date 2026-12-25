@@ -56,11 +56,12 @@ val dune_record : root:string -> string
 (** The file that is there from the start of a [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
 val watching : root:string -> string
 
-(** Whether a dune is building in the folder of the current profile. *)
-val is_taken : root:string -> bool
+(** Run a dune that builds in this context once no other one builds in its folder, and say that it waits: for every fennec before this
+    one, and for a dune started by hand for two minutes, after which it is dune that refuses. *)
+val in_turn : context:string -> worked:('a -> bool) -> (unit -> 'a) -> 'a
 
-(** Run a dune once no other one is building there, and say that it waits. After two minutes it is dune that refuses. *)
-val in_turn : root:string -> worked:('a -> bool) -> (unit -> 'a) -> 'a
+(** Of all the fennecs that name this folder one runs at a time, and the others wait, after they have called [waiting]. *)
+val alone : string -> waiting:(unit -> unit) -> (unit -> 'a) -> 'a
 
 (** The profile [fennec release] builds under: ["release"] (native, optimized, inline tests stripped). *)
 val release_profile : string
@@ -84,6 +85,9 @@ val describe : string list -> string list
 (** What {!describe} takes in the environment to run in a build dir of its own ([_build/describe.noindex]), so that it
     never waits on the lock the live [dune build --watch] holds. *)
 val describe_env : root:string -> (string * string) list
+
+(** The answer to {!describe}, asked in that folder once no other fennec asks there. *)
+val ask : root:string -> string list -> Command.ended
 
 (** What its paths begin with, before the workspace-relative part. *)
 val describe_prefix : root:string -> string

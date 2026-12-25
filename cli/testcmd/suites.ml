@@ -74,12 +74,3 @@ let discover ~root ~app ~dir : t list =
     |> List.map (fun f ->
            let name = Filename.chop_suffix f ".ml" in
            { name; target = build_target ~reldir ~dir ~name; exe = exe_path ~root ~reldir ~dir ~name })
-
-(* build the suite artifacts in one dune invocation; dune's errors surface to the user *)
-let build (suites : t list) : (unit, string) result =
-  if suites = [] then Ok ()
-  else
-    let cmd = "dune build " ^ String.concat " " (List.map (fun s -> Filename.quote s.target) suites) in
-    match Sys.command cmd with
-    | 0 -> Ok ()
-    | n -> Error (Printf.sprintf "`dune build` failed (exit %d) — see the errors above" n)

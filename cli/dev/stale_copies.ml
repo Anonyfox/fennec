@@ -46,7 +46,10 @@ let rec in_batches f = function
   | files -> f (List.filteri (fun k _ -> k < 500) files); in_batches f (List.filteri (fun k _ -> k >= 500) files)
 
 let heal ?env ?(flags = []) ~root ~context dirs =
-  let build = in_batches (fun files -> ignore (Command.run ?env ([ "dune"; "build"; "--root"; root ] @ flags @ files))) in
+  let build =
+    in_batches (fun files ->
+        ignore (Build_dir.in_turn ~context ~worked:Command.succeeded (fun () -> Command.run ?env ([ "dune"; "build"; "--root"; root ] @ flags @ files))))
+  in
   heal_with ~root ~context ~build dirs
 
 let notice files = Printf.sprintf "dune had kept an old copy of %s — replaced" (String.concat ", " files)

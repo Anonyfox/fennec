@@ -11,6 +11,7 @@
   test_pool
   test_reaper
   test_lifeline
+  test_turns
   test_dev_db)
  (modules
   test_dune_watch
@@ -20,6 +21,7 @@
   test_pool
   test_reaper
   test_lifeline
+  test_turns
   test_dev_db)
  (libraries fennec_dev fennec_fastlane fennec_tty paw fennec.host fennec_testcmd unix))
 

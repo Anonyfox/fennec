@@ -140,7 +140,7 @@ let describe_tests ~root = Build_dir.describe [ "tests"; "--root"; root ]
 let inline_tests_of (described : Command.ended) =
   if Command.succeeded described then try Some (inline_test_libraries (parse described.out)) with Failure _ -> None else None
 
-let inline_tests ~root = inline_tests_of (Command.run ~env:(Build_dir.describe_env ~root) (describe_tests ~root))
+let inline_tests ~root = inline_tests_of (Build_dir.ask ~root [ "tests"; "--root"; root ])
 
 let%test "inline runner discovery excludes disabled and conventional tests" =
   let entry enabled target = List [List [Atom "enabled"; Atom enabled]; List [Atom "name"; Atom "cards"];
@@ -177,14 +177,26 @@ let%test "a server in a folder of its own is the project's, whose tests are besi
   List.for_all (fun scope -> nearest ~scope project = ("", project)) [ ""; "web"; "web/components"; "test/http" ]
   && nearest ~scope:"web" [ ("server", ".") ] = ("", [ ("server", ".") ]) && nearest ~scope:"web" [] = ("", [])
 
+(* It is asked in a folder of its own, where nothing is built. What it names there is built in dune's. *)
+let rec as_built ~prefix = function
+  | List all -> List (List.map (as_built ~prefix) all)
+  | Atom path when String.starts_with ~prefix path ->
+    let known = String.length prefix in
+    Atom ("_build/default/" ^ String.sub path known (String.length path - known))
+  | other -> other
+
+let%test "what dune names in the folder that it is asked in is where it gets built" =
+  as_built ~prefix:"/ws/_build/describe.noindex/default/" (List [ Atom "impl"; Atom "/ws/_build/describe.noindex/default/web/a.ml"; Atom "/ws/x" ])
+  = List [ Atom "impl"; Atom "_build/default/web/a.ml"; Atom "/ws/x" ]
+
 let describe () =
-  let ask () = Command.run [ "dune"; "describe"; "--format"; "csexp" ] in
-  let described = match Build_dir.here () with Ok root -> Build_dir.in_turn ~root ~worked:Command.succeeded ask | Error _ -> ask () in
+  Result.bind (Build_dir.here ()) @@ fun root ->
+  let described = Build_dir.ask ~root [ "workspace" ] in
   (* separate "dune itself failed" (a dune file with a mistake, no dune) from "dune ran but we couldn't
      parse it" (a dune version whose `describe` shape we don't understand) — the fixes differ. *)
   if not (Command.succeeded described) then Error ("dune could not read this project (`dune describe`):\n\n" ^ String.trim described.err)
   else match parse described.out with
-    | workspace -> Ok workspace
+    | workspace -> Ok (as_built ~prefix:(Build_dir.describe_prefix ~root) workspace)
     | exception Failure _ -> Error "could not parse `dune describe` output — unsupported dune version?"
 
 (* every executable whose source calls Fennec.serve, by its name and its source folder *)

@@ -88,7 +88,7 @@ let heal_copies ~root dirs =
   | [] -> ()
   | healed -> Printf.eprintf "fennec test: %s\n%!" (Fennec_dev.Stale_copies.notice healed)
 
-let build ~root command = Fennec_dev.Build_dir.in_turn ~root ~worked:(( = ) 0) (fun () -> Sys.command command)
+let build ~root command = Fennec_dev.Build_dir.(in_turn ~context:(context_dir ~root)) ~worked:(( = ) 0) (fun () -> Sys.command command)
 
 let run_unit () =
   match Fennec_dev.Build_dir.here () with
@@ -354,7 +354,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
       | _ ->
         find_stubs ();
-        let instances = Instance.allocate ~cut:(suite_to_string cut) ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
+        let instances = Instance.allocate ~cut:(suite_to_string cut) ~free:(Claim.block ~exe:d.Discover.exe) ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
         let pairs = List.combine suites instances in
         let n = List.length pairs in
         let jobs = max 1 (min jobs n) in (* never spawn more workers than there are suites *)
@@ -432,8 +432,12 @@ let run_browser (opts : options) : int =
    honours [--grep], and skips [@manual] scenarios unless [--manual] is passed. The harness contract
    (the env_test_ fields of Fennec_host.Dev_proto): FENNEC_BIN (this binary), FENNEC_APP_DIR (the
    cwd to run `fennec dev` in), FENNEC_SERVER_BC (the built server, for leftover-reclaim), FENNEC_ROOT.
-   Returns the runner's exit code (0 = all passed). *)
+   Returns the runner's exit code (0 = all passed).
+
+   The ports of `fennec dev` are the same for every app, and so is its build folder for the apps of one workspace: the system
+   cuts of a machine run one after the other. *)
 let orchestrate_system ~(args : string list) : int =
+  Claim.alone ~waiting:(fun () -> Printf.eprintf "fennec test: other system tests are running, waiting for them\n%!") @@ fun () ->
   ignore (Sys.command "dune shutdown >/dev/null 2>&1"); (* stop any orphaned watcher → no lock clash *)
   match the_server () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1

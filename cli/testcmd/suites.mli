@@ -19,6 +19,3 @@ val build_target : reldir:string -> dir:string -> name:string -> string
 
 (** Discover the suites in [<app>/<dir>], sorted (deterministic); [] if the directory is absent. *)
 val discover : root:string -> app:string -> dir:string -> t list
-
-(** Build the suite artifacts in one [dune build]; dune's own errors surface to the user. *)
-val build : t list -> (unit, string) result
