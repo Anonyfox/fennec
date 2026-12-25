@@ -21,8 +21,16 @@ let interfaces () =
 let initialised = ref false
 
 (* a phrase that never lets anything else run hears of nothing but a signal; outside of one, it would hit the scheduler *)
-let evaluating = ref false
-let break_on_sigint () = Sys.set_signal Sys.sigint (Sys.Signal_handle (fun _ -> if !evaluating then raise Sys.Break))
+let evaluating = ref None
+
+(* Any thread can be the one that hears of it. That passes it on then: while it is in here the signal cannot come to it again, and so it comes to another one. *)
+let hear_sigint _ =
+  match !evaluating with
+  | Some thread when thread = Thread.id (Thread.self ()) -> raise Sys.Break
+  | Some _ -> Unix.kill (Unix.getpid ()) Sys.sigint; Thread.yield ()
+  | None -> ()
+
+let break_on_sigint () = Sys.set_signal Sys.sigint (Sys.Signal_handle hear_sigint)
 
 let init_toplevel () =
   if not !initialised then begin
@@ -68,8 +76,8 @@ let eval ?(columns = 80) (src : string) : string * bool =
   let src = if src = "" then ";;" else if Filename.check_suffix src ";;" then src else src ^ ";;" in
   let lexbuf = Lexing.from_string src in
   Location.init lexbuf "//console";
-  evaluating := true;
-  Fun.protect ~finally:(fun () -> evaluating := false) (fun () ->
+  evaluating := Some (Thread.id (Thread.self ()));
+  Fun.protect ~finally:(fun () -> evaluating := None) (fun () ->
    try
      let rec run () =
        match !Toploop.parse_toplevel_phrase lexbuf with
@@ -257,7 +265,12 @@ let%test "a phrase that never ends is ended by a signal, which hurts nobody else
   init_toplevel ();
   let us = Unix.getpid () in
   Unix.kill us Sys.sigint;
-  let from_outside = Thread.create (fun () -> Thread.delay 0.05; Unix.kill us Sys.sigint) () in
-  let ended = eval "while true do () done" in
-  Thread.join from_outside;
-  ended = ("Interrupted.", true)
+  let is_ended_by send =
+    let from_outside = Thread.create (fun () -> Thread.delay 0.05; send ()) () in
+    let ended = eval "while true do () done" in
+    Thread.join from_outside;
+    ended = ("Interrupted.", true)
+  in
+  (* the system chooses who hears of it, and here that is another thread *)
+  let heard_by_another () = ignore (Thread.sigmask SIG_BLOCK [ Sys.sigint ]); hear_sigint Sys.sigint in
+  is_ended_by (fun () -> Unix.kill us Sys.sigint) && is_ended_by heard_by_another
