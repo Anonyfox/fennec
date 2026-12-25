@@ -10,8 +10,14 @@ type interface_input = {
 let read_file path =
   try Some (In_channel.with_open_bin path In_channel.input_all) with _ -> None
 
+(* in the same order everywhere: it decides between two that are as good *)
+let entries_of dir =
+  let entries = Sys.readdir dir in
+  Array.sort String.compare entries;
+  entries
+
 let rec collect acc dir suffix =
-  match Sys.readdir dir with
+  match entries_of dir with
   | exception _ -> acc
   | entries ->
     Array.fold_left
@@ -24,7 +30,7 @@ let rec collect acc dir suffix =
       acc entries
 
 let collect_direct dir suffix =
-  match Sys.readdir dir with
+  match entries_of dir with
   | exception _ -> []
   | entries ->
     Array.fold_left
@@ -829,7 +835,7 @@ let build ~root ~hunt =
       (* hunt's public interfaces include signatures from those beside them *)
       (List.filter_map
          (fun f -> if Filename.check_suffix f ".mli" then Some { package = "hunt"; library = "hunt"; root = ""; file = Filename.concat hunt f } else None)
-         (Array.to_list (Sys.readdir hunt))
+         (Array.to_list (entries_of hunt))
        @ inputs)
   in
   let public_items : public_item list =
