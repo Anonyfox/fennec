@@ -192,6 +192,9 @@ let () =
     (List.for_all (fun (_, fields) -> fields = [ "visits" ]) live && List.for_all (fun d -> names_in d = [ "_id"; "visits" ]) page
      && List.length live = 3 && List.length page = 3);
 
+  let found = Pulse.project dens Den.([%fields name; matched visits]) ~where:Filter.[ has Den.Fields.visits "bob" ] () in
+  check "of a list only what the query has found" (List.map (fun d -> d#visits) found = [ [ "bob" ]; [ "bob" ]; [ "bob" ] ]);
+
   (* a page is shown without a publication that fails, and its request says so in the log *)
   let page ~where =
     let logged = ref [] in

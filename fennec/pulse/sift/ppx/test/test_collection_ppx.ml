@@ -87,6 +87,11 @@ let%test "projection: $slice on an array field — wire carries {$slice}, the li
     | Ok o -> o | Error _ -> assert false in
   o#tags = [ "a"; "b" ]
 
+let%test "projection: of a list only the element that was matched, as a list still" =
+  let found = [%fields title; matched tags] in
+  B.equal (Projection.project_doc found) (B.doc [ ("_id", B.Int 0); ("title", B.Int 1); ("tags.$", B.Int 1) ])
+  && match Projection.decode found (B.doc [ ("title", B.str "Hello"); ("tags", B.array [ B.str "b" ]) ]) with Ok o -> o#tags = [ "b" ] | Error _ -> false
+
 let%test "projection: a missing projected field surfaces as a decode error (skip-policy fodder)" =
   let card = [%fields title; done_] in
   match Projection.decode card (B.doc [ ("title", B.str "only") ]) with Error _ -> true | Ok _ -> false

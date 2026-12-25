@@ -18,13 +18,14 @@ open Ppxlib
 
    - [a; b]                top-level inclusion → [< a : _; b : _ >]
    - [slice tags 3]        $slice on an array field (list type unchanged)
+   - [matched positions]   of an array field only the element that the query has matched ("positions.$"; list type unchanged)
    - [author / name]       DOTTED path into an embedded record → nested object
                            [< author : < name : _ > >]; the wire ships "author.name", navigation
                            goes through the embedded model's re-exported [Fields] submodule. *)
 
 (* one projected entry: the field PATH (OCaml idents, each where it is written, so that one the model
-   does not have is marked itself) + the leaf wire VALUE (1 or {$slice: …}) *)
-let rec specs_of (e : expression) : (string loc list * expression) list =
+   does not have is marked itself), what the wire adds to it (".$") + the leaf wire VALUE (1 or {$slice: …}) *)
+let rec specs_of (e : expression) : (string loc list * string * expression) list =
   let loc = e.pexp_loc in
   let name (id : Longident.t loc) n = { id with txt = n } in
   let rec path_of e =
@@ -40,16 +41,21 @@ let rec specs_of (e : expression) : (string loc list * expression) list =
   | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "slice"; _ }; _ }, args) -> (
       match List.map snd args with
       | [ { pexp_desc = Pexp_ident ({ txt = Lident n; _ } as id); _ }; count ] ->
-          [ ([ name id n ], [%expr Bson.doc [ ("$slice", Bson.Int [%e count]) ]]) ]
+          [ ([ name id n ], "", [%expr Bson.doc [ ("$slice", Bson.Int [%e count]) ]]) ]
       | [ { pexp_desc = Pexp_ident ({ txt = Lident n; _ } as id); _ }; skip; count ] ->
-          [ ([ name id n ], [%expr Bson.doc [ ("$slice", Bson.array [ Bson.Int [%e skip]; Bson.Int [%e count] ]) ]]) ]
+          [ ([ name id n ], "", [%expr Bson.doc [ ("$slice", Bson.array [ Bson.Int [%e skip]; Bson.Int [%e count] ]) ]]) ]
       | _ -> Location.raise_errorf ~loc "%%fields: slice expects `slice field n` or `slice field skip n`")
-  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "/"; _ }; _ }, _) -> [ (path_of e, [%expr Bson.Int 1]) ]
-  | Pexp_ident ({ txt = Lident n; _ } as id) -> [ ([ name id n ], [%expr Bson.Int 1]) ]
-  | _ -> Location.raise_errorf ~loc "%%fields: expected field names, `a / b` paths, or `slice field n`"
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "matched"; _ }; _ }, args) -> (
+      match args with
+      | [ (Nolabel, { pexp_desc = Pexp_ident ({ txt = Lident n; _ } as id); _ }) ] -> [ ([ name id n ], ".$", [%expr Bson.Int 1]) ]
+      | _ -> Location.raise_errorf ~loc "%%fields: matched expects the name of a list, as in `matched positions`")
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "/"; _ }; _ }, _) -> [ (path_of e, "", [%expr Bson.Int 1]) ]
+  | Pexp_ident ({ txt = Lident n; _ } as id) -> [ ([ name id n ], "", [%expr Bson.Int 1]) ]
+  | _ -> Location.raise_errorf ~loc "%%fields: expected field names, `a / b` paths, `slice field n` or `matched field`"
 
 (** [Task.project [%fields title; author / name] ()] is a typed projection: read only the named fields
-    (a nested [a / b] path, [slice comments 5] for the first items of an array) instead of whole
+    (a nested [a / b] path, [slice comments 5] for the first items of an array, [matched positions] for the one that the query
+    has found) instead of whole
     documents — smaller reads, e.g. for a list view. *)
 let fields_expander =
   Extension.declare "fields" Extension.Context.expression
@@ -58,11 +64,14 @@ let fields_expander =
       let module B = Ast_builder.Default in
       let written = specs_of payload in
       if written = [] then Location.raise_errorf ~loc "%%fields: at least one field is required";
-      let specs = List.map (fun (path, value) -> (List.map (fun seg -> seg.txt) path, value)) written in
+      let specs = List.map (fun (path, more, value) -> (List.map (fun seg -> seg.txt) path, more, value)) written in
+      (match List.filter (fun (_, more, _) -> more <> "") written with
+       | _ :: (path, _, _) :: _ -> Location.raise_errorf ~loc:(List.hd path).loc "%%fields: MongoDB takes `matched` for one list only"
+       | _ -> ());
       (* where the last segment of a path is written *)
       let place path =
         let rec upto n = function seg :: rest when n > 0 -> seg :: upto (n - 1) rest | _ -> [] in
-        let ends_here (p, _) =
+        let ends_here (p, _, _) =
           let head = upto (List.length path) p in
           if List.map (fun seg -> seg.txt) head = path then Some (List.nth head (List.length head - 1)).loc else None
         in
@@ -83,11 +92,11 @@ let fields_expander =
         | seg :: rest ->
             [%expr Sift.field_name [%e handle acc_prefix seg] ^ "." ^ [%e wire_key (acc_prefix @ [ seg ]) rest]]
       in
-      let includes = List.map (fun (p, v) -> [%expr ([%e wire_key [] p], [%e v])]) specs in
+      let includes = List.map (fun (p, more, v) -> [%expr ([%e if more = "" then wire_key [] p else [%expr [%e wire_key [] p] ^ [%e B.estring ~loc more]]], [%e v])]) specs in
       (* _id is shipped by default; suppress it unless a TOP-LEVEL field maps to wire "_id" *)
       let any_is_id =
         List.fold_right
-          (fun (p, _) acc -> match p with [ seg ] -> [%expr Sift.field_name [%e handle [] seg] = "_id" || [%e acc]] | _ -> acc)
+          (fun (p, _, _) acc -> match p with [ seg ] -> [%expr Sift.field_name [%e handle [] seg] = "_id" || [%e acc]] | _ -> acc)
           specs [%expr false]
       in
       let fields_list =
@@ -97,7 +106,7 @@ let fields_expander =
       in
       (* the result object + recursive decode: group paths by head; a leaf head decodes its handle,
          a branch head extracts its subdoc and recurses through the embedded Fields submodule *)
-      let paths = List.map fst specs in
+      let paths = List.map (fun (path, _, _) -> path) specs in
       let rec build (prefix : string list) (doc : expression) (depth : int) (items : string list list) : expression =
         (* ordered-unique heads *)
         let heads =
