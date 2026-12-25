@@ -42,7 +42,8 @@ val key : string -> Bson.t list -> string
 (** The collection that has the totals of publications ([Pulse.total]): for each subscription a document by its {!key}. *)
 val totals : string
 
-(** What such a document says, and reading it. *)
+(** The fields of such a document that says so many. *)
 val total : int -> (string * Bson.t) list
 
+(** How many such a document says. *)
 val total_of : Bson.t -> int

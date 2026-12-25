@@ -23,6 +23,7 @@
 
     To use it is to agree to the terms of the authority. *)
 
+(** What {!auto} makes, for [Paw.serve ~acme]. *)
 type config
 
 (** What sets and removes a TXT record at the provider of your DNS. [name] is the whole one, such as ["_acme-challenge.example.com"].

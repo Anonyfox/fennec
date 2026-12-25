@@ -6,8 +6,10 @@
     The per-request cost is one uncontended atomic increment and decrement (a padded counter per
     domain slot); the counts are summed only while shutting down. *)
 
+(** What one server has open. *)
 type t
 
+(** Nothing is open yet, and it accepts. *)
 val create : unit -> t
 
 (** A request was read and is being answered. *)

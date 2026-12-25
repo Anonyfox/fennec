@@ -10,6 +10,7 @@
           ch.on_text <- (fun name -> Seq.iter (fun row -> ch.send row; ch.flush ()) (rows_of name)))
     ]} *)
 
+(** One websocket. *)
 type t = {
   send : string -> unit;  (** sends a text message, or nothing if the websocket is closed *)
   flush : unit -> unit;  (** waits until the client has taken all that was sent, or the websocket is closed *)

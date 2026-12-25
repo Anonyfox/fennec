@@ -2,12 +2,14 @@
    native server and any client/tooling. Constructors + the URL-codec helpers; semantics (caching,
    negotiation) live in {!Http_semantics}, header lookup in {!Headers}. *)
 
+(** What a client wants to do. *)
 type meth = GET | POST | PUT | DELETE | PATCH | HEAD | OPTIONS | Other of string
 
 val meth_of_string : string -> meth
 (** Case-sensitive per RFC 9110 (["get"] is [Other "get"]). *)
 
 val string_of_meth : meth -> string
+(** As it is written in a request. *)
 
 val reason_phrase : int -> string
 (** The standard reason phrase; an unknown code yields [""] (a legal empty phrase), never a wrong one. *)
@@ -30,6 +32,7 @@ type request = {
   remote_ip : string option;  (** the peer's IP, when the transport knows it *)
   version : string;  (** "HTTP/1.1" etc. *)
 }
+(** What a client asks, whole. *)
 
 val make_request :
   ?query_string:string ->
@@ -47,13 +50,19 @@ val make_request :
     essentials. [path] is as a client writes it. *)
 
 type response = { status : int; headers : (string * string) list; body : string }
+(** What it gets, whole. *)
 
 val respond : ?status:int -> ?headers:(string * string) list -> ?content_type:string -> string -> response
 (** A response from a body ([content-type] prepended; default 200, [text/plain]). *)
 
 val text : ?status:int -> ?headers:(string * string) list -> string -> response
+(** {!respond} with plain text in UTF-8. *)
+
 val html : ?status:int -> ?headers:(string * string) list -> string -> response
+(** {!respond} with a page in UTF-8. *)
+
 val json : ?status:int -> ?headers:(string * string) list -> string -> response
+(** {!respond} with what is JSON already. *)
 
 val percent_decode : string -> string
 (** Decode [%XX] escapes and ['+'] as space (the form-urlencoded convention). Allocation-free when

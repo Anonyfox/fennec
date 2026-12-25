@@ -8,6 +8,7 @@
       | Ok https -> ignore (Server.run ?https ~env router)
     ]} *)
 
+(** How a connection gets its certificate. *)
 type t
 
 (** With a certificate that is asked for at each connection, with the name that the client wants, so that it can be another one from one

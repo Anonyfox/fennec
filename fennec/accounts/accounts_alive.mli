@@ -10,11 +10,13 @@
       Accounts_alive.forget seen (fun ~sid ~uid:_ -> sid = ended)
     ]} *)
 
+(** What was heard lately, for one app. Any domain may ask it. *)
 type t
 
 (** Half a minute: a live connection asks as often. *)
 val good_for : float
 
+(** Nothing is known at first. [now] is the clock, in seconds. *)
 val make : ?now:(unit -> float) -> unit -> t
 
 (** Whether this session is alive, [since] telling its tokens apart. It asks if nobody has lately. A store that cannot say is no reason

@@ -9,8 +9,10 @@
       let () = assert (Paw_pattern.fill tag [ ("tag", "AC/DC") ] = "/tags/AC%2FDC")
     ]} *)
 
+(** A path that was read once, for many to be compared with it. *)
 type t
 
+(** Reads it as a route has it. Nothing is wrong: what is no hole stands for itself. *)
 val of_string : string -> t
 
 (** The one path that it stands for, plain, if it has no hole. *)

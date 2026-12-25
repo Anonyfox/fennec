@@ -7,7 +7,11 @@ type event =
   | Data of { data : string; event : string option; id : string option; retry : int option }
   | Comment of string
 
+(** An event with this text. [event] is the name that an [EventSource] listens for, [id] is what it says it had last when it
+    comes back, and [retry] how many milliseconds it waits before that. *)
 val data : ?event:string -> ?id:string -> ?retry:int -> string -> event
+
+(** What the browser ignores: it keeps a connection from being closed for its silence. *)
 val comment : string -> event
 
 val to_wire : event -> string

@@ -4,6 +4,7 @@
    {!broadcast}. See the .ml header for the boot-id reconnect protocol. *)
 
 type t
+(** The browsers that are connected. *)
 
 val create : ?held:bool -> unit -> t
 (** [~held:true] (a server started before the build settled): browsers are registered but not

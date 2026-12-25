@@ -9,6 +9,7 @@
       let acme = Acme.auto ~store:(Cert_store.file ~dir:"/var/lib/app/certificates") ()
     ]} *)
 
+(** A place for texts, each with a key. *)
 type t = {
   get : string -> string option;  (** what was put last with this key *)
   put : string -> string -> unit;  (** all of it is there or nothing, and nobody else can read it: there are private keys among this *)

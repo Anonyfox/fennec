@@ -12,7 +12,10 @@
       with Peer.Gone -> ()
     ]} *)
 
+(** The other side of a connection, and the watch on it. *)
 type t
+
+(** What goes both ways and can be closed: a connection of Eio, for one. *)
 type socket = [ Eio.Flow.two_way_ty | Eio.Resource.close_ty ] Eio.Resource.t
 
 (** The switch of a connection fails with this when its other side is gone. *)

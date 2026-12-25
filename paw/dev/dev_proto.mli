@@ -91,6 +91,7 @@ val env_parallelism : string
     {!encode_listen_fds}. *)
 val env_listen_fds : string
 
+(** The value of {!env_listen_fds} for these [(port, fd)] pairs. *)
 val encode_listen_fds : (int * int) list -> string
 
 (** The [(port, fd)] pairs; malformed entries are skipped (the server binds that port itself). *)

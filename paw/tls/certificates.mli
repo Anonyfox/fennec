@@ -7,6 +7,7 @@
 
     This knows neither the network nor a clock: {!Acme} gives it both. *)
 
+(** All that one process has of them, and its orders. *)
 type t
 
 (** What the store has is there at once.

@@ -7,6 +7,7 @@
       | Error why, _ | _, Error why -> Error (`Bad_plan why)
     ]} *)
 
+(** One address, or every one. *)
 type t
 
 (** From [FENNEC_HOST]: an address of this machine, such as ["127.0.0.1"], ["192.168.1.5"] or ["fd00::7"], or a name of some, such as

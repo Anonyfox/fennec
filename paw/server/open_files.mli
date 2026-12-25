@@ -5,6 +5,7 @@
       Eio_main.run (fun env -> …)
     ]} *)
 
+(** How many it may have open now, by the system's soft limit. *)
 val limit : unit -> int
 
 (** Asks the system for as many as a server may need: for 65,536 if it is allowed fewer, as far as that is granted. Of more than a
