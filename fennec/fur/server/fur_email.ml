@@ -38,6 +38,7 @@ let style_of (t : t) ~tag ~attrs =
    components register to clean up must run once it is serialized, not pile up for the process's life *)
 let to_email ?stylesheet v =
   Fur.Data.with_context @@ fun () ->
+  Fur.Data.rendered ~same:true @@ fun () ->
   match (match stylesheet with Some _ as s -> s | None -> !_ambient) with
   | None -> Fur.to_html v (* no stylesheet installed → plain HTML, no inlining *)
   | Some t -> Fur.to_html_styled ~style:(style_of t) v

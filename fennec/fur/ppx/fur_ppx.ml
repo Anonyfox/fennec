@@ -868,6 +868,7 @@ let desugar_handler str =
     else
       [ [%stri let serve conn =
           Fennec.Fur.Data.with_context @@ fun () ->   (* per-request seed + Head isolation for this render *)
+          Paw.Conn.with_current conn @@ fun () ->   (* the components' fetchers ask whose request it is *)
           match load conn with
           | Fennec_fur_handler.Handler.Render p ->
               Fennec.Fur.Handler.respond conn

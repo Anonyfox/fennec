@@ -57,8 +57,12 @@ let respond ?status (conn : Conn.t) html : Conn.t =
   | _ -> Conn.html ?status conn html
 
 let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
-  let body = Fur.to_html view in
-  let body = match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body in
+  let body =
+    Conn.with_current conn @@ fun () ->
+    Fur.Data.rendered ~same:true @@ fun () ->
+    let body = Fur.to_html view in
+    match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body
+  in
   (* a view that found no record ([Fur.not_found ()] — /import/<a batch that isn't there>) is a real 404,
      as a routed page is; an explicit [~status] wins *)
   let status =
@@ -164,6 +168,13 @@ let%test "the browser asks the page of a handler for the data of a component in 
   ask "fennec-data=request" = (200, false, Some "no-store", "fennec-data=request")
   && (match ask "fennec-data=whose" with 404, false, Some "no-store", _ -> true | _ -> false)
   && is_page 200 (ask "q=1") && is_page 404 (ask ~status:404 "fennec-data=request")
+
+let%test "what a component fetches is in the page of a handler, also when the view itself has asked for it" =
+  let greeting name = Fur.Data.local name ~fallback:"…" (Fur.Data.Server_only.fn (fun () -> "hello " ^ name)) in
+  let shown g () = Fur.text (Fur.Data.value g) in
+  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
+  let out = resp_body (scope c (fun () -> let g = greeting "bear" in html c (Fur.h "main" [] [ Fur.comp ~cid:"bear" (fun () -> shown g); Fur.comp ~cid:"fox" (fun () -> shown (greeting "fox")) ]))) in
+  contains out "hello bear" && contains out "hello fox" && not (contains out "…")
 
 let%test "method_field emits the override input; csrf_field is empty without the paw" =
   contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}

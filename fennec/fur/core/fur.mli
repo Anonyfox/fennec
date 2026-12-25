@@ -643,6 +643,11 @@ module Data : sig
       fetcher runs once for a render; then the value is in the page's seeds. *)
   val fetch : string -> [ `Json of string | `Text of string ] option
 
+  (** [rendered render] — the HTML that [render] gives, with the data that the components in it ask for: they are fetched when it is
+      through, by their own fetcher or by [source], and it runs again until nothing new is asked for. With [~same:true] it renders the
+      same view each time, and not one made anew: the resources that it has are told then what was fetched. *)
+  val rendered : ?source:(string -> string option) -> ?same:bool -> (unit -> string) -> string
+
   (** [answer key] — what the browser gets that has asked for one value of a page which has been rendered: its status and
       its text. Nobody else may keep it: send it with [Cache-Control: no-store]. *)
   val answer : string -> [> `Json of int * string | `Text of int * string ]

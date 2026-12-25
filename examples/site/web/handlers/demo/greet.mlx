@@ -32,11 +32,13 @@ let load conn =
 
 (* ISOMORPHIC: payload -> vnode. SSRs on the server, hydrates in the bundle, byte-identical. Seeds the
    static (greeting/count -> the live Counter's start) and reconstructs the live (Task_list over DDP).
+   A component that fetches for itself (Greeting, with [Data.local]) does so here as on any other page.
    The same view backs all three responses above (hydrated, static, or skipped for JSON). *)
 let view (p : t) =
   <main className="greet" id="greet">
     <h1>{"Hello, " ^ p.who ^ "!"}</h1>
     <p className="seed">{"server-computed start = " ^ string_of_int p.count}</p>
     <Counter label="clicks" start={p.count} />
+    <Greeting />
     <Task_list />
   </main>

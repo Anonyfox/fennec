@@ -34,3 +34,16 @@ let%browser "handler: live data RECONSTRUCTS via Pulse after hydration (seed sta
   |> click ".tasks .add-task"
   |> expect_text ".tasks .task-items" "Task 1"
   |> ignore
+
+let%browser "handler: a component in it that fetches for itself has its data at once, and asks this page for it again" =
+ fun page ->
+  page
+  |> goto "/greet?name=Ada"
+  |> expect_text ".greeting .msg" "Hello from the server"
+  |> Fennec_e2e.hydrated
+  |> expect_text ".greeting .gstatus" "(ready)"
+  |> click "#refetch"
+  |> expect_js ~descr:"the page was asked for it again" "performance.getEntriesByType('resource').filter(e => e.name.includes('fennec-data=')).length === 1"
+  |> expect_text ".greeting .gstatus" "(ready)"
+  |> expect_text ".greeting .msg" "Hello from the server"
+  |> ignore

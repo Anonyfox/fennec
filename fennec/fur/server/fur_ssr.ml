@@ -51,27 +51,7 @@ let handler ?(styles = "") ?(head_extra = "") ?source ~(mounts : Fur.mount list)
         Fur.Router.render_missing router)
       instead_of;
     let render_root = m.root () in
-    let pending : (string, unit) Hashtbl.t = Hashtbl.create 8 in
-    let attempted : (string, unit) Hashtbl.t = Hashtbl.create 8 in
-    Fur.Data.set_source (fun key _ ->
-        if (not (Hashtbl.mem pending key)) && (not (Hashtbl.mem attempted key))
-           && not (Hashtbl.mem (Fur.Data.seed_table ()) key)
-        then Hashtbl.replace pending key ());
-    let rec passes n =
-      let html = Fur.to_html (render_root ()) in
-      if Hashtbl.length pending = 0 || n > 16 then html
-      else begin
-        let batch = Hashtbl.fold (fun k () acc -> k :: acc) pending [] in
-        Hashtbl.clear pending;
-        List.iter
-          (fun key ->
-            Hashtbl.replace attempted key ();
-            if Fur.Data.fetch key = None then Option.iter (Fur.Data.put_seed key) (Option.bind source (fun source -> source key)))
-          batch;
-        passes (n + 1)
-      end
-    in
-    match (passes 0, wanted) with
+    match (Fur.Data.rendered ?source (fun () -> Fur.to_html (render_root ())), wanted) with
     | exception Fur.Missing when instead_of = None -> page ~instead_of:(Fur.Data.seed_table ()) m
     | _, Some key -> Fur.Data.answer key
     | body, None ->

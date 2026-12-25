@@ -680,12 +680,17 @@ module Data = struct
      / outside an Eio run. [with_context] establishes a fresh per-request context (the SSR driver
      wraps each concurrent render in it). This keeps the resource/value/refetch API identical. *)
   let seed_table () = Platform.seed_table ()
+
+  (* what was asked for in this context before anybody rendered: by the function that makes the view *)
+  let early : (string * (string -> unit)) list Per_render.key = Per_render.key ()
+
   let with_context f =
     Platform.with_data_context (fun () ->
         if !is_browser then f ()
         else begin
           let scope : (unit -> unit) list ref = ref [] in
           Platform.slot_set render_scope_slot (Obj.repr scope);
+          Platform.set_data_source (fun key tell -> Per_render.set early ((key, tell) :: Option.value (Per_render.get early) ~default:[]));
           Fun.protect f ~finally:(fun () ->
               (* newest first, as an unmount runs them; one failing cleanup never skips the rest *)
               List.iter (fun g -> try g () with _ -> ()) !scope;
@@ -766,6 +771,29 @@ module Data = struct
       if is_json then `Json text else `Text text
     in
     Option.bind (Per_render.get fetchers) (fun all -> Option.map given (Hashtbl.find_opt all key))
+
+  (* What was asked for in one pass is fetched before the next one, and the pass that asks for nothing new is the page. *)
+  let rendered ?(source = fun _ -> None) ?(same = false) render =
+    let asked_for = ref (if same then Option.value (Per_render.get early) ~default:[] else []) and tried = Hashtbl.create 8 in
+    let before = Platform.data_source () in
+    set_source (fun key tell ->
+        if same then asked_for := (key, tell) :: !asked_for
+        else if not (Hashtbl.mem tried key || List.mem_assoc key !asked_for) then asked_for := (key, ignore) :: !asked_for);
+    let give (key, tell) =
+      if not (Hashtbl.mem tried key) then begin
+        Hashtbl.replace tried key ();
+        if fetch key = None then Option.iter (put_seed key) (source key)
+      end;
+      Option.iter tell (Hashtbl.find_opt (seed_table ()) key)
+    in
+    let rec passes n =
+      let html = render () in
+      match List.rev !asked_for with
+      | [] -> html
+      | _ when n > 16 -> html
+      | batch -> asked_for := []; List.iter give batch; passes (n + 1)
+    in
+    Fun.protect ~finally:(fun () -> set_source before) (fun () -> passes 0)
 
   let answer key =
     match fetch key with
