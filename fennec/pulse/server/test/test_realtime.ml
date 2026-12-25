@@ -8,6 +8,7 @@ module R = Fennec_pulse.Reactive.Mini
 module D = Fennec_pulse_server.Make (R)
 module Msg = Fennec_ddp.Message
 module B = Bson
+module Frame = Paw.Parts.Ws
 
 let tasks = R.Collection.create ~name:"tasks" (Minimongo.create ())
 let add title = R.Collection.insert tasks (B.doc [ ("title", B.str title) ])
@@ -31,7 +32,7 @@ let deaf ~sw ~net port =
   let flow = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
   Eio.Buf_write.with_flow flow @@ fun w ->
   Eio.Buf_write.string w "GET /websocket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
-  let say m = Paw.Ws.write_masked_frame w { Paw.Ws.fin = true; rsv1 = false; opcode = Paw.Ws.Text; payload = Msg.encode m } in
+  let say m = Frame.write_frame ~mask:"mask" w { Frame.fin = true; rsv1 = false; opcode = Text; payload = Msg.encode m } in
   say (Msg.Connect { session = None; version = "1"; support = [ "1" ] });
   say (Msg.Sub { id = "s1"; name = "tasks"; params = []; have = None })
 
@@ -73,7 +74,7 @@ let () =
   Unix.putenv "FENNEC_PORT" (string_of_int port);
   Unix.putenv "FENNEC_HOST" "127.0.0.1";
   Unix.putenv "FENNEC_SECRET" (String.make 64 'x');
-  let app = Paw.Endpoint.make ~name:"realtime" ~hosts:[ "*" ] () |> Paw.Endpoint.use (D.paw ~user_id:(fun _ -> None) ()) in
+  let app = Paw.Endpoint.make ~name:"realtime" ~hosts:[ "*" ] () |> Paw.Endpoint.use (D.paw ~origins:[ "*.friends.test" ] ~user_id:(fun _ -> None) ()) in
   let router = match Paw.Host_router.build [ ("realtime", [ "*" ], app) ] with Ok router -> router | Error _ -> assert false in
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
@@ -83,6 +84,13 @@ let () =
       Eio.Promise.await listening;
       Eio.Switch.run @@ fun sw ->
       round_trip (connect ~sw ~net port);
+      let opens_for origin =
+        match Hunt.Websocket.connect ~sw ~net ~headers:[ ("Origin", origin) ] (Printf.sprintf "ws://127.0.0.1:%d/websocket" port) with
+        | _ -> true
+        | exception _ -> false
+      in
+      check "a page of a named origin may connect" (opens_for "https://app.friends.test");
+      check "any other page may not" (not (opens_for "https://evil.test"));
       let a = connect ~sw ~net port and b = connect ~sw ~net port in
       List.iter (fun client -> until client is_ready) [ a; b ];
       let alone = heard ~clock [ a; b ] 200 in

@@ -1,6 +1,6 @@
 (* See console_app.mli. *)
 
-module D = Paw.Dev_proto
+module D = Fennec_host.Dev_proto
 
 type program = { bytecode : string; interfaces : string list }
 

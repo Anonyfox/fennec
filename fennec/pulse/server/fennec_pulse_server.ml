@@ -200,13 +200,17 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     ch.Ws.may_stay <- may_stay session;
     ch.Ws.on_close <- (fun () -> Session.close session)
 
-  let paw ?(path = "/websocket") ?user_id () =
+  let paw ?(path = "/websocket") ?origins ?user_id () =
+    (* what is wrong with the path or the origins is said here, at the start *)
+    let (_ : Paw.t) = Paw.Websocket.make ?origins path ignore in
     fun c ->
+     if Paw.Conn.path c <> path then c
+     else
       let user_id, login_session = match user_id with Some f -> (f c, None) | None -> Accounts.connects_as (Accounts.current ()) c in
       (* the socket peer IP rides the whole connection into every method_ctx, so the Accounts auth
          methods can rate-limit by client IP (the WS upgrade is the only place we still hold the Conn) *)
       let remote_ip = Paw.Conn.remote_ip c in
       (* a failure goes where the endpoint logs its requests *)
       let log = Paw.Conn.access_sink c in
-      Paw.Websocket.make path (fun ch -> serve ?user_id ?login_session ?remote_ip ?log ch) c
+      Paw.Websocket.make ?origins path (fun ch -> serve ?user_id ?login_session ?remote_ip ?log ch) c
 end

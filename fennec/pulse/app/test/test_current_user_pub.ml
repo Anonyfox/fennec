@@ -42,7 +42,7 @@ let () =
   Eio.Switch.run @@ fun sw ->
   Mirage_crypto_rng_unix.use_default ();
   Unix.putenv "MONGO_URL" ":memory:";
-  Unix.putenv "FENNEC_ACCOUNTS_SECRET" "current-user-pub-secret-0123456789";
+  Unix.putenv "FENNEC_SECRET" "current-user-pub-secret-0123456789";
   Fennec_data.open_on sw;
   A.start ~config:A.defaults ();
   A.boot ();
@@ -127,7 +127,7 @@ let () =
          B.Null);
       ("test_logout", fun (inv : R.invocation) _ -> inv.set_user_id None; B.Null) ];
   let out = ref [] in
-  let ch = { Ws.send = (fun s -> out := s :: !out); flush = ignore; on_text = (fun _ -> ()); on_close = (fun () -> ()); may_stay = (fun () -> true) } in
+  let ch = Ws.make (fun s -> out := s :: !out) in
   let emitted () = List.rev_map Msg.decode !out in
   Srv.serve ~session_id:"S-rescope" ch;
   ch.Ws.on_text (Msg.encode (Msg.Connect { session = None; version = "1"; support = [ "1" ] }));

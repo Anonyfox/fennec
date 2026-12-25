@@ -4,7 +4,7 @@
 (include_subdirs qualified)
 (library
  (name moderation_app)
- (libraries fennec fennec.fur fennec.fur.html fennec-paw dh_components dh_documents dh_collections dh_workflows
+ (libraries fennec fennec.fur fennec.fur.html paw dh_components dh_documents dh_collections dh_workflows
    fennec.pulse.live.client unix)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))

@@ -4,7 +4,7 @@
 (include_subdirs unqualified)
 (library
  (name dh_handlers)
- (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift fennec-paw dh_documents
+ (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift paw dh_documents
    dh_components dh_styles dh_collections dh_workflows hunt.unit unix)
  (inline_tests)
  ; the chrome every form handler renders in, declared once (a handler may still declare its own)

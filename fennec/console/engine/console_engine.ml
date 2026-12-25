@@ -16,7 +16,7 @@ module P = Console_protocol
 (* Where the compiled interfaces (.cmi) of what this program is linked from lie. The code is all here
    already (-linkall); they are what a phrase is typed against. Whoever starts the console has asked dune. *)
 let interfaces () =
-  String.split_on_char ':' (Option.value (Sys.getenv_opt Paw.Dev_proto.env_console_interfaces) ~default:"") |> List.filter (( <> ) "")
+  String.split_on_char ':' (Option.value (Sys.getenv_opt Fennec_host.Dev_proto.env_console_interfaces) ~default:"") |> List.filter (( <> ) "")
 
 let initialised = ref false
 
@@ -217,7 +217,7 @@ let leave_nothing socket =
 let start : Fennec.console_start =
  fun ~sw ~net ~sleep:_ ~endpoints ->
   ignore endpoints;
-  match Sys.getenv_opt Paw.Dev_proto.env_console_sock with
+  match Sys.getenv_opt Fennec_host.Dev_proto.env_console_sock with
   | None | Some "" -> () (* no socket requested → stay idle (a plain `dune exec` server has no console) *)
   | Some path ->
     init_toplevel ();

@@ -3,7 +3,7 @@
 (include_subdirs qualified)
 (library
  (name supply_app)
- (libraries fennec fennec.fur fennec.fur.html fennec-paw fsc_components fsc_documents fsc_collections fsc_workflows
+ (libraries fennec fennec.fur fennec.fur.html paw fsc_components fsc_documents fsc_collections fsc_workflows
    fennec.pulse.live.client unix)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fur)))

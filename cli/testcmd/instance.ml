@@ -11,7 +11,7 @@
      the future — an isolated database URL).
    - [suite_env] points the suite at that instance ([HUNT_URL]). *)
 
-module D = Paw.Dev_proto
+module D = Fennec_host.Dev_proto
 
 (* per-suite port block: generous headroom for gateway + endpoint ports, human-readable in
    logs (suite 0 → 7000s, suite 1 → 7100s, …) *)

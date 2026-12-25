@@ -430,7 +430,7 @@ string) result`), `Accounts.on_logout` (`user_id option -> unit`), and `Accounts
 
 | Variable | Purpose | Default / prod requirement |
 | --- | --- | --- |
-| `FENNEC_ACCOUNTS_SECRET` | The stable secret that signs session cookies/tokens (HMAC). | Optional in dev: unset ⇒ a fresh **ephemeral** per-process secret is minted, so every restart invalidates all sessions and multiple instances cannot share one. **Required in prod** (≥ 16 bytes) for durable, horizontally-shared sessions. Set-but-shorter-than-16-bytes is a hard startup error. |
+| `FENNEC_SECRET` | The stable secret that signs session cookies/tokens (HMAC). | Optional in dev: unset ⇒ a fresh **ephemeral** per-process secret is minted, so every restart invalidates all sessions and multiple instances cannot share one. **Required in prod** (≥ 16 bytes) for durable, horizontally-shared sessions. Set-but-shorter-than-16-bytes is a hard startup error. |
 | `FENNEC_URL` | Base URL for the email action links (`verify-email` / `reset-password` / `enroll-account` / login-code). | Defaults to `http://localhost`. Set it to your public origin in prod, or pass a per-call `~link` to the `send_*_email` verbs. |
 | `MONGO_URL` | Selects the data backend the Accounts store rides (shared with the rest of the framework). | Unset ⇒ the store is **unavailable** (anonymous identity is `None`; DB-backed ops fail with a clear `Store_error`). `:memory:` ⇒ minimongo (tests); `burrow://<path>` ⇒ the embedded engine; a `mongodb://…` URL ⇒ `mongod`. |
 

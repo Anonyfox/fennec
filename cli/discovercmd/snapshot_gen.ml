@@ -56,9 +56,7 @@ let digest_file path = match read_file path with Some s -> digest_string s | Non
 let str_contains hay needle = Normalize.contains ~needle hay
 
 let package_of_path path =
-  if path = "hunt" || (String.length path >= 5 && String.sub path 0 5 = "hunt/") then "hunt"
-  else if path = "cli" || (String.length path >= 4 && String.sub path 0 4 = "cli/") then "fennec-cli"
-  else "fennec"
+  match String.split_on_char '/' path with ("hunt" | "paw") as package :: _ -> package | "cli" :: _ -> "fennec-cli" | _ -> "fennec"
 
 let library_of_public_name = function
   | "fennec" -> "fennec"
@@ -164,6 +162,17 @@ let hunt_inputs ~dir =
          if alias = target && Sys.file_exists (Filename.concat dir file) then Some (input ("Hunt." ^ alias) file) else None)
        (Doc_extract.module_aliases facade)
 
+(* Paw is one as well: its facade, and in the folders beside it the modules that this shows. Those in [Paw.Parts] are for who builds a
+   server of their own, and no answer to an app. *)
+let paw_inputs ~dir =
+  let facade = Filename.concat dir "paw.mli" in
+  let input root file = { package = "paw"; library = "paw"; root; file } in
+  let shown = Doc_extract.module_aliases (Option.value (read_file facade) ~default:"") in
+  input "Paw" facade
+  :: List.filter_map
+       (fun file -> let name = module_of_file file in if List.mem (name, name) shown then Some (input ("Paw." ^ name) file) else None)
+       (collect [] dir ".mli")
+
 let interface_inputs ~root =
   let dunes = collect [] root "dune" in
   List.concat_map
@@ -172,7 +181,8 @@ let interface_inputs ~root =
       | None -> []
       | Some dune_text -> (
         match public_name_of_dune dune_text with
-        | None -> []
+        (* what Fennec says to its own command *)
+        | None | Some "fennec.host" -> []
         | Some public_name ->
         let dir = Filename.dirname dune in
         let package = package_of_path (rel ~root dir) in
@@ -185,10 +195,9 @@ let interface_inputs ~root =
             direct
         in
         (* A wrapped lib with [(include_subdirs …)] keeps its submodule [.mli]'s in subfolders under ONE
-           dune (e.g. [paw/conn/conn.mli]); [collect_direct] only sees the top-level wrapper [paw.mli]. So
-           also index the subfolder modules the wrapper actually re-exports ([module Conn = Conn] → root
-           [Paw.Conn]), giving the real public surface ([Paw.Conn.set_cookie], [Paw.Endpoint.pipe_matched],
-           …) first-class — while internal-only submodules (Host_trie, Route_table, …) stay unindexed. *)
+           dune; [collect_direct] only sees the top-level wrapper. So
+           also index the subfolder modules the wrapper actually re-exports, at the names that an app writes; the others stay
+           unindexed. *)
         let subdir_inputs =
           if not (str_contains dune_text "(include_subdirs") then []
           else
@@ -818,11 +827,15 @@ let examples_digest ~root =
   |> List.map (fun f -> rel ~root:src f ^ "\000" ^ Option.value (read_file f) ~default:"")
   |> String.concat "\001" |> Digest.string |> Digest.to_hex
 
-let build ~root ~hunt =
+let build ~root ~hunt ~paw =
   let src = source_root ~root in
-  let inputs = (interface_inputs ~root |> reroot_aliased) @ hunt_inputs ~dir:hunt in
-  (* a file as the index names it: from the repository's root, hunt's under [hunt/] *)
-  let rel ~root file = if String.starts_with ~prefix:(hunt ^ "/") file then "hunt/" ^ rel ~root:hunt file else rel ~root file in
+  let inputs = (interface_inputs ~root |> reroot_aliased) @ hunt_inputs ~dir:hunt @ paw_inputs ~dir:paw in
+  (* a file as the index names it: from the repository's root, and those of the other packages under their names *)
+  let rel ~root file =
+    match List.find_opt (fun (_, dir) -> String.starts_with ~prefix:(dir ^ "/") file) [ ("hunt", hunt); ("paw", paw) ] with
+    | Some (package, dir) -> package ^ "/" ^ rel ~root:dir file
+    | None -> rel ~root file
+  in
   (* every functor's result signature, per library: an [include module type of Driver.Make (X)] in one of
      the library's interfaces expands to it *)
   let functors =
@@ -887,15 +900,7 @@ let build ~root ~hunt =
   if undocumented <> [] then raise (Undocumented_syntax undocumented);
   let public_items = public_items @ syntax_items in
   let syntax_tokens = List.map (fun (i : public_item) -> (Ppx_syntax.usage_token i.path, i.id)) syntax_items in
-  let example_files =
-    List.concat
-      [
-        collect [] (Filename.concat root "fennec") ".ml";
-        (* paw is its own top-level package now (not under fennec/): scan its impl + inline [let%test]
-           blocks too, so [Paw.Conn]/[Paw.Session]/[Paw.Multipart]/… have source-backed evidence. *)
-        collect [] (Filename.concat root "paw") ".ml";
-      ]
-  in
+  let example_files = collect [] (Filename.concat root "fennec") ".ml" in
   (* source windows MENTION APIs; a command is not called from OCaml, and its words ("fennec build"
      normalizes to just "fennec" — build/add/make are stop-words) would credit every window naming the
      framework as using it. Commands carry their own evidence: their man-page examples. *)

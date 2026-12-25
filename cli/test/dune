@@ -21,7 +21,7 @@
   test_reaper
   test_lifeline
   test_dev_db)
- (libraries fennec_dev fennec_fastlane fennec_tty fennec-paw fennec_testcmd unix))
+ (libraries fennec_dev fennec_fastlane fennec_tty paw fennec.host fennec_testcmd unix))
 
 ; What only the whole program shows: a command in the wrong place, or typed by hand.
 (test

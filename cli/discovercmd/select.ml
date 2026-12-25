@@ -122,6 +122,18 @@ let command_name_score terms (i : public_item) =
     (fun acc term -> if Normalize.mem term named then acc +. 26.0 else if Normalize.mem term described then acc +. 13.0 else acc)
     0.0 terms
 
+(* A name that says more than the task is of something narrower: "session" asks for [Paw.Session], and not for
+   [Accounts.session_doc] or [Accounts.Mfa.session]. So many of its words, without the first one, which only says
+   whose it is, are not in the task. *)
+let words_beyond terms path =
+  match String.split_on_char '.' path with
+  | [] | [ _ ] -> 0
+  | _ :: names -> List.length (List.filter (fun w -> not (Normalize.mem w terms)) (List.sort_uniq String.compare (Normalize.code_words (String.concat "." names))))
+
+let%test "what a name says beyond the task" =
+  let beyond = words_beyond (Normalize.query "session") in
+  beyond "Paw.Session" = 0 && beyond "Fennec.Accounts.session_doc" = 2 && beyond "Paw.Session.make" = 1
+
 let name_score terms (i : public_item) = if is_surface_item i.kind then command_name_score terms i else name_match_score terms i.path
 
 (* PURPOSE match: query terms found in the API's `.mli` doc. This is what disambiguates a coincidental
@@ -227,6 +239,7 @@ let score_item ?(surface_rank = Normalize.Table.create 1) ?(bridged = false) ter
   +. module_anchor_bonus terms i
   +. (if is_facade_path i.path then 8.0 else -.20.0)
   -. (float_of_int (max 0 (depth i.path - 3)) *. 6.0)
+  -. (if is_surface_item i.kind then 0.0 else float_of_int (min 4 (words_beyond terms i.path)) *. 6.0)
   +. helper_penalty
   +. internal_doc_penalty i
   (* the plain form leads its variants when they fit alike *)
@@ -271,7 +284,7 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
     List.filter_map (fun (_, t) -> List.find_opt (fun (i : public_item) -> i.id = t) public_items) redirects
   in
   let candidates =
-    (* the top of retrieval, plus, however low their score, every result that covers the WHOLE task and every
+    (* the top of retrieval, by far more than a card has room for (what the framework itself calls all the time stands high there), plus, however low their score, every result that covers the WHOLE task and every
        one whose name of several words the task says in full ([has_role]: "check if a user has a role"):
        evidence propagation inflates heavily-used APIs, and these must still be weighed *)
     let said (i : public_item) =
@@ -281,7 +294,7 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
       api_results
       |> List.filter_map (fun (r : Retrieve.api_result) -> if r.coverage >= 1.0 || said r.item then Some r.item else None)
     in
-    evidence_seed_items @ (api_results |> take 80 |> List.map (fun r -> r.Retrieve.item)) @ redirected @ verbatim @ sure
+    evidence_seed_items @ (api_results |> take 160 |> List.map (fun r -> r.Retrieve.item)) @ redirected @ verbatim @ sure
     |> uniq_items_by_id
     |> List.filter (fun i -> is_facade_path i.path)
   in

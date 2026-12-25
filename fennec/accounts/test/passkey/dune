@@ -3,7 +3,7 @@
 (executable
  (name server)
  (modules server)
- (libraries fennec.accounts fennec-paw mirage-crypto-rng.unix))
+ (libraries fennec.accounts paw mirage-crypto-rng.unix))
 
 (library
  (name passkey_test)

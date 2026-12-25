@@ -10,7 +10,7 @@
   fennec.pulse
   fennec.pulse.method
   fennec.ddp
-  fennec-paw
+  paw
   fennec.bson
   hunt.unit)
  (preprocess
@@ -27,7 +27,7 @@
   eio
   eio_main
   unix
-  fennec-paw
+  paw
   fennec.pulse.server
   fennec.pulse
   fennec.ddp

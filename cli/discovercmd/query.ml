@@ -742,8 +742,8 @@ let tiny_snapshot =
     packages = [ { name = "fennec"; version = "0"; digest = "x" } ];
     public_items =
       [
-        { id = "api:Paw.Basic_auth.make"; package = "fennec-paw"; library = "fennec-paw"; path = "Paw.Basic_auth.make"; kind = Value; signature = Some "val make"; doc = Some "basic authentication middleware"; source = Source_ref.make ~path:"f.mli" ~line:1 () };
-        { id = "api:Paw.Endpoint.pipe_matched"; package = "fennec-paw"; library = "fennec-paw"; path = "Paw.Endpoint.pipe_matched"; kind = Value; signature = Some "val pipe_matched"; doc = Some "run middleware after route match"; source = Source_ref.make ~path:"e.mli" ~line:2 () };
+        { id = "api:Paw.Basic_auth.make"; package = "paw"; library = "paw"; path = "Paw.Basic_auth.make"; kind = Value; signature = Some "val make"; doc = Some "basic authentication middleware"; source = Source_ref.make ~path:"f.mli" ~line:1 () };
+        { id = "api:Paw.Endpoint.pipe_matched"; package = "paw"; library = "paw"; path = "Paw.Endpoint.pipe_matched"; kind = Value; signature = Some "val pipe_matched"; doc = Some "run middleware after route match"; source = Source_ref.make ~path:"e.mli" ~line:2 () };
       ];
     api_index = [];
     evidence =

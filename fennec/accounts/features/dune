@@ -14,7 +14,7 @@
  (wrapped false)
  (libraries
   fennec.accounts.primitives
-  fennec-paw
+  paw
   fennec.bson
   burrow.core
   x509

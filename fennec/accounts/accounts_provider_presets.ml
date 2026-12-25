@@ -12,7 +12,7 @@
    on any HTTP / parse / verify error (→ the provider's error route). An email is treated as verified ONLY
    when the provider's own verification signal says so; an unverified email never becomes verified evidence.
 
-   The default exchange runs the HTTP over the ambient {!Accounts_http_client} transport (Paw.Https_client,
+   The default exchange runs the HTTP over the ambient {!Accounts_http_client} transport (Paw.Client,
    captured at boot — see that module), so [Accounts.OAuth.github ~client_id ~client_secret ()] is a true
    one-liner. A [?http] override lets tests drive a stub and lets an app supply a custom client. The
    explicit app-owned [~exchange] path stays available via [OAuth.custom] / [Oidc.from_connection] /

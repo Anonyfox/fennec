@@ -34,8 +34,8 @@ let delivery =
           ("x-trails-timestamp", at) ]
       in
       (* the address is a user's: it must not lead to what only this server can reach. On a developer's machine the consumer is there too *)
-      let r = Paw.Https_client.request ~net ~public:(not Fennec.is_dev) ~meth:"POST" ~headers ~body url in
-      if r.Paw.Https_client.status < 200 || r.status >= 300 then failwith (Printf.sprintf "webhook %s answered %d" url r.status))
+      let r = Paw.Client.request ~net ~public:(not Fennec.is_dev) ~meth:"POST" ~headers ~body url in
+      if r.Paw.Client.status < 200 || r.status >= 300 then failwith (Printf.sprintf "webhook %s answered %d" url r.status))
 
 (* owe one signed delivery to [hook] — never awaited, never on a request path *)
 let emit ~(hook : Hook.t) ~(body : string) : unit =

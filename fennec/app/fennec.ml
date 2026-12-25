@@ -6,10 +6,11 @@
 
    Paw is the HTTP foundation Fennec builds on, and Fennec's dune (re_export)s it: an app
    names [Paw.Conn]/[Paw.Endpoint]/[Paw.Http]/[Paw.Logger]/… DIRECTLY (open Paw), with no
-   pass-through proxy. Here we just [open Paw] for our own plumbing below (Conn/Endpoint/Http/
-   Static/Livereload/Dev_proto/Server/Acme are all Paw submodules). *)
+   pass-through proxy. *)
 
 open Paw
+module Dev_proto = Fennec_host.Dev_proto
+module Livereload = Fennec_host.Livereload
 
 module Tls = Paw.Tls_termination (* in-process HTTPS termination: load a cert+key, pass to serve ~tls *)
 module Acme = Paw.Acme (* automatic HTTPS (Let's Encrypt): serve ~acme:(Acme.auto ~email ()) *)
@@ -43,13 +44,14 @@ let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf
    it lands on shows it, whether a live page or a form page, and it is gone after *)
 let () = Fur.Flash.set_provider (fun key -> Option.bind (Conn.current ()) (fun c -> snd (Fennec_web.Handler.take c key)))
 
-type request_error = Paw.Server.request_error =
+type request_error = Request_error.t =
   | Handler_exception of exn * Http.request
   | Handler_timeout of Http.request
   | No_route of Http.request
   | Method_not_allowed of Http.request * Http.meth list
+  | Refused of int * Http.request
 
-let is_dev = Dev_proto.is_dev ()
+let is_dev = Setting.is_dev ()
 
 (* Apply an endpoint transform only in dev (see [is_dev]); in production the endpoint passes through
    untouched, so any routes the transform would add simply do not exist. The clean dev-only mount. *)
@@ -75,7 +77,7 @@ let both (f : unit -> 'a) (g : unit -> 'b) : 'a * 'b =
 (* A web root for an app: dev reads the assembled webroot/ dir next to the exe (the per-app dune
    assembly), prod serves the embedded map. [name] disambiguates per-app dev webroots ("webroot_web",
    "webroot_admin"). No env var to remember: a native (release) binary is production by default (see
-   [is_dev] / {!Paw.Dev_proto.is_dev}), so it serves its embedded copy out of the box, while the
+   [is_dev] / {!Paw.Setting.is_dev}), so it serves its embedded copy out of the box, while the
    bytecode dev server reads the assembled dir `fennec dev` keeps beside it. *)
 let web_source ~name ~assets : Paw.Static.source =
   if is_dev then Paw.Static.Dir (Filename.concat (Filename.dirname Sys.executable_name) name)
@@ -313,8 +315,8 @@ let answer_refusals (fallback : request_error -> Paw.Http.response) : request_er
 
 let%test "a refusal raised by a route is its status, the rest is the app's" =
   let req = Paw.Http.make_request ~meth:Paw.Http.GET ~path:"/" () in
-  let answer e = (answer_refusals Paw.Server.default_on_error (Handler_exception (e, req))).Paw.Http.status in
-  let branded = function No_route _ -> Paw.Http.html ~status:404 "<h1>Lost</h1>" | e -> Paw.Server.default_on_error e in
+  let answer e = (answer_refusals Request_error.as_text (Handler_exception (e, req))).Paw.Http.status in
+  let branded = function No_route _ -> Paw.Http.html ~status:404 "<h1>Lost</h1>" | e -> Request_error.as_text e in
   answer Fur.Missing = 404 && answer (Fur.Forbidden "no") = 403
   && answer (Fur.Invalid { field = None; reason = "no" }) = 422 && answer Exit = 500
   && answer (Sift.Invalid [ Sift.err [ "title" ] "is required" ]) = 422
@@ -412,14 +414,20 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
   (* announce only AFTER the server actually binds (Server.run calls [on_listen] post-listen) — a
      failed bind never prints a misleading "ready" line first. The dev supervisor owns the terminal:
      report named URLs for its banner, else say where it listens. *)
-  let announce (listening : Paw.Server.listening) =
+  let announce (listening : Places.listening) =
     if is_dev then Paw.Url.register listening.urls;
     match (if is_dev then Sys.getenv_opt Dev_proto.env_dev_ui else None) with
     | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line listening.urls)
-    | _ -> Printf.eprintf "%s %s%s\n%!" Dev_proto.chatter_prefix (Paw.Server.in_words listening) (if livereload_on then " (dev: livereload on)" else "")
+    | _ -> Printf.eprintf "%s %s%s\n%!" Dev_proto.chatter_prefix (Places.in_words listening) (if livereload_on then " (dev: livereload on)" else "")
   in
-  let on_error = answer_refusals (Option.value on_error ~default:Paw.Server.default_on_error) in
-  match Paw.Server.run ~timeout ~max_conns ?https ~on_error ~dev:is_dev ~on_listen:announce ~env router with
+  let on_error = answer_refusals (Option.value on_error ~default:Request_error.as_text) in
+  (* the sockets that `fennec dev` keeps open from one server to the next; a file descriptor of Unix is its number *)
+  let held =
+    match Sys.getenv_opt Dev_proto.env_listen_fds with
+    | Some held when is_dev -> List.map (fun (port, fd) -> (port, (Obj.magic (fd : int) : Unix.file_descr))) (Dev_proto.parse_listen_fds held)
+    | _ -> []
+  in
+  match Paw.Server.run ~timeout ~max_conns ?https ~held ~on_error ~dev:is_dev ~on_listen:announce ~env router with
   | Ok () -> ()
   | Error (`Port_in_use port) ->
     Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);

@@ -1,0 +1,10 @@
+; How Fennec stands on Paw: which names it has there, and what a server in development and the `fennec` command say to each other. Every
+; program with a server of Fennec has all of it, also one that names none of its modules, since the names have to be said before
+; anybody asks for a setting.
+(library
+ (name fennec_host)
+ (public_name fennec.host)
+ (library_flags (-linkall))
+ (libraries paw unix hunt.unit)
+ (inline_tests)
+ (preprocess (pps hunt.ppx)))

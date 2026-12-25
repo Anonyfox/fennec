@@ -5,10 +5,7 @@ The fennec packages are versioned together from this monorepo.
 ## Unreleased — 0.1.0 (first public release)
 
 ### `fennec` — the runtime
-- Eio HTTP/1.1 + WebSocket server: static serving (strong ETag / 304 / Range / HEAD), gzip + deflate,
-  WebSocket permessage-deflate, multi-app routing by Host, graceful shutdown.
-- Paw middleware (`Conn.t -> Conn.t`): routes + opt-in batteries (logger, security headers, CORS,
-  rate-limit, sessions, CSRF, basic-auth, force-https).
+- The web server and its middleware are Paw, see below. An app depends on `fennec` alone and writes `open Paw`.
 - Fur — isomorphic UI: signals, a vdom + reconciler, SSR, js_of_ocaml hydration, a typed file-tree
   router, a `<Head>` manager, data resources with fast-render seeds.
 - HTTPS without a proxy: with your own certificate (`~tls`), or with those of Let's Encrypt (`~acme`), which
@@ -16,6 +13,17 @@ The fennec packages are versioned together from this monorepo.
   in a folder or a store of your own.
 - **Pulse** — reactive data, end to end: DDP publish/subscribe over WebSocket, change-stream-backed
   live queries (each change a *Beat*), SSR-with-live-data. The daily API stays Meteor-compatible.
+
+### `paw` (its own repository: https://github.com/fennec-ml/paw)
+- HTTP/1.1, HTTP/2 and WebSocket on Eio, routes for several apps by host, sessions, uploads, static files,
+  metrics, limits, automatic HTTPS, and a client.
+- For an app that was written against the Paw inside of Fennec: `Https_client` is `Client`, and `Paw.Dev_proto`
+  is no more (`Fennec.is_dev` says whether this is development). Nobody is signed out: cookies, tokens and the
+  `FENNEC_…` variables are what they were. Stricter than before: a session needs `Paw.Session.make` before
+  something is written to it, a flash message too; a WebSocket is only for pages of the same host unless
+  `~origins` names others; `Cors` lets no cookies through for all sites at once; `Rate_limit` believes
+  `X-Forwarded-For` only behind `Trusted_proxy`; files with a dot in front are not served; and a route that can
+  never be reached because an earlier one has the same shape is refused at the start.
 
 ### `burrow` (its own repository: https://github.com/fennec-ml/burrow)
 - MongoDB in OCaml: in memory (native and in the browser), embedded on disk, or a real server through

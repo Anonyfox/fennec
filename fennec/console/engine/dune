@@ -12,6 +12,7 @@
  (modes byte)
  (libraries
   fennec
+  fennec.host
   fennec.console.protocol
   compiler-libs.toplevel
   ppxlib

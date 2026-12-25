@@ -2,4 +2,4 @@
 ; server has got.
 (test
  (name smtp_test)
- (libraries fennec.mail fennec-paw eio eio_main eio.mock tls tls-eio x509 base64 mirage-crypto-rng.unix str unix))
+ (libraries fennec.mail paw eio eio_main eio.mock tls tls-eio x509 base64 mirage-crypto-rng.unix str unix))

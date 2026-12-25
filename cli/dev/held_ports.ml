@@ -4,7 +4,7 @@
    the old server's exit and the new one's bind, every connection — the reload the browser fires, the
    livereload socket reconnecting, an agent's probe — was refused and had to retry on a timer. The
    supervisor now binds each dev port ONCE and hands the very same socket to every server it spawns
-   ([FENNEC_LISTEN_FDS], see {!Paw.Dev_proto}): a connection made during a restart waits in the
+   ([FENNEC_LISTEN_FDS], see {!Fennec_host.Dev_proto}): a connection made during a restart waits in the
    kernel's backlog and is accepted by the new server the moment it is up.
 
    The sockets stay close-on-exec, so no other child (dune, the workers) inherits a port; they are
@@ -36,7 +36,7 @@ let hold t ports =
   t.held <- keep @ List.concat_map (fun p -> if List.mem_assoc p keep then [] else bind_port t p) ports
 
 let ports t = List.sort_uniq compare (List.map fst t.held)
-let env_value t = Paw.Dev_proto.encode_listen_fds (List.map (fun (p, fd) -> (p, int_of_fd fd)) t.held)
+let env_value t = Fennec_host.Dev_proto.encode_listen_fds (List.map (fun (p, fd) -> (p, int_of_fd fd)) t.held)
 
 let inheritable t f =
   List.iter (fun (_, fd) -> Unix.clear_close_on_exec fd) t.held;
@@ -79,7 +79,7 @@ let%test "hold binds each port once, keeps it across calls, and releases a port 
   let kept = List.assoc_opt a t.held = Some first && not (List.mem_assoc b t.held) in
   (* the released port is free again *)
   let reusable = match bind_port t b with [ (_, fd) ] -> Unix.close fd; true | _ -> false in
-  let encoded = Paw.Dev_proto.parse_listen_fds (env_value t) = [ (a, int_of_fd first) ] in
+  let encoded = Fennec_host.Dev_proto.parse_listen_fds (env_value t) = [ (a, int_of_fd first) ] in
   release_all t;
   kept && reusable && encoded && ports t = []
 

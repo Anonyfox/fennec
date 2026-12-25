@@ -6,7 +6,7 @@
 (executable
  (name test_current_user_pub)
  (modules test_current_user_pub)
- (libraries fennec.pulse.app fennec.pulse.server fennec.pulse fennec.ddp fennec-paw fennec.accounts
+ (libraries fennec.pulse.app fennec.pulse.server fennec.pulse fennec.ddp paw fennec.accounts
    fennec.data fennec.bson eio eio_main eio.unix unix mirage-crypto-rng.unix))
 
 (rule
@@ -20,7 +20,7 @@
 (executable
  (name test_ssr_viewer)
  (modules test_ssr_viewer)
- (libraries fennec.pulse.app fennec.pulse.live.client fennec.fur fennec-paw fennec.accounts fennec.accounts.client
+ (libraries fennec.pulse.app fennec.pulse.live.client fennec.fur paw fennec.accounts fennec.accounts.client
    fennec.data fennec.bson eio eio_main unix mirage-crypto-rng.unix))
 
 (rule

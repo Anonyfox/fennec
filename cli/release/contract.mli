@@ -1,6 +1,6 @@
 (** The deploy contract — what [fennec release] prints once the artifact is staged, plus an optional
     runtime Dockerfile. The staged binary is {e production by default} (Fennec keys dev/prod off the
-    native-vs-bytecode build, not an env var; see {!Paw.Dev_proto.is_dev}), so the contract is just the
+    native-vs-bytecode build, not an env var; see {!Paw.Setting.is_dev}), so the contract is just the
     genuinely deploy-specific environment it reads — above all a [MONGO_URL] and the listen port.
     Surfacing it is half the point of the command: the binary is the easy part. *)
 

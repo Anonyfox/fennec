@@ -11,5 +11,5 @@ let view =
     <label class="field"><span class="field-label">Username or email</span><input name="login" autocomplete="username" /></label>
     <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" /></label>
     <button class="btn" type="submit">Sign in</button>
-    {if Paw.Dev_proto.is_dev () then <p class="muted">Dev: warden / open-sesame</p> else <></>}
+    {if Fennec.is_dev then <p class="muted">Dev: warden / open-sesame</p> else <></>}
   </form>

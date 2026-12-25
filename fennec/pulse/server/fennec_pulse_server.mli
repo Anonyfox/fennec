@@ -44,5 +44,5 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) : sig
       automatically seeds the DDP session user id (and the client IP for auth rate limiting) from the
       [Conn], and installs the built-in Accounts methods ([login], [logout], [currentUser], ...).
       [?user_id] is only for custom/test transports that intentionally override native Accounts. *)
-  val paw : ?path:string -> ?user_id:(Paw.Conn.t -> string option) -> unit -> Paw.t
+  val paw : ?path:string -> ?origins:string list -> ?user_id:(Paw.Conn.t -> string option) -> unit -> Paw.t
 end

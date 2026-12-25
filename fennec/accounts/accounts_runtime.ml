@@ -11,7 +11,7 @@ open Accounts_secrets
 (* A development build never throttles this machine's own sign-ins: every tab, test suite and console
    shares the loopback address, and nothing on the machine is guessing passwords. Production charges
    loopback like anyone (behind a proxy, every request may arrive from it). *)
-let dev_loopback ip = Paw.Dev_proto.is_dev () && (ip = "127.0.0.1" || ip = "::1")
+let dev_loopback ip = Paw.Setting.is_dev () && (ip = "127.0.0.1" || ip = "::1")
 
 (* What ends here is over for the next request, not half a minute later. *)
 let watched alive (tokens : token_store) =

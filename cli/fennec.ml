@@ -1094,9 +1094,9 @@ let console_cmd =
   in
   let line s = if s = "" || s.[String.length s - 1] = '\n' then s else s ^ "\n" in
   let one_phrase sock phrase = if Fennec_console.Repl.eval_once ~sock_path:sock phrase then 0 else 1 in
-  let kept sock = Printf.printf "%s=%s\nfennec console: ready\n%!" Paw.Dev_proto.env_console_sock sock in
+  let kept sock = Printf.printf "%s=%s\nfennec console: ready\n%!" Fennec_host.Dev_proto.env_console_sock sock in
   let go eval keep port =
-    match eval, Sys.getenv_opt Paw.Dev_proto.env_console_sock with
+    match eval, Sys.getenv_opt Fennec_host.Dev_proto.env_console_sock with
     | Some phrase, Some sock when App.answers sock -> one_phrase sock phrase
     | _ ->
     match Fennec_dev.Ui.during "reading the project" Fennec_dev.Discover.find with

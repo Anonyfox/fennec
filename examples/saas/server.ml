@@ -154,5 +154,5 @@ let setup () =
 let () =
   Fennec.serve
     ~on_start:setup
-    ~on_error:(function No_route _ -> not_found_page | e -> Paw.Server.default_on_error e)
+    ~on_error:(function No_route _ -> not_found_page | e -> Paw.Request_error.as_text e)
     [ web; app ]

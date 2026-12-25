@@ -52,9 +52,9 @@
  (deps
   gen_snapshot.exe
   %{project_root}/dune-project
-  (source_tree %{project_root}/paw)
   (source_tree %{project_root}/fennec)
   (package hunt)
+  (package paw)
   examples.digest
   (source_tree %{project_root}/cli/dev)
   (source_tree %{project_root}/cli/docscmd)
@@ -63,7 +63,7 @@
  (action
   (with-stdout-to
    discover.snapshot
-   (run ./gen_snapshot.exe %{project_root} %{lib:hunt:hunt.mli}))))
+   (run ./gen_snapshot.exe %{project_root} %{lib:hunt:hunt.mli} %{lib:paw:paw.mli}))))
 
 (rule
  (target snapshot_data.ml)

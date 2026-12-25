@@ -8,6 +8,6 @@
  (name bb_methods)
  (wrapped false)
  (libraries fennec fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client
-   bb_collections bb_workflows fennec.accounts fennec-paw)
+   bb_collections bb_workflows fennec.accounts paw)
  (preprocess (pps fennec.fur.ppx -method))
  (flags (:standard -open Fur)))

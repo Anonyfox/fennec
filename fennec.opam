@@ -36,6 +36,7 @@ depends: [
   "zlib"
   "bigstringaf"
   "burrow"
+  "paw"
   "hunt"
   "ppxlib" {>= "0.28"}
   "js_of_ocaml"
@@ -61,5 +62,6 @@ dev-repo: "git+https://github.com/Anonyfox/fennec.git"
 pin-depends: [
   ["hunt.dev" "git+https://github.com/fennec-ml/hunt.git"]
   ["burrow.dev" "git+https://github.com/fennec-ml/burrow.git"]
+  ["paw.dev" "git+https://github.com/fennec-ml/paw.git"]
   ["burrow-mongoc.dev" "git+https://github.com/fennec-ml/burrow.git"]
 ]

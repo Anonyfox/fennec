@@ -62,7 +62,7 @@ module Saml = struct
   let from_connection = Accounts_provider_presets.Saml.from_connection
 end
 
-(* the ambient outbound-HTTPS transport the presets drive (Paw.Https_client by default). {!Fennec.serve}
+(* the ambient outbound-HTTPS transport the presets drive (Paw.Client by default). {!Fennec.serve}
    installs it at boot with the server's Eio net (mirroring Fennec_mail); exposed so the runtime — and
    tests — can set it. *)
 module Http_transport = Accounts_http_client

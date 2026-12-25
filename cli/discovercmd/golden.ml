@@ -17,17 +17,17 @@ let tasks =
     { query = "protect only matched admin routes with basic auth"; card = "plan";
       uses_include = [ "Basic_auth"; "use_matched" ]; evidence_include = [ "server.ml"; "domains_test" ] };
     { query = "set and delete a response cookie"; card = "plan";
-      uses_include = [ "set_cookie"; "delete_cookie" ]; evidence_include = [ "cookie"; "conn" ] };
+      uses_include = [ "set_cookie"; "delete_cookie" ]; evidence_include = [ "examples/" ] };
     { query = "add signed cookie-backed sessions"; card = "plan";
-      uses_include = [ "Session" ]; evidence_include = [ "session" ] };
+      uses_include = [ "Session" ]; evidence_include = [ "examples/" ] };
     { query = "build an SSR page with a local counter"; card = "plan";
       uses_include = [ "Fur" ]; evidence_include = [ "counter.mlx" ] };
     { query = "write an HTTP test"; card = "plan";
       uses_include = [ "Hunt.Http" ]; evidence_include = [ "test/http" ] };
     { query = "upload a file from a multipart form"; card = "plan";
-      uses_include = [ "Multipart"; "Conn.file" ]; evidence_include = [ "multipart" ] };
+      uses_include = [ "Multipart"; "Paw.file" ]; evidence_include = [ "import_upload.mlx" ] };
     { query = "stream a response body in chunks"; card = "plan";
-      uses_include = [ "Conn.stream" ]; evidence_include = [ "conn.ml" ] };
+      uses_include = [ "Conn.send_chunked" ]; evidence_include = [ "examples/site" ] };
     { query = "add a dynamic route and typed path link"; card = "plan";
       uses_include = [ "Fur.Router" ]; evidence_include = [ "id_.mlx" ] };
     (* tool tasks are answered by the `fennec` command that does them, read off the CLI's own source *)
@@ -203,7 +203,7 @@ let answers =
     ("show a form validation error", [ "Fur.Form"; "Sift.validate"; "Sift.error" ]);
     ("paginate a list of documents", [ "Pulse.find"; "Pulse.publish" ]);
     ("cache a response", [ "Paw.Cache_control"; "Paw.Etag" ]);
-    ("compress responses", [ "Paw.Responder"; "Paw.Gzip" ]);
+    ("compress responses", [ "Paw.serve" ]);
     ("add a health check endpoint", [ "Paw.Health" ]);
     ("serve a favicon", [ "fennec image" ]);
     ("set a session value", [ "Paw.Session" ]);

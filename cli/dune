@@ -14,7 +14,8 @@
   fennec_build_version
   cmdliner
   unix
-  fennec-paw
+  paw
+  fennec.host
   fennec_console
   fennec_dev
   fennec_release

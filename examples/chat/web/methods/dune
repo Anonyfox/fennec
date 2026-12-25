@@ -6,6 +6,6 @@
 (library
  (name yip_methods)
  (wrapped false)
- (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client yip_collections fennec.accounts fennec-paw fennec)
+ (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client yip_collections fennec.accounts paw fennec)
  (preprocess (pps fennec.fur.ppx -method))
  (flags (:standard -open Fur)))

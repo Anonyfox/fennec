@@ -1,4 +1,4 @@
-module D = Paw.Dev_proto
+module D = Fennec_host.Dev_proto
 module S = Hunt.System
 
 (* set by the client runtime once handlers, signals and the socket are up *)

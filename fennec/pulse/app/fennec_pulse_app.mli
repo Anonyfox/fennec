@@ -37,8 +37,11 @@ module T : module type of Fennec_pulse.Typed.Make (R)
 (** The DDP websocket paw for the endpoint pipeline — the one server→client realtime channel. Safe to
     call at module-init time. The data layer needs no app-level start: [Fennec.serve] installs the ambient
     Eio switch and (for a [burrow://] URL with an authority) opens the [mongosh] wire endpoint at boot,
-    all decided by [MONGO_URL]. *)
-val serve_ddp : ?path:string -> unit -> Paw.t
+    all decided by [MONGO_URL].
+    @param path where the socket is, without a slash at the end (default: ["/websocket"], where the browser looks for it)
+    @param origins the hosts whose pages may connect, instead of its own: ["app.example.com"], ["*.example.com"]. A browser sends the
+    cookies along from any page, so without this it is only for pages of the same host (and for programs, which are no page). *)
+val serve_ddp : ?path:string -> ?origins:string list -> unit -> Paw.t
 
 
 (** {1 Collections} *)

@@ -1,8 +1,8 @@
 (* See contract.mli. The post-release human report + Dockerfile. Pure string-building (primitive args,
    not the pipeline's record types) so it is decoupled and unit-testable. *)
 
-(* This native binary is production BY DEFAULT (Fennec keys dev/prod off bytecode-vs-native, not an env
-   var), so the contract is only genuinely deploy-specific values. FENNEC_ENV is listed last, as the
+(* This native binary is production BY DEFAULT (in development is only what runs as bytecode or still lies
+   in dune's _build, no env var says it), so the contract is only genuinely deploy-specific values. FENNEC_ENV is listed last, as the
    optional override it now is — there is no mode flag to remember. *)
 let env_table =
   [ ( "MONGO_URL",
@@ -20,7 +20,7 @@ let env_table =
       "Signing secret for sessions, CSRF and accounts (≥16 bytes, e.g. `openssl rand -base64 32`; the \
        same on every replica). REQUIRED if the app signs anything — it refuses to boot without one." );
     ( "FENNEC_ENV",
-      "Optional override — this native binary is already production. Set `development` only to run it \
+      "Optional override: this binary is already production, wherever it is copied to. Set `development` only to run it \
        in dev mode locally." ) ]
 
 let human_size bytes =

@@ -32,7 +32,7 @@ type runtime = {
   advisory : (public_item * public_item * string) list;
   owner_items : public_item array Table.t;
   (* source-file basename (sans ext) → families of the public items DEFINED in that file. Lets an
-     evidence file (paw/middleware/session.ml) be attributed to the module it implements (Paw.Session)
+     evidence file (fennec/mail/mail.ml) be attributed to the module it implements (Mail)
      with no hand-maintained file→API table — it's read straight off where each `.mli` lives. *)
   source_owners : string list Table.t;
   doc_words : string list array Lazy.t;  (* each public item's own doc, word by word *)
@@ -635,7 +635,8 @@ let apis snapshot terms =
             let propagated = weight *. ((r.score *. (0.35 +. r.coverage)) +. ((70.0 *. r.coverage) *. rrf (rank + 1))) in
             Table.replace by_api api_id (item, old_score +. propagated, max old_cov r.coverage)
       in
-      List.iter (propagate 10.0) r.ev.apis;
+      (* what an app, a test or a documented example calls is put forward; how the framework itself is made shows nobody how to use it *)
+      if not (r.ev.kind = Example && starts_with r.ev.source.path "fennec/") then List.iter (propagate 10.0) r.ev.apis;
       List.iter (propagate 1.0) inferred)
     evs;
   Table.fold

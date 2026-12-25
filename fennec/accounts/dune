@@ -1,8 +1,8 @@
 ; The accounts subsystem: Meteor-style identity hard-wired into Fennec — users, signed-cookie
 ; sessions, passwords/email/MFA/passkeys, OAuth/OIDC/SAML/SCIM, orgs + RBAC. Persistence rides
 ; burrow (in memory, on disk, or a mongod: one backend-blind store); the HTTP surface
-; (DDP methods, OAuth/SAML endpoints, session cookies) is built on fennec-paw. The native I/O shell,
-; middleware battery, websockets, TLS/ACME and host routing live in the standalone fennec-paw library.
+; (DDP methods, OAuth/SAML endpoints, session cookies) is built on paw. The native I/O shell,
+; middleware battery, websockets, TLS/ACME and host routing live in the standalone paw library.
 ; Contributor entry point + the declarative-config DX: ./README.md.
 ;
 ; This library is the engine + store + HTTP + facade; the pure, HTTP-free / store-free logic lives in
@@ -19,14 +19,15 @@
 (library
  (name fennec_accounts)
  (public_name fennec.accounts)
- ; fennec-paw: the HTTP toolkit accounts builds its endpoints + session middleware on.
+ ; paw: the HTTP toolkit accounts builds its endpoints + session middleware on.
  ; x509 + the crypto stack (mirage-crypto via x509, zarith, digestif, base64): token/cert
  ; handling for passkeys / OIDC / SAML. zlib + bigstringaf: SAML deflate. fennec.mail +
  ; fennec.fur: the templated verification / reset emails.
  (libraries
   fennec.accounts.primitives
   fennec.accounts.features
-  fennec-paw
+  paw
+  fennec.host
   fennec.bson
   burrow.core
   ; fennec.pulse.sift: the typed-BSON codec ['p Sift.t] behind the OPTIONAL typed [user.profile]
