@@ -36,6 +36,12 @@ dev-vs-production off how the binary was *built*, not an env var: the dev loop r
 (`Paw.Dev_proto.is_dev`). A release just runs as production. `FENNEC_ENV=development|production` remains
 an explicit override for either (e.g. running a native build locally in dev mode).
 
+**Thousands of live connections in a container.** On Linux the server waits by `io_uring`, which costs the same however many
+connections are open. The profile that Docker and Kubernetes run containers with by default does not allow that; the server then
+waits by `poll`, and the kernel looks at every open connection each time anything happens. It works the same, and nobody notices with
+some hundred of them. For thousands, give the container a seccomp profile that allows `io_uring_setup`, `io_uring_enter` and
+`io_uring_register`.
+
 ## The pieces (a pure pipeline, no Eio, no compiler, no app code)
 
 ```
