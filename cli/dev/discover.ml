@@ -178,7 +178,8 @@ let%test "a server in a folder of its own is the project's, whose tests are besi
   && nearest ~scope:"web" [ ("server", ".") ] = ("", [ ("server", ".") ]) && nearest ~scope:"web" [] = ("", [])
 
 let describe () =
-  let described = Command.run [ "dune"; "describe"; "--format"; "csexp" ] in
+  let ask () = Command.run [ "dune"; "describe"; "--format"; "csexp" ] in
+  let described = match Build_dir.here () with Ok root -> Build_dir.in_turn ~root ~worked:Command.succeeded ask | Error _ -> ask () in
   (* separate "dune itself failed" (a dune file with a mistake, no dune) from "dune ran but we couldn't
      parse it" (a dune version whose `describe` shape we don't understand) — the fixes differ. *)
   if not (Command.succeeded described) then Error ("dune could not read this project (`dune describe`):\n\n" ^ String.trim described.err)

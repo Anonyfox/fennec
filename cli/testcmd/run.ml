@@ -88,10 +88,12 @@ let heal_copies ~root dirs =
   | [] -> ()
   | healed -> Printf.eprintf "fennec test: %s\n%!" (Fennec_dev.Stale_copies.notice healed)
 
+let build ~root command = Fennec_dev.Build_dir.in_turn ~root ~worked:(( = ) 0) (fun () -> Sys.command command)
+
 let run_unit () =
   match Fennec_dev.Build_dir.here () with
   | Error why -> Printf.eprintf "fennec test: %s\n%!" why; 1
-  | Ok root -> heal_copies ~root [ "." ]; Sys.command "dune build @runtest"
+  | Ok root -> heal_copies ~root [ "." ]; build ~root "dune build @runtest"
 
 (* the argv we hand a suite executable, derived from the options + cut. We pass only what a
    cut uses:
@@ -348,7 +350,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
       let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
       heal_copies ~root:d.Discover.root [ d.Discover.src_dir ];
       let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
-      match Sys.command build_cmd with
+      match build ~root:d.Discover.root build_cmd with
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
       | _ ->
         find_stubs ();
@@ -456,7 +458,7 @@ let orchestrate_system ~(args : string list) : int =
       (* …and the same alias the way every scenario's `fennec dev` builds it (its own profile + build
          dir), so each scenario boots warm instead of racing a cold build against its boot wait *)
       let warm_cmd = Fennec_dev.Build_dir.dev_loop_build_command ~root:d.Discover.root [ dev_alias ] in
-      (match (match Sys.command build_cmd with 0 -> Sys.command warm_cmd | n -> n) with
+      (match (match build ~root:d.Discover.root build_cmd with 0 -> Sys.command warm_cmd | n -> n) with
        | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
        | _ ->
          find_stubs ();

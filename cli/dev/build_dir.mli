@@ -56,6 +56,12 @@ val dune_record : root:string -> string
 (** The file that is there from the start of a [dune build --watch] until that dune has ended in order ({!Lifeline}). *)
 val watching : root:string -> string
 
+(** Whether a dune is building in the folder of the current profile. *)
+val is_taken : root:string -> bool
+
+(** Run a dune once no other one is building there, and say that it waits. After two minutes it is dune that refuses. *)
+val in_turn : root:string -> worked:('a -> bool) -> (unit -> 'a) -> 'a
+
 (** The profile [fennec release] builds under: ["release"] (native, optimized, inline tests stripped). *)
 val release_profile : string
 

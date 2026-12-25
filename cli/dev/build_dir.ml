@@ -106,6 +106,41 @@ let in_build_root ~root name = Filename.concat (Filename.dirname (context_dir ~r
 let dune_record ~root = in_build_root ~root ".db"
 let watching ~root = in_build_root ~root ".fennec-watching"
 
+(* Dune lets nobody else into a build folder while it builds there, and has its number in the lock for so long. *)
+let is_taken ~root =
+  match In_channel.with_open_bin (in_build_root ~root ".lock") In_channel.input_all with
+  | exception Sys_error _ -> false
+  | holder -> (
+    match int_of_string_opt (String.trim holder) with
+    | None -> false
+    | Some pid -> ( match Unix.kill pid 0 with () -> true | exception Unix.Unix_error (error, _, _) -> error = EPERM))
+
+let%test "a build folder is taken while the dune in its lock runs" =
+  let root = Filename.temp_dir "fennec-lock" "" in
+  let lock = in_build_root ~root ".lock" in
+  let folder = Filename.dirname lock in
+  Unix.mkdir folder 0o755;
+  let taken_by holder = Out_channel.with_open_bin lock (fun out -> output_string out holder); is_taken ~root in
+  let nobody = is_taken ~root in
+  let ended = Unix.create_process "true" [| "true" |] Unix.stdin Unix.stdout Unix.stderr in
+  ignore (Unix.waitpid [] ended);
+  let said = List.map taken_by [ ""; string_of_int (Unix.getpid ()) ^ "\n"; string_of_int ended ] in
+  Sys.remove lock; Unix.rmdir folder; Unix.rmdir root;
+  (not nobody) && said = [ false; true; false ]
+
+let patience = 120.
+
+(* two that start in the same moment both find the folder free, and one of them is refused by dune *)
+let rec in_turn ~root ~worked dune =
+  if is_taken ~root then begin
+    Printf.eprintf "fennec: another dune is building here, waiting for it\n%!";
+    let until = Unix.gettimeofday () +. patience in
+    while is_taken ~root && Unix.gettimeofday () < until do Command.sleep 0.1 done
+  end;
+  let was_free = not (is_taken ~root) in
+  let ended = dune () in
+  if worked ended || (not was_free) || not (is_taken ~root) then ended else in_turn ~root ~worked dune
+
 (* `fennec release` builds the native production artifact under `--profile release`, in its OWN build
    root `_build/release.noindex` (cargo's target/release). A build dir is bound to one profile: sharing
    `_build/default` with `dev` made every release flip it, so the next `dune build` / `fennec test`
