@@ -28,9 +28,10 @@ depends: [
   "domain-name"
   "zarith"
   "ptime"
-  "mirage-crypto"
-  "mirage-crypto-pk"
-  "mirage-crypto-rng"
+  "mirage-crypto" {>= "2.4.1"}
+  "mirage-crypto-ec" {>= "2.4.1"}
+  "mirage-crypto-pk" {>= "2.4.1"}
+  "mirage-crypto-rng" {>= "2.4.1"}
   "digestif"
   "base64"
   "zlib"
