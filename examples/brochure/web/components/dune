@@ -6,11 +6,11 @@
 (library
  (name sandpaw_components)
  (wrapped false)
- (libraries fennec.fur fennec.fur.html hunt.unit)
+ (libraries fennec.fur fur.html hunt.unit)
  ; each component carries its own inline let%test (render via Fur.to_html, assert on the HTML) right
  ; below it — the fur ppx expands them, dune generates the runner; a release build drops the bodies and
  ; the client mirror adds -hunt-drop, so tests never reach the jsoo bundle. hunt.unit is a
  ; TEST-ONLY dep (Hunt_unit.contains); Fur.to_html is in fennec.fur.
  (inline_tests)
  (preprocess (pps fennec.fur.ppx))
- (flags (:standard -open Fur)))
+ (flags (:standard -open Fennec_fur)))

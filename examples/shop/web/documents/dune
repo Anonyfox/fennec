@@ -3,6 +3,6 @@
 (library
  (name fsc_documents)
  (wrapped false)
- (libraries fennec.fur fennec.fur.html)
+ (libraries fennec.fur fur.html)
  (preprocess (pps fennec.fur.ppx))
- (flags (:standard -open Fur)))
+ (flags (:standard -open Fennec_fur)))

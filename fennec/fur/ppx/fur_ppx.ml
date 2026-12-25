@@ -256,12 +256,12 @@ let expand ~loc e =
    In a Fur component a signal is read with [get s]; [!s] is the JSX/Svelte-flavoured
    shorthand. We rewrite ONLY the exact prefix application [! e] (one unlabeled argument) to
    the bare [get e] — bare, NOT [Fur.get], so it is byte-for-byte the SAME expansion as an
-   explicit [(get s)] child (every [.mlx] consumer compiles with [-open Fur], the same open
+   explicit [(get s)] child (every [.mlx] consumer compiles with [-open Fennec_fur], the same open
    that already lets userland write [signal]/[get]/[set] unqualified). Emitting bare [get]
    also keeps the result a plain VALUE so {!wrap_child} still wraps it in [Fur.node]; a
    qualified [Fur.get] would be misread as an already-vnode head and dropped through unwrapped.
 
-   The clash with OCaml's deref is type-SAFE, never silent: signals carry [-open Fur]'s
+   The clash with OCaml's deref is type-SAFE, never silent: signals carry [-open Fennec_fur]'s
    [signal] type, so [!] on a real [ref] becomes [get (r : _ ref)] — a compile error, not a
    wrong read. Writes stay explicit ([set]/[update]/[+=]/[-=]); the MEMORY rule "never [:=] a
    signal" holds, and [.mlx] uses signals, not refs (see fur.mli). Any operator merely NAMED
@@ -280,7 +280,7 @@ let bang_get ~loc e = match e.pexp_desc with
    [get s] / [!s] reads a signal; [set s v] writes it. In a [.mlx] file we let the OCaml-native pair
    [!]/[:=] name both, so a signal reads and writes exactly like a ref would — [!count] and
    [count := !count + 1] — with no [get]/[set] noise in the markup. We rewrite ONLY the exact infix
-   application [lhs := rhs] to the bare [set lhs rhs] (bare, not [Fur.set], for the same [-open Fur]
+   application [lhs := rhs] to the bare [set lhs rhs] (bare, not [Fur.set], for the same [-open Fennec_fur]
    reason as [bang_get]). Type-SAFE like [!]: [set] wants a [signal], so [:=] on a real [ref] becomes
    [set (r : _ ref) v] — a compile error, never a silent wrong write. [.mlx] uses signals, not refs
    (see fur.mli), so this is total there; plain [.ml] is untouched (the mapper gates on [!in_mlx]). *)

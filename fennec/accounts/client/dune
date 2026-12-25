@@ -5,7 +5,7 @@
 (library
  (name fennec_accounts_client)
  (public_name fennec.accounts.client)
- (libraries fennec.fur fennec.pulse.live.client fennec.bson)
+ (libraries fur fennec.pulse.live.client fennec.bson)
  (inline_tests)
  (preprocess
   (pps hunt.ppx))

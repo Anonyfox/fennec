@@ -9,11 +9,11 @@
 (library
  (name strip_server)
  (modules probe)
- (libraries fennec.fur fennec.fur.html fennec.pulse.sift)
+ (libraries fennec.fur fur.html fennec.pulse.sift)
  (preprocess
   (pps fennec.fur.ppx))
  (flags
-  (:standard -w -a -open Fur)))
+  (:standard -w -a -open Fennec_fur)))
 
 (subdir
  client
@@ -22,11 +22,11 @@
  (library
   (name strip_client)
   (modules probe)
-  (libraries fennec.fur fennec.fur.html fennec.pulse.sift)
+  (libraries fennec.fur fur.html fennec.pulse.sift)
   (preprocess
    (pps fennec.fur.ppx -data-client))
   (flags
-   (:standard -w -a -open Fur))))
+   (:standard -w -a -open Fennec_fur))))
 
 ; the proof runner: force-references both libs (so both probe modules link), reads its own binary,
 ; and asserts the token survives the server module but not the client one.

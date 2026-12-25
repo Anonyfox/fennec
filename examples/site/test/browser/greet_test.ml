@@ -43,7 +43,7 @@ let%browser "handler: a component in it that fetches for itself has its data at 
   |> Fennec_e2e.hydrated
   |> expect_text ".greeting .gstatus" "(ready)"
   |> click "#refetch"
-  |> expect_js ~descr:"the page was asked for it again" "performance.getEntriesByType('resource').filter(e => e.name.includes('fennec-data=')).length === 1"
+  |> expect_js ~descr:"the page was asked for it again" "performance.getEntriesByType('resource').filter(e => e.name.includes('fur-data=')).length === 1"
   |> expect_text ".greeting .gstatus" "(ready)"
   |> expect_text ".greeting .msg" "Hello from the server"
   |> ignore

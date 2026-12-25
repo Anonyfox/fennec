@@ -56,7 +56,7 @@ let digest_file path = match read_file path with Some s -> digest_string s | Non
 let str_contains hay needle = Normalize.contains ~needle hay
 
 let package_of_path path =
-  match String.split_on_char '/' path with ("hunt" | "paw") as package :: _ -> package | "cli" :: _ -> "fennec-cli" | _ -> "fennec"
+  match String.split_on_char '/' path with ("hunt" | "paw" | "fur") as package :: _ -> package | "cli" :: _ -> "fennec-cli" | _ -> "fennec"
 
 let library_of_public_name = function
   | "fennec" -> "fennec"
@@ -90,21 +90,9 @@ let public_name_of_dune text =
 
 let library_name_of_dune text = stanza_atom "name" text
 
-(* [fur.mli] re-exports its sibling files as submodules ([module Time = Fur_time]): such a file is indexed
-   at the name an app writes ([Fur.Time.date]), read off fur.mli's own alias lines *)
-let fur_submodule ~file file_root =
-  let sibling = Filename.concat (Filename.dirname file) "fur.mli" in
-  match In_channel.with_open_bin sibling In_channel.input_all with
-  | exception Sys_error _ -> None
-  | text -> List.find_map (fun (alias, target) -> if target = file_root then Some ("Fur." ^ alias) else None) (Doc_extract.module_aliases text)
-
 let root_for_interface ~dune_text ~public_name ~file =
   let file_root = Doc_extract.root_module_of_file file in
   if public_name = "fennec" then "Fennec"
-  else if public_name = "fennec.fur" then (
-    if file_root = "Fur" then "Fur" else match fur_submodule ~file file_root with Some r -> r | None -> file_root)
-  else if public_name = "fennec.fur.platform" then "Fur.Platform"
-  else if public_name = "fennec.fur.client" then file_root
   (* index the names userland can actually WRITE. [Pulse] is the conventional alias on both sides: on
      the server [module Pulse = Fennec_pulse_app] (publish / collection / Schedule …), in a component
      the live client's top-level [Pulse] (connect / subscribe / call …) — both index as [Pulse]. The
@@ -173,6 +161,27 @@ let paw_inputs ~dir =
        (fun file -> let name = module_of_file file in if List.mem (name, name) shown then Some (input ("Paw." ^ name) file) else None)
        (collect [] dir ".mli")
 
+(* Fur: its facade, the files beside it that this shows as they are, and what serves the pages. *)
+let fur_inputs ~dir =
+  let input library root file = { package = "fur"; library; root; file = Filename.concat dir file } in
+  let shown = Doc_extract.module_aliases (Option.value (read_file (Filename.concat dir "fur.mli")) ~default:"") in
+  input "fur" "Fur" "fur.mli" :: input "fur.server" "Fur_ssr" "server/fur_ssr.mli" :: input "fur.server" "Fur_email" "server/fur_email.mli"
+  :: List.map (fun (name, _) -> input "fur" ("Fur." ^ name) (String.uncapitalize_ascii name ^ ".mli")) shown
+
+(* What Fennec says about a part of Fur, for its models, is what an app finds there. *)
+let with_models items =
+  let own = "Fennec_fur." and all = "Fennec_fur.All." in
+  let of_app (i : public_item) =
+    if not (String.starts_with ~prefix:own (i.path ^ ".")) then Some i
+    else if not (String.starts_with ~prefix:all i.path) then None
+    else
+      let path = "Fur." ^ String.sub i.path (String.length all) (String.length i.path - String.length all) in
+      Some { i with path; id = "api:" ^ path }
+  in
+  let items = List.filter_map of_app items in
+  let said = List.filter_map (fun (i : public_item) -> if i.library = "fennec.fur" then Some i.id else None) items in
+  List.filter (fun (i : public_item) -> i.package <> "fur" || not (List.mem i.id said)) items
+
 (* The typed documents are burrow's, under the names that an app writes: fennec/pulse/sift has them as [include Burrow_sift.Filter]. *)
 let sift_inputs ~root ~dir =
   collect_direct (Filename.concat root "fennec/pulse/sift") ".ml"
@@ -195,6 +204,8 @@ let interface_inputs ~root =
         match public_name_of_dune dune_text with
         (* what Fennec says to its own command *)
         | None | Some "fennec.host" -> []
+        (* a package of its own, though it is still built here *)
+        | Some name when name = "fur" || String.starts_with ~prefix:"fur." name -> []
         | Some public_name ->
         let dir = Filename.dirname dune in
         let package = package_of_path (rel ~root dir) in
@@ -839,12 +850,12 @@ let examples_digest ~root =
   |> List.map (fun f -> rel ~root:src f ^ "\000" ^ Option.value (read_file f) ~default:"")
   |> String.concat "\001" |> Digest.string |> Digest.to_hex
 
-let build ~root ~hunt ~paw ~burrow ~burrow_ppx =
+let build ~root ~hunt ~paw ~fur ~burrow ~burrow_ppx =
   let src = source_root ~root in
-  let inputs = (interface_inputs ~root @ sift_inputs ~root ~dir:burrow |> reroot_aliased) @ hunt_inputs ~dir:hunt @ paw_inputs ~dir:paw in
+  let inputs = (interface_inputs ~root @ sift_inputs ~root ~dir:burrow |> reroot_aliased) @ hunt_inputs ~dir:hunt @ paw_inputs ~dir:paw @ fur_inputs ~dir:fur in
   (* a file as the index names it: from the repository's root, and those of the other packages under their names *)
   let rel ~root file =
-    let packages = [ ("hunt", hunt); ("paw", paw); ("burrow", burrow); ("burrow-ppx", burrow_ppx) ] in
+    let packages = [ ("hunt", hunt); ("paw", paw); ("fur", fur); ("burrow", burrow); ("burrow-ppx", burrow_ppx) ] in
     match List.find_opt (fun (_, dir) -> String.starts_with ~prefix:(dir ^ "/") file) packages with
     | Some (package, dir) -> package ^ "/" ^ rel ~root:dir file
     | None -> rel ~root file
@@ -873,7 +884,7 @@ let build ~root ~hunt ~paw ~burrow ~burrow_ppx =
              let file = rel ~root i.file in
              let functors name = List.assoc_opt (i.library, name) functors in
              Doc_extract.parse_interface ~functors ~package:i.package ~library:i.library ~root:i.root ~file ~contents ())
-    |> dedupe_public_items
+    |> with_models |> dedupe_public_items
   in
   let public_items =
     public_items @ parent_module_items public_items |> dedupe_public_items |> resolve_value_aliases

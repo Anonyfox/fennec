@@ -5,6 +5,6 @@
 (include_subdirs unqualified)
 (library
  (name yip_handlers)
- (libraries fennec fennec.fur fennec.fur.html fennec.fur.handler fennec.pulse.sift yip_components)
+ (libraries fennec fennec.fur fur.html fennec.fur.handler fennec.pulse.sift yip_components)
  (preprocess (pps fennec.fur.ppx -handler))
- (flags (:standard -open Fur)))
+ (flags (:standard -open Fennec_fur)))

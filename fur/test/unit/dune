@@ -1,0 +1,18 @@
+; What each module does by itself, also what the interface does not show: they are built once more here, without it.
+
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(copy_files# ../../lib/*.ml)
+
+(test
+ (name main)
+ (package fur)
+ (libraries paw-path fur.platform hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))

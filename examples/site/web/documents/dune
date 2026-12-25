@@ -7,8 +7,8 @@
 (library
  (name site_documents)
  (wrapped false)
- (libraries fennec.fur fennec.fur.html)
+ (libraries fennec.fur fur.html)
  (preprocess
   (pps fennec.fur.ppx))
  (flags
-  (:standard -open Fur)))
+  (:standard -open Fennec_fur)))

@@ -7,10 +7,10 @@ let () =
   | args ->
   let build =
     match args with
-    | [ _; root; hunt; paw; burrow; burrow_ppx ] ->
+    | [ _; root; hunt; paw; fur; burrow; burrow_ppx ] ->
       let dir = Filename.dirname in
-      fun () -> Fennec_discover_core.Snapshot_gen.build ~root ~hunt:(dir hunt) ~paw:(dir paw) ~burrow:(dir burrow) ~burrow_ppx:(dir burrow_ppx)
-    | _ -> prerr_endline "usage: gen_snapshot ROOT, and a file in the folder of each: hunt, paw, burrow, burrow-ppx, as they are installed"; exit 2
+      fun () -> Fennec_discover_core.Snapshot_gen.build ~root ~hunt:(dir hunt) ~paw:(dir paw) ~fur:(dir fur) ~burrow:(dir burrow) ~burrow_ppx:(dir burrow_ppx)
+    | _ -> prerr_endline "usage: gen_snapshot ROOT, and a file in the folder of each: hunt, paw, fur, burrow, burrow-ppx, as they are installed"; exit 2
   in
   match build () with
   | snapshot ->

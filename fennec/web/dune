@@ -8,7 +8,7 @@
  (name fennec_web)
  (public_name fennec.web)
  (modes byte native)
- (libraries paw fennec.pulse.sift fennec.bson burrow.core fennec.fur fennec.fur.form fennec.accounts)
+ (libraries paw fennec.pulse.sift fennec.bson burrow.core fur fennec.fur.form fennec.accounts)
  (inline_tests)
  (preprocess
   (pps hunt.ppx)))

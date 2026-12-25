@@ -70,7 +70,7 @@ let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lea
     | None, Some r when Fur.Router.rendered_not_found r -> Some 404
     | _ -> status
   in
-  let ctx = { Fur.Doc.head = Fur.Head.to_ssr () ^ head; lang = Option.value (Fur.Head.resolved_lang ()) ~default:""; data = ""; body; styles; client_js = ""; bundle = ""; islands = Fur.Island.used () } in
+  let ctx = Fur.Doc.around ~head ~styles body in
   respond ?status conn (Fur.document (template ctx))
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
@@ -165,9 +165,9 @@ let%test "the browser asks the page of a handler for the data of a component in 
     (status, contains body "<html", List.assoc_opt "cache-control" headers, body)
   in
   let is_page expected (status, page, _, _) = page && status = expected in
-  ask "fennec-data=request" = (200, false, Some "no-store", "fennec-data=request")
-  && (match ask "fennec-data=whose" with 404, false, Some "no-store", _ -> true | _ -> false)
-  && is_page 200 (ask "q=1") && is_page 404 (ask ~status:404 "fennec-data=request")
+  ask "fur-data=request" = (200, false, Some "no-store", "fur-data=request")
+  && (match ask "fur-data=whose" with 404, false, Some "no-store", _ -> true | _ -> false)
+  && is_page 200 (ask "q=1") && is_page 404 (ask ~status:404 "fur-data=request")
 
 let%test "what a component fetches is in the page of a handler, also when the view itself has asked for it" =
   let greeting name = Fur.Data.local name ~fallback:"…" (Fur.Data.Server_only.fn (fun () -> "hello " ^ name)) in

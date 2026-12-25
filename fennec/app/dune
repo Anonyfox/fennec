@@ -12,8 +12,8 @@
   (re_export paw)
   fennec.host
   fennec.accounts
-  fennec.fur
-  fennec.fur.server
+  fur
+  fur.server
   fennec.mail
   fennec.web
   fennec.pulse.sift

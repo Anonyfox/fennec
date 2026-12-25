@@ -26,8 +26,8 @@ let%http "site api (http)" = fun () ->
 
   (* the data of a component (greeting.mlx) is asked of a page that shows it, as its [refetch] does *)
   check "a page gives the data of its component, alone; no other address has it" (fun () ->
-    get "/?fennec-data=greeting"
+    get "/?fur-data=greeting"
       ~expect:[ status 200; content_type "text/plain"; header_is "cache-control" "no-store"; body_contains "Hello from the server" ];
-    get "/?fennec-data=another" ~expect:[ status 404; content_type "text/plain" ];
-    get "/products?fennec-data=greeting" ~expect:[ status 404; content_type "text/plain" ];
+    get "/?fur-data=another" ~expect:[ status 404; content_type "text/plain" ];
+    get "/products?fur-data=greeting" ~expect:[ status 404; content_type "text/plain" ];
     get "/api/greeting" ~expect:[ status 404 ])

@@ -9,7 +9,7 @@
   fennec.pulse.method
   fennec.pulse.sift
   fennec.ddp
-  fennec.fur
+  fur
   fennec.bson
   hunt.unit)
  (preprocess
@@ -22,5 +22,5 @@
  (modules test_in_a_browser)
  (modes js)
  (enabled_if %{bin-available:node})
- (libraries fennec.fur fennec.fur.client fennec.fur.platform_browser fennec.pulse.live.client
+ (libraries fur fur.client fur.platform.browser fennec.pulse.live.client
   fennec.pulse.live.client.browser fennec.pulse.sift fennec.accounts.client js_of_ocaml))

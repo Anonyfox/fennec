@@ -22,7 +22,7 @@
  ; paw: the HTTP toolkit accounts builds its endpoints + session middleware on.
  ; x509 + the crypto stack (mirage-crypto via x509, zarith, digestif, base64): token/cert
  ; handling for passkeys / OIDC / SAML. zlib + bigstringaf: SAML deflate. fennec.mail +
- ; fennec.fur: the templated verification / reset emails.
+ ; fur: the templated verification / reset emails.
  (libraries
   fennec.accounts.primitives
   fennec.accounts.features
@@ -37,7 +37,7 @@
   fennec.data.address
   fennec.data
   fennec.mail
-  fennec.fur
+  fur
   unix
   digestif
   base64

@@ -4,10 +4,10 @@
 (include_subdirs qualified)
 (library
  (name board_app)
- (libraries fennec fennec.fur fennec.fur.html paw dh_components dh_documents dh_collections dh_workflows
+ (libraries fennec fennec.fur fur.html paw dh_components dh_documents dh_collections dh_workflows
    fennec.pulse.live.client unix)
  (preprocess (pps fennec.fur.ppx))
- (flags (:standard -open Fur)))
+ (flags (:standard -open Fennec_fur)))
 
 (rule
  (deps (glob_files_rec *.mlx))

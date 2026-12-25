@@ -1,0 +1,8 @@
+; What a component wants of the place where it runs. Which one that is, is known when a program is linked: nobody asks it at run time.
+
+(library
+ (name fur_platform)
+ (public_name fur.platform)
+ (wrapped false)
+ (virtual_modules fur_platform)
+ (default_implementation fur_platform_native))

@@ -24,7 +24,7 @@
 (library
  (name site_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server fennec.pulse.sift main_app site_handlers admin_app
+ (libraries fennec fennec.fur fur.server fennec.pulse.sift main_app site_handlers admin_app
    site_components site_styles site_store site_collections site_workflows fennec.pwa))
 
 (executable
@@ -126,11 +126,11 @@
       (files %{project_root}/examples/site/web/apps/admin/*.mlx))
      (library
       (name admin_app_client)
-      (libraries fennec.fur fennec.fur.html site_components_client site_documents_client)
+      (libraries fennec.fur fur.html site_components_client site_documents_client)
       (preprocess
        (pps fennec.fur.ppx -data-client))
       (flags
-       (:standard -w -a -open Fur)))
+       (:standard -w -a -open Fennec_fur)))
      (rule
       (deps
        (glob_files *.mlx))
@@ -159,11 +159,11 @@
        (files %{project_root}/examples/site/web/apps/main/products/*.mlx)))
      (library
       (name main_app_client)
-      (libraries fennec.fur fennec.fur.html site_components_client site_documents_client)
+      (libraries fennec.fur fur.html site_components_client site_documents_client)
       (preprocess
        (pps fennec.fur.ppx -data-client))
       (flags
-       (:standard -w -a -open Fur)))
+       (:standard -w -a -open Fennec_fur)))
      (rule
       (deps
        (glob_files_rec *.mlx))
@@ -200,7 +200,7 @@
       (wrapped false)
       (libraries
        fennec.fur
-       fennec.fur.html
+       fur.html
        fennec.fur.form
        site_store
        site_methods_client
@@ -211,7 +211,7 @@
       (preprocess
        (pps fennec.fur.ppx -data-client -hunt-drop))
       (flags
-       (:standard -w -a -open Fur)))
+       (:standard -w -a -open Fennec_fur)))
      (dynamic_include ../gen/dune.inc)))
  (subdir documents
    (subdir gen
@@ -230,11 +230,11 @@
      (library
       (name site_documents_client)
       (wrapped false)
-      (libraries fennec.fur fennec.fur.html)
+      (libraries fennec.fur fur.html)
       (preprocess
        (pps fennec.fur.ppx -data-client))
       (flags
-       (:standard -w -a -open Fur)))
+       (:standard -w -a -open Fennec_fur)))
      (dynamic_include ../gen/dune.inc)))
  (subdir handlers
    (subdir gen
@@ -265,11 +265,11 @@
      (subdir run
        (library
         (name site_handlers_client)
-        (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift site_components_client)
+        (libraries fennec.fur fur.html fennec.fur.handler fur.client fennec.pulse.sift site_components_client)
         (preprocess
          (pps fennec.fur.ppx -handler -conn-client -hunt-drop))
         (flags
-         (:standard -w -a -open Fur)))
+         (:standard -w -a -open Fennec_fur)))
        (dynamic_include ../gen/dune.inc)))
    (subdir run
      (dynamic_include ../gen/dune.inc)
@@ -302,7 +302,7 @@
       (preprocess
        (pps fennec.fur.ppx -method -data-client))
       (flags
-       (:standard -w -a -open Fur)))
+       (:standard -w -a -open Fennec_fur)))
      (dynamic_include ../gen/dune.inc)))
  (subdir styles
    (library

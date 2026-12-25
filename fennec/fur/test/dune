@@ -1,0 +1,9 @@
+; the data of a component is asked of its page, behind whatever guards that
+
+(test
+ (name test_page_data)
+ (libraries fennec.fur fur.server paw fennec.pulse.sift base64 eio eio_main hunt.unit)
+ (flags
+  (:standard -open Fennec_fur))
+ (preprocess
+  (pps hunt.ppx)))

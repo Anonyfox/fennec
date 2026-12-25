@@ -615,11 +615,11 @@ let%test_unit "a dune file that is new, was written or has gone is seen, and not
 
 let%test "libraries_from_dune reads a (test) stanza's libraries by exe name" =
   let text =
-    "(test\n (name widget_test)\n (modes byte exe)\n (modules widget_test)\n (libraries fennec.fur fennec.fur.server site_components site_store))\n\
+    "(test\n (name widget_test)\n (modes byte exe)\n (modules widget_test)\n (libraries fennec.fur fur.server site_components site_store))\n\
      (executable (name other_exe) (libraries other_lib))\n"
   in
   libraries_from_dune text ~exe:"widget_test"
-  = [ "fennec.fur"; "fennec.fur.server"; "site_components"; "site_store" ]
+  = [ "fennec.fur"; "fur.server"; "site_components"; "site_store" ]
 
 let%test "libraries_from_dune picks the RIGHT stanza when several exes share a dune" =
   let text =

@@ -1,5 +1,5 @@
 ; The fur.ppx behavioural proofs (like the sift.ppx golden test next door): .mlx files compiled
-; THROUGH fennec.fur.ppx and asserted on OUTPUT, not pretty-printed source. `-open Fur` mirrors
+; THROUGH fennec.fur.ppx and asserted on OUTPUT, not pretty-printed source. `-open Fennec_fur` mirrors
 ; the component/handler libs exactly (the open that lets userland write signal/get/set and `!s`).
 ;
 ;   test_fur_jsx        — the JSX-desugar sugars: bare (expr) value children (no `node`),
@@ -22,8 +22,8 @@
 (tests
  (names test_fur_jsx test_component_shape)
  (modules test_fur_jsx test_component_shape)
- (libraries fennec.fur fennec.fur.html hunt.unit)
+ (libraries fennec.fur fur.html hunt.unit)
  (preprocess
   (pps fennec.fur.ppx))
  (flags
-  (:standard -w -a -open Fur)))
+  (:standard -w -a -open Fennec_fur)))

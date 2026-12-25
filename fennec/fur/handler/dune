@@ -8,7 +8,7 @@
  (name fennec_fur_handler)
  (public_name fennec.fur.handler)
  (modes byte native)
- (libraries fennec.fur fennec.pulse.sift)
+ (libraries fur fennec.pulse.sift)
  (inline_tests)
  (preprocess
   (pps hunt.ppx)))

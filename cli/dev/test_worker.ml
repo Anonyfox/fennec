@@ -33,9 +33,9 @@ let preloaded =
     "fennec.fur";
     "fennec.fur.form";
     "fennec.fur.handler";
-    "fennec.fur.html";
-    "fennec.fur.platform";
-    "fennec.fur.server";
+    "fur.html";
+    "fur.platform";
+    "fur.server";
     "fennec.pulse.live";
     "fennec.pulse.live.client";
     "fennec.pulse.method";
@@ -209,4 +209,4 @@ let%test "candidate_paths honours $FENNEC_TEST_WORKER first" =
    is the floor any fur SSR test needs *)
 let%test "preloaded carries the core fur SSR framework libs" =
   List.for_all (fun l -> List.mem l preloaded)
-    [ "fennec.fur"; "fennec.fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives"; "hunt.unit" ]
+    [ "fennec.fur"; "fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives"; "hunt.unit" ]

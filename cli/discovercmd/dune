@@ -55,6 +55,7 @@
   (source_tree %{project_root}/fennec)
   (package hunt)
   (package paw)
+  (package fur)
   (package burrow)
   (package burrow-ppx)
   examples.digest
@@ -66,7 +67,7 @@
   (with-stdout-to
    discover.snapshot
    (run ./gen_snapshot.exe %{project_root} %{lib:hunt:hunt.mli} %{lib:paw:paw.mli}
-     %{lib:burrow:burrow.mli} %{lib:burrow-ppx:burrow_ppx.ml}))))
+     %{lib:fur:fur.mli} %{lib:burrow:burrow.mli} %{lib:burrow-ppx:burrow_ppx.ml}))))
 
 (rule
  (target snapshot_data.ml)

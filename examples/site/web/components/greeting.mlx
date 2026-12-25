@@ -28,5 +28,5 @@ let%test_unit "the greeting: the fallback at first, then what the server has fet
   Fur.Data.with_context @@ fun () ->
   let shows what words = let html = Fur.to_html (make () ()) in Hunt_unit.check what (List.for_all (Hunt_unit.contains html) words) in
   shows "at first" [ "…"; "(loading)"; {|id="refetch"|} ];
-  ignore (Option.map Fur.Data.fetch (snd (Fur.Data.asked "/?fennec-data=greeting")));
+  ignore (Option.map Fur.Data.fetch (snd (Fur.Data.asked "/?fur-data=greeting")));
   shows "once it is there" [ "Hello from the server"; "(ready)" ]

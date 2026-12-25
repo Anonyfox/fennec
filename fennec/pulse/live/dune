@@ -10,7 +10,7 @@
  (libraries
   fennec.bson
   burrow.core
-  fennec.fur
+  fur
   fennec.ddp
   fennec.pulse.method
   fennec.pulse.sift))

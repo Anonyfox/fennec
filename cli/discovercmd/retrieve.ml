@@ -572,10 +572,10 @@ let rrf ?(k = 60.0) rank = 1.0 /. (k +. float_of_int rank)
 
 (* for a TESTING task, a window in the library an API lives in shows that API as its subject — its own
    inline tests, its plumbing — not as a tool for writing tests: Fur's test of [Browser.focus] says
-   nothing about how to press a key in a browser test. (For a building task the same window is the
-   library's worked example, and counts.) *)
+   nothing about how to press a key in a browser test. For a building task its tests are the library's
+   worked examples, and count; what it does inside to have that API still shows nobody how it is used. *)
 let proves_own ~testing (ev : evidence) (i : public_item) =
-  testing && Filename.dirname i.source.path = Filename.dirname ev.source.path
+  (testing || ev.kind = Example) && Filename.dirname i.source.path = Filename.dirname ev.source.path
 
 (* an advisory sentence ("for X use Y instead") applies to a task that matches it *)
 let advises terms (source : public_item) (target : public_item) sentence =

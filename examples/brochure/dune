@@ -9,7 +9,7 @@
 (library
  (name sandpaw_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server sandpaw_app sandpaw_components sandpaw_documents
+ (libraries fennec fennec.fur fur.server sandpaw_app sandpaw_components sandpaw_documents
    sandpaw_styles sandpaw_handlers))
 
 (executable
@@ -76,8 +76,8 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/components . examples/brochure/web/components))))
   (subdir run
-   (library (name sandpaw_components_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
+   (library (name sandpaw_components_client) (wrapped false) (libraries fennec.fur fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  ; the -data-client mirror of the document shells
@@ -88,8 +88,8 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/documents . examples/brochure/web/documents))))
   (subdir run
-   (library (name sandpaw_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (library (name sandpaw_documents_client) (wrapped false) (libraries fennec.fur fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  ; per-app: the client mirror lib (router mount, -data-client) + the jsoo bundle + staging into served/
@@ -103,8 +103,8 @@
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/brochure/web/apps/sandpaw/*.mlx))
    (library (name sandpaw_app_client)
-    (libraries fennec.fur fennec.fur.html sandpaw_components_client sandpaw_documents_client)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html sandpaw_components_client sandpaw_documents_client)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)

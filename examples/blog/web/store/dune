@@ -8,4 +8,4 @@
  (wrapped false)
  (libraries fennec.fur fennec.pulse.sift)
  (preprocess (pps fennec.fur.ppx))
- (flags (:standard -open Fur)))
+ (flags (:standard -open Fennec_fur)))

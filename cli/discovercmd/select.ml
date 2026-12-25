@@ -30,7 +30,7 @@ let depth path = match String.split_on_char '.' path with "Fennec" :: "Fur" :: (
 
 let family path =
   match String.split_on_char '.' path with
-  | "Fur" :: _ -> "Fur"
+  | "Fur" :: _ | [ "Fennec"; "Fur" ] -> "Fur"
   | "Pulse" :: "Live" :: _ -> "Pulse.Live"
   | a :: b :: _ -> a ^ "." ^ b  (* Paw.Conn, Paw.Basic_auth, Fennec.Accounts, Pulse.Mongo, Hunt.Http, … *)
   | a :: _ -> a
@@ -437,24 +437,9 @@ let prefer_compare_order terms a b =
 
 let compare_pair ~task ~terms ~uses ~public_items =
   let left_terms, right_terms = split_compare_task task in
-  let diverse_families items =
-    items
-    |> List.map (fun i -> family i.path)
-    |> List.sort_uniq String.compare
-    |> List.length
-  in
-  let selected_pool = uses |> List.filter (fun i -> is_facade_path i.path) |> uniq_items_by_id in
-  let pool =
-    if diverse_families selected_pool >= 2 then selected_pool
-    else
-      uses @ public_items
-      |> uniq_items_by_id
-      |> List.filter (fun i ->
-           is_facade_path i.path
-           &&
-           let fam = family i.path in
-           List.exists (fun u -> family u.path = fam) uses)
-  in
+  (* each side is the best of its family, whether or not it stood on the card already *)
+  let families = List.sort_uniq String.compare (List.map (fun (i : public_item) -> family i.path) uses) in
+  let pool = uniq_items_by_id (uses @ public_items) |> List.filter (fun (i : public_item) -> is_facade_path i.path && List.mem (family i.path) families) in
   let left_candidates = best_for_terms left_terms pool in
   let right_candidates = best_for_terms right_terms pool in
   match left_candidates with

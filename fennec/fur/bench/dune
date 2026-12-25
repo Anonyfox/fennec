@@ -9,4 +9,4 @@
   (pps fennec.fur.ppx))
  (flags
   (:standard -open Fur))
- (libraries fennec.fur fennec.fur.platform_native unix))
+ (libraries fur fur.platform.native unix))

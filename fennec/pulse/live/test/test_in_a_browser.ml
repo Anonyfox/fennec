@@ -14,7 +14,7 @@ let refused what ~saying give =
       exit 1
 
 let () =
-  refused "the fetcher of a Data.local" ~saying:"fennec: the server's fetcher of weather is in the browser's bundle" (fun () ->
+  refused "the fetcher of a Data.local" ~saying:"fur: the server's fetcher of weather is in the browser's bundle" (fun () ->
       ignore (Fur.Data.local "weather" ~fallback:"" (Fur.Data.Server_only.fn (fun () -> "sun"))));
   refused "the handler of a method" ~saying:"fennec: the handler of the method \"add_note\" is in the browser's bundle" (fun () ->
       ignore (Rpc.method_ "add_note" ~args:Sift.(a1 string) ~result:Sift.string ~server:(fun _ text -> text) ()));
@@ -46,7 +46,7 @@ let () =
          send() {}
          getResponseHeader() { return this.kind }
          answer(status, kind, text) { Object.assign(this, { readyState: 4, status, kind, responseText: text }); this.onreadystatechange() } }|};
-  Fur_client_data.install ();
+  Fur_csr.install_data ();
   let den = Fur.Data.local_client "a den" ~fallback:"…" in
   let shown_after answer = js ("request.answer" ^ answer); Fur.Data.value den in
   let after_a_page = shown_after {|(200, "text/html; charset=utf-8", "<html>sign in</html>")|} in
@@ -55,7 +55,7 @@ let () =
   js {|location.search = ""|};
   Fur.Data.refetch den;
   let asked = Js_of_ocaml.Js.(to_string (Unsafe.eval_string "asked.join()")) in
-  if [ after_a_page; after_a_no; after_the_value; asked ] <> [ "…"; "…"; "red"; "/dens/red?page=2&fennec-data=a%20den,/dens/red?fennec-data=a%20den" ]
+  if [ after_a_page; after_a_no; after_the_value; asked ] <> [ "…"; "…"; "red"; "/dens/red?page=2&fur-data=a%20den,/dens/red?fur-data=a%20den" ]
   then (print_endline ("FAIL a page is not asked for its data: " ^ asked); exit 1);
   print_endline "  ok   the data of a component is asked of the page that is open, and a page is none";
 

@@ -9,7 +9,7 @@
  (libraries
   fennec.pulse.live
   fennec.ddp
-  fennec.fur
+  fur
   fennec.bson
   fennec.pulse.method fennec.pulse.sift
   js_of_ocaml)

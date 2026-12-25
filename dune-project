@@ -93,6 +93,7 @@
   burrow
   burrow-ppx
   paw
+  fur
   hunt
   (ppxlib
    (>= 0.28))

@@ -8,7 +8,7 @@
 (library
  (name pb_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server paw site_app door_app tool_app
+ (libraries fennec fennec.fur fur.server paw site_app door_app tool_app
    pb_components pb_documents pb_styles pb_methods pb_handlers pb_collections pb_workflows pb_seed))
 
 (executable
@@ -70,8 +70,8 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/saas/web/components . examples/saas/web/components))))
   (subdir run
    (library (name pb_components_client) (wrapped false)
-    (libraries fennec.fur fennec.fur.html fennec.fur.form pb_methods_client fennec.pulse.live.client pb_collections fennec.accounts.client)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html fennec.fur.form pb_methods_client fennec.pulse.live.client pb_collections fennec.accounts.client)
+    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -81,8 +81,8 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/saas/web/documents . examples/saas/web/documents))))
   (subdir run
-   (library (name pb_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (library (name pb_documents_client) (wrapped false) (libraries fennec.fur fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir apps
@@ -98,8 +98,8 @@
     (copy_files# (files %{project_root}/examples/saas/web/apps/tool/pack_/*.mlx))
     (subdir b (copy_files# (files %{project_root}/examples/saas/web/apps/tool/pack_/b/*.mlx))))
    (library (name tool_app_client)
-    (libraries fennec.fur fennec.fur.html pb_components_client pb_documents_client fennec.pulse.live.client pb_collections)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html pb_components_client pb_documents_client fennec.pulse.live.client pb_collections)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)
@@ -118,7 +118,7 @@
   (subdir run
    (library (name pb_methods_client) (wrapped false)
     (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client pb_collections)
-    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
+    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir styles

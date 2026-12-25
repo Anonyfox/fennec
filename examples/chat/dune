@@ -9,7 +9,7 @@
 (library
  (name yip_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server fennec.pwa den_app yip_components
+ (libraries fennec fennec.fur fur.server fennec.pwa den_app yip_components
    yip_documents yip_styles yip_methods yip_handlers yip_collections))
 
 (executable
@@ -78,8 +78,8 @@
    ; components gain the client capabilities they commonly reach for — call a method, drive a form — so
    ; those are zero-touch too (drop a method, call it from a component, no wiring)
    (library (name yip_components_client) (wrapped false)
-    (libraries fennec.fur fennec.fur.html fennec.fur.form yip_methods_client fennec.pulse.live.client yip_collections fennec.accounts.client)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html fennec.fur.form yip_methods_client fennec.pulse.live.client yip_collections fennec.accounts.client)
+    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -89,8 +89,8 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/chat/web/documents . examples/chat/web/documents))))
   (subdir run
-   (library (name yip_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (library (name yip_documents_client) (wrapped false) (libraries fennec.fur fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir apps
@@ -103,8 +103,8 @@
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/chat/web/apps/den/*.mlx))
    (library (name den_app_client)
-    (libraries fennec.fur fennec.fur.html yip_components_client yip_documents_client fennec.pulse.live.client yip_collections)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html yip_components_client yip_documents_client fennec.pulse.live.client yip_collections)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)
@@ -123,7 +123,7 @@
   (subdir run
    (library (name yip_methods_client) (wrapped false)
     (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client yip_collections)
-    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
+    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  ; per-handler jsoo bundle (staged to /_handlers/<name>/main.js) + the -conn-client mirror lib. Empty
@@ -146,8 +146,8 @@
      (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/chat/web/handlers . examples/chat/web/handlers))))
    (subdir run
     (library (name yip_handlers_client)
-     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift yip_components_client)
-     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
+     (libraries fennec.fur fur.html fennec.fur.handler fur.client fennec.pulse.sift yip_components_client)
+     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
     (dynamic_include ../gen/dune.inc))))
 
  (subdir styles

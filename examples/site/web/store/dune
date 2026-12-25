@@ -10,4 +10,4 @@
  (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.bson)
  (preprocess (pps fennec.fur.ppx))   ; the one driver: mlx + tests + collection deriver + DSLs
  (flags
-  (:standard -open Fur)))
+  (:standard -open Fennec_fur)))

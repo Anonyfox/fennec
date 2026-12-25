@@ -15,7 +15,7 @@
  ; its inline-test rules generate Hunt_unit calls: every .mlx library gets the runtime without
  ; listing it (fur's core already links it into client bundles; test bodies are stripped there)
  (ppx_runtime_libraries hunt.unit)
- (libraries ppxlib hunt.ppx.rules fennec.pulse.sift.ppx.rules fennec.fur.html_spec)
+ (libraries ppxlib hunt.ppx.rules fennec.pulse.sift.ppx.rules fur.spec)
  (preprocess
   (pps ppxlib.metaquot))
  (flags

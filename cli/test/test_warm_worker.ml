@@ -161,7 +161,7 @@ let () =
      (* the SOURCE project root (parent of _build/default): run_via_worker re-roots the .cma/.cmo under
         <src_root>/_build/default. *)
      let src_root = Filename.dirname (Filename.dirname bd) in
-     (* site_components requires site_store + site_styles + site_methods + fennec.fur.server (its real deps) *)
+     (* site_components requires site_store + site_styles + site_methods + fur.server (its real deps) *)
      let library name dir requires =
        let open Fennec_dev.Csexp in
        let is field value = List [ Atom field; value ] in
@@ -179,9 +179,9 @@ let () =
               library "site_store" "examples/site/web/store" [ "fennec.fur" ];
               library "site_methods" "examples/site/web/methods" [ "site_store"; "fennec.fur" ];
               library "site_components" "examples/site/web/components"
-                [ "site_store"; "site_styles"; "site_methods"; "fennec.fur.server"; "fennec.fur" ];
+                [ "site_store"; "site_styles"; "site_methods"; "fur.server"; "fennec.fur" ];
               library "fennec.fur" "fennec/fur" [];
-              library "fennec.fur.server" "fennec/fur/server" [ "fennec.fur" ];
+              library "fur.server" "fennec/fur/server" [ "fennec.fur" ];
               library "fennec.pulse.sift" "fennec/pulse/sift" [] ])
      in
      let watch_roots = [ "examples/site" ] in

@@ -15,7 +15,7 @@
 (library
  (name paper_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server fennec.pulse.sift press_app desk_app
+ (libraries fennec fennec.fur fur.server fennec.pulse.sift press_app desk_app
    paper_components paper_documents paper_styles paper_methods paper_handlers paper_store paper_collections
    paper_seed paper_md))
 
@@ -84,8 +84,8 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/components . examples/blog/web/components))))
   (subdir run
    (library (name paper_components_client) (wrapped false)
-    (libraries fennec.fur fennec.fur.html fennec.fur.form paper_store paper_collections paper_methods_client paper_md fennec.pulse.live.client)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html fennec.fur.form paper_store paper_collections paper_methods_client paper_md fennec.pulse.live.client)
+    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -95,8 +95,8 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/documents . examples/blog/web/documents))))
   (subdir run
-   (library (name paper_documents_client) (wrapped false) (libraries fennec.fur fennec.fur.html)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+   (library (name paper_documents_client) (wrapped false) (libraries fennec.fur fur.html)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir apps
@@ -115,16 +115,16 @@
    (subdir tag (copy_files# (files %{project_root}/examples/blog/web/apps/press/tag/*.mlx)))
    (subdir authors (copy_files# (files %{project_root}/examples/blog/web/apps/press/authors/*.mlx)))
    (library (name press_app_client)
-    (libraries fennec.fur fennec.fur.html paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir desk_client
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/blog/web/apps/desk/*.mlx))
    (subdir edit (copy_files# (files %{project_root}/examples/blog/web/apps/desk/edit/*.mlx)))
    (library (name desk_app_client)
-    (libraries fennec.fur fennec.fur.html paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fur)))
+    (libraries fennec.fur fur.html paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
+    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)
@@ -144,7 +144,7 @@
    ; fennec.pulse.live — but the surviving Pulse.method_ decl needs fennec.pulse.live.client + the codecs.
    (library (name paper_methods_client) (wrapped false)
     (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.bson paper_store paper_collections)
-    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fur)))
+    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir handlers
@@ -161,8 +161,8 @@
      (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/handlers . examples/blog/web/handlers))))
    (subdir run
     (library (name paper_handlers_client)
-     (libraries fennec.fur fennec.fur.html fennec.fur.handler fennec.fur.client fennec.pulse.sift paper_components_client paper_store paper_collections)
-     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fur)))
+     (libraries fennec.fur fur.html fennec.fur.handler fur.client fennec.pulse.sift paper_components_client paper_store paper_collections)
+     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
     (dynamic_include ../gen/dune.inc)))
   (subdir run
    (dynamic_include ../gen/dune.inc)

@@ -41,12 +41,12 @@ the pre-pass).
 
 ## What renders where
 
-- **SSR** (`fennec.fur.server`): `Fur.to_html` walks the vnode tree to a string; a two-pass driver
+- **SSR** (`fur.server`): `Fur.to_html` walks the vnode tree to a string; a two-pass driver
   seeds `Data` resources so the first paint carries real data. `Fur.raw` injects verbatim markup —
   **server-only**: the client renders it inert (hydration adopts the SSR output as-is; a fresh
   client render shows the source as text — there is deliberately no markup-injection op in the
   browser backend).
-- **Hydration** (`fennec.fur.client`): adopts the SSR DOM node-by-node with tag validation — a
+- **Hydration** (`fur.client`): adopts the SSR DOM node-by-node with tag validation — a
   drifted node is rebuilt, never silently patched wrong.
 - **Reconciliation** (in `fennec.fur`, the core): keyed diffs move only displaced nodes (LIS
   minimal-move); component re-renders patch in place and track root-shape swaps.
@@ -65,11 +65,11 @@ deliberate future extension of the `set_source` contract.
 |---|---|
 | `fennec.fur` | the engine — signals, vnodes, Head/Data/Matcher/Router, the `Reconcile` functor, SSR `to_html`; `fur.mli` is the contract |
 | `fennec.fur.ppx` | the component shape, the three JSX desugars, `[%%style]` extraction hooks, `-hunt-drop` / `-data-client` strip flags |
-| `fennec.fur.html_spec` | the typed-HTML element table (tags, attributes, kinds) — the one source of truth: the ppx lowers `.mlx` JSX straight to `Fur.h` from it, validating attributes at compile time |
-| `fennec.fur.html` | typed HTML elements as labeled functions for hand-written `.ml`, generated from the spec (`.mlx` never calls them) |
-| `fennec.fur.platform` (+ `_native`, `_browser`) | the ONE platform split, as a dune **virtual library** — no `if is_browser` in the engine |
-| `fennec.fur.server` | the Eio SSR driver + mount dispatch + email rendering |
-| `fennec.fur.client` | the jsoo runtime — DOM backend, hydration boot, head sync, client router |
+| `fur.spec` | the typed-HTML element table (tags, attributes, kinds) — the one source of truth: the ppx lowers `.mlx` JSX straight to `Fur.h` from it, validating attributes at compile time |
+| `fur.html` | typed HTML elements as labeled functions for hand-written `.ml`, generated from the spec (`.mlx` never calls them) |
+| `fur.platform` (+ `_native`, `_browser`) | the ONE platform split, as a dune **virtual library** — no `if is_browser` in the engine |
+| `fur.server` | the Eio SSR driver + mount dispatch + email rendering |
+| `fur.client` | the jsoo runtime — DOM backend, hydration boot, head sync, client router |
 | `fennec.fur.form` | typed client forms bound to a Sift codec (per-field reactive validation, HTML5 attrs emitted from the codec) |
 | `fennec.fur.handler` | server handlers componentized (the form-post story) |
 | `prepass/` | the `.mlx` pre-pass + vendored mlx parser (see `prepass/vendor/VENDOR.md`) + the merlin reader |

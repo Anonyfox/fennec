@@ -15,13 +15,13 @@ let%http "public pages render, carry SEO, and 404 correctly" = fun () ->
       get "/"
         ~expect:
           [ status 200;
-            body_contains {|<fennec-island data-island="blend_builder"|};
-            body_contains {|<script src="/_apps/fennec_islands/main.js" defer>|};
+            body_contains {|<fur-island data-island="blend_builder"|};
+            body_contains {|<script src="/_apps/fur_islands/main.js" defer>|};
             body_not_contains "/_apps/sandpaw/main.js";
             body_not_contains {|id="app"|} ]);
 
   check "a page without an island ships no JavaScript at all" (fun () ->
-      get "/roasts" ~expect:[ status 200; body_not_contains "<script"; body_not_contains "fennec-island" ]);
+      get "/roasts" ~expect:[ status 200; body_not_contains "<script"; body_not_contains "fur-island" ]);
 
   (* the session + CSRF paws are scoped to /contact (Paw.under): the marketing pages set no cookie *)
   check "a marketing page sets no cookie" (fun () ->
@@ -29,7 +29,7 @@ let%http "public pages render, carry SEO, and 404 correctly" = fun () ->
       get "/roasts" ~expect:[ status 200; no_header "set-cookie" ]);
 
   check "the islands bundle is served" (fun () ->
-      get "/_apps/fennec_islands/main.js" ~expect:[ status 200; body_contains "fennec-island" ]);
+      get "/_apps/fur_islands/main.js" ~expect:[ status 200; body_contains "fur-island" ]);
 
   check "the homepage carries its SEO metadata (title, OG, canonical link, JSON-LD)" (fun () ->
       get "/"

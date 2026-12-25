@@ -1,0 +1,20 @@
+; Fur as the parts of an app see it: its values from the server and the props of its islands are described by the models of the app.
+
+(library
+ (name fennec_fur)
+ (public_name fennec.fur)
+ (libraries fur fennec.pulse.sift))
+
+; what is in packages of its own now
+
+(deprecated_library_name
+ (old_public_name fennec.fur.client)
+ (new_public_name fur.client))
+
+(deprecated_library_name
+ (old_public_name fennec.fur.server)
+ (new_public_name fur.server))
+
+(deprecated_library_name
+ (old_public_name fennec.fur.html)
+ (new_public_name fur.html))

@@ -9,7 +9,7 @@
  (modes byte native)
  (libraries
   fennec.pulse.live
-  fennec.fur
+  fur
   fennec.bson
   fennec.pulse.method fennec.pulse.sift)
  (flags

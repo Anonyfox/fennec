@@ -10,12 +10,12 @@
 (include_subdirs qualified)
 (library
  (name sandpaw_app)
- (libraries fennec.fur fennec.fur.html sandpaw_components sandpaw_documents)
+ (libraries fennec.fur fur.html sandpaw_components sandpaw_documents)
  (preprocess (pps fennec.fur.ppx))
  ; NO (-w -a): the fur ppx emits warning-clean code, so userland keeps the full type/warning surface —
  ; the whole point of the typed dialect. (Only the generated _client mirrors silence warnings, and only
  ; because they compile machine-stripped copies.)
- (flags (:standard -open Fur)))
+ (flags (:standard -open Fennec_fur)))
 (rule
  (deps
   (glob_files_rec *.mlx))

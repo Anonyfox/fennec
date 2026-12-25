@@ -10,7 +10,7 @@
        let router = Router.make ~base ?not_found () |> Router.page ...
      end
      ...
-     let apps : Fur.mount list = [ { base = Shop.base; root = Shop.Layout.make;
+     let apps : Fur.Mount.t list = [ { base = Shop.base; root = Shop.Layout.make;
                                      router = Shop.router; document = Shop.template;
                                      app = "shop"; static = false }; ... ]
 
@@ -177,7 +177,7 @@ let gen_app dir name =
   Buffer.add_string b (Printf.sprintf "\nlet router =\n    Router.make ~base%s ()\n%s\n"
                          not_found (String.concat "\n" route_lines));
   Buffer.add_string b
-    (Printf.sprintf "let mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template; app = %S; static = %b }\n"
+    (Printf.sprintf "let mount : Fur.Mount.t = { base; root = Layout.make; router; document = template; app = %S; static = %b }\n"
        name (is_static dir));
   Buffer.contents b
 
@@ -207,7 +207,7 @@ let emit_glue app_dir out_dir =
   let not_found = match pl.not_found with Some m -> Printf.sprintf " ~not_found:%s.make" m | None -> "" in
   write (Filename.concat out_dir "routes.ml")
     (Printf.sprintf
-       "(* GENERATED glue — do not edit. Wires the app's REAL page modules (Index, ...)\n   into a router + mount; the pages themselves are authored .mlx in this library. *)\nlet base = Main.base\nlet template = Main.template\nlet router =\n  Router.make ~base%s ()\n%s\nlet mount : Fur.mount = { Fur.base; root = Layout.make; router; document = template; app = %S; static = %b }\n"
+       "(* GENERATED glue — do not edit. Wires the app's REAL page modules (Index, ...)\n   into a router + mount; the pages themselves are authored .mlx in this library. *)\nlet base = Main.base\nlet template = Main.template\nlet router =\n  Router.make ~base%s ()\n%s\nlet mount : Fur.Mount.t = { base; root = Layout.make; router; document = template; app = %S; static = %b }\n"
        not_found (String.concat "\n" route_lines)
        (app_name app_dir) (is_static app_dir));
   write (Filename.concat out_dir "paths.ml")
@@ -227,7 +227,7 @@ let emit_routes apps_dir out_dir =
      Per-app client bundles do NOT reference this (they boot <App>_routes directly), so
      it never pulls a sibling app's code into an isolated bundle. *)
   write (Filename.concat out_dir "routes_index.ml")
-    (Printf.sprintf "(* GENERATED — combined mount list. *)\nlet apps : Fur.mount list = [ %s ]\n"
+    (Printf.sprintf "(* GENERATED — combined mount list. *)\nlet apps : Fur.Mount.t list = [ %s ]\n"
        (String.concat "; " (List.map (fun n -> route_mod n ^ ".mount") names)))
 
 (* app-bundles mode: emit a dune.inc (consumed via dynamic_include) with, per web/apps/<app>/,
@@ -238,7 +238,7 @@ let emit_routes apps_dir out_dir =
 (* ──── islands ──── a component declares itself an island with a top-level
    [let island = Island.v __FILE__ …] / [Island.plain …] (see Fur.Island). The components lib is
    (include_subdirs unqualified) + wrapped false, so a file's module is its capitalized basename. *)
-let island_bundle = "fennec_islands"
+let island_bundle = "fur_islands"
 
 let islands_of_sources (sources : (string * string) list) : string list =
   let declares src =
@@ -273,7 +273,7 @@ let%test "islands_of_sources: a top-level island declaration, by module name; no
    mirror (no app, no router) — the bundle a static page loads when it has an island *)
 let islands_stanza ~components_lib mods =
   Printf.sprintf
-    "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_islands.start [ %s ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fennec.fur.client)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
+    "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_islands.start [ %s ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fur.client)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
     island_bundle island_bundle
     (String.concat "; " (List.map (fun m -> "Fur.Island.pack " ^ m ^ ".island") mods))
     island_bundle island_bundle components_lib
@@ -298,7 +298,7 @@ let emit_app_bundles ?(components_lib = "app_components_client") apps_dir out_di
          if not (is_static (Filename.concat apps_dir n)) then
            Buffer.add_string b
              (Printf.sprintf
-                "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_csr.start [ %s.Routes.mount ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fennec.fur.client fennec.pulse.live.client.browser)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
+                "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = Fur_csr.start [ %s.Routes.mount ]\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fur.client fennec.pulse.live.client.browser)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
                 n n lib_mod n n lib);
          (* The app's CSS entry is an ORDERING MANIFEST: main.css (pure CSS — @layer + @import a dropped
             theme, bundled by Lightning CSS) OR main.scss (the @use alternative — grass). Whichever the
@@ -377,7 +377,7 @@ let emit_handler_bundles dir out_dir client_lib =
          let m = String.capitalize_ascii (mangle n) in
          Buffer.add_string b
            (Printf.sprintf
-              "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = %s.%s.boot ()\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fennec.fur.client fennec.pulse.live.client.browser)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
+              "(rule\n (target %s.ml)\n (action (with-stdout-to %s.ml (echo \"let () = %s.%s.boot ()\"))))\n(executable\n (name %s)\n (modules %s)\n (modes js)\n (libraries %s fur.client fennec.pulse.live.client.browser)\n (preprocess (pps js_of_ocaml-ppx))\n (flags (:standard -w -a)))\n"
               n n client_mod m n n client_lib));
   write (Filename.concat out_dir "dune.inc") (Buffer.contents b)
 

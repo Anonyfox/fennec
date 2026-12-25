@@ -1,0 +1,5 @@
+; The typed-HTML element table (data only, Stdlib only): read by the fur ppx at compile time and by
+; gen/ to render Fur_html. Never linked into an app.
+(library
+ (name fur_html_spec)
+ (public_name fur.spec))

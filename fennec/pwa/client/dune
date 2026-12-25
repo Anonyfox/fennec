@@ -7,7 +7,7 @@
  (public_name fennec.pwa.client)
  (wrapped false)
  (modes byte)
- (libraries fennec.fur js_of_ocaml)
+ (libraries fur js_of_ocaml)
  (preprocess
   (pps js_of_ocaml-ppx))
  (flags

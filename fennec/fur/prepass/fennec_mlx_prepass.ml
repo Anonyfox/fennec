@@ -324,7 +324,7 @@ let collapse_text ?(beside_comment = false) text =
 (* ── attribute-NAME aliasing ──────────────────────────────────────────────────────────────────────
    An HTML attribute name that is an OCaml KEYWORD can't be spelled bare — the vendored mlx lexer takes
    it as a keyword token, so `<input type="email">` / `<details open=true>` / `<link as="script">` are
-   syntax errors. We rewrite ANY keyword attribute name HERE, before the parser, to the [fennec.fur.html]
+   syntax errors. We rewrite ANY keyword attribute name HERE, before the parser, to the [fur.html]
    labeled-arg name the fur ppx expects, so a frontend dev writes literal HTML and it Just Works. The
    length change is recorded as a {!repl}, so {!Posmap} keeps every error's line/column exact. Only names
    on a LOWERCASE (HTML) tag alias — a component's prop names are OCaml labels, never touched; a bare-ident

@@ -11,7 +11,7 @@
  (default_implementation fennec.pulse.live.client.native)
  (modes byte native)
  (libraries
-  fennec.fur
+  fur
   fennec.bson
   burrow.core
   fennec.pulse.method fennec.pulse.sift)
