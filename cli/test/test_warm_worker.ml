@@ -181,7 +181,7 @@ let () =
               library "site_components" "examples/site/web/components"
                 [ "site_store"; "site_styles"; "site_methods"; "fur.server"; "fennec.fur" ];
               library "fennec.fur" "fennec/fur" [];
-              library "fur.server" "fennec/fur/server" [ "fennec.fur" ];
+              library "fur.server" "fur/server" [ "fennec.fur" ];
               library "fennec.pulse.sift" "fennec/pulse/sift" [] ])
      in
      let watch_roots = [ "examples/site" ] in

@@ -61,52 +61,42 @@ is the full tour). Prefer to build the CLI yourself (adds Go + Rust)? See
 
 ## Start your own web app
 
-A Fennec web app uses the `.mlx` dialect (JSX-identical: bare text + `{expr}`). The whole `.mlx`
-toolchain is **`fennec-cli` and nothing else** — no external `mlx` package. The `fennec` binary IS
-the **build** preprocessor (`fennec mlx-pp`, which `dune` runs on every `.mlx`), with the mlx parser
-vendored straight into it; `ocamlmerlin-fennec-mlx` is the **editor** reader (also self-contained — it
-parses `.mlx` in-process). One install gets the lot:
+Its components are `.mlx` files, OCaml with JSX in it. One package brings all that reads them, `fur` in a build and
+`ocamlmerlin-fur` in your editor:
 
 ```sh
-opam install fennec-cli   # the whole .mlx toolchain: fennec (= fennec mlx-pp) + ocamlmerlin-fennec-mlx
+opam install fennec-cli
 ```
-
-(The prebuilt `fennec` download above ships `ocamlmerlin-fennec-mlx` alongside it — that's everything;
-there is no stock `mlx` to install.)
 
 **Scaffold a working app** — one command, then build and run, editor already lit up:
 
 ```sh
 fennec new hello-fennec
 cd hello-fennec
-dune build      # compiles; the .mlx is preprocessed by `fennec mlx-pp`
+dune build
 fennec dev      # runs with livereload — prints the local URL to open
 ```
 
 **Or wire it by hand.** A `.mlx` app is a plain dune project with **one** extra stanza in its
-`dune-project` — paste this verbatim (it tells dune to run `fennec mlx-pp` on `.mlx` and use the
-fennec merlin reader in the editor):
+`dune-project`, which says what a `.mlx` is:
 
 ```lisp
 (dialect
  (name mlx)
  (implementation
   (extension mlx)
-  (merlin_reader fennec-mlx)
+  (merlin_reader fur)
   (preprocess
-   (run %{bin:fennec} mlx-pp %{input-file}))))
+   (run %{bin:fur} mlx %{input-file}))))
 ```
 
-…and declare `fennec` + `fennec-cli` in the package's `(depends …)` — no `mlx`. That's the whole
-setup; the dialect is the only fennec-specific thing in the build, and `%{bin:fennec}` resolves it
-exactly like the asset bundler.
+…and declare `fennec` + `fennec-cli` in the package's `(depends …)`. That's the whole setup.
 
-**Editor (VS Code / any LSP).** The OCaml Platform extension / `ocamllsp` picks up
-`ocamlmerlin-fennec-mlx` from your opam switch automatically — no settings to change — so `.mlx`
-files get hover, completion, and jump-to-definition. The reader works off `fennec-cli` alone; the
-optional `opam install ocamlmerlin-mlx` only adds richer error-recovery while you type. **If `.mlx`
+**Editor (VS Code / any LSP).** `ocamllsp`, and with it the OCaml Platform extension, finds `ocamlmerlin-fur` in your opam
+switch by itself, so `.mlx` files have hover, completion and jump-to-definition. With `opam install ocamlmerlin-mlx` it also
+knows the rest of a file that is broken while you type. **If `.mlx`
 IntelliSense is dead, or a build fails with a cryptic preprocessor error, run `fennec doctor`:** it
-checks every piece of the toolchain (the `fennec` binary, the editor reader, the `(dialect …)`
+checks every piece of the toolchain (`fennec`, `fur`, the editor reader, the `(dialect …)`
 stanza) and prints the exact fix for anything missing.
 
 ## AI-first loop

@@ -19,6 +19,7 @@
   fennec_fastlane
   paw
   fennec.host
+  fur.tools
   hunt.unit
   burrow-mongoc
   fennec.data.address

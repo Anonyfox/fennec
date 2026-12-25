@@ -71,7 +71,7 @@ let%test "a project that names fennec nowhere has no question to ask" =
   let project = ("/app/dune-project", "(lang dune 3.17)") and server = ("/app/./dune", "(executable (name server))") in
   (not (concerned [ project; server ]))
   && concerned [ project; server; ("/app/web/dune", "(library (name pages) (libraries fennec.fur))") ]
-  && concerned [ ("/app/dune-project", "(dialect (name mlx) (implementation (preprocess (run fennec mlx-pp))))") ]
+  && concerned [ ("/app/dune-project", "(dialect (name mlx) (implementation (preprocess (run fennec my-pp))))") ]
 
 let%test "skew: equal identities (modulo -dirty and a leading v) are no skew" =
   skew ~cli:"v0.1.0-3-gabc" ~lib:(Some "v0.1.0-3-gabc-dirty") ~in_source:false = None

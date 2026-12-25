@@ -1,0 +1,14 @@
+(rule
+ (deps
+  (glob_files test_*.ml))
+ (action
+  (with-stdout-to
+   main.ml
+   (run sh %{dep:../main.sh}))))
+
+(test
+ (name main)
+ (package fur)
+ (libraries fur_tools unix hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))

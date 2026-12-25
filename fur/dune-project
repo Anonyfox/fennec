@@ -2,6 +2,16 @@
 
 (name fur)
 
+(using menhir 2.1)
+
+(dialect
+ (name mlx)
+ (implementation
+  (extension mlx)
+  (merlin_reader fur)
+  (preprocess
+   (run %{bin:fur} mlx %{input-file}))))
+
 (generate_opam_files true)
 
 (source
@@ -30,6 +40,9 @@
    (>= 6.3.2))
   (js_of_ocaml-ppx
    (>= 6.3.2))
+  menhir
+  menhirLib
+  ocaml-compiler-libs
   paw-path
   (ppxlib
    (>= 0.36))

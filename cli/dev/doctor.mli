@@ -1,12 +1,10 @@
 (** [fennec doctor] — the one command a stuck beginner (or AI agent) runs when a Fennec web app
     won't build or the editor's [.mlx] IntelliSense is dead.
 
-    It verifies the whole [.mlx] dialect toolchain reaches the user's machine — now SELF-CONTAINED in
-    [fennec-cli] (the mlx parser is vendored): the [fennec] binary itself (the build preprocessor is
-    [fennec mlx-pp]), [ocamlmerlin-fennec-mlx] (the editor reader), the JS runtime the bundler can use
-    ([node], optional), the OPTIONAL [ocamlmerlin-mlx] (an editor error-recovery upgrade — the reader
-    works without it), AND that the project's [dune-project] declares the [(dialect (name mlx) …)]
-    stanza. For every MISSING piece it prints the exact remedy to paste; when everything required is
+    It verifies that what reads a [.mlx] reaches the user's machine: [fennec], [fur] (in a build) and
+    [ocamlmerlin-fur] (in an editor), which all come with [fennec-cli]; the JS runtime the bundler can use
+    ([node], optional); the OPTIONAL [ocamlmerlin-mlx], with which an editor knows what stands around a mistake;
+    AND that the project's [dune-project] declares the {!stanza}. For every MISSING piece it prints the exact remedy to paste; when everything required is
     present it prints a single green "toolchain OK".
 
     In a Fennec web project it also runs an ADVISORY app-topology check: a page-app needs a
@@ -24,21 +22,20 @@ type tool = {
   found : bool;  (** is it resolvable on PATH? *)
   required : bool;  (** a missing REQUIRED tool fails the check; an optional one only warns *)
   purpose : string;  (** one-liner: what it does in the toolchain *)
-  remedy : string;  (** the exact fix to print when it is missing (e.g. "opam install mlx") *)
+  remedy : string;  (** the exact fix to print when it is missing (e.g. "opam install fennec-cli") *)
 }
 
 (** The [dune-project] dialect-stanza check for the current project. *)
 type project = {
   dune_project : string option;  (** path to the nearest [dune-project], if one was found *)
-  dialect_ok : bool;  (** does it declare [(dialect (name mlx) …)]? *)
+  dialect_ok : bool;  (** does it have the {!stanza}? *)
 }
 
 (** [stanza] is the verbatim [(dialect (name mlx) …)] block {!run} tells the user to paste into
     [dune-project] when it is missing — the SAME stanza the workspace and the scaffold use. *)
 val stanza : string
 
-(** Does [text] (the contents of a [dune-project]) declare the mlx dialect? True iff it contains a
-    [(dialect …)] s-expression whose body names [mlx] (tolerant of whitespace/newlines). Pure;
+(** Does [text] (the contents of a [dune-project]) have the {!stanza}, however it is laid out? Pure;
     exposed for testing. *)
 val text_declares_dialect : string -> bool
 

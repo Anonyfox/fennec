@@ -623,9 +623,8 @@ let dune_project ~name =
 ; gates behind this extension.
 (using directory-targets 0.1)
 
-; The .mlx dialect: this stanza is what makes `.mlx` files compile (via `fennec mlx-pp`) and light up in
-; the editor (via the ocamlmerlin-fennec-mlx reader). Do not remove it. If `.mlx` IntelliSense ever dies
-; or the build can't find `fennec`, run `fennec doctor`.
+; What a `.mlx` is: `fur` reads it in a build, and `ocamlmerlin-fur` in your editor. If one of them is not found, `fennec doctor`
+; says what to do.
 __STANZA__
 
 (package
@@ -637,8 +636,7 @@ __STANZA__
   (dune (>= 3.17))
   ; the runtime framework (Fennec.serve, Fur, Paw) — one package, all the fennec.* libs
   fennec
-  ; the CLI + the .mlx dialect toolchain: the `fennec` binary IS `fennec mlx-pp` / `route-gen` /
-  ; `style-extract` / `build` (the codegen + bundling the dune rules call) + the ocamlmerlin-fennec-mlx reader.
+  ; the CLI: the dev server, and what the dune rules run (`route-gen`, `style-extract`, `build`), with `fur` for the .mlx
   fennec-cli
   ; the tests: inline [let%test], http, browser and system suites; a release build carries none of them.
   hunt))
@@ -655,7 +653,7 @@ An isomorphic Fennec web app: server-rendered pages + a hydrated client island.
 ## Run
 
 ```sh
-dune build      # compile (the .mlx is preprocessed by `fennec mlx-pp`; the _client bundle is built too)
+dune build      # compile (the bundle for the browser too)
 fennec dev      # run with livereload — it prints the local URL to open
 ```
 
@@ -846,10 +844,10 @@ let contains hay needle =
 
 let%test "dune-project carries the dialect stanza + fennec-cli, no external mlx dep" =
   let dp = find_file "demo" "dune-project" in
-  contains dp "(merlin_reader fennec-mlx)" && contains dp "fennec-cli" && not (contains dp "(mlx ")
+  contains dp "(merlin_reader fur)" && contains dp "fennec-cli" && not (contains dp "(mlx ")
 
-let%test "dune-project dialect runs `fennec mlx-pp`" =
-  contains (find_file "demo" "dune-project") "(run %{bin:fennec} mlx-pp %{input-file})"
+let%test "dune-project dialect runs `fur mlx`" =
+  contains (find_file "demo" "dune-project") "(run %{bin:fur} mlx %{input-file})"
 
 let%test "dune-project package name = the sanitized project name" =
   contains (find_file "my-app" "dune-project") "(name my_app)"
@@ -883,7 +881,7 @@ let%test "the build rules invoke the tools via %{bin:fennec}, not %{project_root
   && contains all "%{bin:fennec} style-extract"
   && contains all "%{bin:fennec} build --stage _apps"
   && contains all "%{bin:fennec} build --stage _handlers"
-  && not (contains all "fennec/fur/tools/")
+  && not (contains all "fur/tools/")
 
 (* every canonical part ships always-on so the _client block is never edited: drop a method/handler and
    it's live. methods + handlers start as EMPTY folders (just the lib dune → the dir exists). *)

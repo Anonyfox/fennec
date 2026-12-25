@@ -11,7 +11,6 @@
   doc_extract
   cli_commands
   ppx_syntax
-  route_facts
   snapshot
   snapshot_codec
   snapshot_gen
@@ -21,7 +20,7 @@
   render_text
   render_json
   golden)
- (libraries ppxlib digestif yojson zlib bigstringaf hunt.unit)
+ (libraries ppxlib digestif yojson zlib bigstringaf fur.tools hunt.unit)
  (inline_tests)
  (preprocess
   (pps hunt.ppx)))

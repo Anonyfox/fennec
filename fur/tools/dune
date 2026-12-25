@@ -1,0 +1,4 @@
+; What is made of the files of an app before it is compiled. It is on its way in every edit, so it needs nothing.
+(library
+ (name fur_tools)
+ (public_name fur.tools))

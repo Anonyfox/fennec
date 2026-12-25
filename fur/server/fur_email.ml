@@ -30,7 +30,7 @@ let style_of (t : t) ~tag ~attrs =
       | Some c -> String.split_on_char ' ' c |> List.filter (fun s -> s <> "")
       | None -> []
     in
-    ( match List.filter_map (fun key -> Hashtbl.find_opt t (scope, key)) (tag :: classes) with
+    ( match List.filter_map (fun key -> Hashtbl.find_opt t (scope, key)) (tag :: List.map (( ^ ) ".") classes) with
     | [] -> None
     | ds -> Some (String.concat ";" ds) )
 

@@ -1,0 +1,5 @@
+; It runs for every file of an app in every build, so it is small and starts at once.
+(executable
+ (name fur)
+ (public_name fur)
+ (libraries fur_mlx fur_tools))

@@ -63,24 +63,12 @@ let app_name path =
   | Some ("apps" :: app :: _ :: _) -> Some app
   | _ -> None
 
-(* route-gen's rules: every .mlx of an app but its main/layout; nested folders are segments,
-   [x_] a param, [x__] a catch-all, [index] its folder; the app-root catch-all is the 404 page *)
+(* the app of a page and its path, "404" for the page of what is not there *)
 let route_of path =
-  let segment file =
-    let base = drop_suffix file ".mlx" in
-    let n = String.length base in
-    if n > 2 && ends_with base "__" then "*" ^ String.sub base 0 (n - 2)
-    else if n > 1 && base.[n - 1] = '_' then ":" ^ String.sub base 0 (n - 1)
-    else String.map (function '_' -> '-' | c -> c) base
-  in
   match Option.map segments (web_rest path) with
-  | Some ("apps" :: app :: parts) when parts <> [] && Filename.extension path = ".mlx" -> (
-    match parts with
-    | [ ("main.mlx" | "layout.mlx") ] -> None
-    | [ file ] when ends_with (drop_suffix file ".mlx") "__" -> Some (app, "404")
-    | _ ->
-      let parts = List.filter (( <> ) "index.mlx") parts in
-      Some (app, "/" ^ String.concat "/" (List.map segment parts)))
+  | Some ("apps" :: app :: (_ :: _ as file)) ->
+    let shown page = (app, if Fur_tools.Routes.is_missing page then "404" else Fur_tools.Routes.pattern page) in
+    Option.map shown (Fur_tools.Routes.segments (String.concat "/" file))
   | _ -> None
 
 let route_name path = Option.map snd (route_of path)
@@ -186,12 +174,12 @@ let%test "an app at the workspace root (an outside project) classifies like one 
   let a = classify [ "web/components/nav.mlx changed"; "web/apps/shop/blog/slug_.mlx changed"; "public/logo.svg changed" ] in
   a.components = [ "nav" ] && a.apps = [ "shop" ] && a.routes = [ "/blog/:slug" ] && a.assets
 
-let%test "route-gen's rules: layout/main are no routes, index is its folder, x__ a catch-all, root rest__ the 404" =
+let%test "a page is its path: layout/main are no routes, index is its folder, x__ a catch-all, root rest__ the 404" =
   let r p = route_name p in
   r "web/apps/shop/layout.mlx" = None && r "web/apps/shop/main.mlx" = None
   && r "web/apps/shop/index.mlx" = Some "/" && r "web/apps/shop/docs/index.mlx" = Some "/docs"
-  && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*rest" && r "web/apps/shop/rest__.mlx" = Some "404"
-  && r "web/apps/shop/gift_cards.mlx" = Some "/gift-cards"
+  && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*" && r "web/apps/shop/rest__.mlx" = Some "404"
+  && r "web/apps/shop/gift_cards.mlx" = Some "/gift_cards"
 
 let%test "reaches: a component names the routes that use it; one in the layout reaches every page" =
   let dependents = function

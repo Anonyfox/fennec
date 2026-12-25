@@ -10,7 +10,7 @@ the rule wins — change the design, not the rule (or change this doc deliberate
 | --- | --- | --- |
 | **dune** | (the build tool) | The build graph. The **only** source-tree watcher. Builds everything — the native OCaml server, the js_of_ocaml client bundle (Fennec.Fur), and assets (CSS/JS) — because assets are dune rules that call the CLI. |
 | **CLI** (`fennec`) | `cli/`, package `fennec-cli` | Two things dune doesn't do (see § The CLI's command surface): **bundle assets** (`fennec build`, invoked *by* dune rules) and **orchestrate the lifecycle** (`fennec dev` watches via dune + supervises the server; `fennec test` builds via dune + runs the suites, incl. the `docs` doc-coverage cut). Never watches source or owns the build graph. Internal plumbing (`__esbuild-worker`, `gen-doctests`, and the `.mlx`→client codegen `route-gen` / `style-extract`) is machine-facing only. Distributed as a prebuilt binary. |
-| **`.mlx` dialect tools** | `fennec mlx-pp` (the `fennec` binary itself) + `ocamlmerlin-fennec-mlx`, package `fennec-cli` | The third CLI role, and the one exception to "delete the CLI and it still builds": the **build-time preprocessor** is `fennec mlx-pp` — the `fennec` binary itself, run by dune on every `.mlx` via `%{bin:fennec}` (declared in `dune-project`'s `(dialect …)`) — and `ocamlmerlin-fennec-mlx` is the **editor's merlin reader** for `.mlx`. The mlx parser is **vendored into `fennec-cli`** (no external `mlx` opam package); both parse `.mlx` in-process. Unlike `build`/`dev`/`test` (pure convenience), this is a **hard build/editor dependency** for any project containing a `.mlx` — `dune build` invokes `%{bin:fennec} mlx-pp`. (`fennec doctor` verifies it reached the machine.) |
+| **`fur`** | `fur/`, package `fur` | What a `.mlx` is. `fur mlx` is the preprocessor that dune runs for each of them (the `(dialect …)` in `dune-project`), and `ocamlmerlin-fur` reads them for an editor. A command of its own because it runs for every file: it starts in milliseconds, and a new `fennec` makes no `.mlx` stale. Its libraries `fur.tools` are what `fennec route-gen` and `fennec style-extract` call. (`fennec doctor` verifies that both reached the machine.) |
 | **Framework** (`fennec`) | `fennec/`, package `fennec` | The runtime: HTTP core, Eio server, and the livereload **relay** (holds the browser sockets; the CLI drives it). Watches nothing itself. Shipped to opam. |
 | **User app** | e.g. `examples/site/` | A **plain dune project**. Depends on the framework lib; uses dune rules that call the CLI for assets. Knows nothing about the CLI's existence at the code level. |
 
@@ -53,7 +53,7 @@ analysis, not a watcher — so it stays within the load-bearing principle.
 **Internal plumbing**, listed under INTERNAL COMMANDS in `--help`, never run by hand:
 `__esbuild-worker` (the warm worker `fennec dev` spawns); `gen-doctests` (codegen a dune *rule*
 calls so `.mli` examples run under `fennec test`); and the `.mlx`→client build codegen `route-gen`
-(a group: `glue` / `routes` / `mirror` / `app-bundles` / `handler-bundles`) + `style-extract`
+(a group: `glue` / `mirror` / `app-bundles` / `handler-bundles`) + `style-extract`
 (component `[%%style]` → one module) — each invoked by a dune *rule* via `%{bin:fennec}`, the one
 path both the in-repo examples and a standalone `fennec new` app take (no in-repo tool exes exist).
 Machine-facing, like `build`-via-rule. Bundle *staging* is NOT among them — it is the `fennec build
@@ -65,17 +65,8 @@ graph. **For these three verbs**, delete the CLI and the project is still a plai
 `dune build` builds it, `dune exec` runs it, `dune runtest` runs the inline tests. The CLI is
 convenience and quality on top, never a replacement for dune.
 
-**The one caveat — the `.mlx` dialect.** A project that contains any `.mlx` file *does* depend on
-the CLI package at build time: `dune-project` declares `(dialect (name mlx) (… (preprocess (run
-%{bin:fennec} mlx-pp …))))`, so `dune build` runs `fennec mlx-pp` (and the editor runs
-`ocamlmerlin-fennec-mlx`) — the `fennec` binary itself plus one reader binary, both from
-`fennec-cli`. So "delete the CLI and `dune build` still works" holds for a pure-`.ml`/`.mli` project,
-but **not** for a `.mlx` web app: there the dialect preprocessor is a genuine build dependency (and
-the merlin reader a genuine editor dependency). This is by design — the dialect is the one place the
-CLI package is load-bearing rather than convenience. But it is now a **zero-external-dependency**
-toolchain: the mlx parser is **vendored into `fennec-cli`** (same model as the vendored Go esbuild /
-Rust Lightning CSS), so `fennec mlx-pp` parses `.mlx` in-process — no `mlx` opam package, no separate
-dialect binary on PATH. `opam install fennec-cli` installs all of it; `fennec doctor` checks it.
+**A `.mlx` needs `fur`.** An app with components needs the small command `fur` in every build, as it needs a compiler. It comes
+with the packages `fennec` and `fennec-cli`. The bundles and the stylesheets of an app are made by `fennec build`, in dune's rules.
 
 ## Touchpoints (the entire interface surface)
 
@@ -158,13 +149,7 @@ mode, so a prod build ships none of it.
   working dune project: it builds and serves, and a manual restart reloads the
   browser via the reconnect loop. You lose the *automation* — auto-restart and CSS
   hot-swap — because all output-watching lived in the CLI, by design. ← decoupling proof.
-  **Exception: a `.mlx` web app.** This holds for the *automation* layer, but the `fennec-cli`
-  package IS the `.mlx` dialect preprocessor (`fennec mlx-pp`), which `dune build` invokes on every
-  `.mlx` (per the `(dialect …)` stanza). So a project with any `.mlx` file does NOT build with the
-  CLI package uninstalled — the dialect is a real build/editor dependency, not automation (see § The
-  CLI's command surface → "the one caveat"). A pure-`.ml` project is fully decoupled; a `.mlx` one
-  depends on `fennec-cli` at build time — but on `fennec-cli` *alone*: the mlx parser is vendored, so
-  there is no further external `mlx` dependency to satisfy.
+  An app with `.mlx` files needs `fur` to build, and `fennec build` for its bundles.
 - **Delete dev mode** → it's all behind `FENNEC_ENV`; the prod server contains no
   livereload code, no watcher, no injected script.
 - **No file acrobatics** → the user's source is never rewritten on disk.

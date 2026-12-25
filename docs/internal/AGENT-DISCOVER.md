@@ -208,7 +208,7 @@ Local substrate already exists:
 - `examples/site` is a canonical pattern corpus for SSR, Fur components,
   hydration, host routing, basic auth, realtime DDP, static assets, streaming,
   browser tests, and system tests.
-- `fennec/fur/tools/route_gen_lib.ml` already turns app file trees into route
+- `fur/tools/routes.ml` already turns app file trees into route
   patterns, generated `Routes`, generated `Paths`, and mount values. Discover
   should index this same route convention rather than inventing route logic.
 - `dune describe --format csexp` can provide authoritative graph facts, but
@@ -243,8 +243,7 @@ Modules:
   later/runtime authority when available.
 - `Example_extract`: framework examples/tests as evidence nodes, including
   source refs, names, labels, and public API mentions.
-- `Route_facts`: shared convention logic from `fennec/fur/tools/route_gen_lib.ml`
-  for `.mlx` routes and typed path builders.
+- `Fur_tools.Routes`: what path a page has and what it is called in `Paths`, as the build knows it.
 - `Snapshot`: versioned, package-scoped graph format with interned strings,
   nodes, edges, postings, and public-interface digest.
 - `Snapshot_gen`: build/release-time generator for framework package snapshots.

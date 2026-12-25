@@ -981,11 +981,10 @@ let doctor_cmd =
   let man =
     [ `S Manpage.s_description;
       `P
-        "Verify that the whole $(b,.mlx) dialect toolchain reached your machine — now self-contained \
-         in $(b,fennec-cli) (the mlx parser is vendored): the $(b,fennec) binary itself (the build \
-         preprocessor is $(b,fennec mlx-pp)), $(b,ocamlmerlin-fennec-mlx) (the editor reader), \
-         $(b,node) (only needed if a bundle imports npm packages), the OPTIONAL $(b,ocamlmerlin-mlx) \
-         (an editor error-recovery upgrade — the reader works without it), AND that this project's \
+        "Verify that everything that reads a $(b,.mlx) reached your machine: $(b,fennec), $(b,fur) (in a build) and \
+         $(b,ocamlmerlin-fur) (in an editor), all of them from $(b,fennec-cli); \
+         $(b,node) (only needed if a bundle imports npm packages); the OPTIONAL $(b,ocamlmerlin-mlx) \
+         (with it an editor knows what stands around a mistake); AND that this project's \
          $(b,dune-project) declares the $(b,\\(dialect \\(name mlx\\) …\\)) stanza. For each missing \
          piece it prints the exact remedy to run or paste; when everything required is present it \
          prints a green $(b,toolchain OK).";
@@ -1161,89 +1160,46 @@ let worker_cmd =
   let doc = "(internal) persistent esbuild build worker used by fennec dev" in
   Cmd.v (Cmd.info "__esbuild-worker" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ socket_arg)
 
-(* Internal: the `.mlx` dialect preprocessor. The dialect stanza in dune-project runs
-   `%{bin:fennec} mlx-pp %{input-file}` on every `.mlx`; we parse it in-process with the VENDORED
-   mlx parser (no external `mlx` package, no separate binary) and write mlx-pp's exact binary-AST
-   format to stdout. This is the CLI's third role — a real build dependency for any `.mlx` project,
-   not convenience — folded into the one `fennec` binary. Not run by hand. *)
-let mlx_pp_cmd =
-  let input_arg =
-    Arg.(required & pos 0 (some string) None & info [] ~docv:"INPUT-FILE"
-           ~doc:"The .mlx file to preprocess to a binary AST on stdout.")
-  in
-  let go input = Fennec_mlx_cli.main [| "mlx-pp"; input |] in
-  let doc = "(internal) the .mlx dialect build preprocessor (run by dune)" in
-  let man =
-    [ `S Manpage.s_description;
-      `P
-        "Preprocess a $(b,.mlx) file to a binary OCaml AST on stdout — the build step dune's \
-         $(b,\\(dialect \\(name mlx\\) …\\)) stanza invokes as $(b,%{bin:fennec} mlx-pp \
-         %{input-file}). It runs the fennec pre-pass (bare JSX text + $(b,{expr}) interpolation) \
-         then parses with the vendored mlx parser entirely in-process: no external $(b,mlx) opam \
-         package and no separate preprocessor binary. Not for direct use." ]
-  in
-  Cmd.v (Cmd.info "mlx-pp" ~doc ~man ~docs:"INTERNAL COMMANDS") Term.(const go $ input_arg)
+(* What a build makes of the files of an app, for the rules in its dune files. A mistake in the files is told as one of them. *)
+let made f = match f () with () -> 0 | exception (Failure why | Sys_error why) -> prerr_endline ("fennec: " ^ why); 1
 
-(* The .mlx build-codegen tools, exposed as subcommands — the ONE way every Fennec project (the in-repo
-   examples AND a standalone `fennec new` app) reaches the codegen, via %{bin:fennec} in a dune rule. Each
-   mode calls a typed entry in the shared fennec_fur_tools lib directly; cmdliner owns the parsing (no argv
-   dispatch, no `--` escape), so a rule reads `%{bin:fennec} route-gen glue . .`. Listed under INTERNAL
-   COMMANDS: machine-facing, never run by hand. A clean return is 0. *)
 let route_gen_cmd =
-  let module RG = Fennec_fur_tools.Route_gen_lib in
   let pos n docv = Arg.(required & pos n (some string) None & info [] ~docv) in
-  let glue =
-    let go app_dir out_dir = RG.emit_glue app_dir out_dir; 0 in
-    Cmd.v (Cmd.info "glue" ~doc:"Emit routes.ml + paths.ml + the client router mount for one app dir.")
-      Term.(const go $ pos 0 "APP_DIR" $ pos 1 "OUT_DIR")
+  let mode name ~doc term = Cmd.v (Cmd.info name ~doc) term in
+  let glue app into = made (fun () -> Fur_tools.Routes.write ~app ~into) in
+  let mirror folder into path = made (fun () -> Fur_tools.Mirror.write ~folder ~path ~into) in
+  let app_bundles apps into web components = made (Fennec_bundles.Bundles.of_apps ?components ~apps ~web ~into) in
+  let handler_bundles folder into library = made (fun () -> Fennec_bundles.Bundles.of_handlers ~folder ~library ~into) in
+  let components =
+    Arg.(value & opt (some string) None & info [ "components-lib" ] ~docv:"LIB" ~doc:"The library with the components for the browser, for the islands.")
   in
-  let routes =
-    let go apps_dir out_dir = RG.emit_routes apps_dir out_dir; 0 in
-    Cmd.v (Cmd.info "routes" ~doc:"Emit routes.ml + paths.ml for a file-routed app dir.")
-      Term.(const go $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR")
-  in
-  let mirror =
-    let go src_dir out_dir rel_src = RG.emit_mirror src_dir out_dir rel_src; 0 in
-    Cmd.v (Cmd.info "mirror" ~doc:"Emit the client-mirror dune.inc for a source tree.")
-      Term.(const go $ pos 0 "SRC_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC")
-  in
-  let app_bundles =
-    let go apps_dir out_dir rel_src components_lib = RG.emit_app_bundles ?components_lib apps_dir out_dir rel_src; 0 in
-    let components_lib =
-      Arg.(value & opt (some string) None & info [ "components-lib" ] ~docv:"LIB"
-             ~doc:"The components' client-mirror library the islands bundle links (default app_components_client).")
-    in
-    Cmd.v (Cmd.info "app-bundles" ~doc:"Emit the per-app jsoo bundle stanzas (+ the islands bundle) dune.inc.")
-      Term.(const go $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC" $ components_lib)
-  in
-  let handler_bundles =
-    let go dir out_dir client_lib = RG.emit_handler_bundles dir out_dir client_lib; 0 in
-    Cmd.v (Cmd.info "handler-bundles" ~doc:"Emit the per-handler jsoo bundle stanzas dune.inc.")
-      Term.(const go $ pos 0 "DIR" $ pos 1 "OUT_DIR" $ pos 2 "CLIENT_LIB")
-  in
-  let doc = "(internal) file-tree route + client-mirror + bundle codegen (run by dune)" in
-  Cmd.group (Cmd.info "route-gen" ~doc ~docs:"INTERNAL COMMANDS")
-    [ glue; routes; mirror; app_bundles; handler_bundles ]
+  Cmd.group
+    (Cmd.info "route-gen" ~doc:"(internal) routes, mirrors for the browser and bundles, of the files of an app (run by dune)" ~docs:"INTERNAL COMMANDS")
+    [ mode "glue" ~doc:"Write routes.ml and paths.ml of an app." Term.(const glue $ pos 0 "APP_DIR" $ pos 1 "OUT_DIR");
+      mode "mirror" ~doc:"Write the dune.inc that copies a folder's .mlx for the browser."
+        Term.(const mirror $ pos 0 "SRC_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC");
+      mode "app-bundles" ~doc:"Write the dune.inc with the bundles of the apps and the islands."
+        Term.(const app_bundles $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC" $ components);
+      mode "handler-bundles" ~doc:"Write the dune.inc with the bundles of the handlers."
+        Term.(const handler_bundles $ pos 0 "DIR" $ pos 1 "OUT_DIR" $ pos 2 "CLIENT_LIB") ]
 
 let style_extract_cmd =
-  let out = Arg.(required & pos 0 (some string) None & info [] ~docv:"OUT.ML"
-                   ~doc:"Output OCaml module (the concatenated scoped CSS + the inline table).") in
-  let tokens = Arg.(value & opt (some string) None & info [ "tokens" ] ~docv:"SHEET"
-                      ~doc:"The app :root token sheet; $(b,var(--brand)) is resolved against it at build time.") in
-  let dirs = Arg.(value & pos_right 0 string [] & info [] ~docv:"DIR"
-                    ~doc:"Component source directories to scan for $(b,[%%style]).") in
-  let go out tokens_sheet dirs =
+  let into = Arg.(required & pos 0 (some string) None & info [] ~docv:"OUT.ML" ~doc:"The module to write.") in
+  let tokens =
+    Arg.(value & opt (some string) None & info [ "tokens" ] ~docv:"SHEET" ~doc:"The stylesheet with the app's $(b,:root), whose properties an e-mail gets as values.")
+  in
+  let folders = Arg.(value & pos_right 0 string [] & info [] ~docv:"DIR" ~doc:"Folders of components.") in
+  let go into tokens folders =
     let wrong = ref 0 in
     let check ~file sheet =
       match Fennec_buildkit.Css.transform sheet with
       | (_ : string) -> ()
       | exception Failure what -> incr wrong; prerr_endline (Fennec_dev.Mistake.explain ~file what)
     in
-    Fennec_fur_tools.Style_extract_lib.run ~check ~out ~tokens_sheet ~dirs;
-    min 1 !wrong
+    match made (fun () -> Fur_tools.Styles.write ~check ?tokens ~into folders) with 0 -> min 1 !wrong | code -> code
   in
-  let doc = "(internal) extract + scope component [%%style] into one module (run by dune)" in
-  Cmd.v (Cmd.info "style-extract" ~doc ~docs:"INTERNAL COMMANDS") Term.(const go $ out $ tokens $ dirs)
+  Cmd.v (Cmd.info "style-extract" ~doc:"(internal) the scoped styles of the components, as a module (run by dune)" ~docs:"INTERNAL COMMANDS")
+    Term.(const go $ into $ tokens $ folders)
 
 (* Run + verify the app across five cuts. The default (no SUITE) is the fast unit gate;
    $(b,http) and $(b,browser) each boot a dedicated, isolated app instance per suite (its own
@@ -1423,7 +1379,7 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; mlx_pp_cmd; route_gen_cmd; style_extract_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; route_gen_cmd; style_extract_cmd ]
 
 let () =
   match Array.to_list Sys.argv with

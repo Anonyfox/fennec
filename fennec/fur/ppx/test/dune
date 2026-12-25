@@ -1,29 +1,7 @@
-; The fur.ppx behavioural proofs (like the sift.ppx golden test next door): .mlx files compiled
-; THROUGH fennec.fur.ppx and asserted on OUTPUT, not pretty-printed source. `-open Fennec_fur` mirrors
-; the component/handler libs exactly (the open that lets userland write signal/get/set and `!s`).
-;
-;   test_fur_jsx        — the JSX-desugar sugars: bare (expr) value children (no `node`),
-;                         bare (each …) (no `frag`), the `!s` read sugar — checked via Fur.to_html.
-;   test_component_shape — the UNIFIED component shape (render = the trailing body, ppx-emitted
-;                         `fun () ->`): proves SSR-once / render-many over Fur.Reconcile — setup
-;                         runs once, render re-runs reactively, per-instance isolation, on_mount
-;                         disposes on unmount. The setup-vs-render boundary, proven by behaviour.
-;   test_method         — a file of web/methods/: what is a method, and what is told about one that is none.
-;   test_browser_copy   — what the browser gets of a file that has a part for the server (a method, a handler, a
-;                         Data.local, an app's shell). The proof on the finished bundles of an app:
-;                         examples/test/bundles.
+; What the ppx makes of a file of web/methods/, and what the browser gets of a file that has a part for the server: a method,
+; a handler, a Data.local. The proof on the finished bundles of an app is examples/test/bundles.
 (tests
  (names test_method test_browser_copy)
- (modules compiled test_method test_browser_copy)
  (libraries fennec_fur_ppx ppxlib str hunt.unit)
  (preprocess
   (pps hunt.ppx)))
-
-(tests
- (names test_fur_jsx test_component_shape)
- (modules test_fur_jsx test_component_shape)
- (libraries fennec.fur fur.html hunt.unit)
- (preprocess
-  (pps fennec.fur.ppx))
- (flags
-  (:standard -w -a -open Fennec_fur)))

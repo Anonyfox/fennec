@@ -518,22 +518,15 @@ let evidence_of_file ?(syntax = []) ~root mention_index file =
 
 let route_evidence ~root file =
   let rel_path = rel ~root file in
-  let parts = String.split_on_char '/' rel_path in
-  match List.rev parts with
-  | file_name :: rest when Filename.check_suffix file_name ".mlx" && file_name <> "main.mlx" && file_name <> "layout.mlx" ->
-    let basename = Filename.chop_suffix file_name ".mlx" in
-    let rec after_apps = function
-      | [] -> None
-      | "apps" :: _app :: xs -> Some xs
-      | _ :: xs -> after_apps xs
-    in
-    let prefix =
-      match after_apps (List.rev rest) with
-      | Some xs -> xs
-      | None -> []
-    in
-    let path = Route_facts.route_path ~prefix ~basename in
-    let name = Route_facts.typed_path_name ~prefix ~basename in
+  let rec of_an_app = function
+    | "web" :: "apps" :: _ :: (_ :: _ as file) -> Fur_tools.Routes.segments (String.concat "/" file)
+    | _ :: rest -> of_an_app rest
+    | [] -> None
+  in
+  match of_an_app (String.split_on_char '/' rel_path) with
+  | None -> None
+  | Some page ->
+    let path = Fur_tools.Routes.pattern page and name = Fur_tools.Routes.name page in
     Some
       {
         id = evidence_id "route" rel_path name path;
@@ -541,7 +534,7 @@ let route_evidence ~root file =
         package = "fennec";
         label = Printf.sprintf "%s -> %s" rel_path path;
         text =
-          (* a [:param] segment makes a dynamic route; a trailing [*rest] a catch-all one *)
+          (* a [:param] segment makes a dynamic route; a trailing [*] a catch-all one *)
           Printf.sprintf "%s builds typed path %s%s" path name
             (if str_contains path ":" then " for a dynamic route with a param"
              else if str_contains path "*" then " for a catch-all route"
@@ -549,7 +542,6 @@ let route_evidence ~root file =
         apis = [ "api:Fur.Router" ];
         source = Source_ref.make ~path:rel_path ~line:1 ~generated:true ();
       }
-  | _ -> None
 
 let doc_evidence items =
   List.filter_map

@@ -1,0 +1,7 @@
+; The bundles that an app loads, one for each app, handler and the islands
+(library
+ (name fennec_bundles)
+ (libraries fur.tools)
+ (inline_tests)
+ (preprocess
+  (pps hunt.ppx)))

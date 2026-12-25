@@ -1,7 +1,7 @@
 # Fennec monorepo
 
 The Fennec OCaml fullstack framework: `fennec/` (the framework proper), `cli/` (the `fennec` binary),
-`examples/site/` (the reference app). OCaml 5 + Eio + dune, one workspace. Three packages are repositories
+`fur/` (the components: a package that stands on none of the others here), `examples/site/` (the reference app). OCaml 5 + Eio + dune, one workspace. Three packages are repositories
 of their own: `hunt`, the tests (https://github.com/fennec-ml/hunt); `burrow`, MongoDB in memory, on
 disk or on a server (https://github.com/fennec-ml/burrow), which Fennec meets in `fennec/data/`; and `paw`,
 the web server (https://github.com/fennec-ml/paw), which it meets in `fennec/host/`.

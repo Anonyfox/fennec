@@ -1,0 +1,12 @@
+; Merlin looks for a reader by this name. It comes with what an editor has installed, so nothing here asks for it.
+(executable
+ (name ocamlmerlin_fur)
+ (public_name ocamlmerlin-fur)
+ (libraries
+  fur_mlx
+  compiler-libs.common
+  (select
+   reader.ml
+   from
+   (merlin-extend -> reader.real.ml)
+   (-> reader.none.ml))))

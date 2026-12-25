@@ -29,11 +29,11 @@ let%test_unit "email_welcome: renders through Fur_email with the app's installed
   check "dynamic content rendered" (has "Welcome, Ada!");
   check "href preserved" (has "https://x.test/confirm")
 
-(* the inlining engine in isolation (an explicit stylesheet by (scope, class)) — the machinery the email
+(* the inlining engine in isolation (an explicit stylesheet by (scope, selector)) — the machinery the email
    above relies on: a matched scoped class flattens into style=, an unscoped element is left untouched. *)
 let%test_unit "fur_email engine: a matched (scope,class) decl inlines into style=, an unscoped element gets none" =
   let check = Hunt_unit.check in
-  let ss = Fur_email.of_rules [ ("s1", "box", "color:red"); ("s1", "p", "margin:0") ] in
+  let ss = Fur_email.of_rules [ ("s1", ".box", "color:red"); ("s1", "p", "margin:0") ] in
   let boxed = Fur_email.to_email ~stylesheet:ss (Fur.h "div" [ Fur.attr "data-fur" "s1"; Fur.class_ "box" ] [ Fur.text "hi" ]) in
   check "matched class decls land in style=" (Hunt_unit.contains boxed {|style="color:red"|});
   let unscoped = Fur_email.to_email ~stylesheet:ss (Fur.h "div" [] [ Fur.text "x" ]) in

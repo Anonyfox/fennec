@@ -3,6 +3,6 @@
 (library
  (name fur_ppx_rules)
  (public_name fur.ppx.rules)
- (libraries ppxlib fur.spec)
+ (libraries ppxlib fur.spec fur.tools)
  (preprocess
   (pps ppxlib.metaquot)))

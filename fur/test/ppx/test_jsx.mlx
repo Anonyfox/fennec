@@ -1,0 +1,294 @@
+(* Behavioural proof of the fur.ppx JSX desugars — every NEW userland form compiles through the
+   ppx AND renders to the expected HTML (via Fur.to_html, the native SSR path). This is the
+   ppx-level twin of the example components' inline `let%test`s: it pins that the sugar lowers to the
+   right runtime calls (text/node/frag/get) by checking the OUTPUT, not the pretty-printed source.
+
+   Covered (userland writes the JSX-identical `{expr}` value escape; the .mlx pre-pass lowers it to
+   the paren value-child the ppx then desugars):
+     2. auto-node — a `{expr}` value child needs no `node`; int/float/string/vnode all coerce.
+     3. frag inference — a `{each …}` list child auto-wraps in a fragment (no `frag (each …)`).
+     4. !s read sugar — `!s` in a value child / attribute / ordinary expr means `get s`.
+   Plus: idempotency (an explicit `{node …}`/`{frag …}` still works, never double-wrapped), and the
+   `"string"` text child (the escape hatch for a literal `{` / significant whitespace). *)
+
+let html (thunk : unit -> Fur.vnode) = Fur.to_html (thunk ())
+
+(* substring search, stdlib only *)
+let has hay needle =
+  let nh = String.length hay and nn = String.length needle in
+  let rec go i = i + nn <= nh && (String.sub hay i nn = needle || go (i + 1)) in
+  nn = 0 || go 0
+
+(* ---- 2. auto-node: {expr} value children of every coercible type, no `node` written ---- *)
+
+let auto_node () =
+  let s = "txt" and i = 7 and f = 1.5 in
+  fun () ->
+    <div>
+      <span className="s">{s}</span>          (* string  *)
+      <span className="i">{i}</span>           (* int     *)
+      <span className="f">{f}</span>           (* float   *)
+      <span className="e">{s ^ "!"}</span>     (* a value EXPRESSION, not a bare ident *)
+    </div>
+
+let%test "auto-node: string value child" = has (html (auto_node ())) ">txt<"
+let%test "auto-node: int value child coerces" = has (html (auto_node ())) ">7<"
+let%test "auto-node: float value child coerces" = has (html (auto_node ())) ">1.5<"
+let%test "auto-node: value expression child" = has (html (auto_node ())) ">txt!<"
+
+(* ---- 3. frag inference: a {each …} list child, no `frag` wrapper ---- *)
+
+let each_list () =
+  let xs = [ "a"; "b"; "c" ] in
+  fun () -> <ul>{each xs (fun x -> <li>{x}</li>)}</ul>
+
+let%test "each: renders every item" =
+  let o = html (each_list ()) in
+  has o "<li>a</li>" && has o "<li>b</li>" && has o "<li>c</li>"
+
+(* a value child that is itself a `vnode list` (not via `each`) — List.map auto-frags too *)
+let mapped () =
+  fun () -> <ul>{List.map (fun x -> <li>{x}</li>) [ "x"; "y" ]}</ul>
+
+let%test "List.map list child auto-frags" =
+  let o = html (mapped ()) in
+  has o "<li>x</li>" && has o "<li>y</li>"
+
+(* ---- 4. !s read sugar — value child, attribute, and ordinary expression ---- *)
+
+let bang () =
+  let count = signal 41 in
+  let cls = signal "on" in
+  fun () ->
+    <div>
+      <span className="c">{!count}</span>                 (* value child: !count = get count *)
+      <span className=(!cls)>x</span>                     (* attribute:   !cls   = get cls   *)
+      <b>{if !count > 40 then "big" else "small"}</b>     (* ordinary expr inside a value child *)
+    </div>
+
+let%test "!s: value-child read" = has (html (bang ())) ">41<"
+let%test "!s: attribute read" = has (html (bang ())) "class=\"on\""
+let%test "!s: ordinary-expr read" = has (html (bang ())) ">big<"
+
+(* !s is live, not a snapshot: a set before render is observed (proves it is `get`, the tracking
+   read, over the same signal — not a value captured at setup time) *)
+let bang_live () =
+  let n = signal 0 in
+  set n 9;
+  fun () -> <span>{!n}</span>
+
+let%test "!s: reads the current signal value" = has (html (bang_live ())) ">9<"
+
+(* ---- idempotency: an explicit {node …}/{frag …} still compiles and is not double-wrapped ---- *)
+
+let explicit () =
+  let xs = [ "p"; "q" ] in
+  fun () ->
+    <div>
+      <span>{node "lit"}</span>
+      <ul>{frag (each xs (fun x -> <li>{node x}</li>))}</ul>
+    </div>
+
+let%test "explicit node still works" = has (html (explicit ())) ">lit<"
+let%test "explicit frag (each …) still works" =
+  let o = html (explicit ()) in has o "<li>p</li>" && has o "<li>q</li>"
+
+(* ---- "string" literal text child: the escape hatch for content that bare text can't carry —
+   a literal `{` (JSX's escape char) and a `<` written as text. A literal `(` does NOT need it
+   (it is bare text now) — but the quoted form still carries it verbatim. ---- *)
+
+let literal () = fun () -> <p>"Config {key} (1 < 2)"</p>
+
+let%test "literal string text child (literal brace + < + parens, all verbatim)" =
+  has (html (literal ())) "Config {key} (1 &lt; 2)"
+
+(* ---- attr-list SPREAD: [attrs=(expr)] merges an [attr list] into the element (React's {...spread}).
+   This is how Form.input_attrs (codec-driven required/maxlength/type=… ) drops onto an <input>. ---- *)
+
+let spread () =
+  let extra = [ Fur.attr "required" "required"; Fur.attr "maxlength" "40"; Fur.attr "type" "email" ] in
+  fun () -> <input name="email" className="f" attrs=(extra) />
+
+let%test "spread: every attr in the list lands on the element" =
+  let o = html (spread ()) in
+  has o "required=\"required\"" && has o "maxlength=\"40\"" && has o "type=\"email\""
+let%test "spread: coexists with the element's own labeled attrs" =
+  let o = html (spread ()) in has o "name=\"email\"" && has o "class=\"f\""
+
+(* multiple spreads + a static attr concatenate, in source order *)
+let spread_multi () =
+  let a = [ Fur.attr "min" "1" ] and b = [ Fur.attr "max" "9" ] in
+  fun () -> <input type_="number" attrs=(a) attrs=(b) />
+
+let%test "spread: multiple attrs= lists all merge" =
+  let o = html (spread_multi ()) in
+  has o "type=\"number\"" && has o "min=\"1\"" && has o "max=\"9\""
+
+(* ---- explicit `<>…</>` fragments: `fur mlx` rewrites them to <__frag>, the ppx lowers that to
+   Fur.frag — children render inline, with NO wrapper element and NO stray tag left behind. ---- *)
+let frag () = fun () -> <><b>x</b><i>y</i></>
+
+let%test "fragment renders both children, no wrapper + no stray frag tag" =
+  let o = html (frag ()) in has o "<b>x</b>" && has o "<i>y</i>" && not (has o "frag")
+
+let frag_nested () = fun () -> <section><><b>c</b><u>d</u></></section>
+
+let%test "fragment as a child splices inline into its parent" =
+  has (html (frag_nested ())) "<section><b>c</b><u>d</u></section>"
+
+let frag_empty () = fun () -> <div><></></div>
+
+let%test "empty fragment renders nothing" = has (html (frag_empty ())) "<div></div>"
+
+(* ---- 5. elements lower straight to Fur.h from the spec: the SAME vnode Fur_html builds ----
+   Differential: each JSX element renders byte-identically to the generated labeled function, across
+   every attribute kind — string, int, bool (literal and computed), event, an optional [?attr], the
+   data-/aria- extras and an [attrs=] spread (the tail, after the spec-ordered labeled ones), a key,
+   and a void element. *)
+
+let same jsx direct = String.equal (html jsx) (html direct)
+
+let%test "lowered <a> = Fur_html.a: strings in spec order whatever the source order" =
+  same (fun () -> <a target="_blank" href="/x" className="c" id="i">"go"</a>)
+    (fun () -> Fur_html.a ~href:"/x" ~target:"_blank" ~className:"c" ~id:"i" [ Fur.text "go" ])
+
+let%test "lowered bools: a literal true is present, a literal false absent, a computed one decided at render" =
+  let on = 1 > 0 and off = 1 < 0 in
+  same (fun () -> <input type_="checkbox" checked=on disabled=off required=true readonly=false tabindex=3 />)
+    (fun () -> Fur_html.input ~type_:"checkbox" ~checked:on ~disabled:off ~required:true ~readonly:false ~tabindex:3 [])
+
+let%test "lowered SVG = Fur_html.svg_*: numbers need no conversion, dashed and camelCase names both work" =
+  let w = 2.5 in
+  same
+    (fun () ->
+      <svg viewBox="0 0 10 10" width="100%">
+        <g stroke-linecap="round"><rect x=(1) y=(0.5) width=(w) height=(4.) strokeWidth=(2) fill="red" /></g>
+        <text x=(3) text-anchor="end">"5 coins"</text>
+      </svg>)
+    (fun () ->
+      Fur_html.svg ~viewBox:"0 0 10 10" ~width:"100%"
+        [ Fur_html.svg_g ~stroke_linecap:"round" [ Fur_html.svg_rect ~x:1 ~y:0.5 ~width:w ~height:4. ~stroke_width:2 ~fill:"red" [] ];
+          Fur_html.svg_text ~x:3 ~text_anchor:"end" [ Fur.text "5 coins" ] ])
+  && Hunt_unit.contains (Fur.to_html (<svg viewBox="0 0 4 4"><rect x=(1) width=(2.5) height=(4.) strokeWidth=(2) /></svg>))
+       {|<rect stroke-width="2" x="1" width="2.5" height="4"|}
+
+let%test "React's one-word camelCase lands on the table's name: inputMode, tabIndex, readOnly, maxLength" =
+  same (fun () -> <input inputMode="numeric" tabIndex=2 readOnly=true maxLength=4 />)
+    (fun () -> Fur_html.input ~inputmode:"numeric" ~tabindex:2 ~readonly:true ~maxlength:4 [])
+
+let%test "lowered optional attrs: ?value present renders, None renders nothing" =
+  let v = Some "kept" and none = None in
+  same (fun () -> <input ?value=v ?placeholder=none />) (fun () -> Fur_html.input ?value:v ?placeholder:none [])
+
+let%test "HTML's own hyphenated names work as written: data-room / aria-label" =
+  let r = "oasis" in
+  same (fun () -> <button data-room=(r) aria-label="open">"go"</button>)
+    (fun () -> <button data_room=(r) aria_label="open">"go"</button>)
+  && has (html (fun () -> <button data-room=(r)>"go"</button>)) {|data-room="oasis"|}
+
+let%test "lowered tail: data-/aria- extras and an attrs= spread come after the labeled attributes" =
+  let extra = [ Fur.attr "name" "spread" ] in
+  same (fun () -> <input data_role="x" aria_label="y" attrs=(extra) value="v" />)
+    (fun () -> Fur_html.input ~value:"v" ~attrs:([ Fur.attr "data-role" "x"; Fur.attr "aria-label" "y" ] @ extra) [])
+
+let%test "lowered events and keys build the same vnode as Fur_html (rendered: handlers are not attributes)" =
+  same (fun () -> <button key="k" onClick=(fun () -> ()) type_="button">"b"</button>)
+    (fun () -> Fur_html.button ~key:"k" ~onClick:(fun () -> ()) ~type_:"button" [ Fur.text "b" ])
+
+let%test "events take React's camelCase too: onKeyDown = onKeydown, onDoubleClick = onDblclick" =
+  let k () = () in
+  same (fun () -> <input onKeyDown=(k ()) onMouseEnter=(k ()) />) (fun () -> <input onKeydown=(k ()) onMouseenter=(k ()) />)
+  && same (fun () -> <p onDoubleClick=(k ())>"x"</p>) (fun () -> <p onDblclick=(k ())>"x"</p>)
+
+let%test "drag and drop: a draggable card and a drop zone, in React's spelling" =
+  let k () = () in
+  same (fun () -> <li draggable=true onDragStart=(k ()) onDragEnd=(k ())>"card"</li>)
+    (fun () -> <li draggable=true onDragstart=(k ()) onDragend=(k ())>"card"</li>)
+  && same (fun () -> <ul onDragOver=(k ()) onDragEnter=(k ()) onDragLeave=(k ()) onDrop=(k ())>"col"</ul>)
+       (fun () -> <ul onDragover=(k ()) onDragenter=(k ()) onDragleave=(k ()) onDrop=(k ())>"col"</ul>)
+  (* draggable is enumerated, not boolean: written out as "true"/"false" (a bare one would mean "auto") *)
+  && Fur.to_html (<li draggable=true onDragStart=(k ())>"card"</li>) = {|<li draggable="true">card</li>|}
+  && Fur.to_html (<li draggable=false>"pinned"</li>) = {|<li draggable="false">pinned</li>|}
+  && same (fun () -> <li draggable=true>"c"</li>) (fun () -> Fur_html.li ~draggable:true [ Fur.text "c" ])
+
+(* ---- 6. islands: <M.island … /> is Island.render with the attributes as the props record ---- *)
+
+module Greeter = struct
+  type t = { who : string; times : int }
+  let json =
+    { Json.write = (fun p -> Printf.sprintf "[%S,%d]" p.who p.times);
+      read = (fun s -> match Scanf.sscanf s "[%S,%d]" (fun who times -> { who; times }) with p -> Ok p | exception _ -> Error s) }
+  let greet (p : t) () () = Fur.h "b" [] [ Fur.text ("hi " ^ p.who ^ " x" ^ string_of_int p.times) ]
+  let island = Island.v "web/components/greeter.mlx" json greet
+end
+
+module Ping = struct
+  let island = Island.plain "web/components/ping.mlx" (fun () () -> Fur.h "i" [] [ Fur.text "ping" ])
+end
+
+module Echo = struct
+  let island = Island.v "web/components/echo.mlx" { Json.write = Printf.sprintf "%S"; read = Result.ok } (fun s () () -> Fur.h "u" [] [ Fur.text s ])
+end
+
+let%test "<M.island field=… /> = Island.render M.island M.{ field = … } (attributes are the props record)" =
+  same (fun () -> <div><Greeter.island times=2 who="ada" /></div>)
+    (fun () -> Fur.h "div" [] [ Island.render Greeter.island { Greeter.who = "ada"; times = 2 } ])
+  && has (html (fun () -> <Greeter.island who="ada" times=2 />)) "hi ada x2"
+
+let%test "<M.island /> with no attributes is a plain island (props ())" =
+  same (fun () -> <Ping.island />) (fun () -> Island.render Ping.island ())
+
+let%test "<M.island props=(v) /> passes a whole non-record props value" =
+  same (fun () -> <Echo.island props=("whole") />) (fun () -> Island.render Echo.island "whole")
+
+(* the document head speaks full HTML: link sizes/media/integrity, meta http-equiv (written with its
+   hyphen, de-hyphenated by the pre-pass and dashed back by the spec), script nomodule *)
+let%test "head elements: <link sizes media>, <meta http-equiv>, <script nomodule>" =
+  let h = html (fun () ->
+      <head>
+        <link rel="icon" href="/favicon.ico" sizes="any" media="(prefers-color-scheme: dark)" />
+        <meta http-equiv="refresh" content="30" />
+        <script src="/legacy.js" nomodule=true></script>
+      </head>) in
+  has h {|sizes="any"|} && has h {|media="(prefers-color-scheme: dark)"|} && has h {|http-equiv="refresh"|}
+  && has h {|nomodule|}
+
+(* JSX whitespace: a one-line space between children is kept (two inline elements a space apart render
+   a space apart); indentation across lines is layout and drops *)
+let spaced who = <p><span>{who}</span> <button>Sign out</button></p>
+let laid_out () =
+  <p>
+    <b>a</b>
+    <i>b</i>
+  </p>
+let%test "a one-line space between elements is kept" = Fur.to_html (spaced "rumi") = "<p><span>rumi</span> <button>Sign out</button></p>"
+let%test "indentation between elements drops" = Fur.to_html (laid_out ()) = "<p><b>a</b><i>b</i></p>"
+
+(* a Fur submodule's function is an ordinary value (here a string), a top-level Fur combinator a vnode *)
+let stamped at = <p><time datetime=(Fur.Time.iso at)>{Fur.Time.date at}</time>{Fur.frag []}</p>
+let%test "{Fur.Time.date t} renders as text" =
+  Fur.to_html (stamped 0.) = {|<p><time datetime="1970-01-01T00:00:00Z">1970-01-01</time></p>|}
+
+(* what an expression between braces ends in is the child, in each of its branches *)
+let den foxes = <ul>{if foxes = [] then "nobody" else <b>{List.length foxes}</b>}{if List.length foxes > 1 then <i>crowded</i>}</ul>
+let%test "one branch is a text and the other an element" = Fur.to_html (den [ "vixen" ]) = "<ul><b>1</b></ul>"
+let%test "an if without an else is nothing" = Fur.to_html (den []) = "<ul>nobody</ul>"
+let%test "or what it says" = Fur.to_html (den [ "a"; "b" ]) = "<ul><b>2</b><i>crowded</i></ul>"
+
+let mood who = <p>{match who with None -> [] | Some [] -> "alone" | Some names -> names |> List.map (fun n -> <b>{n}</b>)}</p>
+let%test "a match: nothing, a text, or a list" = List.map (fun w -> Fur.to_html (mood w)) [ None; Some []; Some [ "a"; "b" ] ] = [ "<p></p>"; "<p>alone</p>"; "<p><b>a</b><b>b</b></p>" ]
+let%test "an empty list is nothing, however it is made" =
+  let none : string list = [] in
+  Fur.to_html <p>{none |> List.map (fun n -> <b>{n}</b>)}{List.map (fun n -> <b>{n}</b>) none}{each none (fun n -> <b>{n}</b>)}{let l = none in List.map text l}</p> = "<p></p>"
+
+let%test "a signal is read by its full name too" =
+  let count = signal 3 in
+  Fur.to_html <p>{Fur.get count}</p> = "<p>3</p>" && Fur.to_html <p>{Fur.peek count}</p> = "<p>3</p>"
+
+let%test "a function called get in the file is not the signal's" =
+  let count = signal 3 in
+  let get _ = 0 in
+  ignore get;
+  Fur.to_html <p>{!count}</p> = "<p>3</p>"
+
+let () = exit (Hunt_unit.run ())

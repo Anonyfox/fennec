@@ -24,9 +24,8 @@
   fennec_testcmd
   fennec_docs
   fennec_discover
-  ; the in-process `.mlx` dialect preprocessor (vendored mlx parser) behind `fennec mlx-pp`
-  fennec_mlx_cli
-  ; the .mlx build-codegen tools behind `fennec route-gen` / `style-extract` / `stage` (for standalone apps)
-  fennec_fur_tools
+  ; what is made of an app's files before it is compiled: `fennec route-gen` and `fennec style-extract`
+  fennec_bundles
+  fur.tools
   fennec.data.address
   burrow-mongoc))

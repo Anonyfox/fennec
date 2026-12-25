@@ -404,12 +404,12 @@ let compare_card snapshot task terms uses evidence =
            | Test -> 3
            | _ -> 0)
       in
-      (* the best one, the earliest among equals; each window is judged once *)
+      (* the best one; among equals the one that uses the least besides, which shows it best, and then the earliest *)
       (Retrieve.evidence snapshot terms [ ({ item; score = 10.0; coverage = 1.0 } : Retrieve.api_result) ]
        |> List.map (fun (r : Retrieve.evidence_result) -> r.ev))
       @ Retrieve.linked_evidence snapshot item.id
       |> List.fold_left
-           (fun best e -> let score = canonical e in match best with Some (_, top) when top >= score -> best | _ -> Some (e, score))
+           (fun best e -> let score = (canonical e, - (List.length e.apis)) in match best with Some (_, top) when top >= score -> best | _ -> Some (e, score))
            None
       |> Option.map (fun (e, _) -> focus_on_call ~owner ~leaf e)
       |> Option.to_list
