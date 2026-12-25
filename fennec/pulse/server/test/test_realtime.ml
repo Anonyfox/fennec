@@ -74,7 +74,7 @@ let () =
   Unix.putenv "FENNEC_PORT" (string_of_int port);
   Unix.putenv "FENNEC_HOST" "127.0.0.1";
   Unix.putenv "FENNEC_SECRET" (String.make 64 'x');
-  let app = Paw.Endpoint.make ~name:"realtime" ~hosts:[ "*" ] () |> Paw.Endpoint.use (D.paw ~user_id:(fun _ -> None) ()) in
+  let app = Paw.Endpoint.make ~name:"realtime" ~hosts:[ "*" ] () |> Paw.Endpoint.use (D.paw ~origins:[ "*.friends.test" ] ~user_id:(fun _ -> None) ()) in
   let router = match Paw.Host_router.build [ ("realtime", [ "*" ], app) ] with Ok router -> router | Error _ -> assert false in
   Eio_main.run @@ fun env ->
   let clock = Eio.Stdenv.clock env and net = Eio.Stdenv.net env in
@@ -84,6 +84,13 @@ let () =
       Eio.Promise.await listening;
       Eio.Switch.run @@ fun sw ->
       round_trip (connect ~sw ~net port);
+      let opens_for origin =
+        match Hunt.Websocket.connect ~sw ~net ~headers:[ ("Origin", origin) ] (Printf.sprintf "ws://127.0.0.1:%d/websocket" port) with
+        | _ -> true
+        | exception _ -> false
+      in
+      check "a page of a named origin may connect" (opens_for "https://app.friends.test");
+      check "any other page may not" (not (opens_for "https://evil.test"));
       let a = connect ~sw ~net port and b = connect ~sw ~net port in
       List.iter (fun client -> until client is_ready) [ a; b ];
       let alone = heard ~clock [ a; b ] 200 in

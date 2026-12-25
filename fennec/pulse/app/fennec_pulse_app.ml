@@ -314,7 +314,7 @@ let () =
                  ~fields:current_user_fields ()) ) ])
 
 (* the DDP websocket paw for the endpoint pipeline *)
-let serve_ddp ?path () = RT.paw ?path ()
+let serve_ddp ?path ?origins () = RT.paw ?path ?origins ()
 
 (* Meteor's [Random] on the server: the isomorphic id + a CSPRNG secret. Each byte picks one of 64
    symbols (256 = 4 x 64, so the draw is uniform). *)
