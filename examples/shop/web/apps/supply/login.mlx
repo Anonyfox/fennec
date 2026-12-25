@@ -13,6 +13,6 @@ let view =
       <label class="field"><span class="field-label">Email</span><input name="login" type="email" autocomplete="email" required=true /></label>
       <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
       <button class="button" type="submit">Sign in</button>
-      <p class="fine">New here? <a href="/signup">Open an account</a></p>
+      <p class="fine">New here? <a href="/signup">Open an account</a> · <a href="/forgot">Forgot your password?</a></p>
     </form>
   </main>

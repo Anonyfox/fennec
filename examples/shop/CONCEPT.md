@@ -68,9 +68,10 @@ examples/shop/
     apps/backroom/     # the back office (static): orders, stock, products
     components/        # product_card.mlx, add_to_pack.mlx, filters.mlx, order_summary.mlx, status_pill.mlx …
     documents/         # default.mlx (storefront) + back_room.mlx
-    handlers/          # checkout.mlx, signup.mlx, product_editor.mlx (new + edit, one form)
+    handlers/          # checkout.mlx, signup.mlx, forgot.mlx + reset_password.mlx, product_editor.mlx (new + edit)
   workflows/           # placement.ml (place_order), transitions.ml (+ [@after] mails), shelf.ml
-                       # (restock + the [@cron] low-stock digest), pack.ml (the session cart), payments, mails
+                       # (restock + the [@cron] low-stock digest), pack.ml (the session cart), payments, mails,
+                       # access (the accounts setup: who the account mails are from)
   seed/                # the catalog + demo images
   test/
     core/              # money math; the oversell race: concurrent checkouts, one wins, stock never < 0

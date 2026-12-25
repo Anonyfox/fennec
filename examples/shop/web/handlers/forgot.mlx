@@ -1,0 +1,33 @@
+(* A forgotten password, first half: the buyer names their address and gets a mail with a link to /reset-password. The answer is
+   the same whether there is an account or not, so nobody finds out here who buys at the shop. *)
+type t = { email : string [@trim] [@non_empty] [@email] [@max_len 120] } [@@deriving model]
+
+let frame title inside =
+  let () = Head.title (title ^ " — Fennec Supply Co.") in
+  let () = Head.meta ~name:"robots" "noindex" in
+  <div id="app-root">
+    <Site_nav count=(Pack.count (Pack.current ())) signed_in=false />
+    <main class="wrap narrow">
+      <h1 class="page-title">{title}</h1>
+      {inside}
+    </main>
+    <Site_footer />
+  </div>
+
+let view (f : Form.ctx) =
+  frame "A new password"
+    <form class="form" method="post" action="/forgot">
+      {Form.csrf f}
+      <p class="lead">Tell us your email, and we'll send you a link to set a new password.</p>
+      <label class="field">
+        <span class="field-label">Email</span>
+        <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") autocomplete="email" />
+        {Form.error f "email"}
+      </label>
+      <button class="button" type="submit">Send me the link</button>
+    </form>
+
+let submit _conn (t : t) =
+  match Accounts.send_reset_password_email (Accounts.current ()) t.email with
+  | Ok () -> page (frame "Look at your mail" <p class="lead">{"If " ^ t.email ^ " has an account here, the link is on its way."}</p>)
+  | Error e -> again [ ("email", e) ]

@@ -14,6 +14,7 @@ let view =
   | Some uid ->
     let orders = Order.where Order.([%q user = uid]) |> List.sort (fun (a : Order.t) b -> compare b.placed_at a.placed_at) in
     <main class="wrap" data_account="">
+      {match Fur.flash () with Some said -> <p class="notice" role="status">{said}</p> | None -> <></>}
       <h1 class="page-title">Your orders</h1>
       {if orders = [] then <p class="lead">Nothing yet — <a href="/">go find some gear</a>.</p>
        else

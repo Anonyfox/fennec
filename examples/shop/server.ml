@@ -48,6 +48,8 @@ let web =
   |> Paw.form "/checkout" Fsc_handlers.Checkout.serve
   (* buyer accounts are optional: an account only gathers the orders under /account *)
   |> Paw.form "/signup" Fsc_handlers.Signup.serve
+  |> Paw.form "/forgot" Fsc_handlers.Forgot.serve
+  |> Paw.form "/reset-password" Fsc_handlers.Reset_password.serve
   |> Paw.use (Accounts.sign_in_routes ~home:"/account" ~after_logout:"/" ())
   |> Paw.app (Fur_ssr.handler ~styles:Fsc_styles.css ~mounts:[ Supply_app.Routes.mount ])
 

@@ -78,4 +78,18 @@ let%http "accounts are optional and gather a buyer's orders" =
         ~expect:[ status 422; body_contains "already an account" ]);
   check "a wrong password comes back with the error flag" (fun () ->
       submit "/login" [ ("login", "sand@dunes.example"); ("password", "wrong-wrong") ]
-        ~expect:[ status_3xx; header_contains "location" "/login?error=1" ])
+        ~expect:[ status_3xx; header_contains "location" "/login?error=1" ]);
+  check "a forgotten password: the mailed link sets a new one, once, and signs in" (fun () ->
+      submit "/forgot" [ ("email", "nobody@dunes.example") ] ~expect:[ status 200; body_contains "Look at your mail" ];
+      submit "/forgot" [ ("email", "sand@dunes.example") ] ~expect:[ status 200; body_contains "Look at your mail" ];
+      let link =
+        eventually (fun () ->
+            get "/_fennec/mailbox/messages.json" ~expect:[ body_matches {|/reset-password\?token=[A-Za-z0-9._~%-]+|}; body_not_contains "nobody@dunes.example" ];
+            Fsc.link_to "/reset-password" (response_body ()))
+      in
+      let set ?follow password ~expect = submit ?follow ~expect link ~action:"/reset-password" [ ("password", password) ] in
+      set "short" ~expect:[ status 422 ];
+      set "sandstorm-test-2" ~follow:true ~expect:[ status 200; body_contains "Your new password is set"; body_contains {|data-order="FSC-|} ];
+      set "sandstorm-test-3" ~expect:[ status 422; body_contains "used already" ];
+      submit "/login" [ ("login", "sand@dunes.example"); ("password", "sandstorm-test-2") ]
+        ~expect:[ status_3xx; header_contains "location" "/account" ])

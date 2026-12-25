@@ -15,3 +15,10 @@ let buyer email =
 let mailed fragments =
   eventually (fun () ->
       get "/_fennec/mailbox/messages.json" ~expect:(status 200 :: List.map body_contains fragments))
+
+(* the link to [path] in the mails, from its path on *)
+let link_to path mails =
+  let from = Option.get (Hunt.Unit.index_of mails (path ^ "?")) in
+  let is_part = function 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '/' | '?' | '=' | '&' | '%' | '.' | '_' | '~' | '-' -> true | _ -> false in
+  let rec till k = if k < String.length mails && is_part mails.[k] then till (k + 1) else k in
+  String.sub mails from (till from - from)
