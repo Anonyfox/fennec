@@ -1,6 +1,6 @@
 open Ppxlib
 
-let refuse loc format = Location.raise_errorf ~loc ("fennec: " ^^ format)
+let refuse loc format = Location.raise_errorf ~loc ("fur: " ^^ format)
 
 let has_a_part_for_the_server file =
   (object

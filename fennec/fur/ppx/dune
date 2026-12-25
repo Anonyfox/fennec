@@ -1,9 +1,5 @@
-; The mlx -> Fur ppx: JSX -> Fur.h (lowered from the fur_html_spec table)/Fur.comp, <script setup>, event/each/key sugar,
-; auto-node for `(expr)` value children, frag-inference for list children, and the `!s`
-; signal-read sugar (.mlx-only; on plain .ml `!` stays OCaml deref).
-; Also registers the inline test rules (let%test / let%test_unit) from hunt.ppx.rules,
-; so a library using (pps fennec.fur.ppx) gets BOTH MLX sugar AND inline tests in ONE ppx
-; process — no need to also list hunt.ppx.
+; What an app lists for its folders of .mlx: fur.ppx, the kinds of files that Fennec adds to it (web/handlers/, web/methods/), tests,
+; queries and [@@deriving collection], all in one process.
 
 (library
  (name fennec_fur_ppx)
@@ -12,14 +8,11 @@
   (ppx_rewriter
    (cookies
     (inline_tests %{inline_tests}))))
- ; its inline-test rules generate Hunt_unit calls: every .mlx library gets the runtime without
- ; listing it (fur's core already links it into client bundles; test bodies are stripped there)
+ ; what the tests call; a bundle has none
  (ppx_runtime_libraries hunt.unit)
- (libraries ppxlib hunt.ppx.rules fennec.pulse.sift.ppx.rules fur.spec)
+ (libraries ppxlib fur.ppx.rules hunt.ppx.rules fennec.pulse.sift.ppx.rules)
  (preprocess
   (pps ppxlib.metaquot))
- (flags
-  (:standard))
  ; its own backend, so (inline_tests) is all a library adds
  (inline_tests.backend
   (runner_libraries hunt.unit)

@@ -31,6 +31,8 @@
   (js_of_ocaml-ppx
    (>= 6.3.2))
   paw-path
+  (ppxlib
+   (>= 0.36))
   (hunt
    (and
     (>= 0.1.3)

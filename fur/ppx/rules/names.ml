@@ -70,7 +70,7 @@ let without (bound : bound) (names : t) : t =
 
 (* ---- the server's part of an expression ---- *)
 
-let mark = "fennec.server"
+let mark = "fur.server"
 
 let servers e =
   let loc = e.pexp_loc in

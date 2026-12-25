@@ -1,0 +1,8 @@
+; (pps fur.ppx) is what a library with components lists; its tests bring hunt.ppx along: (pps fur.ppx hunt.ppx).
+
+(library
+ (name fur_ppx)
+ (public_name fur.ppx)
+ (synopsis "Components in .mlx: elements, signals and styles")
+ (kind ppx_rewriter)
+ (libraries ppxlib fur_ppx_rules))

@@ -1,0 +1,5 @@
+(test
+ (name test_browser_copy)
+ (libraries fur_ppx_rules ppxlib hunt.unit)
+ (preprocess
+  (pps hunt.ppx)))

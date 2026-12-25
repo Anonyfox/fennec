@@ -278,4 +278,14 @@ let%test "an empty list is nothing, however it is made" =
   let none : string list = [] in
   Fur.to_html <p>{none |> List.map (fun n -> <b>{n}</b>)}{List.map (fun n -> <b>{n}</b>) none}{each none (fun n -> <b>{n}</b>)}{let l = none in List.map text l}</p> = "<p></p>"
 
+let%test "a signal is read by its full name too" =
+  let count = signal 3 in
+  Fur.to_html <p>{Fur.get count}</p> = "<p>3</p>" && Fur.to_html <p>{Fur.peek count}</p> = "<p>3</p>"
+
+let%test "a function called get in the file is not the signal's" =
+  let count = signal 3 in
+  let get _ = 0 in
+  ignore get;
+  Fur.to_html <p>{!count}</p> = "<p>3</p>"
+
 let () = exit (Hunt_unit.run ())

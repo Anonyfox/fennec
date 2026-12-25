@@ -2,14 +2,13 @@
 
 open Ppxlib
 
-type kind = Method | Handler | Component
+type kind = Method | Handler
 
 let side ~browser kind path text =
   let open Fennec_fur_ppx.Fur_ppx in
-  method_mode := kind = Method;
-  handler_mode := kind = Handler;
-  conn_client := browser && kind = Handler;
-  data_client := browser && kind <> Handler;
+  methods := kind = Method;
+  handlers := kind = Handler;
+  for_the_browser := browser;
   let source = Lexing.from_string text in
   Lexing.set_filename source path;
   match Pprintast.string_of_structure (Driver.map_structure (Parse.implementation source)) with
@@ -19,4 +18,4 @@ let side ~browser kind path text =
 let in_the_browser = side ~browser:true
 let on_the_server = side ~browser:false
 let contains = Hunt_unit.contains
-let is_refused text = String.starts_with ~prefix:"Error: fennec: " text
+let is_refused text = List.exists (fun prefix -> String.starts_with ~prefix text) [ "Error: fennec: "; "Error: fur: " ]

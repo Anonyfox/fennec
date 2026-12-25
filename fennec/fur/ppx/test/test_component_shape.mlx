@@ -363,4 +363,17 @@ let%test "a let in a render that is written out follows its signal" =
   flush_sync (fun () -> set written 4);
   text_of one = "8" && text_of other = "n=8"
 
+module Typed = struct
+  let make ~(label : string) () : Fur.vnode =
+    let shown = signal label in
+    <b>{!shown}</b>
+end
+
+module Typed_inside = struct
+  let make () = let n = signal 1 in (<b>{!n}</b> : Fur.vnode)
+end
+
+let%test "a component may say what it returns" =
+  Fur.to_html <Typed label="den" /> = "<b>den</b>" && Fur.to_html <Typed_inside /> = "<b>1</b>"
+
 let () = exit (Hunt_unit.run ())

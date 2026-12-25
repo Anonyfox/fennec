@@ -906,7 +906,7 @@ let build ~root ~hunt ~paw ~fur ~burrow ~burrow_ppx =
              | Some pub when str_contains pub ".ppx" -> Some (Filename.dirname dune, pub)
              | _ -> None)
            | None -> None)
-    |> List.append [ (Filename.concat hunt "ppx/rules", "hunt.ppx"); (Filename.concat burrow_ppx "rules", "fennec.pulse.sift.ppx") ]
+    |> List.append [ (Filename.concat hunt "ppx/rules", "hunt.ppx"); (Filename.concat fur "ppx/rules", "fur.ppx"); (Filename.concat burrow_ppx "rules", "fennec.pulse.sift.ppx") ]
     |> List.concat_map (fun (dir, pub) ->
            collect_direct dir ".ml"
            (* Fennec's own [@@deriving collection] stands on this one, and says what an app has of it *)
