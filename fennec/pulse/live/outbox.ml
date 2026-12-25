@@ -2,15 +2,13 @@
    page reload. An entry is exactly what re-issuing needs — (method name, wire params, seed) —
    because closures don't survive: the resolver is gone (fire-and-forget after a reload, like
    Meteor), and the stub re-runs via Method.stub_replay with the SAME seed, so the restored
-   simulation mints identical ids. Pure (bson_json), unit-tested natively; the browser client owns
+   simulation mints identical ids. Pure, unit-tested natively; the browser client owns
    when to persist/restore. *)
-
-module BJ = Burrow_core.Ejson
 
 type entry = { name : string; params : Bson.t list; seed : string option }
 
 let encode (entries : entry list) : string =
-  BJ.to_string
+  Fennec_ddp.Ejson.encode
     (Bson.Array
        (List.map
           (fun e ->
@@ -21,8 +19,8 @@ let encode (entries : entry list) : string =
 
 (* malformed / legacy payloads decode to [] (and malformed items are skipped) — never a crash *)
 let decode (s : string) : entry list =
-  match BJ.of_string_opt s with
-  | Some (Bson.Array items) ->
+  match Fennec_ddp.Ejson.decode s with
+  | Bson.Array items ->
       List.filter_map
         (function
           | Bson.Document kvs -> (
@@ -33,4 +31,4 @@ let decode (s : string) : entry list =
               | _ -> None)
           | _ -> None)
         items
-  | _ -> []
+  | _ | (exception Fennec_ddp.Json.Parse_error _) -> []

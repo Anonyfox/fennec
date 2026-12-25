@@ -142,8 +142,7 @@ let before_of = function Some (Json.String b) -> Some b | _ -> None
    so a real Meteor [nosub]/[result] decodes losslessly. *)
 let code_of = function
   | Some (Json.String s) -> s
-  | Some (Json.Number f) ->
-      if Float.is_integer f then string_of_int (int_of_float f) else string_of_float f
+  | Some (Json.Number _ as n) -> Json.to_string n
   | _ -> ""
 
 let error_of_json = function

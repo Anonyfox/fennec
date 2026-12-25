@@ -139,6 +139,9 @@ end) : sig
     'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 end
 
+(** All that is here of a collection without a model, such as those of Fennec itself. *)
+val documents : t -> string -> Bson.t list Fur.signal
+
 (** [find t name ?selector ?sort ?skip ?limit ?fields ()] is a Fur signal of the matching documents
     that recomputes as the server pushes changes. Read it with {!Fur.get} inside a component.
 

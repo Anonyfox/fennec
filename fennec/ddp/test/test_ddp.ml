@@ -24,6 +24,10 @@ let%test "EJSON preserves Int64 type and magnitude beyond 2^53" =
   | B.Document [ ("small", B.Int64 7L); ("big", B.Int64 b) ] -> Int64.equal b big
   | _ -> false
 
+let%test "EJSON keeps a whole number that is larger than 32 bits, which test_in_a_browser asks of JavaScript" =
+  let text = {|[3000000000,-3000000000,2147483647,-2147483648,1700000000123,{"$type":"Timestamp","$value":[4294967295,1]}]|} in
+  Ejson.encode (Ejson.decode text) = text
+
 (* ── straight into the text ── *)
 
 let any_value =
@@ -59,7 +63,7 @@ let%prop "a number has as many digits as it needs, and comes back as it was" =
   Hunt_prop.forall ~print:string_of_float Hunt_prop.Gen.(oneof [ float; map (fun n -> float_of_int n /. 100.) (int_bound 10_000_000) ]) (fun f ->
       match Json.parse (Json.to_string (Json.Number f)) with Json.Number back -> back = f | _ -> not (Float.is_finite f))
 
-let%test "a price is written as a price" = Ejson.encode (B.array [ B.float 0.1; B.float 12.99; B.float 48.137154; B.float (1. /. 3.) ]) = "[0.1,12.99,48.137154,0.33333333333333331]"
+let%test "a price is written as a price" = Ejson.encode (B.array [ B.float 0.1; B.float 12.99; B.float 48.137154; B.float (1. /. 3.) ]) = "[0.1,12.99,48.137154,0.3333333333333333]"
 
 (* A browser hangs up on a frame that is no UTF-8, and asks again: one such text in a collection would shut out whoever subscribes. *)
 let%test "what goes out is UTF-8: U+FFFD stands for bytes that are no letter" =

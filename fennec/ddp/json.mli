@@ -1,7 +1,5 @@
-(** A tiny, pure JSON value + parser + serializer — Stdlib only, so the whole DDP layer compiles
-    identically to native and JavaScript. UTF-8 passes through verbatim on output, and U+FFFD stands for
-    bytes that are none; [\u] escapes (including surrogate pairs) decode on input. Sized for protocol
-    frames, not large documents.
+(** Burrow's JSON, with what writes a frame straight into a buffer. UTF-8 passes through verbatim on output, and U+FFFD stands for
+    bytes that are none; [\u] escapes (including surrogate pairs) decode on input.
 
     {[
       (* parse at the network boundary with the non-raising form, then read a field *)
@@ -11,7 +9,7 @@
     ]} *)
 
 (** A JSON value. *)
-type t =
+type t = Burrow_core.Json.t =
   | Null
   | Bool of bool
   | Number of float
@@ -36,6 +34,9 @@ val write : Buffer.t -> t -> unit
 (** A string, with its quotes. *)
 val write_string : Buffer.t -> string -> unit
 
+(** A whole number. *)
+val write_int : Buffer.t -> int -> unit
+
 (** An object of these fields, each value written by the function. *)
 val write_object : Buffer.t -> (Buffer.t -> 'a -> unit) -> (string * 'a) list -> unit
 
@@ -57,6 +58,9 @@ val parse_opt : string -> t option
 (** The magnitude below which an integral number serializes as an integer (and {!Ejson} decodes to
     [Int]); at or above it, numbers stay floats. *)
 val int_cutoff : float
+
+(** What a number is as BSON: a whole one below that is an [Int], or an [Int64] where an [int] has no room for it, as in a browser. *)
+val bson_of_number : float -> Bson.t
 
 (** [member k j] is the value of object field [k] in [j], or [None] (also [None] for a non-object). *)
 val member : string -> t -> t option

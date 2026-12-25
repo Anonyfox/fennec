@@ -28,6 +28,13 @@ let () =
   if (Fur.pathname (), !read) <> ("/tags/AC%2FDC%20gr%C3%BCn", Some tag) then (print_endline "FAIL a name in a path is another one here"; exit 1);
   print_endline "  ok   a name in a path is what it is on the server";
 
+  (* an [int] has 32 bits here, and what a server counts may have more *)
+  let half = {|{"$type":"Timestamp","$value":[4294967295,1]}|} in
+  (match Fennec_ddp.Ejson.decode ("[3000000000,-3000000000,2147483647,1700000000123," ^ half ^ "]") with
+  | Bson.Array [ Int64 3_000_000_000L; Int64 -3_000_000_000L; Int 2147483647; Int64 1_700_000_000_123L; stamp ] when Fennec_ddp.Ejson.encode stamp = half ->
+      print_endline "  ok   a whole number arrives as it was sent"
+  | other -> print_endline ("FAIL a whole number arrives as another one: " ^ Fennec_ddp.Ejson.encode other); exit 1);
+
   let js source = ignore (Js_of_ocaml.Js.Unsafe.eval_string source) in
 
   (* the data of a component is asked of the page that is open; the server's answers are ours *)

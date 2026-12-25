@@ -105,7 +105,7 @@ let ensure_collection t name : collection_view =
   | Some cv -> cv
   | None ->
       let cv =
-        { store = C.create (); docs = Hashtbl.create 64; listeners = Hashtbl.create 4; lc = 0; version = 0;
+        { store = C.plain (); docs = Hashtbl.create 64; listeners = Hashtbl.create 4; lc = 0; version = 0;
           oid = false; in_dirty = false }
       in
       Hashtbl.replace t.collections name cv;
@@ -308,7 +308,7 @@ let fetch t name ?selector ?sort ?(skip = 0) ?limit ?fields () : Bson.t array =
 let aggregate t name (pipeline : Bson.t list) : Bson.t array =
   with_lock t (fun () ->
       let cv = ensure_collection t name in
-      let others name = match Hashtbl.find_opt t.collections name with Some o -> o.store | None -> C.create () in
+      let others name = match Hashtbl.find_opt t.collections name with Some o -> o.store | None -> C.plain () in
       Array.of_list (C.aggregate ~others cv.store pipeline))
 
 (* SSR / hydration seed: install docs into a collection as if from one sub. One atomic section, so

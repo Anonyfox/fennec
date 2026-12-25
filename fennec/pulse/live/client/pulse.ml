@@ -7,10 +7,8 @@ let subscribe_with p v =
   Ddp_client.use_subscribe (Ddp_client.default ()) ~name:(Publication.name p) ~params:(Publication.encode p v) ()
 
 let total_of name params =
-  let selector = Bson.doc [ ("_id", Bson.str (Publication.key name params)) ] in
-  (* the document is ours, and has no model *)
-  let told = (Ddp_client.find [@alert "-deprecated"]) (Ddp_client.default ()) Publication.totals ~selector () in
-  Fur.memo (fun () -> match Fur.get told with document :: _ -> Publication.total_of document | [] -> 0)
+  let key = Some (Bson.String (Publication.key name params)) and told = Ddp_client.documents (Ddp_client.default ()) Publication.totals in
+  Fur.memo (fun () -> Option.fold ~none:0 ~some:Publication.total_of (List.find_opt (fun document -> Bson.get document "_id" = key) (Fur.get told)))
 
 let total ~name () = total_of name []
 let total_with p v = total_of (Publication.name p) (Publication.encode p v)

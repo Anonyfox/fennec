@@ -78,7 +78,7 @@ let writes (box : MS.t) ~sim ~seed : Method.sim_writes =
     id
   in
   let update coll sel modifier =
-    let docs = MS.fetch box coll ~selector:sel () and modifier = Query.Modifier.compile modifier in
+    let docs = MS.fetch box coll ~selector:sel () and modifier = Query.Modifier.plain modifier in
     Array.iter
       (fun old ->
         let id = Query.Diff.doc_id old in

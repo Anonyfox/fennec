@@ -23,6 +23,10 @@ let looks_like_marker (j : Json.t) : bool =
   | Json.Obj [ ("$value", _); ("$type", Json.String _) ] -> true
   | _ -> false
 
+(* a half of a timestamp has 32 bits without a sign, and an [int] of a browser 32 with one *)
+let of_half n = Json.Number (if n < 0 then float_of_int n +. 4294967296. else float_of_int n)
+let half f = Int64.to_int (Int64.of_float f)
+
 let rec of_bson (b : Bson.t) : Json.t =
   match b with
   | Bson.Null -> Json.Null
@@ -52,7 +56,7 @@ let rec of_bson (b : Bson.t) : Json.t =
   | Bson.Timestamp { t; i } ->
       Json.Obj
         [ ("$type", Json.String "Timestamp");
-          ("$value", Json.List [ Json.Number (float_of_int t); Json.Number (float_of_int i) ]) ]
+          ("$value", Json.List [ of_half t; of_half i ]) ]
   | Bson.Symbol s -> Json.String s
   | Bson.Min_key -> Json.Obj [ ("$type", Json.String "MinKey"); ("$value", Json.Number 0.) ]
   | Bson.Max_key -> Json.Obj [ ("$type", Json.String "MaxKey"); ("$value", Json.Number 0.) ]
@@ -65,9 +69,7 @@ let rec to_bson (j : Json.t) : Bson.t =
   match j with
   | Json.Null -> Bson.Null
   | Json.Bool b -> Bson.Bool b
-  | Json.Number f ->
-      if Float.is_integer f && Float.abs f < Json.int_cutoff then Bson.Int (int_of_float f)
-      else Bson.Float f
+  | Json.Number f -> Json.bson_of_number f
   | Json.String s -> Bson.String s
   | Json.List xs -> Bson.Array (List.map to_bson xs)
   | Json.Obj kvs -> of_obj kvs
@@ -99,7 +101,7 @@ and of_typed ty v =
       Bson.Code_with_scope (s, List.map (fun (k, x) -> (k, to_bson x)) kvs)
   | "Timestamp", Json.List [ Json.Number t; Json.Number i ]
     when Float.is_finite t && Float.is_finite i ->
-      Bson.Timestamp { t = int_of_float t; i = int_of_float i }
+      Bson.Timestamp { t = half t; i = half i }
   | "MinKey", _ -> Bson.Min_key
   | "MaxKey", _ -> Bson.Max_key
   | _ -> Bson.Document [ ("$type", Bson.String ty); ("$value", to_bson v) ]
@@ -115,7 +117,7 @@ let json_to_doc (j : Json.t) : (string * Bson.t) list =
 let rec write buf (b : Bson.t) =
   match b with
   | String s -> Json.write_string buf s
-  | Int n when Float.abs (float_of_int n) < Json.int_cutoff -> Buffer.add_string buf (string_of_int n)
+  | Int n when Float.abs (float_of_int n) < Json.int_cutoff -> Json.write_int buf n
   | Document fields -> write_doc buf fields
   | Array values -> Json.write_list buf write values
   | _ -> Json.write buf (of_bson b)

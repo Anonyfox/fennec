@@ -674,7 +674,10 @@ let call_m t (m : ('a, 'r) Method.t) (a : 'a) : ('r, string * string) result opt
 (* SSR-only concept: the browser receives data over the live socket, not a publication registry *)
 let publish ~name (_ : Bson.t list -> (string * Bson.t list) list) = ignore name
 
-let find t = Live.find t.live
+let documents t name = Live.find t.live name ()
+
+(* what a raw selector asks is not known before, see [Query.Vocabulary] *)
+let find t = Query.Vocabulary.whole (); Live.find t.live
 let find_c t = Live.find_c t.live
 let find_p t = Live.find_p t.live
 let aggregate t = Live.aggregate t.live

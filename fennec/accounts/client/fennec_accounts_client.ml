@@ -287,9 +287,8 @@ let current_user_publication = "__currentUser"
    clears via its own verb; the now-empty sub simply stops feeding. *)
 let live_back_user t =
   ignore (Ddp_client.subscribe t.ddp ~name:current_user_publication ());
-  (* the raw (deprecated-for-userland) find is sanctioned HERE: the internal __currentUser collection
-     has no client-side [Def.t] — [decode_user] validates each doc at the boundary and never crashes *)
-  let live = (Ddp_client.find [@alert "-deprecated"]) t.ddp current_user_collection () in
+  (* the collection has no client-side [Def.t]: [decode_user] looks at each document, and never crashes *)
+  let live = Ddp_client.documents t.ddp current_user_collection in
   (* the watch lives for the client's lifetime (page-scoped, like the client itself) — its dispose
      thunk is deliberately dropped *)
   let (_ : unit -> unit) =

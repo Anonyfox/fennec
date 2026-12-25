@@ -9,8 +9,6 @@
    would seed into the wrong place and [find]/live deltas (which use the REAL collection) would miss
    it. So the collections ride in the payload, one {c; d} group each. *)
 
-module BJ = Burrow_core.Ejson
-
 let group_of (collection, docs) = Bson.Document [ ("c", Bson.String collection); ("d", Bson.Array docs) ]
 
 let group_to = function
@@ -21,10 +19,12 @@ let group_to = function
   | _ -> None
 
 (* [encode groups] → the wire string embedded in the page: a JSON array of {"c": collection, "d":
-   [docs]} groups (extended-JSON), one per collection the publication feeds. *)
+   [docs]} groups (in the EJSON of the wire), one per collection the publication feeds. *)
 let encode (groups : (string * Bson.t list) list) : string =
-  BJ.to_string (Bson.Array (List.map group_of groups))
+  Fennec_ddp.Ejson.encode (Bson.Array (List.map group_of groups))
 
 (* [decode s] reads the groups back; an empty list on a malformed/legacy/absent payload. *)
 let decode (s : string) : (string * Bson.t list) list =
-  match BJ.of_string_opt s with Some (Bson.Array groups) -> List.filter_map group_to groups | _ -> []
+  match Fennec_ddp.Ejson.decode s with
+  | Bson.Array groups -> List.filter_map group_to groups
+  | _ | (exception Fennec_ddp.Json.Parse_error _) -> []

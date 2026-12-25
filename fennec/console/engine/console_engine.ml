@@ -138,7 +138,7 @@ let opened = ref []
    install them into THIS toplevel, because a [-linkall]'d linked library is not auto-scanned for the
    attribute the way an `ocamlfind`-loaded one is. A path that doesn't resolve — its library simply isn't
    linked into this app — is ignored (the eval error is swallowed). Add a type by adding its [pp] path. *)
-let printers = [ "Paw.Conn.pp"; "Bson.pp" ]
+let printers = [ "Paw.Conn.pp"; "Burrow_core.Shell.pp" ]
 
 let run_preamble () =
   opened := List.filter (fun m -> not (snd (eval ("open " ^ m)))) [ "Fennec"; "Paw" ];

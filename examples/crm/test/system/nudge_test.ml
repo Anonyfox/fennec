@@ -26,6 +26,7 @@ let%system "the morning nudge: one mail per owner with quiet deals, and never tw
   let dev = Fennec_e2e.dev sb in
   Fennec_e2e.ready dev;
   S.wait_until ~timeout:30.0 (fun () -> S.contains (Fennec_e2e.console sb "Den.count []") "= 36");
+  S.check "the console shows a document as mongosh does" (S.contains (Fennec_e2e.console sb {|Bson.Document [ ("_id", Bson.Int 7) ]|}) "{_id: 7}");
   let morning = next_7am (Unix.gettimeofday ()) in
 
   run_due sb morning;
