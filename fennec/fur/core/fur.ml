@@ -777,8 +777,8 @@ module Data = struct
     let asked_for = ref (if same then Option.value (Per_render.get early) ~default:[] else []) and tried = Hashtbl.create 8 in
     let before = Platform.data_source () in
     set_source (fun key tell ->
-        if same then asked_for := (key, tell) :: !asked_for
-        else if not (Hashtbl.mem tried key || List.mem_assoc key !asked_for) then asked_for := (key, ignore) :: !asked_for);
+        if (not (Hashtbl.mem tried key)) && (same || not (List.mem_assoc key !asked_for)) then
+          asked_for := (key, if same then tell else ignore) :: !asked_for);
     let give (key, tell) =
       if not (Hashtbl.mem tried key) then begin
         Hashtbl.replace tried key ();

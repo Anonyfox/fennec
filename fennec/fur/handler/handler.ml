@@ -134,6 +134,12 @@ let%test "the data of a component is on the first page, and in its seed; a page 
   let says out = contains out ">from the server<" && not (contains out "…") in
   says page && says html && contains page {|"?fennec-data=greeting":"from the server"|}
 
+let%test "data that nobody can fetch is asked for once" =
+  let renders = ref 0 in
+  let lost () = incr renders; let g = Fur.Data.string "/nowhere" ~fallback:"…" () in fun () -> Fur.text (Fur.Data.value g) in
+  let html = Fur.Data.with_context (fun () -> render_static (Fur.h "p" [] [ Fur.comp ~cid:"lost" lost ])) in
+  contains html "…" && !renders = 2
+
 let%test "render_static SSRs the view but emits NO seed and NO bundle" =
   let out = render_static (greet_view { who = "Ada"; count = 3 }) in
   contains out "Hi Ada" && (not (contains out "__FUR_DATA__")) && (not (contains out "main.js")) && (not (contains out {|id="app"|}))
