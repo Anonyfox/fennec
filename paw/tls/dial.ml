@@ -94,7 +94,7 @@ let open_ ~sleep ~net ~patience ?(public = false) ~host ~port use =
   Eio.Switch.run @@ fun sw ->
   let address, socket =
     match Eio.Net.getaddrinfo_stream ~service:(string_of_int port) net host with
-    | [] -> say host "has no address: there is no server of this name, or nobody here who can be asked for it"
+    | [] | (exception Eio.Io _) -> say host "has no address: there is no server of this name, or nobody here who can be asked for it"
     | addresses -> (
       let may_be_called = function `Tcp (address, _) -> (not public) || Ip.is_public address | `Unix _ -> not public in
       let addresses = List.filter may_be_called addresses in
