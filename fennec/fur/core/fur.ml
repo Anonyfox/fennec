@@ -32,12 +32,13 @@ type rt = {
   current_cleanups : (unit -> unit) list ref ref;
   root_cleanups : (unit -> unit) list ref;  (* the scope outside any mounted instance *)
   mount_queue : ((unit -> unit) list ref * (unit -> unit)) list ref;
+  mutable paper : Buffer.t option;  (* what the last page was written into, for the next one *)
 }
 let rt_key =
   Domain.DLS.new_key (fun () ->
       let root = ref [] in
       { current = ref None; pending = Queue.create (); batch_depth = ref 0; flush_scheduled = ref false;
-        flushing = ref false; flush_epoch = ref 0; current_cleanups = ref root; root_cleanups = root; mount_queue = ref [] })
+        flushing = ref false; flush_epoch = ref 0; current_cleanups = ref root; root_cleanups = root; mount_queue = ref []; paper = None })
 let rt () = Domain.DLS.get rt_key
 let mk_reaction run = { run; deps = []; dirty = false; alive = true; epoch = 0; runs = 0 }
 
@@ -294,19 +295,23 @@ module Browser = struct
 end
 
 type attr = Attr of string * string | Handler of string * (unit -> unit)
+
+(* Every vnode but a text carries [mark], by which {!node} knows it from any other value there is. *)
+type mark = int ref
+let mark : mark = ref 0
 type vnode =
   | Text of string
-  | Raw of string  (* verbatim markup — server-only escape hatch (templates, head injection) *)
-  | Elem of { tag : string; key : string option; attrs : attr list; children : vnode list }
-  | Fragment of vnode list
-  | Comp of comp
+  | Raw of mark * string  (* verbatim markup — server-only escape hatch (templates, head injection) *)
+  | Elem of { mark : mark; tag : string; key : string option; attrs : attr list; children : vnode list }
+  | Fragment of mark * vnode list
+  | Comp of mark * comp
 and comp = { cid : string; ckey : string option; setup : unit -> (unit -> vnode) }
 
 let text s = Text s
-let raw s = Raw s
-let frag l = Fragment l
-let h ?key tag attrs children = Elem { tag; key; attrs; children }
-let comp ~cid ?key setup = Comp { cid; ckey = key; setup }
+let raw s = Raw (mark, s)
+let frag l = Fragment (mark, l)
+let h ?key tag attrs children = Elem { mark; tag; key; attrs; children }
+let comp ~cid ?key setup = Comp (mark, { cid; ckey = key; setup })
 
 (* ---- live props: setup runs once, the props stay current ----
    A parent's render re-runs and re-describes its children ([<Lane cards=(…)/>] → a fresh [Comp]
@@ -327,7 +332,7 @@ let props ~eq p k =
   | Some deliver ->
     feeding := None;
     deliver (Obj.repr p);
-    fun () -> Fragment []
+    fun () -> frag []
   | None ->
     let cell = signal ~eq p in
     (match !feed_slot with
@@ -338,62 +343,108 @@ let on ev f = Handler (ev, f)
 let attr k v = Attr (k, v)
 let class_ v = Attr ("class", v)
 
+(* what [string_of_int] gives, which asks printf on a server; in a browser it is the fast way *)
+let int_text : int -> string =
+  match Sys.backend_type with
+  | Other _ -> string_of_int
+  | Native | Bytecode ->
+    fun n ->
+      if n < 0 then string_of_int n
+      else begin
+        let rec digits n = if n < 10 then 1 else 1 + digits (n / 10) in
+        let b = Bytes.create (digits n) in
+        let rec put n i =
+          Bytes.unsafe_set b i (Char.unsafe_chr (48 + (n mod 10)));
+          if i > 0 then put (n / 10) (i - 1)
+        in
+        put n (Bytes.length b - 1);
+        Bytes.unsafe_to_string b
+      end
+
 (* a number as markup writes it: 3 → "3", 2.5 → "2.5", 3. → "3" (never OCaml's "3."), nan/inf as JS *)
 let number_text (f : float) =
-  if Float.is_integer f && Float.abs f < 1e15 then Printf.sprintf "%.0f" f
+  if Float.is_integer f && Float.abs f < 1e15 then
+    if Float.abs f < 1e9 then int_text (int_of_float f) (* an int of the browser has 32 bits *) else Printf.sprintf "%.0f" f
   else if Float.is_nan f then "NaN"
   else if f = Float.infinity then "Infinity"
   else if f = Float.neg_infinity then "-Infinity"
-  else Printf.sprintf "%.12g" f
+  else
+    (* up to three decimals, as a price has them: without printf, which takes ten times as long *)
+    let n = f *. 1000. in
+    if Float.is_integer n && Float.abs n < 1e9 then begin
+      let n = int_of_float (Float.abs n) in
+      let d = n mod 1000 in
+      let digits, d = if d mod 100 = 0 then (1, d / 100) else if d mod 10 = 0 then (2, d / 10) else (3, d) in
+      let d = int_text d in
+      String.concat "" [ (if f < 0. then "-" else ""); int_text (n / 1000); "."; String.make (digits - String.length d) '0'; d ]
+    end
+    else Printf.sprintf "%.12g" f
 
 (* an SVG number or length attribute — int | float | string, the same total coercion as [node] *)
 let num (x : 'a) : string =
   let r = Obj.repr x in
-  if Obj.is_int r then string_of_int (Obj.magic x)
+  if Obj.is_int r then int_text (Obj.magic x)
   else if Obj.tag r = Obj.string_tag then (Obj.magic x : string)
   else if Obj.tag r = Obj.double_tag then number_text (Obj.magic x)
   else invalid_arg "Fur.num: an SVG number is an int, a float or a string"
 
-(* ---- THE sanctioned unsafe primitive ----
-   JSX child/key slots accept int | float | string | vnode | vnode list in the same position —
-   ad-hoc polymorphism OCaml can't express in the type system. This is the ONE place
-   we use Obj, and it is TOTAL over that contract:
-     - is_int      -> a literal int   -> Text (string_of_int …)
-     - string      -> a string        -> Text …
-     - double      -> a float         -> Text (string_of_float …)
-     - a cons cell -> a vnode list    -> ONE Fragment (a helper returning several siblings,
-                       e.g. [{shared_head ctx}]; flattened at serialize time)
-     - else        -> ALREADY a vnode -> returned as-is
-   The [vnode list] case is what makes a `{expr}` child that evaluates to a list of nodes
-   render as a fragment instead of silently corrupting: a non-empty list is a `::` block —
-   tag 0, size 2 — which no vnode constructor is (Text alone is tag 0, but size 1). The ppx
-   emits [node]/[skey] only in child/key position, never wrapping a value it already knows is
-   a vnode; the [%test]s below LOCK the tag/size assumption so a future [vnode] reshape can't
-   silently break the list branch. (An empty [[]] is the int 0 — indistinguishable from a bare
-   0 — so it renders as text "0"; splice a real fragment, or a non-empty list, if you mean one.) *)
-let node (x : 'a) : vnode =
+(* ---- What stands between braces: {expr} ----
+   A child is an int, a float, a string, a vnode or a list of these. OCaml has no type for that, so [node] looks at the
+   value, and this is the one place where Fur does. Whatever is none of them is refused: a record is not read as if it were
+   markup, and nothing but {!raw} gets into a page unescaped. What cannot be told apart is an int from a constant
+   constructor: [None], [false] and [[]] are 0. The ppx therefore writes {!frag} around what it sees to be a list. *)
+let not_a_child r =
+  let what =
+    if Obj.tag r = Obj.closure_tag then "a function (is an argument missing?)"
+    else if Obj.tag r = 0 && Obj.size r = 1 then "a Some (match it, or use Option.value)"
+    else if Obj.tag r = Obj.custom_tag then "an int64, an int32 or another number that has to be made a text first"
+    else "a record, a tuple or a value of a type of your own (write the field, or make a text of it)"
+  in
+  invalid_arg ("Fur: {…} in markup is a text, a number, markup or a list of these, and this is " ^ what)
+
+let rec node : 'a. 'a -> vnode = fun x ->
   let r = Obj.repr x in
-  if Obj.is_int r then Text (string_of_int (Obj.magic x))
-  else if Obj.tag r = Obj.string_tag then Text (Obj.magic x)
-  else if Obj.tag r = Obj.double_tag then Text (number_text (Obj.magic x))
-  else if Obj.tag r = 0 && Obj.size r = 2 then Fragment (Obj.magic x : vnode list)
-  else (Obj.magic x : vnode)
-(* key coercion (same contract, int|string) so key=t.id works as well as key="x" *)
+  if Obj.is_int r then Text (int_text (Obj.magic x))
+  else
+    let tag = Obj.tag r in
+    if tag = Obj.string_tag then Text (Obj.magic x)
+    else if tag = Obj.double_tag then Text (number_text (Obj.magic x))
+    else if tag > 4 || Obj.size r = 0 then not_a_child r
+    else if Obj.field r 0 == Obj.repr mark then (Obj.magic x : vnode)
+    else if tag = 0 && Obj.size r = 1 && is_text (Obj.field r 0) then (Obj.magic x : vnode)
+    else if tag = 0 && Obj.size r = 2 then frag (nodes r r)
+    else not_a_child r
+
+and is_text r = (not (Obj.is_int r)) && Obj.tag r = Obj.string_tag
+
+(* the list as it is, if all in it are vnodes already *)
+and nodes whole r : vnode list =
+  if Obj.is_int r then if r == Obj.repr 0 then [] else not_a_child whole
+  else if Obj.tag r <> 0 || Obj.size r <> 2 then not_a_child whole
+  else
+    let first = Obj.field r 0 and others = Obj.field r 1 in
+    let v = node first in
+    let vs = nodes whole others in
+    if Obj.repr v == first && Obj.repr vs == others then (Obj.obj r : vnode list) else v :: vs
+
+(* the key of an element, an int or a string *)
 let skey (x : 'a) : string =
   let r = Obj.repr x in
-  if Obj.is_int r then string_of_int (Obj.magic x) else (Obj.magic x : string)
+  if Obj.is_int r then int_text (Obj.magic x)
+  else if is_text r then (Obj.magic x : string)
+  else invalid_arg "Fur: a key is an int or a string"
 
 (* JS-like list rendering order: each items (fun x -> …)  ==  items.map(x => …) *)
 let each l f = List.map f l
 let with_key k = function
-  | Elem { tag; attrs; children; _ } -> Elem { tag; key = Some k; attrs; children }
-  | Comp c -> Comp { c with ckey = Some k }
+  | Elem e -> Elem { e with key = Some k }
+  | Comp (_, c) -> Comp (mark, { c with ckey = Some k })
   | v -> v
 (* Flatten fragments AND coalesce adjacent text into one Text node. SSR serializes
    consecutive text (e.g. "iso — " ^ count ^ " todos") into a SINGLE DOM text node,
    so the client must present the same single child or hydration adoption desyncs. *)
 let rec flatten l =
-  let expanded = List.concat_map (function Fragment xs -> flatten xs | v -> [v]) l in
+  let expanded = List.concat_map (function Fragment (_, xs) -> flatten xs | v -> [v]) l in
   let rec coalesce = function
     | Text a :: Text b :: rest -> coalesce (Text (a ^ b) :: rest)
     | x :: rest -> x :: coalesce rest
@@ -421,7 +472,9 @@ let escape s =
   let b = Buffer.create (String.length s + 16) in
   escape_into b s;
   Buffer.contents b
-let is_void = function "input"|"br"|"img"|"hr"|"meta"|"link" -> true | _ -> false
+let is_void = function
+  | "area" | "base" | "br" | "col" | "embed" | "hr" | "img" | "input" | "link" | "meta" | "source" | "track" | "wbr" -> true
+  | _ -> false
 
 (* ONE serializer. [style] is a per-element hook returning extra inline-style declarations to merge into
    the element — the seam the email inliner uses to flatten a stylesheet into [style=] attributes. The
@@ -442,9 +495,9 @@ let merge_style attrs extra =
 let html_into b (style : (tag:string -> attrs:(string * string) list -> string option) option) v =
   let rec go = function
     | Text s -> escape_into b s
-    | Raw s -> Buffer.add_string b s
-    | Fragment l -> List.iter go l
-    | Comp c -> go ((c.setup ()) ())   (* SSR: run setup + render once, no reactivity *)
+    | Raw (_, s) -> Buffer.add_string b s
+    | Fragment (_, l) -> List.iter go l
+    | Comp (_, c) -> go ((c.setup ()) ())   (* SSR: run setup + render once, no reactivity *)
     | Elem { tag; attrs; children; _ } ->
       let attrs =
         match style with
@@ -460,26 +513,30 @@ let html_into b (style : (tag:string -> attrs:(string * string) list -> string o
       if is_void tag then Buffer.add_string b "/>"
       else begin
         Buffer.add_char b '>';
-        List.iter go (flatten children);
+        List.iter go children;
         Buffer.add_string b "</"; Buffer.add_string b tag; Buffer.add_char b '>'
       end
   in
   go v
 
-let html_with style v = let b = Buffer.create 4096 in html_into b (Some style) v; Buffer.contents b
+(* A page is written into the buffer of the page before, which has grown to its size: nothing is copied while it grows, and
+   the GC has less to do. It is taken away meanwhile, since a page may render another one within. A huge one is not kept. *)
+let written write =
+  let rt = rt () in
+  let b = match rt.paper with Some b -> rt.paper <- None; b | None -> Buffer.create 4096 in
+  write b;
+  let html = Buffer.contents b in
+  if String.length html <= 1_000_000 then (Buffer.clear b; rt.paper <- Some b);
+  html
 
-let to_html v = let b = Buffer.create 4096 in html_into b None v; Buffer.contents b
+let html_with style v = written (fun b -> html_into b (Some style) v)
+let to_html v = written (fun b -> html_into b None v)
 let to_html_of make = to_html (make () ())   (* a component's setup () then render () → HTML, in one call *)
 let to_html_styled ~style v = html_with style v
 
 (* A full HTML document: the only thing to_html can't express is the doctype. A
-   server-only template is just a vnode rooted at <html>; this renders it. [size] is about how long it
-   gets: a buffer that is large enough from the start is not copied into larger ones while it grows. *)
-let document ?(size = 4096) v =
-  let b = Buffer.create size in
-  Buffer.add_string b "<!doctype html>";
-  html_into b None v;
-  Buffer.contents b
+   server-only template is just a vnode rooted at <html>; this renders it. *)
+let document v = written (fun b -> Buffer.add_string b "<!doctype html>"; html_into b None v)
 
 (* ---- Head: data-driven, reactive head management (à la Vue's @unhead) ----
 
@@ -1243,7 +1300,7 @@ module Doc = struct
   let lang ?(default = "en") c = if c.lang = "" then default else c.lang (* the page's Head.lang *)
   let styles c = raw c.styles                               (* collected CSS *)
   let outlet c = raw c.body                                 (* the SSR'd app body *)
-  let seed c rest = Fragment [ Raw "<script>"; Raw c.data; Raw "</script>"; Raw rest ]
+  let seed c rest = frag [ raw "<script>"; raw c.data; raw "</script>"; raw rest ]
   (* the page's JavaScript, whatever the page is: an inlined client (dev tooling), the app's bundle
      (a SPA — its hydration covers any island too), the islands bundle (a static page that rendered an
      island), or nothing at all *)
@@ -1371,7 +1428,7 @@ module Reconcile (B : BACKEND) = struct
     | Attr (k, v) -> B.set_attr node k v
     | Handler (ev, f) -> ensure_handler handlers node ev f
   let key_of_m = function MElem e -> e.key | MComp mc -> mc.mckey | _ -> None
-  let key_of_v = function Elem { key; _ } -> key | Comp { ckey; _ } -> ckey | _ -> None
+  let key_of_v = function Elem { key; _ } -> key | Comp (_, { ckey; _ }) -> ckey | _ -> None
   let has_key v = key_of_v v <> None
 
   (* the namespace new elements are created in: inside an [<svg>] everything is SVG until a
@@ -1386,13 +1443,13 @@ module Reconcile (B : BACKEND) = struct
 
   let rec create = function
     | Text s -> MText (B.create_text s)
-    | Comp c -> mount_comp c
+    | Comp (_, c) -> mount_comp c
     | Fragment _ -> MText (B.create_text "")
     (* [Raw] is the SERVER-only escape hatch (to_html emits it verbatim). The client backend has no
        markup-injection op by design (XSS posture), so a Raw created client-side degrades to an INERT
        text node showing the markup source — visible and debuggable, never executed. *)
-    | Raw s -> MText (B.create_text s)
-    | Elem { tag; key; attrs; children } ->
+    | Raw (_, s) -> MText (B.create_text s)
+    | Elem { tag; key; attrs; children; _ } ->
       let svg = !in_svg || tag = "svg" in
       let node = if svg then B.create_svg_element tag else B.create_element tag in
       let handlers = Hashtbl.create 4 in
@@ -1454,11 +1511,11 @@ module Reconcile (B : BACKEND) = struct
     | Text _ as v ->
       (* the adoptee must be a text node; a drifted element here would be patched as text *)
       if B.is_text dom then MText dom else hydrate_recover dom v
-    | Comp c -> instantiate ~first:(fun v -> hydrate dom v) c
+    | Comp (_, c) -> instantiate ~first:(fun v -> hydrate dom v) c
     | Fragment _ -> MText dom
     (* Raw was SSR-emitted verbatim — adopt whatever node it produced as-is (opaque, never patched) *)
     | Raw _ -> MText dom
-    | (Elem { tag; key; attrs; children }) as v ->
+    | (Elem { tag; key; attrs; children; _ }) as v ->
       (* tag must match; otherwise adopt-in-place would corrupt the tree on the first patch *)
       if B.node_tag dom <> Some (String.lowercase_ascii tag) then hydrate_recover dom v
       else begin
@@ -1496,7 +1553,7 @@ module Reconcile (B : BACKEND) = struct
     | MElem e, Elem { tag; attrs; children; _ } when e.tag = tag ->
       patch_attrs e attrs; e.attrs <- attrs;
       e.children <- reconcile_children ~parent:e.node e.children (flatten children); m
-    | MComp mc, Comp c when mc.mcid = c.cid && mc.mckey = c.ckey ->
+    | MComp mc, Comp (_, c) when mc.mcid = c.cid && mc.mckey = c.ckey ->
       (* kept: no second setup — but the parent re-described it, so feed it the new props *)
       (match mc.mfeed with
        | Some deliver ->
@@ -1777,14 +1834,46 @@ let%test_unit "fragment concats" =
   Hunt_unit.check_eq "fragment concats"
     ~expected:"ab" ~got:(to_html (frag [text "a"; text "b"]))
 
-(* LOCK the runtime-layout assumption `node`'s vnode-list branch relies on: a non-empty `::` is
-   tag 0 / size 2, and NO vnode constructor shares that shape (Text is tag 0 but size 1; Raw/Elem/
-   Fragment/Comp are tags 1–4). If a future reshape of [vnode] breaks this, THIS test fails loudly
-   rather than `node` silently misreading a list as a Text. *)
-let%test "node's vnode-list layout assumption holds" =
-  Obj.tag (Obj.repr (Text "")) = 0 && Obj.size (Obj.repr (Text "")) = 1
-  && Obj.tag (Obj.repr [ text "a" ]) = 0 && Obj.size (Obj.repr [ text "a" ]) = 2
-  && Obj.size (Obj.repr (Raw "")) = 1 && Obj.size (Obj.repr (frag [])) = 1
+(* what is no child is refused, whatever it looks like in memory *)
+type a_fox = { name : string; age : int } [@@warning "-69"]
+type looks_like = L0 of int | L1 of string | L2 of string * int * int * int | L3 of string list | L4 of a_fox
+
+let%test_unit "a child that is no text, number or markup is refused, and says what it is" =
+  let refused what x =
+    match node x with
+    | v -> Hunt_unit.fail ("it became " ^ to_html v)
+    | exception Invalid_argument why -> Hunt_unit.check ("it says: " ^ what) (Hunt_unit.contains why what)
+  in
+  refused "a record" { name = "vixen"; age = 3 };
+  refused "a record" ("den", 4, 2);
+  refused "a record" [| 1; 2 |];
+  refused "a record" ([||] : int array);
+  refused "a record" (L1 "<script>");
+  refused "a record" (L2 ("b", 0, 0, 0));
+  refused "a record" (L3 [ "b" ]);
+  refused "a record" (L4 { name = ""; age = 0 });
+  refused "a Some" (Some 3);
+  refused "a Some" (Some { name = "vixen"; age = 3 });
+  refused "a Some" (L0 1);
+  refused "a function" (fun x -> x + 1);
+  refused "an int64" 3L;
+  refused "a record" [ { name = "vixen"; age = 3 } ]
+
+let%test_unit "a list of texts, numbers and markup is a child" =
+  Hunt_unit.check_eq "numbers" ~expected:"12" ~got:(to_html (node [ 1; 2 ]));
+  Hunt_unit.check_eq "texts, escaped" ~expected:"a&lt;" ~got:(to_html (node [ "a"; "<" ]));
+  Hunt_unit.check_eq "lists in it" ~expected:"abc" ~got:(to_html (node [ [ text "a" ]; [ text "b"; text "c" ] ]));
+  let all = [ text "a"; h "b" [] [] ] in
+  Hunt_unit.check "nothing is copied" (match node all with Fragment (_, l) -> l == all | _ -> false)
+
+let%test "a number as markup has it" =
+  List.map number_text [ 3.; -0.; 1e9; 123456789012.; -4. ] = [ "3"; "0"; "1000000000"; "123456789012"; "-4" ]
+  && List.for_all (fun f -> number_text f = Printf.sprintf "%.12g" f) [ 2.5; 0.05; -0.007; 19.99; 0.1 +. 0.2; 999999.999; 1234567.125; 1. /. 3.; 1e-9; -12.34 ]
+
+let%test "an int, too" = List.for_all (fun n -> int_text n = string_of_int n) [ 0; 9; 10; 99; 100; 12345; -1; -120; max_int; min_int ]
+
+let%test "a number has the digits that printf gives it" =
+  List.for_all (fun i -> let f = float ((i * 7919) - 40_000_000) /. 1000. in f = 0. || number_text f = Printf.sprintf "%.12g" f) (List.init 10_000 Fun.id)
 
 let%test_unit "node coerces a vnode list to one fragment (the head-share footgun, closed)" =
   Hunt_unit.check_eq "node list -> fragment"
@@ -2365,7 +2454,7 @@ let%test "a server render's cleanups run when its context ends: a long-lived sig
         let doubled = memo (fun () -> get global * 2) in
         let (_stop : unit -> unit) = watch (fun () -> ignore (get doubled)) in
         on_cleanup (fun () -> incr cleaned);
-        to_html (Elem { tag = "b"; key = None; attrs = []; children = [ Text (string_of_int (peek doubled)) ] }))
+        to_html (h "b" [] [ Text (string_of_int (peek doubled)) ]))
   in
   let pages = List.init 50 (fun _ -> render ()) in
   List.for_all (( = ) "<b>2</b>") pages && !cleaned = 50 && Atomic.get global.subs = []

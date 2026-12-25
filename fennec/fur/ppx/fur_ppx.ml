@@ -13,7 +13,8 @@ let dash s = String.map (fun c -> if c = '_' then '-' else c) s
 let lid_str f = match f.pexp_desc with
   | Pexp_ident { txt; _ } -> Some (String.concat "." (Longident.flatten_exn txt)) | _ -> None
 let head c = match c.pexp_desc with Pexp_apply (f, _) -> lid_str f | _ -> None
-let list_heads = ["List.map";"List.mapi";"List.filter_map";"List.concat_map";"Array.map";"each";"Fur.each"]
+let list_heads =
+  [ "each"; "Fur.each"; "List.map"; "List.mapi"; "List.rev_map"; "List.map2"; "List.filter_map"; "List.concat_map"; "List.concat"; "List.flatten"; "List.init"; "List.rev"; "Array.to_list" ]
 (* an event attribute (onClick, onInput, …): on + UpperCase *)
 let is_event name = String.length name > 2 && name.[0]='o' && name.[1]='n' && name.[2] >= 'A' && name.[2] <= 'Z'
 (* handler sugar: wrap a unit statement in `fun () ->`, but leave real functions /
@@ -35,25 +36,37 @@ let is_vnode_head h =
    hand-written `node`/`frag`/`text`/`raw` still compiles. *)
 let is_passthrough_head h =
   is_vnode_head h || List.mem h [ "node"; "frag"; "text"; "raw"; "Fur.text"; "Fur.raw" ]
-(* JSX child positions accept three shapes, mapped UNIFORMLY to the runtime:
-   - a list-producing expression (each / List.map / …) -> wrapped in {!Fur.frag} (a
-     `vnode list` becomes one fragment child), so userland writes a bare `each` — never
-     `frag (each …)`;
-   - an expression that already evaluates to a vnode (a nested <jsx> element/component, an
-     `outlet ()`, or an explicit node/frag/text) -> passed through untouched (the one runtime
-     coercion, never doubled);
-   - any other VALUE expression -> wrapped in {!Fur.node}, the total int|float|string|vnode
-     coercion, so userland writes `(expr)` and never spells `node` itself. *)
-let wrap_child ~loc c =
-  match head c with
-  | Some h when List.mem h list_heads -> [%expr Fur.frag [%e c]]
-  | Some h when is_passthrough_head h -> c
-  | _ -> [%expr Fur.node [%e c]]
 let rec list_elements e = match e.pexp_desc with
   | Pexp_construct ({ txt = Lident "[]"; _ }, None) -> Some []
   | Pexp_construct ({ txt = Lident "::"; _ }, Some { pexp_desc = Pexp_tuple [hd; tl]; _ }) ->
     (match list_elements tl with Some r -> Some (hd :: r) | None -> None)
   | _ -> None
+
+(* What stands between braces, {expr}. A list, by the function that makes it, is one fragment, also when it is empty. What
+   is markup already stays as it is. Any other value goes through {!Fur.node}, which makes a text of a number or a string.
+   It goes by what the expression ends in, so each branch of a condition is a child of its own: one can be a text and the
+   other an element, and an [if] without an [else] is nothing where its condition does not hold. *)
+let rec wrap_child ~loc c =
+  let inside = wrap_child ~loc in
+  let is_list h = List.mem h list_heads in
+  match c.pexp_desc with
+  | Pexp_ifthenelse (cond, yes, no) ->
+    let no = match no with Some no -> inside no | None -> [%expr Fur.frag []] in
+    { c with pexp_desc = Pexp_ifthenelse (cond, inside yes, Some no) }
+  | Pexp_match (v, cases) -> { c with pexp_desc = Pexp_match (v, List.map (fun case -> { case with pc_rhs = inside case.pc_rhs }) cases) }
+  | Pexp_unreachable -> c
+  | Pexp_let (rf, vbs, body) -> { c with pexp_desc = Pexp_let (rf, vbs, inside body) }
+  | Pexp_sequence (first, last) -> { c with pexp_desc = Pexp_sequence (first, inside last) }
+  | Pexp_open (o, body) -> { c with pexp_desc = Pexp_open (o, inside body) }
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "|>"; _ }; _ }, [ _; (Nolabel, last) ])
+    when (match (lid_str last, head last) with Some h, _ | None, Some h -> is_list h | None, None -> false) -> [%expr Fur.frag [%e c]]
+  | _ when list_elements c <> None -> (
+    match list_elements c with Some es -> [%expr Fur.frag [%e Ast_builder.Default.elist ~loc (List.map inside es)]] | None -> c)
+  | _ -> (
+    match head c with
+    | Some h when is_list h -> [%expr Fur.frag [%e c]]
+    | Some h when is_passthrough_head h -> c
+    | _ -> [%expr Fur.node [%e c]])
 
 (* ---- elements: lowered straight to [Fur.h] from the spec table ----
    A JSX element's attributes are known at compile time, so it becomes [Fur.h tag [attrs] children]

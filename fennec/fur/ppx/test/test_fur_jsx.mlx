@@ -250,8 +250,6 @@ let%test "head elements: <link sizes media>, <meta http-equiv>, <script nomodule
   has h {|sizes="any"|} && has h {|media="(prefers-color-scheme: dark)"|} && has h {|http-equiv="refresh"|}
   && has h {|nomodule|}
 
-let () = exit (Hunt_unit.run ())
-
 (* JSX whitespace: a one-line space between children is kept (two inline elements a space apart render
    a space apart); indentation across lines is layout and drops *)
 let spaced who = <p><span>{who}</span> <button>Sign out</button></p>
@@ -267,3 +265,17 @@ let%test "indentation between elements drops" = Fur.to_html (laid_out ()) = "<p>
 let stamped at = <p><time datetime=(Fur.Time.iso at)>{Fur.Time.date at}</time>{Fur.frag []}</p>
 let%test "{Fur.Time.date t} renders as text" =
   Fur.to_html (stamped 0.) = {|<p><time datetime="1970-01-01T00:00:00Z">1970-01-01</time></p>|}
+
+(* what an expression between braces ends in is the child, in each of its branches *)
+let den foxes = <ul>{if foxes = [] then "nobody" else <b>{List.length foxes}</b>}{if List.length foxes > 1 then <i>crowded</i>}</ul>
+let%test "one branch is a text and the other an element" = Fur.to_html (den [ "vixen" ]) = "<ul><b>1</b></ul>"
+let%test "an if without an else is nothing" = Fur.to_html (den []) = "<ul>nobody</ul>"
+let%test "or what it says" = Fur.to_html (den [ "a"; "b" ]) = "<ul><b>2</b><i>crowded</i></ul>"
+
+let mood who = <p>{match who with None -> [] | Some [] -> "alone" | Some names -> names |> List.map (fun n -> <b>{n}</b>)}</p>
+let%test "a match: nothing, a text, or a list" = List.map (fun w -> Fur.to_html (mood w)) [ None; Some []; Some [ "a"; "b" ] ] = [ "<p></p>"; "<p>alone</p>"; "<p><b>a</b><b>b</b></p>" ]
+let%test "an empty list is nothing, however it is made" =
+  let none : string list = [] in
+  Fur.to_html <p>{none |> List.map (fun n -> <b>{n}</b>)}{List.map (fun n -> <b>{n}</b>) none}{each none (fun n -> <b>{n}</b>)}{let l = none in List.map text l}</p> = "<p></p>"
+
+let () = exit (Hunt_unit.run ())

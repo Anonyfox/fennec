@@ -1,0 +1,12 @@
+; What Fur costs: `dune exec --release fennec/fur/bench/speed.exe`. It is no test and nothing builds it along.
+
+(executable
+ (name speed)
+ (optional)
+ (enabled_if
+  (= %{profile} release))
+ (preprocess
+  (pps fennec.fur.ppx))
+ (flags
+  (:standard -open Fur))
+ (libraries fennec.fur fennec.fur.platform_native unix))

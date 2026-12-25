@@ -1,0 +1,25 @@
+(* Pages as they are: a feed with a component for each entry, a large table, and one with much text. *)
+
+module Entry = struct
+  let make ~title ~by ~votes () =
+    let mine = signal false in
+    <li class={if !mine then "entry mine" else "entry"}>
+      <button onClick={mine := not !mine}>{votes}</button>
+      <a href="/entries">{title}</a>
+      <small>by {by}, {votes} votes</small>
+    </li>
+end
+
+module Feed = struct
+  let make ~n () = <main><h1>Foxes</h1><ul>{each (List.init n Fun.id) (fun i -> <Entry key={i} title={"A fox & its den " ^ string_of_int i} by="vixen" votes={i} />)}</ul></main>
+end
+
+module Table = struct
+  let make ~n () =
+    <table><tbody>{each (List.init n Fun.id) (fun i -> <tr key={i}><td>{i}</td><td class="name">{"den " ^ string_of_int i}</td><td>{float_of_int i /. 4.}</td><td><a href="#">open</a> or <a href="#">close</a></td></tr>)}</tbody></table>
+end
+
+module Prose = struct
+  let text = String.concat " " (List.init 60 (fun _ -> "the fennec sleeps in the sand by day"))
+  let make ~n () = <article>{each (List.init n Fun.id) (fun i -> <p key={i}>{text} <em>{i}</em> {text}</p>)}</article>
+end

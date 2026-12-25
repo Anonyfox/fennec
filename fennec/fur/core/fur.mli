@@ -379,11 +379,10 @@ val attr : string -> string -> attr
 (** [class_ name] — shorthand for [attr "class" name]. *)
 val class_ : string -> attr
 
-(** [node v] — coerce a heterogeneous child: pass an [int], [float], [string], or [vnode]
-    as a child of {!h} without explicit conversion. In [.mlx] userland writes the value escape
-    [{expr}]; the pre-pass lowers it to a paren value-child and the ppx inserts {!node} there, so
-    userland never spells [node] (an unsupported child type is still a compile error). Idempotent:
-    an explicit [{node x}] is not re-wrapped. *)
+(** [node v] — what [{expr}] in a [.mlx] file becomes: an [int], a [float], a [string], markup, or a list of these as a
+    child of {!h}. The ppx writes it, so userland never does, and markup stays as it is.
+    @raise Invalid_argument for anything else: a record, an option, a function. The message says what it was. Only a
+    constant constructor cannot be told from an int: [None] and [false] are ["0"], [true] is ["1"]. *)
 val node : 'a -> vnode
 
 (** Draw SVG in a component — a chart, an icon, a diagram: write [<svg>], [<g>], [<rect>], [<path>],
@@ -425,9 +424,8 @@ val to_html_of : (unit -> unit -> vnode) -> string
     seam the email CSS inliner builds on — it has no email knowledge of its own. *)
 val to_html_styled : style:(tag:string -> attrs:(string * string) list -> string option) -> vnode -> string
 
-(** [document root] — serialize the full page: [<!doctype html>] followed by {!to_html root}. [size] is about how
-    many bytes it will be, for whoever knows. *)
-val document : ?size:int -> vnode -> string
+(** [document root] — serialize the full page: [<!doctype html>] followed by {!to_html root}. *)
+val document : vnode -> string
 
 (** Wall-clock seconds since the Unix epoch, on the server AND in the browser — for code that runs on
     both, like an optimistic method stub stamping the row it predicts (the server's stamp replaces it). *)
