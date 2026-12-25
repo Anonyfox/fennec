@@ -77,4 +77,14 @@ let () =
     (print_endline "FAIL the browser's console does not say it"; exit 1);
   from_server {|{"msg":"ready","subs":["s2"]}|};
   shows "until the server sends it after all, to somebody who has signed in" (true, true, []);
+
+  (* what a page does by itself brings nothing along that only a hand-written query needs: that would be half a bundle more *)
+  ignore (Fennec_accounts_client.of_ddp (Ddp_client.default ()), Fur.peek (Pulse.total ~name:"dens" ()));
+  let by_hand = Bson.doc [ ("$expr", Bson.bool true) ] in
+  (match Query.Matcher.plain by_hand with
+  | exception Burrow_core.Refused.Refused (code, _) when code = Query.Vocabulary.missing -> print_endline "  ok   a page has of the query language what its queries need"
+  | _ -> print_endline "FAIL something of Fennec's client brings the whole query language into every page"; exit 1);
+  ignore ((Ddp_client.find [@alert "-deprecated"]) (Ddp_client.default ()) "dens" ());
+  ignore (Query.Matcher.plain by_hand);
+  print_endline "  ok   and all of it for a query by hand";
   exit 0
