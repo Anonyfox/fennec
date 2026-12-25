@@ -52,8 +52,8 @@ val own_doc : public_item -> string
     "Server-Sent Events" for "server sent events". Fewer than two words is no phrase. *)
 val verbatim : snapshot -> string list -> public_item list
 
-(** The task's most specific word — the one the fewest public items mention; [None] for a one-word task
-    or when no word occurs in the index. *)
+(** The task's most specific word — the one clearly fewer public items mention than any other; [None] if there
+    is none, or for a one-word task. *)
 val rarest_term : snapshot -> string list -> string option
 
 val linked_evidence : snapshot -> string -> evidence list

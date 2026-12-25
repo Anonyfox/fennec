@@ -25,7 +25,8 @@ let leaf path =
   | x :: _ -> x
   | [] -> path
 
-let depth path = List.length (String.split_on_char '.' path)
+(* as an app writes it: what [Fennec.Fur] has, [Fur] has *)
+let depth path = match String.split_on_char '.' path with "Fennec" :: "Fur" :: (_ :: _ as rest) -> 1 + List.length rest | names -> List.length names
 
 let family path =
   match String.split_on_char '.' path with
@@ -128,11 +129,11 @@ let command_name_score terms (i : public_item) =
 let words_beyond terms path =
   match String.split_on_char '.' path with
   | [] | [ _ ] -> 0
-  | _ :: names -> List.length (List.filter (fun w -> not (Normalize.mem w terms)) (List.sort_uniq String.compare (Normalize.code_words (String.concat "." names))))
+  | "Fennec" :: "Fur" :: (_ :: _ as names) | _ :: names -> List.length (List.filter (fun w -> not (Normalize.mem w terms)) (List.sort_uniq String.compare (Normalize.code_words (String.concat "." names))))
 
 let%test "what a name says beyond the task" =
   let beyond = words_beyond (Normalize.query "session") in
-  beyond "Paw.Session" = 0 && beyond "Fennec.Accounts.session_doc" = 2 && beyond "Paw.Session.make" = 1
+  beyond "Paw.Session" = 0 && beyond "Fennec.Accounts.session_doc" = 2 && beyond "Paw.Session.make" = 1 && beyond "Fennec.Fur.Session" = 0
 
 let name_score terms (i : public_item) = if is_surface_item i.kind then command_name_score terms i else name_match_score terms i.path
 

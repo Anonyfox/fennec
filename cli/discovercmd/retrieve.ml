@@ -487,13 +487,17 @@ let verbatim snapshot phrase =
     List.filteri (fun k _ -> has_phrase phrase docs.(k)) (Array.to_list rt.public_items)
 
 (* the task's most SPECIFIC word: the one the fewest APIs mention ("mount" in "run code when a component
-   mounts", "html" in "send html"). A word no API mentions says nothing about which API to pick. *)
+   mounts", "html" in "send html"). A word no API mentions says nothing about which API to pick, and of two that
+   are about as rare neither is the one: a sentence more in any doc would turn the answer around. *)
 let rarest_term snapshot terms =
   let rt = runtime snapshot in
   terms
   |> List.filter_map (fun t -> match Array.length (posting_refs rt.api_by_term t) with 0 -> None | n -> Some (t, n))
   |> List.sort (fun (_, a) (_, b) -> compare a b)
-  |> function (t, _) :: _ when List.length terms >= 2 -> Some t | _ -> None
+  |> function
+  | (_, n) :: (_, next) :: _ when 4 * n > 3 * next -> None
+  | (t, _) :: _ when List.length terms >= 2 -> Some t
+  | _ -> None
 
 (* read off the index the other way round: from an API to its windows, not from each window to its APIs *)
 let link_ranks snapshot api_ids =

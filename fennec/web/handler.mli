@@ -47,7 +47,7 @@ val html :
 (** Answer a vnode FRAGMENT (no document shell) — partials / progressive swaps. *)
 val fragment : ?status:int -> Conn.t -> Fur.vnode -> Conn.t
 
-(** Redirect (post-redirect-get), optionally carrying a message to the next page in the session: the
+(** Redirect, with a flash message for the next page if there is something to say (post-redirect-get): the
     notice [~flash:"Saved"] ([Fur.flash ()]) or the alert [~alert:"Not possible"] ([Fur.alert ()]). *)
 val redirect : ?status:int -> ?flash:string -> ?alert:string -> Conn.t -> string -> Conn.t
 
