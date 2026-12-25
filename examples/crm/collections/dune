@@ -7,5 +7,5 @@
 (library
  (name bb_collections)
  (wrapped false)
- (libraries fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec.bson)
+ (libraries fennec.fur fennec.pulse.sift fennec.pulse.live.client fennec.bson)
  (preprocess (pps fennec.fur.ppx)))

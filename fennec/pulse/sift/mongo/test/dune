@@ -1,5 +1,0 @@
-; Golden tests over the $jsonSchema rendering — pure Bson structure assertions.
-(test
- (name test_collection)
- (libraries fennec.pulse.sift.mongo fennec.pulse.sift hunt.unit)
- (preprocess (pps hunt.ppx)))

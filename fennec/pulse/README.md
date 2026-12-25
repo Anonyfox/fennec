@@ -9,18 +9,23 @@ filters, and the client's cache — the server and the browser run the *same* qu
 ## The userland surface
 
 ```ocaml
-(* one typed collection, defined once by its Sift codec (see sift/README.md) *)
-let tickets = App.collection Ticket.def
+(* collections/ticket.ml: the record is the collection *)
+type status = Open | Closed [@@deriving model]
 
-let () =
-  App.publish Ticket.def;                              (* live DDP + the SSR seed, one call *)
-  App.method_ Ticket.close (fun inv id ->              (* a typed method with its invocation *)
-      App.update Ticket.def ~where:[ Filter.eq "_id" id ] Update.(set "open" false))
+type t = { id : string; subject : string; [@trim] [@non_empty] status : status }
+[@@deriving collection ~name:"tickets"]
+
+(* server.ml: live over DDP, and in the first page *)
+let () = Pulse.publish Ticket.collection ~where:(fun ~user_id:_ -> Ticket.([%q status = Open]))
+
+(* web/methods/close.mlx: a typed function that the browser calls *)
+let close (id : string) : unit =
+  ignore (Pulse.update Ticket.collection ~where:Ticket.([%q id = id]) Ticket.([%set status = Closed]))
 ```
 
-Reads and writes are typed end-to-end: `App.insert def value` validates through the codec;
-`where:[%q { open = true }]` / `Filter.*` compile to the same selector semantics on every backend
-(`:memory:` / `burrow://` / `mongodb://` — one `MONGO_URL`, see [mongo/README.md](../../mongo/README.md)).
+Reads and writes are typed end to end: `Ticket.create value` validates through the codec;
+`[%q status = Open]` / `Filter.*` compile to the same selector semantics on every backend
+(`:memory:` / `burrow://` / `mongodb://` — one `MONGO_URL`, see [burrow](https://github.com/fennec-ml/burrow)).
 A **workflow** (`let[@workflow] place_order arg = …`) runs in one transaction — commit on return,
 rollback on raise, read-your-writes, on every backend natively — and its **reactions**
 (`[@after place_order]`, `[@before …]` guards) plus the effects **outbox** and the **scheduler**
@@ -52,7 +57,7 @@ write → Backend.observe_changes → Reactive (one live set for all who ask the
 | `fennec.pulse.live` (+ `.live.client`) | the merge box + DDP server glue; the browser/native DDP clients |
 | `fennec.pulse.method` | typed method definitions (shared by server dispatch + client stubs) |
 | `fennec.pulse.workflow` (+ `.ppx`) | transactional workflows, reactions, the effects outbox (exactly-once via idempotent delivery), the at-most-once cluster scheduler — each `.mli`'d, each `tick`-driveable in tests |
-| `fennec.pulse.sift` (4 libs) | the typed-BSON toolkit every model rides on — [sift/README.md](sift/README.md) |
+| `fennec.pulse.sift` (+ `.ppx`) | burrow's typed documents under the names an app writes (`Sift`, `Filter`, `Update`, `Sort`, `Index`, `Projection`, `Def`), the lists of values that a method takes, and the verbs that `[@@deriving collection]` puts on a module |
 | `js_gate` | the build-time gate: a native unit reaching the browser closure fails the BUILD, not the runtime |
 
 ## Design points

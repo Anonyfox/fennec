@@ -16,17 +16,14 @@ let _reactives : (string, R.Collection.t) Hashtbl.t = Hashtbl.create 16
 
 let collection (def : 'a Def.t) : 'a T.t =
   let name = Def.name def in
-  let coll =
-    match Hashtbl.find_opt _reactives name with
-    | Some c -> c
-    | None ->
-        let c = R.Collection.create ~name (D.collection ~name ()) in
-        Hashtbl.replace _reactives name c;
-        T.reconcile c (Def.all_indexes def);
-        T.install_validator c (Def.validator def);
-        c
-  in
-  T.of_reactive def coll
+  match Hashtbl.find_opt _reactives name with
+  | Some c -> T.over c def
+  | None ->
+      let c = R.Collection.create ~name (D.collection ~name ()) in
+      Hashtbl.replace _reactives name c;
+      let t = T.over c def in
+      T.prepare ~failed:T.failed t;
+      t
 
 (* Open every declared collection at boot — creation, index + validator reconcile — so that schema work
    never lands on a first request's path, and never inside a workflow's transaction (where the embedded
@@ -162,24 +159,17 @@ let count (def : 'a Def.t) ?where () : int = T.count (collection def) ?where ()
 (** [find def ?where ?sort ?skip ?limit ()] — matching aggregates, ordered and windowed in the engine. *)
 let find (def : 'a Def.t) ?where ?sort ?skip ?limit () : 'a list = T.find (collection def) ?where ?sort ?skip ?limit ()
 
-let project (def : 'a Def.t) fields ?where ?sort ?skip ?limit () = T.find_p (collection def) fields ?where ?sort ?skip ?limit ()
+let project (def : 'a Def.t) fields ?where ?sort ?skip ?limit () = T.project (collection def) fields ?where ?sort ?skip ?limit ()
 let aggregate (def : 'a Def.t) row ?where stages = T.aggregate (collection def) row ?where stages
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
-    {!T.Invalid} on a bad value, and on one that is taken where the model says [unique] (rolling back the enclosing transaction). *)
+    {!Sift.Invalid} on a bad value, and on one that is taken where the model says [unique] (rolling back the enclosing transaction). *)
 let create (def : 'a Def.t) (v : 'a) : 'a = T.create (collection def) v
 
 (** [save def v] — persist a full aggregate by its [_id] (the transition mechanism: read, change,
     save) and return it — inserted under that id when it isn't stored yet (an upsert: a save is never
-    silently dropped). Validates; raises {!T.Invalid} on a bad value (rolling back the transaction). *)
-let save (def : 'a Def.t) (v : 'a) : 'a =
-  match Sift.encode_checked (Def.codec def) v with
-  | Error es -> raise (T.Invalid es)
-  | Ok bson -> (
-      match Bson.get bson "_id" with
-      | None -> invalid_arg (Def.name def ^ ": no _id")
-      | Some (Bson.String "") -> create def v (* under the id "" the next new one would take its place *)
-      | Some id -> T.put (collection def) id bson; v)
+    silently dropped). Validates; raises {!Sift.Invalid} on a bad value (rolling back the transaction). *)
+let save (def : 'a Def.t) (v : 'a) : 'a = T.save (collection def) v
 
 (** [delete def v] — remove the aggregate by its [_id]. *)
 let delete (def : 'a Def.t) (v : 'a) : unit = ignore (remove def ~where:(_by_id (_string_id def v)))

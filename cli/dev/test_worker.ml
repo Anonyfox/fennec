@@ -40,7 +40,6 @@ let preloaded =
     "fennec.pulse.live.client";
     "fennec.pulse.method";
     "fennec.pulse.sift";
-    "fennec.pulse.sift.mongo";
     "hunt.unit";
     "hunt.prop" ]
 

@@ -361,7 +361,7 @@ let%test "find_c: typed live signal decodes the cache, skips foreign garbage, re
    typed Filter.t clause list and STILL returns the typed [item array]. And [Filter.raw bson] — the
    sanctioned escape the deprecation message points to — threads a hand-built selector through that same
    typed channel WITHOUT giving up the typed result (unlike the deprecated raw find's [Bson.t array]).
-   [Filter] is the top-level module of the (wrapped-false) fennec.pulse.sift.mongo lib — the same way
+   [Filter] is the top-level module of the (wrapped-false) fennec.pulse.sift lib — the same way
    live.ml references it. *)
 let item_label = Sift.req "label" Sift.string
 

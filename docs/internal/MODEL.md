@@ -1,7 +1,7 @@
 # MODEL — typed collections (design rationale)
 
-> **Practical guide / current API:** see [`fennec/pulse/sift/README.md`](../../fennec/pulse/sift/README.md)
-> and the per-module `.mli` files. This doc is the *why* — the design reasoning behind the typed-collection
+> **Practical guide / current API:** "Your types" in [burrow's README](https://github.com/fennec-ml/burrow#readme), where the
+> codecs, the queries and their ppx live as `burrow.sift` and `burrow-ppx`; `fennec/pulse/sift` has them under the names below. This doc is the *why* — the design reasoning behind the typed-collection
 > layer, kept for contributors. It is built and shipping.
 
 The problem this layer closes: without it every userland touchpoint speaks `Bson.t` — field names as bare
@@ -17,11 +17,10 @@ pair of opaque encode/decode functions. From that single description the framewo
 
 1. **the codec** — encode/decode with field-named, path-tagged errors;
 2. **the mongod `$jsonSchema` validator** — the DATABASE rejects foreign writes that violate the shape
-   (`Json_schema.validator`; minimongo enforces the identical rule in-engine). Nobody has this from one
+   (`Def.validator`; minimongo enforces the identical rule in-engine). Nobody has this from one
    declaration — Prisma doesn't validate foreign writes, Mongoose validates only its own;
 3. **typed field handles** (`Fields.x`) powering `Filter` / `Update` / `Sort` / `Index` / `Projection`;
-4. **derived pretty-printing** (`Sift.show`), and later, for free, OpenAPI emission + a generic admin UI
-   (the Django-admin primitives are exactly field names + types + codecs).
+4. **reflection** (`Sift.view`), from which forms are drawn, and OpenAPI or an admin UI could be.
 
 Naming follows the house rule: Meteor-family words stay literal (`collection` / `Method` / `publish` /
 `subscribe`), themed names are for fennec-original layers. The decorator is `[@@deriving collection]`.
@@ -106,8 +105,7 @@ predicate); **foreign-key existence** → handler logic (a codec check must stay
 - **`_id` is the author's choice** — include `Sift.doc_id` in the record (typed `string`, ObjectId-coerced)
   or omit it; no forced wrapper.
 - **Malformed-doc policy is one deliberate default** — typed reads SKIP docs that fail decode, count them,
-  warn once; the UI never crashes on foreign garbage. `find_results` exposes the per-doc verdict for code
-  that must care. Writes never skip (encode is total).
+  warn once; the UI never crashes on foreign garbage. Writes never skip (encode is total).
 - **Evolution without migrations** — `opt` fields + defaults are forward-tolerant readers (additive first;
   rename = add+backfill+drop; the validator updates by deploy). No migration framework.
 

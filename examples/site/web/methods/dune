@@ -8,7 +8,7 @@
 (library
  (name site_methods)
  (wrapped false)
- (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live
+ (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live
    fennec.pulse.live.client fennec.bson site_store)
  (preprocess
   (pps fennec.fur.ppx -method))

@@ -2,7 +2,7 @@ open Ppxlib
 let scope_of css = "fur-" ^ String.sub (Digest.to_hex (Digest.string css)) 0 6
 let module_scope = ref None
 (* TRUE only while transforming a [.mlx] file. The fur.ppx is also attached to plain [.ml]
-   libraries (fennec.fur core, the sift ppx_rules, …) for inline tests — and THOSE files use
+   libraries (fennec.fur core, …) for inline tests — and THOSE files use
    real OCaml refs ([!current], [!batch_depth], …). The [!s] read sugar must therefore fire
    ONLY in [.mlx] source, where signals (not refs) are the idiom; on [.ml] [!] keeps its deref
    meaning. The JSX/`<script setup>`/param sugars are already self-gating (they key off [@JSX]
@@ -1287,10 +1287,7 @@ let impl str =
 (* ONE driver for the whole component pipeline: MLX/JSX sugar (impl) + inline tests (hunt rules) +
    the typed-collection deriver & [%fields] projections (collection rules). [(pps fennec.fur.ppx)]
    alone gives all of it — no extra pps entry, no extra ppx subprocess. *)
-(* force the [model] + [collection] derivers to register (they auto-register on load) — all three sift
-   DX modules live in fennec.pulse.sift.ppx.rules now *)
-let () = ignore Sift_ppx_rules.deriver_model
-let () = ignore Collection_deriver.deriver
+let _ = Collection_deriver.deriver
 
 let () = Driver.register_transformation "iso_jsx" ~impl
-    ~rules:(Hunt_ppx_rules.rules @ Sift_mongo_ppx_rules.rules)
+    ~rules:(Hunt_ppx_rules.rules @ Burrow_ppx_rules.Queries.rules)

@@ -429,7 +429,7 @@ let collections_dune =
 (library
  (name app_collections)
  (wrapped false)
- (libraries fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec.bson)
+ (libraries fennec.fur fennec.pulse.sift fennec.pulse.live.client fennec.bson)
  (preprocess (pps fennec.fur.ppx)))
 |tmpl}
 
@@ -495,7 +495,7 @@ let workflows_dune =
  ; linked WHOLE, so a [@cron] or an [@after] nothing calls still registers at boot
  (library_flags (-linkall))
  (wrapped false)
- (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec.bson
+ (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift fennec.bson
    app_collections hunt.unit)
  (inline_tests)
  (preprocess (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx hunt.ppx)))

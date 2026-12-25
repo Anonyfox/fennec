@@ -5,12 +5,14 @@ let () =
   | _ :: "--embed" :: blob :: _ ->
     Fennec_discover_core.Snapshot_gen.emit_embedded (In_channel.with_open_bin blob In_channel.input_all)
   | args ->
-  let root, hunt, paw =
+  let build =
     match args with
-    | [ _; root; hunt; paw ] -> (root, Filename.dirname hunt, Filename.dirname paw)
-    | _ -> prerr_endline "usage: gen_snapshot ROOT <the installed hunt.mli> <the installed paw.mli>"; exit 2
+    | [ _; root; hunt; paw; burrow; burrow_ppx ] ->
+      let dir = Filename.dirname in
+      fun () -> Fennec_discover_core.Snapshot_gen.build ~root ~hunt:(dir hunt) ~paw:(dir paw) ~burrow:(dir burrow) ~burrow_ppx:(dir burrow_ppx)
+    | _ -> prerr_endline "usage: gen_snapshot ROOT, and a file in the folder of each: hunt, paw, burrow, burrow-ppx, as they are installed"; exit 2
   in
-  match Fennec_discover_core.Snapshot_gen.build ~root ~hunt ~paw with
+  match build () with
   | snapshot ->
     let open Fennec_discover_core in
     (* the texts a query would otherwise tokenize: evidence windows, labels and paths, docs, signatures *)

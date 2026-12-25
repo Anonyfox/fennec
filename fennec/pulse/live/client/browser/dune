@@ -11,7 +11,7 @@
   fennec.ddp
   fennec.fur
   fennec.bson
-  fennec.pulse.method fennec.pulse.sift.mongo fennec.pulse.sift
+  fennec.pulse.method fennec.pulse.sift
   js_of_ocaml)
  (preprocess
   (pps js_of_ocaml-ppx))

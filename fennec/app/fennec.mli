@@ -48,7 +48,7 @@ module Mail = Fennec_mail
 module Pulse = Fennec_pulse_app
 
 (** Sift — the shape language: one codec per model drives validation, BSON/JSON, typed filters, and
-    the [$jsonSchema] the database enforces (see [fennec/pulse/sift/README.md]). Re-exported so
+    the [$jsonSchema] the database enforces (see [burrow.sift]). Re-exported so
     hand-written codecs and form/resource signatures need no second dep. *)
 module Sift = Sift
 

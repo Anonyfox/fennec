@@ -171,27 +171,15 @@ let%test "typed methods: handle decodes args + encodes result; a malformed call 
   let bad = try ignore (R.call "typed_sum" [ B.str "x" ]); None with R.Error { code; _ } -> Some code in
   ok && bad = Some "400" && !ran = 1
 
-let%test "codec: roundtrips, EJSON float-ints, decode errors carry the shape" =
+let%test "a list of arguments has as many as are taken, and each is what its codec says" =
   let open Sift in
-  (match decode (list int) (to_bson (list int) [ 1; 2; 3 ]) with Ok [ 1; 2; 3 ] -> true | _ -> false)
-  && (match decode (option string) Bson.Null with Ok None -> true | _ -> false)
-  && (match decode int (Bson.Float 7.0) with Ok 7 -> true | _ -> false)
-  && (match decode string (Bson.Int 3) with Error es -> errors_to_string es = "expected string, got int" | Ok _ -> false)
-  && (match decode_args (a2 int bool) [ B.int 1 ] with Error _ -> true | Ok _ -> false)
-
-let%test "codec: record codecs (obj2 + req/opt) roundtrip; errors name the field; None omits the key" =
-  let c =
-    Sift.(
-      obj2 (req "title" string) (opt "note" string)
-        ~make:(fun title note -> (title, note))
-        ~split:Fun.id)
-  in
-  (match Sift.decode c (Sift.to_bson c ("a", Some "n")) with Ok ("a", Some "n") -> true | _ -> false)
-  && (match Sift.to_bson c ("a", None) with Bson.Document [ ("title", _) ] -> true | _ -> false)
-  && (match Sift.decode c (B.doc [ ("title", B.str "x") ]) with Ok ("x", None) -> true | _ -> false)
-  && (match Sift.decode c (B.doc [ ("note", B.str "n") ]) with
-     | Error es -> Sift.errors_to_string es = "title: is required"
-     | Ok _ -> false)
+  encode_args (a3 int string bool) (1, "b", true) = [ i 1; B.str "b"; Bson.Bool true ]
+  && encode_args a0 () = []
+  && decode_args (a3 int string bool) [ i 1; B.str "b"; Bson.Bool true ] = Ok (1, "b", true)
+  && decode_args (a2 int bool) [ i 1 ] = Error "expected 2 arguments, got 1"
+  && decode_args (a1 int) [] = Error "expected 1 argument, got 0"
+  && decode_args a0 [ i 1 ] = Error "expected no arguments, got 1"
+  && decode_args (a2 int string) [ i 1; i 2 ] = Error "expected string, got int"
 
 let%test "seed streams: same (seed, scope) mints the SAME ids both sides; another scope diverges" =
   let s1 = Method.Seed.stream ~seed:"abc" ~scope:"tasks" in
@@ -493,12 +481,11 @@ let%test "a publication of nothing sends nothing" =
   live.stop ();
   ids docs = []
 
-(* ── the TYPED collection runtime: validating writes, skip-policy reads, Filter/M end to end ── *)
+(* ── typed documents over the reactive engine. What a type says of a document is tested in burrow; here is what stands between ── *)
 module T = Fennec_pulse.Typed.Make (R)
 
 type task = { id : string; title : string; done_ : bool; tags : string list }
 
-let f_id = Sift.doc_id
 let f_title = Sift.(req "title" (min_len 3 (trim string)))
 let f_done = Sift.(req "done" bool)
 let f_tags = Sift.(opt_list "tags" (slug string))
@@ -507,278 +494,65 @@ let task_codec =
   Sift.(
     seal
       (record (fun id title done_ tags -> { id; title; done_; tags })
-      |> field f_id (fun t -> t.id)
+      |> field doc_id (fun t -> t.id)
       |> field f_title (fun t -> t.title)
       |> field f_done (fun t -> t.done_)
       |> field f_tags (fun t -> t.tags)))
 
-let task_def = Def.v "ttasks" task_codec ~indexes:[ Index.asc f_done ]
+let task_def = Def.v "ttasks" task_codec ~indexes:Index.[ asc f_done; unique (asc f_title) ]
+let task ?(done_ = false) ?(tags = []) title = { id = ""; title; done_; tags }
 
-let%test "typed: insert validates (Invalid collects); find round-trips; Filter/M compile to real queries" =
+let with_tasks titles =
   let h = T.attach task_def (Minimongo.create ()) in
-  let id1 = T.insert h { id = ""; title = "  Buy milk "; done_ = false; tags = [ "errand" ] } in
-  let _ = T.insert h { id = ""; title = "Walk dog"; done_ = true; tags = [] } in
-  (match T.insert h { id = ""; title = "x"; done_ = false; tags = [ "Bad Tag" ] } with
-  | exception T.Invalid es -> List.length es = 2 (* short title AND non-slug tag — both collected *)
-  | _ -> false)
-  && (match T.find h ~where:Filter.[ eq f_done false ] () with
-     | [ t ] -> t.title = "Buy milk" (* the trim normalizer ran on the write *) && t.id = id1
-     | _ -> false)
-  && (match T.find h ~where:[ Filter.has f_tags "errand" ] () with [ t ] -> t.id = id1 | _ -> false)
-  && T.count h () = 2
-  && (T.update h ~where:Filter.[ eq f_id id1 ] Update.(all [ set f_done true; push f_tags "today" ]) = 1
-     && match T.find_one h ~where:Filter.[ eq f_id id1 ] () with
-        | Some t -> t.done_ && t.tags = [ "errand"; "today" ]
-        | None -> false)
-  && T.remove h ~where:Filter.[ eq f_done true ] = 2
+  ignore (T.insert_many h (List.map task titles)); h
 
-let%test "typed: the skip policy — legacy garbage is skipped by find, surfaced by find_results" =
-  let backend = Minimongo.create () in
-  (* a legacy/foreign doc that PREDATES the validator — poked into the substrate before [attach]
-     installs the $jsonSchema. (Once installed, the validator rejects such a write outright; the
-     skip-policy is for docs that predate a tightened rule, exactly this.) *)
-  let _ = Minimongo.insert backend (B.doc [ ("title", B.int 42) ]) in
-  let h = T.attach task_def backend in
-  let _ = T.insert h { id = ""; title = "Good one"; done_ = false; tags = [] } in
-  List.length (T.find h ()) = 1
-  && (let bad =
-        List.filter_map (function Error es -> Some es | Ok _ -> None) (T.find_results h ())
-      in
-      match bad with [ es ] -> List.exists (fun e -> e.Sift.path = [ "title" ]) es | _ -> false)
-  && T.count h () = 2 (* count is the substrate's truth — the skip is a READ policy, not a lie *)
+let titles = List.map (fun t -> t.title)
 
-let%test "typed: the model's $jsonSchema is INSTALLED at attach — bad writes are rejected (mongod parity)" =
-  let h = T.attach task_def (Minimongo.create ()) in
-  let _ = T.insert h { id = ""; title = "Valid one"; done_ = false; tags = [] } in
-  (* a write that bypasses the codec (the escape hatch) but violates the SHAPE — title is an int — is
-     rejected in-engine, exactly as mongod's installed $jsonSchema validator would reject it *)
-  let wrong_type =
-    match R.Collection.insert (T.collection h) (B.doc [ ("title", B.int 7); ("done", B.bool false) ]) with
-    | exception Burrow_core.Refused.Refused (121, _) -> true
-    | _ -> false
-  in
-  (* a refinement rode into the schema too: [min_len 3] became minLength, so "x" is rejected *)
-  let too_short =
-    match R.Collection.insert (T.collection h) (B.doc [ ("title", B.str "x"); ("done", B.bool false) ]) with
-    | exception Burrow_core.Refused.Refused (121, _) -> true
-    | _ -> false
-  in
-  wrong_type && too_short && T.count h () = 1 (* only the one valid insert landed *)
+let%test "typed: what is written is checked, and read as it was written" =
+  let h = with_tasks [ "  Buy milk " ] in
+  let wrong = match T.insert h (task "x" ~tags:[ "Bad Tag" ]) with exception Sift.Invalid es -> List.length es | _ -> 0 in
+  let milk = Option.get (T.find_one h ~where:[ Filter.eq f_title "Buy milk" ] ()) in
+  wrong = 2 && T.save h { milk with done_ = true } = { milk with done_ = true }
+  && T.find h ~where:[ Filter.eq f_done true ] () = [ { milk with done_ = true } ]
+  && T.count h () = 1 && T.distinct h f_title () = [ "Buy milk" ]
+  && T.remove h ~where:[ Filter.eq Sift.doc_id milk.id ] = 1
 
-let%test "typed: validator is MODERATE — a doc that was already invalid stays updatable" =
-  let backend = Minimongo.create () in
-  let bad_id = Minimongo.insert backend (B.doc [ ("title", B.int 99) ]) in (* legacy garbage, pre-validator *)
-  let h = T.attach task_def backend in
-  (* moderate validationLevel: an update to a doc that did not satisfy the schema is NOT re-validated *)
-  match T.update h ~where:Filter.[ eq f_id bad_id ] Update.(all [ set f_done true ]) with
-  | n -> n = 1
-  | exception Burrow_core.Refused.Refused (121, _) -> false
-
-let%test "typed: cursor plugs into publish unchanged (the publication sees the typed window)" =
-  let h = T.attach task_def (Minimongo.create ()) in
-  let _ = T.insert h { id = ""; title = "Open A"; done_ = false; tags = [] } in
-  let _ = T.insert h { id = ""; title = "Done B"; done_ = true; tags = [] } in
-  R.publish "typed_open" (fun _ -> R.Cursor (T.cursor h ~where:Filter.[ eq f_done false ] ()));
-  let seen = ref [] in
-  let han = R.run_publication "typed_open" ~user_id:None ~params:[] ~on:(fun ev ->
-      match ev with Reactive.Added { id; _ } -> seen := id :: !seen | _ -> ()) in
-  han.Reactive.stop ();
-  List.length !seen = 1
-
-(* ── the extended typed Mongo surface: Filter (nin/regex/size/all), M (min/max/mul/pop/…), Sort, upsert ── *)
-let%test "extended typed surface: Filter matchers, M modifiers, Sort, upsert, distinct all compile + run" =
-  let h = T.attach task_def (Minimongo.create ()) in
-  let _ = T.insert h { id = ""; title = "Apple"; done_ = false; tags = [ "fruit"; "red" ] } in
-  let _ = T.insert h { id = ""; title = "Banana"; done_ = true; tags = [ "fruit" ] } in
-  (* Filter: nin / regex / size / contains_all *)
-  let q_nin = List.length (T.find h ~where:[ Filter.nin f_title [ "Apple" ] ] ()) = 1 in
-  let q_re = match T.find h ~where:[ Filter.regex f_title "^App" ] () with [ t ] -> t.title = "Apple" | _ -> false in
-  let q_all = List.length (T.find h ~where:[ Filter.contains_all f_tags [ "fruit"; "red" ] ] ()) = 1 in
-  let q_size = List.length (T.find h ~where:[ Filter.size f_tags 1 ] ()) = 1 in
-  (* Sort: typed keys *)
-  let sorted = List.map (fun t -> t.title) (T.find h ~sort:Sort.(by [ asc f_title ]) ()) = [ "Apple"; "Banana" ] in
-  (* M: pop / pull_all / set; typed selector *)
-  let _ = T.update h ~where:[ Filter.eq f_title "Apple" ] Update.(all [ set f_done true; pop_last f_tags ]) in
-  let popped = match T.find_one h ~where:[ Filter.eq f_title "Apple" ] () with Some t -> t.tags = [ "fruit" ] && t.done_ | None -> false in
-  (* upsert: matched path updates; a fresh selector inserts *)
-  let n1, ins1 = T.upsert h ~where:[ Filter.eq f_title "Cherry" ] Update.(all [ set f_done false; set_on_insert f_title "Cherry" ]) in
-  let inserted = n1 = 1 && ins1 <> None && T.count h () = 3 in
-  (* distinct: typed values of a field *)
-  let titles = List.sort compare (T.distinct h f_title ()) in
-  q_nin && q_re && q_all && q_size && sorted && popped && inserted && titles = [ "Apple"; "Banana"; "Cherry" ]
-
-(* it would be taken for the whole new document otherwise, and what a form has not changed would be lost *)
-let%test "a change with nothing in it leaves the documents as they are" =
-  let h = T.attach task_def (Minimongo.create ()) in
-  List.iter (fun title -> ignore (T.insert h { id = ""; title; done_ = false; tags = [ "fruit" ] })) [ "Apple"; "Banana" ];
-  let before = T.find h () in
-  T.update h ~where:[] (Update.all []) = 2
-  && fst (T.upsert h ~where:[ Filter.eq f_title "Apple" ] (Update.all [])) = 1
-  && T.find h () = before
-
-(* a filter that is not understood would be every document, and a change the whole new one *)
-let%test "raw hands down what it gets, and what is no filter, no order or no change is refused" =
-  let is_refused raw b = match raw b with exception Invalid_argument _ -> true | _ -> false in
-  let by_meaning = doc [ ("title", doc [ ("$meta", B.str "textScore") ]) ] in
-  is_refused Filter.raw (B.str "Apple") && is_refused Sort.raw (B.str "title")
-  && is_refused Update.raw (doc [ ("title", B.str "Cherry") ]) && is_refused Update.raw (B.Array [])
-  && Sort.to_bson (Sort.raw by_meaning) = by_meaning
-  && (let h = T.attach task_def (Minimongo.create ()) in
-      ignore (T.insert h { id = ""; title = "Apple"; done_ = false; tags = [] });
-      T.count h ~where:[ Filter.any [] ] () = 0 && T.count h ~where:[ Filter.any [ Filter.eq f_title "Apple" ] ] () = 1)
-
-(* what a document has not is read as [None], as an empty list or as the default, and it is found by that *)
-module Fox = struct
-  type t = { id : string; city : string option; tags : string list; rank : int }
-
-  let city = Sift.(opt "city" string) and tags = Sift.(opt_list "tags" string) and rank = Sift.(dft "rank" int 1)
-  let codec =
-    Sift.(seal (record (fun id city tags rank -> { id; city; tags; rank })
-      |> field doc_id (fun f -> f.id) |> field city (fun f -> f.city) |> field tags (fun f -> f.tags) |> field rank (fun f -> f.rank)))
-end
-
-let foxes () =
-  let h = T.attach (Def.v "foxes" Fox.codec) (Minimongo.create ()) in
-  let raw id fields = ignore (R.Collection.insert (T.collection h) (doc (("_id", B.str id) :: fields))) in
-  ignore (T.insert h { Fox.id = "ada"; city = Some "Oslo"; tags = [ "red"; "fast" ]; rank = 3 });
-  ignore (T.insert h { Fox.id = "bob"; city = None; tags = []; rank = 1 });
-  raw "old" []; raw "new" [ ("tags", B.array []); ("rank", i 2) ];
-  h
-
-let%test "a filter finds a document by what the model reads, also where the document has nothing" =
-  let h = foxes () in
-  let all = T.find h () in
-  let holds filter meant = List.sort compare (T.find h ~where:[ filter ] ()) = List.sort compare (List.filter meant all) in
-  List.for_all Fun.id
-    Filter.[ holds (eq Fox.tags []) (fun f -> f.tags = []); holds (ne Fox.tags []) (fun f -> f.tags <> []);
-             holds (size Fox.tags 0) (fun f -> f.tags = []); holds (size Fox.tags 2) (fun f -> List.length f.tags = 2);
-             holds (in_ Fox.tags [ []; [ "blue" ] ]) (fun f -> f.tags = []); holds (nin Fox.tags [ [] ]) (fun f -> f.tags <> []);
-             holds (contains_all Fox.tags []) (fun _ -> true); holds (contains_all Fox.tags [ "red" ]) (fun f -> List.mem "red" f.tags);
-             holds (eq Fox.city None) (fun f -> f.city = None); holds (ne Fox.city None) (fun f -> f.city <> None);
-             holds (in_ Fox.city [ None; Some "Bern" ]) (fun f -> f.city = None); holds (nin Fox.city [ None ]) (fun f -> f.city <> None);
-             holds (ne Fox.city (Some "Oslo")) (fun f -> f.city <> Some "Oslo");
-             holds (eq Fox.rank 1) (fun f -> f.rank = 1); holds (ne Fox.rank 1) (fun f -> f.rank <> 1); holds (eq Fox.rank 3) (fun f -> f.rank = 3);
-             holds (lt Fox.rank 2) (fun f -> f.rank < 2); holds (lte Fox.rank 1) (fun f -> f.rank <= 1);
-             holds (gt Fox.rank 1) (fun f -> f.rank > 1); holds (gte Fox.rank 1) (fun f -> f.rank >= 1); holds (gt Fox.rank 0) (fun f -> f.rank > 0) ]
-
-let%test "a list of lists is empty when it has no list in it, and not when it has an empty one" =
-  let cells = Sift.(opt_list "cells" (list int)) and marks = Sift.(opt_list "marks" (option string)) in
-  let codec = Sift.(seal (record (fun id c m -> (id, c, m)) |> field doc_id (fun (id, _, _) -> id) |> field cells (fun (_, c, _) -> c) |> field marks (fun (_, _, m) -> m))) in
-  let h = T.attach (Def.v "boards" codec) (Minimongo.create ()) in
-  List.iter (fun board -> ignore (T.insert h board)) [ ("a", [], []); ("b", [ [] ], [ None ]); ("c", [ []; [ 1 ] ], [ Some "x"; None ]); ("d", [ [ 1 ] ], [ Some "x" ]) ];
-  ignore (R.Collection.insert (T.collection h) (doc [ ("_id", B.str "e"); ("cells", B.array []); ("marks", B.array []) ]));
-  let all = T.find h () in
-  let holds filter meant = List.sort compare (T.find h ~where:[ filter ] ()) = List.sort compare (List.filter meant all) in
-  List.length all = 5
-  && List.for_all Fun.id
-       Filter.[ holds (eq cells []) (fun (_, c, _) -> c = []); holds (ne cells []) (fun (_, c, _) -> c <> []); holds (size cells 0) (fun (_, c, _) -> c = []);
-                holds (eq cells [ [] ]) (fun (_, c, _) -> c = [ [] ]); holds (in_ cells [ []; [ [] ] ]) (fun (_, c, _) -> c = [] || c = [ [] ]);
-                holds (nin cells [ []; [ [] ] ]) (fun (_, c, _) -> not (c = [] || c = [ [] ]));
-                holds (has cells []) (fun (_, c, _) -> List.mem [] c); holds (contains_all cells [ []; [ 1 ] ]) (fun (_, c, _) -> List.mem [] c && List.mem [ 1 ] c);
-                holds (eq marks []) (fun (_, _, m) -> m = []); holds (ne marks []) (fun (_, _, m) -> m <> []); holds (has marks None) (fun (_, _, m) -> List.mem None m) ]
-
-let%test "contains is a search for what somebody typed, and not a pattern" =
-  let def = Def.v "books" Sift.(seal (record (fun id title -> (id, title)) |> field doc_id fst |> field (req "title" string) snd)) in
-  let h = T.attach def (Minimongo.create ()) and title = Sift.(req "title" string) in
-  let titles = [ "C++ (2nd ed.)"; "A c** story"; "[Draft] 50% \\ $5 ^ {a|b}?"; "the dunes" ] in
-  List.iter (fun title -> ignore (T.insert h ("", title))) titles;
-  let found typed = List.length (T.find h ~where:[ Filter.contains title typed ] ()) in
-  List.for_all (fun title -> found title = 1 && found (String.uppercase_ascii title) = 1) titles
-  && List.map found [ ""; "c++ ("; "c**"; "."; "DUNES"; "50% \\ $5 ^ {A|B}?"; "a\000"; "\xff" ] = [ 4; 1; 1; 1; 1; 1; 0; 0 ]
-
-let%test "a change to None or to an empty list takes the field away, as a save does" =
-  let h = foxes () in
-  let ada change =
-    ignore (T.update h ~where:[ Filter.eq Sift.doc_id "ada" ] change);
-    match R.Collection.find_one (T.collection h) ~selector:(doc [ ("_id", B.str "ada") ]) () with Some d -> List.map fst (B.fields d) | None -> []
-  in
-  ada (Update.set Fox.city None) = [ "_id"; "tags"; "rank" ]
-  && ada Update.(all [ set Fox.tags []; set_on_insert Fox.city None; max Fox.city None ]) = [ "_id"; "rank" ]
-  && ada (Update.set Fox.city (Some "Bern")) = [ "_id"; "rank"; "city" ]
-  && ada (Update.min Fox.city None) = [ "_id"; "rank" ]
-
-let%test "a change is checked as a save is: all that is wrong is told, and nothing is written" =
-  let h = T.attach task_def (Minimongo.create ()) in
-  let id = T.insert h { id = ""; title = "Apple"; done_ = false; tags = [ "fruit" ] } in
-  let wrong change = match T.update h ~where:[] change with exception T.Invalid es -> List.map (fun (e : Sift.error) -> String.concat "." e.path) es | _ -> [] in
-  wrong Update.(all [ set f_title " a "; set f_done true; push f_tags "RED" ]) = [ "title"; "tags.0" ]
-  && wrong (Update.add_to_set f_tags "") = [ "tags.0" ]
-  && T.find h () = [ { id; title = "Apple"; done_ = false; tags = [ "fruit" ] } ]
-  && T.update h ~where:[] Update.(all [ set f_title " Pear "; push f_tags "red" ]) = 1
-  && T.find h () = [ { id; title = "Pear"; done_ = false; tags = [ "fruit"; "red" ] } ]
-
-(* ── indexes: declarative, reconciled at attach, unique enforced in-memory (Meteor-beating) ── *)
-type usr = { id : string; email : string; team : string }
-let uf_id = Sift.doc_id
-let uf_email = Sift.(req "email" string)
-let uf_team = Sift.(req "team" string)
-let usr_codec =
-  Sift.(seal (record (fun id email team -> { id; email; team })
-    |> field uf_id (fun u -> u.id) |> field uf_email (fun u -> u.email) |> field uf_team (fun u -> u.team)))
-
-let%test "index reconcile: declared indexes are created at attach; unique is enforced in-memory" =
-  let def = Def.v "usrs1" usr_codec ~indexes:Index.[ unique (asc uf_email); asc uf_team ] in
-  let h = T.attach def (Minimongo.create ()) in
-  let names = List.sort compare (R.Collection.index_names (T.collection h)) in
-  let created = names = List.sort compare [ Index.name Index.(unique (asc uf_email)); Index.name Index.(asc uf_team) ] in
-  let _ = T.insert h { id = ""; email = "a@x.io"; team = "red" } in
-  (* a second insert with the SAME email violates the unique index — enforced in-memory (parity) *)
-  let dup_rejected = match T.insert h { id = ""; email = "a@x.io"; team = "blue" } with
-    | exception T.Invalid [ { path = [ "email" ]; code = "taken"; _ } ] -> true
-    | _ -> false in
-  let other_ok = (try ignore (T.insert h { id = ""; email = "b@x.io"; team = "red" }); true with _ -> false) in
-  created && dup_rejected && other_ok
-
-let%test "index reconcile: re-attach is idempotent; a removed declaration DROPS the fennec orphan" =
-  let backend = Minimongo.create () in
-  let d1 = Def.v "usrs2" usr_codec ~indexes:Index.[ unique (asc uf_email); asc uf_team ] in
-  let _ = T.attach d1 backend in
-  let n1 = List.length (Minimongo.index_names backend) in
-  (* re-attach the SAME declaration → idempotent (no new indexes) *)
-  let _ = T.attach d1 backend in
-  let n2 = List.length (Minimongo.index_names backend) in
-  (* a NARROWER declaration (team dropped) → the team index is a fennec orphan, auto-dropped *)
-  let d2 = Def.v "usrs2" usr_codec ~indexes:Index.[ unique (asc uf_email) ] in
-  let _ = T.attach d2 backend in
-  let after = Minimongo.index_names backend in
-  n1 = 2 && n2 = 2 && after = [ Index.name Index.(unique (asc uf_email)) ]
-
-let%test "index declarations of one collection add up, and the same one again counts once" =
-  let def = Def.v "usrs3" usr_codec in
-  Def.index def Index.[ unique (asc uf_email) ];
-  Def.index def Index.[ asc uf_team ];
-  Def.index def Index.[ asc uf_team ];
-  let h = T.attach def (Minimongo.create ()) in
-  List.sort compare (R.Collection.index_names (T.collection h)) = [ "fx_m_team_1"; "fx_u_email_1" ]
-
-let%test "an index of columns is declared like the others, whether the database has such or not" =
-  let h = T.attach (Def.v "usrs5" usr_codec ~indexes:Index.[ columns [ asc uf_team; asc uf_email ]; asc uf_team ]) ~strict:true (Minimongo.create ()) in
-  let teams () = List.length (T.find h ~where:[ Filter.eq uf_team "red" ] ()) in
-  ignore (T.insert h { id = ""; email = "a@x.io"; team = "red" });
-  teams () = 1 && List.mem "fx_m_team_1" (R.Collection.index_names (T.collection h))
-  && (match T.attach (Def.v "usrs6" usr_codec ~indexes:Index.[ unique (columns [ asc uf_team ]) ]) (Minimongo.create ()) with
-      | exception Invalid_argument why -> Hunt_unit.contains why "neither unique"
+let%test "typed: the indexes and the validator are there, also for what is written beside" =
+  let h = with_tasks [ "Buy milk" ] in
+  List.sort compare (R.Collection.index_names (T.collection h)) = [ "fx_m_done_1"; "fx_u_title_1" ]
+  && (match R.Collection.insert (T.collection h) (B.doc [ ("title", B.int 7); ("done", B.bool false) ]) with
+      | exception Burrow_core.Refused.Refused (121, _) -> true
       | _ -> false)
 
-let%test "a unique index is for those that have a value: any number may be without one" =
-  let nick = Sift.(opt "nick" string) and mails = Sift.(opt_list "mails" string) and badge = Sift.(opt "badge" int) in
-  let codec =
-    Sift.(seal (record (fun id nick mails badge -> (id, nick, mails, badge)) |> field uf_id (fun (id, _, _, _) -> id) |> field nick (fun (_, n, _, _) -> n)
-      |> field mails (fun (_, _, m, _) -> m) |> field badge (fun (_, _, _, b) -> b)))
+let%test "typed: of a limit of zero there are no documents, and less than none are not skipped" =
+  let h = with_tasks [ "Apple"; "Banana"; "Cherry" ] in
+  let sort = Sort.(by [ asc f_title ]) and names = Projection.v ~fields:[ ("title", i 1); ("_id", i 0) ] ~decode:(Sift.field_get f_title) in
+  let seen ?skip ?limit () = titles (T.find h ~sort ?skip ?limit ()) in
+  let agree ?skip ?limit () =
+    seen ?skip ?limit () = T.project h names ~sort ?skip ?limit ()
+    && List.length (seen ?skip ?limit ()) = List.length (R.Collection.fetch (T.cursor h ~sort ?skip ?limit ()))
   in
-  let h = T.attach (Def.v "usrs4" codec ~indexes:Index.[ unique (asc nick); unique (asc mails); unique (compound [ asc uf_id; desc badge ]) ]) (Minimongo.create ()) in
-  let taken row = match T.insert h row with exception T.Invalid [ { code = "taken"; _ } ] -> false | _ -> true in
-  taken ("a", None, [], None) && taken ("b", None, [], None) && taken ("c", Some "rusty", [ "c@x.io"; "r@x.io" ], Some 1)
-  && (not (taken ("d", Some "rusty", [], None))) && (not (taken ("d", None, [ "r@x.io" ], None)))
-  && (* whoever gives their last address back has an empty list in the database, and none *)
-  List.for_all (fun (id, mail) -> T.update h ~where:[ Filter.eq uf_id id ] (Update.push mails mail) = 1 && T.update h ~where:[ Filter.eq uf_id id ] (Update.pull mails mail) = 1)
-    [ ("a", "a@x.io"); ("b", "b@x.io") ]
-  && List.sort compare (R.Collection.index_names (T.collection h)) = [ "fx_up__id_1__badge_-1"; "fx_up_mails_1"; "fx_up_nick_1" ]
+  seen ~limit:0 () = [] && seen ~limit:(-1) () = [] && seen ~skip:(-1) ~limit:2 () = [ "Apple"; "Banana" ] && seen ~skip:2 () = [ "Cherry" ]
+  && agree () && agree ~limit:0 () && agree ~limit:(-1) () && agree ~skip:(-1) () && agree ~skip:1 ~limit:1 ()
 
-let%test "index names: deterministic, spec-encoding, fennec-prefixed (reconcile matches by name)" =
-  Index.name Index.(unique (asc uf_email)) = "fx_u_email_1"
-  && Index.name Index.(asc uf_team) = "fx_m_team_1"
-  && Index.is_fennec_name "fx_m_team_1"
-  && not (Index.is_fennec_name "_id_")
+let%test "typed: an upsert says how many it changed or which one it made, and what is taken is said at its field" =
+  let h = with_tasks [ "Apple"; "Banana" ] in
+  let upsert title change = T.upsert h ~where:[ Filter.eq f_title title ] change in
+  upsert "Apple" (Update.set f_done true) = (1, None)
+  && upsert "Apple" (Update.all []) = (1, None)
+  && (match upsert "Cherry" (Update.set f_done false) with 1, Some id -> T.count h ~where:[ Filter.eq Sift.doc_id id ] () = 1 | _ -> false)
+  && (match upsert "Apple" (Update.set f_title "Banana") with
+      | exception Sift.Invalid [ { path = [ "title" ]; code = "taken"; _ } ] -> true
+      | _ -> false)
+
+let%test "typed: a cursor is what a publication sends, and of a projection only its fields" =
+  let h = with_tasks [ "Open A"; "Done B" ] in
+  ignore (T.update h ~where:[ Filter.eq f_title "Done B" ] (Update.set f_done true));
+  let names = Projection.v ~fields:[ ("title", i 1) ] ~decode:(Sift.field_get f_title) in
+  R.publish "typed_open" (fun _ -> R.Cursor (T.cursor h ~where:[ Filter.eq f_done false ] ~project:names ()));
+  let seen = ref [] in
+  let sub = R.run_publication "typed_open" ~user_id:None ~params:[] ~on:(function Reactive.Added { fields; _ } -> seen := fields :: !seen | _ -> ()) in
+  sub.Reactive.stop ();
+  !seen = [ [ ("title", B.str "Open A") ] ]
 
 let () = exit (Hunt_unit.run ())

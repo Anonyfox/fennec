@@ -28,6 +28,10 @@ The fennec packages are versioned together from this monorepo.
 ### `burrow` (its own repository: https://github.com/fennec-ml/burrow)
 - MongoDB in OCaml: in memory (native and in the browser), embedded on disk, or a real server through
   the optional `burrow-mongoc`, all behind one address.
+- Typed documents are burrow's as well: `Sift`, `Filter`, `Update` and the others keep their names in an app, and are read and
+  checked two to five times as fast. `[%q paid]` asks for a field that is true. Gone, since nothing used them: `Json_schema` (see
+  `Def.validator`), `Sift.obj1` to `obj8` (`Sift.record`), `pp`, `show`, `hash`, `patch` and `diff`. `fennec.pulse.sift` has
+  what `fennec.pulse.sift.mongo` had, and that name still works.
 
 ### `hunt` (its own repository: https://github.com/fennec-ml/hunt)
 - Pure-OCaml app testing: inline unit (`let%test`) + type-driven property (`let%prop`) tests, typed

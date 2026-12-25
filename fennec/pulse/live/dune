@@ -13,5 +13,4 @@
   fennec.fur
   fennec.ddp
   fennec.pulse.method
-  fennec.pulse.sift
-  fennec.pulse.sift.mongo))
+  fennec.pulse.sift))

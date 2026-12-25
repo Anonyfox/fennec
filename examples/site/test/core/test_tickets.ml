@@ -34,7 +34,7 @@ let () =
   (* the enum's wire contract: plain strings in the document, and the $jsonSchema enum mongod enforces *)
   check "the enum is stored as its string name" (contains (Sift.encode_json Ticket.codec closed) {|"status":"closed"|});
   check "the $jsonSchema carries the enum's allowed set"
-    (contains (Bson.to_string (Json_schema.validator Ticket.codec)) {|"open"|});
+    (contains (Bson.to_string (Def.validator Ticket.collection)) {|"open"|});
 
   (* the guard: closing an already-closed ticket is vetoed, state intact *)
   (try ignore (Tickets.close closed) with Failure _ -> ());

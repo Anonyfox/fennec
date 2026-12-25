@@ -20,7 +20,6 @@
   fennec.accounts.client
   fennec.bson
   fennec.pulse.sift
-  fennec.pulse.sift.mongo
   hunt.unit)
  ; Each component carries its own inline let%test (render via Fur.to_html, assert on the HTML) right
  ; below the component — the fur ppx expands them (it ships the hunt test rules), and dune generates the

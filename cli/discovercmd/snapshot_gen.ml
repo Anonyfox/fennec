@@ -173,6 +173,18 @@ let paw_inputs ~dir =
        (fun file -> let name = module_of_file file in if List.mem (name, name) shown then Some (input ("Paw." ^ name) file) else None)
        (collect [] dir ".mli")
 
+(* The typed documents are burrow's, under the names that an app writes: fennec/pulse/sift has them as [include Burrow_sift.Filter]. *)
+let sift_inputs ~root ~dir =
+  collect_direct (Filename.concat root "fennec/pulse/sift") ".ml"
+  |> List.filter_map (fun file ->
+         let includes line = if String.starts_with ~prefix:"include Burrow_sift." line then Some (Filename.extension line) else None in
+         let shown = Option.bind (read_file file) (fun text -> List.find_map includes (String.split_on_char '\n' text)) in
+         Option.map
+           (fun name ->
+             let of_ = String.uncapitalize_ascii (String.sub name 1 (String.length name - 1)) ^ ".mli" in
+             { package = "fennec"; library = "fennec.pulse.sift"; root = module_of_file file; file = Filename.concat dir ("sift/" ^ of_) })
+           shown)
+
 let interface_inputs ~root =
   let dunes = collect [] root "dune" in
   List.concat_map
@@ -827,12 +839,13 @@ let examples_digest ~root =
   |> List.map (fun f -> rel ~root:src f ^ "\000" ^ Option.value (read_file f) ~default:"")
   |> String.concat "\001" |> Digest.string |> Digest.to_hex
 
-let build ~root ~hunt ~paw =
+let build ~root ~hunt ~paw ~burrow ~burrow_ppx =
   let src = source_root ~root in
-  let inputs = (interface_inputs ~root |> reroot_aliased) @ hunt_inputs ~dir:hunt @ paw_inputs ~dir:paw in
+  let inputs = (interface_inputs ~root @ sift_inputs ~root ~dir:burrow |> reroot_aliased) @ hunt_inputs ~dir:hunt @ paw_inputs ~dir:paw in
   (* a file as the index names it: from the repository's root, and those of the other packages under their names *)
   let rel ~root file =
-    match List.find_opt (fun (_, dir) -> String.starts_with ~prefix:(dir ^ "/") file) [ ("hunt", hunt); ("paw", paw) ] with
+    let packages = [ ("hunt", hunt); ("paw", paw); ("burrow", burrow); ("burrow-ppx", burrow_ppx) ] in
+    match List.find_opt (fun (_, dir) -> String.starts_with ~prefix:(dir ^ "/") file) packages with
     | Some (package, dir) -> package ^ "/" ^ rel ~root:dir file
     | None -> rel ~root file
   in
@@ -882,9 +895,11 @@ let build ~root ~hunt ~paw =
              | Some pub when str_contains pub ".ppx" -> Some (Filename.dirname dune, pub)
              | _ -> None)
            | None -> None)
-    |> List.cons (Filename.concat hunt "ppx/rules", "hunt.ppx")
+    |> List.append [ (Filename.concat hunt "ppx/rules", "hunt.ppx"); (Filename.concat burrow_ppx "rules", "fennec.pulse.sift.ppx") ]
     |> List.concat_map (fun (dir, pub) ->
            collect_direct dir ".ml"
+           (* Fennec's own [@@deriving collection] stands on this one, and says what an app has of it *)
+           |> List.filter (fun file -> file <> Filename.concat burrow_ppx "rules/collection.ml")
            |> List.sort compare
            |> List.map (fun file ->
                   let rel_file = rel ~root file in

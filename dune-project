@@ -91,6 +91,7 @@
   zlib
   bigstringaf
   burrow
+  burrow-ppx
   paw
   hunt
   (ppxlib

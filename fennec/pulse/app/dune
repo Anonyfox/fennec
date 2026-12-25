@@ -11,5 +11,5 @@
  ; on the model methods) still has a live data layer — no "install" call to remember
  (library_flags (-linkall))
  (libraries fennec.pulse fennec.pulse.server fennec.accounts paw fennec.pulse.workflow fennec.data
-   fennec.pulse.sift.mongo fennec.pulse.sift fennec.pulse.method fennec.pulse.live.client
+   fennec.pulse.sift fennec.pulse.method fennec.pulse.live.client
    fennec.bson burrow.core eio unix))

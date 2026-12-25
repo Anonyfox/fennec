@@ -10,7 +10,7 @@
  ; linked WHOLE: a pure [@cron]/[@every] nothing calls (maintenance.ml) still links and registers at boot
  (library_flags (-linkall))
  (wrapped false)
- (libraries fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift.mongo fennec.bson
+ (libraries fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift fennec.bson
    site_collections hunt.unit)
  (inline_tests)
  (preprocess

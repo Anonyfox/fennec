@@ -29,7 +29,7 @@ module D = Fennec_data
 module R : module type of Fennec_pulse.Reactive.Make (D)
 
 (** The typed collection runtime over {!R} — exposed so [collection]'s [_ T.t] handle is nameable
-    (the escape hatch for the full typed verb set: [find_one], [count], [distinct], [find_p], …). *)
+    (the escape hatch for the full typed verb set: [find_one], [count], [distinct], [project], …). *)
 module T : module type of Fennec_pulse.Typed.Make (R)
 
 (** {1 Lifecycle} *)
@@ -51,7 +51,7 @@ val serve_ddp : ?path:string -> ?origins:string list -> unit -> Paw.t
 val collection : 'a Def.t -> 'a T.t
 
 (** {1 Server writes} — used inside method handlers (the one client write path). Each validates
-    against the declaration and raises {!T.Make.Invalid} on a bad value rather than writing it. *)
+    against the declaration and raises {!Sift.Invalid} on a bad value rather than writing it. *)
 
 (** Insert a document, validated; returns the new [_id] (minted when the value's is empty). *)
 val insert : 'a Def.t -> 'a -> string
@@ -248,14 +248,14 @@ val project :
 val aggregate : 'a Def.t -> 'row Sift.t -> ?where:Filter.t list -> Bson.t list -> 'row list
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
-    {!T.Invalid} on a bad value (rolling back the enclosing transaction). *)
+    {!Sift.Invalid} on a bad value (rolling back the enclosing transaction). *)
 val create : 'a Def.t -> 'a -> 'a
 
 (** [save def v] — persist a full aggregate by its [_id] (the transition mechanism: read, change, save)
     and return it. What it has no more, a field gone to [None] or a list to [[]], the stored document loses; a
     field that the model does not have stays. A value whose id isn't stored yet is inserted under that id (an upsert — a per-user
     settings row keyed by the user's id is just [save]d), so a save is never silently dropped. Validates;
-    raises {!T.Invalid} on a bad value (rolling back the transaction). *)
+    raises {!Sift.Invalid} on a bad value (rolling back the transaction). *)
 val save : 'a Def.t -> 'a -> 'a
 
 (** [delete def v] — delete the document [v] by its [_id]; {!remove} deletes all that match a filter. *)

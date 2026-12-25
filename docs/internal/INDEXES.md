@@ -25,7 +25,7 @@ startup), but has three real gaps we close.
   runs inside `T.attach` (boot, Eio context) — declaring + attaching = indexes ensured.
 - **Graceful:** a failed build (e.g. a unique index over already-duplicate data) is caught, logged
   loudly with the index name + reason, and the server continues (a missing index degrades perf, not
-  correctness — crashing is worse). `~strict` flips it to fail-fast for prod gates.
+  correctness — crashing is worse). Underneath, `T.prepare` raises unless it is given `~failed`.
 - **Backend-virtual:** `Backend.S` gains `ensure_index`/`drop_index`/`index_names`. Native →
   mongod create/drop/list. Mini → unique-constraint enforcement (parity) + name tracking; non-unique
   in-memory indexes are declared-but-no-op (the in-memory scan doesn't need them — actual in-memory

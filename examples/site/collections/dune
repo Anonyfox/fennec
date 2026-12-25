@@ -8,6 +8,6 @@
 (library
  (name site_collections)
  (wrapped false)
- (libraries fennec.fur fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live.client fennec.bson)
+ (libraries fennec.fur fennec.pulse.sift fennec.pulse.live.client fennec.bson)
  (preprocess
   (pps fennec.pulse.sift.ppx)))

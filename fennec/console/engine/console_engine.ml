@@ -51,9 +51,8 @@ let init_toplevel () =
    through ppxlib, before it is typed. So [Deal.where Deal.([%q owner = me])] reads at the prompt exactly
    as in the app. (.mlx sugar is the .mlx dialect's own, not OCaml's; it has no place at a prompt.) *)
 let () =
-  ignore Sift_ppx_rules.deriver_model;
   ignore Collection_deriver.deriver;
-  Ppxlib.Driver.register_transformation "fennec_console" ~rules:Sift_mongo_ppx_rules.rules
+  Ppxlib.Driver.register_transformation "fennec_console" ~rules:Burrow_ppx_rules.Queries.rules
 
 let expand : Parsetree.toplevel_phrase -> Parsetree.toplevel_phrase = function
   | Ptop_def str ->
@@ -246,7 +245,9 @@ let%test "the query DSL reads at the prompt as in the app: [%q] expands before t
   let text, is_error =
     eval
       {|let module Fields = struct let owner = "owner" let size = "size" end in
-        let module Filter = struct let eq f v = f ^ "=" ^ v let gt f v = f ^ ">" ^ v let all l = String.concat " & " l end in
+        let module Burrow_sift = struct
+          module Filter = struct let eq f v = f ^ "=" ^ v let gt f v = f ^ ">" ^ v let all l = String.concat " & " l end
+        end in
         [%q owner = "kit" && size > "3"]|}
   in
   (not is_error) && Hunt_unit.contains text {|"owner=kit & size>3"|}

@@ -14,6 +14,6 @@
   fennec.fur
   fennec.bson
   burrow.core
-  fennec.pulse.method fennec.pulse.sift.mongo fennec.pulse.sift)
+  fennec.pulse.method fennec.pulse.sift)
  (flags
   (:standard)))

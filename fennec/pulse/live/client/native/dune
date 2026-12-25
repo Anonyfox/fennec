@@ -11,6 +11,6 @@
   fennec.pulse.live
   fennec.fur
   fennec.bson
-  fennec.pulse.method fennec.pulse.sift.mongo fennec.pulse.sift)
+  fennec.pulse.method fennec.pulse.sift)
  (flags
   (:standard -w -a)))

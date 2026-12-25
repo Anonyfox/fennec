@@ -207,8 +207,7 @@
        fennec.pulse.live.client
        fennec.accounts.client
        fennec.bson
-       fennec.pulse.sift
-       fennec.pulse.sift.mongo)
+       fennec.pulse.sift)
       (preprocess
        (pps fennec.fur.ppx -data-client -hunt-drop))
       (flags
@@ -298,7 +297,7 @@
      (library
       (name site_methods_client)
       (wrapped false)
-      (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.sift.mongo fennec.pulse.live
+      (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live
         fennec.pulse.live.client fennec.bson site_store)
       (preprocess
        (pps fennec.fur.ppx -method -data-client))

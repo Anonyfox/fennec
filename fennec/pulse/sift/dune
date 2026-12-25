@@ -1,12 +1,14 @@
-; Sift — fennec's typed-data toolkit: ONE shape language ['a Sift.t] that says what a value IS, and
-; from it drives BSON encode/decode, validation, plain + extended JSON I/O, structural diff for reactive
-; sync, DDP method arguments, and $jsonSchema reflection. Built ON Bson.t (the tree the storage layer
-; already speaks) — simple to reason about, no neutral data model, no format abstraction. Pure +
-; jsoo-safe, so the SAME codec runs on the server and in the browser. The Mongo query vocabulary is the
-; companion fennec.pulse.sift.mongo; the [@@deriving] DX is fennec.pulse.sift.ppx. Neither is needed to
-; use a codec.
+; Typed documents under the names that apps write, over burrow.sift, which keeps all of its modules in one. Only what a method
+; takes, a list of values, is Fennec's own. Pure: it goes to the browser too.
 
 (library
- (name sift)
+ (name fennec_pulse_sift)
  (public_name fennec.pulse.sift)
- (libraries fennec.bson burrow.core))
+ (wrapped false)
+ (libraries fennec.bson burrow.sift))
+
+; what stood in two libraries is in one
+
+(deprecated_library_name
+ (old_public_name fennec.pulse.sift.mongo)
+ (new_public_name fennec.pulse.sift))

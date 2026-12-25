@@ -46,8 +46,7 @@
   fennec.pulse.live.client
   fennec.pulse.live.client.native
   fennec.pulse.method
-  fennec.pulse.sift
-  fennec.pulse.sift.mongo))
+  fennec.pulse.sift))
 
 ; Downstream dev loops resolve the worker beside the installed CLI.
 (install
