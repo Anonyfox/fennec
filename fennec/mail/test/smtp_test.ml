@@ -152,9 +152,17 @@ let a_password env =
   is "nobody wants one" (beside env signed_in)
     ~expected:[ "mail.test takes no password, neither with AUTH PLAIN nor with AUTH LOGIN: a MAIL_URL for it has none"; hello; "(hung up)" ]
 
+let self_signed host =
+  let ok = function Ok it -> it | Error _ -> failwith "no certificate" in
+  let key = X509.Private_key.generate `P256 in
+  let now = Ptime_clock.now () in
+  let valid_until = Option.get (Ptime.add_span now (Ptime.Span.of_int_s 3600)) in
+  let extensions = X509.Extension.(singleton Subject_alt_name (false, X509.General_name.(singleton DNS [ host ]))) in
+  let own = ok (X509.Signing_request.sign (ok (X509.Signing_request.create [] key)) ~valid_from:now ~valid_until ~extensions key []) in
+  (own, ok (Tls.Config.server ~certificates:(`Single ([ own ], key)) ()))
+
 let over_tls env =
-  let tls = Paw.Tls_termination.self_signed ~hosts:[ "mail.test" ] () in
-  let own = match (Tls.Config.of_server tls).own_certificates with `Single (one :: _, _) -> one | _ -> assert false in
+  let own, tls = self_signed "mail.test" in
   let authenticator = X509.Authenticator.cert_fingerprint ~time:(fun () -> None) ~hash:`SHA256 ~fingerprint:(X509.Certificate.fingerprint `SHA256 own) in
   let says = offers "STARTTLS\r\n250 AUTH PLAIN" and mail = (from :: to_ ada :: mail) @ gone in
   let says line = if line = password then "235 welcome" else String.concat "250-STARTTLS" (Str.split_delim (Str.regexp_string "250 STARTTLS") (says line)) in

@@ -21,8 +21,8 @@ depends: [
   "dune" {>= "3.17" & >= "3.16"}
   "eio" {>= "1.0"}
   "eio_main"
-  "tls" {>= "2.1.5"}
-  "tls-eio" {>= "2.1.5"}
+  "tls" {>= "2.1.5" & with-test}
+  "tls-eio" {>= "2.1.5" & with-test}
   "x509" {>= "1.2.0"}
   "ca-certs"
   "domain-name"
