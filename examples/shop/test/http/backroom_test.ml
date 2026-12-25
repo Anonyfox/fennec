@@ -71,4 +71,4 @@ let%http "stock and products" =
       submit ~endpoint:"admin" "/products/new"
         [ ("slug", "ember-stove"); ("name", "Again"); ("tagline", "x"); ("description", "x"); ("price", "1");
           ("category", "fire"); ("stock", "1") ]
-        ~expect:[ status 422 ])
+        ~expect:[ status 422; body_contains "is already taken" ])

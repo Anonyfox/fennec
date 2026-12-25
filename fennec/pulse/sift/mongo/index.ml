@@ -52,6 +52,11 @@ let name i =
   | Keys { keys; unique } ->
     named (if partial i <> None then "up" else if unique then "u" else "m") (List.map (fun k -> Printf.sprintf "%s_%d" k.field k.direction) keys)
 
+(* burrow and a MongoDB both say "… index: NAME dup key: …" *)
+let taken_in indexes refusal =
+  let words = String.split_on_char ' ' refusal in
+  List.find_map (function Keys { keys; unique = true } as i when List.mem (name i) words -> Some (List.nth keys (List.length keys - 1)).field | _ -> None) indexes
+
 let is_fennec_name s = String.length s >= 3 && String.sub s 0 3 = "fx_"
 
 (* the declaration registry — like the publication/method registries: app-static, global. Keyed by

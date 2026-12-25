@@ -724,7 +724,7 @@ let%test "index reconcile: declared indexes are created at attach; unique is enf
   let _ = T.insert h { id = ""; email = "a@x.io"; team = "red" } in
   (* a second insert with the SAME email violates the unique index — enforced in-memory (parity) *)
   let dup_rejected = match T.insert h { id = ""; email = "a@x.io"; team = "blue" } with
-    | exception Burrow_core.Refused.Refused (11000, _) -> true
+    | exception T.Invalid [ { path = [ "email" ]; code = "taken"; _ } ] -> true
     | _ -> false in
   let other_ok = (try ignore (T.insert h { id = ""; email = "b@x.io"; team = "red" }); true with _ -> false) in
   created && dup_rejected && other_ok
@@ -767,7 +767,7 @@ let%test "a unique index is for those that have a value: any number may be witho
       |> field mails (fun (_, _, m, _) -> m) |> field badge (fun (_, _, _, b) -> b)))
   in
   let h = T.attach (Def.v "usrs4" codec ~indexes:Index.[ unique (asc nick); unique (asc mails); unique (compound [ asc uf_id; desc badge ]) ]) (Minimongo.create ()) in
-  let taken row = match T.insert h row with exception Burrow_core.Refused.Refused (11000, _) -> false | _ -> true in
+  let taken row = match T.insert h row with exception T.Invalid [ { code = "taken"; _ } ] -> false | _ -> true in
   taken ("a", None, [], None) && taken ("b", None, [], None) && taken ("c", Some "rusty", [ "c@x.io"; "r@x.io" ], Some 1)
   && (not (taken ("d", Some "rusty", [], None))) && (not (taken ("d", None, [ "r@x.io" ], None)))
   && (* whoever gives their last address back has an empty list in the database, and none *)

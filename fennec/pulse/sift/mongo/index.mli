@@ -43,6 +43,10 @@ val name : t -> string
 (** Whether a backend index name is fennec-managed (safe to auto-drop when undeclared). *)
 val is_fennec_name : string -> bool
 
+(** [taken_in indexes refusal] — the field whose value another document has already, going by what the database says of it, which
+    names the index: of several fields the last, as the slug of [unique (team, slug)]. [None] if it is none of these. *)
+val taken_in : t list -> string -> string option
+
 (** Whether the index enforces uniqueness. *)
 val is_unique : t -> bool
 

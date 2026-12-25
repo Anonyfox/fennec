@@ -166,7 +166,7 @@ let project (def : 'a Def.t) fields ?where ?sort ?skip ?limit () = T.find_p (col
 let aggregate (def : 'a Def.t) row ?where stages = T.aggregate (collection def) row ?where stages
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
-    {!T.Invalid} on a bad value (rolling back the enclosing transaction). *)
+    {!T.Invalid} on a bad value, and on one that is taken where the model says [unique] (rolling back the enclosing transaction). *)
 let create (def : 'a Def.t) (v : 'a) : 'a = T.create (collection def) v
 
 (** [save def v] — persist a full aggregate by its [_id] (the transition mechanism: read, change,
@@ -179,10 +179,7 @@ let save (def : 'a Def.t) (v : 'a) : 'a =
       match Bson.get bson "_id" with
       | None -> invalid_arg (Def.name def ^ ": no _id")
       | Some (Bson.String "") -> create def v (* under the id "" the next new one would take its place *)
-      | Some id ->
-          let stored = T.collection (collection def) in
-          ignore (R.Collection.update stored ~upsert:true (Bson.doc [ ("_id", id) ]) (Update.to_bson (Update.whole (Def.codec def) bson)));
-          v)
+      | Some id -> T.put (collection def) id bson; v)
 
 (** [delete def v] — remove the aggregate by its [_id]. *)
 let delete (def : 'a Def.t) (v : 'a) : unit = ignore (remove def ~where:(_by_id (_string_id def v)))

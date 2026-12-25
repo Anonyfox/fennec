@@ -97,10 +97,7 @@ let submit _conn (t : t) =
   match cents_of_string t.price with
   | None -> again [ ("price", "Write the price in dollars and cents, like 48.00") ]
   | Some price -> (
-    let taken = Product.find_one Product.([%q slug = t.slug]) in
     match editing () with
-    | Some p when taken <> None && t.slug <> p.slug -> again [ ("slug", "Another product already uses that slug") ]
-    | None when taken <> None -> again [ ("slug", "Another product already uses that slug") ]
     | Some p ->
       ignore (Product.save { p with name = t.name; slug = t.slug; tagline = t.tagline; description = t.description; price;
                                     category = t.category; stock = t.stock; featured = t.featured });

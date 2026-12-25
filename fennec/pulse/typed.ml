@@ -74,13 +74,21 @@ module Make (R : Reactive.REACTIVE) = struct
     | Ok other -> other
     | Error es -> raise (Invalid es)
 
-  let insert t v = R.Collection.insert t.coll (fresh t v)
-  let insert_many t vs = R.Collection.insert_many t.coll (List.map (fresh t) vs)
+  (* a value that a unique index has already is a mistake in the input like any other, and said beside its field *)
+  let telling_taken t write =
+    try write ()
+    with Burrow_core.Refused.Refused (code, why) as refused when code = Burrow_core.Refused.duplicate_key -> (
+      match Index.taken_in (Def.all_indexes t.def) why with
+      | Some field -> raise (Invalid [ Sift.err ~code:"taken" [ field ] "is already taken" ])
+      | None -> raise refused)
+
+  let insert t v = let sent = fresh t v in telling_taken t (fun () -> R.Collection.insert t.coll sent)
+  let insert_many t vs = let sent = List.map (fresh t) vs in telling_taken t (fun () -> R.Collection.insert_many t.coll sent)
 
   (* the value as it is stored is the document that was sent, read as any other: nobody has to be asked for it *)
   let create t v =
     let sent = fresh t v in
-    let id = R.Collection.insert t.coll sent in
+    let id = telling_taken t (fun () -> R.Collection.insert t.coll sent) in
     let stored = if Bson.get sent "_id" = None then Bson.Document (("_id", Bson.str id) :: Bson.fields sent) else sent in
     Result.value (Sift.decode (Def.codec t.def) stored) ~default:v
 
@@ -130,12 +138,16 @@ module Make (R : Reactive.REACTIVE) = struct
   let count t ?(where = []) () = R.Collection.count t.coll ?selector:(sel where) ()
 
   let update t ?(multi = true) ~where m =
-    R.Collection.update t.coll ~multi (Filter.to_bson (Filter.all where)) (Update.to_bson m)
+    telling_taken t (fun () -> R.Collection.update t.coll ~multi (Filter.to_bson (Filter.all where)) (Update.to_bson m))
+
+  let put t id bson =
+    let whole = Update.to_bson (Update.whole (Def.codec t.def) bson) in
+    ignore (telling_taken t (fun () -> R.Collection.update t.coll ~upsert:true (Bson.doc [ ("_id", id) ]) whole))
 
   (* typed upsert: the modifier runs whether it matched or inserted ($setOnInsert covers
      insert-only fields). Returns the engine's affected count + any newly-minted id. *)
   let upsert t ?(multi = false) ~where m =
-    let r = R.Collection.upsert t.coll ~multi (Filter.to_bson (Filter.all where)) (Update.to_bson m) in
+    let r = telling_taken t (fun () -> R.Collection.upsert t.coll ~multi (Filter.to_bson (Filter.all where)) (Update.to_bson m)) in
     (r.R.Collection.number_affected, r.R.Collection.inserted_id)
 
   let remove t ~where = R.Collection.remove t.coll (Filter.to_bson (Filter.all where))

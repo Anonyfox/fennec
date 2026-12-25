@@ -10,6 +10,6 @@ let article slug =
 let () =
   run @@ fun () ->
   ignore (Article.create (article "hello-desk"));
-  check "a slug is taken once" (raises (fun () -> Article.create (article "hello-desk")) <> None);
+  check "a slug is taken once" (invalid (fun () -> Article.create (article "hello-desk")));
   check "an article is found by its slug without reading them all"
     (scans (fun () -> Article.find_one Article.([%q slug = "hello-desk"])) = [])

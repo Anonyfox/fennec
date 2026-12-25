@@ -21,7 +21,7 @@ let save_article (d : Draft.t) : string =
     p.slug
   | None ->
     let base = Authoring.slugify d.title in
-    let taken s = List.exists (fun (x : Article.t) -> x.slug = s) (Article.all ()) in
+    let taken s = Article.(find_one [%q slug = s]) <> None in
     let rec uniq n =
       let c = if n = 1 then base else Printf.sprintf "%s-%d" base n in
       if taken c then uniq (n + 1) else c

@@ -13,8 +13,9 @@
 
 (** The typed collection runtime over a reactive engine [R]. *)
 module Make (R : Reactive.REACTIVE) : sig
-  (** Raised by a write whose value fails the shape's checks — the collected violations. It IS
-      {!Sift.Invalid} (one exception for every instance), so a form, a route and a method answer it. *)
+  (** Raised by a write whose value fails the shape's checks — the collected violations — or that has in a unique index what
+      another document has already: that one is at its field, with the code ["taken"]. It IS {!Sift.Invalid} (one exception
+      for every instance), so a form, a route and a method answer it. *)
   exception Invalid of Sift.error list
 
   (** A typed handle: the pure declaration bound to this instance's collection. *)
@@ -79,6 +80,9 @@ module Make (R : Reactive.REACTIVE) : sig
 
   (** Typed modifier update over a typed selector ([multi] defaults to [true]). *)
   val update : 'a t -> ?multi:bool -> where:Filter.t list -> Update.t -> int
+
+  (** [put t id document] — the encoded value is what is stored under [id] from now on, whether there was one or not. *)
+  val put : 'a t -> Bson.t -> Bson.t -> unit
 
   val remove : 'a t -> where:Filter.t list -> int
 

@@ -14,12 +14,11 @@ let order ?(user = "") number =
 
 let () =
   run @@ fun () ->
-  let refused f = raises f <> None in
   ignore (Order.create (order "FSC-1001" ~user:"rumi"));
   ignore (Order.create (order "FSC-1002" ~user:"rumi"));
-  check "an order number is given once" (refused (fun () -> Order.create (order "FSC-1001")));
+  check "an order number is given once" (invalid (fun () -> Order.create (order "FSC-1001")));
   ignore (Product.create (product "ember-stove"));
-  check "a product's slug is taken once" (refused (fun () -> Product.create (product "ember-stove")));
+  check "a product's slug is taken once" (refusal (fun () -> Product.create (product "ember-stove")) = Some "slug: is already taken");
   check "nothing reads every order or product to find some"
     (scans (fun () ->
          ignore (Order.where Order.([%q user = "rumi"]));
