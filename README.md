@@ -1,9 +1,12 @@
-# fennec
+<img src="https://raw.githubusercontent.com/Anonyfox/fennec/main/.github/scene.png" alt="fennec. OCaml, from the database to the browser. A fennec with enormous ears sits on a dune before the sun.">
 
 An **isomorphic web framework for OCaml** — a native [Eio](https://github.com/ocaml-multicore/eio)
 server and a signals-based UI runtime (`Fennec.Fur`) that renders on the server and hydrates
 in the browser, from one source. **No npm, no React, no Melange, no Lwt.** One language, end
 to end. Built for the desert: lean, fast, self-contained.
+
+Its parts are packages of their own: [**hunt**](https://github.com/fennec-ml/hunt) finds the bugs, [**burrow**](https://github.com/fennec-ml/burrow) keeps the
+data safe, [**paw**](https://github.com/fennec-ml/paw) touches the network.
 
 You write components in OCaml. They server-render to HTML for the first paint and become
 interactive in the browser via [js_of_ocaml](https://ocsigen.org/js_of_ocaml/) — no client
