@@ -2,7 +2,7 @@
 (include_subdirs qualified)
 (library
  (name backroom_app)
- (libraries fennec fennec.fur fur.html paw unix fsc_components fsc_documents fsc_collections fsc_workflows
+ (libraries fennec fennec.fur paw unix fsc_components fsc_documents fsc_collections fsc_workflows
    fennec.pulse.live.client)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fennec_fur)))

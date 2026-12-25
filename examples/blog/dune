@@ -56,7 +56,7 @@
  (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
 
 (alias (name all) (deps webroot))
-(alias (name default) (deps webroot))
+(alias (name default) (deps server.bc webroot))
 (alias (name dev) (deps server.bc webroot))
 
 ; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
@@ -84,7 +84,7 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/components . examples/blog/web/components))))
   (subdir run
    (library (name paper_components_client) (wrapped false)
-    (libraries fennec.fur fur.html fennec.fur.form paper_store paper_collections paper_methods_client paper_md fennec.pulse.live.client)
+    (libraries fennec.fur fennec.fur.form paper_store paper_collections paper_methods_client paper_md fennec.pulse.live.client)
     (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -95,7 +95,7 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/documents . examples/blog/web/documents))))
   (subdir run
-   (library (name paper_documents_client) (wrapped false) (libraries fennec.fur fur.html)
+   (library (name paper_documents_client) (wrapped false) (libraries fennec.fur)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -115,7 +115,7 @@
    (subdir tag (copy_files# (files %{project_root}/examples/blog/web/apps/press/tag/*.mlx)))
    (subdir authors (copy_files# (files %{project_root}/examples/blog/web/apps/press/authors/*.mlx)))
    (library (name press_app_client)
-    (libraries fennec.fur fur.html paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
+    (libraries fennec.fur paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir desk_client
@@ -123,7 +123,7 @@
    (copy_files# (files %{project_root}/examples/blog/web/apps/desk/*.mlx))
    (subdir edit (copy_files# (files %{project_root}/examples/blog/web/apps/desk/edit/*.mlx)))
    (library (name desk_app_client)
-    (libraries fennec.fur fur.html paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
+    (libraries fennec.fur paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
@@ -161,7 +161,7 @@
      (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/handlers . examples/blog/web/handlers))))
    (subdir run
     (library (name paper_handlers_client)
-     (libraries fennec.fur fur.html fennec.fur.handler fur.client fennec.pulse.sift paper_components_client paper_store paper_collections)
+     (libraries fennec.fur fennec.fur.handler fur.client fennec.pulse.sift paper_components_client paper_store paper_collections)
      (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
     (dynamic_include ../gen/dune.inc)))
   (subdir run
@@ -176,9 +176,9 @@
   (rule
    (target paper_styles.ml)
    (deps
-    (glob_files_rec %{project_root}/examples/blog/web/components/*.mlx)
+    (glob_files_rec %{project_root}/examples/blog/web/*.mlx)
     %{project_root}/examples/blog/web/apps/press/styles/theme.css)
    (action
     (run %{bin:fennec} style-extract paper_styles.ml --tokens
      %{project_root}/examples/blog/web/apps/press/styles/theme.css
-     %{project_root}/examples/blog/web/components)))))
+     %{project_root}/examples/blog/web)))))

@@ -6,7 +6,7 @@
 
 (library
  (name paper_handlers)
- (libraries fennec fennec.fur fur.html fennec.fur.handler fennec.pulse.sift paper_components paper_store paper_collections paper_methods hunt.unit)
+ (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift paper_components paper_store paper_collections paper_methods hunt.unit)
  (inline_tests)
  (preprocess (pps fennec.fur.ppx -handler))
  (flags (:standard -open Fennec_fur)))

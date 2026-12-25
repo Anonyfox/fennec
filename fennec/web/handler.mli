@@ -14,19 +14,19 @@
 module Conn = Paw.Conn
 
 (** A minimal static document shell (head with charset + responsive viewport + resolved metadata, scoped
-    styles, body; no seed, no bundle). *)
+    styles, body). *)
 val default_template : Fur.Doc.ctx -> Fur.vnode
 
 (** [scope conn f] runs a handler's render [f] in its own per-request context (seed + Head isolation)
     with THIS request's URL as the ambient router state — so a handler's view reads [Fur.query] /
     [Fur.query_params], [Fur.param] (the route's path params) and the current path exactly as a page
-    does during SSR. The generated [serve] of every [.mlx] form handler wraps itself in it; a
+    does during SSR. {!serve} and [Form.serve] do this; a
     hand-written handler that renders a view reading the URL does the same. *)
 val scope : Conn.t -> (unit -> 'a) -> 'a
 
 (** [respond conn html] answers with a page that has been rendered. If the browser asks for one value of it, the
     {!Fur.Data.local} of a component in it, it answers with that instead, or with a 404 when there is none; not with a
-    [~status], for then the page says no, or what is wrong in a form. {!html} and the [serve] of a handler do this. *)
+    [~status], for then the page says no, or what is wrong in a form. {!html} and {!serve} do this. *)
 val respond : ?status:int -> Conn.t -> string -> Conn.t
 
 (** Render a component tree to a full HTML response, STATIC (no JS/hydration). [~head] appends to the
@@ -42,6 +42,21 @@ val html :
   ?lead:(unit -> Fur.vnode) ->
   Conn.t ->
   Fur.vnode ->
+  Conn.t
+
+(** What the ppx makes of a file of [web/handlers/] with a [load]: loads, renders and answers, in the chrome of the app like {!html}.
+    [name] is that of the file, and with it that of the page's bundle ({!Fennec_fur_handler.Handler}). What is not there, a
+    [not_found] or {!Missing} from [load] or [view], is a 404 with [missing] as its page. In a live page the view reads the
+    address as in {!scope}, and has a parameter of the route only if [load] puts it into the payload. *)
+val serve :
+  ?styles:string ->
+  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  ?missing:(unit -> Fur.vnode) ->
+  name:string ->
+  codec:'p Sift.t ->
+  load:(Conn.t -> 'p Fennec_fur_handler.Handler.outcome) ->
+  view:('p -> Fur.vnode) ->
+  Conn.t ->
   Conn.t
 
 (** Answer a vnode FRAGMENT (no document shell) — partials / progressive swaps. *)
@@ -65,7 +80,7 @@ val csrf_field : Conn.t -> Fur.vnode
     [Paw.Method_override]). *)
 val method_field : string -> Fur.vnode
 
-(** {!Fur.Missing}, re-exported for the generated handler glue: a view or a submit that raises it is
+(** {!Fur.Missing}, re-exported: a load, a view or a submit that raises it is
     answered with {!missing_view} in the handler's own template, status 404. *)
 exception Missing
 

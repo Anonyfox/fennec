@@ -58,16 +58,13 @@ module Sift = Sift
     components & signals (live SPA, isomorphic core), and — for server-rendered HTML — the {!Fur.Handler}
     response side ([html]/[redirect]/[flash]) and the {!Fur.Form}/{!Fur.Action} typed-input side. A
     server "handler" reads typed inputs, runs Pulse/Accounts logic, and answers with a component
-    rendered to static HTML (no JS). JSON APIs are hand-built with {!Fur.Respond}. Includes the
+    rendered to HTML. A file of web/handlers/ is one: its [serve] is {!Fur.Handler.serve} or {!Fur.Form.serve}. JSON APIs are hand-built with {!Fur.Respond}. Includes the
     isomorphic Fur core, so [h]/[text]/[signal]/[to_html] are here too. *)
 module Fur : sig
   (* the [struct include] idiom keeps [vnode]/[attr]/[signal] EQUAL to the core Fur types (a bare
      [module type of Fur] would re-abstract them and break interop with Handler/Form) *)
   include module type of struct include Fur end
 
-  (* Standalone HANDLERS (web/handlers/*.mlx — view + load + own bundle) are authored as files and
-     wired by the fur ppx + route-gen; the generated server [serve] uses {!Fennec_fur_handler.Handler}
-     + {!Paw.Conn} directly, so there is no handler facade module here. *)
   module Handler : module type of Fennec_web.Handler
   module Form : module type of Fennec_web.Form
   module Action : module type of Fennec_web.Action

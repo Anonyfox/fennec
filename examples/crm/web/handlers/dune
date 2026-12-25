@@ -5,9 +5,9 @@
 (include_subdirs unqualified)
 (library
  (name bb_handlers)
- (libraries fennec fennec.fur fur.html fennec.fur.handler fennec.pulse.sift paw bb_documents
+ (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift paw bb_documents
    bb_components bb_styles bb_collections bb_workflows hunt.unit)
  (inline_tests)
- ; the chrome every form handler renders in, declared once (a handler may still declare its own)
+ ; the chrome every handler renders in, declared once (a handler may still declare its own)
  (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles Bb_styles.css))
  (flags (:standard -open Fennec_fur)))

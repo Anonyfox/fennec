@@ -54,7 +54,7 @@
  (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
 
 (alias (name all) (deps webroot))
-(alias (name default) (deps webroot))
+(alias (name default) (deps server.bc webroot))
 (alias (name dev) (deps server.bc webroot))
 
 ; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
@@ -91,8 +91,8 @@
   (rule
    (target fsc_styles.ml)
    (deps
-    (glob_files_rec %{project_root}/examples/shop/web/components/*.mlx)
+    (glob_files_rec %{project_root}/examples/shop/web/*.mlx)
     %{project_root}/examples/shop/web/apps/supply/styles/theme.css)
    (action (run %{bin:fennec} style-extract fsc_styles.ml
      --tokens %{project_root}/examples/shop/web/apps/supply/styles/theme.css
-     %{project_root}/examples/shop/web/components)))))
+     %{project_root}/examples/shop/web)))))

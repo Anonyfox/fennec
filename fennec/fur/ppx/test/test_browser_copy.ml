@@ -93,7 +93,7 @@ let load conn = render { who = "secret" }|}
 
 let%test "whatever page a handler gives, its components are asked for their data there" =
   let server = on_the_server Handler "web/handlers/greet.mlx" (payload ^ "let hello = Fun.id let load conn = render { who = conn }") in
-  Hunt_unit.count_of server "Handler.respond conn" = 2
+  contains server "Fennec.Fur.Handler.serve"
 
 let%test "a load that the view uses is an error" =
   is_told ~that:"this is the server's alone" Handler "web/handlers/greet.mlx"

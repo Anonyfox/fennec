@@ -14,7 +14,7 @@ let () =
   Driver.add_arg "-data-client" (Stdlib.Arg.Set for_the_browser) ~doc:"make the browser's copy of a file: without its parts for the server and what only they use";
   Driver.add_arg "-conn-client" (Stdlib.Arg.Set for_the_browser) ~doc:"the same, for a file of web/handlers/";
   Driver.add_arg "-handler" (Stdlib.Arg.Set handlers) ~doc:"the files are those of web/handlers/";
-  Driver.add_arg "-handler-template" (Stdlib.Arg.Set_string template) ~doc:"PATH the document around every form, unless its file has a [let template]";
+  Driver.add_arg "-handler-template" (Stdlib.Arg.Set_string template) ~doc:"PATH the document around every page, unless its file has a [let template]";
   Driver.add_arg "-handler-styles" (Stdlib.Arg.Set_string styles) ~doc:"PATH the styles in it, unless its file has a [let styles]";
   Driver.add_arg "-method" (Stdlib.Arg.Set methods) ~doc:"the files are those of web/methods/"
 
@@ -28,13 +28,14 @@ let lowered str =
     let scope, str = Style.take str in
     lower ~scope ~signals (lower_file str)
   in
+  let chrome = { Chrome.template = !template; styles = !styles } in
   if !methods then
     (* a plain .ml beside the methods is a helper of the server's *)
     let is_method = Filename.check_suffix (Tree.file str) ".mlx" in
     (* it is the server's OCaml, where [!] reads a ref *)
     file ~signals:false (fun str -> leave_out ~always:[ Tree.name_of_file str ] (if is_method then Method_file.lower str else str))
-  else if !handlers && has "load" then file ~signals:true (fun str -> leave_out ~always:[ "boot" ] (Handler_file.lower ~browser str))
-  else if !handlers && has "submit" then file ~signals:true (Form_file.lower ~browser ~chrome:{ template = !template; styles = !styles })
+  else if !handlers && has "load" then file ~signals:true (fun str -> leave_out ~always:[ "boot" ] (Handler_file.lower ~browser ~chrome str))
+  else if !handlers && has "submit" then file ~signals:true (Form_file.lower ~browser ~chrome)
   else component ?for_the_browser:(if browser then Some parts else None) str
 
 let _ = Collection_deriver.deriver

@@ -22,7 +22,7 @@ let default_template (ctx : Fur.Doc.ctx) : Fur.vnode =
         [ Fur.h "meta" [ Fur.attr "charset" "utf-8" ] [];
           Fur.h "meta" [ Fur.attr "name" "viewport"; Fur.attr "content" "width=device-width, initial-scale=1" ] [];
           Fur.Doc.head ctx; Fur.Doc.styles ctx ];
-      Fur.h "body" [] [ Fur.Doc.outlet ctx ] ]
+      Fur.h "body" [] [ Fur.Doc.outlet ctx; Fur.Doc.scripts ctx ] ]
 
 (* render a component tree to a full HTML response via the SSR engine, STATIC (no JS/hydration).
    [~head] appends to the resolved Head metadata; [~styles] is inlined scoped CSS; [~template] is the
@@ -56,13 +56,7 @@ let respond ?status (conn : Conn.t) html : Conn.t =
     | `Text (status, text) -> Conn.text ~status ~headers conn text)
   | _ -> Conn.html ?status conn html
 
-let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
-  let body =
-    Conn.with_current conn @@ fun () ->
-    Fur.Data.rendered ~same:true @@ fun () ->
-    let body = Fur.to_html view in
-    match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body
-  in
+let page ?status ?(styles = "") ?(head = "") ?(template = default_template) ?script conn body =
   (* a view that found no record ([Fur.not_found ()] — /import/<a batch that isn't there>) is a real 404,
      as a routed page is; an explicit [~status] wins *)
   let status =
@@ -70,8 +64,16 @@ let html ?status ?(styles = "") ?(head = "") ?(template = default_template) ?lea
     | None, Some r when Fur.Router.rendered_not_found r -> Some 404
     | _ -> status
   in
-  let ctx = Fur.Doc.around ~head ~styles body in
-  respond ?status conn (Fur.document (template ctx))
+  respond ?status conn (Fur.document (template (Fur.Doc.around ~head ~styles ?script body)))
+
+let html ?status ?styles ?head ?template ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
+  let body =
+    Conn.with_current conn @@ fun () ->
+    Fur.Data.rendered ~same:true @@ fun () ->
+    let body = Fur.to_html view in
+    match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body
+  in
+  page ?status ?styles ?head ?template conn body
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
    own template, with a 404 *)
@@ -81,6 +83,29 @@ let missing_view () =
   Fur.h "main" [ Fur.class_ "notfound" ]
     [ Fur.h "h1" [] [ Fur.text "Not found" ]; Fur.h "p" [] [ Fur.text "There is nothing here — or nothing for you." ];
       Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
+
+(* The payload goes along with the page, and [root] is around the view alone: that is what its bundle takes over. *)
+let live ?styles ?template ~name ~codec ~view conn payload =
+  let module Shared = Fennec_fur_handler.Handler in
+  Shared.send codec ~name payload;
+  (* the browser does not know the parameters of the route, so the first frame is without them as well *)
+  Fur.Router.set_params (Fur.Router.current ()) [];
+  let body = Conn.with_current conn (fun () -> Fur.Data.rendered (fun () -> Fur.to_html (view payload))) in
+  page ?styles ?template ~script:(Shared.bundle name) conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
+
+let serve ?styles ?template ?(missing = missing_view) ~name ~codec ~load ~view conn =
+  scope conn @@ fun () ->
+  let not_there () = html ~status:404 ?styles ?template conn (missing ()) in
+  try
+    match Conn.with_current conn (fun () -> load conn) with
+    | Fennec_fur_handler.Handler.Render payload -> live ?styles ?template ~name ~codec ~view conn payload
+    | Html payload -> html ?styles ?template conn (view payload)
+    | Json json -> Conn.json conn json
+    | Text text -> Conn.text conn text
+    | Redirect url -> Conn.redirect conn url
+    | Not_found -> not_there ()
+    | Error status -> Conn.text ~status conn ("Error " ^ string_of_int status)
+  with Missing -> not_there ()
 
 (* answer a vnode FRAGMENT (no document shell) — partials / progressive swaps *)
 let fragment ?status (conn : Conn.t) (view : Fur.vnode) : Conn.t = Conn.html ?status conn (Fur.to_html view)
@@ -144,6 +169,42 @@ let%test "a handler's view reads the request's query and path params, like a pag
   in
   html c view in
   contains out "<p>employer|acme|/join/acme</p>"
+
+type greeting = { who : string }
+
+let greeting = Sift.(seal (record (fun who -> { who }) |> field (req "who" string) (fun g -> g.who)))
+
+let served ?styles ?template ?(query_string = "") ?(view = fun g -> Fur.h "h1" [] [ Fur.text ("Hi " ^ g.who) ]) load =
+  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/greet" ~query_string ()) in
+  let { H.status; body; _ } = Option.get (Conn.resp (serve ?styles ?template ~name:"greet" ~codec:greeting ~load ~view c)) in
+  (status, body)
+
+let%test "a live page has its payload, its bundle and an element for it; the same page as HTML has none of them" =
+  let extras = [ {|<div id="fur-page"><h1>Hi Ada</h1></div>|}; {|"handler:greet"|}; "/_handlers/greet/main.js" ] in
+  let live = served (fun _ -> Render { who = "Ada" }) and plain = served (fun _ -> Html { who = "Ada" }) in
+  fst live = 200 && List.for_all (contains (snd live)) ("charset" :: "viewport" :: extras)
+  && fst plain = 200 && contains (snd plain) "<h1>Hi Ada</h1>" && not (List.exists (contains (snd plain)) extras)
+
+let%test "both have the styles and the document of their app" =
+  let template ctx = Fur.h "html" [] [ Fur.h "body" [ Fur.attr "class" "den" ] [ Fur.Doc.styles ctx; Fur.Doc.outlet ctx; Fur.Doc.scripts ctx ] ] in
+  List.for_all
+    (fun load -> let page = snd (served ~styles:".den{color:red}" ~template load) in contains page {|class="den"|} && contains page ".den{color:red}")
+    [ (fun _ -> Render { who = "Ada" }); (fun _ -> Html { who = "Ada" }); (fun _ -> Not_found) ]
+
+let%test "what is not there is a 404 with a page, whoever says it" =
+  let none _ = raise Fur.Missing in
+  List.for_all
+    (fun (status, page) -> status = 404 && contains page "<html" && not (contains page "/_handlers/"))
+    [ served (fun _ -> Not_found); served none; served ~view:none (fun _ -> Render { who = "Ada" }); served ~view:none (fun _ -> Html { who = "Ada" }) ]
+
+let%test "the other answers" =
+  served (fun _ -> Json {|{"a":1}|}) = (200, {|{"a":1}|}) && served (fun _ -> Text "hi") = (200, "hi")
+  && fst (served (fun _ -> Redirect "/login")) = 302 && fst (served (fun _ -> Error 503)) = 503
+
+let%test "the data of a component is on the first frame of a live page, and in what goes along" =
+  let greeting () = let g = Fur.Data.local "greeting" ~fallback:"…" (Fur.Data.Server_only.fn (fun () -> "from the server")) in fun () -> Fur.text (Fur.Data.value g) in
+  let page = snd (served ~view:(fun _ -> Fur.comp ~cid:"greeting" greeting) (fun _ -> Render { who = "Ada" })) in
+  contains page ">from the server<" && contains page {|"?fur-data=greeting":"from the server"|}
 
 let%test "a view that found no record answers 404 — only inside its own scope, and ~status wins; else the status set before it" =
   let conn () = Conn.make (H.make_request ~meth:H.GET ~path:"/import/nope" ()) in

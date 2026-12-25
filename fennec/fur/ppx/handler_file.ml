@@ -21,29 +21,17 @@ let of_load ~browser vb =
     in
     { vb with pvb_expr = load }
 
-let lower ~browser str =
+let lower ~browser ~chrome str =
   let open Ast_builder.Default in
-  let loc = Location.none and name = Tree.name_of_file str in
-  let key = estring ~loc ("handler:" ^ name) and bundle = estring ~loc ("/_handlers/" ^ name ^ "/main.js") in
-  let extra =
+  let loc = Location.none in
+  let name = estring ~loc (Tree.name_of_file str) in
+  let entry =
     if browser then
-      [ [%stri let boot () =
-          Fur_csr.start_page (fun () -> view (Fennec_fur_handler.Handler.payload codec ~key:[%e key])) ] ]
+      [%stri
+        let boot () =
+          Fur_csr.start_page ~into:Fennec_fur_handler.Handler.root (fun () -> view (Fennec_fur_handler.Handler.payload codec ~name:[%e name]))]
     else
-      [ [%stri let serve conn =
-          Fennec.Fur.Data.with_context @@ fun () ->   (* per-request seed + Head isolation for this render *)
-          Paw.Conn.with_current conn @@ fun () ->   (* the components' fetchers ask whose request it is *)
-          match load conn with
-          | Fennec_fur_handler.Handler.Render p ->
-              Fennec.Fur.Handler.respond conn
-                (Fennec_fur_handler.Handler.render_doc ~key:[%e key] ~codec ~bundle:[%e bundle] p view)
-          | Fennec_fur_handler.Handler.Html p ->
-              Fennec.Fur.Handler.respond conn (Fennec_fur_handler.Handler.render_static (view p))
-          | Fennec_fur_handler.Handler.Json s -> Paw.Conn.json conn s
-          | Fennec_fur_handler.Handler.Text s -> Paw.Conn.text conn s
-          | Fennec_fur_handler.Handler.Redirect u -> Paw.Conn.redirect conn u
-          | Fennec_fur_handler.Handler.Not_found -> Paw.Conn.text ~status:404 conn "Not found"
-          | Fennec_fur_handler.Handler.Error s -> Paw.Conn.text ~status:s conn ("Error " ^ string_of_int s) ] ]
+      let serve = pexp_apply ~loc [%expr Fennec.Fur.Handler.serve ~name:[%e name] ~codec ~load ~view] (Chrome.arguments chrome str) in
+      [%stri let serve conn = [%e serve] conn]
   in
-  Tree.map_bindings (of_load ~browser) str @ extra
-
+  Tree.map_bindings (of_load ~browser) str @ [ entry ]

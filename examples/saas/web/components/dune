@@ -6,7 +6,7 @@
 (library
  (name pb_components)
  (wrapped false)
- (libraries fennec.fur fur.html fennec.fur.form pb_methods fennec.pulse.live.client pb_collections
+ (libraries fennec.fur fennec.fur.form pb_methods fennec.pulse.live.client pb_collections
    fennec.accounts.client hunt.unit)
  (inline_tests)
  (preprocess (pps fennec.fur.ppx))

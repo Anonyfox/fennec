@@ -9,11 +9,12 @@
 
 (library
  (name site_handlers)
- (libraries fennec fennec.fur fur.html fennec.fur.handler fennec.pulse.sift site_components hunt.unit)
+ (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift site_components site_documents site_styles hunt.unit)
  ; inline let%test next to each handler (e.g. me.mlx's Mode-B view), scoped to the example like the
  ; components — see ../../test/dune. Stripped from the -conn-client jsoo mirror.
  (inline_tests)
  (preprocess
-  (pps fennec.fur.ppx -handler))
+  ; the document and the styles around every page here, unless a file has its own [let template] or [let styles]
+  (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles Site_styles.css))
  (flags
   (:standard -open Fennec_fur)))

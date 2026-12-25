@@ -34,7 +34,7 @@ let app_dune =
 (include_subdirs qualified)
 (library
  (name __APP___app)
- (libraries fennec.fur fur.html app_components app_documents)
+ (libraries fennec.fur app_components app_documents)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fennec_fur)))
 (rule
@@ -177,7 +177,7 @@ let mirror_dune =
 
 (library
  (name __APP___app_client)
- (libraries fennec.fur fur.html app_components_client app_documents_client)
+ (libraries fennec.fur app_components_client app_documents_client)
  (preprocess (pps fennec.fur.ppx -data-client))
  (flags (:standard -w -a -open Fennec_fur)))
 

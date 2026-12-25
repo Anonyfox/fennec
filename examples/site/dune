@@ -92,7 +92,7 @@
 
 (alias
  (name default)
- (deps webroot))
+ (deps server.bc webroot))
 
 ; the dev loop target: bytecode server + assembled web root, rebuilt on edit.
 ;   fennec dev --target @examples/site/dev _build/default/examples/site/server.bc
@@ -126,7 +126,7 @@
       (files %{project_root}/examples/site/web/apps/admin/*.mlx))
      (library
       (name admin_app_client)
-      (libraries fennec.fur fur.html site_components_client site_documents_client)
+      (libraries fennec.fur site_components_client site_documents_client)
       (preprocess
        (pps fennec.fur.ppx -data-client))
       (flags
@@ -159,7 +159,7 @@
        (files %{project_root}/examples/site/web/apps/main/products/*.mlx)))
      (library
       (name main_app_client)
-      (libraries fennec.fur fur.html site_components_client site_documents_client)
+      (libraries fennec.fur site_components_client site_documents_client)
       (preprocess
        (pps fennec.fur.ppx -data-client))
       (flags
@@ -200,7 +200,6 @@
       (wrapped false)
       (libraries
        fennec.fur
-       fur.html
        fennec.fur.form
        site_store
        site_methods_client
@@ -230,7 +229,7 @@
      (library
       (name site_documents_client)
       (wrapped false)
-      (libraries fennec.fur fur.html)
+      (libraries fennec.fur)
       (preprocess
        (pps fennec.fur.ppx -data-client))
       (flags
@@ -265,7 +264,7 @@
      (subdir run
        (library
         (name site_handlers_client)
-        (libraries fennec.fur fur.html fennec.fur.handler fur.client fennec.pulse.sift site_components_client)
+        (libraries fennec.fur fennec.fur.handler fur.client fennec.pulse.sift site_components_client)
         (preprocess
          (pps fennec.fur.ppx -handler -conn-client -hunt-drop))
         (flags
@@ -311,7 +310,7 @@
    (rule
     (target site_styles.ml)
     (deps
-     (glob_files_rec %{project_root}/examples/site/web/components/*.mlx)
+     (glob_files_rec %{project_root}/examples/site/web/*.mlx)
      %{project_root}/examples/site/web/apps/main/styles/theme.css)
     (action
      (run
@@ -319,4 +318,4 @@
       site_styles.ml
       --tokens
       %{project_root}/examples/site/web/apps/main/styles/theme.css
-      %{project_root}/examples/site/web/components)))))
+      %{project_root}/examples/site/web)))))

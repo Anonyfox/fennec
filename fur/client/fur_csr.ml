@@ -21,14 +21,18 @@ let start (mounts : Fur.Mount.t list) =
        hydration deterministically instead of guessing at app-specific DOM. *)
     Js.Unsafe.set Dom_html.window (Js.string "__fur_hydrated") Js._true
 
-(* Boot a page that stands by itself: no router, no dispatch — load the SSR seed,
-   hydrate the single [view] into #app (it reads its payload from the seed → byte-identical to the
+(* Boot a page that stands by itself: its router has no routes and tells components the address — load the SSR seed,
+   hydrate the single [view] (it reads its payload from the seed → byte-identical to the
    server render), then signal hydration. All in-page interactivity + live data work; navigation is
    real links (full loads), so there is nothing to route. *)
-let start_page (view : unit -> Fur.vnode) =
+let start_page ~into (view : unit -> Fur.vnode) =
   Fur_client_data.install ();
-  let app = Js.Opt.get (Dom_html.document##getElementById (Js.string "app")) (fun () -> failwith "no #app") in
-  Fur_dom.hydrate_root app view;
+  let root = Js.Opt.get (Dom_html.document##getElementById (Js.string into)) (fun () -> failwith ("no #" ^ into)) in
+  let location = Dom_html.window##.location in
+  let router = Fur.Router.make () in
+  Fur.Router.activate router;
+  Fur.Router.set_path router (Js.to_string location##.pathname ^ Js.to_string location##.search);
+  Fur_dom.hydrate_root root view;
   Fur.Data.clear_seed ();
   Fur_head.start ();
   Fur.flush_mounts ();

@@ -1,14 +1,14 @@
 ; fennec.web — typed server-side building blocks on Paw: server-rendered HTML responses (Handler),
 ; typed form/query INPUT over the Sift model (Form), typed path/query + JSON-body decode (Action),
 ; and JSON output building blocks (Respond). It owns NO new model — it projects the SAME Sift shape
-; (the one that powers collections + DDP methods) onto HTTP. Native (server-side) only. Standalone
-; Standalone HANDLERS (view + load + own bundle) are a Fur concept, not here — see fennec.fur.handler.
+; (the one that powers collections + DDP methods) onto HTTP. The ppx makes one call of a file of
+; web/handlers/: Handler.serve or Form.serve.
 
 (library
  (name fennec_web)
  (public_name fennec.web)
  (modes byte native)
- (libraries paw fennec.pulse.sift fennec.bson burrow.core fur fennec.fur.form fennec.accounts)
+ (libraries paw fennec.pulse.sift fennec.bson burrow.core fur fennec.fur.form fennec.fur.handler fennec.accounts)
  (inline_tests)
  (preprocess
   (pps hunt.ppx)))

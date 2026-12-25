@@ -10,6 +10,7 @@ let%http "handler /greet: full HTTP handler — SPA / JSON / static; leak-proof;
         ~expect:
           [ status 200; is_html;
             body_contains "Hello, Ada!"; body_contains "server-computed start = 3";
+            body_contains ".counter" (* the styles of its components *); body_contains "/_apps/main/main.css" (* the document of its app *);
             body_contains "__FUR_DATA__"; body_contains "handler:greet";
             body_contains {|\"who\":\"Ada\"|}; body_contains "/_handlers/greet/main.js";
             body_not_contains "TOPSECRET"; body_not_contains "sk-live" ]);
@@ -19,10 +20,10 @@ let%http "handler /greet: full HTTP handler — SPA / JSON / static; leak-proof;
         ~expect:[ status 200; is_json; body_contains {|"who":"Ada"|}; body_contains {|"count"|};
                   body_not_contains "__FUR_DATA__"; body_not_contains "main.js" ]);
 
-  check "?format=html -> the SAME view as plain static HTML, NO JS (no bundle, no seed, no #app)" (fun () ->
+  check "?format=html -> the SAME view as plain static HTML, NO JS (no bundle, no seed)" (fun () ->
       get "/greet?name=Ada&format=html"
         ~expect:[ status 200; is_html; body_contains "Hello, Ada!"; body_not_contains "__FUR_DATA__";
-                  body_not_contains "main.js"; body_not_contains {|id="app"|} ]);
+                  body_not_contains "_handlers/"; body_contains "data-fur"; body_contains ".counter" ]);
 
   check "the SAME handler is mounted at a path-param route /hi/:name (reuse + params)" (fun () ->
       get "/hi/Bob" ~expect:[ status 200; is_html; body_contains "Hello, Bob!"; body_contains "/_handlers/greet/main.js" ])

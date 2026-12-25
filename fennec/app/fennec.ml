@@ -27,11 +27,8 @@ module Sift = Sift (* the shape language — for hand-written codecs + the resou
 module Fur = struct
   include Fur (* core: h, text, frag, node, attr, class_, on, document, to_html, signal, get, set, … *)
 
-  (* Standalone HANDLERS (web/handlers/*.mlx — view + load + own bundle) are authored as files and
-     wired by the fur ppx + route-gen, not via a facade module: the generated server `serve` references
-     the {!Fennec_fur_handler.Handler} runtime + {!Conn} directly. So nothing for them here. *)
-  module Handler = Fennec_web.Handler (* render a component to a static HTML response + redirect/flash/csrf *)
-  module Form = Fennec_web.Form (* typed form/query INPUT over the Sift model *)
+  module Handler = Fennec_web.Handler (* components as answers, redirect/flash/csrf, and [serve] of a file with a [load] *)
+  module Form = Fennec_web.Form (* typed form/query INPUT over the Sift model, and [serve] of a file with a [submit] *)
   module Action = Fennec_web.Action (* typed path/query scalars + JSON-body decode *)
   module Respond = Fennec_web.Respond (* JSON output building blocks (hand-built APIs) *)
 end

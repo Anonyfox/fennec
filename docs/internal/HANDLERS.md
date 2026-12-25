@@ -4,7 +4,7 @@
 full HTTP handler: a server `load : conn -> outcome` fused with an isomorphic `view : payload -> vnode`,
 over a `payload` type (`type t [@@deriving model]`). `load` is a **full HTTP action** — the SAME
 `view`/`payload` can be served as a hydrated SPA (`render p` — seed + SSR + own bundle), as plain
-static no-JS HTML (`html p` — same view, no bundle/seed/`#app`), content-negotiated to `json codec v`,
+static no-JS HTML (`html p` — same view, no bundle and no seed), content-negotiated to `json codec v`,
 or as `text`/`redirect`/`not_found`/`error`. You **mount it yourself** in `server.ml` at any path —
 `Endpoint.get "/greet" Site_handlers.Greet.serve` — with path params, **reusable** across
 paths/endpoints. Central-router DX; no auto route table.
@@ -35,18 +35,17 @@ a secret un-encodable, so a leak is a compile error. (See `fennec/fur/handler/ha
 
 ## How the ppx fuses one file (Eliom's section split, one flag)
 
-A handlers library declares the chrome every form handler renders in ONCE, on its ppx line:
+A handlers library declares the chrome every handler renders in ONCE, on its ppx line:
 `(pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles App_styles.css)` — the
 app's document shell and scoped styles, so a handler needs no `let template` / `let styles` (one that
 declares its own still wins: a back-office form in another shell). The form's model lives in the handler
 itself — `type t = { … } [@@deriving model]` — unless another file shares it.
 
-`fur.ppx -handler` derives `key` (`handler:<name>`) and `bundle` (`/_handlers/<name>/main.js`) from the
-filename and:
-- **server** (`-handler`): wraps `load` with the facade opened locally (so `Conn`/`render`/`redirect`/
-  `Server_only` resolve) and appends `serve` (run `load` → seed+SSR via `render_doc`, or the other
-  responses) — every server-only reference stays inside the generated `serve`;
-- **client** (`-handler -conn-client`): STRIPS `load`, appends `boot` (`Fur_csr.start_page` over the
+The name of the file is that of its payload in the page (`handler:<name>`) and of its bundle (`/_handlers/<name>/main.js`). With
+`-handler`, the ppx makes:
+- **server** (`-handler`): `load` with the facade opened locally (so `Conn`/`render`/`redirect`/
+  `Server_only` resolve) and `serve`, which is one call of `Fennec.Fur.Handler.serve` (of `Fennec.Fur.Form.serve` for a form);
+- **client** (`-handler -conn-client`): no `load`, and `boot` (`Fur_csr.start_page` over the
   seeded `view`), so the jsoo bundle never sees `Conn`.
 
 The two compilations are the server lib `site_handlers` and a `(subdir client …)` mirror (`copy_files`
@@ -82,10 +81,10 @@ just three `--public`s (public + apps + handlers). Adding an app OR a handler is
 ## Full HTTP handler — the outcome set
 
 `load : conn -> 'p outcome`, with smart-verb constructors (in scope inside `load`):
-`render p` (hydrated SPA) · `html p` (same view, plain static HTML via `render_static`) ·
+`render p` (hydrated SPA) · `html p` (same view, plain static HTML) ·
 `json codec v` (JSON body, same codec) · `text s` · `redirect url` · `not_found` · `error n`. The
 example `greet.mlx` content-negotiates one payload three ways — `/greet` (SPA), `?format=json`
-(JSON, no seed/bundle), `?format=html` (static HTML, no `#app`/seed/bundle) — verified by the http
+(JSON, no seed/bundle), `?format=html` (static HTML, no seed/bundle) — verified by the http
 suite. So a handler is genuinely a full HTTP citizen, not just a page.
 
 ## Form handlers (server-rendered, no bundle)

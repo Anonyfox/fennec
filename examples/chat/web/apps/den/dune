@@ -4,7 +4,7 @@
 (include_subdirs qualified)
 (library
  (name den_app)
- (libraries fennec.fur fur.html yip_components yip_documents fennec.pulse.live.client yip_collections)
+ (libraries fennec.fur yip_components yip_documents fennec.pulse.live.client yip_collections)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fennec_fur)))
 (rule

@@ -8,7 +8,7 @@ let%http "hello handler: server-rendered form, typed POST, CSRF + flash" = fun (
       get "/hello"
         ~expect:
           [ status 200; is_html; body_contains "Say hello"; body_contains {|name="name"|}; body_contains "_csrf_token";
-            body_not_contains "<script" ]);
+            body_not_contains "main.js"; body_not_contains "__FUR" ]);
 
   check "POST without a CSRF token is rejected" (fun () ->
       post "/hello" ~form:[ ("name", "Ada") ] ~expect:[ status 403 ]);

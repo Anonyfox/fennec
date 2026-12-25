@@ -10,7 +10,6 @@
  (wrapped false)
  (libraries
   fennec.fur
-  fur.html
   fennec.fur.form
   fur.server
   site_store

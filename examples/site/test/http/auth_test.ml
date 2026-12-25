@@ -19,7 +19,7 @@ let%http "password sign-in: page, CSRF, wrong password, cookie, /me, sign-out" =
 
   check "the right password sets the login cookie and lands on the personalized /me" (fun () ->
       sign_in "alice" "correct-horse" ~expect:[ status_3xx; header_is "location" "/me" ];
-      get "/me" ~expect:[ status 200; body_contains "Signed in as alice" ]);
+      get "/me" ~expect:[ status 200; body_contains "Signed in as alice"; body_contains ".me-sub" (* its own styles *) ]);
 
   check "an email signs in too; a local next is honoured" (fun () ->
       sign_in ~page:"/login?next=/hello" "alice@example.com" "correct-horse"

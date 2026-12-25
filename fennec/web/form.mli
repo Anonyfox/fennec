@@ -150,15 +150,19 @@ type outcome =
 (** Re-render the form with these per-field errors (wire-name, message), 422. *)
 val again : (string * string) list -> outcome
 
-(**/**)
-
-(* the generated [post]'s seam, never called by hand: run a [submit], a workflow's refusal becoming
-   [Again] — [Fur.Invalid] with the reason beside its field (or listed above), a collection write the
-   model refused ([Sift.Invalid]) with each violation beside its field, [Fur.Forbidden] listed above —
-   so a handler never catches a refusal itself; [Fur.Missing] still answers 404 *)
-val submitting : (unit -> outcome) -> outcome
-
-(**/**)
+(** What the ppx makes of a file of [web/handlers/] with a [submit]: a GET shows [view]; a POST reads the form through [codec] and
+    gives it to [submit]. Input that is not valid shows the form again with all that was typed, and so does a refusal of [submit]:
+    [Fur.Invalid] has its reason beside the field, [Sift.Invalid] of a collection each of its own, and [Fur.Forbidden] stands above
+    the form. A record that is not there is a 404 with [missing] as its page. *)
+val serve :
+  ?styles:string ->
+  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  ?missing:(unit -> Fur.vnode) ->
+  codec:'a Sift.t ->
+  view:(ctx -> Fur.vnode) ->
+  submit:(Conn.t -> 'a -> outcome) ->
+  Conn.t ->
+  Conn.t
 
 (** Post-redirect-get, optionally carrying the notice [~flash:"Saved"] or the alert [~alert:"Not
     possible"] to the next page ([Fur.flash ()] / [Fur.alert ()]). *)

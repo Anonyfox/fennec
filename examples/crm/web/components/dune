@@ -8,7 +8,7 @@
 (library
  (name bb_components)
  (wrapped false)
- (libraries fennec.fur fur.html fennec.fur.form bb_methods fennec.pulse.live.client bb_collections
+ (libraries fennec.fur fennec.fur.form bb_methods fennec.pulse.live.client bb_collections
    fennec.accounts.client hunt.unit)
  (inline_tests)
  (preprocess (pps fennec.fur.ppx))

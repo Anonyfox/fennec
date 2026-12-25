@@ -42,7 +42,7 @@
  (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
 
 (alias (name all) (deps webroot))
-(alias (name default) (deps webroot))
+(alias (name default) (deps server.bc webroot))
 (alias (name dev) (deps server.bc webroot))
 
 ; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
@@ -79,8 +79,8 @@
   (rule
    (target dh_styles.ml)
    (deps
-    (glob_files_rec %{project_root}/examples/marketplace/web/components/*.mlx)
+    (glob_files_rec %{project_root}/examples/marketplace/web/*.mlx)
     %{project_root}/examples/marketplace/web/apps/board/styles/theme.css)
    (action (run %{bin:fennec} style-extract dh_styles.ml
      --tokens %{project_root}/examples/marketplace/web/apps/board/styles/theme.css
-     %{project_root}/examples/marketplace/web/components)))))
+     %{project_root}/examples/marketplace/web)))))

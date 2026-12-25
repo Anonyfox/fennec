@@ -4,8 +4,8 @@
 (** [start mounts] takes the app of these whose base the address is below. Links within it are followed without loading a page. *)
 val start : Fur.Mount.t list -> unit
 
-(** [start_page view] is for a page by itself, without a router: [view] is what is in [#app]. *)
-val start_page : (unit -> Fur.vnode) -> unit
+(** [start_page ~into view] is for a page by itself, without routes: [view] is what is in the element with the id [into]. *)
+val start_page : into:string -> (unit -> Fur.vnode) -> unit
 
 (** What {!start} does first, for whoever hydrates in a way of their own: the data that the page came with is there, and more is fetched
     from the server. *)

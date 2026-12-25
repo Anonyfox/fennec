@@ -8,7 +8,7 @@
  (wrapped false)
  ; fur.form + yip_methods let a component drive a form or call a method with no extra wiring; hunt.unit
  ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -data-client mirror is in the root dune's _client block.
- (libraries fennec.fur fur.html fennec.fur.form yip_methods fennec.pulse.live.client yip_collections fennec.accounts.client hunt.unit)
+ (libraries fennec.fur fennec.fur.form yip_methods fennec.pulse.live.client yip_collections fennec.accounts.client hunt.unit)
  (inline_tests)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fennec_fur)))

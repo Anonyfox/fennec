@@ -296,6 +296,24 @@ let%test "a refused submit is the form again, the reason on its field or above t
   && (match submitting (fun () -> raise (Sift.Invalid [ Sift.err [ "title" ] "is required"; Sift.err [ "status" ] "must be one of …" ])) with
      | Again [ a; b ] -> a.Sift.path = [ "title" ] && b.Sift.path = [ "status" ]
      | _ -> false)
+let serve ?styles ?template ?(missing = Handler.missing_view) ~codec ~view ~submit conn =
+  Handler.scope conn @@ fun () ->
+  let html ?status shown = Handler.html ?status ?styles ?template conn shown in
+  let again errors = again_html ?styles ?template conn errors view in
+  let post () =
+    match read codec conn with
+    | Error errors -> again errors
+    | Ok value -> (
+      match submitting (fun () -> submit conn value) with
+      | Again errors -> again errors
+      | Redirect { url; flash; alert } -> Handler.redirect conn url ?flash ?alert
+      | Page shown -> html shown)
+  in
+  (* the message that every page reads: taken out of the session as this page renders *)
+  let get () = let flash = Fur.flash () in html (view (ctx ~conn ~flash ?alert:(Fur.alert ()) ~errors:[] ())) in
+  (* a record that isn't there, or isn't there for this caller, whether the view says so or the workflow behind a submit *)
+  try if Conn.meth conn = Paw.Http.POST then post () else get () with Handler.Missing -> html ~status:404 (missing ())
+
 let redirect ?flash ?alert (url : string) : outcome = Redirect { url; flash; alert }
 let page (v : Fur.vnode) : outcome = Page v
 

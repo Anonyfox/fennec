@@ -104,8 +104,9 @@ let root_dune =
  (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
 
 (alias (name all) (deps webroot))
-(alias (name default) (deps webroot))
 (alias (name dev) (deps server.bc webroot))
+; a plain `dune build`: the server and all it stands on, and what it serves
+(alias (name default) (deps server.bc webroot))
 
 ; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
 (rule (target console.ml) (action (with-stdout-to console.ml (echo "let () = Fennec.console_run ()\n"))))
@@ -143,7 +144,7 @@ let root_dune =
    ; components gain the client capabilities they commonly reach for — call a method, drive a form — so
    ; those are zero-touch too (drop a method, call it from a component, no wiring)
    (library (name app_components_client) (wrapped false)
-    (libraries fennec.fur fur.html fennec.fur.form app_methods_client fennec.pulse.live.client app_collections
+    (libraries fennec.fur fennec.fur.form app_methods_client fennec.pulse.live.client app_collections
      fennec.accounts.client)
     (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
@@ -155,7 +156,7 @@ let root_dune =
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/web/documents . web/documents))))
   (subdir run
-   (library (name app_documents_client) (wrapped false) (libraries fennec.fur fur.html)
+   (library (name app_documents_client) (wrapped false) (libraries fennec.fur)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -169,7 +170,7 @@ let root_dune =
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/web/apps/main/*.mlx))
    (library (name main_app_client)
-    (libraries fennec.fur fur.html app_components_client app_documents_client fennec.pulse.live.client app_collections)
+    (libraries fennec.fur app_components_client app_documents_client fennec.pulse.live.client app_collections)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
@@ -212,7 +213,7 @@ let root_dune =
      (action (run %{bin:fennec} route-gen mirror %{project_root}/web/handlers . web/handlers))))
    (subdir run
     (library (name app_handlers_client)
-     (libraries fennec.fur fur.html fennec.fur.handler fur.client fennec.pulse.sift app_components_client)
+     (libraries fennec.fur fennec.fur.handler fur.client fennec.pulse.sift app_components_client)
      (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
     (dynamic_include ../gen/dune.inc))))
 
@@ -221,11 +222,11 @@ let root_dune =
   (rule
    (target app_styles.ml)
    (deps
-    (glob_files_rec %{project_root}/web/components/*.mlx)
+    (glob_files_rec %{project_root}/web/*.mlx)
     %{project_root}/web/apps/main/styles/theme.css)
    (action (run %{bin:fennec} style-extract app_styles.ml
      --tokens %{project_root}/web/apps/main/styles/theme.css
-     %{project_root}/web/components)))))
+     %{project_root}/web)))))
 |tmpl}
 
 (* ── web/apps/main ─────────────────────────────────────────────────────────────────────────────── *)
@@ -237,7 +238,7 @@ let app_dune =
 (include_subdirs qualified)
 (library
  (name main_app)
- (libraries fennec.fur fur.html app_components app_documents fennec.pulse.live.client app_collections)
+ (libraries fennec.fur app_components app_documents fennec.pulse.live.client app_collections)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fennec_fur)))
 (rule
@@ -358,7 +359,7 @@ let components_dune =
  (wrapped false)
  ; fur.form + app_methods let a component drive a form or call a method with no extra wiring; hunt.unit
  ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -data-client mirror is in the root dune's _client block.
- (libraries fennec.fur fur.html fennec.fur.form app_methods fennec.pulse.live.client app_collections
+ (libraries fennec.fur fennec.fur.form app_methods fennec.pulse.live.client app_collections
   fennec.accounts.client hunt.unit)
  (inline_tests)
  (preprocess (pps fennec.fur.ppx))
@@ -413,7 +414,7 @@ let documents_dune =
 (library
  (name app_documents)
  (wrapped false)
- (libraries fennec.fur fur.html)
+ (libraries fennec.fur)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fennec_fur)))
 |tmpl}
@@ -568,9 +569,9 @@ let handlers_dune =
 (include_subdirs unqualified)
 (library
  (name app_handlers)
- (libraries fennec fennec.fur fur.html fennec.fur.handler fennec.pulse.sift app_components app_documents
+ (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift app_components app_documents
    app_styles app_collections app_workflows)
- ; the chrome every form handler renders in — the app's document shell + scoped styles, declared once (a
+ ; the chrome every handler renders in — the app's document shell + scoped styles, declared once (a
  ; handler may still declare its own [let template] / [let styles])
  (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles App_styles.css))
  (flags (:standard -open Fennec_fur)))

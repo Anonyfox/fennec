@@ -9,7 +9,7 @@
 (library
  (name strip_server)
  (modules probe)
- (libraries fennec.fur fur.html fennec.pulse.sift)
+ (libraries fennec.fur fennec.pulse.sift)
  (preprocess
   (pps fennec.fur.ppx))
  (flags
@@ -22,7 +22,7 @@
  (library
   (name strip_client)
   (modules probe)
-  (libraries fennec.fur fur.html fennec.pulse.sift)
+  (libraries fennec.fur fennec.pulse.sift)
   (preprocess
    (pps fennec.fur.ppx -data-client))
   (flags

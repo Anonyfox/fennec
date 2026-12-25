@@ -5,7 +5,7 @@
 (include_subdirs qualified)
 (library
  (name book_app)
- (libraries fennec.fur fur.html bb_components bb_documents fennec.pulse.live.client bb_collections)
+ (libraries fennec.fur bb_components bb_documents fennec.pulse.live.client bb_collections)
  (preprocess (pps fennec.fur.ppx))
  (flags (:standard -open Fennec_fur)))
 

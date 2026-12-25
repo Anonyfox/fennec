@@ -46,7 +46,7 @@
  (action (with-stdout-to assets.ml (echo "let lookup (_ : string) : string option = None\n"))))
 
 (alias (name all) (deps webroot))
-(alias (name default) (deps webroot))
+(alias (name default) (deps server.bc webroot))
 (alias (name dev) (deps server.bc webroot))
 
 ; `fennec console`: the server's libraries + the REPL engine, booted like the server (no HTTP)
@@ -76,7 +76,7 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/components . examples/brochure/web/components))))
   (subdir run
-   (library (name sandpaw_components_client) (wrapped false) (libraries fennec.fur fur.html)
+   (library (name sandpaw_components_client) (wrapped false) (libraries fennec.fur)
     (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -88,7 +88,7 @@
     (target dune.inc)
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/documents . examples/brochure/web/documents))))
   (subdir run
-   (library (name sandpaw_documents_client) (wrapped false) (libraries fennec.fur fur.html)
+   (library (name sandpaw_documents_client) (wrapped false) (libraries fennec.fur)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
@@ -103,7 +103,7 @@
    (include_subdirs qualified)
    (copy_files# (files %{project_root}/examples/brochure/web/apps/sandpaw/*.mlx))
    (library (name sandpaw_app_client)
-    (libraries fennec.fur fur.html sandpaw_components_client sandpaw_documents_client)
+    (libraries fennec.fur sandpaw_components_client sandpaw_documents_client)
     (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
@@ -119,8 +119,8 @@
   (rule
    (target sandpaw_styles.ml)
    (deps
-    (glob_files_rec %{project_root}/examples/brochure/web/components/*.mlx)
+    (glob_files_rec %{project_root}/examples/brochure/web/*.mlx)
     %{project_root}/examples/brochure/web/apps/sandpaw/styles/theme.css)
    (action (run %{bin:fennec} style-extract sandpaw_styles.ml
      --tokens %{project_root}/examples/brochure/web/apps/sandpaw/styles/theme.css
-     %{project_root}/examples/brochure/web/components)))))
+     %{project_root}/examples/brochure/web)))))

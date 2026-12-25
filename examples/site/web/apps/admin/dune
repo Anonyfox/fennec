@@ -3,7 +3,7 @@
 
 (library
  (name admin_app)
- (libraries fennec.fur fur.html site_components site_documents)
+ (libraries fennec.fur site_components site_documents)
  (preprocess
   (pps fennec.fur.ppx))
  (flags
