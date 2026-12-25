@@ -9,7 +9,7 @@
  (flags
   (:standard -w -67))
  (libraries
-  fennec-paw
+  paw
   fennec.accounts
   fennec.pulse
   fennec.pulse.live.client

@@ -86,7 +86,7 @@ val transport_of_env : net:_ Eio.Net.t -> unit -> transport
 val boot : net:_ Eio.Net.t -> unit -> unit
 
 (** Override the ambient transport at runtime — Meteor's [Email.customTransport] (e.g. POST to a provider
-    HTTP API via {!Paw.Https_client}). *)
+    HTTP API via {!Paw.Client}). *)
 val set_transport : transport -> unit
 
 (** Register a hook run before each send; returning [false] silently drops the message — Meteor's

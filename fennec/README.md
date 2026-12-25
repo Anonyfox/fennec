@@ -60,10 +60,10 @@ The framework-native identity layer, hardwired into `Fennec.serve`: password / e
 passkeys (WebAuthn), OAuth, OIDC, SAML, SCIM, orgs + RBAC, an audit log, and rate limiting — the
 "multiplayer" substrate nearly every app needs, solved once in the framework instead of hand-rolled and
 strung together in userland. Persistence rides burrow; the HTTP/DDP surface is built
-on `fennec-paw`. Design notes: [`docs/internal/ACCOUNTS.md`](../docs/internal/ACCOUNTS.md).
+on Paw. Design notes: [`docs/internal/ACCOUNTS.md`](../docs/internal/ACCOUNTS.md).
 
-(The Eio HTTP/1.1 + WebSocket server, static serving, Host routing and in-process TLS now live in the
-standalone [`fennec-paw`](../paw/) library; `Fennec.serve [endpoints]` remains the single entry point.)
+(The Eio server (HTTP/1.1, HTTP/2, WebSocket), static serving, Host routing and in-process TLS live in the
+package [`paw`](https://github.com/fennec-ml/paw); `Fennec.serve [endpoints]` remains the single entry point.)
 
 ## HTTPS — in-process, opt in incrementally
 

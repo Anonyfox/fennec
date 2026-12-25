@@ -7,7 +7,7 @@
 
     The HTTP toolkit it builds on — the connection carrier, HTTP types, named endpoints, the
     paw primitive and middleware — is {!Paw}, used {e directly}: Fennec's dune [(re_export)]s
-    [fennec-paw], so an app depends on [fennec] alone and writes [open Paw] to reach
+    [paw], so an app depends on [fennec] alone and writes [open Paw] to reach
     [Conn]/[Endpoint]/[Http]/[Cookie]/[Logger]/[Session]/… with no pass-through proxy.
 
     The framework's internals (dev-mode wiring, the CLI↔server protocol, livereload relay)
@@ -76,7 +76,8 @@ end
 
 (** {1 Helpers} *)
 
-(** [true] when [FENNEC_ENV] is absent or not ["production"]. *)
+(** Whether this process is for whoever works on the app: [fennec dev], a test, a program that still lies in dune's [_build]. What
+    [fennec release] makes is production. [FENNEC_ENV] with [development] or [production] overrides that. *)
 val is_dev : bool
 
 (** [dev_only f e] applies the endpoint transform [f] only when {!is_dev}; in production [e] is returned
@@ -114,13 +115,15 @@ val both : (unit -> 'a) -> (unit -> 'b) -> 'a * 'b
 (** {1 Error handling} *)
 
 (** Request-scoped errors that flow through the unified error funnel. *)
-type request_error = Paw.Server.request_error =
+type request_error = Paw.Request_error.t =
   | Handler_exception of exn * Paw.Http.request  (** a handler or middleware raised *)
   | Handler_timeout of Paw.Http.request  (** the per-request deadline expired *)
   | No_route of Paw.Http.request  (** no endpoint matched the Host header (and no ["*"] default) *)
   | Method_not_allowed of Paw.Http.request * Paw.Http.meth list
       (** the path exists but not for this method; carries the methods it does serve. The server
           renders [405] with an [Allow] header (and auto-answers [OPTIONS]) — override only the body. *)
+  | Refused of int * Paw.Http.request
+      (** its body cannot be taken: 413 for one that is too large, 408 for one that does not come, 400 for one that nobody can read *)
 
 (** {1 HTTPS} *)
 

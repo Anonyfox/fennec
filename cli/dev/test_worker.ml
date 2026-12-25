@@ -19,7 +19,7 @@ let starts_with ~prefix s =
    not listed — they ride in transitively; see Test_chain.) *)
 let preloaded =
   [ "fennec";
-    "fennec-paw";
+    "fennec.host";
     "fennec.bson";
     "fennec.data";
     "fennec.data.address";

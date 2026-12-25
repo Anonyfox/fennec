@@ -26,7 +26,7 @@ val model : ?status:int -> Conn.t -> 'a Sift.t -> 'a -> Conn.t
 val models : ?status:int -> Conn.t -> 'a Sift.t -> 'a list -> Conn.t
 
 (** Answer ONE application error in the SAME envelope the framework funnel speaks —
-    [{"error","status"}], exactly what [Paw.Server.json_on_error] renders for a 404/405/500 (the
+    [{"error","status"}], exactly what [Paw.Request_error.as_json] renders for a 404/405/500 (the
     agreement is test-locked) — so a consumer branches on one format no matter who produced the
     error. [headers] carries the error's protocol side-band ([WWW-Authenticate], [Retry-After], …):
     [Respond.error ~status:401 ~headers:[ ("www-authenticate", {|Bearer realm="api"|}) ] conn "missing bearer token"]. *)

@@ -39,7 +39,7 @@ let models ?status (conn : Conn.t) (c : 'a Sift.t) (vs : 'a list) : Conn.t =
   Conn.json ?status conn ("[" ^ String.concat "," (List.map (Sift.encode_json c) vs) ^ "]")
 
 (* Answer ONE application error in the SAME envelope the framework funnel speaks —
-   [{"error","status"}], exactly what [Paw.Server.json_on_error] renders for a 404/405/500 — so a
+   [{"error","status"}], exactly what [Paw.Request_error.as_json] renders for a 404/405/500 — so a
    consumer branches on ONE format no matter who produced the error, a route or the framework.
    [headers] carries the error's protocol side-band (WWW-Authenticate, Retry-After, Allow, …).
    The shape agreement is locked by a test below. *)
@@ -115,10 +115,10 @@ let%test "api maps typed outcomes to the right status codes" =
   && st Not_found = 404 && st (Invalid [ Sift.err [ "id" ] "is required" ]) = 422 && st (Redirect "/here") = 303
 
 let%test "error speaks the EXACT envelope the framework funnel does (shape-locked)" =
-  (* Respond.error and Paw.Server.json_on_error must render byte-identical bodies for the same
+  (* Respond.error and Paw.Request_error.as_json must render byte-identical bodies for the same
      error — one format for a consumer, no matter who produced it *)
   let ours = (Option.get (Conn.resp (error ~status:404 (conn ()) "Not Found"))).H.body in
-  let funnel = (Paw.Server.json_on_error (Paw.Server.No_route (H.make_request ~meth:H.GET ~path:"/x" ()))).H.body in
+  let funnel = (Paw.Request_error.as_json (Paw.Request_error.No_route (H.make_request ~meth:H.GET ~path:"/x" ()))).H.body in
   ours = funnel
 
 let%test "error carries extra headers (the protocol side-band) and escapes the message" =

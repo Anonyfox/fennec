@@ -300,7 +300,7 @@ let http t (a : Paw.Access.t) =
 
 let access_sample : Paw.Access.t =
   { ts = 0.; meth = "GET"; path = "/health"; status = 200; dur_us = 1234; bytes = 17; ip = None;
-    req_id = None; error = None; version = "HTTP/1.1"; host = "" }
+    req_id = None; error = None; version = "HTTP/1.1"; host = ""; referer = None; user_agent = None }
 
 (* render [a] through a captured-output Ui at the given caps; return exactly what was printed *)
 let render_http ~interactive a =

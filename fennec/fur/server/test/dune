@@ -30,6 +30,6 @@
 (test
  (name test_page_data)
  (modules test_page_data)
- (libraries fennec.fur fennec.fur.server fennec-paw fennec.pulse.sift base64 eio eio_main hunt.unit)
+ (libraries fennec.fur fennec.fur.server paw fennec.pulse.sift base64 eio eio_main hunt.unit)
  (preprocess
   (pps hunt.ppx)))

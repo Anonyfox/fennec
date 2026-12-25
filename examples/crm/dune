@@ -8,7 +8,7 @@
 (library
  (name bb_server)
  (modules)
- (libraries fennec fennec.fur fennec.fur.server fennec-paw porch_app book_app bb_components
+ (libraries fennec fennec.fur fennec.fur.server paw porch_app book_app bb_components
    bb_documents bb_styles bb_methods bb_handlers bb_collections bb_workflows bb_seed))
 
 (executable

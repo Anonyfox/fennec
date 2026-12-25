@@ -82,6 +82,7 @@
   zlib
   bigstringaf
   burrow
+  paw
   hunt
   (ppxlib
    (>= 0.28))
@@ -153,40 +154,4 @@
   fennec-cli
   ; the site example's test suites (examples/site/test/{http,system,browser}) use the standalone
   ; hunt driver; it brings yojson/base64 transitively. No npm, no Lwt, no chromedriver.
-  hunt))
-
-; A standalone HTTP micro-framework carved out of the runtime: the HTTP vocabulary
-; (request/response, headers, cookies, multipart, MIME, dates, semantics), the
-; connection carrier with typed assigns (Conn), the paw pipeline algebra + routing,
-; the websocket channel, and the dev/livereload wire. Depends on no other fennec.*
-; library, so it stands on its own; the framework builds on it.
-(package
- (name fennec-paw)
- (synopsis "A standalone HTTP micro-framework for OCaml/Eio — routing, middleware, the Conn pipeline")
- (description
-  "fennec-paw is a compact HTTP/1.1 + WebSocket server and toolkit for OCaml on Eio\n(no cohttp, no Lwt): a routing + middleware pipeline around one primitive (a paw,\n[Conn.t -> Conn.t]), a prebuilt middleware battery (CORS, CSRF, sessions, static,\nrate limiting, logging, security headers, …), in-process TLS termination with\nautomatic HTTPS via ACME/Let's Encrypt, and virtual-host routing. One curated\n[Paw.*] namespace; no dependency on any other fennec library.")
- (depends
-  (ocaml
-   (>= 5.2))
-  dune
-  eio
-  eio_main
-  (tls
-   (>= 2.1.5))
-  (tls-eio
-   (>= 2.1.5))
-  (x509
-   (>= 1.2.0))
-  ca-certs
-  digestif
-  base64
-  zarith
-  ptime
-  mirage-crypto
-  mirage-crypto-rng
-  domain-name
-  ipaddr
-  bigstringaf
-  zlib
-  yojson
   hunt))

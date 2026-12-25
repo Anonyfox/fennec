@@ -157,8 +157,9 @@ let main =
        (fun c -> Conn.send_chunked c (fun emit -> emit "chunk-1"; emit "chunk-2"; emit "chunk-3"))
   |> Paw.get "/api/download" (fun c -> c |> Paw.send_file ~path:download_path)
   (* the middle layer: a server-rendered FORM HANDLER at /hello (typed form input + validation + CSRF +
-     flash, no client JS — see web/handlers/hello.mlx). Session + CSRF paws back its flash + token;
-     [Paw.form] registers GET+POST to the one ppx-generated [serve] (it dispatches by method). *)
+     flash, no client JS — see web/handlers/hello.mlx). [Paw.form] registers GET+POST to the one
+     ppx-generated [serve] (it dispatches by method). *)
+  (* middleware for every route: the session keeps the flash, and Csrf wants its token in each form *)
   |> Paw.use (Paw.Session.make ())
   |> Paw.use (Paw.Csrf.make ())
   |> Paw.form "/hello" Site_handlers.Hello.serve

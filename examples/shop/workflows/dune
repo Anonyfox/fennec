@@ -11,7 +11,7 @@
  (library_flags (-linkall))
  (wrapped false)
  (libraries fennec fennec.mail fennec.pulse.workflow fennec.pulse.sift.mongo fennec.bson
-   fsc_collections fennec-paw unix hunt.unit)
+   fsc_collections paw unix hunt.unit)
  (inline_tests)
  (preprocess
   (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx hunt.ppx)))

@@ -20,7 +20,7 @@ let () =
   Eio.Switch.run @@ fun sw ->
   Mirage_crypto_rng_unix.use_default ();
   Unix.putenv "MONGO_URL" ":memory:";
-  Unix.putenv "FENNEC_ACCOUNTS_SECRET" "ssr-viewer-secret-0123456789abcdef";
+  Unix.putenv "FENNEC_SECRET" "ssr-viewer-secret-0123456789abcdef";
   Fennec_data.open_on sw;
   A.start ~config:A.defaults ();
   A.boot ();

@@ -140,9 +140,10 @@ modules in terse, incremental sections; the precise API is inline in the `.mli`s
 
 | Package | What it is |
 | --- | --- |
-| **[`fennec`](./fennec/README.md)** | The runtime: HTTP core, Paw middleware, the Eio HTTP/WS server, automatic HTTPS, the `Fur` isomorphic UI, and **Pulse** — the reactive data + realtime layer. **PWA support out of the box**: one declaration generates the manifest + service worker, and the app keeps working offline — warm cache, optimistic writes, user-confirmed updates |
+| **[`fennec`](./fennec/README.md)** | The runtime: the server and its middleware (Paw), the `Fur` isomorphic UI, and **Pulse** — the reactive data + realtime layer. **PWA support out of the box**: one declaration generates the manifest + service worker, and the app keeps working offline — warm cache, optimistic writes, user-confirmed updates |
 | **[`fennec-cli`](./cli/README.md)** | The `fennec` binary — a JS/CSS bundler plus the dev & test CLI, one self-contained binary |
 | **[`hunt`](https://github.com/fennec-ml/hunt)** | Every kind of test in one package, from its own repository: unit, property, HTTP, WebSocket, real browser, whole system |
+| **[`paw`](https://github.com/fennec-ml/paw)** | The web server and its middleware, from its own repository: HTTP/1.1, HTTP/2, WebSocket, automatic HTTPS |
 | **[`burrow`](https://github.com/fennec-ml/burrow)** | MongoDB in memory, in the browser, embedded on disk, or on a server, from its own repository |
 
 Everything is **Eio-only**, by design.
@@ -150,7 +151,7 @@ Everything is **Eio-only**, by design.
 ## Design commitments
 
 - **Eio-only** — direct-style, structured concurrency, leak-free teardown under one switch. No Lwt, no cohttp.
-- **Genuinely fast** — in an apples-to-apples shootout against Go, Rust, Node, and Elixir ([`benchmarks/`](./benchmarks)), the HTTP layer's request-processing throughput lands between Go and Rust, while doing more per response than any of them.
+- **Genuinely fast** — in an apples-to-apples shootout against Go, Rust, Node, and Elixir ([in the repository of Paw](https://github.com/fennec-ml/paw/tree/main/bench/stacks)), the HTTP layer's request-processing throughput lands between Go and Rust, while doing more per response than any of them.
 - **No npm / no React / no Melange** — the client is a self-contained js_of_ocaml bundle.
 - **dev ≈ prod** — the app binds the real port in dev exactly as in prod; no dev proxy. A dev build is bytecode for speed, release is native, and prod servers embed their assets into a single binary.
 - **Curated interfaces** — `.mli` firewalls on the load-bearing modules, colocated tests throughout, and doc-coverage gated by `fennec test docs`.

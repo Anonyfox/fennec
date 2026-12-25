@@ -22,7 +22,8 @@
   dynlink
   hunt.unit
   fennec
-  fennec-paw
+  paw
+  fennec.host
   fennec.bson
   burrow.core
   fennec.data.address

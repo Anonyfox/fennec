@@ -422,8 +422,8 @@ module Store = struct
   let ensure_indexes (t : store) = t.ensure_indexes ()
 end
 
-(* The cookie/token signing secret: the app's one secret ({!Paw.Secret} — [FENNEC_SECRET], legacy
-   [FENNEC_ACCOUNTS_SECRET]), used as-is so cookies signed before the rename keep verifying. Production
+(* The cookie/token signing secret: the app's one secret ({!Paw.Secret}: [FENNEC_SECRET], or by its name of
+   old [FENNEC_ACCOUNTS_SECRET], see [fennec/host/setup.ml]), used as-is so cookies signed before the rename keep verifying. Production
    requires it; it is resolved lazily (on first sign/verify, or at boot when the app declares accounts),
    so a production app that never touches accounts needs none. *)
 let native_secret () = Paw.Secret.base ()
@@ -486,7 +486,7 @@ let current () =
    built, applies the mutable parts in place (cookie/path/lifetime/policy can no longer change — those
    are construction-time). With the default {!defaults} this is a no-op over today's behaviour. *)
 (* an app that DECLARES accounts ([Accounts.declare], applied by [start] at boot) resolves its secret at
-   boot, so a production deploy missing [FENNEC_ACCOUNTS_SECRET] fails at once, not on a first login *)
+   boot, so a production deploy missing [FENNEC_SECRET] fails at once, not on a first login *)
 let declared = Atomic.make false
 
 let start ?config () =

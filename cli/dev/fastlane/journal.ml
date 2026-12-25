@@ -1099,7 +1099,7 @@ let%test_unit "status reports latest id and liveness" =
 
 let err_access ?(status = 500) ?(error = Some "boom") ?(meth = "POST") path : Paw.Access.t =
   { ts = 0.; meth; path; status; dur_us = 1500; bytes = 0; ip = Some "127.0.0.1"; req_id = None; error;
-    version = "HTTP/1.1"; host = "" }
+    version = "HTTP/1.1"; host = ""; referer = None; user_agent = None }
 
 let%test_unit "emit_error round-trips through errors_report" =
   let chk = Hunt_unit.check in

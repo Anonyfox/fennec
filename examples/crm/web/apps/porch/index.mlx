@@ -14,7 +14,7 @@ let view =
       <label class="field"><span class="field-label">"Password"</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
       <button class="button" type="submit">"Sign in"</button>
     </form>
-    {if Paw.Dev_proto.is_dev () then <p class="fine" data_dev_hint="">"Dev: mara (manager), rumi and kit (reps), ash (viewer) — password open-sesame"</p> else <></>}
+    {if Fennec.is_dev then <p class="fine" data_dev_hint="">"Dev: mara (manager), rumi and kit (reps), ash (viewer) — password open-sesame"</p> else <></>}
   </main>
 
 let%test "sign-in keeps where the visitor was headed" =

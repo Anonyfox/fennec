@@ -74,7 +74,7 @@ jobs:
       - name: Doc coverage (fennec test docs --strict)
         run: |
           FENNEC="$GITHUB_WORKSPACE/_build/default/cli/fennec.exe"
-          opam exec -- "$FENNEC" test docs --strict fennec/ cli/ paw/
+          opam exec -- "$FENNEC" test docs --strict fennec/ cli/
 
   # Same steps on macOS arm64, only when triggered manually (macOS bills at 10x).
   build-macos:
@@ -133,4 +133,4 @@ jobs:
       - name: Doc coverage (fennec test docs --strict)
         run: |
           FENNEC="$GITHUB_WORKSPACE/_build/default/cli/fennec.exe"
-          opam exec -- "$FENNEC" test docs --strict fennec/ cli/ paw/
+          opam exec -- "$FENNEC" test docs --strict fennec/ cli/

@@ -42,7 +42,7 @@ The defining traits:
 Axes: **no rendering** (JSON only) · CRUD + counters · **API keys, no user accounts** · webhooks
 out · async = webhook delivery via the outbox.
 
-- One endpoint, `Paw.Server.json_on_error` as the error funnel (framework 404/405/500 are JSON here),
+- One endpoint, `Paw.json_errors` as the error funnel (framework 404/405/500 are JSON here),
   `Body_limit`, and `Rate_limit` keyed by API key.
 - A small **api-key paw**: reads `Authorization: Bearer`, constant-time compares against hashed
   keys in the `keys` collection, assigns the key onto the conn; `/t/:slug` and `/healthz` are the

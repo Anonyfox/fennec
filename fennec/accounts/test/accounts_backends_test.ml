@@ -20,7 +20,7 @@ let () =
   (try Unix.mkdir dir 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ());
   (* a storage-only burrow:// URL (no authority => no wire endpoint), pointing at the temp engine dir *)
   Unix.putenv "MONGO_URL" ("burrow://" ^ dir);
-  Unix.putenv "FENNEC_ACCOUNTS_SECRET" "accounts-burrow-parity-secret-0123456789";
+  Unix.putenv "FENNEC_SECRET" "accounts-burrow-parity-secret-0123456789";
   (* the data layer opens collections by name on this switch; accounts builds its store eagerly *)
   Fennec_data.open_on sw;
   (* declare the RBAC policy ONCE on the umbrella config BEFORE boot forces current () — the policy is

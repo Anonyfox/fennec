@@ -4,7 +4,7 @@
    pipe). The line CLASSIFIER is pure and total (unit-tested); the EFFECT of each line stays with
    the supervisor, which passes [drain] an [on_line] callback. *)
 
-module Dev_proto = Paw.Dev_proto
+module Dev_proto = Fennec_host.Dev_proto
 
 type t = { pid : int; fd : Unix.file_descr; carry : Buffer.t; mutable eof : bool; mutable said : string list (* newest first *) }
 
@@ -58,18 +58,18 @@ let%test "leading/trailing space on a urls line still parses" =
 let%test "a structured http line -> Http (round-trips the access event)" =
   let a : Paw.Access.t =
     { ts = 0.; meth = "GET"; path = "/health"; status = 200; dur_us = 1234; bytes = 17;
-      ip = Some "127.0.0.1"; req_id = None; error = None; version = "HTTP/1.1"; host = "localhost" }
+      ip = Some "127.0.0.1"; req_id = None; error = None; version = "HTTP/1.1"; host = "localhost"; referer = None; user_agent = None }
   in
-  match classify_line (Paw.Dev_proto.http_line a) with
+  match classify_line (Fennec_host.Dev_proto.http_line a) with
   | Http b -> b.meth = "GET" && b.path = "/health" && b.status = 200 && b.dur_us = 1234 && b.bytes = 17
   | _ -> false
 
 let%test "an http line is NOT mistaken for chatter" =
   let a : Paw.Access.t =
     { ts = 0.; meth = "POST"; path = "/x"; status = 500; dur_us = 9; bytes = 0; ip = None;
-      req_id = None; error = Some "boom"; version = "HTTP/1.1"; host = "" }
+      req_id = None; error = Some "boom"; version = "HTTP/1.1"; host = ""; referer = None; user_agent = None }
   in
-  match classify_line (Paw.Dev_proto.http_line a) with Http _ -> true | _ -> false
+  match classify_line (Fennec_host.Dev_proto.http_line a) with Http _ -> true | _ -> false
 
 let start ~exe ~env =
   try

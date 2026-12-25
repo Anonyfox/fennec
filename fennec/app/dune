@@ -9,7 +9,8 @@
  (public_name fennec)
  (modes byte native)
  (libraries
-  (re_export fennec-paw)
+  (re_export paw)
+  fennec.host
   fennec.accounts
   fennec.fur
   fennec.fur.server

@@ -5,7 +5,7 @@
 
 (library
  (name fennec_dev)
- ; fennec-paw for Dev_proto — the shared CLI<->server wire (Stdlib-only, no Eio bleed). The mongo
+ ; paw for Dev_proto — the shared CLI<->server wire (Stdlib-only, no Eio bleed). The mongo
  ; deps (Dev_db: --mongo launches a managed replica set, initiated via the driver) bring Eio +
  ; libmongoc in for the CLI only.
  ; fennec_fastlane is the self-contained `fennec dev --agent` fastlane (verdict journal + harness hook
@@ -17,7 +17,8 @@
   fennec_console
   fennec.console.protocol
   fennec_fastlane
-  fennec-paw
+  paw
+  fennec.host
   hunt.unit
   burrow-mongoc
   fennec.data.address

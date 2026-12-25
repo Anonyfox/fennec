@@ -30,11 +30,11 @@ A plain release build lets three things go wrong without a word:
    web root where flags of the app's own have put one in.
 
 And it surfaces the runtime **deploy contract**: the deploy-specific environment the binary needs (a
-`MONGO_URL`, the port, the address if not every one of the machine shall be served). There is **no mode flag** — the binary is production by default. Fennec keys
-dev-vs-production off how the binary was *built*, not an env var: the dev loop runs the **bytecode**
-`server.bc`, a release is the **native** `server.exe`, so `Sys.backend_type` decides
-(`Paw.Dev_proto.is_dev`). A release just runs as production. `FENNEC_ENV=development|production` remains
-an explicit override for either (e.g. running a native build locally in dev mode).
+`MONGO_URL`, the port, the address if not every one of the machine shall be served). There is **no mode flag**: the binary is production by default. What is still being worked on is
+told from what it is, not from an env var (`Paw.Setting.is_dev`): the dev loop runs the **bytecode**
+`server.bc`, and a native `server.exe` is in development only as long as it lies in dune's `_build`. The
+one in `./dist` just runs as production, wherever it is copied to. `FENNEC_ENV=development|production`
+overrides that for either.
 
 **Thousands of live connections in a container.** On Linux the server waits by `io_uring`, which costs the same however many
 connections are open. The profile that Docker and Kubernetes run containers with by default does not allow that; the server then

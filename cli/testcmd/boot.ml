@@ -48,7 +48,7 @@ let read_log t = try In_channel.with_open_bin t.log_path In_channel.input_all wi
    pairs] once the server has printed it, [None] until then (or if it never does — a prod build).
    [Some []] is a genuine "reported nothing", distinct from [None] "not reported yet". *)
 let endpoints_of_log t =
-  read_log t |> String.split_on_char '\n' |> List.find_map Paw.Dev_proto.parse_urls_line
+  read_log t |> String.split_on_char '\n' |> List.find_map Fennec_host.Dev_proto.parse_urls_line
 
 (* the report is printed in the SAME [on_listen] that opens the port, so it lands in the log at (or
    a hair after) the moment the port answers — poll briefly for it rather than racing the flush.

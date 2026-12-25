@@ -60,7 +60,7 @@ let vault : Paw.t = fun c -> if needs_key (Conn.path c) then require_key c else 
 let root_token =
   match Sys.getenv_opt "TRAILS_ROOT_TOKEN" with
   | Some t when t <> "" -> Some t
-  | _ -> if Paw.Dev_proto.is_dev () then Some "trl_root_dev" else None
+  | _ -> if Fennec.is_dev then Some "trl_root_dev" else None
 
 let require_root (c : Conn.t) : Conn.t =
   match (root_token, Paw.bearer c) with
@@ -328,4 +328,4 @@ let api =
 (* ~on_error is the one funnel: EVERY error that escapes a handler — the framework's own 404/405/
    timeout/500 included — answers in the same machine-readable JSON envelope, {"error","status"}
    (the 405 keeps its Allow header). An API never renders an HTML error page. *)
-let () = Fennec.serve ~on_error:Paw.Server.json_on_error [ api ]
+let () = Fennec.serve ~on_error:Paw.json_errors [ api ]

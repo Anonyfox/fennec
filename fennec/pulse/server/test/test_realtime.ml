@@ -8,6 +8,7 @@ module R = Fennec_pulse.Reactive.Mini
 module D = Fennec_pulse_server.Make (R)
 module Msg = Fennec_ddp.Message
 module B = Bson
+module Frame = Paw.Parts.Ws
 
 let tasks = R.Collection.create ~name:"tasks" (Minimongo.create ())
 let add title = R.Collection.insert tasks (B.doc [ ("title", B.str title) ])
@@ -31,7 +32,7 @@ let deaf ~sw ~net port =
   let flow = Eio.Net.connect ~sw net (`Tcp (Eio.Net.Ipaddr.V4.loopback, port)) in
   Eio.Buf_write.with_flow flow @@ fun w ->
   Eio.Buf_write.string w "GET /websocket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n";
-  let say m = Paw.Ws.write_masked_frame w { Paw.Ws.fin = true; rsv1 = false; opcode = Paw.Ws.Text; payload = Msg.encode m } in
+  let say m = Frame.write_frame ~mask:"mask" w { Frame.fin = true; rsv1 = false; opcode = Text; payload = Msg.encode m } in
   say (Msg.Connect { session = None; version = "1"; support = [ "1" ] });
   say (Msg.Sub { id = "s1"; name = "tasks"; params = []; have = None })
 

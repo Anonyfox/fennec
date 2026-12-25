@@ -952,7 +952,7 @@ val send_login_token_email : t -> ?ttl:float -> string -> (string, string) resul
     global framework Mongo state. A real [MONGO_URL] selects the native store — minimongo / embedded
     Burrow / mongod, all behind one backend-blind store; explicit [MONGO_URL=:memory:] selects minimongo
     for tests; a missing URL leaves anonymous identity as [None] and makes database-backed Accounts
-    operations fail clearly. [FENNEC_ACCOUNTS_SECRET] supplies the stable cookie/token secret, otherwise
+    operations fail clearly. [FENNEC_SECRET] supplies the stable cookie/token secret, otherwise
     an ephemeral process-local secret is minted. Userland does not pass Accounts through the framework.
     NOTE: memoized on first use, so it pins the [MONGO_URL] seen then — a test that needs a specific
     backend builds a store directly (e.g. {!Store.memory}) or runs as its own process. *)
@@ -967,7 +967,7 @@ val native_paw : unit -> Paw.t
     than lazily on it. With no [MONGO_URL] this builds the cheap no-op store; accounts stays incremental
     opt-in (a request with no session cookie still resolves to [None]).
 
-    The signing secret ([FENNEC_ACCOUNTS_SECRET]) is resolved on first use; an app that declared
+    The signing secret ([FENNEC_SECRET]) is resolved on first use; an app that declared
     accounts via {!start} [~config] resolves it here, so a production boot without one fails fast. *)
 val boot : unit -> unit
 
