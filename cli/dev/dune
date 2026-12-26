@@ -26,7 +26,8 @@
   eio
   eio_main)
  (inline_tests
-  (backend hunt.ppx))
+  (backend hunt.ppx)
+  (deps worker/dune))
  (preprocess
   (pps untested))
  (instrumentation

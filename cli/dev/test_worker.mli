@@ -33,10 +33,6 @@ type failure =
   | Unwanted  (** nobody wanted it any more *)
   | Ended  (** the worker has gone: by itself, killed, or because it gave no sensible answer *)
 
-(** The project-local framework lib names the worker links with [-linkall]. Mirrors
-    [cli/dev/worker/dune]; {!Test_chain.derive} consults it to decide warm-vs-cold. *)
-val preloaded : string list
-
 (** Start the worker's program: the [$FENNEC_TEST_WORKER] override, then the one built in the workspace, then the one next to the
     running exe. Nobody waits for it here, the first {!run} does. [None] where there is no such program, and the tests run cold.
     {!Stublibs.ensure} must have run first (the worker dlopens the project C stubs via the inherited [CAML_LD_LIBRARY_PATH]). *)

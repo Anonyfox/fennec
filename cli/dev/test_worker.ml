@@ -11,42 +11,6 @@
 let%fixture starts_with ~prefix s =
   String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
 
-(* ── the framework the worker preloads (mirrors cli/dev/worker/dune) ──────────────────────────────
-   These are the PROJECT-LOCAL framework lib names linked into the worker with -linkall. Test_chain
-   uses this set to decide warm-vs-cold: a test whose closure needs a project framework lib NOT here
-   can't be warm-pathed. Kept in lockstep with cli/dev/worker/dune by hand (the two lists are short and
-   change together); the inline tests below assert the core fur SSR floor is present. (opam deps are
-   not listed — they ride in transitively; see Test_chain.) *)
-let preloaded =
-  [ "fennec";
-    "fennec.host";
-    "fennec.bson";
-    "fennec.data";
-    "fennec.data.address";
-    "fennec.accounts";
-    "fennec.accounts.client";
-    "fennec.accounts.features";
-    "fennec.accounts.primitives";
-    "fennec.ddp";
-    "fennec.mail";
-    "fennec.web";
-    "fennec.fur";
-    "fennec.fur.form";
-    "fennec.fur.handler";
-    "fur.html";
-    "fur.platform";
-    "fur.server";
-    "fennec.pulse.live";
-    "fennec.pulse.live.client";
-    "fennec.pulse.method";
-    "fennec.pulse.sift" ]
-
-(* the preload set must be a SUPERSET of the example's project-framework closure; the fennec.fur stack
-   is the floor any fur SSR test needs *)
-let%test "preloaded carries the core fur SSR framework libs" =
-  List.for_all (fun l -> List.mem l preloaded)
-    [ "fennec.fur"; "fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives" ]
-
 (* ── result of one warm run ──────────────────────────────────────────────────────────────────────
    No pass/fail tally here — that parsing belongs to the caller ({!Dev_tests}), which already does it
    for the cold path; this module is pure transport. *)

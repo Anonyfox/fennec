@@ -9,6 +9,9 @@ val path : string
 
 val text : string
 
+(** The libraries of Fennec that an app has on its server. *)
+val framework : string list
+
 (** Writes it into the app of this folder, if it is another one there. Says whether it was. *)
 val renew : string -> bool
 

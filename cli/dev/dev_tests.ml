@@ -349,7 +349,7 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
       | None -> Error "no dune describe"
       | Some describe ->
         Result.map_error Test_chain.error_to_string
-          (Test_chain.derive ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe ~preloaded:Test_worker.preloaded ~lib:r.lib ~runner:r.target ())
+          (Test_chain.derive ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe ~preloaded:App_dune.framework ~lib:r.lib ~runner:r.target ())
     in
     (match result with Error why -> runs_cold t r why | Ok _ -> Hashtbl.replace t.chains r.target result);
     result

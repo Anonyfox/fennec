@@ -12,9 +12,22 @@ let constant file ~for_the_server ~for_the_browser =
 (* A library with the name [side] for each side, in a folder of its own: two of one name in one folder are too much for dune. *)
 let side name condition libraries = Printf.sprintf "(subdir _side/%s (library (name side) (modules) %s (libraries %s)))" name condition libraries
 
-let of_server =
-  "packages fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client \
-   fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server"
+(* what of Fennec an app has on the server. The test worker ({!Test_worker}) has the same in it *)
+let framework =
+  [ "fennec"; "fennec.fur"; "fennec.fur.form"; "fennec.fur.handler"; "fennec.names"; "fennec.bson"; "fennec.pulse.sift"; "fennec.pulse.live";
+    "fennec.pulse.live.client"; "fennec.pulse.method"; "fennec.pulse.workflow"; "fennec.accounts"; "fennec.accounts.client"; "fur.server" ]
+
+let of_server = String.concat " " ("packages" :: framework)
+
+let%test "the test worker has all of it, and nothing that an app would load a second time" =
+  let rec listed = function
+    | [] -> []
+    | word :: _ when String.ends_with ~suffix:"))" word -> [ String.sub word 0 (String.length word - 2) ]
+    | word :: rest -> word :: listed rest
+  in
+  let rec of_worker = function "(libraries" :: rest -> listed rest | _ :: rest -> of_worker rest | [] -> [] in
+  let words = In_channel.with_open_bin "worker/dune" In_channel.input_all |> String.map (function '\n' -> ' ' | c -> c) |> String.split_on_char ' ' in
+  List.sort compare (of_worker (List.filter (( <> ) "") words)) = List.sort compare ([ "unix"; "dynlink"; "fennec.pulse.live.client.native" ] @ framework)
 
 let of_browser =
   "packages fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method \

@@ -5,10 +5,7 @@
 ; here. Bytecode only — Dynlink loads .cmo/.cma, and bytecode pays the macOS new-Mach-O dyld/code-sign
 ; tax just once (at boot), which is the entire point.
 ;
-; The library list is the example web-test framework CLOSURE (computed from `dune describe`): the
-; set of project framework libs any fur SSR test transitively needs, MINUS the watched app libs (those
-; are the Dynlinked ones). It is mirrored by Test_worker.preloaded so Test_chain can pre-emptively
-; decide warm-vs-cold; a test_worker inline test asserts the two stay in sync.
+; The libraries are those that an app has (App_dune.framework, and a test there compares the two), with all that these need.
 ;
 ; fennec.pulse.live.client is a VIRTUAL library; we pin its .native implementation explicitly so
 ; -linkall + the fennec umbrella cannot drag the .browser impl in (its top-level Js_of_ocaml code
@@ -21,30 +18,20 @@
   unix
   dynlink
   fennec
-  paw
-  fennec.host
-  fennec.bson
-  burrow.core
-  fennec.data.address
-  burrow
-  fennec.data
-  fennec.accounts
-  fennec.accounts.client
-  fennec.accounts.features
-  fennec.accounts.primitives
-  fennec.ddp
-  fennec.mail
-  fennec.web
   fennec.fur
   fennec.fur.form
   fennec.fur.handler
-  fur.platform
-  fur.server
+  fennec.names
+  fennec.bson
+  fennec.pulse.sift
   fennec.pulse.live
   fennec.pulse.live.client
   fennec.pulse.live.client.native
   fennec.pulse.method
-  fennec.pulse.sift))
+  fennec.pulse.workflow
+  fennec.accounts
+  fennec.accounts.client
+  fur.server))
 
 ; Downstream dev loops resolve the worker beside the installed CLI.
 (install
