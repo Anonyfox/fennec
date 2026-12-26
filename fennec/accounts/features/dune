@@ -18,6 +18,7 @@
   fennec.bson
   burrow.core
   x509
+  mirage-crypto-ec
   mirage-crypto-pk
   zarith
   ptime

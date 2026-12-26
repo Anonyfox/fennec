@@ -41,15 +41,11 @@
   (bigstringaf
    (>= 0.9.0))
   burrow
-  (ca-certs
-   (>= 1.0.1))
   (cmdliner
    (>= 1.1.0))
   (conf-rust-2024 :build)
   (digestif
    (>= 1.3.0))
-  (domain-name
-   (>= 0.4.1))
   (eio
    (>= 1.2))
   (eio_main
@@ -57,8 +53,6 @@
   fur
   (js_of_ocaml-compiler
    (>= 6.3.2))
-  (mirage-crypto
-   (>= 2.4.1))
   (mirage-crypto-ec
    (>= 2.4.1))
   (mirage-crypto-pk
