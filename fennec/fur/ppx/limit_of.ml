@@ -31,7 +31,7 @@ let refuse_elsewhere ~but str =
   let of_binding vb =
     match (Fur_ppx_rules.Tree.bound vb.pvb_pat, List.find_opt is_one vb.pvb_attributes) with
     | Some name, Some _ when List.mem name but -> ()
-    | _, Some a -> Location.raise_errorf ~loc:a.attr_loc "fennec: nothing would keep to this. [@%s] stands at a `submit`, a `let%%action` or a method" a.attr_name.txt
+    | _, Some a -> Location.raise_errorf ~loc:a.attr_loc "fennec: nothing would keep to this. [@%s] stands at a `submit`, a `let%%action`, a method, or a `post` and its like" a.attr_name.txt
     | _ -> ()
   in
   List.iter (fun item -> match item.pstr_desc with Pstr_value (_, vbs) -> List.iter of_binding vbs | _ -> ()) str
@@ -39,7 +39,7 @@ let refuse_elsewhere ~but str =
 (* no name that anybody could write *)
 let of_ name = "limit of " ^ name
 
-let take name attributes =
+let take ?who name attributes =
   match read attributes with
   | None -> []
-  | Some (loc, burst, per_second) -> [ [%stri let [%p Ast_builder.Default.pvar ~loc (of_ name)] = Fennec.Who.limit ~burst:[%e burst] ~per_second:[%e per_second]] ]
+  | Some (loc, burst, per_second) -> [ [%stri let [%p Ast_builder.Default.pvar ~loc (of_ name)] = [%e match who with None -> [%expr Fennec.Who.limit] | Some who -> [%expr Fennec.Who.limit_of [%e who]]] ~burst:[%e burst] ~per_second:[%e per_second]] ]

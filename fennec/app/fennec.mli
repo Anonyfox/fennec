@@ -85,12 +85,17 @@ module Web_root = Web_root
     @param around paws of your own, for every request that is not for a file: the tenant of a host, a header
     @param also further addresses of a page with a [load] or a [submit]: [~also:[ ("/hi/:name", "/greet") ]]. It is guarded and framed there as at its own,
       and [Fur.param "name"] says what stands in the address
+    @param moved addresses that a page once had, each with that of today: [~moved:[ ("/products/:id", "/p/:id"); ("/blog/*", "/articles/*") ]]. Links and search
+      engines are sent on for good
     @param pwa it can be installed, and opens without a connection, see {!Pwa}
+
+    What goes wrong is shown by the app: [error.mlx] beside its layout says it, in that layout, with [let view ~status ~why = …], and [not_found.mlx] what is not there. A
+    program gets it as JSON.
 
     It is an endpoint of {!Paw}, so more can stand behind it:
     [Fennec.endpoint "admin" [ Routes.admin ] |> Paw.use_matched (Paw.Basic_auth.make ~username ~password ())]. *)
 val endpoint :
-  ?hosts:string list -> ?around:Paw.t list -> ?also:(string * string) list -> ?pwa:Pwa.t -> string -> Web_app.t list -> Paw.Endpoint.t
+  ?hosts:string list -> ?around:Paw.t list -> ?also:(string * string) list -> ?moved:(string * string) list -> ?pwa:Pwa.t -> string -> Web_app.t list -> Paw.Endpoint.t
 
 (** {1 Helpers} *)
 
@@ -113,19 +118,6 @@ val parallel : (unit -> 'a) list -> 'a list
 
 (** Run two thunks (of different types) concurrently. *)
 val both : (unit -> 'a) -> (unit -> 'b) -> 'a * 'b
-
-(** {1 Error handling} *)
-
-(** Request-scoped errors that flow through the unified error funnel. *)
-type request_error = Paw.Request_error.t =
-  | Handler_exception of exn * Paw.Http.request  (** a handler or middleware raised *)
-  | Handler_timeout of Paw.Http.request  (** the per-request deadline expired *)
-  | No_route of Paw.Http.request  (** no endpoint matched the Host header (and no ["*"] default) *)
-  | Method_not_allowed of Paw.Http.request * Paw.Http.meth list
-      (** the path exists but not for this method; carries the methods it does serve. The server
-          renders [405] with an [Allow] header (and auto-answers [OPTIONS]) — override only the body. *)
-  | Refused of int * Paw.Http.request
-      (** its body cannot be taken: 413 for one that is too large, 408 for one that does not come, 400 for one that nobody can read *)
 
 (** {1 HTTPS} *)
 
@@ -211,6 +203,10 @@ val forbidden : string -> 'a
     the workflow that checks the rule, so every caller refuses alike. Raises {!Fur.Invalid}. *)
 val invalid : ?field:string -> string -> 'a
 
+(** [refuse ~status why] — no for any other reason, with its status and its headers: [refuse ~status:409 "This name is taken"], [refuse ~status:410 "Deleted"].
+    It is answered as the other three are. *)
+val refuse : ?headers:(string * string) list -> status:int -> string -> 'a
+
 (** What an [access], a [load], a [submit], a [call] and the like say without [Fennec.] in front: [Accounts.me ()], [forbidden "…"]. It is short,
     because each module in here is a name that no file of an app can have. *)
 module In_reach : sig
@@ -227,6 +223,7 @@ module In_reach : sig
   val not_found : unit -> 'a
   val forbidden : string -> 'a
   val invalid : ?field:string -> string -> 'a
+  val refuse : ?headers:(string * string) list -> status:int -> string -> 'a
 end
 
 (** Start the server with the given endpoints, blocking. In dev mode, livereload is
@@ -236,11 +233,8 @@ end
     in-flight requests, then returns (a zero-downtime deploy). An invalid endpoint configuration (clashing
     domains, two catch-alls, a bad host pattern) fails loudly at boot with a clear message.
 
-    [~on_error] receives every request-scoped error and returns a response. The default
-    renders plain text (500 / 503 / 404). A route that raises {!not_found} is answered exactly as a
-    route that isn't there ([No_route]) — one branded 404 covers both; {!forbidden} is a 403 with its
-    reason. Override to render JSON, branded error pages, or
-    log to a structured sink — one function, one place.
+    What goes wrong is told by the app whose address it is: [error.mlx] beside its layout, or [not_found.mlx], and to a program as
+    [{"error": "Not Found", "status": 404}].
 
     [~on_start] runs once at boot — after the data layer is live, before any connection is served and
     before the [@cron] scheduler starts: the place to seed a dev database.
@@ -278,7 +272,6 @@ val serve :
   ?max_conns:int ->
   ?tls:Tls.t ->
   ?acme:Acme.config ->
-  ?on_error:(request_error -> Paw.Http.response) ->
   ?on_start:(unit -> unit) ->
   ?guard:(changes:bool -> string -> unit) ->
   Paw.Endpoint.t list ->

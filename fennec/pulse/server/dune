@@ -11,6 +11,7 @@
  (libraries
   paw
   fennec.accounts
+  fennec.fur.handler
   fennec.pulse
   fennec.pulse.live.client
   fennec.ddp

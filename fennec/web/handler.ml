@@ -130,9 +130,11 @@ let frame ?(styles = "") ?(template = default_template) ?around ?missing () =
 let shown ?status ?lead { styles; template; around; _ } conn view = html ?status ~styles ~template ?around ?lead conn view
 
 (* in the app as a whole: whose settings these would be is what is not there *)
-let not_there frame conn =
+let instead ~status frame conn view =
   let around = Option.map (fun around -> { around with pattern = "/*"; further_in = [] }) frame.around in
-  shown ~status:404 { frame with around } conn (frame.missing ())
+  shown ~status { frame with around } conn view
+
+let not_there frame conn = instead ~status:404 frame conn (frame.missing ())
 
 let answering frame conn answer =
   scope ?of_app:(Option.map (fun { app; _ } -> app.router) frame.around) conn @@ fun () ->
@@ -144,7 +146,7 @@ let answer conn ~live ~plain : _ Fennec_fur_handler.Handler.outcome -> Conn.t = 
   | Json json -> Conn.json conn json
   | Text text -> Conn.text conn text
   | Redirect url -> Conn.redirect conn url
-  | Error status -> Conn.text ~status conn ("Error " ^ string_of_int status)
+  | Error status -> raise (Fennec_fur_handler.Refusal.Refused { status; headers = []; why = Paw.Http.reason_phrase status })
 
 let given _ view = view
 
@@ -315,7 +317,7 @@ let%test "what is not there is a 404 with a page, whoever says it" =
 
 let%test "the other answers" =
   served (fun _ -> Json {|{"a":1}|}) = (200, {|{"a":1}|}) && served (fun _ -> Text "hi") = (200, "hi")
-  && fst (served (fun _ -> Redirect "/login")) = 302 && fst (served (fun _ -> Error 503)) = 503
+  && fst (served (fun _ -> Redirect "/login")) = 302 && (match served (fun _ -> Error 503) with _ -> false | exception Fennec_fur_handler.Refusal.Refused { status; _ } -> status = 503)
 
 let%test "the data of a component is on the first frame of a live page, and in what goes along" =
   let greeting () = let g = Fur.Data.local "greeting" ~fallback:"…" (Fur.Data.Server_only.fn (fun () -> "from the server")) in fun () -> Fur.text (Fur.Data.value g) in

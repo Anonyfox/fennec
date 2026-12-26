@@ -74,6 +74,16 @@ let tell_of_what_nobody_runs =
       super#expression e
   end
 
+let view_of_an_error str =
+  let loc = Location.none in
+  let view =
+    match binding "view" str with
+    | None -> [%expr make () ()]
+    | Some vb -> Called.call ~in_the_page:(evar ~loc) ~at:[ "status"; "why" ] { views with plain = []; usage = "let view ~status ~why = <main>…</main>, or without what it does not say" } vb.pvb_expr
+  in
+  tell_of_what_nobody_runs#structure str;
+  str @ [ [%stri let make ~status ~why = fun () -> fun () -> ignore status; ignore why; [%e view]] ]
+
 let of_the_browser = List.filter (fun item -> match item.pstr_desc with Pstr_type _ -> true | _ -> false)
 
 let on_the_server ~live ~at ~chrome str =

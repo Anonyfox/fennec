@@ -10,8 +10,8 @@ let trail (t : Trail.t) =
 let hook (h : Hook.t) = [ ("id", Bson.str h.id); ("url", Bson.str h.url); ("every_n", Bson.int h.every_n); ("created_at", Bson.str h.created_at) ]
 
 (* 404 is what never was, 410 what is gone for good *)
-let with_trail slug conn answer =
+let found slug =
   match Trails.find slug with
-  | None -> Fennec.Fur.Respond.error ~status:404 conn "no such trail"
-  | Some { deleted = true; _ } -> Fennec.Fur.Respond.error ~status:410 conn "trail deleted"
-  | Some trail -> answer trail
+  | None -> Fennec.refuse ~status:404 "no such trail"
+  | Some { deleted = true; _ } -> Fennec.refuse ~status:410 "trail deleted"
+  | Some trail -> trail

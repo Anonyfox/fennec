@@ -42,11 +42,11 @@ The defining traits:
 Axes: **no rendering** (JSON only) · CRUD + counters · **API keys, no user accounts** · webhooks
 out · async = webhook delivery via the outbox.
 
-- One endpoint, `Paw.json_errors` as the error funnel (framework 404/405/500 are JSON here),
-  `Body_limit`, and `Rate_limit` keyed by API key.
-- A small **api-key paw**: reads `Authorization: Bearer`, constant-time compares against hashed
-  keys in the `keys` collection, assigns the key onto the conn; `/t/:slug` and `/healthz` are the
-  only unauthenticated routes. Keys are minted by a tiny CLI-ish route (`POST /v1/keys` guarded by
+- One endpoint of an app without pages, so every error is JSON (an unknown address, a wrong method, a crash),
+  a size for every body, and `[@limit]` at what writes, which counts by API key.
+- **`let access = Caller.by_key`** in each file below `/v1`: it reads `Authorization: Bearer`, compares with the hashed
+  keys in the `keys` collection, and hands the key to the function. `/t/:slug` and `/healthz` are the
+  only addresses without one, and a file that says nothing does not compile. Keys are minted by a tiny CLI-ish route (`POST /v1/keys` guarded by
   a root token from the environment) — key management without a UI.
 - Trails + clicks are two collections with Sift codecs; the click write is fire-and-forget fast
   (the redirect must not wait on stats — measure it).

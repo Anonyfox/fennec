@@ -1,0 +1,9 @@
+(* What is shown when a page could not be: it was refused, or has failed. *)
+let () = Head.title "Not now — Fennec Site"
+
+let view ~status ~why =
+  <main class="page" data_page="error">
+    <h1>{text (string_of_int status)}</h1>
+    <p class="missing">{text why}</p>
+    <a class="back" href="/">← home</a>
+  </main>

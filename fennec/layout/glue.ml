@@ -100,9 +100,10 @@ let routes (model : Model.t) =
         @ if model.islands <> [] then [ "fur_islands/main.js" ] else []
     in
     let live = app.drawn && (model.islands <> [] || (not app.static) || List.exists (fun (page : Model.page) -> page.kind = Live) app.pages) in
-    Printf.sprintf "let %s =%s\n  { Fennec.Web_app.name = %S; layout = %s; login = %s; styles = Styles.css; live = %b; files = [%s]; pages = [%s ];\n    mount = %s }\n" app.name before app.name
+    Printf.sprintf "let %s =%s\n  { Fennec.Web_app.name = %S; layout = %s; login = %s; wrong = %s; styles = Styles.css; live = %b; files = [%s]; pages = [%s ];\n    mount = %s }\n" app.name before app.name
       (if app.drawn then String.capitalize_ascii app.name ^ ".Layout.guard" else "Fennec.Who.anybody")
       (match login with Some path -> Printf.sprintf "Some %S" path | None -> "None")
+      (if app.error then Printf.sprintf "Some %s.Error.make" (String.capitalize_ascii app.name) else "None")
       live
       (String.concat "; " (served files))
       (String.concat ";" (List.map page app.pages))

@@ -55,22 +55,39 @@ let by_visitor conn =
   | Some user -> "user " ^ user
   | None -> ( match Paw.Conn.remote_ip conn with Some ip -> Paw.Ip.counts_as ip | None -> "")
 
-exception Too_many
-let limit ~burst ~per_second =
-  let count = Paw.Rate_limit.make ~key:by_visitor ~capacity:burst ~per_second ~deny:(fun _ _ -> raise Too_many) () in
-  fun conn act ->
-    match count conn with
-    | _ -> act ()
-    | exception Too_many -> raise (Fur.Forbidden "Slow down — try again in a moment")
+(* a program is who its key says. Only where the key was looked at: what nobody checks would be another visitor each time *)
+let by_key_of who conn =
+  match Paw.Conn.req_header conn "authorization" with
+  | Some key when who.ask <> None && Accounts.me ~conn () = None -> "key " ^ Digest.string key
+  | _ -> by_visitor conn
+
+let counted key ~burst ~per_second =
+  let deny wait _ = raise (Fennec_fur_handler.Refusal.Refused { status = 429; headers = [ ("retry-after", string_of_int wait) ]; why = "Slow down — try again in a moment" }) in
+  let count = Paw.Rate_limit.make ~key ~capacity:burst ~per_second ~deny () in
+  fun conn act -> ignore (count conn); act ()
+
+let limit ~burst ~per_second = counted by_visitor ~burst ~per_second
+let limit_of who ~burst ~per_second = counted (by_key_of who) ~burst ~per_second
 
 let%test "a limit counts for each visitor, and says no in words" =
   let limited = limit ~burst:2 ~per_second:0. in
-  let from ip = match limited (Paw.Conn.make (Paw.Http.make_request ~meth:POST ~path:"/" ~remote_ip:(Some ip) ())) Fun.id with () -> "" | exception Fur.Forbidden why -> why in
+  let no f = match f () with () -> "" | exception Fennec_fur_handler.Refusal.Refused { status = 429; headers = [ ("retry-after", _) ]; why } -> why in
+  let from ip = no (fun () -> limited (Paw.Conn.make (Paw.Http.make_request ~meth:POST ~path:"/" ~remote_ip:(Some ip) ())) Fun.id) in
   let first = from "10.0.0.1" in
   let second = from "10.0.0.1" in
   let third = from "10.0.0.1" in
   let other = from "10.0.0.2" in
   [ first; second; third; other ] = [ ""; ""; "Slow down — try again in a moment"; "" ]
+
+let%test "a program is counted by its key where that was looked at, and else as everybody" =
+  let from who =
+    let limited = limit_of who ~burst:1 ~per_second:0. in
+    fun key -> match limited (Paw.Conn.make (Paw.Http.make_request ~meth:POST ~path:"/" ~headers:[ ("authorization", key) ] ~remote_ip:(Some "10.0.0.1") ())) Fun.id with () -> true | exception _ -> false
+  in
+  let closed = from (asks ignore) and opened = from anybody in
+  let first = closed "a" in let again = closed "a" in let another = closed "b" in
+  let guest = opened "a" in let same = opened "b" in
+  [ first; again; another; guest; same ] = [ true; false; true; true; false ]
 
 let further_in page serve = if page.alone then serve else List.fold_right before page.above serve
 

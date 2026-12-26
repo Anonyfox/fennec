@@ -1,10 +1,13 @@
 open Paw
 
+let too_old _ =
+  raise (Fennec_fur_handler.Refusal.Refused { status = 403; headers = []; why = "This page was open for too long to be sent. Go back, load it again, and send it once more." })
+
 (* A page of somebody else can make a browser send something here, with our cookies. A form and a button bring a token that such a page does not
    have. An address for machines is asked by programs, which have none: there it is enough that the browser says where a request comes from, and
    one without cookies has nothing of anybody. *)
 let from_our_pages ~forms apps =
-  let by_origin = Same_origin.make () and by_token = if forms then Csrf.make () else Fun.id in
+  let by_origin = Same_origin.make () and by_token = if forms then Csrf.make ~deny:too_old () else Fun.id in
   let by_origin conn = if Conn.req_header conn "cookie" = None then conn else by_origin conn in
   let machines = Hashtbl.create 16 in
   List.iter (fun at -> Hashtbl.replace machines at ()) (List.concat_map Web_app.addresses apps);
@@ -12,7 +15,7 @@ let from_our_pages ~forms apps =
   (* what is answered in front of the session, as a file is, has no token either *)
   fun conn -> if is_for_machines conn || not (Session.active conn) then by_origin conn else by_token conn
 
-let make ?(hosts = [ "*" ]) ?(around = []) ?also ?pwa name (apps : Web_app.t list) =
+let make ?(hosts = [ "*" ]) ?(around = []) ?also ?(moved = []) ?pwa name (apps : Web_app.t list) =
   let forms = Web_app.takes_forms apps in
   let installed pwa = Fennec_pwa.paw pwa ~is_dev:Web_root.is_dev ~file:Web_root.file ~precache:(List.concat_map (fun (app : Web_app.t) -> app.files) apps) in
   Paw.endpoint ~name ~hosts ()
@@ -25,21 +28,24 @@ let make ?(hosts = [ "*" ]) ?(around = []) ?also ?pwa name (apps : Web_app.t lis
   |> Paw.use_matched (from_our_pages ~forms apps)
   |> Paw.pipe around
   |> Paw.pipe (if List.exists (fun (app : Web_app.t) -> app.live) apps then [ Fennec_pulse_app.serve_ddp () ] else [])
+  |> Moved.add moved apps
   |> Web_app.add ?head:(Option.map Fennec_pwa.head_html pwa) ?also apps
+  |> Paw.on_error (App_error.answer apps)
 
 let%fixture app ?(draws = true) ?(live = false) pages : Web_app.t =
   let router = Fur.Router.make ~not_found:(fun () () -> Fur.text "lost") () in
-  { name = "shop"; layout = Who.anybody; login = None; styles = ""; live; files = []; pages;
+  { name = "shop"; layout = Who.anybody; login = None; wrong = None; styles = ""; live; files = []; pages;
     mount = (if draws then Some { base = ""; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = "shop"; static = not live } else None) }
 
-let%fixture hook = ("/hooks/:from", Web_app.Address (Who.anybody, [ ("post", None, fun conn -> Paw.Conn.text conn "took it") ]))
+let%fixture hook = ("/hooks/:from", Web_app.Address (Who.anybody, [ { on = "post"; doc = None; takes = None; run = (fun conn -> Paw.Conn.text conn "took it") } ]))
 let%fixture form = ("/new", Web_app.Page (Who.anybody, fun _ conn -> Paw.Conn.text conn (Option.value (Paw.Csrf.token_opt conn) ~default:"no token")))
 
 let%fixture ask endpoint =
   let handler = Paw.Endpoint.handler endpoint in
   fun ?(meth = Paw.Http.GET) ?(headers = []) ?(body = "") path ->
     let headers = if body = "" then headers else ("content-type", "application/x-www-form-urlencoded") :: headers in
-    let conn = handler (Paw.Conn.make (Paw.Http.make_request ~host:"den.example" ~meth ~headers ~body ~path ())) in
+    let conn = Paw.Conn.make (Paw.Http.make_request ~host:"den.example" ~meth ~headers ~body ~path ()) in
+    let conn = try handler conn with e -> Paw.Conn.fail conn (Option.get (Paw.Endpoint.errors endpoint) conn (Handler_exception (e, Paw.Conn.req conn))) in
     Paw.Conn.apply_before_send conn (Option.value (Paw.Conn.resp conn) ~default:(Paw.Http.text ~status:404 "nobody"))
 
 let%test_unit "a form is taken with its token only, and an address for machines from whoever is no page of somebody else" =
@@ -51,6 +57,7 @@ let%test_unit "a form is taken with its token only, and an address for machines 
   let token = "_csrf_token=" ^ Paw.Http.percent_encode page.body in
   check "with its token" (post [ ("cookie", cookie) ] ~body:token "/new" = 200);
   check "without" (post [ ("cookie", cookie) ] "/new" = 403 && post [] "/new" = 403);
+  check "and says why" (Hunt_unit.contains (ask ~meth:POST ~headers:[ ("cookie", cookie) ] "/new").body "open for too long");
   let evil = [ ("sec-fetch-site", "cross-site"); ("origin", "https://evil.example") ] in
   check "a program" (post [] "/hooks/stripe" = 200 && post [ ("cookie", cookie) ] "/hooks/stripe" = 200);
   check "a page of ours" (post [ ("cookie", cookie); ("sec-fetch-site", "same-origin") ] "/hooks/stripe" = 200);

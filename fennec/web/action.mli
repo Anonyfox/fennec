@@ -23,6 +23,11 @@ val json : 'a Sift.t -> Conn.t -> ('a, Sift.error list) result
 val input :
   ?inject:(string * string) list -> ?ignore:string list -> 'a Sift.t -> Conn.t -> ('a, Sift.error list) result
 
+(** A form if the client says that it sends one, and else JSON. A mistake is answered by itself: a 422 with each of its fields, a 400 for what is no JSON. An address for machines gets it as its second
+    plain argument: [let post key { url; slug } = …].
+    @raise Sift.Invalid with the mistakes *)
+val sent : 'a Sift.t -> Conn.t -> 'a
+
 (** A path parameter (e.g. [:id]). *)
 val path : Conn.t -> string -> string option
 

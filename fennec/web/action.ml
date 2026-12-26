@@ -30,6 +30,10 @@ let input ?inject ?ignore (c : 'a Sift.t) (conn : Conn.t) : ('a, Sift.error list
   | Some ct when contains (String.lowercase_ascii ct) "application/json" -> json c conn
   | _ -> Form.read ?inject ?ignore c conn
 
+let sent c conn =
+  let is kind = match Conn.req_header conn "content-type" with Some it -> contains (String.lowercase_ascii it) kind | None -> false in
+  match if is "x-www-form-urlencoded" || is "multipart/form-data" then Form.read c conn else json c conn with Ok it -> it | Error mistakes -> raise (Sift.Invalid mistakes)
+
 (* path / query scalars *)
 let path (conn : Conn.t) (name : string) : string option = Conn.path_param conn name
 let query (conn : Conn.t) (name : string) : string option = Conn.query conn name
@@ -53,6 +57,10 @@ let%fixture codec () =
   Sift.(seal (record (fun name age -> { name; age }) |> field (req "name" (non_empty string)) (fun t -> t.name) |> field (req "age" int) (fun t -> t.age)))
 
 let%fixture conn_with_body ?(headers = []) b = Conn.make (H.make_request ~meth:H.POST ~path:"/x" ~headers ~body:b ())
+
+let%test "what a program sends is JSON, also when it does not say so, and a form where it says that" =
+  let sent ?headers body = match sent (codec ()) (conn_with_body ?headers body) with t -> t.name | exception Sift.Invalid (mistake :: _) -> mistake.code in
+  sent {|{"name":"Ada","age":36}|} = "Ada" && sent "{ nope" = "json" && sent ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] "name=Grace&age=85" = "Grace"
 
 let%test "json decodes a valid body through the codec" =
   match json (codec ()) (conn_with_body {|{"name":"Ada","age":36}|}) with

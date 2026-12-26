@@ -1,0 +1,9 @@
+(* What a scout sees at the alpha's pages, and everybody when something has failed. *)
+let () = Head.title "Not possible — Packboard"
+
+let view ~why =
+  <main class="card-page notfound">
+    <h1>"Not possible"</h1>
+    <p>{text why}</p>
+    <a href="/">"← back to your packs"</a>
+  </main>

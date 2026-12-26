@@ -23,6 +23,11 @@ let refuse_connection ~name ~usage pattern =
   if List.mem (name_of pattern) [ Some "conn"; Some "_conn" ] then
     refuse pattern.ppat_loc "`%s` gets the connection by its name, ~conn, if it wants it at all. The first plain argument is what `access` has proved, () where that is nothing: %s" name usage
 
+let plain_arguments e =
+  match written e with
+  | None -> 0
+  | Some (params, _) -> List.length (List.filter (fun p -> match p.pparam_desc with Pparam_val (Nolabel, _, _) -> true | _ -> false) params)
+
 let call ?in_the_page ~at { name; plain; conn; usage } e =
   let loc = e.pexp_loc in
   let labelled, plain_there =

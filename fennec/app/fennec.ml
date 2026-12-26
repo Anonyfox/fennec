@@ -50,17 +50,7 @@ let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf
    it lands on shows it, whether a live page or a form page, and it is gone after *)
 let () = Fur.Flash.set_provider (fun key -> Option.bind (Conn.current ()) (fun c -> snd (Fennec_web.Handler.take c key)))
 
-type request_error = Request_error.t =
-  | Handler_exception of exn * Http.request
-  | Handler_timeout of Http.request
-  | No_route of Http.request
-  | Method_not_allowed of Http.request * Http.meth list
-  | Refused of int * Http.request
-
 let is_dev = Setting.is_dev ()
-
-(* Apply an endpoint transform only in dev (see [is_dev]); in production the endpoint passes through
-   untouched, so any routes the transform would add simply do not exist. The clean dev-only mount. *)
 
 (* Structured-concurrency helpers for handlers. A handler runs inside an Eio fiber, so it
    can fan out concurrent work (parallel DB queries / HTTP calls): the sub-fibers overlap
@@ -278,13 +268,11 @@ let anonymous_names : string list ref = ref []
 let anonymous e = anonymous_names := Endpoint.name e :: !anonymous_names; e
 let is_anonymous e = List.mem (Endpoint.name e) !anonymous_names
 
-(* the shared refusals ({!Fur.Missing} / {!Fur.Forbidden}), raised by a workflow or a route. Missing is
-   answered exactly as a route that isn't there ([No_route]) — so the app's own 404 (a branded page, JSON)
-   covers both; Forbidden is a 403 with its reason. A page render answers Missing itself, with the app's
-   not-found page. *)
+(* said by a workflow, a page, a method: {!App_error} answers it, a form shows it beside its field, a socket gives its code *)
 let not_found () = raise Fur.Missing
 let forbidden reason = raise (Fur.Forbidden reason)
 let invalid ?field reason = raise (Fur.Invalid { field; reason })
+let refuse ?(headers = []) ~status why = raise (Fennec_fur_handler.Refusal.Refused { status; headers; why })
 
 module In_reach = struct
   module Accounts = Accounts
@@ -300,25 +288,10 @@ module In_reach = struct
   let not_found = not_found
   let forbidden = forbidden
   let invalid = invalid
+  let refuse = refuse
 end
 
-let answer_refusals (fallback : request_error -> Paw.Http.response) : request_error -> Paw.Http.response = function
-  | Handler_exception (Fur.Missing, req) -> fallback (No_route req)
-  | Handler_exception (Fur.Forbidden why, _) -> Paw.Http.text ~status:403 why
-  | Handler_exception (Fur.Invalid { reason; _ }, _) -> Paw.Http.text ~status:422 reason
-  | Handler_exception (Sift.Invalid errors, _) -> Paw.Http.text ~status:422 (Sift.errors_to_string errors)
-  | e -> fallback e
-
-let%test "a refusal raised by a route is its status, the rest is the app's" =
-  let req = Paw.Http.make_request ~meth:Paw.Http.GET ~path:"/" () in
-  let answer e = (answer_refusals Request_error.as_text (Handler_exception (e, req))).Paw.Http.status in
-  let branded = function No_route _ -> Paw.Http.html ~status:404 "<h1>Lost</h1>" | e -> Request_error.as_text e in
-  answer Fur.Missing = 404 && answer (Fur.Forbidden "no") = 403
-  && answer (Fur.Invalid { field = None; reason = "no" }) = 422 && answer Exit = 500
-  && answer (Sift.Invalid [ Sift.err [ "title" ] "is required" ]) = 422
-  && (answer_refusals branded (Handler_exception (Fur.Missing, req))).Paw.Http.body = "<h1>Lost</h1>"
-
-let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start ?guard
+let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_start ?guard
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
     failwith "Fennec.serve: a server is already running in this process — start the server in exactly one place";
@@ -418,14 +391,13 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
     | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line listening.urls)
     | _ -> Printf.eprintf "%s %s%s\n%!" Dev_proto.chatter_prefix (Places.in_words listening) (if livereload_on then " (dev: livereload on)" else "")
   in
-  let on_error = answer_refusals (Option.value on_error ~default:Request_error.as_text) in
   (* the sockets that `fennec dev` keeps open from one server to the next; a file descriptor of Unix is its number *)
   let held =
     match Sys.getenv_opt Dev_proto.env_listen_fds with
     | Some held when is_dev -> List.map (fun (port, fd) -> (port, (Obj.magic (fd : int) : Unix.file_descr))) (Dev_proto.parse_listen_fds held)
     | _ -> []
   in
-  match Paw.Server.run ~timeout ~max_conns ?https ~held ~on_error ~dev:is_dev ~on_listen:announce ~env router with
+  match Paw.Server.run ~timeout ~max_conns ?https ~held ~dev:is_dev ~on_listen:announce ~env router with
   | Ok () -> ()
   | Error (`Port_in_use port) ->
     Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);

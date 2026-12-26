@@ -17,7 +17,7 @@ let%http "a guest browses, and is sent to sign in for everything else" =
   check "the desk sends a guest to its sign-in" (fun () ->
       get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ]);
   check "a guest cannot POST past a guard either" (fun () ->
-      post "/_do/save_search/save?query=region%3Doasis" ~form:[] ~expect:[ status 403; body_contains "CSRF" ];
+      post "/_do/save_search/save?query=region%3Doasis" ~form:[] ~expect:[ status 403; body_contains "open for too long" ];
       (* a real session's token still doesn't get a guest past the guard *)
       submit "/login" ~action:"/_do/save_search/save?query=region%3Doasis" [] ~expect:[ status_3xx; header_is "location" "/login?next=%2Flogin" ];
       submit "/login" ~action:"/searches?do=forget&id=x" [] ~expect:[ status_3xx; header_contains "location" "/login" ])

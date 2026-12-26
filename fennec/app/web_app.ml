@@ -1,5 +1,6 @@
-type page = Drawn of Who.t | Page of Who.t * (string -> Paw.t) | Address of Who.t * (string * string option * Paw.t) list
-type t = { name : string; mount : Fur.Mount.t option; layout : Who.t; login : string option; styles : string; live : bool; files : string list; pages : (string * page) list }
+type answer = { on : string; doc : string option; takes : int option; run : Paw.t }
+type page = Drawn of Who.t | Page of Who.t * (string -> Paw.t) | Address of Who.t * answer list
+type t = { name : string; mount : Fur.Mount.t option; layout : Who.t; login : string option; wrong : (status:int -> why:string -> Fur.Router.page) option; styles : string; live : bool; files : string list; pages : (string * page) list }
 
 let addresses app = List.filter_map (function at, Address _ -> Some at | _ -> None) app.pages
 
@@ -132,9 +133,9 @@ let add ?head ?(also = []) apps endpoint =
     | _ -> ()
   in
   check drawn;
-  let address pattern (meth, doc, serve) =
-    (match meth with "post" -> Paw.post ?body:None | "put" -> Paw.put ?body:None | "delete" -> Paw.delete ?body:None | "patch" -> Paw.patch ?body:None | _ -> Paw.get)
-      ?doc pattern serve
+  let address pattern { on; doc; takes; run } =
+    let body = Option.map (fun bytes -> `Whole bytes) takes in
+    (match on with "post" -> Paw.post ?body | "put" -> Paw.put ?body | "delete" -> Paw.delete ?body | "patch" -> Paw.patch ?body | _ -> Paw.get) ?doc pattern run
   in
   let login app = match app.login with None -> List.find_map (fun app -> app.login) apps | its_own -> its_own in
   let inside app who serve = Who.inside ~layout:app.layout ~login:(login app) who (guarded serve) in
@@ -143,7 +144,7 @@ let add ?head ?(also = []) apps endpoint =
       let serve = Who.further_in who (serve pattern) in
       Paw.form ?body:(Who.body who) pattern (inside app who (fun conn -> match serve conn with conn -> conn | exception Fur.Missing -> not_there conn)) endpoint
     | pattern, Address (who, answers) ->
-      List.fold_left (fun endpoint (meth, doc, serve) -> address pattern (meth, doc, inside app who (Who.further_in who serve)) endpoint) endpoint answers
+      List.fold_left (fun endpoint answer -> address pattern { answer with run = inside app who (Who.further_in who answer.run) } endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
     | pattern, Drawn who -> (
       let endpoint = Paw.get pattern (inside app who (ask_of_drawn who)) endpoint in
@@ -170,9 +171,10 @@ let%fixture app ?(base = "") ?(static = true) ?(layout = Who.anybody) ?login nam
   let router = List.fold_left (fun router (pattern, serve) -> match serve with
     | Drawn _ -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
     | _ -> Fur.Router.elsewhere pattern router) router pages in
-  { name; layout; login; styles = ""; live = not static; files = []; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
+  { name; layout; login; wrong = None; styles = ""; live = not static; files = []; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
     mount = Some { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static } }
 
+let%fixture on ?doc on run = { on; doc; takes = None; run }
 let%fixture says text conn = Paw.Conn.text conn (text ^ part conn "id")
 let%fixture serves text = Page (Who.anybody, fun _ -> says text)
 
@@ -198,14 +200,14 @@ let%test "a page may be below the base of another app" =
   answer "/p" = (200, "home") && answer "/p/7" = (200, "<!doctype html>tool shows /p/7") && answer "/p/7/settings" = (200, "settings of 7") && answer "/p/7/x" = (404, "<!doctype html>not in tool")
 
 let%test "an app without pages stands beside others, and says nothing of what it does not have" =
-  let api = { (app "api" [ ("/v1/orders/:id", Address (Who.anybody, [ ("get", None, says "order ") ])) ]) with mount = None } in
+  let api = { (app "api" [ ("/v1/orders/:id", Address (Who.anybody, [ on "get" (says "order ") ])) ]) with mount = None } in
   let alone = answer [ api ] and beside = answer [ app "shop" [ ("/", seen) ]; api ] in
   alone "/v1/orders/7" = (200, "order 7") && fst (alone "/x") = 0 && beside "/v1/orders/7" = (200, "order 7") && beside "/x" = (404, "<!doctype html>not in shop")
 
 let%test "two apps at one place are told" = match add [ app "a" []; app "b" [] ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument _ -> true
 
 let%test "an address for machines answers the methods that it has, and the server can say which these are" =
-  let apps = [ app "shop" [ ("/orders/:id", Address (Who.anybody, [ ("get", Some "one order", says "order "); ("delete", None, says "gone ") ])); ("/:page", seen) ] ] in
+  let apps = [ app "shop" [ ("/orders/:id", Address (Who.anybody, [ on "get" ~doc:"one order" (says "order "); on "delete" (says "gone ") ])); ("/:page", seen) ] ] in
   let answer = answer apps in
   answer "/orders/7" = (200, "order 7") && answer ~meth:DELETE "/orders/7" = (200, "gone 7") && fst (answer ~meth:POST "/orders/7") = 0
   && Paw.Endpoint.allowed_methods (add apps (Paw.endpoint ())) ~path:"/orders/7" = [ GET; DELETE ]
@@ -216,7 +218,7 @@ let%test "a closed layout closes its pages, its forms, its addresses and what is
   let answer =
     answer
       [ app ~base:"/desk" ~layout:(guests_no ()) ~login:"/desk/login" "desk"
-          [ ("/", seen); ("/login", Drawn (Who.opened Who.anybody)); ("/new", serves "form"); ("/feed", Address (Who.anybody, [ ("get", None, says "feed") ])) ];
+          [ ("/", seen); ("/login", Drawn (Who.opened Who.anybody)); ("/new", serves "form"); ("/feed", Address (Who.anybody, [ on "get" (says "feed") ])) ];
         app "front" [ ("/", seen) ] ]
   in
   List.for_all (fun path -> fst (answer path) = 302) [ "/desk"; "/desk/"; "//desk"; "/desk/new"; "/desk/feed"; "/desk/x"; "/desk/a/b" ]
@@ -234,7 +236,7 @@ let%test "a page has further addresses, with the same guards, and what cannot ha
 let%test "what a layout further in says is not there is the app's own page for that, whatever the page is; one that shows a proof has no open page" =
   let pack = Who.asks (fun conn -> if part conn "id" <> "sand" then raise Fur.Missing) in
   let below = Who.below [ pack ] in
-  let app = app "shop" [ ("/p/:id", Drawn (below Who.anybody)); ("/p/:id/plan", Page (below Who.anybody, fun _ -> says "plan ")); ("/p/:id/feed", Address (below Who.anybody, [ ("get", None, says "feed ") ])) ] in
+  let app = app "shop" [ ("/p/:id", Drawn (below Who.anybody)); ("/p/:id/plan", Page (below Who.anybody, fun _ -> says "plan ")); ("/p/:id/feed", Address (below Who.anybody, [ on "get" (says "feed ") ])) ] in
   let answer = answer [ app ] in
   answer "/p/sand" = (200, "<!doctype html>shop shows /p/sand") && answer "/p/dune" = (404, "<!doctype html>not in shop")
   && answer "/p/sand/plan" = (200, "plan sand") && answer "/p/dune/plan" = (404, "<!doctype html>not in shop") && fst (answer ~meth:POST "/p/dune/plan") <> 200
@@ -293,7 +295,7 @@ let%test_unit "what the server says of everything is asked before each page, for
   (Fennec_pulse_app.guard := fun ~changes at -> asked := (changes, at) :: !asked; if changes then raise (Fur.Forbidden "only a demonstration"));
   let done_ = ref 0 in
   let serve conn = incr done_; Paw.Conn.text conn "ok" in
-  let endpoint = add [ app "shop" [ ("/order", Page (Who.anybody, fun _ -> serve)); ("/hook", Address (Who.anybody, [ ("post", None, serve) ])) ] ] (Paw.endpoint ()) in
+  let endpoint = add [ app "shop" [ ("/order", Page (Who.anybody, fun _ -> serve)); ("/hook", Address (Who.anybody, [ on "post" (serve) ])) ] ] (Paw.endpoint ()) in
   let ask meth path = match Paw.Endpoint.handler endpoint (Paw.Conn.make (Paw.Http.make_request ~meth ~path ())) with _ -> "answered" | exception Fur.Forbidden why -> why in
   Hunt_unit.check_eq "a look" ~expected:"answered" ~got:(ask GET "/order");
   Hunt_unit.check_eq "a form" ~expected:"only a demonstration" ~got:(ask POST "/order");

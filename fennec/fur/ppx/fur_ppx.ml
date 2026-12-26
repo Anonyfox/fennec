@@ -142,14 +142,18 @@ let file_of_app str =
         let kind = if List.mem page facts.live then Page_of { live = true; at; chrome } else if List.mem page facts.plain then Page_of { live = false; at; chrome } else Component in
         if outermost then told (says_who ~what:"the layout of an app" str);
         let str = if is_layout then as_a_layout ~loc ~outermost ~within:(Fur_tools.Routes.pattern (List.filteri (fun i _ -> i < List.length segments - 1) segments)) str else has_no_outlet str in
-        let takes_the_proof = kind = Component && List.exists (fun item -> Tree.defines "view" item && is_a_function item) str in
+        let takes_the_proof = kind = Component && file <> Model.error && List.exists (fun item -> Tree.defines "view" item && is_a_function item) str in
         if takes_the_proof && not (List.mem app facts.static) then
           told
             (Error
                (if is_layout then "the layout of a live app is drawn in the browser too, which gets no data from the server this way: publish what it shows, and let view = <main>{outlet ()}</main>"
                 else "a live page is drawn in the browser too, which gets no data from the server this way: publish what it shows, or let a `load` fetch it, let load order = render …"));
         let str =
-          if kind = Component && (not is_layout) && Action_file.has_some str then begin
+          if file = Model.error then begin
+            List.iter (fun name -> if has name str then told (Error (Printf.sprintf "nobody asks for error.mlx, so it has no `%s`. It says what went wrong somewhere else: let view ~status ~why = <main>…</main>" name))) [ "access"; "load"; "submit" ];
+            if browser then [] else lower_file ~browser kind (Page_file.view_of_an_error str)
+          end
+          else if kind = Component && (not is_layout) && Action_file.has_some str then begin
             Limit_of.refuse_elsewhere ~but:[] str;
             let front, str = Action_file.of_a_drawn_page ~browser ~at ~once:takes_the_proof str in
             front @ lower_file ~browser kind (if takes_the_proof then Page_file.view_of_the_proof ~at str else str)
@@ -453,16 +457,33 @@ let view (t : t) = Fur.text "x"|} in
   List.for_all (Hunt_unit.contains server) [ "~template:Frames.shop"; "~styles:Styles.css"; {|script = "/_apps/shop__orders__id_/main.js"|} ]
   && Hunt_unit.contains browser "let boot" && not (Hunt_unit.contains browser "secret")
 
+let%fixture one_line text = String.concat " " (List.filter (( <> ) "") (List.map String.trim (String.split_on_char '\n' text)))
+
 let%test "a file of OCaml in an app is what its address answers, and nothing of it is in the browser" =
   let of_app = of_app "web/apps/shop/orders/id_.ml" in
   let text = {|let access = public (** one order *) let get ~id ~conn () = Conn.text conn id let key = "secret" let delete ~id:_ ~conn () = conn|} in
-  let server = of_app ~browser:false text in
+  let server = one_line (of_app ~browser:false text) in
   of_app ~browser:true text = ""
-  && List.for_all (Hunt_unit.contains server) [ "let serve ="; {|("get", (Some "one order"),|}; {|~id:(Fennec.Web_app.part conn "id")|}; {|("delete", None,|} ]
+  && List.for_all (Hunt_unit.contains server) [ "let serve ="; {|Fennec.Web_app.on = "get"; doc = (Some "one order")|}; {|~id:(Fennec.Web_app.part conn "id")|}; {|on = "delete"; doc = None|} ]
   && Hunt_unit.contains (of_app "let access = public let get ~user () = conn" ~browser:false) "`get` asks for ~user, but this address has ~id"
   && Hunt_unit.contains (of_app "let access = public let helper = 1" ~browser:false) "is an address for machines"
 
-let%fixture one_line text = String.concat " " (List.filter (( <> ) "") (List.map String.trim (String.split_on_char '\n' text)))
+
+let%test "an address for machines is given what is sent as its type, keeps to its limit, and takes no more than it says" =
+  let of_app text = one_line (of_app "web/apps/shop/orders.ml" ~browser:false text) in
+  let server = of_app {|let access = Caller.by_key type t = { url : string } let codec = 1 let[@limit 20, 10.] [@max_body 100] post ~conn key { url } = conn|} in
+  List.for_all (Hunt_unit.contains server)
+    [ "(Fennec.Who.limit_of guard) ~burst:20 ~per_second:10."; "post ~conn (what access has proved conn) (Fennec.Fur.Action.sent codec conn)"; "limit of post conn"; "takes = (Some 100)" ]
+  && (not (Hunt_unit.contains server "[@limit"))
+  && Hunt_unit.contains (of_app "let access = public let post () sent = sent") "type t = { name : string }"
+  && Hunt_unit.contains (of_app "let access = public type t = int let get () sent = sent") "nothing is sent with a `get`"
+  && Hunt_unit.contains (of_app "let access = public let[@limit 1, 1.] key = 1 let get ~conn () = conn") "nothing would keep to this"
+
+let%test "error.mlx is given what it asks for of what went wrong, is the server's alone, and has no address" =
+  let of_app ?(browser = false) text = one_line (of_app "web/apps/shop/error.mlx" ~browser text) in
+  let text = {|let () = Head.title "Not now" let view ~why = Fur.text why|} in
+  List.for_all (Hunt_unit.contains (of_app text)) [ "let make ~status ~why"; "in view ~why)" ] && of_app ~browser:true text = "" && Hunt_unit.contains (of_app {|let view = Fur.text "no"|}) "let make ~status ~why"
+  && Hunt_unit.contains (of_app "let access = public let view = 1") "nobody asks for error.mlx" && Hunt_unit.contains (of_app "let view ~reason = 1") "~status and ~why"
 let%fixture index = "web/apps/shop/orders/id_.mlx"
 
 let%test "who may open a page is asked on the server, in front of what is drawn, and the browser has nothing of it" =

@@ -20,12 +20,6 @@ module Pulse = Fennec.Pulse
 
 let web = Fennec.endpoint "web" [ Routes.site ]
 
-(* what isn't there — a path, or a pack you aren't in (the same page, so a 404 never confirms a pack
-   exists): every Fennec.not_found a route or a workflow raises is answered with it *)
-let not_found_page =
-  Paw.Http.html ~status:404
-    {|<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found — Packboard</title><link rel="stylesheet" href="/_apps/door/main.css"></head><body><main class="card-page notfound"><h1>Not found</h1><p>Nothing here — or nothing you're part of.</p><a href="/">← back to your packs</a></main></body></html>|}
-
 let app = Fennec.endpoint "app" ~hosts:[ "app.localhost" ] ~around:[ Scoped.paw ] [ Routes.tool; Routes.door ]
 
 (* runs once at boot: link every workflow (the feed's reactions, the Monday cron), the presence
@@ -37,7 +31,4 @@ let setup () =
   if Fennec.is_dev then Demo.seed ()
 
 let () =
-  Fennec.serve
-    ~on_start:setup
-    ~on_error:(function No_route _ -> not_found_page | e -> Paw.Request_error.as_text e)
-    [ web; app ]
+  Fennec.serve ~on_start:setup [ web; app ]

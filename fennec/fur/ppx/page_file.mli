@@ -11,5 +11,8 @@ open Ppxlib
 (** What [view] of such a page, or of one that is only drawn, is called with: what [access] has proved. *)
 val view_of_the_proof : at:string list -> structure -> structure
 
+(** What [error.mlx] shows, with what it wants to know of [~status] and [~why]. *)
+val view_of_an_error : structure -> structure
+
 (** @param at the parts of this address that change *)
 val lower : browser:bool -> live:bool -> at:string list -> chrome:Chrome.t -> structure -> structure

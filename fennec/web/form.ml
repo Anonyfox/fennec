@@ -183,9 +183,12 @@ let again (fields : (string * string) list) : outcome = Again (List.map (fun (f,
 let submitting (f : unit -> outcome) : outcome =
   match f () with
   | o -> o
-  | exception Fur.Invalid { field; reason } -> Again [ Sift.err (Option.to_list field) reason ]
-  | exception Sift.Invalid errors -> Again errors
-  | exception Fur.Forbidden reason -> Again [ Sift.err [] reason ]
+  | exception (Fur.Missing as e) -> raise e
+  | exception e -> (
+    match Fennec_fur_handler.Refusal.of_exn e with
+    | Some { mistakes = []; why; _ } -> Again [ Sift.err [] why ]
+    | Some { mistakes; _ } -> Again mistakes
+    | None -> raise e)
 
 let%test "a refused submit is the form again, the reason on its field or above the form" =
   (match submitting (fun () -> raise (Fur.Invalid { field = Some "name"; reason = "Give it a name" })) with

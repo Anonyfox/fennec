@@ -7,15 +7,12 @@ type t = {
 [@@deriving model]
 
 (** shorten {url, slug?} — 201 + Location, 409 on collision *)
-let post ~conn key =
-  match Action.json codec conn with
-  | Error mistakes -> Respond.errors conn mistakes
-  | Ok { url; slug } -> (
-    match Trails.lay ~key_id:key.id ~url slug with
-    | exception Trails.Taken -> Respond.error ~status:409 conn "slug already taken"
-    | trail ->
-      let conn = Paw.set_header "location" (Paths.Api.t_slug ~slug:trail.slug) conn in
-      Respond.bson ~status:201 conn (Bson.doc (Outside.trail trail)))
+let[@limit 20, 10.] post ~conn key { url; slug } =
+  match Trails.lay ~key_id:key.id ~url slug with
+  | exception Trails.Taken -> refuse ~status:409 "slug already taken"
+  | trail ->
+    let conn = Conn.set_header conn "location" (Paths.Api.t_slug ~slug:trail.slug) in
+    Respond.bson ~status:201 conn (Bson.doc (Outside.trail trail))
 
 (** list trails, newest first *)
 let get ~conn _key =

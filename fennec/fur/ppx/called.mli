@@ -24,5 +24,8 @@ val refuse_connection : name:string -> usage:string -> pattern -> unit
     @param in_the_page where a page that is only drawn has a part of its address from, instead of the request *)
 val call : ?in_the_page:(string -> expression) -> at:string list -> t -> expression -> expression
 
+(** How many plain arguments it is written with. *)
+val plain_arguments : expression -> int
+
 (** The same function, with the type of its first plain argument known from [from], a function over functions like [Fennec.Who.given proof]. *)
 val typed : from:expression -> expression -> expression

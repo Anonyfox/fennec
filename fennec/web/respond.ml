@@ -8,24 +8,20 @@ module Bson_json = Burrow_core.Ejson
 (* Does the client prefer JSON? Walks the Accept header in order (ignoring q-weights — the common
    ordering is decisive): the first entry that is application/json wins JSON; the first text/html,
    */*, or xhtml wins HTML. Default HTML (the browser case, and no Accept header). *)
+let accepted conn =
+  let kind s = String.lowercase_ascii (String.trim (match String.index_opt s ';' with Some i -> String.sub s 0 i | None -> s)) in
+  match Conn.req_header conn "accept" with None -> [] | Some all -> List.map kind (String.split_on_char ',' all)
+
 let prefers_json (conn : Conn.t) : bool =
-  match Conn.req_header conn "accept" with
-  | None -> false
-  | Some a ->
-      let entries =
-        String.split_on_char ',' a
-        |> List.map (fun s ->
-               let s = String.trim s in
-               let s = match String.index_opt s ';' with Some i -> String.sub s 0 i | None -> s in
-               String.lowercase_ascii (String.trim s))
-      in
-      let rec decide = function
-        | [] -> false
-        | "application/json" :: _ -> true
-        | ("text/html" | "*/*" | "application/xhtml+xml") :: _ -> false
-        | _ :: rest -> decide rest
-      in
-      decide entries
+  let rec decide = function
+    | [] -> false
+    | "application/json" :: _ -> true
+    | ("text/html" | "*/*" | "application/xhtml+xml") :: _ -> false
+    | _ :: rest -> decide rest
+  in
+  decide (accepted conn)
+
+let names_html conn = List.mem "text/html" (accepted conn)
 
 (* answer with a raw BSON value as JSON — the RELAXED dialect (plain numbers), the same dialect
    [model] emits; the canonical wrapped forms are the DRIVER's wire format, never an API response *)

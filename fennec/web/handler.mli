@@ -76,6 +76,12 @@ val shown : ?status:int -> ?lead:(unit -> Fur.vnode) -> frame -> Conn.t -> Fur.v
     with [frame.missing], whoever says so: what [access] asks, a [load], a [view] or the workflow behind a [submit]. *)
 val answering : frame -> Conn.t -> (unit -> Conn.t) -> Conn.t
 
+(** A page of its own in the place of the one that was asked for, [~status] says why. Only the layout of the app stands around it. *)
+val instead : status:int -> frame -> Conn.t -> Fur.vnode -> Conn.t
+
+(** {!instead} with [frame.missing] and a 404. *)
+val not_there : frame -> Conn.t -> Conn.t
+
 (** The answer of a [load]: [live] for what it renders, [plain] for what it wants as HTML, and all the others as they are. *)
 val answer :
   Conn.t -> live:('p -> Conn.t) -> plain:('p -> Conn.t) -> 'p Fennec_fur_handler.Handler.outcome -> Conn.t

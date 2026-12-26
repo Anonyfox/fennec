@@ -31,7 +31,7 @@ let%http "a scout and a builder see the pack, never the alpha's pages" =
       let pack = Pb.crew () in
       Pb.sign_in "kit";
       List.iter (fun p -> Pb.get p ~expect:[ status 200 ]) (pack_pages pack);
-      List.iter (fun p -> Pb.get p ~expect:[ status 403 ]) (alpha_pages pack);
+      List.iter (fun p -> Pb.get p ~expect:[ status 403; body_contains "<h1>Not possible</h1>"; body_contains "alpha"; body_contains "/_apps/door/main.css" ]) (alpha_pages pack);
       (* the members page shows the pack but none of the alpha's controls *)
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "sable"; body_not_contains "do=set_role"; body_not_contains "Send invite"; body_not_contains "Danger zone" ]);
   check "a builder" (fun () ->

@@ -51,11 +51,7 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
   (* what the client hears of a method or a publication that refuses: a code and the reason *)
   let refusal = function
     | R.Error { code; reason } | Session.Method_error { code; reason } -> Some (code, reason)
-    | Pulse.Forbidden reason -> Some ("403", reason)
-    | Pulse.Missing -> Some ("404", "Not found")
-    | Pulse.Invalid { reason; _ } -> Some ("422", reason)
-    | Sift.Invalid errors -> Some ("422", Sift.errors_to_string errors)
-    | _ -> None
+    | e -> Option.map (fun (no : Fennec_fur_handler.Refusal.t) -> (string_of_int no.status, no.why)) (Fennec_fur_handler.Refusal.of_exn e)
 
   let logged ?(log = on_stderr) ~kind name f =
     let start = Paw.Access.now () in

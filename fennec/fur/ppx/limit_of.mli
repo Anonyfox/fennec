@@ -7,7 +7,7 @@ open Ppxlib
 val read : attributes -> (location * expression * expression) option
 
 (** What counts for the function of this name, if its attributes have a limit. It stands in front of that, once. *)
-val take : string -> attributes -> structure
+val take : ?who:expression -> string -> attributes -> structure
 
 (** Its name in the file: it gets the request and what to do. *)
 val of_ : string -> string

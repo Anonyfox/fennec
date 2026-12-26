@@ -27,6 +27,7 @@ type app = {
   base : string;  (** [let base = "/p"] in its outermost layout, else [""] *)
   static : bool;  (** [let static = true] there: no script of its own *)
   not_found : bool;  (** whether there is a [not_found.mlx] *)
+  error : bool;  (** whether there is an [error.mlx] *)
   pages : page list;  (** in the order in which they are asked *)
   style : bool;  (** whether there is a [style.css] *)
   script : string option;  (** [script.ts] or [script.js] *)
@@ -42,6 +43,9 @@ type t = {
 
 (** What a page is by what it has: a [load], a [submit], a [type t]. *)
 val kind_of : loads:bool -> submits:bool -> crosses:bool -> kind
+
+(** The file of an app that is shown when something goes wrong. It has no address. *)
+val error : string
 
 (** Of the app in this folder. A mistake in the names of files is a [Failure] in words. *)
 val read : string -> t

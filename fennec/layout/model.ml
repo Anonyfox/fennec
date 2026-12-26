@@ -10,6 +10,7 @@ type app = {
   base : string;
   static : bool;
   not_found : bool;
+  error : bool;
   pages : page list;
   style : bool;
   script : string option;
@@ -85,6 +86,9 @@ let address app file =
 
 let kind_of ~loads ~submits ~crosses = if submits then Plain else if not loads then Seen else if crosses then Live else Plain
 
+(* no address, but what is shown where another one failed *)
+let error = "error.mlx"
+
 let app folder name =
   let path = Filename.concat folder ("web/apps/" ^ name) in
   let source file = match Fur_tools.Files.read (Filename.concat path file) with source -> source | exception Sys_error _ -> "" in
@@ -97,9 +101,12 @@ let app folder name =
   let there file = Sys.file_exists (Filename.concat path file) in
   let files = List.map (fun file -> String.sub file (String.length path + 1) (String.length file - String.length path - 1)) (files path) in
   let addresses = List.filter_map (fun file -> if Filename.check_suffix file ".ml" && module_of file <> None then Some (address name file) else None) files in
-  (match List.find_opt (fun file -> Filename.basename file = "not_found.mlx" && file <> "not_found.mlx") files with
-  | Some file -> failwith (Printf.sprintf "web/apps/%s/%s: an app has one page for what is not there, web/apps/%s/not_found.mlx" name file name)
-  | None -> ());
+  List.iter
+    (fun (page, what) ->
+      match List.find_opt (fun file -> Filename.basename file = page && file <> page) files with
+      | Some file -> failwith (Printf.sprintf "web/apps/%s/%s: an app has one page for %s, web/apps/%s/%s" name file what name page)
+      | None -> ())
+    [ ("not_found.mlx", "what is not there"); (error, "what goes wrong") ];
   let asks file = Says.has (source file) ~name:"access" in
   let page (page : Routes.page) =
     let layouts = List.map (fun (part, file) -> { part; within = file; asks = asks file }) (Routes.layouts files page.file) in
@@ -114,7 +121,8 @@ let app folder name =
       | _ -> failwith (Printf.sprintf "web/apps/%s/layout.mlx: write the base of the app as text, with the slash in front: let base = \"/shop\"" name));
     static = List.mem "let static = true" (List.map String.trim (List.filter (String.starts_with ~prefix:"let static") (String.split_on_char '\n' layout)));
     not_found = there "not_found.mlx";
-    pages = List.map page (Routes.in_order (Routes.pages path @ addresses));
+    error = there error;
+    pages = List.map page (Routes.in_order (List.filter (fun (page : Routes.page) -> page.file <> error) (Routes.pages path) @ addresses));
     style = there "style.css";
     script = List.find_opt there [ "script.ts"; "script.js" ] }
 
@@ -197,7 +205,7 @@ let%test "what cannot work is told, with what to do" =
     [ ([ ("web/apps/shop/index.mlx", "") ], "an app has a layout.mlx"); ([ ("web/apps/shop/a.ml", ""); ("web/apps/shop/index.mlx", "") ], "an app has a layout.mlx");
       ([ ("web/apps/shop/style.css", "") ], "an app has a layout.mlx"); ([ layout; ("web/apps/shop/main.mlx", "") ], "belongs into layout.mlx");
       ([ ("web/apps/shop/layout.mlx", "let base = prefix") ], "write the base of the app as text"); ([ ("web/apps/shop/layout.mlx", "let base = \"shop\"") ], "with the slash in front");
-      ([ layout; ("web/apps/shop/docs/not_found.mlx", "") ], "web/apps/shop/not_found.mlx"); ([ ("lib/digest.ml", "") ], "OCaml's own"); ([ ("lib/routes.ml", "") ], "made of the files of an app");
+      ([ layout; ("web/apps/shop/docs/not_found.mlx", "") ], "web/apps/shop/not_found.mlx"); ([ layout; ("web/apps/shop/docs/error.mlx", "") ], "web/apps/shop/error.mlx"); ([ ("lib/digest.ml", "") ], "OCaml's own"); ([ ("lib/routes.ml", "") ], "made of the files of an app");
       ([ ("lib/order.ml", ""); ("collections/order.ml", "") ], "collections/order.ml and lib/order.ml are both `Order`") ]
 
 let%test "an interface belongs to its module" = refused [ ("lib/money.ml", ""); ("lib/money.mli", "") ] = ""

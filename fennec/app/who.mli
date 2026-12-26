@@ -81,9 +81,12 @@ val given : (Paw.Conn.t -> 'proof) -> ('proof -> 'a) -> 'proof -> 'a
 (** Draws with the request that a page is drawn for. *)
 val drawn : (Paw.Conn.t -> 'a) -> 'a
 
-(** So many at once and then so many a second for each visitor: somebody who is signed in, or an address. It is counted once it is made.
-    @raise Fur.Forbidden for one more, which a form and an action say as any other refusal *)
+(** So many at once and then so many a second for each visitor: somebody who is signed in, or an address. It is counted once it is made. One more is a 429, which a form and an action say
+    as any other refusal. *)
 val limit : burst:int -> per_second:float -> Paw.Conn.t -> (unit -> 'a) -> 'a
+
+(** {!limit} at an address for machines: where that asks who comes, each key in an [Authorization] header counts as one. *)
+val limit_of : t -> burst:int -> per_second:float -> Paw.Conn.t -> (unit -> 'a) -> 'a
 
 (** Whether anything is asked. *)
 val is_closed : t -> bool

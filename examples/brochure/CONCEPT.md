@@ -79,7 +79,7 @@ examples/brochure/
   form would add a honeypot + a per-IP `Rate_limit` on POST; kept out of the minimal archetype.)
 - **Cache posture**: static assets far-future (prod) via the built-in content-aware caching; pages
   ETag'd for cheap 304s. Only `/` loads JS (the islands bundle, for its one island); no other page does.
-- **The 404**: a branded not-found page via `Status_pages` / `~on_error` — small, but it's the first
+- **The 404**: a branded not-found page in `not_found.mlx` — small, but it's the first
   thing a reviewer clicks.
 - **Testing**: `let%http` — every page 200 + key strings, a real 404, form validation errors render
   inline, CSRF rejects a token-less POST, a valid POST redirects + flashes, security headers present.
