@@ -68,7 +68,6 @@ let view (f : Form.ctx) =
       <h1>{match existing with Some p -> p.name | None -> "New product"}</h1>
       {Form.flash f}
       <form class="form card" method="post" data_product_form="">
-        {Form.csrf f}
         {input "name" "Name" ()}
         {input "slug" "Slug — the URL (/gear/…) and the image name" ()}
         {input "tagline" "Tagline" ()}

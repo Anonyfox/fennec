@@ -352,7 +352,7 @@ Paw.endpoint ~name:"app" ()
 It mounts `POST /login` (password sign-in, back to `/login?error=1` on a miss, on to the `next` the
 visitor was headed for on success) and `POST /logout`, then guards **everything else**: an anonymous
 visit is redirected to `/login?next=<where they were going>`. The sign-in page itself is yours — an
-ordinary page at `/login` with a form posting `login`, `password`, `next` and `Fur.csrf_field ()`. The
+ordinary page at `/login` with a form posting `login`, `password` and `next`. The
 sign-in routes, `/robots.txt` and every `~public` prefix (segment-bounded: `/invite` opens
 `/invite/abc`, never `/invited`) stay open. `~role` / `~permission` narrow the gate further: a
 signed-in account without them gets a plain **403**, never a bounce back to the sign-in page. A

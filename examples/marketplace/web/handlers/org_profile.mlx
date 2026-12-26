@@ -28,13 +28,12 @@ let view (f : Form.ctx) =
     | Some (o : Org.t) -> Form.prefill f codec { name = o.name; about = o.about; website = o.website; contact = o.contact }
     | None -> f
   in
-  <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
+  <Chrome face=(Viewer.face ()) who=(Viewer.who ())>
     <main class="wrap narrow">
       <p class="crumbs"><a href="/dashboard">Dashboard</a> / Organization</p>
       <h1 class="page-title">Your organization</h1>
       {Form.flash f}
       <form class="form" method="post" action="/org" data_org="">
-        {Form.csrf f}
         <label class="field"><span class="field-label">Name</span>
           <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") />{Form.error f "name"}</label>
         <label class="field"><span class="field-label">About — on your public page</span>

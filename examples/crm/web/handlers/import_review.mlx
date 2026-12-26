@@ -31,7 +31,7 @@ let view (f : Form.ctx) =
        | Applied ->
          <div class="notice ok" data_import_status="applied">
            <p>{text (Printf.sprintf "Imported %d dens (%d with a contact), by %s on %s." b.dens b.foxes b.by_handle (Fur.Time.short b.settled_at))}</p>
-           <form method="post" action=("/import/" ^ b.id)>{Fur.csrf_field ()}
+           <form method="post" action=("/import/" ^ b.id)>
              <button class="button danger" name="action" value="undo" data_undo="">"Undo this import"</button></form>
          </div>
        | Undone -> <p class="notice" data_import_status="undone">{text ("Undone on " ^ Fur.Time.short b.settled_at ^ " — its dens are out of the book.")}</p>
@@ -53,7 +53,7 @@ let view (f : Form.ctx) =
                     <tr key=(string_of_int r.line) data_line=(string_of_int r.line)><td class="num">{text (string_of_int r.line)}</td><td>{text r.name}</td>{verdict r}</tr>)}
                </tbody>
              </table>
-             <form method="post" action=("/import/" ^ b.id) class="confirm">{Fur.csrf_field ()}
+             <form method="post" action=("/import/" ^ b.id) class="confirm">
                <button class="button" name="action" value="confirm" disabled=(p.ready = 0) data_confirm="">
                  {text (Printf.sprintf "Import %d den%s" p.ready (if p.ready = 1 then "" else "s"))}</button>
                {if p.refused > 0 then <span class="fine">" The refused rows stay out — fix them in the sheet and import it again."</span> else <></>}

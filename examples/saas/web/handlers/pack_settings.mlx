@@ -9,7 +9,6 @@ let view (f : Form.ctx) =
   <Settings_frame pack=(p.id) name=(p.name) here=(Settings) alpha=(true)>
     {Form.flash f}
     <form class="form" method="post" action=("/p/" ^ p.id ^ "/settings") data_pack_settings="">
-      {Fur.csrf_field ()}
       <label class="field">
         <span class="field-label">"Pack name"</span>
         <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value ~initial:p.name f "name") />

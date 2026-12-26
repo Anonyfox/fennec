@@ -6,7 +6,7 @@ let () = Head.title "Your pack — Fennec Supply Co."
 let () = Head.meta ~name:"robots" "noindex"
 
 let view =
-  let cart = Here.cart () and csrf = Fur.csrf_field () in
+  let cart = Here.cart () in
   <main class="wrap">
     <h1 class="page-title">Your pack</h1>
     {match cart.lines with
@@ -35,13 +35,11 @@ let view =
                   <td>{Money.format p.price}</td>
                   <td>
                     <form class="qty-form" method="post" action="/cart/set">
-                      {csrf}
                       <input type="hidden" name="slug" value=p.slug />
                       <input type="number" name="qty" min="0" max=(string_of_int Pack.max_qty) value=(string_of_int l.qty) aria_label="Quantity" />
                       <button class="linkish" type="submit">Update</button>
                     </form>
                     <form class="qty-form" method="post" action="/cart/set">
-                      {csrf}
                       <input type="hidden" name="slug" value=p.slug />
                       <input type="hidden" name="qty" value="0" />
                       <button class="linkish" type="submit">Remove</button>

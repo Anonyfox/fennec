@@ -25,7 +25,6 @@ let view (f : Form.ctx) =
      | Some p -> <p class="lead" data_joining=(p.id)>{text ("Create your account to join " ^ p.name ^ ".")}</p>
      | None -> <p class="lead">"Free for a crew of up to five. No card needed."</p>}
     <form class="form" method="post" action="/signup" data_signup="">
-      {Fur.csrf_field ()}
       <input type="hidden" name="invite" value=token />
       <label class="field">
         <span class="field-label">"Your handle — how the pack sees you"</span>

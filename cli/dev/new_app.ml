@@ -710,7 +710,6 @@ type t = {
 let view (f : Form.ctx) =
   <form method="post" action="/contact">
     {Form.flash f}
-    {Form.csrf f}
     <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") />
     {Form.error f "email"}
     <textarea name="text" attrs=(Form.input_attrs Fields.text)>{Form.value f "text"}</textarea>

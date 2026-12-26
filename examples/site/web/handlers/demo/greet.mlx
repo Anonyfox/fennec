@@ -46,7 +46,6 @@ let view (p : t) =
     <p className="seed">{"server-computed start = " ^ string_of_int p.count}</p>
     {match Fur.alert () with Some why -> <p role="alert">{why}</p> | None -> <></>}
     <form className="rename" method="post" action=(rename)>
-      {Fur.csrf_field ()}
       <input name="who" aria_label="Another name" required=true />
       <button type_="submit">Greet somebody else</button>
     </form>

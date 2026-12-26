@@ -17,7 +17,6 @@ let frame title inside =
 let view (f : Form.ctx) =
   frame "A new password"
     <form class="form" method="post" action="/forgot">
-      {Form.csrf f}
       <p class="lead">Tell us your email, and we'll send you a link to set a new password.</p>
       <label class="field">
         <span class="field-label">Email</span>

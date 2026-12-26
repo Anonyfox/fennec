@@ -30,9 +30,8 @@ module Email = struct
 end
 
 (* exactly the user-scoped data the dashboard shows — this is what gets seeded + hydrated (NOT the
-   full user record, which has no codec and could carry secrets). Put user-scoped data HERE in Mode B.
-   [csrf] backs the sign-out form: sign-out is a POST (a cross-site link can't log you out). *)
-type t = { username : string; roles : string list; emails : Email.t list; csrf : string }
+   full user record, which has no codec and could carry secrets). Put user-scoped data HERE in Mode B. *)
+type t = { username : string; roles : string list; emails : Email.t list }
 [@@deriving model]
 
 (* SERVER: stripped from the client bundle. [guard] is the blessed auth gate — [Accounts.user_id conn]
@@ -46,8 +45,7 @@ let load conn =
     render
       { username = Option.value u.username ~default:"(no username)";
         roles = Accounts.Roles.role_names u.roles;
-        emails;
-        csrf = Paw.Csrf.token conn }
+        emails }
   (* the cookie verified but the record vanished (or the store erred) — bounce to login, don't 500 *)
   | Ok None | Error _ -> redirect "/login"
 
@@ -76,7 +74,6 @@ let view (p : t) =
        </ul>}
 
     <form method="post" action="/logout">
-      <input type="hidden" name="_csrf_token" value={p.csrf} />
       <button className="me-logout" type="submit">Sign out</button>
     </form>
   </main>
@@ -89,12 +86,11 @@ let%test_unit "me (Mode B): the personalized server-render names the user, the r
   let html =
     Fur.to_html
       (view { username = "alice"; roles = [ "admin" ];
-              emails = [ { Email.address = "alice@example.com"; verified = true } ]; csrf = "tok" })
+              emails = [ { Email.address = "alice@example.com"; verified = true } ] })
   in
   let has = Hunt_unit.contains html in
   check "names the user" (has "Signed in as alice");
   check "role rendered" (has "admin");
   check "verified email rendered" (has "alice@example.com");
   check "verified marker" (has "verified");
-  check "sign-out is a CSRF-tokened POST, not a link"
-    (has {|action="/logout"|} && has {|method="post"|} && has {|value="tok"|} && not (has {|href="/logout"|}))
+  check "sign-out is a POST, not a link" (has {|action="/logout"|} && has {|method="post"|} && not (has {|href="/logout"|}))

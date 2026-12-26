@@ -15,11 +15,10 @@ let view (f : Form.ctx) =
   let () = Head.title "Join Denhunt" in
   let () = Head.meta ~name:"robots" "noindex" in
   let kind = Form.value ~initial:(if Fur.query "as" = Some "employer" then "employer" else "seeker") f "kind" in
-  <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
+  <Chrome face=(Viewer.face ()) who=(Viewer.who ())>
     <main class="wrap narrow">
       <h1 class="page-title">Join Denhunt</h1>
       <form class="form" method="post" action="/join" data_join="">
-        {Form.csrf f}
         <div class="choices">
           <label class="choice"><input type="radio" name="kind" value="seeker" checked=(kind = "seeker") /><span><b>I'm looking</b><br />Apply to dens, save searches</span></label>
           <label class="choice"><input type="radio" name="kind" value="employer" checked=(kind = "employer") /><span><b>I'm hiring</b><br />Post dens, read applications</span></label>

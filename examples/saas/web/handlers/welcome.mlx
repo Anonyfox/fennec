@@ -20,7 +20,6 @@ let view (f : Form.ctx) =
     <h1>"Who digs with you?"</h1>
     <p class="lead">"Invite two packmates — they get an email with a link that brings them straight to the board."</p>
     <form class="form" method="post" action=("/p/" ^ p.id ^ "/welcome") data_welcome="">
-      {Fur.csrf_field ()}
       <label class="field"><span class="field-label">"A packmate's email"</span>
         <input name="first" type="email" value=(Form.value f "first") placeholder="rumi@dens.example" />{Form.error f "first"}</label>
       <label class="field"><span class="field-label">"Another one"</span>

@@ -24,7 +24,6 @@ let view =
         {if Listing.editable l then <a class="button ghost" href={"/listings/" ^ l.id ^ "/edit"}>Edit</a> else <></>}
         {each (Transitions.employer_actions l.status) (fun a ->
            <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
-             {Fur.csrf_field ()}
              <button class="button ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
            </form>)}
       </div>

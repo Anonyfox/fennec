@@ -53,7 +53,7 @@ let view =
                {Printf.sprintf "In your pack (%d). " in_pack}<a href="/cart">Review your pack →</a>
              </p>
            else <></>}
-          <Add_to_pack product=p csrf=(Fur.csrf_field ()) in_pack=in_pack />
+          <Add_to_pack product=p in_pack=in_pack />
           <p>{p.description}</p>
           <p class="fine">{"Free shipping on orders from " ^ Money.format Money.free_shipping_from ^ "."}</p>
         </div>

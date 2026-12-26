@@ -18,7 +18,7 @@ let make ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) ~(invites : invit
     ~(revoke : string -> string) ~(resend : string -> string) () =
   let alphas = List.length (List.filter (fun (m : Mate.t) -> m.role = Alpha) mates) in
   let post link label cls ~who =
-    <form method="post" action=link>{Fur.csrf_field ()}<button class=cls type="submit" aria_label=(label ^ " — " ^ who)>{text label}</button></form>
+    <form method="post" action=link><button class=cls type="submit" aria_label=(label ^ " — " ^ who)>{text label}</button></form>
   in
   <div class="member-table">
     <table class="table" data_roster="">
@@ -32,7 +32,6 @@ let make ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) ~(invites : invit
              <td>
                {if alpha && not last_alpha then
                   <form class="row-actions" method="post" action=(set_role m.user)>
-                    {Fur.csrf_field ()}
                     <select name="role" aria_label=("Role for " ^ m.handle)>
                       {each Mate.roles (fun r -> <option value=(Mate.role_slug r) selected=(r = m.role)>{text (Mate.role_label r)}</option>)}
                     </select>

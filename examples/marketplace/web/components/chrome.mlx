@@ -7,9 +7,9 @@
 .foot-in { max-width: var(--wrap); margin: 0 auto; padding: 0 1.25rem }
 |scss}]
 
-let make ~(face : Site_nav.face) ~(who : string) ~(csrf : vnode) ~(children : vnode list) () =
+let make ~(face : Site_nav.face) ~(who : string) ~(children : vnode list) () =
   <div id="app-root">
-    <Site_nav face=face who=who csrf=csrf />
+    <Site_nav face=face who=who />
     {Fur.frag children}
     <footer class="foot">
       <div class="foot-in">
@@ -20,6 +20,6 @@ let make ~(face : Site_nav.face) ~(who : string) ~(csrf : vnode) ~(children : vn
   </div>
 
 let%test "the frame puts the page between the nav and the footer" =
-  let h = Fur.to_html (make ~face:Guest ~who:"" ~csrf:(Fur.text "") ~children:[ Fur.text "THE PAGE" ] () ()) in
+  let h = Fur.to_html (make ~face:Guest ~who:"" ~children:[ Fur.text "THE PAGE" ] () ()) in
   let pos s = let n = String.length s in let rec go i = if String.sub h i n = s then i else go (i + 1) in go 0 in
   pos "nav-brand" < pos "THE PAGE" && pos "THE PAGE" < pos "find your next burrow"

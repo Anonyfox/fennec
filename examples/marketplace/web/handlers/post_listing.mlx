@@ -44,7 +44,7 @@ let view (f : Form.ctx) =
       {Form.error f name}
     </label>
   in
-  <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
+  <Chrome face=(Viewer.face ()) who=(Viewer.who ())>
     <main class="wrap">
       <p class="crumbs"><a href="/dashboard">Dashboard</a> / {match existing with Some l -> l.title | None -> "New den"}</p>
       <h1 class="page-title">{match existing with Some _ -> "Edit your den" | None -> "Post a den"}</h1>
@@ -53,7 +53,6 @@ let view (f : Form.ctx) =
          <p class="notice bad">{"This den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ " — its text can't change now."}</p>
        | _ ->
          <form class="form" method="post" data_post_listing="">
-           {Form.csrf f}
            {input "title" "Title — what the den is" ()}
            {input "summary" "One line for the card" ()}
            <label class="field">

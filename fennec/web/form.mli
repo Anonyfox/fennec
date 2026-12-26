@@ -78,7 +78,7 @@ val summary : Sift.error list -> error_summary
     A [web/handlers/<name>.mlx] FORM handler is [view : ctx -> vnode] + [submit : conn -> t -> outcome]
     (the fur ppx generates GET/POST/serve). The [view] reads this {!ctx}; [submit] returns an {!outcome}. *)
 
-(** The per-render context a form handler's [view] receives: the conn (for {!csrf} + {!value}), the
+(** The per-render context a form handler's [view] receives: the conn (for {!value}), the
     flash from a prior {!redirect}, and the validation errors from a failed {!read}. The ppx builds it;
     [view] only reads it (a plain value — concurrency-safe). *)
 type ctx
@@ -89,9 +89,6 @@ val ctx : conn:Conn.t -> flash:string option -> ?alert:string -> errors:Sift.err
 (** The flash banner: the notice ([p.flash]) and the alert ([p.flash.alert], [role="alert"]); empty
     without a message. *)
 val flash : ctx -> Fur.vnode
-
-(** This form's CSRF hidden field (= {!Handler.csrf_field}; empty without the Csrf paw). *)
-val csrf : ctx -> Fur.vnode
 
 (** An edit form's stored record, typed: [let f = Form.prefill f codec { title = l.title; region = l.region; … }]
     — the record literal is the form's own type (the compiler checks every field is given), and the

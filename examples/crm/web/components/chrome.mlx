@@ -32,7 +32,7 @@ let make ~(section : string) ~(handle : string) ~(role : Staff.role option) () =
     <div class="me" data_me=(handle)>
       <span>{text handle}</span>
       {match role with Some r -> <span class="role" data_role=(Staff.role_slug r)>{text (Staff.role_label r)}</span> | None -> <></>}
-      <form method="post" action="/logout">{Fur.csrf_field ()}<button class="signout" type="submit">"Sign out"</button></form>
+      <form method="post" action="/logout"><button class="signout" type="submit">"Sign out"</button></form>
     </div>
   </header>
 

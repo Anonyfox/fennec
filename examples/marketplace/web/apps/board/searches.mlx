@@ -18,7 +18,6 @@ let view =
               <a href=(Finder.href (Finder.of_query x.query))>{x.label}</a>
               <span class="fine">{if x.last_sent = 0. then "no email yet" else "last emailed " ^ Fur.Time.date x.last_sent}</span>
               <form method="post" action={"/searches/" ^ x.id ^ "/delete"}>
-                {Fur.csrf_field ()}
                 <button class="link" type="submit">Forget</button>
               </form>
             </li>)}

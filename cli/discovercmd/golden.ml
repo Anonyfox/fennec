@@ -285,7 +285,8 @@ let answers =
     ("fire a cron job by hand in a system test", [ "Hunt.System"; "let%system"; "run_due" ]);
     ("drag an element onto another in a browser test", [ "let%browser"; "Hunt.Browser"; "Browser.drag" ]);
     ("press a key on a focused element in a browser test", [ "let%browser"; "Browser.press" ]);
-    ("add a csrf token to a form in a component", [ "csrf_field"; "Fur.Csrf" ]);
+    (* a form that posts has it by itself, so what is left to add is the paw *)
+    ("add a csrf token to a form in a component", [ "Paw.Csrf"; "csrf_field"; "Fur.Csrf" ]);
     ("parse an uploaded CSV", [ "Csv" ]);
     ("export rows as a CSV file", [ "Csv.to_string"; "Csv" ]);
     ("keyboard shortcut for the page", [ "on_key" ]);

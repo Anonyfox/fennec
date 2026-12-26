@@ -40,7 +40,6 @@ let view (f : Form.ctx) =
        | lines ->
          <div class="checkout">
            <form class="form" method="post" action="/checkout" data_checkout="">
-             {Form.csrf f}
              {field f "email" "Email — your confirmation goes here" Fields.email}
              {field f "name" "Full name" Fields.name}
              {field f "address" "Street address" Fields.address}

@@ -14,7 +14,6 @@ let view =
            <a href="/">Articles</a>
            <a href="/new">Write</a>
            <form class="desk-signout-form" method="post" action="/logout">
-             {Fur.csrf_field ()}
              <button class="desk-signout" type="submit">Sign out</button>
            </form>
          </nav>}

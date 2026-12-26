@@ -7,7 +7,6 @@ let view =
   | None -> let () = not_found () in <h1>No such order</h1>
   | Some (o : Order.t) ->
     let () = Head.title (o.number ^ " — Back room") in
-    let csrf = Fur.csrf_field () in
     <>
       <p><a href="/">← Orders</a></p>
       <h1>{o.number ^ " "}<Status_pill status=o.status /></h1>
@@ -20,7 +19,6 @@ let view =
          | acts ->
            <>{each acts (fun a ->
                 <form key=(Transitions.action_slug a) method="post" action={"/orders/" ^ o.id ^ "/move"}>
-                  {csrf}
                   <input type="hidden" name="action" value=(Transitions.action_slug a) />
                   <button class=(if a = Transitions.Cancel then "btn danger" else "btn") type="submit">{Transitions.action_label a}</button>
                 </form>)}</>}

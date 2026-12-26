@@ -72,10 +72,6 @@ val flash : Conn.t -> Conn.t * string option
 (** Read + clear one slot — ["flash"] or ["alert"] — a prior {!redirect} set. *)
 val take : Conn.t -> string -> Conn.t * string option
 
-(** A CSRF hidden field for a hand-authored form (token from the conn; pair with [Paw.Csrf.make]).
-    Empty when CSRF isn't active, so it's harmless to always include. *)
-val csrf_field : Conn.t -> Fur.vnode
-
 (** A method-override hidden field so an HTML form can drive PUT/PATCH/DELETE (pair with
     [Paw.Method_override]). *)
 val method_field : string -> Fur.vnode

@@ -3,7 +3,6 @@
 let () = Head.title "Stock — Back room"
 
 let view =
-  let csrf = Fur.csrf_field () in
   let products = Product.all () |> List.sort (fun (a : Product.t) b -> compare (a.stock, a.name) (b.stock, b.name)) in
   <>
     <h1>Stock</h1>
@@ -19,7 +18,6 @@ let view =
              <td class=(if p.stock < Shelf.low_threshold then "num low" else "num")>{p.stock}</td>
              <td>
                <form class="inline" method="post" action="/stock/restock">
-                 {csrf}
                  <input type="hidden" name="slug" value=p.slug />
                  <input type="number" name="n" min="1" max="500" value="10" aria_label="How many" />
                  <button class="btn quiet" type="submit">Add</button>

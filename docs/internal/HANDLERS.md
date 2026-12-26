@@ -97,7 +97,7 @@ layer between an inline paw and a full SPA. It has NO client bundle (server-rend
 type t = { name : string [@trim] [@non_empty] [@max_len 40] } [@@deriving model]
 let view (f : Form.ctx) =                         (* the form — flash, per-field errors, kept input *)
   <main className="page">(Form.flash f)
-    <form method_="post" action="">(Form.csrf f)
+    <form method_="post" action="">
       <input type_="text" name="name" value=(Form.value f "name") />(Form.error f "name")
       <button type_="submit">"Greet"</button>
     </form></main>
@@ -108,19 +108,19 @@ let submit _conn (t : t) =                         (* on VALID input -> a form o
 
 - **`view : Form.ctx -> vnode`** — the `ctx` (built by the ppx, a plain value — concurrency-safe, unlike
   the still-racy `Head`) carries the conn, the flash, and the validation errors. Helpers: `Form.flash`,
-  `Form.csrf` (= `Handler.csrf_field`), `Form.value ?initial f name` (an edit form's stored value first; after a refused
+  `Form.value ?initial f name` (an edit form's stored value first; after a refused
   POST exactly what was submitted — a cleared field stays cleared), `Form.checked ?initial f name` (the
   same for a checkbox), `Form.error f name` (the per-field codec message).
 - **`submit : conn -> t -> Form.outcome`** — runs on codec-VALID input and returns an outcome, so
   **re-rendering HTML is first-class** (not a fixed branch): `again [field,msg]` (re-show the form with
   errors, input preserved), `redirect url ~flash` (PRG), `page vnode` (an arbitrary result page).
   Codec-invalid input (`[@non_empty]` …) auto-`again`s *before* `submit`, with the field errors + the
-  submitted values. (`fennec/web/form.ml` — `ctx`/`flash`/`csrf`/`value`/`error`/`outcome`.)
+  submitted values. (`fennec/web/form.ml` — `ctx`/`flash`/`value`/`error`/`outcome`.)
 - **ppx (`-handler`, by shape):** `submit`+no-`load` → generate `get` (render the form), `post`
   (`Form.read` → `submit` or auto-rerender), `serve` (dispatch on `Conn.meth`). `-browser` strips it
   to `type t` (no client). **route-gen skips the bundle** for any handler without a top-level `let load`.
 - **Mount** one line: `|> Endpoint.form "/hello" Site_handlers.Hello.serve` (registers GET+POST to the
-  one `serve`). Pair with `Paw.Session` + `Paw.Csrf` for flash + token.
+  one `serve`). Pair with `Paw.Session` + `Paw.Csrf` for the flash and the token, which a form that posts carries by itself.
 
 ## More than one button: `let%action`
 
@@ -132,7 +132,7 @@ let%action set_role ~user () (role : Mate.role) =
   let mate = Team.set_role (Accounts.signed_in ()) (Here.pack_id ()) user role in
   stay ~flash:(mate.handle ^ " is now " ^ Mate.role_label role) ()
 
-let view … = <form method="post" action=(set_role ~user:m.user)>{Fur.csrf_field ()}<select name="role">…</select><button>"Save"</button></form>
+let view … = <form method="post" action=(set_role ~user:m.user)><select name="role">…</select><button>"Save"</button></form>
 ```
 
 - In the view the action is its link, `?do=set_role&user=u1`. It has no path, so it is the page's own address: the parts of that address

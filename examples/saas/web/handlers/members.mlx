@@ -60,7 +60,6 @@ let view (f : Form.ctx) =
          | Error why -> <Gate reason=(why) pack=(p.id) alpha=(true) />
          | Ok () ->
            <form class="form" method="post" action=("/p/" ^ p.id ^ "/members") data_invite_form="">
-             {Fur.csrf_field ()}
              <div class="inline">
                <label class="field"><span class="field-label">"Email"</span>
                  <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") />{Form.error f "email"}</label>

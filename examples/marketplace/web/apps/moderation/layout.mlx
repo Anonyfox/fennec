@@ -2,4 +2,4 @@
 
 let view =
   if Mod_here.on_login () then outlet ()
-  else <Desk_frame who=(Mod_here.who ()) csrf=(Fur.csrf_field ())>{outlet ()}</Desk_frame>
+  else <Desk_frame who=(Mod_here.who ())>{outlet ()}</Desk_frame>

@@ -142,13 +142,6 @@ let take (conn : Conn.t) key : Conn.t * string option =
 
 let flash conn = take conn "flash"
 
-(* a CSRF hidden field for a hand-authored form — the token comes from the conn (pair with
-   [Paw.Csrf.make]); empty when CSRF isn't active so it's harmless to include *)
-let csrf_field (conn : Conn.t) : Fur.vnode =
-  match Csrf.token_opt conn with
-  | Some tok -> Fur.h "input" [ Fur.attr "type" "hidden"; Fur.attr "name" "_csrf_token"; Fur.attr "value" tok ] []
-  | None -> Fur.frag []
-
 (* a method-override hidden field so an HTML form (GET/POST only) can drive PUT/PATCH/DELETE (pair
    with [Paw.Method_override]) *)
 let method_field (verb : string) : Fur.vnode =
@@ -185,9 +178,7 @@ let%test "the browser asks the page of a handler for the data of a component in 
   && (match ask "fur-data=whose" with 404, false, Some "no-store", _ -> true | _ -> false)
   && is_page 200 (ask "q=1") && is_page 404 (ask ~status:404 "fur-data=request")
 
-let%test "method_field emits the override input; csrf_field is empty without the paw" =
-  contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}
-  && Fur.to_html (csrf_field (Conn.make (H.make_request ~meth:H.GET ~path:"/" ()))) = ""
+let%test "method_field emits the override input" = contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}
 
 let%fixture resp_body c = (Option.get (Conn.resp c)).H.body
 

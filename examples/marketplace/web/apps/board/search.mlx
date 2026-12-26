@@ -62,7 +62,6 @@ let view =
         {match Here.face () with
          | Seeker when not (Finder.is_empty s) ->
            <form class="save-search" method="post" action="/searches" data_save_search="">
-             {Fur.csrf_field ()}
              <input type="hidden" name="query" value=(Finder.to_query s) />
              <span>Get new matches for <b>{Finder.describe s}</b> by email, once a day at most.</span>
              <button class="button ghost" type="submit">Email me new matches</button>

@@ -17,7 +17,6 @@ let view (f : Form.ctx) =
     <h1>{text (if first then "Name your pack" else "Start another pack")}</h1>
     <p class="lead">"A pack is your crew's shared space: its boards, its members, its plan."</p>
     <form class="form" method="post" action="/new" data_found="">
-      {Fur.csrf_field ()}
       <label class="field">
         <span class="field-label">"Pack name"</span>
         <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") placeholder="Sandstone Crew" />

@@ -55,7 +55,6 @@ let view (f : Form.ctx) =
          <h1>{text ("Join " ^ p.name)}</h1>
          <p class="lead">{text ("As " ^ as_role i ^ ".")}</p>
          <form class="form" method="post" action=here>
-           {Fur.csrf_field ()}
            <input type="hidden" name="accept" value="yes" />
            <button class="button" type="submit">{text ("Join " ^ p.name)}</button>
          </form>
@@ -64,7 +63,7 @@ let view (f : Form.ctx) =
        <div data_state="other">
          <h1>{text ("An invite to " ^ p.name)}</h1>
          <p>{text ("It's for " ^ i.email ^ ", and you're signed in as " ^ mine ^ ". Sign out, then open the link again.")}</p>
-         <form method="post" action="/logout">{Fur.csrf_field ()}<input type="hidden" name="next" value=here /><button class="button ghost" type="submit">"Sign out"</button></form>
+         <form method="post" action="/logout"><input type="hidden" name="next" value=here /><button class="button ghost" type="submit">"Sign out"</button></form>
        </div>
      | Sign_in (p, i) ->
        <div data_state="sign-in">

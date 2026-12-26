@@ -82,7 +82,6 @@ let view =
          <details class="report">
            <summary>Report this den</summary>
            <form method="post" action={"/job/" ^ l.slug ^ "/report"} data_report="">
-             {Fur.csrf_field ()}
              <label class="field"><span class="field-label">What's wrong?</span>
                <select name="reason">
                  {each Report.reasons (fun r -> <option key=(Report.reason_slug r) value=(Report.reason_slug r)>{Report.reason_label r}</option>)}

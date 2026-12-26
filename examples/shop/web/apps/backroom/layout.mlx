@@ -12,7 +12,6 @@ let view =
         <a href="/products">Products</a>
         <a href="/products/new">New product</a>
         <form method="post" action="/logout">
-          {Fur.csrf_field ()}
           <button class="btn quiet" type="submit">Sign out</button>
         </form>
       </nav>

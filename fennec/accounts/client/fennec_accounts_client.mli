@@ -131,7 +131,7 @@ val create_user :
     whole sign-out for an app that signs in over the socket ({!login_with_password}). An app whose
     sign-in is a server form holds a session COOKIE, which this call cannot clear: sign out there with a
     plain POST to the logout route ([Accounts.logout_paw]) —
-    [<form method="post" action="/logout">{Fur.csrf_field ()}<button>"Sign out"</button></form>]. *)
+    [<form method="post" action="/logout"><button>"Sign out"</button></form>]. *)
 val logout : t -> (unit, error) result option Fur.signal
 
 (** Bump [auth_epoch] for other clients and install the replacement token on this client. *)

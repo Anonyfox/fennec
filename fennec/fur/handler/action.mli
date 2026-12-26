@@ -3,7 +3,7 @@
 
     {[
       let%action remove ~user () = Team.remove user; stay ~flash:"Removed" ()
-      let view t = … <form method="post" action=(remove ~user:mate.user)>{Fur.csrf_field ()}<button>"Remove"</button></form>
+      let view t = … <form method="post" action=(remove ~user:mate.user)><button>"Remove"</button></form>
     ]} *)
 
 (** The name in a link that says which action is meant. *)

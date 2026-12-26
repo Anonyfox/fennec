@@ -18,7 +18,6 @@ let view (f : Form.ctx) =
       <h1 class="page-title">Open an account</h1>
       <p class="lead">Keep your orders in one place. Checking out as a guest works just as well.</p>
       <form class="form" method="post" action="/signup" data_signup="">
-        {Form.csrf f}
         <label class="field">
           <span class="field-label">Email</span>
           <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") autocomplete="email" />

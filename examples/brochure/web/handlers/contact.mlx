@@ -34,7 +34,6 @@ let view (f : Form.ctx) =
     <p class="contact-lead">Questions, wholesale, or just want to say hi? Leave a note and we'll write back.</p>
     {Form.flash f}
     <form class="contact-form" method="post" action="/contact">
-      {Form.csrf f}
       <label class="field">
         <span class="field-label">Your name</span>
         <input name="name" attrs=(Form.input_attrs Fields.name)

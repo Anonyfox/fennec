@@ -18,7 +18,7 @@ let listing () =
 
 let view (f : Form.ctx) =
   let () = Head.meta ~name:"robots" "noindex" in
-  <Chrome face=(Viewer.face ()) who=(Viewer.who ()) csrf=(Form.csrf f)>
+  <Chrome face=(Viewer.face ()) who=(Viewer.who ())>
     <main class="wrap narrow">
       {match listing () with
        | None ->
@@ -32,7 +32,6 @@ let view (f : Form.ctx) =
            <h1 class="page-title">{"Apply: " ^ l.title}</h1>
            <p class="lead">{l.org_name ^ " · " ^ Listing.salary_label l}</p>
            <form class="form" method="post" enctype="multipart/form-data" data_apply_form="">
-             {Form.csrf f}
              <label class="field"><span class="field-label">Your name</span>
                <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") autocomplete="name" />{Form.error f "name"}</label>
              <label class="field"><span class="field-label">Email the employer can answer</span>

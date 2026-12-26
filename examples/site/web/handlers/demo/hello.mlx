@@ -23,7 +23,6 @@ let view (f : Form.ctx) =
     <h1>Say hello</h1>
     {Form.flash f}
     <form method_="post" action="">
-      {Form.csrf f}
       <input type_="text" name="name" attrs=(Form.input_attrs Hello_form.Fields.name)
              value=(Form.value f "name") placeholder="Your name" />
       {Form.error f "name"}

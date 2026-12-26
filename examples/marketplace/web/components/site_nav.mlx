@@ -17,7 +17,7 @@
 
 type face = Guest | Seeker | Employer | Moderator
 
-let make ~(face : face) ~(who : string) ~(csrf : vnode) () =
+let make ~(face : face) ~(who : string) () =
   <header class="nav">
     <div class="nav-in">
       <a class="nav-brand" href="/">Den<span>hunt</span></a>
@@ -32,7 +32,6 @@ let make ~(face : face) ~(who : string) ~(csrf : vnode) () =
          | Guest -> <></>
          | _ ->
            <form method="post" action="/logout">
-             {csrf}
              <span class="nav-who">{who}</span> <button type="submit">Sign out</button>
            </form>}
       </nav>
@@ -40,7 +39,7 @@ let make ~(face : face) ~(who : string) ~(csrf : vnode) () =
   </header>
 
 let has html s = Hunt_unit.contains html s
-let render face = Fur.to_html (make ~face ~who:"rumi" ~csrf:(Fur.text "") () ())
+let render face = Fur.to_html (make ~face ~who:"rumi" () ())
 
 let%test "a guest is offered sign-in and posting, never a dashboard" =
   let h = render Guest in

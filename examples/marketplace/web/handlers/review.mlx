@@ -22,7 +22,7 @@ let%action dismiss () =
 
 let view (f : Form.ctx) =
   let () = Head.title "Review — Denhunt desk" in
-  <Desk_frame who=(Viewer.who ()) csrf=(Form.csrf f)>
+  <Desk_frame who=(Viewer.who ())>
     {match listing () with
      | None -> <><h1>No such den</h1><p><a href="/">Back to the queue</a></p></>
      | Some l ->
@@ -45,7 +45,6 @@ let view (f : Form.ctx) =
               <h2>{Printf.sprintf "Open reports (%d)" (List.length rs)}</h2>
               <ul>{each rs (fun (r : Report.t) -> <li key=r.id><b>{Report.reason_label r.reason}</b>{if r.detail = "" then "" else " — " ^ r.detail}</li>)}</ul>
               <form method="post" action=(dismiss)>
-                {Form.csrf f}
                 <button class="btn quiet" type="submit">Dismiss the reports — the den stays up</button>
               </form>
             </section>}
@@ -53,7 +52,6 @@ let view (f : Form.ctx) =
          {match l.status with
           | Pending | Published ->
             <form class="decide" method="post" data_decide="">
-              {Form.csrf f}
               <label class="field">
                 <span class="field-label">{if l.status = Pending then "Reason, if you send it back (emailed to the employer)" else "Reason for taking it down (emailed to the employer)"}</span>
                 <textarea name="reason" rows=3 maxlength=600>{Form.value f "reason"}</textarea>

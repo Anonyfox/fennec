@@ -17,7 +17,6 @@ let view (f : Form.ctx) =
       <p class="crumbs"><a href=("/dens/" ^ d.id)>{text ("← " ^ d.name)}</a></p>
       <h1>{text ("Edit " ^ d.name)}</h1>
       <form class="form" method="post" action=("/dens/" ^ d.id ^ "/edit") data_den_form="edit">
-        {Fur.csrf_field ()}
         <Den_fields f=(f) owners=([]) />
         <button class="button" type="submit">"Save"</button>
       </form>

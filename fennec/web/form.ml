@@ -199,9 +199,6 @@ let flash (c : ctx) : Fur.vnode =
   let line cls attrs = function Some m -> [ Fur.h "p" (Fur.attr "class" cls :: attrs) [ Fur.text m ] ] | None -> [] in
   Fur.frag (line "flash" [] c.flash @ line "flash alert" [ Fur.attr "role" "alert" ] c.alert)
 
-(* this form's CSRF hidden field (token from the conn; empty without the Csrf paw) *)
-let csrf (c : ctx) : Fur.vnode = Handler.csrf_field c.conn
-
 (* is this render answering the form's own POST (a re-render after a refused submit)? *)
 let posted (c : ctx) = Conn.meth c.conn = Paw.Http.POST
 

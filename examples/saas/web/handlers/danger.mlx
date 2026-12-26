@@ -12,7 +12,6 @@ let view (f : Form.ctx) =
       <h2>"Delete this pack"</h2>
       <p>"Every board, card and line of activity goes, every member loses access, and open invite links stop working. This can't be undone."</p>
       <form class="form" method="post" action=("/p/" ^ p.id ^ "/danger") data_danger="">
-        {Fur.csrf_field ()}
         <label class="field">
           <span class="field-label">{text ("Type “" ^ p.name ^ "” to confirm")}</span>
           <input name="confirm" value=(Form.value f "confirm") autocomplete="off" />

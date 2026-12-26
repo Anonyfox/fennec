@@ -13,7 +13,6 @@ let view (f : Form.ctx) =
     <p class="crumbs"><a href="/dens">"← Dens"</a></p>
     <h1>"New den"</h1>
     <form class="form" method="post" action="/new" data_den_form="new">
-      {Fur.csrf_field ()}
       <Den_fields f=(f) owners=(if Here.role () = Some Manager then Staffing.owners () else []) />
       <button class="button" type="submit">"Add the den"</button>
     </form>

@@ -23,7 +23,6 @@ let view (f : Form.ctx) =
            <li>{text (Printf.sprintf "Members and open invites: %d of %d" (members + pending) Plan.free_members)}</li>
          </ul>
          <form class="form" method="post" action=("/p/" ^ p.id ^ "/upgrade") data_upgrade="">
-           {Fur.csrf_field ()}
            <input type="hidden" name="plan" value="pro" />
            <button class="button" type="submit">"Upgrade to Pro — €9 a month"</button>
          </form>

@@ -21,7 +21,6 @@ let view (f : Form.ctx) =
     <p class="columns">{each Sheet.columns (fun c -> <code key=(c)>{text c}</code>)}</p>
     <p class="fine">"Name and region are required; the rest may be blank. Nothing is added until you've seen the preview."</p>
     <form class="form" method="post" action="/import" enctype="multipart/form-data" data_import_form="">
-      {Fur.csrf_field ()}
       <label class="field"><span class="field-label">"The file (up to 2 MB)"</span>
         <input name="sheet" type="file" accept=".csv,text/csv" required=true />{Form.error f "sheet"}</label>
       <button class="button" type="submit">"Preview the import"</button>
