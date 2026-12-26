@@ -232,8 +232,8 @@ let export ~root =
    `…/_build/default/x` -> `<context_dir>/x`. Left unchanged off the default build dir, or for a path
    that isn't under `_build/default/`.
 
-   CRITICAL: discovery hands the supervisor an ABSOLUTE exe (`<root>/_build/default/<src>/<name>.bc`,
-   see {!Discover}) and the dev command chdirs to that same root before running, so the ABSOLUTE form
+   CRITICAL: {!App.server} hands the supervisor an ABSOLUTE exe (`<root>/_build/default/<src>/<name>.bc`)
+   and the dev command chdirs to that same root before running, so the ABSOLUTE form
    is the one that actually re-points the running server (and, via `dirname exe`, the webroot it
    serves). Matching only the workspace-relative `_build/default/` form silently ran the server out of
    `_build/default` while the watch rebuilt `_build/fastdev` — so frontend edits never reached the

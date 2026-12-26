@@ -1,6 +1,5 @@
 (* Yipchat's whole server: ONE endpoint — the static web root, the live socket (DDP: publications +
-   methods), the installable-app files, and the SSR shell the browser hydrates into the live SPA.
-   `fennec dev` discovers THIS file because it calls Fennec.serve. *)
+   methods), the installable-app files, and the SSR shell the browser hydrates into the live SPA. *)
 
 let common =
   [ Paw.Logger.make ();

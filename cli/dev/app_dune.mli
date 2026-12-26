@@ -17,3 +17,6 @@ val renew : string -> bool
 
 (** The same for the app that this folder is in, if it is in one. *)
 val renew_around : root:string -> string -> unit
+
+(** Whether the [dune] of this folder includes it, which makes the folder an app. *)
+val includes_it : string -> bool

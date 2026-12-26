@@ -113,7 +113,7 @@ let discover ?inline root watch_roots =
     in
     { r with target })
   in
-  let inline = match (match inline with Some known -> known | None -> Discover.inline_tests ~root) with
+  let inline = match (match inline with Some known -> known | None -> Workspace.inline_tests ~root) with
     | None -> built_inline ()
     | Some libraries -> List.filter_map (fun (dir, lib) ->
         if (watch_roots <> [] && not (List.exists (fun scope ->
@@ -331,11 +331,11 @@ let not_loaded t r why = if not (refresh t) then runs_cold t r why
 let start_describe t =
   t.stanzas <- stanzas t;
   (* one after the other: they share a build dir *)
-  let both = Command.start ~env:(Build_dir.describe_env ~root:t.root) [ describe_graph (); Discover.describe_tests ~root:t.root ] in
+  let both = Command.start ~env:(Build_dir.describe_env ~root:t.root) [ describe_graph (); Workspace.describe_tests ~root:t.root ] in
   fun () ->
     let described = Command.wait both in
     Option.iter (fun graph -> t.describe <- Some graph) (graph_of (List.nth described 0));
-    match Discover.inline_tests_of (List.nth described 1) with
+    match Workspace.inline_tests_of (List.nth described 1) with
     | Some inline -> t.runners <- Some (discover ~inline:(Some inline) t.root t.watch_roots)
     | None -> ()
 

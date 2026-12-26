@@ -58,7 +58,8 @@ neither should have to parse the other's:
 | File | Role |
 |------|------|
 | [`supervisor.ml`](supervisor.ml) | **The heart.** The reactive loop: one `run` function that wires up the children and reacts to each watch event. Start here. |
-| [`discover.ml`](discover.ml) | Find *the* server in a dune project — the single executable that calls `Fennec.serve`. |
+| [`app.ml`](app.ml) | The app that a command is for, from any folder of it. |
+| [`workspace.ml`](workspace.ml) | What `dune describe` says of the project, for whoever needs the libraries. |
 | [`doctor.ml`](doctor.ml) | `fennec doctor` — what a stuck beginner (or agent) runs when the dev loop won't start. |
 | [`new_app.ml`](new_app.ml) | `fennec new NAME` — scaffold a minimal working app. |
 | [`skill_doc.ml`](skill_doc.ml) | The agent/human guidance `fennec skill` prints. |

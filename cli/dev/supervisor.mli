@@ -10,8 +10,7 @@
     stale port), the dev control socket, the esbuild worker, and status logging.
 
     {[
-      (* typically fed from {!Discover.find}: *)
-      Supervisor.run ~ui ~targets:srv.targets ~exe:srv.exe ~assets:"webroot" ()
+      Supervisor.run ~ui ~targets:[ App.dev app ] ~exe:(App.server app) ~assets:"webroot" ()
     ]} *)
 
 (** Watch [targets] with [dune build --watch], supervise the server executable [exe], and serve

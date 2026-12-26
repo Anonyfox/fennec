@@ -11,7 +11,7 @@
 type program = { bytecode : string; interfaces : string list }
 
 (** Build the console of the app in this folder of the project (["."] for the project itself), which has a [console] target.
-    The workspace is what {!Discover.describe} says of it. [Error] has the reason for the user, dune's or that there is no
+    The workspace is what {!Workspace.describe} says of it. [Error] has the reason for the user, dune's or that there is no
     such target. *)
 val build : root:string -> folder:string -> Csexp.t -> (program, string) result
 

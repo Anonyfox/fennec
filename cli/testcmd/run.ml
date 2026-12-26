@@ -60,7 +60,7 @@ let default_options =
 let fail_fast_limit ~fail_fast ~max_failures =
   match max_failures with Some n -> max 1 n | None -> if fail_fast then 1 else max_int
 
-module Discover = Fennec_dev.Discover
+module App = Fennec_dev.App
 module Port = Fennec_dev.Port
 module Mongod = Burrow_mongoc.Mongod
 
@@ -99,10 +99,6 @@ let start_mongo () = match Mongod.start () with t -> Ok t | exception Failure wh
 let preview ?(max = 120) s =
   let s = String.map (fun c -> if c = '\n' || c = '\t' then ' ' else c) s in
   if String.length s <= max then s else String.sub s 0 (max - 1) ^ "\u{2026}"
-
-(* the fast gate: dune already builds + runs every @runtest test and returns the right exit
-   code. fennec is the only dune-aware process here (no nested watcher), so this is safe. *)
-let the_server () = Fennec_dev.Ui.during "reading the project" Discover.find
 
 (* a cut's servers run as bytecode, which has to find the C libraries that the build before it made (the mongo driver's, those of
    a package) *)
@@ -321,19 +317,19 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
      `fennec dev` is on its own `_build/fastdev.noindex` (see {!Fennec_dev.Build_dir}) with its own dune lock, so
      it is NOT affected — `fennec test` and `fennec dev` run in parallel. *)
   ignore (Sys.command "dune shutdown >/dev/null 2>&1");
-  match the_server () with
+  match App.find () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
-    let cwd = Sys.getcwd () and app = d.Discover.home in
+    let cwd = Sys.getcwd () and app = d.App.home in
     (* suites = the source files in the cut dir; we still discover them per-file (for per-suite
        instance allocation + the --only-file token), but they all compile into ONE runner exe. *)
-    let suites = Suites.discover ~root:d.Discover.root ~app ~dir in
+    let suites = Suites.discover ~root:d.App.root ~app ~dir in
     if suites = [] then (
       Printf.printf "fennec test: no %s suites found (looked in %s)\n%!" (suite_to_string cut) (Filename.concat app dir);
       0 (* nothing to run is not a failure *))
     else
-      let reldir = Suites.relativize ~root:d.Discover.root app in
-      let runner_exe = Suites.exe_path ~root:d.Discover.root ~reldir ~dir ~name:"run" in
+      let reldir = Suites.relativize ~root:d.App.root app in
+      let runner_exe = Suites.exe_path ~root:d.App.root ~reldir ~dir ~name:"run" in
       let runner_target = Suites.build_target ~reldir ~dir ~name:"run" in
       (* build the app instance and the cut's single runner in one dune invocation — fennec is the
          sole dune-aware process, so no nested-build lock deadlock. The instance is the app's own
@@ -343,15 +339,15 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
          runs orchestrate once per cut, and a lingering chdir would make the next cut ask for another
          app. *)
       Fun.protect ~finally:(fun () -> try Sys.chdir cwd with _ -> ()) @@ fun () ->
-      Sys.chdir d.Discover.root;
-      let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
-      heal_copies ~root:d.Discover.root [ d.Discover.src_dir ];
+      Sys.chdir d.App.root;
+      let dev_alias = App.dev d in
+      heal_copies ~root:d.App.root [ d.App.folder ];
       let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
-      match build ~root:d.Discover.root build_cmd with
+      match build ~root:d.App.root build_cmd with
       | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
       | _ ->
         find_stubs ();
-        let instances = Instance.allocate ~cut:(suite_to_string cut) ~free:(Claim.block ~exe:d.Discover.exe) ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
+        let instances = Instance.allocate ~cut:(suite_to_string cut) ~free:(Claim.block ~exe:(App.server d)) ~base (List.map (fun (s : Suites.t) -> s.Suites.name) suites) in
         let pairs = List.combine suites instances in
         let n = List.length pairs in
         let jobs = max 1 (min jobs n) in (* never spawn more workers than there are suites *)
@@ -369,7 +365,7 @@ let orchestrate ~(cut : suite) ~dir ~base ~jobs ~limit ~mongo ~(args : string li
             (fun ((suite : Suites.t), (inst : Instance.t)) ->
               if over_limit () then None (* fail-fast reached — don't boot this one *)
               else begin
-                let code, block = run_one_suite ~server_exe:d.Discover.exe ~runner_exe ~args ~mongo ~stream ~suite ~inst in
+                let code, block = run_one_suite ~server_exe:(App.server d) ~runner_exe ~args ~mongo ~stream ~suite ~inst in
                 if code <> 0 && code <> 3 then bump (); (* only real failures count toward fail-fast *)
                 if not stream then (Mutex.lock pm; say "%s" block; Mutex.unlock pm);
                 Some (suite.Suites.name, inst.Instance.port, code)
@@ -436,30 +432,30 @@ let run_browser (opts : options) : int =
 let orchestrate_system ~(args : string list) : int =
   Claim.alone ~waiting:(fun () -> Printf.eprintf "fennec test: other system tests are running, waiting for them\n%!") @@ fun () ->
   ignore (Sys.command "dune shutdown >/dev/null 2>&1"); (* stop any orphaned watcher → no lock clash *)
-  match the_server () with
+  match App.find () with
   | Error msg -> Printf.eprintf "fennec test: %s\n%!" msg; 1
   | Ok d ->
-    let cwd = Sys.getcwd () and app = d.Discover.home in
+    let cwd = Sys.getcwd () and app = d.App.home in
     let dir = "test/system" in
     if not (try Sys.is_directory (Filename.concat app dir) with _ -> false) then (
       Printf.printf "fennec test: no system suites found (looked in %s)\n%!" (Filename.concat app dir);
       0 (* nothing to run is not a failure *))
     else
-      let reldir = Suites.relativize ~root:d.Discover.root app in
-      let runner_exe = Suites.exe_path ~root:d.Discover.root ~reldir ~dir ~name:"run" in
+      let reldir = Suites.relativize ~root:d.App.root app in
+      let runner_exe = Suites.exe_path ~root:d.App.root ~reldir ~dir ~name:"run" in
       let runner_target = Suites.build_target ~reldir ~dir ~name:"run" in
       (* build from the workspace root (targets are root-relative), run in the app dir
          (= FENNEC_APP_DIR), then RESTORE the cwd, which `fennec test all` reuses later. *)
       Fun.protect ~finally:(fun () -> try Sys.chdir cwd with _ -> ()) @@ fun () ->
-      Sys.chdir d.Discover.root;
+      Sys.chdir d.App.root;
       (* the app's [dev] alias = the instance on disk (server.bc + webroot where it serves one) *)
-      let dev_alias = "@" ^ Filename.concat d.Discover.src_dir "dev" in
-      heal_copies ~root:d.Discover.root [ d.Discover.src_dir ];
+      let dev_alias = App.dev d in
+      heal_copies ~root:d.App.root [ d.App.folder ];
       let build_cmd = "dune build " ^ String.concat " " (List.map Filename.quote [ dev_alias; runner_target ]) in
       (* …and the same alias the way every scenario's `fennec dev` builds it (its own profile + build
          dir), so each scenario boots warm instead of racing a cold build against its boot wait *)
-      let warm_cmd = Fennec_dev.Build_dir.dev_loop_build_command ~root:d.Discover.root [ dev_alias ] in
-      (match (match build ~root:d.Discover.root build_cmd with 0 -> Sys.command warm_cmd | n -> n) with
+      let warm_cmd = Fennec_dev.Build_dir.dev_loop_build_command ~root:d.App.root [ dev_alias ] in
+      (match (match build ~root:d.App.root build_cmd with 0 -> Sys.command warm_cmd | n -> n) with
        | n when n <> 0 -> Printf.eprintf "fennec test: `dune build` failed (exit %d) — see the errors above\n%!" n; 1
        | _ ->
          find_stubs ();
@@ -472,8 +468,8 @@ let orchestrate_system ~(args : string list) : int =
          let env =
            [ (D.env_test_bin, fennec_bin);
              (D.env_test_app_dir, app);
-             (D.env_test_server_bc, d.Discover.exe);
-             (D.env_test_root, d.Discover.root);
+             (D.env_test_server_bc, App.server d);
+             (D.env_test_root, d.App.root);
              (Instance.rerun_env, "fennec test system") ]
          in
          say "\n\027[1m\u{25b6} system\027[0m\n%!";
@@ -498,7 +494,7 @@ let run_docs ~promote (o : options) : int =
 let scaffold (args : string list) : int =
   match args with
   | cut :: name :: _ ->
-    (match Result.bind (the_server ()) (fun d -> Scaffold.create ~app:d.Discover.home ~cut ~name) with
+    (match Result.bind (App.find ()) (fun d -> Scaffold.create ~app:d.App.home ~cut ~name) with
      | Ok created ->
        say "  \027[32m+\027[0m %s\n" created;
        say "\n\027[2mrun it:\027[0m fennec test %s\n%!" cut;

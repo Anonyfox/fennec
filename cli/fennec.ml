@@ -5,8 +5,8 @@
    - [build] bundles JS (esbuild) and CSS/SCSS (Lightning CSS + grass), statically linked via
      {!Fennec_buildkit} — one self-contained binary, engine chosen per input extension. It's a
      general-purpose bundler; in a Fennec project, dune rules call it.
-   - [dev] runs the supervised livereload loop: discover the server (the executable calling
-     [Fennec.serve], via {!Discover}), watch the build OUTPUTS, restart on a backend change, and
+   - [dev] runs the supervised livereload loop: find the app
+     ({!Fennec_dev.App}), watch the build OUTPUTS, restart on a backend change, and
      hot-reload the client without a restart.
    - [test] runs and verifies the app — unit/http/browser/system tests plus doc-coverage
      ([fennec test docs]); delegates to {!Fennec_testcmd}.
@@ -19,7 +19,7 @@
 
 let version = Fennec_build_version.describe
 
-module Discover = Fennec_dev.Discover (* server discovery now lives in the (tested) dev library *)
+module App = Fennec_dev.App
 
 (* ---- small IO helpers (stdlib only) ---- *)
 
@@ -381,8 +381,7 @@ let release_cmd =
   let man =
     [ `S Manpage.s_description;
       `P
-        "Produce the deployable production artifact in one verified step: discover the server (the one \
-         $(b,Fennec.serve)), build it native under the $(b,release) profile — inline tests stripped, and \
+        "Produce the deployable production artifact in one verified step: build the app's server native under the $(b,release) profile — inline tests stripped, and \
          a web app's assets baked into the binary — then assert it is $(i,prod-lean) (links none of the \
          CDP/Chrome/yojson test machinery) and that its web root actually embedded, $(b,strip) it, and \
          stage it into $(b,dist) in the app's folder, whichever folder of the app this is run in.";
@@ -524,8 +523,8 @@ let dev_cmd =
   in
   let exe_arg =
     let doc =
-      "Path to the built server executable to run (under _build). Optional: with no path, the \
-       server is discovered as the one executable that calls $(b,Fennec.serve)."
+      "Path to the built server executable to run (under _build). Optional: with no path, it \
+       is the server of the app that this folder is in."
     in
     Arg.(value & pos 0 (some string) None & info [] ~docv:"SERVER_EXE" ~doc)
   in
@@ -614,11 +613,11 @@ let dev_cmd =
     Unix.putenv "FENNEC_DEV_PROFILE" (Fennec_dev.Build_dir.dev_loop_profile ~debug);
     (* --console: build the project's sibling `console.bc` (derived from the server exe path) and hand
        its path to the supervisor, which spawns it and weaves a REPL prompt into the dev UI. *)
-    let console_of ~ui ~root ~folder workspace =
+    let console_of ~ui ~root ~folder =
       if not console then None
       else begin
         Fennec_dev.Ui.meanwhile ui "building the console";
-        match Result.bind (Lazy.force workspace) (Fennec_dev.Console_app.build ~root ~folder) with
+        match Result.bind (Fennec_dev.Workspace.describe ()) (Fennec_dev.Console_app.build ~root ~folder) with
         | Ok program -> Some program
         | Error why ->
           Fennec_dev.Ui.notice ui Warn "--console: could not build the app's console";
@@ -630,9 +629,7 @@ let dev_cmd =
        convention every fennec app declares ((alias (name dev) (deps server.bc webroot)), or just
        server.bc for a UI-less service). The alias IS "the instance on disk": a web app rebuilds its
        client bundle too, and an API-only app never demands a webroot it doesn't have. *)
-    let dev_targets (d : Discover.t) =
-      match target with Some t -> [ t ] | None -> [ "@" ^ Filename.concat d.Discover.src_dir "dev" ]
-    in
+    let dev_targets app = [ Option.value target ~default:(App.dev app) ] in
     match Fennec_address.mistake () with
     | Some why when not dry ->
       (* no edit mends the environment, so this is told before anything is built *)
@@ -640,19 +637,16 @@ let dev_cmd =
       1
     | _ ->
     if dry then (
-      match Discover.find () with
-      | Ok d ->
-        Printf.printf "server:  %s\nroot:    %s\ntargets: %s\nexe:     %s\n" d.Discover.name d.Discover.root
-          (String.concat " " (dev_targets d))
-          d.Discover.exe;
+      match App.find () with
+      | Ok app ->
+        Printf.printf "app:     %s\nroot:    %s\ntargets: %s\nexe:     %s\n" app.folder app.root (String.concat " " (dev_targets app)) (App.server app);
         0
       | Error msg ->
         Printf.eprintf "fennec dev: %s\n" msg;
         1)
     else begin
       (* GUARANTEE a clean slate before this dev session — so no leftover from a previous run
-         (even a SIGKILL'd one) can hold the dev port. Two layered defences, run BEFORE
-         discovery's `dune describe`:
+         (even a SIGKILL'd one) can hold the dev port. Two layered defences:
            1. `dune shutdown` — stop any orphaned `dune build --watch` for this workspace (its
               own RPC), so the new build isn't forwarded to a wedged daemon serving stale files;
            2. reap the recorded previous child tree from the pidfile (by pid AND identity, so a
@@ -701,28 +695,27 @@ let dev_cmd =
           | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root) else None
         in
         install_hooks ();
-        (* explicit-exe override (multi-server repos): we don't run discovery, so we don't know the
-           server's precise build targets. With no --target we watch [@@default] — broader than the
-           discovered path's scoped [server.bc + webroot], so each edit rebuilds more than strictly
+        (* a server by its file, which need not be one of an app: we don't know its precise build targets. With no --target we watch [@@default] — broader than an
+           app's own [dev], so each edit rebuilds more than strictly
            needed, but it's CORRECT: @@default includes the web root, so client livereload still
            works. Pass --target to scope it. *)
-        let console = console_of ~ui ~root ~folder:(Fennec_dev.Build_dir.source_folder ~root exe_path) (lazy (Discover.describe ())) in
+        let console = console_of ~ui ~root ~folder:(Fennec_dev.Build_dir.source_folder ~root exe_path) in
         Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console ~targets:(match target with Some t -> [ t ] | None -> [ "@@default" ]) ~exe:exe_path ~assets ()
       | None -> (
-        match Discover.find () with
+        match App.find () with
         | Error msg ->
           Fennec_dev.Ui.working ui None;
           Printf.eprintf "fennec dev: %s\n" msg;
           1
-        | Ok d ->
-          (* Supervisor expects to run from the workspace root; discovery already scoped to the cwd *)
-          Sys.chdir d.Discover.root;
+        | Ok app ->
+          (* Supervisor expects to run from the workspace root *)
+          Sys.chdir app.root;
           let agent_dir =
-            match agent_dir with Some d -> Some d | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root:d.Discover.root) else None
+            match agent_dir with Some d -> Some d | None -> if agent then Some (Fennec_fastlane.Journal.default_dir ~root:app.root) else None
           in
           install_hooks ();
-          let console = console_of ~ui ~root:d.Discover.root ~folder:d.Discover.src_dir (lazy (Ok d.Discover.workspace)) in
-          Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console ~targets:(dev_targets d) ~exe:d.Discover.exe ~assets ())
+          let console = console_of ~ui ~root:app.root ~folder:app.folder in
+          Fennec_dev.Supervisor.run ~ui ?port ?agent_dir ?console ~targets:(dev_targets app) ~exe:(App.server app) ~assets ())
     end
   in
   let doc = "Run the dev server with livereload" in
@@ -736,16 +729,15 @@ let dev_cmd =
          restarted; a client-only edit live-reloads without a restart, the CLI signalling the \
          server's dev control socket to hot-swap CSS or reload.";
       `P
-        "With no $(i,SERVER_EXE), the server is found by asking dune (via $(b,dune describe)) for \
-         the one executable whose source calls $(b,Fennec.serve) — so $(b,fennec dev) just works \
-         from any directory of a project (or of an app in a bigger one), with nothing to configure. \
-         Zero or more than one such executable is a clean error.";
+        "With no $(i,SERVER_EXE), it is the app that this folder is in, whichever folder of it that is. \
+         From a folder above it is the app below, if there is only one. An app is a folder whose \
+         $(b,dune) includes $(b,.fennec/app.dune).";
       `P
         "This command is pure convenience. The project is a plain dune project: $(b,dune build \
          --watch) plus $(b,dune exec) still builds and runs it — you lose only the automated \
          restart and CSS hot-swap.";
       `S Manpage.s_examples;
-      `Pre "  fennec dev                 # discover the server and run it";
+      `Pre "  fennec dev                 # run the app that this folder is in";
       `Pre "  fennec dev --agent         # same, plus the agent journal + the hook in every harness here";
       `Pre "  fennec dev --agent-dir DIR # the journal only, no harness config touched";
       `Pre "  fennec dev --console       # same, plus a REPL pinned to the bottom of the feed";
@@ -990,7 +982,7 @@ let discover_cmd =
    serves an eval socket; this process is the terminal driver that connects to it. If a console is
    already running for this project, we attach to that one instead of spawning a second. *)
 let console_cmd =
-  let module App = Fennec_dev.Console_app in
+  let module Console = Fennec_dev.Console_app in
   let eval_arg =
     let doc =
       "Evaluate $(docv) (one OCaml toplevel phrase) against the app and exit — no REPL: what it prints, as \
@@ -1019,12 +1011,11 @@ let console_cmd =
   let kept sock = Printf.printf "%s=%s\nfennec console: ready\n%!" Fennec_host.Dev_proto.env_console_sock sock in
   let go eval keep port =
     match eval, Sys.getenv_opt Fennec_host.Dev_proto.env_console_sock with
-    | Some phrase, Some sock when App.answers sock -> one_phrase sock phrase
+    | Some phrase, Some sock when Console.answers sock -> one_phrase sock phrase
     | _ ->
-    match Fennec_dev.Ui.during "reading the project" Fennec_dev.Discover.find with
+    match App.find () with
     | Error e -> Printf.eprintf "fennec console: %s\n%!" e; 1
-    | Ok d ->
-      let root = d.Fennec_dev.Discover.root in
+    | Ok { root; folder; home } ->
       Sys.chdir root (* as `fennec dev` does, whatever folder of the project this is: the app finds the same files *);
       (* the dev server's data and secret, so the console sees — and its sessions/tokens agree with — what the
          server serves; an explicit MONGO_URL (a test's sandbox) wins *)
@@ -1034,21 +1025,20 @@ let console_cmd =
         match eval with
         | Some phrase -> one_phrase sock phrase
         | None ->
-          let folder = match d.Fennec_dev.Discover.src_dir with "" | "." -> root | folder -> folder in
-          Fennec_console.Repl.run ~app:(Filename.basename folder) ~sock_path:sock;
+          Fennec_console.Repl.run ~app:(Filename.basename home) ~sock_path:sock;
           0
       in
-      if App.answers sock then (if keep then (kept sock; 0) else session ()) (* attach to the running one on this data *)
+      if Console.answers sock then (if keep then (kept sock; 0) else session ()) (* attach to the running one on this data *)
       else begin
-        match Fennec_dev.Ui.during "building the console" (fun () -> App.build ~root ~folder:d.Fennec_dev.Discover.src_dir d.Fennec_dev.Discover.workspace) with
+        match Fennec_dev.Ui.during "building the console" (fun () -> Result.bind (Fennec_dev.Workspace.describe ()) (Console.build ~root ~folder)) with
         | Error why -> Printf.eprintf "%sfennec console: the app's console could not be built\n%!" (line why); 1
         | Ok program ->
           Fennec_dev.Stublibs.ensure (); (* CAML_LD_LIBRARY_PATH so the bytecode console finds its C stubs *)
           Fennec_dev.Dev_secret.ensure ~root ();
           Fennec_dev.Ending.on_signals ();
-          match Fennec_dev.Ui.during "starting the app" (fun () -> App.start program ~socket:sock) with
+          match Fennec_dev.Ui.during "starting the app" (fun () -> Console.start program ~socket:sock) with
           | Error said -> Printf.eprintf "fennec console: the app did not start\n%s%!" (line said); 1
-          | Ok app -> Fun.protect ~finally:(fun () -> App.stop app) (fun () -> if keep then (kept sock; App.wait app; 1) else session ())
+          | Ok app -> Fun.protect ~finally:(fun () -> Console.stop app) (fun () -> if keep then (kept sock; Console.wait app; 1) else session ())
       end
   in
   let doc = "Open a REPL with the app + framework loaded (no HTTP server) — or run one expression against it with --eval" in

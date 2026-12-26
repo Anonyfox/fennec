@@ -33,7 +33,7 @@ yet know which Fennec API to use.
 
 Runs `dune build --watch` and supervises the server: a native fs-watcher reacts to build *outputs* —
 restart the backend on a change, hot-swap CSS without a refresh. A felt loop around **~0.1 s**.
-Discovers the server (the one executable that calls `Fennec.serve`), binds the real port (dev ≈ prod,
+Finds the app from any folder of it, binds the real port (dev ≈ prod,
 no proxy), and reaps the whole process group on teardown (no orphans, port reclaim).
 When `MONGO_URL` is unset, dev generates a zero-config `burrow://` URL — a durable embedded database
 (data survives restarts) with a live mongosh-compatible endpoint, no external process. An explicit

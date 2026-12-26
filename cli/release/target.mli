@@ -1,21 +1,14 @@
-(** Resolve the single deployable server in the project — the production counterpart of what the dev
-    supervisor discovers. Reuses {!Fennec_dev.Discover} (the one executable that calls [Fennec.serve]),
-    but points at the {e native} [.exe] under [_build/default] rather than the dev [.bc], since a
-    production build wants the optimized native binary. All paths are computed once, here, so the rest
-    of the release pipeline never reconstructs a [_build/…] path itself. *)
+(** What a release of the app is made of, and where that gets built. Nobody else in the release puts such a path together. *)
 
-(** The resolved build target: workspace root, executable name and the paths derived from them. *)
 type t = {
-  root : string;  (** dune workspace root (absolute) *)
-  name : string;  (** the server executable's name *)
-  src_dir : string;  (** its source directory, workspace-relative *)
-  home : string;  (** the app's folder (absolute), where what is made for it goes: [dist/] and the Dockerfile *)
-  exe_target : string;  (** the dune target to build, workspace-relative: [<src_dir>/<name>.exe] *)
-  built_exe : string;  (** the built native binary, absolute, under [_build/default] *)
-  assets_ml : string;  (** the generated [assets.ml] beside it (may be absent: an API/SSR-only app) *)
-  webroot : string;  (** the folder with all that is served as a file (may be absent) *)
+  root : string;  (** the folder of the project, absolute *)
+  name : string;  (** what the program is called: [server] *)
+  home : string;  (** the app's folder, absolute, where what is made for it goes: [dist/] and the Dockerfile *)
+  exe_target : string;  (** what dune is told to build, relative to the project *)
+  built_exe : string;  (** the native program, absolute *)
+  assets_ml : string;  (** the files that it has in it, as source. An app that only machines use may have none *)
+  webroot : string;  (** the folder with these files, which may be missing as well *)
 }
 
-(** Discover the deployable, or a clean, actionable error (zero / more than one server found — the same
-    diagnostics {!Fennec_dev.Discover.find} gives, the caller frames it as a [fennec release] error). *)
+(** That of the app that this folder is in ({!Fennec_dev.App.find}). *)
 val resolve : unit -> (t, string) result
