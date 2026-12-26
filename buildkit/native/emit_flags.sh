@@ -22,6 +22,7 @@ case "$(uname -s)" in
   *)
     # Linux/glibc. Go: pthread + dl + resolv. Rust staticlib: gcc_s (unwind) +
     # rt + util + pthread + dl. notify uses inotify (no extra lib).
-    printf '(-lpthread -ldl -lresolv -lrt -lutil -lgcc_s)\n'
+    # The DWARF of all the C, Go and Rust in the program is a quarter of it. OCaml's own backtraces do not need it.
+    printf '(-lpthread -ldl -lresolv -lrt -lutil -lgcc_s -Wl,--strip-debug)\n'
     ;;
 esac
