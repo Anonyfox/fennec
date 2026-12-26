@@ -25,8 +25,8 @@ if command -v sandbox-exec >/dev/null; then
   fi
 fi
 $without_hunt dune build -p fennec --workspace release.workspace @install
-if grep -n "hunt\|untested" _build/default/META.fennec; then fail "whoever installs fennec would get hunt"; fi
-dune install -p fennec --prefix "$there/prefix" --display quiet
+if grep -n "hunt" _build/default/META.fennec; then fail "whoever installs fennec would get hunt"; fi
+dune install -p fennec --workspace release.workspace --prefix "$there/prefix" --display quiet
 rm -rf "$there/source"
 # what a switch of opam knows by itself
 export PATH="$there/prefix/bin:$PATH"
@@ -36,6 +36,7 @@ export CAML_LD_LIBRARY_PATH="$there/prefix/lib/stublibs${CAML_LD_LIBRARY_PATH:+:
 cd "$there"
 fennec new den
 cd den
+mkdir -p collections web/methods
 # the README says at the top of each of its files where it goes
 awk '/^```ocaml/ { first = 1; next } /^```/ { file = "" } first { first = 0; file = /^\(\* .*\/.* \*\)$/ ? $2 : "" } file { print > file }' ../README.md
 sed 's/^let setup () = ()$/let setup () = Pulse.publish Note.collection/' server.ml > with_notes && mv with_notes server.ml

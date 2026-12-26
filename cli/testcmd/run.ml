@@ -500,7 +500,7 @@ let scaffold (args : string list) : int =
   | cut :: name :: _ ->
     (match Result.bind (the_server ()) (fun d -> Scaffold.create ~app:d.Discover.home ~cut ~name) with
      | Ok created ->
-       List.iter (fun f -> say "  \027[32m+\027[0m %s\n" f) created;
+       say "  \027[32m+\027[0m %s\n" created;
        say "\n\027[2mrun it:\027[0m fennec test %s\n%!" cut;
        0
      | Error m -> Printf.eprintf "fennec test new: %s\n%!" m; 1)

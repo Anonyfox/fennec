@@ -95,7 +95,7 @@ let run_host opts (t : Target.t) : int =
 
 (* per-Dockerfile ignore so the build context skips the heavy / irrelevant trees (BuildKit reads
    `<dockerfile>.dockerignore`); without it `COPY . .` would ship _build/.git/node_modules into Docker *)
-let dockerignore = "_build\n.git\ndist\n.fennec\nnode_modules\n_opam\n*.install\n"
+let dockerignore = "**/_build\n.git\ndist\n**/.fennec/*\n!**/.fennec/app.dune\nnode_modules\n_opam\n*.install\n"
 
 (* one target: write the generated Dockerfile (+ its .dockerignore) under .fennec/release/ and run buildx
    with the whole project as the build context. Docker's output streams through. *)

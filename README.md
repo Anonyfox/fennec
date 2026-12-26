@@ -92,7 +92,7 @@ let[@workflow] order email slug =
   | _ -> raise (Sold_out slug)
 
 let[@after order] confirm (o : Order.t) = ignore (Fennec.Mail.send (Mails.confirmation o))
-let[@cron "0 7 * * 1"] every_monday () = Digest.send_all ()
+let[@cron "0 7 * * 1"] every_monday () = Weekly_mail.send_all ()
 ```
 
 **Accounts.** Passwords, passkeys, OAuth, OpenID Connect, SAML and SCIM, second factors, organisations and roles, for whole pages and single methods.

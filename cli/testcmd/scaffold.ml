@@ -1,51 +1,6 @@
-(* `fennec test new <cut> <name>` — scaffold a suite so even the FIRST file in a new cut dir is
-   zero-friction. Creates the convention dune + the one-line runner (once per dir) and a starter
-   suite. After that, adding suites is just dropping more `*_test.ml` files (the -linkall library
-   picks them up — no dune edit).
-
-   The templates are pure (string-returning) functions, unit-tested; only [create] touches disk. *)
+(* `fennec test new <cut> <name>`: the first file of a suite. What makes a program of all of them is in the app's .fennec/app.dune. *)
 
 let cuts = [ "http"; "browser"; "system" ]
-
-(* a clean OCaml module name from a cut + the user's name, e.g. http + "checkout" → the suite file
-   "checkout_test.ml" and a unique library "http_suites". *)
-let suite_file name = name ^ "_test.ml"
-
-let%test "suite file" = suite_file "checkout" = "checkout_test.ml"
-
-let library_name cut = cut ^ "_suites"
-
-let%test "library name" = library_name "http" = "http_suites"
-
-(* the one-time dune: a -linkall library of every *_test.ml + the one-line `run` entry. *)
-let dune_template cut =
-  let lib = library_name cut in
-  let chrome_note = if cut = "browser" then " (needs a system Chrome)" else "" in
-  Printf.sprintf
-    {|; %s suites for `fennec test %s`%s. Authoring is zero-ceremony: drop a `*_test.ml` with a
-; `let%%%s` block — no main, no edit here. The -linkall library force-links every suite module so
-; each registers; the one-line `run` executable is the entry `fennec test %s` builds and runs.
-(library
- (name %s)
- (modules (:standard \ run))
- (libraries hunt fennec.e2e)
- (library_flags (-linkall))
- (preprocess (pps hunt.ppx)))
-
-(executable
- (name run)
- (modules run)
- (libraries %s hunt))
-|}
-    (String.capitalize_ascii cut) cut chrome_note cut cut lib lib
-
-let%test "dune template names the library + run exe" =
-  let d = dune_template "system" in
-  Hunt_unit.contains d "(name system_suites)" && Hunt_unit.contains d "(name run)"
-  && Hunt_unit.contains d "-linkall"
-
-(* the runner: one line, whatever the cut *)
-let run_template = "let () = Hunt.main ()\n"
 
 (* a starter suite that compiles and passes against the example-style app. *)
 let starter_template cut name =
@@ -90,17 +45,6 @@ let%test "starter uses the right ppx + the given name" =
   Hunt_unit.contains (starter_template "http" "checkout") "let%http \"checkout\""
   && Hunt_unit.contains (starter_template "system" "boots") "let%system \"boots\""
 
-(* the three files a scaffold writes, as (relative-path, contents). [dir] is the cut dir. *)
-let files ~dir ~cut ~name =
-  [ (Filename.concat dir "dune", dune_template cut);
-    (Filename.concat dir "run.ml", run_template);
-    (Filename.concat dir (suite_file name), starter_template cut name) ]
-
-let%test "files: three of them, suite last" =
-  match files ~dir:"test/http" ~cut:"http" ~name:"checkout" with
-  | [ (a, _); (b, _); (c, _) ] -> a = "test/http/dune" && b = "test/http/run.ml" && c = "test/http/checkout_test.ml"
-  | _ -> false
-
 (* validate the request, purely: a known cut + a non-empty, identifier-safe name. *)
 let validate ~cut ~name : (unit, string) result =
   if not (List.mem cut cuts) then
@@ -118,27 +62,17 @@ let%test "validate: unknown cut names the set" =
 let%test "validate: empty name rejected" = (match validate ~cut:"http" ~name:"" with Error _ -> true | Ok () -> false)
 let%test "validate: bad chars rejected" = (match validate ~cut:"http" ~name:"Check-Out" with Error _ -> true | Ok () -> false)
 
-(* Create the scaffold in the app's folder: make [test/<cut>/], write the dune + run.ml (only if absent —
-   so a second `new` in the same cut just adds a suite), and the starter suite (error if it already
-   exists). Returns the files actually created (relative to the app). The only disk-touching part. *)
-let create ~app ~cut ~name : (string list, string) result =
-  match validate ~cut ~name with
-  | Error _ as e -> e
-  | Ok () ->
-    let reldir = Filename.concat "test" cut in
-    let suite_rel = Filename.concat reldir (suite_file name) in
-    if Sys.file_exists (Filename.concat app suite_rel) then
-      Error (Printf.sprintf "%s already exists" suite_rel)
-    else begin
-      (try Unix.mkdir (Filename.concat app "test") 0o755 with _ -> ());
-      (try Unix.mkdir (Filename.concat app reldir) 0o755 with _ -> ());
-      let created =
-        List.filter_map
-          (fun (rel, contents) ->
-            let path = Filename.concat app rel in
-            if Sys.file_exists path then None
-            else (Out_channel.with_open_bin path (fun oc -> output_string oc contents); Some rel))
-          (files ~dir:reldir ~cut ~name)
-      in
-      Ok created
-    end
+let create ~app ~cut ~name =
+  Result.bind (validate ~cut ~name) @@ fun () ->
+  let file = Printf.sprintf "test/%s/%s_test.ml" cut name in
+  let path = Filename.concat app file in
+  if Sys.file_exists path then Error (file ^ " already exists")
+  else begin
+    Fennec_dev.Scaffold.write_file path (starter_template cut name);
+    Ok file
+  end
+
+let%test "one file, and never over another" =
+  Hunt_unit.with_files [] @@ fun app ->
+  let create () = create ~app ~cut:"http" ~name:"checkout" in
+  create () = Ok "test/http/checkout_test.ml" && Result.is_error (create ())

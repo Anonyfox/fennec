@@ -24,6 +24,22 @@ let stanza =
   \  (preprocess\n\
   \   (run %{bin:fur} mlx %{input-file}))))"
 
+(* and what a workspace needs, for both sides of an app *)
+let workspace =
+  {tmpl|(lang dune 3.17)
+
+; The server, with the tests that stand in the code. `fennec release` builds without them.
+(context
+ (default
+  (instrument_with hunt.ppx)))
+
+; The same code for the browser, without what only the server does.
+(context
+ (default
+  (name browser)
+  (host default)))
+|tmpl}
+
 (* the text without comments, and without the blanks that mean nothing *)
 let plain text =
   let line l = match String.index_opt l ';' with Some i -> String.sub l 0 i | None -> l in
@@ -186,105 +202,26 @@ let%test "render: missing dialect stanza ⇒ all_ok=false + prints the paste-in 
   let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
   (not ok) && re "(merlin_reader fur)" && re "(dialect"
 
-(* ── PURE: app topology (the guard for `fennec add app`) ───────────────────────────────────────────
-   A page-app is the one structural thing that is not drop-a-file: it needs a client-bundle MIRROR and a
-   MOUNT in server.ml. `fennec add app` writes the mirror and prints the mount; this catches the two ways
-   a multi-app project goes wrong — an app hand-created WITHOUT a mirror (its bundle can't build), and an
-   app created-but-never-mounted (it builds but nothing serves it). Advisory only: the authoritative error
-   is `dune build` itself, so this never changes doctor's toolchain exit code — it just explains, early. *)
-type app_report = { app : string; mounted : bool; mirrored : bool }
-
-(* [apps] = the web/apps/* folder names; [client_dirs] = the _client/apps/* folder names (real mirror
-   dirs); [root_dune] carries the phantom `<app>_app_client` mirror stanzas; [server_ml] the mounts. *)
-let analyze_apps ~(apps : string list) ~(server_ml : string) ~(root_dune : string) ~(client_dirs : string list) :
-    app_report list =
-  List.map
-    (fun app ->
-      let mounted = contains_sub server_ml (String.capitalize_ascii (app ^ "_app") ^ ".Routes.mount") in
-      (* a mirror is EITHER a phantom `<app>_app_client` library in the root dune (the scaffold's main) OR
-         a real `_client/apps/<app>_client/` dir (what `fennec add app` writes for a second app). *)
-      let mirrored = contains_sub root_dune (app ^ "_app_client") || List.mem (app ^ "_client") client_dirs in
-      { app; mounted; mirrored })
-    (List.sort compare apps)
-
-(* ── app-topology analysis ───────────────────────────────────────────────────────────────────────── *)
-
-(* a scaffold-shaped fixture: main is phantom (mirror lib in the root dune) + mounted; nothing else *)
-let%fixture root_dune_main = "(executable (name server) (libraries main_app))\n(subdir _client (subdir apps (subdir main_client (library (name main_app_client)))))"
-
-let%fixture server_main = "~mounts:[ Main_app.Routes.mount ]"
-
-let%test "topology: the scaffold's main app (phantom mirror + mounted) is clean" =
-  analyze_apps ~apps:[ "main" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
-  = [ { app = "main"; mounted = true; mirrored = true } ]
-
-let%test "topology: a gen'd app with a real _client mirror + a mount is clean" =
-  analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:(server_main ^ "; Blog_app.Routes.mount")
-    ~root_dune:root_dune_main ~client_dirs:[ "blog_client" ]
-  |> List.for_all (fun r -> r.mounted && r.mirrored)
-
-let%test "topology: an app created-but-not-mounted is flagged (mirror ok, mount missing)" =
-  let reports =
-    analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:server_main ~root_dune:root_dune_main
-      ~client_dirs:[ "blog_client" ]
+(* What dune would not say of an app: its server is built and shows nothing. *)
+let of_the_app ~root folder =
+  let read file = try Fur_tools.Files.read file with Sys_error _ -> "" in
+  let both_sides = contains_sub (plain (read (Filename.concat root "dune-workspace"))) "(name browser)" in
+  let unseen (app : Fennec_layout.Model.app) =
+    if contains_sub (read (Filename.concat folder "server.ml")) ("Routes." ^ app.name) then None
+    else Some (Printf.sprintf "web/apps/%s: server.ml shows it nowhere. It goes into the list of an endpoint: Fennec.apps [ Pages.Routes.%s ]" app.name app.name)
   in
-  List.find (fun r -> r.app = "blog") reports = { app = "blog"; mounted = false; mirrored = true }
+  (if both_sides then []
+   else [ Printf.sprintf "%s/dune-workspace has no context for the browser, so there are no scripts and no styles. This belongs there:\n%s" root workspace ])
+  @ match Fennec_layout.Model.read folder with model -> List.filter_map unseen model.apps | exception Failure why -> [ why ]
 
-let%test "topology: a hand-created app with NO mirror is flagged" =
-  let reports =
-    analyze_apps ~apps:[ "main"; "wiki" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
-  in
-  List.find (fun r -> r.app = "wiki") reports = { app = "wiki"; mounted = false; mirrored = false }
-
-let render_apps (tty : Tty.t) (reports : app_report list) : string option =
-  let issues = List.filter (fun r -> not r.mounted || not r.mirrored) reports in
-  if issues = [] then None
-  else begin
-    let yellow s = Tty.sgr tty "33" s in
-    let red s = Tty.sgr tty "31" s in
-    let dim s = Tty.sgr tty "2" s in
-    let bold s = Tty.sgr tty "1" s in
-    let b = Buffer.create 256 in
-    let line fmt = Printf.ksprintf (fun s -> Buffer.add_string b s; Buffer.add_char b '\n') fmt in
-    line "";
-    line "%s" (bold "app topology:");
-    List.iter
-      (fun r ->
-        if not r.mirrored then begin
-          line "  %s %s %s" (red "✗") r.app (dim "— no client bundle mirror");
-          line "      %s"
-            (Printf.sprintf
-               "a hand-made app is missing _client/apps/%s_client/dune — `fennec add app %s` writes it \
-                (or copy another app's)"
-               r.app r.app)
-        end
-        else if not r.mounted then begin
-          line "  %s %s %s" (yellow "•") r.app (dim "— built, but not mounted (nothing serves it)");
-          line "      %s"
-            (Printf.sprintf
-               "add %s.Routes.mount to server.ml, and `%s_app` to the server's (libraries …) in dune"
-               (String.capitalize_ascii (r.app ^ "_app")) r.app)
-        end)
-      issues;
-    Some (Buffer.contents b)
-  end
-
-let%test "render_apps: an all-clean project prints nothing (no news = good news)" =
-  render_apps Tty.plain [ { app = "main"; mounted = true; mirrored = true } ] = None
-
-let%fixture re_in text s =
-  let n = String.length s and m = String.length text in
-  let rec go i = i + n <= m && (String.sub text i n = s || go (i + 1)) in go 0
-
-let%test "render_apps: an unmounted app is named with the mount remedy" =
-  match render_apps Tty.plain [ { app = "blog"; mounted = false; mirrored = true } ] with
-  | Some s -> re_in s "not mounted" && re_in s "Blog_app.Routes.mount" && re_in s "blog_app"
-  | None -> false
-
-let%test "render_apps: an unmirrored app is named with the gen-app remedy" =
-  match render_apps Tty.plain [ { app = "wiki"; mounted = false; mirrored = false } ] with
-  | Some s -> re_in s "no client bundle mirror" && re_in s "fennec add app wiki"
-  | None -> false
+let%test "an app that nobody shows, a workspace without the browser and a file in the wrong place are told" =
+  let layout = ("web/apps/main/layout.mlx", "let view = <main>{outlet ()}</main>") in
+  let told files = Hunt_unit.with_files files @@ fun root -> String.concat "\n" (of_the_app ~root root) in
+  let workspace = ("dune-workspace", workspace) and server = ("server.ml", "Fennec.apps [ Pages.Routes.desk; Pages.Routes.main ]") in
+  told [ layout; workspace; server ] = ""
+  && Hunt_unit.contains (told [ layout; workspace; ("server.ml", "") ]) "Fennec.apps [ Pages.Routes.main ]"
+  && Hunt_unit.contains (told [ layout; server ]) "no context for the browser"
+  && Hunt_unit.contains (told [ layout; workspace; server; ("web/apps/shop/index.mlx", "") ]) "an app has a layout.mlx"
 
 (* ── IO: probes ──────────────────────────────────────────────────────────────────────────────────
    `command -v NAME` via /bin/sh: POSIX, honours the inherited PATH exactly as the dialect's spawn of
@@ -322,13 +259,6 @@ let probe_tools () : tool list =
       found = which "node";
       remedy = "install Node.js (https://nodejs.org) — only needed if your bundle imports npm packages" } ]
 
-(* the immediate SUBDIRECTORY names of [dir] (not files); [] if [dir] is absent or unreadable *)
-let subdirs dir =
-  match Sys.readdir dir with
-  | entries ->
-    Array.to_list entries |> List.filter (fun e -> try Sys.is_directory (Filename.concat dir e) with _ -> false)
-  | exception _ -> []
-
 let run () : int =
   let tty = Tty.detect () in
   let tools = probe_tools () in
@@ -337,19 +267,13 @@ let run () : int =
   let project = { dune_project; dialect_ok } in
   let text, all_ok = render tty ~tools ~project in
   print_string text;
-  (* app topology — only when this is a Fennec web project (a web/apps/ tree next to the dune-project) *)
-  (match dune_project with
-   | Some p ->
-     let root = Filename.dirname p in
-     let apps = subdirs (Filename.concat root "web/apps") in
-     if apps <> [] then begin
-       let reports =
-         analyze_apps ~apps ~server_ml:(read_file (Filename.concat root "server.ml"))
-           ~root_dune:(read_file (Filename.concat root "dune"))
-           ~client_dirs:(subdirs (Filename.concat root "_client/apps"))
-       in
-       match render_apps tty reports with Some s -> print_string s | None -> ()
-     end
-   | None -> ());
+  let of_the_app =
+    match Option.map Filename.dirname dune_project with
+    | Some folder when Sys.file_exists (Filename.concat folder "server.ml") && Sys.file_exists (Filename.concat folder "web/apps") ->
+      of_the_app ~root:(Option.value (Build_dir.workspace_root folder) ~default:folder) folder
+    | _ -> []
+  in
+  if of_the_app <> [] then Printf.printf "\n%s\n" (Tty.sgr tty "1" "this app:");
+  List.iter (fun what -> Printf.printf "  %s %s\n" (Tty.sgr tty "31" "✗") (String.concat "\n    " (String.split_on_char '\n' what))) of_the_app;
   flush stdout;
-  if all_ok then 0 else 1
+  if all_ok && of_the_app = [] then 0 else 1

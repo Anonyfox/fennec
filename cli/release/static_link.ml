@@ -35,32 +35,37 @@ let find_archive (pkg, archive) =
     (fun d -> let f = Filename.concat d archive in if Sys.file_exists f then Some f else None)
     (candidate_dirs pkg)
 
-(* the workspace file's text — pure, so the exact stanza is tested. Two read the folder's name: dune, and
-   the shell that the compiler links with *)
-let workspace_text ~lib_dir =
-  Printf.sprintf "(lang dune 3.0)\n(env (release (link_flags (:standard -ccopt %S))))\n" ("-L" ^ Filename.quote lib_dir)
+(* What the project's own workspace says stays, and an [env] is added, if it has none. Two read the folder's name: dune, and the shell that
+   the compiler links with *)
+let workspace_text ?(own = "(lang dune 3.0)\n") ~lib_dir () =
+  let code = String.concat "\n" (List.map (fun line -> List.hd (String.split_on_char ';' line)) (String.split_on_char '\n' own)) in
+  let has_env = List.exists (fun part -> String.starts_with ~prefix:"env" (String.trim part)) (String.split_on_char '(' code) in
+  if has_env then None else Some (Printf.sprintf "%s(env (release (link_flags (:standard -ccopt %S))))\n" own ("-L" ^ Filename.quote lib_dir))
 
 let%test "the workspace adds the static dir to the RELEASE link only" =
-  workspace_text ~lib_dir:"/my foxes/_build/release.noindex/.fennec-static"
-  = {|(lang dune 3.0)
+  workspace_text ~lib_dir:"/my foxes/_build/release.noindex/.fennec-static" ()
+  = Some {|(lang dune 3.0)
 (env (release (link_flags (:standard -ccopt "-L'/my foxes/_build/release.noindex/.fennec-static'"))))
 |}
+
+let%test "and keeps the contexts of the project" =
+  let own = "(lang dune 3.17)\n; no (env) here\n(context (default (name browser)))\n" in
+  (match workspace_text ~own ~lib_dir:"/x" () with Some text -> String.starts_with ~prefix:own text | None -> false)
+  && workspace_text ~own:"(lang dune 3.17)\n(env\n (_ (flags :standard)))\n" ~lib_dir:"/x" () = None
 
 let copy src dst =
   let data = In_channel.with_open_bin src In_channel.input_all in
   Out_channel.with_open_bin dst (fun oc -> Out_channel.output_string oc data)
 
 let prepare ~root =
-  if Sys.file_exists (Filename.concat root "dune-workspace") then
-    Skipped "the project has its own dune-workspace (add `-ccopt -L<dir of libgmp.a>` to its release env)"
-  else
-    let found = List.filter_map (fun a -> Option.map (fun f -> (snd a, f)) (find_archive a)) archives in
-    if found = [] then Skipped "no static libgmp.a found (macOS: brew install gmp; Debian: apt install libgmp-dev)"
-    else begin
-      let dir = Filename.concat (Fennec_dev.Build_dir.release_build_dir ~root) ".fennec-static" in
-      Util.mkdir_p dir;
-      List.iter (fun (archive, src) -> copy src (Filename.concat dir archive)) found;
-      let ws = Filename.concat dir "dune-workspace" in
-      Out_channel.with_open_bin ws (fun oc -> Out_channel.output_string oc (workspace_text ~lib_dir:dir));
-      Workspace ws
-    end
+  let own = match In_channel.with_open_bin (Filename.concat root "dune-workspace") In_channel.input_all with text -> Some text | exception Sys_error _ -> None in
+  let dir = Filename.concat (Fennec_dev.Build_dir.release_build_dir ~root) ".fennec-static" in
+  match (workspace_text ?own ~lib_dir:dir (), List.filter_map (fun a -> Option.map (fun f -> (snd a, f)) (find_archive a)) archives) with
+  | None, _ -> Skipped "the dune-workspace of the project has an (env …) of its own (add `-ccopt -L<dir of libgmp.a>` to the link_flags of its release)"
+  | _, [] -> Skipped "no static libgmp.a found (macOS: brew install gmp; Debian: apt install libgmp-dev)"
+  | Some text, found ->
+    Util.mkdir_p dir;
+    List.iter (fun (archive, src) -> copy src (Filename.concat dir archive)) found;
+    let workspace = Filename.concat dir "dune-workspace" in
+    Out_channel.with_open_bin workspace (fun file -> output_string file text);
+    Workspace workspace

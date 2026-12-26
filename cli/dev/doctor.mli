@@ -7,11 +7,8 @@
     AND that the project's [dune-project] declares the {!stanza}. For every MISSING piece it prints the exact remedy to paste; when everything required is
     present it prints a single green "toolchain OK".
 
-    In a Fennec web project it also runs an ADVISORY app-topology check: a page-app needs a
-    client-bundle mirror and a mount in [server.ml], so it flags an app created but never mounted, and
-    an app hand-made without its mirror (both ways a multi-app project — see [fennec add app] — silently
-    goes wrong). Advisory: it never changes the toolchain exit code, since [dune build] is the
-    authoritative error.
+    In an app it also tells what dune would not say: an app of [web/apps/] that [server.ml] shows nowhere, a workspace without a
+    context for the browser, a file in a place that is none.
 
     The report-building is pure (given the probe results), so it is unit-tested without touching the
     filesystem or PATH; {!run} wires the real probes and returns a process exit code. *)
@@ -35,6 +32,9 @@ type project = {
     [dune-project] when it is missing — the SAME stanza the workspace and the scaffold use. *)
 val stanza : string
 
+(** The [dune-workspace] of an app: the server with its tests, and the browser. *)
+val workspace : string
+
 (** Does [text] (the contents of a [dune-project]) have the {!stanza}, however it is laid out? Pure;
     exposed for testing. *)
 val text_declares_dialect : string -> bool
@@ -46,5 +46,6 @@ val render : Tty.t -> tools:tool list -> project:project -> string * bool
 
 (** Run the real probes (PATH lookups + the [dune-project] read from the cwd up), print the report to
     stdout, and return a process exit code: [0] when the toolchain is OK, [1] when something REQUIRED
-    is missing. *)
+    is missing
+    or something is wrong with the app. *)
 val run : unit -> int

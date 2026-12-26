@@ -79,7 +79,8 @@ end
 module Document = Fennec_web.Document
 module Web_app = Web_app
 
-(** Serves these apps at an endpoint, each below its [base]: [Paw.endpoint () |> Fennec.apps [ Routes.shop ]]. [Routes] is made of the files.
+(** Shows the apps of [web/apps/] at an endpoint, each below its [base]: [Paw.endpoint () |> Fennec.apps [ Pages.Routes.shop ]]. To add a second
+    app, make its folder there with a [layout.mlx], and add its name to this list. [Routes] is made of the files.
     @param head more for the head of each page *)
 val apps : ?head:string -> Web_app.t list -> Paw.Endpoint.t -> Paw.Endpoint.t
 

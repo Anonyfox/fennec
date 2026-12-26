@@ -43,7 +43,7 @@ let () =
   Sys.chdir dir;
   check "fennec new wants a name that a package can have"
     (refuses [ "new"; "42" ]
-       "fennec new: invalid project name \"42\" — use a directory-safe name (letters, digits, - or _, at least one letter)");
+       "fennec new: \"42\" is no name for a project: letters, digits, - and _, with a letter among them");
   check "fennec agent mark, typed by hand, waits for no input" (told_with_input_open [ fennec; "agent"; "mark"; "--dir"; dir ] = "0");
   (* a project with a dev database, and nobody there to say yes *)
   Out_channel.with_open_bin "dune-project" (fun out -> output_string out "(lang dune 3.0)\n");

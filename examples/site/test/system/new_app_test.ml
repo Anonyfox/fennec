@@ -1,4 +1,4 @@
-(* A project of its own, as somebody begins one: `fennec new`, then the code of its READMEs, each block in the file that it
+(* A project of its own, as somebody begins one: `fennec new`, then the code of its README, each block in the file that it
    names, against an installed Fennec (what this workspace installs). *)
 
 module E2e = Fennec_e2e.Make (Hunt)
@@ -25,7 +25,7 @@ let replaced ~by what text =
   | [ before; after ] -> before ^ by ^ after
   | _ -> failwith (Printf.sprintf "%S does not stand there once" what)
 
-let%system "the code in the READMEs of a new project builds and serves, in a folder of any name" = fun sb ->
+let%system "the code in the README of a new project builds and serves, in a folder of any name" = fun sb ->
   ignore (S.succeed sb ~cwd:(E2e.root ()) ~timeout:600. [ "dune"; "build"; "@install" ]);
   let installed = E2e.root () / "_build/install/default" in
   (* what an opam switch does for the libraries that are installed in it *)
@@ -39,13 +39,10 @@ let%system "the code in the READMEs of a new project builds and serves, in a fol
   let said = S.succeed sb ~env ~cwd:(S.dir sb / home) [ fennec; "new"; "hare" ] in
   S.check "no word of another version" (not (S.contains said "warning"));
   let read file = S.read sb (home / "hare" / file) and write file text = S.write sb (home / "hare" / file) text in
-  let code = blocks (read "README.md") @ blocks (read "collections/README.md") in
-  let files = List.filter_map (fun code -> Option.map (fun file -> (file, code)) (file_of code)) code in
-  S.check "a form, a collection, a method and a component" (List.length files = 4);
+  let files = List.filter_map (fun code -> Option.map (fun file -> (file, code)) (file_of code)) (blocks (read "README.md")) in
+  S.check "an address, a form, a collection, a method and a component" (List.length files = 5);
   List.iter (fun (file, code) -> write file code) files;
-  let mount = List.find (fun code -> S.contains code "Paw.form") code in
   read "server.ml"
-  |> replaced "  |> Paw.app" ~by:(mount ^ "  |> Paw.app")
   |> replaced "let setup () = ()" ~by:"let setup () = Pulse.publish Note.collection"
   |> write "server.ml";
   read "web/apps/main/index.mlx" |> replaced "<Counter />" ~by:"<Counter />\n    <Notes />" |> write "web/apps/main/index.mlx";
@@ -58,6 +55,7 @@ let%system "the code in the READMEs of a new project builds and serves, in a fol
   S.check "it builds and starts" (says "· watching hare");
   let page path = S.request port path in
   S.check "the live list is on the page" (S.contains (page "/").body "A note");
+  S.check "a file is an address for machines too" ((page "/health").body = {|{"ok":true}|});
   S.check "the form asks for an address" (S.contains (page "/contact").body "type=\"email\"");
   let bundle = (page "/_apps/main/main.js").body in
   S.check "the browser knows the method" (S.contains bundle "add_note");
@@ -69,4 +67,4 @@ let%system "the code in the READMEs of a new project builds and serves, in a fol
   S.check "and has the data of the dev server" (S.contains (page "/").body "from the console");
   ignore (from_below [ "test"; "new"; "http"; "hello" ]);
   S.check "the tests are the app's" (S.contains (from_below [ "test"; "http" ]) "1 suite passed");
-  S.check "which has all that they leave" (List.sort compare (Array.to_list (Sys.readdir (project / "web/components"))) = [ "counter.mlx"; "dune"; "notes.mlx"; "welcome.mlx" ])
+  S.check "which has all that they leave" (List.sort compare (Array.to_list (Sys.readdir (project / "web/components"))) = [ "counter.mlx"; "notes.mlx"; "welcome.mlx" ])

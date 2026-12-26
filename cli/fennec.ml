@@ -887,93 +887,18 @@ let new_cmd =
     Arg.(required & pos 0 (some string) None & info [] ~docv:"NAME" ~doc)
   in
   let go name = Fennec_dev.New_app.run name in
-  let doc = "Scaffold a full, working, isomorphic web app" in
+  let doc = "Create a new app" in
   let man =
     [ `S Manpage.s_description;
       `P
-        "Create a new directory $(i,NAME) containing a full, WORKING, isomorphic Fennec web app: its \
-         own $(b,dune-project) (with the $(b,.mlx) dialect stanza + the $(b,fennec) and $(b,hunt) \
-         deps — no external $(b,mlx), the parser is vendored), and the complete default layout — \
-         file-routed SSR pages ($(b,web/apps/main)), a shared components library with one hydrated \
-         island (the Counter), a document shell, always-on $(b,web/methods)/$(b,web/handlers) folders, \
-         $(b,collections/) for the data and $(b,workflows/) for the business logic, \
-         and the dual-compile plumbing that mirrors $(b,web/) for the browser bundle, folded into the \
-         root $(b,dune) as a phantom $(b,_client) block (no $(b,_client/) source files — outputs \
-         materialise under $(b,_build)).";
-      `P
-        "Immediately after, $(b,cd NAME && dune build) compiles server + bundle and $(b,fennec dev) \
-         serves real SSR HTML, hydrates the island, and lights up the editor on the $(b,.mlx) — the \
-         wiring you'd otherwise assemble by hand, now zero-touch. From there, adding a page, component, \
-         method, or handler is DROP-A-FILE; adding a whole second app is $(b,fennec add app).";
+        "Makes the folder $(i,NAME) with an app in it that runs: a page, two components, one of them alive in the browser, and a test. \
+         Its $(b,README.md) says where everything goes. From then on a file that is there works: a page, a component, a collection, a \
+         method, a workflow. Another app is another folder in $(b,web/apps/), and its name in $(b,server.ml).";
       `S Manpage.s_examples;
-      `Pre "  fennec new hello-fennec     # scaffold ./hello-fennec";
-      `Pre "  cd hello-fennec && dune build && fennec dev" ]
+      `Pre "  fennec new den\n  cd den\n  fennec dev" ]
     @ discovery_man
   in
   Cmd.v (Cmd.info "new" ~doc ~man) Term.(const go $ name_arg)
-
-let add_cmd =
-  let app_cmd =
-    let name_arg =
-      let doc = "Name of the app to add (becomes web/apps/NAME/ + the NAME_app library)." in
-      Arg.(required & pos 0 (some string) None & info [] ~docv:"NAME" ~doc)
-    in
-    let go name = Fennec_dev.Add_app.run name in
-    let doc = "Add a second (or third…) page-app to the current project" in
-    let man =
-      [ `S Manpage.s_description;
-        `P
-          "Add a page-app $(i,NAME) to the Fennec project in the current directory. A page-app is the \
-           one structural thing that is NOT just drop-a-file: it compiles a SECOND time for the browser \
-           (its own hydrated bundle), and that per-app client mirror needs its own $(b,dune) library — \
-           which dune cannot generate at build time (it forbids $(b,\\(subdir …\\)) inside a \
-           $(b,dynamic_include)). So a real mirror $(b,dune) file is required, and this command writes \
-           it for you.";
-        `P
-          "It is deliberately CREATE-ONLY: it writes new files and NEVER edits your $(b,dune) or \
-           $(b,server.ml), so it can't corrupt the project. It creates $(b,web/apps/NAME/) (a minimal \
-           working app — file-routed pages, a layout shell, a stylesheet), $(b,web/documents/NAME_shell.mlx) \
-           (its own document shell, pointing at THIS app's bundle so a second app never loads the first \
-           app's JS/CSS), and $(b,_client/apps/NAME_client/dune) (the browser-bundle mirror). Everything \
-           else — bundle staging, the served path, the webroot merge — is already glob-driven in the root \
-           dune, so those three files are the whole footprint. It then PRINTS the two edits that mount it \
-           (see MOUNTING).";
-        `P
-          "Safe to re-run: a name collision is refused, nothing is clobbered. After it, $(b,dune build) \
-           compiles the new app; mount it and $(b,fennec dev) serves it. $(b,fennec doctor) flags an app \
-           that exists but isn't mounted yet.";
-        `S "MOUNTING";
-        `P
-          "Two edits, because $(b,fennec) never rewrites your files. First LINK the library: add \
-           $(b,NAME_app) to BOTH the server and console $(b,\\(libraries …\\)) in the project's dune. \
-           Then ROUTE it, one of:";
-        `P "· a subpath on an existing host (the default the app is built for) — add its mount:";
-        `Pre "      ~mounts:[ Main_app.Routes.mount; Admin_app.Routes.mount ]";
-        `P "· or its own subdomain — a new endpoint (also set $(b,let base = \"\") in main.mlx):";
-        `Pre
-          "      let admin =\n\
-          \        Paw.endpoint ~name:\"admin\" ~hosts:[ \"admin.example.com\" ] ()\n\
-          \        |> Paw.pipe common\n\
-          \        |> Paw.app (Fur_ssr.handler ~styles:App_styles.css ~mounts:[ Admin_app.Routes.mount ])\n\
-          \      let () = Fennec.serve [ main; admin ]";
-        `S Manpage.s_examples;
-        `Pre "  fennec add app admin           # add the app + its shell + its mirror, print the mount";
-        `Pre "  dune build                     # compiles it; then do the two edits above" ]
-      @ discovery_man
-    in
-    Cmd.v (Cmd.info "app" ~doc ~man) Term.(const go $ name_arg)
-  in
-  let doc = "Add structure to the current project (an app)" in
-  let man =
-    [ `S Manpage.s_description;
-      `P
-        "Add to an EXISTING Fennec project (contrast $(b,fennec new), which creates one from scratch). \
-         It only ever creates files — never rewrites your source — so the project stays dune-driven: \
-         $(b,dune build) and $(b,dune runtest) work on the result with no $(b,fennec) in the loop.";
-      `S Manpage.s_commands ]
-    @ discovery_man
-  in
-  Cmd.group (Cmd.info "add" ~doc ~man) [ app_cmd ]
 
 let doctor_cmd =
   let go () = Fennec_dev.Doctor.run () in
@@ -993,12 +918,10 @@ let doctor_cmd =
          preprocessor error, or when $(b,.mlx) IntelliSense is dead in the editor. Exit status is \
          non-zero when something required is missing, so it doubles as a CI / setup gate.";
       `P
-        "In a web project it also runs an ADVISORY app-topology check: it flags an app you created \
-         (see $(b,fennec add app)) but never mounted in $(b,server.ml), and an app hand-made without \
-         its client-bundle mirror. Advisory only — it never changes the exit code, since $(b,dune \
-         build) is the authoritative error.";
+        "In an app it also tells what $(b,dune) would not say: an app of $(b,web/apps/) that $(b,server.ml) shows nowhere, a \
+         $(b,dune-workspace) without a context for the browser, a file in a place that is none.";
       `S Manpage.s_examples;
-      `Pre "  fennec doctor                  # check the toolchain + app topology in the current project" ]
+      `Pre "  fennec doctor                  # check this machine, and the app in this folder" ]
     @ discovery_man
   in
   Cmd.v (Cmd.info "doctor" ~doc ~man) Term.(const go $ const ())
@@ -1397,7 +1320,7 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; route_gen_cmd; app_files_cmd; style_extract_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; route_gen_cmd; app_files_cmd; style_extract_cmd ]
 
 let () =
   match Array.to_list Sys.argv with
