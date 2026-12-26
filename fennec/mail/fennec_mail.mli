@@ -47,6 +47,22 @@ val make :
   unit ->
   t
 
+(** The same of markup, as a file of [web/emails/] has it: the styles of the components are in their elements, there is a text beside the HTML, and a link to
+    ["/orders/7"] has the host of the [endpoint] in front, the first one if it is not said. [lang] is the language, ["en"] if nobody says it. *)
+val of_view :
+  from:Address.t ->
+  ?to_:Address.t list ->
+  ?cc:Address.t list ->
+  ?bcc:Address.t list ->
+  ?reply_to:Address.t ->
+  ?headers:(string * string) list ->
+  ?attachments:attachment list ->
+  ?lang:string ->
+  ?endpoint:string ->
+  subject:string ->
+  Fur.vnode ->
+  t
+
 (** Why a send failed. *)
 type error =
   | Invalid_message of string  (** the message itself is unsendable (no recipient, no body, an address that is none) *)
@@ -122,5 +138,9 @@ val send : t -> (unit, error) result
 
 (** {!send} for whoever does not wait for the mail server: the outbox has the message, as if it came from a workflow, and sends it within
     a second. A visitor who has asked for a mail gets an answer at once then, also while the mail server is slow or away. Only a message
-    that can never be sent is an [Error]. (Without {!Fennec.serve}, as in a test, there is no outbox and it is {!send}.) *)
+    that can never be sent is an [Error]. (Without {!Fennec.serve}, as in a test, and in an app without a database there is no outbox and it is {!send}.) *)
 val send_later : t -> (unit, error) result
+
+(** {!send_later} for whoever can do nothing about it: a mail that can never be sent, to an address that is none, is told in the log. This is the
+    [send_to] of the files in [web/emails/]. *)
+val post : t -> unit

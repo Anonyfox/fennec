@@ -1060,6 +1060,9 @@ let console_cmd =
           Fennec_dev.Stublibs.ensure (); (* CAML_LD_LIBRARY_PATH so the bytecode console finds its C stubs *)
           Fennec_dev.Dev_secret.ensure ~root ();
           Fennec_dev.Ending.on_signals ();
+          (* it has no server.ml, so it is told where the pages are that its mails lead to *)
+          let urls = Fennec_routes.Endpoints.(addresses ~port (read (In_channel.with_open_bin (Filename.concat home "server.ml") In_channel.input_all))) in
+          let settings = settings @ List.filter (fun (name, _) -> not (List.mem_assoc name settings) && List.for_all (fun (name, _) -> Sys.getenv_opt name = None) urls) urls in
           match Fennec_dev.Ui.during "starting the app" (fun () -> Console.start ~settings program ~socket:sock) with
           | Error said -> Printf.eprintf "fennec console: the app did not start\n%s%!" (line said); 1
           | Ok app -> Fun.protect ~finally:(fun () -> Console.stop app) (fun () -> if keep then (kept sock; Console.wait app; 1) else session ())

@@ -42,5 +42,8 @@ let%test "an empty cart never reaches the database" =
   let b = { email = "a@b.example"; name = "A"; address = "x"; city = "y"; postcode = "1"; country = "z"; user = "" } in
   try ignore (place_order b []); false with Failure _ -> true
 
+(* where the mails of an order go *)
+let mailbox (o : Order.t) = Fennec.Mail.Address.v ~name:o.name o.email
+
 (* the confirmation — an effect of the COMMITTED order, through the outbox *)
-let[@after place_order] confirm (o : Order.t) = Mails.send (Mails.confirmation o)
+let[@after place_order] confirm (o : Order.t) = Order_confirmed.send_to (mailbox o) o

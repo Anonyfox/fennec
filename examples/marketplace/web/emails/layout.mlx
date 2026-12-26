@@ -1,0 +1,13 @@
+(* Who the mails are from, and what stands around each. Links begin with a slash: they get the host of the app in front. *)
+let from = "Denhunt <dens@denhunt.example>"
+
+[%%style {css|
+.sheet { max-width: 34rem; margin: 0 auto; padding: 24px; background: var(--paper); color: var(--ink); font: 16px/1.5 system-ui, -apple-system, Arial, sans-serif }
+.from { margin: 24px 0 0; padding: 12px 0 0; border-top: 1px solid var(--sand-deep); color: var(--muted); font-size: 13px }
+|css}]
+
+let view =
+  <div class="sheet">
+    {outlet ()}
+    <p class="from">Denhunt</p>
+  </div>

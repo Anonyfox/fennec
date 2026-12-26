@@ -94,7 +94,7 @@ The umbrella record (`accounts.mli`, `type config`):
 type config = {
   session   : session_config;
   password  : password_config;
-  mail      : mail_config option;          (* Some ⇒ the password/email routes are wired *)
+  mail      : Mailer.templates option;         (* Some ⇒ the password/email routes are wired *)
   passkeys  : passkeys_config option;      (* Some ⇒ the passkey routes are wired *)
   orgs      : orgs_config option;          (* orgs.scim_prefix = Some p ⇒ the SCIM battery at p *)
   rbac      : Roles.policy option;         (* the app's role→permission map; None ⇒ empty policy *)
@@ -128,11 +128,11 @@ password/email HTTP routes under `routes.auth_prefix`:
 ```ocaml
 let accounts =
   { Accounts.defaults with
-    mail = Some { from = "no-reply@acme.test"; site_name = Some "Acme"; templates = None } }
+    mail = Some (Accounts.Mailer.default ~from:"Acme <no-reply@acme.test>" ()) }
 ```
 
-(`templates = None` uses the built-in Fur templates keyed off `from` / `site_name`; supply
-`Accounts.Mailer.default ~from ()` to override.)
+These are Fennec's own mails. One of the app's own, `web/emails/please_verify.mlx`, takes the place of any of them:
+`{ (Accounts.Mailer.default ~from ()) with verify_email = (fun to_ ~url -> Please_verify.mail_to to_ ~url) }`.
 
 ### Step 2 — add one OAuth provider (a one-liner)
 
@@ -232,7 +232,7 @@ Each step is additive — the final config is just every override on one record:
 let accounts =
   { Accounts.defaults with
     password  = { Accounts.defaults.password with require_verified_email = true };
-    mail      = Some { from = "no-reply@acme.test"; site_name = Some "Acme"; templates = None };
+    mail      = Some (Accounts.Mailer.default ~from:"Acme <no-reply@acme.test>" ());
     passkeys  = Some { relying_party = rp };
     orgs      = Some { scim_prefix = Some "/scim/v2" };
     rbac      = Some policy;

@@ -746,7 +746,7 @@ let%test "methods: createUser under require_verified_email sends verification + 
   Fennec_mail.set_transport tr;
   let a = make ~secret:"accounts-test-secret-cuve" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
   configure a { default_config with require_verified_email = true };
-  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
+  set_email_templates a (Mailer.default ~from:"Acme <no-reply@acme.test>" ());
   Test_methods.register a;
   let rebound = ref None in
   let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
@@ -926,7 +926,7 @@ let%test "methods: enrollAccount sets the first password and rebinds user_id" =
 let%fixture forgetful_ () =
   Test_methods_runtime.registered := [];
   let a = make ~secret:"accounts-test-secret-fp" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
-  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
+  set_email_templates a (Mailer.default ~from:"Acme <no-reply@acme.test>" ());
   let _ = create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () in
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.30"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
@@ -1033,7 +1033,7 @@ let%test "methods: requestLoginToken emails a code; passwordless login over DDP 
   let tr, sent = Fennec_mail.capture () in
   Fennec_mail.set_transport tr;
   let a = make ~secret:"accounts-test-secret-pwl" ~store:(Accounts_store.Store.minimongo ()) ~password_hasher:F.hasher () in
-  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
+  set_email_templates a (Mailer.default ~from:"Acme <no-reply@acme.test>" ());
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.40"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
   ( match find_registered_ "requestLoginToken" inv [ Bson.doc [ ("email", Bson.str "ada@example.com") ] ] with

@@ -33,7 +33,7 @@ let%system "the morning nudge: one mail per owner with quiet deals, and never tw
   run_due sb morning;
   S.wait_until ~timeout:15.0 (fun () -> outbox_empty sb && nudge_mails () > 0);
   let box = mailbox () in
-  S.check "the four quiet deals are each in a mail, once" (S.count_of box "quiet 1" + S.count_of box "quiet 2" = 4);
+  S.check "the four quiet deals are each in a mail, once in its text and once in its HTML" (S.count_of box "quiet 1" + S.count_of box "quiet 2" = 8);
   S.check "a mail links its deals' dens" (S.contains box "/dens/");
   S.check "each nudged deal says so on its den's timeline" (S.contains (nudge_lines sb) "= 4");
 

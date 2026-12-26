@@ -1,0 +1,16 @@
+(* For one member: what moved in their pack last week, and what is due. *)
+
+let subject ~(pack : Pack.t) = pack.name ^ " — your Monday digest"
+
+let section title = function
+  | [] -> frag []
+  | lines -> <section><h3>{title}</h3><ul>{each lines (fun line -> <li>{line}</li>)}</ul></section>
+
+let view ~(pack : Pack.t) ~handle ~news ~due =
+  <div>
+    <p>Morning {handle},</p>
+    {section "What moved last week" news}
+    {section "Due this week" due}
+    <p><a href={Paths.Tool.pack ~pack:pack.id}>Open the pack</a></p>
+    <p>Don't want these? <a href={Paths.Door.me ()}>Switch them off on your profile</a></p>
+  </div>

@@ -36,17 +36,36 @@ let of_call arguments =
     Some { name; hosts; also; moved; apps; computed = List.rev !computed }
   | _ -> None
 
+let is_serve e = match e.pexp_desc with Pexp_ident { txt = Lident "serve" | Ldot (_, { txt = "serve"; _ }); _ } -> true | _ -> false
+
+(* as [serve] has them, which is what their ports go by. One that is only made somewhere comes last *)
+let in_order ~served found =
+  let place endpoint = Option.value (List.find_index (List.memq endpoint) served) ~default:max_int in
+  List.stable_sort (fun one other -> compare (place one) (place other)) found
+
 let read source =
-  let found = ref [] in
+  let found = ref [] and named = ref [] and served = ref [] in
+  let within e visit = let before = !found in visit e; List.filter (fun one -> not (List.memq one before)) !found in
   let expr (self : Ast_iterator.iterator) e =
-    (match e.pexp_desc with Pexp_apply (called, arguments) when is_endpoint called -> Option.iter (fun endpoint -> found := endpoint :: !found) (of_call arguments) | _ -> ());
-    Ast_iterator.default_iterator.expr self e
+    match e.pexp_desc with
+    | Pexp_apply (called, arguments) when is_endpoint called ->
+      Option.iter (fun endpoint -> found := endpoint :: !found) (of_call arguments);
+      Ast_iterator.default_iterator.expr self e
+    | Pexp_apply (called, arguments) when is_serve called ->
+      let one e = match e.pexp_desc with Pexp_ident { txt = Lident name; _ } -> Some (Option.value (List.assoc_opt name !named) ~default:[]) | _ -> Some (within e (self.expr self)) in
+      List.iter (function Asttypes.Nolabel, e when list_of (fun _ -> Some ()) e <> None -> Option.iter (fun them -> served := them) (list_of one e) | _, e -> self.expr self e) arguments
+    | _ -> Ast_iterator.default_iterator.expr self e
+  in
+  let value_binding (self : Ast_iterator.iterator) vb =
+    match vb.pvb_pat.ppat_desc with
+    | Ppat_var { txt; _ } -> let made = within vb.pvb_expr (self.expr self) in named := (txt, made) :: !named
+    | _ -> Ast_iterator.default_iterator.value_binding self vb
   in
   match Parse.implementation (Lexing.from_string source) with
   | tree ->
-    let visit = { Ast_iterator.default_iterator with expr } in
+    let visit = { Ast_iterator.default_iterator with expr; value_binding } in
     visit.structure visit tree;
-    List.rev !found
+    in_order ~served:!served (List.rev !found)
   | exception (Syntaxerr.Error _ | Lexer.Error _) -> []
 
 let%test "they are read as they are written, with what stands behind them" =
@@ -57,3 +76,20 @@ let () = Fennec.(serve [ web; endpoint "admin" ~hosts [ Routes.desk ] |> Paw.use
   in
   let one = { name = "web"; hosts = []; also = [ ("/new", "/:id/edit") ]; moved = [ ("/a/:id", "/b/:id") ]; apps = [ "shop"; "docs" ]; computed = [] } in
   read source = [ one; { one with name = "admin"; also = []; moved = []; apps = [ "desk" ]; computed = [ "hosts" ] } ] && read "let x = (" = []
+
+let%test "their order is that of serve" =
+  let names source = List.map (fun endpoint -> endpoint.name) (read source) in
+  let made = {|let admin = endpoint "admin" [ Routes.desk ] let web = endpoint "web" [ Routes.shop ] |} in
+  names (made ^ "let () = serve [ web; admin ]") = [ "web"; "admin" ]
+  && names (made ^ {|let () = serve [ endpoint "api" [ Routes.api ]; web; admin ]|}) = [ "api"; "web"; "admin" ]
+  && names (made ^ "let () = serve all") = [ "admin"; "web" ]
+
+let addresses ~port endpoints =
+  let at i = Printf.sprintf "http://localhost:%d" (port + 1 + i) in
+  let variable name = "FENNEC_URL_" ^ String.map (function '-' -> '_' | letter -> Char.uppercase_ascii letter) name in
+  (* the first one is also meant where none is named *)
+  (if endpoints = [] then [] else [ ("FENNEC_URL", at 0) ]) @ List.mapi (fun i { name; _ } -> (variable name, at i)) endpoints
+
+let%test "each has the port behind the one before" =
+  addresses ~port:4000 (read {|let () = serve [ endpoint "web" [ Routes.shop ]; endpoint "back-room" [ Routes.desk ] ]|})
+  = [ ("FENNEC_URL", "http://localhost:4001"); ("FENNEC_URL_WEB", "http://localhost:4001"); ("FENNEC_URL_BACK_ROOM", "http://localhost:4002") ]

@@ -55,9 +55,10 @@ let[@workflow] move (actor : actor) (id : string) (a : action) (note : string) :
 (* the employer hears about every move a moderator or the clock made — the last two audit lines say which
    (their own moves — submit, withdraw, renew, fill — need no email) *)
 let[@after move] tell_employer (l : Listing.t) =
+  Access.contact l.org @@ fun employer ->
   match List.rev l.history with
-  | { status = Published; _ } :: { status = Pending; _ } :: _ -> Mails.approved l
-  | { status = Rejected; _ } :: { status = Published; _ } :: _ -> Mails.taken_down l
-  | { status = Rejected; _ } :: _ -> Mails.rejected l
-  | { status = Expired; _ } :: _ -> Mails.expired l
+  | { status = Published; _ } :: { status = Pending; _ } :: _ -> Listing_approved.send_to employer l
+  | { status = Rejected; _ } :: { status = Published; _ } :: _ -> Listing_taken_down.send_to employer l
+  | { status = Rejected; _ } :: _ -> Listing_rejected.send_to employer l
+  | { status = Expired; _ } :: _ -> Listing_expired.send_to employer l
   | _ -> ()

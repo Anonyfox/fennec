@@ -51,7 +51,7 @@ let%system "the Monday digest: fired by the cron at 07:00, one mail per member, 
   (* 07:00 on the next Monday: the scheduler's own pass at that instant *)
   ignore (E2e.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" monday));
   (* the console's reaction wrote the mails to the outbox; the dev server's worker sends them *)
-  let digests = "Sandstone Crew — your Monday digest" in
+  let digests = {|"subject":"Sandstone Crew — your Monday digest"|} in
   S.wait_until ~timeout:15.0 (fun () -> S.count_of (mailbox ()) digests >= 3);
   let box = mailbox () in
   S.check "exactly three Sandstone Crew digests" (S.count_of box digests = 3);

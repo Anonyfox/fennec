@@ -36,15 +36,7 @@ let pending_config : config Atomic.t = Atomic.make defaults
 let apply_settings t (cfg : config) =
   t.config <- cfg.password;
   t.settings <- cfg;
-  match cfg.mail with
-  | None -> ()
-  | Some m ->
-    let tpls =
-      match m.templates with
-      | Some tpls -> tpls
-      | None -> Mailer.default ?site_name:m.site_name ~from:(Fennec_mail.Address.of_string m.from) ()
-    in
-    set_email_templates t tpls
+  Option.iter (set_email_templates t) cfg.mail
 
 let make_native () =
   let cfg = Atomic.get pending_config in
@@ -113,8 +105,7 @@ module Wiring = struct
        [~link] from the mount path instead. *)
     let reset_link = default_link (p "password/reset") and verify_link = default_link (p "email/verify") in
     let login_link = default_link (p "email/login-link") and allow_signup = not t.config.forbid_client_account_creation in
-    let mail template (to_ : Email.binding) url =
-      Result.iter_error failwith (deliver t template ~email:(Email.address_to_string to_.email) ~url)
+    let mail (to_ : Email.binding) write = Result.iter_error failwith (deliver t write ~email:(Email.address_to_string to_.email))
     in
     [
       (* a password for the one that has forgotten it: whether there is an account is not said *)
@@ -136,10 +127,10 @@ module Wiring = struct
       email_verification_paw t ~mfa_required ~path:(p "email/verify") ~success ~error ();
       (* to sign in without a password: by a link that is opened, or a code that is typed in *)
       email_login_link_request_paw t ~path:(p "email/login-link-request") ~success ~error ()
-        ~send:(fun (sent : Email.issued) -> mail (fun m -> m.Mailer.login_link) sent.binding (login_link ~token:(Challenge.token_to_string sent.token)));
+        ~send:(fun (sent : Email.issued) -> mail sent.binding (fun mails to_ -> mails.login_link to_ ~url:(login_link ~token:(Challenge.token_to_string sent.token))));
       email_login_link_paw t ~allow_signup ~mfa_required ~path:(p "email/login-link") ~success ~error ();
       email_otp_request_paw t ~path:(p "email/otp-request") ~success ~error ()
-        ~send:(fun (sent : Email.otp) -> mail (fun m -> m.Mailer.login_code) sent.binding sent.code);
+        ~send:(fun (sent : Email.otp) -> mail sent.binding (fun mails to_ -> mails.login_code to_ ~code:sent.code));
       email_otp_paw t ~allow_signup ~mfa_required ~path:(p "email/otp") ~success ~error ();
     ]
 
@@ -230,7 +221,7 @@ let%test "Wiring: an OIDC + a SAML provider each mount their own authorize + cal
 let%fixture mail_probe_ () = post_ "/auth/password/reset-request"
 
 let%test "Wiring: a custom auth_prefix relocates the derived routes" =
-  let a = wired_ { defaults with mail = Some { from = "no-reply@acme.test"; site_name = None; templates = None }; routes = { auth_prefix = "/identity"; me_path = None } } in
+  let a = wired_ { defaults with mail = Some (Mailer.default ~from:"no-reply@acme.test" ()); routes = { auth_prefix = "/identity"; me_path = None } } in
   route_mounted_ a (post_ "/identity/password/reset-request")
   (* the default "/auth" location is now empty *)
   && (not (route_mounted_ a (mail_probe_ ())))
@@ -274,7 +265,7 @@ let%test "Wiring: zero-config derives an EMPTY route table (today's behaviour pr
   && (Paw.run (Wiring.routes a) (get_ "/anything")).H.status = 404
 
 let%test "Wiring: mail config mounts the password/email routes and nothing else" =
-  let a = wired_ { defaults with mail = Some { from = "no-reply@acme.test"; site_name = Some "Acme"; templates = None } } in
+  let a = wired_ { defaults with mail = Some (Mailer.default ~from:"Acme <no-reply@acme.test>" ()) } in
   route_mounted_ a (mail_probe_ ())
   && route_mounted_ a (post_ "/auth/email/otp-request")
   && route_mounted_ a (get_ "/auth/email/verify")
@@ -297,7 +288,7 @@ let%test "Wiring: an OAuth provider mounts authorize + callback under <prefix>/<
   && (not (route_mounted_ a (passkey_probe_ ())))
 
 let%test "Wiring: a narrowed config (mail only) omits passkey/scim/provider routes" =
-  let a = wired_ { defaults with mail = Some { from = "no-reply@acme.test"; site_name = None; templates = None } } in
+  let a = wired_ { defaults with mail = Some (Mailer.default ~from:"no-reply@acme.test" ()) } in
   route_mounted_ a (mail_probe_ ())
   && (not (route_mounted_ a (passkey_probe_ ())))
   && (not (route_mounted_ a (scim_probe_ ())))
@@ -331,8 +322,8 @@ let boot () =
    The link extractor reads the URL from the rendered text body and strips the query. *)
 let%fixture wired_with_mail_ () =
   let a = make ~secret:"accounts-test-secret-wiring-mail" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
-  a.settings <- { defaults with mail = Some { from = "no-reply@acme.test"; site_name = Some "Acme"; templates = None } };
-  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
+  a.settings <- { defaults with mail = Some (Mailer.default ~from:"Acme <no-reply@acme.test>" ()) };
+  set_email_templates a (Mailer.default ~from:"Acme <no-reply@acme.test>" ());
   a
 
 let%fixture link_path_in_ (m : Fennec_mail.t) =
@@ -401,8 +392,8 @@ let%test "defaults: zero-config is all-off with secure password defaults" =
   && defaults.password == default_config
 
 let%test "defaults: a one-field override is a one-liner that leaves the rest at defaults" =
-  let cfg = { defaults with mail = Some { from = "x@y.z"; site_name = Some "Acme"; templates = None } } in
+  let cfg = { defaults with mail = Some (Mailer.default ~from:"Acme <x@y.z>" ()) } in
   cfg.passkeys = None && cfg.orgs = None && cfg.providers = []
   && cfg.session = defaults.session
   && cfg.password = defaults.password
-  && (match cfg.mail with Some m -> m.from = "x@y.z" && m.site_name = Some "Acme" | None -> false)
+  && cfg.mail <> None

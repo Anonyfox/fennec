@@ -1,0 +1,8 @@
+let subject (l : Listing.t) _ = "New application: " ^ l.title
+
+let view (l : Listing.t) (a : Application.t) =
+  <div>
+    <p>{a.name} applied for “{l.title}”.</p>
+    {if a.note = "" then <p>They left no note.</p> else <blockquote>{a.note}</blockquote>}
+    <p>Their CV ({a.cv_name}) and note are waiting on <a href={Paths.Board.listings_id ~id:l.id}>the listing</a>.</p>
+  </div>

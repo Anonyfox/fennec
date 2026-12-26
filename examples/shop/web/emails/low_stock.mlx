@@ -1,0 +1,11 @@
+(* For the shopkeeper, whose links lead into the back room. *)
+let endpoint = "admin"
+
+let subject products = Printf.sprintf "Low stock: %d item%s to reorder" (List.length products) (if List.length products = 1 then "" else "s")
+
+let view (products : Product.t list) =
+  <div>
+    <p>These are running low, under 3 on the shelf:</p>
+    <table><tbody>{each products (fun p -> <tr><td>{p.name}</td><td>{p.stock} left</td></tr>)}</tbody></table>
+    <p><a href={Paths.Backroom.stock ()}>Restock them in the back room</a></p>
+  </div>

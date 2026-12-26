@@ -1,0 +1,8 @@
+(* What a visitor writes, for the roastery. An answer goes to the visitor. *)
+let subject ~name = "New note from " ^ name
+
+let view ~name ~email ~message =
+  <div>
+    <p>From: {name}, <a href={"mailto:" ^ email}>{email}</a></p>
+    <pre>{message}</pre>
+  </div>

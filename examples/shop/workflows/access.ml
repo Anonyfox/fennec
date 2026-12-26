@@ -5,4 +5,4 @@ module Accounts = Fennec.Accounts
 let () =
   Accounts.declare
     { Accounts.defaults with
-      mail = Some { from = Fennec.Mail.Address.to_string Mails.shop; site_name = Some "Fennec Supply Co."; templates = None } }
+      mail = Some (Accounts.Mailer.default ~from:Layout.from ()) }

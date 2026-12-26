@@ -33,7 +33,7 @@ let[@after nudge_owner] tell = function
   | Some n ->
     let handle = Access.handle_of n.owner in
     (match Fennec.Accounts.find_user (Fennec.Accounts.current ()) (Fennec.Accounts.By_id n.owner) with
-     | Ok (Some { emails = e :: _; _ }) -> Mails.nudge ~to_:e.address ~handle ~now:n.now n.deals
+     | Ok (Some { emails = e :: _; _ }) -> Gone_quiet.send_to (Fennec.Mail.Address.v ~name:handle e.address) ~handle ~now:n.now ~deals:n.deals
      | _ -> ());
     List.iter
       (fun (d : Deal.t) ->

@@ -120,7 +120,8 @@ let answers =
     ("run code after an order is placed", [ "let[@after]" ]);
     ("query documents by field", [ "[%q]" ]);
     ("add an index", [ "[%index]" ]);
-    ("send a confirmation email after checkout", [ "Mail.send"; "let[@after]" ]);
+    ("send a confirmation email after checkout", [ "Mail.send"; "let[@after]"; "let subject" ]);
+    ("write an html email template", [ "let subject" ]);
     ("validate an email field", [ "[@email]" ]);
     ("write a unit test", [ "let%test" ]);
     ("run a job every minute", [ "let[@every]" ]);
@@ -141,7 +142,7 @@ let answers =
     ("write an HTTP test", [ "let%http"; "Hunt.Http" ]);
     ("create a new app", [ "fennec new" ]);
     ("sort results by date", [ "[%sort]" ]);
-    ("send an email", [ "Mail.send" ]);
+    ("send an email", [ "Mail.send"; "let subject" ]);
     ("send a password reset email", [ "send_reset_password_email" ]);
     ("validate a form", [ "Sift.validate"; "Fur.Form" ]);
     ("log a user in", [ "login_with_password"; "Accounts.sign_in" ]);
@@ -196,7 +197,7 @@ let answers =
     ("insert a document", [ "Pulse.insert"; "Pulse.create" ]);
     ("subscribe to a publication in a component", [ "let query" ]);
     ("restrict a publication to the current user", [ "let visible" ]);
-    ("send a welcome email when a user signs up", [ "on_create_user"; "Mail.send"; "let[@after]"; "Fennec.Mail" ]);
+    ("send a welcome email when a user signs up", [ "on_create_user"; "Mail.send"; "let[@after]"; "Fennec.Mail"; "let subject" ]);
     ("hash a password", [ "Accounts.Password"; "password_hasher" ]);
     ("require login for a page", [ "let access"; "Who.signed_in" ]);
     ("retry a failing job", [ "let[@cron]"; "let[@every]"; "Mail.send"; "let[@after]" ]);

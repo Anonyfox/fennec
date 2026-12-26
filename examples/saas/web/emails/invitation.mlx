@@ -1,0 +1,8 @@
+let subject ~pack ~by = by ^ " invited you to " ^ pack ^ " on Packboard"
+
+let view ~pack ~by ~(role : Mate.role) ~token =
+  <div>
+    <p>{by} invited you to join {pack} on Packboard as a {String.lowercase_ascii (Mate.role_label role)}: {Mate.role_blurb role}.</p>
+    <p><a href={Paths.Door.invite_token ~token}>Join the pack</a></p>
+    <p>The link works once and for 7 days. If you weren't expecting this, ignore it.</p>
+  </div>

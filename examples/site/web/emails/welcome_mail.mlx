@@ -1,26 +1,25 @@
-(* A mail is a component: markup, and its styles beside it, which are written into each element, as the programs that show mails need it. *)
-[%%style {scss|
-.mailw { font-family: system-ui, -apple-system, Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #1a1a1a }
-.mailw-h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px }
-.mailw-p { font-size: 15px; line-height: 1.5; margin: 0 0 20px }
-.mailw-cta { display: inline-block; background: var(--brand); color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-size: 15px }
-.mailw-foot { font-size: 12px; color: #aaa; margin: 24px 0 0 }
-|scss}]
+(* A mail is a page that is sent: a subject, a view, and its styles, which are written into each element, as the programs that show mails need it. *)
+[%%style {css|
+.title { font-size: 20px; font-weight: 600; margin: 0 0 16px }
+.words { font-size: 15px; line-height: 1.5; margin: 0 0 20px }
+.button { display: inline-block; background: var(--brand); color: #ffffff; text-decoration: none; padding: 10px 18px; border-radius: 6px; font-size: 15px }
+|css}]
 
-let make ~name ~url () =
-  <div className="mailw">
-    <h1 className="mailw-h1">{"Welcome, " ^ name ^ "!"}</h1>
-    <p className="mailw-p">Thanks for signing up — confirm your email address to get started:</p>
-    <p><a className="mailw-cta" href={url}>Confirm email</a></p>
-    <p className="mailw-foot">— The Fennec team</p>
+let subject = "Welcome to Fennec"
+
+let view ~name =
+  <div>
+    <h1 class="title">Welcome, {name}!</h1>
+    <p class="words">Thanks for signing up. Confirm your email address to get started:</p>
+    <p><a class="button" href="/confirm">Confirm email</a></p>
   </div>
 
-let%test_unit "the welcome mail has its styles in its elements, and no var() that a mail program would not know" =
-  let check = Hunt_unit.check in
-  let mail = Fur_email.to_email (make ~name:"Ada" ~url:"https://x.test/confirm" () ()) in
-  let has = Hunt_unit.contains mail in
-  check "wrapper styles inlined from [%%style]" (has "max-width: 480px");
-  check "var(--brand) resolved to a literal at build time" (has "background: #e8590c");
-  check "no var() left in the output" (not (has "var("));
-  check "dynamic content rendered" (has "Welcome, Ada!");
-  check "href preserved" (has "https://x.test/confirm")
+let%test_unit "it has its styles in its elements, a text beside it, and links that lead home" =
+  let mail = mail_to (Fennec.Mail.Address.v "ada@x.test") ~name:"Ada" in
+  let html = Option.get mail.html and check = Hunt_unit.check in
+  let has = Hunt_unit.contains html in
+  check "those of the layout" (has "max-width: 480px");
+  check "a color of the theme, as it is" (has "background: #e8590c" && not (has "var("));
+  check "who it is for" (has "Welcome, Ada!");
+  check "a whole link" (has "href=\"http" && has "/confirm\"");
+  check "the text" (String.starts_with ~prefix:"Welcome, Ada!\n\nThanks for signing up." (Option.get mail.text))

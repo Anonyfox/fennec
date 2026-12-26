@@ -1663,12 +1663,10 @@ let pct_encode s =
 
 let default_link path ~token = mail_base_url () ^ path ^ "?token=" ^ pct_encode token
 
-let deliver t (select : Mailer.templates -> Mailer.template) ~email ~url =
+let deliver t (write : Mailer.templates -> Fennec_mail.Address.t -> Fennec_mail.t) ~email =
   match t.email_templates with
   | None -> Error "Accounts: email templates not configured (call set_email_templates first)"
-  | Some tpls -> (
-    let msg = Mailer.message ~from:tpls.Mailer.from ~site_name:tpls.Mailer.site_name (select tpls) ~email ~url in
-    match Fennec_mail.send_later msg with Ok () -> Ok () | Error e -> Error (Fennec_mail.string_of_error e))
+  | Some templates -> Result.map_error Fennec_mail.string_of_error (Fennec_mail.send_later (write templates (Fennec_mail.Address.v email)))
 
 let send_verification_email t ?(link = default_link "/verify-email") uid =
   match find_required_user t uid with
@@ -1680,7 +1678,7 @@ let send_verification_email t ?(link = default_link "/verify-email") uid =
       match issue_email_verification t ~ttl:t.config.verify_token_lifetime uid email with
       | Error e -> Error (string_of_error e)
       | Ok issued ->
-        deliver t (fun tp -> tp.Mailer.verify_email) ~email ~url:(link ~token:(Challenge.token_to_string issued.Email.token))))
+        deliver t (fun mails to_ -> mails.verify_email to_ ~url:(link ~token:(Challenge.token_to_string issued.Email.token))) ~email))
 
 let%test "send_verification_email renders the template and delivers via the ambient transport" =
   let has hay sub =
@@ -1691,7 +1689,7 @@ let%test "send_verification_email renders the template and delivers via the ambi
   let tr, sent = Fennec_mail.capture () in
   Fennec_mail.set_transport tr;
   let a = make ~secret:"accounts-test-secret-mail" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
-  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v ~name:"Acme" "no-reply@acme.test") ());
+  set_email_templates a (Mailer.default ~from:"Acme <no-reply@acme.test>" ());
   match create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
   | Error _ -> false
   | Ok user -> (
@@ -1726,7 +1724,7 @@ let%test "create_user_verifying_email creates the user AND sends one verificatio
   let tr, sent = Fennec_mail.capture () in
   Fennec_mail.set_transport tr;
   let a = make ~secret:"accounts-test-secret-cuve" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
-  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v ~name:"Acme" "no-reply@acme.test") ());
+  set_email_templates a (Mailer.default ~from:"Acme <no-reply@acme.test>" ());
   ( match create_user_verifying_email a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
   | Error _ -> false
   | Ok user ->
@@ -1750,7 +1748,7 @@ let send_reset_password_email t ?(link = default_link "/reset-password") email =
     match issue_password_reset t ~ttl:t.config.reset_token_lifetime email with
     | Error e -> Error (string_of_error e)
     | Ok None -> Ok ()
-    | Ok (Some pr) -> deliver t (fun tp -> tp.Mailer.reset_password) ~email ~url:(link ~token:(Challenge.token_to_string pr.token))
+    | Ok (Some pr) -> deliver t (fun mails to_ -> mails.reset_password to_ ~url:(link ~token:(Challenge.token_to_string pr.token))) ~email
 
 (* Passwordless: issue a one-time CODE bound to [email], deliver it via the [login_code] template, and
    return the challenge token to pair with the code at login. Always issues (any email — passwordless
@@ -1766,7 +1764,7 @@ let send_login_token_email t ?(ttl = 600.) email =
     | Ok issued ->
       Result.map
         (fun () -> Challenge.token_to_string issued.Email.token)
-        (deliver t (fun tp -> tp.Mailer.login_code) ~email:(Email.address_to_string address) ~url:issued.Email.code))
+        (deliver t (fun mails to_ -> mails.login_code to_ ~code:issued.Email.code) ~email:(Email.address_to_string address)))
 
 let send_enrollment_email t ?(link = default_link "/enroll-account") uid =
   match issue_enrollment t ~ttl:t.config.enroll_token_lifetime uid with
@@ -1775,7 +1773,7 @@ let send_enrollment_email t ?(link = default_link "/enroll-account") uid =
     match primary_email en.user with
     | None -> Error "Accounts: user has no email address for enrollment"
     | Some email ->
-      deliver t (fun tp -> tp.Mailer.enroll_account) ~email ~url:(link ~token:(Challenge.token_to_string en.token)))
+      deliver t (fun mails to_ -> mails.enroll_account to_ ~url:(link ~token:(Challenge.token_to_string en.token))) ~email)
 
 let enroll_account_user t token ~password =
   match t.password_hasher with

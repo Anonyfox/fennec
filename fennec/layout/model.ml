@@ -158,6 +158,9 @@ let read folder =
       if not (for_machines || Sys.file_exists (Filename.concat folder ("web/apps/" ^ name ^ "/layout.mlx"))) then
         failwith (Printf.sprintf "web/apps/%s: an app has a layout.mlx, which stands around its pages: let view = <main>{outlet ()}</main>" name))
     apps;
+  let mails = Filename.concat folder "web/emails" in
+  if List.exists (fun file -> module_of file <> None) (files mails) && not (Sys.file_exists (Filename.concat mails "layout.mlx")) then
+    failwith "web/emails: layout.mlx says who the mails are from, and what stands around them: let from = \"The Shop <orders@shop.example>\" and let view = <main>{outlet ()}</main>";
   { shared = shared folder;
     apps = List.map (app folder) apps;
     theme = Sys.file_exists (Filename.concat folder "web/theme.css");

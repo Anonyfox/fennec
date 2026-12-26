@@ -181,7 +181,7 @@ names the apps.
 | `web/components/` | parts of pages, each with its style and its tests |
 | `web/publications/` | what components show live: which rows, and who may see them |
 | `web/methods/` | what components do on the server |
-| `web/emails/` | mails, written like components |
+| `web/emails/` | mails, written like pages: `subject` and `view`; `layout.mlx` says who they are from |
 | `web/theme.css` | the colours and fonts of everything |
 | `public/` | files, served as they are |
 | `test/` | what needs a server or a browser; all other tests stand in the file they test |

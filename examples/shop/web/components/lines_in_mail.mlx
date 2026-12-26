@@ -1,0 +1,16 @@
+(* What was ordered, for a mail. *)
+[%%style {css|
+.lines { width: 100%; border-collapse: collapse }
+.what { padding: 4px 0 }
+.price { padding: 4px 0; text-align: right }
+|css}]
+
+let make ~(order : Order.t) () =
+  <table class="lines">
+    <tbody>
+      {each order.lines (fun l ->
+        <tr><td class="what">{l.qty} × {l.name}</td><td class="price">{Money.format (Money.line ~unit_price:l.unit_price ~qty:l.qty)}</td></tr>)}
+      <tr><td class="what">Shipping</td><td class="price">{if order.shipping = 0 then "free" else Money.format order.shipping}</td></tr>
+      <tr><td class="what"><b>Total</b></td><td class="price"><b>{Money.format order.total}</b></td></tr>
+    </tbody>
+  </table>

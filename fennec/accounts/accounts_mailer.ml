@@ -1,138 +1,63 @@
 module Mail = Fennec_mail
 
-type rendered = { subject : string; text : string; html : Fur.vnode option }
-
-(* a template renders the email for one account flow. It takes only primitives — the configured site name,
-   the recipient address, and the action URL — so this module sits BELOW accounts core (no dependency on
-   the user record), and an app can override any field. *)
-type template = site_name:string -> email:string -> url:string -> rendered
+type template = Mail.Address.t -> url:string -> Mail.t
 
 type templates = {
-  site_name : string;
-  from : Mail.Address.t;
   verify_email : template;
   reset_password : template;
   enroll_account : template;
-  login_code : template;
-      (* passwordless sign-in: [url] carries the one-time CODE (not a link) for this flow *)
+  login_code : Mail.Address.t -> code:string -> Mail.t;
   login_link : template;
 }
 
-(* ---- the default Fur templates: one clean, email-safe layout (inline styles, no external CSS) ---- *)
+(* ---- those that are there by themselves ---- *)
 
-let layout ~site_name ~heading ~intro ~cta_label ~url ~footer =
-  Fur.h "div"
-    [ Fur.attr "style" "font-family:system-ui,-apple-system,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1a1a1a" ]
-    [ Fur.h "h1" [ Fur.attr "style" "font-size:20px;font-weight:600;margin:0 0 16px" ] [ Fur.text heading ];
-      Fur.h "p" [ Fur.attr "style" "font-size:15px;line-height:1.5;margin:0 0 20px" ] [ Fur.text intro ];
-      Fur.h "p"
-        [ Fur.attr "style" "margin:0 0 24px" ]
-        [ Fur.h "a"
-            [ Fur.attr "href" url;
-              Fur.attr "style"
-                "display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:15px"
-            ]
-            [ Fur.text cta_label ]
-        ];
-      Fur.h "p" [ Fur.attr "style" "font-size:13px;color:#555;line-height:1.5;margin:0 0 4px" ] [ Fur.text footer ];
-      Fur.h "p"
-        [ Fur.attr "style" "font-size:13px;color:#888;word-break:break-all;margin:0 0 16px" ]
-        [ Fur.text url ];
-      Fur.h "p" [ Fur.attr "style" "font-size:12px;color:#aaa;margin:0" ] [ Fur.text ("— " ^ site_name) ]
-    ]
+open Fur
 
-let default_verify : template =
- fun ~site_name ~email:_ ~url ->
-  { subject = "Verify your email for " ^ site_name;
-    text =
-      Printf.sprintf
-        "Welcome to %s!\n\nConfirm your email address by opening this link:\n%s\n\nIf you did not create this account, you can safely ignore this message.\n"
-        site_name url;
-    html =
-      Some
-        (layout ~site_name ~heading:"Verify your email"
-           ~intro:(Printf.sprintf "Confirm your email address to finish setting up your %s account." site_name)
-           ~cta_label:"Verify email" ~url
-           ~footer:"If you did not create this account, you can safely ignore this email.")
-  }
+let styled tag style children = h tag [ attr "style" style ] children
+let line style words = styled "p" style [ text words ]
+let intro = line "font-size:15px;line-height:1.5;margin:0 0 20px"
 
-let default_reset : template =
- fun ~site_name ~email:_ ~url ->
-  { subject = Printf.sprintf "Reset your %s password" site_name;
-    text =
-      Printf.sprintf
-        "We received a request to reset your %s password.\n\nReset it here:\n%s\n\nIf you did not request this, you can ignore this message — your password will not change.\n"
-        site_name url;
-    html =
-      Some
-        (layout ~site_name ~heading:"Reset your password"
-           ~intro:(Printf.sprintf "We received a request to reset your %s password." site_name)
-           ~cta_label:"Reset password" ~url
-           ~footer:"If you did not request this, you can ignore this email — your password will not change.")
-  }
+let button ~url says =
+  let look = "display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:10px 18px;border-radius:6px;font-size:15px" in
+  styled "p" "margin:0 0 24px" [ h "a" [ attr "href" url; attr "style" look ] [ text says ] ]
 
-let default_enroll : template =
- fun ~site_name ~email:_ ~url ->
-  { subject = Printf.sprintf "You're invited to %s" site_name;
-    text =
-      Printf.sprintf "You have been invited to %s.\n\nSet your password to activate your account:\n%s\n"
-        site_name url;
-    html =
-      Some
-        (layout ~site_name ~heading:(Printf.sprintf "Welcome to %s" site_name)
-           ~intro:"You have been invited. Set a password to activate your account."
-           ~cta_label:"Set your password" ~url ~footer:"This invitation link will expire after a while.")
-  }
+let sheet ~site_name ~heading ~footer inside =
+  styled "div" "font-family:system-ui,-apple-system,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1a1a1a"
+    ((styled "h1" "font-size:20px;font-weight:600;margin:0 0 16px" [ text heading ] :: inside)
+    @ [ line "font-size:13px;color:#555;line-height:1.5;margin:0 0 16px" footer; line "font-size:12px;color:#888;margin:0" ("— " ^ site_name) ])
 
-(* a code-centric layout (no CTA link): the one-time code shown large + monospace *)
-let code_layout ~site_name ~heading ~intro ~code ~footer =
-  Fur.h "div"
-    [ Fur.attr "style" "font-family:system-ui,-apple-system,Arial,sans-serif;max-width:480px;margin:0 auto;padding:24px;color:#1a1a1a" ]
-    [ Fur.h "h1" [ Fur.attr "style" "font-size:20px;font-weight:600;margin:0 0 16px" ] [ Fur.text heading ];
-      Fur.h "p" [ Fur.attr "style" "font-size:15px;line-height:1.5;margin:0 0 16px" ] [ Fur.text intro ];
-      Fur.h "p"
-        [ Fur.attr "style" "font-size:30px;font-weight:700;letter-spacing:6px;font-family:monospace;margin:0 0 24px" ]
-        [ Fur.text code ];
-      Fur.h "p" [ Fur.attr "style" "font-size:13px;color:#888;line-height:1.5;margin:0 0 4px" ] [ Fur.text footer ];
-      Fur.h "p" [ Fur.attr "style" "font-size:12px;color:#aaa;margin:0" ] [ Fur.text ("— " ^ site_name) ]
-    ]
+let default ?site_name ~from () =
+  let from = Mail.Address.of_string from in
+  let site_name = match (site_name, from.name) with Some name, _ | None, Some name -> name | None, None -> "Fennec" in
+  let mail ~subject ~heading ~footer to_ inside = Mail.of_view ~from ~to_:[ to_ ] ~subject (sheet ~site_name ~heading ~footer inside) in
+  { verify_email =
+      (fun to_ ~url ->
+        mail to_ ~subject:("Verify your email for " ^ site_name) ~heading:"Verify your email" ~footer:"If you did not create this account, you can ignore this email."
+          [ intro (Printf.sprintf "Confirm your email address to finish setting up your %s account." site_name); button ~url "Verify email" ]);
+    reset_password =
+      (fun to_ ~url ->
+        mail to_ ~subject:(Printf.sprintf "Reset your %s password" site_name) ~heading:"Reset your password"
+          ~footer:"If you did not request this, you can ignore this email, and your password will not change."
+          [ intro (Printf.sprintf "We received a request to reset your %s password." site_name); button ~url "Reset password" ]);
+    enroll_account =
+      (fun to_ ~url ->
+        mail to_ ~subject:("You're invited to " ^ site_name) ~heading:("Welcome to " ^ site_name) ~footer:"This link will expire after a while."
+          [ intro "You have been invited. Set a password to activate your account."; button ~url "Set your password" ]);
+    login_code =
+      (fun to_ ~code ->
+        mail to_ ~subject:(Printf.sprintf "Your %s sign-in code" site_name) ~heading:"Your sign-in code"
+          ~footer:"It expires shortly. If you did not request it, you can ignore this email."
+          [ intro (Printf.sprintf "Use this code to finish signing in to %s:" site_name); line "font-size:30px;font-weight:700;letter-spacing:6px;font-family:monospace;margin:0 0 24px" code ]);
+    login_link =
+      (fun to_ ~url ->
+        mail to_ ~subject:("Sign in to " ^ site_name) ~heading:("Sign in to " ^ site_name) ~footer:"The link expires shortly. If you did not request it, you can ignore this email."
+          [ intro "Open this link and you are signed in. It works once."; button ~url "Sign in" ]) }
 
-let default_login_code : template =
- fun ~site_name ~email:_ ~url ->
-  { subject = Printf.sprintf "Your %s sign-in code" site_name;
-    text =
-      Printf.sprintf "Your sign-in code for %s is:\n\n%s\n\nIt expires shortly. If you did not request it, ignore this email.\n"
-        site_name url;
-    html =
-      Some
-        (code_layout ~site_name ~heading:"Your sign-in code"
-           ~intro:(Printf.sprintf "Use this code to finish signing in to %s:" site_name) ~code:url
-           ~footer:"This code expires shortly. If you did not request it, you can ignore this email.")
-  }
-
-let default_login_link : template =
- fun ~site_name ~email:_ ~url ->
-  { subject = Printf.sprintf "Sign in to %s" site_name;
-    text = Printf.sprintf "Sign in to %s by opening this link:\n%s\n\nIt works once and expires shortly. If you did not request it, ignore this email.\n" site_name url;
-    html =
-      Some
-        (layout ~site_name ~heading:(Printf.sprintf "Sign in to %s" site_name) ~intro:"Open this link and you are signed in. It works once."
-           ~cta_label:"Sign in" ~url ~footer:"The link expires shortly. If you did not request it, you can ignore this email.")
-  }
-
-let default ?(site_name = "Fennec") ~from () =
-  {
-    site_name;
-    from;
-    verify_email = default_verify;
-    reset_password = default_reset;
-    enroll_account = default_enroll;
-    login_code = default_login_code;
-    login_link = default_login_link;
-  }
-
-(* render a chosen template into a ready-to-send message (html via Fur.to_html, text as-is) *)
-let message ~from ~site_name (tpl : template) ~email ~url =
-  let r = tpl ~site_name ~email ~url in
-  Mail.make ~from ~to_:[ Mail.Address.v email ] ~subject:r.subject ~text:r.text
-    ?html:(Option.map Fur.to_html r.html) ()
+let%test "each says whose it is and what to do, as HTML and as a text" =
+  let all = default ~from:"Acme <no-reply@acme.test>" () and to_ = Mail.Address.v "ada@x.test" and url = "https://acme.test/v?token=1" in
+  List.for_all
+    (fun (what, (mail : Mail.t)) ->
+      let text = Option.get mail.text in
+      Hunt_unit.contains mail.subject "Acme" && Hunt_unit.contains text what && Hunt_unit.contains text "— Acme" && Hunt_unit.contains (Option.get mail.html) what && mail.to_ = [ to_ ])
+    [ (url, all.verify_email to_ ~url); (url, all.reset_password to_ ~url); (url, all.enroll_account to_ ~url); (url, all.login_link to_ ~url); ("123456", all.login_code to_ ~code:"123456") ]

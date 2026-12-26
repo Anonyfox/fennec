@@ -45,7 +45,7 @@ let digest_at ~now =
         | [], _ | _, [] -> ()
         | _, first :: _ ->
           List.iter (fun (x : Saved_search.t) -> ignore (Saved_search.save { x with last_sent = now })) searches;
-          Mails.digest ~email:first.email groups
+          New_dens.send_to (Fennec.Mail.Address.v first.email) groups
       end)
     by_user
 

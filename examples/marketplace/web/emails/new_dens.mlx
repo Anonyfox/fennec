@@ -1,0 +1,18 @@
+(* One mail a day for a seeker: each of their searches with its new dens. *)
+
+let subject groups =
+  let n = List.fold_left (fun n (_, listings) -> n + List.length listings) 0 groups in
+  Printf.sprintf "%d new den%s for your searches" n (if n = 1 then "" else "s")
+
+let view (groups : (string * Listing.t list) list) =
+  <div>
+    {each groups (fun (label, listings) ->
+      <section>
+        <h3>{label}</h3>
+        <ul>
+          {each listings (fun l ->
+            <li><a href={Paths.Board.job_slug ~slug:l.slug}>{l.title}</a> — {l.org_name}, {Listing.salary_label l}</li>)}
+        </ul>
+      </section>)}
+    <p><a href={Paths.Board.searches ()}>Manage your saved searches</a></p>
+  </div>

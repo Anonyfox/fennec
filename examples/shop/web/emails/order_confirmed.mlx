@@ -1,0 +1,10 @@
+let subject (o : Order.t) = "Order " ^ o.number ^ " — we've got it"
+
+let view (o : Order.t) =
+  <div>
+    <p>Hi {o.name},</p>
+    <p>Thanks for outfitting with us. Your order {o.number} is in, and the gear is set aside for you.</p>
+    <Lines_in_mail order=(o) />
+    <p>It ships once payment arrives. We'll write again when it's on its way.</p>
+    <p><a href={Paths.Supply.orders_id ~id:o.id}>Your order, any time</a></p>
+  </div>

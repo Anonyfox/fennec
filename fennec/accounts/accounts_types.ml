@@ -285,7 +285,7 @@ let default_password_config =
 
 (* ---- the umbrella declarative config: one record an app fills from [defaults] ---------------------
 
-   Every field is optional via [defaults]; a dev writes [{ defaults with mail = Some {…} }] and nothing
+   Every field is optional via [defaults]; a dev writes [{ defaults with mail = Some (Mailer.default …) }] and nothing
    else. The sub-records each carry their own defaults so a partial override stays a one-liner. This is
    DATA — the {!Accounts_http.Wiring} seam folds it into a route table + a method gate. Omitting it (the
    {!defaults} value) reproduces today's behaviour exactly: every feature/method on, [defaults.password]
@@ -303,15 +303,6 @@ type session_config = {
 }
 
 let default_session_config = { cookie = "_fennec_login"; path = "/"; lifetime = 86_400.; validate_every_request = false }
-
-(* transactional account email (Meteor's Accounts.emailTemplates): the [from] address, the site name
-   rendered into the default templates, and optional per-flow template overrides. Present ([mail = Some
-   …]) turns on the password/email HTTP routes in {!Accounts_http.Wiring}. *)
-type mail_config = {
-  from : string;  (* the [From:] address for all account email *)
-  site_name : string option;  (* the product name rendered into the default templates *)
-  templates : Accounts_mailer.templates option;  (* full template override; [None] ⇒ the defaults for [from]/[site_name] *)
-}
 
 (* passkeys / WebAuthn: the relying party (RP id + name + allowed origins). Present ([passkeys = Some …])
    mounts the passkey registration/assertion JSON routes. *)
@@ -375,7 +366,7 @@ type 'a provider =
 type config = {
   session : session_config;
   password : password_config;
-  mail : mail_config option;  (* Some ⇒ password/email routes are wired *)
+  mail : Accounts_mailer.templates option;  (* the mails about an account; with them the password/email routes are wired *)
   passkeys : passkeys_config option;  (* Some ⇒ passkey routes are wired *)
   orgs : orgs_config option;  (* orgs.scim_prefix = Some p ⇒ SCIM battery at p *)
   rbac : Roles.policy option;  (* the app's role→permission map; None ⇒ the empty policy *)
@@ -385,7 +376,7 @@ type config = {
 
 (* [defaults] — the zero-config umbrella: today's behaviour exactly. Every optional feature off (None),
    secure password defaults, the framework session/route defaults, no extra providers. A dev overrides
-   one field at a time: [{ defaults with mail = Some { from; site_name = Some "Acme"; templates = None } }]. *)
+   one field at a time: [{ defaults with mail = Some (Mailer.default ~from:"Acme <no-reply@acme.example>" ()) }]. *)
 let defaults =
   {
     session = default_session_config;

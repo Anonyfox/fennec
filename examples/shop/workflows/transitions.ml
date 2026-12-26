@@ -56,9 +56,9 @@ let[@workflow] cancel id =
     o.lines;
   o
 
-let[@after mark_paid] paid_mail (o : Order.t) = Mails.send (Mails.paid o)
-let[@after ship] shipped_mail (o : Order.t) = Mails.send (Mails.shipped o)
-let[@after cancel] cancelled_mail (o : Order.t) = Mails.send (Mails.cancelled o)
+let[@after mark_paid] paid_mail (o : Order.t) = Order_paid.send_to (Placement.mailbox o) o
+let[@after ship] shipped_mail (o : Order.t) = Order_shipped.send_to (Placement.mailbox o) o
+let[@after cancel] cancelled_mail (o : Order.t) = Order_cancelled.send_to (Placement.mailbox o) o
 
 (* any of them, as the button says *)
 let apply (id : string) : action -> Order.t = function

@@ -1,0 +1,7 @@
+let subject (l : Listing.t) = "“" ^ l.title ^ "” is live"
+
+let view (l : Listing.t) =
+  <div>
+    <p>Good news: a moderator approved <a href={Paths.Board.job_slug ~slug:l.slug}>“{l.title}”</a>. It is live for 30 days.</p>
+    <p>We'll write 3 days before it expires so you can renew it.</p>
+  </div>

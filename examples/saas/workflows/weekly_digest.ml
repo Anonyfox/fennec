@@ -46,7 +46,7 @@ let[@workflow] digest_pack (pack : string) (now : float) : digest option =
 
 let[@after digest_pack] send = function
   | None -> ()
-  | Some d -> List.iter (fun (to_, handle) -> Mails.digest ~pack:d.pack ~to_ ~handle ~news:d.news ~due:d.due) d.to_
+  | Some d -> List.iter (fun (to_, handle) -> Monday_digest.send_to (Fennec.Mail.Address.v ~name:handle to_) ~pack:d.pack ~handle ~news:d.news ~due:d.due) d.to_
 
 let[@cron "0 7 * * 1"] weekly_digest () =
   let now = Pulse.Schedule.now () in

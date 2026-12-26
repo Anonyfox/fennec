@@ -39,18 +39,10 @@ let view () (f : Form.ctx) =
     <a class="contact-back" href="/">← back to the roastery</a>
   </div>
 
+(* The mail is the record, there is no database. Without a MAIL_URL it is written to the log, and into the mailbox of `fennec dev`. *)
 let submit () (t : t) =
-  (* The mail is the record, there is no database. Without a MAIL_URL it is written to the log. *)
-  let note =
-    Mail.make
-      ~from:(Mail.Address.v ~name:"Sandpaw Coffee" "hello@sandpaw.example")
-      ~to_:[ Mail.Address.v ~name:"The Roastery" "roastery@sandpaw.example" ]
-      ~reply_to:(Mail.Address.v ~name:t.name t.email)
-      ~subject:("New note from " ^ t.name)
-      ~text:(Printf.sprintf "From: %s <%s>\n\n%s\n" t.name t.email t.message)
-      ()
-  in
-  match Mail.send note with
+  let roastery = Mail.Address.v ~name:"The Roastery" "roastery@sandpaw.example" and visitor = Mail.Address.v ~name:t.name t.email in
+  match Mail.send (Contact_note.mail_to roastery ~reply_to:visitor ~name:t.name ~email:t.email ~message:t.message) with
   | Ok () -> redirect "/contact" ~flash:("Thanks, " ^ t.name ^ " — we'll be in touch soon.")
   | Error e ->
     prerr_endline ("contact: mail send failed — " ^ Mail.string_of_error e);

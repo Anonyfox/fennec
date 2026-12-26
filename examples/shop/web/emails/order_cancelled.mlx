@@ -1,0 +1,7 @@
+let subject (o : Order.t) = "Order " ^ o.number ^ " was cancelled"
+
+let view (o : Order.t) =
+  <div>
+    <p>Hi {o.name},</p>
+    <p><a href={Paths.Supply.orders_id ~id:o.id}>Order {o.number}</a> has been cancelled and nothing will be charged. If that's a surprise, just reply to this email.</p>
+  </div>

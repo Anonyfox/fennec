@@ -1,0 +1,8 @@
+let subject (l : Listing.t) = "“" ^ l.title ^ "” was taken down"
+
+let view (l : Listing.t) =
+  <div>
+    <p>After a report, a moderator took “{l.title}” off the board. Their reason:</p>
+    <blockquote>{l.reason}</blockquote>
+    <p><a href={Paths.Board.listings_id ~id:l.id}>Edit it and submit it again</a></p>
+  </div>

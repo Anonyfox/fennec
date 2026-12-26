@@ -1,0 +1,20 @@
+(* The morning nudge for one owner: the deals that nobody has touched in two weeks. *)
+
+let count = List.length
+
+let subject ~deals = if count deals = 1 then "A deal has gone quiet" else string_of_int (count deals) ^ " deals have gone quiet"
+
+let view ~handle ~now ~(deals : Deal.t list) =
+  <div>
+    <p>Morning {handle},</p>
+    <p>Nobody has touched {if count deals = 1 then "this deal" else "these deals"} in two weeks:</p>
+    <ul>
+      {each deals (fun d ->
+        <li>
+          <a href={Paths.Book.dens_den ~den:d.den}>{d.den_name} — {d.title}</a>
+          <div>{Deal.stage_label d.stage}, {Deal.coins d.value} coins, quiet {Deal.days_quiet ~now d} days</div>
+        </li>)}
+    </ul>
+    <p>A note or a stage move counts as a touch. This mail won't come again for a deal until it goes quiet again.</p>
+    <p><a href={Paths.Book.deals () ^ "?sort=touched"}>Your stale deals</a></p>
+  </div>

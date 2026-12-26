@@ -13,4 +13,4 @@ let[@workflow] restock (slug : string) (n : int) =
 
 (* Monday 07:00 UTC: tell the shopkeeper what to reorder — only when there is something to say *)
 let[@cron "0 7 * * 1"] low_stock_digest () =
-  match low () with [] -> () | products -> Mails.send (Mails.low_stock products)
+  match low () with [] -> () | products -> Low_stock.send_to (Fennec.Mail.Address.v ~name:"The Shopkeeper" "shopkeeper@fennec-supply.example") products

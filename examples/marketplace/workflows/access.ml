@@ -66,3 +66,7 @@ let owns uid org = match org_of uid with Some (o : Org.t) -> o.id = org | None -
 (* the employer's own den; anybody else's is not there for them *)
 let own_den uid ~id =
   match Listing.find_one Listing.([%q id = id]) with Some l when owns uid l.org -> l | _ -> Fennec.not_found ()
+
+(* who hears of what happens to the listings of an org *)
+let contact org tell =
+  match Org.find_one Org.([%q id = org]) with Some ({ contact; _ } : Org.t) when contact <> "" -> tell (Fennec.Mail.Address.v contact) | _ -> ()

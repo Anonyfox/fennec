@@ -1,0 +1,12 @@
+let from = "Fennec <no-reply@fennec.dev>"
+
+[%%style {css|
+.sheet { font-family: system-ui, -apple-system, Arial, sans-serif; max-width: 480px; margin: 0 auto; padding: 24px; color: #1a1a1a }
+.from { font-size: 12px; color: #aaa; margin: 24px 0 0 }
+|css}]
+
+let view =
+  <div class="sheet">
+    {outlet ()}
+    <p class="from">— The Fennec team</p>
+  </div>

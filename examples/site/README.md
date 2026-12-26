@@ -24,7 +24,7 @@ examples/site/
       style.css, script.ts  the frame of the app, and foreign JavaScript
     apps/admin/           the office, on admin.localhost
     components/           parts of pages, each with its style and its tests in the same file
-    emails/               a mail, written like a component
+    emails/               a mail, written like a page, and the layout of all mails
     methods/              what components ask of the server
   public/                 files, served as they are
   test/                   core/, http/, browser/, system/: what needs a database, a server, a browser, `fennec dev`

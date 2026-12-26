@@ -2,5 +2,5 @@
 let access () = if not Fennec.is_dev then not_found ()
 
 let get ~conn () =
-  Welcoming.welcome ~name:"Ada" ~address:"you@example.com";
+  Welcome_mail.send_to (Mail.Address.v ~name:"Ada" "you@example.com") ~name:"Ada";
   Conn.text conn "sent, open /_fennec/mailbox"

@@ -54,7 +54,7 @@ module Challenge = Accounts_challenge
 (** Password hashing and policy primitives. High-level password login remains on this core module. *)
 module Password = Accounts_password
 
-(** Email ownership, verification, magic links, and OTP login. *)
+(** Proof that somebody owns an address: verification, magic links, and OTP login. *)
 module Email = Accounts_email
 
 (* OAuth / OIDC / SAML are declared lower down (after the [provider] variant), because their facade
@@ -509,8 +509,8 @@ type password_config = {
 (** {1 The declarative config — one record, every field optional via {!defaults}}
 
     A userland app configures the whole Accounts subsystem from a single value: start from {!defaults}
-    and override one field at a time ([{ Accounts.defaults with mail = Some { from; site_name = Some
-    "Acme"; templates = None } }]). The umbrella is {b data}: {!Fennec.serve} hands it to {!start},
+    and override one field at a time ([{ Accounts.defaults with mail = Some (Accounts.Mailer.default
+    ~from:"Acme <no-reply@acme.example>" ()) }]). The umbrella is {b data}: {!Fennec.serve} hands it to {!start},
     which applies it to the process-native instance and auto-wires the routes + DDP methods it implies.
 
     {b Omitting it reproduces today's behaviour exactly} — every optional feature off, all methods on,
@@ -526,15 +526,6 @@ type session_config = {
   validate_every_request : bool;
       (** ask the store on every request whether the session and the account still are good. Off by default: then a
           request asks once in half a minute for each session, and what this server itself ends is over at once. *)
-}
-
-(** Transactional account email (Meteor's [Accounts.emailTemplates]). Setting [config.mail] turns on the
-    password/email HTTP routes in the auto-wiring. *)
-type mail_config = {
-  from : string;  (** the [From:] address for all account email *)
-  site_name : string option;  (** the product name rendered into the default templates *)
-  templates : Accounts_mailer.templates option;
-      (** full template override; [None] uses the defaults for [from] / [site_name] *)
 }
 
 (** Passkeys / WebAuthn. Setting [config.passkeys] mounts the passkey registration/assertion JSON routes. *)
@@ -604,7 +595,7 @@ type 'a provider = 'a Accounts_types.provider =
 type config = {
   session : session_config;
   password : password_config;
-  mail : mail_config option;  (** [Some] ⇒ the password/email routes are wired *)
+  mail : Accounts_mailer.templates option;  (** the mails about an account ({!Mailer}); with them the password/email routes are wired *)
   passkeys : passkeys_config option;  (** [Some] ⇒ the passkey routes are wired *)
   orgs : orgs_config option;
       (** SCIM wiring only: [orgs.scim_prefix = Some p] ⇒ the SCIM battery at [p]. Org operations
@@ -916,11 +907,10 @@ end
     {!Fennec_mail} (the [MAIL_URL] transport; with it unset, mail is logged to stdout). The outbox sends them
     ({!Fennec_mail.send_later}): no visitor waits for the mail server, and none is lost while it is away. *)
 
-(** The email templates — defaults + overrides, rendered with Fur (see {!Accounts_mailer}). *)
+(** The mails about an account (see {!Accounts_mailer}). *)
 module Mailer = Accounts_mailer
 
-(** Install the email templates ([from] + site name + per-flow Fur templates). Required before any
-    [send_*_email] verb; build one with [Mailer.default ~from ()]. *)
+(** Install the mails about an account. Required before any [send_*_email] verb; build them with [Mailer.default ~from ()]. *)
 val set_email_templates : t -> Mailer.templates -> unit
 
 (** Verify a user's email address: issue an email-verification challenge for their primary address and

@@ -17,7 +17,7 @@ let is_test item =
   | Pstr_extension (({ txt = "test" | "test_unit" | "prop" | "golden" | "fixture"; _ }, _), _) -> true
   | _ -> false
 
-type file = Method | Publication | Page_of of { live : bool; at : string list; chrome : Chrome.t } | Component
+type file = Method | Publication | Mail of (structure -> structure) | Page_of of { live : bool; at : string list; chrome : Chrome.t } | Component
 
 let lower_file ~browser kind str =
   let str = if browser then List.filter (fun item -> not (is_test item)) str else str in
@@ -30,6 +30,7 @@ let lower_file ~browser kind str =
   (* it is the server's OCaml, where [!] reads a ref *)
   | Method -> file ~signals:false (fun str -> leave_out ~always:[ "call" ] (Method_file.lower str))
   | Publication -> file ~signals:false (fun str -> leave_out ~always:Publication_file.of_the_browser (Publication_file.lower ~browser str))
+  | Mail lower -> file ~signals:false lower
   | Page_of { live; at; chrome } ->
     let lower = Page_file.lower ~browser ~live ~at ~chrome in
     file ~signals:true (fun str -> if live then leave_out ~always:[ "boot" ] (lower str) else lower str)
@@ -125,7 +126,11 @@ let file_of_app str =
       let unproved = tell (fun () -> Unproved.warnings ~before:[] str (Unproved.actions ~within:[] str)) in
       let front, str = Action_file.of_a_component ~browser (has_no_outlet str) in
       App.open_fur (open_names (front @ lower_file ~browser Component str)) @ unproved
-    | Email | Component -> let str = has_no_outlet str in App.open_fur (open_names (lower_file ~browser Component str))
+    | Email when not markup -> told (Error (Printf.sprintf "a mail is markup: name it %s.mlx. What it computes is in lib/, and what sends it in workflows/" (Tree.name_of_file str)))
+    | Email ->
+      let lower = if Tree.name_of_file str = "layout" then Email_file.layout ~loc else (ignore (has_no_outlet str); Email_file.mail ~loc) in
+      App.open_fur (open_names (lower_file ~browser (Mail lower) str))
+    | Component -> let str = has_no_outlet str in App.open_fur (open_names (lower_file ~browser Component str))
     | Method | Publication when markup -> told (Error (Printf.sprintf "nothing in here is seen, so this is OCaml: name it %s.ml" (Tree.name_of_file str)))
     | Method -> App.open_fur (open_names (lower_file ~browser Method str)) @ tell (fun () -> Unproved.(warnings ~before:[] str (takers [ "call" ] str)))
     | Publication ->
@@ -440,7 +445,7 @@ let%test "a file of the app that is called like a name of Fennec is told, and on
 
 (* a file of an app, as each side gets it; the app has these other files *)
 let%fixture of_app ?(others = []) path ~browser text =
-  let files = [ ("web/apps/shop/layout.mlx", "let view = outlet ()"); ("web/apps/press/layout.mlx", "let static = true") ] @ others @ [ (path, text) ] in
+  let files = [ ("web/apps/shop/layout.mlx", "let view = outlet ()"); ("web/apps/press/layout.mlx", "let static = true"); ("web/emails/layout.mlx", "let from = \"\"") ] @ others @ [ (path, text) ] in
   Hunt_unit.with_files files @@ fun folder ->
   let write file text = Out_channel.with_open_bin (Filename.concat folder file) (fun out -> output_string out text) in
   write Facts.file Facts.(to_string (of_model (Model.read folder)));
@@ -456,7 +461,7 @@ let%test "what is the server's by its folder is empty in the browser" =
     (fun (path, more) ->
       let of_app = of_app path ({|let access = public let key = "secret" let view = Fur.text key |} ^ more) in
       of_app ~browser:true = "" && Hunt_unit.contains (of_app ~browser:false) "secret")
-    [ ("workflows/ordering.ml", ""); ("services/deep/stripe.ml", ""); ("migrations/names.ml", {|let%ensure "names" = ()|}); ("seed/demo.ml", "let seed () = ()"); ("web/emails/welcome_mail.mlx", "");
+    [ ("workflows/ordering.ml", ""); ("services/deep/stripe.ml", ""); ("migrations/names.ml", {|let%ensure "names" = ()|}); ("seed/demo.ml", "let seed () = ()"); ("web/emails/welcome_mail.mlx", "let subject = key");
       ("web/apps/press/index.mlx", ""); ("web/apps/shop/feed.ml", "let get ~conn () = conn") ]
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =

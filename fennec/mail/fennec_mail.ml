@@ -20,6 +20,27 @@ let make ~from ?(to_ = []) ?(cc = []) ?(bcc = []) ?reply_to ~subject ?text ?html
     ?(attachments = []) () =
   { from; to_; cc; bcc; reply_to; subject; text; html; headers; attachments }
 
+let page ?(lang = "en") ~subject view =
+  let open Fur in
+  let head = [ h "meta" [ attr "charset" "utf-8" ] []; h "meta" [ attr "name" "viewport"; attr "content" "width=device-width, initial-scale=1" ] []; h "title" [] [ text subject ] ] in
+  document (h "html" [ attr "lang" lang ] [ h "head" [] head; h "body" [ attr "style" "margin:0" ] [ raw (Fur_email.to_email view) ] ])
+
+(* a mail lies in no site, so its links have to say which *)
+let whole ?endpoint link = if String.starts_with ~prefix:"/" link && not (String.starts_with ~prefix:"//" link) then Paw.Url.absolute ?endpoint link else link
+
+let of_view ~from ?to_ ?cc ?bcc ?reply_to ?headers ?attachments ?lang ?endpoint ~subject view =
+  let view = Fur.map_links (whole ?endpoint) view in
+  make ~from ?to_ ?cc ?bcc ?reply_to ~subject ~text:(Fur_email.to_text view ^ "\n") ~html:(page ?lang ~subject view) ?headers ?attachments ()
+
+let%test_unit "a mail of markup has a text, and links that lead somewhere" =
+  Hunt_unit.with_env [ ("PAW_URL", "https://den.example") ] @@ fun () ->
+  let link href = Fur.h "a" [ Fur.attr "href" href ] [ Fur.text "Look" ] in
+  let mail = of_view ~from:(Address.v "a@x.com") ~subject:"1 < 2" (Fur.frag [ Fur.h "p" [] [ link "/den/7" ]; Fur.h "p" [] [ link "https://else.example/" ] ]) in
+  let html = Option.get mail.html in
+  Hunt_unit.check "the text" (mail.text = Some "Look:\nhttps://den.example/den/7\n\nLook:\nhttps://else.example/\n");
+  Hunt_unit.check "its link" (Hunt_unit.contains html {|<a href="https://den.example/den/7">Look</a>|});
+  Hunt_unit.check "its title" (Hunt_unit.contains html "<title>1 &lt; 2</title>")
+
 type error = Invalid_message of string | Transport_error of string
 
 let string_of_error = function
@@ -250,3 +271,8 @@ let%test "on_before_send returning false drops the message via the ambient send"
   kept = Ok () && dropped = Ok () && List.length (sent ()) = 1
 
 let send_later m = hand_in ~later:true m
+
+let post m =
+  match send_later m with
+  | Ok () -> ()
+  | Error e -> Printf.eprintf "fennec: the mail %S is not sent: %s\n%!" m.subject (string_of_error e)

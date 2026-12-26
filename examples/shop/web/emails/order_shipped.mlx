@@ -1,0 +1,8 @@
+let subject (o : Order.t) = "Order " ^ o.number ^ " is on its way"
+
+let view (o : Order.t) =
+  <div>
+    <p>Hi {o.name},</p>
+    <p><a href={Paths.Supply.orders_id ~id:o.id}>Order {o.number}</a> left the den today. Its tracking number is {o.tracking}.</p>
+    <Lines_in_mail order=(o) />
+  </div>

@@ -61,7 +61,7 @@ let[@workflow] invite (uid : string) (pack : string) (email : string) (role : Ma
   in
   { pack = p; email; role; token = issued.token; by = Access.handle_of uid }
 
-let[@after invite] mail_invite (s : sent) = Mails.invite ~pack:s.pack.name ~by:s.by ~role:s.role ~to_:s.email ~token:s.token
+let[@after invite] mail_invite (s : sent) = Invitation.send_to (Fennec.Mail.Address.v s.email) ~pack:s.pack.name ~by:s.by ~role:s.role ~token:s.token
 
 (* join the pack an invite link opens, as [uid] — who must be the invited address. A second click on a
    used link by someone already in the pack just lands them there. *)

@@ -69,7 +69,7 @@ let[@workflow] apply (f : form) : Listing.t * Application.t =
     (l, a)
   | _ -> raise Not_open
 
-let[@after apply] tell_employer ((l : Listing.t), (a : Application.t)) = Mails.application_received l a
+let[@after apply] tell_employer ((l : Listing.t), (a : Application.t)) = Access.contact l.org (fun employer -> Application_received.send_to employer l a)
 
 (* the CV back — only for the owner of the listing's org; anyone else gets None (a 404, not a 403: an
    application's existence is nobody else's business) *)

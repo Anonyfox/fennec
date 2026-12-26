@@ -1,0 +1,7 @@
+let subject (o : Order.t) = "Order " ^ o.number ^ " — payment received"
+
+let view (o : Order.t) =
+  <div>
+    <p>Hi {o.name},</p>
+    <p>Payment for <a href={Paths.Supply.orders_id ~id:o.id}>order {o.number}</a> ({Money.format o.total}) arrived. We're packing it now.</p>
+  </div>

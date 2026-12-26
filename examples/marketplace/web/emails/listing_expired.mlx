@@ -1,0 +1,7 @@
+let subject (l : Listing.t) = "“" ^ l.title ^ "” has expired"
+
+let view (l : Listing.t) =
+  <div>
+    <p>“{l.title}” was live for 30 days and has come off the board.</p>
+    <p><a href={Paths.Board.listings_id ~id:l.id}>Renew it any time to put it back</a></p>
+  </div>
