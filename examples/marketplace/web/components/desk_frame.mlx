@@ -13,17 +13,22 @@
 @media (max-width: 760px) { .desk { grid-template-columns: 1fr } }
 |scss}]
 
+let access = public
+let%action sign_out () =
+  Fennec.Accounts.sign_out ();
+  redirect "/login"
+
 let make ~(who : string) ~(children : vnode list) () =
   <div class="desk">
     <nav class="desk-side" aria_label="Desk">
       <b>Denhunt desk</b>
       <a href="/">The queue</a>
       <span class="desk-who">{"Signed in as " ^ who}</span>
-      <form method="post" action="/logout"><button type="submit">Sign out</button></form>
+      <form method="post" action=(sign_out)><button type="submit">Sign out</button></form>
     </nav>
     <main class="desk-main">{Fur.frag children}</main>
   </div>
 
 let%test "the desk names who is moderating and offers sign-out" =
   let h = Fur.to_html (make ~who:"warden" ~children:[ Fur.text "Q" ] () ()) in
-  Hunt_unit.contains h "Signed in as warden" && Hunt_unit.contains h {|action="/logout"|}
+  Hunt_unit.contains h "Signed in as warden" && Hunt_unit.contains h {|action="/_do/desk_frame/sign_out"|}

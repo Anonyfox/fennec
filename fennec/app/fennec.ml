@@ -38,7 +38,9 @@ module Document = Fennec_web.Document
 module Web_app = Web_app
 module Who = Who
 
-let apps = Web_app.add
+module Web_root = Web_root
+
+let endpoint = App_endpoint.make
 
 (* Fur.csrf_field reads the token of the request being rendered — through the Csrf paw when the
    endpoint runs one (None otherwise: the field renders empty). *)
@@ -59,7 +61,6 @@ let is_dev = Setting.is_dev ()
 
 (* Apply an endpoint transform only in dev (see [is_dev]); in production the endpoint passes through
    untouched, so any routes the transform would add simply do not exist. The clean dev-only mount. *)
-let dev_only f e = if is_dev then f e else e
 
 (* Structured-concurrency helpers for handlers. A handler runs inside an Eio fiber, so it
    can fan out concurrent work (parallel DB queries / HTTP calls): the sub-fibers overlap
@@ -77,27 +78,6 @@ let both (f : unit -> 'a) (g : unit -> 'b) : 'a * 'b =
   let a = ref None and b = ref None in
   Eio.Fiber.both (fun () -> a := Some (f ())) (fun () -> b := Some (g ()));
   (Option.get !a, Option.get !b)
-
-(* [name] tells several web roots of one server apart *)
-let web_source ~name ~assets : Paw.Static.source =
-  if is_dev then Paw.Static.Dir (Fennec_host.Built.web_root ~name Sys.executable_name)
-  else Paw.Static.Embedded (name, assets)
-
-(* the static-serving paw for an app's web root. In DEV every asset is served [no-cache]
-   (the browser still caches, but always revalidates via the strong ETag, so a 304 when
-   unchanged is ~free) — otherwise a reloaded page would hydrate with a STALE cached bundle and
-   an edit would never show. In PROD the source is embedded and immutable, so Static's
-   content-aware default applies (HTML revalidates, other assets get a max-age). *)
-let static ~name ~assets : Paw.t =
-  let cache_control = if is_dev then Some "no-cache" else None in
-  let source = web_source ~name ~assets in
-  let serve = Paw.Static.make ?cache_control source in
-  match source with
-  | Embedded _ -> serve
-  | Dir root ->
-    fun c ->
-      if Conn.path c <> "/" then Option.iter (Dev_assets.await ~sleep:Eio_unix.sleep ~root) (Paw.Static.key (Conn.path c));
-      serve c
 
 (* The dev control socket. The CLI owns ALL filesystem watching (it's the one
    process that links the native fs-event watcher); the framework watches nothing.
@@ -338,7 +318,7 @@ let%test "a refusal raised by a route is its status, the rest is the app's" =
   && answer (Sift.Invalid [ Sift.err [ "title" ] "is required" ]) = 422
   && (answer_refusals branded (Handler_exception (Fur.Missing, req))).Paw.Http.body = "<h1>Lost</h1>"
 
-let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
+let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start ?guard
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
     failwith "Fennec.serve: a server is already running in this process — start the server in exactly one place";
@@ -357,6 +337,8 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_error ?on_start
          Dev_proto.env_console;
        exit 1)
   else
+  let () = match Web_app.unseen () with [] -> () | several -> List.iter (Printf.eprintf "fennec: %s\n%!") several; exit 1 in
+  Option.iter (fun ask -> Pulse.guard := ask) guard;
   with_runtime @@ fun ~env ~sw ->
   let net = Eio.Stdenv.net env in
   (* the engine sees the user's declared endpoints (so `Console.routes ()` can list them); start it

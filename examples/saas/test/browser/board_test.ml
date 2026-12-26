@@ -15,7 +15,7 @@ let sign_in who page =
          |> goto ~endpoint:"app" "/login"
          |> fill "input[name=login]" who
          |> fill "input[name=password]" "open-sesame"
-         |> click "form[action='/login'] button[type=submit]"
+         |> click "form[data-login] button[type=submit]"
          |> expect_url "/p/")
   |> E2e.hydrated
 

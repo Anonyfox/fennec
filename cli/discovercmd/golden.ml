@@ -49,7 +49,7 @@ let tasks =
     { query = "run the browser tests"; card = "plan"; uses_include = [ "fennec test" ]; evidence_include = [ "cli/fennec.ml" ] };
     { query = "choose Pulse live data vs local Fur state"; card = "compare";
       (* the local side is proven by a component of an example, not by the inside of the framework *)
-      uses_include = [ "Fur.signal"; "Fennec.Pulse" ];
+      uses_include = [ "Fur.signal"; "let query" ];
       evidence_include = [ "examples/site/web/components/counter.mlx" ] };
   ]
 
@@ -144,12 +144,12 @@ let answers =
     ("send an email", [ "Mail.send" ]);
     ("send a password reset email", [ "send_reset_password_email" ]);
     ("validate a form", [ "Sift.validate"; "Fur.Form" ]);
-    ("log a user in", [ "login_with_password"; "password_login_paw" ]);
-    ("log out", [ "Accounts.logout" ]);
+    ("log a user in", [ "login_with_password"; "Accounts.sign_in" ]);
+    ("log out", [ "Accounts.logout"; "Accounts.sign_out" ]);
     ("encode a record as json", [ "encode_json" ]);
     ("basic auth", [ "Paw.Basic_auth" ]);
     ("rate limit requests", [ "Paw.Rate_limit" ]);
-    ("serve static files", [ "Paw.Static"; "Fennec.static" ]);
+    ("serve static files", [ "Paw.Static" ]);
     ("websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
     ("server sent events", [ "Paw.sse"; "Paw.Sse" ]);
     ("upload a file", [ "Paw.file"; "Conn.file"; "Paw.Multipart"; "Pulse.Files" ]);
@@ -165,9 +165,9 @@ let answers =
     ("deploy to production", [ "fennec release" ]);
     ("reset the dev database", [ "fennec clean" ]);
     ("open a REPL", [ "fennec console" ]);
-    ("add a second app", [ "Fennec.apps" ]);
+    ("add a second app", [ "Fennec.endpoint" ]);
     ("set up https", [ "Fennec.Acme"; "Fennec.Tls"; "Paw.Acme"; "Paw.Force_https" ]);
-    ("csrf protection", [ "Paw.Csrf" ]);
+    ("csrf protection", [ "Fennec.endpoint"; "Paw.Csrf" ]);
     ("cors", [ "Paw.Cors" ]);
     ("session", [ "Paw.Session" ]);
     ("current user", [ "Accounts.user_id"; "Accounts.current_user"; "Accounts.user"; "Pulse.user_id" ]);
@@ -199,7 +199,7 @@ let answers =
     ("hash a password", [ "Accounts.Password"; "password_hasher" ]);
     ("require login for a page", [ "let access"; "Who.signed_in" ]);
     ("retry a failing job", [ "let[@cron]"; "let[@every]"; "Mail.send"; "let[@after]" ]);
-    ("redirect after login", [ "password_login_paw"; "Paw.redirect" ]);
+    ("redirect after login", [ "Accounts.sign_in"; "Paw.redirect" ]);
     ("show a form validation error", [ "Fur.Form"; "Sift.validate"; "Sift.error" ]);
     ("paginate a list of documents", [ "Pulse.find"; "let query" ]);
     ("cache a response", [ "Paw.Cache_control"; "Paw.Etag" ]);
@@ -260,7 +260,7 @@ let answers =
     ("rename a field in the database", [ "[@key]" ]);
     ("lazy load data in a component", [ "Fur.Data" ]);
     ("run code periodically on the client", [ "Fur.interval"; "every"; "setInterval"; "Platform" ]);
-    ("throttle login attempts", [ "password_login_paw"; "Accounts.make"; "login_with_password" ]);
+    ("throttle login attempts", [ "Accounts.sign_in"; "Accounts.make"; "login_with_password" ]);
     ("audit who changed what", [ "Accounts.Audit" ]);
     ("store a file upload", [ "Pulse.Files" ]);
     ("accept a file upload", [ "Paw.file"; "Conn.file"; "Pulse.Files" ]);

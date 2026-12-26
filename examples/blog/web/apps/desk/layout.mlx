@@ -13,9 +13,7 @@ let view =
          <nav class="desk-nav">
            <a href="/">Articles</a>
            <a href="/new">Write</a>
-           <form class="desk-signout-form" method="post" action="/logout">
-             <button class="desk-signout" type="submit">Sign out</button>
-           </form>
+           <Sign_out />
          </nav>}
     </header>
     <div class="outlet">{outlet ()}</div>

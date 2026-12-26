@@ -27,8 +27,8 @@ open Ppxlib
 let workflow_attr = Attribute.declare "workflow" Attribute.Context.value_binding Ast_pattern.(pstr nil) ()
 
 (** [let[@after place_order] confirm (o : Order.t) = …] is a reaction: it runs after the workflow
-    COMMITS, with its result — the place for side effects such as sending an email or notifying. A mail
-    sent here is delivered exactly once from the outbox; a rolled-back workflow fires nothing. Type
+    COMMITS, with its result — the place for what follows from it outside of the database, such as a call to another
+    service. A mail that is sent here is delivered exactly once from the outbox; a rolled-back workflow fires nothing. Type
     checked: the reaction must take the workflow's result type. *)
 let after_attr = Attribute.declare "after" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
 

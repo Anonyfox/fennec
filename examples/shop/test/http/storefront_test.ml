@@ -76,9 +76,9 @@ let%http "accounts are optional and gather a buyer's orders" =
   check "the same email can't open a second account" (fun () ->
       submit "/signup" [ ("email", "sand@dunes.example"); ("password", "sandstorm-test-1") ]
         ~expect:[ status 422; body_contains "already an account" ]);
-  check "a wrong password comes back with the error flag" (fun () ->
+  check "a wrong password shows the form again, and says so" (fun () ->
       submit "/login" [ ("login", "sand@dunes.example"); ("password", "wrong-wrong") ]
-        ~expect:[ status_3xx; header_contains "location" "/login?error=1" ]);
+        ~expect:[ status 422; body_contains "password didn't match" ]);
   check "a forgotten password: the mailed link sets a new one, once, and signs in" (fun () ->
       submit "/forgot" [ ("email", "nobody@dunes.example") ] ~expect:[ status 200; body_contains "Look at your mail" ];
       submit "/forgot" [ ("email", "sand@dunes.example") ] ~expect:[ status 200; body_contains "Look at your mail" ];

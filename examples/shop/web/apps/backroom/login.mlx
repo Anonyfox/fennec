@@ -1,13 +1,18 @@
-(* The shopkeeper signs in; the POST goes to Accounts.sign_in_routes. *)
+(* The shopkeeper signs in. *)
 let access = opened public
 let () = Head.title "Sign in — Back room"
 
-let view =
-  <form class="signin form" method="post" action="/login">
+(* What is sent. A refusal shows the form again, with the name still in it. *)
+type t = { login : string; [@trim] password : string } [@@deriving model]
+
+let view () (f : Form.ctx) =
+  <form class="signin form" method="post">
     <h1>Back room</h1>
-    {if Fur.query "error" <> None then <p class="notice bad">That didn't match a shopkeeper.</p> else <></>}
-    <label class="field"><span class="field-label">Username or email</span><input name="login" autocomplete="username" /></label>
+    {Form.error f ""}
+    <label class="field"><span class="field-label">Username or email</span><input name="login" value=(Form.value f "login") autocomplete="username" /></label>
     <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" /></label>
     <button class="btn" type="submit">Sign in</button>
     {if Fennec.is_dev then <p class="muted">Dev: shopkeeper / open-sesame</p> else <></>}
   </form>
+
+let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ~wrong:"That didn't match a shopkeeper." ())

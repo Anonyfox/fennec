@@ -129,9 +129,8 @@ val create_user :
 
 (** Sign out of the socket: clear the server-side DDP user binding and the local resume token — the
     whole sign-out for an app that signs in over the socket ({!login_with_password}). An app whose
-    sign-in is a server form holds a session COOKIE, which this call cannot clear: sign out there with a
-    plain POST to the logout route ([Accounts.logout_paw]) —
-    [<form method="post" action="/logout"><button>"Sign out"</button></form>]. *)
+    sign-in is a server form holds a session COOKIE, which this call cannot clear: sign out there with
+    [let%action sign_out () = Fennec.Accounts.sign_out (); redirect "/login"] behind a button. *)
 val logout : t -> (unit, error) result option Fur.signal
 
 (** Bump [auth_epoch] for other clients and install the replacement token on this client. *)

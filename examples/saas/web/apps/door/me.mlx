@@ -9,6 +9,10 @@ type t = {
 }
 [@@deriving model]
 
+let%action sign_out _uid =
+  Fennec.Accounts.sign_out ();
+  redirect "/login"
+
 let view uid (f : Form.ctx) =
   let () = Head.title "You — Packboard" in
   let packs = Packs.of_user uid in
@@ -32,7 +36,7 @@ let view uid (f : Form.ctx) =
     <h2>"Your packs"</h2>
     <ul>{each packs (fun (p : Pack.t) -> <li><a href=("/p/" ^ p.id)>{text p.name}</a></li>)}</ul>
     <p><a href="/new">"+ Start another pack"</a></p>
-    <form method="post" action="/logout"><button class="link" type="submit">"Sign out"</button></form>
+    <form method="post" action=(sign_out)><button class="link" type="submit">"Sign out"</button></form>
   </main>
 
 let submit uid (t : t) =

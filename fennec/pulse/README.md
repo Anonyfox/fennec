@@ -55,7 +55,7 @@ write → Backend.observe_changes → Reactive (one live set for all who ask the
 | Lib | Role |
 |---|---|
 | `fennec.pulse` | the engine: `Reactive` (live queries, pubs, methods) · `Typed` (codec-bound collections) |
-| `fennec.pulse.app` | the facade userland opens: `collection` / `publish` / `method_` / `insert` / `update` / `where` / `transaction` / `serve_ddp` |
+| `fennec.pulse.app` | the facade userland opens: `collection` / `publish` / `method_` / `insert` / `update` / `where` / `transaction` |
 | `fennec.pulse.live` (+ `.live.client`) | the merge box + DDP server glue; the browser/native DDP clients |
 | `fennec.pulse.method` | typed method definitions (shared by server dispatch + client stubs) |
 | `fennec.pulse.workflow` (+ `.ppx`) | transactional workflows, reactions, the effects outbox (exactly-once via idempotent delivery), the at-most-once cluster scheduler — each `.mli`'d, each `tick`-driveable in tests |

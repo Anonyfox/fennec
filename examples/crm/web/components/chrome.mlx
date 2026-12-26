@@ -17,6 +17,11 @@
 .chrome .signout:hover { color: #fff }
 |scss}]
 
+let access = public
+let%action sign_out () =
+  Fennec.Accounts.sign_out ();
+  redirect "/login"
+
 let sections role = [ ("/", "Dashboard"); ("/dens", "Dens"); ("/foxes", "Foxes"); ("/deals", "Deals"); ("/board", "Board") ] @ (if role = Some Staff.Manager then [ ("/import", "Import") ] else [])
 
 (* the section a path is in: "/" only itself, the rest by prefix (/dens/7 is in Dens) *)
@@ -32,7 +37,7 @@ let make ~(section : string) ~(handle : string) ~(role : Staff.role option) () =
     <div class="me" data_me=(handle)>
       <span>{text handle}</span>
       {match role with Some r -> <span class="role" data_role=(Staff.role_slug r)>{text (Staff.role_label r)}</span> | None -> <></>}
-      <form method="post" action="/logout"><button class="signout" type="submit">"Sign out"</button></form>
+      <form method="post" action=(sign_out)><button class="signout" type="submit">"Sign out"</button></form>
     </div>
   </header>
 

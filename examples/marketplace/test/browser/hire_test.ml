@@ -10,8 +10,8 @@ let sign_in ?endpoint who page =
   |> goto ?endpoint "/login"
   |> fill "input[name=login]" who
   |> fill "input[name=password]" "open-sesame"
-  |> click "form[action='/login'] button[type=submit]"
-  |> expect_detached "form[action='/login']"
+  |> click "form.form button[type=submit]"
+  |> expect_detached "input[name=password]"
 
 let%browser "post → approve → find → apply with a CV → the employer reads it" = fun page ->
   let page =

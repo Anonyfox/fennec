@@ -1,17 +1,21 @@
-(* A buyer signs in to see their orders; the POST goes to
-   Accounts.sign_in_routes (server.ml), which comes back here with ?error=1 on a miss. *)
+(* A buyer signs in to see their orders. *)
 let () = Head.title "Sign in — Fennec Supply Co."
 let () = Head.meta ~name:"robots" "noindex"
 
-let view =
+(* What is sent. A refusal shows the form again, with the name still in it. *)
+type t = { login : string; [@trim] password : string } [@@deriving model]
+
+let view () (f : Form.ctx) =
   <main class="wrap narrow">
     <h1 class="page-title">Sign in</h1>
     <p class="lead">See your orders. No account needed to buy — the pack checks out as a guest, too.</p>
-    {if Fur.query "error" <> None then <p class="notice bad">That email and password didn't match.</p> else <></>}
-    <form class="form" method="post" action="/login" data_signin="">
-      <label class="field"><span class="field-label">Email</span><input name="login" type="email" autocomplete="email" required=true /></label>
+    {Form.error f ""}
+    <form class="form" method="post" data_signin="">
+      <label class="field"><span class="field-label">Email</span><input name="login" value=(Form.value f "login") type="email" autocomplete="email" required=true /></label>
       <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
       <button class="button" type="submit">Sign in</button>
       <p class="fine">New here? <a href="/signup">Open an account</a> · <a href="/forgot">Forgot your password?</a></p>
     </form>
   </main>
+
+let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ~home:"/account" ~wrong:"That email and password didn't match." ())

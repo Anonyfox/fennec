@@ -50,13 +50,13 @@ let placed : string list ref Fur.Per_render.key = Fur.Per_render.key ()
 let error form name =
   let names = Fur.Per_render.get_or placed (fun () -> ref []) in
   names := name :: !names;
-  match List.filter_map (fun (e : Sift.error) -> match e.path with x :: _ when x = name -> Some e.msg | _ -> None) form.errors with
+  match List.filter_map (fun (e : Sift.error) -> match e.path with x :: _ when x = name -> Some e.msg | [] when name = "" -> Some e.msg | _ -> None) form.errors with
   | [] -> Fur.frag []
-  | told -> Fur.h "ul" [ Fur.attr "class" "errors" ] (List.map (fun m -> Fur.h "li" [] [ Fur.text m ]) told)
+  | told -> Fur.h "ul" (Fur.attr "class" "errors" :: (if name = "" then [ Fur.attr "role" "alert" ] else [])) (List.map (fun m -> Fur.h "li" [] [ Fur.text m ]) told)
 
 let unshown form =
   let names = match Fur.Per_render.get placed with Some names -> !names | None -> [] in
-  List.filter (fun (e : Sift.error) -> match e.path with x :: _ -> not (List.mem x names) | [] -> true) form.errors
+  List.filter (fun (e : Sift.error) -> not (List.mem (match e.path with x :: _ -> x | [] -> "") names)) form.errors
 
 let%test "a form shows what is stored, and then exactly what was sent" =
   let codec = Sift.(record Fun.id |> field (req "name" string) Fun.id |> seal) in
@@ -71,3 +71,4 @@ let%test "a message and an error are there when there is one, and else nothing" 
   && html (flash (ctx ())) = ""
   && html (error (ctx ~errors:[ Sift.err [ "name" ] "is empty" ] ()) "name") = {|<ul class="errors"><li>is empty</li></ul>|}
   && html (error (ctx ()) "name") = ""
+  && html (error (ctx ~errors:[ Sift.err [] "nobody of that name" ] ()) "") = {|<ul class="errors" role="alert"><li>nobody of that name</li></ul>|}

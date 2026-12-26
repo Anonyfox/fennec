@@ -1,19 +1,19 @@
-(* The POST goes to Accounts.sign_in_routes, which honours the [next] a guard
-   or an invite link sent the visitor here with — so they land where they were headed. *)
+(* Signing in, and on to where the visitor was going: a page that wanted it, or an invite. *)
 
 let access = opened public
 
-let view =
+(* What is sent. A refusal shows the form again, with the name still in it. *)
+type t = { login : string; [@trim] password : string } [@@deriving model]
+
+let view () (f : Form.ctx) =
   let () = Head.title "Sign in — Packboard" in
-  let next = Option.value (Fur.query "next") ~default:"" in
-  let signup = Fur.Url.with_query "/signup" [ ("next", next) ] in
+  let signup = Fur.Url.with_query "/signup" [ ("next", Option.value (Fur.query "next") ~default:"") ] in
   <main class="card-page">
     <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>"Packboard"</a>
     <h1>"Sign in"</h1>
-    {if Fur.query "error" <> None then <p class="notice bad" data_notice="error">"That didn't match an account."</p> else <></>}
-    <form class="form" method="post" action="/login" data_login="">
-      {if next = "" then <></> else <input type="hidden" name="next" value=next />}
-      <label class="field"><span class="field-label">"Username or email"</span><input name="login" autocomplete="username" required=true /></label>
+    {Form.error f ""}
+    <form class="form" method="post" data_login="">
+      <label class="field"><span class="field-label">"Username or email"</span><input name="login" value=(Form.value f "login") autocomplete="username" required=true /></label>
       <label class="field"><span class="field-label">"Password"</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
       <button class="button" type="submit">"Sign in"</button>
     </form>
@@ -21,11 +21,10 @@ let view =
     {if Fennec.is_dev then <p class="fine">"Dev: sable (alpha), rumi (builder), kit (scout) — password open-sesame"</p> else <></>}
   </main>
 
-let%test "sign-in keeps where the visitor was headed, and offers signup on the same way" =
+let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ())
+
+let%test "who came with an invite and has no account takes it along" =
   let r = Fur.Router.make () in
   Fur.Router.activate r;
   Fur.Router.set_path r "/login?next=%2Finvite%2Fabc";
-  let html = Fur.to_html_of make in
-  Hunt_unit.contains html {|name="next"|} && Hunt_unit.contains html {|value="/invite/abc"|}
-  && Hunt_unit.contains html "New here? <a"
-  && Hunt_unit.contains html {|href="/signup?next=%2Finvite%2Fabc"|}
+  Hunt_unit.contains (Fur.to_html (view () (Form.ctx ()))) {|href="/signup?next=%2Finvite%2Fabc"|}

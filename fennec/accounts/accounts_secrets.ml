@@ -164,7 +164,7 @@ let find_required_user t uid =
   | Ok None -> Error User_not_found
   | Ok (Some u) -> Ok u
 (* the throttle key for a login selector (normalized, so "Alice" and "alice" share one bucket) — the
-   DDP login and the HTTP {!Accounts_http.password_login_paw} charge the same one *)
+   DDP login and the HTTP {!Accounts_http.password_login} charge the same one *)
 let selector_rate_key = function
   | By_id id -> "id:" ^ id
   | By_email e -> "email:" ^ normalize_email e

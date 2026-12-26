@@ -17,7 +17,8 @@ h2 { font-size: 1.25rem; margin: 2rem 0 .7rem; }
 .field { display: grid; gap: .3rem; }
 .field-label { font-weight: 600; font-size: .9rem; }
 .field textarea, .field input { padding: .55rem .7rem; border: 1px solid var(--sand-deep); border-radius: 8px; font: inherit; }
-.field .error, .field-error { color: var(--bad); font-size: .88rem; }
+.errors { list-style: none; margin: .2rem 0 0; padding: 0; color: var(--bad); font-size: .88rem; }
+h1 + .errors { margin: 0 0 .8rem; }
 .row-btns { display: flex; gap: .6rem; }
 .btn { background: var(--night); color: #fff; border: 0; border-radius: 999px; padding: .55rem 1.2rem; font: inherit; font-weight: 700; cursor: pointer; }
 .btn.bad { background: var(--bad); }

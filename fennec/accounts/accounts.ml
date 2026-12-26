@@ -172,22 +172,48 @@ let require_role ?redirect role () = per_request (fun t -> Accounts_base.require
 let require_permission ?redirect permission () = per_request (fun t -> Accounts_base.require_permission t ?redirect permission ())
 let require_org ?redirect ?permission () = per_request (fun t -> Accounts_base.require_org t ?redirect ?permission ())
 
-let password_login_paw ?login_param ?password_param ?next_param ?mfa_required ~path ~success ~error () =
-  per_request (fun t -> Accounts_base.password_login_paw t ?login_param ?password_param ?next_param ?mfa_required ~path ~success ~error ())
-
 let%test "guards built before the config is applied do not freeze the singleton" =
   (* building a guard must not construct the native instance (that is what froze it to the defaults) *)
   let before = Option.is_some (Atomic.get native) in
   let (_ : Paw.t) = require_role Roles.Role.admin () in
-  let (_ : Paw.t) = password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" () in
   Option.is_some (Atomic.get native) = before
 
-let logout_paw ~path ~success () = per_request (fun t -> Accounts_base.logout_paw t ~path ~success ())
+let here what = match Paw.Conn.current () with Some conn -> conn | None -> invalid_arg (Printf.sprintf "Accounts.%s: there is no request here whose answer could have the cookie. It is called in a `submit` or a `let%%action`" what)
 
-let sign_in_routes ?(login = "/login") ?(logout = "/logout") ?(home = "/") ?after_logout () =
-  Paw.seq
-    [ password_login_paw ~path:login ~success:home ~error:(login ^ "?error=1") ();
-      logout_paw ~path:logout ~success:(Option.value after_logout ~default:login) () ]
+let sign_in ?(home = "/") ?second_factor ?(wrong = "That didn't match an account.") ~login ~password () =
+  let t = current () and conn = here "sign_in" in
+  let refuse reason = raise (Fur.Invalid { field = None; reason }) in
+  match Accounts_http.password_login t conn ~login ~password with
+  | None -> refuse wrong
+  | Some (Complete_login (_, session)) ->
+    ignore (set_login_cookie t conn session);
+    Accounts_http.onwards conn home
+  | Some (Step_up_required step_up) -> (
+    match second_factor with
+    | Some page -> Accounts_http.(mfa_redirect (keep_next (safe_next (Paw.Conn.param conn "next")) page) step_up)
+    | None -> refuse "This account has a second factor, and there is no page here that asks for it.")
+
+let sign_out () = ignore (logout (current ()) (here "sign_out"))
+
+let%test_unit "signing in leads on to where the visitor was going, and a wrong password says nothing of the account" =
+  let was = Atomic.get Accounts_base.native in
+  Fun.protect ~finally:(fun () -> Atomic.set Accounts_base.native was) @@ fun () ->
+  let t = test_accounts () in
+  Atomic.set Accounts_base.native (Some t);
+  ignore (create_user t ~username:"ada" ~password:"open-sesame" ());
+  let tries ?(query = "") login password =
+    let conn = Paw.Conn.make (Paw.Http.make_request ~meth:POST ~path:"/login" ~query_string:query ()) in
+    let went = match Paw.Conn.with_current conn (fun () -> sign_in ~home:"/me" ~login ~password ()) with to_ -> to_ | exception Fur.Invalid { reason; _ } -> reason in
+    (went, Paw.Headers.mem (Option.get (Paw.Conn.resp (Paw.Conn.text conn ""))).headers "set-cookie")
+  in
+  let is what expected got = Hunt_unit.check_eq what ~expected:(fst expected) ~got:(fst got); Hunt_unit.check (what ^ ", and the cookie") (snd expected = snd got) in
+  is "home" ("/me", true) (tries "ada" "open-sesame");
+  is "on" ("/dens/7", true) (tries ~query:"next=%2Fdens%2F7" "ada" "open-sesame");
+  is "never to another site" ("/me", true) (tries ~query:"next=%2F%2Fevil.example" "ada" "open-sesame");
+  let wrong = ("That didn't match an account.", false) in
+  is "a wrong password" wrong (tries "ada" "nope");
+  is "nobody of that name" wrong (tries "nobody" "nope");
+  is "nothing" wrong (tries "ada" "")
 
 (* ---- the advanced / internal surface, behind ONE namespace (Stage 3c facade re-layer) ------------
 

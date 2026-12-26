@@ -37,6 +37,10 @@ let state token =
 let role_of (i : Accounts.Org.invite) = Option.value (Access.role_of_name i.role) ~default:Mate.Scout
 let as_role i = let r = role_of i in Mate.role_label r ^ " — " ^ Mate.role_blurb r
 
+let%action sign_out () =
+  Fennec.Accounts.sign_out ();
+  stay ()
+
 let view ~token () (f : Form.ctx) =
   let () = Head.title "Your invite — Packboard" in
   let here = "/invite/" ^ token in
@@ -63,7 +67,7 @@ let view ~token () (f : Form.ctx) =
        <div data_state="other">
          <h1>{text ("An invite to " ^ p.name)}</h1>
          <p>{text ("It's for " ^ i.email ^ ", and you're signed in as " ^ mine ^ ". Sign out, then open the link again.")}</p>
-         <form method="post" action="/logout"><input type="hidden" name="next" value=here /><button class="button ghost" type="submit">"Sign out"</button></form>
+         <form method="post" action=(sign_out)><button class="button ghost" type="submit">"Sign out"</button></form>
        </div>
      | Sign_in (p, i) ->
        <div data_state="sign-in">

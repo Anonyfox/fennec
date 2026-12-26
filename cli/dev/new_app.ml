@@ -3,26 +3,9 @@
 let gitignore = "_build/\n.fennec/*\n!.fennec/app.dune\ndist/\n*.install\n"
 
 let server_ml =
-  {tmpl|(* The server: which hosts show which app, and what every request passes before that. *)
+  {tmpl|(* Which hosts show which apps. An app is a folder in web/apps/, and all that is in there is shown. *)
 
-module Pulse = Fennec.Pulse
-
-let main =
-  Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
-  |> Paw.pipe
-       [ Paw.Logger.make ();
-         Paw.Security_headers.make ();
-         Fennec.static ~name:"webroot" ~assets:Assets.lookup;
-         Pulse.serve_ddp ();  (* what is live comes this way *)
-         (* a form is taken only from our own pages, and its answer can wait for the next one *)
-         Paw.Session.make ();
-         Paw.Csrf.make () ]
-  |> Fennec.apps [ Pages.Routes.main ]
-
-(* once, before the first request: what an empty database begins with *)
-let setup () = ()
-
-let () = Fennec.serve ~on_start:setup [ main ]
+let () = Fennec.serve [ Fennec.endpoint "main" [ Routes.main ] ]
 |tmpl}
 
 let dune =
@@ -224,8 +207,8 @@ needs itself: `let access = may Access.publish`, or a function that proves it, `
 open below a closed layout, as the one for signing in.
 
 **Another app** is another folder in `web/apps/` with a `layout.mlx`. It gets a script of its own, and shares the components. In `server.ml` its name
-goes beside the first one, `[ Pages.Routes.main; Pages.Routes.admin ]`, if its layout says where it is, `let base = "/admin"`; or into an endpoint
-with a host of its own.
+goes beside the first one, `[ Routes.main; Routes.admin ]`, if its layout says where it is, `let base = "/admin"`; or into an endpoint
+of its own, `Fennec.endpoint "admin" ~hosts:[ "admin.example.com" ] [ Routes.admin ]`.
 
 ## A page with a form
 

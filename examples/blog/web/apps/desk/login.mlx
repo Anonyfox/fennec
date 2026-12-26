@@ -1,19 +1,20 @@
-(* The author signs in; the POST goes to Accounts.sign_in_routes (server.ml), which lands
-   them where they were headed: the [next] that they were sent here with. *)
+(* The author signs in, and goes on to the page that they wanted. *)
 let access = opened public
 let () = Head.title "Sign in · Desk"
 
-let view =
-  let next = Option.value (Fur.query "next") ~default:"" in
+(* What is sent. A refusal shows the form again, with the name still in it. *)
+type t = { login : string; [@trim] password : string } [@@deriving model]
+
+let view () (f : Form.ctx) =
   <main class="desk-wrap desk-signin">
     <h1>"Sign in"</h1>
-    {if Fur.query "error" <> None then <p class="desk-error">"Wrong username or password."</p> else <></>}
-    <form method="post" action="/login">
-      {if next = "" then <></> else <input type="hidden" name="next" value=(next) />}
-      <label>"Username"<input name="login" autocomplete="username" autofocus=true /></label>
+    {Form.error f ""}
+    <form method="post">
+      <label>"Username"<input name="login" value=(Form.value f "login") autocomplete="username" autofocus=true /></label>
       <label>"Password"<input name="password" type="password" autocomplete="current-password" /></label>
       <button type="submit">"Sign in"</button>
     </form>
     <p class="desk-hint">"Demo: " <code>"vera"</code> " / " <code>"correct-horse"</code></p>
   </main>
 
+let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ~wrong:"Wrong username or password." ())

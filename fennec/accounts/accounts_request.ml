@@ -216,7 +216,7 @@ let connects_as t c =
 let signed_in_now t c = fst (connects_as t c)
 
 (* where an anonymous visitor is sent to sign in: [location] (the login page) carrying [next] — the page
-   they were on, so {!password_login_paw} (which honours a local [next]) brings them straight back. Only
+   they were on, to which signing in leads on. Only
    for a GET (a POST cannot be replayed by a redirect) and never twice. *)
 let sign_in_location c location =
   let carries_next = List.exists (fun (k, _) -> k = "next") (Paw.Http.parse_query (match String.index_opt location '?' with Some i -> String.sub location (i + 1) (String.length location - i - 1) | None -> "")) in

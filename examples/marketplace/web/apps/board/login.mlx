@@ -1,20 +1,21 @@
-(* Seekers and employers sign in here; the POST goes to
-   Accounts.sign_in_routes, which honours the [next] a guard sent the visitor here with — so they
-   land back on the page they were headed for. *)
+(* Seekers and employers sign in here, and go on to where they were going. *)
 
-let view =
+(* What is sent. A refusal shows the form again, with the name still in it. *)
+type t = { login : string; [@trim] password : string } [@@deriving model]
+
+let view () (f : Form.ctx) =
   let () = Head.title "Sign in — Denhunt" in
   let () = Head.meta ~name:"robots" "noindex" in
-  let next = Option.value (Fur.query "next") ~default:"" in
   <main class="wrap narrow">
     <h1 class="page-title">Sign in</h1>
-    {if Fur.query "error" <> None then <p class="notice bad" data_notice="error">That didn't match an account.</p> else <></>}
-    <form class="form" method="post" action="/login" data_login="">
-      {if next = "" then <></> else <input type="hidden" name="next" value=next />}
-      <label class="field"><span class="field-label">Username or email</span><input name="login" autocomplete="username" required=true /></label>
+    {Form.error f ""}
+    <form class="form" method="post" data_login="">
+      <label class="field"><span class="field-label">Username or email</span><input name="login" value=(Form.value f "login") autocomplete="username" required=true /></label>
       <label class="field"><span class="field-label">Password</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
       <button class="button" type="submit">Sign in</button>
       <p class="fine">New here? <a href="/join">Join as a seeker or an employer</a>.</p>
       {if Fennec.is_dev then <p class="fine">Dev: rumi (seeker) or oasis (employer), password open-sesame</p> else <></>}
     </form>
   </main>
+
+let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ())

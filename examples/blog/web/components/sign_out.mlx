@@ -1,0 +1,11 @@
+(* The way out of the desk. *)
+let access = public
+
+let%action leave () =
+  Fennec.Accounts.sign_out ();
+  redirect "/login"
+
+let make () =
+  <form class="desk-signout-form" method="post" action=(leave)>
+    <button class="desk-signout" type="submit">Sign out</button>
+  </form>

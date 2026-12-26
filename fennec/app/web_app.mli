@@ -6,12 +6,27 @@
 type page = Drawn of Who.t | Page of Who.t * (string -> Paw.t) | Address of Who.t * (string * string option * Paw.t) list
 
 type t = {
+  name : string;  (** its folder *)
   mount : Fur.Mount.t option;  (** its pages; an app that only machines use has none *)
   layout : Who.t;  (** who may open what is in the app, unless a page says that it is {!Who.opened} *)
   login : string option;  (** its page for signing in *)
   styles : string;  (** of the components, for the head of each page *)
+  live : bool;  (** whether something in it is alive in the browser, and so wants a socket *)
+  files : string list;  (** its scripts and stylesheets, of which an app that can be installed keeps those that are there *)
   pages : (string * page) list;  (** the addresses, in the order in which they are asked *)
 }
+
+(** Its addresses for machines. *)
+val addresses : t -> string list
+
+(** Whether anything of these is sent with a form, or belongs to somebody. *)
+val takes_forms : t list -> bool
+
+(** All apps that the program has. [Routes] says it. *)
+val there_are : string list -> unit
+
+(** Those that no endpoint has shown so far, each with what to do. *)
+val unseen : unit -> string list
 
 (** All addresses of these apps, each by its own page, and below the base of an app with pages its [not_found] for the rest.
     What an app without pages does not have is the server's to say, see [~on_error] of {!Fennec.serve}.

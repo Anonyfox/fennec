@@ -12,7 +12,7 @@ type t =
 let shared = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "seed"; "web/components"; "web/methods"; "web/publications"; "web/emails" ]
 let folders = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "seed"; "web"; "test"; "vendor"; "public"; "private" ]
 
-let made = [ "shared"; "paths"; "frames"; "styles"; "assets"; "console" ]
+let made = [ "shared"; "paths"; "frames"; "styles"; "assets"; "routes"; "console" ]
 
 let of_path = function
   | [ "web"; "apps"; "routes.ml" ] -> Ok Made

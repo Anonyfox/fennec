@@ -248,16 +248,32 @@ Outside a Fennec app (a bare test) call `Accounts.start ~config ()` directly.
 
 ### Who may open what: `let access`
 
-Signing in and out is one line of `server.ml`, after the session and the CSRF paws. It answers `POST /login`, which leads on to where the visitor was
-headed, and `POST /logout`:
+The page to sign in is a page of the app, with its form and what happens with it in one file. Signing out stands behind a button:
 
 ```ocaml
-Paw.endpoint ~name:"app" ()
-|> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-|> Paw.use (Accounts.sign_in_routes ())
-|> Paw.use (Pulse.serve_ddp ())
-|> Fennec.apps [ Pages.Routes.desk ]
+(* web/apps/desk/login.mlx *)
+type t = { login : string; password : string } [@@deriving model]
+
+let access = opened public
+
+let view () (f : Form.ctx) =
+  <form method="post">
+    {Form.error f ""}
+    <input name="login" value=(Form.value f "login") autocomplete="username" />
+    <input name="password" type="password" autocomplete="current-password" />
+    <button>Sign in</button>
+  </form>
+
+let submit () (t : t) = redirect (Accounts.sign_in ~login:t.login ~password:t.password ())
+
+(* web/components/topbar.mlx *)
+let%action sign_out () =
+  Accounts.sign_out ();
+  redirect "/login"
 ```
+
+`Accounts.sign_in` leads on to where the visitor was headed. A miss shows the form again and never says what was wrong with it, and tries are
+limited for each address and each account.
 
 Who may open something is said where it is. A layout says it for all of its app, and a page or an address adds what it needs itself:
 
@@ -269,7 +285,7 @@ let access = opened public                     (* web/apps/desk/login.mlx: the l
 ```
 
 All are asked, from the layout inwards, before anything of the page runs. A guest who is refused is sent to `/login?next=<where they were going>`,
-the page at `/login` of that app or of another one of the endpoint: a page of yours, with a form that posts `login`, `password` and `next`. Somebody
+the page at `/login` of that app or of another one of the endpoint. Somebody
 who is signed in gets a **403** with the reason, never a way back to the sign-in, and `Fennec.not_found ()` is a 404 for everybody.
 
 An app does not compile until its layout says who may open it, and an address for machines says it itself, whatever stands around it. `public` is an

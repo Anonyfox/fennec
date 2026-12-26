@@ -37,6 +37,10 @@ let load ~conn _user =
   (* the cookie is right, but there is no such user any more *)
   | Ok None | Error _ -> redirect "/login"
 
+let%action sign_out _user =
+  Accounts.sign_out ();
+  redirect "/"
+
 let view (p : t) =
   <main className="me" id="me">
     <h1>{"Signed in as " ^ p.username}</h1>
@@ -59,7 +63,7 @@ let view (p : t) =
             </li>)}
        </ul>}
 
-    <form method="post" action="/logout">
+    <form method="post" action=(sign_out)>
       <button className="me-logout" type="submit">Sign out</button>
     </form>
   </main>
@@ -76,4 +80,4 @@ let%test_unit "the page names the user, the role, and the verified email" =
   check "role rendered" (has "admin");
   check "verified email rendered" (has "alice@example.com");
   check "verified marker" (has "verified");
-  check "sign-out is a POST, not a link" (has {|action="/logout"|} && has {|method="post"|} && not (has {|href="/logout"|}))
+  check "sign-out is a POST, not a link" (has {|action="?do=sign_out"|} && has {|method="post"|})

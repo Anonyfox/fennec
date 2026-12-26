@@ -158,36 +158,23 @@ let redirect_identity_completion t c ?mfa_required ~success ~error = function
 (* the login field is a username or an email — the one input a sign-in form has *)
 let login_selector login = if String.contains login '@' then By_email login else By_username login
 
-(* a failed sign-in goes back to [error] still carrying a safe [next], so the retry lands where the
-   visitor was headed too *)
-let keep_next ~next_param next error =
+(* a page on the way in still knows where the visitor was going *)
+let keep_next next page =
   match next with
-  | None -> error
-  | Some n -> error ^ (if String.contains error '?' then "&" else "?") ^ next_param ^ "=" ^ Paw.Http.percent_encode n
+  | None -> page
+  | Some n -> append_query page [ ("next", n) ]
 
-let%test "a failed sign-in keeps the safe next" =
-  keep_next ~next_param:"next" (Some "/post") "/login?error=1" = "/login?error=1&next=%2Fpost"
-  && keep_next ~next_param:"next" None "/login?error=1" = "/login?error=1"
+let%test "a page on the way in keeps the way on" = keep_next (Some "/post") "/code?by=app" = "/code?by=app&next=%2Fpost" && keep_next None "/code" = "/code"
 
-let password_login_paw t ?(login_param = "login") ?(password_param = "password") ?(next_param = "next") ?mfa_required
-    ~path ~success ~error () =
-  Paw.Route.post path (fun c ->
-      let next = safe_next (Conn.param c next_param) in
-      let error = keep_next ~next_param next error in
-      match (Conn.param c login_param, Conn.param c password_param) with
-      | Some login, Some password when login <> "" && password <> "" -> (
-        let selector = login_selector (String.trim login) in
-        (* the same throttle the DDP login charges (IP + account): a throttled attempt looks like a
-           wrong password — no oracle *)
-        match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(selector_rate_key selector) with
-        | Error _ -> Conn.redirect c error
-        | Ok () ->
-          let success = Option.value next ~default:success in
-          redirect_login_completion t c ?mfa_required ~success ~error
-            (login_with_password_completion t selector ~password))
-      | _ -> Conn.redirect c error)
+(* a failure that is never said to be another one: that there is no such account, or that somebody has tried too often *)
+let password_login t c ~login ~password =
+  if login = "" || password = "" then None
+  else
+    let selector = login_selector (String.trim login) in
+    match Throttle.login_allowed t.rate_limit ~ip:(Conn.remote_ip c) ~account:(selector_rate_key selector) with
+    | Error _ -> None
+    | Ok () -> Result.to_option (login_with_password_completion t selector ~password)
 
-let logout_paw t ~path ~success () = Paw.Route.post path (fun c -> Conn.redirect (logout t c) success)
 
 let password_reset_paw t ?(token_param = "token") ?(password_param = "password") ?mfa_required ~path
     ~success ~error () =

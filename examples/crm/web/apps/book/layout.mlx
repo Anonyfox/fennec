@@ -3,4 +3,5 @@ let () =
   Head.meta ~name:"robots" "noindex";
   Head.meta ~name:"theme-color" "#1f2a44"
 
-let view = <Shell>{outlet ()}</Shell>
+(* a guest at the door has no shell around them *)
+let view = if pathname () = "/login" then outlet () else <Shell>{outlet ()}</Shell>

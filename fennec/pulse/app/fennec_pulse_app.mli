@@ -7,14 +7,11 @@
     from the [@@deriving collection] models; writes validate against them (an invalid value cannot
     reach the database); reads decode with the skip policy.
 
-    What a browser watches and does stands in the files of [web/publications/] and [web/methods/], so a server only has the live socket, and what an empty
-    database begins with:
+    What a browser watches and does stands in the files of [web/publications/] and [web/methods/], so a server only says what an empty database begins
+    with:
 
-    {[ module Pulse = Fennec.Pulse
-
-       let web = Paw.endpoint () |> Paw.use (Pulse.serve_ddp ()) |> Fennec.apps [ Pages.Routes.main ]
-       let setup () = Pulse.seed Task.collection [ { Task.id = ""; title = "Buy milk"; body = "" } ]
-       let () = Fennec.serve ~on_start:setup [ web ] ]} *)
+    {[ let setup () = Fennec.Pulse.seed Task.collection [ { Task.id = ""; title = "Buy milk"; body = "" } ]
+       let () = Fennec.serve ~on_start:setup [ Fennec.endpoint "web" [ Routes.main ] ] ]} *)
 
 (** Conditions on what is stored, as [[%q …]] makes them. {!Filter.none} is met by nothing. *)
 module Filter = Fennec_pulse_sift.Filter
@@ -32,10 +29,9 @@ module T : module type of Fennec_pulse.Typed.Make (R)
 
 (** {1 Lifecycle} *)
 
-(** The DDP websocket paw for the endpoint pipeline — the one server→client realtime channel. Safe to
-    call at module-init time. The data layer needs no app-level start: [Fennec.serve] installs the ambient
-    Eio switch and (for a [burrow://] URL with an authority) opens the [mongosh] wire endpoint at boot,
-    all decided by [MONGO_URL].
+(** The websocket of DDP, which [Fennec.endpoint] has by itself. This is for one of another kind: a widget on the pages of somebody else wants
+    [~around:[ Pulse.serve_ddp ~origins:[ "blog.example.com" ] () ]] there. The data layer needs no app-level start: [Fennec.serve] installs the
+    ambient Eio switch and (for a [burrow://] URL with an authority) opens the [mongosh] wire endpoint at boot, all decided by [MONGO_URL].
     @param path where the socket is, without a slash at the end (default: ["/websocket"], where the browser looks for it)
     @param origins the hosts whose pages may connect, instead of its own: ["app.example.com"], ["*.example.com"]. A browser sends the
     cookies along from any page, so without this it is only for pages of the same host (and for programs, which are no page). *)
@@ -78,6 +74,10 @@ val upsert : 'a Def.t -> ?multi:bool -> where:Filter.t list -> Update.t -> int *
 val remove : 'a Def.t -> where:Filter.t list -> int
 
 (**/**)
+
+(* what [Fennec.serve ~guard] says of each method and publication *)
+val guard : (changes:bool -> string -> unit) ref
+
 
 (** What the browser watches live, by its name and the types of its parameters. *)
 module Publication = Fennec_pulse_method.Publication

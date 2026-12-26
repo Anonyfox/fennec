@@ -1,5 +1,7 @@
 type page = Drawn of Who.t | Page of Who.t * (string -> Paw.t) | Address of Who.t * (string * string option * Paw.t) list
-type t = { mount : Fur.Mount.t option; layout : Who.t; login : string option; styles : string; pages : (string * page) list }
+type t = { name : string; mount : Fur.Mount.t option; layout : Who.t; login : string option; styles : string; live : bool; files : string list; pages : (string * page) list }
+
+let addresses app = List.filter_map (function at, Address _ -> Some at | _ -> None) app.pages
 
 let part conn name = Option.value (Paw.Conn.path_param conn name) ~default:""
 
@@ -29,7 +31,7 @@ let or_missing (mount : Fur.Mount.t) =
 (* A socket has no page, so no page says who may open it. It is for the apps that are live: whoever none of them lets in gets none, wherever
    it is mounted. The one that reloads a page while it is written has nothing of the app, and the page for signing in needs it too. *)
 let sockets inside apps endpoint =
-  let live = List.filter (fun app -> match app.mount with Some (mount : Fur.Mount.t) -> not mount.static | None -> false) apps in
+  let live = List.filter (fun app -> app.live) apps in
   let asked = if live = [] then apps else live in
   if not (List.for_all (fun app -> Who.is_closed app.layout) asked) then endpoint
   else
@@ -39,6 +41,12 @@ let sockets inside apps endpoint =
     in
     let refuse = inside (List.hd asked) Who.anybody Fun.id in
     Paw.use_matched (fun conn -> if is_socket conn && not (List.exists (lets_in conn) asked) then refuse conn else conn) endpoint
+
+(* what the server says of everything, once the layout and before the page are asked *)
+let guarded serve conn =
+  let changes = match Paw.Conn.meth conn with GET | HEAD | OPTIONS -> false | _ -> true in
+  Paw.Conn.with_current conn (fun () -> !Fennec_pulse_app.guard ~changes (Paw.Conn.path conn));
+  serve conn
 
 let who_of = function Drawn who | Page (who, _) | Address (who, _) -> who
 
@@ -80,11 +88,35 @@ let with_components apps endpoint =
   let one endpoint (component, who) =
     match Who.actions who with
     | None -> endpoint
-    | Some actions -> Paw.post ?body:(Who.body who) (Fennec_fur_handler.Action.address ~component ":action") (act_of_a_component ~login who actions) endpoint
+    | Some actions -> Paw.post ?body:(Who.body who) (Fennec_fur_handler.Action.address ~component ":action") (guarded (act_of_a_component ~login who actions)) endpoint
   in
   if List.for_all (fun app -> app.mount = None) apps then endpoint else List.fold_left one endpoint !components
 
+(* Whether anything here is sent with a form. Where nothing is, there is no session, and so no secret that somebody would have to set. *)
+let takes_forms apps =
+  let acts who = Who.actions who <> None in
+  let page = function _, Page _ -> true | _, Drawn who -> acts who | _, Address _ -> false in
+  List.exists (fun app -> app.mount <> None && (app.login <> None || Who.is_closed app.layout || List.exists page app.pages)) apps
+  || (List.exists (fun app -> app.mount <> None) apps && List.exists (fun (_, who) -> acts who) !components)
+
+(* What the files of the program say that there is, and what has been shown of it. *)
+let built : string list ref = ref []
+let shown : string list ref = ref []
+let there_are names = built := names
+
+let unseen () =
+  let tell name = Printf.sprintf "web/apps/%s is shown nowhere. It goes into the list of an endpoint in server.ml: Fennec.endpoint \"%s\" [ Routes.%s ]" name name name in
+  List.map tell (List.filter (fun name -> not (List.mem name !shown)) !built)
+
+let%test "an app that no endpoint shows is told, with the line that shows it" =
+  let was = (!built, !shown) in
+  Fun.protect ~finally:(fun () -> built := fst was; shown := snd was) @@ fun () ->
+  there_are [ "shop"; "office" ];
+  shown := [ "shop" ];
+  match unseen () with [ told ] -> Hunt_unit.contains told {|Fennec.endpoint "office" [ Routes.office ]|} | _ -> false
+
 let add ?head ?(also = []) apps endpoint =
+  List.iter (fun app -> shown := app.name :: !shown) apps;
   List.iter check_proofs apps;
   let apps = with_also also apps in
   (* what is mounted deeper is asked first, or the one at / would say that it has no such page *)
@@ -105,7 +137,7 @@ let add ?head ?(also = []) apps endpoint =
       ?doc pattern serve
   in
   let login app = match app.login with None -> List.find_map (fun app -> app.login) apps | its_own -> its_own in
-  let inside app = Who.inside ~layout:app.layout ~login:(login app) in
+  let inside app who serve = Who.inside ~layout:app.layout ~login:(login app) who (guarded serve) in
   let page app endpoint = function
     | pattern, Page (who, serve) ->
       let serve = Who.further_in who (serve pattern) in
@@ -138,7 +170,7 @@ let%fixture app ?(base = "") ?(static = true) ?(layout = Who.anybody) ?login nam
   let router = List.fold_left (fun router (pattern, serve) -> match serve with
     | Drawn _ -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
     | _ -> Fur.Router.elsewhere pattern router) router pages in
-  { layout; login; styles = ""; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
+  { name; layout; login; styles = ""; live = not static; files = []; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
     mount = Some { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static } }
 
 let%fixture says text conn = Paw.Conn.text conn (text ^ part conn "id")
@@ -253,3 +285,17 @@ let%test "a socket is for the live apps: closed with all of them, open with one,
   && opens [ book (Some (guests_no ())); app ~static:false ~base:"/front" "front" [ ("/", seen) ] ]
   && (not (opens [ app ~layout:(guests_no ()) "desk" [ ("/", seen) ] ]))
   && opens ~headers:[] [ book (Some (guests_no ())) ] && opens ~path:Fennec_host.Livereload_page.endpoint [ book (Some (guests_no ())) ]
+
+let%test_unit "what the server says of everything is asked before each page, form and address, and a change is told from a look" =
+  let was = !Fennec_pulse_app.guard in
+  Fun.protect ~finally:(fun () -> Fennec_pulse_app.guard := was) @@ fun () ->
+  let asked = ref [] in
+  (Fennec_pulse_app.guard := fun ~changes at -> asked := (changes, at) :: !asked; if changes then raise (Fur.Forbidden "only a demonstration"));
+  let done_ = ref 0 in
+  let serve conn = incr done_; Paw.Conn.text conn "ok" in
+  let endpoint = add [ app "shop" [ ("/order", Page (Who.anybody, fun _ -> serve)); ("/hook", Address (Who.anybody, [ ("post", None, serve) ])) ] ] (Paw.endpoint ()) in
+  let ask meth path = match Paw.Endpoint.handler endpoint (Paw.Conn.make (Paw.Http.make_request ~meth ~path ())) with _ -> "answered" | exception Fur.Forbidden why -> why in
+  Hunt_unit.check_eq "a look" ~expected:"answered" ~got:(ask GET "/order");
+  Hunt_unit.check_eq "a form" ~expected:"only a demonstration" ~got:(ask POST "/order");
+  Hunt_unit.check_eq "an address" ~expected:"only a demonstration" ~got:(ask POST "/hook");
+  Hunt_unit.check "nothing was done" (!done_ = 1 && List.rev !asked = [ (false, "/order"); (true, "/order"); (true, "/hook") ])

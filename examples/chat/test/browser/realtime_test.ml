@@ -116,3 +116,11 @@ let%browser "installable and warm: subscriptions persist locally, a reload comes
   |> expect_text ".rooms .me" "ember"
   |> expect_text ".feed" "still here after a reload?"
   |> ignore
+
+let%browser "the worker is installed and keeps what the app is made of" = fun page ->
+  page
+  |> goto "/"
+  |> eval
+       "navigator.serviceWorker.ready.then(async (worker) => { const all = await caches.keys(); const kept = await (await caches.open(all[0])).keys(); window.kept = all.length + ' ' + kept.map((one) => new URL(one.url).pathname).join(' '); })"
+  |> wait_for ~descr:"one version, with the script, the sheet and both icons" "window.kept === '1 /_apps/den/main.css /_apps/den/main.js /icon-192.png /icon-512.png'"
+  |> ignore

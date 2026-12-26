@@ -1,0 +1,76 @@
+open Paw
+
+(* A page of somebody else can make a browser send something here, with our cookies. A form and a button bring a token that such a page does not
+   have. An address for machines is asked by programs, which have none: there it is enough that the browser says where a request comes from, and
+   one without cookies has nothing of anybody. *)
+let from_our_pages ~forms apps =
+  let by_origin = Same_origin.make () and by_token = if forms then Csrf.make () else Fun.id in
+  let by_origin conn = if Conn.req_header conn "cookie" = None then conn else by_origin conn in
+  let machines = Hashtbl.create 16 in
+  List.iter (fun at -> Hashtbl.replace machines at ()) (List.concat_map Web_app.addresses apps);
+  let is_for_machines conn = match Conn.route conn with Some at -> Hashtbl.mem machines at | None -> false in
+  (* what is answered in front of the session, as a file is, has no token either *)
+  fun conn -> if is_for_machines conn || not (Session.active conn) then by_origin conn else by_token conn
+
+let make ?(hosts = [ "*" ]) ?(around = []) ?also ?pwa name (apps : Web_app.t list) =
+  let forms = Web_app.takes_forms apps in
+  let installed pwa = Fennec_pwa.paw pwa ~is_dev:Web_root.is_dev ~file:Web_root.file ~precache:(List.concat_map (fun (app : Web_app.t) -> app.files) apps) in
+  Paw.endpoint ~name ~hosts ()
+  (* a load balancer asks every second, and nobody wants to read that *)
+  |> Paw.pipe [ Health.make (); Logger.make (); Security_headers.make (); Normalize_path.make () ]
+  |> Paw.pipe (Option.to_list (Option.map installed pwa))
+  |> Paw.use (Web_root.paw ())
+  (* after the files, so that none of them has a cookie. Who only looks gets none either *)
+  |> Paw.pipe (if forms then [ Session.make () ] else [])
+  |> Paw.use_matched (from_our_pages ~forms apps)
+  |> Paw.pipe around
+  |> Paw.pipe (if List.exists (fun (app : Web_app.t) -> app.live) apps then [ Fennec_pulse_app.serve_ddp () ] else [])
+  |> Web_app.add ?head:(Option.map Fennec_pwa.head_html pwa) ?also apps
+
+let%fixture app ?(draws = true) ?(live = false) pages : Web_app.t =
+  let router = Fur.Router.make ~not_found:(fun () () -> Fur.text "lost") () in
+  { name = "shop"; layout = Who.anybody; login = None; styles = ""; live; files = []; pages;
+    mount = (if draws then Some { base = ""; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = "shop"; static = not live } else None) }
+
+let%fixture hook = ("/hooks/:from", Web_app.Address (Who.anybody, [ ("post", None, fun conn -> Paw.Conn.text conn "took it") ]))
+let%fixture form = ("/new", Web_app.Page (Who.anybody, fun _ conn -> Paw.Conn.text conn (Option.value (Paw.Csrf.token_opt conn) ~default:"no token")))
+
+let%fixture ask endpoint =
+  let handler = Paw.Endpoint.handler endpoint in
+  fun ?(meth = Paw.Http.GET) ?(headers = []) ?(body = "") path ->
+    let headers = if body = "" then headers else ("content-type", "application/x-www-form-urlencoded") :: headers in
+    let conn = handler (Paw.Conn.make (Paw.Http.make_request ~host:"den.example" ~meth ~headers ~body ~path ())) in
+    Paw.Conn.apply_before_send conn (Option.value (Paw.Conn.resp conn) ~default:(Paw.Http.text ~status:404 "nobody"))
+
+let%test_unit "a form is taken with its token only, and an address for machines from whoever is no page of somebody else" =
+  let check = Hunt_unit.check in
+  let ask = ask (make "web" [ app [ hook; form ] ]) in
+  let page = ask "/new" in
+  let cookie = List.hd (String.split_on_char ';' (Option.get (Paw.Headers.get page.headers "set-cookie"))) in
+  let post headers ?body path = (ask ~meth:POST ~headers ?body path).Paw.Http.status in
+  let token = "_csrf_token=" ^ Paw.Http.percent_encode page.body in
+  check "with its token" (post [ ("cookie", cookie) ] ~body:token "/new" = 200);
+  check "without" (post [ ("cookie", cookie) ] "/new" = 403 && post [] "/new" = 403);
+  let evil = [ ("sec-fetch-site", "cross-site"); ("origin", "https://evil.example") ] in
+  check "a program" (post [] "/hooks/stripe" = 200 && post [ ("cookie", cookie) ] "/hooks/stripe" = 200);
+  check "a page of ours" (post [ ("cookie", cookie); ("sec-fetch-site", "same-origin") ] "/hooks/stripe" = 200);
+  check "a page of somebody else, with our cookies" (post (("cookie", cookie) :: evil) "/hooks/stripe" = 403);
+  check "and with none" (post evil "/hooks/stripe" = 200)
+
+let%test "who only looks has no cookie, a path has one form, and it says that it is there" =
+  let ask = ask (make "web" [ app [ ("/", Drawn Who.anybody) ] ]) in
+  Paw.Headers.get (ask "/").headers "set-cookie" = None && (ask "/healthz").status = 200 && (ask "//new/").status = 308
+  && Paw.Headers.get (ask "/").headers "x-content-type-options" = Some "nosniff"
+
+let%test "what is only for machines asks for no session, and is guarded all the same" =
+  let ask = ask (make "api" [ app ~draws:false [ hook ] ]) in
+  let post headers = (ask ~meth:POST ~headers "/hooks/x").Paw.Http.status in
+  post [] = 200 && post [ ("cookie", "a=b"); ("sec-fetch-site", "cross-site") ] = 403
+
+let%test "only what is live has a socket" =
+  let upgrade = [ ("upgrade", "websocket"); ("connection", "Upgrade"); ("sec-websocket-version", "13"); ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==") ] in
+  let opens live =
+    let conn = Paw.Endpoint.handler (make "web" [ app ~live [] ]) (Paw.Conn.make (Paw.Http.make_request ~meth:GET ~headers:upgrade ~path:"/websocket" ())) in
+    Option.is_some (Paw.Conn.websocket conn)
+  in
+  opens true && not (opens false)

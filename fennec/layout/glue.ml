@@ -89,13 +89,27 @@ let routes (model : Model.t) =
       | Some mount -> ("", "Some " ^ mount)
       | None -> ("", "None")
     in
-    Printf.sprintf "let %s =%s\n  { Fennec.Web_app.layout = %s; login = %s; styles = Styles.css; pages = [%s ];\n    mount = %s }\n" app.name before
+    let served = List.map (fun name -> Printf.sprintf "%S" ("/_apps/" ^ name)) in
+    let files =
+      if not app.drawn then []
+      else
+        (if app.static then [] else [ app.name ^ "/main.js" ])
+        @ (if styled model app then [ app.name ^ "/main.css" ] else [])
+        @ (if app.script <> None then [ app.name ^ "/vendor.js" ] else [])
+        @ List.filter_map (fun (page : Model.page) -> if page.kind = Live then Some (Model.name app.name page.file ^ "/main.js") else None) app.pages
+        @ if model.islands <> [] then [ "fur_islands/main.js" ] else []
+    in
+    let live = app.drawn && (model.islands <> [] || (not app.static) || List.exists (fun (page : Model.page) -> page.kind = Live) app.pages) in
+    Printf.sprintf "let %s =%s\n  { Fennec.Web_app.name = %S; layout = %s; login = %s; styles = Styles.css; live = %b; files = [%s]; pages = [%s ];\n    mount = %s }\n" app.name before app.name
       (if app.drawn then String.capitalize_ascii app.name ^ ".Layout.guard" else "Fennec.Who.anybody")
       (match login with Some path -> Printf.sprintf "Some %S" path | None -> "None")
+      live
+      (String.concat "; " (served files))
       (String.concat ";" (List.map page app.pages))
       mount
   in
   made ^ lines (List.map app model.apps)
+  ^ Printf.sprintf "let () = Fennec.Web_app.there_are [%s]\n" (String.concat "; " (List.map (fun (app : Model.app) -> Printf.sprintf "%S" app.name) model.apps))
 
 let style ~to_web (model : Model.t) (app : Model.app) =
   (* a component's style is in no layer, so it wins over the frame, and that over the theme *)
@@ -157,7 +171,8 @@ let%test "the server's routes: what is seen is in the router, what answers by it
   List.for_all (Hunt_unit.contains routes)
     [ "let shop ="; "Fur.Router.make ~base:\"/s\" ~not_found:Shop.Not_found.make ()"; "|> Fur.Router.page \"/products/:id\" Shop.Products.Id_.make";
       "(\"/s\", Drawn (Shop.Index.guard))"; "(\"/s/order\", Page (Shop.Order.guard, fun at -> Shop.Order.serve (around ~within:[] at)))"; "(\"/s/join\", Page (Shop.Join.guard, ";
-      "let around = Fennec.Fur.Handler.around mount in"; "mount = Some mount }"; "(\"/s/feed.xml\", Address (Shop.Feed_xml.guard, Shop.Feed_xml.serve))"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop"; "layout = Shop.Layout.guard; login = None;" ]
+      "let around = Fennec.Fur.Handler.around mount in"; "mount = Some mount }"; "(\"/s/feed.xml\", Address (Shop.Feed_xml.guard, Shop.Feed_xml.serve))"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop"; "layout = Shop.Layout.guard; login = None;";
+      "live = true; files = [\"/_apps/shop/main.js\"; \"/_apps/shop__order/main.js\"]"; "Fennec.Web_app.there_are [\"shop\"]" ]
   && not (Hunt_unit.contains routes "Fur.Router.page \"/order\"")
 
 let%test "the layouts further in stand around each page below them, and are asked in front of it" =

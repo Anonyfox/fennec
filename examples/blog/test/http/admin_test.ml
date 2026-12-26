@@ -24,15 +24,16 @@ let%http "the desk pages are session-gated behind the login" =
   check "the sign-in page is the desk's own, CSRF-tokened, and remembers where you were headed" (fun () ->
       get "/new" ~endpoint:"admin" ~expect:[ status_3xx; header_is "location" "/login?next=%2Fnew" ];
       get "/login?next=%2Fnew" ~endpoint:"admin"
-        ~expect:[ status 200; body_contains {|name="login"|}; body_contains "_csrf_token"; body_contains {|value="/new"|};
-                  body_not_contains "Sign out" ]);
+        ~expect:[ status 200; body_contains {|name="login"|}; body_contains "_csrf_token"; body_not_contains "Sign out" ];
+      submit "/login?next=%2Fnew" ~endpoint:"admin" [ ("login", "vera"); ("password", "correct-horse") ]
+        ~expect:[ status_3xx; header_is "location" "/new" ]);
 
   check "a sign-in without the page's token is refused" (fun () ->
       post "/login" ~endpoint:"admin" ~form:[ ("login", "vera"); ("password", "correct-horse") ] ~expect:[ status 403 ]);
 
   check "a wrong password comes back to the sign-in with the error" (fun () ->
-      submit "/login" ~endpoint:"admin" [ ("login", "vera"); ("password", "nope") ] ~follow:true
-        ~expect:[ status 200; body_contains "Wrong username or password" ]);
+      submit "/login" ~endpoint:"admin" [ ("login", "vera"); ("password", "nope") ]
+        ~expect:[ status 422; body_contains "Wrong username or password" ]);
 
   check "after login the desk renders the article list" (fun () ->
       login ();
@@ -40,7 +41,7 @@ let%http "the desk pages are session-gated behind the login" =
 
   check "signing out is a POST that ends the session" (fun () ->
       login ();
-      submit "/" ~endpoint:"admin" ~action:"/logout" [] ~expect:[ status_3xx; header_is "location" "/login" ];
+      submit "/" ~endpoint:"admin" ~action:"/_do/sign_out/leave" [] ~expect:[ status_3xx; header_is "location" "/login" ];
       get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ])
 
 (* The press is declared [Fennec.anonymous], and both endpoints share this localhost cookie: a signed-in

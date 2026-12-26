@@ -14,33 +14,9 @@
      /cv/:id                            → sign in  403        ✓ (own)    403
      admin: everything                  → sign in  403        403        ✓ *)
 
-module Pulse = Fennec.Pulse
-module Accounts = Fennec.Accounts
-
-let common =
-  [ Paw.Logger.make ();
-    Paw.Security_headers.make ();
-    Fennec.static ~name:"webroot" ~assets:Assets.lookup;
-    (* after static: a stylesheet never carries a session cookie *)
-    Paw.Session.make ();
-    Paw.Csrf.make () ]
-
-(* ── the board ──────────────────────────────────────────────────────────────────────────────────── *)
-
-let web =
-  Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
-  |> Paw.pipe common
-  |> Paw.use (Accounts.sign_in_routes ~after_logout:"/" ())
-  (* the form that posts a den changes one too *)
-  |> Fennec.apps ~also:[ ("/listings/:id/edit", "/post") ] [ Pages.Routes.board ]
-
-(* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
-
-let admin =
-  Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
-  |> Paw.pipe common
-  |> Paw.use (Accounts.sign_in_routes ())
-  |> Fennec.apps [ Pages.Routes.moderation ]
+(* the form that posts a den changes one too *)
+let web = Fennec.endpoint "web" ~also:[ ("/listings/:id/edit", "/post") ] [ Routes.board ]
+let admin = Fennec.endpoint "admin" ~hosts:[ "admin.localhost" ] [ Routes.moderation ]
 
 (* runs once at boot: link every workflow (so the expiry + digest crons register), and — in development
    only — the demo board (seed/demo.ml: a moderator, an employer, a seeker, a dozen dens). A production

@@ -3,26 +3,13 @@
 
 module Pulse = Fennec.Pulse
 
-let common = [ Paw.Logger.make (); Paw.Security_headers.make (); Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
-
 (* The magazine is anonymous: the author's cookie may well reach it, since the domain is the same, but its pages and their sockets
    see what a stranger sees, and stay cacheable. *)
-let web =
-  Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
-  |> Paw.pipe common
-  |> Paw.use (Pulse.serve_ddp ())
-  |> Fennec.apps [ Pages.Routes.press ]
-  |> Fennec.anonymous
+let web = Fennec.endpoint "web" [ Routes.press ] |> Fennec.anonymous
 
 (* Who may open the desk is said in its layout, and its socket is closed with it. What is written is guarded once more by the methods
-   themselves (web/methods/). Sessions come after the static files, so none of these carries a cookie. *)
-let admin =
-  Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
-  |> Paw.pipe common
-  |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  |> Paw.use (Fennec.Accounts.sign_in_routes ())
-  |> Paw.use (Pulse.serve_ddp ())
-  |> Fennec.apps [ Pages.Routes.desk ]
+   themselves (web/methods/). *)
+let admin = Fennec.endpoint "admin" ~hosts:[ "admin.localhost" ] [ Routes.desk ]
 
 let setup () =
   if Pulse.all Article.collection = [] then List.iter (fun a -> ignore (Pulse.insert Article.collection a)) Seed.articles;

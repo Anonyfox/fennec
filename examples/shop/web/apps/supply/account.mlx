@@ -31,5 +31,5 @@ let view =
                 </tr>)}
            </tbody>
          </table>}
-      <form method="post" action="/logout" class="signout"><button class="linkish" type="submit">Sign out</button></form>
+      <Sign_out look="linkish" />
     </main>

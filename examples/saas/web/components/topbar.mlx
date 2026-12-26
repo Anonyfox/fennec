@@ -16,6 +16,11 @@ module Accounts = Fennec_accounts_client
 .topbar .plan { font-size: .72rem; text-transform: uppercase; letter-spacing: .08em; background: var(--tape); color: var(--pine); border-radius: 999px; padding: .1rem .5rem; font-weight: 800 }
 |scss}]
 
+let access = public
+let%action sign_out () =
+  Fennec.Accounts.sign_out ();
+  redirect "/login"
+
 let make ~(pack : string) () =
   let packs = My_packs.live () and mates = Mates_of_pack.live ~pack in
   let me = Accounts.current_user_id () in
@@ -33,6 +38,6 @@ let make ~(pack : string) () =
       <a href=("/p/" ^ pack ^ "/members")>"Members"</a>
       {if alpha () then <a href=("/p/" ^ pack ^ "/settings")>"Settings"</a> else <></>}
       <a href="/me">"You"</a>
-      <form method="post" action="/logout"><button class="signout" type="submit">"Sign out"</button></form>
+      <form method="post" action=(sign_out)><button class="signout" type="submit">"Sign out"</button></form>
     </nav>
   </header>

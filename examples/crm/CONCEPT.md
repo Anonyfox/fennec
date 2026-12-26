@@ -72,7 +72,6 @@ examples/crm/
     theme.css          # the colours, the button, the card with a form
     apps/book/         # the tool: dashboard, dens and a den's record, deals, board, foxes; the forms at their own
                        # addresses, new.mlx, dens/den_/edit.mlx, import/; export_csv.ml
-    apps/porch/        # the sign-in page, without a script
     components/        # data_table.mlx, stage_board.mlx, den_timeline.mlx, filters.mlx, den_fields.mlx,
                        # bulk_bar.mlx, svg_bars.mlx …
     methods/           # add_fox / add_deal / move_deal / add_note / reassign

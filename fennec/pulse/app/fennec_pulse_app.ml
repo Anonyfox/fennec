@@ -80,6 +80,8 @@ let once what names name =
 
 let mistakes () = Atomic.get twice
 
+let guard : (changes:bool -> string -> unit) ref = ref (fun ~changes:_ _ -> ())
+
 let publish publication ~access ?(visible = fun _ _ -> []) ?show query =
   let name = Publication.name publication in
   once "publications" (R.publications ()) name;
@@ -91,6 +93,7 @@ let publish publication ~access ?(visible = fun _ _ -> []) ?show query =
   (* what there is to see for the caller of this moment *)
   let window params =
     let values = read params in
+    !guard ~changes:false name;
     let proved = access values in
     let rows = query values in
     let def = rows.Rows.collection and fields = Rows.fields_of rows in
@@ -224,6 +227,7 @@ let () =
           once "methods" (R.method_names ()) (Method.name m);
           R.handle m (fun (inv : R.invocation) a ->
               with_invocation inv (fun () ->
+                  !guard ~changes:true (Method.name m);
                   h
                     {
                       Rpc.user_id = inv.user_id;

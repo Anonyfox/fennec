@@ -25,7 +25,7 @@ be?
 
 A page cannot name its layouts. From inside of a folder OCaml finds only the nearest one, so `Routes` knows them all and calls `serve` with them. It gives the
 page the router of its app as well, so a link in a form is checked as one in any other page. And since only `Routes` can call `serve`, nobody mounts a page past its
-guards: a second address is said to the app, `Fennec.apps ~also:[ ("/hi/:name", "/greet") ]`.
+guards: a second address is said at the endpoint, `Fennec.endpoint "web" ~also:[ ("/hi/:name", "/greet") ] [ Routes.web ]`.
 
 A layout may show what its `access` has proved, as a page does. A page that is `opened` has asked nobody for that, so such a page in such a layout is refused when the
 server starts. In a live app a layout is drawn in the browser and gets no proof. The server is asked at its door: a link into it loads the page, and between its pages it

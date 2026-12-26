@@ -1,4 +1,4 @@
-(* Burrowbook — the whole server: one endpoint, a staff of three roles, and the book.
+(* Burrowbook: a staff of three roles, and the book.
 
      route                                   guest      viewer       rep              manager
      /login                                   ✓          ✓            ✓                ✓
@@ -12,21 +12,9 @@
    rows a person may read) and the methods ("Not found") — never "forbidden", which would confirm it
    exists. Every write goes through the workflows (workflows/), which re-check the role on the server. *)
 
-module Pulse = Fennec.Pulse
-module Accounts = Fennec.Accounts
-
-let book =
-  Paw.endpoint ~name:"book" ~hosts:[ "*" ] ()
-  |> Paw.pipe [ Paw.Logger.make (); Paw.Security_headers.make (); Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
-  (* after static: a stylesheet never carries a session cookie *)
-  |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  |> Paw.use (Accounts.sign_in_routes ())
-  |> Paw.use (Pulse.serve_ddp ())
-  |> Fennec.apps [ Pages.Routes.porch; Pages.Routes.book ]
-
 (* runs once at boot: link every workflow (the timeline's reactions, the morning nudge) and,
    in development only, the demo book (seed/demo.ml) *)
 let setup () =
   if Fennec.is_dev then Demo.seed ()
 
-let () = Fennec.serve ~on_start:setup [ book ]
+let () = Fennec.serve ~on_start:setup [ Fennec.endpoint "book" [ Routes.book ] ]

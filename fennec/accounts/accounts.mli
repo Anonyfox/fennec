@@ -1172,9 +1172,8 @@ val paw : t -> unit -> Paw.t
 (** For a route that is mounted by hand in [server.ml], a guard: only who is signed in gets past. A page of an app says
     [let access = signed_in] instead. Anonymous requests get [401] by default (status-only:
     brand it with [Paw.Status_pages] — e.g. a page linking to sign-in) or [302]
-    to [redirect] when provided (the login page) — a GET carrying [?next=<the page>], which
-    {!password_login_paw} honours, so the visitor lands back where they were headed (the login page's
-    form forwards it: [<input type="hidden" name="next" value=…>]). Scope it to the private paths with {!Paw.under}. *)
+    to [redirect] when provided (the login page) — a GET carrying [?next=<the page>], to
+    which {!sign_in} leads on. Scope it to the private paths with {!Paw.under}. *)
 val require_user : ?redirect:string -> unit -> Paw.t
 
 (** Look a user up by id, email or username (normalized like login: case-insensitive email/username) —
@@ -1848,44 +1847,26 @@ val set_login_cookie :
     device's resume token cannot be reused. *)
 val logout : t -> Conn.t -> Conn.t
 
-(** Log in a user from a form: the POST route for password sign-in a login page posts to (the page itself is the
-    app's own: render it on GET at the same path, showing an error when the query says so). Runs
-    against the process-native instance ({!current}), resolved per request, so it is safe to build at
-    module init (before {!Fennec.serve} applies the accounts config).
+(** Logs a user in with a password, throttles login attempts, and returns where to redirect to after login: where the visitor was going when they
+    were asked to sign in, which the address says ([?next=], and only on this site), or else [home] (["/"]). It stands in the [submit] of the login
+    page.
 
-    Reads [login_param] (default ["login"]: a username, or an email when it contains ['@']) and
-    [password_param] (default ["password"]). Charges the same IP + account throttle as the DDP login
-    (a throttled attempt is indistinguishable from a wrong password). After a successful login it sets
-    the login cookie and redirects to the [next_param] (default ["next"]) value when that is a local path
-    (never an open redirect), else to [success]; on failure it redirects to [error] — still carrying that
-    [next], so the retry lands there too. When active MFA exists it
-    redirects to [mfa_required] when supplied, else [error]; the target receives [mfaToken] and [userId]
-    query params (pair with {!mfa_totp_paw}). CSRF: mount it behind [Paw.Csrf]. *)
-val password_login_paw :
-  ?login_param:string ->
-  ?password_param:string ->
-  ?next_param:string ->
-  ?mfa_required:string ->
-  path:string ->
-  success:string ->
-  error:string ->
-  unit ->
-  Paw.t
+    {[ (* web/apps/shop/login.mlx *)
+       type t = { login : string; password : string }
 
-(** POST route helper for sign-out: {!logout} (expires the cookie, revokes this device's session row)
-    and redirect to [success]. POST-only, so a cross-site link or image cannot sign a user out. *)
-val logout_paw : path:string -> success:string -> unit -> Paw.t
+       let access = opened public
+       let submit () (t : t) = redirect (Accounts.sign_in ~login:t.login ~password:t.password ~home:"/account" ()) ]}
 
-(** The sign-in and sign-out POSTs, as one paw: [POST login] (default ["/login"]) signs in with the
-    form's [login] + [password] and lands on its [next] or [home] (default ["/"]), a miss going back to
-    [login ^ "?error=1"]; [POST logout] (default ["/logout"]) signs out to [after_logout] (default: the
-    sign-in page). The GET of [login] is the app's own page. Mount it behind [Paw.Csrf]. Who may open a page is
-    said there, or for all of an app in its layout, with [let access = signed_in].
-    {[
-      |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-      |> Paw.use (Accounts.sign_in_routes ())
-    ]} *)
-val sign_in_routes : ?login:string -> ?logout:string -> ?home:string -> ?after_logout:string -> unit -> Paw.t
+    [login] is a username or an email. The page that is called [login.mlx] is where a guest is sent who opens what is not for guests. Login
+    attempts are throttled for each address and each account, as they are over the socket.
+    @param wrong what the form says then, whatever it was
+    @param second_factor the page that asks for one. It gets [?mfaToken=] and [?userId=], for {!Advanced.mfa_totp_paw} and its like
+    @raise Fur.Invalid with [wrong], which shows the form again *)
+val sign_in : ?home:string -> ?second_factor:string -> ?wrong:string -> login:string -> password:string -> unit -> string
+
+(** Signs out: this device forgets the cookie, and the session is over. It stands behind a button, never behind a link:
+    [let%action sign_out () = Accounts.sign_out (); redirect "/login"]. *)
+val sign_out : unit -> unit
 
 (** End the sessions of a user, all but [current_sid] (the [session_id] of {!auth_context}): that one goes
     on with the cookie and the token that it has. *)

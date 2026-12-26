@@ -1,0 +1,9 @@
+(* The way out, for a buyer and for the shopkeeper. The back room then asks who comes next. *)
+let access = public
+
+let%action leave () =
+  Fennec.Accounts.sign_out ();
+  redirect "/"
+
+let make ~(look : string) () =
+  <form class="signout" method="post" action=(leave)><button class=look type="submit">Sign out</button></form>

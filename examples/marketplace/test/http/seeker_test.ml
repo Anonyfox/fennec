@@ -6,16 +6,15 @@ let%http "sign-in returns to where you were headed — never off-site" =
  fun () ->
   check "next= is honored after sign-in" (fun () ->
       get "/applications" ~expect:[ status_3xx; header_is "location" "/login?next=%2Fapplications" ];
-      get "/login?next=%2Fapplications" ~expect:[ status 200; body_contains {|value="/applications" name="next"|} ];
       Board.sign_in ~next:"/applications" "rumi";
       if header "location" <> "/applications" then failwith ("went to " ^ header "location"));
   check "an off-site next is ignored" (fun () ->
       Board.sign_in ~next:"//evil.example/x" "rumi";
       if header "location" <> "/" then failwith ("went to " ^ header "location"));
   check "a wrong password keeps the way back" (fun () ->
-      submit "/login?next=%2Fsearches" ~action:"/login" [ ("login", "rumi"); ("password", "nope"); ("next", "/searches") ]
-        ~expect:[ status_3xx; header_is "location" "/login?error=1&next=%2Fsearches" ];
-      get "/login?error=1&next=%2Fsearches" ~expect:[ status 200; body_contains "didn't match" ])
+      let tries password expect = submit "/login?next=%2Fsearches" [ ("login", "rumi"); ("password", password) ] ~expect in
+      tries "nope" [ status 422; body_contains "didn't match"; body_contains {|value="rumi"|} ];
+      tries "open-sesame" [ status_3xx; header_is "location" "/searches" ])
 
 let%http "saved searches: kept once, labelled, forgettable" =
  fun () ->

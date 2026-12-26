@@ -1,23 +1,26 @@
-(* The form goes to the framework (Accounts.sign_in_routes in server.ml), which leads on to where the visitor was going. *)
+(* Signing in, and on to where the visitor was going. *)
 [%%style {scss|
 .login { max-width: 22rem }
 .login label { display: block; margin: .8rem 0 }
 .login input { display: block; width: 100%; font: inherit; padding: .35rem .55rem }
-.login .wrong { color: #b91c1c }
+.login .errors { list-style: none; margin: 0; padding: 0; color: #b91c1c }
 |scss}]
 
 let () = Head.title "Sign in — Fennec Site"
 
-let view =
-  let next = Option.value (Fur.query "next") ~default:"" in
+(* What is sent. A refusal shows the form again, with the name still in it. *)
+type t = { login : string; [@trim] password : string } [@@deriving model]
+
+let view () (f : Form.ctx) =
   <main className="page login">
     <h1>Sign in</h1>
-    {if Fur.query "error" <> None then <p className="wrong">Wrong username or password.</p> else <></>}
-    <form method="post" action="/login">
-      {if next = "" then <></> else <input type="hidden" name="next" value=next />}
-      <label>Username or email <input name="login" autocomplete="username" /></label>
+    {Form.error f ""}
+    <form method="post">
+      <label>Username or email <input name="login" value=(Form.value f "login") autocomplete="username" /></label>
       <label>Password <input name="password" type="password" autocomplete="current-password" /></label>
       <button type="submit">Sign in</button>
     </form>
     <p>Demo user: <code>alice</code> / <code>correct-horse</code></p>
   </main>
+
+let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ~home:"/me" ~wrong:"Wrong username or password." ())

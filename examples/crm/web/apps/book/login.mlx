@@ -1,0 +1,21 @@
+(* The way in, and on to the page that one wanted. It has no script. *)
+let access = opened public
+
+(* What is sent. A refusal shows the form again, with the name still in it. *)
+type t = { login : string; [@trim] password : string } [@@deriving model]
+
+let view () (f : Form.ctx) =
+  let () = Head.title "Sign in — Burrowbook" in
+  <main class="card-page">
+    <a class="brand" href="/"><span class="mark" aria_hidden="true"></span>"Burrowbook"</a>
+    <h1>"Sign in"</h1>
+    {Form.error f ""}
+    <form class="form" method="post" data_login="">
+      <label class="field"><span class="field-label">"Username or email"</span><input name="login" value=(Form.value f "login") autocomplete="username" required=true autofocus=true /></label>
+      <label class="field"><span class="field-label">"Password"</span><input name="password" type="password" autocomplete="current-password" required=true /></label>
+      <button class="button" type="submit">"Sign in"</button>
+    </form>
+    {if Fennec.is_dev then <p class="fine" data_dev_hint="">"Dev: mara (manager), rumi and kit (reps), ash (viewer) — password open-sesame"</p> else <></>}
+  </main>
+
+let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ~wrong:"That didn't match anyone on the staff." ())

@@ -56,6 +56,5 @@ let%http "a moderator works the desk, not the board's private pages" =
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains "The queue" ];
       List.iter (fun p -> get p ~expect:[ status 403 ]) [ "/dashboard"; "/post"; "/apply/x"; "/applications"; "/searches"; "/cv/x" ]);
   check "a wrong password on the desk keeps the way back" (fun () ->
-      submit ~endpoint:"admin" "/login?next=%2Flistings%2Fx" ~action:"/login"
-        [ ("login", "warden"); ("password", "nope"); ("next", "/listings/x") ]
-        ~expect:[ status_3xx; header_is "location" "/login?error=1&next=%2Flistings%2Fx" ])
+      submit ~endpoint:"admin" "/login?next=%2Flistings%2Fx" [ ("login", "warden"); ("password", "nope") ]
+        ~expect:[ status 422; body_contains "match a moderator" ])

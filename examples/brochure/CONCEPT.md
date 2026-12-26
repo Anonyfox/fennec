@@ -42,8 +42,7 @@ it feel *lighter* than reaching for a generator, not heavier.
 Axes: **static** app — SSR-only pages (+1 hydrated island) · **no database** · **no accounts** · forms only ·
 async = one outbox email.
 
-- One endpoint (`Paw.endpoint`) with the standard middleware trio (`Normalize_path`, `Logger`,
-  `Security_headers`) and `Fennec.static` for assets.
+- One endpoint, `Fennec.endpoint "main" [ Routes.sandpaw ]`.
 - A **static** app (`let static = true` in `web/apps/sandpaw/layout.mlx`): its pages are plain HTML, and there is no script
   of the app. The Blend Builder is the one component with signals; it declares itself an island (`let island = Island.plain
   __FILE__ make`) and `/` embeds it like an element, `<Blend_builder.island />`. So `/` loads only the script of the islands,
@@ -57,7 +56,7 @@ Layout (note the absences — no `store/`, no `workflows/`, no admin app):
 
 ```
 examples/brochure/
-  server.ml            # endpoint + serve, ~30 lines
+  server.ml            # the endpoint, one line
   web/
     theme.css          # colours and fonts
     apps/sandpaw/      # index, roasts, contact (the form), not_found, the layout around them, style.css

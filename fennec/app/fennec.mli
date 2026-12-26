@@ -1,25 +1,15 @@
 (** Fennec — the userland facade.
 
-    Fennec owns the operational layer of a server app: the Eio entry point ({!serve}), the
-    dev/prod web-root flip ({!static}, {!web_source}), concurrency helpers ({!parallel},
-    {!both}), HTTPS config ({!Tls}/{!Acme}), and the framework batteries ({!Accounts}, {!Fur},
-    {!Mail}, {!Sift}).
+    {[ (* server.ml *)
+       let () =
+         Fennec.serve
+           [ Fennec.endpoint "shop" [ Routes.shop ];                                        (* all that is in web/apps/shop/ *)
+             Fennec.endpoint "office" ~hosts:[ "office.example.com" ] [ Routes.office ] ] ]}
 
-    The HTTP toolkit it builds on — the connection carrier, HTTP types, named endpoints, the
-    paw primitive and middleware — is {!Paw}, used {e directly}: Fennec's dune [(re_export)]s
-    [paw], so an app depends on [fennec] alone and writes [open Paw] to reach
-    [Conn]/[Endpoint]/[Http]/[Cookie]/[Logger]/[Session]/… with no pass-through proxy.
+    {!serve} starts the server, {!endpoint} shows apps at a host. In here are also what an app is made of: {!Accounts}, {!Mail}, {!Pulse} for its data,
+    {!Fur} for what is seen, and {!parallel} and {!both} for doing several things at a time.
 
-    The framework's internals (dev-mode wiring, the CLI↔server protocol, livereload relay)
-    are NOT exported here — they are implementation details of {!serve}.
-
-    {[ let main =
-         Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
-         |> Paw.pipe [ Paw.Logger.make (); Paw.Security_headers.make (); Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
-         |> Fennec.apps [ Pages.Routes.main ]             (* all that is in web/apps/main/ *)
-
-       let () = Fennec.serve [ main ]                     (* plain HTTP *)
-       (* ~tls or ~acme for HTTPS; ~on_start for what comes first (publications, a dev seed) *) ]} *)
+    The HTTP toolkit below is {!Paw}, and it is there for whoever depends on [fennec]: a paw of one's own is a function of [Paw.Conn.t]. *)
 
 (** Accounts: the framework-native identity/session substrate. Password/email/OAuth/OIDC/SAML/
     passkey/MFA/org/SCIM batteries, passwordless route helpers, passkey JSON ceremonies, OIDC
@@ -29,14 +19,14 @@
     With no login cookie, identity is simply [None]. *)
 module Accounts = Fennec_accounts.Accounts
 
-(** Send email — one [MAIL_URL] knob picks the transport ([smtp://] STARTTLS, [smtps://] implicit TLS,
+(** Mails, over what one setting says: [MAIL_URL] picks the transport ([smtp://] STARTTLS, [smtps://] implicit TLS,
     or — unset — logged to stdout in dev). Compose a {!Mail.t} with {!Mail.make} and {!Mail.send} it;
     {!Fennec.serve} boots the ambient transport. A send inside a workflow or reaction is delivered from
     the outbox once it commits, exactly once. In dev every delivered message also lands in the dev
     mailbox at [/_fennec/mailbox], zero wiring. *)
 module Mail = Fennec_mail
 
-(** The server's data layer — the live socket ([Pulse.serve_ddp]), the scheduler
+(** The server's data layer — the scheduler
     ([Pulse.Schedule]: [now], [as_of], [run_due]), stored files ([Pulse.Files]), transactions and the
     ambient caller. Server code names it once: [module Pulse = Fennec.Pulse]. (In a component, the
     isomorphic client [Pulse] — [status], [refused], [fields] — is already in scope.) *)
@@ -75,33 +65,38 @@ module Web_app = Web_app
 
 module Who = Who
 
-(** Shows the apps of [web/apps/] at an endpoint, each below its [base]: [Paw.endpoint () |> Fennec.apps [ Pages.Routes.shop ]]. To add a second
-    app, make its folder there with a [layout.mlx], and add its name to this list. [Routes] is made of the files.
-    @param head more for the head of each page
+(**/**)
+
+module Web_root = Web_root
+
+(**/**)
+
+(** [endpoint "shop" [ Routes.shop ]] shows the app of [web/apps/shop/]: all its pages, forms, addresses for machines, and its files. To add a second app,
+    make its folder there with a [layout.mlx], and add its name to this list. [Routes] is made of the files, and an app that is in no list stops the
+    start.
+
+    What a request passes is the same everywhere, in this order: a health check ([/healthz]), the log, security headers, one form for each address
+    ([//a/] is [/a]), the files, the session, [around], the live socket if something is live, and then who may open the page, and the page. There is
+    CSRF protection for each form and each button: they are taken only from our own pages. An address for machines is not taken from a page of somebody else that comes with our cookies,
+    and a webhook needs no exception.
+
+    @param hosts whom it is for: ["example.com"], ["*.example.com"], or all others, ["*"], which it is without this. Under [fennec dev] each endpoint has a
+      port of its own
+    @param around paws of your own, for every request that is not for a file: the tenant of a host, a header
     @param also further addresses of a page with a [load] or a [submit]: [~also:[ ("/hi/:name", "/greet") ]]. It is guarded and framed there as at its own,
-      and [Fur.param "name"] says what stands in the address *)
-val apps : ?head:string -> ?also:(string * string) list -> Web_app.t list -> Paw.Endpoint.t -> Paw.Endpoint.t
+      and [Fur.param "name"] says what stands in the address
+    @param pwa it can be installed, and opens without a connection, see {!Pwa}
+
+    It is an endpoint of {!Paw}, so more can stand behind it:
+    [Fennec.endpoint "admin" [ Routes.admin ] |> Paw.use_matched (Paw.Basic_auth.make ~username ~password ())]. *)
+val endpoint :
+  ?hosts:string list -> ?around:Paw.t list -> ?also:(string * string) list -> ?pwa:Pwa.t -> string -> Web_app.t list -> Paw.Endpoint.t
 
 (** {1 Helpers} *)
 
 (** Whether this process is for whoever works on the app: [fennec dev], a test, a program that still lies in dune's [_build]. A
     release is production, wherever it lies. [FENNEC_ENV] with [development] or [production] overrides that. *)
 val is_dev : bool
-
-(** [dev_only f e] applies the endpoint transform [f] only when {!is_dev}; in production [e] is returned
-    untouched, so any routes [f] would add simply do not exist (no bundle served, no handler reachable).
-    The clean dev-only mount for an app's own tooling, e.g. [... |> dev_only (Paw.get "/dev/fixtures" load)].
-    (The framework's own dev tools need no mount: the dev MAILBOX — every mail delivered in development —
-    is always at [/_fennec/mailbox] on each endpoint, with [/_fennec/mailbox/messages.json] for tests.) *)
-val dev_only : (Paw.Endpoint.t -> Paw.Endpoint.t) -> Paw.Endpoint.t -> Paw.Endpoint.t
-
-(** Where the files of an app come from: in development the folder that dune puts together, in production the program itself. *)
-val web_source :
-  name:string -> assets:(string -> string option) -> Paw.Static.source
-
-(** A static-serving paw for an app's web root. In dev, assets are served [no-cache] (the
-    browser revalidates via ETag); in prod, content-aware caching applies. *)
-val static : name:string -> assets:(string -> string option) -> Paw.t
 
 (** Pause the current fiber for [s] seconds on the server's clock — only that fiber waits, never the
     domain (a method rate-limiting a caller, a retry backoff). Works anywhere under {!serve}.
@@ -152,8 +147,7 @@ end
     server begins and anew in good time, while it runs.
 
     {[
-      let web = Paw.endpoint ~hosts:[ "example.com"; "www.example.com" ] () in
-      Fennec.serve ~acme:(Acme.auto ()) [ web ]
+      Fennec.serve ~acme:(Fennec.Acme.auto ()) [ Fennec.endpoint "web" ~hosts:[ "example.com"; "www.example.com" ] [ Routes.web ] ]
     ]}
 
     The names have to lead to this machine, and it has to be reached from the internet at the ports 80 and 443. In
@@ -196,7 +190,7 @@ end
 (** {1 Entry point} *)
 
 (** Declare an endpoint where nobody is signed in — the public site beside an authenticated one:
-    [Paw.endpoint ~name:"web" () |> … |> Fennec.anonymous]. Every request there is anonymous whatever
+    [Fennec.endpoint "web" [ Routes.press ] |> Fennec.anonymous]. Every request there is anonymous whatever
     cookie it carries (two endpoints on one cookie domain share the cookie), so its SSR renders and its
     live socket see exactly what a stranger sees, and its responses are never marked [private] — a
     shared cache may keep them. No accounts routes mount there. By the endpoint's name. *)
@@ -238,7 +232,7 @@ end
 (** Start the server with the given endpoints, blocking. In dev mode, livereload is
     automatically wired (unless [FENNEC_DEV_LIVERELOAD=0]). In prod, one port is bound and
     endpoints are selected by Host header — serve multiple domains from one process by giving each
-    endpoint its [~hosts] ({!Paw.endpoint}). It shuts down gracefully on SIGINT/SIGTERM: it stops accepting and drains the
+    endpoint its [~hosts] ({!endpoint}). It shuts down gracefully on SIGINT/SIGTERM: it stops accepting and drains the
     in-flight requests, then returns (a zero-downtime deploy). An invalid endpoint configuration (clashing
     domains, two catch-alls, a bad host pattern) fails loudly at boot with a clear message.
 
@@ -254,6 +248,12 @@ end
     runtime's clock and network are ambient ({!sleep}, {!net}), so it takes nothing:
     {[ let setup () = if Fennec.is_dev then Demo.seed ()
        let () = Fennec.serve ~on_start:setup [ web ] ]}
+
+    [~guard] is asked before every page, form, button, address, method and publication, over HTTP and over the socket. It gets the path or the name,
+    and whether something changes there. {!Accounts.me} says who it is. This server only shows:
+    {[ let look_only ~changes what = if changes && what <> "/login" then Fennec.forbidden "This is a demonstration, and keeps nothing"
+
+       let () = Fennec.serve ~guard:look_only [ Fennec.endpoint "shop" [ Routes.shop ] ] ]}
 
     [~timeout] (30 seconds) is how long a client may stand still while it sends a request or takes an answer, and
     [~max_conns] (10,000) how many connections there may be at a time. {!Paw.Server.run} has all limits.
@@ -280,6 +280,7 @@ val serve :
   ?acme:Acme.config ->
   ?on_error:(request_error -> Paw.Http.response) ->
   ?on_start:(unit -> unit) ->
+  ?guard:(changes:bool -> string -> unit) ->
   Paw.Endpoint.t list ->
   unit
 

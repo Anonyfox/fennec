@@ -32,7 +32,7 @@ let%http "the auth matrix: 401 without / with an unknown key — machine-readabl
 
   check "no way to write the path passes the key by" (fun () ->
       List.iter
-        (fun path -> get path ~expect:[ status 401 ])
+        (fun path -> get path ~follow:true ~expect:[ status 401 ])
         [ "//v1/trails"; "/v1//trails/team-offsite"; "//v1/trails/team-offsite"; "/./v1/trails/team-offsite/"; "/%76%31/trails/team-offsite"; "//v1/keys" ])
 
 let%http "trails CRUD: precise REST semantics end to end" =

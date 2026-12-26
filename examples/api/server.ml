@@ -27,11 +27,8 @@ let what_there_is routes conn =
   Respond.bson conn (Bson.doc [ ("service", Bson.str "trails"); ("version", Bson.str "v1"); ("routes", Bson.array (List.map route routes)) ])
 
 let api =
-  Paw.endpoint ~name:"api" ~hosts:[ "*" ] ()
-  |> Paw.prepend (Paw.Health.make ())
-  |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 (); Caller.known; limits ]
+  Fennec.endpoint "api" ~around:[ Paw.Body_limit.make ~max_bytes:65_536 (); Caller.known; limits ] [ Routes.api ]
   |> Paw.describe "/v1" what_there_is ~doc:"this self-description"
-  |> Fennec.apps [ Pages.Routes.api ]
 
 (* an unknown address, a wrong method, a crash: all of it is told in JSON *)
 let () = Fennec.serve ~on_error:Paw.json_errors [ api ]

@@ -19,7 +19,8 @@ html { background: var(--stone); }
 .field { display: grid; gap: .3rem; }
 .field-label { font-weight: 600; font-size: .92rem; }
 .field input, .field select { padding: .6rem .75rem; border: 1px solid var(--stone-deep); border-radius: 8px; font: inherit; background: #fff; }
-.field .error, .field-error { color: var(--bad); font-size: .88rem; }
+.errors { list-style: none; margin: .2rem 0 0; padding: 0; color: var(--bad); font-size: .88rem; }
+h1 + .errors { margin: 0 0 .8rem; }
 .check { display: flex; gap: .5rem; align-items: center; }
 .inline { display: flex; gap: .6rem; flex-wrap: wrap; align-items: end; }
 .inline .field { flex: 1; min-width: 12rem; }

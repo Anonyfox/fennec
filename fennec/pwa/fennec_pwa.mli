@@ -1,21 +1,13 @@
-(** PWA support, framework-owned: ONE declaration per app generates the manifest, the service
-    worker, and the registration head snippet — no Workbox, no userland SW file. Because the
-    framework owns the asset graph, the SW's precache list and cache version are {e exact}: the
-    version digests the precached assets' contents, and activation atomically deletes older caches.
-    Navigations are network-first (SSR freshness) with offline fallback to the last seen copy of the
-    page — whose embedded data seed restores its content through the normal hydration path. Multiple
-    PWAs per origin work via per-app [scope]s (one subpath each); multitenant-by-host is separate
-    origins. Updates are user-confirmed: the new worker waits, {!Pwa_client.update_available} flips,
-    {!Pwa_client.apply_update} swaps and reloads.
+(** An app that can be installed and opens without a connection: its manifest, its service worker, and what stands of them in the head of each page
+    are made from this one declaration.
 
-    {[ (* one declaration → manifest + SW (via {!paw}) + the <head> snippet (via {!head_html}) *)
-       let web_pwa = Fennec.Pwa.v "Fennec Site" ~theme_color:"#0f172a"
-                       ~icons:[ Fennec.Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
+    {[ let pwa = Fennec.Pwa.v "Fennec Site" ~theme_color:"#0f172a" ~icons:[ Fennec.Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
 
-       let web =
-         Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
-         |> Paw.pipe [ Fennec.Pwa.paw web_pwa ~assets:Assets.lookup ~precache:[ "/_apps/web/main.js" ] ]
-         |> Fennec.apps ~head:(Fennec.Pwa.head_html web_pwa) [ Pages.Routes.web ] ]} *)
+       let () = Fennec.serve [ Fennec.endpoint "web" ~pwa [ Routes.web ] ] ]}
+
+    The worker keeps the scripts, the stylesheets and the icons, and gets all of them anew with a release in which one has changed. A page comes from
+    the server, and without a connection it is the last one that was seen, with the data that it had. A new version waits until the visitor wants it:
+    {!Pwa_client.update_available} says so, and {!Pwa_client.apply_update} takes it. *)
 
 (** One manifest icon. *)
 type icon
@@ -41,22 +33,15 @@ val v :
   string ->
   t
 
-(** The generated web-app manifest (JSON). Exposed for tests; {!paw} serves it. *)
+(**/**)
+
+(* for [Fennec.endpoint] *)
+
 val manifest : t -> string
+val service_worker : t -> is_dev:bool -> version:string -> precache:string list -> string
 
-(** The generated service worker (JavaScript). Exposed for tests; {!paw} serves it. *)
-val service_worker : t -> version:string -> precache:string list -> string
-
-(** The digest over the precached assets' contents that names the cache — a redeploy with any
-    changed asset rolls the SW cache atomically. *)
-val version_of : assets:(string -> string option) -> string list -> string
-
-(** The [<head>] snippet: manifest link, theme color, and the registration script (which surfaces
-    the [fennec:sw-update] event and [window.__fennecApplyUpdate] for {!Pwa_client}). Include it in
-    the app's document template. *)
+(* what stands in the head of each page *)
 val head_html : t -> string
 
-(** [paw cfg ~assets ~precache] serves [<scope>manifest.webmanifest] and [<scope>sw.js] (with
-    [Service-Worker-Allowed: <scope>]); [assets] is the same lookup the static paw serves from, and
-    [precache] the asset URLs to install offline (bundles, css, icons). Declines everything else. *)
-val paw : t -> assets:(string -> string option) -> precache:string list -> Paw.t
+(* [<scope>manifest.webmanifest] and [<scope>sw.js]. [file] is what is at a path, and of [precache] the worker keeps what is there *)
+val paw : t -> is_dev:bool -> file:(string -> string option) -> precache:string list -> Paw.t

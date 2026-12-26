@@ -50,9 +50,10 @@ server=$!
 page=$(curl -fs --retry 40 --retry-delay 1 --retry-connrefused "http://localhost:$port/notes") || { cat log >&2; exit 1; }
 case $page in *'placeholder="A note"'*) ;; *) fail "it serves no notes: $page" ;; esac
 kill "$server"
-# started in the folder where it was built it is as much in production, and asks for its secret
-env -u FENNEC_SECRET PORT=$port MONGO_URL=:memory: "$(find den/_build -path '*release*' -name server.exe | head -n 1)" > log 2>&1 &
+wait "$server" || true
+# started in the folder where it was built it is as much in production, and has nothing in it that is only for whoever writes the app
+PORT=$port MONGO_URL=:memory: "$(find den/_build -path '*release*' -name server.exe | head -n 1)" > log 2>&1 &
 server=$!
-sleep 2
-grep -q "FENNEC_SECRET is required in production" log || { cat log >&2; fail "a release in its build folder is not in production"; }
+mailbox=$(curl -s --retry 40 --retry-delay 1 --retry-connrefused -o /dev/null -w '%{http_code}' "http://localhost:$port/_fennec/mailbox")
+[ "$mailbox" = 404 ] || { cat log >&2; fail "a release in its build folder is not in production"; }
 echo "a new app builds, passes its tests, and serves its page from a file of $(($(wc -c < "$exe") / 1000000)) MB"

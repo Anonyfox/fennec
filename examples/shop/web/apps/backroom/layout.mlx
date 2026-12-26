@@ -1,10 +1,10 @@
-(* The office: the menu at the side, the page, and signing out, a POST, so that no link can do it. The sign-in stands alone. *)
+(* The office: the menu at the side, the page, and signing out. The sign-in stands alone. *)
 let access = in_role Fennec.Accounts.Roles.Role.admin
 let static = true
 let () = Head.meta ~name:"robots" "noindex"
 
 let view =
-  if Fur.query "signin" <> None || Fur.pathname () = "/login" then outlet ()
+  if Fur.pathname () = "/login" then outlet ()
   else
     <div class="office">
       <nav class="side">
@@ -13,9 +13,7 @@ let view =
         <a href="/stock">Stock</a>
         <a href="/products">Products</a>
         <a href="/products/new">New product</a>
-        <form method="post" action="/logout">
-          <button class="btn quiet" type="submit">Sign out</button>
-        </form>
+        <Sign_out look="btn quiet" />
       </nav>
       <main class="desk">{outlet ()}</main>
     </div>

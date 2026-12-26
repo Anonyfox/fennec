@@ -17,6 +17,11 @@
 
 type face = Guest | Seeker | Employer | Moderator
 
+let access = public
+let%action sign_out () =
+  Fennec.Accounts.sign_out ();
+  redirect "/"
+
 let make ~(face : face) ~(who : string) () =
   <header class="nav">
     <div class="nav-in">
@@ -31,7 +36,7 @@ let make ~(face : face) ~(who : string) () =
         {match face with
          | Guest -> <></>
          | _ ->
-           <form method="post" action="/logout">
+           <form method="post" action=(sign_out)>
              <span class="nav-who">{who}</span> <button type="submit">Sign out</button>
            </form>}
       </nav>

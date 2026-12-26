@@ -17,21 +17,8 @@
      board methods (move, add, edit …)    refused      refused   ✓         ✓         "Not found" *)
 
 module Pulse = Fennec.Pulse
-module Accounts = Fennec.Accounts
 
-let common =
-  [ Paw.Logger.make ();
-    Paw.Security_headers.make ();
-    Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
-
-(* ── the marketing face ─────────────────────────────────────────────────────────────────────────── *)
-
-let web =
-  Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
-  |> Paw.pipe common
-  |> Fennec.apps [ Pages.Routes.site ]
-
-(* ── the app ────────────────────────────────────────────────────────────────────────────────────── *)
+let web = Fennec.endpoint "web" [ Routes.site ]
 
 (* what isn't there — a path, or a pack you aren't in (the same page, so a 404 never confirms a pack
    exists): every Fennec.not_found a route or a workflow raises is answered with it *)
@@ -39,15 +26,7 @@ let not_found_page =
   Paw.Http.html ~status:404
     {|<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found — Packboard</title><link rel="stylesheet" href="/_apps/door/main.css"></head><body><main class="card-page notfound"><h1>Not found</h1><p>Nothing here — or nothing you're part of.</p><a href="/">← back to your packs</a></main></body></html>|}
 
-let app =
-  Paw.endpoint ~name:"app" ~hosts:[ "app.localhost" ] ()
-  |> Paw.pipe common
-  (* after static: a stylesheet never carries a session cookie *)
-  |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  |> Paw.use (Accounts.sign_in_routes ())
-  |> Paw.use Scoped.paw
-  |> Paw.use (Pulse.serve_ddp ())
-  |> Fennec.apps [ Pages.Routes.tool; Pages.Routes.door ]
+let app = Fennec.endpoint "app" ~hosts:[ "app.localhost" ] ~around:[ Scoped.paw ] [ Routes.tool; Routes.door ]
 
 (* runs once at boot: link every workflow (the feed's reactions, the Monday cron), the presence
    sweep — and, in development only, the demo packs (seed/demo.ml) *)

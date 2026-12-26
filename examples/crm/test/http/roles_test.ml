@@ -13,13 +13,12 @@ let%http "the role matrix" =
       get "/login" ~expect:[ status 200; body_contains "Sign in" ]);
 
   check "signing in brings you to where you were headed" (fun () ->
-      submit "/login?next=%2Fdeals" ~action:"/login" [ ("login", "kit"); ("password", "open-sesame"); ("next", "/deals") ]
+      submit "/login?next=%2Fdeals" [ ("login", "kit"); ("password", "open-sesame") ]
         ~expect:[ status_3xx; header_is "location" "/deals" ]);
 
   check "a wrong password goes back to the door" (fun () ->
       submit "/login" [ ("login", "kit"); ("password", "nope") ]
-        ~expect:[ status_3xx; header_contains "location" "/login?error=1" ];
-      get "/login?error=1" ~expect:[ body_contains "didn't match anyone" ]);
+        ~expect:[ status 422; body_contains "didn't match anyone" ]);
 
   check "a form without its token is refused" (fun () ->
       post "/login" ~form:[ ("login", "kit"); ("password", "open-sesame") ] ~expect:[ status 403 ]);

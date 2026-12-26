@@ -7,31 +7,14 @@ module Pulse = Fennec.Pulse
 (* a paw of one's own is a function: this one signs every answer *)
 let powered_by conn = Conn.before_send conn (fun answer -> { answer with Paw.Http.headers = ("X-Powered-By", "fennec") :: answer.Paw.Http.headers })
 
-let common =
-  [ Paw.Logger.make (); Paw.Security_headers.make (); powered_by; Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
-
-(* the site can be installed, and opens without a network: the worker keeps these files, and gets all of them anew with a release *)
+(* the site can be installed, and opens without a network *)
 let pwa = Fennec.Pwa.v "Fennec Site" ~theme_color:"#0f172a" ~icons:[ Fennec.Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
 
-let main =
-  Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
-  |> Paw.use (Fennec.Pwa.paw pwa ~assets:Assets.lookup ~precache:[ "/_apps/main/main.js"; "/_apps/main/main.css" ])
-  |> Paw.use (Pulse.serve_ddp ())
-  |> Paw.pipe common
-  |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  |> Paw.use (Accounts.sign_in_routes ~home:"/me" ~after_logout:"/" ())
-  (* what the mail looks like: open this, then /_fennec/mailbox *)
-  |> Fennec.dev_only
-       (Paw.get "/dev/send-test-mail" (fun conn ->
-            Welcoming.welcome ~name:"Ada" ~address:"you@example.com";
-            Paw.text "sent — open /_fennec/mailbox" conn))
-  (* a page has the address of its file, and may have others *)
-  |> Fennec.apps ~head:(Fennec.Pwa.head_html pwa) ~also:[ ("/hi/:name", "/greet") ] [ Pages.Routes.main ]
+(* a page has the address of its file, and may have others *)
+let main = Fennec.endpoint "main" ~pwa ~around:[ powered_by ] ~also:[ ("/hi/:name", "/greet") ] [ Routes.main ]
 
 let admin =
-  Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
-  |> Paw.pipe common
-  |> Fennec.apps [ Pages.Routes.admin ]
+  Fennec.endpoint "admin" ~hosts:[ "admin.localhost" ] ~around:[ powered_by ] [ Routes.admin ]
   (* asked once there is an answer to give, so what is not there is a 404 and no question for a password *)
   |> Paw.use_matched (Paw.Basic_auth.make ~username:"admin" ~password:"admin" ~realm:"Admin" ())
 

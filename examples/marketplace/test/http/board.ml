@@ -7,7 +7,7 @@ open Hunt.Http
 (* the dev boot's accounts (seed/demo.ml) *)
 let sign_in ?(endpoint = "web") ?(next = "") ?(password = "open-sesame") who =
   let page = if next = "" then "/login" else "/login?next=" ^ next in
-  submit ~endpoint page ~action:"/login" (("login", who) :: ("password", password) :: (if next = "" then [] else [ ("next", next) ]))
+  submit ~endpoint page [ ("login", who); ("password", password) ]
     ~expect:[ status_3xx ]
 
 (* a fresh employer of our own *)

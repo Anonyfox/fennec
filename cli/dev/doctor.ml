@@ -208,7 +208,7 @@ let of_the_app ~root folder =
   let both_sides = contains_sub (plain (read (Filename.concat root "dune-workspace"))) "(name browser)" in
   let unseen (app : Fennec_layout.Model.app) =
     if contains_sub (read (Filename.concat folder "server.ml")) ("Routes." ^ app.name) then None
-    else Some (Printf.sprintf "web/apps/%s: server.ml shows it nowhere. It goes into the list of an endpoint: Fennec.apps [ Pages.Routes.%s ]" app.name app.name)
+    else Some (Printf.sprintf "web/apps/%s: server.ml shows it nowhere. It goes into the list of an endpoint: Fennec.endpoint \"%s\" [ Routes.%s ]" app.name app.name app.name)
   in
   (if both_sides then []
    else [ Printf.sprintf "%s/dune-workspace has no context for the browser, so there are no scripts and no styles. This belongs there:\n%s" root workspace ])
@@ -217,9 +217,9 @@ let of_the_app ~root folder =
 let%test "an app that nobody shows, a workspace without the browser and a file in the wrong place are told" =
   let layout = ("web/apps/main/layout.mlx", "let view = <main>{outlet ()}</main>") in
   let told files = Hunt_unit.with_files files @@ fun root -> String.concat "\n" (of_the_app ~root root) in
-  let workspace = ("dune-workspace", workspace) and server = ("server.ml", "Fennec.apps [ Pages.Routes.desk; Pages.Routes.main ]") in
+  let workspace = ("dune-workspace", workspace) and server = ("server.ml", {|Fennec.endpoint "web" [ Routes.desk; Routes.main ]|}) in
   told [ layout; workspace; server ] = ""
-  && Hunt_unit.contains (told [ layout; workspace; ("server.ml", "") ]) "Fennec.apps [ Pages.Routes.main ]"
+  && Hunt_unit.contains (told [ layout; workspace; ("server.ml", "") ]) {|Fennec.endpoint "main" [ Routes.main ]|}
   && Hunt_unit.contains (told [ layout; server ]) "no context for the browser"
   && Hunt_unit.contains (told [ layout; workspace; server; ("web/apps/shop/index.mlx", "") ]) "an app has a layout.mlx"
 

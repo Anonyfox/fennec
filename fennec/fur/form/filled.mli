@@ -38,9 +38,8 @@ val values : ctx -> string -> string list
 (** Whether this render answers the form's own POST — a re-render after a refused submit. *)
 val posted : ctx -> bool
 
-(** The inline validation error(s) for one field, by wire name (empty when it validated). *)
+(** What is wrong with one field, by its name, and with [""] what is wrong with the form as a whole. Nothing if all is well. *)
 val error : ctx -> string -> Fur.vnode
 
-(** The errors the current render placed no {!error} slot for — a field the page doesn't show, or the
-    form as a whole. Meaningful after the view rendered. *)
+(** What is wrong and has no {!error} on the page, which the server then shows above it. Meaningful once the view is drawn. *)
 val unshown : ctx -> Sift.error list

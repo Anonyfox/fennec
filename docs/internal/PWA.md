@@ -1,19 +1,16 @@
 # PWA — installable, offline-booting apps (as-built)
 
-Status: **as-built (living record).** Tiers 1–3 of the PWA story, framework-owned end to end. The
-PWA opt-in (one `Pwa.v` declaration + `~persist` on the client) IS the user's consent to offline
-persistence. Guide order: METHODS.md (methods/offline semantics) → this file (what survives reloads).
+Status: **as-built (living record).** Framework-owned end to end. One declaration, `Fennec.endpoint ~pwa:(Fennec.Pwa.v name ~icons …)`,
+is the user's consent to offline persistence. Guide order: METHODS.md (methods/offline semantics) → this file (what survives reloads).
 
 ## Tier 1 — installability + offline shell (`fennec.pwa`)
 
-`Pwa.v name ~icons …` generates the manifest, the service worker, and the registration head snippet
-(`Pwa.head_html` — include in the document template). `Pwa.paw cfg ~assets ~precache` serves
-`<scope>manifest.webmanifest` + `<scope>sw.js` (with `Service-Worker-Allowed`). The framework owns
-the asset graph, so the precache list and the cache VERSION are exact: `version_of` digests the
-precached assets' contents; activation deletes older caches — an atomic swap per deploy. Fetch
-strategy: precached assets cache-first; **navigations network-first with offline fallback to the
-last seen copy of the page** — whose embedded SSR seed restores its data through the normal
-seed → tentative → quiesce path. Updates are user-confirmed: the new worker WAITS;
+`Pwa.v` is all that an app says. The endpoint serves `<scope>manifest.webmanifest` and `<scope>sw.js` (with
+`Service-Worker-Allowed`) and puts the registration into the head of each page. What the worker keeps is computed: the scripts and
+stylesheets of the endpoint's apps (`Web_app.files`, from the generated routes) and the icons, of these only what is there. The cache
+VERSION is a digest of their contents, so a release with one changed file is a new cache and the older ones are deleted. Kept files are
+cache-first in production and network-first while the app is developed; **navigations network-first with offline fallback to the
+last seen copy of the page** — whose embedded SSR seed restores its data through the normal seed → tentative → quiesce path. Updates are user-confirmed: the new worker WAITS;
 `Pwa_client.update_available ()` (a Fur signal) flips; `Pwa_client.apply_update ()` swaps + reloads.
 Multiple PWAs per origin = one scope per app subpath; multitenant-by-host = separate origins.
 
