@@ -10,6 +10,33 @@ type t = {
 }
 [@@deriving model]
 
+(* What the buttons of the table do; the workflows check it all again. *)
+let me = Accounts.signed_in
+
+let%action set_role ~user () (role : Mate.role) =
+  let m = Team.set_role (me ()) (Here.pack_id ()) user role in
+  stay ~flash:(m.handle ^ " is now " ^ Mate.role_label role) ()
+
+let%action remove ~user () =
+  let m = Team.remove (me ()) (Here.pack_id ()) user in
+  if user = me () then redirect ~flash:"You left the pack" "/" else stay ~flash:(m.handle ^ " is out of the pack") ()
+
+let open_invite id =
+  match List.find_opt (fun (i : Accounts.Org.invite) -> i.id = id) (Team.pending (Here.pack_id ())) with
+  | Some i -> i
+  | None -> Fennec.invalid "That invite isn't open any more"
+
+let%action revoke ~invite () =
+  let i = open_invite invite in
+  Team.revoke (me ()) (Here.pack_id ()) i.id;
+  stay ~flash:("Invite to " ^ i.email ^ " withdrawn") ()
+
+(* the same address again: a fresh link, the old one is dead *)
+let%action resend ~invite () =
+  let i = open_invite invite in
+  ignore (Team.invite (me ()) (Here.pack_id ()) i.email (Option.value (Access.role_of_name i.role) ~default:Mate.Scout));
+  stay ~flash:("Invite sent to " ^ i.email ^ " again") ()
+
 let view (f : Form.ctx) =
   let () = Head.title "Members — Packboard" in
   let p = Here.pack () and uid = Accounts.signed_in () in
@@ -23,7 +50,9 @@ let view (f : Form.ctx) =
   let seat = Plan.can_invite p ~members:(List.length mates) ~pending:(List.length invites) in
   <Settings_frame pack=(p.id) name=(p.name) here=(Members) alpha=(alpha)>
     {Form.flash f}
-    <Member_table pack=(p.id) me=(uid) alpha=(alpha) mates=(mates) invites=(invites) />
+    <Member_table me=(uid) alpha=(alpha) mates=(mates) invites=(invites)
+      set_role=(fun user -> set_role ~user) remove=(fun user -> remove ~user)
+      revoke=(fun invite -> revoke ~invite) resend=(fun invite -> resend ~invite) />
     {if not alpha then <p class="fine" role="status">{Form.error f "email"}</p> else
       <section>
         <h2>"Invite someone"</h2>

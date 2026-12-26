@@ -43,15 +43,15 @@ let%http "the wrong account, resend, withdraw, and the plan's seats" =
       let t = Pb.invite_token "somebody@dens.example" in
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200 ];
       let body = response_body () in
-      let key = "/invites/" in
+      let key = "do=revoke&amp;invite=" in
       let rec ids from acc =
         match index_of ~from body key with
         | None -> List.sort_uniq compare acc
-        | Some i -> let s = i + String.length key in let e = String.index_from body s '/' in ids e (String.sub body s (e - s) :: acc)
+        | Some i -> let s = i + String.length key in let e = String.index_from body s '"' in ids e (String.sub body s (e - s) :: acc)
       in
       (* withdraw every open invite (somebody@'s and late@'s), each from its row's button *)
       List.iter
-        (fun id -> Pb.submit ("/p/" ^ pack ^ "/members") ~action:("/p/" ^ pack ^ "/invites/" ^ id ^ "/revoke") [] ~expect:[ status_3xx ])
+        (fun id -> Pb.submit ("/p/" ^ pack ^ "/members") ~action:("/p/" ^ pack ^ "/members?do=revoke&invite=" ^ id) [] ~expect:[ status_3xx ])
         (ids 0 []);
       state t "gone";
       Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "Send invite"; body_not_contains "Invited" ]);

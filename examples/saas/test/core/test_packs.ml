@@ -148,8 +148,8 @@ let () =
      List.mem "gave “Line the walls” to kit" whats && List.exists (fun w -> contains w "set “Line the walls” due") whats);
 
   print_endline "roles";
-  check "the last alpha can't step down" (raises (fun () -> Team.set_role sable pack.id sable Builder) = Some Team.Last_alpha);
-  check "…nor leave" (raises (fun () -> Team.remove sable pack.id sable) = Some Team.Last_alpha);
+  check "the last alpha can't step down" (raises (fun () -> Team.set_role sable pack.id sable Builder) = Some (Fur.Forbidden "The pack needs an alpha — make someone else alpha first"));
+  check "…nor leave" (raises (fun () -> Team.remove sable pack.id sable) = Some (Fur.Forbidden "The pack needs an alpha — make someone else alpha first"));
   let _ = Team.set_role sable pack.id rumi Alpha in
   check "a promotion reaches accounts and the roster alike" (Scoped.role ~uid:rumi pack.id = Some Alpha && (Option.get (Team.mate pack.id rumi)).role = Alpha);
   let _ = Team.set_role rumi pack.id rumi Builder in

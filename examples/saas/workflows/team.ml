@@ -10,7 +10,9 @@
 module Accounts = Fennec.Accounts
 module Pulse = Fennec.Pulse
 
-exception Last_alpha
+
+(* a pack always has someone who can run it *)
+let last_alpha () = Fennec.forbidden "The pack needs an alpha — make someone else alpha first"
 exception Invite_gone  (* never issued, already used, withdrawn, or its pack is gone *)
 exception Invite_expired
 exception Wrong_account of string  (* the address the invite is for *)
@@ -91,7 +93,7 @@ let[@workflow] set_role (uid : string) (pack : string) (target : string) (role :
   match mate pack target with
   | None -> Fennec.not_found ()
   | Some m ->
-    if m.role = Alpha && role <> Alpha && List.length (alphas pack) = 1 then raise Last_alpha;
+    if m.role = Alpha && role <> Alpha && List.length (alphas pack) = 1 then last_alpha ();
     ignore
       (ok_or_fail
          (Accounts.set_org_member_role (Accounts.current ()) ~now ~actor:(Accounts.Audit.User uid) ~org_id:pack
@@ -106,7 +108,7 @@ let[@workflow] remove (uid : string) (pack : string) (target : string) : Mate.t 
   match mate pack target with
   | None -> Fennec.not_found ()
   | Some m ->
-    if m.role = Alpha && List.length (alphas pack) = 1 then raise Last_alpha;
+    if m.role = Alpha && List.length (alphas pack) = 1 then last_alpha ();
     ok_or_fail (Accounts.remove_org_member (Accounts.current ()) ~now ~actor:(Accounts.Audit.User uid) ~org_id:pack ~user_id:target ());
     ignore (Pulse.remove Mate.collection ~where:Mate.([%q id = m.id]));
     ignore (Pulse.remove Presence.collection ~where:Presence.([%q pack = pack && user = target]));

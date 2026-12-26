@@ -30,7 +30,7 @@ let%http "a scout and a builder see the pack, never the alpha's pages" =
       List.iter (fun p -> Pb.get p ~expect:[ status 200 ]) (pack_pages pack);
       List.iter (fun p -> Pb.get p ~expect:[ status 403 ]) (alpha_pages pack);
       (* the members page shows the pack but none of the alpha's controls *)
-      Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "sable"; body_not_contains "/role"; body_not_contains "Send invite" ]);
+      Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "sable"; body_not_contains "do=set_role"; body_not_contains "Send invite" ]);
   check "a builder" (fun () ->
       let pack = Pb.crew () in
       Pb.sign_in "rumi";
@@ -51,6 +51,34 @@ let%http "the alpha runs the pack" =
       Pb.submit ("/p/" ^ pack ^ "/settings") [ ("name", "  ") ] ~expect:[ status 422; body_contains "Give the pack a name" ];
       Pb.submit ("/p/" ^ pack ^ "/settings") [ ("name", "Sandstone Crew") ] ~expect:[ status_3xx; header_is "location" ("/p/" ^ pack ^ "/settings") ])
 
+let%http "the buttons of the members page" =
+ fun () ->
+  let members = fun pack -> "/p/" ^ pack ^ "/members" in
+  let press pack link fields = Pb.submit (members pack) ~action:(members pack ^ link) fields ~expect:[ status_3xx; header_is "location" (members pack) ] in
+  let user_of name =
+    let body = response_body () in
+    let row = Option.get (index_of body ("data-mate=\"" ^ name ^ "\"")) in
+    let key = "user=" in
+    let from = Option.get (index_of ~from:row body key) + String.length key in
+    String.sub body from (String.index_from body from '"' - from)
+  in
+  check "a role is changed, said on the page, and changed back" (fun () ->
+      let pack = Pb.as_alpha () in
+      Pb.get (members pack);
+      let rumi = user_of "rumi" in
+      press pack ("?do=set_role&user=" ^ rumi) [ ("role", "scout") ];
+      Pb.get (members pack) ~expect:[ body_contains "rumi is now" ];
+      press pack ("?do=set_role&user=" ^ rumi) [ ("role", "builder") ]);
+  check "a role that is none changes nothing, and is said" (fun () ->
+      let pack = Pb.as_alpha () in
+      Pb.get (members pack);
+      press pack ("?do=set_role&user=" ^ user_of "rumi") [ ("role", "king") ];
+      Pb.get (members pack) ~expect:[ body_contains {|role="alert"|}; body_not_contains "rumi is now" ]);
+  check "an action that the page does not have is not there, and looking at a link does nothing" (fun () ->
+      let pack = Pb.as_alpha () in
+      Pb.submit (members pack) ~action:(members pack ^ "?do=delete_all") [] ~expect:[ status 404 ];
+      Pb.get (members pack ^ "?do=remove&user=anyone") ~expect:[ status 200 ])
+
 let%http "another pack's member reaches nothing of this one" =
  fun () ->
   check "every path is a 404 — the same as a pack that doesn't exist" (fun () ->
@@ -59,7 +87,7 @@ let%http "another pack's member reaches nothing of this one" =
       List.iter (fun p -> Pb.get p ~expect:[ status 404 ]) (pack_pages pack @ alpha_pages pack @ [ "/p/" ^ pack ^ "/b/anything"; "/p/" ^ pack ^ "/welcome" ]);
       Pb.get "/p/no-such-pack" ~expect:[ status 404; body_contains "Nothing here" ];
       (* the row actions too, token and all *)
-      Pb.submit "/me" ~action:("/p/" ^ pack ^ "/members/anyone/remove") [] ~expect:[ status 404 ];
+      Pb.submit "/me" ~action:("/p/" ^ pack ^ "/members?do=remove&user=anyone") [] ~expect:[ status 404 ];
       (* and their own front door is their own pack *)
       let mine = Pb.my_pack () in
       if mine = pack then failwith "vex was sent into Sandstone Crew")

@@ -1,6 +1,6 @@
 (* The pack's roster and its open invites, as the members page shows them. Everyone in the pack sees who
    is in it; only the alpha gets the controls — change a role, remove someone, withdraw or resend an
-   invite — each a plain POST the server re-checks. Anyone may leave (but the last alpha: the pack must
+   invite — each a plain form whose link the page gives. Anyone may leave (but the last alpha: the pack must
    always have someone who can run it). *)
 [%%style {scss|
 .member-table td { vertical-align: middle }
@@ -14,10 +14,11 @@
 
 type invite = { id : string; email : string; role : Mate.role }
 
-let make ~(pack : string) ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) ~(invites : invite list) () =
+let make ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) ~(invites : invite list) ~(set_role : string -> string) ~(remove : string -> string)
+    ~(revoke : string -> string) ~(resend : string -> string) () =
   let alphas = List.length (List.filter (fun (m : Mate.t) -> m.role = Alpha) mates) in
-  let post path label cls ~who =
-    <form method="post" action=("/p/" ^ pack ^ path)>{Fur.csrf_field ()}<button class=cls type="submit" aria_label=(label ^ " — " ^ who)>{text label}</button></form>
+  let post link label cls ~who =
+    <form method="post" action=link>{Fur.csrf_field ()}<button class=cls type="submit" aria_label=(label ^ " — " ^ who)>{text label}</button></form>
   in
   <div class="member-table">
     <table class="table" data_roster="">
@@ -30,7 +31,7 @@ let make ~(pack : string) ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) 
              <td><span class="who-in"><Avatar name=(m.handle) /> {text m.handle} {if m.user = me then <span class="you">"(you)"</span> else <></>}</span></td>
              <td>
                {if alpha && not last_alpha then
-                  <form class="row-actions" method="post" action=("/p/" ^ pack ^ "/members/" ^ m.user ^ "/role")>
+                  <form class="row-actions" method="post" action=(set_role m.user)>
                     {Fur.csrf_field ()}
                     <select name="role" aria_label=("Role for " ^ m.handle)>
                       {each Mate.roles (fun r -> <option value=(Mate.role_slug r) selected=(r = m.role)>{text (Mate.role_label r)}</option>)}
@@ -41,8 +42,8 @@ let make ~(pack : string) ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) 
              </td>
              <td>
                {if last_alpha then <></>
-                else if m.user = me then post ("/members/" ^ m.user ^ "/remove") "Leave the pack" "link" ~who:m.handle
-                else if alpha then post ("/members/" ^ m.user ^ "/remove") "Remove" "link" ~who:m.handle
+                else if m.user = me then post (remove m.user) "Leave the pack" "link" ~who:m.handle
+                else if alpha then post (remove m.user) "Remove" "link" ~who:m.handle
                 else <></>}
              </td>
            </tr>)}
@@ -61,8 +62,8 @@ let make ~(pack : string) ~(me : string) ~(alpha : bool) ~(mates : Mate.t list) 
                  <td>
                    {if alpha then
                       <span class="row-actions">
-                        {post ("/invites/" ^ i.id ^ "/resend") "Resend" "link" ~who:i.email}
-                        {post ("/invites/" ^ i.id ^ "/revoke") "Withdraw" "link" ~who:i.email}
+                        {post (resend i.id) "Resend" "link" ~who:i.email}
+                        {post (revoke i.id) "Withdraw" "link" ~who:i.email}
                       </span>
                     else <></>}
                  </td>
@@ -79,9 +80,11 @@ let%test "the alpha gets the controls; a builder sees the pack and may leave; th
   in
   let invites = [ { id = "i1"; email = "kit@dens.example"; role = Scout } ] in
   let has h s = Hunt_unit.contains h s in
-  let as_alpha = Fur.to_html_of (make ~pack:"p" ~me:"u1" ~alpha:true ~mates ~invites) in
-  let as_rumi = Fur.to_html_of (make ~pack:"p" ~me:"u2" ~alpha:false ~mates ~invites) in
-  has as_alpha {|action="/p/p/members/u2/role"|} && has as_alpha {|action="/p/p/invites/i1/revoke"|}
-  && (not (has as_alpha {|action="/p/p/members/u1/remove"|}))
-  && has as_rumi "kit@dens.example" && has as_rumi {|action="/p/p/members/u2/remove"|}
-  && (not (has as_rumi "/role")) && not (has as_rumi "/revoke")
+  let to_ what who = what ^ ":" ^ who in
+  let table = make ~mates ~invites ~set_role:(to_ "role") ~remove:(to_ "remove") ~revoke:(to_ "revoke") ~resend:(to_ "resend") in
+  let as_alpha = Fur.to_html_of (table ~me:"u1" ~alpha:true) in
+  let as_rumi = Fur.to_html_of (table ~me:"u2" ~alpha:false) in
+  has as_alpha {|action="role:u2"|} && has as_alpha {|action="revoke:i1"|} && has as_alpha {|action="resend:i1"|}
+  && (not (has as_alpha {|action="remove:u1"|}))
+  && has as_rumi "kit@dens.example" && has as_rumi {|action="remove:u2"|}
+  && (not (has as_rumi "role:")) && not (has as_rumi "revoke:")

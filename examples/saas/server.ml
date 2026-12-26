@@ -28,8 +28,6 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
-let param c k = Option.value (Conn.path_param c k) ~default:""
-
 (* ── the marketing face ─────────────────────────────────────────────────────────────────────────── *)
 
 let robots c =
@@ -51,40 +49,6 @@ let alpha_only =
     match Conn.path_names c with
     | [ "p"; _; ("settings" | "upgrade" | "danger") ] -> guard c
     | _ -> c
-
-let back c pack = Handler.redirect c ("/p/" ^ pack ^ "/members")
-
-(* the members table's row actions — each a POST the workflows re-check *)
-let set_role c =
-  let pack = param c "pack" in
-  match Option.bind (Conn.body_param c "role") Mate.role_of_slug with
-  | None -> back c pack
-  | Some role -> (
-    match Team.set_role (Accounts.signed_in ~conn:c ()) pack (param c "user") role with
-    | m -> Handler.redirect ~flash:(m.handle ^ " is now " ^ Mate.role_label role) c ("/p/" ^ pack ^ "/members")
-    | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members"))
-
-let remove c =
-  let pack = param c "pack" and target = param c "user" in
-  match Team.remove (Accounts.signed_in ~conn:c ()) pack target with
-  | _ when target = Accounts.signed_in ~conn:c () -> Handler.redirect ~flash:"You left the pack" c "/"
-  | m -> Handler.redirect ~flash:(m.handle ^ " is out of the pack") c ("/p/" ^ pack ^ "/members")
-  | exception Team.Last_alpha -> Handler.redirect ~flash:"The pack needs an alpha — make someone else alpha first" c ("/p/" ^ pack ^ "/members")
-
-let invite_action f c =
-  let pack = param c "pack" in
-  match List.find_opt (fun (i : Accounts.Org.invite) -> i.id = param c "id") (Team.pending pack) with
-  | None -> back c pack
-  | Some i -> Handler.redirect ~flash:(f (Accounts.signed_in ~conn:c ()) pack i) c ("/p/" ^ pack ^ "/members")
-
-let revoke = invite_action (fun uid pack i -> Team.revoke uid pack i.id; "Invite to " ^ i.email ^ " withdrawn")
-
-(* a resend IS an invite to the same address: the pending one is replaced — a fresh link, the old one dead *)
-let resend =
-  invite_action (fun uid pack i ->
-      let role = Option.value (Access.role_of_name i.role) ~default:Mate.Scout in
-      ignore (Team.invite uid pack i.email role);
-      "Invite sent to " ^ i.email ^ " again")
 
 (* what isn't there — a path, or a pack you aren't in (the same page, so a 404 never confirms a pack
    exists): every Fennec.not_found a route or a workflow raises is answered with it *)
@@ -118,10 +82,6 @@ let app =
   |> Paw.form "/p/:pack/settings" Pb_handlers.Pack_settings.serve
   |> Paw.form "/p/:pack/upgrade" Pb_handlers.Upgrade.serve
   |> Paw.form "/p/:pack/danger" Pb_handlers.Danger.serve
-  |> Paw.post "/p/:pack/members/:user/role" set_role
-  |> Paw.post "/p/:pack/members/:user/remove" remove
-  |> Paw.post "/p/:pack/invites/:id/revoke" revoke
-  |> Paw.post "/p/:pack/invites/:id/resend" resend
   |> Paw.app (Fur_ssr.handler ~styles:Pb_styles.css ~mounts:[ Tool_app.Routes.mount; Door_app.Routes.mount ])
 
 (* ── the live board's reads: every one pack-scoped, through the one accessor ───────────────────────── *)
