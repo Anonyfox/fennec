@@ -35,10 +35,7 @@ let week ~now (entries : Entry.t list) : Svg_bars.bar list =
   Array.to_list (Array.mapi (fun i n -> { Svg_bars.label = days.(i); value = n; caption = string_of_int n; tone = "" }) counts)
 
 let make () =
-  let _ = Pulse.subscribe ~name:"book.deals" () in
-  let _ = Pulse.subscribe ~name:"book.activity" () in
-  let deals = Deal.find () in
-  let entries = Entry.find ~sort:Entry.([%sort at desc]) () in
+  let deals = Deals.live () and entries = Activity.live () in
   let who = Viewer.watch () in
   let clock = signal (Fur.now ()) in
   let () = every 60. (fun () -> clock := Fur.now ()) in

@@ -147,7 +147,7 @@ let lower_in ~browser ~place str =
         if browser then For_the_server.only body
         else
           [%expr
-            let open Fennec in
+            let open Fennec.In_reach in
             let module Conn = Paw.Conn in
             let open Fennec.Fur.Form in
             [%e body]]

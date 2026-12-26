@@ -7,25 +7,14 @@
     from the [@@deriving collection] models; writes validate against them (an invalid value cannot
     reach the database); reads decode with the skip policy.
 
-    The everyday server file is four lines — seed, publish, a method, the DDP paw (no lifecycle call):
+    What a browser watches and does stands in the files of [web/publications/] and [web/methods/], so a server only has the live socket, and what an empty
+    database begins with:
 
-    {[ module Pulse = Fennec_pulse_app
+    {[ module Pulse = Fennec.Pulse
 
-       let ddp = Pulse.serve_ddp ()                        (* the websocket paw — the browser finds it unasked *)
-
-       let setup () =                                       (* inside Fennec.serve ~on_start *)
-         Pulse.seed Task.collection [ { Task.id = ""; title = "Buy milk"; body = "" } ];
-         Pulse.publish Task.collection;                     (* ONE call: live cursor + SSR seed *)
-         Pulse.method_ Site_methods.add_task (fun _inv title ->
-             Pulse.insert Task.collection { Task.id = ""; title; body = "" })
-
+       let web = Paw.endpoint () |> Paw.use (Pulse.serve_ddp ()) |> Fennec.apps [ Pages.Routes.main ]
+       let setup () = Pulse.seed Task.collection [ { Task.id = ""; title = "Buy milk"; body = "" } ]
        let () = Fennec.serve ~on_start:setup [ web ] ]} *)
-
-(** What the browser watches live, by its name and the types of its parameters. *)
-module Publication = Fennec_pulse_method.Publication
-
-(** What a method takes and gives, declared once for both sides. *)
-module Method = Fennec_pulse_method.Method
 
 (** Conditions on what is stored, as [[%q …]] makes them. {!Filter.none} is met by nothing. *)
 module Filter = Fennec_pulse_sift.Filter
@@ -88,85 +77,41 @@ val upsert : 'a Def.t -> ?multi:bool -> where:Filter.t list -> Update.t -> int *
     document you hold, {!delete} it. *)
 val remove : 'a Def.t -> where:Filter.t list -> int
 
+(**/**)
+
+(** What the browser watches live, by its name and the types of its parameters. *)
+module Publication = Fennec_pulse_method.Publication
+
+(** What a method takes and gives, declared once for both sides. *)
+module Method = Fennec_pulse_method.Method
+
 (** {1 Publications and methods} *)
 
-(** [publish ?where def] registers, in ONE call, both the live DDP publication (the server→client
-    cursor) AND the flicker-free SSR seed, keyed by the collection's name. [?where] maps the connection's
-    identity ([~user_id], Meteor's [this.userId]) and the subscription [params] to typed clauses (read as
-    AND) — so a publication can be AUTHORIZED: restrict it to the current user's own documents, return
-    the full set to an authed admin, a subset to anonymous. The default publishes the whole collection to
-    everyone.
+(** What a file of [web/publications/] becomes: whoever subscribes gets the rows that [query] names, for as long as they are there, and the page
+    that asks for them has them in its first HTML. [access] says who may, and what it returns goes to the others: [visible] narrows the rows to
+    those that this caller may see, and [show] is a row as they may see it. All of them know the caller, [Accounts.me ()].
 
-    Both sides see the SAME identity: the LIVE cursor the connection's [user_id], the SSR seed the
-    signed-in user of the request being rendered — so a signed-in page paints its own live data on the
-    first frame (a rep's table is full before any JavaScript runs) and the socket then keeps it live.
-    Such a page is personal, so every signed-in response is marked [Cache-Control: private] (a shared
-    cache never stores one person's rows for another).
+    {[ let access = Fennec.Who.signed_in and query () = Note.query ()
+       let visible me = Note.([%q author = me])                          (* in web/publications/my_notes.ml *)
 
-    A publication is a WINDOW when it needs to be — Meteor's [find(q, {sort, limit})]: [?sort] orders
-    it and [?limit] caps it (at zero and below, nothing is sent). [?name] (default: the collection's name) lets
-    one collection have several publications, e.g. ["rooms"] and ["rooms.mine"]; a component subscribes with
-    [Pulse.subscribe ~name:"rooms.mine" ()]. A server does not start with two of the same name. A publication that
-    takes params (a room, a page size) is {!publish_with}.
+       let () = Pulse.publish my_notes ~access ~visible:(fun () me -> visible me) query ]}
 
-    A [?where] that raises refuses the subscription: [Fennec.forbidden "Members only"] is a ["403"] with that
-    reason, and any other exception a ["500"] and a line in the server's log. The component that subscribed does
-    not become ready, and [Pulse.refused] has the reason. [Fennec.not_found ()] sends nothing, as if there were
-    nothing (and makes the page a 404).
-
-    [~total:true] tells the component how many there are without the limit, and again whenever that is another number:
-    [Pulse.total ~name ()] beside the list, for "50 of 1,204" or to know whether there are more.
-
-    [?fields] sends these fields only, and the [_id]: a list does not need the whole of large documents, and
-    what must not be known outside stays here. Nothing else reaches the page or the socket, so a component reads
-    such a publication with [project] and not with [find], and filters and sorts by nothing that is not among
-    them. Name the projection beside its model, and both sides say the same:
-
-    {[ let card = [%fields name; city; score]                                  (* den.ml *)
-       Pulse.publish Den.collection ~fields:Den.card                           (* server.ml *)
-       let dens = Den.project Den.card ~sort:Den.([%sort score desc]) ()       (* a component *) ]}
-
-    {[ Pulse.publish Room.collection ~sort:Room.([%sort name asc])
-       Pulse.publish Read.collection ~where:(fun ~user_id -> Read.([%q user = Option.value user_id ~default:"-"])) ]} *)
+    An [access] that refuses, refuses the subscription: [Fennec.forbidden "Members only"] is a ["403"] with that reason, which [Pulse.refused] has in
+    the browser, and any other exception a ["500"] and a line in the server's log. With [Fennec.not_found ()] nothing is sent, as if there were
+    nothing, and the page is a 404. Parameters of another type, as an older page sends them, are a ["422"]. *)
 val publish :
-  ?name:string ->
-  ?where:(user_id:string option -> Filter.t list) ->
-  ?sort:Sort.t ->
-  ?limit:int ->
-  ?total:bool ->
-  ?fields:_ Projection.t ->
-  'a Def.t ->
-  unit
-
-(** [publish_with p def] — a publication whose subscriptions carry typed params, declared once as a
-    shared {!Publication.t} ([Pulse.Publication.define "room.messages" ~params:Sift.(a2 string int)]): [where]
-    and [limit] receive the decoded params, so the subscription's own numbers choose the window ("load
-    older" re-subscribes with a bigger n: pagination by subscription). Params that don't fit the codec (a
-    page of an older version) are refused with a ["422"]. Otherwise exactly {!publish}: authorized, live,
-    SSR-seeded.
-
-    {[ Pulse.publish_with Message.in_room Message.collection
-         ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))
-         ~sort:Message.([%sort at desc])
-         ~limit:(fun (_, n) -> max 1 (min n 500)) ]} *)
-val publish_with :
-  'p Publication.t ->
-  ?where:(user_id:string option -> 'p -> Filter.t list) ->
-  ?sort:Sort.t ->
-  ?limit:('p -> int) ->
-  ?total:bool ->
-  ?fields:_ Projection.t ->
-  'a Def.t ->
-  unit
+  'p Publication.t -> access:('p -> 'proved) -> ?visible:('p -> 'proved -> Filter.t list) -> ?show:('p -> 'proved -> 'doc -> 'doc) ->
+  ('p -> ('doc, _) Rows.t) -> unit
 
 (** Register a typed method handler — the single client write path. The handler shares the method's
     declarations with the client stub, so a renamed field/method is a compile error in every file. *)
 val method_ : ('a, 'r) Method.t -> (R.invocation -> 'a -> 'r) -> unit
 
-(**/**)
-
 (* What [Fennec.serve] does not start with: a sentence for each name that two publications or two methods have. *)
 val mistakes : unit -> string list
+
+(* As this user, or as nobody, for what asks who the caller is. *)
+val as_caller : string option -> (unit -> 'a) -> 'a
 
 (**/**)
 

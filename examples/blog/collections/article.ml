@@ -9,8 +9,8 @@
 
    [slug] is the permanent URL key: generated once from the title at first save, NEVER regenerated on edit,
    and uniquely indexed. [published_at] is a fixed-width UTC stamp so it sorts lexically; "" means never
-   published. [draft] is the visibility gate — the public publication filters it server-side (drafts never
-   cross the wire), and the public pages query it too. *)
+   published. [draft] is the visibility gate — the publication of the magazine has none (drafts never
+   cross the wire), and its pages query it too. *)
 
 type t = {
   id : string;

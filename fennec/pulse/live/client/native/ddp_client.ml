@@ -59,7 +59,7 @@ let subscribe t ~name ?(params = []) () : subscription =
     | _, None -> false (* no SSR publication registered — the browser fills in after hydration *)
     | _, Some f -> (
       (* a publication that says its record isn't there for this caller makes the page a 404 *)
-      match (try Some (f params) with Fur.Missing as e -> raise e | _ -> None) with
+      match (try Some (f params) with Fur.Missing as e -> raise e | e when !Rpc.answering <> None -> raise e | _ -> None) with
       | None -> false (* the fetch couldn't run synchronously (e.g. real mongo) — degrade to loading *)
       | Some groups ->
         List.iter (fun (collection, docs) -> MS.seed (Live.store t.live) ~sub ~collection docs) groups;
@@ -79,11 +79,16 @@ let call_result _ ~name ?(params = []) () : (Bson.t, string * string) result opt
   ignore (name, params);
   Fur.signal None
 
-(* typed twin: same SSR no-op — sends nothing, stays pending *)
+(* the same: a page that is drawn sends nothing. In a test of the server a call is one *)
 let call_m _ (m : ('a, 'r) Method.t) (a : 'a) :
     ('r, string * string) result option Fur.signal =
-  ignore (m, a);
-  Fur.signal None
+  match !Rpc.answering with
+  | None -> Fur.signal None
+  | Some answer -> (
+    match Sift.decode (Method.result m) (answer (Method.name m) (Sift.encode_args (Method.args m) a)) with
+    | Ok result -> Fur.signal (Some (Ok result))
+    | Error why -> failwith (Method.name m ^ ": what it returns does not read as its type says: " ^ Sift.errors_to_string why))
+
 let documents t name = Live.find t.live name ()
 
 (* what a raw selector asks is not known before, see [Query.Vocabulary] *)

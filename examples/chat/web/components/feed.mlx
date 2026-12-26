@@ -1,5 +1,5 @@
-(* A room's history: the newest [limit] messages, live ("room.messages" is a windowed publication —
-   asking for more is the same subscription with a bigger limit, which is why the room view re-keys this
+(* A room's history: the newest [limit] messages, live ([Messages_in_room] is a window —
+   asking for more is the same publication with a bigger limit, which is why the room view re-keys this
    component when "older" is clicked). The list is laid out bottom-up (column-reverse), newest first in
    the DOM, so it stays pinned to the latest message with no scroll code — and reading scrollback keeps
    its place. A fox who has scrolled up gets a "new messages ↓" chip instead of being yanked down.
@@ -21,9 +21,8 @@
 let pinned_slack = 80.
 
 let make ~(room : string) ~(limit : int) ~(me : string) ~(more : unit -> unit) () =
-  let ready = Pulse.subscribe_with Message.in_room (room, limit) in
-  let all = Pulse.total_with Message.in_room (room, limit) in
-  let msgs = Message.(find ~where:[%q room = room] ~sort:[%sort at desc, id desc] ~limit ()) in
+  let msgs = Messages_in_room.live ~room ~limit in
+  let ready = Messages_in_room.ready ~room ~limit and all = Messages_in_room.total ~room ~limit in
   (* scrolled up? then count what arrives below instead of moving the reader *)
   let away = signal false and unseen = signal 0 in
   let newest = ref "" in

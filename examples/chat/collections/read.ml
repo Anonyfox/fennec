@@ -1,5 +1,5 @@
 (* How far a fox has read a room: one row per (user, room), stamped when the room is open and new
-   messages arrive. The "reads" publication sends a fox only their OWN rows, so the client's cache
+   messages arrive. The publication [My_reads] sends a fox only their OWN rows, so the client's cache
    holds exactly "my read stamps" — the unread badge is [room.last_at > my stamp]. *)
 type t = {
   id : string;

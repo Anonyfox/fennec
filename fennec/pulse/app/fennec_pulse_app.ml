@@ -54,16 +54,8 @@ let update def ?multi ~where m = T.update (collection def) ?multi ~where m
 let upsert def ?multi ~where m = T.upsert (collection def) ?multi ~where m
 let remove def ~where = T.remove (collection def) ~where
 
-(* ONE publish call: the live DDP publication AND the SSR seed, both keyed by the collection's name.
-   [~where] maps the connection's identity ([~user_id], Meteor's [this.userId]) + the subscription
-   [params] to typed clauses — so a publication can be AUTHORIZED (return more rows to an authed admin,
-   the published-only subset to anonymous). The default publishes the whole collection to everyone.
-
-   Both sides scope by the SAME identity: the LIVE cursor by the connection's [pub.user_id], the SSR
-   seed by the signed-in user of the request being rendered ({!ssr_viewer}) — so a signed-in page's
-   first paint already holds the rows the socket will deliver, with no empty flash. That HTML is
-   personal, so the accounts identity paw marks every signed-in response [Cache-Control: private]: a
-   shared cache never stores one person's rows for another. *)
+(* A publication is sent live, and is in the first page. Both ask the same: live, the caller is whoever is signed in on the socket, and in a page
+   whoever has asked for it. Such a page is personal, so each answer for somebody signed in is [Cache-Control: private]. *)
 (* who the SSR render is for: the signed-in user of the request being rendered (the identity paw
    {!Fennec.serve} prepends has resolved it onto the ambient conn); [None] outside a request *)
 let ssr_viewer () = Option.bind (Paw.Conn.current ()) Fennec_accounts.Accounts.user_id
@@ -71,9 +63,10 @@ let ssr_viewer () = Option.bind (Paw.Conn.current ()) Fennec_accounts.Accounts.u
 (* a publication's caller, bound while its window is computed — so [Accounts.me ()] there is the
    socket's user (who may have signed in since the socket opened), not the upgrade request's *)
 let _caller_key : string option Eio.Fiber.key = Eio.Fiber.create_key ()
-let _as_caller (u : string option) f =
+let as_caller (u : string option) f =
   match Eio.Fiber.with_binding _caller_key u f with v -> v | exception Stdlib.Effect.Unhandled _ -> f ()
 let _bound_caller () = try Eio.Fiber.get _caller_key with Stdlib.Effect.Unhandled _ -> None
+let viewer () = match _bound_caller () with Some caller -> caller | None -> ssr_viewer ()
 
 (* Of two with one name the later one takes the place of the first, and sends what its pages do not expect. But that a name comes
    again is no mistake by itself: a test sets the app up once more, somebody says a publication anew in the console. It is one when a server
@@ -87,43 +80,51 @@ let once what names name =
 
 let mistakes () = Atomic.get twice
 
-(* the one registration: the live publication AND its SSR seed, over the raw wire params *)
-let register ~name ~where ?sort ?(total = false) ~(limit_of : Bson.t list -> int option) ?fields (def : 'a Def.t) =
+let publish publication ~access ?(visible = fun _ _ -> []) ?show query =
+  let name = Publication.name publication in
   once "publications" (R.publications ()) name;
-  let coll = Def.name def and stored = T.collection (collection def) in
-  let sort = Option.map Sort.to_bson sort and fields = Option.map Projection.with_id fields in
-  let selector where = Filter.to_bson (Filter.all where) in
-  let window ~where params = R.Collection.find stored ~selector:(selector where) ?sort ?limit:(limit_of params) ?fields () in
+  let read params =
+    match Publication.decode publication params with
+    | Some values -> values
+    | None -> raise (Fur.Invalid { field = None; reason = "These are not the params of " ^ name ^ ". Reload the page." })
+  in
+  (* what there is to see for the caller of this moment *)
+  let window params =
+    let values = read params in
+    let proved = access values in
+    let rows = query values in
+    let def = rows.Rows.collection and fields = Rows.fields_of rows in
+    let selector = Filter.to_bson (Filter.all (rows.where @ visible values proved)) in
+    let fields, transform =
+      match show with
+      | None -> (fields, None)
+      | Some show ->
+        let part = match fields with Some fields -> Query.Projection.(apply (compile fields)) | None -> Fun.id in
+        let codec = Def.codec def in
+        (* one that is no longer as its type says can not be shown, and hides nothing by itself *)
+        let shown doc =
+          match Sift.decode codec doc with
+          | Ok row -> part (Sift.to_bson codec (show values proved row))
+          | Error _ -> Bson.doc [ ("_id", Option.value (Bson.get doc "_id") ~default:Bson.Null) ]
+        in
+        (None, Some (R.Collection.Override shown))
+    in
+    let stored = T.collection (collection def) in
+    let cursor = R.Collection.find stored ~selector ?sort:(Option.map Sort.to_bson rows.sort) ?limit:rows.limit ?fields ?transform () in
+    (Def.name def, cursor, if rows.total then Some (fun () -> R.Collection.count stored ~selector ()) else None)
+  in
   R.publish name (fun (pub : R.publication) ->
-      (* live, a window the caller may not see is simply empty — hidden reads as absent *)
-      let where =
-        match _as_caller pub.user_id (fun () -> where ~user_id:pub.user_id pub.params) with
-        | w -> w
-        | exception Fur.Missing -> [ Filter.none ]
-      in
-      let shown = window ~where pub.params in
-      if total then R.With_total (Publication.key name pub.params, shown) else R.Cursor shown);
-  (* the SSR seed: the same window, grouped under the COLLECTION it fills. The page of one that fails is shown without it, so
-     the log of the request has to say so *)
+      match as_caller pub.user_id (fun () -> window pub.params) with
+      | _, cursor, None -> R.Cursor cursor
+      | _, cursor, Some _ -> R.With_total (Publication.key name pub.params, cursor)
+      (* what is hidden from somebody is not there: they get nothing, and not that they may not *)
+      | exception Fur.Missing -> R.Cursors []);
+  (* The page of one that fails is shown without it, so the log of the request has to say so *)
   Ddp_client.publish ~name (fun params ->
       RT.logged ?log:(Option.bind (Paw.Conn.current ()) Paw.Conn.access_sink) ~kind:"SUB" name (fun () ->
-          let where = where ~user_id:(ssr_viewer ()) params in
-          let in_all () = ("_id", Bson.str (Publication.key name params)) :: Publication.total (R.Collection.count stored ~selector:(selector where) ()) in
-          (coll, R.Collection.fetch (window ~where params)) :: (if total then [ (Publication.totals, [ Bson.doc (in_all ()) ]) ] else [])))
-
-let publish ?name ?(where = fun ~user_id:_ -> []) ?sort ?limit ?total ?fields (def : 'a Def.t) =
-  register ~name:(Option.value name ~default:(Def.name def)) ~where:(fun ~user_id _ -> where ~user_id) ?sort ?total
-    ~limit_of:(fun _ -> limit) ?fields def
-
-let publish_with (p : 'p Publication.t) ?(where = fun ~user_id:_ _ -> []) ?sort ?limit ?total ?fields (def : 'a Def.t) =
-  let read params =
-    match Publication.decode p params with
-    | Some v -> v
-    | None -> raise (Fur.Invalid { field = None; reason = "These are not the params of " ^ Publication.name p ^ ". Reload the page." })
-  in
-  register ~name:(Publication.name p) ?sort ?total ?fields def
-    ~where:(fun ~user_id params -> where ~user_id (read params))
-    ~limit_of:(fun params -> Option.map (fun limit -> limit (read params)) limit)
+          let collection, cursor, total = as_caller (viewer ()) (fun () -> window params) in
+          let in_all count = (Publication.totals, [ Bson.doc (("_id", Bson.str (Publication.key name params)) :: Publication.total (count ())) ]) in
+          (collection, R.Collection.fetch cursor) :: Option.to_list (Option.map in_all total)))
 
 (* register a typed method handler (the one client write path) *)
 let method_ m handler = R.handle m handler
@@ -197,7 +198,7 @@ let () =
    method declared in web/methods/ registers its handler for free, module-init, on every server. *)
 (* the AMBIENT invocation — Meteor's [this]. Bound around every method handler as it runs (fiber-local
    under Eio, so concurrent connections never share it and it survives the handler's own IO yields; a
-   plain ref off-Eio, e.g. a sequential unit test). A web/methods/ handler + its [let%authorize] guard then
+   plain ref off-Eio, e.g. a sequential unit test). The [access] and [call] of a web/methods/ file then
    read the caller with NO [inv] parameter, through the isomorphic [Rpc.user_id ()] seam installed below.
    This lives in the server facade — never shipped to the browser — because reactive itself is JS-compiled
    (the js_gate boundary forbids a native dep like Eio in it). *)

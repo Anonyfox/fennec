@@ -17,7 +17,7 @@ let is_test item =
   | Pstr_extension (({ txt = "test" | "test_unit" | "prop" | "golden" | "fixture"; _ }, _), _) -> true
   | _ -> false
 
-type file = Method | Helper | Page_of of { live : bool; at : string list; chrome : Chrome.t } | Component
+type file = Method | Publication | Page_of of { live : bool; at : string list; chrome : Chrome.t } | Component
 
 let lower_file ~browser kind str =
   let str = if browser then List.filter (fun item -> not (is_test item)) str else str in
@@ -28,8 +28,8 @@ let lower_file ~browser kind str =
   in
   match kind with
   (* it is the server's OCaml, where [!] reads a ref *)
-  | Method -> file ~signals:false (fun str -> leave_out ~always:[ Tree.name_of_file str ] (Method_file.lower str))
-  | Helper -> file ~signals:false (leave_out ~always:[ Tree.name_of_file str ])
+  | Method -> file ~signals:false (fun str -> leave_out ~always:[ "call" ] (Method_file.lower str))
+  | Publication -> file ~signals:false (fun str -> leave_out ~always:Publication_file.of_the_browser (Publication_file.lower ~browser str))
   | Page_of { live; at; chrome } ->
     let lower = Page_file.lower ~browser ~live ~at ~chrome in
     file ~signals:true (fun str -> if live then leave_out ~always:[ "boot" ] (lower str) else lower str)
@@ -105,7 +105,9 @@ let file_of_app str =
     let folder, path = App.locate ~loc (Tree.file str) in
     let browser = App.side folder = In_the_browser in
     let markup = Filename.check_suffix (Tree.file str) ".mlx" in
-    (match told (Place.of_path path) with
+    let place = told (Place.of_path path) in
+    (match place with Made | Server | Page _ -> () | _ -> App.refuse_a_name_in_reach ~loc str);
+    (match place with
     | Made -> str
     | Server -> open_names (lower_file ~browser:false Component str)
     | On_the_server | Email when browser -> []
@@ -115,8 +117,9 @@ let file_of_app str =
       let front, str = Action_file.of_a_component ~browser (has_no_outlet str) in
       App.open_fur (open_names (front @ lower_file ~browser Component str))
     | Email | Component -> let str = has_no_outlet str in App.open_fur (open_names (lower_file ~browser Component str))
-    | Method when markup -> App.open_fur (open_names (lower_file ~browser Method str))
-    | Method -> if browser then [] else App.open_fur (open_names str)
+    | Method | Publication when markup -> told (Error (Printf.sprintf "nothing in here is seen, so this is OCaml: name it %s.ml" (Tree.name_of_file str)))
+    | Method -> App.open_fur (open_names (lower_file ~browser Method str))
+    | Publication -> App.open_fur (open_names (lower_file ~browser Publication str))
     | Page { app; file } ->
       let facts = App.facts folder in
       let page = app ^ "/" ^ file in
@@ -178,7 +181,7 @@ let _ = Collection_deriver.deriver
 let () = Driver.register_transformation "fennec" ~impl ~intf ~rules:Burrow_ppx_rules.Queries.rules
 
 (* a page or a method as it is left for one of the two sides *)
-type%fixture side_of = A_method | A_page
+type%fixture side_of = A_method | A_publication | A_page
 
 let%fixture side ~browser kind path text =
   let source = Lexing.from_string text in
@@ -186,7 +189,8 @@ let%fixture side ~browser kind path text =
   let frame = { Chrome.template = "Frame.make"; styles = "Styles.css"; script = "/greet.js" } in
   let kind_of str =
     match kind with
-    | A_method -> if Filename.check_suffix path ".mlx" then Method else Helper
+    | A_method -> Method
+    | A_publication -> Publication
     | A_page -> (
       match Model.kind_of ~loads:(has "load" str) ~submits:(has "submit" str) ~crosses:(List.exists defines_t str) with
       | Live -> Page_of { live = true; at = []; chrome = frame }
@@ -201,65 +205,74 @@ let%fixture in_the_browser kind = side ~browser:true kind
 let%fixture on_the_server kind = side ~browser:false kind
 let%fixture is_refused text = List.exists (fun prefix -> String.starts_with ~prefix text) [ "Error: fennec: "; "Error: fur: " ]
 
-let%fixture both text = [ on_the_server A_method "web/methods/add_note.mlx" text; in_the_browser A_method "web/methods/add_note.mlx" text ]
-let%fixture is_told_of_a_method ~that text = List.for_all (fun told -> is_refused told && Hunt_unit.contains told that) (both text)
-let%fixture is_fine text = List.for_all (fun compiled -> not (is_refused compiled)) (both text)
-let%fixture by_hand = {|Pulse.method_ "add_note" ~args:(Sift.a1 Sift.string) ~result:Sift.unit ~server:(fun _ text -> Note.add text) ()|}
-
-let%test "a typed function and a call of Pulse.method_ are methods" =
-  is_fine "let add_note (text : string) : unit = Note.add text"
-  && is_fine ("let add_note = " ^ by_hand)
-  && is_fine ("let add_note : (string, unit) Method.t = (" ^ by_hand ^ ")")
-
-let%test "a method that does not say what it returns is told, with the way to write it" =
+let%fixture the_method = "web/methods/add_note.ml"
+let%fixture the_publication = "web/publications/my_notes.ml"
+let%fixture both kind text = let path = if kind = A_method then the_method else the_publication in [ on_the_server kind path text; in_the_browser kind path text ]
+let%fixture is_told_on_both_sides kind ~that text =
   List.for_all
-    (is_told_of_a_method ~that:"annotate what this method returns — the wire contract is derived from the signature, as in `let add_note (text : string)")
-    [ "let add_note (text : string) = Note.add text"; "let add_note text = Note.add text"; "let add_note = function text -> Note.add text" ]
+    (fun told ->
+      let is = is_refused told && Hunt_unit.contains told that in
+      if not is then Printf.eprintf "%s\n  should say %S and is\n%s\n" text that told;
+      is)
+    (both kind text)
+let%fixture is_told_of_a_method ~that text = is_told_on_both_sides A_method ~that text
+let%fixture is_told_of_a_publication ~that text = is_told_on_both_sides A_publication ~that text
+let%fixture is_fine kind text = List.for_all (fun compiled -> let is = not (is_refused compiled) in if not is then prerr_endline compiled; is) (both kind text)
 
-let%test "a file without the method of its name is told" =
-  List.for_all
-    (is_told_of_a_method ~that:"a file of web/methods/ has the method of its name")
-    [ "let addnote (text : string) : unit = Note.add text"; "let longest = 500"; "module M = struct let add_note (text : string) : unit = () end" ]
+let%test "a method is who may, what it does, and what may be shown meanwhile" =
+  List.for_all (is_fine A_method)
+    [ "let access = signed_in let call ~(text : string) me : unit = Note.add me text";
+      "let access = public let call () : int = Note.count []";
+      "let access = signed_in let call ~(text : string) (me : string) : unit = Note.add me text";
+      "let access ~id = Access.own ~id let call ~(id : string) ~(tags : string list) ~(due : float option) note : Note.t = Note.tag note tags due let optimistic ~id = Note.tag id";
+      "let optimistic ~text = Note.guess text let call ~(text : string) me : unit = Note.add me text let access () = signed_in ()" ]
 
-let%test "anything else under its name is told, since nobody knows which part of it is the server's" =
-  List.for_all
-    (is_told_of_a_method ~that:"a method is written as a function")
-    [ "let add_note = Helpers.declare handler"; "let add_note = let n = ref 0 in fun (text : string) : unit -> incr n"; "let add_note = M.add_note" ]
+let%test "a method that lacks something is told what, with the way to write it" =
+  is_told_of_a_method ~that:"say what `call` returns" "let access = signed_in let call ~(text : string) me = Note.add me text"
+  && is_told_of_a_method ~that:"say what ~text is, as in ~(text : string)" "let access = signed_in let call ~text me : unit = Note.add me text"
+  && is_told_of_a_method ~that:"a method says who may: let access = signed_in" "let call ~(text : string) me : unit = Note.add me text"
+  && is_told_of_a_method ~that:"a file of web/methods/ says what is done" "let access = signed_in let add_note text = Note.add text"
+  && is_told_of_a_method ~that:"what the browser sends has a name on both sides: ~(text : " "let access = signed_in let call (text : string) : unit = Note.add text"
+  && is_told_of_a_method ~that:"`call` is written let call" "let access = signed_in let call ~(text : string) : unit = Note.add text"
+  && is_told_of_a_method ~that:"~(tag : string option)" "let access = signed_in let call ?tag me : unit = Note.add me tag"
+  && is_told_of_a_method ~that:"`call` is a function" "let access = signed_in let call = Notes.add"
 
-let%test "a method stands by itself, and there is one" =
-  is_told_of_a_method ~that:"without `rec` and `and`" "let rec add_note (text : string) : unit = add_note text"
-  && is_told_of_a_method ~that:"without `rec` and `and`" "let add_note (text : string) : unit = () and other = 1"
-  && is_told_of_a_method ~that:"this is a second `add_note`" "let add_note (text : string) : unit = () let add_note (text : string) : unit = ()"
+let%test "who asks for what the browser does not send is told where that is said" =
+  is_told_of_a_method ~that:"`access` asks for ~pack, and `call` does not" "let access ~pack = Access.member ~pack let call ~(text : string) member : unit = Note.add member text"
+  && is_told_of_a_method ~that:"`optimistic` asks for ~pack" "let access = signed_in let call ~(text : string) me : unit = Note.add me text let optimistic ~pack = Note.guess pack"
+  && is_told_of_a_method ~that:"has no request, so no ~conn" "let access ~conn = Access.of_conn conn let call ~(text : string) me : unit = Note.add me text"
+  && is_told_of_a_publication ~that:"`visible` asks for ~pack, and `query` does not" "let access = signed_in let query () = Note.query () let visible ~pack me = Note.of_ pack me"
 
-let%test "a guard, a guess or a limit that nothing would run is told" =
-  let authorize = "let%authorize add_note text = ignore (Pulse.signed_in ())\n" in
-  is_fine (authorize ^ "let add_note (text : string) : unit = Note.add text")
-  && is_told_of_a_method ~that:"put it into ~server" (authorize ^ "let add_note = " ^ by_hand)
-  && is_told_of_a_method ~that:"put it into ~stub" ("let%optimistic add_note text = Note.add text let add_note = " ^ by_hand)
-  && is_told_of_a_method ~that:"nothing would charge it" ("let[@limit 1, 1.] add_note = " ^ by_hand)
-  && is_told_of_a_method ~that:"under the same name" "let%authorize add text = () let add_note (text : string) : unit = Note.add text"
-  && is_told_of_a_method ~that:"a method has one let%authorize" (authorize ^ authorize ^ "let add_note (text : string) : unit = Note.add text")
+let%test "a name that is nearly one that counts would do nothing, and is told" =
+  let rest = " let access = signed_in let query () = Note.query ()" in
+  is_told_of_a_publication ~that:"nothing uses `shw`. Is it `show`" ("let shw me note = hide me note" ^ rest)
+  && is_told_of_a_publication ~that:"Is it `visible`" ("let visibel me = Note.of_ me" ^ rest)
+  && is_told_of_a_method ~that:"Is it `access`" "let acces = signed_in let call () : unit = ()"
+  && is_fine A_publication ("let shop = 1 let show me note = hide shop me note" ^ rest)
 
-let%test "a limit that is none, or that would let nobody in, is told" =
-  let limited rule = "let[@limit " ^ rule ^ "] add_note (text : string) : unit = Note.add text" in
-  is_fine (limited "1, 1.")
+let%test "the ways of before are told what they are now" =
+  is_told_of_a_method ~that:"let optimistic ~text" "let access = signed_in let call ~(text : string) me : unit = Note.add me text let%optimistic add_note text = Note.guess text"
+  && is_told_of_a_method ~that:"who may is said by `access`" "let%authorize add_note text = () let access = signed_in let call () me : unit = ()"
+
+let%test "each stands by itself, and there is one" =
+  let access = "let access = signed_in " in
+  is_told_of_a_method ~that:"without `rec` and `and`" (access ^ "let rec call ~(text : string) me : unit = call ~text me")
+  && is_told_of_a_method ~that:"this is a second `call`" (access ^ "let call () : unit = () let call () : unit = ()")
+  && is_told_of_a_publication ~that:"this is a second `query`" (access ^ "let query () = a let query () = b")
+  && is_told_of_a_publication ~that:"around this there is none" "let access = opened public let query () = Note.query ()"
+
+let%test "a limit that is none, or that would let nobody in, or that stands where nobody keeps to it, is told" =
+  let limited rule = "let access = signed_in let[@limit " ^ rule ^ "] call ~(text : string) me : unit = Note.add me text" in
+  is_fine A_method (limited "1, 1.")
+  && List.for_all (Hunt_unit.contains (on_the_server A_method the_method (limited "1, 1."))) [ "~burst:1"; "~per_second:1." ]
   && is_told_of_a_method ~that:"would let nobody do this" (limited "0, 1.")
   && is_told_of_a_method ~that:"write a limit as [@limit at_once, per_second]" (limited "10")
+  && is_refused (on_the_server A_publication the_publication "let access = signed_in let[@limit 1, 1.] query () = Note.query ()")
 
-let%test "a guard sees what stands above it, also what stands below the method" =
-  let server =
-    on_the_server A_method "web/methods/add_note.mlx"
-      {|let above = 1 let add_note (text : string) : unit = Note.add text let between = "empty" let%authorize add_note text = check between text let below = 2|}
-  in
-  let up_to_the_method =
-    let rec at i = if String.starts_with ~prefix:"let add_note" (String.sub server i (String.length server - i)) then i else at (i + 1) in
-    String.sub server 0 (at 0)
-  in
-  let place = Hunt_unit.contains up_to_the_method in
-  place "let above" && place "let between" && (not (place "let below")) && Hunt_unit.contains server "let below"
-
-let%test "a plain .ml is a helper of the server's, also when it is named like its function" =
-  Hunt_unit.contains (on_the_server A_method "web/methods/slugify.ml" "let slugify (title : string) : string = String.trim title") "let slugify (title : string)"
+let%test "what a component has of a publication, and the number of all rows only where they are counted" =
+  let of_ query = in_the_browser A_publication the_publication ("let access = signed_in let query ~(tag : string) ~(limit : int) = " ^ query) in
+  let plain = of_ "Note.query ~limit ()" and counted = of_ "Note.query ~limit ~total:true ()" in
+  List.for_all (Hunt_unit.contains plain) [ {|define "my_notes"|}; "let live ~tag ~limit"; "let ready ~tag ~limit" ] && (not (Hunt_unit.contains plain "let total")) && Hunt_unit.contains counted "let total ~tag"
 
 (* What the browser gets of a file that has a part for the server: never the word "secret", and all that its own part needs. *)
 
@@ -282,28 +295,29 @@ let%fixture is_told ~that kind path text =
   if not told then Printf.eprintf "%s\nthe browser gets:\n%s\n" text browser;
   told
 
-let%fixture method_ ?keeps text = is_clean ?keeps A_method "web/methods/add_note.mlx" text
+let%fixture method_ ?keeps text = is_clean ?keeps A_method the_method text
 
 let%test "of a method the browser gets the call, and what its guess uses" =
-  method_ ~keeps:[ {|Pulse.method_ "add_note"|}; "let shorten"; "let longest" ]
+  method_ ~keeps:[ {|Pulse.method_ "add_note"|}; "let call ~text"; "let shorten"; "let longest" ]
     {|let key = "sk-secret"
 module Signer = struct let pepper = "pepper-secret" end
 let sign text = Signer.pepper ^ key ^ text
 let () = Setup.once "setup-secret"
 let longest = 10
 let shorten text = String.sub text 0 longest
-let add_note (text : string) : Note.t = Note.create { Note.id = ""; text = sign (shorten text) }
-let%authorize add_note text = if text = "secret" then Pulse.forbidden ~reason:"secret" ()
-let%optimistic add_note text = Note.create { Note.id = ""; text = shorten text }|}
+let access ~text = if text = "secret" then Fennec.forbidden "secret"
+let call ~(text : string) () : Note.t = Note.create { Note.id = ""; text = sign (shorten text) }
+let optimistic ~text = Note.create { Note.id = ""; text = shorten text }|}
 
-let%test "of a method written by hand the browser gets the call" =
-  List.for_all
-    (method_ ~keeps:[ {|Pulse.method_ "add_note"|} ])
-    [
-      {|let add_note = Pulse.method_ "add_note" ~args ~result ~server:(fun _ _ -> "sk-secret") ()|};
-      {|let add_note = Pulse.method_ "add_note" ~args ~result ?server:(Some (fun _ _ -> "sk-secret")) @@ ()|};
-      {|let server _ _ = "sk-secret" let add_note = (Pulse.method_ "add_note" ~args ~result) ~server ()|};
-    ]
+let%test "of a publication the browser gets the query and what that uses, and not who may see what" =
+  is_clean A_publication the_publication ~keeps:[ "let live ~tag"; "let newest"; "let query" ]
+    {|let key = "sk-secret"
+let newest = 50
+let access ~tag = Access.of_tag key tag
+let query ~(tag : string) = Note.query ~where:(Note.tagged tag) ~limit:newest ()
+let visible ~tag:_ member = Note.of_ "secret" member
+let hidden = "secret"
+let show member (note : Note.t) = if sees member then note else { note with text = hidden }|}
 
 let%test "nothing beside a method goes along unless the call needs it, also what is included or opened" =
   method_
@@ -313,19 +327,22 @@ module rec A : sig val a : string end = struct let a = "secret" end and B : sig 
 class api = object val key = "sk-secret" end
 external ask : unit -> string = "secret"
 let unused = "secret"
-let add_note (text : string) : string = text|}
+let access = public
+let call ~(text : string) () : string = text|}
 
 let%test "a second way to what the server does is an error" =
-  is_told ~that:"Write the call directly" A_method "web/methods/add_note.mlx"
+  is_told ~that:"this would take the server's code to the browser" A_method the_method
     {|let declare = Pulse.method_ let other = declare "other" ~args ~result ~server:(fun _ _ -> "sk-secret") ()
-let add_note (text : string) : string = text
-let%optimistic add_note text = Pulse.call other text|}
+let access = public
+let call ~(text : string) () : string = text
+let optimistic ~text = Pulse.call other text|}
 
 let%test "a module that the guess needs and whose signature holds a secret in it is an error" =
-  is_told ~that:"the module's signature would keep it" A_method "web/methods/add_note.mlx"
+  is_told ~that:"the module's signature would keep it" A_method the_method
     {|module Text : sig val shorten : string -> string end = struct let key = "sk-secret" let shorten text = text end
-let add_note (text : string) : string = text
-let%optimistic add_note text = Note.add (Text.shorten text)|}
+let access = public
+let call ~(text : string) () : string = text
+let optimistic ~text = Note.add (Text.shorten text)|}
 
 let%fixture page_ ?keeps text = is_clean ?keeps A_page "web/apps/shop/greet.mlx" text
 let%fixture payload = {|type t = { who : string } let codec = Sift.greet let view (p : t) = Fur.text (hello p.who) |}
@@ -415,13 +432,18 @@ let%fixture of_app ?(others = []) path ~browser text =
 let%test "what is the server's by its folder is empty in the browser" =
   List.for_all
     (fun path -> of_app path ~browser:true {|let access = public let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let access = public let key = \"secret\" let view = key let get ~conn () = conn") "secret")
-    [ "workflows/ordering.ml"; "services/deep/stripe.ml"; "migrations/names.ml"; "seed/demo.ml"; "web/emails/welcome_mail.mlx"; "web/methods/who.ml"; "web/apps/press/index.mlx"; "web/apps/shop/feed.ml" ]
+    [ "workflows/ordering.ml"; "services/deep/stripe.ml"; "migrations/names.ml"; "seed/demo.ml"; "web/emails/welcome_mail.mlx"; "web/apps/press/index.mlx"; "web/apps/shop/feed.ml" ]
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =
   let both path that = List.for_all (fun browser -> let text = of_app path ~browser "let view = text \"x\"" in List.for_all (fun (part, is) -> Hunt_unit.contains text part = is) that) [ true; false ] in
   both "lib/money.ml" [ ("open! Fennec_names", true); ("open! Fennec_fur", false) ]
   && both "web/components/card.mlx" [ ("open! Fennec_names", true); ("open! Fennec_fur", true) ]
   && both "web/apps/shop/index.mlx" [ ("open! Fennec_names", true); ("open! Fennec_fur", true); ("let make", true) ]
+
+let%test "a file cannot be called like what an access or a call says of Fennec, and a page can" =
+  let of_app path = of_app path ~browser:false "let access = public let view = text \"x\"" in
+  List.for_all (fun path -> Hunt_unit.contains (of_app path) "is Fennec's in an `access`") [ "collections/action.ml"; "workflows/mail.ml"; "web/components/accounts.mlx" ]
+  && List.for_all (fun path -> not (is_refused (of_app path))) [ "collections/document.ml"; "workflows/who.ml"; "web/apps/shop/mail.mlx"; "web/apps/shop/accounts/index.mlx" ]
 
 let%test "a page with a load has the frame and the script of its app" =
   let text = {|type t = { n : int } let codec = Sift.n

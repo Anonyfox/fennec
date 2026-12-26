@@ -1,6 +1,6 @@
 (* The author's desk over a LIVE server. The desk PAGES are gated by the Accounts SESSION login
    (Accounts.gate redirects an anonymous browser to /login; the same session cookie authenticates the
-   DDP socket, so the authorized `articles` publication feeds the desk its drafts). The WRITES are now
+   DDP socket, so the publication `all_articles` feeds the desk its drafts). The WRITES are now
    authorized DDP methods (web/methods/), so there are no write routes to POST — the write path is proven
    at the method level in ../core/test_writes.ml. Here we pin the page gate + that a signed-in desk renders
    the article list. The desk is the app's [admin] endpoint, so [~endpoint:"admin"] addresses it BY NAME

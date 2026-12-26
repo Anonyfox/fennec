@@ -32,8 +32,7 @@ let neighbours stage =
   go None Deal.stages
 
 let make () =
-  let _ = Pulse.subscribe ~name:"book.deals" () in
-  let deals = Deal.find () in
+  let deals = Deals.live () in
   let who = Viewer.watch () in
   let view = memo (fun () -> View.current ()) in
   let over = signal "" in
@@ -41,8 +40,8 @@ let make () =
   let () = every 60. (fun () -> clock := Fur.now ()) in
   let complaint : string option signal signal = signal (signal None) in
   let shown = memo (fun () -> View.Deals.all ~me:(who.uid ()) ~default:(Viewer.default_owner who) { !view with stage = "" } (!deals)) in
-  let move id stage =
-    let r = Pulse.call Move_deal.move_deal (id, Deal.stage_slug stage) in
+  let move deal stage =
+    let r = Move_deal.call ~deal ~stage in
     complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None)
   in
   let () = on_key (function "/" -> prevent_default (); Browser.focus "[data-search]" | _ -> ()) in

@@ -19,7 +19,7 @@ let main =
          Paw.Csrf.make () ]
   |> Fennec.apps [ Pages.Routes.main ]
 
-(* Once, before the first request: what browsers may subscribe to, as in Pulse.publish Note.collection *)
+(* once, before the first request: what an empty database begins with *)
 let setup () = ()
 
 let () = Fennec.serve ~on_start:setup [ main ]
@@ -196,7 +196,8 @@ names the apps.
 | `services/` | what the server is able to do and knows nothing of your app: a payment provider, a PDF |
 | `web/apps/<app>/` | all that has an address, at the path of its address |
 | `web/components/` | parts of pages, each with its style and its tests |
-| `web/methods/` | what components ask of the server |
+| `web/publications/` | what components show live: which rows, and who may see them |
+| `web/methods/` | what components do on the server |
 | `web/emails/` | mails, written like components |
 | `web/theme.css` | the colours and fonts of everything |
 | `public/` | files, served as they are |
@@ -271,29 +272,37 @@ type t = {
 [@@deriving collection ~name:"notes"]
 ```
 
-A method is a function that runs on the server:
+A publication is what a component shows of it, and who may see that:
 
 ```ocaml
-(* web/methods/add_note.mlx *)
-let add_note (text : string) : Note.t = Note.create { Note.id = ""; text; at = now () }
+(* web/publications/notes.ml *)
+let access = public
+let query () = Note.query ~sort:Note.([%sort at desc]) ()
 ```
 
-And a component reads it like a list, which changes on every screen when the database does:
+A method is a function that runs on the server. What the browser sends has a name and a type, and then comes what `access` has proved:
 
 ```ocaml
-(* web/components/notes.mlx *)
+(* web/methods/add_note.ml *)
+let access = public
+let call ~(text : string) () : Note.t = Note.create { Note.id = ""; text; at = now () }
+```
+
+And a component has the rows like a list, which changes on every screen when the database does:
+
+```ocaml
+(* web/components/note_list.mlx *)
 let make () =
   let draft = signal "" in
-  let _ready = Pulse.subscribe ~name:"notes" () in
-  let notes = Note.(find ~sort:[%sort at desc] ()) in
+  let notes = Notes.live () in
   <section>
     <input placeholder="A note" value=(!draft) onInput=(draft := target_value ()) />
-    <button onClick={ignore (Pulse.call Add_note.add_note !draft); draft := ""}>Add</button>
+    <button onClick={ignore (Add_note.call ~text:!draft); draft := ""}>Add</button>
     <ul>{each !notes (fun (n : Note.t) -> <li key=(n.id)>{n.text}</li>)}</ul>
   </section>
 ```
 
-In `server.ml`, `setup` says who may see it: `Pulse.publish Note.collection`, with `~where:(fun ~user_id -> …)` for those of one person.
+For notes of one's own, `let access = signed_in` in both files, `let visible me = Note.([%q author = me])` in the publication, and `me` in the place of `()` in the method. A `let optimistic ~text = …` beside `call` is what the browser shows until the server has answered.
 
 ## What belongs together
 

@@ -61,9 +61,13 @@ val contains : string -> string -> bool
 
 (** {2 Methods and mail} *)
 
-(** [call ?user m args] runs the method [m] on the server as [user] (anonymous by default) — its
-    [let%authorize] guard included — over the same wire codecs a browser's [Pulse.call] uses. *)
-val call : ?user:string -> ('a, 'r) Method.t -> 'a -> 'r
+(** [call ~user (fun () -> Move_card.call ~card ~before:"")] is what the method returns to this user, or to nobody in particular without
+    [user]. All is as when a browser calls it: its [access] is asked, and what goes over the wire is written and read. What it
+    refuses is raised, see {!forbidden}. *)
+val call : ?user:string -> (unit -> ('r, string * string) result option Fur.signal) -> 'r
+
+(** [sees ~user (fun () -> Cards_of_board.live ~board)] are the rows that a publication has for this user, as they are now. *)
+val sees : ?user:string -> (unit -> 'row Fur.signal) -> 'row
 
 (** [scans f] — the queries [f] made that read a whole collection to find some of it, for want of an index, each once:
     [scans (fun () -> Book.agenda rumi) = []]. In a test's little database they are quick; on the day the collection has a

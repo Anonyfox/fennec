@@ -19,6 +19,9 @@ val open_fur : structure -> structure
 (** {!Fennec_pulse_sift_ppx_rules.App_names.open_} for a page. A page may be called like one of those names, since nobody says the name of a page. *)
 val open_names : structure -> structure
 
+(** A file whose name means something of Fennec's where it is needed is an error. Nobody says the name of a page, so that can have any. *)
+val refuse_a_name_in_reach : loc:location -> structure -> unit
+
 (** A page with the names that pages or their folders would cover. *)
 val uncover : Fennec_layout.Facts.t -> structure -> structure
 

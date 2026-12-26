@@ -1,4 +1,4 @@
-(* A room — every den gets one. Created by any signed-in fox; listed live for everyone. [last_at] is
+(* A room — every den gets one. Created by any signed-in fox, listed live for all of them. [last_at] is
    when its newest message was sent: against a fox's own read stamp ([Read]) it lights the unread
    badge, with no message counting and no per-room message subscription. *)
 type t = {

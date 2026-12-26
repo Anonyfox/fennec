@@ -1,4 +1,0 @@
-(* add_fox — someone new at a den: their name, email and title. *)
-let add_fox (den : string) (who : Person.t) : string =
-  let uid = Pulse.signed_in () in
-  (Book.add_fox uid den who.name who.email who.title).id

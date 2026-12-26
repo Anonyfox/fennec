@@ -48,10 +48,9 @@ let tasks =
     { query = "write a browser test"; card = "plan"; uses_include = [ "let%browser" ]; evidence_include = [ "test/browser" ] };
     { query = "run the browser tests"; card = "plan"; uses_include = [ "fennec test" ]; evidence_include = [ "cli/fennec.ml" ] };
     { query = "choose Pulse live data vs local Fur state"; card = "compare";
-      (* both sides proven by an example APP's components, not framework internals: the counter's local
-         signal, the task list's live subscription — the two a component chooses between *)
-      uses_include = [ "Fur.signal"; "Pulse.subscribe" ];
-      evidence_include = [ "examples/site/web/components/counter.mlx"; "examples/site/web/components/task_list.mlx" ] };
+      (* the local side is proven by a component of an example, not by the inside of the framework *)
+      uses_include = [ "Fur.signal"; "Fennec.Pulse" ];
+      evidence_include = [ "examples/site/web/components/counter.mlx" ] };
   ]
 
 let card_name = function
@@ -128,8 +127,8 @@ let answers =
     ("make a database collection", [ "[@@deriving collection]" ]);
     ("update a field of a document", [ "[%set]" ]);
     ("scope css to a component", [ "[%%style]" ]);
-    ("optimistic ui update for a method", [ "let%optimistic" ]);
-    ("only signed in users may call a method", [ "let%authorize" ]);
+    ("optimistic ui update for a method", [ "let optimistic" ]);
+    ("only signed in users may call a method", [ "let call"; "let access" ]);
     ("start the dev server", [ "fennec dev" ]);
     ("build an SSR page with a local counter", [ "Fur.signal" ]);
     ("local counter", [ "Fur.signal" ]);
@@ -154,10 +153,10 @@ let answers =
     ("websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
     ("server sent events", [ "Paw.sse"; "Paw.Sse" ]);
     ("upload a file", [ "Paw.file"; "Conn.file"; "Paw.Multipart"; "Pulse.Files" ]);
-    ("publish live data", [ "Pulse.publish" ]);
-    ("subscribe to live data", [ "Pulse.subscribe" ]);
-    ("call a method from the client", [ "Pulse.call" ]);
-    ("define a method", [ "Pulse.method_" ]);
+    ("publish live data", [ "let query" ]);
+    ("subscribe to live data", [ "let query" ]);
+    ("call a method from the client", [ "let call" ]);
+    ("define a method", [ "let call" ]);
     (* in a page with a form or a button it is that one, which can also say something on the next page *)
     ("redirect", [ "Paw.redirect"; "Conn.redirect"; "Fennec.Fur.Form.redirect" ]);
     ("json response", [ "Paw.json" ]);
@@ -194,22 +193,22 @@ let answers =
     ("find one document by id", [ "Pulse.get"; "[%q]" ]);
     ("delete documents", [ "Pulse.delete"; "Pulse.remove" ]);
     ("insert a document", [ "Pulse.insert"; "Pulse.create" ]);
-    ("subscribe to a publication in a component", [ "Pulse.subscribe" ]);
-    ("restrict a publication to the current user", [ "Pulse.publish" ]);
+    ("subscribe to a publication in a component", [ "let query" ]);
+    ("restrict a publication to the current user", [ "let visible" ]);
     ("send a welcome email when a user signs up", [ "on_create_user"; "Mail.send"; "let[@after]"; "Fennec.Mail" ]);
     ("hash a password", [ "Accounts.Password"; "password_hasher" ]);
     ("require login for a page", [ "let access"; "Who.signed_in" ]);
     ("retry a failing job", [ "let[@cron]"; "let[@every]"; "Mail.send"; "let[@after]" ]);
     ("redirect after login", [ "password_login_paw"; "Paw.redirect" ]);
     ("show a form validation error", [ "Fur.Form"; "Sift.validate"; "Sift.error" ]);
-    ("paginate a list of documents", [ "Pulse.find"; "Pulse.publish" ]);
+    ("paginate a list of documents", [ "Pulse.find"; "let query" ]);
     ("cache a response", [ "Paw.Cache_control"; "Paw.Etag" ]);
     ("compress responses", [ "Paw.serve" ]);
     ("add a health check endpoint", [ "Paw.Health" ]);
     ("serve a favicon", [ "fennec image" ]);
     ("set a session value", [ "Paw.Session" ]);
-    ("read the current user in a method", [ "Pulse.user_id" ]);
-    ("deny a method call", [ "let%authorize"; "Pulse.forbidden"; "Pulse.Forbidden" ]);
+    ("read the current user in a method", [ "Fennec.Accounts.me"; "Fennec.Accounts.current_user" ]);
+    ("deny a method call", [ "let call"; "let access"; "Fennec.forbidden" ]);
     ("reject invalid input with a message", [ "Fennec.invalid"; "Pulse.invalid"; "Fur.Invalid" ]);
     ("throw a validation error from a workflow", [ "Fennec.invalid"; "Fur.Invalid" ]);
     ("send json from a handler", [ "Paw.json" ]);
@@ -220,9 +219,9 @@ let answers =
     ("open a websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
     ("generate an id", [ "Pulse.Random" ]);
     ("render a list of items in a component", [ "Fur.each" ]);
-    ("handle a form submit in a component", [ "onSubmit"; "Fur.Form"; "Pulse.call"; "Fur.on" ]);
+    ("handle a form submit in a component", [ "onSubmit"; "Fur.Form"; "let call"; "Fur.on" ]);
     ("add a click handler", [ "onClick"; "Fur.on" ]);
-    ("show a loading state while a method runs", [ "Pulse.call" ]);
+    ("show a loading state while a method runs", [ "let call" ]);
     ("store data in the browser", [ "Fur.Browser" ]);
     ("format a timestamp as a date", [ "Fur.Time"; "Fur.Time.date" ]);
     ("show how long ago something happened", [ "Fur.Time"; "Fur.Time.ago" ]);
@@ -241,7 +240,7 @@ let answers =
     ("remove a document by id", [ "Pulse.delete"; "Pulse.remove" ]);
     ("count documents in a collection", [ "Pulse.count" ]);
     ("update many documents at once", [ "Pulse.update"; "[%set]" ]);
-    ("watch a collection for changes", [ "Pulse.subscribe"; "Pulse.publish"; "Pulse.Collection" ]);
+    ("watch a collection for changes", [ "let query"; "Pulse.Collection" ]);
     ("send a magic link login email", [ "email_login_link"; "magic_link" ]);
     ("reset a forgotten password", [ "send_reset_password_email"; "password_reset" ]);
     ("change a user's password", [ "change_password"; "set_password" ]);
@@ -269,7 +268,7 @@ let answers =
     ("restrict a route to a role", [ "require_role" ]);
     ("add a sitemap for search engines", [ "Sitemap" ]);
     ("declare an RBAC policy", [ "Roles.policy"; "rbac" ]);
-    ("optimistic method with client simulation", [ "let%optimistic" ]);
+    ("optimistic method with client simulation", [ "let optimistic" ]);
     ("upload a file in a browser test", [ "upload" ]);
     ("test a cron job at a given time", [ "run_due"; "Schedule.now" ]);
     ("store a file from inside a workflow", [ "Pulse.Files" ]);

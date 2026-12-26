@@ -1,5 +1,5 @@
 (* the article editor — a CLIENT component with a live Markdown preview. "Publish" (or "Save draft") calls
-   the authorized [save_article] method over DDP (Meteor's Meteor.call); the method's [let%authorize] guard
+   the method [Save_article] over DDP (Meteor's Meteor.call), whose [access]
    requires the signed-in author, so the desk's authenticated socket writes and an anonymous one can't. On
    success the live publication pushes the change to every open list, and we route back to the desk. Both
    /new and /edit mount this; on edit the fields are pre-filled and the permanent slug ties the save to the
@@ -36,9 +36,8 @@ let make ~(article : Article.t) () =
      are signal sugar in .mlx). *)
   let cancel = ref (fun () -> ()) in
   let () = on_cleanup (fun () -> cancel.contents ()) in
-  (* Save calls the authorized method and WATCHES its result signal (Pulse.call is None until the reply
-     lands): route to the desk on success, surface the server's OWN message on failure — e.g. the
-     let%authorize guard's "Sign in first" — and lock the buttons for the round-trip. The result flips
+  (* Save calls the authorized method and WATCHES its result signal (None until the reply
+     lands): route to the desk on success, surface the server's OWN message on failure — e.g. "Sign in first" — and lock the buttons for the round-trip. The result flips
      None→Some exactly once, so the watcher fires once; no polling, no callback plumbing. *)
   let save () =
     if not !saving then begin
@@ -49,8 +48,8 @@ let make ~(article : Article.t) () =
         !tags |> String.split_on_char ',' |> List.map String.trim |> List.filter (fun t -> t <> "")
       in
       let result =
-        Pulse.call Save_article.save_article
-          { Draft.slug = article.slug; title = !title; body = !body; tags = tag_list; draft = !draft }
+        Save_article.call
+          ~draft:{ Draft.slug = article.slug; title = !title; body = !body; tags = tag_list; draft = !draft }
       in
       cancel.contents <-
         watch (fun () ->

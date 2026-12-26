@@ -10,6 +10,7 @@ let expand ~loc tds name =
   @ [
       [%stri let find ?where ?sort ?skip ?limit () = Fennec_pulse_live_client.Ddp_client.find_c (Fennec_pulse_live_client.Ddp_client.default ()) collection ?where ?sort ?skip ?limit ()];
       [%stri let project p ?where ?sort ?skip ?limit () = Fennec_pulse_live_client.Ddp_client.find_p (Fennec_pulse_live_client.Ddp_client.default ()) collection p ?where ?sort ?skip ?limit ()];
+      [%stri let query ?where ?sort ?limit ?total () = Fennec_pulse_live_client.Rows.of_ collection ?where ?sort ?limit ?total ()];
       [%stri let create v = Fennec_pulse_live_client.Coll_writer.create collection v];
       [%stri let save v = Fennec_pulse_live_client.Coll_writer.save collection v];
       [%stri let delete v = Fennec_pulse_live_client.Coll_writer.delete collection v];
@@ -22,6 +23,6 @@ let expand ~loc tds name =
 (** [type t = { id : string; text : string; at : float } [@@deriving collection ~name:"notes"]] turns a
     plain record into a database collection (a model, Meteor's [new Mongo.Collection]): codec, typed
     field handles, validation from the field attributes, and the verbs on the module — [create], [save],
-    [delete], [find_one], [where], [all], [count] on the server, and the reactive [find] / [project] in
-    the browser. One file per collection in collections/. *)
+    [delete], [find_one], [where], [all], [count] on the server, the reactive [find] / [project] in
+    the browser, and [query], which a publication watches. One file per collection in collections/. *)
 let deriver = Collection.deriver expand

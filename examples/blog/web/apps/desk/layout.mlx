@@ -4,7 +4,7 @@ let access = signed_in
 let () = Head.meta ~name:"robots" "noindex"
 
 let view =
-  let _ready = Pulse.subscribe ~name:"articles" () in
+  let _ready = All_articles.ready () in
   <div id="desk-root">
     <header class="desk-bar">
       <a class="desk-brand" href="/">The Burrow Post · Desk</a>

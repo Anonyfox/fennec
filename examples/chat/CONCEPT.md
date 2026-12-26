@@ -46,7 +46,7 @@ methods + subscriptions (no REST) · async = none.
   last-seen, typing-until), `reads` (last-read per user and room, for the unread badges). One Sift
   codec each.
 - Publications: rooms (all), messages per room (windowed: last N + older-on-demand — the
-  pagination-by-subscription pattern, a typed `Message.in_room` publication over `(room, n)`),
+  pagination-by-subscription pattern, `Messages_in_room.live ~room ~limit`),
   presence per room, the caller's own reads.
 - Methods: `send_message` (rate-limited, `[@limit 10, 1.]`), `create_room`, `heartbeat`
   (presence + typing in one), `mark_read` — the writes with an optimistic client simulation so the
@@ -62,13 +62,14 @@ Target layout:
 
 ```
 examples/chat/
-  server.ml            # endpoint + publications + the presence sweep (Pulse.Schedule.every) + PWA
+  server.ml            # endpoint + the presence sweep (Pulse.Schedule.every) + PWA
   collections/         # room.ml, message.ml, presence.ml, read.ml (+ rooms.ml: shared room helpers)
   workflows/           # who.ml: who is calling
   web/
     theme.css          # the colours and sizes of everything
     apps/den/          # the one SPA (index / layout / not_found, style.css)
     components/        # chat.mlx, room_list.mlx, room_view.mlx, feed.mlx, join.mlx, avatar.mlx …
+    publications/      # dens / messages_in_room / foxes_in_room / my_reads
     methods/           # send_message / create_room / heartbeat / mark_read
   test/
     core/              # the send path through the real method, the [@limit] flood refusal
@@ -91,7 +92,7 @@ examples/chat/
   collection, updated on room focus; presence dots go stale-grey after a missed heartbeat, swept by
   the scheduled job (both intervals as named constants with the why).
 - **Security basics still apply**: methods validate room membership… which rooms are open here —
-  so validate body length + rate-limit `send_message` per user (`let[@limit 10, 1.] send_message …`);
+  so validate body length + rate-limit `send_message` per user (`let[@limit 10, 1.] call …`);
   escape everything (message bodies are text nodes, never raw).
 - **PWA overlay**: manifest + icons (via `fennec image`), the offline shell caching the app bundle
   + last room list, visible connection state (a reconnecting banner driven by the DDP client's

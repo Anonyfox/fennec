@@ -122,7 +122,7 @@ let () =
   (* a WINDOWED publication — Meteor's find(q, {sort, limit}), the size chosen by the subscription's
      params: the subscriber gets the window, and a newer row pushes the oldest out of it *)
   let newest = Publication.define "widgets.newest" ~params:(Sift.a1 Sift.int) in
-  Pulse.publish_with newest collection ~sort:by_name_desc ~limit:(fun n -> n) ~where:(fun ~user_id:_ _ -> is_new);
+  Pulse.publish newest ~access:ignore (Rows.of_ collection ~where:is_new ~sort:by_name_desc |> fun query limit -> query ~limit ());
   let window : (string, string) Hashtbl.t = Hashtbl.create 4 in
   let name_of fields = match List.assoc_opt "name" fields with Some (Bson.String s) -> s | _ -> "?" in
   let _h =
@@ -135,7 +135,7 @@ let () =
   check "a windowed publication delivers its sorted window (2 newest by name)" (shown () = [ "x"; "z" ]);
   ignore (Pulse.create collection { id = ""; name = "zz"; status = "new" });
   check "a row entering the window pushes the last one out" (shown () = [ "z"; "zz" ]);
-  check "publish ?name: one collection, several publications"
+  check "one collection has several publications"
     (List.mem "widgets.newest" (Pulse.R.publications ()));
   let refused name params =
     match Pulse.R.run_publication name ~user_id:None ~params ~on:ignore with
@@ -145,9 +145,10 @@ let () =
   check "params that don't fit the codec are refused, and not taken for none or for all"
     (refused "widgets.newest" [ Bson.String "lots" ] = Some "These are not the params of widgets.newest. Reload the page.");
   let sends name = let several = ref 0 in (Pulse.R.run_publication name ~user_id:None ~params:[] ~on:(fun _ -> incr several)).stop (); !several in
-  Pulse.publish collection ~name:"widgets.some" ~limit:1;
+  let publish name query = Pulse.publish (Publication.define name ~params:Sift.a0) ~access:ignore query in
+  publish "widgets.some" (Rows.of_ collection ~limit:1);
   check "one of each name is as it should be" (Pulse.mistakes () = []);
-  Pulse.publish collection ~name:"widgets.some" ~limit:2;
+  publish "widgets.some" (Rows.of_ collection ~limit:2);
   check "of two with one name the later one runs: a test sets the app up anew, and so does the console" (sends "widgets.some" = 2);
   check "but no server starts with them"
     (match Pulse.mistakes () with [ why ] -> Hunt_unit.contains why "two publications with the name \"widgets.some\"" | _ -> false);
@@ -181,12 +182,12 @@ let () =
     (List.sort compare !live, page)
   in
   let names_in document = List.sort compare (List.map fst (Bson.fields document)) in
-  Pulse.publish dens ~name:"dens.best" ~sort:best ~limit:2 ~fields:Den.card;
+  publish "dens.best" (fun () -> Rows.of_ dens ~sort:best ~limit:2 () |> Rows.fields Den.card);
   let live, (page, script) = sent "dens.best" in
   check "live, a publication with fields sends these" (List.map snd live = [ [ "name"; "score" ]; [ "name"; "score" ] ] && List.mem_assoc high.id live);
   check "so does the first page, with the ids" (List.map names_in page = [ [ "_id"; "name"; "score" ]; [ "_id"; "name"; "score" ] ]);
   check "and what is not sent is nowhere in it" (Hunt_unit.contains script "high" && not (Hunt_unit.contains script "a key"));
-  Pulse.publish dens ~name:"dens.visits" ~fields:Den.([%fields slice visits 1]);
+  publish "dens.visits" (fun () -> Rows.of_ dens () |> Rows.fields Den.([%fields slice visits 1]));
   let live, (page, _) = sent "dens.visits" in
   check "a part of a list alone does not bring the other fields along"
     (List.for_all (fun (_, fields) -> fields = [ "visits" ]) live && List.for_all (fun d -> names_in d = [ "_id"; "visits" ]) page
@@ -196,18 +197,44 @@ let () =
   check "of a list only what the query has found" (List.map (fun d -> d#visits) found = [ [ "bob" ]; [ "bob" ]; [ "bob" ] ]);
 
   (* a page is shown without a publication that fails, and its request says so in the log *)
-  let page ~where =
+  let page visible =
     let logged = ref [] in
     let request = Paw.Http.make_request ~meth:Paw.Http.GET ~path:"/" ~headers:[] () in
     let conn = Paw.Conn.request_access_log (Paw.Conn.make request) (fun a -> logged := (a.Paw.Access.status, a.meth, a.path) :: !logged) in
     let name = Printf.sprintf "dens.%d" (List.length (Pulse.R.publications ())) in
-    Pulse.publish dens ~name ~where;
+    Pulse.publish (Publication.define name ~params:Sift.a0) ~access:ignore ~visible (Rows.of_ dens);
     let ready = Fur.Data.with_context (fun () -> Paw.Conn.with_current conn (fun () -> Fur.peek (Ddp_client.subscribe (Ddp_client.default ()) ~name ()).ready)) in
     (ready, List.map (fun (status, meth, path) -> (status, meth, path = name)) !logged)
   in
-  check "a publication that fails in the first page is in the log" (page ~where:(fun ~user_id:_ -> raise Not_found) = (false, [ (500, "SUB", true) ]));
-  check "one that refuses is not" (page ~where:(fun ~user_id:_ -> raise (Fur.Forbidden "Members only")) = (false, []));
-  check "and one that works neither" (page ~where:(fun ~user_id:_ -> []) = (true, []));
+  check "a publication that fails in the first page is in the log" (page (fun () () -> raise Not_found) = (false, [ (500, "SUB", true) ]));
+  check "one that refuses is not" (page (fun () () -> raise (Fur.Forbidden "Members only")) = (false, []));
+  check "and one that works neither" (page (fun () () -> []) = (true, []));
+
+  (* who may, which of the rows, and how they look, for whoever asks; the page and the socket agree *)
+  let above = Publication.define "dens.above" ~params:(Sift.also Sift.float Sift.a0) in
+  let me () = match Fennec_accounts.Accounts.me () with Some user -> user | None -> raise (Fur.Forbidden "Sign in first") in
+  Pulse.publish above
+    ~access:(fun _ -> me ())
+    ~visible:(fun _ user -> if user = "admin" then [] else Filter.[ has Den.Fields.visits user ])
+    ~show:(fun _ user (den : Den.t) -> if user = "admin" then den else { den with secret = "" })
+    (fun (least, ()) -> Rows.of_ dens ~where:Den.([%q score > least]) ~sort:best ());
+  let of_socket user =
+    let sent = ref [] in
+    let field fields name = match List.assoc_opt name fields with Some (Bson.String text) -> text | _ -> "?" in
+    let on = function Fennec_pulse.Reactive.Added { fields; _ } -> sent := (field fields "name", field fields "secret") :: !sent | _ -> () in
+    match (Pulse.R.run_publication "dens.above" ~user_id:user ~params:[ Bson.float 2. ] ~on).stop () with
+    | () -> Ok (List.sort compare !sent)
+    | exception Fur.Forbidden why -> Error why
+  in
+  let of_page user =
+    Fur.Data.with_context (fun () -> Pulse.as_caller user (fun () -> List.map (fun (den : Den.t) -> (den.name, den.secret)) (Fur.peek (Rows.live above (2., ()) (Rows.of_ dens ~sort:Den.([%sort name asc]) ())))))
+  in
+  let hidden = Pulse.create dens { id = ""; name = "hidden"; score = 7.; secret = "a key"; visits = [ "zoe" ] } in
+  let all = [ ("hidden", "a key"); ("high", "a key"); ("middle", "a key") ] and adas = [ ("high", ""); ("middle", "") ] in
+  check "somebody sees the rows that are theirs, as they may see them, and somebody else all" (of_socket (Some "ada") = Ok adas && of_socket (Some "admin") = Ok all);
+  check "the first page has the same" (of_page (Some "ada") = adas && of_page (Some "admin") = all);
+  check "who may not is told so, and gets a page without them" (of_socket None = Error "Sign in first" && of_page None = []);
+  Pulse.delete dens hidden;
 
   (* the database adds up, the rows have a type *)
   let sums stages = Pulse.aggregate dens Sum.codec ~where:Den.([%q score < 9.]) stages in

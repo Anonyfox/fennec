@@ -582,7 +582,7 @@ let advises terms (source : public_item) (target : public_item) sentence =
   source.id <> target.id && (text_coverage terms sentence >= 0.34 || token_hits terms sentence >= 2)
 
 (* a "use Y instead" turns a task away from its item only where it speaks to the task at least as fully
-   as the item's own words do: [let%optimistic]'s "to call a method from the client, use Pulse.call
+   as the item's own words do: a guess's "to call a method from the client, use Pulse.call
    instead" sends "call a method from the client" on, but not "optimistic method with client simulation"
    — a task its own doc says whole *)
 let redirects_task terms (source : public_item) target sentence =

@@ -7,7 +7,7 @@ let () =
   Head.link ~rel:"alternate" ~attrs:[ ("type", "application/rss+xml"); ("title", "The Burrow Post") ] "/feed.xml"
 
 let view =
-  let _ready = Pulse.subscribe ~name:"articles" () in
+  let _ready = Published.ready () in
   <div id="app-root">
     <Masthead />
     <div class="outlet">{outlet ()}</div>

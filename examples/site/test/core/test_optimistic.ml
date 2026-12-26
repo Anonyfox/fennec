@@ -1,9 +1,6 @@
-(* The optimistic-slot BRIDGE, natively. add_task (web/methods/add_task.mlx) carries a [let%optimistic]
-   slot whose body runs the SAME Task.create the handler does. The fur ppx lowers that into the method's
-   stub wrapped in [Fennec_pulse_live_client.Coll_writer.with_sim], so on the client the verb predicts the local cache instead of
-   hitting the (absent) server backend. Here we stand in a recording Coll_writer backend (the browser
-   installs a Sim-routing one), build a sim over a merge store, and run add_task's generated stub: the
-   slot must call [create] exactly once, inside the call's sim context. *)
+(* [optimistic] of a method, natively. That of web/methods/add_task.ml says the same [Task.create] as [call] does. In the browser it is done to the
+   rows that are there, within the method's own simulation, and not to a server. Here we stand in the place of the browser with a backend that
+   records, and run it: it must call [create] once, inside the simulation of the call. *)
 
 let check msg c = if c then Printf.printf "  ok: %s\n%!" msg else (Printf.printf "  FAIL: %s\n%!" msg; exit 1)
 
@@ -26,15 +23,14 @@ let () =
     }
 
 let () =
-  ignore Add_task.add_task;
-  check "the let%optimistic slot generated a stub" (Fennec_pulse_method.Method.stub Add_task.add_task <> None);
-  let stub = Option.get (Fennec_pulse_method.Method.stub Add_task.add_task) in
+  check "the method has it" (Fennec_pulse_method.Method.stub Add_task.declared <> None);
+  let stub = Option.get (Fennec_pulse_method.Method.stub Add_task.declared) in
   let w = Fennec_pulse_live.Sim.writes (Fennec_pulse_live.Merge_store.create ()) ~sim:"sim1" ~seed:"seed1" in
-  stub w "Buy milk";
-  check "the slot's Task.create routed through Coll_writer (predicting the cache)" (!creates = 1);
+  stub w ("Buy milk", ());
+  check "its Task.create routed through Coll_writer (predicting the cache)" (!creates = 1);
   check "...inside the call's sim context (with_sim bound the ambient sim)" !saw_sim;
 
-  (* Sim.save_t / remove_t — the typed surface a save/delete optimistic slot uses, against a real merge
+  (* Sim.save_t / remove_t — the typed surface one that saves or deletes uses, against a real merge
      store: insert -> save (full-doc update) -> delete, the cache reflecting each step. *)
   let open Fennec_pulse_live in
   let store = Merge_store.create () in
@@ -47,4 +43,4 @@ let () =
   Sim.remove_t w Task.collection { Task.id; title = "new"; body = "" };
   check "remove_t tombstoned the row" (count () = 0);
 
-  Printf.printf "all optimistic-slot tests passed\n%!"
+  Printf.printf "all tests of optimistic passed\n%!"

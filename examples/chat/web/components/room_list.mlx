@@ -1,4 +1,4 @@
-(* The dens, live for everyone (the "rooms" publication), plus "open a den". Creating one is optimistic:
+(* The dens, live, plus "open a den". Creating one is optimistic:
    it appears and opens at once; the server's copy replaces the guess. *)
 module Accounts = Fennec_accounts_client
 
@@ -17,10 +17,7 @@ module Accounts = Fennec_accounts_client
 |scss}]
 
 let make ~(me : string) () =
-  let _ready = Pulse.subscribe ~name:"rooms" () in
-  let rooms = Room.(find ~sort:[%sort name asc] ()) in
-  let _reads_ready = Pulse.subscribe ~name:"reads" () in
-  let reads = Read.find () in
+  let rooms = Dens.live () and reads = My_reads.live () in
   (* unread: the room has a message newer than my stamp for it (the open room marks itself read) *)
   let unread (r : Room.t) =
     r.last_at > 0. && r.name <> !Current.room
@@ -30,7 +27,7 @@ let make ~(me : string) () =
   let create () =
     let name = Room.slug !draft in
     if name <> "" then begin
-      ignore (Pulse.call Create_room.create_room name);
+      ignore (Create_room.call ~name);
       Current.room := name;
       draft := ""
     end

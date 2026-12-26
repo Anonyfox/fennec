@@ -543,10 +543,22 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   let observe_cursor ~on (cur : Collection.cursor) =
     let collection = cur.coll.name in
     observe_live cur.coll (fun () ->
-        B.observe_changes cur.coll.backend cur.q
-          ~added:(fun id fields -> on (Added { collection; id; fields = Bson.fields fields }))
-          ~changed:(fun id fields cleared -> on (Changed { collection; id; fields = Bson.fields fields; cleared }))
-          ~removed:(fun id -> on (Removed { collection; id })))
+        match cur.cur_transform with
+        | Inherit | Disable ->
+          B.observe_changes cur.coll.backend cur.q
+            ~added:(fun id fields -> on (Added { collection; id; fields = Bson.fields fields }))
+            ~changed:(fun id fields cleared -> on (Changed { collection; id; fields = Bson.fields fields; cleared }))
+            ~removed:(fun id -> on (Removed { collection; id }))
+        | Override show ->
+          (* what it hides may have changed too, so both are made and compared *)
+          let id = Query.Diff.doc_id in
+          B.observe cur.coll.backend cur.q
+            ~added:(fun doc -> on (Added { collection; id = id doc; fields = Bson.fields (Query.Diff.fields_without_id (show doc)) }))
+            ~changed:(fun doc was ->
+              match Query.Diff.diff_fields ~old_doc:(show was) ~new_doc:(show doc) with
+              | [], [] -> ()
+              | fields, cleared -> on (Changed { collection; id = id doc; fields; cleared }))
+            ~removed:(fun doc -> on (Removed { collection; id = id doc })))
 
   (* how many there are in all, beside a part of them: one document of its own, by the name of the subscription *)
   let observe_total ~on id (cur : Collection.cursor) =
@@ -742,6 +754,24 @@ let%test "a publication sends what is there, and then what comes" =
   live.stop ();
   add "c";
   begun = [ "a" ] && ids docs = [ "a"; "b" ]
+
+let%test "a publication sends what its own transform makes of a document, and is silent about a change that it hides" =
+  let c = coll "shown" in
+  let set id field value = ignore (Mini.Collection.update c (doc [ ("_id", Bson.str id) ]) (doc [ ("$set", doc [ (field, value) ]) ])) in
+  ignore (Mini.Collection.insert c (doc [ ("_id", Bson.str "a"); ("name", Bson.str "Ada"); ("mail", Bson.str "ada@x") ]));
+  let show d = if Bson.get d "open" = Some (Bson.Bool true) then d else Bson.doc (List.filter (fun (name, _) -> name <> "mail") (Bson.fields d)) in
+  Mini.publish "shown_pub" (fun _ -> Mini.Cursor (Mini.Collection.find c ~transform:(Override show) ()));
+  let told = ref [] in
+  let live = Mini.run_publication "shown_pub" ~user_id:None ~params:[] ~on:(fun beat -> told := beat :: !told) in
+  set "a" "mail" (Bson.str "new@x");
+  set "a" "open" (Bson.Bool true);
+  set "a" "open" (Bson.Bool false);
+  live.stop ();
+  let collection = "shown" and id = "a" in
+  List.rev !told
+  = [ Added { collection; id; fields = [ ("name", Bson.str "Ada") ] };
+      Changed { collection; id; fields = [ ("mail", Bson.str "new@x"); ("open", Bson.Bool true) ]; cleared = [] };
+      Changed { collection; id; fields = [ ("open", Bson.Bool false) ]; cleared = [ "mail" ] } ]
 
 let%test "publish projection hides a field, including after a live update" =
   let pf = coll "pf" in

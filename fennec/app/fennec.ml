@@ -306,6 +306,22 @@ let not_found () = raise Fur.Missing
 let forbidden reason = raise (Fur.Forbidden reason)
 let invalid ?field reason = raise (Fur.Invalid { field; reason })
 
+module In_reach = struct
+  module Accounts = Accounts
+  module Mail = Mail
+  module Pulse = Pulse
+  module Fur = Fur
+
+  let is_dev = is_dev
+  let sleep = sleep
+  let net = net
+  let parallel = parallel
+  let both = both
+  let not_found = not_found
+  let forbidden = forbidden
+  let invalid = invalid
+end
+
 let answer_refusals (fallback : request_error -> Paw.Http.response) : request_error -> Paw.Http.response = function
   | Handler_exception (Fur.Missing, req) -> fallback (No_route req)
   | Handler_exception (Fur.Forbidden why, _) -> Paw.Http.text ~status:403 why

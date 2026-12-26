@@ -36,11 +36,9 @@ export CAML_LD_LIBRARY_PATH="$there/prefix/lib/stublibs${CAML_LD_LIBRARY_PATH:+:
 cd "$there"
 fennec new den
 cd den
-mkdir -p collections web/methods
+mkdir -p collections web/methods web/publications
 # the README says at the top of each of its files where it goes
 awk '/^```ocaml/ { first = 1; next } /^```/ { file = "" } first { first = 0; file = /^\(\* .*\/.* \*\)$/ ? $2 : "" } file { print > file }' ../README.md
-sed 's/^let setup () = ()$/let setup () = Pulse.publish Note.collection/' server.ml > with_notes && mv with_notes server.ml
-grep -q "Pulse.publish Note.collection$" server.ml
 fennec test
 fennec release
 exe=$PWD/$(find dist -type f -perm -u+x | head -n 1)

@@ -15,6 +15,9 @@ val find : structure -> structure_item option
 (** The parts that [access] asks for, each with how it is written there. *)
 val asks_for : structure -> (string * pattern) list
 
+(** The [access] of a method or a publication, which has no request: what the server has instead of it, and the question itself. *)
+val of_the_wire : part:(string * location -> expression) -> structure_item -> structure * expression
+
 (** What [access] has proved for the request [conn], [()] where that is nothing. For what stands behind it in the file. *)
 val proved : expression
 

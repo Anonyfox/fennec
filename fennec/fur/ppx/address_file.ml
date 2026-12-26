@@ -17,7 +17,7 @@ let doc vb =
 let in_reach =
   let loc = Location.none in
   [%str
-    open! Fennec
+    open! Fennec.In_reach
     module Conn = Paw.Conn
     module Http = Paw.Http
     module Cookie = Paw.Cookie

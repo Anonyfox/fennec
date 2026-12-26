@@ -223,16 +223,22 @@ let paw (cfg : t) ~(assets : string -> string option) ~(precache : string list) 
     else
       match Conn.path c with
       | p when p = manifest_path ->
-          Conn.text c manifest_body
-            ~headers:[ ("Content-Type", "application/manifest+json"); ("Cache-Control", "no-cache") ]
+          Conn.send c manifest_body ~content_type:"application/manifest+json" ~headers:[ ("Cache-Control", "no-cache") ]
       | p when p = sw_path ->
           (* Service-Worker-Allowed lets the worker claim the whole app scope even when the script
              URL sits inside it; no-cache so a new deploy's SW is picked up promptly *)
-          Conn.text c sw_body
-            ~headers:
-              [ ("Content-Type", "text/javascript"); ("Service-Worker-Allowed", cfg.scope);
-                ("Cache-Control", "no-cache") ]
+          Conn.send c sw_body ~content_type:"text/javascript"
+            ~headers:[ ("Service-Worker-Allowed", cfg.scope); ("Cache-Control", "no-cache") ]
       | _ -> c
+
+let%test "the worker and the manifest say once what they are" =
+  let paw = paw (cfg ()) ~assets:(fun _ -> None) ~precache:[] in
+  let types path =
+    List.filter_map
+      (fun (name, value) -> if String.lowercase_ascii name = "content-type" then Some value else None)
+      (Paw.run paw (Paw.Http.make_request ~meth:GET ~path ())).Paw.Http.headers
+  in
+  types "/app/sw.js" = [ "text/javascript" ] && types "/app/manifest.webmanifest" = [ "application/manifest+json" ]
 
 let%test "the paw answers HEAD like GET for the worker and the manifest; other methods pass through" =
   let paw = paw (cfg ()) ~assets:(fun _ -> None) ~precache:[] in

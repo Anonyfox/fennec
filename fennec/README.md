@@ -103,16 +103,16 @@ global Mongo state: real `MONGO_URL` for production, explicit `MONGO_URL=:memory
 
 Aggregation runs in-memory too, with cross-collection **`$lookup` / `$unionWith`** — the same joins on
 the server and (over its subscribed subset) on the client. The client **reconnects and resyncs** after
-a dropped socket; methods report success/failure via `Pulse.call_result`; a publication that takes params is one typed,
-shared declaration (`Pulse.Publication.define`, `Pulse.publish_with` / `Pulse.subscribe_with`). At scale, every subscription to the same query rides **one shared
+a dropped socket; methods report success and failure in their result; a publication is one typed file of `web/publications/`,
+from which a component has its rows. At scale, every subscription to the same query rides **one shared
 backend observe** (refcounted), so a broadcast feed costs one selector eval per change, not one per
 viewer. And the whole vertical is **multicore-safe** — the server runs one Eio domain per core, and
 the data layer holds one structural discipline throughout (locks guard snapshots/commits; events
 deliver outside all locks, in commit order), proven by multi-domain stress tests.
 
 **Writes go through methods — the one blessed path** (no allow/deny, by decree). A method is one
-typed value shared by server and client (`Method.define name ~args ~result` — the codec IS the
-validation; drift is a compile error), with **opt-in optimistic UI** (`?stub`): the stub's writes win
+typed file of `web/methods/` for both sides (its signature is the contract, so drift is a compile
+error), with **opt-in optimistic UI** (`let optimistic`): its writes win
 instantly via the client cache's precedence band, the server's `updated` (behind a write fence)
 reveals truth, and seeded id streams make the optimistic row and the real row one row. Methods are
 serial per connection and re-send on reconnect (at-least-once). **Offline mode is built in**: a
@@ -121,10 +121,10 @@ cache with optimistic writes buffering in order, and one reconnect handshake hea
 flushes the buffer; `status`/`pending_writes` signals drive the affordances. The guide:
 [`../docs/internal/METHODS.md`](../docs/internal/METHODS.md).
 
-**Coming from Meteor, your daily words don't change — only the namespace.** `Pulse.publish` /
-`subscribe` / `method` / `call`, `find`, `insert` / `update` / `remove`, and `Ddp` / `Mongo` /
-`Minimongo` all stay literal: Pulse rides on those honest, Meteor-compatible substrates, so the
-brand lives in the namespace, not the verbs you type.
+**Coming from Meteor, you know the parts already.** `Meteor.publish` with the subscription and the
+`find` on top of it is a file of `web/publications/`, `Meteor.methods` with its stub is one of
+`web/methods/`, and `Meteor.call` is `Add_note.call`. Collections, documents and queries are what they
+were, and the wire is DDP.
 
 ---
 

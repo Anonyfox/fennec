@@ -29,9 +29,9 @@ let make ~(article : Article.t) () =
     </div>
     <div class="row-actions">
       {if article.draft
-       then <button class="act act-pub" onClick=(ignore (Pulse.call Set_draft.set_draft (article.slug, false)))>Publish</button>
-       else <button class="act" onClick=(ignore (Pulse.call Set_draft.set_draft (article.slug, true)))>Unpublish</button>}
-      <button class="act act-del" onClick=(ignore (Pulse.call Delete_article.delete_article article.slug))>Delete</button>
+       then <button class="act act-pub" onClick=(ignore (Set_draft.call ~slug:article.slug ~draft:false))>Publish</button>
+       else <button class="act" onClick=(ignore (Set_draft.call ~slug:article.slug ~draft:true))>Unpublish</button>}
+      <button class="act act-del" onClick=(ignore (Delete_article.call ~slug:article.slug))>Delete</button>
     </div>
   </div>
 

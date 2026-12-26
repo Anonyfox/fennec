@@ -15,7 +15,7 @@ type invocation = {
   set_user_id : ?login_session:string -> string option -> unit;
 }
 
-(* the AMBIENT caller — a server seam (like {!install}). A method body / [let%authorize] guard reads its
+(* the AMBIENT caller — a server seam (like {!install}). A method, or its [access], reads its
    caller with NO [inv] parameter: [Rpc.user_id ()] is Meteor's [this.userId]. The server facade installs a
    reader over the invocation it binds (fiber-local) around each handler; the client — which never runs a
    ~server body — keeps the default [None]. Isomorphic, so the accessor resolves in a dual-compiled method
@@ -32,6 +32,8 @@ let charge ~name ~burst ~per_second = !_ctx_charge ~name ~burst ~per_second
    into a DDP method error (403) so the client sees a clean rejection. Declared here — beside the caller
    context it guards — and isomorphic (an exn compiles into the client build too, though the client never
    runs a ~server handler). *)
+let answering : (string -> Bson.t list -> Bson.t) option ref = ref None
+
 exception Forbidden = Fur.Forbidden
 exception Missing = Fur.Missing
 exception Invalid = Fur.Invalid
@@ -70,6 +72,6 @@ let method_ name ~args ~result ?stub ?server () =
   | Some _, Other _ ->
       failwith
         ("fennec: the handler of the method \"" ^ name ^ "\" is in the browser's bundle, with everything it uses. Declare the \
-          method in web/methods/" ^ name ^ ".mlx: the browser's copy of such a file is made without the handler")
+          method in web/methods/" ^ name ^ ".ml: the browser's copy of such a file is made without the handler")
   | Some h, _ -> _register m h);
   m

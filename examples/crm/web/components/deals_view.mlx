@@ -1,8 +1,7 @@
 (* /deals — the pipeline as a table: filter by stage and owner, sort by value or by how long it's been
    quiet (sort=touched puts the stalest first). Live, like the dens. *)
 let make () =
-  let _ = Pulse.subscribe ~name:"book.deals" () in
-  let deals = Deal.find () in
+  let deals = Deals.live () in
   let who = Viewer.watch () in
   let selected = signal [] in
   let view = memo (fun () -> View.current ()) in

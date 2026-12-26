@@ -67,14 +67,22 @@ let handle_of uid = match staff uid with Some s -> s.handle | None -> "someone"
 let default_owner uid = match staff uid with Some { role = Viewer; _ } -> "all" | _ -> "me"
 
 (* the dens [uid] may see, as a query: everything, their own, or (not staff) nothing *)
-let nothing = [ Pulse.Filter.none ]
-let visible uid = if can uid read_all then [] else if can uid read then Den.([%q owner = uid]) else nothing
+let visible uid = if can uid read_all then [] else if can uid read then Den.([%q owner = uid]) else [ Pulse.Filter.none ]
+
+(* what narrows the rows of somebody who reads the book to their own patch, unless they read all of it *)
+let patch uid theirs = if can uid read_all then [] else theirs
 
 let sees uid (d : Den.t) = can uid read_all || (can uid read && d.owner = uid)
 
 (* one den by id — or not found, if it doesn't exist FOR [uid] *)
 let den ~uid id =
   match Den.find_one Den.([%q id = id]) with Some d when sees uid d -> d | _ -> Fennec.not_found ()
+
+(* whoever is signed in, if they may read this den *)
+let reader_of id =
+  let me = Accounts.signed_in () in
+  ignore (den ~uid:me id : Den.t);
+  me
 
 (* one den [uid] may change: a manager any, a rep their own (another's doesn't exist for them anyway) *)
 let writable ~uid id =

@@ -26,8 +26,6 @@ let admin =
 
 let setup () =
   if Pulse.all Article.collection = [] then List.iter (fun a -> ignore (Pulse.insert Article.collection a)) Seed.articles;
-  (* a draft is sent to nobody but an author, whatever a browser asks for *)
-  Pulse.publish Article.collection ~where:(fun ~user_id -> match user_id with Some _ -> [] | None -> Article.([%q draft = false]));
   (* vera is there from the start, so that the example can be tried. An app of your own has no such account *)
   ignore (Fennec.Accounts.create_user (Fennec.Accounts.current ()) ~username:"vera" ~email:"vera@burrowpost.example" ~password:"correct-horse" ())
 

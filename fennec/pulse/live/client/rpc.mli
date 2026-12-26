@@ -19,7 +19,7 @@ type invocation = {
 }
 
 (** The AMBIENT caller of the executing method — Meteor's [this.userId]. No [inv] parameter: a handler body
-    or its [let%authorize] guard calls [Rpc.user_id ()] directly. [None] for an anonymous call (or outside a
+    or its [access] calls [Rpc.user_id ()] directly. [None] for an anonymous call (or outside a
     method, e.g. on the client, where a ~server body never runs). *)
 val user_id : unit -> string option
 
@@ -38,7 +38,10 @@ val install_context :
   charge:(name:string -> burst:int -> per_second:float -> bool) ->
   unit
 
-(** Raised by a handler (or its [let%authorize] guard) to DENY a call. The server turns it into a clean
+(** What answers a call that a test of the server makes, by its name and what it takes. Only [Fennec_testing] sets it. *)
+val answering : (string -> Bson.t list -> Bson.t) option ref
+
+(** Raised by a method (or its [access]) to DENY a call. The server turns it into a clean
     method error — code ["403"], [reason] carried through — that reaches the client, rather than a
     generic failure. *)
 exception Forbidden of string

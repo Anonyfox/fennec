@@ -11,7 +11,7 @@ let with_verbs verbs body =
   (* no place, so that nobody is told of an open that they don't use *)
   let loc = Location.none in
   [%expr
-    let open Fennec in
+    let open Fennec.In_reach in
     let module Conn = Paw.Conn in
     let module Http = Paw.Http in
     let module Cookie = Paw.Cookie in

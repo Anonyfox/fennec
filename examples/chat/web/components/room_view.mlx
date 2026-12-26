@@ -1,6 +1,6 @@
 (* One den: its live feed, who's here, who's typing, and the composer. Presence is a heartbeat — on
-   entering, every 15 s while open, and as keys go down (throttled) — over the "room.presence"
-   publication; the server sweeps rows nobody refreshed. *)
+   entering, every 15 s while open, and as keys go down (throttled) — over
+   [Foxes_in_room]; the server sweeps rows nobody refreshed. *)
 [%%style {scss|
 .room-view { flex: 1; display: flex; flex-direction: column; min-width: 0; background: #fffaf3 }
 .room-view header { display: flex; align-items: center; gap: .8rem; padding: .8rem 1.2rem; border-bottom: 1px solid #efe2d1 }
@@ -17,10 +17,9 @@
 let make ~(room : string) ~(me : string) () =
   let limit = signal 50 in
   let draft = signal "" in
-  let _here_ready = Pulse.subscribe_with Presence.in_room room in
-  let here = Presence.(find ~where:[%q room = room] ~sort:[%sort user asc] ()) in
+  let here = Foxes_in_room.live ~room in
   let status = Pulse.status () in
-  let beat typing = ignore (Pulse.call Heartbeat.heartbeat (room, typing)) in
+  let beat typing = ignore (Heartbeat.call ~room ~typing) in
   (* the open room is read: whenever its [last_at] moves past what this view last marked, stamp it *)
   let this_room = Room.(find ~where:[%q name = room] ()) in
   let marked = ref 0. in
@@ -30,7 +29,7 @@ let make ~(room : string) ~(me : string) () =
            match !this_room with
            | [ rm ] when rm.Room.last_at > marked.contents ->
              marked.contents <- rm.Room.last_at;
-             ignore (Pulse.call Mark_read.mark_read (room, rm.Room.last_at))
+             ignore (Mark_read.call ~room ~at:rm.Room.last_at)
            | _ -> ()))
   in
   let last_typing = ref 0. in
@@ -43,7 +42,7 @@ let make ~(room : string) ~(me : string) () =
   let send () =
     let body = String.trim !draft in
     if body <> "" then begin
-      ignore (Pulse.call Send_message.send_message (room, body, query "slow" = Some "1"));
+      ignore (Send_message.call ~room ~body ~slow:(query "slow" = Some "1"));
       Browser.scroll_to ".feed" 0.;  (* your own howl brings you back to the bottom *)
       draft := "";
       last_typing.contents <- 0.;

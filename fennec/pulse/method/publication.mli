@@ -1,17 +1,6 @@
 (** A typed publication: {b one shared value} carrying the wire name and the codec of its subscription
-    params, like {!Method}. Declare it once in shared code (beside the collection). The server attaches
-    the window to it ([Pulse.publish_with]); a component subscribes through it ([Pulse.subscribe_with]).
-    A misspelt name, a missing param or a param of the wrong type is a compile error, never a feed that
-    is silently empty.
-
-    {[ (* collections/message.ml: shared *)
-       let in_room = Pulse.Publication.define "room.messages" ~params:Sift.(a2 string int)   (* room, how many *)
-       (* server: *)
-       Pulse.publish_with Message.in_room Message.collection
-         ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))
-         ~limit:(fun (_, n) -> min n 500)
-       (* a component: *)
-       let ready = Pulse.subscribe_with Message.in_room (room, 50) ]} *)
+    params, like {!Method}, so a param of the wrong type is a compile error, never a feed that is silently
+    empty. In an app each of them is made of a file of [web/publications/]. *)
 
 (** A publication whose subscriptions carry params of type ['p]. *)
 type 'p t

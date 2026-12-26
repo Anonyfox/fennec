@@ -377,7 +377,7 @@ let%test "live __currentUser sub derives user/user_id and tracks a server-side d
   in
   let current = ref (user_doc (B.doc [ ("displayName", B.str "Ada") ])) in
   (* the SSR fetcher returns the current doc, grouped under the accounts_users collection — exactly the
-     shape the server-side Pulse.publish SSR seed produces for __currentUser *)
+     shape the server's SSR seed produces for __currentUser *)
   Ddp_client.publish ~name:"__currentUser" (fun _params -> [ ("accounts_users", [ !current ]) ]);
   let t = of_ddp ~token_key:None (Ddp_client.connect ()) in
   (* the initial subscribe (inside live_back_user) seeded the doc → the signals derived from it *)

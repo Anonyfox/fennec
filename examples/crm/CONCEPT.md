@@ -76,6 +76,7 @@ examples/crm/
     components/        # data_table.mlx, stage_board.mlx, den_timeline.mlx, filters.mlx, den_fields.mlx,
                        # bulk_bar.mlx, svg_bars.mlx …
     methods/           # add_fox / add_deal / move_deal / add_note / reassign
+    publications/      # what the tables show live, each narrowed to the patch of who asks
   workflows/           # book.ml (dens, foxes, deals, notes), sheet.ml (stage / apply / undo import),
                        # stale.ml ([@cron] nudge), staffing.ml, access.ml (roles), timeline.ml, mails.ml
   seed/                # a believable book of dens + a deliberately-dirty legacy.csv (in public/)

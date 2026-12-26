@@ -1,13 +1,12 @@
-(** A file of web/methods/, [web/methods/add_note.mlx]: a function of the same name that the server runs and the browser calls.
+(** A file of web/methods/, [web/methods/add_note.ml]: what components may do or ask on the server.
 
     {[
-      let add_note (text : string) : Note.t = Note.create { Note.id = ""; text }
-      let%authorize add_note _ = Pulse.signed_in ()                               (* may this caller? *)
-      let%optimistic add_note text = Note.create { Note.id = ""; text }           (* what the page shows meanwhile *)
+      let access = signed_in                                                      (* who may *)
+      let call ~(text : string) me : Note.t = Note.create { Note.id = ""; author = me; text }
+      let optimistic ~text = Note.create { Note.id = ""; author = ""; text }      (* what the page shows meanwhile *)
     ]}
 
-    It becomes one [Pulse.method_], with what goes over the wire read from the types. A call of [Pulse.method_] that is written
-    by hand is fine as well. Anything else is an error, since nobody could say which part of it is the server's. *)
+    In a component it is [Add_note.call ~text], and nothing of [access] and [call] is in the browser. *)
 
 open Ppxlib
 
@@ -15,3 +14,11 @@ open Ppxlib
 val by_hand : Fur_ppx_rules.For_the_server.part
 
 val lower : structure -> structure
+
+(** {1 For a publication, too} *)
+
+(** The one item of this name, if there is one. *)
+val one : string -> structure -> (structure_item * value_binding) option
+
+val needs : string -> that:string -> structure -> structure_item * value_binding
+val access : what:string -> structure -> structure_item * value_binding

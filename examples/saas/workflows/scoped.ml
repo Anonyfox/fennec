@@ -1,8 +1,7 @@
 (* TENANCY RULE #1 — every pack-scoped read and write goes through this module, so "forgot the pack
    filter" is structurally hard:
 
-   - reads to the browser: [publish] is the ONLY way a pack's data is published. It takes the pack from
-     the subscription's first param and publishes nothing unless the caller belongs to it;
+   - reads to the browser: every file in web/publications with a pack says [let access ~pack = Here.may Access.view pack];
    - writes: every workflow starts with [require ~uid pack permission], which answers from accounts (the
      membership and its role, under the one RBAC policy);
    - pages: [paw] guards every /p/<pack>/… route the same way.
@@ -12,7 +11,6 @@
    permission is [Fennec.forbidden], in words they can act on. *)
 
 module Accounts = Fennec.Accounts
-module Pulse = Fennec.Pulse
 
 let membership ~uid pack = if uid = "" || pack = "" then None else Accounts.org_membership (Accounts.current ()) ~org_id:pack uid
 
@@ -31,14 +29,6 @@ let require ~uid pack permission : Mate.role =
   match role ~uid pack with
   | None -> Fennec.not_found ()
   | Some r -> if can ~uid pack permission then r else Fennec.forbidden (denial permission)
-
-(* publish a pack-scoped collection: [~pack] reads the pack out of the subscription's params, and
-   [where params] — which narrows it — is only ever called for a pack the caller belongs to *)
-let publish ?sort ?limit (pub : 'p Pulse.Publication.t) ~(pack : 'p -> string) def (where : 'p -> Pulse.Filter.t list) =
-  Pulse.publish_with pub def ?sort ?limit ~where:(fun ~user_id params ->
-      match user_id with
-      | Some uid when membership ~uid (pack params) <> None -> where params
-      | _ -> [ Pulse.Filter.none ])
 
 (* /p/<pack>/… — the pack in the URL becomes the request's org context, or it doesn't exist for you *)
 let paw : Paw.t =

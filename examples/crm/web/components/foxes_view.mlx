@@ -6,9 +6,7 @@
 |scss}]
 
 let make () =
-  let _ = Pulse.subscribe ~name:"book.foxes" () in
-  let _ = Pulse.subscribe ~name:"book.dens" () in
-  let foxes = Fox.find () and dens = Den.find () in
+  let foxes = Foxes.live () and dens = Dens.live () in
   let who = Viewer.watch () in
   let view = memo (fun () -> View.current ()) in
   let den_of = memo (fun () ->

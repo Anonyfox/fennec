@@ -1,6 +1,0 @@
-(* mark_read — "I've seen [room] up to [at]". Called by the open room as messages arrive; the
-   optimistic slot clears the badge instantly. *)
-let mark_read (room : string) (at : float) : unit =
-  Read.stamp ~user:(Pulse.signed_in ()) room at
-
-let%optimistic mark_read room at = Read.stamp room at

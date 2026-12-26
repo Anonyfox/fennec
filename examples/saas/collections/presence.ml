@@ -13,7 +13,4 @@ type t = {
 
 let () = [%index board; pack; seen]
 
-(* one board of a pack — (pack, board): who is looking at it *)
-let of_board = Pulse.Publication.define "board.presence" ~params:Sift.(a2 string string)
-
 let ttl = 45.

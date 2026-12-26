@@ -67,7 +67,8 @@ let () =
        globalThis.said = []; console.error = line => said.push(line);
        globalThis.WebSocket = class { constructor() { globalThis.socket = this } send() {} close() {} }|};
   let from_server frame = js (Printf.sprintf "socket.onmessage({ data: %S })" frame) in
-  let dens = Pulse.subscribe ~name:"dens" () and foxes = Pulse.subscribe ~name:"foxes" () in
+  let named name = Pulse.Publication.define name ~params:Fennec_pulse_sift.Sift.a0 in
+  let dens = Rows.subscribe (named "dens") () and foxes = Rows.subscribe (named "foxes") () in
   let page () = (Fur.peek dens, Fur.peek foxes, Fur.peek (Pulse.refused ())) in
   let shows what expected = if page () = expected then print_endline ("  ok   " ^ what) else (print_endline ("FAIL " ^ what); exit 1) in
   js "socket.onopen()";
@@ -81,7 +82,7 @@ let () =
   shows "until the server sends it after all, to somebody who has signed in" (true, true, []);
 
   (* what a page does by itself brings nothing along that only a hand-written query needs: that would be half a bundle more *)
-  ignore (Fennec_accounts_client.of_ddp (Ddp_client.default ()), Fur.peek (Pulse.total ~name:"dens" ()));
+  ignore (Fennec_accounts_client.of_ddp (Ddp_client.default ()), Fur.peek (Rows.total (named "dens") ()));
   let by_hand = Bson.doc [ ("$expr", Bson.bool true) ] in
   (match Query.Matcher.plain by_hand with
   | exception Burrow_core.Refused.Refused (code, _) when code = Query.Vocabulary.missing -> print_endline "  ok   a page has of the query language what its queries need"

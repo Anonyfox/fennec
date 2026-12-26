@@ -1,4 +1,4 @@
-(* Who's looking — the signed-in person's staff record, read live from "book.staff" (handle and role):
+(* Who's looking — the signed-in person's staff record, read live (handle and role):
    what every page asks before it offers a write. The SERVER decides what you may do (workflows/access.ml);
    this only decides what to offer, so a viewer never sees a button that would be refused. *)
 module Accounts = Fennec_accounts_client
@@ -12,8 +12,7 @@ type t = {
 }
 
 let watch () : t =
-  let _ = Pulse.subscribe ~name:"book.staff" () in
-  let staff = Staff.find ~sort:Staff.([%sort handle asc]) () in
+  let staff = Staff_roster.live () in
   let me = Accounts.current_user_id () in
   let uid () = Option.value !me ~default:"" in
   let mine () = List.find_opt (fun (s : Staff.t) -> s.id = uid ()) !staff in

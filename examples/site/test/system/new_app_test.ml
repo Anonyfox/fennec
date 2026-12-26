@@ -6,7 +6,7 @@ module S = Hunt.System
 
 let ( / ) = Filename.concat
 
-(* the code blocks of a README, and for those that begin with [(* web/methods/add_note.mlx *)] the file *)
+(* the code blocks of a README, and for those that begin with [(* web/methods/add_note.ml *)] the file *)
 let blocks text =
   let rec from at =
     match Str.search_forward (Str.regexp_string "```ocaml\n") text at with
@@ -40,12 +40,9 @@ let%system "the code in the README of a new project builds and serves, in a fold
   S.check "no word of another version" (not (S.contains said "warning"));
   let read file = S.read sb (home / "hare" / file) and write file text = S.write sb (home / "hare" / file) text in
   let files = List.filter_map (fun code -> Option.map (fun file -> (file, code)) (file_of code)) (blocks (read "README.md")) in
-  S.check "an address, a form, a collection, a method and a component" (List.length files = 5);
+  S.check "an address, a form, a collection, a publication, a method and a component" (List.length files = 6);
   List.iter (fun (file, code) -> write file code) files;
-  read "server.ml"
-  |> replaced "let setup () = ()" ~by:"let setup () = Pulse.publish Note.collection"
-  |> write "server.ml";
-  read "web/apps/main/index.mlx" |> replaced "<Counter />" ~by:"<Counter />\n    <Notes />" |> write "web/apps/main/index.mlx";
+  read "web/apps/main/index.mlx" |> replaced "<Counter />" ~by:"<Counter />\n    <Note_list />" |> write "web/apps/main/index.mlx";
   let port = S.free_port sb in
   let dev = S.spawn sb ~env:(("TMPDIR", S.dir sb) :: env) ~cwd:project [ fennec; "dev"; "--port"; string_of_int port ] in
   (* the project lies in the scenario's folder: when that is removed, nobody may be building there any more *)
@@ -67,4 +64,4 @@ let%system "the code in the README of a new project builds and serves, in a fold
   S.check "and has the data of the dev server" (S.contains (page "/").body "from the console");
   ignore (from_below [ "test"; "new"; "http"; "hello" ]);
   S.check "the tests are the app's" (S.contains (from_below [ "test"; "http" ]) "1 suite passed");
-  S.check "which has all that they leave" (List.sort compare (Array.to_list (Sys.readdir (project / "web/components"))) = [ "counter.mlx"; "notes.mlx"; "welcome.mlx" ])
+  S.check "which has all that they leave" (List.sort compare (Array.to_list (Sys.readdir (project / "web/components"))) = [ "counter.mlx"; "note_list.mlx"; "welcome.mlx" ])

@@ -24,9 +24,6 @@ type t = {
 
 let () = [%index pack; user]
 
-(* a pack's members *)
-let of_pack = Pulse.Publication.define "pack.mates" ~params:(Sift.a1 Sift.string)
-
 let role_blurb = function
   | Alpha -> "runs the pack: members, plan, settings"
   | Builder -> "builds: boards, columns, cards"

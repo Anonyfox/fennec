@@ -90,7 +90,7 @@ it *Collection*, not "entity," to stay familiar). It owns:
 
 Server-authoritative; the *shape* is isomorphic (Sift compiles both sides). **Server-side reads are
 one-shot** (`find` / `find_one` / `count`) — a workflow reads, computes, writes; it never sits subscribed.
-**Live data is a *publication*** (the existing `Pulse.publish`: a client subscribes, the browser's Fur
+**Live data is a *publication*** (a file of `web/publications/`: a client subscribes, the browser's Fur
 signals update) — a client-facing concern, *not* a core read primitive. Liveness there is opt-in and
 **bounded** (the over-reactivity guard); its cross-replica propagation is §8.
 

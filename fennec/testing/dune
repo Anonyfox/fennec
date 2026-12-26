@@ -4,6 +4,6 @@
  (name fennec_testing)
  (public_name fennec.testing)
  (libraries eio eio_main eio.unix unix mirage-crypto-rng.unix fennec.data fennec.bson burrow.core burrow fennec.mail
-  fennec.pulse.app fennec.pulse.method fennec.pulse.sift fur)
+  fennec.pulse.app fennec.pulse.method fennec.pulse.live.client fennec.pulse.sift fur)
  (flags
-  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method)))
+  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method -open Fennec_pulse_live_client)))

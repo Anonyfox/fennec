@@ -33,7 +33,7 @@ let files =
       the_servers = "One desert fox is enough";
       the_browsers = "rename";
     };
-    { app = "crm"; path = "web/methods/move_deal.mlx"; what = "the body of a method"; the_servers = "No such stage"; the_browsers = "move_deal" };
+    { app = "crm"; path = "web/methods/reassign.ml"; what = "who may call a method"; the_servers = "Only a manager hands dens over"; the_browsers = "reassign" };
   ]
 
 let read path = In_channel.with_open_bin path In_channel.input_all

@@ -7,8 +7,7 @@
 |scss}]
 
 let make () =
-  let _ = Pulse.subscribe ~name:"book.dens" () in
-  let dens = Den.find () in
+  let dens = Dens.live () in
   let who = Viewer.watch () in
   let selected = signal [] in
   let all_for = signal "" in

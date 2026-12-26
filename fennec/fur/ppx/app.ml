@@ -24,6 +24,14 @@ let uncover (facts : Facts.t) = function
     let from_shared name = pstr_module ~loc (module_binding ~loc ~name:{ txt = Some name; loc } ~expr:(pmod_ident ~loc { txt = Ldot (Lident "Shared", name); loc })) in
     List.map from_shared facts.names @ str
 
+(* what the server's functions of a page, a method or a component say of Fennec without a word in front, [Fennec.In_reach] and those of a request *)
+let in_reach = [ "Accounts"; "Mail"; "Conn"; "Http"; "Cookie"; "Action"; "Respond" ]
+
+let refuse_a_name_in_reach ~loc str =
+  let name = String.capitalize_ascii (Fur_ppx_rules.Tree.name_of_file str) in
+  if List.mem name in_reach then
+    Location.raise_errorf ~loc "fennec: `%s` is Fennec's in an `access`, a `load` or a `call`, so this file could not be reached there. Say whose it is, as in order_%s" name (String.uncapitalize_ascii name)
+
 let settings =
   List.filter_map (fun item ->
       match item.pstr_desc with
@@ -47,8 +55,8 @@ let interface signature =
     | Error why -> Location.raise_errorf ~loc:first.psig_loc "fennec: %s" why
     | Ok Made -> signature
     | Ok (On_the_server | Email) when browser -> []
-    | Ok (Method | Page _) when browser && not (Sys.file_exists (Filename.remove_extension file ^ ".mlx")) -> []
-    | Ok (Component | Method | Email | Page _) ->
+    | Ok (Page _) when browser && not (Sys.file_exists (Filename.remove_extension file ^ ".mlx")) -> []
+    | Ok (Component | Method | Publication | Email | Page _) ->
       let fur = psig_open ~loc (open_infos ~loc ~expr:{ txt = Lident "Fennec_fur"; loc } ~override:Override) in
       fur :: Names.open_intf signature
     | Ok _ -> Names.open_intf signature)

@@ -6,7 +6,7 @@ let common =
     Paw.Security_headers.make ();
     Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
 
-(* the data layer, server side: the live socket, publications, the collections' verbs *)
+(* the data layer, server side: the live socket and the collections' verbs *)
 module Pulse = Fennec.Pulse
 
 (* installable: the generated manifest + service worker. The SW precaches the app's bundle and icons
@@ -26,20 +26,8 @@ let main =
   |> Paw.use (Pulse.serve_ddp ())   (* the live socket: publications + methods *)
   |> Fennec.apps ~head:(Fennec.Pwa.head_html pwa) [ Pages.Routes.den ]
 
-(* runs once at boot, inside the runtime: what clients may subscribe to, the seed rooms, the sweep *)
+(* runs once at boot, inside the runtime: the seed rooms and the sweep *)
 let setup () =
-  Pulse.publish Room.collection ~sort:Room.([%sort name asc]);
-  (* a room's history is a WINDOW — the newest [n] (the subscription's second param); "load older" is
-     the same subscription with a bigger n *)
-  Pulse.publish_with Message.in_room Message.collection
-    ~where:(fun ~user_id:_ (room, _) -> Message.([%q room = room]))
-    ~sort:Message.([%sort at desc, id desc])
-    ~limit:(fun (_, n) -> max 1 (min n 500))
-    ~total:true;
-  (* each fox gets only their OWN read stamps (none when signed out) *)
-  Pulse.publish Read.collection
-    ~where:(fun ~user_id -> let u = Option.value user_id ~default:"-" in Read.([%q user = u]));
-  Pulse.publish_with Presence.in_room Presence.collection ~where:(fun ~user_id:_ room -> Presence.([%q room = room]));
   if Pulse.all Room.collection = [] then
     List.iter
       (fun name -> ignore (Pulse.create Room.collection { Room.id = ""; name; created_at = Unix.gettimeofday (); last_at = 0. }))

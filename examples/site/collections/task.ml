@@ -10,7 +10,7 @@ type t = {
 }
 [@@deriving collection ~name:"tasks"]
 
-(* what the list shows of a task: its publication sends no more (server.ml), and the list reads no more *)
+(* what the list shows of a task: its publication sends no more (web/publications/tasks.ml) *)
 let line = [%fields title]
 
 (* declared indexes — co-located, reconciled at boot (Meteor's Tasks.createIndex, typed) *)

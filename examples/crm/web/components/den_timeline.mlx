@@ -22,14 +22,13 @@
 let glyph = function Entry.Note -> "✎" | Created -> "★" | Stage -> "→" | Assign -> "⇄" | Import -> "⇪" | Nudge -> "⏰"
 
 let make ~(den : string) ~(writes : bool) () =
-  let _ = Pulse.subscribe_with Entry.of_den den in
-  let entries = Entry.find ~where:Entry.([%q den = den]) ~sort:Entry.([%sort at desc]) () in
+  let entries = Timeline_of_den.live ~den in
   let draft = signal "" in
   let complaint : string option signal signal = signal (signal None) in
   let send () =
     let t = String.trim !draft in
     if t <> "" then begin
-      let r = Pulse.call Add_note.add_note (den, t) in
+      let r = Add_note.call ~den ~text:t in
       complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None);
       draft := ""
     end

@@ -1,5 +1,5 @@
 (* One board, live: its columns and cards, who is looking at it, and what happened lately. Everything
-   arrives over the pack-scoped publications (the server publishes nothing of a pack you aren't in), and
+   arrives over the publications of its pack (none of them has anything for who isn't in it), and
    every change is a method with an optimistic slot — so a move shows at once here and, a moment later,
    on every packmate's screen. What the server refuses (a scout, a limit, a stale card) comes back in
    words and shows above the board. *)
@@ -24,17 +24,9 @@ module Accounts = Fennec_accounts_client
 |scss}]
 
 let make ~(pack : string) ~(board : string) () =
-  let _ = Pulse.subscribe_with Board.of_pack pack in
-  let _ = Pulse.subscribe_with Column.of_board (pack, board) in
-  let _ = Pulse.subscribe_with Card.of_board (pack, board) in
-  let _ = Pulse.subscribe_with Activity.of_board (pack, board) in
-  let _ = Pulse.subscribe_with Presence.of_board (pack, board) in
-  let this = Board.find ~where:Board.([%q id = board]) () in
-  let columns = Column.find ~where:Column.([%q board = board]) ~sort:Column.([%sort rank asc]) () in
-  let cards = Card.find ~where:Card.([%q board = board]) ~sort:Card.([%sort rank asc]) () in
-  let feed = Activity.find ~where:Activity.([%q board = board]) ~sort:Activity.([%sort at desc]) ~limit:30 () in
-  let here = Presence.find ~where:Presence.([%q board = board]) ~sort:Presence.([%sort handle asc]) () in
-  let mates = Mate.find ~where:Mate.([%q pack = pack]) ~sort:Mate.([%sort handle asc]) () in
+  let boards = Boards_of_pack.live ~pack and mates = Mates_of_pack.live ~pack in
+  let columns = Columns_of_board.live ~pack ~board and cards = Cards_of_board.live ~pack ~board in
+  let feed = Activity_of_board.live ~pack ~board and here = Presence_of_board.live ~pack ~board in
   let me = Accounts.current_user_id () in
   let status = Pulse.status () in
   let opened = signal "" in
@@ -44,21 +36,21 @@ let make ~(pack : string) ~(board : string) () =
   let report r = complaint := memo (fun () -> match !r with Some (Error (_, why)) -> Some why | _ -> None) in
   let builds () = List.exists (fun (m : Mate.t) -> Some m.user = !me && Mate.builds m.role) !mates in
   let handle_of uid = match List.find_opt (fun (m : Mate.t) -> m.user = uid) !mates with Some m -> m.handle | None -> "someone" in
-  let beat () = ignore (Pulse.call Heartbeat.heartbeat (pack, board)) in
+  let beat () = ignore (Heartbeat.call ~pack ~board) in
   let () = on_mount beat in
   let () = every 15. beat in
   let clock = signal (Fur.now ()) in
   let () = every 5. (fun () -> clock := Fur.now ()) in
-  let move card col before = report (Pulse.call Move_card.move_card (card, col, before)) in
-  let add col title = report (Pulse.call Add_card.add_card (col, title)) in
+  let move card to_column before = report (Move_card.call ~card ~to_column ~before) in
+  let add column title = report (Add_card.call ~column ~title) in
   let add_column () =
     let name = String.trim !new_col in
-    if name <> "" then (report (Pulse.call Add_column.add_column (board, name)); new_col := "")
+    if name <> "" then (report (Add_column.call ~board ~name); new_col := "")
   in
   <section class="board" data_board=(board)>
     <div class="main">
       <div class="head">
-        <h1>{text (match !this with [ x ] -> x.name | _ -> "")}</h1>
+        <h1>{text (match List.find_opt (fun (x : Board.t) -> x.id = board) !boards with Some x -> x.name | None -> "")}</h1>
         {match !status with `Connected -> <></> | _ -> <span class="offline">"reconnecting…"</span>}
         <div class="here" data_here="">
           {let now = !clock in
@@ -86,8 +78,8 @@ let make ~(pack : string) ~(board : string) () =
        | None -> <></>
        | Some c ->
          <Card_editor key=(c.id) card=(c) mates=(!mates) builds=(builds ())
-           on_save=(fun title notes assignee due -> report (Pulse.call Edit_card.edit_card { Card_edit.card = c.id; title; notes; assignee; due }))
-           on_remove=(fun () -> opened := ""; report (Pulse.call Remove_card.remove_card c.id))
+           on_save=(fun title notes assignee due -> report (Edit_card.call ~card:c.id ~title ~notes ~assignee ~due))
+           on_remove=(fun () -> opened := ""; report (Remove_card.call ~card:c.id))
            on_close=(fun () -> opened := "") />}
       <section class="feed" data_feed="">
         <h2>"Lately"</h2>

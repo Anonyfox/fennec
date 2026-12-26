@@ -7,6 +7,7 @@ type t =
   | Shared  (** [collections/], [lib/] *)
   | Component  (** [web/components/] *)
   | Method  (** [web/methods/] *)
+  | Publication  (** [web/publications/] *)
   | Email  (** [web/emails/], on the server only *)
   | Page of { app : string; file : string }  (** [web/apps/shop/products/id_.mlx] is the file [products/id_.mlx] of the app [shop] *)
 

@@ -38,10 +38,7 @@ let admin =
 let setup () =
   Pulse.seed Task.collection
     [ { Task.id = ""; title = "Buy milk"; body = "" }; { Task.id = ""; title = "Walk the dog"; body = "" } ];
-  Pulse.publish Task.collection ~fields:Task.line;
   if Pulse.all Ticket.collection = [] then List.iter (fun subject -> ignore (Tickets.open_ticket subject)) [ "Printer on fire"; "Coffee machine down" ];
-  Pulse.publish Ticket.collection;
-  Pulse.publish Ticket_event.collection;
   (* alice is there from the start, so that the example can be tried. An app of your own has no such account *)
   ignore (Accounts.create_user (Accounts.current ()) ~username:"alice" ~email:"alice@example.com" ~password:"correct-horse" ())
 

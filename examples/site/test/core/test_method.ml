@@ -1,26 +1,19 @@
-(* The dual-compiled web/methods/ SLOT FORM end to end: add_task is declared in web/methods/add_task.mlx
-   as a plain typed function `string -> Task.t`. The fur ppx (-method) DERIVES the wire contract from the
-   signature and registers the body as the server handler (via the method seam the facade installs);
-   invoking it runs the handler + writes. Over MONGO_URL=:memory: under an Eio switch. *)
+(* The files of web/methods/ and web/publications/, asked as a browser asks them: [access] is asked first, knows who that is, and what goes over the
+   wire is written and read. *)
 
-module Pulse = Fennec.Pulse (* its module-init installs the method registrar *)
+module Pulse = Fennec.Pulse
 
 open Fennec_testing
 
 let () =
   run ~db:":memory:" @@ fun () ->
-  check "add_task is registered (slot form, contract derived from the signature)"
-    (List.mem "add_task" (Pulse.R.method_names ()));
-  let t = call Add_task.add_task "Buy milk" in
-  check "the handler ran and returned the created Task" (t.Task.title = "Buy milk");
-  check "the handler wrote the task" (List.length (Pulse.all Task.collection) = 1);
+  check "a method is named like its file" (List.mem "add_task" (Pulse.R.method_names ()));
+  let task = call (fun () -> Add_task.call ~title:"Buy milk") in
+  check "it runs, and what it returns comes back" (task.Task.title = "Buy milk");
+  check "it has written the task" (List.length (Pulse.all Task.collection) = 1);
+  check "whoever watches has it" (List.map (fun t -> t#title) (sees (fun () -> Tasks.live ())) = [ "Buy milk" ]);
 
-  (* the let%authorize slot (web/methods/echo.mlx): the guard runs server-side, BEFORE the handler, and
-     reads its caller from the AMBIENT Pulse.user_id () — no inv parameter — so it can gate on WHO called.
-     This is the table-stakes proof that a .mlx method sees its caller: the same call is allowed for a
-     signed-in user and refused for an anonymous one. *)
-  check "echo runs the handler when authed and the precondition holds" (call ~user:"u1" Echo.echo "hi" = "hi");
-  check "echo's guard refuses an ANONYMOUS caller — it reads the ambient Pulse.user_id ()"
-    (forbidden (fun () -> call Echo.echo "hi"));
-  check "echo's guard still refuses on the failed precondition (empty message)"
-    (forbidden (fun () -> call ~user:"u1" Echo.echo ""))
+  let echo ?user message = call ?user (fun () -> Echo.call ~message) in
+  check "who is signed in may" (echo ~user:"u1" "hi" = "hi");
+  check "an anonymous caller may not" (refusal (fun () -> echo "hi") = Some "Sign in first");
+  check "what else access asks for holds too" (refusal (fun () -> echo ~user:"u1" "") = Some Echo.nothing_to_echo)

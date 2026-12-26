@@ -27,12 +27,7 @@
 |scss}]
 
 let make ~(den : string) () =
-  let _ = Pulse.subscribe ~name:"book.dens" () in
-  let _ = Pulse.subscribe ~name:"book.deals" () in
-  let _ = Pulse.subscribe_with Fox.of_den den in
-  let this = Den.find ~where:Den.([%q id = den]) () in
-  let deals = Deal.find ~where:Deal.([%q den = den]) ~sort:Deal.([%sort created_at desc]) () in
-  let foxes = Fox.find ~where:Fox.([%q den = den]) ~sort:Fox.([%sort name asc]) () in
+  let this = One_den.live ~den and deals = Deals_of_den.live ~den and foxes = Foxes_of_den.live ~den in
   let who = Viewer.watch () in
   let deal_title = signal "" and deal_value = signal "" in
   let person = signal { Person.name = ""; email = ""; title = "" } in
@@ -42,14 +37,14 @@ let make ~(den : string) () =
   let add_deal () =
     let t = String.trim !deal_title in
     match int_of_string_opt (String.trim !deal_value) with
-    | Some v when t <> "" && v >= 0 -> report (Pulse.call Add_deal.add_deal (den, t, v)); deal_title := ""; deal_value := ""
+    | Some v when t <> "" && v >= 0 -> report (Add_deal.call ~den ~title:t ~value:v); deal_title := ""; deal_value := ""
     | _ -> complaint := signal (Some "A deal needs a title and a value in whole coins")
   in
   let problems () = if not !tried then [] else match Sift.validate Person.codec !person with Ok () -> [] | Error es -> es in
   let add_fox () =
     tried := true;
     if Sift.validate Person.codec !person = Ok () then begin
-      report (Pulse.call Add_fox.add_fox (den, !person));
+      report (Add_fox.call ~den ~who:!person);
       person := { Person.name = ""; email = ""; title = "" };
       tried := false
     end

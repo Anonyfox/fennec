@@ -36,10 +36,10 @@ module Accounts = Fennec_accounts.Accounts
     mailbox at [/_fennec/mailbox], zero wiring. *)
 module Mail = Fennec_mail
 
-(** The server's data layer — publications ([Pulse.publish] / [publish_with]), the scheduler
+(** The server's data layer — the live socket ([Pulse.serve_ddp]), the scheduler
     ([Pulse.Schedule]: [now], [as_of], [run_due]), stored files ([Pulse.Files]), transactions and the
     ambient caller. Server code names it once: [module Pulse = Fennec.Pulse]. (In a component, the
-    isomorphic client [Pulse] — [subscribe], [call], [status] — is already in scope.) *)
+    isomorphic client [Pulse] — [status], [refused], [fields] — is already in scope.) *)
 module Pulse = Fennec_pulse_app
 
 (** An app that can be installed and works without a connection: its manifest and its service worker, made from what the app serves. *)
@@ -217,6 +217,24 @@ val forbidden : string -> 'a
     the workflow that checks the rule, so every caller refuses alike. Raises {!Fur.Invalid}. *)
 val invalid : ?field:string -> string -> 'a
 
+(** What an [access], a [load], a [submit], a [call] and the like say without [Fennec.] in front: [Accounts.me ()], [forbidden "…"]. It is short,
+    because each module in here is a name that no file of an app can have. *)
+module In_reach : sig
+  module Accounts = Accounts
+  module Mail = Mail
+  module Pulse = Pulse
+  module Fur = Fur
+
+  val is_dev : bool
+  val sleep : float -> unit
+  val net : unit -> [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t
+  val parallel : (unit -> 'a) list -> 'a list
+  val both : (unit -> 'a) -> (unit -> 'b) -> 'a * 'b
+  val not_found : unit -> 'a
+  val forbidden : string -> 'a
+  val invalid : ?field:string -> string -> 'a
+end
+
 (** Start the server with the given endpoints, blocking. In dev mode, livereload is
     automatically wired (unless [FENNEC_DEV_LIVERELOAD=0]). In prod, one port is bound and
     endpoints are selected by Host header — serve multiple domains from one process by giving each
@@ -231,10 +249,10 @@ val invalid : ?field:string -> string -> 'a
     log to a structured sink — one function, one place.
 
     [~on_start] runs once at boot — after the data layer is live, before any connection is served and
-    before the [@cron] scheduler starts: the place to declare publications and seed a dev database.
-    Every workflow, reaction and method is already registered (their libraries link whole), and the
+    before the [@cron] scheduler starts: the place to seed a dev database.
+    Every publication, method, workflow and reaction is already registered (their libraries link whole), and the
     runtime's clock and network are ambient ({!sleep}, {!net}), so it takes nothing:
-    {[ let setup () = Pulse.publish Room.collection; if Fennec.is_dev then Demo.seed ()
+    {[ let setup () = if Fennec.is_dev then Demo.seed ()
        let () = Fennec.serve ~on_start:setup [ web ] ]}
 
     [~timeout] (30 seconds) is how long a client may stand still while it sends a request or takes an answer, and

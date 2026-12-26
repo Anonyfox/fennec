@@ -1,6 +1,8 @@
-(* the calling fox's handle — an anonymous caller is refused ("Sign in first") *)
-let handle () : string =
-  match Fennec_accounts.Accounts.(find_user (current ()) (By_id (Pulse.signed_in ()))) with
+module Accounts = Fennec.Accounts
+
+(* the handle of the fox who asks *)
+let handle me : string =
+  match Accounts.find_user (Accounts.current ()) (Accounts.By_id me) with
   | Ok (Some { username = Some name; _ }) -> name
   | _ -> Pulse.forbidden ~reason:"unknown account" ()
 

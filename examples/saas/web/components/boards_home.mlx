@@ -16,21 +16,20 @@ module Accounts = Fennec_accounts_client
 |scss}]
 
 let make ~(pack : string) () =
-  let _ = Pulse.subscribe_with Board.of_pack pack in
-  let boards = Board.find ~where:Board.([%q pack = pack]) ~sort:Board.([%sort created_at asc]) () in
-  let packs = Pack.find ~where:Pack.([%q id = pack]) () in
-  let mates = Mate.find ~where:Mate.([%q pack = pack]) () in
+  let boards = Boards_of_pack.live ~pack and packs = My_packs.live () and mates = Mates_of_pack.live ~pack in
   let me = Accounts.current_user_id () in
   let name = signal "" in
   let oops = signal "" in
   let role () = Option.map (fun (m : Mate.t) -> m.role) (List.find_opt (fun (m : Mate.t) -> Some m.user = !me) !mates) in
   let gate () =
-    match !packs with [ x ] -> (match Plan.can_add_board x ~boards:(List.length !boards) with Ok () -> None | Error why -> Some why) | _ -> None
+    match List.find_opt (fun (x : Pack.t) -> x.id = pack) !packs with
+    | Some x -> (match Plan.can_add_board x ~boards:(List.length !boards) with Ok () -> None | Error why -> Some why)
+    | None -> None
   in
   let open_board () =
     let n = String.trim !name in
     if n <> "" then begin
-      let r = Pulse.call Add_board.add_board (pack, n) in
+      let r = Add_board.call ~pack ~name:n in
       let (_stop : unit -> unit) =
         watch (fun () ->
             match !r with

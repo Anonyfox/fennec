@@ -28,7 +28,7 @@ fennec dev
 
 Open http://localhost:4000, change a word in `web/components/welcome.mlx`, and look at the page.
 
-## A live app in four files
+## A live app in five files
 
 A collection is a record. Its rules stand beside its fields, and hold in the browser, on the server and in the database:
 
@@ -42,24 +42,30 @@ type t = {
 [@@deriving collection ~name:"notes"]
 ```
 
-A method is a function that runs on the server. Its twin is what the browser shows until the server has answered:
+A publication says who may watch what. A method is a function that runs on the server, and beside it stands what the browser shows until the server has answered:
 
 ```ocaml
-(* web/methods/add_note.mlx *)
-let add_note (text : string) : Note.t = Note.create { Note.id = ""; text; at = now () }
-let%optimistic add_note text = Note.create { Note.id = ""; text; at = now () }
+(* web/publications/notes.ml *)
+let access = public
+let query () = Note.query ~sort:Note.([%sort at desc]) ()
 ```
 
-A component reads the collection like a list, and calls the method like a function:
+```ocaml
+(* web/methods/add_note.ml *)
+let access = public
+let call ~(text : string) () : Note.t = Note.create { Note.id = ""; text; at = now () }
+let optimistic ~text = Note.create { Note.id = ""; text; at = now () }
+```
+
+A component has the rows like a list, which changes on every screen when the database does, and calls the method like a function:
 
 ```ocaml
 (* web/components/note_list.mlx *)
 let make () =
   let draft = signal "" in
-  let _ready = Pulse.subscribe ~name:"notes" () in
-  let notes = Note.(find ~sort:[%sort at desc] ()) in
+  let notes = Notes.live () in
   let add () =
-    ignore (Pulse.call Add_note.add_note !draft);
+    ignore (Add_note.call ~text:!draft);
     draft := ""
   in
   <section>
@@ -77,7 +83,7 @@ let () = Head.title "Notes"
 let view = <main class="page"><Note_list /></main>
 ```
 
-And `server.ml` says who may see them: `let setup () = Pulse.publish Note.collection`. Open the page in two windows, and write in one of them.
+Open it in two windows, and write in one of them. For notes of one's own it is `let access = signed_in` in both, `let visible me = Note.([%q author = me])` in the publication, and `call ~text me`: what `access` has proved goes to the others.
 
 ## What comes with it
 

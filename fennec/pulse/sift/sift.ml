@@ -27,6 +27,18 @@ let a3 c d e =
     decode = (function [ u; v; w ] -> Result.map (fun ((u, v), w) -> (u, v, w)) (both (both (read c u) (read d v)) (read e w)) | got -> expects 3 got);
   }
 
+let also c rest =
+  let decode = function v :: others -> both (read c v) (rest.decode others) | [] -> Error "an argument is missing" in
+  { encode = (fun (v, others) -> to_bson c v :: rest.encode others); decode }
+
+let%test "arguments one after the other are as many as are named" =
+  let named = also int (also string (also bool (also float a0))) in
+  let given = (1, ("b", (true, (0.5, ())))) in
+  let sent = encode_args named given in
+  sent = [ Bson.int 1; Bson.str "b"; Bson.Bool true; Bson.float 0.5 ]
+  && decode_args named sent = Ok given
+  && List.for_all (fun sent -> Result.is_error (decode_args named sent)) [ []; List.tl sent; sent @ [ Bson.Null ]; Bson.str "a" :: List.tl sent ]
+
 let%test "a list of arguments has as many as are taken, and each is what its codec says" =
   encode_args (a3 int string bool) (1, "b", true) = [ Bson.int 1; Bson.str "b"; Bson.Bool true ]
   && encode_args a0 () = []

@@ -15,11 +15,13 @@ type status = Open | Closed [@@deriving model]
 type t = { id : string; subject : string; [@trim] [@non_empty] status : status }
 [@@deriving collection ~name:"tickets"]
 
-(* server.ml: live over DDP, and in the first page *)
-let () = Pulse.publish Ticket.collection ~where:(fun ~user_id:_ -> Ticket.([%q status = Open]))
+(* web/publications/open_tickets.ml: live over DDP, and in the first page. A component has them with Open_tickets.live () *)
+let access = signed_in
+let query () = Ticket.query ~where:Ticket.([%q status = Open]) ()
 
-(* web/methods/close.mlx: a typed function that the browser calls *)
-let close (id : string) : unit =
+(* web/methods/close.ml: a typed function that a component calls, Close.call ~id *)
+let access = may Access.support
+let call ~(id : string) _me : unit =
   ignore (Pulse.update Ticket.collection ~where:Ticket.([%q id = id]) Ticket.([%set status = Closed]))
 ```
 

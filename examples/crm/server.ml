@@ -24,44 +24,9 @@ let book =
   |> Paw.use (Pulse.serve_ddp ())
   |> Fennec.apps [ Pages.Routes.porch; Pages.Routes.book ]
 
-(* ── the reads: each one carries exactly the rows its subscriber may see ──────────────────────────── *)
-
-let me = function Some u -> u | None -> ""
-
-(* the dens a person may read, as ids — what a per-den publication is scoped by *)
-let visible_ids uid = List.map (fun (d : Den.t) -> d.id) (Den.where (Access.visible uid))
-
-(* one den's own data, if this person may read that den: a den they can't see is not found — the den
-   page is a 404, a live subscription an empty one *)
-let of_den f ~user_id d =
-  ignore (Access.den ~uid:(me user_id) d : Den.t);
-  f d
-
-let publications () =
-  Pulse.publish Den.collection ~name:"book.dens" ~where:(fun ~user_id -> Access.visible (me user_id));
-  Pulse.publish Deal.collection ~name:"book.deals" ~where:(fun ~user_id ->
-      let u = me user_id in
-      if Access.can u Access.read_all then [] else if Access.can u Access.read then Deal.([%q owner = u]) else Access.nothing);
-  Pulse.publish Staff.collection ~name:"book.staff" ~sort:Staff.([%sort handle asc]) ~where:(fun ~user_id ->
-      if Access.can (me user_id) Access.read then [] else Access.nothing);
-  Pulse.publish Fox.collection ~name:"book.foxes" ~where:(fun ~user_id ->
-      let u = me user_id in
-      if Access.can u Access.read_all then [] else if Access.can u Access.read then Fox.([%q owner = u]) else Access.nothing);
-  Pulse.publish_with Fox.of_den Fox.collection ~where:(of_den (fun den -> Fox.([%q den = den])));
-  Pulse.publish_with Entry.of_den Entry.collection ~sort:Entry.([%sort at desc]) ~limit:(fun _ -> 200)
-    ~where:(of_den (fun den -> Entry.([%q den = den])));
-  (* the week's activity across the dens this person reads — the dashboard's bars *)
-  Pulse.publish Entry.collection ~name:"book.activity" ~where:(fun ~user_id ->
-      let u = me user_id in
-      let since = Pulse.Schedule.now () -. Fur.Time.days 7 in
-      if Access.can u Access.read_all then Entry.([%q at > since])
-      else if Access.can u Access.read then Entry.([%q at > since && List.mem den (visible_ids u)])
-      else Access.nothing)
-
-(* runs once at boot: link every workflow (the timeline's reactions, the morning nudge), the reads —
-   and, in development only, the demo book (seed/demo.ml) *)
+(* runs once at boot: link every workflow (the timeline's reactions, the morning nudge) and,
+   in development only, the demo book (seed/demo.ml) *)
 let setup () =
-  publications ();
   if Fennec.is_dev then Demo.seed ()
 
 let () = Fennec.serve ~on_start:setup [ book ]

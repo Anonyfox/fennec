@@ -270,7 +270,8 @@ module type REACTIVE = sig
   (** [publish name f] registers a publication: [f pub] yields the cursor(s) to feed subscribers,
       where [pub.user_id] is the current Accounts identity and [pub.params] are the subscription
       arguments. Return a cursor whose selector uses those fields for user-scoped or parameterized
-      live data. *)
+      live data. A cursor with an [Override] sends what that makes of each document, from the first one on and with
+      each change. *)
   val publish : string -> (publication -> cursor_kind) -> unit
 
   (** The names of the registered publications (e.g. to wire a transport). *)

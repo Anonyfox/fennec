@@ -1,9 +1,6 @@
-(* Realtime task list — the whole DDP loop in one component. On the SERVER it renders an empty list
-   (the native Ddp_client stub: no socket); in the BROWSER the page opens a real WebSocket on first use,
-   `on_mount` subscribes, and `find` is a Fur signal that recomputes as the server pushes deltas — so
-   the list fills in after hydration and grows live. Clicking "Add task" calls the addTask method;
-   the server inserts and the new doc returns through the open subscription (no refetch). Proof of
-   the server→client push, end to end, in the browser. *)
+(* Realtime task list, the whole loop in one component. The server draws it with its rows, the browser opens a WebSocket on first use, and
+   [Tasks.live ()] is a signal that is new whenever the server has pushed a change. Clicking "Add task" calls a method: the task is there at once, and
+   the server's own comes back through the same publication. *)
 [%%style {scss|
 .tasks { margin: 1rem 0; padding: .7rem 1rem; border: 1px solid #e3e3e3; border-radius: 8px }
 .tasks h2 { margin: 0 0 .5rem; font-size: 1.05rem }
@@ -13,28 +10,22 @@
 .add-task:hover { opacity: .9 }
 |scss}]
 
-open Task   (* the model: brings its fields into scope (queries read bare) AND its Tasks view *)
-
 (* a plain non-reactive counter for naming added tasks. It stays a genuine OCaml [ref]; it is read
    with [added.contents], NOT [!added], because in a [.mlx] file [!s] is the signal-read sugar
    ([get s]) — so a real ref deref spells out [.contents] to stay clear of it. (The type checker
    also keeps them apart: a signal is not a ref.) *)
 let added = ref 0
 
-(* SETUP (runs once when this <Task_list/> mounts): open the subscription, bind the live [find]
-   signal, define the click handler. The trailing <div> is the RENDER (the ppx wraps it as the
+(* SETUP (runs once when this <Task_list/> mounts): bind the live rows, define the click handler. The trailing <div> is the RENDER (the ppx wraps it as the
    render thunk) — it re-runs as the server pushes deltas, because it reads the live [!ready] /
    [!tasks] signals in the markup. *)
 let make () =
-  (* subscribe for this component's lifetime (auto-stops on cleanup) — Meteor's Meteor.subscribe *)
-  let ready = Pulse.subscribe ~name:"tasks" () in
-  (* the collection IS the object — no client, no handle. [line] is a part of a task (Meteor's
-     { fields: { title: 1 } }), and the only one that is sent: [t#title] works, [t#body] is a compile error. *)
-  let tasks = project line ~where:[%q title <> ""] ~sort:[%sort title asc] () in
+  (* for as long as this component is there: Meteor's Meteor.subscribe and the find on top of it in one *)
+  let tasks = Tasks.live () and ready = Tasks.ready () in
   let add_task () =
     incr added;
-    (* the TYPED method call — a wrong argument type is a compile error (Meteor's Meteor.call) *)
-    ignore (Pulse.call Add_task.add_task ("Task " ^ string_of_int added.contents))
+    (* the typed call of a method: a wrong argument is a compile error (Meteor's Meteor.call) *)
+    ignore (Add_task.call ~title:("Task " ^ string_of_int added.contents))
   in
   <div className="tasks">
     <h2>Live tasks</h2>

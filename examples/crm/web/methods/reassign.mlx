@@ -1,6 +1,0 @@
-(* reassign — a manager hands dens to another owner: the [ids] picked on the page, or — when [matching] is
-   a view's query string — every den that view matches, re-evaluated on the server (Book.targets). Answers
-   how many changed hands. *)
-let reassign (ids : string list) (matching : string) (to_ : string) : int =
-  let uid = Pulse.signed_in () in
-  List.length (Book.reassign uid ids matching to_)

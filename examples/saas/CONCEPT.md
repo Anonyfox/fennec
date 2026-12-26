@@ -56,8 +56,8 @@ orgs + RBAC** · methods (tool) + forms (settings/onboarding) · workflows + cro
   `workflows/scoped.ml`, the accessor every publication, workflow and page guard goes through, so "forgot the org filter" is structurally
   hard. This module is the app's most important 30 lines.
 - Boards/columns/cards/activity are Sift-coded collections published per-pack through typed
-  publications (`Board.of_pack`, `Card.of_board` … via `Scoped.publish`, which publishes nothing to a
-  non-member); moves are methods with optimistic simulation (the `chat/` muscles, now with structure).
+  publications (`web/publications/boards_of_pack.ml`, `cards_of_board.ml` …, each with
+  `let access ~pack = Here.may Access.view pack`, so a non-member gets a 404); moves are methods with optimistic simulation (the `chat/` muscles, now with structure).
   The activity feed is `[@after]` reactions on the card/board workflows, not part of the changes.
 - Entitlements: one `plan.ml` module — `can_add_board`, `can_invite` — consulted by methods AND
   rendered into the UI (disabled + upgrade hint), so limits are one source of truth.
@@ -68,7 +68,7 @@ Target layout:
 
 ```
 examples/saas/
-  server.ml            # web + app endpoints, accounts config (orgs on, RBAC policy), the publications
+  server.ml            # web + app endpoints: who is served where
   collections/         # pack, mate, board, column, card, activity, presence, prefs (+ rank, names)
                        # and plan.ml — entitlements, one source of truth
   web/
@@ -79,6 +79,7 @@ examples/saas/
     apps/tool/         # the live boards: /p/:pack, /p/:pack/b/:board
     components/        # board_view.mlx, lane.mlx, card_editor.mlx, member_table.mlx, topbar.mlx …
     methods/           # add_board / add_column / add_card / move_card / edit_card / remove_card / heartbeat
+    publications/      # what the board shows live: *_of_board, *_of_pack, my_packs
   workflows/           # scoped.ml (THE tenancy rule), packs, team (invites), boards, cards, billing,
                        # feed.ml ([@after] activity), weekly_digest.ml ([@cron "0 7 * * 1"]), access, mails
   test/

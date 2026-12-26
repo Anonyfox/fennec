@@ -608,7 +608,7 @@ end) = struct
   let project p ?where ?sort ?skip ?limit () = find_p (default ()) M.collection p ?where ?sort ?skip ?limit ()
 end
 
-(* CLIENT collection-write backend for METHOD OPTIMISTIC SLOTS. A method's [let%optimistic] slot calls
+(* CLIENT collection-write backend for METHOD OPTIMISTIC SLOTS. A method's [optimistic] calls
    the same model verbs the handler does (Task.create …); on the client those resolve to [Coll_writer],
    which while a stub runs has the call's sim bound (via [Coll_writer.with_sim] — the ppx wraps the slot
    in it). So [create] predicts via [Sim.insert_t] (instant UI; the id mints from the seed and converges

@@ -43,8 +43,8 @@ DB · **accounts for authors only** (public side is anonymous) · forms for auth
   server-side; the press is a **static** app (`let static = true`), so the ONLY public JS is none at
   all (reading needs no bundle).
 - The desk is a live SPA writing through authorized methods (`save_article` / `set_draft` /
-  `delete_article`, each with a `let%authorize` guard on the ambient caller); the authorized
-  publication sends drafts to the signed-in author's socket only.
+  `delete_article`, each with `let access = signed_in`);
+  drafts are in a publication of their own (`all_articles`), which is for who is signed in.
 - The markdown pipeline runs server-side at render (or pre-rendered at save — an implementation
   decision to document either way); the editor preview reuses the same renderer.
 - Seed content ships via the dev seed path (durable dev DB, seed-if-empty), so `fennec dev` opens a
@@ -54,7 +54,7 @@ Target layout:
 
 ```
 examples/blog/
-  server.ml            # two endpoints: web + admin, the articles publication
+  server.ml            # two endpoints: web + admin
   collections/         # article.ml (its type, its rules, its indexes), draft.ml (what the editor sends)
   lib/                 # markdown.ml (safe by default), dates.ml, writers.ml
   workflows/           # authoring.ml: when an article was published, and its address

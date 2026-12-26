@@ -73,13 +73,13 @@ let refusal f =
   | Some (Sift.Invalid errors) -> Some (Sift.errors_to_string errors)
   | _ -> None
 
-let call ?user m args =
-  let reply =
-    Fennec_pulse_app.R.apply ~user_id:user (Method.name m) (Sift.encode_args (Method.args m) args)
-  in
-  match Sift.decode (Method.result m) reply with
-  | Ok r -> r
-  | Error _ -> failwith (Printf.sprintf "%s: the reply doesn't decode as the method's result" (Method.name m))
+let as_user user f =
+  let before = !Rpc.answering in
+  Rpc.answering := Some (fun name params -> Fennec_pulse_app.R.apply ~user_id:user name params);
+  Fun.protect ~finally:(fun () -> Rpc.answering := before) (fun () -> Fur.Data.with_context (fun () -> Fennec_pulse_app.as_caller user (fun () -> Fur.peek (f ()))))
+
+let call ?user f = match as_user user f with Some (Ok result) -> result | Some (Error (_, why)) -> failwith why | None -> failwith "Fennec_testing.call: this has called no method"
+let sees ?user f = as_user user f
 
 let scans f =
   if not !embedded then failwith "Fennec_testing.scans: only the embedded engine (burrow://) says which queries had no index";

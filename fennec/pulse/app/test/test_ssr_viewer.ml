@@ -79,10 +79,11 @@ let () =
   (* a list of which the page has a part says how many there are *)
   let coats = Def.v "coats" Sift.(seal (record (fun id -> id) |> field (req "_id" string) Fun.id)) in
   List.iter (fun id -> ignore (Fennec_pulse_app.create coats id)) [ "red"; "grey"; "white" ];
-  Fennec_pulse_app.publish coats ~limit:2 ~total:true;
+  let some_coats = Publication.define "coats" ~params:Sift.a0 and query () = Rows.of_ coats ~limit:2 ~total:true () in
+  Fennec_pulse_app.publish some_coats ~access:ignore query;
   let coats_page () =
-    ignore (Pulse.subscribe ~name:"coats" ());
-    (List.length (Fur.peek (Ddp_client.find_c (Ddp_client.default ()) coats ())), Fur.peek (Pulse.total ~name:"coats" ()), Fur.peek (Pulse.total ~name:"dens" ()))
+    let rows = Rows.live some_coats () (query ()) in
+    (List.length (Fur.peek rows), Fur.peek (Rows.total some_coats ()), Fur.peek (Rows.total (Publication.define "dens" ~params:Sift.a0) ()))
   in
   if render anon coats_page <> (2, 3, 0) then failf "a page does not know how many there are in all";
   print_endline "ssr viewer: OK (first paint is the viewer's; renders never share; signed-in responses are private)"

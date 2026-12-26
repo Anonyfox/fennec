@@ -34,8 +34,8 @@ let make ~(view : View.t) ~(total : int) ~(page_ids : string list) ~(selected : 
     | "" -> ()
     | to_ ->
       let r =
-        if all_matching () then Pulse.call Reassign.reassign ([], View.matching view, to_)
-        else Pulse.call Reassign.reassign (!selected, "", to_)
+        if all_matching () then Reassign.call ~ids:[] ~matching:(View.matching view) ~to_
+        else Reassign.call ~ids:!selected ~matching:"" ~to_
       in
       outcome := r;
       selected := [];

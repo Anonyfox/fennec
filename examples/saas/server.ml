@@ -6,8 +6,8 @@
 
    The tenancy guard (Scoped.paw) owns every /p/<pack>/… route: a pack you aren't in is a 404 — never a
    403, which would confirm it exists. The alpha's pages additionally ask the ONE policy for
-   pack.manage. The live board's reads are the pack-scoped publications below (Scoped.publish — the only
-   way a pack's data reaches a browser); its writes are the methods in web/methods.
+   pack.manage. The live board's reads are the files in web/publications, each of which asks for the
+   pack first; its writes are the methods in web/methods.
 
      route                               guest        scout     builder   alpha     not in the pack
      /login /signup /invite/<token>       ✓            ✓         ✓         ✓         ✓
@@ -49,28 +49,9 @@ let app =
   |> Paw.use (Pulse.serve_ddp ())
   |> Fennec.apps [ Pages.Routes.tool; Pages.Routes.door ]
 
-(* ── the live board's reads: every one pack-scoped, through the one accessor ───────────────────────── *)
-
-let publications () =
-  (* your own packs — the switcher; by membership, straight from accounts *)
-  Pulse.publish Pack.collection ~name:"packs.mine" ~where:(fun ~user_id ->
-      match user_id with
-      | None -> [ Pulse.Filter.none ]
-      | Some uid ->
-        let ids = List.map (fun (p : Pack.t) -> p.id) (Packs.of_user uid) in
-        Pack.([%q List.mem id ids]));
-  Scoped.publish Mate.of_pack ~pack:Fun.id Mate.collection (fun pack -> Mate.([%q pack = pack]));
-  Scoped.publish Board.of_pack ~pack:Fun.id Board.collection (fun pack -> Board.([%q pack = pack]));
-  Scoped.publish Column.of_board ~pack:fst Column.collection (fun (pack, board) -> Column.([%q pack = pack && board = board]));
-  Scoped.publish Card.of_board ~pack:fst Card.collection (fun (pack, board) -> Card.([%q pack = pack && board = board]));
-  Scoped.publish Activity.of_board ~pack:fst Activity.collection ~sort:Activity.([%sort at desc]) ~limit:(fun _ -> 30)
-    (fun (pack, board) -> Activity.([%q pack = pack && board = board]));
-  Scoped.publish Presence.of_board ~pack:fst Presence.collection (fun (pack, board) -> Presence.([%q pack = pack && board = board]))
-
-(* runs once at boot: link every workflow (the feed's reactions, the Monday cron), the publications, the
-   presence sweep — and, in development only, the demo packs (seed/demo.ml) *)
+(* runs once at boot: link every workflow (the feed's reactions, the Monday cron), the presence
+   sweep — and, in development only, the demo packs (seed/demo.ml) *)
 let setup () =
-  publications ();
   Pulse.Schedule.every 15. ~name:"presence.sweep" (fun () ->
       let cutoff = Pulse.Schedule.now () -. Presence.ttl in
       ignore (Pulse.remove Presence.collection ~where:Presence.([%q seen < cutoff])));
