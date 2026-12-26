@@ -1117,6 +1117,7 @@ let app_files_cmd =
     [ mode "server" ~doc:"The names of its files, as the server has them." Term.(const (fun () -> made (fun () -> Made.names On_the_server)) $ const ());
       mode "browser" ~doc:"The same as the browser has them." Term.(const (fun () -> made (fun () -> Made.names In_the_browser)) $ const ());
       mode "styles" ~doc:"The scoped styles of its components." Term.(const (fun () -> made Made.styles) $ const ());
+      mode "private" ~doc:"The files that only the server reads." Term.(const (fun folder -> made (fun () -> Made.private_files folder)) $ pos "FOLDER");
       mode "bundles" ~doc:"The rules of its scripts and stylesheets." Term.(const (fun app -> made (fun () -> Made.bundles app)) $ pos "APP");
       mode "webroot" ~doc:"All that is served as a file." Term.(const (fun () -> made webroot) $ const ());
       mode "web-path" ~doc:"Where the files are that a browser gets." Term.(const (fun build -> made (fun () -> Made.web_path build)) $ pos "BUILD") ]

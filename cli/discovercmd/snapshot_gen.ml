@@ -64,7 +64,7 @@ let library_name_of_dune text = stanza_atom "name" text
 
 let root_for_interface ~names ~dune_text ~public_name ~file =
   let file_root = Doc_extract.root_module_of_file file in
-  if public_name = "fennec" then "Fennec"
+  if public_name = "fennec" then if file_root = "Fennec" then "Fennec" else "Fennec." ^ file_root
   (* index the names userland can actually WRITE. [Pulse] is the conventional alias on both sides: on
      the server [module Pulse = Fennec_pulse_app] (publish / collection / Schedule …), in a component
      the live client's [Pulse] of [Fennec_names] (connect / subscribe / call …) — both index as [Pulse]. The
@@ -186,6 +186,14 @@ let interface_inputs ~root =
         let package = package_of_path (rel ~root dir) in
         let library = library_of_public_name public_name in
         let direct = collect_direct dir ".mli" in
+        (* of the modules beside fennec.mli an app has those that this shows *)
+        let direct =
+          if public_name <> "fennec" then direct
+          else
+            let facade = Filename.concat dir "fennec.mli" in
+            let shown = Doc_extract.module_aliases (Option.value (read_file facade) ~default:"") in
+            List.filter (fun file -> file = facade || List.mem (module_of_file file, module_of_file file) shown) direct
+        in
         let direct_inputs =
           List.map
             (fun file ->

@@ -1,0 +1,14 @@
+(* What the magazine says of itself. Each page is a text in private/about/, and a new file there is a new page. *)
+let texts = Fennec.Private.folder "about"
+
+(* "# About us", which every text begins with *)
+let title text = match String.split_on_char '\n' text with first :: _ when String.starts_with ~prefix:"# " first -> String.sub first 2 (String.length first - 2) | _ -> failwith "it begins with # and its title"
+
+let load ~topic () = match List.assoc_opt (topic ^ ".md") texts with Some text -> render text | None -> Fennec.not_found ()
+
+let view text =
+  let () = Head.title (title text ^ " — The Burrow Post") in
+  let () = Head.description (Markdown.excerpt ~words:25 text) in
+  <main class="wrap"><article class="post"><Prose text /></article></main>
+
+let%test "each text has a title" = List.for_all (fun (_, text) -> title text <> "") texts

@@ -91,6 +91,8 @@ module Web_root = Web_root
 
 (**/**)
 
+module Private = Private
+
 (** [endpoint "shop" [ Routes.shop ]] shows the app of [web/apps/shop/]: all its pages, forms, addresses for machines, and its files. To add a second app,
     make its folder there with a [layout.mlx], and add its name to this list. [Routes] is made of the files, and an app that is in no list stops the
     start.

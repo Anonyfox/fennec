@@ -24,6 +24,11 @@ let%http "the public read side renders — and drafts never leak" =
   check "an unknown slug is a real 404 (no fuzzy redirect)" (fun () ->
       get "/post/no-such-dispatch-at-all" ~expect:[ status 404 ]);
 
+  check "a text of private/ is a page, and its name leads nowhere else" (fun () ->
+      get "/about/writing-for-us" ~expect:[ status 200; html_has "h1"; body_contains "Write for us — The Burrow Post" ];
+      get "/about/nobody" ~expect:[ status 404 ];
+      get "/about/..%2F..%2Fserver" ~expect:[ status 404 ]);
+
   check "the RSS feed is valid typed RSS and EXCLUDES drafts" (fun () ->
       get "/feed.xml"
         ~expect:

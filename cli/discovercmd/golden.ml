@@ -122,6 +122,8 @@ let answers =
     ("add an index", [ "[%index]" ]);
     ("send a confirmation email after checkout", [ "Mail.send"; "let[@after]"; "let subject" ]);
     ("write an html email template", [ "let subject" ]);
+    ("read a prompt from a file on the server", [ "Fennec.Private.file" ]);
+    ("show markdown articles from a folder", [ "Fennec.Private.folder" ]);
     ("validate an email field", [ "[@email]" ]);
     ("write a unit test", [ "let%test" ]);
     ("run a job every minute", [ "let[@every]" ]);

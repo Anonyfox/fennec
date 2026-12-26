@@ -1,0 +1,19 @@
+(* A text in Markdown as it is read. Markdown.to_html escapes all that is in it before it makes tags of its own, so Fur.raw is safe here,
+   and this is the only place with it. *)
+[%%style {scss|
+.prose { font-size: 1.08rem; line-height: 1.75 }
+.prose h1, .prose h2, .prose h3 { font-family: var(--font-display); line-height: 1.2; margin: 1.6rem 0 .5rem }
+.prose h1 { font-size: 1.6rem } .prose h2 { font-size: 1.35rem } .prose h3 { font-size: 1.15rem }
+.prose p { margin: 0 0 1rem }
+.prose ul, .prose ol { margin: 0 0 1rem 1.4rem }
+.prose blockquote { margin: 1rem 0; padding: .4rem 0 .4rem 1.1rem; border-left: 3px solid var(--brand); color: var(--muted); font-style: italic }
+.prose pre { background: #2a1f16; color: #f3e9d8; padding: .9rem 1.1rem; border-radius: 8px; overflow-x: auto; font-size: .9rem }
+.prose code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: .9em }
+.prose a { color: var(--brand) }
+|scss}]
+
+let make ~text () = <div class="prose">{Fur.raw (Markdown.to_html text)}</div>
+
+let%test "markup in a text is shown and does nothing" =
+  let html = Fur.to_html (make ~text:"a **bold** <script>x</script>" () ()) in
+  Hunt_unit.contains html "<strong>bold</strong>" && not (Hunt_unit.contains html "<script>")

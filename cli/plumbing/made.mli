@@ -12,3 +12,6 @@ val bundles : string -> unit
 (** [web.path], where the server's side finds the folder that the browser's side has made. dune has no word for a file of another context: in
     its own build folder a path through [_build] is followed, and in another one, whose place is given here, the absolute one. *)
 val web_path : string -> unit
+
+val private_files : string -> unit
+(** [fennec_private.ml]: the files of this folder, [private/], with all that is in them. *)

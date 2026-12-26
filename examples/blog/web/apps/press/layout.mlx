@@ -14,6 +14,10 @@ let view =
     <footer class="site-foot">
       <span>The Burrow Post</span>
       <span class="dot">·</span>
+      <a href={Paths.Press.about_topic ~topic:"the-post"}>About</a>
+      <span class="dot">·</span>
+      <a href={Paths.Press.about_topic ~topic:"writing-for-us"}>Write for us</a>
+      <span class="dot">·</span>
       <a href="/feed.xml">RSS</a>
     </footer>
   </div>

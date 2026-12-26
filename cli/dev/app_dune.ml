@@ -17,7 +17,7 @@ let framework =
   [ "fennec"; "fennec.fur"; "fennec.fur.form"; "fennec.fur.handler"; "fennec.names"; "fennec.bson"; "fennec.pulse.sift"; "fennec.pulse.live";
     "fennec.pulse.live.client"; "fennec.pulse.method"; "fennec.pulse.workflow"; "fennec.accounts"; "fennec.accounts.client"; "fur.server" ]
 
-let of_server = String.concat " " ("packages" :: framework)
+let of_server = String.concat " " ("packages" :: "fennec_private" :: framework)
 
 let%test "the test worker has all of it, and nothing that an app would load a second time" =
   let rec listed = function
@@ -77,15 +77,18 @@ let text =
       " (action (run %{bin:fennec} app-files browser)))";
       "(rule (target styles.ml) " ^ server ^ " (deps (source_tree web)) (action (run %{bin:fennec} app-files styles)))";
       "";
+      "; the files of private/ are in the program";
+      "(subdir _side/private (rule (target fennec_private.ml) " ^ server ^ " (deps (source_tree ../../private)) (action (run %{bin:fennec} app-files private ../../private)))";
+      " (library (name fennec_private) (modules fennec_private) " ^ server ^ " (libraries fennec) (library_flags (-linkall))))";
       side "server" server of_server;
       side "browser" browser of_browser;
       "";
       "; a release is in production wherever it lies. The server is linked with this first, before anything asks";
       "(subdir _side/released";
-      " (rule (target released.ml) (enabled_if (and (= %{context_name} default) (= %{profile} release)))";
-      "  (action (write-file released.ml \"let () = Paw.Setting.released ()\\n\")))";
-      " (rule (target released.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release))) (action (write-file released.ml \"\")))";
-      " (library (name released) (modules released) " ^ server ^ " (libraries paw) (library_flags (-linkall))))";
+      " (rule (target fennec_released.ml) (enabled_if (and (= %{context_name} default) (= %{profile} release)))";
+      "  (action (write-file fennec_released.ml \"let () = Paw.Setting.released ()\\n\")))";
+      " (rule (target fennec_released.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release))) (action (write-file fennec_released.ml \"\")))";
+      " (library (name fennec_released) (modules fennec_released) " ^ server ^ " (libraries paw) (library_flags (-linkall))))";
       "";
       "; all modules that others can name";
       "(library (name app) (wrapped false) (modules :standard \\ server routes assets console) (library_flags (:include link.flags)) (libraries side)";
@@ -99,8 +102,8 @@ let text =
       "; what an empty database begins with while the app is developed and tested. Nothing else can name it, and a release is without it";
       "(subdir seed (include_subdirs unqualified) (library (name seeds) (enabled_if (and (= %{context_name} default) (<> %{profile} release))) (libraries app side) (library_flags (-linkall))";
       " (inline_tests (backend hunt.ppx)) (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../fennec.side) " ^ flags "../" ^ "))";
-      "(subdir _side/seeded (rule (write-file seeded.none.ml \"\")) (rule (write-file seeded.some.ml \"\"))";
-      " (library (name seeded) " ^ server ^ " (library_flags (-linkall)) (libraries (select seeded.ml from (seeds -> seeded.some.ml) (-> seeded.none.ml)))))";
+      "(subdir _side/seeded (rule (write-file fennec_seeded.none.ml \"\")) (rule (write-file fennec_seeded.some.ml \"\"))";
+      " (library (name fennec_seeded) " ^ server ^ " (library_flags (-linkall)) (libraries (select fennec_seeded.ml from (seeds -> fennec_seeded.some.ml) (-> fennec_seeded.none.ml)))))";
       "";
       "; the scripts and stylesheets, and with public/ all that is served as a file";
       "(subdir _web (include_subdirs no))";
@@ -119,7 +122,7 @@ let text =
       " (action (write-file assets.ml \"let lookup (_ : string) : string option = None\\n\")))";
       "; what server.ml calls Routes";
       "(rule (target routes.ml) (action (write-file routes.ml \"include Pages.Routes\\nlet () = Fennec.Web_root.embed Assets.lookup\\n\")))";
-      "(executable (name server) (modes byte exe) (modules server routes assets) " ^ server ^ " (libraries released app pages seeded) " ^ ppx;
+      "(executable (name server) (modes byte exe) (modules server routes assets) " ^ server ^ " (libraries fennec_released app pages fennec_seeded) " ^ ppx;
       " (preprocessor_deps fennec.side))";
       "(rule (target console.ml) (action (write-file console.ml \"let () = Fennec.console_run ()\\n\")))";
       "(executable (name console) (modes byte) (modules console) " ^ server ^ " (link_flags (-linkall)) (libraries app pages fennec.console.engine))";

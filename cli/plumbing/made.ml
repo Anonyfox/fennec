@@ -26,6 +26,22 @@ let styles () =
     Out_channel.with_open_gen [ Open_append; Open_text ] 0o644 "styles.ml" (fun file -> output_string file "\nlet () = Fur_email.install inline\n");
   if !wrong then exit 1
 
+let private_files folder =
+  let rec below path =
+    let at = Filename.concat folder path in
+    if not (Sys.file_exists at) then []
+    else if Sys.is_directory at then List.concat_map (fun name -> below (if path = "" then name else path ^ "/" ^ name)) (List.sort compare (List.filter (fun name -> name.[0] <> '.') (Array.to_list (Sys.readdir at))))
+    else [ path ]
+  in
+  let one path = Printf.sprintf "(%S, %S);\n" path (In_channel.with_open_bin (Filename.concat folder path) In_channel.input_all) in
+  write "fennec_private.ml" ("let () = Fennec.Private.embed [\n" ^ String.concat "" (List.map one (below "")) ^ "]\n")
+
+let%test "the files of private/ become OCaml, byte for byte" =
+  Hunt_unit.with_files [ ("private/a b.csv", "1;\"2\"\r\n\000\255ü"); ("private/deep/x.md", "# x\n"); ("private/.DS_Store", "") ] @@ fun root ->
+  Sys.chdir root;
+  let made folder = private_files folder; In_channel.with_open_bin "fennec_private.ml" In_channel.input_all in
+  made "private" = "let () = Fennec.Private.embed [\n(\"a b.csv\", \"1;\\\"2\\\"\\r\\n\\000\\255\\195\\188\");\n(\"deep/x.md\", \"# x\\n\");\n]\n" && made "nowhere" = "let () = Fennec.Private.embed [\n]\n"
+
 let bundles app = write "dune.inc" (Glue.bundles (Model.read app))
 
 (* the folder of the app below that of its context *)

@@ -184,6 +184,7 @@ names the apps.
 | `web/emails/` | mails, written like pages: `subject` and `view`; `layout.mlx` says who they are from |
 | `web/theme.css` | the colours and fonts of everything |
 | `public/` | files, served as they are |
+| `private/` | files that only the server reads: articles, prompts, price lists. `Fennec.Private.file "prompts/support.md"` |
 | `test/` | what needs a server or a browser; all other tests stand in the file they test |
 
 Subfolders are yours. The packages from opam stand in `dune`, and that is all you ever write there.

@@ -48,7 +48,7 @@ let render () =
       "- `web/apps/<app>/` all that has an address, at the path of its address: pages, forms, and addresses for machines.";
       "- `web/components/` parts of pages, each with its `[%%style]` and its inline tests in the same file.";
       "- `web/publications/` what components show live: which rows, and who may see them. `web/methods/` what components do on the server. Both are there for every component as soon as the file is.";
-      "- `web/emails/` mails, written like pages: `subject` and `view`. `web/theme.css` the colours and fonts of everything. `public/` files, served as they are.";
+      "- `web/emails/` mails, written like pages: `subject` and `view`. `web/theme.css` the colours and fonts of everything. `public/` files, served as they are. `private/` files that only the server reads (articles, prompts, price lists): `let prompt = Fennec.Private.file \"prompts/support.md\"`, `let articles = Fennec.Private.folder \"articles\"` (each with its name, so that of a visitor is looked up with `List.assoc_opt` and leads nowhere else). They are in the program, and a name that is not there stops the start and says which one is.";
       "- `test/{core,http,browser,system}/` what needs a database, a server or a browser; every other test stands in the file that it tests.";
       "";
       "## Pages and Addresses";
