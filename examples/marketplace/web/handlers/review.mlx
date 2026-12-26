@@ -13,6 +13,13 @@ let template = Moderation.make
 
 let listing () = match Fur.param "id" with Some id -> Listing.find_one Listing.([%q id = id]) | None -> None
 
+let%action dismiss () =
+  match listing () with
+  | None -> Fennec.not_found ()
+  | Some l ->
+    Reports.dismiss (Accounts.signed_in ()) l.id;
+    redirect ~flash:"Reports dismissed — the den stays up" "/"
+
 let view (f : Form.ctx) =
   let () = Head.title "Review — Denhunt desk" in
   <Desk_frame who=(Viewer.who ()) csrf=(Form.csrf f)>
@@ -37,7 +44,7 @@ let view (f : Form.ctx) =
             <section class="reports" data_reports=(string_of_int (List.length rs))>
               <h2>{Printf.sprintf "Open reports (%d)" (List.length rs)}</h2>
               <ul>{each rs (fun (r : Report.t) -> <li key=r.id><b>{Report.reason_label r.reason}</b>{if r.detail = "" then "" else " — " ^ r.detail}</li>)}</ul>
-              <form method="post" action={"/listings/" ^ l.id ^ "/dismiss"}>
+              <form method="post" action=(dismiss)>
                 {Form.csrf f}
                 <button class="btn quiet" type="submit">Dismiss the reports — the den stays up</button>
               </form>

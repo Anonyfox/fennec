@@ -139,16 +139,11 @@ let web =
 
 (* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
 
-let dismiss c =
-  Reports.dismiss (Accounts.signed_in ~conn:c ()) (param c "id");
-  see_other ~flash:"Reports dismissed — the den stays up" c "/"
-
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
   (* everything but the sign-in page is the moderators' *)
   |> Paw.use (Accounts.gate ~permission:Access.moderate ())
-  |> Paw.post "/listings/:id/dismiss" dismiss
   |> Paw.form "/listings/:id" Dh_handlers.Review.serve
   |> Paw.app (Fur_ssr.handler ~styles:Dh_styles.css ~mounts:[ Moderation_app.Routes.mount ])
 

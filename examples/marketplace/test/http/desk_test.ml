@@ -66,6 +66,15 @@ let%http "reports: the honeypot, the queue, the take-down" =
       submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report") [ ("reason", "wrong-info"); ("detail", "pay is lower") ]
         ~expect:[ status 303 ];
       get ("/job/" ^ !slug ^ "?reported=1") ~expect:[ status 200; body_contains "a moderator will look at it" ]);
+  check "the moderator dismisses it: the den stays up, the queue is empty; then somebody reports it again" (fun () ->
+      Board.sign_in ~endpoint:"admin" "warden";
+      get "/" ~endpoint:"admin";
+      let row = index_of (response_body ()) ({|data-reported-den="|} ^ !slug) |> Option.get in
+      let id = List.hd (all_after (String.sub (response_body ()) row (String.length (response_body ()) - row)) {|href="/listings/|}) in
+      let page = "/listings/" ^ id in
+      submit page ~endpoint:"admin" ~action:(page ^ "?do=dismiss") [] ~expect:[ status_3xx; header_is "location" "/" ];
+      get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains {|data-reported="0"|}; body_contains "the den stays up" ];
+      submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report") [ ("reason", "wrong-info"); ("detail", "pay is lower") ] ~expect:[ status 303 ]);
   check "the moderator takes it down with a reason; the reports close" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains ({|data-reported-den="|} ^ !slug); body_contains "Wrong or misleading details" ];
