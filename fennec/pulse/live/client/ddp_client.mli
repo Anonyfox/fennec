@@ -139,6 +139,11 @@ end) : sig
     'o Projection.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'o list Fur.signal
 end
 
+(** What is here at this moment, not a signal: a model's own [where], [all] and [count] in a component. On the server, too, this is what the page has
+    subscribed to before. Is that nothing at all of the collection, the server's log says so, once. *)
+val read_now :
+  t -> 'a Def.t -> ?where:Filter.t list -> ?sort:Sort.t -> ?skip:int -> ?limit:int -> unit -> 'a list
+
 (** All that is here of a collection without a model, such as those of Fennec itself. *)
 val documents : t -> string -> Bson.t list Fur.signal
 

@@ -6,6 +6,7 @@
    Pulse/Accounts logic, and answers with one of these. *)
 
 module Conn = Paw.Conn
+module Drawing = Fennec_fur_handler.Drawing
 module Session = Paw.Session
 module Csrf = Paw.Csrf
 
@@ -85,10 +86,14 @@ type around = { app : Fur.Mount.t; pattern : string; further_in : (string * Fur.
 
 let around (app : Fur.Mount.t) ~within at = { app; pattern = Fur.Router.relativize app.base at; further_in = within }
 
+(* a layout of a live app is one of the browser, too, and there it has what it has subscribed to *)
+let by (app : Fur.Mount.t) : Drawing.by = if app.static then The_server else Both_sides
+
 let within { app; pattern; further_in } conn body =
   let said = Fur.Head.(resolve (Fur.peek (sources ()))) in
   at_the_address_of conn (Fur.Router.with_page ~within:further_in pattern (fun () () -> Fur.raw body) app.router);
-  let html = Conn.with_current conn (fun () -> Fur.Data.rendered ~same:true (fun () -> Fur.to_html (Fur.comp ~cid:"layout" app.root))) in
+  let draw () = Drawing.during (by app) (fun () -> Fur.to_html (Fur.comp ~cid:"layout" app.root)) in
+  let html = Conn.with_current conn (fun () -> Fur.Data.rendered ~same:true draw) in
   Fur.Head.use (fun () -> said);
   html
 
@@ -103,14 +108,18 @@ let page ?status ?(styles = "") ?(head = "") ?(template = default_template) ?scr
   let body = match around with Some around -> within around conn body | None -> body in
   respond ?status conn (Fur.document (template (Fur.Doc.around ~head ~styles ?script body)))
 
-let html ?status ?styles ?head ?template ?around ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
+let drawn ?status ?styles ?head ?template ?around ?lead (conn : Conn.t) view : Conn.t =
+  let view = lazy (view ()) in
   let body =
     Conn.with_current conn @@ fun () ->
     Fur.Data.rendered ~same:true @@ fun () ->
-    let body = Fur.to_html view in
+    Drawing.during The_server @@ fun () ->
+    let body = Fur.to_html (Lazy.force view) in
     match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body
   in
   page ?status ?styles ?head ?template ?around conn body
+
+let html ?status ?styles ?head ?template ?around ?lead conn view = drawn ?status ?styles ?head ?template ?around ?lead conn (fun () -> view)
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
    own template, with a 404 *)
@@ -127,14 +136,14 @@ let frame ?(styles = "") ?(template = default_template) ?around ?missing () =
   let missing = match missing with Some _ -> missing | None -> Option.map (fun page () -> Fur.comp ~cid:"missing" page) (Option.bind around (fun { app; _ } -> Fur.Router.not_found app.router)) in
   { styles; template; around; missing = Option.value missing ~default:missing_view }
 
-let shown ?status ?lead { styles; template; around; _ } conn view = html ?status ~styles ~template ?around ?lead conn view
+let shown ?status ?lead { styles; template; around; _ } conn view = drawn ?status ~styles ~template ?around ?lead conn view
 
 (* in the app as a whole: whose settings these would be is what is not there *)
 let instead ~status frame conn view =
   let around = Option.map (fun around -> { around with pattern = "/*"; further_in = [] }) frame.around in
   shown ~status { frame with around } conn view
 
-let not_there frame conn = instead ~status:404 frame conn (frame.missing ())
+let not_there frame conn = instead ~status:404 frame conn frame.missing
 
 let answering frame conn answer =
   scope ?of_app:(Option.map (fun { app; _ } -> app.router) frame.around) conn @@ fun () ->
@@ -158,11 +167,11 @@ let taken_over { styles; template; around; _ } { name; script; codec } ~view con
   Shared.send codec ~name payload;
   (* the browser does not know the parameters of the route, so the first frame is without them as well *)
   Fur.Router.set_params (Fur.Router.current ()) [];
-  let body = Fur.Data.rendered (fun () -> Fur.to_html (view payload)) in
+  let body = Fur.Data.rendered (fun () -> Drawing.during Both_sides (fun () -> Fur.to_html (view payload))) in
   page ~styles ~template ~script ?around conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
 
 let serve ?live frame ~load ~view conn =
-  let plain data = shown frame conn (view data) in
+  let plain data = shown frame conn (fun () -> view data) in
   let live = match live with Some live -> taken_over frame live ~view conn | None -> plain in
   answer conn ~live ~plain (load ())
 
@@ -291,9 +300,27 @@ let%test "the layout stands around a page, a live one, a refused one and what is
   let load () = Fennec_fur_handler.Handler.Render { who = "Ada" } in
   shows (answer (serve frame ~load ~view)) 200 [ "<main>/greet<h1>Ada</h1></main>"; ">Hi Ada</title>" ]
   && shows (answer (serve ~live frame ~load ~view)) 200 [ {|<main>/greet<div id="fur-page"><h1>Ada</h1></div></main>|}; ">Hi Ada</title>" ]
-  && shows (answer (fun c -> shown ~status:422 ~lead:(fun () -> Fur.text "no: ") frame c (view { who = "Ada" }))) 422 [ "<main>/greetno: <h1>Ada</h1></main>" ]
+  && shows (answer (fun c -> shown ~status:422 ~lead:(fun () -> Fur.text "no: ") frame c (fun () -> view { who = "Ada" }))) 422 [ "<main>/greetno: <h1>Ada</h1></main>" ]
   && shows (answer (fun _ -> raise Fur.Missing)) 404 [ {|<main>/greet<main class="notfound">|}; ">The dens</title>" ]
-  && fst (answer (fun c -> shown frame c (Fur.not_found (); Fur.text "gone"))) = 404
+  && fst (answer (fun c -> shown frame c (fun () -> Fur.not_found (); Fur.text "gone"))) = 404
+
+let%test "for whom a page, its layout and what a form gets back are drawn; a load, and what is fetched for a component, are not drawing" =
+  let seen = ref [] in
+  let see who = seen := (who, Drawing.now ()) :: !seen in
+  let layout () = see "layout"; fun () -> Fur.outlet () in
+  let fetched () = see "fetched"; "" in
+  let view _ = see "view"; Fur.comp ~cid:"part" (fun () -> see "part"; let v = Fur.Data.local "v" ~fallback:"" (Fur.Data.Server_only.fn fetched) in fun () -> Fur.text (Fur.Data.value v)) in
+  let load () = see "load"; Fennec_fur_handler.Handler.Render { who = "Ada" } in
+  let drawn ?live ~static () =
+    seen := [];
+    let c = Conn.make (H.make_request ~meth:H.GET ~path:"/greet" ()) in
+    let frame = frame ~around:(around { (mounted layout) with static } ~within:[] "/greet") () in
+    ignore (answering frame c (fun () -> serve ?live frame ~load ~view c));
+    List.sort_uniq compare !seen
+  in
+  let both by layout : (string * Drawing.by option) list = [ ("fetched", None); ("layout", Some layout); ("load", None); ("part", Some by); ("view", Some by) ] in
+  drawn ~static:true () = both The_server The_server && drawn ~static:false () = both The_server Both_sides
+  && drawn ~live:{ name = "greet"; script = "/x.js"; codec = greeting () } ~static:false () = both Both_sides Both_sides
 
 let%test "layouts further in stand around the page with their part of the address, and what is not there is so for the whole app" =
   let part name = Option.value (Fur.param name) ~default:"-" in

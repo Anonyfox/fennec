@@ -168,7 +168,7 @@ let again_html ?(frame = Handler.frame ()) (conn : Conn.t) (errors : Sift.error 
              Fur.h "li" [] [ Fur.text (match e.path with [] -> e.msg | path -> String.concat "." path ^ ": " ^ e.msg) ])
            errs)
   in
-  Handler.shown ~status:422 ~lead frame conn (view c)
+  Handler.shown ~status:422 ~lead frame conn (fun () -> view c)
 
 (* What a form handler's [submit] returns — the framework renders it. The author chooses per case, so
    re-rendering HTML (error states, awaiting data corrections) is first-class, not a fixed branch:
@@ -206,7 +206,7 @@ let%test "a refused submit is the form again, the reason on its field or above t
 let serve frame ~codec ~load ~view ~submit conn =
   (* the page with its data, which is loaded again for a form that comes back *)
   let page show = Handler.answer conn ~live:show ~plain:show (load ()) in
-  let again errors = page (fun data -> again_html ~frame conn errors (view data)) in
+  let again errors = page (fun data -> again_html ~frame conn errors (fun form -> view data form)) in
   if Conn.meth conn = Paw.Http.POST then
     match read codec conn with
     | Error errors -> again errors
@@ -214,12 +214,13 @@ let serve frame ~codec ~load ~view ~submit conn =
       match submitting (fun () -> submit value) with
       | Again errors -> again errors
       | Redirect { url; flash; alert } -> Handler.redirect conn url ?flash ?alert
-      | Page shown -> Handler.shown frame conn shown)
+      | Page shown -> Handler.shown frame conn (fun () -> shown))
   else
     page (fun data ->
         (* the message that every page reads: taken out of the session as this page renders *)
         let flash = Fur.flash () in
-        Handler.shown frame conn (view data (of_conn conn ?flash ?alert:(Fur.alert ()))))
+        let form = of_conn conn ?flash ?alert:(Fur.alert ()) in
+        Handler.shown frame conn (fun () -> view data form))
 
 let redirect ?flash ?alert (url : string) : outcome = Redirect { url; flash; alert }
 
@@ -279,7 +280,7 @@ let asked_for conn = List.assoc_opt Fennec_fur_handler.Action.key (Conn.query_pa
 
 let acting frame ~actions serve conn =
   match asked_for conn with
-  | Some _ as name when Conn.meth conn = Paw.Http.POST -> act ~shown:(Handler.shown frame conn) ~back:(page_of conn) ~actions name conn
+  | Some _ as name when Conn.meth conn = Paw.Http.POST -> act ~shown:(fun page -> Handler.shown frame conn (fun () -> page)) ~back:(page_of conn) ~actions name conn
   | _ -> serve conn
 
 let stands_on conn = match came_from conn with Some (_, target) -> target | None -> "/"

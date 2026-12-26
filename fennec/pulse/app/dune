@@ -11,7 +11,7 @@
  ; on the model methods) still has a live data layer — no "install" call to remember
  (library_flags (-linkall))
  (libraries fennec.pulse fennec.pulse.server fennec.accounts paw fennec.pulse.workflow fennec.data
-   fennec.pulse.sift fennec.pulse.method fennec.pulse.live.client
+   fennec.pulse.sift fennec.pulse.method fennec.pulse.live.client fennec.fur.handler
    fennec.bson burrow.core eio unix)
  (inline_tests
   (backend hunt.ppx))
@@ -20,4 +20,4 @@
  (instrumentation
   (backend hunt.ppx))
  (flags
-  (:standard -open Fennec_accounts_primitives -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method -open Fennec_pulse_live_client)))
+  (:standard -open Fennec_accounts_primitives -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method -open Fennec_pulse_live_client -open Fennec_fur_handler)))

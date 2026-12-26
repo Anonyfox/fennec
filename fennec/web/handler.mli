@@ -69,18 +69,21 @@ type frame = {
 val frame :
   ?styles:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> ?around:around -> ?missing:(unit -> Fur.vnode) -> unit -> frame
 
-(** {!html} in this frame. *)
-val shown : ?status:int -> ?lead:(unit -> Fur.vnode) -> frame -> Conn.t -> Fur.vnode -> Conn.t
+(** {!html} in this frame. The view is called while the page is drawn, once: see {!Fennec_fur_handler.Drawing}. *)
+val shown : ?status:int -> ?lead:(unit -> Fur.vnode) -> frame -> Conn.t -> (unit -> Fur.vnode) -> Conn.t
 
 (** [answering frame conn answer] is [answer ()] for this request, with its address in reach as in {!scope}. What is not there is a 404
     with [frame.missing], whoever says so: what [access] asks, a [load], a [view] or the workflow behind a [submit]. *)
 val answering : frame -> Conn.t -> (unit -> Conn.t) -> Conn.t
 
 (** A page of its own in the place of the one that was asked for, [~status] says why. Only the layout of the app stands around it. *)
-val instead : status:int -> frame -> Conn.t -> Fur.vnode -> Conn.t
+val instead : status:int -> frame -> Conn.t -> (unit -> Fur.vnode) -> Conn.t
 
 (** {!instead} with [frame.missing] and a 404. *)
 val not_there : frame -> Conn.t -> Conn.t
+
+(** For whom the layouts of an app are drawn: those of a live one live in the browser as well. *)
+val by : Fur.Mount.t -> Fennec_fur_handler.Drawing.by
 
 (** The answer of a [load]: [live] for what it renders, [plain] for what it wants as HTML, and all the others as they are. *)
 val answer :

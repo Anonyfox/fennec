@@ -161,7 +161,7 @@ let add ?head ?(also = []) apps endpoint =
     (* the layout stands around "not found" too, so that is no more open than the rest *)
     let closed = Paw.under [ at ] (inside app Who.anybody Fun.id) in
     let endpoint = if Who.is_closed app.layout then Paw.use (fun conn -> if Paw.Conn.get conn known = None then closed conn else conn) endpoint else endpoint in
-    Paw.app ~at (Fur_ssr.handler ~styles:app.styles ?head_extra:head ~mounts:[ or_missing mount ]) endpoint
+    Paw.app ~at (Fur_ssr.handler ~styles:app.styles ?head_extra:head ~drawing:(fun app draw -> Fennec_fur_handler.Drawing.during (Fennec_web.Handler.by app) draw) ~mounts:[ or_missing mount ]) endpoint
   in
   let endpoint = match List.map fst drawn with [] -> endpoint | drawn -> sockets inside drawn endpoint in
   (* first the addresses of all of them: an app says of what is below its base that it is not there, and another one may have a page there *)

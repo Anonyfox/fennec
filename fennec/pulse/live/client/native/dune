@@ -9,8 +9,8 @@
  (modes byte native)
  (libraries
   fennec.pulse.live
-  fur
+  fur fennec.fur.handler
   fennec.bson
   fennec.pulse.method fennec.pulse.sift)
  (flags
-  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method -w -a)))
+  (:standard -open Fennec_bson -open Fennec_pulse_sift -open Fennec_pulse_method -open Fennec_fur_handler -w -a)))

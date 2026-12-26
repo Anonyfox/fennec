@@ -608,6 +608,8 @@ end) = struct
   let project p ?where ?sort ?skip ?limit () = find_p (default ()) M.collection p ?where ?sort ?skip ?limit ()
 end
 
+let read_now t = Live.read_now t.live
+
 (* CLIENT collection-write backend for METHOD OPTIMISTIC SLOTS. A method's [optimistic] calls
    the same model verbs the handler does (Task.create …); on the client those resolve to [Coll_writer],
    which while a stub runs has the call's sim bound (via [Coll_writer.with_sim] — the ppx wraps the slot
@@ -637,6 +639,6 @@ let () =
           | None -> failwith "Fennec: a collection write ran on the client outside a method's optimistic slot");
       read =
         (fun def (q : Coll_writer.query) ->
-          Live.read_now (default ()).live def ~where:q.where ?sort:q.sort ?skip:q.skip ?limit:q.limit ());
-      count = (fun def where -> List.length (Live.read_now (default ()).live def ~where ()));
+          read_now (default ()) def ~where:q.where ?sort:q.sort ?skip:q.skip ?limit:q.limit ());
+      count = (fun def where -> List.length (read_now (default ()) def ~where ()));
     }

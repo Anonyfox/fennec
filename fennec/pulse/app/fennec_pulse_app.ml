@@ -37,8 +37,9 @@ let () =
       List.iter (fun (Def.Declared d) -> ignore (collection d)) (Def.declared ()))
 
 (* server writes (used inside method handlers): validating, ambient *)
-let insert def v = T.insert (collection def) v
-let insert_many def vs = T.insert_many (collection def) vs
+let writes def what = Drawing.no_change (Def.name def ^ ": " ^ what)
+let insert def v = writes def "insert"; T.insert (collection def) v
+let insert_many def vs = writes def "insert"; T.insert_many (collection def) vs
 
 (* Seed-if-empty: insert the bootstrap documents only when the collection currently has none.
    Idempotent across restarts, which is what makes the two database lifecycles both behave correctly
@@ -50,9 +51,9 @@ let insert_many def vs = T.insert_many (collection def) vs
    [T.count] reads the backing store synchronously server-side (the server IS the source of truth, not
    an async mirror), so it reflects persisted documents. *)
 let seed def vs = if T.count (collection def) () = 0 then ignore (insert_many def vs)
-let update def ?multi ~where m = T.update (collection def) ?multi ~where m
-let upsert def ?multi ~where m = T.upsert (collection def) ?multi ~where m
-let remove def ~where = T.remove (collection def) ~where
+let update def ?multi ~where m = writes def "update"; T.update (collection def) ?multi ~where m
+let upsert def ?multi ~where m = writes def "update"; T.upsert (collection def) ?multi ~where m
+let remove def ~where = writes def "delete"; T.remove (collection def) ~where
 
 (* A publication is sent live, and is in the first page. Both ask the same: live, the caller is whoever is signed in on the socket, and in a page
    whoever has asked for it. Such a page is personal, so each answer for somebody signed in is [Cache-Control: private]. *)
@@ -172,12 +173,12 @@ let aggregate (def : 'a Def.t) row ?where stages = T.aggregate (collection def) 
 
 (** [create def v] — store a fresh aggregate (mints its [_id]) and return it. Validates; raises
     {!Sift.Invalid} on a bad value, and on one that is taken where the model says [unique] (rolling back the enclosing transaction). *)
-let create (def : 'a Def.t) (v : 'a) : 'a = T.create (collection def) v
+let create (def : 'a Def.t) (v : 'a) : 'a = writes def "create"; T.create (collection def) v
 
 (** [save def v] — persist a full aggregate by its [_id] (the transition mechanism: read, change,
     save) and return it — inserted under that id when it isn't stored yet (an upsert: a save is never
     silently dropped). Validates; raises {!Sift.Invalid} on a bad value (rolling back the transaction). *)
-let save (def : 'a Def.t) (v : 'a) : 'a = T.save (collection def) v
+let save (def : 'a Def.t) (v : 'a) : 'a = writes def "save"; T.save (collection def) v
 
 (** [delete def v] — remove the aggregate by its [_id]. *)
 let delete (def : 'a Def.t) (v : 'a) : unit = ignore (remove def ~where:(_by_id (_string_id def v)))
@@ -192,9 +193,38 @@ let () =
       Coll_writer.create = (fun def v -> create def v);
       save = (fun def v -> save def v);
       delete = (fun def v -> delete def v);
-      read = (fun def { where; sort; skip; limit } -> T.find (collection def) ~where ?sort ?skip ?limit ());
-      count = (fun def sel -> T.count (collection def) ~where:sel ());
+      (* a component of a live page has here what it has in the browser *)
+      read =
+        (fun def { where; sort; skip; limit } ->
+          if Drawing.now () = Some Both_sides then Ddp_client.read_now (Ddp_client.default ()) def ~where ?sort ?skip ?limit ()
+          else T.find (collection def) ~where ?sort ?skip ?limit ());
+      count =
+        (fun def where ->
+          if Drawing.now () = Some Both_sides then List.length (Ddp_client.read_now (Ddp_client.default ()) def ~where ())
+          else T.count (collection def) ~where ());
     }
+
+let%test_unit "a component of a live page has of a collection what its page has subscribed to, and what the server alone draws has all; neither changes any" =
+  Fennec_pulse_workflow.Hand_clock.serving @@ fun _sw ->
+  let dens = Def.v "drawn_dens" Sift.(seal (record Fun.id |> field (req "_id" string) Fun.id)) in
+  ignore (insert_many dens [ "warren"; "hollow"; "ledge" ]);
+  let seen () = List.sort compare (Coll_writer.all dens ()) and count () = Coll_writer.count dens [] in
+  let hollow = Publication.define "one_den" ~params:Sift.a0 in
+  publish hollow ~access:(fun () -> count ()) (fun () -> Rows.of_ dens ~where:[ Filter.eq Sift.doc_id "hollow" ] ());
+  let is what expected got = Hunt_unit.check_eq ~show:(String.concat " ") what ~expected ~got in
+  Fur.Data.with_context (fun () ->
+      is "what is not drawn has all" [ "hollow"; "ledge"; "warren" ] (seen ());
+      Drawing.during The_server (fun () -> is "nor has a page of the server less" [ "hollow"; "ledge"; "warren" ] (seen ()));
+      Drawing.during Both_sides (fun () ->
+          is "a live one nothing by itself" [] (seen ());
+          ignore (Fur.peek (Rows.subscribe hollow ()));
+          is "and then what the publication sends" [ "hollow" ] (seen ());
+          Hunt_unit.check "it counts the same" (count () = 1);
+          let refused f = match f () with _ -> false | exception Invalid_argument why -> Hunt_unit.contains why "while a page is drawn" in
+          Hunt_unit.check "and may change none"
+            (List.for_all refused
+               [ (fun () -> ignore (Coll_writer.create dens "burrow")); (fun () -> Coll_writer.delete dens "ledge"); (fun () -> ignore (remove dens ~where:[])) ]));
+      Hunt_unit.check "all are still there" (count () = 3))
 
 (* Install the server registrar behind a method's [~server] handler (the [Rpc] seam): bridge the
    server's [R.invocation] to the isomorphic [Rpc.invocation] and register through [R.handle]. So a
@@ -388,6 +418,7 @@ module Files = struct
       length = Option.value (Bson.get_int doc "length") ~default:0; uploaded_at = date }
 
   let put ?(bucket = "fs") ?(content_type = default_type) ~filename bytes =
+    Drawing.no_change "Pulse.Files.put";
     G.put (bucket_of bucket) ~filename ~metadata:(Bson.doc [ ("contentType", Bson.str content_type) ]) bytes
 
   let stat ?(bucket = "fs") id = Option.map (file_of id) (G.stat (bucket_of bucket) id)
@@ -398,7 +429,7 @@ module Files = struct
     | None -> None
     | Some doc -> Option.map (fun bytes -> (file_of id doc, bytes)) (G.get b id)
 
-  let delete ?(bucket = "fs") id = G.remove (bucket_of bucket) id
+  let delete ?(bucket = "fs") id = Drawing.no_change "Pulse.Files.delete"; G.remove (bucket_of bucket) id
 
   let%test_unit "a file comes back as it was put there, and one of a workflow that raised is not there" =
     Fennec_pulse_workflow.Hand_clock.serving @@ fun _sw ->
@@ -434,5 +465,7 @@ module Outbox = struct
         | Error es -> failwith ("the stored payload no longer reads: " ^ Sift.errors_to_string es));
     { kind; codec }
 
-  let send t v = Fennec_pulse_workflow.Outbox.enqueue ~kind:t.kind ~payload:(Sift.to_bson t.codec v)
+  let send t v =
+    Drawing.no_change "Pulse.Outbox.send";
+    Fennec_pulse_workflow.Outbox.enqueue ~kind:t.kind ~payload:(Sift.to_bson t.codec v)
 end

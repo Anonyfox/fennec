@@ -10,7 +10,8 @@ module MS = Fennec_pulse_live.Merge_store
 module Live = Fennec_pulse_live.Live
 module Seed = Fennec_pulse_live.Seed
 
-type t = { live : Live.t }
+(* [sent]: of which collections this page has got anything, or was told that there is nothing *)
+type t = { live : Live.t; sent : (string, unit) Hashtbl.t }
 type subscription = { ready : bool Fur.signal; stop : unit -> unit }
 
 (* SSR publication registry: name → its current documents. Populated on the server by [publish],
@@ -25,7 +26,7 @@ let seed_key name params = "ddp:" ^ Publication.key name params
    between renders would hand one person's rows to another's page. Each request starts empty and holds
    only what its own subscriptions seeded. *)
 let store : t Fur.Per_render.key = Fur.Per_render.key ()
-let fresh () = let t = { live = Live.create () } in Fur.Per_render.set store t; t
+let fresh () = let t = { live = Live.create (); sent = Hashtbl.create 4 } in Fur.Per_render.set store t; t
 let default () = match Fur.Per_render.get store with Some t -> t | None -> fresh ()
 let default_opt () = Fur.Per_render.get store
 
@@ -59,10 +60,10 @@ let subscribe t ~name ?(params = []) () : subscription =
     | _, None -> false (* no SSR publication registered — the browser fills in after hydration *)
     | _, Some f -> (
       (* a publication that says its record isn't there for this caller makes the page a 404 *)
-      match (try Some (f params) with Fur.Missing as e -> raise e | e when !Rpc.answering <> None -> raise e | _ -> None) with
+      match (try Some (Drawing.aside (fun () -> f params)) with Fur.Missing as e -> raise e | e when !Rpc.answering <> None -> raise e | _ -> None) with
       | None -> false (* the fetch couldn't run synchronously (e.g. real mongo) — degrade to loading *)
       | Some groups ->
-        List.iter (fun (collection, docs) -> MS.seed (Live.store t.live) ~sub ~collection docs) groups;
+        List.iter (fun (collection, docs) -> Hashtbl.replace t.sent collection (); MS.seed (Live.store t.live) ~sub ~collection docs) groups;
         (* embed for the browser's flicker-free hydration — each collection's docs ride in the Seed
            payload as a {c;d} group, so the client installs each under its real collection *)
         Fur.Data.put_seed (seed_key name params) (Seed.encode groups);
@@ -88,6 +89,18 @@ let call_m _ (m : ('a, 'r) Method.t) (a : 'a) :
     match Sift.decode (Method.result m) (answer (Method.name m) (Sift.encode_args (Method.args m) a)) with
     | Ok result -> Fur.signal (Some (Ok result))
     | Error why -> failwith (Method.name m ^ ": what it returns does not read as its type says: " ^ Sift.errors_to_string why))
+
+let told_of : string list Atomic.t = Atomic.make []
+
+let read_now t def ?where ?sort ?skip ?limit () =
+  let name = Def.name def in
+  if not (Hashtbl.mem t.sent name || List.mem name (Atomic.get told_of)) then begin
+    Atomic.set told_of (name :: Atomic.get told_of);
+    prerr_endline
+      ("fennec: a component of a live page read the collection `" ^ name
+     ^ "`, of which the page has subscribed to nothing, so nothing was there. Watch it with a file of web/publications/, as in Cards_of_board.live ~board, or read it in the `load` of a page")
+  end;
+  Live.read_now t.live def ?where ?sort ?skip ?limit ()
 
 let documents t name = Live.find t.live name ()
 

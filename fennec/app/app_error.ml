@@ -34,7 +34,7 @@ let as_page (app : Web_app.t) (mount : Fur.Mount.t) conn (no : Refusal.t) =
     if no.status = 404 then Handler.answering frame conn (fun () -> raise Fur.Missing)
     else
       let wrong = Option.value app.wrong ~default:usual in
-      Handler.answering frame conn (fun () -> Handler.instead ~status:no.status frame conn (Fur.comp ~cid:"wrong" (wrong ~status:no.status ~why:no.why)))
+      Handler.answering frame conn (fun () -> Handler.instead ~status:no.status frame conn (fun () -> Fur.comp ~cid:"wrong" (wrong ~status:no.status ~why:no.why)))
   in
   match Who.before app.layout Fun.id conn with
   | _ -> ( try page (Some (Handler.around mount ~within:[] "/*")) with Eio.Cancel.Cancelled _ as e -> raise e | _ -> page None)
