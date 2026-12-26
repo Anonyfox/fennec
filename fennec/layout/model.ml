@@ -147,7 +147,41 @@ let moved folder name =
     [ ("main.mlx", "what it says of the app belongs into layout.mlx: let base = \"/shop\", let static = true"); ("main.css", "the stylesheet of an app is style.css");
       ("main.scss", "the stylesheet of an app is style.css") ]
 
+(* A name that Fennec knows, with a letter wrong. It would be somebody's own page or folder, and nobody would say why nothing happens. *)
+let meant ~known ~there name = if List.mem name known then None else Place.meant (List.filter (fun one -> Filename.extension one = Filename.extension name && not (there one)) known) name
+
+let refuse_misspelt folder =
+  let there at name = Sys.file_exists (Filename.concat (Filename.concat folder at) name) in
+  let folders ~known at =
+    List.iter
+      (fun name ->
+        if is_folder (Filename.concat (Filename.concat folder at) name) then
+          Option.iter
+            (fun one -> failwith (Printf.sprintf "%s%s/: Fennec knows no such folder. Is it %s%s/?" at name at one))
+            (meant ~known ~there:(fun _ -> false) name))
+      (entries (Filename.concat folder at))
+  in
+  let files ~known at =
+    List.iter
+      (fun name ->
+        Option.iter
+          (fun one ->
+            let word = Filename.remove_extension name in
+            failwith
+              (Printf.sprintf "%s%s: is it %s, which is not there?%s" at name one
+                 (if Filename.check_suffix name ".mlx" && at <> "web/emails/" then Printf.sprintf " A page with this name is written as %s/index.mlx" word else "")))
+          (if module_of name = None && Filename.check_suffix name ".mlx" || is_folder (Filename.concat (Filename.concat folder at) name) then None else meant ~known ~there:(there at) name))
+      (entries (Filename.concat folder at))
+  in
+  folders ~known:[ "apps"; "components"; "methods"; "publications"; "emails" ] "web/";
+  files ~known:[ "theme.css" ] "web/";
+  files ~known:[ "layout.mlx" ] "web/emails/";
+  List.iter
+    (fun app -> files ~known:[ "layout.mlx"; "not_found.mlx"; error; "index.mlx"; "login.mlx"; "style.css"; "script.ts"; "script.js" ] ("web/apps/" ^ app ^ "/"))
+    (List.filter (fun name -> is_folder (Filename.concat folder ("web/apps/" ^ name))) (entries (Filename.concat folder "web/apps")))
+
 let read folder =
+  refuse_misspelt folder;
   let apps = List.filter (fun name -> is_folder (Filename.concat folder ("web/apps/" ^ name)) && not (String.contains name '.')) (entries (Filename.concat folder "web/apps")) in
   List.iter
     (fun name ->
@@ -222,6 +256,15 @@ let%test "what cannot work is told, with what to do" =
       ([ ("web/apps/shop/layout.mlx", "let base = prefix") ], "write the base of the app as text"); ([ ("web/apps/shop/layout.mlx", "let base = \"shop\"") ], "with the slash in front");
       ([ layout; ("web/apps/shop/docs/not_found.mlx", "") ], "web/apps/shop/not_found.mlx"); ([ layout; ("web/apps/shop/docs/error.mlx", "") ], "web/apps/shop/error.mlx"); ([ ("lib/digest.ml", "") ], "OCaml's own"); ([ ("lib/routes.ml", "") ], "made of the files of an app");
       ([ ("lib/order.ml", ""); ("collections/order.ml", "") ], "collections/order.ml and lib/order.ml are both `Order`") ]
+
+let%test "a name that Fennec knows, with a letter wrong" =
+  List.for_all
+    (fun (file, told) -> let why = refused [ layout; (file, "") ] in Hunt_unit.contains why told || (print_endline (file ^ ": " ^ why); false))
+    [ ("web/component/card.mlx", "Is it web/components/?"); ("web/apps/shop/not_fond.mlx", "is it not_found.mlx");
+      ("web/apps/shop/errors.mlx", "written as errors/index.mlx"); ("web/apps/shop/styles.css", "is it style.css"); ("web/themes.css", "is it theme.css"); ("web/emails/layot.mlx", "is it layout.mlx") ]
+  && List.for_all
+       (fun files -> refused (layout :: files) = "")
+       [ [ ("web/apps/shop/error.mlx", ""); ("web/apps/shop/errors.mlx", "") ]; [ ("web/apps/shop/errors/index.mlx", "") ]; [ ("web/apps/shop/logout.mlx", ""); ("web/apps/shop/index.ml", "") ] ]
 
 let%test "an interface belongs to its module" = refused [ ("lib/money.ml", ""); ("lib/money.mli", "") ] = ""
 

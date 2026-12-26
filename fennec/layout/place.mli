@@ -24,3 +24,9 @@ val shared : string list
 
 (** All folders of an app. *)
 val folders : string list
+
+(** What of [known] is meant by a name with one letter wrong, missing, too many, or two in the other order. *)
+val meant : string list -> string -> string option
+
+(** The folders of an app by their names: the first that is nearly one of {!folders}, as a sentence. *)
+val misspelt : string list -> string option

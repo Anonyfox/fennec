@@ -32,6 +32,9 @@ val there_are : string list -> unit
 (** Those that no endpoint has shown so far, each with what to do. *)
 val unseen : unit -> string list
 
+(** Whether an app that is shown has a page for signing in, and so accounts. *)
+val signs_in : unit -> bool
+
 (** All addresses of these apps, each by its own page, and below the base of an app with pages its [not_found] for the rest.
     What goes wrong is answered by {!App_error}.
     A socket of the endpoint is for its live apps, and opens for whoever one of their layouts lets in.

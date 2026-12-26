@@ -13,11 +13,11 @@ val secret : ?dev:string -> string -> unit -> string
 
 (** {1 For the server} *)
 
-val wrong : unit -> string list
+val wrong : ?stores:bool -> unit -> string list
 (** What keeps this server from being one, a sentence each: what is missing, what cannot be read, and in production a secret that is the one of
-    development. Nobody's value is in it. *)
+    development. An app that [stores] something needs a place for it. Nobody's value is in it. *)
 
-val table : unit -> string
+val table : ?stores:bool -> unit -> string
 (** All of them with how they are, first the app's, then {!ours}. Without their values. *)
 
 val ours : (string * string) list

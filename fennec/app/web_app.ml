@@ -103,6 +103,8 @@ let takes_forms apps =
 (* What the files of the program say that there is, and what has been shown of it. *)
 let built : string list ref = ref []
 let shown : string list ref = ref []
+let somebody_signs_in = ref false
+let signs_in () = !somebody_signs_in
 let there_are names = built := names
 
 let unseen () =
@@ -122,6 +124,7 @@ let is_looked_at conn = match Paw.Conn.meth conn with GET | HEAD -> true | _ -> 
 let add ?head ?(also = []) apps endpoint =
   List.iter (fun app -> shown := app.name :: !shown) apps;
   List.iter check_proofs apps;
+  if List.exists (fun app -> app.login <> None) apps then somebody_signs_in := true;
   let apps = with_also also apps in
   (* what is mounted deeper is asked first, or the one at / would say that it has no such page *)
   let deeper (_, (a : Fur.Mount.t)) (_, (b : Fur.Mount.t)) = compare (String.length b.base) (String.length a.base) in

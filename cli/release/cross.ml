@@ -83,18 +83,7 @@ let final_stage ~exe_target ~name = function
     (* a scratch stage holding ONLY the binary, so `--output type=local` writes just it to ./dist *)
     Printf.sprintf "FROM scratch AS export\nCOPY --from=build /home/opam/app/_build/default/%s /%s\n" exe_target name
   | To_image _ ->
-    Printf.sprintf
-      {|FROM debian:stable-slim AS runtime
-RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates \
- && rm -rf /var/lib/apt/lists/*
-WORKDIR /app
-COPY --from=build /home/opam/app/_build/default/%s /app/%s
-ENV FENNEC_PORT=8080
-EXPOSE 8080
-CMD ["/app/%s"]
-|}
-      exe_target name name
+    "FROM debian:stable-slim AS runtime\n" ^ Contract.runtime ~from:("--from=build /home/opam/app/_build/default/" ^ exe_target) ~name
 
 let build_dockerfile ~base ~exe_target ~name ~output =
   let what = match output with To_dir _ -> "extracts the stripped binary to ./dist" | To_image _ -> "produces a slim runtime image" in
@@ -126,8 +115,10 @@ COPY --chown=opam:opam . .
 RUN opam install . --deps-only --yes
 RUN opam exec -- dune build --profile release %s
 RUN strip _build/default/%s 2>/dev/null || true
+# it is asked for all of its pages before anybody gets it
+RUN env -i _build/default/%s check
 %s|}
-    what base exe_target exe_target (final_stage ~exe_target ~name output)
+    what base exe_target exe_target exe_target (final_stage ~exe_target ~name output)
 
 let%test "build_dockerfile (binary): build + export stages, the release target, the binary copy" =
   let d = build_dockerfile ~base:default_base ~exe_target:"app/server.exe" ~name:"server" ~output:(To_dir "dist/linux-amd64") in
@@ -138,7 +129,7 @@ let%test "build_dockerfile (binary): build + export stages, the release target, 
 
 let%test "build_dockerfile (image): a runtime stage + CMD" =
   let d = build_dockerfile ~base:default_base ~exe_target:"a/s.exe" ~name:"s" ~output:(To_image "myapp:1") in
-  Hunt_unit.contains d "AS runtime" && Hunt_unit.contains d {|CMD ["/app/s"]|}
+  Hunt_unit.contains d "AS runtime" && Hunt_unit.contains d "RUN env -i _build/default/a/s.exe check" && Hunt_unit.contains d "COPY --from=build /home/opam/app/_build/default/a/s.exe /app/s\n" && Hunt_unit.contains d {|CMD ["/app/s"]|}
 
 (* ── the buildx command ─────────────────────────────────────────────────────────────────────────── *)
 

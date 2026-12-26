@@ -101,6 +101,18 @@ let agrees_with_the_facts ~loc (facts : Facts.t) ~page str =
   if List.assoc_opt page facts.asks <> Unproved.asked str then
     Location.raise_errorf ~loc "fennec: write `let access` at the beginning of a line, with nothing but its arguments in front of the `=`: it is read before the layout is compiled"
 
+(* what a file of each kind can say *)
+let names_of : Place.t -> string list = function
+  | Page { file; _ } when Filename.check_suffix file ".ml" -> "access" :: Address_file.methods
+  | Page { file; _ } when Filename.basename file = "layout.mlx" -> [ "access"; "view"; "base"; "static"; "lang" ]
+  | Page _ -> [ "access"; "load"; "view"; "submit" ]
+  | Method -> [ "access"; "call"; "optimistic" ]
+  | Publication -> [ "access"; "query"; "visible"; "show" ]
+  | Email -> [ "subject"; "view"; "from"; "endpoint"; "lang" ]
+  | Seed -> [ "seed" ]
+  | Component -> [ "access"; "make" ]
+  | Made | Server | On_the_server | Migration | Shared -> []
+
 let file_of_app str =
   match str with
   | [] -> []
@@ -114,6 +126,8 @@ let file_of_app str =
     let tell warnings = if browser then [] else warnings () in
     (match place with Made | Server | Seed | Page _ -> () | _ -> App.refuse_a_name_in_reach ~loc str);
     if place <> Migration then Start_file.refuse_elsewhere str;
+    Misspelt.refuse_attributes str;
+    Misspelt.refuse ~known:(names_of place) str;
     (match place with
     | Made -> str
     | Server -> open_names (lower_file ~browser:false Component str)
@@ -700,3 +714,15 @@ let%test "a file that no folder explains is told, and so is one of no app" =
   && (match file_of_app (let source = Lexing.from_string "let a = 1" in Lexing.set_filename source "nowhere/a.ml"; Parse.implementation source) with
      | _ -> false
      | exception exn -> (match Location.Error.of_exn exn with Some e -> Hunt_unit.contains (Location.Error.message e) "belongs to no app" | None -> false))
+
+let%test "a name with a letter wrong is told, and one of the author's own is not" =
+  let of_app path text = of_app path ~browser:false text in
+  let page = "web/apps/shop/a.mlx" and head = "let access = public " in
+  let is_told path text that = Hunt_unit.contains (of_app path text) that in
+  is_told page "let acces = signed_in let view = text \"x\"" "Is it `access`?"
+  && is_told page (head ^ "let laod () = render 1 let view n = text n") "Is it `load`?"
+  && is_told "web/methods/add.ml" "let access = public let cal () : int = 1" "Is it `call`?"
+  && is_told "workflows/a.ml" "let[@wrokflow] f () = 1" "Is it [@workflow]?"
+  && is_told "workflows/a.ml" "let f () = 1 [@@evry 60.]" "Is it [@every]?"
+  && not (is_told page (head ^ "let loan = 3 let view = text (string_of_int loan)") "Is it")
+  && not (is_told "workflows/a.ml" "let[@inline] f () = 1 let[@workflow] g () = 1 let[@cron \"0 7 * * 1\"] h () = 1" "Is it")

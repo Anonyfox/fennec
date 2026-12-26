@@ -308,10 +308,13 @@ module In_reach = struct
 end
 
 (* All that is missing at once, before anything is opened. While it is developed the rest of the app can be worked on without. *)
-let look_at_settings () =
+let stores () = Fennec_pulse_sift.Def.declared () <> [] || Web_app.signs_in ()
+
+let look_at_settings ~checking =
   Settings.opened ();
-  match Settings.wrong () with
+  match Settings.wrong ~stores:(stores ()) () with
   | [] -> ()
+  | several when checking -> Printf.eprintf "fennec: to be said where it runs: %s\n%!" (String.concat "; " several)
   | several when is_dev -> Paw.Setting.tell "%s. Only what needs it fails. For this machine it can stand in the file .env" (String.concat "; " several)
   | several ->
     Printf.eprintf "fennec: it cannot start:\n%s  `%s settings` shows all of them\n%!"
@@ -341,11 +344,13 @@ let serve ?(timeout = 30.0) ?(grace = 8.0) ?(max_conns = 10_000) ?tls ?acme ?gua
   | Say what -> Printf.printf "%s: %s\n%!" (Filename.basename Sys.argv.(0)) what
   | Refuse why -> Printf.eprintf "%s: %s\n%!" (Filename.basename Sys.argv.(0)) why; exit 2
   | Accounts args -> with_runtime @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
-  | Settings -> print_string (Settings.table ()); if Settings.wrong () <> [] then exit 1
-  | Migrate { accept_newer } -> look_at_settings (); migrate ~accept_newer
+  | Settings -> let stores = stores () in print_string (Settings.table ~stores ()); if Settings.wrong ~stores () <> [] then exit 1
+  | Migrate { accept_newer } -> look_at_settings ~checking:false; migrate ~accept_newer
   | Run { migration; dry } -> run_by_hand ~dry migration
-  | Serve { accept_newer } ->
-  look_at_settings ();
+  | (Serve _ | Check) as asked ->
+  let checking = asked = Check and accept_newer = asked = Serve { accept_newer = true } in
+  if checking then Checkup.prepare ();
+  look_at_settings ~checking;
   if console_mode () then
     (* a pure console (no HTTP): boot the runtime, run the eval engine, and block on the live switch. *)
     with_runtime @@ fun ~env ~sw ->
@@ -386,6 +391,7 @@ let serve ?(timeout = 30.0) ?(grace = 8.0) ?(max_conns = 10_000) ?tls ?acme ?gua
   in
   (* what an authority gives is ordered once the server listens, for it looks there *)
   let https =
+    if checking then None else
     match Paw.Https.choose ~dev:is_dev ~net ~clock:(Eio.Stdenv.clock env) ?tls ?acme endpoints with
     | Ok https -> https
     | Error why -> Printf.eprintf "fennec: %s\n%!" why; exit 1
@@ -419,17 +425,21 @@ let serve ?(timeout = 30.0) ?(grace = 8.0) ?(max_conns = 10_000) ?tls ?acme ?gua
   (match Pulse.mistakes () with [] -> () | several -> List.iter (Printf.eprintf "fennec: %s\n%!") several; exit 1);
   prepare ~env ~accept_newer;
   Eio.Fiber.fork_daemon ~sw (fun () -> Migration.in_the_background ~clock:(Eio.Stdenv.clock env); `Stop_daemon);
+  if not checking then begin
   (* start the at-most-once scheduler for any [@cron]/[@every] jobs (a no-op when there are none, and
      only in the HTTP-serving server — never the console). They find the data as it should be. *)
   Fennec_pulse_workflow.Schedule.start ~sw ~clock:(Eio.Stdenv.clock env);
   (* start the effects-outbox delivery worker (a no-op when no effect handler is registered — an app
      with no fire-and-forget effects pays nothing — and only in the HTTP-serving server) *)
   Fennec_pulse_workflow.Outbox.start ~sw ~clock:(Eio.Stdenv.clock env);
-  Fennec_pulse_workflow.Always.start ~sw ~clock:(Eio.Stdenv.clock env);
+  Fennec_pulse_workflow.Always.start ~sw ~clock:(Eio.Stdenv.clock env)
+  end;
   (* announce only AFTER the server actually binds (Server.run calls [on_listen] post-listen) — a
      failed bind never prints a misleading "ready" line first. The dev supervisor owns the terminal:
      report named URLs for its banner, else say where it listens. *)
+  let looked = ref (0, []) in
   let announce (listening : Places.listening) =
+    if checking then Eio.Fiber.fork ~sw (fun () -> looked := Checkup.ask ~net; Unix.kill (Unix.getpid ()) Sys.sigterm);
     if is_dev then Paw.Url.register listening.urls;
     match (if is_dev then Sys.getenv_opt Dev_proto.env_dev_ui else None) with
     | Some ("1" | "on" | "true") -> Printf.eprintf "%s\n%!" (Dev_proto.urls_line listening.urls)
@@ -445,7 +455,17 @@ let serve ?(timeout = 30.0) ?(grace = 8.0) ?(max_conns = 10_000) ?tls ?acme ?gua
      development the next server is waiting, and does what this one has not. *)
   let clock = Eio.Stdenv.clock env and signalled = ref 0. in
   let on_stop () = signalled := Eio.Time.now clock; Fennec_pulse_workflow.Underway.begin_to_end () in
-  match Paw.Server.run ~timeout ~grace ~max_conns ?https ~held ~dev:is_dev ~on_listen:announce ~on_stop ~env router with
+  match Paw.Server.run ~timeout ~grace ~max_conns ~secret_paths:(Secret_addresses.all ()) ?https ~held ~dev:is_dev ~on_listen:announce ~on_stop ~env router with
+  | Ok () when checking ->
+    let answered, wrong = !looked in
+    List.iter (Printf.eprintf "fennec: %s\n%!") wrong;
+    Printf.printf "It starts, %sand ends.\n%!"
+      (match (List.length wrong, answered) with
+      | 0, 0 -> ""
+      | 0, 1 -> "answers for its page, "
+      | 0, n -> Printf.sprintf "answers for %d pages, " n
+      | failed, n -> Printf.sprintf "fails at %d of %d pages, " failed (failed + n));
+    if wrong <> [] then exit 1
   | Ok () -> if not is_dev then Fennec_pulse_workflow.Underway.finish ~clock ~within:(grace -. (Eio.Time.now clock -. !signalled))
   | Error (`Port_in_use port) ->
     Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);

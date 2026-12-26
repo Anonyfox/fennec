@@ -1,6 +1,6 @@
 (* See release.mli. The pipeline that ties the focused modules together:
 
-     Target.resolve  →  Build.run  →  gate (Lean + Verify)  →  Stage.run  →  Contract
+     Target.resolve  →  Build.run  →  gate (Lean + Verify + Tryout)  →  Stage.run  →  Contract
 
    Each step short-circuits with an actionable message; only a fully built, prod-lean, embed-verified
    artifact gets staged. The gate is the value: it refuses to ship a binary that links the heavy test
@@ -25,6 +25,7 @@ let err fmt = Printf.ksprintf (fun s -> Printf.eprintf "fennec release: %s\n%!" 
 (* the build + verification gate: [Ok embedded] (embedded = file count, or None for an API/SSR-only
    server), or [Error message] naming exactly what is wrong and how to fix it. *)
 let gate (t : Target.t) : (int option, string) result =
+  let tried embedded = Result.map (fun said -> Printf.printf "fennec release: %s\n%!" said; embedded) (Tryout.run ~exe:t.Target.built_exe) in
   match Lean.scan ~exe:t.Target.built_exe with
   | Error msg -> Error (Printf.sprintf "could not read the built binary at %s: %s" t.Target.built_exe msg)
   | Ok (Lean.Leaked needles) ->
@@ -50,14 +51,11 @@ let gate (t : Target.t) : (int option, string) result =
            "%s carries its source map, and that has the text of all your sources, also of what stands in web/ for the\n\
            \  server alone. Take the source map out of the release profile (js_of_ocaml's `sourcemap` in your dune files)."
            (String.concat ", " (Verify.source_maps t)))
-    | Verify.Embedded n -> Ok (Some n)
-    | Verify.No_webroot -> Ok None
+    | Verify.Embedded n -> tried (Some n)
+    | Verify.No_webroot -> tried None
     | Verify.Stub ->
       Error
-        "built --profile release but assets.ml is the dev stub — the web-root embed rule did not run.\n\
-        \  Add the release embed rule to your app's dune (next to the webroot rule):\n\
-        \    (rule (target assets.ml) (enabled_if (= %{profile} release)) (deps webroot)\n\
-        \     (action (run %{bin:fennec} build -o webroot --embed assets.ml)))")
+        "the files of the pages are not in the program, so its .fennec/app.dune is not the one of this Fennec. Remove it: the next `fennec` command writes it.")
 
 (* stage the artifact + emit the contract (and Dockerfile). Reached only once the gate is green. *)
 let finish opts (t : Target.t) (embedded : int option) : int =

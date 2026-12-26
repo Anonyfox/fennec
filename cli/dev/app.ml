@@ -49,7 +49,10 @@ let%test "a project that is an app, and one that has none" =
 let find () =
   Result.bind (Build_dir.here ()) @@ fun root ->
   match near ~root (Sys.getcwd ()) with
-  | [ home ] -> Ok { root; folder = seen_from root home; home }
+  | [ home ] -> (
+    match Fennec_layout.Place.misspelt (List.filter (fun name -> Sys.is_directory (Filename.concat home name)) (Array.to_list (Sys.readdir home))) with
+    | Some why -> Error why
+    | None -> Ok { root; folder = seen_from root home; home })
   | [] ->
     Error
       (Printf.sprintf

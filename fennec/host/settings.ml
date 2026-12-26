@@ -97,9 +97,13 @@ let all () =
 (* Paw asks for its own when it starts to listen, which is after the migrations *)
 let own_secret () = match Paw.Secret.check () with () -> None | exception Invalid_argument why -> Some why
 
-let wrong () =
+(* where the data is has to be said: a guess would be a folder that is gone with the next container *)
+let no_place ~stores = stores && said "MONGO_URL" = None
+
+let wrong ?(stores = false) () =
   let is_dev = Paw.Setting.is_dev () in
   List.filter_map (fun one -> match state ~is_dev one with Wrong why -> Some why | _ -> None) (all ()) @ Option.to_list (own_secret ())
+  @ if no_place ~stores then [ "MONGO_URL is not set, and this app keeps data: burrow:///var/lib/shop is a folder that outlives the server, mongodb://… a server" ] else []
 
 let%test "all that is wrong is told at once, and no value" =
   among [ ("KEY", "sk_dev"); ("SEATS", "many"); ("CITY", ""); ("SEARCH", "") ] @@ fun () ->
@@ -111,7 +115,7 @@ let%test "all that is wrong is told at once, and no value" =
   wrong () = [ "CITY is not set"; "KEY is the one of development, which anybody can read in the code"; "SEATS cannot be read" ]
 
 let ours =
-  [ ("MONGO_URL", "where the data is: burrow://<folder> keeps it here, mongodb://… is a server, :memory: forgets it. Without it there is no database");
+  [ ("MONGO_URL", "where the data is: burrow://<folder> keeps it here, mongodb://… is a server, :memory: forgets it");
     ("FENNEC_SECRET", "signs sessions, forms and accounts: 16 bytes or more, the same for every server, as `openssl rand -base64 32` gives it");
     ("FENNEC_SECRET_BEFORE", "what it was before, while it is changed: what was signed with that still counts");
     ("FENNEC_PORT", "where it listens. Without it $PORT, and then 443, or 80 without a certificate");
@@ -121,7 +125,7 @@ let ours =
     ("FENNEC_ACME_DIR", "with ~acme: the folder of the certificates, ~/.local/state/fennec/acme. It has to outlive the server, so in a container it is a volume");
     ("FENNEC_ENV", "development, to try a release as if it were one of those. It is in production without a word") ]
 
-let table () =
+let table ?(stores = false) () =
   let is_dev = Paw.Setting.is_dev () in
   let line name how = Printf.sprintf "  %-22s %s\n" name how in
   let how one =
@@ -136,9 +140,13 @@ let table () =
   let theirs = String.concat "" (List.map (fun one -> line one.name (how one)) (all ())) in
   let is_wrong = own_secret () <> None in
   let own (name, what) =
-    line name ((if name = "FENNEC_SECRET" && is_wrong then "NEEDED. " else if said name <> None then "set. " else "") ^ what)
+    line name ((if (name = "FENNEC_SECRET" && is_wrong) || (name = "MONGO_URL" && no_place ~stores) then "NEEDED. " else if said name <> None then "set. " else "") ^ what)
   in
   (if theirs = "" then "" else theirs ^ "\n") ^ String.concat "" (List.map own ours)
+
+let%test "an app that keeps data says so when nobody has said where" =
+  let told said ~stores = among [ ("MONGO_URL", said) ] (fun () -> (wrong ~stores () <> [], Hunt_unit.contains (table ~stores ()) "MONGO_URL              NEEDED")) in
+  told "" ~stores:true = (true, true) && told "" ~stores:false = (false, false) && told ":memory:" ~stores:true = (false, false)
 
 let%test "the table says how each is, without its value" =
   among [ ("KEY", "sk_live_1"); ("CITY", ""); ("SEARCH", ""); ("COUNTRY", "") ] @@ fun () ->

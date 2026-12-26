@@ -26,6 +26,11 @@ A plain release build lets three things go wrong without a word:
    server's parts too, and whoever opens the page can read it. The release profile makes none; `Verify` refuses a
    web root where flags of the app's own have put one in.
 
+4. **A program that is no server.** `Tryout` starts it once, `server check`: as in production, on an empty database in memory and with
+   nothing of this machine's environment, it is asked for every page that needs nothing in its address, and ends. Two endpoints for one
+   host, a migration that fails on nothing, a page that raises: that is told here, and not by the first visitor. What was built for another
+   platform is asked in its container.
+
 And it surfaces the runtime **deploy contract**: the deploy-specific environment the binary needs (a
 `MONGO_URL`, the port, the address if not every one of the machine shall be served). There is **no mode flag**: the binary is production by default. What is still being worked on is
 told from what it is, not from an env var (`Paw.Setting.is_dev`): the dev loop runs the **bytecode**
@@ -42,7 +47,7 @@ some hundred of them. For thousands, give the container a seccomp profile that a
 ## The pieces (a pure pipeline, no Eio, no compiler, no app code)
 
 ```
-Target.resolve  →  Build.run  →  gate (Lean + Verify)  →  Stage.run  →  Contract
+Target.resolve  →  Build.run  →  gate (Lean + Verify + Tryout)  →  Stage.run  →  Contract
 ```
 
 | Module | Role |
@@ -53,6 +58,7 @@ Target.resolve  →  Build.run  →  gate (Lean + Verify)  →  Stage.run  →  
 | `Static_link` | vendor `libgmp.a` + a dune workspace adding `-ccopt -L<dir>` to the release link, so the binary needs no GMP shared library. |
 | `Portable` | the gate's deployability check: the binary's non-system dylibs/.so (otool -L / ldd), warned about. |
 | `Verify` | classify the build's `assets.ml`: `Embedded n` / `Stub` / `No_webroot`; find the scripts that carry a source map. |
+| `Tryout` | start the program once and ask for its pages. |
 | `Stage` | copy the artifact out of `_build/`, chmod, and `strip` it into `./dist`. |
 | `Contract` | the staged-artifact report, the run line, the env table, and the optional Dockerfile. |
 | `Release` | the orchestrator the CLI subcommand calls (`Release.run : opts -> int`). |

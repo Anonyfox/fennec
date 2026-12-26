@@ -62,6 +62,8 @@ let () =
   check "and then nothing has changed" (server "2" [ "migrate" ]) (ends 0 [ "price 2" ]);
   check "a repair runs when somebody says so" (server "2" [ "run"; "repair" ]) (ends 0 [ "repair" ]);
   check "and has changed what it should" (server "2" [ "migrate" ]) (ends 0 [ "price 3" ]);
+  check "it can be asked whether it is a server at all, and that touches no data" (server "2" [ "check" ]) (fun ended -> ends 0 [ "price 2"; "It starts, and ends." ] ended);
+  check "as the database shows" (server "2" [ "migrate" ]) (ends 0 [ "price 3" ]);
   check "a name that is wrong is told, with those that there are" (server "2" [ "run"; "repare" ]) (ends 1 [ "no migration repare"; "repair" ]);
   check "a word that it does not know does not start it" (server "2" [ "--prot"; "80" ]) (ends 2 [ "--prot 80"; "migrate" ]);
   Array.iter (fun name -> Sys.remove (Filename.concat files name)) (Sys.readdir files);

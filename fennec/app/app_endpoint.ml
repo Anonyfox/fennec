@@ -17,6 +17,9 @@ let from_our_pages ~forms apps =
 
 let make ?(hosts = [ "*" ]) ?(around = []) ?also ?(moved = []) ?pwa name (apps : Web_app.t list) =
   let forms = Web_app.takes_forms apps in
+  Secret_addresses.among (List.concat_map (fun (app : Web_app.t) -> List.map fst app.pages) apps @ List.map fst (Option.value also ~default:[]) @ List.map fst moved);
+  let is_a_page = function _, Web_app.(Drawn _ | Page _) -> true | _, Address _ -> false in
+  Checkup.expect ~name ~hosts (List.concat_map (fun (app : Web_app.t) -> List.map fst (List.filter is_a_page app.pages)) apps);
   let installed pwa = Fennec_pwa.paw pwa ~is_dev:Web_root.is_dev ~file:Web_root.file ~precache:(List.concat_map (fun (app : Web_app.t) -> app.files) apps) in
   Paw.endpoint ~name ~hosts ()
   (* a load balancer asks every second, and nobody wants to read that *)
