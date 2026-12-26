@@ -81,14 +81,21 @@ let error_to_string = function
 
 (* workspace-relative .cma for a local lib: strip the build prefix off source_dir, append <name>.cma.
    (The worker resolves paths against the build root, so relative is enough + portable.) *)
+let folder_of ~build_prefix (l : lib) =
+  if starts_with ~prefix:build_prefix l.source_dir then
+    String.sub l.source_dir (String.length build_prefix) (String.length l.source_dir - String.length build_prefix)
+  else l.source_dir
+
 let cma_of ~build_prefix (l : lib) =
-  let dir =
-    if starts_with ~prefix:build_prefix l.source_dir then
-      String.sub l.source_dir (String.length build_prefix)
-        (String.length l.source_dir - String.length build_prefix)
-    else l.source_dir
-  in
-  Filename.concat dir (Option.value l.objs_name ~default:l.name ^ ".cma")
+  Filename.concat (folder_of ~build_prefix l) (Option.value l.objs_name ~default:l.name ^ ".cma")
+
+(* Every app of a workspace has a library [app], and means its own: of several with one name it is the one with the most folders in common *)
+let nearest ~build_prefix ~target libs =
+  let folders path = String.split_on_char '/' path in
+  let rec common = function a :: first, b :: second when a = b -> 1 + common (first, second) | _ -> 0 in
+  (* and of those the outer one: a deeper folder with no more in common is another app *)
+  let nearness lib = let its = folders (folder_of ~build_prefix lib) in (common (its, folders target), - (List.length its)) in
+  List.fold_left (fun best lib -> match best with Some known when nearness known >= nearness lib -> best | _ -> Some lib) None libs
 
 (* An installed library's bytecode archive, from its install dir: the single [.cma] there, or the one
    named after the library's last path segment when the dir holds several. A dir with none has no code
@@ -145,8 +152,9 @@ let derive ?(files = on_disk) ~build_prefix ~describe ~preloaded ~test_libs ~tar
     List.iter
       (fun l ->
         Hashtbl.replace by_uid l.uid l;
-        Hashtbl.replace by_name l.name l)
+        Hashtbl.add by_name l.name l)
       libs;
+    let named name = nearest ~build_prefix ~target (Hashtbl.find_all by_name name) in
     (* what the worker already HAS: its preloaded libraries and everything they pull in (it links them
        -linkall). Computed from the app's own graph, so it is exactly the worker's image whenever the
        worker and the app share a framework version. *)
@@ -157,9 +165,9 @@ let derive ?(files = on_disk) ~build_prefix ~describe ~preloaded ~test_libs ~tar
         List.iter (fun u -> Option.iter provide (Hashtbl.find_opt by_uid u)) l.requires
       end
     in
-    List.iter (fun n -> Option.iter provide (Hashtbl.find_opt by_name n)) preloaded;
+    List.iter (fun n -> Option.iter provide (named n)) preloaded;
     (* seeds: the test's direct lib deps, mapped to graph entries *)
-    let seeds = List.map (fun n -> (n, Hashtbl.find_opt by_name n)) test_libs in
+    let seeds = List.map (fun n -> (n, named n)) test_libs in
     match List.find_opt (fun (_, o) -> o = None) seeds with
     | Some (n, _) -> Error (Unknown_lib n)
     | None ->
@@ -353,6 +361,17 @@ let%test "derive_inline: the lib's OWN .cma is in the chain (after its deps), ca
     (match (idx "site_store", idx "site_components") with Some a, Some b -> a < b | _ -> false)
     && t.cmo = "examples/site/web/components/.site_components.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo"
     && (match List.rev (objects t) with last :: _ -> last = t.cmo | [] -> false)
+
+let%test "of two apps in one workspace each has its own library app" =
+  let app folder = library (folder ^ ":app") (build_prefix ^ folder) [] in
+  let named_app = function Csexp.List [ kind; List (_ :: facts) ] -> Csexp.List [ kind; List (List [ Atom "name"; Atom "app" ] :: facts) ] | other -> other in
+  let describe = graph (List.map named_app [ app "den"; app "den/shop"; app "shop" ]) in
+  let archive folder =
+    match (inline_chain ()) ~describe ~preloaded:[] ~lib:"app" ~runner_target:(Filename.concat folder ".app.inline-tests/inline-test-runner.exe") () with
+    | Ok t -> t.cmas
+    | Error _ -> []
+  in
+  List.for_all (fun folder -> archive folder = [ folder ^ "/app.cma" ]) [ "den"; "den/shop"; "shop" ]
 
 let%test "derive_inline: an unknown lib is reported (⇒ cold fallback)" =
   match (inline_chain ()) ~describe:(fixture ()) ~preloaded ~lib:"nope_lib"

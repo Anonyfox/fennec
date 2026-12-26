@@ -246,6 +246,7 @@ type via = Warm | Cold of string (* why it could not run warm — for the verdic
 
 type result = {
   lib : string;
+  target : string;
   passed : int;
   failed : int;
   output : string;
@@ -288,11 +289,11 @@ let summary_of results =
   { results; total_passed = sum (fun r -> r.passed); total_failed = sum (fun r -> r.failed); ms = List.fold_left (fun all (r : result) -> all +. r.ms) 0. results }
 
 let join earlier later =
-  let ran_again (r : result) = List.exists (fun (again : result) -> again.lib = r.lib) later.results in
+  let ran_again (r : result) = List.exists (fun (again : result) -> again.target = r.target) later.results in
   summary_of (List.filter (fun r -> not (ran_again r)) earlier.results @ later.results)
 
 let%test "of two rounds, the later result of each library" =
-  let ran lib passed failed = { lib; passed; failed; output = ""; ms = 1.; via = Warm; dynlink_ms = 0.; run_ms = 0. } in
+  let ran lib passed failed = { lib; target = lib; passed; failed; output = ""; ms = 1.; via = Warm; dynlink_ms = 0.; run_ms = 0. } in
   let both = join (summary_of [ ran "cards" 1 1; ran "lists" 0 3 ]) (summary_of [ ran "cards" 2 0 ]) in
   List.map (fun (r : result) -> (r.lib, r.passed, r.failed)) both.results = [ ("lists", 0, 3); ("cards", 2, 0) ]
   && both.total_passed = 2 && both.total_failed = 3 && both.ms = 2.
@@ -351,7 +352,7 @@ let never_ended t (r : runner) via =
     Printf.sprintf "✗ %s has not ended after %.0f s, and was stopped. If it needs longer: HUNT_LIMIT_S=%.0f fennec dev" r.lib t.patience
       (t.patience /. 10.)
   in
-  { lib = r.lib; passed = 0; failed = 1; output; ms = t.patience *. 1000.; via; dynlink_ms = 0.; run_ms = 0. }
+  { lib = r.lib; target = r.target; passed = 0; failed = 1; output; ms = t.patience *. 1000.; via; dynlink_ms = 0.; run_ms = 0. }
 
 (* run one runner the COLD way: start its native exe, capture output, parse the tally *)
 let run_cold t ~unless ~why (r : runner) =
@@ -364,7 +365,7 @@ let run_cold t ~unless ~why (r : runner) =
   else if (not (Command.succeeded ran)) && ms > t.patience *. 1000. then Ok (never_ended t r (Cold why))
   else
     let passed, failed = parse_tally ~code:(if Command.succeeded ran then 0 else 1) ~output:ran.out in
-    Ok { lib = r.lib; passed; failed; output = ran.out; ms; via = Cold why; dynlink_ms = 0.; run_ms = 0. }
+    Ok { lib = r.lib; target = r.target; passed; failed; output = ran.out; ms; via = Cold why; dynlink_ms = 0.; run_ms = 0. }
 
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 (*  Warm path — what the resident worker loads for a runner                    *)
@@ -647,7 +648,7 @@ let run_warm t ~unless worker chain (r : runner) =
     Error (Not_loaded (r, if why = "" then "the chain did not load in the warm worker" else why))
   | Ok { exit_code; output; total_ms; dynlink_ms; run_ms } ->
     let passed, failed = parse_tally ~code:exit_code ~output in
-    Ok { lib = r.lib; passed; failed; output; ms = total_ms; via = Warm; dynlink_ms; run_ms }
+    Ok { lib = r.lib; target = r.target; passed; failed; output; ms = total_ms; via = Warm; dynlink_ms; run_ms }
 
 let run_one t ~unless (r : runner) =
   t.running <- Some (r.lib, Unix.gettimeofday ());

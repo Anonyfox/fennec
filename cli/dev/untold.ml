@@ -20,7 +20,7 @@ let after earlier later =
 
 let%test_unit "a restart whose tests failed, and then a style: one verdict has both" =
   let failed : Dev_tests.summary =
-    { results = [ { lib = "cards"; passed = 1; failed = 1; output = "✗ adds up"; ms = 2.; via = Warm; dynlink_ms = 1.; run_ms = 1. } ];
+    { results = [ { lib = "cards"; target = "cards"; passed = 1; failed = 1; output = "✗ adds up"; ms = 2.; via = Warm; dynlink_ms = 1.; run_ms = 1. } ];
       total_passed = 1; total_failed = 1; ms = 2. }
   in
   let restart = { trigger = [ "web/cards.mlx changed"; ". changed" ]; served = Backend_restart; build_ms = Some 300.; tests = Some failed } in

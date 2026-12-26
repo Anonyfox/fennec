@@ -357,7 +357,7 @@ let via_of_summary (s : Dev_tests.summary) =
 
 let%test "via_of_summary: Warm only when every lib was warm; else each cold lib's reason" =
   let mk lib via : Dev_tests.result =
-    { lib; passed = 1; failed = 0; output = ""; ms = 1.; via; dynlink_ms = 5.; run_ms = 3. }
+    { lib; target = lib; passed = 1; failed = 0; output = ""; ms = 1.; via; dynlink_ms = 5.; run_ms = 3. }
   in
   let all_warm : Dev_tests.summary = { results = [ mk "a" Dev_tests.Warm; mk "b" Dev_tests.Warm ]; total_passed = 2; total_failed = 0; ms = 2. } in
   let mixed : Dev_tests.summary = { results = [ mk "a" Dev_tests.Warm; mk "b" (Dev_tests.Cold "no warm worker") ]; total_passed = 2; total_failed = 0; ms = 2. } in

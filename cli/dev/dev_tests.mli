@@ -64,6 +64,7 @@ type via = Warm | Cold of string (** why it could not run warm: no worker, no ch
     the worker's Dynlink/run split ([dynlink_ms]/[run_ms] are 0 on the cold path). *)
 type result = {
   lib : string;
+  target : string;  (** its runner's: two apps of a workspace both have a library [app] *)
   passed : int;
   failed : int;
   output : string;
