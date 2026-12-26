@@ -75,7 +75,12 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
    fun ctx sink ->
     answer ~log ~kind:"SUB" name @@ fun () ->
     let h =
-      R.run_publication name ~user_id:ctx.Session.user_id ~params:ctx.Session.params ~on:(function
+      let stands_on watch =
+        ctx.Session.stands_on (fun ~changed ->
+            let { Rx.still; leave } = watch ~changed in
+            { Session.still = (fun () -> logged ~log ~kind:"SUB" name still); leave })
+      in
+      R.run_publication ~stands_on name ~user_id:ctx.Session.user_id ~params:ctx.Session.params ~on:(function
         | Rx.Added { collection; id; fields } -> sink.Session.added ~collection ~id ~fields
         | Rx.Changed { collection; id; fields; cleared } ->
             sink.Session.changed ~collection ~id ~fields ~cleared
@@ -153,11 +158,13 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
   (* A connection ends with the login session that it stands on: somebody was signed out, has a new password, or their account is closed.
      The browser comes back as whoever it is by then. *)
   let may_stay session () =
-    match (Session.user_id session, Session.login_session session) with
-    | Some user_id, Some session_id -> Accounts.session_lives (Accounts.current ()) ~user_id ~session_id
-    | _ -> true
+    (match (Session.user_id session, Session.login_session session) with
+     | Some user_id, Some session_id -> Accounts.session_lives (Accounts.current ()) ~user_id ~session_id
+     | _ -> true)
+    (* somebody may see more by now, or less: what they have subscribed to is put right *)
+    && Session.look_again session
 
-  let new_session ?user_id ?login_session ?remote_ip ?(log = on_stderr) ~session_id ~emit () =
+  let new_session ?user_id ?login_session ?remote_ip ?(log = on_stderr) ?wake ~session_id ~emit () =
     let pubs, methods = registries ~log in
     let unknown kind name =
       let meth = match kind with `Sub -> "SUB" | `Method -> "CALL" in
@@ -165,14 +172,14 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
     in
     (* the write fence: a method's [updated] is emitted only after R.fence reports every committed
        delta delivered — the client may then safely reveal server truth over its simulation *)
-    Session.create ?user_id ?login_session ?remote_ip ~fence:R.fence ~unknown ~session_id ~emit ~pubs ~methods ()
+    Session.create ?user_id ?login_session ?remote_ip ~fence:R.fence ~unknown ?wake ~session_id ~emit ~pubs ~methods ()
 
   let gen_session_id = function Some s -> s | None -> R.ObjectID.make ()
 
   (* raw /websocket: exactly one DDP JSON message per text frame *)
   let serve ?user_id ?login_session ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
     let session =
-      new_session ?user_id ?login_session ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Msg.encode m)) ()
+      new_session ?user_id ?login_session ?remote_ip ?log ~wake:ch.Ws.look ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Msg.encode m)) ()
     in
     (* the DECODE is broadly guarded — a malformed frame is dropped, the connection kept. DISPATCH is
        NOT guarded here: it already handles app-level failures internally (a method exception → a 500
@@ -185,7 +192,7 @@ module Make (R : Fennec_pulse.Reactive.REACTIVE) = struct
   (* /sockjs: DDP messages are wrapped in SockJS array frames (for the stock Meteor browser client) *)
   let serve_sockjs ?user_id ?login_session ?remote_ip ?log ?session_id (ch : Ws.t) : unit =
     let session =
-      new_session ?user_id ?login_session ?remote_ip ?log ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Sockjs.wrap [ Msg.encode m ])) ()
+      new_session ?user_id ?login_session ?remote_ip ?log ~wake:ch.Ws.look ~session_id:(gen_session_id session_id) ~emit:(fun m -> ch.Ws.send (Sockjs.wrap [ Msg.encode m ])) ()
     in
     ch.Ws.send Sockjs.open_frame;
     ch.Ws.on_text <-

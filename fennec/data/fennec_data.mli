@@ -11,6 +11,9 @@ val in_memory : unit -> collection
 
 include Burrow_core.Backend.S with type collection := collection
 
+module Reads = Reads
+(** What an answer has read, so that it can be asked for again when that has changed. *)
+
 exception Unusable of { why : string; files : string option }
 (** There is an address, and no database behind it: the address has a mistake, or the files, in the folder [files], are damaged or
     from another version of Burrow. *)

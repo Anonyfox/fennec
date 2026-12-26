@@ -10,6 +10,7 @@
 
 type doc = Bson.t
 type live_handle = { stop : unit -> unit }
+type ground = { still : unit -> bool; leave : unit -> unit }
 
 (* One field-level change a publication's live query emits — the fennec-internal "Beat" of the Pulse.
    A DDP session lowers each beat onto the wire (Fennec_ddp.Message). Distinct from the
@@ -153,6 +154,7 @@ module type REACTIVE = sig
   type publication = {
     user_id : string option;
     params : doc list;
+    stands_on : (changed:(unit -> unit) -> ground) -> unit;
   }
 
   val publish : string -> (publication -> cursor_kind) -> unit
@@ -161,7 +163,7 @@ module type REACTIVE = sig
   val method_names : unit -> string list
 
   val run_publication :
-    string -> user_id:string option -> params:doc list -> on:(beat -> unit) -> live_handle
+    ?stands_on:((changed:(unit -> unit) -> ground) -> unit) -> string -> user_id:string option -> params:doc list -> on:(beat -> unit) -> live_handle
 
   val fence : (unit -> unit) -> unit
 
@@ -513,6 +515,7 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
   type publication = {
     user_id : string option;
     params : doc list;
+    stands_on : (changed:(unit -> unit) -> ground) -> unit;
   }
 
   let cursor coll ?selector ?sort ?skip ?limit ?fields () = Collection.find coll ?selector ?sort ?skip ?limit ?fields ()
@@ -569,14 +572,14 @@ module Make (B : Burrow_core.Backend.S) : REACTIVE with type backend_collection 
             on (if !is_told then Changed { collection; id; fields; cleared = [] } else Added { collection; id; fields });
             is_told := true))
 
-  let run_publication name ~user_id ~params ~on : live_handle =
+  let run_publication ?(stands_on = ignore) name ~user_id ~params ~on : live_handle =
     match with_lock _reg_lock (fun () -> Hashtbl.find_opt _pubs name) with
     | None -> { stop = ignore }
     | Some f ->
         let begun = ref [] in
         let stop () = List.iter (fun stop -> stop ()) !begun in
         let observe cur = begun := observe_cursor ~on cur :: !begun in
-        (try match f { user_id; params } with
+        (try match f { user_id; params; stands_on } with
          | Cursor c -> observe c
          | Cursors cs -> List.iter observe cs
          | With_total (id, c) -> observe c; begun := observe_total ~on id c :: !begun

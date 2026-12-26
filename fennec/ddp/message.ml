@@ -44,6 +44,9 @@ type t =
     }
   | Removed of { collection : string; id : string; sub : string option }
   | Ready of { subs : string list }
+  | Again of { subs : string list }
+      (* v2 extension: what these subscriptions may see has changed, and the server has stopped them; the client subscribes again
+         and says what it has *)
   | Added_before of {
       collection : string;
       id : string;
@@ -77,6 +80,8 @@ let error_to_json (e : error) : Json.t =
 
 let error_part e = Option.map (fun e -> Json (error_to_json e)) e
 
+let understands_again = "fennec-again"
+
 let have_part =
   Option.map (fun groups ->
       Json (Json.Obj (List.map (fun (coll, ids) -> (coll, Json.Obj (List.map (fun (i, h) -> (i, Json.String h)) ids))) groups)))
@@ -91,6 +96,7 @@ let parts (m : t) : (string * part) list =
   | Ping { id } -> msg "ping" [ ("id", s_opt id) ]
   | Pong { id } -> msg "pong" [ ("id", s_opt id) ]
   | Sub { id; name; params; have } -> msg "sub" [ ("id", s id); ("name", s name); ("params", values params); ("have", have_part have) ]
+  | Again { subs } -> msg "fennecAgain" [ ("subs", Some (Json (strs subs))) ]
   | Unsub { id } -> msg "unsub" [ ("id", s id) ]
   | Nosub { id; error } -> msg "nosub" [ ("id", s id); ("error", error_part error) ]
   | Added { collection; id; fields; sub } -> msg "added" [ ("collection", s collection); ("id", s id); ("fields", doc fields); ("sub", s_opt sub) ]
@@ -204,6 +210,7 @@ let of_json (j : Json.t) : t =
                     support = strs_of (m "support") }
       | "connected" -> Connected { session = str_of (m "session") }
       | "fennecUser" -> User { id = str_opt (m "id") }
+      | "fennecAgain" -> Again { subs = strs_of (m "subs") }
       | "failed" -> Failed { version = str_of (m "version") }
       | "ping" -> Ping { id = str_opt (m "id") }
       | "pong" -> Pong { id = str_opt (m "id") }

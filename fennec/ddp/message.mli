@@ -53,6 +53,9 @@ type t =
     }
   | Removed of { collection : string; id : string; sub : string option }
   | Ready of { subs : string list }
+  | Again of { subs : string list }
+      (** What these subscriptions may see has changed. The server has stopped them, and who understands this subscribes again and says what it has
+          ([have]). Only for clients that say {!understands_again} among what they [support]. *)
   | Added_before of {
       collection : string;
       id : string;
@@ -79,3 +82,6 @@ val encode : t -> string
 
 (** [decode s] parses a wire JSON string to a message. @raise Bad_message / {!Json.Parse_error}. *)
 val decode : string -> t
+
+(** What a client that understands {!Again} has among the versions that it supports. *)
+val understands_again : string

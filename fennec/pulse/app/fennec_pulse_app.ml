@@ -83,6 +83,15 @@ let mistakes () = Atomic.get twice
 
 let guard : (changes:bool -> string -> unit) ref = ref (fun ~changes:_ _ -> ())
 
+(* What somebody is shown of a collection, and all that it depends on. With a [show] that is what [access] has proved, too: it decides what a row looks like. *)
+type as_asked = As_asked : Bson.t * Sort.t option * int option * Bson.t option * 'proved option -> as_asked
+type window = { collection : string; cursor : R.Collection.cursor; total : (unit -> int) option; as_asked : as_asked }
+
+let shows_the_same a b =
+  let of_ = Result.map (fun window -> window.as_asked) in
+  (* functions cannot be compared, and are taken for others *)
+  match compare (of_ a) (of_ b) with order -> order = 0 | exception Invalid_argument _ -> false
+
 let publish publication ~access ?(visible = fun _ _ -> []) ?show query =
   let name = Publication.name publication in
   once "publications" (R.publications ()) name;
@@ -115,20 +124,85 @@ let publish publication ~access ?(visible = fun _ _ -> []) ?show query =
     in
     let stored = T.collection (collection def) in
     let cursor = R.Collection.find stored ~selector ?sort:(Option.map Sort.to_bson rows.sort) ?limit:rows.limit ?fields ?transform () in
-    (Def.name def, cursor, if rows.total then Some (fun () -> R.Collection.count stored ~selector ()) else None)
+    { collection = Def.name def; cursor; total = (if rows.total then Some (fun () -> R.Collection.count stored ~selector ()) else None);
+      as_asked = As_asked (selector, rows.sort, rows.limit, fields, if show = None then None else Some proved) }
   in
+  (* Live, it is asked again when something changes of what it has read to find out: a role, a membership, a record that the query is made of. *)
   R.publish name (fun (pub : R.publication) ->
-      match as_caller pub.user_id (fun () -> window pub.params) with
-      | _, cursor, None -> R.Cursor cursor
-      | _, cursor, Some _ -> R.With_total (Publication.key name pub.params, cursor)
+      let answer () =
+        match as_caller pub.user_id (fun () -> window pub.params) with
+        | window -> Ok window
+        | exception e when Fennec_fur_handler.Refusal.of_exn e <> None -> Error e
+      in
+      let answered, reads = D.Reads.ask answer in
+      if not (D.Reads.none reads) then
+        pub.stands_on (fun ~changed ->
+            let ground = D.Reads.stand_on reads ~answer:answered ~same:shows_the_same answer ~changed in
+            { still = (fun () -> D.Reads.still ground); leave = (fun () -> D.Reads.leave ground) });
+      match answered with
+      | Ok { cursor; total = None; _ } -> R.Cursor cursor
+      | Ok { cursor; total = Some _; _ } -> R.With_total (Publication.key name pub.params, cursor)
       (* what is hidden from somebody is not there: they get nothing, and not that they may not *)
-      | exception Fur.Missing -> R.Cursors []);
+      | Error Fur.Missing -> R.Cursors []
+      | Error why -> raise why);
   (* The page of one that fails is shown without it, so the log of the request has to say so *)
   Ddp_client.publish ~name (fun params ->
       RT.logged ?log:(Option.bind (Paw.Conn.current ()) Paw.Conn.access_sink) ~kind:"SUB" name (fun () ->
-          let collection, cursor, total = as_caller (viewer ()) (fun () -> window params) in
+          let { collection; cursor; total; _ } = as_caller (viewer ()) (fun () -> window params) in
           let in_all count = (Publication.totals, [ Bson.doc (("_id", Bson.str (Publication.key name params)) :: Publication.total (count ())) ]) in
           (collection, R.Collection.fetch cursor) :: Option.to_list (Option.map in_all total)))
+
+let%test_unit "who gets a right, or loses it, has what they subscribed to put right while the socket is open" =
+  Fennec_pulse_workflow.Hand_clock.serving @@ fun _sw ->
+  let strings name = Def.v name Sift.(seal (record Fun.id |> field (req "_id" string) Fun.id)) in
+  let keys = strings "right_keys" and dens = strings "right_dens" in
+  let is id = [ Filter.eq Sift.doc_id id ] in
+  ignore (insert_many dens [ "warren"; "hollow" ]);
+  let has key = T.count (collection keys) ~where:(is key) () > 0 in
+  publish (Publication.define "right_open" ~params:Sift.a0) ~access:ignore (fun () -> Rows.of_ dens ());
+  publish (Publication.define "right_hidden" ~params:Sift.a0) ~access:(fun () -> if not (has "in") then raise Fur.Missing) (fun () -> Rows.of_ dens ());
+  publish (Publication.define "right_told" ~params:Sift.a0) ~access:(fun () -> if not (has "in") then raise (Fur.Forbidden "no")) (fun () -> Rows.of_ dens ());
+  publish (Publication.define "right_some" ~params:Sift.a0) ~access:ignore
+    ~visible:(fun () () -> if has "all" then [] else is "warren") (fun () -> Rows.of_ dens ());
+  let out = ref [] and looks = ref 0 in
+  let ch = Paw.Ws_channel.make ~look:(fun () -> incr looks) (fun text -> out := Fennec_ddp.Message.decode text :: !out) in
+  RT.serve ch;
+  let say m = ch.on_text (Fennec_ddp.Message.encode m) and names = [ "right_open"; "right_hidden"; "right_told"; "right_some" ] in
+  let sub name = say (Sub { id = name; name; params = []; have = None }) in
+  let heard () = let all = List.rev !out in out := []; all in
+  let rows name all = List.length (List.filter (function Fennec_ddp.Message.Added { sub; _ } -> sub = Some name | _ -> false) all) in
+  let is_refused all = List.exists (function Fennec_ddp.Message.Nosub { id = "right_told"; error = Some _ } -> true | _ -> false) all in
+  let sees what expected ~refused = let all = heard () in
+    Hunt_unit.check_eq ~show:(fun l -> String.concat " " (List.map string_of_int l)) what ~expected ~got:(List.map (fun name -> rows name all) names);
+    Hunt_unit.check (what ^ ": told so") (is_refused all = refused)
+  in
+  let again what expected =
+    Hunt_unit.check (what ^ ": the channel is asked for a look") (!looks > 0);
+    looks := 0;
+    Hunt_unit.check (what ^ ": they may stay") (ch.may_stay ());
+    let all = heard () in
+    Hunt_unit.check (what ^ ": these are asked for again") (all = if expected = [] then [] else [ Again { subs = expected } ]);
+    List.iter sub expected
+  in
+  say (Connect { session = None; version = "1"; support = [ Fennec_ddp.Message.understands_again ] });
+  List.iter sub names;
+  sees "a guest" [ 2; 0; 0; 1 ] ~refused:true;
+  ignore (insert keys "other");
+  Hunt_unit.check "the right of somebody else is nothing to them" (!looks = 0);
+  ignore (insert keys "in");
+  again "a key" [ "right_hidden"; "right_told" ];
+  sees "with it" [ 0; 2; 2; 0 ] ~refused:false;
+  ignore (insert keys "all");
+  again "another" [ "right_some" ];
+  sees "with both" [ 0; 0; 0; 2 ] ~refused:false;
+  ignore (remove keys ~where:(is "in"));
+  again "taken away" [ "right_hidden"; "right_told" ];
+  ignore (insert dens "ledge");
+  sees "a den is dug, and not told of where the right is gone" [ 1; 0; 0; 1 ] ~refused:true;
+  ch.on_close ();
+  looks := 0;
+  ignore (insert keys "in");
+  Hunt_unit.check "a closed socket hears of nothing" (!looks = 0)
 
 (* register a typed method handler (the one client write path) *)
 let method_ m handler = R.handle m handler

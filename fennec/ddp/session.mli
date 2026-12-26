@@ -29,11 +29,17 @@ type sink = {
 (** A handle to a running publication; [stop] tears it down. *)
 type handle = { stop : unit -> unit }
 
+(** What the answer of a publication rests on: [still ()] asks again whether it is the same, and [leave] ends the watching. *)
+type ground = { still : unit -> bool; leave : unit -> unit }
+
 (** The per-subscription context a publication runs in. [user_id] is the connection's current
-    Accounts user (None = anonymous), and [params] are the client's subscription arguments. *)
+    Accounts user (None = anonymous), and [params] are the client's subscription arguments. A publication that finds out by reading what this
+    user may see says so with [stands_on], before it raises if it refuses: the function that it gives begins to watch, and calls what it gets, from any
+    domain, when the answer may be another one. See {!look_again}. *)
 type publication_ctx = {
   user_id : string option;
   params : Bson.t list;
+  stands_on : (changed:(unit -> unit) -> ground) -> unit;
 }
 
 (** A publication: given a {!publication_ctx} and a {!sink}, start streaming and return a handle. *)
@@ -77,13 +83,15 @@ type t
     [method_ctx] for the auth methods' rate limiting. [fence k] must run [k] only once the data
     deltas of already-committed writes have been DELIVERED to this session — the write fence that
     keeps [updated] from overtaking a method's own writes (default: immediate, for tests and
-    fenceless transports). [unknown] hears the names that are asked for and that nobody registered. *)
+    fenceless transports). [unknown] hears the names that are asked for and that nobody registered. [wake] is called, from any
+    domain, when {!look_again} has something to do. *)
 val create :
   ?user_id:string ->
   ?login_session:string ->
   ?remote_ip:string ->
   ?fence:((unit -> unit) -> unit) ->
   ?unknown:([ `Sub | `Method ] -> string -> unit) ->
+  ?wake:(unit -> unit) ->
   session_id:string ->
   emit:(Message.t -> unit) ->
   pubs:(string, publication) Hashtbl.t ->
@@ -102,6 +110,14 @@ val login_session : t -> string option
     the publication (sub-tagged deltas) + [ready] or [nosub], [unsub]→stop + [nosub],
     [method]→[result] + [updated], [ping]→[pong]. *)
 val dispatch : t -> Message.t -> unit
+
+(** Asks those publications again whose answer may be another one by now, because somebody has another role, say. Those that are the same go on
+    undisturbed. The others are stopped here and now, and the client is told to subscribe {!Message.Again}, which brings it what is new and takes away what it
+    may not see any more. A subscription that was refused is asked for again in the same way once it would not be.
+
+    [false] if the client does not understand that: then its connection has to end, and it begins anew with the next. It is to be called where {!dispatch}
+    is, in the domain of the connection. *)
+val look_again : t -> bool
 
 (** [close t] stops all running subscriptions (the connection closed). *)
 val close : t -> unit

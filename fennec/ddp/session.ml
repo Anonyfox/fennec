@@ -17,9 +17,12 @@ type sink = {
 }
 
 type handle = { stop : unit -> unit }
+type ground = { still : unit -> bool; leave : unit -> unit }
+
 type publication_ctx = {
   user_id : string option;
   params : Bson.t list;
+  stands_on : (changed:(unit -> unit) -> ground) -> unit;
 }
 
 type publication = publication_ctx -> sink -> handle
@@ -37,11 +40,14 @@ type method_ctx = {
 
 type method_fn = method_ctx -> Bson.t list -> Bson.t
 
+(* a subscription as it runs. One that is refused, or that shows nothing, is kept too if it stands on something: that may change. *)
+type running = { handle : handle; ground : ground option; is_due : bool Atomic.t (* the ground has changed *) }
+
 type t = {
   emit : Msg.t -> unit;
   pubs : (string, publication) Hashtbl.t;
   methods : (string, method_fn) Hashtbl.t;
-  subs : (string, handle) Hashtbl.t; (* subId -> running publication *)
+  subs : (string, running) Hashtbl.t; (* by the id that the client has given it *)
   session_id : string;
   remote_ip : string option; (* the peer's IP, when the transport knows it — constant per connection *)
   mutable user_id : string option; (* the connection's authenticated user (None = anonymous) *)
@@ -50,10 +56,37 @@ type t = {
      session's sink, so [updated] can never overtake the writes it announces (default: immediate) *)
   fence : (unit -> unit) -> unit;
   unknown : [ `Sub | `Method ] -> string -> unit;
+  wake : unit -> unit;
+  mutable subscribes_again : bool; (* the client does so when it is told to *)
 }
 
-let create ?user_id ?login_session ?remote_ip ?(fence = fun k -> k ()) ?(unknown = fun _ _ -> ()) ~session_id ~emit ~pubs ~methods () =
-  { emit; pubs; methods; subs = Hashtbl.create 16; session_id; remote_ip; user_id; login_session; fence; unknown }
+let create ?user_id ?login_session ?remote_ip ?(fence = fun k -> k ()) ?(unknown = fun _ _ -> ()) ?(wake = ignore) ~session_id ~emit ~pubs ~methods () =
+  { emit; pubs; methods; subs = Hashtbl.create 16; session_id; remote_ip; user_id; login_session; fence; unknown; wake; subscribes_again = false }
+
+let stop running = running.handle.stop (); Option.iter (fun ground -> ground.leave ()) running.ground
+
+let end_ t id =
+  match Hashtbl.find_opt t.subs id with
+  | Some running -> Hashtbl.remove t.subs id; stop running
+  | None -> ()
+
+let look_again t =
+  let due = Hashtbl.fold (fun id running all -> if Atomic.exchange running.is_due false then (id, running) :: all else all) t.subs [] in
+  let is_other (id, running) =
+    match Option.fold ~none:true ~some:(fun ground -> ground.still ()) running.ground with
+    | true -> false
+    (* the client may have ended it meanwhile, or begun another one with its id *)
+    | false -> ( match Hashtbl.find_opt t.subs id with Some now -> now == running | None -> false)
+    (* nobody can say now, so it is asked again with the next look *)
+    | exception ((Stack_overflow | Out_of_memory) as e) -> raise e
+    | exception _ -> Atomic.set running.is_due true; false
+  in
+  match List.filter is_other due with
+  | [] -> true
+  | others ->
+    List.iter (fun (id, _) -> end_ t id) others;
+    if t.subscribes_again then t.emit (Msg.Again { subs = List.sort compare (List.map fst others) });
+    t.subscribes_again
 
 let user_id t = t.user_id
 let login_session t = t.login_session
@@ -125,7 +158,8 @@ let%test "resync_wrap: skips matching docs, passes changed/new ones, removes the
 
 let dispatch (t : t) (m : Msg.t) : unit =
   match m with
-  | Msg.Connect _ ->
+  | Msg.Connect { support; _ } ->
+      t.subscribes_again <- List.mem Msg.understands_again support;
       t.emit (Msg.Connected { session = t.session_id });
       t.emit (Msg.User { id = t.user_id })
   | Msg.Ping { id } -> t.emit (Msg.Pong { id })
@@ -137,7 +171,7 @@ let dispatch (t : t) (m : Msg.t) : unit =
           t.emit (Msg.Nosub { id; error = Some (err "404" ("no publication " ^ name)) })
       | Some pub ->
           (* a fresh sub with an existing id replaces the old running one *)
-          (match Hashtbl.find_opt t.subs id with Some h -> h.stop () | None -> ());
+          end_ t id;
           let sink =
             {
               added =
@@ -157,20 +191,22 @@ let dispatch (t : t) (m : Msg.t) : unit =
           let sink = match have with Some have -> resync_wrap ~have sink | None -> sink in
           (* a publication that raises must not hang the client in "loading" (nor unwind the read
              loop) — surface it as a Nosub error, re-raising only the control exceptions *)
+          let is_due = Atomic.make false and ground = ref None in
+          let stands_on watch = ground := Some (watch ~changed:(fun () -> if not (Atomic.exchange is_due true) then t.wake ())) in
           let started =
-            try `Ok (pub { user_id = t.user_id; params } sink)
+            try `Ok (pub { user_id = t.user_id; params; stands_on } sink)
             with
             | Method_error { code; reason } -> `Refused (code, reason)
             | (Stack_overflow | Out_of_memory) as e -> raise e
             | _ -> `Refused ("500", "publication " ^ name ^ " failed")
           in
           match started with
-          | `Ok h -> Hashtbl.replace t.subs id h
-          | `Refused (code, reason) -> t.emit (Msg.Nosub { id; error = Some (err code reason) }))
+          | `Ok handle -> Hashtbl.replace t.subs id { handle; ground = !ground; is_due }
+          | `Refused (code, reason) ->
+              if !ground <> None then Hashtbl.replace t.subs id { handle = { stop = ignore }; ground = !ground; is_due };
+              t.emit (Msg.Nosub { id; error = Some (err code reason) }))
   | Msg.Unsub { id } ->
-      (match Hashtbl.find_opt t.subs id with
-       | Some h -> h.stop (); Hashtbl.remove t.subs id
-       | None -> ());
+      end_ t id;
       t.emit (Msg.Nosub { id; error = None })
   | Msg.Method { id; method_; params; random_seed } -> (
       match Hashtbl.find_opt t.methods method_ with
@@ -188,6 +224,8 @@ let dispatch (t : t) (m : Msg.t) : unit =
                   if u <> t.user_id || login_session <> None then t.login_session <- login_session;
                   if u <> t.user_id then begin
                     t.user_id <- u;
+                    (* what they had was for somebody else; the client subscribes again when it hears who it is now *)
+                    if t.subscribes_again then List.iter (end_ t) (List.of_seq (Hashtbl.to_seq_keys t.subs));
                     t.emit (Msg.User { id = u })
                   end);
               random_seed }
@@ -316,4 +354,53 @@ let%test "session: initial user_id is visible to the first method" =
   && List.exists (function Message.Result { id = "m1"; result = Some (Bson.String "cookie-user"); _ } -> true | _ -> false) !out
 
 (* tear down all running subscriptions (connection closed) *)
-let close (t : t) = Hashtbl.iter (fun _ h -> h.stop ()) t.subs; Hashtbl.clear t.subs
+let close (t : t) = Hashtbl.iter (fun _ running -> stop running) t.subs; Hashtbl.clear t.subs
+
+let%fixture resting ?(support = [ "1"; Msg.understands_again ]) () =
+  let out = ref [] and woken = ref 0 and changed = ref ignore and answer = ref (Ok true) and left = ref 0 and stopped = ref 0 in
+  let publication (ctx : publication_ctx) (sink : sink) =
+    ctx.stands_on (fun ~changed:tell -> changed := tell; { still = (fun () -> Result.fold ~ok:Fun.id ~error:raise !answer); leave = (fun () -> incr left) });
+    if ctx.params = [] then sink.ready () else raise (Method_error { code = "403"; reason = "no" });
+    { stop = (fun () -> incr stopped) }
+  in
+  let pubs = Hashtbl.create 1 in
+  Hashtbl.replace pubs "herd" publication;
+  let s = create ~session_id:"S" ~wake:(fun () -> incr woken) ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  dispatch s (Connect { session = None; version = "1"; support });
+  let sub params = dispatch s (Sub { id = "a"; name = "herd"; params; have = None }) in
+  let told () = let all = List.rev !out in out := []; all in
+  (s, sub, told, woken, (fun () -> !changed ()), answer, left, stopped)
+
+let%test_unit "a subscription whose ground has changed is asked for once, and stopped only if the answer is another one" =
+  let s, sub, told, woken, change, answer, left, stopped = resting () in
+  sub [];
+  ignore (told ());
+  change (); change ();
+  Hunt_unit.check "woken once, and the same goes on" (!woken = 1 && look_again s && told () = [] && !stopped = 0);
+  answer := Error Exit;
+  change ();
+  Hunt_unit.check "nobody can say: it goes on" (look_again s && told () = [] && !stopped = 0);
+  answer := Ok false;
+  Hunt_unit.check "and is asked again with the next look" (look_again s && told () = [ Msg.Again { subs = [ "a" ] } ] && !stopped = 1 && !left = 1);
+  Hunt_unit.check "then there is nothing more to ask" (look_again s && told () = [])
+
+let%test_unit "one that is refused is told of when it would not be any more, and not once the client has ended it" =
+  let s, sub, told, _, change, answer, left, _ = resting () in
+  answer := Ok false;
+  sub [ Bson.Null ];
+  Hunt_unit.check "refused" (List.exists (function Msg.Nosub { error = Some _; _ } -> true | _ -> false) (told ()));
+  change ();
+  Hunt_unit.check "asked for again" (look_again s && told () = [ Msg.Again { subs = [ "a" ] } ]);
+  sub [ Bson.Null ];
+  dispatch s (Unsub { id = "a" });
+  ignore (told ());
+  change ();
+  Hunt_unit.check "ended by the client" (look_again s && told () = [] && !left = 2)
+
+let%test "a client that does not subscribe again when told so has to begin anew" =
+  let s, sub, told, _, change, answer, _, stopped = resting ~support:[ "1" ] () in
+  sub [];
+  ignore (told ());
+  answer := Ok false;
+  change ();
+  (not (look_again s)) && told () = [] && !stopped = 1

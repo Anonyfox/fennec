@@ -7,7 +7,8 @@
       let show member (card : Card.t) = if Access.sees_costs member then card else { card with cost = 0 }
     ]}
 
-    In a component it is [Cards_of_board.live ~board]. The browser has [query] alone; the others are the server's, and the last two need not be there. *)
+    In a component it is [Cards_of_board.live ~board]. The browser has [query] alone; the others are the server's, and the last two need not be there.
+    What [access] and [visible] read is watched while somebody has it open: with another role they have at once what that one may see. *)
 
 open Ppxlib
 

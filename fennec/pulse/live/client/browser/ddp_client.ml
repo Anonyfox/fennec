@@ -171,9 +171,10 @@ let mark_refused t id (e : Msg.error) =
     set_refusal t st (Some (e.code, reason));
     say "error" (String.concat "" [ "fennec: the subscription to \""; st.name; "\" is refused ("; e.code; "): "; reason ])
 
-(* Re-send a [Sub] for every active subscription over [send], with the v2 delta-resync payload (WHAT
+(* Re-send a [Sub] over [send], with the v2 delta-resync payload (WHAT
    WE HOLD) when the server is v2 — the server then skips matching docs and, at [ready], emits explicit
-   removed for the docs we still hold that no longer match. This serves TWO callers:
+   removed for the docs we still hold that no longer match. This serves THREE callers:
+   - [Again]: the server has stopped some subscriptions, because their user may see more now, or less.
    - reconnect (onopen): the server session is fresh, so re-running each publication rebuilds it; the
      delta payload makes a warm reconnect download only the difference.
    - an in-session identity change (Msg.User, login/logout/user-switch): the server's [set_user_id]
@@ -181,33 +182,47 @@ let mark_refused t id (e : Msg.error) =
      server stop the old pub (still scoped to the old identity) and re-run it under the NEW user_id —
      so [__currentUser] (and any user-scoped publication) re-scopes. On login the new user's doc is
      added; on logout the now-unmatched doc is removed via the resync [ready]. Zero userland code. *)
-let resubscribe_all t ~send =
-  Hashtbl.iter
-    (fun _ (st : sub_state) ->
-      let have =
-        if not t.v2 then None
-        else
-          Some
-            (List.map
-               (fun (coll, docs) ->
-                 ( coll,
-                   List.filter_map
-                     (fun d ->
-                       match Bson.get d "_id" with
-                       | Some (Bson.String id) | Some (Bson.Object_id id) ->
-                           let fields =
-                             match d with
-                             | Bson.Document kvs -> List.filter (fun (k, _) -> k <> "_id") kvs
-                             | _ -> []
-                           in
-                           Some (id, Fennec_ddp.Doc_hash.fields fields)
-                       | _ -> None)
-                     docs ))
-               (MS.snapshot_sub (Live.store t.live) ~sub:st.id))
-      in
-      if have = None then MS.resync_begin (Live.store t.live) st.id;
-      send (Msg.encode (Msg.Sub { id = st.id; name = st.name; params = st.params; have })))
-    t.subs
+let resubscribe t ~send (st : sub_state) =
+    let have =
+      if not t.v2 then None
+      else
+        Some
+          (List.map
+             (fun (coll, docs) ->
+               ( coll,
+                 List.filter_map
+                   (fun d ->
+                     match Bson.get d "_id" with
+                     | Some (Bson.String id) | Some (Bson.Object_id id) ->
+                         let fields =
+                           match d with
+                           | Bson.Document kvs -> List.filter (fun (k, _) -> k <> "_id") kvs
+                           | _ -> []
+                         in
+                         Some (id, Fennec_ddp.Doc_hash.fields fields)
+                     | _ -> None)
+                   docs ))
+             (MS.snapshot_sub (Live.store t.live) ~sub:st.id))
+    in
+    if have = None then MS.resync_begin (Live.store t.live) st.id;
+    send (Msg.encode (Msg.Sub { id = st.id; name = st.name; params = st.params; have }))
+
+let resubscribe_all t ~send = Hashtbl.iter (fun _ st -> resubscribe t ~send st) t.subs
+
+(* What this page may show has changed, maybe the page is nothing for them any more. The server knows, so it is asked, and what it says then is shown: the
+   page for what is not there, or the login. A server that cannot be reached says nothing. *)
+let look_at_the_page () =
+  let location () = Fur_js.(get window "location") in
+  let address () = Fur_js.(to_text (get (location ()) "pathname") ^ to_text (get (location ()) "search")) in
+  let here = address () and request = Jsoo_runtime.Js.new_obj (Fur_js.get Fur_js.window "XMLHttpRequest") [||] in
+  let on name args = Fur_js.call request name args in
+  ignore (on "open" [| Fur_js.text "HEAD"; Fur_js.text here |]);
+  Fur_js.set request "onload"
+    (Fur_js.callback (fun _ ->
+         let status = Fur_js.(to_number (get request "status")) and answered_by = Fur_js.(to_text (get request "responseURL")) in
+         let is_elsewhere = status = 200. && not (String.ends_with ~suffix:here answered_by) in
+         if (is_elsewhere || (status >= 400. && status < 500.)) && address () = here then ignore (Fur_js.call (location ()) "reload" [||])));
+  ignore (on "send" [||])
 
 (* route one decoded message: data deltas → merge store (via the shared Wire_route); control frames
    are this client's concern (they touch session/subscription state) *)
@@ -245,6 +260,9 @@ let handle t raw =
                user-scoped publication under the new user_id. This is what keeps __currentUser (and the
                Accounts.user/user_id signals derived from it) live across an in-session login/logout. *)
             resubscribe_all t ~send:t.send_if_open
+        | Msg.Again { subs } ->
+          List.iter (fun id -> Option.iter (resubscribe t ~send:t.send_if_open) (Hashtbl.find_opt t.by_id id)) subs;
+          look_at_the_page ()
         | Msg.Ready { subs } ->
             (* quiescence: drop seeded/stale docs the live snapshot didn't re-confirm, then mark ready *)
             List.iter
@@ -410,7 +428,7 @@ let connect ?(path = "/websocket") ?persist ?chrome () : t =
            is_open := true;
            backoff := 0.5; (* connected — reset the backoff *)
            Fur.set t.status_sig `Connected;
-           raw (Msg.encode (Msg.Connect { session = t.session_id; version = "1"; support = [ "1" ] }));
+           raw (Msg.encode (Msg.Connect { session = t.session_id; version = "1"; support = [ "1"; Msg.understands_again ] }));
            (* resubscribe + resync every live subscription. Against a v2 server (the fennecUser
               beacon was seen), send WHAT WE HOLD (delta resync): the server skips matching docs and
               sends explicit removed for dead ones — a warm reconnect downloads only the difference,

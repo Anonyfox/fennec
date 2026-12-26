@@ -4,11 +4,13 @@
 (library
  (name fennec_data)
  (public_name fennec.data)
+ ; eio_main: only the tests run it, and what nobody calls is not linked
  (libraries
   burrow
   burrow.core
   burrow.db
   eio
+  eio_main
   fennec.bson
   fennec.data.address)
  (inline_tests

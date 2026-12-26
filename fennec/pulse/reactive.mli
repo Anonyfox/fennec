@@ -20,6 +20,9 @@ type doc = Bson.t
 (** A live-observation handle; call [stop] to detach. *)
 type live_handle = { stop : unit -> unit }
 
+(** What the answer of a publication rests on: [still ()] asks again whether it is the same, and [leave] ends the watching. *)
+type ground = { still : unit -> bool; leave : unit -> unit }
+
 (** One field-level change emitted by a publication's live query — the fennec-internal {e Beat} of
     the Pulse. A DDP session lowers each beat onto the wire ([Fennec_ddp.Message]). This is distinct
     from the Meteor-compatible {!Collection.observe_changes} callbacks, which stay
@@ -249,10 +252,13 @@ module type REACTIVE = sig
         (** and how many match without the limit: a document of {!Publication.totals} with this [_id] *)
 
   (** The context a publication runs in. [user_id] is the Accounts user bound to the live
-      connection, or [None] for anonymous clients. [params] are the subscription arguments. *)
+      connection, or [None] for anonymous clients. [params] are the subscription arguments. One that reads to find out
+      what this user may see says so with [stands_on], before it raises if it refuses: what it gives there begins to watch, and calls what it gets when the
+      answer may be another one. *)
   type publication = {
     user_id : string option;
     params : doc list;
+    stands_on : (changed:(unit -> unit) -> ground) -> unit;
   }
 
   (** [cursor coll ?selector ?sort ?skip ?limit ?fields ()] is a convenience cursor builder for
@@ -283,8 +289,9 @@ module type REACTIVE = sig
   (** [run_publication name ~user_id ~params ~on] observes the cursors of a publication for one subscription. [on]
       hears of each document that is there, before this returns, and from then on of each change, as {!beat}s. This is what
       a DDP session does, with the [user_id] of its Accounts session. However many subscribe to the same query, the database
-      works out once what a write means for it. An unknown publication sends nothing. *)
+      works out once what a write means for it. An unknown publication sends nothing. [stands_on] hears what its answer rests on, if it says so. *)
   val run_publication :
+    ?stands_on:((changed:(unit -> unit) -> ground) -> unit) ->
     string -> user_id:string option -> params:doc list -> on:(beat -> unit) -> live_handle
 
   (** [fence k] runs [k] once the subscriptions know of all that this program has written until now. A session sends a
