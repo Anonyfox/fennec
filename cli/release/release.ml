@@ -131,11 +131,20 @@ let run_cross opts (targets : Cross.platform list) (t : Target.t) : int =
     if failed = [] then 0
     else (Printf.eprintf "fennec release: %d of %d target(s) failed (see the build output above)\n%!" (List.length failed) (List.length targets); 1)
 
+(* Anybody can read a script. That a page is closed keeps its data, and not its code. *)
+let tell_of_the_carried home =
+  match Fennec_routes.Table.carried home with
+  | [] | (exception Failure _) -> ()
+  | pages ->
+    Printf.eprintf
+      "fennec release: note: the code of these pages is in the script of their app, and others get that, too:\n  %s\n  Their data is safe. If the code tells something that those must not know, give the page a `load` (it has a script of its\n  own then), or put it into an app of its own.\n%!"
+      (String.concat "\n  " pages)
+
 let run opts : int =
   let for_the_app release =
     match Target.resolve () with
     | Error why -> err "%s" why
-    | Ok t -> Sys.chdir t.Target.home; release t (* dist/ and the Dockerfile are the app's, whichever folder of it this is *)
+    | Ok t -> Sys.chdir t.Target.home; tell_of_the_carried t.Target.home; release t (* dist/ and the Dockerfile are the app's, whichever folder of it this is *)
   in
   match opts.targets, opts.image with
   | [], Some _ -> err "--image requires --target (it builds the image inside Docker for a target platform)"

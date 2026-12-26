@@ -12,21 +12,28 @@ let shortened text =
   if String.length text <= 44 then text else String.sub text 0 (whole 43) ^ "…"
 
 (* what is asked, from the outside in: what is asked twice is said once *)
-let who asked =
+let asks asked =
   let asked = List.fold_left (fun before ((proof : Proof.t), says) -> if proof.opened then [ (proof, says) ] else (proof, says) :: before) [] asked in
   let says = List.fold_left (fun said (_, says) -> if List.mem says said then said else says :: said) [] asked in
   (* where somebody is asked for, a layout that is for everybody says nothing *)
-  match List.filter (( <> ) "public") says with [] -> "public" | says -> String.concat ", " (List.map shortened says)
+  List.filter (( <> ) "public") says
+
+let who asked = match asks asked with [] -> "public" | says -> String.concat ", " (List.map shortened says)
 
 let unproved asked parts = let asked = List.map fst asked in if Proof.by_role asked then [] else Proof.unproved asked parts
 
-let of_page folder (app : Model.app) (page : Model.page) =
-  let in_app = Printf.sprintf "web/apps/%s/" app.name in
-  let source = read folder (in_app ^ page.file) in
-  let asks file = Proof.of_source (read folder (in_app ^ file)) in
+let in_app (app : Model.app) file = Printf.sprintf "web/apps/%s/%s" app.name file
+let address (app : Model.app) (page : Model.page) = match Paths.pattern page.segments with "/" when app.base <> "" -> app.base | pattern -> app.base ^ pattern
+
+(* all that is asked before a page, from the outside in *)
+let asked_of folder (app : Model.app) (page : Model.page) =
+  let asks file = Proof.of_source (read folder (in_app app file)) in
   let layouts = List.filter_map (fun (layout : Model.layout) -> asks layout.within) page.layouts in
   let outermost = if app.drawn then Option.to_list (asks "layout.mlx") else [] in
-  let asked = outermost @ layouts @ Option.to_list (Proof.of_source source) in
+  outermost @ layouts @ Option.to_list (asks page.file)
+
+let of_page folder (app : Model.app) (page : Model.page) =
+  let source = read folder (in_app app page.file) and asked = asked_of folder app page in
   let parts = List.filter_map (function Paths.Literal _ -> None | Param part | Rest part -> Some part) page.segments in
   let says name = Says.has source ~name in
   let does =
@@ -36,8 +43,7 @@ let of_page folder (app : Model.app) (page : Model.page) =
     | Live -> [ "load"; "live" ]
     | Plain -> List.filter says [ "load"; "submit" ]
   in
-  let at = match Paths.pattern page.segments with "/" when app.base <> "" -> app.base | pattern -> app.base ^ pattern in
-  { at; file = in_app ^ page.file; who = who asked; does = String.concat " " (does @ List.map fst (Says.actions source));
+  { at = address app page; file = in_app app page.file; who = who asked; does = String.concat " " (does @ List.map fst (Says.actions source));
     (* what a page that its app draws shows comes from publications, which say themselves who may *)
     unproved = (if page.kind = Seen && not app.static then [] else unproved asked parts) }
 
@@ -127,6 +133,35 @@ let of_app tty folder =
   let marked = List.exists (fun (_, rows) -> List.exists (fun row -> row.unproved <> []) rows) sections in
   String.concat "\n" (List.map (fun (title, rows) -> title ^ "\n" ^ drawn tty rows) sections)
   ^ if marked then "\n! No `access` looks at this, so whoever gets in may ask for anybody's, unless the file itself looks whose it is.\n" else ""
+
+(* The pages that a live app draws are one script, and whoever may open one of them gets it. *)
+let carried folder =
+  let of_app (app : Model.app) =
+    let pages = if app.static then [] else List.filter (fun (page : Model.page) -> page.kind = Seen) app.pages in
+    let each = List.map (fun page -> (address app page, asked_of folder app page)) pages in
+    let needs asked = List.filter (( <> ) "opened public") (asks asked) in
+    let by_openness = List.stable_sort (fun (_, a) (_, b) -> List.compare_lengths (needs a) (needs b)) each in
+    let of_page (at, asked) =
+      let is_met (_, other) = List.for_all (fun says -> List.mem says (needs other)) (needs asked) in
+      Option.map
+        (fun (open_, other) -> Printf.sprintf "%s (%s): also whoever may open %s (%s)" at (who asked) open_ (who other))
+        (List.find_opt (fun other -> not (is_met other)) by_openness)
+    in
+    List.filter_map of_page each
+  in
+  List.concat_map of_app (Model.read folder).apps
+
+let%test_unit "a closed page of a live app is told of if somebody gets its code who may not open it" =
+  let app ?(static = "") layout pages =
+    ("web/apps/tool/layout.mlx", static ^ "let access = " ^ layout ^ "\nlet view = outlet ()") :: List.map (fun (file, access) -> ("web/apps/tool/" ^ file, access ^ "let view = text \"\"")) pages
+  in
+  let is what files expected = Hunt_unit.check_eq ~show:(String.concat "\n") what ~expected ~got:(Hunt_unit.with_files files carried) in
+  let costs = ("costs.mlx", "let access = may Access.costs\n") and index = ("index.mlx", "") in
+  is "one of them may open more than the other" (app "signed_in" [ index; costs ]) [ "/costs (signed_in, may Access.costs): also whoever may open / (signed_in)" ];
+  is "all may open all" (app "signed_in" [ index; ("me.mlx", "") ]) [];
+  is "one with a load has a script of its own" (app "signed_in" [ index; ("costs.mlx", snd costs ^ "type t = int\nlet load _ = render 1\n") ]) [];
+  is "and a static app has none" (app ~static:"let static = true\n" "public" [ index; costs ]) [];
+  is "an opened one lets everybody in" (app "signed_in" [ index; ("news.mlx", "let access = opened public\n") ]) [ "/ (signed_in): also whoever may open /news (opened public)" ]
 
 let%fixture an_app =
   [ ("server.ml", {|let () = Fennec.serve [ Fennec.endpoint "web" ~hosts:[ "den.example" ] ~also:[ ("/hi", "/s/me") ] ~moved:[ ("/old", "/s") ] [ Routes.shop ] ]|});

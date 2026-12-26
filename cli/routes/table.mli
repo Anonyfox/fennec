@@ -3,3 +3,6 @@
 
 (** Of the app in this folder. A mistake in the names of files is a [Failure] in words. *)
 val of_app : Tty.t -> string -> string
+
+(** The pages of this app whose code somebody gets who may not open them, each with who that is, in words. The pages that a live app draws are one script. *)
+val carried : string -> string list
