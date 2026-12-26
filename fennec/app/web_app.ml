@@ -62,6 +62,28 @@ let check_proofs app =
                            Fennec.Accounts.me () in there, or move the page to where another layout stands around it." pattern))
     app.pages
 
+(* A component says what it does when the program is loaded, so all of them are here before a server is made. *)
+let components : (string * Who.t) list ref = ref []
+let component name who = components := (name, who) :: List.remove_assoc name !components
+
+let act_of_a_component ~login who actions conn =
+  let does ~actions = Fennec_web.Form.does ~on:(`Any_page (part conn "action")) ~actions in
+  match Who.before who (does ~actions) conn with
+  | conn -> conn
+  | exception Fur.Forbidden why -> (
+    match login with
+    | Some login when Fennec_accounts.Accounts.me ~conn () = None -> Fennec_web.Handler.redirect conn (Fur.Url.with_query login [ ("next", Fennec_web.Form.stands_on conn) ])
+    | _ -> does ~actions:(fun _ -> [ (part conn "action", fun () -> raise (Fur.Forbidden why)) ]) conn)
+
+let with_components apps endpoint =
+  let login = List.find_map (fun app -> app.login) apps in
+  let one endpoint (component, who) =
+    match Who.actions who with
+    | None -> endpoint
+    | Some actions -> Paw.post ?body:(Who.body who) (Fennec_fur_handler.Action.address ~component ":action") (act_of_a_component ~login who actions) endpoint
+  in
+  if List.for_all (fun app -> app.mount = None) apps then endpoint else List.fold_left one endpoint !components
+
 let add ?head ?(also = []) apps endpoint =
   List.iter check_proofs apps;
   let apps = with_also also apps in
@@ -87,11 +109,15 @@ let add ?head ?(also = []) apps endpoint =
   let page app endpoint = function
     | pattern, Page (who, serve) ->
       let serve = Who.further_in who (serve pattern) in
-      Paw.form pattern (inside app who (fun conn -> match serve conn with conn -> conn | exception Fur.Missing -> not_there conn)) endpoint
+      Paw.form ?body:(Who.body who) pattern (inside app who (fun conn -> match serve conn with conn -> conn | exception Fur.Missing -> not_there conn)) endpoint
     | pattern, Address (who, answers) ->
       List.fold_left (fun endpoint (meth, doc, serve) -> address pattern (meth, doc, inside app who (Who.further_in who serve)) endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
-    | pattern, Drawn who -> Paw.get pattern (inside app who (ask_of_drawn who)) endpoint
+    | pattern, Drawn who -> (
+      let endpoint = Paw.get pattern (inside app who (ask_of_drawn who)) endpoint in
+      match Who.actions who with
+      | None -> endpoint
+      | Some actions -> Paw.post ?body:(Who.body who) pattern (inside app who (Who.further_in who (Who.before who (Fennec_web.Form.does ~on:`Its_page ~actions)))) endpoint)
   in
   let pages endpoint app = List.fold_left (page app) endpoint app.pages in
   let rest endpoint (app, (mount : Fur.Mount.t)) =
@@ -103,7 +129,7 @@ let add ?head ?(also = []) apps endpoint =
   in
   let endpoint = match List.map fst drawn with [] -> endpoint | drawn -> sockets inside drawn endpoint in
   (* first the addresses of all of them: an app says of what is below its base that it is not there, and another one may have a page there *)
-  List.fold_left rest (List.fold_left pages endpoint apps) drawn
+  List.fold_left rest (List.fold_left pages (with_components apps endpoint) apps) drawn
 
 let%fixture seen = Drawn Who.anybody
 
@@ -152,7 +178,7 @@ let%test "an address for machines answers the methods that it has, and the serve
   answer "/orders/7" = (200, "order 7") && answer ~meth:DELETE "/orders/7" = (200, "gone 7") && fst (answer ~meth:POST "/orders/7") = 0
   && Paw.Endpoint.allowed_methods (add apps (Paw.endpoint ())) ~path:"/orders/7" = [ GET; DELETE ]
 
-let%fixture guests_no () = Who.asks (fun conn -> if Paw.Conn.query_string conn <> "me" then raise (Fur.Forbidden "Sign in first"))
+let%fixture guests_no () = Who.asks (fun conn -> if not (String.starts_with ~prefix:"me" (Paw.Conn.query_string conn)) then raise (Fur.Forbidden "Sign in first"))
 
 let%test "a closed layout closes its pages, its forms, its addresses and what is not there; the way in is open" =
   let answer =
@@ -182,6 +208,24 @@ let%test "what a layout further in says is not there is the app's own page for t
   && answer "/p/sand/plan" = (200, "plan sand") && answer "/p/dune/plan" = (404, "<!doctype html>not in shop") && fst (answer ~meth:POST "/p/dune/plan") <> 200
   && answer "/p/sand/feed" = (200, "feed sand") && (match answer "/p/dune/feed" with _ -> false | exception Fur.Missing -> true)
   && (match add [ { app with pages = [ ("/p", Drawn (Who.opened (Who.below [ Who.shows pack ] Who.anybody))) ] } ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument why -> Hunt_unit.contains why "is `opened`")
+
+let%test "a component's action is asked itself on every page, and leads back there; a guest is sent to sign in and comes back to that page" =
+  let was = !components in
+  Fun.protect ~finally:(fun () -> components := was) @@ fun () ->
+  let did = ref [] in
+  let off conn = [ ("off", fun () -> did := Fennec_web.Form.part Sift.string conn "id" :: !did; Fennec_web.Form.stay ()) ] in
+  component "bell" (Who.does off (guests_no ()));
+  let handler = Paw.Endpoint.handler (add [ app ~login:"/in" "shop" [ ("/", seen); ("/teas", Drawn (Who.does off (guests_no ()))); ("/*", seen) ] ] (Paw.endpoint () |> Paw.use (Paw.Session.make ()))) in
+  let post ?(meth = Paw.Http.POST) path query_string =
+    match Paw.Conn.resp (handler (Paw.Conn.make (Paw.Http.make_request ~meth ~path ~query_string ~headers:[ ("referer", "https://x.org/teas?page=2") ] ()))) with
+    | Some answer -> (answer.Paw.Http.status, Option.value (List.assoc_opt "location" (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) answer.headers)) ~default:"")
+    | None -> (0, "")
+    | exception Fur.Missing -> (404, "")
+  in
+  post "/_do/bell/off" "id=1" = (303, "/in?next=%2Fteas%3Fpage%3D2") && !did = [] && post "/_do/bell/off" "me" = (303, "/teas?page=2") && List.length !did = 1
+  && fst (post "/teas" "do=off") = 302 && List.length !did = 1 && post "/teas" "me&do=off" = (303, "/teas?page=2") && List.length !did = 2
+  && fst (post "/" "me&do=off") = 0
+  && post "/_do/bell/on" "me" = (404, "") && post "/_do/drum/off" "me" = (0, "")
 
 let%test "a page is asked itself, also where the app is open" =
   let answer = answer [ app ~login:"/in" "shop" [ ("/", seen); ("/in", seen); ("/mine", Drawn (guests_no ())) ] ] in

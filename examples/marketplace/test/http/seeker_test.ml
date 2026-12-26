@@ -22,15 +22,22 @@ let%http "saved searches: kept once, labelled, forgettable" =
   check "save from the results, twice: one search, in words" (fun () ->
       Board.sign_in "rumi";
       get "/search?region=oasis" ~expect:[ status 200; body_contains "Email me new matches" ];
-      submit "/search?region=oasis" ~action:"/searches" [ ("query", "region=oasis") ] ~expect:[ status 303 ];
-      submit "/search?region=oasis" ~action:"/searches" [ ("query", "region=oasis") ] ~expect:[ status 303 ];
+      submit "/search?region=oasis" ~action:"/_do/save_search/save" [] ~expect:[ status 303 ];
+      submit "/search?region=oasis" ~action:"/_do/save_search/save" [] ~expect:[ status 303 ];
       get "/searches" ~expect:[ status 200; body_contains "Oasis towns"; body_contains {|data-searches="1"|} ]);
   check "an empty search is not saved" (fun () ->
       Board.sign_in "rumi";
-      submit "/search" ~action:"/searches" [ ("query", "") ] ~expect:[ status 303; header_is "location" "/search" ]);
+      submit "/search" ~action:"/_do/save_search/save?query=" [] ~expect:[ status 303; header_is "location" "/search" ]);
   check "forget it" (fun () ->
       Board.sign_in "rumi";
-      get "/searches" ~expect:[ status 200 ];
-      let id = List.hd (all_after (response_body ()) {|action="/searches/|}) in
-      submit "/searches" ~action:("/searches/" ^ id) [] ~expect:[ status 303 ];
+      submit "/searches" ~action:"/searches" [] ~expect:[ status 303; header_is "location" "/searches" ];
       get "/searches" ~expect:[ status 200; body_contains {|data-searches="0"|} ])
+
+let%http "nobody floods the queue" =
+ fun () ->
+  check "five reports at once, and then in a minute" (fun () ->
+      let page = "/job/" ^ Board.oasis_den () in
+      let report ?expect () = submit page ~action:"?do=report" [ ("reason", "scam"); ("detail", ""); ("website", "bot") ] ?expect in
+      for _ = 1 to 5 do report () done;
+      report () ~expect:[ status 303; header_is "location" page ];
+      get page ~expect:[ body_contains "Slow down" ])

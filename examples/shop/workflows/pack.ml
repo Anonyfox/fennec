@@ -57,6 +57,7 @@ let count items = List.fold_left (fun n i -> n + i.qty) 0 items
 
 let of_conn c = decode (Option.value (Paw.Session.get c session_key) ~default:"")
 let save items c = Paw.Session.set c session_key (encode items)
+let change c how = ignore (save (how (of_conn c)) c)
 let clear c = Paw.Session.delete c session_key
 
 (* the cart of the request being rendered (a page or a form view); empty outside a render *)

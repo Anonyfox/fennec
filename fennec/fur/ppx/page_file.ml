@@ -79,11 +79,15 @@ let of_the_browser = List.filter (fun item -> match item.pstr_desc with Pstr_typ
 let on_the_server ~live ~at ~chrome str =
   let loc = Location.none in
   if not live then tell_of_what_nobody_runs#structure str;
+  Limit_of.refuse_elsewhere ~but:[ "submit" ] str;
+  let takes = Action_file.takes str in
   let str, actions = Action_file.lower ~browser:false ~at str in
   let load = Option.value (call ~at loads str) ~default:[%expr Fennec_fur_handler.Handler.Render [%e Access_file.proved]] in
+  let limit = match binding "submit" str with Some vb -> Limit_of.take "submit" vb.pvb_attributes | None -> [] in
   let serve =
     match call ~at submits str with
     | Some submit ->
+      let submit = if limit = [] then submit else [%expr [%e evar ~loc (Limit_of.of_ "submit")] conn (fun () -> [%e submit])] in
       let view = Option.get (call ~at views_a_form str) in
       [%expr
         Fennec.Fur.Form.serve frame ~codec ~load:(fun () -> [%e load]) ~view:(fun data form -> [%e view]) ~submit:(fun sent -> [%e submit])]
@@ -97,11 +101,11 @@ let on_the_server ~live ~at ~chrome str =
   let answers = Chrome.answering chrome str [%expr [%e Action_file.around actions serve] conn] in
   let of_one vb =
     if Tree.binds "load" vb then { vb with pvb_expr = with_verbs "Fennec_fur_handler.Handler" vb.pvb_expr }
-    else if Tree.binds "submit" vb then { vb with pvb_expr = with_verbs "Fennec.Fur.Form" vb.pvb_expr }
+    else if Tree.binds "submit" vb then { vb with pvb_expr = with_verbs "Fennec.Fur.Form" vb.pvb_expr; pvb_attributes = Limit_of.without vb.pvb_attributes }
     else vb
   in
   (* the names of a page open Fur, whose browser half has no [Form]: the view finds it here *)
-  ([%stri module Form = Fennec.Fur.Form] :: Tree.map_bindings of_one (typed ~at str)) @ [ answers ]
+  ([%stri module Form = Fennec.Fur.Form] :: Tree.map_bindings of_one (typed ~at str)) @ limit @ takes @ [ answers ]
 
 let in_the_browser ~at str =
   let loc = Location.none in

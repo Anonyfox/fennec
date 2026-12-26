@@ -3,6 +3,10 @@
 
 let access = may Access.save_search
 
+let%action forget ~id me =
+  Alerts.forget me id;
+  stay ~flash:"Forgotten" ()
+
 let view me =
   let () = Head.title "Saved searches — Denhunt" in
   let mine = Saved_search.where ~sort:Saved_search.([%sort created_at asc]) Saved_search.([%q user = me]) in
@@ -18,7 +22,7 @@ let view me =
             <li key=x.id>
               <a href=(Finder.href (Finder.of_query x.query))>{x.label}</a>
               <span class="fine">{if x.last_sent = 0. then "no email yet" else "last emailed " ^ Fur.Time.date x.last_sent}</span>
-              <form method="post" action={"/searches/" ^ x.id ^ "/delete"}>
+              <form method="post" action=(forget ~id:x.id)>
                 <button class="link" type="submit">Forget</button>
               </form>
             </li>)}

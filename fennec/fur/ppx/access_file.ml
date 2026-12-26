@@ -24,12 +24,18 @@ let rec without_opened e =
     (is, { e with pexp_desc = Pexp_function (params, typed, Pfunction_body body) })
   | _ -> (false, e)
 
-let question ~at e =
+let parts e =
+  let of_param p = match p.pparam_desc with Pparam_val (Labelled part, None, pattern) when part <> "conn" -> Some (part, pattern) | _ -> None in
+  match e.pexp_desc with Pexp_function (params, _, _) -> List.filter_map of_param params | _ -> []
+
+let asks_for str = match find str with Some item -> parts (snd (without_opened (binding item).pvb_expr)) | None -> []
+
+let question ~part e =
   let loc = e.pexp_loc in
   let argument p =
     match p.pparam_desc with
     | Pparam_val (Labelled "conn", None, _) -> (Labelled "conn", [%expr conn])
-    | Pparam_val (Labelled part, None, _) -> (Labelled part, Called.part ~at ~of_:"access" (part, p.pparam_loc))
+    | Pparam_val (Labelled name, None, _) -> (Labelled name, part (name, p.pparam_loc))
     | Pparam_val (Nolabel, None, _) -> (Nolabel, [%expr ()])
     | _ -> Location.raise_errorf ~loc:p.pparam_loc "fennec: `access` asks for parts of the address by their names, as in `let access ~id = Access.own_order ~id`"
   in
@@ -49,7 +55,7 @@ let that_is value = let loc = Location.none in pstr_value ~loc Nonrecursive [ va
 
 let is_public e = match e.pexp_desc with Pexp_ident { txt = Lident "public"; _ } -> true | _ -> false
 
-let take ~at str =
+let take_with ~part str =
   match find str with
   | None ->
     let loc = Location.none in
@@ -57,7 +63,7 @@ let take ~at str =
   | Some item ->
     let vb = binding item in
     let opened, e = without_opened vb.pvb_expr in
-    let asked = question ~at e in
+    let asked = question ~part e in
     (* no place, so that nobody is told of an open that they don't use *)
     let loc = Location.none in
     let proves, guard =
@@ -75,24 +81,25 @@ let take ~at str =
     ( List.filter (fun other -> other != item) str,
       [ { item with pstr_desc = Pstr_value (Nonrecursive, [ { vb with pvb_expr = access } ]) }; that_is proves; [%stri let guard = [%e guard]] ] )
 
-let made_later str =
-  match find str with
-  | None -> []
-  | Some item ->
-    let used = Hashtbl.create 8 in
-    let visit =
-      object
-        inherit Ast_traverse.iter as super
-        method! expression e =
-          (match e.pexp_desc with Pexp_ident { txt = Lident name; _ } -> Hashtbl.replace used name () | _ -> ());
-          super#expression e
-      end
-    in
-    visit#structure_item item;
-    let rec before = function [] -> [] | it :: _ when it == item -> [] | it :: rest -> it :: before rest in
-    List.concat_map
-      (fun it ->
-        match it.pstr_desc with
-        | Pstr_value (_, vbs) -> List.filter_map (fun vb -> match Tree.bound vb.pvb_pat with Some name when Hashtbl.mem used name -> Some name | _ -> None) vbs
-        | _ -> [])
-      (before str)
+let take ~at = take_with ~part:(Called.part ~at ~of_:"access")
+
+let made_before item str =
+  let used = Hashtbl.create 8 in
+  let visit =
+    object
+      inherit Ast_traverse.iter as super
+      method! expression e =
+        (match e.pexp_desc with Pexp_ident { txt = Lident name; _ } -> Hashtbl.replace used name () | _ -> ());
+        super#expression e
+    end
+  in
+  visit#structure_item item;
+  let rec before = function [] -> [] | it :: _ when it == item -> [] | it :: rest -> it :: before rest in
+  List.concat_map
+    (fun it ->
+      match it.pstr_desc with
+      | Pstr_value (_, vbs) -> List.filter_map (fun vb -> match Tree.bound vb.pvb_pat with Some name when Hashtbl.mem used name -> Some name | _ -> None) vbs
+      | _ -> [])
+    (before str)
+
+let made_later str = match find str with Some item -> made_before item str | None -> []

@@ -9,7 +9,7 @@ let low () =
 let[@workflow] restock (slug : string) (n : int) =
   match Product.find_one Product.([%q slug = slug]) with
   | Some p -> Product.save { p with stock = p.stock + max 0 n }
-  | None -> failwith ("no product " ^ slug)
+  | None -> Fennec.not_found ()
 
 (* Monday 07:00 UTC: tell the shopkeeper what to reorder — only when there is something to say *)
 let[@cron "0 7 * * 1"] low_stock_digest () =

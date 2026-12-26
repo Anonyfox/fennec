@@ -88,7 +88,7 @@ examples/marketplace/
   every action), then encode it as http tests — the marketplace's correctness IS this matrix.
 - **Status machine discipline**: transitions only through the guarded module (illegal transition =
   error, tested); every transition records who/when (the audit trail moderation depends on).
-- **Uploads done right**: `Body_limit` sized for CVs, extension/content-type allowlist (pdf/txt),
+- **Uploads done right**: `[@max_body]` sized for CVs, extension/content-type allowlist (pdf/txt),
   stored outside the webroot, downloads authorized per-employer + `Content-Disposition` attachment
   (the injection-safe helper exists — use it).
 - **Anti-spam floor**: honeypot + per-account posting rate limit + new-employer listings always

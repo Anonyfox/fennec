@@ -118,6 +118,13 @@ val stay : ?flash:string -> ?alert:string -> unit -> outcome
     form's fields or by a workflow, is the alert on the page. What is not there raises {!Handler.Missing}, for {!Handler.answering}. *)
 val acting : Handler.frame -> actions:(string * (unit -> outcome)) list -> (Conn.t -> Conn.t) -> Conn.t -> Conn.t
 
+(** The same where the page is drawn by its app: such a page, or a component, which stands on any one. It is answered with the way back to there; of a
+    component that is the first page if the browser does not tell. *)
+val does : on:[ `Its_page | `Any_page of string ] -> actions:(Conn.t -> (string * (unit -> outcome)) list) -> Conn.t -> Conn.t
+
+(** The page that a component stands on. *)
+val stands_on : Conn.t -> string
+
 (** An argument out of the link. One that is no such value is a 404: nobody has written that link. *)
 val part : 'a Sift.t -> Conn.t -> string -> 'a
 

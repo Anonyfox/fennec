@@ -1,6 +1,11 @@
 (* One order: what was bought, where it goes, and ONLY the moves its
-   state allows (Transitions.actions — the state machine is a match, so an illegal button never renders).
-   Each button POSTs to /orders/:id/move, which runs that move's workflow (and its email). *)
+   state allows (Transitions.offered — the state machine is a match, so an illegal button never renders).
+   Each button runs that move's workflow (and its email). *)
+
+let%action move ~id ~(to_ : Transitions.action) () =
+  match Transitions.apply id to_ with
+  | o -> stay ~flash:("Now " ^ Order.status_label o.status) ()
+  | exception Transitions.Illegal (s, _) -> stay ~alert:("Not possible from " ^ Order.status_label s ^ " — someone got there first?") ()
 
 let view =
   match Order.find_one Order.([%q id = id]) with
@@ -15,12 +20,11 @@ let view =
        | None, Some done_ -> <p class="notice">{done_}</p>
        | None, None -> <></>}
       <div class="card actions" data_actions="">
-        {match Transitions.actions o.status with
+        {match Transitions.offered o.status with
          | [] -> <span class="muted">Nothing left to do — this order is closed.</span>
          | acts ->
            <>{each acts (fun a ->
-                <form key=(Transitions.action_slug a) method="post" action={"/orders/" ^ o.id ^ "/move"}>
-                  <input type="hidden" name="action" value=(Transitions.action_slug a) />
+                <form key=(Transitions.action_slug a) method="post" action=(move ~to_:a)>
                   <button class=(if a = Transitions.Cancel then "btn danger" else "btn") type="submit">{Transitions.action_label a}</button>
                 </form>)}</>}
       </div>

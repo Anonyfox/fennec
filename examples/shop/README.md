@@ -22,7 +22,7 @@ creates one with `echo "$PW" | ./server accounts create alice --role admin`.
 | concern | file |
 | --- | --- |
 | the data: products, orders (integer cents, no floats anywhere) | `collections/product.ml`, `order.ml`, `money.ml` |
-| the pack (cart): session-backed, works signed out | `workflows/pack.ml` (encode/decode, pricing against the live catalog) and what changes it, `web/apps/supply/cart/add.ml` and `set.ml` |
+| the pack (cart): session-backed, works signed out | `workflows/pack.ml` (encode/decode, pricing against the live catalog) and what changes it, the actions of `web/components/add_to_pack.mlx` and `web/apps/supply/cart.mlx` |
 | **placing an order**: re-read stock, refuse short lines, decrement, create, mail | `workflows/placement.ml` — one `[@workflow]`, confirmation mail `[@after]` it |
 | the order state machine + its mails | `workflows/transitions.ml` — `next` is the whole machine; cancelling restocks |
 | the payment seam | `workflows/payments.ml` — the integration guide is the comment |

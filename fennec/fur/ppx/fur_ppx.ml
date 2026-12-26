@@ -110,6 +110,10 @@ let file_of_app str =
     | Server -> open_names (lower_file ~browser:false Component str)
     | On_the_server | Email when browser -> []
     | On_the_server | Shared -> open_names (lower_file ~browser Component str)
+    | Component when Action_file.has_some str ->
+      Limit_of.refuse_elsewhere ~but:[] str;
+      let front, str = Action_file.of_a_component ~browser (has_no_outlet str) in
+      App.open_fur (open_names (front @ lower_file ~browser Component str))
     | Email | Component -> let str = has_no_outlet str in App.open_fur (open_names (lower_file ~browser Component str))
     | Method when markup -> App.open_fur (open_names (lower_file ~browser Method str))
     | Method -> if browser then [] else App.open_fur (open_names str)
@@ -142,7 +146,12 @@ let file_of_app str =
                (if is_layout then "the layout of a live app is drawn in the browser too, which gets no data from the server this way: publish what it shows, and let view = <main>{outlet ()}</main>"
                 else "a live page is drawn in the browser too, which gets no data from the server this way: publish what it shows, or let a `load` fetch it, let load order = render …"));
         let str =
-          if browser then lower_file ~browser kind (fst (Access_file.take ~at str))
+          if kind = Component && (not is_layout) && Action_file.has_some str then begin
+            Limit_of.refuse_elsewhere ~but:[] str;
+            let front, str = Action_file.of_a_drawn_page ~browser ~at ~once:takes_the_proof str in
+            front @ lower_file ~browser kind (if takes_the_proof then Page_file.view_of_the_proof ~at str else str)
+          end
+          else if browser then lower_file ~browser kind (fst (Access_file.take ~at str))
           else if takes_the_proof then
             let shows = if is_layout then (let loc = Location.none in [ [%stri let guard = Fennec.Who.shows guard] ]) else [] in
             lower_file ~browser kind (Page_file.view_of_the_proof ~at (in_place ~at str) @ shows)
@@ -234,8 +243,8 @@ let%test "a guard, a guess or a limit that nothing would run is told" =
 let%test "a limit that is none, or that would let nobody in, is told" =
   let limited rule = "let[@limit " ^ rule ^ "] add_note (text : string) : unit = Note.add text" in
   is_fine (limited "1, 1.")
-  && is_told_of_a_method ~that:"would let nobody call this method" (limited "0, 1.")
-  && is_told_of_a_method ~that:"write a method's rate limit as [@limit burst, per_second]" (limited "10")
+  && is_told_of_a_method ~that:"would let nobody do this" (limited "0, 1.")
+  && is_told_of_a_method ~that:"write a limit as [@limit at_once, per_second]" (limited "10")
 
 let%test "a guard sees what stands above it, also what stands below the method" =
   let server =
@@ -470,6 +479,56 @@ let%action remove ~id ~line order = stay ()|}
   && calls index "let access ~id = Access.own_order ~id\ntype t = { text : string } let codec = Sift.note\nlet view order f = Fur.text order.id\nlet submit order t = again []"
        [ "Handler.Render " ^ proof; "Fennec.Who.given what access has proved (fun order f ->" ]
   && calls "web/apps/shop/map_xml.ml" "let access = public let get = Paw.Sitemap.serve pages" [ "get conn" ]
+
+let%fixture button = "web/components/save_search.mlx"
+
+let%test "a component's action has an address of its own, and says itself who may" =
+  let make = {|let make ~q () = Fur.text (save ~q)|} and view = {|let view = Fur.text (save ~q:"a")|} in
+  let link = {|let save ~q = Fennec_fur_handler.Action.link ~component:"save_search" "save" [("q", (Fennec_fur_handler.Action.value Fennec_pulse_sift.Sift.string q))]|} in
+  let is_right ~above ~key markup =
+    let text = {|let access = may Access.save |} ^ above ^ {|let%action save ~q me = Alerts.save me |} ^ key ^ {| q; stay ~flash:"secret" () |} ^ markup in
+    let server = one_line (of_app button ~browser:false text) and browser = one_line (of_app button ~browser:true text) in
+    List.for_all (Hunt_unit.contains server) [ link; {|Fennec.Web_app.component "save_search" guard|}; "does save"; "secret"; "let make" ]
+    && Hunt_unit.contains browser link && Hunt_unit.contains browser "let make" && not (List.exists (Hunt_unit.contains browser) [ "secret"; "Alerts"; "Access"; "guard"; "Web_app" ])
+  in
+  is_right ~above:{|let key = "secret" |} ~key:"key" make && is_right ~above:"" ~key:{|"secret"|} view
+
+let%test "a page that its app draws has actions too, at its own address" =
+  let page path ~access ~view =
+    let text = access ^ {| let%action forget ~id me = Alerts.forget me id; stay ~flash:"secret" () let view |} ^ view ^ {| = Fur.text (forget ~id:"1")|} in
+    let server = one_line (of_app path ~browser:false text) in
+    List.for_all (Hunt_unit.contains server)
+      [ {|Action.link "forget" [("id",|}; "let guard = Fennec.Who.does (fun conn -> ignore conn; [(\"forget\","; "does forget ~id:"; "let make ()" ]
+    && not (Hunt_unit.contains (of_app path ~browser:true text) "secret")
+  in
+  page "web/apps/press/searches.mlx" ~access:"let access = signed_in" ~view:"me"
+  && page "web/apps/press/searches.mlx" ~access:"" ~view:""
+  && page "web/apps/shop/searches.mlx" ~access:"let access = signed_in" ~view:""
+
+let%test "what `access` of a component asks for stands in each of its links" =
+  let text = {|let access ~pack ~(n : int) = Access.member pack n let%action leave ~who member = Packs.leave member who; stay ()
+let make () = Fur.text (leave ~who:"a" ~pack:"b" ~n:1)|} in
+  let server = one_line (of_app "web/components/leave.mlx" ~browser:false text) in
+  List.for_all (Hunt_unit.contains server)
+    [ "let leave ~who ~pack ~n ="; {|~pack:(Fennec.Fur.Form.part Fennec_pulse_sift.Sift.string conn "pack")|}; {|~n:(Fennec.Fur.Form.part Fennec_pulse_sift.Sift.int conn "n")|} ]
+
+let%test "a component's action that could not be right is told" =
+  let is_told (text, that) = List.for_all (fun browser -> let told = of_app button ~browser text in is_refused told && Hunt_unit.contains told that) [ true; false ] in
+  List.for_all is_told
+    [
+      ("let%action save () = stay () let make () = Fur.text save", "says itself who may do this");
+      ("let access = public let%action save () = page (Fur.text \"x\") let make () = Fur.text save", "none of its own to show");
+      ("let access = public let key = 1 let%action save () = Alerts.save key; stay () let view = Fur.text save", "`key` is made anew with each drawing");
+      ("let access = public let[@limit 1, 1.] key = 1 let%action save () = stay () let make () = Fur.text save", "nothing would keep to this");
+    ]
+
+let%test "a limit and a size stand in front of a form and of an action, and are the server's" =
+  let form = {|let access = signed_in type t = { n : int } let codec = Sift.n let view user f = Fur.text "x"
+let[@limit 5, 0.1] [@max_body 100] submit user (t : t) = page (Fur.text "x") let%action[@max_body 200] more _ = stay ()|} in
+  let server = one_line (of_app index ~browser:false form) and browser = one_line (of_app index ~browser:true form) in
+  List.for_all (Hunt_unit.contains server)
+    [ "Fennec.Who.limit ~burst:5 ~per_second:0.1"; "limit of submit conn (fun () -> submit (what access has proved conn) sent)"; "let guard = Fennec.Who.takes [100; 200] guard" ]
+  && not (List.exists (Hunt_unit.contains browser) [ "limit"; "Who"; "max_body" ])
 
 let%test "a page of a static app is drawn with the proof, and one of a live app cannot be" =
   let text = {|let access ~id = Access.own_order ~id

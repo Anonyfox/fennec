@@ -1,5 +1,5 @@
 (* The back room (the [admin] endpoint) over a live server: the shopkeeper gate, the order state machine
-   driven through its one POST route, restocking, and the product editor. The dev boot seeds the
+   driven by its buttons, restocking, and the product editor. The dev boot seeds the
    shopkeeper (server.ml setup) — a local, throwaway test account. *)
 open Hunt.Http
 
@@ -13,7 +13,7 @@ let place_order slug =
   submit "/checkout" (Fsc.buyer "rumi@dunes.example") ~expect:[ status_3xx ];
   header "location"
 
-let move path action ~expect = submit ~endpoint:"admin" path ~action:(path ^ "/move") [ ("action", action) ] ~follow:true ~expect
+let move path action ~expect = submit ~endpoint:"admin" path ~action:(path ^ "?do=move&to_=" ^ action) [] ~follow:true ~expect
 
 (* the outcome a move lands back on its order with — the flash's notice, or its alert *)
 let said msg = [ status 200; body_contains ({|<p class="notice">|} ^ msg) ]
@@ -45,7 +45,7 @@ let%http "an order walks the state machine; illegal moves are refused" =
       Fsc.mailed [ "payment received"; "is on its way"; "DSRT-" ];
       move path "cancel" ~expect:(refused "Not possible from");
       move path "deliver" ~expect:(said "Now ");
-      move path "nonsense" ~expect:(refused "Unknown action");
+      move path "nonsense" ~expect:[ status 404 ];
       (* an unpaid order cancelled: its gear goes back on the shelf *)
       let stove = place_order "ember-stove" in
       get "/gear/ember-stove" ~expect:[ body_contains "Sold out" ];
@@ -57,7 +57,7 @@ let%http "stock and products" =
  fun () ->
   check "restock, add a product, refuse a taken slug" (fun () ->
       sign_in ();
-      submit ~endpoint:"admin" "/stock" ~action:"/stock/restock" [ ("slug", "signal-mirror"); ("n", "20") ]
+      submit ~endpoint:"admin" "/stock" ~action:"?do=restock&slug=signal-mirror" [ ("n", "20") ]
         ~follow:true ~expect:[ status 200; body_contains {|<p class="notice">Signal Mirror: |} ];
       get "/gear/signal-mirror" ~expect:[ body_not_contains "Only " ];
       submit ~endpoint:"admin" "/products/new"

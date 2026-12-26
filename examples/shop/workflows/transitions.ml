@@ -2,7 +2,7 @@
    table does not list is illegal, and the back room only ever offers the buttons [next] allows. Each
    move is its own small workflow (so it commits or rolls back on its own) with its own [@after] email. *)
 
-type action = Mark_paid | Ship | Deliver | Cancel
+type action = Mark_paid [@name "paid"] | Ship | Deliver [@label "Mark delivered"] | Cancel [@@deriving model]
 
 let next (s : Order.status) (a : action) : Order.status option =
   match (s, a) with
@@ -21,15 +21,11 @@ let%test "the state machine: only listed moves are legal" =
   && next Cancelled Mark_paid = None
 
 (* the moves an order in [s] offers — what the back room renders as buttons *)
-let actions (s : Order.status) = List.filter (fun a -> next s a <> None) [ Mark_paid; Ship; Deliver; Cancel ]
+let offered (s : Order.status) = List.filter (fun a -> next s a <> None) actions
 
 let%test "an order offers exactly the buttons its state allows" =
-  actions Awaiting_payment = [ Mark_paid; Cancel ] && actions Paid = [ Ship; Cancel ] && actions Shipped = [ Deliver ]
-  && actions Delivered = [] && actions Cancelled = []
-
-let action_label = function Mark_paid -> "Mark paid" | Ship -> "Ship" | Deliver -> "Mark delivered" | Cancel -> "Cancel"
-let action_slug = function Mark_paid -> "paid" | Ship -> "ship" | Deliver -> "deliver" | Cancel -> "cancel"
-let action_of_slug s = List.find_opt (fun a -> action_slug a = s) [ Mark_paid; Ship; Deliver; Cancel ]
+  offered Awaiting_payment = [ Mark_paid; Cancel ] && offered Paid = [ Ship; Cancel ] && offered Shipped = [ Deliver ]
+  && offered Delivered = [] && offered Cancelled = []
 
 exception Illegal of Order.status * action
 
@@ -64,6 +60,6 @@ let[@after mark_paid] paid_mail (o : Order.t) = Mails.send (Mails.paid o)
 let[@after ship] shipped_mail (o : Order.t) = Mails.send (Mails.shipped o)
 let[@after cancel] cancelled_mail (o : Order.t) = Mails.send (Mails.cancelled o)
 
-(* the dispatcher the back room's one POST route calls *)
+(* any of them, as the button says *)
 let apply (id : string) : action -> Order.t = function
   | Mark_paid -> mark_paid id | Ship -> ship id | Deliver -> deliver id | Cancel -> cancel id

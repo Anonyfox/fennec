@@ -21,7 +21,6 @@ let book =
   (* after static: a stylesheet never carries a session cookie *)
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
   |> Paw.use (Accounts.sign_in_routes ())
-  |> Paw.use (Paw.under [ "/import" ] (Paw.Body_limit.make ~max_bytes:(Sheet.max_bytes + (512 * 1024)) ()))
   |> Paw.use (Pulse.serve_ddp ())
   |> Fennec.apps [ Pages.Routes.porch; Pages.Routes.book ]
 

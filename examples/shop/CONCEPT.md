@@ -45,7 +45,7 @@ transactional writes · optional accounts + admin roles · forms only (cart, che
 async = emails via outbox, a low-stock `[@cron]` digest.
 
 - Storefront pages are SSR (SEO) and ship no JavaScript: add-to-cart and the cart's quantities are
-  plain POST forms (`/cart/add`, `/cart/set` → back with a notice), so the shop works with JavaScript
+  plain POST forms (an action each, then back with a notice), so the shop works with JavaScript
   off. Checkout is a plain **form** (typed via Sift) — the post/redirect/get flow, deliberately
   NOT a SPA.
 - The cart lives in the session (id list + quantities), priced server-side on every render —

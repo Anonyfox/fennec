@@ -9,5 +9,18 @@ open Ppxlib
     @param at the parts of this address that change: they are in no link, since the link is one of this address *)
 val lower : browser:bool -> at:string list -> structure -> structure * expression list
 
+val has_some : structure -> bool
+
+(** Of a page, for behind its guard: how large a body it takes, if a [submit] or an action of it says [[@max_body]]. *)
+val takes : structure -> structure
+
+(** The same of a component, which has an address of its own for them, [/_do/add_to_cart/add]: what stands in front of the component, and the component.
+    What its [access] asks for stands in each link beside what the action does. *)
+val of_a_component : browser:bool -> structure -> structure * structure
+
+(** The same of a page that its app draws, one without a [load] and a [submit]. Its [guard] knows what they do.
+    @param once whether what stands above the [view] is made once, and not with each drawing *)
+val of_a_drawn_page : browser:bool -> at:string list -> once:bool -> structure -> structure * structure
+
 (** What answers for the whole file in [frame]: the page's own, behind {!Fennec_web.Form.acting} if there are actions. *)
 val around : expression list -> expression -> expression

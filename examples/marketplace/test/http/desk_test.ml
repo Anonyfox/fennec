@@ -56,15 +56,15 @@ let%http "reports: the honeypot, the queue, the take-down" =
  fun () ->
   check "a bot filling the honeypot is thanked and nothing is filed" (fun () ->
       slug := Board.oasis_den ();
-      submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report")
+      submit ("/job/" ^ !slug) ~action:"?do=report"
         [ ("reason", "scam"); ("detail", "buy now"); ("website", "http://spam.example") ]
         ~expect:[ status 303; header_is "location" ("/job/" ^ !slug ^ "?reported=1") ]);
   check "the desk shows no report yet" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains {|data-reported="0"|} ]);
   check "a guest reports it; it lands in the queue" (fun () ->
-      submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report") [ ("reason", "wrong-info"); ("detail", "pay is lower") ]
-        ~expect:[ status 303 ];
+      submit ("/job/" ^ !slug) ~action:"?do=report" [ ("reason", "wrong-info"); ("detail", "pay is lower"); ("website", "") ]
+        ~expect:[ status 303; header_is "location" ("/job/" ^ !slug ^ "?reported=1") ];
       get ("/job/" ^ !slug ^ "?reported=1") ~expect:[ status 200; body_contains "a moderator will look at it" ]);
   check "the moderator dismisses it: the den stays up, the queue is empty; then somebody reports it again" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";
@@ -74,7 +74,7 @@ let%http "reports: the honeypot, the queue, the take-down" =
       let page = "/listings/" ^ id in
       submit page ~endpoint:"admin" ~action:(page ^ "?do=dismiss") [] ~expect:[ status_3xx; header_is "location" "/" ];
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains {|data-reported="0"|}; body_contains "the den stays up" ];
-      submit ("/job/" ^ !slug) ~action:("/job/" ^ !slug ^ "/report") [ ("reason", "wrong-info"); ("detail", "pay is lower") ] ~expect:[ status 303 ]);
+      submit ("/job/" ^ !slug) ~action:"?do=report" [ ("reason", "wrong-info"); ("detail", "pay is lower"); ("website", "") ] ~expect:[ status 303 ]);
   check "the moderator takes it down with a reason; the reports close" (fun () ->
       Board.sign_in ~endpoint:"admin" "warden";
       get "/" ~endpoint:"admin" ~expect:[ status 200; body_contains ({|data-reported-den="|} ^ !slug); body_contains "Wrong or misleading details" ];

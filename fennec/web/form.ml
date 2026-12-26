@@ -237,38 +237,55 @@ let given = function Ok value -> value | Error errors -> raise (Sift.Invalid err
 let field codec conn name = given (one codec (List.map (fun (key, text) -> (key, line_breaks text)) (Conn.body_params conn)) name)
 let whole codec conn = given (read codec conn)
 
-(* The page that somebody comes from, with its [?page=2], as long as it is the one that this action belongs to. *)
-let page_of conn =
-  let path = Conn.path conn in
-  match Conn.req_header conn "referer" with
-  | None -> path
-  | Some url -> (
-    let after = match String.index_opt url '/' with
+(* The page that somebody comes from, with its [?page=2]. Only what is behind the host counts, so nobody is sent to another one. A link that is an action
+   itself is no page. *)
+let came_from conn =
+  let without_host url =
+    let start =
+      match String.index_opt url '/' with
       | Some i when i + 1 < String.length url && url.[i + 1] = '/' -> String.index_from_opt url (i + 2) '/'
       | at -> at
     in
-    match after with
-    | None -> path
-    | Some i -> (
-      let target = String.sub url i (String.length url - i) in
-      let target = List.hd (String.split_on_char '#' target) in
-      match String.index_opt target '?' with
-      | Some q when String.sub target 0 q = path && not (List.mem_assoc Fennec_fur_handler.Action.key (Fur.Url.parse (String.sub target (q + 1) (String.length target - q - 1)))) -> target
-      | _ -> path))
+    Option.map (fun i -> List.hd (String.split_on_char '#' (String.sub url i (String.length url - i)))) start
+  in
+  match Option.bind (Conn.req_header conn "referer") without_host with
+  | None -> None
+  | Some target ->
+    let path, query = match String.index_opt target '?' with
+      | Some q -> (String.sub target 0 q, Fur.Url.parse (String.sub target (q + 1) (String.length target - q - 1)))
+      | None -> (target, [])
+    in
+    if String.starts_with ~prefix:"//" path || String.contains path '\\' then None
+    else Some (path, if List.mem_assoc Fennec_fur_handler.Action.key query then path else target)
+
+let page_of conn = match came_from conn with Some (path, target) when path = Conn.path conn -> target | _ -> Conn.path conn
+
+(* what an action has said *)
+let answered conn ~back ~shown act =
+  let back ?flash ?alert () = Handler.redirect conn back ?flash ?alert in
+  match submitting act with
+  | Redirect { url = ""; flash; alert } -> back ?flash ?alert ()
+  | Redirect { url; flash; alert } -> Handler.redirect conn url ?flash ?alert
+  | Page page -> shown page
+  | Again errors -> back ~alert:(String.concat ". " (List.map (fun (e : Sift.error) -> e.msg) errors)) ()
+
+let act ?(shown = fun _ -> assert false) ~back ~actions name conn =
+  match Option.bind name (fun name -> List.assoc_opt name actions) with None -> raise Handler.Missing | Some act -> answered conn ~back ~shown act
+
+let asked_for conn = List.assoc_opt Fennec_fur_handler.Action.key (Conn.query_params conn)
 
 let acting frame ~actions serve conn =
-  match List.assoc_opt Fennec_fur_handler.Action.key (Conn.query_params conn) with
-  | Some name when Conn.meth conn = Paw.Http.POST -> (
-    match List.assoc_opt name actions with
-    | None -> raise Handler.Missing
-    | Some act -> (
-      let back ?flash ?alert () = Handler.redirect conn (page_of conn) ?flash ?alert in
-      match submitting act with
-      | Redirect { url = ""; flash; alert } -> back ?flash ?alert ()
-      | Redirect { url; flash; alert } -> Handler.redirect conn url ?flash ?alert
-      | Page shown -> Handler.shown frame conn shown
-      | Again errors -> back ~alert:(String.concat ". " (List.map (fun (e : Sift.error) -> e.msg) errors)) ()))
+  match asked_for conn with
+  | Some _ as name when Conn.meth conn = Paw.Http.POST -> act ~shown:(Handler.shown frame conn) ~back:(page_of conn) ~actions name conn
   | _ -> serve conn
+
+let stands_on conn = match came_from conn with Some (_, target) -> target | None -> "/"
+
+let does ~on ~actions conn =
+  Conn.with_current conn @@ fun () ->
+  match on with
+  | `Its_page -> act ~back:(page_of conn) ~actions:(actions conn) (asked_for conn) conn
+  | `Any_page name -> act ~back:(stands_on conn) ~actions:(actions conn) (Some name) conn
 
 let stay ?flash ?alert () : outcome = Redirect { url = ""; flash; alert }
 
@@ -311,6 +328,19 @@ let%test "what no page has written is not there, and does nothing" =
 
 let%test "a refusal leads back and is said there" =
   asked "/team/1?do=refused" = (303, "/team/1", []) && asked "/team/1?do=role" ~body:"role=king" = (303, "/team/1", []) && asked "/team/1?do=role" = (303, "/team/1", [])
+
+let%test "a component's button leads back to whatever page it stands on, and never to another host" =
+  let from ?referer act =
+    let headers = match referer with Some r -> [ ("referer", r) ] | None -> [] in
+    let conn = Paw.Session.make () (Conn.make (Paw.Http.make_request ~meth:POST ~path:"/_do/bell/off" ~headers ())) in
+    match Conn.resp (does ~on:(`Any_page "off") ~actions:(fun _ -> [ ("off", act) ]) conn) with
+    | Some r -> (r.Paw.Http.status, Option.value (List.assoc_opt "location" (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) r.headers)) ~default:"")
+    | None -> (0, "")
+  in
+  let stay () = stay () in
+  from stay ~referer:"https://x.org/team/1?page=2#top" = (303, "/team/1?page=2") && from stay = (303, "/") && from (fun () -> redirect "/done") = (303, "/done")
+  && List.for_all (fun referer -> from stay ~referer = (303, "/")) [ "https://x.org//evil.org/a"; "https://x.org/\\evil.org"; "nonsense"; "" ]
+  && from (fun () -> raise (Fur.Forbidden "Upgrade first")) ~referer:"https://x.org/team?do=a" = (303, "/team")
 
 let%test "looking at a link does nothing, and a form without one is the page's own" =
   asked ~meth:Paw.Http.GET "/team/1?do=remove&user=u1" = (200, "", []) && asked "/team/1" = (200, "", [])

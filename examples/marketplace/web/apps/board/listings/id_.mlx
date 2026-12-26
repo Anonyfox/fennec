@@ -21,10 +21,7 @@ let view l =
      else <p class="fine"><a href={"/job/" ^ l.slug}>Preview it as seekers will see it</a></p>}
     <div class="actions">
       {if Listing.editable l then <a class="button ghost" href={"/listings/" ^ l.id ^ "/edit"}>Edit</a> else <></>}
-      {each (Transitions.employer_actions l.status) (fun a ->
-         <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
-           <button class="button ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
-         </form>)}
+      <Den_moves den=l />
     </div>
     <h2>{Printf.sprintf "Applications (%d)" (List.length apps)}</h2>
     {match apps with

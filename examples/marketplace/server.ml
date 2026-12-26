@@ -1,13 +1,13 @@
 (* Denhunt — the whole server. TWO endpoints: `web`, the board (public pages, the seeker's and the
    employer's), and `admin`, the moderators' desk. Both are static, server-rendered apps; everything that
-   changes data is a plain POST into a workflow, and every page and route that is not public asks the ONE
-   policy (workflows/access.ml).
+   changes data is a plain POST into a workflow, and every page and button that is not public says itself who may,
+   by the ONE policy (workflows/access.ml).
 
-   The role matrix this file wires (the http suites prove every cell):
+   The role matrix (the http suites prove every cell):
 
      route                              guest      seeker     employer   moderator
      /  /search  /job/:slug  /orgs/:slug  ✓          ✓          ✓          ✓
-     POST /job/:slug/report             ✓          ✓          ✓          ✓
+     report a den                       ✓          ✓          ✓          ✓
      /apply/:slug  /applications        → sign in  ✓          403        403
      /searches (+ save, forget)         → sign in  ✓          403        403
      /dashboard /post /org /listings/…  → sign in  403        ✓ (own)    403
@@ -15,7 +15,6 @@
      admin: everything                  → sign in  403        403        ✓ *)
 
 module Pulse = Fennec.Pulse
-module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
 
 let common =
@@ -26,71 +25,11 @@ let common =
     Paw.Session.make ();
     Paw.Csrf.make () ]
 
-let param c k = Option.value (Conn.path_param c k) ~default:""
-(* POST → redirect → GET, the outcome riding in the flash: the notice, or the alert *)
-let see_other ?flash ?alert c path = Fennec.Fur.Handler.redirect ~status:303 ?flash ?alert c path
-let status_word s = String.lowercase_ascii (Listing.status_label s)
-
-(* ── the guards of the addresses below; a page says itself who may open it ───────────────────────── *)
-
-let savers = Accounts.require_permission ~redirect:"/login" Access.save_search ()
-let employers = Accounts.require_permission ~redirect:"/login" Access.post ()
-
-(* ── the employer's moves: one route, the state machine decides what is legal ─────────────────────── *)
-
-let move_listing c =
-  let id = param c "id" in
-  let back ?flash ?alert () = see_other ?flash ?alert c ("/listings/" ^ id) in
-  match Option.bind (Conn.body_param c "action") Transitions.of_slug with
-  | Some a when Transitions.by_employer a -> (
-    match Transitions.move (Transitions.User (Accounts.signed_in ~conn:c ())) id a "" with
-    | l -> back ~flash:("Done — it is now " ^ status_word l.status) ()
-    | exception Transitions.Illegal (s, _) -> back ~alert:("Not possible while it is " ^ status_word s) ())
-  | _ -> back ~alert:"Unknown action" ()
-
-(* ── reports: anyone may flag a live den; a honeypot and a per-IP limit keep it from being a spam pipe ─ *)
-
-let report_limit = Paw.Rate_limit.make ~capacity:5 ~per_second:(1. /. 60.) ()
-
-let report c =
-  let slug = param c "slug" in
-  let thanks = see_other c ("/job/" ^ slug ^ "?reported=1") in
-  if Option.value (Conn.body_param c "website") ~default:"" <> "" then thanks (* the honeypot: a bot, thanked *)
-  else
-    let reason = Option.value (Option.bind (Conn.body_param c "reason") Report.reason_of_slug) ~default:Report.Other in
-    (* a guest may report too: the report's reporter is then "" *)
-    match Reports.file slug reason (Fennec.Fur.Form.submitted c "detail") (Option.value (Accounts.me ~conn:c ()) ~default:"") with
-    | _ -> thanks
-    | exception Reports.Not_reportable -> see_other c ("/job/" ^ slug)
-
-(* ── saved searches ───────────────────────────────────────────────────────────────────────────────── *)
-
-let save_search c =
-  let s = Finder.of_query (Option.value (Conn.body_param c "query") ~default:"") in
-  if Finder.is_empty s then see_other c "/search"
-  else
-    match Alerts.save (Accounts.signed_in ~conn:c ()) s with
-    | _ -> see_other ~flash:"Saved — new matches come by email, once a day at most" c "/searches"
-    | exception Alerts.Too_many_searches ->
-      see_other ~alert:(Printf.sprintf "That's %d saved searches — forget one first" Alerts.max_per_seeker) c "/searches"
-
-let forget_search c =
-  Alerts.forget (Accounts.signed_in ~conn:c ()) (param c "id");
-  see_other ~flash:"Forgotten" c "/searches"
-
 (* ── the board ──────────────────────────────────────────────────────────────────────────────────── *)
 
 let web =
   Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
   |> Paw.pipe common
-  |> Paw.use (Paw.under [ "/searches" ] savers)
-  |> Paw.use (Paw.under [ "/listings" ] employers)
-  (* a CV may be up to 2 MB; the whole application form is cut off past 2.5 MB before it is parsed *)
-  |> Paw.use (Paw.under [ "/apply" ] (Paw.Body_limit.make ~max_bytes:(Applying.max_cv + (512 * 1024)) ()))
-  |> Paw.post "/job/:slug/report" (Paw.seq [ report_limit; report ])
-  |> Paw.post "/searches" save_search
-  |> Paw.post "/searches/:id/delete" forget_search
-  |> Paw.post "/listings/:id/move" move_listing
   |> Paw.use (Accounts.sign_in_routes ~after_logout:"/" ())
   (* the form that posts a den changes one too *)
   |> Fennec.apps ~also:[ ("/listings/:id/edit", "/post") ] [ Pages.Routes.board ]

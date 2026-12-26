@@ -3,7 +3,7 @@
 open Hunt.Http
 
 let add_to_pack ?(qty = 1) slug =
-  submit ("/gear/" ^ slug) ~action:"/cart/add" [ ("slug", slug); ("qty", string_of_int qty) ]
+  submit ("/gear/" ^ slug) ~action:"/_do/add_to_pack/add" [ ("qty", string_of_int qty) ]
     ~expect:[ status 303; header_contains "location" ("/gear/" ^ slug ^ "?added=1") ]
 
 let buyer email =

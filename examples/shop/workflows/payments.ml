@@ -16,8 +16,8 @@
    1. [start]: create the provider's session for [o.total] cents in your currency (integer cents map
       1:1 onto every provider's minor-unit amount — no float conversion), put [o.id] in its metadata /
       client reference, return [Redirect session_url]. Success and cancel URLs point at /orders/<id>.
-   2. A webhook route in server.ml ([Paw.post "/payments/webhook"]): verify the provider's signature
-      ([Paw.Webhook.verify]), read the order id from the event, and call [Transitions.mark_paid] — the
+   2. A webhook, web/apps/supply/payments/webhook.ml with [let access = public] and a [post]: verify the provider's
+      signature ([Paw.Webhook.verify]), read the order id from the event, and call [Transitions.mark_paid] — the
       SAME workflow the back-room button calls, so the paid email and the state machine are shared.
    3. Cancelled / expired sessions: either let the order sit in [Awaiting_payment] (the shopkeeper
       cancels it, which returns the stock) or call [Transitions.cancel] from the webhook.

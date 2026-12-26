@@ -1,0 +1,15 @@
+(* What an employer may do with a den of theirs from where it stands, as buttons: on the desk and on the den's own page. *)
+
+let access ~den = Access.own_den (may Access.post ()) ~id:den
+
+let%action move ~(to_ : Moves.action) (l : Listing.t) =
+  let word status = String.lowercase_ascii (Listing.status_label status) in
+  match Transitions.move (User (Accounts.signed_in ())) l.id to_ "" with
+  | l -> stay ~flash:("Done — it is now " ^ word l.status) ()
+  | exception Transitions.Illegal (status, _) -> stay ~alert:("Not possible while it is " ^ word status) ()
+
+let make ~(den : Listing.t) ?(small = false) () =
+  <>{each (Moves.employer_actions den.status) (fun to_ ->
+       <form key=(Moves.action_slug to_) method="post" action=(move ~to_ ~den:den.id)>
+         <button class=(if small then "button small ghost" else "button ghost") type="submit">{Moves.action_label to_}</button>
+       </form>)}</>

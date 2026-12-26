@@ -37,7 +37,7 @@ let locate path =
   up [ Filename.basename path ] (Filename.dirname path)
 
 let agree t ~page ~loads ~submits ~crosses =
-  let write what = Error (Printf.sprintf "write `%s` at the beginning of a line, and nothing between the two words: it is read before the page is compiled" what) in
+  let write what = Error (Printf.sprintf "write `%s` at the beginning of a line, and nothing but attributes between the two words: it is read before the page is compiled" what) in
   let no_such what = Error (Printf.sprintf "a line begins with `%s`, but the page has no such thing: put something in front of the line, if it is a text" what) in
   let read : Model.kind = if List.mem page t.live then Live else if List.mem page t.plain then Plain else Seen in
   match (Model.kind_of ~loads ~submits ~crosses, read) with

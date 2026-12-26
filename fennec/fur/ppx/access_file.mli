@@ -7,6 +7,14 @@ open Ppxlib
     @param at the parts of this address that change, which [access] may ask for by their names *)
 val take : at:string list -> structure -> structure * structure
 
+(** The same where each part comes from somewhere else, for a name and where it is asked for: of a component it stands in the link of an action. *)
+val take_with : part:(string * location -> expression) -> structure -> structure * structure
+
+val find : structure -> structure_item option
+
+(** The parts that [access] asks for, each with how it is written there. *)
+val asks_for : structure -> (string * pattern) list
+
 (** What [access] has proved for the request [conn], [()] where that is nothing. For what stands behind it in the file. *)
 val proved : expression
 
@@ -18,3 +26,6 @@ val typed : expression
 
 (** The names in front of it in the file that it uses: a page that is only drawn makes them anew each time, after the question. *)
 val made_later : structure -> string list
+
+(** The same for another item of the file. *)
+val made_before : structure_item -> structure -> string list

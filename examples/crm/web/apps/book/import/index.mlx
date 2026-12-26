@@ -1,6 +1,6 @@
 (* /import — a manager brings a spreadsheet in. Step 1 of 3: the file is only KEPT here (a draft batch);
-   the next page shows what every row would become, and nothing lands until it is confirmed. The route
-   sits behind a Body_limit (server.ml), so an oversized upload is cut off before it is parsed. *)
+   the next page shows what every row would become, and nothing lands until it is confirmed. What
+   is larger than [@max_body] is cut off before it is parsed. *)
 let access = may ~why:(Access.denial Access.manage) Access.manage
 
 type t = unit
@@ -45,7 +45,7 @@ let view _me (f : Form.ctx) =
        </section>}
   </main>
 
-let submit ~conn me () =
+let[@max_body Sheet.max_bytes + (512 * 1024)] submit ~conn me () =
   match Paw.Conn.file conn "sheet" with
   | None -> again [ ("sheet", "Choose a CSV file") ]
   | Some p -> (

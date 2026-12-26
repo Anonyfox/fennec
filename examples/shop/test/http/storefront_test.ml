@@ -40,10 +40,10 @@ let%http "the pack: adding, merging, totals, shipping" =
       get "/cart" ~expect:[ status 200; body_matches {|data-cart-count="[^>]*>2<|}; body_contains "$9.00" ]);
   check "a POST without the CSRF token is refused" (fun () ->
       get "/" ~expect:[ status 200 ];
-      post "/cart/add" ~form:[ ("slug", "signal-mirror") ] ~expect:[ status 403 ]);
+      post "/_do/add_to_pack/add?slug=signal-mirror" ~form:[ ("qty", "1") ] ~expect:[ status 403 ]);
   check "setting a line to 0 removes it" (fun () ->
       Fsc.add_to_pack "signal-mirror";
-      submit "/cart" ~action:"/cart/set" [ ("slug", "signal-mirror"); ("qty", "0") ] ~expect:[ status 303 ];
+      submit "/cart" ~action:"?do=set&slug=signal-mirror" [ ("qty", "0") ] ~expect:[ status 303; header_is "location" "/cart" ];
       get "/cart" ~expect:[ body_contains "Find some gear" ])
 
 let%http "checkout: an order is placed, the pack empties, the stock drops" =

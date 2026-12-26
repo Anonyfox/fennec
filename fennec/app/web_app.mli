@@ -23,5 +23,9 @@ type t = {
     @raise Invalid_argument for two apps with the same base, for an [also] of no such page, and for an open page in a layout that shows a proof *)
 val add : ?head:string -> ?also:(string * string) list -> t list -> Paw.Endpoint.t -> Paw.Endpoint.t
 
+(** A component with [let%action]s, which its [Who.t] knows with who may: the ppx declares it when the program is loaded, and {!add} gives each action
+    its address, {!Fennec_fur_handler.Action.address}. *)
+val component : string -> Who.t -> unit
+
 (** A part of the address of this request, as [~id] in [let get ~id ~conn ()] of [orders/id_.ml]. *)
 val part : Paw.Conn.t -> string -> string

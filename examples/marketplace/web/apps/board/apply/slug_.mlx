@@ -1,7 +1,6 @@
 (* /apply/:slug — a seeker applies to a live den: name, email, a note, and the CV (multipart). The CV is
    refused unless it is really a PDF or a text file under 2 MB (Applying.check: extension, declared type
-   AND the bytes); the route itself sits behind a Body_limit (server.ml), so a huge upload is cut off
-   before it is ever parsed. One application per den: applying twice just shows the first. *)
+   AND the bytes); what is larger still is cut off before it is parsed ([@max_body]). One application per den: applying twice just shows the first. *)
 
 let access = may Access.apply
 
@@ -45,7 +44,7 @@ let view (listing, email) (f : Form.ctx) =
        </>}
   </main>
 
-let submit ~slug ~conn me (t : t) =
+let[@max_body Applying.max_cv + (512 * 1024)] submit ~slug ~conn me (t : t) =
   match listing slug with
   | None -> redirect "/search"
   | Some l -> (

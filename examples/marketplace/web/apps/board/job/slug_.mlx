@@ -29,6 +29,15 @@ let may_see (l : Listing.t) =
   l.status = Published
   || match Fennec.Accounts.me () with Some uid -> Access.owns uid l.org || Access.can uid Access.moderate | None -> false
 
+(* Anybody may, a guest too: the report's reporter is then "". Whoever fills [website], which people do not see, is a bot, and is thanked. *)
+let%action[@limit 5, 1. /. 60.] report ~slug () (reason : Report.reason) (detail : string) (website : string) =
+  let thanks () = redirect ("/job/" ^ slug ^ "?reported=1") in
+  if website <> "" then thanks ()
+  else
+    match Reports.file slug reason detail (Option.value (Accounts.me ()) ~default:"") with
+    | _ -> thanks ()
+    | exception Reports.Not_reportable -> stay ()
+
 let view =
   match Listing.find_one Listing.([%q slug = slug]) with
   | Some l when may_see l ->
@@ -47,6 +56,7 @@ let view =
       | None -> None
     in
     <main class="wrap job">
+      <Notice />
       {if l.status <> Published then
          <p class="notice" data_preview="">{"Preview — this den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ ", so only you can see it."}</p>
        else <></>}
@@ -81,7 +91,7 @@ let view =
       {if l.status = Published then
          <details class="report">
            <summary>Report this den</summary>
-           <form method="post" action={"/job/" ^ l.slug ^ "/report"} data_report="">
+           <form method="post" action=report data_report="">
              <label class="field"><span class="field-label">What's wrong?</span>
                <select name="reason">
                  {each Report.reasons (fun r -> <option key=(Report.reason_slug r) value=(Report.reason_slug r)>{Report.reason_label r}</option>)}

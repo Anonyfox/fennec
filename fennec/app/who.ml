@@ -10,12 +10,17 @@ let only ?(why = "You may not open this.") holds () =
 let may ?why permission = only ?why (fun user -> Accounts.permits user permission)
 let in_role ?why role = only ?why (fun _ -> Accounts.in_role role)
 
-type t = { ask : (Paw.Conn.t -> unit) option; alone : bool; shows : bool; above : t list }
+type actions = Paw.Conn.t -> (string * (unit -> Fennec_web.Form.outcome)) list
+type t = { ask : (Paw.Conn.t -> unit) option; alone : bool; shows : bool; takes : int option; does : actions option; above : t list }
 
-let anybody = { ask = None; alone = false; shows = false; above = [] }
+let anybody = { ask = None; alone = false; shows = false; takes = None; does = None; above = [] }
 let asks ask = { anybody with ask = Some ask }
 let opened t = { t with alone = true }
 let shows t = { t with shows = t.ask <> None }
+let takes sizes t = { t with takes = Some (List.fold_left max 0 sizes) }
+let does actions t = { t with does = Some actions }
+let actions t = t.does
+let body t = Option.map (fun bytes -> `Whole bytes) t.takes
 let below above t = { t with above }
 let lacks_a_proof ~layout page = page.alone && List.exists (fun t -> t.shows) (layout :: page.above)
 let is_closed t = t.ask <> None
@@ -44,6 +49,28 @@ let before t serve =
     fun conn ->
       Paw.Conn.with_current conn (fun () -> ask conn);
       serve conn
+
+let by_visitor conn =
+  match Accounts.me ~conn () with
+  | Some user -> "user " ^ user
+  | None -> ( match Paw.Conn.remote_ip conn with Some ip -> Paw.Ip.counts_as ip | None -> "")
+
+exception Too_many
+let limit ~burst ~per_second =
+  let count = Paw.Rate_limit.make ~key:by_visitor ~capacity:burst ~per_second ~deny:(fun _ _ -> raise Too_many) () in
+  fun conn act ->
+    match count conn with
+    | _ -> act ()
+    | exception Too_many -> raise (Fur.Forbidden "Slow down — try again in a moment")
+
+let%test "a limit counts for each visitor, and says no in words" =
+  let limited = limit ~burst:2 ~per_second:0. in
+  let from ip = match limited (Paw.Conn.make (Paw.Http.make_request ~meth:POST ~path:"/" ~remote_ip:(Some ip) ())) Fun.id with () -> "" | exception Fur.Forbidden why -> why in
+  let first = from "10.0.0.1" in
+  let second = from "10.0.0.1" in
+  let third = from "10.0.0.1" in
+  let other = from "10.0.0.2" in
+  [ first; second; third; other ] = [ ""; ""; "Slow down — try again in a moment"; "" ]
 
 let further_in page serve = if page.alone then serve else List.fold_right before page.above serve
 

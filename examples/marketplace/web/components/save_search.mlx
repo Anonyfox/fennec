@@ -1,0 +1,18 @@
+(* "Email me new matches": keeps a search for the daily digest. [query] is the search as it stands in the address, [words] says it to people. *)
+
+let access = may Access.save_search
+
+let%action save ~query me =
+  let search = Finder.of_query query in
+  if Finder.is_empty search then redirect "/search"
+  else
+    match Alerts.save me search with
+    | _ -> redirect ~flash:"Saved — new matches come by email, once a day at most" "/searches"
+    | exception Alerts.Too_many_searches ->
+      redirect ~alert:(Printf.sprintf "That's %d saved searches — forget one first" Alerts.max_per_seeker) "/searches"
+
+let make ~query ~words () =
+  <form class="save-search" method="post" action=(save ~query) data_save_search="">
+    <span>Get new matches for <b>{words}</b> by email, once a day at most.</span>
+    <button class="button ghost" type="submit">Email me new matches</button>
+  </form>

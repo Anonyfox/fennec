@@ -17,9 +17,10 @@ let%http "a guest browses, and is sent to sign in for everything else" =
   check "the desk sends a guest to its sign-in" (fun () ->
       get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ]);
   check "a guest cannot POST past a guard either" (fun () ->
-      post "/searches" ~form:[ ("query", "region=oasis") ] ~expect:[ status 403; body_contains "CSRF" ];
+      post "/_do/save_search/save?query=region%3Doasis" ~form:[] ~expect:[ status 403; body_contains "CSRF" ];
       (* a real session's token still doesn't get a guest past the guard *)
-      submit "/login" ~action:"/searches" [ ("query", "region=oasis") ] ~expect:[ status_3xx; header_contains "location" "/login" ])
+      submit "/login" ~action:"/_do/save_search/save?query=region%3Doasis" [] ~expect:[ status_3xx; header_is "location" "/login?next=%2Flogin" ];
+      submit "/login" ~action:"/searches?do=forget&id=x" [] ~expect:[ status_3xx; header_contains "location" "/login" ])
 
 let%http "a seeker applies and saves searches — nothing of the employer's or the desk's" =
  fun () ->
@@ -44,7 +45,8 @@ let%http "an employer manages their own dens only" =
       get "/" ~endpoint:"admin" ~expect:[ status 403 ];
       get theirs ~expect:[ status 404 ];
       get (theirs ^ "/edit") ~expect:[ status 404 ];
-      submit "/dashboard" ~action:(theirs ^ "/move") [ ("action", "withdraw") ] ~expect:[ status 404 ];
+      let id = List.nth (String.split_on_char '/' theirs) 2 in
+      submit "/dashboard" ~action:("/_do/den_moves/move?to_=withdraw&den=" ^ id) [] ~expect:[ status 404 ];
       get "/dashboard" ~expect:[ status 200; body_not_contains "Mirage keeper" ])
 
 let%http "a moderator works the desk, not the board's private pages" =

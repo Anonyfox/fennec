@@ -1,8 +1,14 @@
 let key = "do"
-let link name values = Fur.Url.with_query "" ((key, name) :: values)
+let place = "/_do/"
+let address ~component name = place ^ component ^ "/" ^ name
+
+let link ?component name values =
+  match component with None -> Fur.Url.with_query "" ((key, name) :: values) | Some component -> Fur.Url.with_query (address ~component name) values
 
 let%test "a link stays at its page, and holds any text" =
   link "remove" [ ("user", "u1") ] = "?do=remove&user=u1" && link "rename" [ ("to", "a&b=c") ] = "?do=rename&to=a%26b%3Dc"
+
+let%test "that of a component is the same on every page" = link ~component:"add_to_cart" "add" [ ("slug", "tea") ] = "/_do/add_to_cart/add?slug=tea" && link ~component:"bell" "off" [] = "/_do/bell/off"
 
 let number x = if Float.is_integer x && Float.abs x < 1e15 then Printf.sprintf "%.0f" x else Printf.sprintf "%.17g" x
 

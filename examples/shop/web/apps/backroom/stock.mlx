@@ -2,6 +2,10 @@
    same line the Monday digest email uses) — with a restock form per product. *)
 let () = Head.title "Stock — Back room"
 
+let%action restock ~slug () (n : int) =
+  let p = Shelf.restock slug n in
+  stay ~flash:(Printf.sprintf "%s: %d on the shelf" p.name p.stock) ()
+
 let view =
   let products = Product.all () |> List.sort (fun (a : Product.t) b -> compare (a.stock, a.name) (b.stock, b.name)) in
   <>
@@ -17,8 +21,7 @@ let view =
              <td class="muted">{Product.category_label p.category}</td>
              <td class=(if p.stock < Shelf.low_threshold then "num low" else "num")>{p.stock}</td>
              <td>
-               <form class="inline" method="post" action="/stock/restock">
-                 <input type="hidden" name="slug" value=p.slug />
+               <form class="inline" method="post" action=(restock ~slug:p.slug)>
                  <input type="number" name="n" min="1" max="500" value="10" aria_label="How many" />
                  <button class="btn quiet" type="submit">Add</button>
                </form>

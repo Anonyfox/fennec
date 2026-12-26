@@ -51,6 +51,18 @@ val below : t list -> t -> t
 (** Whether nobody is asked for a proof that one of its layouts shows: the page is {!opened}. *)
 val lacks_a_proof : layout:t -> t -> bool
 
+(** So large a body may come, of which the largest counts. What is larger is a 413, before it is sent or read. *)
+val takes : int list -> t -> t
+
+val body : t -> Paw.Body.policy option
+
+type actions = Paw.Conn.t -> (string * (unit -> Fennec_web.Form.outcome)) list
+
+(** What the [let%action]s of a component do, or of a page that its app draws, once it has said who may. *)
+val does : actions -> t -> t
+
+val actions : t -> actions option
+
 (** The page, once its own question is answered. *)
 val before : t -> Paw.t -> Paw.t
 
@@ -68,6 +80,10 @@ val given : (Paw.Conn.t -> 'proof) -> ('proof -> 'a) -> 'proof -> 'a
 
 (** Draws with the request that a page is drawn for. *)
 val drawn : (Paw.Conn.t -> 'a) -> 'a
+
+(** So many at once and then so many a second for each visitor: somebody who is signed in, or an address. It is counted once it is made.
+    @raise Fur.Forbidden for one more, which a form and an action say as any other refusal *)
+val limit : burst:int -> per_second:float -> Paw.Conn.t -> (unit -> 'a) -> 'a
 
 (** Whether anything is asked. *)
 val is_closed : t -> bool

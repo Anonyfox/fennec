@@ -49,7 +49,29 @@ let view … = <form method="post" action=(set_role ~user:m.user)><select name="
 - An argument with a label stands in the link. Behind what `access` has proved come the fields of the form by their names, or the whole form by its model.
 - It answers as a `submit` does, and with `stay ()`: back to the page, with the query it had.
 - What is refused is the alert of the page. A link that no page has written is a 404.
-- A component gets its links from the page, as functions, so it knows no address (`examples/saas/web/components/member_table.mlx`).
+- A page with a `view` alone has actions too. Its app draws it, so an action there ends in `stay` or `redirect`, and has no `page` of its own.
+
+A component has them as well, so "add to cart" is one file with its markup:
+
+```ocaml
+let access = may Access.save_search
+
+let%action save ~query me =
+  ignore (Alerts.save me (Finder.of_query query));
+  stay ~flash:"Saved" ()
+
+let make ~query () = <form method="post" action=(save ~query)><button>Email me new matches</button></form>
+```
+
+- It may stand on any page, also on one that is open to everybody. So it says itself who may, and does not compile without `access`. Otherwise a public page
+  could be used to reach what a closed one guards.
+- Its actions have an address of their own, `/_do/save_search/save?query=…`, on each endpoint that shows pages. What `access ~pack` asks for stands in every link of it.
+- `stay ()` leads back to whatever page it stood on: path and query of the `Referer`, never another host. A guest is sent to sign in, and from there to that page.
+- What depends on the page is better a function that the page gives (`examples/saas/web/components/member_table.mlx`): there the page's `access` counts.
+
+`let%action[@limit 5, 1. /. 60.] report …` lets each visitor do it five times at once and then once a minute: somebody signed in, or an address. One more is a
+refusal like any other. `let[@max_body 20 * 1024 * 1024] submit …` says how much may come, where it is 8 MB otherwise; what is larger is a 413 before it is sent. Both
+stand at a `submit` or an action, and at anything else they are an error.
 
 ## Who asks, and for what, is known once
 

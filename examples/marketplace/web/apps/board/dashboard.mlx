@@ -1,6 +1,5 @@
 (* The employer's desk: their org, every den they posted with where it
-   stands, how many applied, and the buttons the state machine allows from there (the same table that
-   guards the POST — a button the table forbids is never rendered). Employers only. *)
+   stands, how many applied, and what may be done with it from there. Employers only. *)
 
 let access = may Access.post
 
@@ -29,12 +28,7 @@ let view me =
                   <td><a href={"/listings/" ^ l.id}>{l.title}</a></td>
                   <td><Status_chip status=l.status /></td>
                   <td>{string_of_int (applied l)}</td>
-                  <td class="actions">
-                    {each (Transitions.employer_actions l.status) (fun a ->
-                       <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
-                         <button class="button small ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
-                       </form>)}
-                  </td>
+                  <td class="actions"><Den_moves den=l small=true /></td>
                 </tr>)}
            </tbody>
          </table>}

@@ -1,7 +1,7 @@
 (* Applying — a seeker's note and CV for one live listing. The CV is checked like any upload from the open
    internet must be: an allowlist of kinds (PDF or plain text), checked three ways (the extension, the
    declared content type, and the bytes themselves — a PDF starts with "%PDF-", a text file holds no NULs
-   and is UTF-8), and a size cap below the route's Body_limit (server.ml) so the seeker gets a sentence,
+   and is UTF-8), and a size cap below that of the form's [@max_body] so the seeker gets a sentence,
    not a bare 413. The bytes go to file storage in the app's own database — never the web root. *)
 
 let max_cv = 2 * 1024 * 1024

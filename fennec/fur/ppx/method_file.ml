@@ -49,23 +49,10 @@ let args_codec ~loc (codecs : expression list) : expression =
     second (Meteor's DDPRateLimiter rule, in one attribute). Server-side, charged before the
     [let%authorize] guard and the body; an empty bucket denies the call ([Pulse.limit]). *)
 let limit ~name (vb : value_binding) : expression option =
-  List.find_map
-    (fun a ->
-      if a.attr_name.txt <> "limit" then None
-      else
-        let loc = a.attr_loc in
-        match a.attr_payload with
-        | PStr [ { pstr_desc = Pstr_eval ([%expr 0, [%e? _]], _); _ } ] ->
-            Location.raise_errorf ~loc "fennec: a limit of 0 at once would let nobody call this method. Without [@limit] everybody may, as often as they like"
-        | PStr [ { pstr_desc = Pstr_eval ([%expr [%e? burst], [%e? per_second]], _); _ } ] ->
-            Some
-              [%expr
-                Fennec_pulse_live_client.Pulse.limit ~name:[%e Ast_builder.Default.estring ~loc name] ~burst:[%e burst]
-                  ~per_second:[%e per_second] ()]
-        | _ ->
-            Location.raise_errorf ~loc
-              "fennec: write a method's rate limit as [@limit burst, per_second] — e.g. [@limit 10, 1.] (10 at once, then one a second, per caller)")
-    vb.pvb_attributes
+  Option.map
+    (fun (loc, burst, per_second) ->
+      [%expr Fennec_pulse_live_client.Pulse.limit ~name:[%e Ast_builder.Default.estring ~loc name] ~burst:[%e burst] ~per_second:[%e per_second] ()])
+    (Limit_of.read vb.pvb_attributes)
 
 let lower str =
   let open Ast_builder.Default in
@@ -208,7 +195,7 @@ let lower str =
                     Fennec_pulse_live_client.Pulse.method_ [%e estring ~loc name] ~args:[%e args_e] ~result:[%e result_e]
                       ~stub:[%e stub] ~server:[%e server_fn] ()]
             in
-            let pvb_attributes = List.filter (fun a -> a.attr_name.txt <> "limit") vb.pvb_attributes in
+            let pvb_attributes = Limit_of.without vb.pvb_attributes in
             { item with pstr_desc = Pstr_value (rf, [ { vb with pvb_expr = call; pvb_attributes } ]) }
         | Pexp_function _ ->
             refuse vb.pvb_pat.ppat_loc "annotate what this method returns — the wire contract is derived from the signature, %s" as_in
