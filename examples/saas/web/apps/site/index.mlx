@@ -10,7 +10,7 @@ let view =
         <p class="eyebrow">"For den-building crews"</p>
         <h1>"How fox packs ship."</h1>
         <p class="lead">"One live board for the whole pack. Drag a card from “To dig” to “Done” and every packmate sees it move — no refresh, no status meeting."</p>
-        <p class="cta"><a class="button" href=(Here.app "/signup")>"Start your pack — free"</a> <a class="button ghost" href=(Here.app "/login")>"Sign in"</a></p>
+        <p class="cta"><a class="button" href=(Paw.Url.absolute ~endpoint:"app" "/signup")>"Start your pack — free"</a> <a class="button ghost" href=(Paw.Url.absolute ~endpoint:"app" "/login")>"Sign in"</a></p>
       </div>
     </section>
     <section class="wrap features">
@@ -38,7 +38,7 @@ let view =
             <li>{text (Printf.sprintf "Up to %d packmates" Plan.free_members)}</li>
             <li>"The Monday digest"</li>
           </ul>
-          <a class="button ghost" href=(Here.app "/signup")>"Start free"</a>
+          <a class="button ghost" href=(Paw.Url.absolute ~endpoint:"app" "/signup")>"Start free"</a>
         </article>
         <article class="plan pro">
           <h3>"Pro"</h3>
@@ -48,7 +48,7 @@ let view =
             <li>"Unlimited packmates"</li>
             <li>"Everything in Free"</li>
           </ul>
-          <a class="button" href=(Here.app "/signup")>"Start free, upgrade any time"</a>
+          <a class="button" href=(Paw.Url.absolute ~endpoint:"app" "/signup")>"Start free, upgrade any time"</a>
         </article>
       </div>
     </section>

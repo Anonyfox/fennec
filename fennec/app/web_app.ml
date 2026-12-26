@@ -27,10 +27,12 @@ let add ?head apps endpoint =
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
     | pattern, Drawn -> Paw.get pattern (fun conn -> conn) endpoint
   in
-  let app endpoint { mount; styles; pages } =
-    List.fold_left page endpoint pages |> Paw.app ~at:(if mount.base = "" then "/" else mount.base) (Fur_ssr.handler ~styles ?head_extra:head ~mounts:[ mount ])
+  let pages endpoint app = List.fold_left page endpoint app.pages in
+  let rest endpoint { mount; styles; _ } =
+    Paw.app ~at:(if mount.base = "" then "/" else mount.base) (Fur_ssr.handler ~styles ?head_extra:head ~mounts:[ mount ]) endpoint
   in
-  List.fold_left app endpoint apps
+  (* first the addresses of all of them: an app says of what is below its base that it is not there, and another one may have a page there *)
+  List.fold_left rest (List.fold_left pages endpoint apps) apps
 
 let%fixture app ?(base = "") name pages =
   let router = Fur.Router.make ~base ~not_found:(fun () () -> Fur.text ("not in " ^ name)) () in
@@ -59,6 +61,10 @@ let%test "an app below another one has its addresses, in whatever order they are
   let answer = answer [ app "front" [ ("/", Drawn) ]; app ~base:"/desk" "desk" [ ("/", Drawn); ("/:id", serves "record ") ] ] in
   answer "/desk" = (200, "<!doctype html>desk shows /desk") && answer "/desk/7" = (200, "record 7") && answer "/desk/a/b" = (404, "<!doctype html>not in desk")
   && answer "/x" = (404, "<!doctype html>not in front")
+
+let%test "a page may be below the base of another app" =
+  let answer = answer [ app ~base:"/p" "tool" [ ("/:pack", Drawn) ]; app "door" [ ("/p", serves "home"); ("/p/:id/settings", serves "settings of ") ] ] in
+  answer "/p" = (200, "home") && answer "/p/7" = (200, "<!doctype html>tool shows /p/7") && answer "/p/7/settings" = (200, "settings of 7") && answer "/p/7/x" = (404, "<!doctype html>not in tool")
 
 let%test "two apps at one place are told" = match add [ app "a" []; app "b" [] ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument _ -> true
 

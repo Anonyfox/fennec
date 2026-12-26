@@ -1,9 +1,0 @@
-; The document shells: `site` (the marketing pages), `tool` (the live board — the one with a bundle) and
-; `default` (sign-in, onboarding, settings: server-rendered pages of the app endpoint, zero JS).
-(include_subdirs unqualified)
-(library
- (name pb_documents)
- (wrapped false)
- (libraries fennec.fur)
- (preprocess (pps fennec.fur.ppx))
- (flags (:standard -open Fennec_fur)))

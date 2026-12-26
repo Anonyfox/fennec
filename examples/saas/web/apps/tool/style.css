@@ -1,0 +1,4 @@
+/* The tool's stylesheet — the tokens, the page frame. The board's look lives in its components. */
+
+html, body { background: var(--paper); }
+.notfound { text-align: center; padding-top: 4rem; }

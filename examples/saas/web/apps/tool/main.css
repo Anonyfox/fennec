@@ -1,9 +1,0 @@
-/* The tool's stylesheet — the tokens, the page frame. The board's look lives in its components. */
-@layer theme, app;
-
-@import url("styles/theme.css") layer(theme);
-
-@layer app {
-  html, body { background: var(--paper); }
-  .notfound { text-align: center; padding-top: 4rem; }
-}

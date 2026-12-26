@@ -1,1 +1,8 @@
+(* The boards of a pack, live. *)
+let base = "/p"
+
+let () =
+  Head.meta ~name:"robots" "noindex";
+  Head.meta ~name:"theme-color" "#23312b"
+
 let view = <div class="tool">{outlet ()}</div>

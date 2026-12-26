@@ -2,14 +2,10 @@
 ; wrong account, a full pack), another pack's member who reaches nothing, roles and the last alpha, the activity feed, the
 ; Monday digest through run_due, and what goes with a pack that is deleted, down to its audit log. (The rules alone are
 ; tested where they stand, in collections/.)
-(executable
- (name test_packs)
- (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec.data pb_collections pb_workflows
-   eio eio_main eio.unix unix mirage-crypto-rng.unix)
- (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_packs.exe)
- (action
-  (run ./test_packs.exe)))
+(tests
+ (names test_packs)
+ (build_if
+  (= %{context_name} default))
+ (libraries app fennec.testing)
+ (preprocess
+  (pps fennec.pulse.sift.ppx)))

@@ -72,16 +72,15 @@ examples/saas/
   collections/         # pack, mate, board, column, card, activity, presence, prefs (+ rank, names)
                        # and plan.ml — entitlements, one source of truth
   web/
-    apps/site/         # pricing/pitch (static SSR)
-    apps/door/         # sign-in (static)
-    apps/tool/         # the tool (SPA): /p/:pack, /p/:pack/b/:board
+    theme.css          # the colours and fonts of all three apps
+    apps/site/         # the pitch and the pricing
+    apps/door/         # plain pages and forms: login, signup, new, invite/token_, me, and p/pack_/ with welcome,
+                       # members, settings, upgrade, danger
+    apps/tool/         # the live boards: /p/:pack, /p/:pack/b/:board
     components/        # board_view.mlx, lane.mlx, card_editor.mlx, member_table.mlx, topbar.mlx …
-    documents/         # site.mlx, tool.mlx, default.mlx (the forms)
-    handlers/          # signup / welcome / new_pack (onboarding), invite (accept), members, me,
-                       # pack_settings, upgrade, danger (settings)
     methods/           # add_board / add_column / add_card / move_card / edit_card / remove_card / heartbeat
   workflows/           # scoped.ml (THE tenancy rule), packs, team (invites), boards, cards, billing,
-                       # feed.ml ([@after] activity), digest.ml ([@cron "0 7 * * 1"]), access, mails
+                       # feed.ml ([@after] activity), weekly_digest.ml ([@cron "0 7 * * 1"]), access, mails
   test/
     core/              # the pack rules and workflows end to end
     http/              # tenancy isolation matrix, entitlement limits, invite both-paths

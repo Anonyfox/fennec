@@ -1,5 +1,0 @@
-(* The marketing face: mounted at the web endpoint's root, static — every page renders on the server and
-   ships no JavaScript, the fastest thing a search engine or a first-time visitor can load. *)
-let base = ""
-let template = Site.make
-let static = true

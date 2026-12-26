@@ -4,7 +4,7 @@
 
    Invites are single-use links with an expiry (accounts stores only their hash). Inviting an address that
    already has a pending invite RESENDS it — same row, a fresh link, the old one dead. Accepting works
-   three ways (handlers/invite.mlx): signed in as the invited address, signed out with an account (sign
+   three ways (apps/door/invite/token_.mlx): signed in as the invited address, signed out with an account (sign
    in, then accept), or brand new (sign up with that address, then accept). *)
 
 module Accounts = Fennec.Accounts

@@ -1,1 +1,8 @@
+(* The ways in, and what is set up once: plain pages and forms, which work before there is any JavaScript. *)
+let static = true
+
+let () =
+  Head.meta ~name:"robots" "noindex";
+  Head.meta ~name:"theme-color" "#23312b"
+
 let view = <div class="door">{outlet ()}</div>

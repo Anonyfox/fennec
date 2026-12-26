@@ -1,12 +1,15 @@
-(* The marketing shell: the bar with the way in, the page, the footer. *)
+(* What the world sees: the way in above, the footer below. *)
+let static = true
+let () = Head.meta ~name:"theme-color" "#23312b"
+
 let view =
   <div class="site">
     <header class="bar wrap">
       <a class="brand" href="/"><span class="mark" aria-hidden="true"></span>"Packboard"</a>
       <nav>
         <a href="/#pricing">"Pricing"</a>
-        <a href=(Here.app "/login")>"Sign in"</a>
-        <a class="button small" href=(Here.app "/signup")>"Start a pack"</a>
+        <a href=(Paw.Url.absolute ~endpoint:"app" "/login")>"Sign in"</a>
+        <a class="button small" href=(Paw.Url.absolute ~endpoint:"app" "/signup")>"Start a pack"</a>
       </nav>
     </header>
     {outlet ()}

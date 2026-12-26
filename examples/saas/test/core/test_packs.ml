@@ -142,7 +142,7 @@ let () =
   check "a card needs a title" (refusal (fun () -> Cards.add_card rumi dig.id " ") = Some "Give the card a name");
   check "only a packmate can take a card" (refusal (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" vex "") = Some "Only a packmate can take a card");
   check "a due date is a day" (refusal (fun () -> Cards.edit_card rumi c1.id "Dig the vent" "" "" "soon") = Some "A due date is a day, like 2026-12-24");
-  let _ = Cards.edit_card rumi c2.id "Line the walls" "" kit (Digest.day_of (Unix.gettimeofday () +. day)) in
+  let _ = Cards.edit_card rumi c2.id "Line the walls" "" kit (Weekly_digest.day_of (Unix.gettimeofday () +. day)) in
   check "the feed says who got it and when it's due"
     (let whats = List.map (fun (a : Activity.t) -> a.what) (Activity.where Activity.([%q board = board.id])) in
      List.mem "gave “Line the walls” to kit" whats && List.exists (fun w -> contains w "set “Line the walls” due") whats);

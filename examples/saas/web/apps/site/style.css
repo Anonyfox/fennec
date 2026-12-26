@@ -1,0 +1,29 @@
+/* The marketing stylesheet — the tokens, then the page. */
+
+.wrap { max-width: var(--wrap); margin: 0 auto; padding: 0 1.25rem; }
+.bar { display: flex; align-items: center; justify-content: space-between; padding-top: 1rem; padding-bottom: 1rem; }
+.bar nav { display: flex; gap: 1.2rem; align-items: center; }
+.bar nav a:not(.button) { color: var(--ink); text-decoration: none; }
+.brand { display: flex; gap: .5rem; align-items: center; font-family: var(--font-display); font-weight: 800; font-size: 1.25rem; color: var(--pine); text-decoration: none; }
+.mark { width: 1.4rem; height: 1.4rem; border-radius: 6px; background: linear-gradient(90deg, var(--tape) 0 30%, var(--pine) 30% 36%, var(--stone-deep) 36% 64%, var(--pine) 64% 70%, var(--stone-deep) 70%); }
+.button { display: inline-block; background: var(--pine); color: #fff; border: 0; border-radius: 999px; padding: .7rem 1.4rem; font: inherit; font-weight: 700; text-decoration: none; }
+.button:hover { background: var(--pine-soft); }
+.button.ghost { background: transparent; color: var(--pine); border: 1.5px solid var(--pine); }
+.button.small { padding: .4rem 1rem; }
+.hero { padding: 4.5rem 0 4rem; background: var(--stone); background-image: repeating-linear-gradient(90deg, transparent 0 15.5rem, rgba(35, 49, 43, .06) 15.5rem 15.6rem); }
+.hero h1 { font-size: clamp(2.6rem, 7vw, 4.6rem); margin: 0 0 .8rem; color: var(--pine); }
+.eyebrow { text-transform: uppercase; letter-spacing: .12em; font-size: .8rem; color: var(--tape-deep); font-weight: 700; margin: 0 0 .6rem; }
+.lead { max-width: 38rem; font-size: 1.15rem; }
+.cta { display: flex; gap: .8rem; flex-wrap: wrap; margin-top: 1.6rem; }
+.features { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 2rem; padding-top: 3.5rem; padding-bottom: 2rem; }
+.features h2 { font-size: 1.3rem; margin: 0 0 .4rem; }
+.pricing { padding-top: 2rem; padding-bottom: 4rem; }
+.plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1.4rem; max-width: 46rem; }
+.plan { background: #fff; border: 1.5px solid var(--stone-deep); border-radius: var(--radius); padding: 1.4rem 1.6rem; }
+.plan.pro { border-color: var(--tape); box-shadow: 0 0 0 3px rgba(242, 184, 75, .25); }
+.plan h3 { margin: 0; }
+.price { font-size: 2rem; font-weight: 800; margin: .4rem 0; }
+.price small { font-size: .9rem; font-weight: 400; color: var(--muted); }
+.plan ul { padding-left: 1.1rem; margin: 0 0 1.2rem; }
+.foot { color: var(--muted); font-size: .9rem; padding-top: 2rem; padding-bottom: 2rem; border-top: 1px solid var(--stone-deep); }
+.notfound { padding-top: 3rem; padding-bottom: 4rem; }

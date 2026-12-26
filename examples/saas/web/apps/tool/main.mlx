@@ -1,5 +1,0 @@
-(* The tool: mounted under /p on the app endpoint — /p/<pack> (its boards) and /p/<pack>/b/<board> (one
-   board). Every /p route sits behind the tenancy guard on the server (Scoped.paw): a pack you aren't in
-   is a 404 before this app ever renders. *)
-let base = "/p"
-let template = Tool.make

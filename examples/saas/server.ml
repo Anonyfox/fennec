@@ -1,8 +1,8 @@
 (* Packboard — the whole server. TWO endpoints:
 
-     web   the marketing face (site_app: the pitch, the pricing) — public, static, indexable;
+     web   the marketing face (apps/site: the pitch, the pricing) — public, static, indexable;
      app   the product (app.localhost in development): sign-in and signup, the invite link, onboarding,
-           the settings pages (form handlers), and under /p the live board (tool_app, an SPA on the socket).
+           the settings pages (apps/door, plain forms), and under /p the live board (apps/tool).
 
    The tenancy guard (Scoped.paw) owns every /p/<pack>/… route: a pack you aren't in is a 404 — never a
    403, which would confirm it exists. The alpha's pages additionally ask the ONE policy for
@@ -14,14 +14,11 @@
      /  /new  /me                         → sign in    ✓         ✓         ✓         ✓
      /p/<pack>  /b/<board>  /members      → sign in    ✓         ✓         ✓         404
      /p/<pack>/settings /upgrade /danger  → sign in    403       403       ✓         404
-     board methods (move, add, edit …)    refused      refused   ✓         ✓         "Not found"
-
-   `fennec dev` discovers THIS file because it calls Fennec.serve (web → its port, app → the next). *)
+     board methods (move, add, edit …)    refused      refused   ✓         ✓         "Not found" *)
 
 module Pulse = Fennec.Pulse
 module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
-module Handler = Fennec.Fur.Handler
 
 let common =
   [ Paw.Logger.make ();
@@ -30,15 +27,10 @@ let common =
 
 (* ── the marketing face ─────────────────────────────────────────────────────────────────────────── *)
 
-let robots c =
-  Conn.text c (String.concat "\n" [ "User-agent: *"; "Allow: /"; "Sitemap: " ^ Paw.Url.absolute ~endpoint:"web" "/sitemap.xml"; "" ])
-
 let web =
   Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
   |> Paw.pipe common
-  |> Paw.get "/sitemap.xml" (Paw.Sitemap.serve (fun () -> [ Paw.Sitemap.page ~changefreq:"weekly" "/" ]))
-  |> Paw.get "/robots.txt" robots
-  |> Paw.app (Fur_ssr.handler ~styles:Pb_styles.css ~mounts:[ Site_app.Routes.mount ])
+  |> Fennec.apps [ Pages.Routes.site ]
 
 (* ── the app ────────────────────────────────────────────────────────────────────────────────────── *)
 
@@ -56,33 +48,17 @@ let not_found_page =
   Paw.Http.html ~status:404
     {|<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Not found — Packboard</title><link rel="stylesheet" href="/_apps/door/main.css"></head><body><main class="card-page notfound"><h1>Not found</h1><p>Nothing here — or nothing you're part of.</p><a href="/">← back to your packs</a></main></body></html>|}
 
-(* the app's front door: your first pack, or founding one *)
-let home c =
-  match Packs.of_user (Accounts.signed_in ~conn:c ()) with p :: _ -> Conn.redirect c ("/p/" ^ p.id) | [] -> Conn.redirect c "/new"
-
 let app =
   Paw.endpoint ~name:"app" ~hosts:[ "app.localhost" ] ()
   |> Paw.pipe common
   (* after static: a stylesheet never carries a session cookie *)
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  |> Paw.get "/robots.txt" (fun c -> Conn.text c "User-agent: *\nDisallow: /\n")
   (* everything but the ways in (signing up, an invite) needs a signed-in person *)
   |> Paw.use (Accounts.gate ~public:[ "/signup"; "/invite" ] ())
   |> Paw.use Scoped.paw
   |> Paw.use alpha_only
   |> Paw.use (Pulse.serve_ddp ())
-  |> Paw.get "/" home
-  |> Paw.get "/p" (fun c -> Conn.redirect c "/")
-  |> Paw.form "/signup" Pb_handlers.Signup.serve
-  |> Paw.form "/invite/:token" Pb_handlers.Invite.serve
-  |> Paw.form "/new" Pb_handlers.New_pack.serve
-  |> Paw.form "/me" Pb_handlers.Me.serve
-  |> Paw.form "/p/:pack/welcome" Pb_handlers.Welcome.serve
-  |> Paw.form "/p/:pack/members" Pb_handlers.Members.serve
-  |> Paw.form "/p/:pack/settings" Pb_handlers.Pack_settings.serve
-  |> Paw.form "/p/:pack/upgrade" Pb_handlers.Upgrade.serve
-  |> Paw.form "/p/:pack/danger" Pb_handlers.Danger.serve
-  |> Paw.app (Fur_ssr.handler ~styles:Pb_styles.css ~mounts:[ Tool_app.Routes.mount; Door_app.Routes.mount ])
+  |> Fennec.apps [ Pages.Routes.tool; Pages.Routes.door ]
 
 (* ── the live board's reads: every one pack-scoped, through the one accessor ───────────────────────── *)
 
