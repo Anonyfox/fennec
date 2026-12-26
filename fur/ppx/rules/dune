@@ -1,8 +1,0 @@
-; What fur.ppx does to a file, for a ppx that does more in the same process.
-
-(library
- (name fur_ppx_rules)
- (public_name fur.ppx.rules)
- (libraries ppxlib fur.spec fur.tools)
- (preprocess
-  (pps ppxlib.metaquot)))

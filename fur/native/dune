@@ -1,5 +1,0 @@
-(library
- (name fur_platform_native)
- (public_name fur.platform.native)
- (implements fur_platform)
- (libraries eio unix))

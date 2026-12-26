@@ -1,7 +1,0 @@
-; Pages and mails, as HTML.
-
-(library
- (name fur_server)
- (public_name fur.server)
- (wrapped false)
- (libraries fur))

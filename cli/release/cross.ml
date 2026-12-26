@@ -90,7 +90,7 @@ let build_dockerfile ~base ~exe_target ~name ~output =
 # pre-baked image (see fennec-build.Dockerfile / README.md) to skip the toolchain install entirely.
 FROM %s AS build
 USER root
-# fennec's native system deps (what burrow-mongoc builds its driver with) + the Go and Rust toolchains the `fennec`
+# fennec's native system deps (what burrow builds its driver with) + the Go and Rust toolchains the `fennec`
 # CLI's bundlers (esbuild / CSS) need. Tune the apt set to your app's own depexts.
 RUN apt-get update \
  && apt-get install -y --no-install-recommends pkg-config libssl-dev cmake ca-certificates curl xz-utils \

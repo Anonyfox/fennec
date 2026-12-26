@@ -25,7 +25,6 @@ depends: [
   "yojson" {>= "2.0"}
   "fennec"
   "burrow"
-  "burrow-mongoc"
   "hunt"
   "fur"
   "eio" {>= "1.0"}

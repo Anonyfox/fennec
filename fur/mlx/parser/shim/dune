@@ -1,8 +1,0 @@
-; What the files of the compiler want of compiler-libs, for the frozen tree. A library of its own: in one with the others, its
-; module Warnings would shadow the one that it needs.
-(library
- (name mlx_shim)
- (public_name fur.mlx.parser.shim)
- (flags
-  (:standard -w -a -open Astlib -open Astlib.Ast_501))
- (libraries ppxlib.ast ppxlib.astlib ocaml-compiler-libs.shadow))

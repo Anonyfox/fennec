@@ -1,4 +1,0 @@
-(library
- (name fur)
- (public_name fur)
- (libraries paw-path fur.platform))

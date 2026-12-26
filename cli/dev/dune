@@ -21,7 +21,7 @@
   fennec.host
   fur.tools
   hunt.unit
-  burrow-mongoc
+  burrow.mongoc
   fennec.data.address
   eio
   eio_main)

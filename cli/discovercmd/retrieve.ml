@@ -160,7 +160,7 @@ let extract_doc_refs text =
           |> String.split_on_char ' '
           |> List.filter (( <> ) "")
           |> function
-          | x :: _ -> x
+          | x :: _ -> Normalize.reference x
           | [] -> raw
         in
         go (j + 1) (target :: acc)

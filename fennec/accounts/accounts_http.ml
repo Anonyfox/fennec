@@ -515,11 +515,11 @@ let delete_scim_user t (connection : Scim.connection) ~external_id =
   if connection.allow_deprovision then Result.map ignore (follow_scim_user t connection ~was:None gone) else Ok ()
 
 let scim_resource_path ~prefix path =
-  let prefix = Paw_path.plain prefix in
-  if not (Paw_path.covers prefix path) then None
+  let prefix = Paw.Path.plain prefix in
+  if not (Paw.Path.covers prefix path) then None
   else
     let above = if prefix = "/" then 0 else String.length prefix in
-    match Paw_path.names (String.sub path above (String.length path - above)) with
+    match Paw.Path.names (String.sub path above (String.length path - above)) with
     | [ "ServiceProviderConfig" ] -> Some `ServiceProviderConfig
     | [ "ResourceTypes" ] -> Some `ResourceTypes
     | [ "Schemas" ] -> Some `Schemas

@@ -45,7 +45,8 @@ let () =
          open(_, address) { asked.push(address); globalThis.request = this }
          send() {}
          getResponseHeader() { return this.kind }
-         answer(status, kind, text) { Object.assign(this, { readyState: 4, status, kind, responseText: text }); this.onreadystatechange() } }|};
+         addEventListener(_, f) { this.arrived = f }
+         answer(status, kind, text) { Object.assign(this, { status, kind, responseText: text }); this.arrived({}) } }|};
   Fur_csr.install_data ();
   let den = Fur.Data.local_client "a den" ~fallback:"…" in
   let shown_after answer = js ("request.answer" ^ answer); Fur.Data.value den in

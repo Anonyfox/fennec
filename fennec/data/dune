@@ -1,5 +1,5 @@
 ; The app's one database. All of it is burrow; here is only what a server under Fennec.serve needs on top: collections by name,
-; without passing a switch around. A MongoDB server is reached through burrow-mongoc if that is installed.
+; without passing a switch around.
 
 (library
  (name fennec_data)
@@ -10,9 +10,4 @@
   burrow.db
   eio
   fennec.bson
-  fennec.data.address
-  (select
-   server.ml
-   from
-   (burrow-mongoc -> server.mongoc.ml)
-   (-> server.none.ml))))
+  fennec.data.address))

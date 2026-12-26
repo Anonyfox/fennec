@@ -1,7 +1,0 @@
-; Pages as a server renders them: at the same time, in several passes, and those that say no.
-
-(tests
- (names test_data_isolation test_missing test_render_domains test_render_passes)
- (package fur)
-
- (libraries fur fur.server eio eio_main))

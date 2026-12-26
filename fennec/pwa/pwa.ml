@@ -171,8 +171,8 @@ let paw (cfg : t) ~(assets : string -> string option) ~(precache : string list) 
   let version = version_of ~assets precache in
   let manifest_body = manifest cfg in
   let sw_body = service_worker cfg ~version ~precache in
-  let manifest_path = Paw_path.plain (cfg.scope ^ "manifest.webmanifest") in
-  let sw_path = Paw_path.plain (cfg.scope ^ "sw.js") in
+  let manifest_path = Paw.Path.plain (cfg.scope ^ "manifest.webmanifest") in
+  let sw_path = Paw.Path.plain (cfg.scope ^ "sw.js") in
   fun c ->
     let open Paw in
     (* HEAD answers like GET (the responder drops the body): a client probing the worker or the

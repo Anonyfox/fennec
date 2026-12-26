@@ -22,7 +22,7 @@ let key name = "handler:" ^ name
 let send codec ~name value = Fur.Data.put_seed (key name) (Sift.encode_json codec value)
 
 let payload codec ~name =
-  match Option.map (Sift.decode_json codec) (Hashtbl.find_opt (Fur.Data.seed_table ()) (key name)) with
+  match Option.map (Sift.decode_json codec) (Fur.Data.seed (key name)) with
   | Some (Ok value) -> value
   | Some (Error _) -> failwith ("the payload of the page " ^ name ^ " does not fit its codec")
   | None -> failwith ("the page " ^ name ^ " came without its payload")

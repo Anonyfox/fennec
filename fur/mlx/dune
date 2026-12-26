@@ -1,4 +1,0 @@
-(library
- (name fur_mlx)
- (public_name fur.mlx)
- (libraries fur_mlx_parser ppxlib.ast compiler-libs.common))

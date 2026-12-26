@@ -343,6 +343,14 @@ let%test "inflections meet at one stem" =
 let%test "keeps acronyms as words" =
   words "HTTP SSR DDP" = [ "http"; "ssr"; "ddp" ]
 
+(* The path that an odoc reference names, without the kinds that tell two of one name apart: {!val:signal} is [signal]. *)
+let reference target =
+  String.split_on_char '.' target
+  |> List.map (fun name -> match String.rindex_opt name ':' with Some i -> String.sub name (i + 1) (String.length name - i - 1) | None -> name)
+  |> String.concat "."
+
+let%test "a reference with its kind" = List.map reference [ "val:signal"; "module:Browser.val:rect"; "Fur.signal" ] = [ "signal"; "Browser.rect"; "Fur.signal" ]
+
 (* Flatten odoc markup to plain text for one-line summaries: [code] -> code, {!X} -> X,
    {b bold} -> bold, a {1 Heading} marker's "{1 " is dropped (the digit must not leak into prose),
    stray closing braces vanish. A scanner, not a parser — summaries are one line, worst case a
@@ -356,7 +364,11 @@ let odoc_plain s =
      | '{' ->
        let j = ref (!i + 1) in
        (match if !j < n then Some s.[!j] else None with
-        | Some '!' -> incr j (* {!Cross.ref} -> keep the ref text *)
+        | Some '!' -> (* {!Cross.ref} -> keep the path *)
+          let stop = ref (!j + 1) in
+          while !stop < n && s.[!stop] <> '}' && s.[!stop] <> ' ' do incr stop done;
+          Buffer.add_string b (reference (String.sub s (!j + 1) (!stop - !j - 1)));
+          j := !stop
         | Some ('0' .. '9') | Some ('a' .. 'z') ->
           (* {1 …} / {1:anchor …} headings, {b …}/{e …}/{i …}/{ul …} styles: drop marker + one space *)
           while !j < n && s.[!j] <> ' ' && s.[!j] <> '}' do incr j done;
@@ -374,7 +386,7 @@ let%test "heading marker dropped, digit does not leak" =
   odoc_plain "{1 Route-as-paw primitives}  Build a single route" = "Route-as-paw primitives  Build a single route"
 
 let%test "cross-ref keeps the path, code brackets vanish" =
-  odoc_plain "see {!Fur.signal} and [get s]" = "see Fur.signal and get s"
+  odoc_plain "see {!Fur.signal} and [get s]" = "see Fur.signal and get s" && odoc_plain "a {!val:signal}." = "a signal."
 
 let%test "styles unwrap" = odoc_plain "{b bold} and {e emph}" = "bold and emph"
 let%test "anchored heading" = odoc_plain "{2:setup Setup} steps" = "Setup steps"

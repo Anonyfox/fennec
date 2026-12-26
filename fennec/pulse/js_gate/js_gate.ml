@@ -1,7 +1,7 @@
 (* JS-BOUNDARY GATE. The reactive layer (fennec.pulse) MUST cross-compile to JavaScript over the
    in-memory backend (minimongo) — that is the whole point of the client cache. This executable links the
    reactive stack over Burrow_core.Memory and is built to JavaScript (.bc.js). If a native dependency ever
-   leaks into fennec.pulse or the pure seam (libmongoc, LMDB, a TLS/C stub from burrow or burrow-mongoc),
+   leaks into fennec.pulse or the pure seam (libmongoc, LMDB, a TLS/C stub from burrow),
    js_of_ocaml can't find the C primitive and THIS target stops building — so the regression is caught at
    build time instead of silently shipping a broken (or impossible) client bundle. Keep it minimal:
    linking is what matters, not behavior. *)

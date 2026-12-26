@@ -7,7 +7,7 @@
  (public_name fennec)
  (package fennec-cli)
  (modes native)
- ; burrow-mongoc starts the mongod of `dev --mongo` / `test --mongo` and sets up its replica set; its
+ ; burrow.mongoc starts the mongod of `dev --mongo` / `test --mongo` and sets up its replica set; its
  ; driver is linked statically, so the `fennec` binary stays self-contained.
  (libraries
   fennec_buildkit
@@ -28,4 +28,4 @@
   fennec_bundles
   fur.tools
   fennec.data.address
-  burrow-mongoc))
+  burrow.mongoc))

@@ -15,7 +15,7 @@
   fennec.host
   fennec_dev
   fennec_tty
-  burrow-mongoc
+  burrow.mongoc
   fennec.data.address
   hunt.unit
   hunt.prop

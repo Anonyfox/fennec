@@ -6,9 +6,3 @@
  (public_name fennec.pulse.sift)
  (wrapped false)
  (libraries fennec.bson burrow.sift))
-
-; what stood in two libraries is in one
-
-(deprecated_library_name
- (old_public_name fennec.pulse.sift.mongo)
- (new_public_name fennec.pulse.sift))

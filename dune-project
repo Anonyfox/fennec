@@ -67,7 +67,6 @@
   zlib
   bigstringaf
   burrow
-  burrow-ppx
   paw
   fur
   hunt
@@ -99,7 +98,6 @@
    (>= 2.0))
   fennec
   burrow
-  burrow-mongoc
   hunt
   fur
   (eio

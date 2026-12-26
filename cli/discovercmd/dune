@@ -56,7 +56,6 @@
   (package paw)
   (package fur)
   (package burrow)
-  (package burrow-ppx)
   examples.digest
   (source_tree %{project_root}/cli/dev)
   (source_tree %{project_root}/cli/docscmd)
@@ -66,7 +65,7 @@
   (with-stdout-to
    discover.snapshot
    (run ./gen_snapshot.exe %{project_root} %{lib:hunt:hunt.mli} %{lib:paw:paw.mli}
-     %{lib:fur:fur.mli} %{lib:burrow:burrow.mli} %{lib:burrow-ppx:burrow_ppx.ml}))))
+     %{lib:fur:fur.mli} %{lib:burrow:burrow.mli}))))
 
 (rule
  (target snapshot_data.ml)

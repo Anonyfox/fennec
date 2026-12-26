@@ -842,12 +842,12 @@ let examples_digest ~root =
   |> List.map (fun f -> rel ~root:src f ^ "\000" ^ Option.value (read_file f) ~default:"")
   |> String.concat "\001" |> Digest.string |> Digest.to_hex
 
-let build ~root ~hunt ~paw ~fur ~burrow ~burrow_ppx =
+let build ~root ~hunt ~paw ~fur ~burrow =
   let src = source_root ~root in
   let inputs = (interface_inputs ~root @ sift_inputs ~root ~dir:burrow |> reroot_aliased) @ hunt_inputs ~dir:hunt @ paw_inputs ~dir:paw @ fur_inputs ~dir:fur in
   (* a file as the index names it: from the repository's root, and those of the other packages under their names *)
   let rel ~root file =
-    let packages = [ ("hunt", hunt); ("paw", paw); ("fur", fur); ("burrow", burrow); ("burrow-ppx", burrow_ppx) ] in
+    let packages = [ ("hunt", hunt); ("paw", paw); ("fur", fur); ("burrow", burrow) ] in
     match List.find_opt (fun (_, dir) -> String.starts_with ~prefix:(dir ^ "/") file) packages with
     | Some (package, dir) -> package ^ "/" ^ rel ~root:dir file
     | None -> rel ~root file
@@ -898,11 +898,11 @@ let build ~root ~hunt ~paw ~fur ~burrow ~burrow_ppx =
              | Some pub when str_contains pub ".ppx" -> Some (Filename.dirname dune, pub)
              | _ -> None)
            | None -> None)
-    |> List.append [ (Filename.concat hunt "ppx/rules", "hunt.ppx"); (Filename.concat fur "ppx/rules", "fur.ppx"); (Filename.concat burrow_ppx "rules", "fennec.pulse.sift.ppx") ]
+    |> List.append [ (Filename.concat hunt "ppx/rules", "hunt.ppx"); (Filename.concat fur "ppx/rules", "fur.ppx"); (Filename.concat burrow "ppx/rules", "fennec.pulse.sift.ppx") ]
     |> List.concat_map (fun (dir, pub) ->
            collect_direct dir ".ml"
            (* Fennec's own [@@deriving collection] stands on this one, and says what an app has of it *)
-           |> List.filter (fun file -> file <> Filename.concat burrow_ppx "rules/collection.ml")
+           |> List.filter (fun file -> file <> Filename.concat burrow "ppx/rules/collection.ml")
            |> List.sort compare
            |> List.map (fun file ->
                   let rel_file = rel ~root file in

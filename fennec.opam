@@ -37,7 +37,6 @@ depends: [
   "zlib"
   "bigstringaf"
   "burrow"
-  "burrow-ppx"
   "paw"
   "fur"
   "hunt"
@@ -63,9 +62,8 @@ build: [
 dev-repo: "git+https://github.com/Anonyfox/fennec.git"
 # Until they are on opam: `opam install . --deps-only` takes them from their repositories. Remove before publishing fennec.
 pin-depends: [
-  ["hunt.dev" "git+https://github.com/fennec-ml/hunt.git"]
-  ["burrow.dev" "git+https://github.com/fennec-ml/burrow.git"]
-  ["burrow-ppx.dev" "git+https://github.com/fennec-ml/burrow.git"]
-  ["paw.dev" "git+https://github.com/fennec-ml/paw.git"]
-  ["burrow-mongoc.dev" "git+https://github.com/fennec-ml/burrow.git"]
+  ["hunt.dev" "git+https://github.com/fennec-ml/hunt.git#main"]
+  ["burrow.dev" "git+https://github.com/fennec-ml/burrow.git#main"]
+  ["fur.dev" "git+https://github.com/fennec-ml/fur.git#main"]
+  ["paw.dev" "git+https://github.com/fennec-ml/paw.git#main"]
 ]

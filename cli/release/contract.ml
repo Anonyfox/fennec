@@ -53,7 +53,7 @@ let dockerfile ~name ~bin =
 #
 # IMPORTANT: the binary is built for the OS/arch `fennec release` ran on. For a Linux container, run
 # `fennec release` on Linux (e.g. in CI) — a macOS binary will not run here. The burrow:// (embedded)
-# backend is self-contained; mongodb:// works when the app was built with the package burrow-mongoc.
+# backend is self-contained; mongodb:// is a server of yours.
 
 FROM debian:stable-slim
 RUN apt-get update \

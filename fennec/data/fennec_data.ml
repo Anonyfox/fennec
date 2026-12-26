@@ -36,7 +36,6 @@ let try_connect ~sw ?net url =
 
 (* without an address an app may well run, and only what asks for data says that there is none *)
 let open_ ~sw ?net () =
-  Server.install ();
   Option.iter (fun why -> raise (Unusable { why; files = None })) (Fennec_address.mistake ());
   database := match Fennec_address.current () with Missing why -> Missing why | At url -> Open (try_connect ~sw ?net url)
 

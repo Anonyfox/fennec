@@ -1,7 +1,7 @@
 # MODEL — typed collections (design rationale)
 
 > **Practical guide / current API:** "Your types" in [burrow's README](https://github.com/fennec-ml/burrow#readme), where the
-> codecs, the queries and their ppx live as `burrow.sift` and `burrow-ppx`; `fennec/pulse/sift` has them under the names below. This doc is the *why* — the design reasoning behind the typed-collection
+> codecs, the queries and their ppx live as `burrow.sift` and `burrow.ppx`; `fennec/pulse/sift` has them under the names below. This doc is the *why* — the design reasoning behind the typed-collection
 > layer, kept for contributors. It is built and shipping.
 
 The problem this layer closes: without it every userland touchpoint speaks `Bson.t` — field names as bare
