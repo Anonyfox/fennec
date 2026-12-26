@@ -36,6 +36,8 @@ let mount ~document (app : Model.app) =
     (if app.not_found then " ~not_found:" ^ whole ^ ".Not_found.make" else "")
     (lines (List.map page app.pages))
 
+let drawn (model : Model.t) = List.filter (fun (app : Model.app) -> app.drawn) model.apps
+
 let styled (model : Model.t) (app : Model.app) = model.theme || app.style
 
 let frames (model : Model.t) =
@@ -46,7 +48,7 @@ let frames (model : Model.t) =
       (if styled model app then " ~sheet:" ^ file "main.css" else "")
       (if app.script <> None then " ~script:" ^ file "vendor.js" else "")
   in
-  made ^ lines (List.map app model.apps)
+  made ^ lines (List.map app (drawn model))
 
 let routes (model : Model.t) =
   let app (app : Model.app) =
@@ -59,7 +61,7 @@ let routes (model : Model.t) =
     in
     Printf.sprintf "let %s =\n  { Fennec.Web_app.styles = Styles.css; pages = [%s ];\n    mount = %s }\n" app.name
       (String.concat ";" (List.map page app.pages))
-      (mount ~document:("Frames." ^ app.name) app)
+      (if app.drawn then "Some " ^ mount ~document:("Frames." ^ app.name) app else "None")
   in
   made ^ lines (List.map app model.apps)
 
@@ -109,7 +111,7 @@ let bundles (model : Model.t) =
   let islands =
     if model.islands = [] then [] else [ program ~name:"fur_islands" ~libraries:[ "app"; "fur.client" ] (Fur_tools.Islands.boot model.islands) ]
   in
-  lines (List.concat_map app model.apps @ islands)
+  lines (List.concat_map app (drawn model) @ islands)
 
 let%fixture shop files =
   Hunt_unit.with_files
@@ -124,6 +126,11 @@ let%test "the server's routes: what is seen is in the router, what answers by it
     [ "let shop ="; "Fur.Router.make ~base:\"/s\" ~not_found:Shop.Not_found.make ()"; "|> Fur.Router.page \"/products/:id\" Shop.Products.Id_.make";
       "(\"/s\", Drawn)"; "(\"/s/order\", Page Shop.Order.serve)"; "(\"/s/join\", Page Shop.Join.serve)"; "(\"/s/feed.xml\", Address Shop.Feed_xml.serve)"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop" ]
   && not (Hunt_unit.contains routes "Fur.Router.page \"/order\"")
+
+let%test "an app that only machines use is its addresses, without a frame, a script or a sheet" =
+  let model = Hunt_unit.with_files [ ("web/apps/api/v1/orders/id_.ml", ""); ("web/theme.css", "") ] Model.read in
+  Hunt_unit.contains (routes model) "(\"/v1/orders/:id\", Address Api.V1.Orders.Id_.serve) ];\n    mount = None }"
+  && frames model = made && bundles model = ""
 
 let%test "the frame of an app knows what there is for it" =
   let frames files = frames (shop files) in

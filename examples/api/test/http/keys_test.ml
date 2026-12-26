@@ -26,12 +26,12 @@ let%http "key management: root-guarded mint/list/revoke; the key is shown exactl
         ~json:(`Assoc [ ("name", `String "nope") ])
         ~expect:[ status 401 ]);
 
-  check "mint → 201 with the FULL key (trl_ + 40 hex) — the only time it is ever shown" (fun () ->
+  check "mint → 201 with the FULL key (trl_ and 40 characters) — the only time it is ever shown" (fun () ->
       post "/v1/keys" ~headers:[ root ]
         ~json:(`Assoc [ ("name", `String "ci-bot") ])
         ~expect:
-          [ status 201; is_json; json_path_matches "key" "^trl_[0-9a-f]{40}$"; json_path_is "name" "ci-bot";
-            json_path_matches "prefix" "^trl_[0-9a-f]{8}$" ]);
+          [ status 201; is_json; json_path_matches "key" "^trl_[A-Za-z0-9_-]{40}$"; json_path_is "name" "ci-bot";
+            json_path_matches "prefix" "^trl_[A-Za-z0-9_-]{8}$" ]);
 
   check "a mint without a name is a 422 with the field named" (fun () ->
       post "/v1/keys" ~headers:[ root ] ~json:(`Assoc [])

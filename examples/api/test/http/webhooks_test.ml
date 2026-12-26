@@ -27,7 +27,7 @@ let%http "webhook management: register (secret shown once), list (secret redacte
       post "/v1/webhooks" ~headers:[ auth key ]
         ~json:(`Assoc [ ("url", `String "https://consumer.example/hook") ])
         ~expect:
-          [ status 201; is_json; json_path_matches "secret" "^whs_[0-9a-f]{40}$"; json_path_is "every_n" "1";
+          [ status 201; is_json; json_path_matches "secret" "^whs_[A-Za-z0-9_-]{40}$"; json_path_is "every_n" "1";
             json_path_is "url" "https://consumer.example/hook" ]);
 
   check "a bad url → 422; every_n < 1 → 422" (fun () ->

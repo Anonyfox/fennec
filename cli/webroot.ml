@@ -77,7 +77,8 @@ let stage_bundles ?(from = ".") ~outdir ~prefix () =
     mkdir_p dir;
     Filename.concat dir target
   in
-  Sys.readdir from
+  (* an app that only machines use has none of them, and dune makes no folder for nothing *)
+  (if Sys.file_exists from then Sys.readdir from else [||])
   |> Array.iter (fun f ->
          (* <name>.vendor.js (the esbuild'd scripts/ drop-zone) -> <name>/vendor.js. Checked FIRST:
             it ends in ".js" too, but is NOT the jsoo ".bc.js" app bundle. *)

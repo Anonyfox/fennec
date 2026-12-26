@@ -30,9 +30,13 @@ let in_reach =
     module Conn = Paw.Conn
     module Http = Paw.Http
     module Cookie = Paw.Cookie
+    module Action = Fennec.Fur.Action
+    module Respond = Fennec.Fur.Respond
     module _ = Conn
     module _ = Http
-    module _ = Cookie]
+    module _ = Cookie
+    module _ = Action
+    module _ = Respond]
 
 let lower ~at str =
   let answer name vb =

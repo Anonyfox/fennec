@@ -36,7 +36,7 @@ val error : ?headers:(string * string) list -> status:int -> Conn.t -> string ->
     [{ form_errors: [..], field_errors: { field: [..] } }] (zod's [flatten] shape). *)
 val error_envelope : Sift.error list -> Bson.t
 
-(** Answer validation failures ([422] by default): the {!error} envelope extended with the
+(** Answer what {!Action.json} and {!Action.input} found wrong ([422], and [400] for a body that is no JSON at all): the {!error} envelope extended with the
     {!error_envelope} field detail — [{"error":"validation failed","status":422,form_errors,field_errors}] —
     so invalid input reads like every other error AND names the fields. *)
 val errors : ?status:int -> Conn.t -> Sift.error list -> Conn.t

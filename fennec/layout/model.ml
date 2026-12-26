@@ -5,6 +5,7 @@ type page = { file : string; segments : Routes.segment list; kind : kind }
 
 type app = {
   name : string;
+  drawn : bool;
   base : string;
   static : bool;
   not_found : bool;
@@ -100,6 +101,7 @@ let app folder name =
   in
   let base = if Says.has layout ~name:"base" then Says.text layout ~name:"base" else Some "" in
   { name;
+    drawn = there "layout.mlx";
     base =
       (match base with
       | Some base when base = "" || (base.[0] = '/' && not (String.ends_with ~suffix:"/" base)) -> base
@@ -125,7 +127,9 @@ let read folder =
     (fun name ->
       moved folder name;
       if List.mem name [ "routes"; "fur_islands" ] then failwith (Printf.sprintf "web/apps/%s: that name is Fennec's. Call the app something else." name);
-      if not (Sys.file_exists (Filename.concat folder ("web/apps/" ^ name ^ "/layout.mlx"))) then
+      let files = List.filter (fun file -> module_of file <> None) (files (Filename.concat folder ("web/apps/" ^ name))) in
+      let for_machines = files <> [] && List.for_all (fun file -> Filename.check_suffix file ".ml") files in
+      if not (for_machines || Sys.file_exists (Filename.concat folder ("web/apps/" ^ name ^ "/layout.mlx"))) then
         failwith (Printf.sprintf "web/apps/%s: an app has a layout.mlx, which stands around its pages: let view = <main>{outlet ()}</main>" name))
     apps;
   { shared = shared folder;
@@ -170,10 +174,16 @@ let%test "an app is its folders" =
 
 let%test "an app without pages, or without anything, is one too" = model [ ("server.ml", "") ] = { shared = []; apps = []; theme = false; icons = []; islands = [] }
 
+let%test "an app that only machines use has no layout" =
+  match (model [ ("web/apps/api/v1/orders/id_.ml", "") ]).apps with
+  | [ { name = "api"; drawn = false; base = ""; pages = [ page ]; _ } ] -> Routes.pattern page.segments = "/v1/orders/:id"
+  | _ -> false
+
 let%test "what cannot work is told, with what to do" =
   List.for_all
     (fun (files, told) -> Hunt_unit.contains (refused files) told)
-    [ ([ ("web/apps/shop/index.mlx", "") ], "an app has a layout.mlx"); ([ layout; ("web/apps/shop/main.mlx", "") ], "belongs into layout.mlx");
+    [ ([ ("web/apps/shop/index.mlx", "") ], "an app has a layout.mlx"); ([ ("web/apps/shop/a.ml", ""); ("web/apps/shop/index.mlx", "") ], "an app has a layout.mlx");
+      ([ ("web/apps/shop/style.css", "") ], "an app has a layout.mlx"); ([ layout; ("web/apps/shop/main.mlx", "") ], "belongs into layout.mlx");
       ([ ("web/apps/shop/layout.mlx", "let base = prefix") ], "write the base of the app as text"); ([ ("web/apps/shop/layout.mlx", "let base = \"shop\"") ], "with the slash in front");
       ([ ("lib/digest.ml", "") ], "OCaml's own"); ([ ("lib/routes.ml", "") ], "made of the files of an app");
       ([ ("lib/order.ml", ""); ("collections/order.ml", "") ], "collections/order.ml and lib/order.ml are both `Order`") ]

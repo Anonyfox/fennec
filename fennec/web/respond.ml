@@ -56,9 +56,11 @@ let error_envelope (errs : Sift.error list) : Bson.t =
 
 (* answer validation failures (422 by default): the ONE envelope above, extended with the canonical
    per-field detail — so "invalid input" reads like every other error AND names the fields *)
-let errors ?(status = 422) (conn : Conn.t) (errs : Sift.error list) : Conn.t =
+let errors ?status (conn : Conn.t) (errs : Sift.error list) : Conn.t =
+  let malformed = List.exists (fun (e : Sift.error) -> e.code = "json") errs in
+  let status = Option.value status ~default:(if malformed then 400 else 422) in
   let detail = match error_envelope errs with Bson.Document fields -> fields | _ -> [] in
-  bson ~status conn (Bson.doc (("error", Bson.str "validation failed") :: ("status", Bson.int status) :: detail))
+  bson ~status conn (Bson.doc (("error", Bson.str (if malformed then "invalid JSON body" else "validation failed")) :: ("status", Bson.int status) :: detail))
 
 (* A typed handler outcome (ASP.NET TypedResults / a return-type union). Map it to a JSON response
    with the right status via {!api} — a JSON-API handler returns one of these instead of hand-building
@@ -76,7 +78,7 @@ let api (conn : Conn.t) (c : 'a Sift.t) (o : 'a outcome) : Conn.t =
   | Ok_ v -> model conn c v
   | Created v -> model ~status:201 conn c v
   | No_content -> Conn.text ~status:204 conn ""
-  | Not_found -> bson ~status:404 conn (Bson.doc [ ("error", Bson.str "not found") ])
+  | Not_found -> error ~status:404 conn "Not Found"
   | Invalid errs -> errors conn errs
   | Redirect loc -> Conn.redirect ~status:303 conn loc
 
@@ -125,6 +127,10 @@ let%test "errors: the one envelope PLUS the field detail (error/status always pr
   && contains r.H.body {|"error":"validation failed"|}
   && contains r.H.body {|"status":422|}
   && contains r.H.body {|"field_errors"|} && contains r.H.body "email"
+
+let%test "errors: a body that is no JSON at all is another mistake than a wrong value" =
+  let r = Option.get (Conn.resp (errors (conn ()) [ Sift.err ~code:"json" [] "invalid JSON body" ])) in
+  r.H.status = 400 && contains r.H.body {|"error":"invalid JSON body"|} && contains r.H.body {|"status":400|}
 
 type%fixture doc = { id : string }
 

@@ -1,331 +1,37 @@
-(* Trails — the API-service archetype: a link shortener + click stats with NO web UI at all (see
-   CONCEPT.md). The consumer is curl, a script, or another program; the surface is versioned JSON
-   under /v1 plus the redirect itself (/t/:slug — the product). This file IS the whole service:
-   the endpoint, its paws, and the routes.
+(* Trails: short links with an API and no pages. Whoever uses it is a program. *)
 
-   `fennec dev` discovers this file because it calls Fennec.serve. *)
-
-module Conn = Paw.Conn
 module Respond = Fennec.Fur.Respond
-module Action = Fennec.Fur.Action
-module Pulse = Fennec.Pulse
-module Bson_json = Burrow_core.Ejson
 
-(* ── errors: everything answers in the ONE envelope ─────────────────────────────────────────────
-   [Respond.error] speaks the exact shape the framework funnel does ({"error","status"} — the
-   agreement is test-locked in the framework), and [Respond.errors] extends it with per-field
-   detail for validation failures. Nothing to hand-roll, nothing to drift. *)
+let too_many wait conn = Respond.error ~status:429 ~headers:[ ("retry-after", string_of_int wait) ] conn "rate limit exceeded"
 
-(* decode a JSON body through a wire codec, splitting the two client mistakes the CONCEPT insists
-   stay distinguishable: a MALFORMED body (400 + a parse hint) vs a well-formed-but-invalid one
-   (422 + field detail). [k] runs on the decoded value. *)
-let with_json codec ~hint (c : Conn.t) k =
-  match Action.json codec c with
-  | Error [ e ] when e.Sift.code = "json" -> Respond.error ~status:400 c ("invalid JSON body — " ^ hint)
-  | Error errs -> Respond.errors c errs
-  | Ok v -> k v
-
-(* ── auth: the api-key paw ──────────────────────────────────────────────────────────────────────
-   Reads [Authorization: Bearer trl_…], resolves it to a live key record (one indexed point-read on
-   the digest, constant-time re-check inside Api_key.authenticate), and assigns the record onto the
-   conn for handlers/limits downstream. 401 = no usable credential (with a challenge); 403 = a REAL
-   key that has been revoked — the caller should stop retrying, not re-authenticate. *)
-
-let current_key : Api_key.t Paw.Assigns.key = Paw.Assigns.key "api_key"
-
-let challenge = ("www-authenticate", {|Bearer realm="trails"|})
-
-let require_key (c : Conn.t) : Conn.t =
-  match Paw.bearer c with
-  | None -> Respond.error ~status:401 ~headers:[ challenge ] c "missing bearer token"
-  | Some tok -> (
-    match Api_key.authenticate tok with
-    | None -> Respond.error ~status:401 ~headers:[ challenge ] c "unknown API key"
-    | Some k when k.Api_key.revoked -> Respond.error ~status:403 c "API key revoked"
-    | Some k -> Conn.assign c current_key k)
-
-(* who may call a path — ONE answer, read by the gates below AND by the /v1 self-description: the
-   key-management surface needs the root token, everything else under /v1/ an API key, and the /v1
-   description, /healthz and /t/:slug stay public by design *)
-let needs_root p = String.starts_with ~prefix:"/v1/keys" p
-let needs_key p = String.starts_with ~prefix:"/v1/" p && not (needs_root p)
-let auth_of p = if needs_root p then "root token" else if needs_key p then "api key" else "none"
-
-let vault : Paw.t = fun c -> if needs_key (Conn.path c) then require_key c else c
-
-(* ── key management: mint/list/revoke, guarded by the ROOT token ────────────────────────────────
-   The root token comes from the environment (TRAILS_ROOT_TOKEN); a dev build defaults it so the
-   flow works out of the box, an unset prod build FAILS CLOSED (no possible authorized caller). *)
-
-let root_token =
-  match Sys.getenv_opt "TRAILS_ROOT_TOKEN" with
-  | Some t when t <> "" -> Some t
-  | _ -> if Fennec.is_dev then Some "trl_root_dev" else None
-
-let require_root (c : Conn.t) : Conn.t =
-  match (root_token, Paw.bearer c) with
-  (* compare digests, not tokens: eqaf equality + no length oracle *)
-  | Some rt, Some t when Digestif.SHA256.(equal (digest_string t) (digest_string rt)) -> c
-  | _ -> Respond.error ~status:401 ~headers:[ ("www-authenticate", {|Bearer realm="trails-root"|}) ] c "root token required"
-
-let root_gate : Paw.t = fun c -> if needs_root (Conn.path c) then require_root c else c
-
-let key_json (k : Api_key.t) : Bson.t =
-  (* the listing view: identify by prefix — the hash never leaves the store, the key was shown once *)
-  Bson.doc
-    [ ("id", Bson.str k.Api_key.id); ("name", Bson.str k.name); ("prefix", Bson.str k.prefix);
-      ("created_at", Bson.str k.created_at); ("revoked", Bson.bool k.revoked) ]
-
-let mint_key c =
-  with_json Key_new.codec ~hint:{|send {"name": "who this key is for"}|} c @@ fun (d : Key_new.t) ->
-  let key, k = Api_key.register ~name:d.Key_new.name in
-  (* the ONE response that ever carries the full key *)
-  Respond.bson ~status:201 c
-    (Bson.doc
-       [ ("key", Bson.str key); ("id", Bson.str k.Api_key.id); ("name", Bson.str k.name);
-         ("prefix", Bson.str k.prefix); ("created_at", Bson.str k.created_at) ])
-
-let list_keys c =
-  let ks = Api_key.all () |> List.sort (fun (a : Api_key.t) b -> compare b.Api_key.created_at a.Api_key.created_at) in
-  Respond.bson c (Bson.doc [ ("keys", Bson.Array (List.map key_json ks)) ])
-
-let revoke_key c =
-  let id = Paw.segment c "id" in
-  match Api_key.(find_one [%q id = id]) with
-  | None -> Respond.error ~status:404 c "no such key"
-  | Some k ->
-    ignore (Api_key.save { k with revoked = true });
-    Paw.text ~status:204 "" c
-
-(* ── trails CRUD ────────────────────────────────────────────────────────────────────────────────
-   The API views are EXPLICIT wire contracts (never the storage shape): no _id, no tombstone flag,
-   computed fields (short), redactions (hash) — what a consumer sees is exactly what these
-   functions say. Hand-built Bson docs ON PURPOSE: a typed [@@deriving model] view would need one
-   module per view (the deriving generates a fixed [codec]) plus custom field codecs for the
-   computed parts — more surface than these six-line builders, with [Respond.bson] already
-   emitting them as relaxed JSON. Deliberate, measured; revisit only if views start multiplying. *)
-
-let trail_json (t : Trail.t) : Bson.t =
-  Bson.doc
-    [ ("slug", Bson.str t.Trail.slug); ("url", Bson.str t.url); ("short", Bson.str ("/t/" ^ t.slug));
-      ("created_at", Bson.str t.created_at); ("clicks", Bson.int t.clicks); ("last_click", Bson.str t.last_click) ]
-
-(* one slug, three fates: live / tombstoned (410 forever) / never existed (404). [%q] resolves the
-   typed Fields through the local open — the multi-collection call-site idiom. *)
-let by_slug slug =
-  match Trail.(find_one [%q slug = slug]) with
-  | Some (t : Trail.t) -> if t.Trail.deleted then `Gone else `Live t
-  | None -> `Missing
-
-let create_trail c =
-  with_json Trail_new.codec ~hint:{|send {"url": "https://…", "slug"?: "custom-slug"}|} c
-  @@ fun (d : Trail_new.t) ->
-  let slug = match d.Trail_new.slug with Some s -> s | None -> Trail.gen_slug () in
-  if not (Trail.valid_slug slug) then Respond.errors c [ Sift.err ~code:"slug" [ "slug" ] "must be 1..64 chars of [a-z0-9-]" ]
-  else
-    match by_slug slug with
-    | `Live _ | `Gone -> Respond.error ~status:409 c "slug already taken" (* a tombstoned slug stays reserved *)
-    | `Missing ->
-      let owner = (Conn.get_exn c current_key).Api_key.id (* the vault guaranteed it *) in
-      let t =
-        Trail.create
-          { Trail.id = ""; slug; url = d.Trail_new.url; key_id = owner; created_at = Stamp.now (); clicks = 0;
-            last_click = ""; deleted = false }
-      in
-      let c = Paw.set_header "location" ("/t/" ^ t.Trail.slug) c in
-      Respond.bson ~status:201 c (trail_json t)
-
-let list_trails c =
-  let ts =
-    Trail.all ()
-    |> List.filter (fun (t : Trail.t) -> not t.Trail.deleted)
-    |> List.sort (fun (a : Trail.t) b -> compare b.Trail.created_at a.Trail.created_at)
-  in
-  Respond.bson c (Bson.doc [ ("trails", Bson.Array (List.map trail_json ts)) ])
-
-(* the per-trail stats: the denormalized counters plus the referrer tally grouped from the raw
-   clicks at read time (nothing to drift). Tallied by the referring HOST ("direct" = no Referer) —
-   full URLs would fragment the report into one row per ?id. *)
-let referrer_tally slug =
-  Click.(where [%q slug = slug])
-  |> List.fold_left
-       (fun acc (cl : Click.t) ->
-         let r = match Click.host_of_referrer cl.Click.referrer with "" -> "direct" | h -> h in
-         (r, 1 + Option.value (List.assoc_opt r acc) ~default:0) :: List.remove_assoc r acc)
-       []
-
-let show_trail c =
-  let slug = Paw.segment c "slug" in
-  match by_slug slug with
-  | `Missing -> Respond.error ~status:404 c "no such trail"
-  | `Gone -> Respond.error ~status:410 c "trail deleted"
-  | `Live t ->
-    let tally = referrer_tally slug |> List.map (fun (r, n) -> (r, Bson.int n)) in
-    let base = match trail_json t with Bson.Document fields -> fields | _ -> [] in
-    Respond.bson c (Bson.doc (base @ [ ("referrers", Bson.doc tally) ]))
-
-let delete_trail c =
-  let slug = Paw.segment c "slug" in
-  match by_slug slug with
-  | `Missing -> Respond.error ~status:404 c "no such trail"
-  | `Gone -> Respond.error ~status:410 c "trail deleted"
-  | `Live t ->
-    ignore (Trail.save { t with deleted = true });
-    Paw.text ~status:204 "" c
-
-(* ── the redirect + its click effect (THE product, and THE hot path) ────────────────────────────
-   The click is an ANALYTICS EFFECT in the core layer's sense — fire-and-forget, must never delay
-   the response — so it rides the effects outbox: the redirect ENQUEUES (one local insert) and the
-   outbox's resident worker, off the request path, RECORDS. At-least-once delivery × an idempotent
-   handler (the intent id IS the click's _id: a replay finds it and stops) = the exactly-once
-   effect the outbox contract promises. *)
-
-module Hop = struct
-  type t = { slug : string; referrer : string; at : string } [@@deriving model]
-end
-
-let click =
-  Pulse.Outbox.define "click" Hop.codec (fun ~id { Hop.slug; referrer; at } ->
-      match Click.(where [%q id = id]) with
-      | _ :: _ -> () (* a redelivery — the click is already recorded, the counter already moved *)
-      | [] ->
-        ignore (Click.create { Click.id; slug; referrer; at });
-        (match Trail.(where [%q slug = slug]) with
-        | (t : Trail.t) :: _ when not t.Trail.deleted ->
-          let t = { t with Trail.clicks = t.Trail.clicks + 1; last_click = at } in
-          ignore (Trail.save t);
-          (* the click event fans out to the owner's registered webhooks — every Nth click each.
-             [emit] only ENQUEUES (a further intent); the deliverer signs + POSTs on later ticks. *)
-          let key_id = t.Trail.key_id in
-          Hook.(where [%q key_id = key_id])
-          |> List.iter (fun (h : Hook.t) ->
-                 if h.Hook.every_n > 0 && t.Trail.clicks mod h.Hook.every_n = 0 then
-                   Webhooks.emit ~hook:h ~body:(Webhooks.event_body ~trail:t ~referrer ~at))
-        | _ -> () (* deleted mid-flight: keep the raw click, skip the counter *)))
-
-(* one indexed point-read decides; the enqueue is one local insert — the 301 never waits on stats.
-   301 (not 302) on purpose: the mapping is permanent, clients may cache the hop — which is exactly
-   why a tombstoned slug answers 410 and can never be re-targeted. *)
-let follow_trail c =
-  let slug = Paw.segment c "slug" in
-  match by_slug slug with
-  | `Missing -> Respond.error ~status:404 c "no such trail"
-  | `Gone -> Respond.error ~status:410 c "trail deleted"
-  | `Live t ->
-    Pulse.Outbox.send click { Hop.slug; referrer = Option.value (Paw.header c "referer") ~default:""; at = Stamp.now () };
-    Paw.redirect ~status:301 t.Trail.url c
-
-(* ── webhooks: register / list / remove / test-fire (all under the caller's API key) ────────────
-   The registration response is the ONE place the HMAC secret appears in full — the consumer stores
-   it and verifies every delivery with the same pair of functions we sign with (Paw.Webhook). *)
-
-let hook_json ?secret (h : Hook.t) : Bson.t =
-  Bson.doc
-    ([ ("id", Bson.str h.Hook.id); ("url", Bson.str h.url); ("every_n", Bson.int h.every_n);
-       ("created_at", Bson.str h.created_at) ]
-    @ match secret with Some s -> [ ("secret", Bson.str s) ] | None -> [])
-
-let register_hook c =
-  with_json Hook_new.codec ~hint:{|send {"url": "https://…", "every_n"?: 1}|} c @@ fun (d : Hook_new.t) ->
-  let every_n = Option.value d.Hook_new.every_n ~default:1 in
-  if every_n < 1 then Respond.errors c [ Sift.err ~code:"every_n" [ "every_n" ] "must be >= 1" ]
-  else
-    let owner = (Conn.get_exn c current_key).Api_key.id in
-    let h = Hook.register ~key_id:owner ~url:d.Hook_new.url ~every_n in
-    Respond.bson ~status:201 c (hook_json ~secret:h.Hook.secret h)
-
-let list_hooks c =
-  let owner = (Conn.get_exn c current_key).Api_key.id in
-  let hs = Hook.(where [%q key_id = owner]) in
-  (* listings never carry the secret — it was shown once, at registration *)
-  Respond.bson c (Bson.doc [ ("webhooks", Bson.Array (List.map (fun h -> hook_json h) hs)) ])
-
-let remove_hook c =
-  let owner = (Conn.get_exn c current_key).Api_key.id in
-  let id = Paw.segment c "id" in
-  match Hook.(find_one [%q key_id = owner && id = id]) with
-  | None -> Respond.error ~status:404 c "no such webhook"
-  | Some h ->
-    Hook.delete h;
-    Paw.text ~status:204 "" c
-
-(* fire a SAMPLE delivery through the real pipeline (outbox → sign → POST) to every hook of the
-   caller's key — the consumer's end-to-end wiring check. 202: queued, not delivered. *)
-let test_hooks c =
-  let owner = (Conn.get_exn c current_key).Api_key.id in
-  let hs = Hook.(where [%q key_id = owner]) in
-  let body =
-    Bson_json.to_relaxed_string
-      (Bson.doc [ ("event", Bson.str "test"); ("message", Bson.str "hello from trails"); ("at", Bson.str (Stamp.now ())) ])
-  in
-  List.iter (fun (h : Hook.t) -> Webhooks.emit ~hook:h ~body) hs;
-  Respond.bson ~status:202 c (Bson.doc [ ("queued", Bson.int (List.length hs)) ])
-
-(* ── rate limits: per-KEY on writes, per-IP on the public redirect ──────────────────────────────
-   Both deny in the one JSON envelope (Retry-After kept). The write bucket keys on the API key the
-   vault already assigned; the redirect bucket keys on the peer IP (the paw's fail-closed default). *)
-
-let json_deny ra c = Respond.error ~status:429 ~headers:[ ("retry-after", string_of_int ra) ] c "rate limit exceeded"
-
-let write_limiter =
-  Paw.Rate_limit.make ~capacity:20 ~per_second:10.0 ~deny:json_deny
-    ~key:(fun c -> match Conn.get c current_key with Some k -> "key:" ^ k.Api_key.id | None -> "anon")
+(* a key may write so often, and an address follow trails so often *)
+let writes =
+  Paw.Rate_limit.make ~capacity:20 ~per_second:10.0 ~deny:too_many
+    ~key:(fun conn -> match Paw.Conn.get conn Caller.key with Some key -> "key:" ^ key.id | None -> "anon")
     ()
 
-let limit_writes : Paw.t =
- fun c ->
-  match Conn.meth c with
-  | Paw.Http.POST | Paw.Http.PUT | Paw.Http.PATCH | Paw.Http.DELETE
-    when String.starts_with ~prefix:"/v1/" (Conn.path c) ->
-    write_limiter c
-  | _ -> c
+let hops = Paw.Rate_limit.make ~capacity:100 ~per_second:50.0 ~deny:too_many ()
 
-let redirect_limiter = Paw.Rate_limit.make ~capacity:100 ~per_second:50.0 ~deny:json_deny ()
-let limit_redirect : Paw.t = fun c -> if String.starts_with ~prefix:"/t/" (Conn.path c) then redirect_limiter c else c
+let limits conn =
+  let below prefix = String.starts_with ~prefix (Paw.Conn.path conn) in
+  match Paw.Conn.meth conn with
+  | POST | PUT | PATCH | DELETE when below "/v1/" -> writes conn
+  | _ -> if below "/t/" then hops conn else conn
 
-(* ── GET /v1 — the API documents itself ─────────────────────────────────────────────────────────
-   One line per route (method, path, auth, what) — explorable from curl alone, no docs site.
-   KEEP IN STEP with the endpoint block below; it is the same list, written for machines. *)
-
-(* the API documents itself from the routes it serves (their [~doc]) — the description can't drift *)
-let describe routes c =
+(* what there is, as the addresses themselves say it *)
+let what_there_is routes conn =
   let route (r : Paw.Endpoint.route_info) =
-    Bson.doc
-      [ ("method", Bson.str (Paw.Http.string_of_meth r.meth)); ("path", Bson.str r.path);
-        ("auth", Bson.str (auth_of r.path)); ("what", Bson.str r.doc) ]
+    let auth = match Caller.needed r.path with Root_token -> "root token" | Key -> "api key" | Nothing -> "none" in
+    Bson.doc [ ("method", Bson.str (Paw.Http.string_of_meth r.meth)); ("path", Bson.str r.path); ("auth", Bson.str auth); ("what", Bson.str r.doc) ]
   in
-  Respond.bson c
-    (Bson.doc
-       [ ("service", Bson.str "trails"); ("version", Bson.str "v1");
-         ("routes", Bson.Array (List.map route routes)) ])
-
-(* ── the endpoint ───────────────────────────────────────────────────────────────────────────────── *)
+  Respond.bson conn (Bson.doc [ ("service", Bson.str "trails"); ("version", Bson.str "v1"); ("routes", Bson.array (List.map route routes)) ])
 
 let api =
   Paw.endpoint ~name:"api" ~hosts:[ "*" ] ()
-  (* /healthz answers before anything else — probes never touch the app *)
   |> Paw.prepend (Paw.Health.make ())
-  |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 (); root_gate; vault; limit_writes; limit_redirect ]
-  (* the API documents itself — open, it names routes and leaks no data *)
-  |> Paw.describe "/v1" describe ~doc:"this self-description"
-  (* key management (root token) *)
-  |> Paw.post "/v1/keys" mint_key ~doc:"mint an API key (shown once)"
-  |> Paw.get "/v1/keys" list_keys ~doc:"list keys (prefixes only)"
-  |> Paw.delete "/v1/keys/:id" revoke_key ~doc:"revoke a key (403 afterwards)"
-  (* trails (API key) *)
-  |> Paw.post "/v1/trails" create_trail ~doc:"shorten {url, slug?} — 201 + Location, 409 on collision"
-  |> Paw.get "/v1/trails" list_trails ~doc:"list trails, newest first"
-  |> Paw.get "/v1/trails/:slug" show_trail ~doc:"one trail + click stats + referrer tally"
-  |> Paw.delete "/v1/trails/:slug" delete_trail ~doc:"tombstone — 410 forever, slug stays reserved"
-  (* webhooks (API key) *)
-  |> Paw.post "/v1/webhooks" register_hook ~doc:"register a click consumer {url, every_n?} — secret shown once"
-  |> Paw.get "/v1/webhooks" list_hooks ~doc:"list webhooks (secrets redacted)"
-  |> Paw.delete "/v1/webhooks/:id" remove_hook ~doc:"remove a webhook"
-  |> Paw.post "/v1/webhooks/test" test_hooks ~doc:"fire a sample signed delivery"
-  (* the redirect — the product; public by design *)
-  |> Paw.get "/t/:slug" follow_trail ~doc:"THE product: 301 to the target, click recorded async"
+  |> Paw.pipe [ Paw.Logger.make (); Paw.Body_limit.make ~max_bytes:65_536 (); Caller.known; limits ]
+  |> Paw.describe "/v1" what_there_is ~doc:"this self-description"
+  |> Fennec.apps [ Pages.Routes.api ]
 
-(* ~on_error is the one funnel: EVERY error that escapes a handler — the framework's own 404/405/
-   timeout/500 included — answers in the same machine-readable JSON envelope, {"error","status"}
-   (the 405 keeps its Allow header). An API never renders an HTML error page. *)
+(* an unknown address, a wrong method, a crash: all of it is told in JSON *)
 let () = Fennec.serve ~on_error:Paw.json_errors [ api ]

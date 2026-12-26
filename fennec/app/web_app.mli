@@ -5,12 +5,13 @@
 type page = Drawn | Page of Paw.t | Address of (string * string option * Paw.t) list
 
 type t = {
-  mount : Fur.Mount.t;
+  mount : Fur.Mount.t option;  (** its pages; an app that only machines use has none *)
   styles : string;  (** of the components, for the head of each page *)
   pages : (string * page) list;  (** the addresses, in the order in which they are asked *)
 }
 
-(** All addresses of these apps, each by its own page, and below the base of an app its [not_found] for the rest.
+(** All addresses of these apps, each by its own page, and below the base of an app with pages its [not_found] for the rest.
+    What an app without pages does not have is the server's to say, see [~on_error] of {!Fennec.serve}.
     @param head more for the head of each page
     @raise Invalid_argument for two apps with the same base *)
 val add : ?head:string -> t list -> Paw.Endpoint.t -> Paw.Endpoint.t

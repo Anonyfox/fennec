@@ -56,17 +56,23 @@ out · async = webhook delivery via the outbox.
   delivers with the intent id as the idempotency key and HMAC-signs the body (the same
   `Webhook.verify` counterpart consumers would use — point at it in the docs route).
 
-Target layout (note: no `web/` at all):
+The layout. There is no page, so the app in `web/apps/api/` has no `layout.mlx`, and nothing is made for a browser:
 
 ```
 examples/api/
-  server.ml            # endpoint, paws, routes — the whole surface
-  store/               # trail.ml, api_key.ml, click.ml, hook.ml (codecs + collections), the
-                       # request shapes (trail_new / key_new / hook_new), entropy + stamp helpers
-  webhooks.ml          # the typed delivery effect: signing + POST
+  server.ml              the endpoint: what stands before the addresses, and GET /v1
+  collections/           trail, api_key, click, hook
+  lib/                   stamp: the time as text
+  services/              caller: who is calling, and what that opens; outside: the fields that are shown
+  workflows/             trails, api_keys, webhooks: signed, and sent until they are taken
+  web/apps/api/          a file is an address, its functions are the methods, their comments what /v1 says of them
+    v1/keys/               index.ml (post, get), id_.ml (delete)
+    v1/trails/             index.ml (post, get), slug_.ml (get, delete)
+    v1/webhooks/           index.ml (post, get), id_.ml (delete), test.ml (post)
+    t/slug_.ml             the redirect
   test/
-    http/              # THE spec: every endpoint, every error shape, auth matrix, webhook flow
-    system/            # boot + healthz + a real end-to-end shorten→redirect→stats round-trip
+    http/                each address, each mistake, who may what, the webhooks
+    system/              the whole way once, on `fennec dev`
 ```
 
 ## Implementation hints
@@ -84,7 +90,7 @@ examples/api/
 - **The redirect hot path**: one indexed point-read + an enqueued count — verify with a quick
   micro-measure that stats add no visible latency; it's this app's covenant moment.
 - **Self-description**: `/v1` returns the route list with method, path, auth, and a one-liner —
-  derived from the routes themselves (each route's `?doc`, read back through `Paw.describe`), so it
+  derived from the addresses themselves (the comment above each function, read back through `Paw.describe`), so it
   can't drift from what's mounted; explorable from `curl` alone (agents love this).
 - **Rate limits**: per-key token bucket on writes; the unauthenticated redirect gets a generous
   per-IP limit; both covered by http tests asserting the 429 + headers.

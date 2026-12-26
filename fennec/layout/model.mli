@@ -10,6 +10,7 @@ type page = { file : string; segments : Fur_tools.Routes.segment list; kind : ki
 
 type app = {
   name : string;
+  drawn : bool;  (** whether it has a [layout.mlx]. An app that only machines use has none: all it has is [.ml] files *)
   base : string;  (** [let base = "/p"] in its outermost layout, else [""] *)
   static : bool;  (** [let static = true] there: no script of its own *)
   not_found : bool;  (** whether there is a [not_found.mlx] *)

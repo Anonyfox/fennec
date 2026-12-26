@@ -1,0 +1,11 @@
+(lang dune 3.17)
+
+(using directory-targets 0.1)
+
+(dialect
+ (name mlx)
+ (implementation
+  (extension mlx)
+  (merlin_reader fur)
+  (preprocess
+   (run %{bin:fur} mlx %{input-file}))))
