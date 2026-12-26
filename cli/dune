@@ -25,6 +25,7 @@
   fennec_discover
   ; what is made of an app's files before it is compiled: `fennec route-gen` and `fennec style-extract`
   fennec_bundles
+  fennec_plumbing
   fur.tools
   fennec.data.address
   burrow.mongoc))

@@ -34,6 +34,11 @@ module Fur = struct
   module Respond = Fennec_web.Respond (* JSON output building blocks (hand-built APIs) *)
 end
 
+module Document = Fennec_web.Document
+module Web_app = Web_app
+
+let apps = Web_app.add
+
 (* Fur.csrf_field reads the token of the request being rendered — through the Csrf paw when the
    endpoint runs one (None otherwise: the field renders empty). *)
 let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf.token_opt)
@@ -72,13 +77,12 @@ let both (f : unit -> 'a) (g : unit -> 'b) : 'a * 'b =
   Eio.Fiber.both (fun () -> a := Some (f ())) (fun () -> b := Some (g ()));
   (Option.get !a, Option.get !b)
 
-(* A web root for an app: dev reads the assembled webroot/ dir next to the exe (the per-app dune
-   assembly), prod serves the embedded map. [name] disambiguates per-app dev webroots ("webroot_web",
+(* A web root for an app: dev reads the folder that dune has put together ({!Fennec_host.Built}), prod serves the embedded map. [name] disambiguates per-app dev webroots ("webroot_web",
    "webroot_admin"). No env var to remember: a native (release) binary is production by default (see
    [is_dev] / {!Paw.Setting.is_dev}), so it serves its embedded copy out of the box, while the
    bytecode dev server reads the assembled dir `fennec dev` keeps beside it. *)
 let web_source ~name ~assets : Paw.Static.source =
-  if is_dev then Paw.Static.Dir (Filename.concat (Filename.dirname Sys.executable_name) name)
+  if is_dev then Paw.Static.Dir (Fennec_host.Built.web_root ~name Sys.executable_name)
   else Paw.Static.Embedded (name, assets)
 
 (* the static-serving paw for an app's web root. In DEV every asset is served [no-cache]

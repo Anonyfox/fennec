@@ -141,7 +141,7 @@ Fennec stands on four packages. Each is of use without it, in any OCaml project:
 git clone https://github.com/Anonyfox/fennec
 cd fennec
 opam install . --deps-only --with-test
-dune build @default @runtest
+dune build @gate
 ```
 
 `test/installed.sh` installs Fennec as opam does, starts a new app with the four files from above, and releases it. How the parts work is written in

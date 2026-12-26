@@ -1,0 +1,14 @@
+(** What the rules of {!Fennec_dev.App_dune} make, each into the folder it is run in. A mistake in the files of the app is a [Failure] in words. *)
+
+(** [fennec.facts], [shared.ml], [paths.ml] and the flags of this side, and for the server [frames.ml] and [routes.made]. *)
+val names : Fennec_layout.Facts.side -> unit
+
+(** [styles.ml], the styles of all components and pages. *)
+val styles : unit -> unit
+
+(** [dune.inc] with the rules for the scripts and stylesheets of the app in this folder. *)
+val bundles : string -> unit
+
+(** [web.path], where the server's side finds the folder that the browser's side has made. dune has no word for a file of another context: in
+    its own build folder a path through [_build] is followed, and in another one, whose place is given here, the absolute one. *)
+val web_path : string -> unit

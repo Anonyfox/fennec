@@ -1,0 +1,48 @@
+open Fennec_layout
+
+let write = Fur_tools.Files.write
+
+let names side =
+  let model = Model.read "." in
+  write Facts.file (Facts.to_string (Facts.of_model side model));
+  write "shared.ml" (Glue.shared side model);
+  write "paths.ml" (Glue.paths model);
+  (* all of the server's runs, also what nobody names: a schedule, a reaction. A page has only what it names, and what its functions for the
+     server have left behind is no mistake of anybody. *)
+  write "link.flags" (if side = On_the_server then "(-linkall)" else "()");
+  write "side.flags" (if side = On_the_server then "()" else "(-w -a)");
+  if side = On_the_server then begin
+    write "frames.ml" (Glue.frames model);
+    write "routes.made" (Glue.routes model)
+  end
+
+let styles () =
+  let wrong = ref false in
+  let check ~file sheet =
+    match Fennec_buildkit.Css.transform sheet with
+    | (_ : string) -> ()
+    | exception Failure what -> wrong := true; prerr_endline (Fennec_dev.Mistake.explain ~file what)
+  in
+  let tokens = if Sys.file_exists "web/theme.css" then Some "web/theme.css" else None in
+  Fur_tools.Styles.write ~check ?tokens ~into:"styles.ml" (List.filter Sys.file_exists [ "web" ]);
+  if !wrong then exit 1
+
+let bundles app = write "dune.inc" (Glue.bundles (Model.read app))
+
+(* the folder of the app below that of its context *)
+let below_the_context cwd =
+  let rec from = function "default" :: below when not (List.mem "default" below) -> below | _ :: rest -> from rest | [] -> [] in
+  from (String.split_on_char '/' cwd)
+
+let place ~build cwd =
+  let app = below_the_context cwd in
+  let webroot = String.concat "/" (("browser" :: app) @ [ "webroot" ]) in
+  if build <> "" then build ^ "/" ^ webroot else String.concat "" (List.map (fun _ -> "../") app) ^ "_build/" ^ webroot
+
+let web_path build = write "web.path" (place ~build (Sys.getcwd ()))
+
+let%test "the browser's side is found from the server's, in dune's build folder and in one of ours" =
+  place ~build:"" "/w/_build/default" = "_build/browser/webroot"
+  && place ~build:"" "/w/_build/default/examples/chat" = "../../_build/browser/examples/chat/webroot"
+  && place ~build:"/w/_build/release.noindex" "/w/_build/release.noindex/default/examples/chat" = "/w/_build/release.noindex/browser/examples/chat/webroot"
+  && place ~build:"" "/home/default/w/_build/default/a" = "../_build/browser/a/webroot"

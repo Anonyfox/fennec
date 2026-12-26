@@ -13,7 +13,7 @@ type t = {
   exe_target : string;  (** the dune target to build, workspace-relative: [<src_dir>/<name>.exe] *)
   built_exe : string;  (** the built native binary, absolute, under [_build/default] *)
   assets_ml : string;  (** the generated [assets.ml] beside it (may be absent: an API/SSR-only app) *)
-  webroot : string;  (** the assembled web-root dir beside it (may be absent) *)
+  webroot : string;  (** the folder with all that is served as a file (may be absent) *)
 }
 
 (** Discover the deployable, or a clean, actionable error (zero / more than one server found — the same

@@ -1,0 +1,39 @@
+(** What an app consists of, by its folders. *)
+
+type kind =
+  | Seen  (** a [view] alone: live, with the others of its app *)
+  | Loaded  (** with a [load]: it answers its address, and has a script of its own *)
+  | Submitted  (** with a [submit]: it is HTML, and answers its form *)
+
+type page = { file : string; segments : Fur_tools.Routes.segment list; kind : kind }
+
+type app = {
+  name : string;
+  base : string;  (** [let base = "/p"] in its outermost layout, else [""] *)
+  static : bool;  (** [let static = true] there: no script of its own *)
+  not_found : bool;  (** whether there is a [not_found.mlx] *)
+  pages : page list;  (** in the order in which they are asked *)
+  style : bool;  (** whether there is a [style.css] *)
+  script : string option;  (** [script.ts] or [script.js] *)
+}
+
+type t = {
+  shared : (string * string) list;  (** the modules that all can name, each with its file *)
+  apps : app list;
+  theme : bool;  (** whether there is a [web/theme.css] *)
+  icons : string list;  (** those that a browser asks for, of [public/] *)
+  islands : string list;
+}
+
+(** Of the app in this folder. A mistake in the names of files is a [Failure] in words. *)
+val read : string -> t
+
+(** The module of a page in the library of all pages: [Shop.Products.Id_]. *)
+val module_ : app -> page -> string
+
+(** The names of pages and their folders that are also those of something else, with what that is: [("Order", "Order")], [("List", "Stdlib.List")].
+    Pages say them and mean the other, so [Shared] has them, and each page begins with it. *)
+val covered : t -> (string * string) list
+
+(** What the script of a page is called: ["shop__products__id_"], of the app [shop] and the file [products/id_.mlx]. *)
+val name : string -> string -> string

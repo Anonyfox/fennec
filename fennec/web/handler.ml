@@ -106,20 +106,20 @@ let missing_view () =
       Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
 
 (* The payload goes along with the page, and [root] is around the view alone: that is what its bundle takes over. *)
-let live ?styles ?template ~name ~codec ~view conn payload =
+let live ?styles ?template ?script ~name ~codec ~view conn payload =
   let module Shared = Fennec_fur_handler.Handler in
   Shared.send codec ~name payload;
   (* the browser does not know the parameters of the route, so the first frame is without them as well *)
   Fur.Router.set_params (Fur.Router.current ()) [];
   let body = Conn.with_current conn (fun () -> Fur.Data.rendered (fun () -> Fur.to_html (view payload))) in
-  page ?styles ?template ~script:(Shared.bundle name) conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
+  page ?styles ?template ~script:(Option.value script ~default:(Shared.bundle name)) conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
 
-let serve ?styles ?template ?(missing = missing_view) ~name ~codec ~load ~view conn =
+let serve ?styles ?template ?script ?(missing = missing_view) ~name ~codec ~load ~view conn =
   scope conn @@ fun () ->
   let not_there () = html ~status:404 ?styles ?template conn (missing ()) in
   try
     match Conn.with_current conn (fun () -> load conn) with
-    | Fennec_fur_handler.Handler.Render payload -> live ?styles ?template ~name ~codec ~view conn payload
+    | Fennec_fur_handler.Handler.Render payload -> live ?styles ?template ?script ~name ~codec ~view conn payload
     | Html payload -> html ?styles ?template conn (view payload)
     | Json json -> Conn.json conn json
     | Text text -> Conn.text conn text

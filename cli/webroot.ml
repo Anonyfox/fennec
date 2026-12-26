@@ -68,7 +68,7 @@ let include_file ~outdir ~spec : (unit, string) result =
    file): a dune (dir <outdir>) rule fans an unknown, tree-derived set of app bundles out to their
    served paths in ONE native exec — no per-file basename/mkdir/cp fork. [prefix] (e.g. [_apps],
    [_handlers]) namespaces one bundle family under the web root. *)
-let stage_bundles ~outdir ~prefix =
+let stage_bundles ?(from = ".") ~outdir ~prefix () =
   let root = Filename.concat outdir prefix in
   (* always materialise <outdir>/<prefix>/ so the (dir) target exists even with no bundles *)
   mkdir_p root;
@@ -77,11 +77,13 @@ let stage_bundles ~outdir ~prefix =
     mkdir_p dir;
     Filename.concat dir target
   in
-  Sys.readdir "."
+  Sys.readdir from
   |> Array.iter (fun f ->
          (* <name>.vendor.js (the esbuild'd scripts/ drop-zone) -> <name>/vendor.js. Checked FIRST:
             it ends in ".js" too, but is NOT the jsoo ".bc.js" app bundle. *)
-         if Filename.check_suffix f ".vendor.js" then
+         let read_file f = read_file (Filename.concat from f) in
+         if Filename.check_suffix f ".sheet.css" then ()
+         else if Filename.check_suffix f ".vendor.js" then
            write_file (out (Filename.chop_suffix f ".vendor.js") "vendor.js") (read_file f)
          else if Filename.check_suffix f ".bc.js" then
            write_file (out (Filename.chop_suffix f ".bc.js") "main.js") (read_file f)

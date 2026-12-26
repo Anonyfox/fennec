@@ -1,0 +1,11 @@
+; What the rules of an app make of its files. The rules themselves are the text in ../dev/app_dune.ml.
+
+(library
+ (name fennec_plumbing)
+ (libraries fennec.layout fur.tools fennec_buildkit fennec_dev)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

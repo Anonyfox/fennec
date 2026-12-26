@@ -119,7 +119,7 @@ let build ~root command = Fennec_dev.Build_dir.(in_turn ~context:(context_dir ~r
 let run_unit () =
   match Fennec_dev.Build_dir.here () with
   | Error why -> Printf.eprintf "fennec test: %s\n%!" why; 1
-  | Ok root -> heal_copies ~root [ "." ]; build ~root "dune build @runtest"
+  | Ok root -> heal_copies ~root [ "." ]; build ~root "dune build @_build/default/runtest"
 
 (* the argv we hand a suite executable, derived from the options + cut. We pass only what a
    cut uses:

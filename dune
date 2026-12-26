@@ -68,3 +68,20 @@
    (GEMINI_CLI_VERSION "")
    (VIBE_SESSION_ID "")
    (MISTRAL_VIBE ""))))
+
+; In the context of the browser there is only what the pages of an app need.
+(alias
+ (name default)
+ (enabled_if
+  (= %{context_name} default))
+ (deps
+  (alias_rec all)))
+
+; `dune build @gate`: all of it and every test, once. @runtest by itself is for both contexts, and what a page has is tested with the server's.
+(alias
+ (name gate)
+ (enabled_if
+  (= %{context_name} default))
+ (deps
+  (alias_rec all)
+  (alias_rec runtest)))

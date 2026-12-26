@@ -1,4 +1,0 @@
-(* Per-app config: where the app mounts ("" = the whole host) and which document shell wraps its pages.
-   route-gen reads this to generate the app's router + typed paths. *)
-let base = ""
-let template = Default.make

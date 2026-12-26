@@ -1,0 +1,136 @@
+let path = ".fennec/app.dune"
+
+let flags side = Printf.sprintf "(flags ((:standard \\ -g) -no-keep-locs (:include %sside.flags)))" side
+let server = "(enabled_if (= %{context_name} default))"
+let browser = "(enabled_if (= %{context_name} browser))"
+let ppx = "(preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app))"
+
+(* A library with the name [side] for each side, in a folder of its own: two of one name in one folder are too much for dune. *)
+let side name condition libraries = Printf.sprintf "(subdir _side/%s (library (name side) (modules) %s (libraries %s)))" name condition libraries
+
+let of_server =
+  "packages fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client \
+   fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server"
+
+let of_browser =
+  "packages fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method \
+   fennec.accounts.client fur.client"
+
+(* `fennec test http` and the like start one program for all files of such a folder. *)
+let suites cut =
+  Printf.sprintf
+    "(subdir test/%s (rule (target run.ml) %s (action (write-file run.ml \"let () = Hunt.main ()\\n\")))\n\
+    \ (library (name %s_suites) (modules :standard \\ run) %s (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))\n\
+    \ (executable (name run) (modules run) %s (libraries %s_suites)))"
+    cut server cut server server cut
+
+let text =
+  String.concat "\n"
+    [ "; Written by `fennec`, the same in every app. What an app has of its own stands in ../dune.";
+      "";
+      "(dirs " ^ String.concat " " Fennec_layout.Place.folders ^ " _web _side)";
+      "(include_subdirs unqualified)";
+      "(data_only_dirs public private)";
+      "(subdir public (include_subdirs no))";
+      "(subdir private (include_subdirs no))";
+      "(subdir test (include_subdirs no))";
+      "(subdir vendor (include_subdirs no))";
+      "(subdir _side (include_subdirs no))";
+      "";
+      "; `fennec dev` builds without debug information, which linking would write anew with every edit, and each library by itself for the";
+      "; browser, as dune does it only in its own profile. A source map would have nothing to map to.";
+      "(env (fastdev (ocamlc_flags (:standard \\ -g))";
+      " (js_of_ocaml (compilation_mode separate) (sourcemap no) (flags (:standard --no-source-map)))))";
+      "";
+      "; what is made of the names of all files, and of the first lines of layouts and pages";
+      "(rule (targets fennec.facts link.flags side.flags shared.ml paths.ml frames.ml routes.made) " ^ server;
+      " (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
+       (glob_files public/*))";
+      " (action (run %{bin:fennec} app-files server)))";
+      "(rule (targets fennec.facts link.flags side.flags shared.ml paths.ml) " ^ browser;
+      " (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
+       (glob_files public/*))";
+      " (action (run %{bin:fennec} app-files browser)))";
+      "(rule (target styles.ml) " ^ server ^ " (deps (source_tree web)) (action (run %{bin:fennec} app-files styles)))";
+      "";
+      side "server" server of_server;
+      side "browser" browser of_browser;
+      "";
+      "; all modules that others can name";
+      "(library (name app) (wrapped false) (modules :standard \\ server assets console) (library_flags (:include link.flags)) (libraries side)";
+      " (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps fennec.facts) " ^ flags "" ^ ")";
+      "; what has an address. Each app has names of its own";
+      "(subdir web/apps (include_subdirs qualified)";
+      " (rule (target routes.ml) " ^ server ^ " (action (copy ../../routes.made routes.ml)))";
+      " (library (name pages) (libraries app side)";
+      "  (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../../fennec.facts) " ^ flags "../../" ^ "))";
+      "";
+      "; the scripts and stylesheets, and with public/ all that is served as a file";
+      "(subdir _web (include_subdirs no))";
+      "(subdir _web/made (rule (target dune.inc) " ^ browser;
+      " (deps (source_tree ../../web)) (action (run %{bin:fennec} app-files bundles ../..)))";
+      " (rule (target dune.inc) " ^ server ^ " (action (write-file dune.inc \"\"))))";
+      "(subdir _web/run (dynamic_include ../made/dune.inc))";
+      "(rule (targets (dir webroot)) " ^ browser ^ " (deps (source_tree public) (glob_files _web/run/*.bc.js) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js))";
+      " (action (run %{bin:fennec} app-files webroot)))";
+      "";
+      "; the server. A release has the files in it";
+      "(rule (target web.path) " ^ server ^ " (action (run %{bin:fennec} app-files web-path %{env:DUNE_BUILD_DIR=})))";
+      "(rule (target assets.ml) (enabled_if (and (= %{context_name} default) (= %{profile} release))) (deps %{read:web.path})";
+      " (action (run %{bin:fennec} build -o %{read:web.path} --embed assets.ml)))";
+      "(rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))";
+      " (action (write-file assets.ml \"let lookup (_ : string) : string option = None\\n\")))";
+      "(executable (name server) (modes byte exe) (modules server assets) " ^ server ^ " (libraries app pages) " ^ ppx;
+      " (preprocessor_deps fennec.facts))";
+      "(rule (target console.ml) (action (write-file console.ml \"let () = Fennec.console_run ()\\n\")))";
+      "(executable (name console) (modes byte) (modules console) " ^ server ^ " (link_flags (-linkall)) (libraries app pages fennec.console.engine))";
+      "";
+      "(alias (name dev) (deps server.bc) " ^ server ^ ")";
+      "; the tests that ask a running server, one program for each kind";
+      suites "http";
+      suites "browser";
+      suites "system";
+      "";
+      "(alias (name pages) (deps webroot) " ^ browser ^ ")";
+      "(alias (name dev) (deps (alias pages)) " ^ browser ^ ")";
+      "(alias (name default) (deps (alias dev)))";
+      "" ]
+
+let read file = try In_channel.with_open_bin file In_channel.input_all with Sys_error _ -> ""
+
+let renew app =
+  let file = Filename.concat app path in
+  read file <> text
+  && begin
+       (try Unix.mkdir (Filename.dirname file) 0o755 with Unix.Unix_error (EEXIST, _, _) -> ());
+       Out_channel.with_open_bin file (fun out -> Out_channel.output_string out text);
+       true
+     end
+
+(* also where the file is not there yet, as after a clone by somebody whose .gitignore has all of .fennec/ *)
+let includes_it folder =
+  List.exists (fun line -> String.trim line = "(include " ^ path ^ ")") (String.split_on_char '\n' (read (Filename.concat folder "dune")))
+
+let rec renew_around ~root folder =
+  if includes_it folder then ignore (renew folder)
+  else if folder <> root && String.length folder > String.length root then renew_around ~root (Filename.dirname folder)
+
+let%test "it is written into the app that somebody is in, when there is another text, and into nothing else" =
+  Hunt_unit.with_files [ ("dune", ""); ("shop/dune", "(library (name packages))\n(include .fennec/app.dune)\n"); ("shop/web/apps/a.txt", "") ] @@ fun root ->
+  let written folder = read (Filename.concat (Filename.concat root folder) path) in
+  renew_around ~root root;
+  let before = written "shop" in
+  renew_around ~root (Filename.concat root "shop/web/apps");
+  before = "" && written "shop" = text && written "." = "" && (not (renew (Filename.concat root "shop")))
+
+(* The examples of Fennec have it as every app has. Dune does not look into a folder with a dot, so they are read where they lie. *)
+let%test "the examples have the text of today" =
+  let rec above folder = if Sys.file_exists (Filename.concat folder "examples") && Sys.file_exists (Filename.concat folder "fennec.opam") && not (String.ends_with ~suffix:"/default" folder) then Some folder
+    else if Filename.dirname folder = folder then None else above (Filename.dirname folder) in
+  match above (Sys.getcwd ()) with
+  | None -> true
+  | Some root ->
+    let examples = Filename.concat root "examples" in
+    let behind = List.filter (fun app -> includes_it (Filename.concat examples app) && read (Filename.concat (Filename.concat examples app) path) <> text) (Array.to_list (Sys.readdir examples)) in
+    List.iter (Printf.printf "`fennec dev`, or any other command, in examples/%s writes its .fennec/app.dune anew\n") behind;
+    behind = []

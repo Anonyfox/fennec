@@ -271,7 +271,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
         Ui.notice ui Ui.Info "`fennec dev --debug` says where an exception was raised"
       end
   in
-  let assets = Assets.create ~dir:(Filename.concat (Filename.dirname exe) assets) in
+  let assets = Assets.create ~dir:(Fennec_host.Built.web_root ~name:assets exe) in
   let limiter = Crash_limiter.create () in
   (* set once the developer was told to save: the server is down, and starts again also with a save that changes nothing *)
   let awaited = ref None in

@@ -64,11 +64,12 @@ Target layout:
 examples/chat/
   server.ml            # endpoint + publications + the presence sweep (Pulse.Schedule.every) + PWA
   collections/         # room.ml, message.ml, presence.ml, read.ml (+ rooms.ml: shared room helpers)
+  workflows/           # who.ml: who is calling
   web/
-    apps/den/          # the one SPA (index / layout / main + a rest__ catch-all route)
+    theme.css          # the colours and sizes of everything
+    apps/den/          # the one SPA (index / layout / not_found, style.css)
     components/        # chat.mlx, room_list.mlx, room_view.mlx, feed.mlx, join.mlx, avatar.mlx …
-    documents/         # default.mlx — the HTML shell
-    methods/           # send_message / create_room / heartbeat / mark_read (+ who.ml, server-only)
+    methods/           # send_message / create_room / heartbeat / mark_read
   test/
     core/              # the send path through the real method, the [@limit] flood refusal
     http/              # SSR shell, auth gate

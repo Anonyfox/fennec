@@ -1,6 +1,3 @@
-(* Server-only helpers for the methods. A plain .ml here is never mirrored into the browser bundle
-   (the client mirror takes the .mlx method files only), so Accounts and the clock stay server-side. *)
-
 (* the calling fox's handle — an anonymous caller is refused ("Sign in first") *)
 let handle () : string =
   match Fennec_accounts.Accounts.(find_user (current ()) (By_id (Pulse.signed_in ()))) with

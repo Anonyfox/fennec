@@ -1,0 +1,23 @@
+(** What a file is, by the folder it is in. *)
+
+type t =
+  | Made  (** by [fennec], of the other files *)
+  | Server  (** [server.ml] *)
+  | On_the_server  (** the browser gets nothing of it: [workflows/], [services/], [migrations/], [seed/] *)
+  | Shared  (** [collections/], [lib/] *)
+  | Component  (** [web/components/] *)
+  | Method  (** [web/methods/] *)
+  | Email  (** [web/emails/], on the server only *)
+  | Page of { app : string; file : string }  (** [web/apps/shop/products/id_.mlx] is the file [products/id_.mlx] of the app [shop] *)
+
+(** Of a path in the app. The error says where such a file belongs. *)
+val of_path : string list -> (t, string) result
+
+(** What is made at the top of an app, without its ending. *)
+val made : string list
+
+(** The folders with modules that every other one can name. *)
+val shared : string list
+
+(** All folders of an app. *)
+val folders : string list

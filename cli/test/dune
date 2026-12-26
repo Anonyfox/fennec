@@ -42,8 +42,11 @@
  (flags
   (:standard -open Fennec_bson)))
 
+; the worker is the server's: in the browser's context there are no tests for it to run
 (rule
  (alias runtest)
+ (enabled_if
+  (= %{context_name} default))
  (deps
   ; the worker binary the client spawns
   %{project_root}/cli/dev/worker/fennec_test_worker.bc

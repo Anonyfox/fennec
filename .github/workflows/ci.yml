@@ -1,5 +1,5 @@
 name: test
-# Only by hand: whoever changes something runs `dune build @default @runtest` first, and that is the same.
+# Only by hand: whoever changes something runs `dune build @gate` first, and that is the same.
 on:
   workflow_dispatch:
 
@@ -24,7 +24,7 @@ jobs:
           deps-args: --with-test
       - uses: browser-actions/setup-chrome@v2
         id: chrome
-      - run: opam exec -- dune build @default @runtest
+      - run: opam exec -- dune build @gate
       # The program itself, not `dune exec`: that would hold the lock which its own builds need.
       - name: The suites of the apps
         env:

@@ -1,4 +1,12 @@
 (lang dune 3.17)
 
-; The tests that stand in the code. Whoever installs fennec, and every release build of an app here, gets neither them nor hunt.
-(instrument_with hunt.ppx)
+; The server and everything else, with the tests that stand in the code. Whoever installs fennec gets neither them nor hunt.
+(context
+ (default
+  (instrument_with hunt.ppx)))
+
+; What the pages of an app bring along to the browser.
+(context
+ (default
+  (name browser)
+  (host default)))

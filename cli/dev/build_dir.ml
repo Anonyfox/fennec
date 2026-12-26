@@ -41,8 +41,12 @@ let%test "workspace_root: the outermost project, as for dune" =
   List.iter Unix.rmdir [ inner; app ];
   found = Some app
 
+(* Every command that asks dune something asks here first. An app from before this version of the program gets its rules anew then. *)
 let here () =
-  Option.to_result (workspace_root (Sys.getcwd ()))
+  let folder = Sys.getcwd () in
+  let root = workspace_root folder in
+  Option.iter (fun root -> App_dune.renew_around ~root folder) root;
+  Option.to_result root
     ~none:"not inside a project (no dune-project found here or above). Run it from your Fennec app, or start one: fennec new NAME"
 
 (* an isolated build root fennec owns *)

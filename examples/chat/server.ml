@@ -25,7 +25,7 @@ let main =
           ~precache:[ "/_apps/den/main.js"; "/_apps/den/main.css"; "/favicon.svg"; "/icon-192.png"; "/icon-512.png" ])
   |> Paw.pipe common
   |> Paw.use (Pulse.serve_ddp ())   (* the live socket: publications + methods *)
-  |> Paw.app (Fur_ssr.handler ~styles:Yip_styles.css ~head_extra:(Fennec.Pwa.head_html pwa) ~mounts:[ Den_app.Routes.mount ])
+  |> Fennec.apps ~head:(Fennec.Pwa.head_html pwa) [ Pages.Routes.den ]
 
 (* runs once at boot, inside the runtime: what clients may subscribe to, the seed rooms, the sweep *)
 let setup () =

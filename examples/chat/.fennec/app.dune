@@ -1,0 +1,72 @@
+; Written by `fennec`, the same in every app. What an app has of its own stands in ../dune.
+
+(dirs collections lib workflows services migrations seed web test vendor public private _web _side)
+(include_subdirs unqualified)
+(data_only_dirs public private)
+(subdir public (include_subdirs no))
+(subdir private (include_subdirs no))
+(subdir test (include_subdirs no))
+(subdir vendor (include_subdirs no))
+(subdir _side (include_subdirs no))
+
+; `fennec dev` builds without debug information, which linking would write anew with every edit, and each library by itself for the
+; browser, as dune does it only in its own profile. A source map would have nothing to map to.
+(env (fastdev (ocamlc_flags (:standard \ -g))
+ (js_of_ocaml (compilation_mode separate) (sourcemap no) (flags (:standard --no-source-map)))))
+
+; what is made of the names of all files, and of the first lines of layouts and pages
+(rule (targets fennec.facts link.flags side.flags shared.ml paths.ml frames.ml routes.made) (enabled_if (= %{context_name} default))
+ (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) (glob_files public/*))
+ (action (run %{bin:fennec} app-files server)))
+(rule (targets fennec.facts link.flags side.flags shared.ml paths.ml) (enabled_if (= %{context_name} browser))
+ (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) (glob_files public/*))
+ (action (run %{bin:fennec} app-files browser)))
+(rule (target styles.ml) (enabled_if (= %{context_name} default)) (deps (source_tree web)) (action (run %{bin:fennec} app-files styles)))
+
+(subdir _side/server (library (name side) (modules) (enabled_if (= %{context_name} default)) (libraries packages fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server)))
+(subdir _side/browser (library (name side) (modules) (enabled_if (= %{context_name} browser)) (libraries packages fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method fennec.accounts.client fur.client)))
+
+; all modules that others can name
+(library (name app) (wrapped false) (modules :standard \ server assets console) (library_flags (:include link.flags)) (libraries side)
+ (inline_tests (backend hunt.ppx) (enabled_if (= %{context_name} default))) (instrumentation (backend hunt.ppx)) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app)) (preprocessor_deps fennec.facts) (flags ((:standard \ -g) -no-keep-locs (:include side.flags))))
+; what has an address. Each app has names of its own
+(subdir web/apps (include_subdirs qualified)
+ (rule (target routes.ml) (enabled_if (= %{context_name} default)) (action (copy ../../routes.made routes.ml)))
+ (library (name pages) (libraries app side)
+  (inline_tests (backend hunt.ppx) (enabled_if (= %{context_name} default))) (instrumentation (backend hunt.ppx)) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app)) (preprocessor_deps ../../fennec.facts) (flags ((:standard \ -g) -no-keep-locs (:include ../../side.flags)))))
+
+; the scripts and stylesheets, and with public/ all that is served as a file
+(subdir _web (include_subdirs no))
+(subdir _web/made (rule (target dune.inc) (enabled_if (= %{context_name} browser))
+ (deps (source_tree ../../web)) (action (run %{bin:fennec} app-files bundles ../..)))
+ (rule (target dune.inc) (enabled_if (= %{context_name} default)) (action (write-file dune.inc ""))))
+(subdir _web/run (dynamic_include ../made/dune.inc))
+(rule (targets (dir webroot)) (enabled_if (= %{context_name} browser)) (deps (source_tree public) (glob_files _web/run/*.bc.js) (glob_files _web/run/*.css) (glob_files _web/run/*.vendor.js))
+ (action (run %{bin:fennec} app-files webroot)))
+
+; the server. A release has the files in it
+(rule (target web.path) (enabled_if (= %{context_name} default)) (action (run %{bin:fennec} app-files web-path %{env:DUNE_BUILD_DIR=})))
+(rule (target assets.ml) (enabled_if (and (= %{context_name} default) (= %{profile} release))) (deps %{read:web.path})
+ (action (run %{bin:fennec} build -o %{read:web.path} --embed assets.ml)))
+(rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))
+ (action (write-file assets.ml "let lookup (_ : string) : string option = None\n")))
+(executable (name server) (modes byte exe) (modules server assets) (enabled_if (= %{context_name} default)) (libraries app pages) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app))
+ (preprocessor_deps fennec.facts))
+(rule (target console.ml) (action (write-file console.ml "let () = Fennec.console_run ()\n")))
+(executable (name console) (modes byte) (modules console) (enabled_if (= %{context_name} default)) (link_flags (-linkall)) (libraries app pages fennec.console.engine))
+
+(alias (name dev) (deps server.bc) (enabled_if (= %{context_name} default)))
+; the tests that ask a running server, one program for each kind
+(subdir test/http (rule (target run.ml) (enabled_if (= %{context_name} default)) (action (write-file run.ml "let () = Hunt.main ()\n")))
+ (library (name http_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
+ (executable (name run) (modules run) (enabled_if (= %{context_name} default)) (libraries http_suites)))
+(subdir test/browser (rule (target run.ml) (enabled_if (= %{context_name} default)) (action (write-file run.ml "let () = Hunt.main ()\n")))
+ (library (name browser_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
+ (executable (name run) (modules run) (enabled_if (= %{context_name} default)) (libraries browser_suites)))
+(subdir test/system (rule (target run.ml) (enabled_if (= %{context_name} default)) (action (write-file run.ml "let () = Hunt.main ()\n")))
+ (library (name system_suites) (modules :standard \ run) (enabled_if (= %{context_name} default)) (libraries packages hunt fennec.e2e) (library_flags (-linkall)) (preprocess (pps hunt.ppx)))
+ (executable (name run) (modules run) (enabled_if (= %{context_name} default)) (libraries system_suites)))
+
+(alias (name pages) (deps webroot) (enabled_if (= %{context_name} browser)))
+(alias (name dev) (deps (alias pages)) (enabled_if (= %{context_name} browser)))
+(alias (name default) (deps (alias dev)))

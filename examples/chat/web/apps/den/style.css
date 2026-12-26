@@ -1,0 +1,13 @@
+/* What stands around the components. Each of these has its own look in its file. */
+.page {
+  max-width: 48rem;
+  margin: 0 auto;
+  padding: 2.5rem 1.25rem;
+}
+.notfound {
+  text-align: center;
+}
+.notfound h1 {
+  font-family: var(--font-display);
+  color: var(--brand);
+}

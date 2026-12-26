@@ -1,7 +1,9 @@
 open Ppxlib
 open Fur_ppx_rules
 
-type t = { template : string; styles : string }
+type t = { template : string; styles : string; script : string }
+
+let none = { template = ""; styles = ""; script = "" }
 
 let arguments shared str =
   let open Ast_builder.Default in

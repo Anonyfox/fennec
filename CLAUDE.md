@@ -13,7 +13,7 @@ there as an option that is good for anybody.
 
 ```sh
 dune build              # whole workspace
-dune build @runtest     # the full test gate — green before every commit
+dune build @gate        # all of it, with every test, once — green before every commit
 ```
 
 The example app is driven by the `fennec` CLI (`./_build/default/cli/fennec.exe`); `fennec skill`
@@ -45,4 +45,4 @@ whoever installs Fennec. An app lists `hunt.ppx` in its `(pps …)`; its release
 - One concept per file; avoid file sprawl. Every public module carries its `.mli` (a file of raw
   externals is its own interface). Internal modules are hidden via `private_modules` / wrapping.
 - No hot-path taxes: features must not slow the per-request/per-write path.
-- Commit each verified unit separately; `dune build @runtest` green first.
+- Commit each verified unit separately; `dune build @gate` green first.

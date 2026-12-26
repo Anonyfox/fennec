@@ -51,6 +51,7 @@ val html :
 val serve :
   ?styles:string ->
   ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  ?script:string ->
   ?missing:(unit -> Fur.vnode) ->
   name:string ->
   codec:'p Sift.t ->

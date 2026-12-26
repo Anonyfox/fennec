@@ -1,0 +1,32 @@
+open Fur
+
+let icon name =
+  let link rel more = h "link" ([ attr "rel" rel; attr "href" ("/" ^ name) ] @ List.map (fun (name, value) -> attr name value) more) [] in
+  match Filename.extension name with
+  | ".svg" -> link "icon" [ ("type", "image/svg+xml") ]
+  | ".ico" -> link "icon" [ ("sizes", "any") ]
+  | _ -> link "apple-touch-icon" []
+
+let around ?(icons = []) ?sheet ?script ctx =
+  let there what f = match what with Some what -> [ f what ] | None -> [] in
+  h "html"
+    [ attr "lang" (Doc.lang ctx) ]
+    [ h "head" []
+        ([ h "meta" [ attr "charset" "utf-8" ] []; h "meta" [ attr "name" "viewport"; attr "content" "width=device-width, initial-scale=1" ] [] ]
+        @ List.map icon icons
+        @ [ Doc.head ctx ]
+        @ there sheet (fun href -> h "link" [ attr "rel" "stylesheet"; attr "href" href ] [])
+        (* behind the sheet, so what a component says of itself wins *)
+        @ (if ctx.styles = "" then [] else [ h "style" [] [ Doc.styles ctx ] ])
+        @ there script (fun src -> h "script" [ attr "src" src; attr "defer" "" ] []));
+      h "body" [] [ h "div" [ attr "id" "app" ] [ Doc.outlet ctx ]; Doc.scripts ctx ] ]
+
+let%test "a page stands in what every document needs, and nothing is there that the app does not have" =
+  let ctx = Data.with_context (fun () -> Head.lang "de"; Head.title "Bau"; Doc.around ~styles:".a{}" ~script:"/_apps/den/main.js" "<p>hi</p>") in
+  let full = to_html (around ~icons:[ "favicon.svg"; "apple-touch-icon.png" ] ~sheet:"/_apps/den/main.css" ctx) in
+  let bare = to_html (around (Data.with_context (fun () -> Doc.around "<p>hi</p>"))) in
+  List.for_all (Hunt_unit.contains full)
+    [ {|<html lang="de">|}; ">Bau</title>"; {|<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>|}; {|<link rel="apple-touch-icon" href="/apple-touch-icon.png"/>|};
+      {|<link rel="stylesheet" href="/_apps/den/main.css"/><style>.a{}</style></head>|}; {|<div id="app"><p>hi</p></div>|}; {|src="/_apps/den/main.js"|} ]
+  && bare
+     = {|<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/></head><body><div id="app"><p>hi</p></div></body></html>|}

@@ -74,6 +74,15 @@ module Fur : sig
   module Respond : module type of Fennec_web.Respond
 end
 
+(** {1 The apps of web/apps/} *)
+
+module Document = Fennec_web.Document
+module Web_app = Web_app
+
+(** Serves these apps at an endpoint, each below its [base]: [Paw.endpoint () |> Fennec.apps [ Routes.shop ]]. [Routes] is made of the files.
+    @param head more for the head of each page *)
+val apps : ?head:string -> Web_app.t list -> Paw.Endpoint.t -> Paw.Endpoint.t
+
 (** {1 Helpers} *)
 
 (** Whether this process is for whoever works on the app: [fennec dev], a test, a program that still lies in dune's [_build]. What

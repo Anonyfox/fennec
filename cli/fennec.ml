@@ -153,7 +153,7 @@ let run inputs outdir minify format global_name external_ sourcemap banner banne
           — the data-driven glob form of --include, for a dune (dir) target over a tree-derived set *)
        List.iter
          (fun prefix ->
-           Webroot.stage_bundles ~outdir ~prefix;
+           Webroot.stage_bundles ~outdir ~prefix ();
            say "  staged bundles           -> %s/%s/\n" outdir prefix)
          stage;
        (* 2b. stage public/ INTO the web root (after bundles, so clashes with a
@@ -1183,6 +1183,24 @@ let route_gen_cmd =
       mode "handler-bundles" ~doc:"Write the dune.inc with the bundles of the handlers."
         Term.(const handler_bundles $ pos 0 "DIR" $ pos 1 "OUT_DIR" $ pos 2 "CLIENT_LIB") ]
 
+let app_files_cmd =
+  let mode name ~doc term = Cmd.v (Cmd.info name ~doc) term in
+  let pos docv = Arg.(value & pos 0 string "" & info [] ~docv) in
+  let module Made = Fennec_plumbing.Made in
+  let webroot () =
+    Webroot.mkdir_p "webroot";
+    Webroot.stage_bundles ~from:"_web/run" ~outdir:"webroot" ~prefix:"_apps" ();
+    if Sys.file_exists "public" then Result.iter_error failwith (Webroot.stage_public ~outdir:"webroot" ~public_dir:"public")
+  in
+  Cmd.group
+    (Cmd.info "app-files" ~doc:"(internal) what is made of the files of an app, for its .fennec/app.dune (run by dune)" ~docs:"INTERNAL COMMANDS")
+    [ mode "server" ~doc:"The names of its files, as the server has them." Term.(const (fun () -> made (fun () -> Made.names On_the_server)) $ const ());
+      mode "browser" ~doc:"The same as the browser has them." Term.(const (fun () -> made (fun () -> Made.names In_the_browser)) $ const ());
+      mode "styles" ~doc:"The scoped styles of its components." Term.(const (fun () -> made Made.styles) $ const ());
+      mode "bundles" ~doc:"The rules of its scripts and stylesheets." Term.(const (fun app -> made (fun () -> Made.bundles app)) $ pos "APP");
+      mode "webroot" ~doc:"All that is served as a file." Term.(const (fun () -> made webroot) $ const ());
+      mode "web-path" ~doc:"Where the files are that a browser gets." Term.(const (fun build -> made (fun () -> Made.web_path build)) $ pos "BUILD") ]
+
 let style_extract_cmd =
   let into = Arg.(required & pos 0 (some string) None & info [] ~docv:"OUT.ML" ~doc:"The module to write.") in
   let tokens =
@@ -1379,7 +1397,7 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; route_gen_cmd; style_extract_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; add_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; route_gen_cmd; app_files_cmd; style_extract_cmd ]
 
 let () =
   match Array.to_list Sys.argv with

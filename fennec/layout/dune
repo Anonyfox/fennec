@@ -1,0 +1,13 @@
+; Where the files of an app go, what the app is by them, and what is made of that: asked by the ppx for each file and by the program for
+; the whole. So there is one answer to what a file is. It is on its way in every save, so it needs nothing but Fur's names of paths.
+
+(library
+ (name fennec_layout)
+ (public_name fennec.layout)
+ (libraries fur.tools)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

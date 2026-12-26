@@ -31,7 +31,7 @@ let paths ~root ~home ~name ~src_dir : t =
     exe_target = Filename.concat src_dir (name ^ ".exe");
     built_exe = in_src (name ^ ".exe");
     assets_ml = in_src "assets.ml";
-    webroot = in_src "webroot" }
+    webroot = Fennec_host.Built.web_root ~name:"webroot" (in_src name) }
 
 let%test "exe_target is the workspace-relative native target" =
   (paths ~root:"/ws" ~home:"/ws" ~name:"server" ~src_dir:"examples/site").exe_target = "examples/site/server.exe"
@@ -39,9 +39,9 @@ let%test "exe_target is the workspace-relative native target" =
 let%test "built_exe lands under the release build root" =
   (paths ~root:"/ws" ~home:"/ws" ~name:"server" ~src_dir:"app").built_exe = "/ws/_build/release.noindex/default/app/server.exe"
 
-let%test "assets_ml and webroot sit beside the built exe" =
+let%test "assets_ml sits beside the built exe, the webroot in what is built for the browser" =
   let t = paths ~root:"/ws" ~home:"/ws" ~name:"s" ~src_dir:"a/b" in
-  t.assets_ml = "/ws/_build/release.noindex/default/a/b/assets.ml" && t.webroot = "/ws/_build/release.noindex/default/a/b/webroot"
+  t.assets_ml = "/ws/_build/release.noindex/default/a/b/assets.ml" && t.webroot = "/ws/_build/release.noindex/browser/a/b/webroot"
 
 let resolve () : (t, string) result =
   match Fennec_dev.Ui.during "reading the project" Discover.find with

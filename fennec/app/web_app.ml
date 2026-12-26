@@ -1,0 +1,54 @@
+type t = { mount : Fur.Mount.t; styles : string; pages : (string * Paw.t option) list }
+
+let add ?head apps endpoint =
+  (* what is mounted deeper is asked first, or the one at / would say that it has no such page *)
+  let deeper a b = compare (String.length b.mount.base) (String.length a.mount.base) in
+  let apps = List.stable_sort deeper apps in
+  let rec check = function
+    | a :: (b :: _ as rest) ->
+      if a.mount.base = b.mount.base then
+        invalid_arg
+          (Printf.sprintf "the apps %s and %s are both at %s of one endpoint, so nobody would see the second one. Write `let base = \"/%s\"` in web/apps/%s/layout.mlx, or give it an endpoint of its own."
+             a.mount.app b.mount.app (if a.mount.base = "" then "/" else a.mount.base) b.mount.app b.mount.app);
+      check rest
+    | _ -> ()
+  in
+  check apps;
+  let page endpoint = function
+    | pattern, Some serve -> Paw.form pattern serve endpoint
+    (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
+    | pattern, None -> Paw.get pattern (fun conn -> conn) endpoint
+  in
+  let app endpoint { mount; styles; pages } =
+    List.fold_left page endpoint pages |> Paw.app ~at:(if mount.base = "" then "/" else mount.base) (Fur_ssr.handler ~styles ?head_extra:head ~mounts:[ mount ])
+  in
+  List.fold_left app endpoint apps
+
+let%fixture app ?(base = "") name pages =
+  let router = Fur.Router.make ~base ~not_found:(fun () () -> Fur.text ("not in " ^ name)) () in
+  let router = List.fold_left (fun router (pattern, serve) -> match serve with
+    | None -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
+    | Some _ -> Fur.Router.elsewhere pattern router) router pages in
+  { styles = ""; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
+    mount = { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static = true } }
+
+let%fixture serves text = Some (fun conn -> Paw.Conn.text conn (text ^ Option.value (Paw.Conn.param conn "id") ~default:""))
+
+let%fixture answer apps =
+  let handler = Paw.Endpoint.handler (add apps (Paw.endpoint ())) in
+  fun ?(meth = Paw.Http.GET) path ->
+    match Paw.Conn.resp (handler (Paw.Conn.make (Paw.Http.make_request ~meth ~path ()))) with
+    | Some answer -> (answer.Paw.Http.status, answer.body)
+    | None -> (0, "nobody answered")
+
+let%test "each address has its own page, whichever kind the one behind it is" =
+  let answer = answer [ app "shop" [ ("/", None); ("/new", serves "form"); ("/about", None); ("/:id", serves "record ") ] ] in
+  answer "/" = (200, "<!doctype html>shop shows /") && answer "/about" = (200, "<!doctype html>shop shows /about") && answer "/new" = (200, "form")
+  && answer ~meth:POST "/new" = (200, "form") && answer "/7" = (200, "record 7") && answer "/a/b" = (404, "<!doctype html>not in shop")
+
+let%test "an app below another one has its addresses, in whatever order they are named" =
+  let answer = answer [ app "front" [ ("/", None) ]; app ~base:"/desk" "desk" [ ("/", None); ("/:id", serves "record ") ] ] in
+  answer "/desk" = (200, "<!doctype html>desk shows /desk") && answer "/desk/7" = (200, "record 7") && answer "/desk/a/b" = (404, "<!doctype html>not in desk")
+  && answer "/x" = (404, "<!doctype html>not in front")
+
+let%test "two apps at one place are told" = match add [ app "a" []; app "b" [] ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument _ -> true

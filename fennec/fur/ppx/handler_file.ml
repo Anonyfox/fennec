@@ -32,8 +32,10 @@ let lower ~browser ~chrome str =
         let boot () =
           Fur_csr.start_page ~into:Fennec_fur_handler.Handler.root (fun () -> view (Fennec_fur_handler.Handler.payload codec ~name:[%e name]))]
     else
+      let serve = [%expr Fennec.Fur.Handler.serve ~name:[%e name] ~codec ~load ~view] in
+      let serve = if chrome.Chrome.script = "" then serve else [%expr [%e serve] ~script:[%e estring ~loc chrome.script]] in
       let chrome = Chrome.arguments chrome str in
-      let serve = pexp_apply ~loc [%expr Fennec.Fur.Handler.serve ~name:[%e name] ~codec ~load ~view] chrome in
+      let serve = pexp_apply ~loc serve chrome in
       [%stri let serve conn = [%e Action_file.around ~chrome actions serve] conn]
   in
   Tree.map_bindings (of_load ~browser) str @ [ entry ]

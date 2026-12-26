@@ -1,5 +1,5 @@
 /* The theme — every color + font the app draws from, as CSS custom properties. This is the ONE file a
-   re-skin replaces (main.css imports it into the `theme` layer, below app + component styles). */
+   re-skin replaces (an app's style.css and the components' own styles win over it). */
 :root {
   --brand: #c25b34;
   --ink: #2a1c14;

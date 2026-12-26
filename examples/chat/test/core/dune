@@ -1,13 +1,5 @@
-; The send path end to end through the real method over the in-memory backend: a fox's messages land
-; stamped with their handle, and a flood trips send_message's [@limit] — per fox, so another fox still
-; sends. (A method needs the booted backend, so this is an Eio exe, not an inline let%test.)
-(executable
- (name test_send)
- (modules test_send)
- (libraries fennec fennec.testing fennec.accounts yip_collections yip_methods eio eio_main unix))
-
-(rule
- (alias runtest)
- (deps test_send.exe)
- (action
-  (run ./test_send.exe)))
+(tests
+ (names test_send)
+ (build_if
+  (= %{context_name} default))
+ (libraries app fennec.testing))
