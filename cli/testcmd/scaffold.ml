@@ -10,7 +10,12 @@ let cuts = [ "http"; "browser"; "system" ]
 (* a clean OCaml module name from a cut + the user's name, e.g. http + "checkout" → the suite file
    "checkout_test.ml" and a unique library "http_suites". *)
 let suite_file name = name ^ "_test.ml"
+
+let%test "suite file" = suite_file "checkout" = "checkout_test.ml"
+
 let library_name cut = cut ^ "_suites"
+
+let%test "library name" = library_name "http" = "http_suites"
 
 (* the one-time dune: a -linkall library of every *_test.ml + the one-line `run` entry. *)
 let dune_template cut =
@@ -33,6 +38,11 @@ let dune_template cut =
  (libraries %s hunt))
 |}
     (String.capitalize_ascii cut) cut chrome_note cut cut lib lib
+
+let%test "dune template names the library + run exe" =
+  let d = dune_template "system" in
+  Hunt_unit.contains d "(name system_suites)" && Hunt_unit.contains d "(name run)"
+  && Hunt_unit.contains d "-linkall"
 
 (* the runner: one line, whatever the cut *)
 let run_template = "let () = Hunt.main ()\n"
@@ -76,11 +86,20 @@ let%%system %S = fun sb ->
       name
   | _ -> ""
 
+let%test "starter uses the right ppx + the given name" =
+  Hunt_unit.contains (starter_template "http" "checkout") "let%http \"checkout\""
+  && Hunt_unit.contains (starter_template "system" "boots") "let%system \"boots\""
+
 (* the three files a scaffold writes, as (relative-path, contents). [dir] is the cut dir. *)
 let files ~dir ~cut ~name =
   [ (Filename.concat dir "dune", dune_template cut);
     (Filename.concat dir "run.ml", run_template);
     (Filename.concat dir (suite_file name), starter_template cut name) ]
+
+let%test "files: three of them, suite last" =
+  match files ~dir:"test/http" ~cut:"http" ~name:"checkout" with
+  | [ (a, _); (b, _); (c, _) ] -> a = "test/http/dune" && b = "test/http/run.ml" && c = "test/http/checkout_test.ml"
+  | _ -> false
 
 (* validate the request, purely: a known cut + a non-empty, identifier-safe name. *)
 let validate ~cut ~name : (unit, string) result =
@@ -90,6 +109,14 @@ let validate ~cut ~name : (unit, string) result =
   else if not (String.for_all (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '_') name) then
     Error (Printf.sprintf "suite name %S must be a lowercase identifier (a-z, 0-9, _)" name)
   else Ok ()
+
+let%test "validate: good" = validate ~cut:"http" ~name:"checkout" = Ok ()
+
+let%test "validate: unknown cut names the set" =
+  match validate ~cut:"bogus" ~name:"x" with Error m -> Hunt_unit.contains m "http, browser, system" | Ok () -> false
+
+let%test "validate: empty name rejected" = (match validate ~cut:"http" ~name:"" with Error _ -> true | Ok () -> false)
+let%test "validate: bad chars rejected" = (match validate ~cut:"http" ~name:"Check-Out" with Error _ -> true | Ok () -> false)
 
 (* Create the scaffold in the app's folder: make [test/<cut>/], write the dune + run.ml (only if absent —
    so a second `new` in the same cut just adds a suite), and the starter suite (error if it already
@@ -115,24 +142,3 @@ let create ~app ~cut ~name : (string list, string) result =
       in
       Ok created
     end
-
-(* ──── tests (pure) ──── *)
-
-let%test "library name" = library_name "http" = "http_suites"
-let%test "suite file" = suite_file "checkout" = "checkout_test.ml"
-let%test "dune template names the library + run exe" =
-  let d = dune_template "system" in
-  Hunt_unit.contains d "(name system_suites)" && Hunt_unit.contains d "(name run)"
-  && Hunt_unit.contains d "-linkall"
-let%test "starter uses the right ppx + the given name" =
-  Hunt_unit.contains (starter_template "http" "checkout") "let%http \"checkout\""
-  && Hunt_unit.contains (starter_template "system" "boots") "let%system \"boots\""
-let%test "validate: good" = validate ~cut:"http" ~name:"checkout" = Ok ()
-let%test "validate: unknown cut names the set" =
-  match validate ~cut:"bogus" ~name:"x" with Error m -> Hunt_unit.contains m "http, browser, system" | Ok () -> false
-let%test "validate: empty name rejected" = (match validate ~cut:"http" ~name:"" with Error _ -> true | Ok () -> false)
-let%test "validate: bad chars rejected" = (match validate ~cut:"http" ~name:"Check-Out" with Error _ -> true | Ok () -> false)
-let%test "files: three of them, suite last" =
-  match files ~dir:"test/http" ~cut:"http" ~name:"checkout" with
-  | [ (a, _); (b, _); (c, _) ] -> a = "test/http/dune" && b = "test/http/run.ml" && c = "test/http/checkout_test.ml"
-  | _ -> false

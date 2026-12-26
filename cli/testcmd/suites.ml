@@ -20,6 +20,9 @@ let relativize ~root app =
   let above = Filename.concat root "" in
   if String.starts_with ~prefix:above app then String.sub app (String.length above) (String.length app - String.length above) else ""
 
+let%test "an app is named by where it is below the root, and not at all where it is the root" =
+  relativize ~root:"/r" "/r/examples/site" = "examples/site" && relativize ~root:"/r" "/r" = ""
+
 (* the built artifact: <build-context>/<reldir>/<dir>/<name>.exe (skipping empty parts). The build
    context dir comes from {!Fennec_dev.Build_dir} — the one CLI-wide build-layout authority — so
    `fennec test` and `fennec dev` agree on paths. `fennec test` always sees the default `_build/default`
@@ -29,16 +32,6 @@ let exe_path ~root ~reldir ~dir ~name =
   let parts = List.filter (fun s -> s <> "") [ reldir; dir; name ^ ".exe" ] in
   Filename.concat (Fennec_dev.Build_dir.context_dir ~root) (String.concat "/" parts)
 
-(* the dune build target, ROOT-relative (fennec builds after chdir'ing to the workspace root,
-   so a target must be relative to root) *)
-let build_target ~reldir ~dir ~name =
-  String.concat "/" (List.filter (fun s -> s <> "") [ reldir; dir; name ^ ".exe" ])
-
-(* ──── tests ──── *)
-
-let%test "an app is named by where it is below the root, and not at all where it is the root" =
-  relativize ~root:"/r" "/r/examples/site" = "examples/site" && relativize ~root:"/r" "/r" = ""
-
 let%test "exe path at root" =
   exe_path ~root:"/r" ~reldir:"" ~dir:"test/http" ~name:"checkout"
   = "/r/_build/default/test/http/checkout.exe"
@@ -46,6 +39,11 @@ let%test "exe path at root" =
 let%test "exe path in a subdir" =
   exe_path ~root:"/r" ~reldir:"examples/site" ~dir:"test/browser" ~name:"cart"
   = "/r/_build/default/examples/site/test/browser/cart.exe"
+
+(* the dune build target, ROOT-relative (fennec builds after chdir'ing to the workspace root,
+   so a target must be relative to root) *)
+let build_target ~reldir ~dir ~name =
+  String.concat "/" (List.filter (fun s -> s <> "") [ reldir; dir; name ^ ".exe" ])
 
 let%test "build target at root" =
   build_target ~reldir:"" ~dir:"test/http" ~name:"checkout"

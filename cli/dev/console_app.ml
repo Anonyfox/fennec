@@ -30,6 +30,29 @@ let interfaces workspace ~folder =
   in
   Option.map needed_by (List.find_opt is_console (Csexp.records "executables" workspace))
 
+let%test "a phrase is typed against the libraries of its own app, installed ones too, and not against the engine" =
+  let record fields = Csexp.List (List.map (fun (name, value) -> Csexp.(List [ Atom name; value ])) fields) in
+  let atoms names = Csexp.List (List.map (fun name -> Csexp.Atom name) names) in
+  let kind name fields = Csexp.(List [ Atom name; record fields ]) in
+  let library name ~at requires =
+    kind "library" [ ("name", Atom name); ("uid", Atom ("u:" ^ name)); ("requires", atoms (List.map (( ^ ) "u:") requires)); ("include_dirs", atoms [ at ]) ]
+  in
+  let console folder requires =
+    kind "executables"
+      [ ("names", atoms [ "console" ]); ("requires", atoms (List.map (( ^ ) "u:") requires));
+        ("include_dirs", atoms [ "_build/default" ^ folder ^ "/.console.eobjs/byte" ]) ]
+  in
+  let workspace =
+    Csexp.List
+      [ console "/blog" [ "blog_server"; "fennec.console.engine" ]; console "" [ "paw"; "fennec.console.engine" ];
+        library "blog_server" ~at:"_build/default/blog/.objs" [ "fennec" ]; library "shop_server" ~at:"_build/default/shop/.objs" [];
+        library "fennec" ~at:"/opam/lib/fennec" [ "paw" ]; library "paw" ~at:"/opam/lib/paw" [];
+        library "fennec.console.engine" ~at:"/opam/lib/fennec/console/engine" [ "fennec"; "compiler-libs" ];
+        library "compiler-libs" ~at:"/opam/lib/ocaml/compiler-libs" [] ]
+  in
+  interfaces workspace ~folder:"blog" = Some [ "_build/default/blog/.objs"; "/opam/lib/fennec"; "/opam/lib/paw" ]
+  && interfaces workspace ~folder:"." = Some [ "/opam/lib/paw" ] && interfaces workspace ~folder:"chat" = None
+
 let build ~root ~folder workspace =
   let target = Filename.concat folder "console.bc" and absolute dir = if Filename.is_relative dir then Filename.concat root dir else dir in
   match interfaces workspace ~folder with
@@ -101,26 +124,3 @@ let%test "bytecode need be no program of its own: it is started through its inte
   let ended = start { bytecode = program; interfaces = [] } ~socket:(program ^ ".sock") in
   Sys.remove program;
   ended = Error "the app says why"
-
-let%test "a phrase is typed against the libraries of its own app, installed ones too, and not against the engine" =
-  let record fields = Csexp.List (List.map (fun (name, value) -> Csexp.(List [ Atom name; value ])) fields) in
-  let atoms names = Csexp.List (List.map (fun name -> Csexp.Atom name) names) in
-  let kind name fields = Csexp.(List [ Atom name; record fields ]) in
-  let library name ~at requires =
-    kind "library" [ ("name", Atom name); ("uid", Atom ("u:" ^ name)); ("requires", atoms (List.map (( ^ ) "u:") requires)); ("include_dirs", atoms [ at ]) ]
-  in
-  let console folder requires =
-    kind "executables"
-      [ ("names", atoms [ "console" ]); ("requires", atoms (List.map (( ^ ) "u:") requires));
-        ("include_dirs", atoms [ "_build/default" ^ folder ^ "/.console.eobjs/byte" ]) ]
-  in
-  let workspace =
-    Csexp.List
-      [ console "/blog" [ "blog_server"; "fennec.console.engine" ]; console "" [ "paw"; "fennec.console.engine" ];
-        library "blog_server" ~at:"_build/default/blog/.objs" [ "fennec" ]; library "shop_server" ~at:"_build/default/shop/.objs" [];
-        library "fennec" ~at:"/opam/lib/fennec" [ "paw" ]; library "paw" ~at:"/opam/lib/paw" [];
-        library "fennec.console.engine" ~at:"/opam/lib/fennec/console/engine" [ "fennec"; "compiler-libs" ];
-        library "compiler-libs" ~at:"/opam/lib/ocaml/compiler-libs" [] ]
-  in
-  interfaces workspace ~folder:"blog" = Some [ "_build/default/blog/.objs"; "/opam/lib/fennec"; "/opam/lib/paw" ]
-  && interfaces workspace ~folder:"." = Some [ "/opam/lib/paw" ] && interfaces workspace ~folder:"chat" = None

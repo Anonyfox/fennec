@@ -33,8 +33,6 @@ let of_string s =
       let* h = pos_int "height" r in
       Ok (Box (w, h)))
 
-(* ──── tests ──── *)
-
 let%test "bare number is a width" = of_string "800" = Ok (Width 800)
 let%test "WxH is a box" = of_string "800x600" = Ok (Box (800, 600))
 let%test "trailing x is width-only" = of_string "800x" = Ok (Width 800)

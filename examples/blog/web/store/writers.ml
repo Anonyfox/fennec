@@ -16,4 +16,3 @@ let all : t list =
 let find (handle : string) : t option = List.find_opt (fun a -> a.handle = handle) all
 let name (handle : string) : string = match find handle with Some a -> a.name | None -> handle
 let bio (handle : string) : string = match find handle with Some a -> a.bio | None -> ""
-(* js-shipping lib (paper_store): no inline tests — resolution is covered by the http suite (L5). *)

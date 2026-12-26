@@ -4,24 +4,12 @@
 let all : Harness.t list =
   [ Claude.adapter; Codex.adapter; Vibe.adapter; Gemini.adapter; Cline.adapter; Cursor.adapter ]
 
+(* the root dune blanks every harness-detection var for test actions — this pins that the list covers
+   every adapter's [detect], so a test can never behave differently inside a coding agent *)
+let%test "no harness is detected under dune (the detection vars are blanked)" =
+  List.for_all (fun (h : Harness.t) -> not (h.detect ())) all
+
 let find id = List.find_opt (fun (h : Harness.t) -> h.id = id) all
-
-(* the harnesses actually present on this machine (config dir exists). `fennec dev --agent` auto-installs
-   into THESE only, so it never writes hook configs for harnesses you don't use. *)
-let installed () = List.filter (fun (h : Harness.t) -> h.installed ()) all
-
-(* Self-registration: the harnesses whose environment we can see. A coding session sets identifying
-   env vars (CLAUDECODE, CODEX_THREAD_ID, …), so running `fennec agent attach` from inside one targets
-   exactly that harness; from a plain shell none match and we fall back to the harnesses PRESENT on the
-   machine ({!installed}) — never the absent ones, so we don't litter configs for tools you don't use. *)
-let active () = match List.filter (fun (h : Harness.t) -> h.detect ()) all with [] -> installed () | some -> some
-
-let ids () = List.map (fun (h : Harness.t) -> h.id) all
-
-let%test "every adapter has a distinct, lowercase id" =
-  let ids = ids () in
-  List.length (List.sort_uniq compare ids) = List.length ids
-  && List.for_all (fun id -> id = String.lowercase_ascii id && id <> "") ids
 
 let%test "find resolves a known id and rejects an unknown one" =
   (match find "claude" with Some h -> h.id = "claude" | None -> false) && find "nope" = None
@@ -32,11 +20,6 @@ let%test "each adapter wires its documented injection field" =
   in
   shape "claude" "additionalContext" && shape "codex" "additionalContext" && shape "gemini" "additionalContext"
   && shape "vibe" "additional_context" && shape "cursor" "additional_context" && shape "cline" "contextModification"
-
-(* the root dune blanks every harness-detection var for test actions — this pins that the list covers
-   every adapter's [detect], so a test can never behave differently inside a coding agent *)
-let%test "no harness is detected under dune (the detection vars are blanked)" =
-  List.for_all (fun (h : Harness.t) -> not (h.detect ())) all
 
 (* Offline end-to-end install check for the three newest adapters: run each install against a throwaway
    HOME and assert it wrote the exact documented config (no harness needed). Pins the per-adapter wiring
@@ -63,3 +46,20 @@ let%test "gemini/cline/cursor install their documented config shapes (temp HOME)
       && c cpre "#!/bin/sh" && c cpre "agent mark --quiet" && c cpost "agent hook --harness cline"
       (* Cursor: version:1 + preToolUse/postToolUse, Write matcher *)
       && c cu "\"version\": 1" && c cu "preToolUse" && c cu "postToolUse" && c cu "Write" && c cu "agent hook --harness cursor")
+
+(* the harnesses actually present on this machine (config dir exists). `fennec dev --agent` auto-installs
+   into THESE only, so it never writes hook configs for harnesses you don't use. *)
+let installed () = List.filter (fun (h : Harness.t) -> h.installed ()) all
+
+(* Self-registration: the harnesses whose environment we can see. A coding session sets identifying
+   env vars (CLAUDECODE, CODEX_THREAD_ID, …), so running `fennec agent attach` from inside one targets
+   exactly that harness; from a plain shell none match and we fall back to the harnesses PRESENT on the
+   machine ({!installed}) — never the absent ones, so we don't litter configs for tools you don't use. *)
+let active () = match List.filter (fun (h : Harness.t) -> h.detect ()) all with [] -> installed () | some -> some
+
+let ids () = List.map (fun (h : Harness.t) -> h.id) all
+
+let%test "every adapter has a distinct, lowercase id" =
+  let ids = ids () in
+  List.length (List.sort_uniq compare ids) = List.length ids
+  && List.for_all (fun id -> id = String.lowercase_ascii id && id <> "") ids

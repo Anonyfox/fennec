@@ -43,6 +43,10 @@ let short_name name =
   let n = String.length name in
   if n <= 120 then name else Paw.Http.utf_8 (String.sub name (n - 120) 120)
 
+let%test "of a very long name the end is kept, in whole letters" =
+  let short = short_name (String.concat "" (List.init 100 (fun _ -> "\195\188")) ^ "x.pdf") in
+  String.ends_with ~suffix:"x.pdf" short && String.is_valid_utf_8 short && String.length short < 125 && short_name "cv; mine.pdf" = "cv; mine.pdf"
+
 exception Not_open
 exception Already_applied
 
@@ -90,7 +94,3 @@ let%test "the allowlist: wrong extension, mismatched type, or lying bytes are re
 
 let%test "the size cap is a sentence, not a crash" =
   check (cv "big.pdf" ("%PDF-" ^ String.make max_cv 'x')) = Some "Your CV is over 2 MB — please send a smaller file."
-
-let%test "of a very long name the end is kept, in whole letters" =
-  let short = short_name (String.concat "" (List.init 100 (fun _ -> "\195\188")) ^ "x.pdf") in
-  String.ends_with ~suffix:"x.pdf" short && String.is_valid_utf_8 short && String.length short < 125 && short_name "cv; mine.pdf" = "cv; mine.pdf"

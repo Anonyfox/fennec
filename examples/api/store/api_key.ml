@@ -18,10 +18,24 @@ let () = [%index unique hash]
 
 let sha256_hex (s : string) : string = Digestif.SHA256.(to_hex (digest_string s))
 
+let%test "sha256_hex is deterministic + 64 hex chars" =
+  let h = sha256_hex "trl_test" in
+  h = sha256_hex "trl_test" && String.length h = 64
+
 (* "trl_" + 40 hex chars (160 bits) — prefixed so a leak is greppable (`grep -r trl_`) *)
 let mint () : string = "trl_" ^ Entropy.hex (Entropy.urandom 20)
 
+let%test "mint: prefixed + 44 chars (trl_ + 40 hex)" =
+  let k = mint () in
+  String.length k = 44 && String.sub k 0 4 = "trl_"
+
+let%test "two mints never collide" = mint () <> mint ()
+
 let prefix_of (key : string) : string = if String.length key < 12 then key else String.sub key 0 12
+
+let%test "prefix_of is the shown-once identification, 12 chars" =
+  let k = mint () in
+  prefix_of k = String.sub k 0 12
 
 (* mint + persist in one move: the full key goes to the caller (shown once), only its digest to disk *)
 let register ~(name : string) : string * t =
@@ -40,16 +54,3 @@ let authenticate (presented : string) : t option =
   match where [%q hash = h] with
   | [ k ] when Digestif.SHA256.(equal (of_hex k.hash) (of_hex h)) -> Some k
   | _ -> None
-
-(* ──── tests (pure hygiene; the live auth matrix is the http cut's job) ──── *)
-
-let%test "mint: prefixed + 44 chars (trl_ + 40 hex)" =
-  let k = mint () in
-  String.length k = 44 && String.sub k 0 4 = "trl_"
-let%test "two mints never collide" = mint () <> mint ()
-let%test "prefix_of is the shown-once identification, 12 chars" =
-  let k = mint () in
-  prefix_of k = String.sub k 0 12
-let%test "sha256_hex is deterministic + 64 hex chars" =
-  let h = sha256_hex "trl_test" in
-  h = sha256_hex "trl_test" && String.length h = 64

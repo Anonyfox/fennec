@@ -218,11 +218,6 @@ let parse_raw (raw : string) : problem list =
 
 let parse ?(exists = Sys.file_exists) (raw : string) : problem list = List.map (shadow_hint ~exists) (parse_raw raw)
 
-let count problems =
-  List.fold_left (fun (e, w) p -> match p.severity with Error -> (e + 1, w) | Warning -> (e, w + 1)) (0, 0) problems
-
-(* ──── tests ──── *)
-
 let%test_unit "parse: single error diagnostic" =
   let chk = Hunt_unit.check in
   let sample =
@@ -243,6 +238,92 @@ let%test_unit "parse: single error diagnostic" =
     chk "excerpt kept" (List.length p.excerpt >= 1)
   | _ -> chk "expected one problem" false
 
+let%test "ANSI-wrapped diagnostic parses" =
+  let coloured = "\027[1mFile \"a.ml\", line 3, characters 0-1:\027[0m\nError: oops\n" in
+  match parse coloured with [ p ] -> p.file = "a.ml" && p.line = 3 | _ -> false
+
+let%test "warning severity" =
+  let warn = "File \"b.ml\", line 1, characters 0-1:\nWarning 26 [unused-var]: unused variable x\n" in
+  match parse warn with [ p ] -> p.severity = Warning | _ -> false
+
+let%test_unit "path with 'line' substring -> correct fields" =
+  let chk = Hunt_unit.check in
+  let trapline = "File \"web/timeline2/x.ml\", line 7, characters 9-16:\nError: boom\n" in
+  match parse trapline with
+  | [ p ] ->
+    chk "path with 'line' substring -> real line 7" (p.line = 7);
+    chk "path with 'line' substring -> real col 10" (p.col = 10);
+    chk "path with 'line' substring -> file intact" (p.file = "web/timeline2/x.ml")
+  | _ -> chk "expected one problem" false
+
+let%test_unit "path with 'characters' substring -> correct fields" =
+  let chk = Hunt_unit.check in
+  let trapchars = "File \"src/characters3/y.ml\", line 4, characters 2-3:\nError: boom\n" in
+  match parse trapchars with
+  | [ p ] ->
+    chk "path with 'characters' substring -> real line 4" (p.line = 4);
+    chk "path with 'characters' substring -> real col 3" (p.col = 3)
+  | _ -> chk "expected one problem" false
+
+let%test "unrecognised text -> []" =
+  parse "ld: symbol not found\nmake: *** error" = []
+
+let%test "empty -> []" =
+  parse "" = []
+
+let%test "a message ends where another tool's unindented output begins; a Hint still belongs to it" =
+  let raw =
+    "File \"hero.mlx\", line 39, characters 28-32:\n\
+     Error: The value make has type tagline:string -> unit\n\
+     \       but an expression was expected of type unit\n\
+     Hint:   Did you mean make_?\n\
+     Warning [missing-debug-event]: '--source-map' is enabled but the bytecode program was compiled with no debugging information.\n"
+  in
+  match parse raw with
+  | [ p ] ->
+    p.message = "Error: The value make has type tagline:string -> unit but an expression was expected of type unit\nHint: Did you mean make_?"
+  | _ -> false
+
+let%test_unit "a page that shadows a library module gets a hint naming it" =
+  let chk = Hunt_unit.check in
+  let exists f = f = "examples/shop/web/apps/supply/pack.mlx" || f = "examples/shop/web/apps/supply/orders" in
+  let hinted raw =
+    match parse ~exists raw with [ p ] -> List.exists (fun r -> Hunt_unit.contains r "shadows") p.related | _ -> false
+  in
+  chk "Unbound value Pack.price in a sibling file"
+    (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Pack.price\n");
+  chk "the page referencing its namesake"
+    (hinted
+       "File \"examples/shop/web/apps/supply/pack.mlx\", line 1, characters 15-25:\nError: The module Pack is an alias for module Supply_app__Pack, which is the current compilation unit\n");
+  chk "a route FOLDER shadows too"
+    (hinted "File \"examples/shop/web/apps/supply/cart.mlx\", line 3, characters 0-5:\nError: Unbound value Orders.recent\n");
+  chk "no page of that name: no hint"
+    (not (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Money.formatx\n"));
+  chk "outside an app: no hint"
+    (not (hinted "File \"examples/shop/workflows/pack.ml\", line 1, characters 0-1:\nError: Unbound value Pack.price\n"))
+
+(* a stylesheet's mistake, as dune prints it: the rule, what [fennec build] said, who needed it *)
+let%test_unit "parse: a failed rule is told by what its command printed" =
+  let chk = Hunt_unit.check in
+  let rule said =
+    "File \"/r/_build/fastdev.noindex/default/_client/apps/gen/dune.inc\", line 12, characters 0-314:\n\
+     12 | (rule\n\
+     13 |  (target web.css)\n\
+     14 |  (action (run %{bin:fennec} build --out-name web.css)))\n" ^ said
+    ^ "-> required by\n   /r/_build/fastdev.noindex/default/_client/apps/run/web.css\n-> required by alias dev in dune:50\n"
+  in
+  (match parse (rule "File \"web/theme.css\", line 3, characters 8-9:\n3 | .a { b: ; }\n            ^\nError: Unexpected token Semicolon\n") with
+   | [ p ] ->
+     chk "the command's place, not the rule's" (p.file = "web/theme.css" && p.line = 3 && p.col = 9);
+     chk "its message, without the chain" (p.message = "Error: Unexpected token Semicolon" && p.related = [])
+   | _ -> chk "one problem" false);
+  match parse (rule "fennec build: input not found: main.ts\n") with
+  | [ p ] -> chk "a command that names no place" (p.message = "fennec build: input not found: main.ts" && List.length p.excerpt = 3)
+  | _ -> chk "one problem" false
+
+let count problems =
+  List.fold_left (fun (e, w) p -> match p.severity with Error -> (e + 1, w) | Warning -> (e, w + 1)) (0, 0) problems
+
 let%test "count = (1 error, 0 warnings)" =
   let sample =
     "File \"web/apps/main/index.mlx\", line 11, characters 8-16:\n\
@@ -251,14 +332,6 @@ let%test "count = (1 error, 0 warnings)" =
      Error: Unbound value greeting\n"
   in
   count (parse sample) = (1, 0)
-
-let%test "ANSI-wrapped diagnostic parses" =
-  let coloured = "\027[1mFile \"a.ml\", line 3, characters 0-1:\027[0m\nError: oops\n" in
-  match parse coloured with [ p ] -> p.file = "a.ml" && p.line = 3 | _ -> false
-
-let%test "warning severity" =
-  let warn = "File \"b.ml\", line 1, characters 0-1:\nWarning 26 [unused-var]: unused variable x\n" in
-  match parse warn with [ p ] -> p.severity = Warning | _ -> false
 
 let%test_unit "multi-location syntax error is ONE problem" =
   let chk = Hunt_unit.check in
@@ -310,79 +383,3 @@ let%test "a client-mirror error with NO authored twin is kept (real errors never
 let%test "two real errors -> count (2,0)" =
   let two = "File \"a.ml\", line 1, characters 0-1:\nError: one\nFile \"b.ml\", line 2, characters 0-1:\nError: two\n" in
   count (parse two) = (2, 0)
-
-let%test_unit "path with 'line' substring -> correct fields" =
-  let chk = Hunt_unit.check in
-  let trapline = "File \"web/timeline2/x.ml\", line 7, characters 9-16:\nError: boom\n" in
-  match parse trapline with
-  | [ p ] ->
-    chk "path with 'line' substring -> real line 7" (p.line = 7);
-    chk "path with 'line' substring -> real col 10" (p.col = 10);
-    chk "path with 'line' substring -> file intact" (p.file = "web/timeline2/x.ml")
-  | _ -> chk "expected one problem" false
-
-let%test_unit "path with 'characters' substring -> correct fields" =
-  let chk = Hunt_unit.check in
-  let trapchars = "File \"src/characters3/y.ml\", line 4, characters 2-3:\nError: boom\n" in
-  match parse trapchars with
-  | [ p ] ->
-    chk "path with 'characters' substring -> real line 4" (p.line = 4);
-    chk "path with 'characters' substring -> real col 3" (p.col = 3)
-  | _ -> chk "expected one problem" false
-
-let%test "unrecognised text -> []" =
-  parse "ld: symbol not found\nmake: *** error" = []
-
-let%test "empty -> []" =
-  parse "" = []
-
-let%test "a message ends where another tool's unindented output begins; a Hint still belongs to it" =
-  let raw =
-    "File \"hero.mlx\", line 39, characters 28-32:\n\
-     Error: The value make has type tagline:string -> unit\n\
-     \       but an expression was expected of type unit\n\
-     Hint:   Did you mean make_?\n\
-     Warning [missing-debug-event]: '--source-map' is enabled but the bytecode program was compiled with no debugging information.\n"
-  in
-  match parse raw with
-  | [ p ] ->
-    p.message = "Error: The value make has type tagline:string -> unit but an expression was expected of type unit\nHint: Did you mean make_?"
-  | _ -> false
-
-
-let%test_unit "a page that shadows a library module gets a hint naming it" =
-  let chk = Hunt_unit.check in
-  let exists f = f = "examples/shop/web/apps/supply/pack.mlx" || f = "examples/shop/web/apps/supply/orders" in
-  let hinted raw =
-    match parse ~exists raw with [ p ] -> List.exists (fun r -> Hunt_unit.contains r "shadows") p.related | _ -> false
-  in
-  chk "Unbound value Pack.price in a sibling file"
-    (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Pack.price\n");
-  chk "the page referencing its namesake"
-    (hinted
-       "File \"examples/shop/web/apps/supply/pack.mlx\", line 1, characters 15-25:\nError: The module Pack is an alias for module Supply_app__Pack, which is the current compilation unit\n");
-  chk "a route FOLDER shadows too"
-    (hinted "File \"examples/shop/web/apps/supply/cart.mlx\", line 3, characters 0-5:\nError: Unbound value Orders.recent\n");
-  chk "no page of that name: no hint"
-    (not (hinted "File \"examples/shop/web/apps/supply/here.ml\", line 15, characters 14-24:\nError: Unbound value Money.formatx\n"));
-  chk "outside an app: no hint"
-    (not (hinted "File \"examples/shop/workflows/pack.ml\", line 1, characters 0-1:\nError: Unbound value Pack.price\n"))
-
-(* a stylesheet's mistake, as dune prints it: the rule, what [fennec build] said, who needed it *)
-let%test_unit "parse: a failed rule is told by what its command printed" =
-  let chk = Hunt_unit.check in
-  let rule said =
-    "File \"/r/_build/fastdev.noindex/default/_client/apps/gen/dune.inc\", line 12, characters 0-314:\n\
-     12 | (rule\n\
-     13 |  (target web.css)\n\
-     14 |  (action (run %{bin:fennec} build --out-name web.css)))\n" ^ said
-    ^ "-> required by\n   /r/_build/fastdev.noindex/default/_client/apps/run/web.css\n-> required by alias dev in dune:50\n"
-  in
-  (match parse (rule "File \"web/theme.css\", line 3, characters 8-9:\n3 | .a { b: ; }\n            ^\nError: Unexpected token Semicolon\n") with
-   | [ p ] ->
-     chk "the command's place, not the rule's" (p.file = "web/theme.css" && p.line = 3 && p.col = 9);
-     chk "its message, without the chain" (p.message = "Error: Unexpected token Semicolon" && p.related = [])
-   | _ -> chk "one problem" false);
-  match parse (rule "fennec build: input not found: main.ts\n") with
-  | [ p ] -> chk "a command that names no place" (p.message = "fennec build: input not found: main.ts" && List.length p.excerpt = 3)
-  | _ -> chk "one problem" false

@@ -9,15 +9,11 @@
    The small DDP-shaped (de)serialization helpers the handlers need — [selector_of_bson],
    [selector_rate_key], [user_doc], [ddp_session_doc] — live here too: they are method support,
    distinct from the richer HTTP [session_doc] / [public_user_to_doc] that stay in the facade. (The
-   trivial [opt_bson] is shared from {!Accounts_types}, reached via [open Accounts_base].)
-
-   The inline [let%test] blocks exercising these handlers ride along (the house rule): they drive the
-   functor through [Test_methods = Methods(Test_methods_runtime)] and so are colocated with it. The
-   shared in-memory fixture they build on ([test_accounts], [Store.minimongo], [test_active_totp], …)
-   lives one layer down in {!Accounts_native}, which this module opens. *)
+   trivial [opt_bson] is shared from {!Accounts_types}, reached via [open Accounts_base].) *)
 
 open Accounts_base
-open Accounts_native
+module Wiring = Accounts_native.Wiring
+module%fixture F = Accounts_fixtures
 
 (* [opt_bson] (None -> Bson.null) is defined once in Accounts_types and reaches here via
    [open Accounts_base]. *)
@@ -348,9 +344,6 @@ struct
          ])
 end
 
-
-(* ---- inline tests: the DDP method handlers (driven through Test_methods) ---- *)
-
 module Test_methods_runtime = struct
   type doc = Bson.t
   type invocation = { user_id : string option; remote_ip : string option; is_simulation : bool; login_session : string option; set_user_id : ?login_session:string -> string option -> unit }
@@ -361,7 +354,7 @@ end
 
 module Test_methods = Methods (Test_methods_runtime)
 
-let find_registered_ name =
+let%fixture find_registered_ name =
   match List.assoc_opt name !(Test_methods_runtime.registered) with
   | Some f -> f
   | None -> failwith ("missing registered method: " ^ name)
@@ -448,12 +441,12 @@ let%test "methods: login {oauth} rejects an unknown or replayed credential" =
 
 let%test "methods: login {oauth} still demands MFA step-up for an mfa-enabled user" =
   Test_methods_runtime.registered := [];
-  let store = memory_store () in
-  let a = make ~secret:"accounts-test-oauth-mfa" ~store ~password_hasher:test_hasher () in
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-oauth-mfa" ~store ~password_hasher:F.hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
   | Error _ -> false
   | Ok u ->
-    ignore (store.mfa.Mfa.upsert (test_active_totp u.id));
+    ignore (store.mfa.Mfa.upsert (F.active_totp u.id));
     Test_methods.register a;
     let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
     ( match issue_oauth_credential a ~user_id:u.id ~provider:"github" () with
@@ -468,11 +461,11 @@ let%test "oauth popup callback hands the opener a credential that completes logi
   Test_methods_runtime.registered := [];
   let a = test_accounts () in
   Test_methods.register a;
-  let provider = oauth_provider_ () in
+  let provider = F.oauth_provider () in
   let authorize = oauth_authorize_paw a provider ~path:"/oauth/start" ~error:"/oauth/error" () in
-  let browser = browser_ () in
+  let browser = F.browser () in
   let start = browser authorize "/oauth/start" "" in
-  match Option.bind (location_ start) (fun url -> query_param_ url "state") with
+  match Option.bind (F.location start) (fun url -> F.query_param url "state") with
   | None -> false
   | Some state -> (
     let key = match Identity.oauth ~provider:"github" ~subject:"ada" with Ok key -> key | Error _ -> assert false in
@@ -555,12 +548,12 @@ let%test "methods: currentUser returns the canonical safe session payload" =
 
 let%test "methods: login returns MFA step-up instead of rebinding when active MFA exists" =
   Test_methods_runtime.registered := [];
-  let store = memory_store () in
-  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
   | Error _ -> false
   | Ok u ->
-    ignore (store.mfa.Mfa.upsert (test_active_totp u.id));
+    ignore (store.mfa.Mfa.upsert (F.active_totp u.id));
     Test_methods.register a;
     let rebound = ref None in
     let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ uid -> rebound := uid) } in
@@ -580,8 +573,8 @@ let%test "methods: login returns MFA step-up instead of rebinding when active MF
 
 let%test "methods: completeLoginStepUp completes TOTP and rebinds the invocation" =
   Test_methods_runtime.registered := [];
-  let store = Store.minimongo () in
-  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
   | Error _ -> false
   | Ok user -> (
@@ -625,8 +618,8 @@ let%test "methods: completeLoginStepUp completes TOTP and rebinds the invocation
 
 let%test "methods: completeLoginStepUp throttles brute-forced second-factor codes with a 429" =
   Test_methods_runtime.registered := [];
-  let store = Store.minimongo () in
-  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
   match create_user a ~username:"ada" ~password:"pw" () with
   | Error _ -> false
   | Ok user -> (
@@ -661,14 +654,14 @@ let%test "methods: completeLoginStepUp throttles brute-forced second-factor code
 
 let%test_unit "methods: signing in anew gives no new tries at a second factor" =
   Test_methods_runtime.registered := [];
-  let a, account, later = with_authenticators_ () in
+  let a, account, later = with_authenticators () in
   let _, factor, code, _ = account "ada" in
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
   let call name args = match find_registered_ name inv args with Bson.Document fields -> Ok fields | _ -> Ok [] | exception Test_methods_runtime.Error { reason; _ } -> Error reason in
   let sign_in () = List.assoc "mfaToken" (Result.get_ok (call "login" [ Bson.str "ada"; Bson.str "pw" ])) in
   let try_ token code = Result.map ignore (call "completeLoginStepUp" [ Bson.doc [ ("mfaToken", token); ("totpId", Bson.str factor); ("code", Bson.str code) ] ]) in
-  let wrong = no_code_ [ code (); code ~steps:1 () ] in
+  let wrong = F.no_code [ code (); code ~steps:1 () ] in
   List.iter (fun _ -> Hunt_unit.check_eq "a wrong one" ~expected:(Error "Incorrect MFA code") ~got:(try_ (sign_in ()) wrong)) [ 1; 2; 3; 4; 5 ];
   Hunt_unit.check_eq "the sixth, though it is right" ~expected:(Error "Too many codes were wrong, try again in 3 minutes") ~got:(try_ (sign_in ()) (code ()));
   later 180.;
@@ -726,7 +719,7 @@ let%test "methods: createUser is rejected (403) when config.forbid_client_accoun
 let%test "methods: a Store_error is redacted to a generic message at the DDP boundary" =
   Test_methods_runtime.registered := [];
   let secret = "RAW-DRIVER-SECRET-LEAK-mongodb://user:pw@host" in
-  let a = make ~secret:"accounts-test-redact" ~store:(Store.unavailable secret) ~password_hasher:test_hasher () in
+  let a = make ~secret:"accounts-test-redact" ~store:(Accounts_store.Store.unavailable secret) ~password_hasher:F.hasher () in
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
   (* createUser hits the (unavailable) store, which returns Store_error secret *)
@@ -751,7 +744,7 @@ let%test "methods: createUser under require_verified_email sends verification + 
   Test_methods_runtime.registered := [];
   let tr, sent = Fennec_mail.capture () in
   Fennec_mail.set_transport tr;
-  let a = make ~secret:"accounts-test-secret-cuve" ~store:(memory_store ()) ~password_hasher:test_hasher () in
+  let a = make ~secret:"accounts-test-secret-cuve" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
   configure a { default_config with require_verified_email = true };
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   Test_methods.register a;
@@ -778,61 +771,6 @@ let%test "methods: createUser under require_verified_email sends verification + 
     user_exists && no_token && verify_flag && has_id && not_session_bound && mailed
   | _ -> false
   | exception Test_methods_runtime.Error _ -> false
-
-(* a brute-force throttle wired with a frozen clock: the default 5/10 s limit refills 0 tokens, so
-   exactly five attempts pass before the bucket is empty *)
-let throttled_accounts () =
-  make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~password_hasher:test_hasher
-    ~rate_limit:(Throttle.make ~now:(fun () -> 0.) ()) ()
-
-let%test "methods: login throttles the sixth rapid attempt with a 429 (brute-force defense)" =
-  Test_methods_runtime.registered := [];
-  let a = throttled_accounts () in
-  let _ = create_user a ~username:"ada" ~password:"pw" () in
-  Test_methods.register a;
-  let inv =
-    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.7"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
-  in
-  (* each wrong-password try is a normal 403 (Invalid_password) AND spends a token; the sixth is
-     refused up front with 429 before the password is ever checked *)
-  let code () =
-    try ignore (find_registered_ "login" inv [ Bson.str "ada"; Bson.str "wrong" ]); "ok"
-    with Test_methods_runtime.Error { code; _ } -> code
-  in
-  List.for_all (fun _ -> code () = "403") [ 1; 2; 3; 4; 5 ] && code () = "429"
-
-let%test "methods: createUser throttles repeated signups from one IP with a 429" =
-  Test_methods_runtime.registered := [];
-  let a = throttled_accounts () in
-  Test_methods.register a;
-  let inv =
-    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.9"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
-  in
-  let signup n =
-    try
-      ignore
-        (find_registered_ "createUser" inv
-           [ Bson.doc [ ("username", Bson.str (Printf.sprintf "u%d" n)); ("password", Bson.str "pw") ] ]);
-      "ok"
-    with Test_methods_runtime.Error { code; _ } -> code
-  in
-  List.for_all (fun n -> signup n = "ok") [ 1; 2; 3; 4; 5 ] && signup 6 = "429"
-
-let%test "methods: login throttle is keyed by IP and account, not global" =
-  Test_methods_runtime.registered := [];
-  let a = throttled_accounts () in
-  let _ = create_user a ~username:"ada" ~password:"pw" () in
-  let _ = create_user a ~username:"bob" ~password:"pw" () in
-  Test_methods.register a;
-  let code ip selector pw =
-    let inv = { Test_methods_runtime.user_id = None; remote_ip = Some ip; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
-    try ignore (find_registered_ "login" inv [ Bson.str selector; Bson.str pw ]); "ok"
-    with Test_methods_runtime.Error { code; _ } -> code
-  in
-  (* exhaust ada's budget from one address *)
-  List.iter (fun _ -> ignore (code "198.51.100.1" "ada" "wrong")) [ 1; 2; 3; 4; 5 ];
-  (* ada from that address is now blocked, but bob from another address logs in unimpeded *)
-  code "198.51.100.1" "ada" "pw" = "429" && code "198.51.100.2" "bob" "pw" = "ok"
 
 let%test "methods: login can resume an explicit token and return a replacement" =
   Test_methods_runtime.registered := [];
@@ -909,8 +847,8 @@ let%test "methods: resetPassword consumes a reset token and rebinds user_id" =
 
 let%test "methods: verifyEmail marks verified email and rebinds user_id" =
   Test_methods_runtime.registered := [];
-  let store = memory_store () in
-  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher () in
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
   match create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
   | Error _ -> false
   | Ok u -> (
@@ -935,8 +873,8 @@ let%test "methods: verifyEmail marks verified email and rebinds user_id" =
 
 let%test "methods: logoutOtherClients returns a replacement token for the current connection" =
   Test_methods_runtime.registered := [];
-  let store = memory_store () in
-  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:test_hasher ~validate_every_request:true () in
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher ~validate_every_request:true () in
   match create_user a ~username:"ada" ~password:"pw" () with
   | Error _ -> false
   | Ok u -> (
@@ -987,7 +925,7 @@ let%test "methods: enrollAccount sets the first password and rebinds user_id" =
    all is well *)
 let%fixture forgetful_ () =
   Test_methods_runtime.registered := [];
-  let a = make ~secret:"accounts-test-secret-fp" ~store:(memory_store ()) ~password_hasher:test_hasher () in
+  let a = make ~secret:"accounts-test-secret-fp" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   let _ = create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () in
   Test_methods.register a;
@@ -1022,7 +960,70 @@ let%test "methods: forgotPassword sends a reset email and is non-enumerating (al
      | [ m ] -> List.exists (fun (ad : Fennec_mail.Address.t) -> ad.email = "ada@example.com") m.Fennec_mail.to_
      | _ -> false)
 
-let first_code_ s =
+let%test "methods: logout clears the invocation user_id" =
+  Test_methods_runtime.registered := [];
+  let a = test_accounts () in
+  Test_methods.register a;
+  let rebound = ref (Some "ada") in
+  let inv = { Test_methods_runtime.user_id = Some "ada"; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
+  match find_registered_ "logout" inv [] with Bson.Bool true -> !rebound = None | _ -> false
+
+(* a brute-force throttle wired with a frozen clock: the default 5/10 s limit refills 0 tokens, so
+   exactly five attempts pass before the bucket is empty *)
+let%fixture throttled_accounts () =
+  make ~secret:"accounts-test-secret" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher
+    ~rate_limit:(Throttle.make ~now:(fun () -> 0.) ()) ()
+
+let%test "methods: login throttles the sixth rapid attempt with a 429 (brute-force defense)" =
+  Test_methods_runtime.registered := [];
+  let a = throttled_accounts () in
+  let _ = create_user a ~username:"ada" ~password:"pw" () in
+  Test_methods.register a;
+  let inv =
+    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.7"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
+  in
+  (* each wrong-password try is a normal 403 (Invalid_password) AND spends a token; the sixth is
+     refused up front with 429 before the password is ever checked *)
+  let code () =
+    try ignore (find_registered_ "login" inv [ Bson.str "ada"; Bson.str "wrong" ]); "ok"
+    with Test_methods_runtime.Error { code; _ } -> code
+  in
+  List.for_all (fun _ -> code () = "403") [ 1; 2; 3; 4; 5 ] && code () = "429"
+
+let%test "methods: createUser throttles repeated signups from one IP with a 429" =
+  Test_methods_runtime.registered := [];
+  let a = throttled_accounts () in
+  Test_methods.register a;
+  let inv =
+    { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.9"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) }
+  in
+  let signup n =
+    try
+      ignore
+        (find_registered_ "createUser" inv
+           [ Bson.doc [ ("username", Bson.str (Printf.sprintf "u%d" n)); ("password", Bson.str "pw") ] ]);
+      "ok"
+    with Test_methods_runtime.Error { code; _ } -> code
+  in
+  List.for_all (fun n -> signup n = "ok") [ 1; 2; 3; 4; 5 ] && signup 6 = "429"
+
+let%test "methods: login throttle is keyed by IP and account, not global" =
+  Test_methods_runtime.registered := [];
+  let a = throttled_accounts () in
+  let _ = create_user a ~username:"ada" ~password:"pw" () in
+  let _ = create_user a ~username:"bob" ~password:"pw" () in
+  Test_methods.register a;
+  let code ip selector pw =
+    let inv = { Test_methods_runtime.user_id = None; remote_ip = Some ip; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
+    try ignore (find_registered_ "login" inv [ Bson.str selector; Bson.str pw ]); "ok"
+    with Test_methods_runtime.Error { code; _ } -> code
+  in
+  (* exhaust ada's budget from one address *)
+  List.iter (fun _ -> ignore (code "198.51.100.1" "ada" "wrong")) [ 1; 2; 3; 4; 5 ];
+  (* ada from that address is now blocked, but bob from another address logs in unimpeded *)
+  code "198.51.100.1" "ada" "pw" = "429" && code "198.51.100.2" "bob" "pw" = "ok"
+
+let%fixture first_code_ s =
   let n = String.length s and is_digit c = c >= '0' && c <= '9' in
   let rec go i = if i + 6 > n then None else if String.for_all is_digit (String.sub s i 6) then Some (String.sub s i 6) else go (i + 1) in
   go 0
@@ -1031,7 +1032,7 @@ let%test "methods: requestLoginToken emails a code; passwordless login over DDP 
   Test_methods_runtime.registered := [];
   let tr, sent = Fennec_mail.capture () in
   Fennec_mail.set_transport tr;
-  let a = make ~secret:"accounts-test-secret-pwl" ~store:(Store.minimongo ()) ~password_hasher:test_hasher () in
+  let a = make ~secret:"accounts-test-secret-pwl" ~store:(Accounts_store.Store.minimongo ()) ~password_hasher:F.hasher () in
   set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v "no-reply@acme.test") ());
   Test_methods.register a;
   let inv = { Test_methods_runtime.user_id = None; remote_ip = Some "203.0.113.40"; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ _ -> ()) } in
@@ -1074,7 +1075,7 @@ let%fixture by_code_ a =
   (ask, mailed, sign_in)
 
 let%test_unit "methods: whoever asks for a code is told a token, and that opens nothing without the code" =
-  let a = wired_with_mail_ () in
+  let a = Accounts_native.wired_with_mail_ () in
   ignore (Result.get_ok (create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" ()));
   let ask, mailed, sign_in = by_code_ a in
   let by_link token = Paw.run (Wiring.routes a) (H.make_request ~meth:H.GET ~path:"/auth/email/login-link" ~query_string:("token=" ^ H.percent_encode token) ()) in
@@ -1088,7 +1089,7 @@ let%test_unit "methods: whoever asks for a code is told a token, and that opens 
   Hunt_unit.check "not after five wrong ones" (not (List.exists (sign_in token) [ wrong; wrong; wrong; wrong; wrong; code ]))
 
 let%test_unit "methods: a mailed code makes an account only where visitors may make one" =
-  let a = wired_with_mail_ () in
+  let a = Accounts_native.wired_with_mail_ () in
   let ask, mailed, sign_in = by_code_ a in
   let new_one () = let token = ask "new@example.com" in sign_in token (mailed ()) in
   let there_is_one () = a.store.users.find_user_by_email "new@example.com" <> Ok None in
@@ -1100,7 +1101,7 @@ let%test_unit "methods: a mailed code makes an account only where visitors may m
 let%test_unit "plain forms: a mailed code or a mailed link signs in, on the page that the form names, and nobody is sent mail without end" =
   let transport, sent = Fennec_mail.capture () in
   Fennec_mail.set_transport transport;
-  let a = wired_with_mail_ () in
+  let a = Accounts_native.wired_with_mail_ () in
   let app = Wiring.routes a in
   let post ?(cookie = "") path fields =
     let body = String.concat "&" (List.map (fun (k, v) -> k ^ "=" ^ H.percent_encode v) fields) in
@@ -1128,11 +1129,3 @@ let%test_unit "plain forms: a mailed code or a mailed link signs in, on the page
   let by_link () = Paw.run app (H.make_request ~meth:H.GET ~path:"/auth/email/login-link" ~query_string ()) in
   Hunt_unit.check "so does the link, once" (given a.cookie (by_link ()) <> None && given a.cookie (by_link ()) = None);
   Hunt_unit.check "three mails for one address, and the fourth looks the same" (goes_to "/login/code" (ask ()) && List.length (sent ()) = 3)
-
-let%test "methods: logout clears the invocation user_id" =
-  Test_methods_runtime.registered := [];
-  let a = test_accounts () in
-  Test_methods.register a;
-  let rebound = ref (Some "ada") in
-  let inv = { Test_methods_runtime.user_id = Some "ada"; remote_ip = None; is_simulation = false; login_session = None; set_user_id = (fun ?login_session:_ u -> rebound := u) } in
-  match find_registered_ "logout" inv [] with Bson.Bool true -> !rebound = None | _ -> false

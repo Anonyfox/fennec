@@ -28,8 +28,6 @@ let to_opts t =
   if t.strip then add "strip" "1";
   String.concat ";" (List.rev !parts)
 
-(* ──── tests ──── *)
-
 let%test "default serialises to the empty string" = to_opts default = ""
 
 let%test "box + cover + quality, in a stable key order" =

@@ -36,6 +36,17 @@ let parse = function
   | [ "revoke"; u; r ] -> Ok (Revoke (u, r))
   | _ -> Error "unknown command"
 
+let%test "parse: create with email and repeated roles" =
+  parse [ "create"; "alice"; "--email"; "a@x.io"; "--role"; "admin"; "--role"; "editor" ]
+  = Ok (Create { username = "alice"; email = Some "a@x.io"; roles = [ "admin"; "editor" ] })
+
+let%test "parse: grant / revoke; a bad option or shape is an error" =
+  parse [ "grant"; "bo"; "admin" ] = Ok (Grant ("bo", "admin"))
+  && parse [ "revoke"; "bo"; "admin" ] = Ok (Revoke ("bo", "admin"))
+  && Result.is_error (parse [ "create"; "bo"; "--colour"; "red" ])
+  && Result.is_error (parse [ "create"; "--role"; "admin" ])
+  && Result.is_error (parse [])
+
 (* the argv tail when this process was started as an accounts command, else [None] *)
 let requested () = match Array.to_list Sys.argv with _ :: "accounts" :: rest -> Some rest | _ -> None
 
@@ -70,6 +81,15 @@ let create t ~username ~email ~roles ~password =
   Ok (Printf.sprintf "created %s (%s)%s" username user.A.id
         (if roles = [] then "" else " with " ^ String.concat ", " (List.map A.Roles.Role.name roles)))
 
+let%test_unit "an account that is made here has a verified address and its roles" =
+  let hasher = A.Password.{ hash = (fun ~password -> password); verify = (fun ~password ~hash -> password = hash); is_current = (fun ~hash:_ -> true) } in
+  let t = A.make ~secret:"accounts-test-secret" ~store:(A.Store.memory ()) ~password_hasher:hasher () in
+  let admin = Result.get_ok (role "admin") in
+  let said = create t ~username:"alice" ~email:(Some "a@x.io") ~roles:[ admin ] ~password:"correct-horse" in
+  let user = Result.get_ok (user_named t "alice") in
+  Hunt_unit.check "what it says" (said = Ok ("created alice (" ^ user.A.id ^ ") with admin"));
+  Hunt_unit.check "what there is" (List.map (fun (e : A.email) -> (e.address, e.verified)) user.A.emails = [ ("a@x.io", true) ] && A.has_role t user.A.id admin = Ok true)
+
 let exec t = function
   | Create { username; email; roles } ->
     let* roles = List.fold_right (fun r acc -> let* acc = acc in let* r = role r in Ok (r :: acc)) roles (Ok []) in
@@ -94,23 +114,3 @@ let run args =
     match exec (A.current ()) cmd with
     | Ok line -> print_endline line; 0
     | Error why -> Printf.eprintf "accounts: %s\n%!" why; 1)
-
-let%test "parse: create with email and repeated roles" =
-  parse [ "create"; "alice"; "--email"; "a@x.io"; "--role"; "admin"; "--role"; "editor" ]
-  = Ok (Create { username = "alice"; email = Some "a@x.io"; roles = [ "admin"; "editor" ] })
-
-let%test_unit "an account that is made here has a verified address and its roles" =
-  let hasher = A.Password.{ hash = (fun ~password -> password); verify = (fun ~password ~hash -> password = hash); is_current = (fun ~hash:_ -> true) } in
-  let t = A.make ~secret:"accounts-test-secret" ~store:(A.Store.memory ()) ~password_hasher:hasher () in
-  let admin = Result.get_ok (role "admin") in
-  let said = create t ~username:"alice" ~email:(Some "a@x.io") ~roles:[ admin ] ~password:"correct-horse" in
-  let user = Result.get_ok (user_named t "alice") in
-  Hunt_unit.check "what it says" (said = Ok ("created alice (" ^ user.A.id ^ ") with admin"));
-  Hunt_unit.check "what there is" (List.map (fun (e : A.email) -> (e.address, e.verified)) user.A.emails = [ ("a@x.io", true) ] && A.has_role t user.A.id admin = Ok true)
-
-let%test "parse: grant / revoke; a bad option or shape is an error" =
-  parse [ "grant"; "bo"; "admin" ] = Ok (Grant ("bo", "admin"))
-  && parse [ "revoke"; "bo"; "admin" ] = Ok (Revoke ("bo", "admin"))
-  && Result.is_error (parse [ "create"; "bo"; "--colour"; "red" ])
-  && Result.is_error (parse [ "create"; "--role"; "admin" ])
-  && Result.is_error (parse [])

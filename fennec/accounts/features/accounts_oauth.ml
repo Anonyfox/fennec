@@ -71,6 +71,25 @@ let provider ?(scopes = []) ?(extra_params = []) ~name ~authorize_url ~client_id
           extra_params;
         }
 
+let%test "provider rejects blank required fields" =
+  Result.is_error (provider ~name:" " ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ())
+  && Result.is_error (provider ~name:"x" ~authorize_url:" " ~client_id:"c" ~redirect_uri:"r" ())
+
+let%test "provider rejects reserved extra params" =
+  Result.is_error (provider ~name:"x" ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ~extra_params:[ ("state", "bad") ] ())
+
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+
+let%fixture test_provider () =
+  ok
+    (provider ~name:" GitHub " ~authorize_url:"https://github.com/login/oauth/authorize" ~client_id:"client"
+       ~redirect_uri:"https://app.test/oauth/github/callback" ~scopes:[ " read:user "; ""; "user:email" ]
+       ~extra_params:[ ("prompt", "consent") ] ())
+
+let%test "provider normalizes names and scopes" =
+  let p = test_provider () in
+  p.name = "github" && p.scopes = [ "read:user"; "user:email" ]
+
 type pkce = {
   verifier : string;
   challenge : string;
@@ -84,6 +103,12 @@ let secure_random (n : int) : string =
 let b64url s = Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false s
 let sha256 s = Digestif.SHA256.(to_raw_string (digest_string s))
 let pkce () = let verifier = b64url (secure_random 32) in { verifier; challenge = b64url (sha256 verifier) }
+
+let%test "pkce verifier and challenge have OAuth-safe shape" =
+  let p = pkce () in
+  String.length p.verifier = 43
+  && String.length p.challenge = 43
+  && p.challenge = b64url (sha256 p.verifier)
 
 let encode_query pairs =
   String.concat "&" (List.map (fun (k, v) -> H.percent_encode k ^ "=" ^ H.percent_encode v) pairs)
@@ -155,6 +180,17 @@ let parse_callback query =
     | None, _ -> Error (Invalid_callback "missing code")
     | _, None -> Error (Invalid_callback "missing state"))
 
+let%test "callback parser returns code and state" =
+  match parse_callback "code=abc&state=state-token" with
+  | Ok (Code { code; state }) -> code = "abc" && Challenge.token_to_string state = "state-token"
+  | _ -> false
+
+let%test "callback parser returns provider errors" =
+  match parse_callback "error=access_denied&error_description=nope&state=s" with
+  | Ok (Callback_error { error; description; state }) ->
+    error = "access_denied" && description = Some "nope" && Option.map Challenge.token_to_string state = Some "s"
+  | _ -> false
+
 type state = {
   provider : string;
   code_verifier : string;
@@ -164,6 +200,38 @@ type state = {
   redirect : string option;
   record : Challenge.record;
 }
+
+let%fixture test_clock () =
+  let t = ref 1_000. in
+  ((fun () -> !t), fun x -> t := x)
+
+let%fixture test_service ?(ttl = 60.) () =
+  let now, set_now = test_clock () in
+  let challenge =
+    Challenge.make ~secret:"oauth-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
+  in
+  (make ~challenge, set_now)
+
+let%fixture query_of_url url =
+  match String.index_opt url '?' with
+  | None -> []
+  | Some i -> H.parse_query (String.sub url (i + 1) (String.length url - i - 1))
+
+let%test "authorize builds URL and stores state metadata" =
+  let t, _ = test_service () in
+  let p = test_provider () in
+  match authorize t ~user_id:"user_1" ~org_id:"org_1" ~redirect:"/after" p with
+  | Error _ -> false
+  | Ok a ->
+    let q = query_of_url a.url in
+    List.assoc_opt "response_type" q = Some "code"
+    && List.assoc_opt "client_id" q = Some "client"
+    && List.assoc_opt "redirect_uri" q = Some p.redirect_uri
+    && List.assoc_opt "state" q = Some (Challenge.token_to_string a.state)
+    && List.assoc_opt "code_challenge" q = Some a.pkce.challenge
+    && List.assoc_opt "code_challenge_method" q = Some "S256"
+    && List.assoc_opt "scope" q = Some "read:user user:email"
+    && a.record.metadata.connection_id = Some "github"
 
 let data_string key data = match List.assoc_opt key data with Some (Bson.String v) -> Some v | _ -> None
 
@@ -220,8 +288,46 @@ let consume_state (t : t) ?expected_provider token =
     | Error e -> Error (Challenge_error e)
     | Ok record -> state_of_record ?expected_provider record)
 
+let%test "consume_state is purpose-bound and single-use" =
+  let t, _ = test_service () in
+  let p = test_provider () in
+  match authorize t p with
+  | Error _ -> false
+  | Ok a -> (
+    match consume_state t ~expected_provider:"github" a.state with
+    | Error _ -> false
+    | Ok state ->
+      state.provider = "github"
+      && state.code_verifier = a.pkce.verifier
+      && state.redirect_uri = p.redirect_uri
+      && consume_state t a.state = Error (Challenge_error Challenge.Already_consumed))
+
+let%test "consume_state rejects expired state" =
+  let t, set_now = test_service ~ttl:10. () in
+  let p = test_provider () in
+  match authorize t p with
+  | Error _ -> false
+  | Ok a ->
+    set_now 1_011.;
+    consume_state t a.state = Error (Challenge_error Challenge.Expired)
+
+let%test "consume_state rejects wrong provider without consuming state" =
+  let t, _ = test_service () in
+  let p = test_provider () in
+  match authorize t p with
+  | Error _ -> false
+  | Ok a ->
+    consume_state t ~expected_provider:"google" a.state = Error Invalid_state
+    && Result.is_ok (consume_state t ~expected_provider:"github" a.state)
+
 let identity provider ~subject =
   match Identity.oauth ~provider:provider.name ~subject with Ok key -> Ok key | Error e -> Error (Identity_error e)
+
+let%test "identity delegates provider subject to Accounts.Identity" =
+  let p = test_provider () in
+  match identity p ~subject:"123" with
+  | Ok key -> Identity.kind key = Identity.OAuth && Identity.namespace key = Some "github" && Identity.subject key = "123"
+  | Error _ -> false
 
 module Providers = struct
   let github_preset =
@@ -308,43 +414,6 @@ module Providers = struct
     from_preset ?scopes ?extra_params ~client_id ~redirect_uri bitbucket_preset
 end
 
-(* ---- inline tests ---- *)
-
-let test_clock () =
-  let t = ref 1_000. in
-  ((fun () -> !t), fun x -> t := x)
-
-let test_service ?(ttl = 60.) () =
-  let now, set_now = test_clock () in
-  let challenge =
-    Challenge.make ~secret:"oauth-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
-  in
-  (make ~challenge, set_now)
-
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let test_provider () =
-  ok
-    (provider ~name:" GitHub " ~authorize_url:"https://github.com/login/oauth/authorize" ~client_id:"client"
-       ~redirect_uri:"https://app.test/oauth/github/callback" ~scopes:[ " read:user "; ""; "user:email" ]
-       ~extra_params:[ ("prompt", "consent") ] ())
-
-let query_of_url url =
-  match String.index_opt url '?' with
-  | None -> []
-  | Some i -> H.parse_query (String.sub url (i + 1) (String.length url - i - 1))
-
-let%test "provider normalizes names and scopes" =
-  let p = test_provider () in
-  p.name = "github" && p.scopes = [ "read:user"; "user:email" ]
-
-let%test "provider rejects blank required fields" =
-  Result.is_error (provider ~name:" " ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ())
-  && Result.is_error (provider ~name:"x" ~authorize_url:" " ~client_id:"c" ~redirect_uri:"r" ())
-
-let%test "provider rejects reserved extra params" =
-  Result.is_error (provider ~name:"x" ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ~extra_params:[ ("state", "bad") ] ())
-
 let%test "github provider uses the official web authorization endpoint and account scopes" =
   match Providers.github ~client_id:"client" ~redirect_uri:"https://app.test/auth/github/callback" () with
   | Error _ -> false
@@ -379,75 +448,4 @@ let%test "oauth provider presets build expected conservative defaults" =
   &&
   match Providers.reddit ~client_id:"client" ~redirect_uri:callback () with
   | Ok p -> List.assoc_opt "duration" p.extra_params = Some "temporary"
-  | Error _ -> false
-
-let%test "pkce verifier and challenge have OAuth-safe shape" =
-  let p = pkce () in
-  String.length p.verifier = 43
-  && String.length p.challenge = 43
-  && p.challenge = b64url (sha256 p.verifier)
-
-let%test "authorize builds URL and stores state metadata" =
-  let t, _ = test_service () in
-  let p = test_provider () in
-  match authorize t ~user_id:"user_1" ~org_id:"org_1" ~redirect:"/after" p with
-  | Error _ -> false
-  | Ok a ->
-    let q = query_of_url a.url in
-    List.assoc_opt "response_type" q = Some "code"
-    && List.assoc_opt "client_id" q = Some "client"
-    && List.assoc_opt "redirect_uri" q = Some p.redirect_uri
-    && List.assoc_opt "state" q = Some (Challenge.token_to_string a.state)
-    && List.assoc_opt "code_challenge" q = Some a.pkce.challenge
-    && List.assoc_opt "code_challenge_method" q = Some "S256"
-    && List.assoc_opt "scope" q = Some "read:user user:email"
-    && a.record.metadata.connection_id = Some "github"
-
-let%test "callback parser returns code and state" =
-  match parse_callback "code=abc&state=state-token" with
-  | Ok (Code { code; state }) -> code = "abc" && Challenge.token_to_string state = "state-token"
-  | _ -> false
-
-let%test "callback parser returns provider errors" =
-  match parse_callback "error=access_denied&error_description=nope&state=s" with
-  | Ok (Callback_error { error; description; state }) ->
-    error = "access_denied" && description = Some "nope" && Option.map Challenge.token_to_string state = Some "s"
-  | _ -> false
-
-let%test "consume_state is purpose-bound and single-use" =
-  let t, _ = test_service () in
-  let p = test_provider () in
-  match authorize t p with
-  | Error _ -> false
-  | Ok a -> (
-    match consume_state t ~expected_provider:"github" a.state with
-    | Error _ -> false
-    | Ok state ->
-      state.provider = "github"
-      && state.code_verifier = a.pkce.verifier
-      && state.redirect_uri = p.redirect_uri
-      && consume_state t a.state = Error (Challenge_error Challenge.Already_consumed))
-
-let%test "consume_state rejects expired state" =
-  let t, set_now = test_service ~ttl:10. () in
-  let p = test_provider () in
-  match authorize t p with
-  | Error _ -> false
-  | Ok a ->
-    set_now 1_011.;
-    consume_state t a.state = Error (Challenge_error Challenge.Expired)
-
-let%test "consume_state rejects wrong provider without consuming state" =
-  let t, _ = test_service () in
-  let p = test_provider () in
-  match authorize t p with
-  | Error _ -> false
-  | Ok a ->
-    consume_state t ~expected_provider:"google" a.state = Error Invalid_state
-    && Result.is_ok (consume_state t ~expected_provider:"github" a.state)
-
-let%test "identity delegates provider subject to Accounts.Identity" =
-  let p = test_provider () in
-  match identity p ~subject:"123" with
-  | Ok key -> Identity.kind key = Identity.OAuth && Identity.namespace key = Some "github" && Identity.subject key = "123"
   | Error _ -> false

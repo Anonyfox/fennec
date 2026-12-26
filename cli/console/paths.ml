@@ -19,8 +19,6 @@ let socket ~root ~db =
   let h = Digest.to_hex (Digest.string (root ^ "\000" ^ without_endpoint db)) in
   temporary (Printf.sprintf "fennec-con-%s.sock" (String.sub h 0 16))
 
-let log ~socket = Filename.remove_extension socket ^ ".log"
-
 let%test "a socket has a path that a socket may have, however deep the temporary folder is" =
   let folder = Filename.get_temp_dir_name () in
   Filename.set_temp_dir_name (String.make 90 'x');
@@ -35,3 +33,5 @@ let%test "one database, one socket, with an endpoint or without" =
 let%test "another database is another console (a test's sandbox never attaches to the dev one)" =
   socket ~root:"/app" ~db:"burrow:///tmp/e2e-db" <> socket ~root:"/app" ~db:"burrow:///app/.fennec/db/4000/fennec"
   && socket ~root:"/app" ~db:":memory:" <> socket ~root:"/other" ~db:":memory:"
+
+let log ~socket = Filename.remove_extension socket ^ ".log"

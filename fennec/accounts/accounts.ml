@@ -5,13 +5,8 @@
                                  lifecycle/login/http), flattened into this namespace
      include Accounts_session    the HTTP session-view serializers (session_doc / session_paw / …)
      module Methods              the DDP method-handler functor (server does Accounts.Methods(R))
-     module Store + boot/…       the storage backends + the process-native singleton
-
-   The inline tests ride with the code they exercise, in the carved modules: store/backend in
-   {!Accounts_native}, the DDP handlers in {!Accounts_methods}, and the engine-integration +
-   HTTP/DDP-system suite in {!Accounts_integration_test} (a dedicated test module: its shared
-   in-memory fixture lives at the {!Accounts_native} layer, above the whole engine, so it cannot be
-   pushed down into the engine leaves). *)
+     module Store                where accounts are kept
+     boot, current, …            the accounts of this process, and its routes *)
 
 include Accounts_base
 
@@ -78,10 +73,10 @@ let session_paw = Accounts_session.session_paw
    [Methods] functor at the same path the server expects ([Accounts.Methods(R)]). *)
 module Methods = Accounts_methods.Methods
 
-(* the storage backends + the process-native singleton live in {!Accounts_native}; re-export the
+(* where accounts are kept is {!Accounts_store}, and the accounts of this process are {!Accounts_native}; re-export the
    public surface ([Store], [current], [native_paw], [boot]) unchanged. ([memory_store] is re-exported
    under {!Advanced} — it is an examples/tests helper, not a daily driver.) *)
-module Store = Accounts_native.Store
+module Store = Accounts_store.Store
 
 let current = Accounts_native.current
 (* the app's ONE accounts setup, declared at module init (workflows/, which links whole) so the server
@@ -121,11 +116,19 @@ let signed_in ?conn () =
       "Accounts.signed_in: there is no caller here — in a route handler, pass ~conn:c (only a render, a \
        method and a publication know their caller unasked)"
 
+let%test "signed_in: an anonymous caller is refused the shared way; no caller at all is a mistake" =
+  let saved = !invocation_caller in
+  Fun.protect ~finally:(fun () -> invocation_caller := saved) (fun () ->
+      let raises f = match f () with _ -> None | exception e -> Some e in
+      let nobody = match raises (fun () -> signed_in ()) with Some (Invalid_argument _) -> true | _ -> false in
+      invocation_caller := (fun () -> Some None);
+      let anonymous = raises (fun () -> signed_in ()) = Some (Fur.Forbidden "Sign in first") in
+      invocation_caller := (fun () -> Some (Some "u1"));
+      nobody && anonymous && signed_in () = "u1")
+
 let permits ?(scope = Global) uid permission = can_in (current ()) uid ~scope permission = Ok true
 
 let allowed ?conn ?scope permission = match me ?conn () with None -> false | Some uid -> permits ?scope uid permission
-
-let in_role ?conn role = match me ?conn () with None -> false | Some uid -> has_role (current ()) uid role = Ok true
 
 let%test "me: a method's caller wins over the request — even an anonymous one" =
   let saved = !invocation_caller in
@@ -136,15 +139,7 @@ let%test "me: a method's caller wins over the request — even an anonymous one"
       invocation_caller := (fun () -> Some None);
       outside && caller && me () = None && not (allowed (Roles.Permission.v_exn "anything")))
 
-let%test "signed_in: an anonymous caller is refused the shared way; no caller at all is a mistake" =
-  let saved = !invocation_caller in
-  Fun.protect ~finally:(fun () -> invocation_caller := saved) (fun () ->
-      let raises f = match f () with _ -> None | exception e -> Some e in
-      let nobody = match raises (fun () -> signed_in ()) with Some (Invalid_argument _) -> true | _ -> false in
-      invocation_caller := (fun () -> Some None);
-      let anonymous = raises (fun () -> signed_in ()) = Some (Fur.Forbidden "Sign in first") in
-      invocation_caller := (fun () -> Some (Some "u1"));
-      nobody && anonymous && signed_in () = "u1")
+let in_role ?conn role = match me ?conn () with None -> false | Some uid -> has_role (current ()) uid role = Ok true
 
 (* the config -> auto-wire seam: native_paw/boot already consult [Wiring.routes (current ())]; the
    pulse server consults [Wiring.method_enabled] for the DDP method gate. *)
@@ -180,6 +175,13 @@ let require_org ?redirect ?permission () = per_request (fun t -> Accounts_base.r
 let password_login_paw ?login_param ?password_param ?next_param ?mfa_required ~path ~success ~error () =
   per_request (fun t -> Accounts_base.password_login_paw t ?login_param ?password_param ?next_param ?mfa_required ~path ~success ~error ())
 
+let%test "guards built before the config is applied do not freeze the singleton" =
+  (* building a guard must not construct the native instance (that is what froze it to the defaults) *)
+  let before = Option.is_some (Atomic.get native) in
+  let (_ : Paw.t) = require_role Roles.Role.admin () in
+  let (_ : Paw.t) = password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" () in
+  Option.is_some (Atomic.get native) = before
+
 let logout_paw ~path ~success () = per_request (fun t -> Accounts_base.logout_paw t ~path ~success ())
 
 let sign_in_routes ?(login = "/login") ?(logout = "/logout") ?(home = "/") ?after_logout () =
@@ -214,13 +216,6 @@ let%test "gate: an anonymous visit goes to the sign-in page, the ways in stay op
   && redirected "//dens/7" && redirected "/login/../dens/7" && redirected "/login%2F..%2Fdens%2F7"
   && List.for_all (fun p -> at p = None) [ "/login"; "/logout"; "/robots.txt"; "/signup"; "/invite/abc"; "//login/"; "/%6Cogin" ]
 
-let%test "guards built before the config is applied do not freeze the singleton" =
-  (* building a guard must not construct the native instance (that is what froze it to the defaults) *)
-  let before = Option.is_some (Atomic.get native) in
-  let (_ : Paw.t) = require_role Roles.Role.admin () in
-  let (_ : Paw.t) = password_login_paw ~path:"/login" ~success:"/" ~error:"/login?error=1" () in
-  Option.is_some (Atomic.get native) = before
-
 (* ---- the advanced / internal surface, behind ONE namespace (Stage 3c facade re-layer) ------------
 
    Newcomers meet the daily-drivers at the top level; the escape hatches, custom-layout building blocks,
@@ -247,7 +242,7 @@ module Advanced = struct
   module Collection_store = Accounts_collection_store
 
   (* the in-process memory store — examples/tests; the framework path uses [current ()]'s store. *)
-  let memory_store = Accounts_native.memory_store
+  let memory_store = Accounts_store.memory_store
 
   (* NOTE: the external-identity FACT builders, identity-link administration, the lower-level
      email-challenge issue/consume pair, the MFA-aware login [*_completion] branches, and the protocol

@@ -7,6 +7,7 @@
 
 open Accounts_types
 open Accounts_secrets
+module%fixture F = Accounts_fixtures
 
 (* A development build never throttles this machine's own sign-ins: every tab, test suite and console
    shares the loopback address, and nothing on the machine is guessing passwords. Production charges
@@ -84,6 +85,22 @@ let client_message = function
    {!Fennec_mail} transport. *)
 module Mailer = Accounts_mailer
 
+let%fixture test_accounts () = make ~secret:"accounts-test-secret" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher ()
+
+let%test "mfa seal round-trips; a non-sealed or tampered secret fails closed (no plaintext trust)" =
+  let t = test_accounts () in
+  let sealed = seal_mfa_secret t "S3CRET-totp" in
+  let roundtrips = unseal_mfa_secret t sealed = Some "S3CRET-totp" in
+  (* a raw, never-sealed value is REJECTED rather than trusted as plaintext *)
+  let raw_rejected = unseal_mfa_secret t "S3CRET-totp" = None in
+  (* a tampered MAC is rejected *)
+  let tamper_rejected =
+    match String.split_on_char '.' sealed with
+    | [ v; n; c; _mac ] -> unseal_mfa_secret t (String.concat "." [ v; n; c; "AAAA" ]) = None
+    | _ -> false
+  in
+  roundtrips && raw_rejected && tamper_rejected
+
 let set_email_templates t tpls = t.email_templates <- Some tpls
 
 let validate_login_attempt t f = t.validate_login_hooks <- f :: t.validate_login_hooks
@@ -95,6 +112,12 @@ let before_external_login t f = t.before_external_login_hooks <- f :: t.before_e
 let register_strategy t s =
   if String.trim s.name = "" then invalid_arg "Fennec.Accounts.register_strategy: strategy name cannot be blank";
   Hashtbl.replace t.strategies s.name s
+
+let%test "blank strategy names are rejected at registration" =
+  let a = test_accounts () in
+  match register_strategy a { name = " "; login = (fun ~credentials:_ -> Error Invalid_token) } with
+  | () -> false
+  | exception Invalid_argument _ -> true
 
 let run_create_hooks t user =
   List.fold_left
@@ -143,7 +166,6 @@ let login_audit_kind strategy =
   | "oauth" -> Audit.OAuth_callback
   | _ -> Audit.Login
 
-
 let rec append_audit ?(attempts = 3) t event =
   match Audit.append t.store.audit event with
   | Ok () -> ()
@@ -158,4 +180,3 @@ let record_audit ?target_user_id ?org_id ?mechanism ?connection_id ?request ?(me
   Audit.event ?target_user_id ?org_id ?mechanism ?connection_id ?request ~metadata ~id:(random_id ())
     ~at kind actor outcome
   |> append_audit t
-

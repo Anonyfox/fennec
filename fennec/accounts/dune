@@ -10,11 +10,10 @@
 ; facade satisfying [accounts.mli]; [accounts_base.ml] glues the engine in dependency order:
 ;   types → secrets (crypto VERBATIM) → identity_bridge → runtime (make/hooks/audit) → request (the
 ;   cookie paw + RBAC guards) → lifecycle (writes) → login (sessions/login flows) → http (*_paw routes)
-; then: native (Store + the process singleton + Wiring), methods (the DDP Methods functor), session
+; beside it: store (in memory, or any database) over codec/collection_store; then: native (the process singleton + Wiring), methods (the DDP Methods functor), session
 ; (the HTTP session-view), provider_presets (the OAuth/OIDC/SAML one-liners), profile (typed profile),
-; codec/collection_store (the storage plumbing), mailer (the templated emails).
-; Inline let%test ride with each module; the engine-integration + HTTP/DDP-system suite is the dedicated
-; accounts_integration_test.ml (its fixture sits at the store layer, above the engine leaves).
+;   mailer (the templated emails).
+; The tests stand beside what they test; what several of them share is accounts_fixtures.ml, of which nothing is in a release.
 
 (library
  (name fennec_accounts)

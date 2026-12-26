@@ -25,8 +25,6 @@ let again t =
     last > t.before && now () -. last >= 1.
   end
 
-(* ──── tests ──── *)
-
 let%test "a save that changes nothing, in a folder of the sources and in no other [budget 250ms: writes some files]" =
   let root = Filename.temp_dir "fennec-saves" "" in
   let path = Filename.concat root in

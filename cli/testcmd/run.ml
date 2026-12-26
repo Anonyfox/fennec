@@ -64,6 +64,32 @@ module Discover = Fennec_dev.Discover
 module Port = Fennec_dev.Port
 module Mongod = Burrow_mongoc.Mongod
 
+let%test "unit" = suite_of_string "unit" = Ok Unit
+
+let%test "http" = suite_of_string "http" = Ok Http
+let%test "browser" = suite_of_string "browser" = Ok Browser
+let%test "system" = suite_of_string "system" = Ok System
+let%test "all" = suite_of_string "all" = Ok All
+let%test "case-insensitive" = suite_of_string "HTTP" = Ok Http
+
+let%test "unknown -> error naming the valid set" =
+  match suite_of_string "bogus" with Error m -> Hunt_unit.contains m "unit, http, browser, system, docs, all" | Ok _ -> false
+
+let%test "round-trips" =
+  List.for_all (fun s -> suite_of_string (suite_to_string s) = Ok s) [ Unit; Http; Browser; System; Docs; All ]
+
+let%test "default is the fast unit cut" = default_options.suite = Unit
+
+let%test "default fail-fast on" = default_options.fail_fast = true
+let%test "default base port clears dev's 4000" = default_options.base_port >= 7000
+
+let%test "default fail-fast -> limit 1" = fail_fast_limit ~fail_fast:true ~max_failures:None = 1
+
+let%test "no-fail-fast -> unbounded" = fail_fast_limit ~fail_fast:false ~max_failures:None = max_int
+let%test "explicit -x wins over fail-fast" = fail_fast_limit ~fail_fast:true ~max_failures:(Some 3) = 3
+let%test "explicit -x wins over no-fail-fast" = fail_fast_limit ~fail_fast:false ~max_failures:(Some 2) = 2
+let%test "-x 0 floored to 1" = fail_fast_limit ~fail_fast:true ~max_failures:(Some 0) = 1
+
 (* --mongo: launch one managed single-node replica-set mongod PER suite and export its URL only to
    that suite's server process. That keeps real-Mongo tests parallel-safe: each suite owns a private
    data directory and port, matching the default :memory: isolation. *)
@@ -106,13 +132,13 @@ let grep_args (o : options) = match o.grep with Some g -> [ "--grep"; g ] | None
 (* what `fennec test` says itself: coloured for a person, plain in a pipe or a file *)
 let worded ~colour text = if colour then text else Fennec_dev.Dune_watch.strip_ansi text
 
-let say fmt =
-  let colour = (Tty.detect ()).color in
-  Printf.ksprintf (fun text -> print_string (worded ~colour text); flush stdout) fmt
-
 let%test "no colour in a file" =
   let text = "\027[1m\u{25b6} http\027[0m" in
   worded ~colour:false text = "\u{25b6} http" && worded ~colour:true text = text
+
+let say fmt =
+  let colour = (Tty.detect ()).color in
+  Printf.ksprintf (fun text -> print_string (worded ~colour text); flush stdout) fmt
 
 let suite_args ~(cut : suite) (o : options) : string list =
   match cut with
@@ -128,27 +154,6 @@ let suite_args ~(cut : suite) (o : options) : string list =
 let%test "--manual reaches the runner of the system cut" =
   let args manual = suite_args ~cut:System { default_options with manual } in
   List.mem "--manual" (args true) && not (List.mem "--manual" (args false))
-
-(* ──── suite_of_string tests ──── *)
-
-let%test "unit" = suite_of_string "unit" = Ok Unit
-let%test "http" = suite_of_string "http" = Ok Http
-let%test "browser" = suite_of_string "browser" = Ok Browser
-let%test "system" = suite_of_string "system" = Ok System
-let%test "all" = suite_of_string "all" = Ok All
-let%test "case-insensitive" = suite_of_string "HTTP" = Ok Http
-let%test "unknown -> error naming the valid set" =
-  match suite_of_string "bogus" with Error m -> Hunt_unit.contains m "unit, http, browser, system, docs, all" | Ok _ -> false
-let%test "round-trips" =
-  List.for_all (fun s -> suite_of_string (suite_to_string s) = Ok s) [ Unit; Http; Browser; System; Docs; All ]
-
-(* ──── default_options tests ──── *)
-
-let%test "default is the fast unit cut" = default_options.suite = Unit
-let%test "default fail-fast on" = default_options.fail_fast = true
-let%test "default base port clears dev's 4000" = default_options.base_port >= 7000
-
-(* ──── suite_args tests ──── *)
 
 let%test "browser: --headed only when set" =
   suite_args ~cut:Browser { default_options with headed = true } = [ "--headed" ]
@@ -177,14 +182,6 @@ let%test "all: no argv (dispatches per-cut)" =
   suite_args ~cut:All { default_options with headed = true } = []
 let%test "docs: no argv (runs in-process)" =
   suite_args ~cut:Docs { default_options with grep = Some "x" } = []
-
-(* ──── fail_fast_limit tests ──── *)
-
-let%test "default fail-fast -> limit 1" = fail_fast_limit ~fail_fast:true ~max_failures:None = 1
-let%test "no-fail-fast -> unbounded" = fail_fast_limit ~fail_fast:false ~max_failures:None = max_int
-let%test "explicit -x wins over fail-fast" = fail_fast_limit ~fail_fast:true ~max_failures:(Some 3) = 3
-let%test "explicit -x wins over no-fail-fast" = fail_fast_limit ~fail_fast:false ~max_failures:(Some 2) = 2
-let%test "-x 0 floored to 1" = fail_fast_limit ~fail_fast:true ~max_failures:(Some 0) = 1
 
 (* per-suite wall-clock backstop. Real suites finish well under this — the hunt runners have
    their own per-request / per-step / per-test timeouts — but a wedged suite (e.g. an infinite

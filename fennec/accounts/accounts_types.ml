@@ -467,3 +467,16 @@ let user_status_of_string = function
 let user_can_login = function
   | Active -> true
   | Suspended | Disabled | Deleted -> false
+
+let doc_get_string d k = match Bson.get d k with Some (Bson.String s) -> Some s | _ -> None
+let doc_get_doc d k = match Bson.get d k with Some (Bson.Document _ as d) -> Some d | _ -> None
+
+let doc_get_float d k = match Bson.get d k with Some v -> Bson.as_float v | _ -> None
+let doc_get_int d k = Bson.get_int d k
+let doc_get_bool d k = Bson.get_bool d k
+let doc_get_list d k = Bson.get_list d k
+
+let opt_float = function Some v -> Bson.as_float v | _ -> None
+
+let id_selector id = Bson.doc [ ("_id", Bson.str id) ]
+let set_doc fields = Bson.doc [ ("$set", Bson.doc fields) ]

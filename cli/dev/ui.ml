@@ -71,6 +71,9 @@ let fmt_took seconds =
   else if seconds < 10. then Printf.sprintf "%.1fs" seconds
   else fmt_seconds (int_of_float seconds)
 
+let%test "how long it took, as a person says it" =
+  List.map fmt_took [ 0.412; 1.94; 12.7; 72.; 605. ] = [ "412ms"; "1.9s"; "12s"; "1m 12s"; "10m 05s" ]
+
 (* A code frame read from the source itself — for errors where dune gives no excerpt (mlx/ocaml
    SYNTAX errors). dune's line:col is a real byte offset, but it marks the parser's point of
    confusion (often past the actual typo), so we show a few lines of CONTEXT around it: the user
@@ -225,7 +228,6 @@ let rebuilt t ~trigger ~ms = healthy t; event t "●" green trigger ms "reload"
 let reloaded t ~trigger ~ms = healthy t; event t "↻" cyan trigger ms "reload"
 let restyled t ~trigger ~ms = healthy t; event t "↻" cyan trigger ms "css"
 
-(* inline test results after a green settle — a quiet line, never gates the build *)
 let tested t ~passed ~failed ~libs ~ms =
   let ms_opt = if ms > 0.0 then Some ms else None in
   if failed = 0 then
@@ -247,6 +249,28 @@ let failed t ~raw ~trigger:_ ~serving =
   t.serving <- serving;
   if t.caps.interactive then redraw t else t.out (render_region t)
 
+let%fixture contains_ hay needle =
+  let lh = String.length hay and ln = String.length needle in
+  let rec go i = i + ln <= lh && (String.sub hay i ln = needle || go (i + 1)) in
+  ln = 0 || go 0
+
+let%fixture sample_ =
+  "File \"index.mlx\", line 11, characters 8-16:\n11 |     <h1>{greeting}</h1>\n         ^^^^^^^^\nError: Unbound value greeting\n"
+
+let%test_unit "interactive — live region" =
+  let chk = Hunt_unit.check in
+  let ibuf = Buffer.create 512 in
+  let iout s = Buffer.add_string ibuf s in
+  let itake () = let s = Buffer.contents ibuf in Buffer.clear ibuf; s in
+  let icaps = { Tty.plain with interactive = true } in
+  let iui = create ~out:iout ~caps:icaps () in
+  failed iui ~raw:sample_ ~trigger:[] ~serving:false;
+  ignore (itake ());
+  rebuilt iui ~trigger:[ "index.mlx changed" ] ~ms:(Some 40.);
+  let s = itake () in
+  chk "fixing erases the region (cursor-up + erase-below)" (contains_ s "\027[" && contains_ s "\027[J");
+  chk "fixing then shows the success line" (contains_ s "reload")
+
 (* a green build that changed nothing the server cares about (e.g. reverting a typo to a
    byte-identical artifact): if a problem panel was up, it's now FIXED — drop it and confirm, so
    the panel can never get stuck showing a stale error. Silent if there was nothing to clear. *)
@@ -257,163 +281,6 @@ let resolved t ~ms =
     let pad = String.make (max 0 (trigger_col - 8)) ' ' (* "resolved" is 8 cols *) in
     log t (Printf.sprintf "  %s  resolved%s  %s" (green t "●") pad (dim t (Printf.sprintf "%6s" (fmt_ms ms))))
   end
-
-(* ---- one-off notices ---- *)
-let notice t level msg =
-  let g = match level with Info -> dim t "·" | Warn -> yellow t "⚠" | Error -> red t "✗" in
-  log t (Printf.sprintf "  %s %s" g msg)
-
-let app t line = log t line (* relay a server line verbatim, above the region *)
-
-(* ---- live HTTP traffic ---- *)
-
-(* status-class colour, mirroring the event glyphs: 2xx green · 3xx cyan · 4xx yellow · 5xx red *)
-let status_paint t code = if code >= 500 then red t else if code >= 400 then yellow t else if code >= 300 then cyan t else green t
-
-(* a duration in the smallest unit that stays readable: µs under 1ms, ms under 1s, else s *)
-let fmt_dur_us us =
-  if us < 1000 then Printf.sprintf "%dµs" us
-  else if us < 1_000_000 then Printf.sprintf "%.1fms" (float_of_int us /. 1000.)
-  else Printf.sprintf "%.2fs" (float_of_int us /. 1_000_000.)
-
-let fmt_bytes n =
-  if n < 1024 then Printf.sprintf "%dB" n
-  else if n < 1024 * 1024 then Printf.sprintf "%.1fKB" (float_of_int n /. 1024.)
-  else Printf.sprintf "%.1fMB" (float_of_int n /. 1024. /. 1024.)
-
-(* one finished request. The user chose "all requests, dim + colored": ambient traffic is dim with the
-   status code carrying the colour, shown only in the interactive human view (it's pure noise piped to
-   an agent). An error — the funnel set [error], OR any 5xx — is promoted to a prominent red line plus
-   the message, and shown in BOTH modes so a piped agent sees runtime failures too. Always an
-   append-only log line, never the live problem region (that's reserved for the build verdict). *)
-let http t (a : Paw.Access.t) =
-  let dur = fmt_dur_us a.dur_us and size = fmt_bytes a.bytes in
-  if Paw.Access.is_error a then begin
-    log t (Printf.sprintf "  %s  %s  %s %s   %s  %s" (red t "✗") (red t (Printf.sprintf "%3d" a.status)) a.meth a.path (dim t dur) (dim t size));
-    match a.error with Some msg when msg <> "" -> log t (Printf.sprintf "        %s" (red t msg)) | _ -> ()
-  end else if t.caps.interactive then
-    log t (Printf.sprintf "  %s  %s  %s   %s  %s"
-      (status_paint t a.status (Printf.sprintf "%3d" a.status))
-      (dim t (Printf.sprintf "%-6s" a.meth)) (dim t a.path) (dim t dur) (dim t size))
-
-(* ──── tests: http rendering ──── *)
-
-let access_sample : Paw.Access.t =
-  { ts = 0.; meth = "GET"; path = "/health"; status = 200; dur_us = 1234; bytes = 17; ip = None;
-    req_id = None; error = None; version = "HTTP/1.1"; host = ""; referer = None; user_agent = None }
-
-(* render [a] through a captured-output Ui at the given caps; return exactly what was printed *)
-let render_http ~interactive a =
-  let b = Buffer.create 128 in
-  let t = create ~out:(Buffer.add_string b) ~caps:{ Tty.plain with interactive } () in
-  http t a;
-  Buffer.contents b
-
-let has s sub = Dune_watch.find_sub s sub <> None
-
-let%test "a prompt over two rows goes from both before a line is printed above it" =
-  let b = Buffer.create 128 in
-  let t = create ~out:(Buffer.add_string b) ~caps:{ Tty.plain with interactive = true; width = Fun.const 10 } () in
-  set_prompt t "0123456789abc" ~cursor:13;
-  Buffer.clear b;
-  app t "said";
-  Buffer.contents b = "\r\027[1A\027[Jsaid\n0123456789abc\r\027[3C"
-
-let%test "ambient 2xx renders interactively (status · verb · path · ms)" =
-  let s = render_http ~interactive:true access_sample in
-  has s "200" && has s "GET" && has s "/health" && has s "1.2ms"
-
-let%test "ambient traffic is suppressed when piped (pure noise for an agent)" =
-  render_http ~interactive:false access_sample = ""
-
-let%test "a 5xx is promoted and shown EVEN when piped" =
-  let a = { access_sample with status = 503; meth = "POST"; path = "/api" } in
-  let s = render_http ~interactive:false a in
-  has s "✗" && has s "503" && has s "POST" && has s "/api"
-
-let%test "a funnel error message gets its own indented line" =
-  let a = { access_sample with status = 500; error = Some "TLS handshake failed" } in
-  has (render_http ~interactive:false a) "TLS handshake failed"
-
-let%test "a sub-millisecond request reports microseconds" =
-  has (render_http ~interactive:true { access_sample with dur_us = 850 }) "850µs"
-
-let%test "a 4xx is ambient (interactive-only), never promoted" =
-  let a = { access_sample with status = 404 } in
-  render_http ~interactive:false a = "" && has (render_http ~interactive:true a) "404"
-
-(* ---- lifecycle bookends ---- *)
-let start t = t.out (Printf.sprintf "\n  %s %s\n\n" "🦊" "fennec dev")
-
-let ready t ~urls ~gateway ~backend ~dir =
-  if not t.ready_shown then begin
-    t.ready_shown <- true;
-    let block = Buffer.create 128 in
-    List.iter (fun (name, url) -> Buffer.add_string block (Printf.sprintf "  %s  %s %s %s\n" (cyan t "➜") name (dim t "→") (Tty.hyperlink t.caps ~url ~text:url))) urls;
-    (* the host-routed gateway: prod-identical selection — reach any domain here via its Host header
-       (or an /etc/hosts entry). Dim, because the per-endpoint URLs above are the everyday targets. *)
-    Buffer.add_string block (Printf.sprintf "     %s %s\n" (dim t "host routing →") (Tty.hyperlink t.caps ~url:gateway ~text:(dim t gateway)));
-    (* the resolved data backend (from MONGO_URL), in the same cascade — :memory:, the embedded engine
-       and its mongosh URL, or a real server *)
-    (match backend with Some b -> Buffer.add_string block (Printf.sprintf "     %s %s\n" (dim t "data →") (dim t b)) | None -> ());
-    Buffer.add_string block (Printf.sprintf "     %s\n" (dim t (Printf.sprintf "ready in %s · watching %s" (fmt_took (now () -. t.began)) dir)));
-    t.work <- "";
-    print t (Buffer.contents block)
-  end
-
-let stopped t =
-  t.work <- "";
-  t.prompt <- None;
-  if t.caps.interactive then redraw t;
-  let avg = if t.builds > 0 then t.total_ms /. float_of_int t.builds else 0. in
-  let tail = if t.builds > 0 then Printf.sprintf " — %d build%s, %.0fms avg" t.builds (if t.builds = 1 then "" else "s") avg else "" in
-  t.out (Printf.sprintf "\n  %s%s\n" (dim t "stopped") (dim t tail))
-
-(* ──── tests ──── *)
-
-let contains_ hay needle =
-  let lh = String.length hay and ln = String.length needle in
-  let rec go i = i + ln <= lh && (String.sub hay i ln = needle || go (i + 1)) in
-  ln = 0 || go 0
-
-let sample_ =
-  "File \"index.mlx\", line 11, characters 8-16:\n11 |     <h1>{greeting}</h1>\n         ^^^^^^^^\nError: Unbound value greeting\n"
-
-let%test_unit "plain mode — content" =
-  let chk = Hunt_unit.check in
-  let buf = Buffer.create 512 in
-  let out s = Buffer.add_string buf s in
-  let take () = let s = Buffer.contents buf in Buffer.clear buf; s in
-  let ui = create ~out ~caps:Tty.plain () in
-  start ui;
-  chk "banner shows the fox + name" (contains_ (take ()) "fennec dev");
-  ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000"
-    ~backend:(Some "embedded · mongosh mongodb://localhost:27017") ~dir:"examples/site";
-  let s = take () in
-  chk "ready shows the endpoint URL" (contains_ s "http://localhost:4001");
-  chk "ready shows the endpoint name" (contains_ s "web");
-  chk "ready shows the gateway URL" (contains_ s "http://localhost:4000");
-  chk "ready shows the host-routing label" (contains_ s "host routing");
-  chk "ready shows the data backend" (contains_ s "mongosh mongodb://localhost:27017");
-  chk "ready shows the time" (contains_ s "ready in " && contains_ s "ms · ");
-  chk "ready shows the watched dir" (contains_ s "watching examples/site");
-  ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000" ~backend:None ~dir:"examples/site";
-  chk "ready is idempotent (a second report prints nothing)" (take () = "");
-  rebuilt ui ~trigger:[ "index.mlx changed" ] ~ms:(Some 38.);
-  let s = take () in
-  chk "rebuilt shows file, ms, effect" (contains_ s "index.mlx" && contains_ s "38ms" && contains_ s "reload");
-  restyled ui ~trigger:[ "main.scss changed" ] ~ms:(Some 9.);
-  chk "restyled is labelled css" (contains_ (take ()) "css");
-  failed ui ~raw:sample_ ~trigger:[] ~serving:true;
-  let s = take () in
-  chk "failed shows the error count" (contains_ s "1 error");
-  chk "failed notes the last good server" (contains_ s "last good build still serving");
-  chk "failed shows the location" (contains_ s "index.mlx:11");
-  chk "failed shows the message" (contains_ s "Unbound value greeting");
-  resolved ui ~ms:(Some 12.);
-  chk "resolved clears the panel with a confirmation line" (contains_ (take ()) "resolved");
-  resolved ui ~ms:(Some 5.);
-  chk "resolved is silent when nothing is outstanding" (take () = "")
 
 let%test_unit "plain mode — code frame" =
   let chk = Hunt_unit.check in
@@ -434,25 +301,13 @@ let%test_unit "plain mode — code frame" =
   chk "with no server the panel says 'server not running'" (contains_ (take ()) "server not running");
   resolved ui ~ms:None
 
-let%test_unit "interactive — live region" =
-  let chk = Hunt_unit.check in
-  let ibuf = Buffer.create 512 in
-  let iout s = Buffer.add_string ibuf s in
-  let itake () = let s = Buffer.contents ibuf in Buffer.clear ibuf; s in
-  let icaps = { Tty.plain with interactive = true } in
-  let iui = create ~out:iout ~caps:icaps () in
-  failed iui ~raw:sample_ ~trigger:[] ~serving:false;
-  ignore (itake ());
-  rebuilt iui ~trigger:[ "index.mlx changed" ] ~ms:(Some 40.);
-  let s = itake () in
-  chk "fixing erases the region (cursor-up + erase-below)" (contains_ s "\027[" && contains_ s "\027[J");
-  chk "fixing then shows the success line" (contains_ s "reload")
-
-let%test "how long it took, as a person says it" =
-  List.map fmt_took [ 0.412; 1.94; 12.7; 72.; 605. ] = [ "412ms"; "1.9s"; "12s"; "1m 12s"; "10m 05s" ]
+(* ---- one-off notices ---- *)
+let notice t level msg =
+  let g = match level with Info -> dim t "·" | Warn -> yellow t "⚠" | Error -> red t "✗" in
+  log t (Printf.sprintf "  %s %s" g msg)
 
 (* a terminal of [width] columns: what is on its screen after everything written to it *)
-let screen ~width text =
+let%fixture screen ~width text =
   let rows = Hashtbl.create 16 and row = ref 0 and column = ref 0 in
   let get r = Option.value (Hashtbl.find_opt rows r) ~default:"" in
   let rec go = function
@@ -498,3 +353,143 @@ let%test_unit "interactive — what is being done stands in one line, which goes
   let piped = Buffer.create 16 in
   working (create ~out:(Buffer.add_string piped) ~caps:Tty.plain ()) (Some { what = "building"; since = 0.; steps = Fun.const None });
   chk "a pipe hears nothing of it" (Buffer.length piped = 0)
+
+let app t line = log t line (* relay a server line verbatim, above the region *)
+
+let%test "a prompt over two rows goes from both before a line is printed above it" =
+  let b = Buffer.create 128 in
+  let t = create ~out:(Buffer.add_string b) ~caps:{ Tty.plain with interactive = true; width = Fun.const 10 } () in
+  set_prompt t "0123456789abc" ~cursor:13;
+  Buffer.clear b;
+  app t "said";
+  Buffer.contents b = "\r\027[1A\027[Jsaid\n0123456789abc\r\027[3C"
+
+(* ---- live HTTP traffic ---- *)
+
+(* status-class colour, mirroring the event glyphs: 2xx green · 3xx cyan · 4xx yellow · 5xx red *)
+let status_paint t code = if code >= 500 then red t else if code >= 400 then yellow t else if code >= 300 then cyan t else green t
+
+(* a duration in the smallest unit that stays readable: µs under 1ms, ms under 1s, else s *)
+let fmt_dur_us us =
+  if us < 1000 then Printf.sprintf "%dµs" us
+  else if us < 1_000_000 then Printf.sprintf "%.1fms" (float_of_int us /. 1000.)
+  else Printf.sprintf "%.2fs" (float_of_int us /. 1_000_000.)
+
+let fmt_bytes n =
+  if n < 1024 then Printf.sprintf "%dB" n
+  else if n < 1024 * 1024 then Printf.sprintf "%.1fKB" (float_of_int n /. 1024.)
+  else Printf.sprintf "%.1fMB" (float_of_int n /. 1024. /. 1024.)
+
+(* one finished request. The user chose "all requests, dim + colored": ambient traffic is dim with the
+   status code carrying the colour, shown only in the interactive human view (it's pure noise piped to
+   an agent). An error — the funnel set [error], OR any 5xx — is promoted to a prominent red line plus
+   the message, and shown in BOTH modes so a piped agent sees runtime failures too. Always an
+   append-only log line, never the live problem region (that's reserved for the build verdict). *)
+let http t (a : Paw.Access.t) =
+  let dur = fmt_dur_us a.dur_us and size = fmt_bytes a.bytes in
+  if Paw.Access.is_error a then begin
+    log t (Printf.sprintf "  %s  %s  %s %s   %s  %s" (red t "✗") (red t (Printf.sprintf "%3d" a.status)) a.meth a.path (dim t dur) (dim t size));
+    match a.error with Some msg when msg <> "" -> log t (Printf.sprintf "        %s" (red t msg)) | _ -> ()
+  end else if t.caps.interactive then
+    log t (Printf.sprintf "  %s  %s  %s   %s  %s"
+      (status_paint t a.status (Printf.sprintf "%3d" a.status))
+      (dim t (Printf.sprintf "%-6s" a.meth)) (dim t a.path) (dim t dur) (dim t size))
+
+let%fixture access_sample : Paw.Access.t =
+  { ts = 0.; meth = "GET"; path = "/health"; status = 200; dur_us = 1234; bytes = 17; ip = None;
+    req_id = None; error = None; version = "HTTP/1.1"; host = ""; referer = None; user_agent = None }
+
+(* render [a] through a captured-output Ui at the given caps; return exactly what was printed *)
+let%fixture render_http ~interactive a =
+  let b = Buffer.create 128 in
+  let t = create ~out:(Buffer.add_string b) ~caps:{ Tty.plain with interactive } () in
+  http t a;
+  Buffer.contents b
+
+let%test "ambient traffic is suppressed when piped (pure noise for an agent)" =
+  render_http ~interactive:false access_sample = ""
+
+let%fixture has s sub = Dune_watch.find_sub s sub <> None
+
+let%test "ambient 2xx renders interactively (status · verb · path · ms)" =
+  let s = render_http ~interactive:true access_sample in
+  has s "200" && has s "GET" && has s "/health" && has s "1.2ms"
+
+let%test "a 5xx is promoted and shown EVEN when piped" =
+  let a = { access_sample with status = 503; meth = "POST"; path = "/api" } in
+  let s = render_http ~interactive:false a in
+  has s "✗" && has s "503" && has s "POST" && has s "/api"
+
+let%test "a funnel error message gets its own indented line" =
+  let a = { access_sample with status = 500; error = Some "TLS handshake failed" } in
+  has (render_http ~interactive:false a) "TLS handshake failed"
+
+let%test "a sub-millisecond request reports microseconds" =
+  has (render_http ~interactive:true { access_sample with dur_us = 850 }) "850µs"
+
+let%test "a 4xx is ambient (interactive-only), never promoted" =
+  let a = { access_sample with status = 404 } in
+  render_http ~interactive:false a = "" && has (render_http ~interactive:true a) "404"
+
+(* ---- lifecycle bookends ---- *)
+let start t = t.out (Printf.sprintf "\n  %s %s\n\n" "🦊" "fennec dev")
+
+let ready t ~urls ~gateway ~backend ~dir =
+  if not t.ready_shown then begin
+    t.ready_shown <- true;
+    let block = Buffer.create 128 in
+    List.iter (fun (name, url) -> Buffer.add_string block (Printf.sprintf "  %s  %s %s %s\n" (cyan t "➜") name (dim t "→") (Tty.hyperlink t.caps ~url ~text:url))) urls;
+    (* the host-routed gateway: prod-identical selection — reach any domain here via its Host header
+       (or an /etc/hosts entry). Dim, because the per-endpoint URLs above are the everyday targets. *)
+    Buffer.add_string block (Printf.sprintf "     %s %s\n" (dim t "host routing →") (Tty.hyperlink t.caps ~url:gateway ~text:(dim t gateway)));
+    (* the resolved data backend (from MONGO_URL), in the same cascade — :memory:, the embedded engine
+       and its mongosh URL, or a real server *)
+    (match backend with Some b -> Buffer.add_string block (Printf.sprintf "     %s %s\n" (dim t "data →") (dim t b)) | None -> ());
+    Buffer.add_string block (Printf.sprintf "     %s\n" (dim t (Printf.sprintf "ready in %s · watching %s" (fmt_took (now () -. t.began)) dir)));
+    t.work <- "";
+    print t (Buffer.contents block)
+  end
+
+let%test_unit "plain mode — content" =
+  let chk = Hunt_unit.check in
+  let buf = Buffer.create 512 in
+  let out s = Buffer.add_string buf s in
+  let take () = let s = Buffer.contents buf in Buffer.clear buf; s in
+  let ui = create ~out ~caps:Tty.plain () in
+  start ui;
+  chk "banner shows the fox + name" (contains_ (take ()) "fennec dev");
+  ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000"
+    ~backend:(Some "embedded · mongosh mongodb://localhost:27017") ~dir:"examples/site";
+  let s = take () in
+  chk "ready shows the endpoint URL" (contains_ s "http://localhost:4001");
+  chk "ready shows the endpoint name" (contains_ s "web");
+  chk "ready shows the gateway URL" (contains_ s "http://localhost:4000");
+  chk "ready shows the host-routing label" (contains_ s "host routing");
+  chk "ready shows the data backend" (contains_ s "mongosh mongodb://localhost:27017");
+  chk "ready shows the time" (contains_ s "ready in " && contains_ s "ms · ");
+  chk "ready shows the watched dir" (contains_ s "watching examples/site");
+  ready ui ~urls:[ ("web", "http://localhost:4001") ] ~gateway:"http://localhost:4000" ~backend:None ~dir:"examples/site";
+  chk "ready is idempotent (a second report prints nothing)" (take () = "");
+  rebuilt ui ~trigger:[ "index.mlx changed" ] ~ms:(Some 38.);
+  let s = take () in
+  chk "rebuilt shows file, ms, effect" (contains_ s "index.mlx" && contains_ s "38ms" && contains_ s "reload");
+  restyled ui ~trigger:[ "main.scss changed" ] ~ms:(Some 9.);
+  chk "restyled is labelled css" (contains_ (take ()) "css");
+  failed ui ~raw:sample_ ~trigger:[] ~serving:true;
+  let s = take () in
+  chk "failed shows the error count" (contains_ s "1 error");
+  chk "failed notes the last good server" (contains_ s "last good build still serving");
+  chk "failed shows the location" (contains_ s "index.mlx:11");
+  chk "failed shows the message" (contains_ s "Unbound value greeting");
+  resolved ui ~ms:(Some 12.);
+  chk "resolved clears the panel with a confirmation line" (contains_ (take ()) "resolved");
+  resolved ui ~ms:(Some 5.);
+  chk "resolved is silent when nothing is outstanding" (take () = "")
+
+let stopped t =
+  t.work <- "";
+  t.prompt <- None;
+  if t.caps.interactive then redraw t;
+  let avg = if t.builds > 0 then t.total_ms /. float_of_int t.builds else 0. in
+  let tail = if t.builds > 0 then Printf.sprintf " — %d build%s, %.0fms avg" t.builds (if t.builds = 1 then "" else "s") avg else "" in
+  t.out (Printf.sprintf "\n  %s%s\n" (dim t "stopped") (dim t tail))

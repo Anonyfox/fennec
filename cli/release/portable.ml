@@ -26,15 +26,6 @@ let libraries_of_output text =
 
 let foreign_of_output text = List.filter (fun l -> not (is_system l)) (libraries_of_output text)
 
-let foreign ~exe =
-  let tool = if Sys.file_exists "/usr/bin/otool" then "otool -L" else "ldd" in
-  match Unix.open_process_in (Printf.sprintf "%s %s 2>/dev/null" tool (Filename.quote exe)) with
-  | ic ->
-    let text = In_channel.input_all ic in
-    ignore (Unix.close_process_in ic);
-    foreign_of_output text
-  | exception _ -> []
-
 let%test "otool: only the Homebrew dylib is foreign" =
   foreign_of_output
     "server.exe:\n\t/usr/lib/libresolv.9.dylib (compatibility version 1.0.0)\n\t/System/Library/Frameworks/Security.framework/Versions/A/Security (c)\n\t/opt/homebrew/opt/gmp/lib/libgmp.10.dylib (compatibility version 16.0.0)\n\t/usr/lib/libSystem.B.dylib (c)\n"
@@ -44,3 +35,12 @@ let%test "ldd: libc family is system, a -dev package's .so is foreign" =
   foreign_of_output
     "\tlinux-vdso.so.1 (0x00007ffd)\n\tlibgmp.so.10 => /lib/x86_64-linux-gnu/libgmp.so.10 (0x00007f)\n\tlibm.so.6 => /lib/x86_64-linux-gnu/libm.so.6 (0x1)\n\tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x2)\n\t/lib64/ld-linux-x86-64.so.2 (0x3)\n"
   = [ "/lib/x86_64-linux-gnu/libgmp.so.10" ]
+
+let foreign ~exe =
+  let tool = if Sys.file_exists "/usr/bin/otool" then "otool -L" else "ldd" in
+  match Unix.open_process_in (Printf.sprintf "%s %s 2>/dev/null" tool (Filename.quote exe)) with
+  | ic ->
+    let text = In_channel.input_all ic in
+    ignore (Unix.close_process_in ic);
+    foreign_of_output text
+  | exception _ -> []

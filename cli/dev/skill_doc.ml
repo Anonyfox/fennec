@@ -195,6 +195,40 @@ let render () =
       "- Before final handoff, run the relevant `fennec test ...` cut or explain why it was not run.";
       "" ]
 
+let%test "guide names the agent hook" =
+  Hunt_unit.contains (render ()) "fennec agent hook --timeout 12"
+
+let%test "guide names attach path" =
+  Hunt_unit.contains (render ()) "fennec dev --agent --attach --port 9123"
+
+let%test "guide teaches pre-edit discovery" =
+  Hunt_unit.contains (render ()) "fennec discover \"TASK\""
+  && Hunt_unit.contains (render ()) "## Before Editing"
+
+let%test "guide tells agents not to guess unknown apis" =
+  Hunt_unit.contains (render ()) "do not guess from training data"
+
+let%test "guide tells agents not to poll builds after hooks" =
+  Hunt_unit.contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
+
+let%test "guide teaches the live-data loop (collection, publish, subscribe, optimistic method)" =
+  let g = render () in
+  List.for_all (fun n -> Hunt_unit.contains g n)
+    [ "## Live Data"; "[@@deriving collection"; "Pulse.publish"; "Pulse.subscribe"; "let%optimistic"; "Pulse.call" ]
+
+let%test "guide teaches test budgets + fixtures" =
+  let g = render () in
+  Hunt_unit.contains g "[budget 300ms:" && Hunt_unit.contains g "let%fixture"
+
+let%test "guide excludes framework work from fastlane" =
+  Hunt_unit.contains (render ()) "do not attach fastlane while editing Fennec itself"
+  && Hunt_unit.contains (render ()) "use focused Dune checks"
+
+let%test "guide makes hook the only normal fastlane path" =
+  Hunt_unit.contains (render ()) "Fennec dev feedback after this tool"
+  && Hunt_unit.contains (render ()) "Do not run explicit wait commands"
+  && not (Hunt_unit.contains (render ()) "fennec agent wait --after")
+
 (* ── human rendering ───────────────────────────────────────────────────────────────────────────
    The SAME guide markdown, pretty-printed for a person at a terminal: brand-orange headers, cyan
    commands, dimmed inline comments, no raw `#`/```/backtick noise. [render] stays the canonical
@@ -238,14 +272,6 @@ let pretty (t : Tty.t) (md : string) : string =
          else Some (tint_inline cyan line))
   |> String.concat "\n"
 
-(* bare [fennec]: pretty when a person is watching a colour terminal, raw markdown otherwise *)
-let render_human () =
-  let t = Tty.detect () in
-  if t.color then pretty t (render ()) else render ()
-
-let%test "human render is the raw guide when colour is off (pipes/agents/tests)" =
-  render_human () = render ()
-
 let%test "pretty render tints headers + strips markdown noise, keeps the content" =
   let t = { Tty.plain with color = true; interactive = true } in
   let p = pretty t (render ()) in
@@ -255,36 +281,10 @@ let%test "pretty render tints headers + strips markdown noise, keeps the content
   && not (Hunt_unit.contains p "```")  (* fence markers gone *)
   && not (Hunt_unit.contains p "## ")   (* header hashes gone *)
 
-let%test "guide names the agent hook" =
-  Hunt_unit.contains (render ()) "fennec agent hook --timeout 12"
+(* bare [fennec]: pretty when a person is watching a colour terminal, raw markdown otherwise *)
+let render_human () =
+  let t = Tty.detect () in
+  if t.color then pretty t (render ()) else render ()
 
-let%test "guide names attach path" =
-  Hunt_unit.contains (render ()) "fennec dev --agent --attach --port 9123"
-
-let%test "guide teaches pre-edit discovery" =
-  Hunt_unit.contains (render ()) "fennec discover \"TASK\""
-  && Hunt_unit.contains (render ()) "## Before Editing"
-
-let%test "guide tells agents not to guess unknown apis" =
-  Hunt_unit.contains (render ()) "do not guess from training data"
-
-let%test "guide tells agents not to poll builds after hooks" =
-  Hunt_unit.contains (render ()) "Do not run manual `dune build` / `dune runtest` probes after every application edit"
-
-let%test "guide teaches the live-data loop (collection, publish, subscribe, optimistic method)" =
-  let g = render () in
-  List.for_all (fun n -> Hunt_unit.contains g n)
-    [ "## Live Data"; "[@@deriving collection"; "Pulse.publish"; "Pulse.subscribe"; "let%optimistic"; "Pulse.call" ]
-
-let%test "guide teaches test budgets + fixtures" =
-  let g = render () in
-  Hunt_unit.contains g "[budget 300ms:" && Hunt_unit.contains g "let%fixture"
-
-let%test "guide excludes framework work from fastlane" =
-  Hunt_unit.contains (render ()) "do not attach fastlane while editing Fennec itself"
-  && Hunt_unit.contains (render ()) "use focused Dune checks"
-
-let%test "guide makes hook the only normal fastlane path" =
-  Hunt_unit.contains (render ()) "Fennec dev feedback after this tool"
-  && Hunt_unit.contains (render ()) "Do not run explicit wait commands"
-  && not (Hunt_unit.contains (render ()) "fennec agent wait --after")
+let%test "human render is the raw guide when colour is off (pipes/agents/tests)" =
+  render_human () = render ()

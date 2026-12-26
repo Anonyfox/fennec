@@ -10,6 +10,7 @@
    this module, so [session_doc] / [session_paw] are exported at the [Accounts] top level unchanged. *)
 
 open Accounts_base
+module%fixture F = Accounts_fixtures
 module Codec = Accounts_codec
 
 let mfa_level_to_string = function
@@ -80,6 +81,28 @@ let session_doc t c =
         ])
     (current_user t c)
 
+let%test "session_doc exposes the current account without secret material" =
+  let a = test_accounts () in
+  match create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u -> (
+    match login_with_password a (By_username "ada") ~password:"pw" with
+    | Error _ -> false
+    | Ok (_, token) ->
+      let c = paw a () (Conn.make (F.get ~headers:[ ("Cookie", a.cookie ^ "=" ^ token) ] "/me")) in
+      match session_doc a c with
+      | Error _ -> false
+      | Ok doc -> (
+        match (Bson.get_string doc "userId", Bson.get doc "user", Bson.get doc "authContext") with
+        | Some uid, Some (Bson.Document user_fields), Some (Bson.Document _) ->
+          uid = u.id
+          && List.assoc_opt "passwordHash" user_fields = None
+          && List.assoc_opt "services" user_fields = None
+          && Option.fold ~none:false
+               ~some:(function Bson.String username -> username = "ada" | _ -> false)
+               (List.assoc_opt "username" user_fields)
+        | _ -> false))
+
 let session_paw t ~path () =
   Paw.Route.get path (fun c ->
       let c = paw t () c in
@@ -89,3 +112,17 @@ let session_paw t ~path () =
         Conn.json ~status:500 ~headers:[ ("Cache-Control", "no-store") ] c
           (Bson_json.to_string (Bson.doc [ ("error", Bson.str (string_of_error e)) ])))
 
+let%test "session_paw works standalone and marks the response private" =
+  let a = test_accounts () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u -> (
+    match login_with_password a (By_username "ada") ~password:"pw" with
+    | Error _ -> false
+    | Ok (_, token) ->
+      let r = Paw.run (session_paw a ~path:"/me" ()) (F.get ~headers:[ ("Cookie", a.cookie ^ "=" ^ token) ] "/me") in
+      r.H.status = 200
+      && Paw.Headers.get r.H.headers "cache-control" = Some "no-store"
+      && (match Bson_json.of_string r.H.body with
+         | Bson.Document _ as doc -> Bson.get_string doc "userId" = Some u.id
+         | _ -> false))

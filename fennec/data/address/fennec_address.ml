@@ -31,9 +31,6 @@ let read = function
     | Ok (Mongo { uri; _ }) when not (names_db uri) -> At (Mongo { uri; db = Option.value (env "FENNEC_DB") ~default:default_db })
     | Ok url -> At url)
 
-let current () = read (env variable)
-let mistake () = match current () with Missing why when is_set () -> Some why | Missing _ | At _ -> None
-
 let%test "a server's address without a database means fennec's" = read (Some "mongodb://h:1/?tls=true") = At (Mongo { uri = "mongodb://h:1/?tls=true"; db = "fennec" })
 let%test "one with a database means that" = match read (Some "mongodb://h/shop") with At (Mongo { db; _ }) -> db = "shop" | _ -> false
 let%test "a mistake is no database" = match read (Some "postgres://h") with Missing _ -> true | At _ -> false
@@ -42,3 +39,6 @@ let%test "a folder of any name is found again by its address" =
   let folder = "/home/ä b/100%41 of what?/x=1&y#z/.fennec/db/4000/fennec" in
   let is_it port = match read (Some (on_disk ?port folder)) with At (Burrow { dir; db; endpoint; _ }) -> Filename.concat dir db = folder && Option.map (fun (e : Url.endpoint) -> e.port) endpoint = port | _ -> false in
   is_it None && is_it (Some 27018)
+
+let current () = read (env variable)
+let mistake () = match current () with Missing why when is_set () -> Some why | Missing _ | At _ -> None

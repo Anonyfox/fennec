@@ -678,6 +678,49 @@ let apis snapshot terms =
   (if List.length facade_results >= 4 then facade_results else results)
   |> List.sort (fun (a : api_result) (b : api_result) -> compare b.score a.score)
 
+let%fixture test_item ?doc ?(kind = Value) path =
+  {
+    id = "api:" ^ path;
+    package = "fennec";
+    library = "fennec.fur";
+    path;
+    kind;
+    signature = Some "val x";
+    doc;
+    source = Source_ref.make ~path:"x.mli" ~line:1 ();
+  }
+
+let%test "advisory use transfers ranking to referenced API" =
+  let data =
+    test_item ~kind:Module
+      ~doc:
+        "Async data resources. Use {!Data} for request/SSR data. Use {!signal} for local browser state such as a counter."
+      "Fur.Data"
+  in
+  let signal =
+    test_item
+      ~doc:"[signal init] creates local reactive UI state for counters and button clicks."
+      "Fur.signal"
+  in
+  let system_signal =
+    test_item ~doc:"A process signal helper." "Hunt.System.signal"
+  in
+  let snapshot =
+    {
+      schema_version = 1;
+      generated_at = "test";
+      packages = [];
+      public_items = [ data; system_signal; signal ];
+      api_index = [];
+      evidence = [];
+      evidence_index = [];
+      api_evidence_index = [];
+    }
+  in
+  match apis snapshot (Normalize.query "local counter") with
+  | top :: _ -> top.item.path = "Fur.signal"
+  | [] -> false
+
 (** [redirects snapshot terms] — the redirects that apply to this task: (item, the item its own doc says
     to use instead), wherever that sentence matches the task. *)
 let redirects snapshot terms =
@@ -723,46 +766,3 @@ let evidence snapshot terms api_results =
          { r with score = r.score +. graph })
   |> List.filter (fun (r : evidence_result) -> r.score > 1.2 && r.ev.kind <> Hazard)
   |> List.sort (fun (a : evidence_result) (b : evidence_result) -> compare b.score a.score)
-
-let test_item ?doc ?(kind = Value) path =
-  {
-    id = "api:" ^ path;
-    package = "fennec";
-    library = "fennec.fur";
-    path;
-    kind;
-    signature = Some "val x";
-    doc;
-    source = Source_ref.make ~path:"x.mli" ~line:1 ();
-  }
-
-let%test "advisory use transfers ranking to referenced API" =
-  let data =
-    test_item ~kind:Module
-      ~doc:
-        "Async data resources. Use {!Data} for request/SSR data. Use {!signal} for local browser state such as a counter."
-      "Fur.Data"
-  in
-  let signal =
-    test_item
-      ~doc:"[signal init] creates local reactive UI state for counters and button clicks."
-      "Fur.signal"
-  in
-  let system_signal =
-    test_item ~doc:"A process signal helper." "Hunt.System.signal"
-  in
-  let snapshot =
-    {
-      schema_version = 1;
-      generated_at = "test";
-      packages = [];
-      public_items = [ data; system_signal; signal ];
-      api_index = [];
-      evidence = [];
-      evidence_index = [];
-      api_evidence_index = [];
-    }
-  in
-  match apis snapshot (Normalize.query "local counter") with
-  | top :: _ -> top.item.path = "Fur.signal"
-  | [] -> false

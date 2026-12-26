@@ -6,6 +6,7 @@
 
 open Accounts_types
 open Accounts_secrets
+module%fixture F = Accounts_fixtures
 
 (* ---- request-local identity / auth-context / assurance / org-context ---- *)
 let user_id c = match Conn.get c user_id_key with Some u -> u | None -> None
@@ -33,7 +34,6 @@ let auth_context c =
   | Some (Some s) -> Some (auth_context_of_session s)
   | Some None | None -> None
 
-
 let assurance_of_auth_context (ctx : auth_context) =
   let factors =
     match factor_of_strategy ctx.strategy with
@@ -52,7 +52,6 @@ let assurance c =
   | Some None -> None
   | None -> Option.bind (auth_context c) assurance_of_auth_context
 
-
 (* a guard's refusal: the status alone — no body, no content type — so the app's [Paw.Status_pages]
    writes the page (with its own type), or the server says "<code> <reason>" *)
 let refuse status c = Conn.respond c { Paw.Http.status; headers = []; body = "" }
@@ -66,16 +65,19 @@ let require_assurance ?redirect requirement () : Paw.t =
     | Some location -> Conn.text ~status:302 (Conn.set_header c "location" location) ""
     | None -> refuse 403 c)
 
-let set_org_context c ?membership org = Conn.assign c org_context_key (Some { org; membership })
-let org_context c = match Conn.get c org_context_key with Some ctx -> ctx | None -> None
-let org c = Option.map (fun ctx -> ctx.org) (org_context c)
-let membership c = Option.bind (org_context c) (fun ctx -> ctx.membership)
+let%test "set_assurance lets verified step-up satisfy a route guard" =
+  let c = Conn.make (F.get "/settings") in
+  let assurance = Mfa.assurance ~now:(fun () -> 1_000.) [ Mfa.Password; Mfa.Totp ] in
+  match Mfa.requirement Mfa.Multi_factor with
+  | Error _ -> false
+  | Ok requirement ->
+    let c = set_assurance c assurance in
+    let c = require_assurance requirement () c in
+    Conn.resp c = None
 
-let require_org_strategy org strategy =
-  match Org.decide_strategy org strategy with
-  | Org.Allowed -> Ok ()
-  | Org.Denied reason -> Error (Login_rejected reason)
-  | Org.Requires_sso ids -> Error (Login_rejected ("SSO required: " ^ String.concat ", " ids))
+let org_context c = match Conn.get c org_context_key with Some ctx -> ctx | None -> None
+
+let set_org_context c ?membership org = Conn.assign c org_context_key (Some { org; membership })
 
 let reject_org c redirect =
   match redirect with
@@ -101,9 +103,56 @@ let require_org t ?redirect ?permission () : Paw.t =
         | Ok r, Ok p when Roles.role_allows t.policy ~role:r ~permission:p -> c
         | _ -> reject_org c redirect)))
 
+let%test "require_org checks active membership and permissions" =
+  let org =
+    match Org.org ~id:"acme" ~name:"Acme" () with Ok org -> org | Error _ -> failwith "org"
+  in
+  let admin =
+    match Org.membership ~org_id:"acme" ~user_id:"u1" ~role:"admin" () with
+    | Ok membership -> membership
+    | Error _ -> failwith "membership"
+  in
+  let member =
+    match Org.membership ~org_id:"acme" ~user_id:"u2" ~role:"member" () with
+    | Ok membership -> membership
+    | Error _ -> failwith "membership"
+  in
+  (* org permissions resolve against the app's ONE code-declared policy: admin grants write, member does not *)
+  let policy =
+    Roles.policy
+      [ Roles.role (Roles.Role.v_exn "admin") [ Roles.Permission.v_exn "write" ];
+        Roles.role (Roles.Role.v_exn "member") [ Roles.Permission.v_exn "read" ] ]
+  in
+  let a = Accounts_runtime.make ~secret:"accounts-test-secret" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher ~policy () in
+  let allowed = require_org a ~permission:"write" () (set_org_context (Conn.make (F.get "/admin")) ~membership:admin org) in
+  let blocked = require_org a ~permission:"write" () (set_org_context (Conn.make (F.get "/admin")) ~membership:member org) in
+  Conn.resp allowed = None && match Conn.resp blocked with Some r -> r.H.status = 403 | None -> false
+
+let org c = Option.map (fun ctx -> ctx.org) (org_context c)
+let membership c = Option.bind (org_context c) (fun ctx -> ctx.membership)
+
+let require_org_strategy org strategy =
+  match Org.decide_strategy org strategy with
+  | Org.Allowed -> Ok ()
+  | Org.Denied reason -> Error (Login_rejected reason)
+  | Org.Requires_sso ids -> Error (Login_rejected ("SSO required: " ^ String.concat ", " ids))
+
+let%test "require_org_strategy maps tenant SSO policy into Accounts errors" =
+  let policy =
+    {
+      Org.sso = Org.Sso_required { connection_ids = [ "corp" ]; allow_password_fallback = false; allow_jit = true };
+      mfa = Org.Mfa_optional;
+      allow_public_signup = false;
+    }
+  in
+  let org =
+    match Org.org ~id:"acme" ~name:"Acme" ~policy () with Ok org -> org | Error _ -> failwith "org"
+  in
+  require_org_strategy org (Org.Saml "corp") = Ok ()
+  && match require_org_strategy org Org.Password with Error (Login_rejected _) -> true | _ -> false
+
 let current_user t c =
   match user_id c with None -> Ok None | Some uid -> t.store.users.find_user_by_id uid
-
 
 (* ---- the cookie-verifying paw + checked_session + require_user ---- *)
 
@@ -196,6 +245,10 @@ let require_user ?redirect () : Paw.t =
     match redirect with
     | Some location -> Conn.text ~status:302 (Conn.set_header c "location" (sign_in_location c location)) ""
     | None -> refuse 401 c)
+
+let%test "require_user returns 401 for anonymous requests" =
+  let c = require_user () (Conn.make (F.get "/private")) in
+  match Conn.resp c with Some r -> r.H.status = 401 | None -> false
 
 (* ---- app-wide role/permission queries + their route guards ---- *)
 let has_role t uid role =

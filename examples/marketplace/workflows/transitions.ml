@@ -21,6 +21,13 @@ let next (s : Listing.status) (a : action) : Listing.status option =
   | (Published | Expired), Fill -> Some Filled
   | _ -> None
 
+let%test "the table: only listed moves are legal" =
+  next Draft Submit = Some Pending && next Rejected Submit = Some Pending && next Pending Approve = Some Published
+  && next Pending Reject = Some Rejected && next Published Take_down = Some Rejected
+  && next Published Expire = Some Expired && next Expired Renew = Some Published && next Published Fill = Some Filled
+  && next Draft Approve = None && next Pending Expire = None && next Filled Renew = None && next Expired Expire = None
+  && next Rejected Approve = None && next Filled Submit = None
+
 let all = [ Submit; Withdraw; Approve; Reject; Take_down; Expire; Renew; Fill ]
 
 (* the employer's moves, the moderator's, and the clock's *)
@@ -33,14 +40,25 @@ let allowed actor (l : Listing.t) a =
   | User uid ->
     (by_employer a && Access.owns uid l.org) || (by_moderator a && Access.can uid Access.moderate)
 
+let%test "the clock may only expire; nothing else is the clock's" =
+  let l = Finder.sample () in
+  allowed System l Expire && List.for_all (fun a -> a = Expire || not (allowed System l a)) all
+
 (* the employer's buttons on a listing in [s] — what the dashboard renders *)
 let employer_actions (s : Listing.status) = List.filter (fun a -> by_employer a && next s a <> None) all
+
+let%test "an employer's buttons are exactly the legal employer moves" =
+  employer_actions Draft = [ Submit ] && employer_actions Pending = [ Withdraw ]
+  && employer_actions Published = [ Renew; Fill ] && employer_actions Expired = [ Renew; Fill ]
+  && employer_actions Rejected = [ Submit ] && employer_actions Filled = []
 
 let slug = function
   | Submit -> "submit" | Withdraw -> "withdraw" | Approve -> "approve" | Reject -> "reject"
   | Take_down -> "take-down" | Expire -> "expire" | Renew -> "renew" | Fill -> "fill"
 
 let of_slug s = List.find_opt (fun a -> slug a = s) all
+
+let%test "every action slug round-trips" = List.for_all (fun a -> of_slug (slug a) = Some a) all
 
 let label = function
   | Submit -> "Submit for review" | Withdraw -> "Back to draft" | Approve -> "Approve" | Reject -> "Send back"
@@ -92,21 +110,3 @@ let[@after move] tell_employer (l : Listing.t) =
   | { status = Rejected; _ } :: _ -> Mails.rejected l
   | { status = Expired; _ } :: _ -> Mails.expired l
   | _ -> ()
-
-let%test "the table: only listed moves are legal" =
-  next Draft Submit = Some Pending && next Rejected Submit = Some Pending && next Pending Approve = Some Published
-  && next Pending Reject = Some Rejected && next Published Take_down = Some Rejected
-  && next Published Expire = Some Expired && next Expired Renew = Some Published && next Published Fill = Some Filled
-  && next Draft Approve = None && next Pending Expire = None && next Filled Renew = None && next Expired Expire = None
-  && next Rejected Approve = None && next Filled Submit = None
-
-let%test "the clock may only expire; nothing else is the clock's" =
-  let l = Finder.sample () in
-  allowed System l Expire && List.for_all (fun a -> a = Expire || not (allowed System l a)) all
-
-let%test "an employer's buttons are exactly the legal employer moves" =
-  employer_actions Draft = [ Submit ] && employer_actions Pending = [ Withdraw ]
-  && employer_actions Published = [ Renew; Fill ] && employer_actions Expired = [ Renew; Fill ]
-  && employer_actions Rejected = [ Submit ] && employer_actions Filled = []
-
-let%test "every action slug round-trips" = List.for_all (fun a -> of_slug (slug a) = Some a) all

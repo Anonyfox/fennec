@@ -7,7 +7,6 @@
    per-suite [fennec_test_<port>] name. So a `clean --db` reset here can NEVER touch a test DB, and a
    test run can never touch the dev DB. Build artifacts ([_build/…]) are a third, separate concern. *)
 
-
 (* recursive delete, best-effort (already-gone is success) *)
 let rec rm_rf path =
   match Unix.lstat path with
@@ -16,6 +15,14 @@ let rec rm_rf path =
     Array.iter (fun e -> rm_rf (Filename.concat path e)) (try Sys.readdir path with _ -> [||]);
     (try Unix.rmdir path with _ -> ())
   | _ -> (try Sys.remove path with _ -> ())
+
+let%test "rm_rf removes a tree and is idempotent" =
+  let d = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-lc-" ^ string_of_int (Unix.getpid ())) in
+  (try Unix.mkdir d 0o755 with _ -> ());
+  let f = Filename.concat d "x" in
+  Out_channel.with_open_text f (fun oc -> output_string oc "hi");
+  rm_rf d;
+  (not (Sys.file_exists d)) && (rm_rf d; true) (* second call is a no-op, not an error *)
 
 let dir_exists p = match Unix.stat p with exception _ -> false | s -> s.Unix.st_kind = Unix.S_DIR
 
@@ -33,6 +40,8 @@ let confirmed ~force msg wipe =
     | "y" | "yes" -> wipe ()
     | _ -> Printf.printf "  skipped.\n%!"; 0
   end
+
+let%test "with --force nobody is asked" = confirmed ~force:true "anything" (fun () -> 7) = 7
 
 let nothing_to_wipe why = Printf.printf "  %s\n%!" why; 0
 let wiped what = Printf.printf "  wiped %s\n%!" what; 0
@@ -90,15 +99,3 @@ let clean ~root ~db ~force () =
     | code ->
       prerr_endline "fennec clean: dune could not clean, nothing was removed";
       code)
-
-(* ──── tests ──── *)
-
-let%test "rm_rf removes a tree and is idempotent" =
-  let d = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-lc-" ^ string_of_int (Unix.getpid ())) in
-  (try Unix.mkdir d 0o755 with _ -> ());
-  let f = Filename.concat d "x" in
-  Out_channel.with_open_text f (fun oc -> output_string oc "hi");
-  rm_rf d;
-  (not (Sys.file_exists d)) && (rm_rf d; true) (* second call is a no-op, not an error *)
-
-let%test "with --force nobody is asked" = confirmed ~force:true "anything" (fun () -> 7) = 7

@@ -22,6 +22,12 @@ let manage = R.Permission.v_exn "pack.manage"
 
 let policy = R.policy [ R.role alpha [ view; build; manage ]; R.role builder [ view; build ]; R.role scout [ view ] ]
 
+let%test "the policy is the matrix: alpha manages, builders build, scouts only look" =
+  let allows role p = R.role_allows policy ~role ~permission:p in
+  allows alpha view && allows alpha build && allows alpha manage
+  && allows builder view && allows builder build && (not (allows builder manage))
+  && allows scout view && (not (allows scout build)) && not (allows scout manage)
+
 (* Packboard's accounts setup, declared once: the server and the console both boot with it, so an
    operator's phrase is authorized exactly as a request is. *)
 let () =
@@ -36,6 +42,9 @@ let () =
 let role_name (r : Mate.role) = Mate.role_slug r
 let role_of_name s = Mate.role_of_slug s
 
+let%test "every roster role is a policy role, by the same name" =
+  List.for_all (fun r -> R.Role.name (R.Role.v_exn (role_name r)) = role_name r && role_of_name (role_name r) = Some r) Mate.roles
+
 let user uid = match Accounts.find_user (Accounts.current ()) (Accounts.By_id uid) with Ok u -> u | Error _ -> None
 
 let email_of uid = match user uid with Some { Accounts.emails = e :: _; _ } -> e.address | _ -> ""
@@ -46,12 +55,3 @@ let handle_of uid =
   | Some { Accounts.username = Some n; _ } -> n
   | Some { Accounts.emails = e :: _; _ } -> List.hd (String.split_on_char '@' e.address)
   | _ -> "someone"
-
-let%test "the policy is the matrix: alpha manages, builders build, scouts only look" =
-  let allows role p = R.role_allows policy ~role ~permission:p in
-  allows alpha view && allows alpha build && allows alpha manage
-  && allows builder view && allows builder build && (not (allows builder manage))
-  && allows scout view && (not (allows scout build)) && not (allows scout manage)
-
-let%test "every roster role is a policy role, by the same name" =
-  List.for_all (fun r -> R.Role.name (R.Role.v_exn (role_name r)) = role_name r && role_of_name (role_name r) = Some r) Mate.roles

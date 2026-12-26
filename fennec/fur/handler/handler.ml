@@ -9,12 +9,18 @@ let not_found = Not_found
 let error status = Error status
 let guard conn ~user ~login f = match user conn with Some id -> f id | None -> Redirect login
 
+let%test "guard asks who it is, and sends somebody unknown to sign in" =
+  let ask user = guard () ~user ~login:"/login" render in
+  ask (fun () -> Some "u123") = Render "u123" && ask (fun () -> None) = Redirect "/login"
+
 module Server_only = struct
   type 'a t = Hold of 'a
 
   let wrap x = Hold x
   let get (Hold x) = x
 end
+
+let%test "what only the server may know is there for it" = Server_only.get (Server_only.wrap "sk-secret") = "sk-secret"
 
 let root = "fur-page"
 let bundle name = "/_handlers/" ^ name ^ "/main.js"
@@ -27,23 +33,16 @@ let payload codec ~name =
   | Some (Error _) -> failwith ("the payload of the page " ^ name ^ " does not fit its codec")
   | None -> failwith ("the page " ^ name ^ " came without its payload")
 
-(* ---- tests ---- *)
-
 type greeting = { who : string; count : int }
 
-let greeting =
+let%fixture greeting () =
   Sift.(seal (record (fun who count -> { who; count }) |> field (req "who" string) (fun g -> g.who) |> field (req "count" int) (fun g -> g.count)))
 
-let ada = { who = "Ada"; count = 3 }
+let%fixture ada = { who = "Ada"; count = 3 }
 
 let%test "a payload arrives as it was sent, under the name of its page" =
   Fur.Data.with_context @@ fun () ->
-  send greeting ~name:"greet" ada;
-  payload greeting ~name:"greet" = ada && (match payload greeting ~name:"me" with _ -> false | exception Failure _ -> true)
+  send (greeting ()) ~name:"greet" ada;
+  payload (greeting ()) ~name:"greet" = ada && (match payload (greeting ()) ~name:"me" with _ -> false | exception Failure _ -> true)
 
-let%test "JSON is written with the codec" = json greeting ada = Json {|{"who":"Ada","count":3}|}
-let%test "what only the server may know is there for it" = Server_only.get (Server_only.wrap "sk-secret") = "sk-secret"
-
-let%test "guard asks who it is, and sends somebody unknown to sign in" =
-  let ask user = guard () ~user ~login:"/login" render in
-  ask (fun () -> Some "u123") = Render "u123" && ask (fun () -> None) = Redirect "/login"
+let%test "JSON is written with the codec" = json (greeting ()) ada = Json {|{"who":"Ada","count":3}|}

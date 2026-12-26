@@ -45,22 +45,8 @@ let of_apps ?(components = "app_components_client") ~apps ~web ~into () =
   in
   write into (of_islands @ List.concat_map of_app names)
 
-let of_handlers ~folder ~library ~into =
-  let bundle file =
-    let source = In_channel.with_open_bin (Filename.concat folder file) In_channel.input_all in
-    let loads line =
-      String.starts_with ~prefix:"let load" line
-      && (String.length line = 8 || match line.[8] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> false | _ -> true)
-    in
-    let has_a_page = List.exists loads (String.split_on_char '\n' source) in
-    let name = Filename.chop_suffix (Filename.basename file) ".mlx" in
-    let boot = Printf.sprintf "let () = %s.%s.boot ()\n" (String.capitalize_ascii library) (String.capitalize_ascii name) in
-    if has_a_page then Some (script ~name ~boot ~libraries:(live library)) else None
-  in
-  write into (List.filter_map bundle (Fur_tools.Files.mlx folder))
-
 (* what is made of a folder with these files *)
-let made files make =
+let%fixture made files make =
   let root = Filename.temp_dir "fennec" "bundles" in
   let rec directory path = if not (Sys.file_exists path) then (directory (Filename.dirname path); Sys.mkdir path 0o755) in
   let write (file, text) =
@@ -76,12 +62,12 @@ let made files make =
   make (Filename.concat root) root;
   In_channel.with_open_bin (Filename.concat root "dune.inc") In_channel.input_all
 
-let has text part =
+let%fixture has text part =
   let n = String.length part in
   let rec at i = i + n <= String.length text && (String.sub text i n = part || at (i + 1)) in
   at 0
 
-let apps files = made files (fun at into -> of_apps ~apps:(at "web/apps") ~web:"web" ~into ())
+let%fixture apps files = made files (fun at into -> of_apps ~apps:(at "web/apps") ~web:"web" ~into ())
 
 let%test "an app has its script, and a stylesheet and a vendor script if it has the files" =
   let made = apps [ ("web/apps/shop/main.mlx", ""); ("web/apps/shop/main.css", ""); ("web/apps/shop/scripts/main.ts", "") ] in
@@ -98,6 +84,20 @@ let%test "a static app has only its islands" =
 
 let%test "no app takes the name of the islands' bundle" =
   match apps [ ("web/apps/fur_islands/main.mlx", "") ] with _ -> false | exception Failure _ -> true
+
+let of_handlers ~folder ~library ~into =
+  let bundle file =
+    let source = In_channel.with_open_bin (Filename.concat folder file) In_channel.input_all in
+    let loads line =
+      String.starts_with ~prefix:"let load" line
+      && (String.length line = 8 || match line.[8] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> false | _ -> true)
+    in
+    let has_a_page = List.exists loads (String.split_on_char '\n' source) in
+    let name = Filename.chop_suffix (Filename.basename file) ".mlx" in
+    let boot = Printf.sprintf "let () = %s.%s.boot ()\n" (String.capitalize_ascii library) (String.capitalize_ascii name) in
+    if has_a_page then Some (script ~name ~boot ~libraries:(live library)) else None
+  in
+  write into (List.filter_map bundle (Fur_tools.Files.mlx folder))
 
 let%test "a handler has a script if it shows a page" =
   let files = [ ("h/deep/viewer.mlx", "let load conn = ()"); ("h/contact.mlx", "let loaded = 1\nlet submit conn = ()") ] in

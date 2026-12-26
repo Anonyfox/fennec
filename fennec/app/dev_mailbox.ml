@@ -126,6 +126,16 @@ let of_mail (m : Mail.t) =
     attachments =
       List.map (fun (a : Mail.attachment) -> (a.Mail.filename, a.Mail.content_type, String.length a.Mail.content)) m.Mail.attachments }
 
+let%fixture _mail ?html ?(subject = "Hello <you>") () =
+  Mail.make ~from:(Mail.Address.v ~name:"Café" "shop@x.test") ~to_:[ Mail.Address.v "a@x.test" ] ~subject ~text:"hi & bye"
+    ?html ()
+
+let%test "the in-process store keeps the newest first and caps at keep" =
+  let st = memory_store () in
+  for i = 1 to keep + 5 do ignore (st.add { (of_mail (_mail ~subject:(string_of_int i) ())) with id = "" }) done;
+  let all = st.all () in
+  List.length all = keep && (List.hd all).subject = string_of_int (keep + 5)
+
 let capture (m : Mail.t) =
   match Atomic.get store with
   | None -> ()
@@ -182,6 +192,10 @@ let linkify text =
   in
   go 0;
   Buffer.contents b
+
+let%test "links in the text body are clickable; trailing punctuation stays text" =
+  linkify "Verify: https://x.test/verify?token=a&b=1. Thanks <3"
+  = {|Verify: <a href="https://x.test/verify?token=a&amp;b=1" target="_blank" rel="noopener">https://x.test/verify?token=a&amp;b=1</a>. Thanks &lt;3|}
 
 let when_ t =
   let tm = Unix.localtime t in
@@ -265,6 +279,16 @@ let page ~(selected : string option) (msgs : stored list) =
     detail
     (script (match msgs with m :: _ -> m.id | [] -> ""))
 
+let%test "an empty box says so" = Hunt_unit.contains (page ~selected:None []) "No mail yet"
+
+let%test "the page escapes what the mail says and frames HTML in a sandbox" =
+  let m = { (of_mail (_mail ~html:"<b>bold</b>" ())) with id = "7" } in
+  let html = page ~selected:None [ m ] in
+  Hunt_unit.contains html "Hello &lt;you&gt;"
+  && Hunt_unit.contains html "hi &amp; bye"
+  && Hunt_unit.contains html {|<iframe sandbox src="/_fennec/mailbox/7/html"|}
+  && not (Hunt_unit.contains html "<b>bold</b>")
+
 let messages_json msgs =
   Json.to_relaxed_string
     (B.doc
@@ -282,6 +306,11 @@ let messages_json msgs =
                              (fun (f, ct, n) -> B.doc [ ("filename", B.str f); ("content_type", B.str ct); ("size", B.int n) ])
                              m.attachments) ) ])
                 msgs) ) ])
+
+let%test "the JSON feed carries what a test asserts on" =
+  let m = { (of_mail (_mail ())) with id = "1" } in
+  let j = messages_json [ m ] in
+  List.for_all (Hunt_unit.contains j) [ {|"subject":"Hello <you>"|}; {|"to":"a@x.test"|}; {|"from":"Café <shop@x.test>"|} ]
 
 (* ──── the paw ──── *)
 
@@ -333,34 +362,3 @@ let paw : Paw.t =
                m.eml)
         | None -> Conn.text ~status:404 c "no such message")
       | _ -> Conn.text ~status:404 c "no such mailbox route")
-
-(* ──── tests ──── *)
-
-let _mail ?html ?(subject = "Hello <you>") () =
-  Mail.make ~from:(Mail.Address.v ~name:"Café" "shop@x.test") ~to_:[ Mail.Address.v "a@x.test" ] ~subject ~text:"hi & bye"
-    ?html ()
-
-let%test "the page escapes what the mail says and frames HTML in a sandbox" =
-  let m = { (of_mail (_mail ~html:"<b>bold</b>" ())) with id = "7" } in
-  let html = page ~selected:None [ m ] in
-  Hunt_unit.contains html "Hello &lt;you&gt;"
-  && Hunt_unit.contains html "hi &amp; bye"
-  && Hunt_unit.contains html {|<iframe sandbox src="/_fennec/mailbox/7/html"|}
-  && not (Hunt_unit.contains html "<b>bold</b>")
-
-let%test "an empty box says so" = Hunt_unit.contains (page ~selected:None []) "No mail yet"
-
-let%test "the in-process store keeps the newest first and caps at keep" =
-  let st = memory_store () in
-  for i = 1 to keep + 5 do ignore (st.add { (of_mail (_mail ~subject:(string_of_int i) ())) with id = "" }) done;
-  let all = st.all () in
-  List.length all = keep && (List.hd all).subject = string_of_int (keep + 5)
-
-let%test "the JSON feed carries what a test asserts on" =
-  let m = { (of_mail (_mail ())) with id = "1" } in
-  let j = messages_json [ m ] in
-  List.for_all (Hunt_unit.contains j) [ {|"subject":"Hello <you>"|}; {|"to":"a@x.test"|}; {|"from":"Café <shop@x.test>"|} ]
-
-let%test "links in the text body are clickable; trailing punctuation stays text" =
-  linkify "Verify: https://x.test/verify?token=a&b=1. Thanks <3"
-  = {|Verify: <a href="https://x.test/verify?token=a&amp;b=1" target="_blank" rel="noopener">https://x.test/verify?token=a&amp;b=1</a>. Thanks &lt;3|}

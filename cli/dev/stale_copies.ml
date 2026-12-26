@@ -40,26 +40,6 @@ let heal_with ~root ~context ~build dirs =
       (* one that differs even now is not dune's to copy: a leftover, or a rule's own output *)
       List.filter (fun file -> not (differs ~root ~context file)) wrong)
 
-(* a command line has a limit (128 kB on Linux), which the files of a switched branch can pass *)
-let rec in_batches f = function
-  | [] -> ()
-  | files -> f (List.filteri (fun k _ -> k < 500) files); in_batches f (List.filteri (fun k _ -> k >= 500) files)
-
-let heal ?env ?(flags = []) ~root ~context dirs =
-  let build =
-    in_batches (fun files ->
-        ignore (Build_dir.in_turn ~context ~worked:Command.succeeded (fun () -> Command.run ?env ([ "dune"; "build"; "--root"; root ] @ flags @ files))))
-  in
-  heal_with ~root ~context ~build dirs
-
-let notice files = Printf.sprintf "dune had kept an old copy of %s — replaced" (String.concat ", " files)
-
-let%test "in batches: each file once, in order" =
-  let seen = ref [] in
-  let files = List.init 1201 string_of_int in
-  in_batches (fun batch -> seen := batch :: !seen) files;
-  List.map List.length !seen = [ 201; 500; 500 ] && List.concat (List.rev !seen) = files
-
 let%test "an edit is built; a copy recorded wrongly is made again, the source left as it was [budget 2000ms: a tree of files on disk]" =
   let root = Filename.temp_dir "fennec-stale" "" in
   let path = List.fold_left Filename.concat root in
@@ -86,3 +66,23 @@ let%test "an edit is built; a copy recorded wrongly is made again, the source le
       write copy "a rule's";
       let not_dunes = heal_with ~root ~context:(path [ "_ctx" ]) ~build:ignore [ "src" ] in
       edited = ([], 1) && still = ([], 0) && wrong = ([ "src/a" ], 3) && mended && not_dunes = [])
+
+(* a command line has a limit (128 kB on Linux), which the files of a switched branch can pass *)
+let rec in_batches f = function
+  | [] -> ()
+  | files -> f (List.filteri (fun k _ -> k < 500) files); in_batches f (List.filteri (fun k _ -> k >= 500) files)
+
+let%test "in batches: each file once, in order" =
+  let seen = ref [] in
+  let files = List.init 1201 string_of_int in
+  in_batches (fun batch -> seen := batch :: !seen) files;
+  List.map List.length !seen = [ 201; 500; 500 ] && List.concat (List.rev !seen) = files
+
+let heal ?env ?(flags = []) ~root ~context dirs =
+  let build =
+    in_batches (fun files ->
+        ignore (Build_dir.in_turn ~context ~worked:Command.succeeded (fun () -> Command.run ?env ([ "dune"; "build"; "--root"; root ] @ flags @ files))))
+  in
+  heal_with ~root ~context ~build dirs
+
+let notice files = Printf.sprintf "dune had kept an old copy of %s — replaced" (String.concat ", " files)

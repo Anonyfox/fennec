@@ -84,8 +84,6 @@ let steps t =
    with Unix.Unix_error _ | End_of_file | Failure _ -> close t);
   t.said
 
-(* ──── tests ──── *)
-
 let%test_unit "asks and goes on, hears when there is something, and starts over with the next dune" =
   let chk = Hunt_unit.check in
   let folder = Filename.temp_dir ~temp_dir:(Sys.getcwd ()) "rpc" "" in

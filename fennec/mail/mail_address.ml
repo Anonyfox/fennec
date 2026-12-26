@@ -16,6 +16,10 @@ let of_string s =
     | None -> v s)
   | None -> v s
 
+let%test "of_string parses both forms and ignores surrounding space" =
+  let a = of_string "  Ada <ada@example.com> " and b = of_string "bob@example.com" in
+  a.name = Some "Ada" && a.email = "ada@example.com" && b.name = None && b.email = "bob@example.com"
+
 let email t = t.email
 
 (* Nothing in it means something to a mail server or in a header, so it can only be one address. Letters of other alphabets are
@@ -27,6 +31,13 @@ let valid t =
   match String.split_on_char '@' t.email with
   | [ who; place ] -> word who && (word place || (String.starts_with ~prefix:"[" place && word ~also:"[]:" place))
   | _ -> false
+
+let%test_unit "what is an address" =
+  let is expected email = Hunt_unit.check (Printf.sprintf "%S" email) (valid (v email) = expected) in
+  List.iter (is true) [ "ada@example.com"; " ada@example.com "; "a.b+c'd@x-y.example"; "root@localhost"; "ada@[10.0.0.1]"; "ada@[IPv6:::1]"; "jörg@bär.example" ];
+  List.iter (is false)
+    [ ""; "ada"; "@example.com"; "ada@"; "ada@b@example.com"; "ada lovelace@example.com"; "ada@example.com, bob@example.com"; "a@example.com,b";
+      "ada@example.com>\r\nRCPT TO:<bob@example.com"; "<ada@example.com>"; "ada\x00@example.com"; "group:ada@example.com" ]
 
 (* RFC 5322 "specials" — their presence in a display-name phrase forces a quoted-string *)
 let has_specials s = String.exists (fun c -> String.contains "()<>[]:;@\\,.\"" c) s
@@ -48,14 +59,13 @@ let to_string t =
   | None -> t.email
   | Some name -> (if has_specials name then quote name else name) ^ " <" ^ t.email ^ ">"
 
+let%test "as somebody reads it, a name has its own letters" =
+  List.map to_string [ v "ada@x.com"; v ~name:"Jörg Bär" "joerg@x.com"; v ~name:"Bär, Jörg" "joerg@x.com" ]
+  = [ "ada@x.com"; "Jörg Bär <joerg@x.com>"; "\"Bär, Jörg\" <joerg@x.com>" ]
+
 let to_header t =
   let email = Mail_words.line t.email in
   match t.name with None -> email | Some n -> encode_name n ^ " <" ^ email ^ ">"
-
-(* each on a line of its own, for a line has room for thirty or so *)
-let header_list addrs = String.concat ",\r\n " (List.map to_header addrs)
-
-(* ---- inline tests ---- *)
 
 let%test "bare address has no name and round-trips through the envelope" =
   let a = v "ada@example.com" in
@@ -68,17 +78,5 @@ let%test "a name with specials is quoted; a non-ASCII name is RFC-2047 encoded" 
   to_header (v ~name:"Lovelace, Ada" "ada@x.com") = "\"Lovelace, Ada\" <ada@x.com>"
   && to_header (v ~name:"Adèle" "a@x.com") = "=?UTF-8?B?" ^ Base64.encode_string "Adèle" ^ "?= <a@x.com>"
 
-let%test "as somebody reads it, a name has its own letters" =
-  List.map to_string [ v "ada@x.com"; v ~name:"Jörg Bär" "joerg@x.com"; v ~name:"Bär, Jörg" "joerg@x.com" ]
-  = [ "ada@x.com"; "Jörg Bär <joerg@x.com>"; "\"Bär, Jörg\" <joerg@x.com>" ]
-
-let%test "of_string parses both forms and ignores surrounding space" =
-  let a = of_string "  Ada <ada@example.com> " and b = of_string "bob@example.com" in
-  a.name = Some "Ada" && a.email = "ada@example.com" && b.name = None && b.email = "bob@example.com"
-
-let%test_unit "what is an address" =
-  let is expected email = Hunt_unit.check (Printf.sprintf "%S" email) (valid (v email) = expected) in
-  List.iter (is true) [ "ada@example.com"; " ada@example.com "; "a.b+c'd@x-y.example"; "root@localhost"; "ada@[10.0.0.1]"; "ada@[IPv6:::1]"; "jörg@bär.example" ];
-  List.iter (is false)
-    [ ""; "ada"; "@example.com"; "ada@"; "ada@b@example.com"; "ada lovelace@example.com"; "ada@example.com, bob@example.com"; "a@example.com,b";
-      "ada@example.com>\r\nRCPT TO:<bob@example.com"; "<ada@example.com>"; "ada\x00@example.com"; "group:ada@example.com" ]
+(* each on a line of its own, for a line has room for thirty or so *)
+let header_list addrs = String.concat ",\r\n " (List.map to_header addrs)

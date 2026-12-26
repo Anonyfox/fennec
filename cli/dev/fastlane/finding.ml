@@ -21,6 +21,15 @@ let normalize message =
 
 let of_diagnostic ~file ~message ~text = { key = "build|" ^ file ^ "|" ^ normalize message; file; text; by = [] }
 
+let%test "a diagnostic's key survives its line moving" =
+  let a = of_diagnostic ~file:"a.ml" ~message:"Error: expected 2 arguments, got 3 (line 12)" ~text:"a.ml:12" in
+  let b = of_diagnostic ~file:"a.ml" ~message:"Error: expected 2 arguments, got 3 (line 40)" ~text:"a.ml:40" in
+  a.key = b.key && a.key <> (of_diagnostic ~file:"b.ml" ~message:"Error: expected 2 arguments, got 3" ~text:"").key
+
+let%test "the key is the message's first line (the frame below it is not identity)" =
+  (of_diagnostic ~file:"a.ml" ~message:"Error: Unbound value foo\nHint: did you mean fo?" ~text:"").key
+  = (of_diagnostic ~file:"a.ml" ~message:"Error: Unbound value foo\nHint: something else" ~text:"").key
+
 (* A runner's failure line — "✗  <name> (<ms>ms) (<file>:<line>)" (or "FAIL" for ✗) — as a finding
    keyed by its library + test NAME (the test's identity; its timing and line are not). *)
 let of_test_line ~lib line =
@@ -46,6 +55,17 @@ let of_test_line ~lib line =
       | _ -> (rest, "")
     in
     Some { key = "test|" ^ lib ^ "|" ^ name; file; text = (if file = "" then "✗ " ^ name else Printf.sprintf "✗ %s (%s)" name file); by = [] }
+
+let%test "a test failure is keyed by lib + name, not timing or line" =
+  match
+    ( of_test_line ~lib:"site_components" "✗  empty note renders (600k) (3.2ms) (web/components/note.mlx:6)",
+      of_test_line ~lib:"site_components" "FAIL  empty note renders (600k) (41.0ms) (web/components/note.mlx:9)" )
+  with
+  | Some a, Some b ->
+    a.key = b.key && a.key = "test|site_components|empty note renders (600k)" && a.file = "web/components/note.mlx"
+  | _ -> false
+
+let%test "a non-failure line is not a finding" = of_test_line ~lib:"x" "  ok  passes (0.1ms) (a.ml:1)" = None
 
 let to_json (fs : t list) =
   Yojson.Safe.to_string
@@ -75,26 +95,6 @@ let of_event_line line =
   | `Assoc kv -> ( match List.assoc_opt "findings" kv with Some j -> of_json j | None -> [])
   | _ -> []
   | exception Yojson.Json_error _ -> []
-
-let%test "a diagnostic's key survives its line moving" =
-  let a = of_diagnostic ~file:"a.ml" ~message:"Error: expected 2 arguments, got 3 (line 12)" ~text:"a.ml:12" in
-  let b = of_diagnostic ~file:"a.ml" ~message:"Error: expected 2 arguments, got 3 (line 40)" ~text:"a.ml:40" in
-  a.key = b.key && a.key <> (of_diagnostic ~file:"b.ml" ~message:"Error: expected 2 arguments, got 3" ~text:"").key
-
-let%test "the key is the message's first line (the frame below it is not identity)" =
-  (of_diagnostic ~file:"a.ml" ~message:"Error: Unbound value foo\nHint: did you mean fo?" ~text:"").key
-  = (of_diagnostic ~file:"a.ml" ~message:"Error: Unbound value foo\nHint: something else" ~text:"").key
-
-let%test "a test failure is keyed by lib + name, not timing or line" =
-  match
-    ( of_test_line ~lib:"site_components" "✗  empty note renders (600k) (3.2ms) (web/components/note.mlx:6)",
-      of_test_line ~lib:"site_components" "FAIL  empty note renders (600k) (41.0ms) (web/components/note.mlx:9)" )
-  with
-  | Some a, Some b ->
-    a.key = b.key && a.key = "test|site_components|empty note renders (600k)" && a.file = "web/components/note.mlx"
-  | _ -> false
-
-let%test "a non-failure line is not a finding" = of_test_line ~lib:"x" "  ok  passes (0.1ms) (a.ml:1)" = None
 
 let%test "findings round-trip through an event line" =
   let fs = [ { key = "build|a.ml|E"; file = "a.ml"; text = "a.ml:1\nE"; by = [ "s1"; "s2" ] } ] in

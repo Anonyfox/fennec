@@ -29,6 +29,10 @@ let plausible_email e =
     && domain.[String.length domain - 1] <> '.' && not (String.exists (fun c -> c = ' ' || c = ',' || c = '<') e)
   | _ -> false
 
+let%test "an address is plausible or it isn't" =
+  plausible_email "kit@dens.example" && (not (plausible_email "kit")) && (not (plausible_email "kit@dens"))
+  && (not (plausible_email "a b@dens.example")) && not (plausible_email "kit@.example")
+
 let roster pack = Mate.where ~sort:Mate.([%sort joined_at asc]) Mate.([%q pack = pack])
 let mate pack user = Mate.find_one Mate.([%q pack = pack && user = user])
 let alphas pack = List.filter (fun (m : Mate.t) -> m.role = Alpha) (roster pack)
@@ -116,7 +120,3 @@ let[@workflow] rename_self (uid : string) (handle : string) : unit =
   ignore (ok_or_fail (Accounts.set_username (Accounts.current ()) uid (Some handle)));
   List.iter (fun (m : Mate.t) -> ignore (Mate.save { m with handle })) (Mate.where Mate.([%q user = uid]));
   List.iter (fun (p : Presence.t) -> ignore (Presence.save { p with handle })) (Presence.where Presence.([%q user = uid]))
-
-let%test "an address is plausible or it isn't" =
-  plausible_email "kit@dens.example" && (not (plausible_email "kit")) && (not (plausible_email "kit@dens"))
-  && (not (plausible_email "a b@dens.example")) && not (plausible_email "kit@.example")

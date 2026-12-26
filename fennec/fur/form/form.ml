@@ -127,90 +127,91 @@ let rec field_attrs (view : Sift.view) (required : bool) : Fur.attr list =
    browser's [required]/[maxlength]/[type=email]/… No name= (the caller writes that). *)
 let input_attrs (fld : _ Sift.field) : Fur.attr list = field_attrs (Sift.field_view fld) (Sift.field_required fld)
 
-(* ──────────────────────────── tests ──────────────────────────── *)
-
-(* a model shaped like a real signup form — exercised by BOTH the reactive form and the attr builder *)
-type signup = { name : string; email : string; age : int; bio : string }
-
-let f_name = Sift.(req "name" (trim (non_empty (max_len 40 string))))
-let f_email = Sift.(req "email" (email string))
-let f_age = Sift.(req "age" (min_i 18 (max_i 120 int)))
-let f_bio = Sift.(opt "bio" (max_len 200 string))
-
-(* a hand-written codec here (the lib has no ppx) — [@@deriving model] emits exactly this Fields+codec *)
-let codec =
-  Sift.(
-    seal
-      (record (fun name email age bio -> { name; email; age; bio = Option.value bio ~default:"" })
-      |> field f_name (fun t -> t.name)
-      |> field f_email (fun t -> t.email)
-      |> field f_age (fun t -> t.age)
-      |> field f_bio (fun t -> if t.bio = "" then None else Some t.bio)))
-
-let empty = { name = ""; email = ""; age = 0; bio = "" }
-
 let%test "a list field's input carries its ITEM's constraints (an <input> is one item), never required" =
   let facts = Sift.(dft "facts" (min_items 1 (max_items 3 (list (trim (non_empty (max_len 90 string)))))) []) in
   let html = Fur.to_html (Fur.h "input" (input_attrs facts) []) in
   let has sub = let n = String.length sub in let rec go i = i + n <= String.length html && (String.sub html i n = sub || go (i + 1)) in go 0 in
   has {|maxlength="90"|} && not (has "required")
 
-let%test "signal: a valid draft has no errors and submit yields the typed value" =
-  let f = signal codec { name = "Ada"; email = "ada@x.io"; age = 30; bio = "" } in
-  valid f && errors f = [] && (match submit f with Ok v -> v.name = "Ada" && v.age = 30 | Error _ -> false)
-
-let%test "signal: an empty draft is invalid; field_error reports per typed handle, NO network" =
-  let f = signal codec empty in
-  (not (valid f))
-  (* name is empty -> non_empty fires; age 0 -> below min_i 18 *)
-  && field_error f f_name <> None
-  && field_error f f_age <> None
-  (* email empty is also invalid; bio is optional+empty -> no error *)
-  && field_error f f_email <> None
-  && field_error f f_bio = None
-  && (match submit f with Error _ -> true | Ok _ -> false)
-
-let%test "signal: an edit re-validates reactively (set/update flips validity, clears the field error)" =
-  let f = signal codec empty in
-  let bad = not (valid f) in
-  set f { name = "Grace"; email = "grace@x.io"; age = 45; bio = "" };
-  let good = valid f && field_error f f_name = None in
-  update f (fun d -> { d with name = "" }); (* clear name again *)
-  let bad_again = (not (valid f)) && field_error f f_name <> None in
-  bad && good && bad_again
-
-let%test "signal: too-long name trips max_len with the SAME code the server decode produces" =
-  let long = String.make 50 'x' in
-  let f = signal codec { empty with name = long; email = "a@b.io"; age = 20 } in
-  (* the live client error for this field carries code "max_len" — identical to a server-side decode *)
-  let client_code =
-    List.find_map (fun (e : Sift.error) -> if e.Sift.path = [ "name" ] then Some e.Sift.code else None) (errors f)
-  in
-  let server_code =
-    match Sift.decode codec (Sift.to_bson codec { empty with name = long; email = "a@b.io"; age = 20 }) with
-    | Error es -> List.find_map (fun (e : Sift.error) -> if e.Sift.path = [ "name" ] then Some e.Sift.code else None) es
-    | Ok _ -> None
-  in
-  client_code = Some "max_len" && client_code = server_code
+let%fixture f_name () = Sift.(req "name" (trim (non_empty (max_len 40 string))))
 
 let%test "field_attrs: non_empty + max_len string field -> required + maxlength + text" =
-  let attrs = input_attrs f_name in
+  let attrs = input_attrs (f_name ()) in
   let has k v = List.exists (fun a -> a = Fur.attr k v) attrs in
   has "required" "required" && has "maxlength" "40" && not (List.exists (fun a -> a = Fur.attr "type" "text") attrs)
 
+let%fixture f_email () = Sift.(req "email" (email string))
+
 let%test "field_attrs: email field -> type=email + required, and NO redundant pattern attr" =
-  let attrs = input_attrs f_email in
+  let attrs = input_attrs (f_email ()) in
   let has k v = List.exists (fun a -> a = Fur.attr k v) attrs in
   has "type" "email" && has "required" "required"
   (* the email hint becomes type=email; we don't ALSO dump the raw regex as a pattern *)
   && not (List.exists (fun a -> a = Fur.attr "pattern" email_pat) attrs)
 
+let%fixture f_age () = Sift.(req "age" (min_i 18 (max_i 120 int)))
+
 let%test "field_attrs: numeric field -> type=number with min/max bounds" =
-  let attrs = input_attrs f_age in
+  let attrs = input_attrs (f_age ()) in
   let has k v = List.exists (fun a -> a = Fur.attr k v) attrs in
   has "type" "number" && has "min" "18" && has "max" "120" && has "required" "required"
 
+let%fixture f_bio () = Sift.(opt "bio" (max_len 200 string))
+
 let%test "field_attrs: an OPTIONAL field is not marked required" =
-  let attrs = input_attrs f_bio in
+  let attrs = input_attrs (f_bio ()) in
   (not (List.exists (fun a -> a = Fur.attr "required" "required") attrs))
   && List.exists (fun a -> a = Fur.attr "maxlength" "200") attrs
+
+(* a model shaped like a real signup form — exercised by BOTH the reactive form and the attr builder *)
+type signup = { name : string; email : string; age : int; bio : string }
+
+(* a hand-written codec here (the lib has no ppx) — [@@deriving model] emits exactly this Fields+codec *)
+let%fixture codec () =
+  Sift.(
+    seal
+      (record (fun name email age bio -> { name; email; age; bio = Option.value bio ~default:"" })
+      |> field (f_name ()) (fun t -> t.name)
+      |> field (f_email ()) (fun t -> t.email)
+      |> field (f_age ()) (fun t -> t.age)
+      |> field (f_bio ()) (fun t -> if t.bio = "" then None else Some t.bio)))
+
+let%test "signal: a valid draft has no errors and submit yields the typed value" =
+  let f = signal (codec ()) { name = "Ada"; email = "ada@x.io"; age = 30; bio = "" } in
+  valid f && errors f = [] && (match submit f with Ok v -> v.name = "Ada" && v.age = 30 | Error _ -> false)
+
+let%fixture empty = { name = ""; email = ""; age = 0; bio = "" }
+
+let%test "signal: an empty draft is invalid; field_error reports per typed handle, NO network" =
+  let f = signal (codec ()) empty in
+  (not (valid f))
+  (* name is empty -> non_empty fires; age 0 -> below min_i 18 *)
+  && field_error f (f_name ()) <> None
+  && field_error f (f_age ()) <> None
+  (* email empty is also invalid; bio is optional+empty -> no error *)
+  && field_error f (f_email ()) <> None
+  && field_error f (f_bio ()) = None
+  && (match submit f with Error _ -> true | Ok _ -> false)
+
+let%test "signal: an edit re-validates reactively (set/update flips validity, clears the field error)" =
+  let f = signal (codec ()) empty in
+  let bad = not (valid f) in
+  set f { name = "Grace"; email = "grace@x.io"; age = 45; bio = "" };
+  let good = valid f && field_error f (f_name ()) = None in
+  update f (fun d -> { d with name = "" }); (* clear name again *)
+  let bad_again = (not (valid f)) && field_error f (f_name ()) <> None in
+  bad && good && bad_again
+
+let%test "signal: too-long name trips max_len with the SAME code the server decode produces" =
+  let long = String.make 50 'x' in
+  let f = signal (codec ()) { empty with name = long; email = "a@b.io"; age = 20 } in
+  (* the live client error for this field carries code "max_len" — identical to a server-side decode *)
+  let client_code =
+    List.find_map (fun (e : Sift.error) -> if e.Sift.path = [ "name" ] then Some e.Sift.code else None) (errors f)
+  in
+  let server_code =
+    match Sift.decode (codec ()) (Sift.to_bson (codec ()) { empty with name = long; email = "a@b.io"; age = 20 }) with
+    | Error es -> List.find_map (fun (e : Sift.error) -> if e.Sift.path = [ "name" ] then Some e.Sift.code else None) es
+    | Ok _ -> None
+  in
+  client_code = Some "max_len" && client_code = server_code

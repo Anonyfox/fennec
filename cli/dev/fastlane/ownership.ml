@@ -76,19 +76,39 @@ let attribute ?(reads = fun _ -> []) t (findings : Finding.t list) =
   List.iter (fun (f : Finding.t) -> Hashtbl.replace t.ledger f.key f.by) owned;
   owned
 
-(* ──── tests ──── *)
-
-let with_ledger f =
+let%fixture with_ledger f =
   let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-own-%d-%d" (Unix.getpid ()) (Random.bits ())) in
   Unix.mkdir dir 0o755;
   Fun.protect ~finally:(fun () -> Dirs.remove_tree dir) (fun () -> f dir (create ~dir ~root:"/ws"))
 
-let write dir session file =
+let%fixture write dir session file =
   Out_channel.with_open_gen [ Open_append; Open_creat ] 0o644 (Journal.writes_path ~dir) (fun oc ->
       Printf.fprintf oc "{\"session\":%s,\"file\":%s}\n" (Journal.json_escape session) (Journal.json_escape file))
 
-let finding file msg = Finding.of_diagnostic ~file ~message:msg ~text:msg
-let by fs file = match List.find_opt (fun (f : Finding.t) -> f.file = file) fs with Some f -> f.by | None -> [ "?" ]
+let%fixture finding file msg = Finding.of_diagnostic ~file ~message:msg ~text:msg
+
+(* end to end, through the real journal: two agents on one dev server, A breaks a.ml *)
+let%test "two sessions on one dev: each hears its own break; the stop gate holds only the breaker, once [budget 250ms: a journal on disk]" =
+  let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-own-e2e-%d-%d" (Unix.getpid ()) (Random.bits ())) in
+  Fun.protect ~finally:(fun () -> Dirs.remove_tree dir) @@ fun () ->
+  let j = Journal.start ~dir ~root:"/ws" () (* status pid = this process ⇒ a live server *) in
+  let own = create ~dir ~root:"/ws" in
+  let edit s file = Printf.sprintf {|{"session_id":"%s","tool_name":"Edit","file_path":"%s"}|} s file in
+  ignore (Journal.mark ~dir ~input:(edit "A" "/ws/a.ml"));
+  ignore (Journal.mark ~dir ~input:(edit "B" "/ws/b.ml"));
+  let fs = attribute own [ finding "a.ml" "Error: Unbound value x" ] in
+  Journal.emit j ~kind:"build_failed" ~summary:"build failed · a.ml · last good build still serving\n\na.ml:3\nError: Unbound value x" ~findings:fs ();
+  let has = Hunt_unit.contains in
+  let a = Journal.feedback_text ~dir ~timeout:0.5 ~input:(edit "A" "/ws/a.ml") () in
+  let b = Journal.feedback_text ~dir ~timeout:0.5 ~input:(edit "B" "/ws/b.ml") () in
+  let stop s = Journal.stop_reason ~dir ~input:(Printf.sprintf {|{"session_id":"%s"}|} s) in
+  has a "Unbound value x" && has b "not yours (another session's edits): 1 problem in a.ml" && not (has b "Unbound value x")
+  (* a turn the user aborted is never continued — and that doesn't spend the session's one gate *)
+  && Journal.stop_reason ~dir ~input:{|{"conversation_id":"A","status":"aborted"}|} = None
+  && (match stop "A" with Some r -> has r "Unbound value x" | None -> false)
+  && stop "A" = None && stop "B" = None
+
+let%fixture by fs file = match List.find_opt (fun (f : Finding.t) -> f.file = file) fs with Some f -> f.by | None -> [ "?" ]
 
 let%test "a new error goes to the session that wrote its file, not to a bystander" =
   with_ledger @@ fun dir t ->
@@ -140,24 +160,3 @@ let%test "a fixed then reintroduced error is new again" =
   ignore (attribute t []);
   write dir "B" "/ws/a.ml";
   by (attribute t [ finding "a.ml" "E" ]) "a.ml" = [ "B" ]
-
-(* end to end, through the real journal: two agents on one dev server, A breaks a.ml *)
-let%test "two sessions on one dev: each hears its own break; the stop gate holds only the breaker, once [budget 250ms: a journal on disk]" =
-  let dir = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-own-e2e-%d-%d" (Unix.getpid ()) (Random.bits ())) in
-  Fun.protect ~finally:(fun () -> Dirs.remove_tree dir) @@ fun () ->
-  let j = Journal.start ~dir ~root:"/ws" () (* status pid = this process ⇒ a live server *) in
-  let own = create ~dir ~root:"/ws" in
-  let edit s file = Printf.sprintf {|{"session_id":"%s","tool_name":"Edit","file_path":"%s"}|} s file in
-  ignore (Journal.mark ~dir ~input:(edit "A" "/ws/a.ml"));
-  ignore (Journal.mark ~dir ~input:(edit "B" "/ws/b.ml"));
-  let fs = attribute own [ finding "a.ml" "Error: Unbound value x" ] in
-  Journal.emit j ~kind:"build_failed" ~summary:"build failed · a.ml · last good build still serving\n\na.ml:3\nError: Unbound value x" ~findings:fs ();
-  let has = Hunt_unit.contains in
-  let a = Journal.feedback_text ~dir ~timeout:0.5 ~input:(edit "A" "/ws/a.ml") () in
-  let b = Journal.feedback_text ~dir ~timeout:0.5 ~input:(edit "B" "/ws/b.ml") () in
-  let stop s = Journal.stop_reason ~dir ~input:(Printf.sprintf {|{"session_id":"%s"}|} s) in
-  has a "Unbound value x" && has b "not yours (another session's edits): 1 problem in a.ml" && not (has b "Unbound value x")
-  (* a turn the user aborted is never continued — and that doesn't spend the session's one gate *)
-  && Journal.stop_reason ~dir ~input:{|{"conversation_id":"A","status":"aborted"}|} = None
-  && (match stop "A" with Some r -> has r "Unbound value x" | None -> false)
-  && stop "A" = None && stop "B" = None

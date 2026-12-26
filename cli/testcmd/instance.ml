@@ -59,14 +59,6 @@ let allocate ?(cut = "http") ?(free = fun _ -> true) ~base (suites : string list
       })
     (List.of_seq (Seq.take (List.length suites) blocks)) suites
 
-(* the suite env for this instance, plus the endpoint map captured at boot ([pairs] from
-   {!Boot.wait_ready} — the app's [fennec:urls] report) so a suite can address endpoints by name.
-   Empty [pairs] (an app that reports none) leaves the base env untouched. *)
-let suite_env_with_endpoints (t : t) (pairs : (string * string) list) : (string * string) list =
-  match pairs with [] -> t.suite_env | _ -> t.suite_env @ [ (D.env_test_endpoints, D.encode_endpoints pairs) ]
-
-(* ──── tests ──── *)
-
 let%test_unit "allocate: basic layout" =
   let open Hunt_unit in
   let inst = allocate ~base:7000 [ "a"; "b"; "c" ] in
@@ -116,3 +108,9 @@ let%prop "allocation is one-per-suite, distinct, and based at base" =
       List.length ports = List.length names
       && List.sort_uniq compare ports = List.sort compare ports
       && List.for_all (fun p -> p >= base) ports)
+
+(* the suite env for this instance, plus the endpoint map captured at boot ([pairs] from
+   {!Boot.wait_ready} — the app's [fennec:urls] report) so a suite can address endpoints by name.
+   Empty [pairs] (an app that reports none) leaves the base env untouched. *)
+let suite_env_with_endpoints (t : t) (pairs : (string * string) list) : (string * string) list =
+  match pairs with [] -> t.suite_env | _ -> t.suite_env @ [ (D.env_test_endpoints, D.encode_endpoints pairs) ]

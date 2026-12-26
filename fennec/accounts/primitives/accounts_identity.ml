@@ -73,6 +73,11 @@ let kind_of_string = function
   | "recovery" -> Some Recovery
   | _ -> None
 
+let%test "kind names round-trip" =
+  List.for_all
+    (fun k -> kind_of_string (string_of_kind k) = Some k)
+    [ Password; Email; OAuth; Oidc; Saml; Passkey; Scim; Recovery ]
+
 let string_of_scope = function Global -> "global" | Per_user -> "per_user"
 let string_of_verification = function Verified -> "verified" | Unverified -> "unverified"
 
@@ -99,6 +104,11 @@ let email ~verified raw =
   else
     let verification = if verified then Verified else Unverified in
     Ok (key ~kind:Email ~scope:Global ~verification email)
+
+let%test "invalid emails are rejected" =
+  List.for_all
+    (fun raw -> Result.is_error (email ~verified:true raw))
+    [ ""; "ada"; "@example.com"; "ada@"; "ada @example.com"; "ada@example .com" ]
 
 let bind r f = match r with Ok x -> f x | Error _ as e -> e
 
@@ -130,6 +140,9 @@ let passkey ~credential_id ?user_handle () =
     | Some user_handle when not (nonblank user_handle) -> Error (Blank "user_handle")
     | _ -> Ok (key ~kind:Passkey ~scope:Global credential_id)
 
+let%test "passkey rejects only a genuinely empty credential id" =
+  Result.is_error (passkey ~credential_id:"" ()) && Result.is_ok (passkey ~credential_id:" " ())
+
 let scim ~org_id ~external_id =
   bind (blank_lower "org_id" org_id) (fun org_id ->
       bind (blank "external_id" external_id) (fun external_id ->
@@ -146,10 +159,34 @@ let recovery ~name =
       in
       if valid then Ok (key ~kind:Recovery ~scope:Per_user name) else Error (Invalid_name name))
 
+let%test "recovery names are conservative ascii identifiers" =
+  Result.is_ok (recovery ~name:"totp.backup-code_1") && Result.is_error (recovery ~name:"backup code")
+
 let kind k = k.kind
 let scope k = k.scope
+
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+
+let%test "password and recovery are per-user identities" =
+  let p = password () in
+  let r = ok (recovery ~name:"backup-code") in
+  scope p = Per_user && scope r = Per_user
+
 let namespace k = k.namespace
 let subject k = k.subject
+
+let%test "provider and connection names normalize, subjects do not" =
+  let oauth_key = ok (oauth ~provider:" GitHub " ~subject:" Subject ") in
+  let oidc_key = ok (oidc ~issuer:" https://idp.example/ " ~connection:" Main " ~subject:" Sub ") in
+  namespace oauth_key = Some "github"
+  && subject oauth_key = "Subject"
+  && namespace oidc_key = Some "https://idp.example/\000main"
+  && subject oidc_key = "Sub"
+
+let%test "saml prefers external_id when present" =
+  let k = ok (saml ~connection:" Corp " ~name_id:"display@example.com" ~external_id:" stable-id " ()) in
+  kind k = Saml && namespace k = Some "corp" && subject k = "stable-id"
+
 let verification k = k.verification
 
 let frame s = string_of_int (String.length s) ^ ":" ^ s
@@ -163,6 +200,11 @@ let stable_key k =
       frame (Option.value ~default:"" k.namespace);
       frame k.subject;
     ]
+
+let%test "stable keys are separator-collision safe" =
+  let a = ok (oauth ~provider:"a:b" ~subject:"c") in
+  let b = ok (oauth ~provider:"a" ~subject:"b:c") in
+  stable_key a <> stable_key b
 
 let describe k =
   match (k.kind, k.namespace, k.verification) with
@@ -178,12 +220,69 @@ let describe k =
   | _, _, _ -> string_of_kind k.kind ^ ":" ^ k.subject
 
 let equal a b = stable_key a = stable_key b
+
+let%test "passkey credential id is binary-safe: whitespace boundary bytes survive verbatim (not trimmed)" =
+  (* A WebAuthn credential id is RAW BYTES; ~4% of random ids have an ASCII-whitespace boundary byte
+     (0x09/0a/0b/0c/0d/20). Trimming it (the old [blank]/[String.trim] path) silently dropped that byte —
+     corrupting the identity subject and letting two distinct ids collide. Regression for that bug. *)
+  let cid = "\t\x20raw-cred\x0a" in
+  match (passkey ~credential_id:cid (), passkey ~credential_id:"raw-cred" ()) with
+  | Ok k, Ok k2 ->
+    subject k = cid (* every byte preserved, including the leading tab/space and trailing LF *)
+    && String.length (subject k) = String.length cid
+    && not (equal k k2) (* a whitespace-differing id is a DIFFERENT credential, not a collision *)
+  | _ -> false
+
+let%test "oidc issuer participates in uniqueness" =
+  let a = ok (oidc ~issuer:"https://idp-a.example" ~connection:"main" ~subject:"sub") in
+  let b = ok (oidc ~issuer:"https://idp-b.example" ~connection:"main" ~subject:"sub") in
+  not (equal a b)
+
+let%test "passkey credential is global and ignores user handle for uniqueness" =
+  let k = ok (passkey ~credential_id:"credential-id" ~user_handle:" handle " ()) in
+  let same = ok (passkey ~credential_id:"credential-id" ~user_handle:" other-handle " ()) in
+  kind k = Passkey && scope k = Global && namespace k = None && subject k = "credential-id" && equal k same
+
+let%test "scim org id scopes external ids" =
+  let a = ok (scim ~org_id:" OrgA " ~external_id:"123") in
+  let b = ok (scim ~org_id:" OrgB " ~external_id:"123") in
+  not (equal a b) && namespace a = Some "orga" && namespace b = Some "orgb"
+
 let compare a b = String.compare (stable_key a) (stable_key b)
+
+let%test "compare follows stable key" =
+  let items =
+    [
+      ok (oauth ~provider:"github" ~subject:"2");
+      ok (email ~verified:true "a@example.com");
+      ok (oauth ~provider:"github" ~subject:"1");
+    ]
+  in
+  let sorted = List.sort compare items in
+  sorted = List.sort (fun a b -> String.compare (stable_key a) (stable_key b)) items
 
 let is_verified_email k = match (k.kind, k.verification) with Email, Some Verified -> true | _ -> false
 
+let%test "email normalizes case and verification state" =
+  let k = ok (email ~verified:true " ADA@example.COM ") in
+  kind k = Email
+  && scope k = Global
+  && subject k = "ada@example.com"
+  && verification k = Some Verified
+  && is_verified_email k
+
 let same_verified_email a b =
   is_verified_email a && is_verified_email b && String.equal a.subject b.subject
+
+let%test "unverified email never satisfies verified auto-link evidence" =
+  let a = ok (email ~verified:true "ada@example.com") in
+  let b = ok (email ~verified:false "ADA@example.com") in
+  equal a b && not (is_verified_email b) && not (same_verified_email a b)
+
+let%test "same verified email auto-link evidence ignores case" =
+  let a = ok (email ~verified:true "ada@example.com") in
+  let b = ok (email ~verified:true "ADA@example.COM") in
+  same_verified_email a b && equal a b
 
 let link ?verified_at ~user_id key ~created_at = { user_id; key; created_at; verified_at }
 
@@ -195,12 +294,35 @@ let plan_link ?verified_at ~created_at ~user_id key ~existing =
   | Some _ when key.scope = Per_user -> Attach next
   | Some existing -> Conflict existing
 
+let%test "plan_link allows per-user credential facts for different users" =
+  let key = password () in
+  let existing = link ~user_id:"u1" key ~created_at:1. in
+  match plan_link ~created_at:2. ~user_id:"u2" key ~existing:(Some existing) with
+  | Attach next -> next.user_id = "u2" && equal next.key key
+  | _ -> false
+
+let%test "plan_link attaches idempotently and rejects global collisions" =
+  let key = ok (oauth ~provider:"github" ~subject:"ada") in
+  let existing = link ~user_id:"u1" key ~created_at:1. in
+  plan_link ~created_at:2. ~user_id:"u1" key ~existing:(Some existing) = Already_linked existing
+  && plan_link ~created_at:2. ~user_id:"u2" key ~existing:(Some existing) = Conflict existing
+  &&
+  match plan_link ~created_at:2. ~user_id:"u1" key ~existing:None with
+  | Attach link -> link.user_id = "u1" && equal link.key key
+  | _ -> false
+
 let usable_for_login k =
   match (k.kind, k.verification) with
   | Email, Some Unverified -> false
   | Password, _ | Email, Some Verified | OAuth, _ | Oidc, _ | Saml, _ | Passkey, _ | Scim, _ | Recovery, _ ->
     true
   | Email, None -> false
+
+let%test "usable_for_login rejects unverified email only" =
+  usable_for_login (ok (email ~verified:true "ada@example.com"))
+  && not (usable_for_login (ok (email ~verified:false "ada@example.com")))
+  && usable_for_login (password ())
+  && usable_for_login (ok (passkey ~credential_id:"cred" ()))
 
 let plan_detach ?(allow_last = false) ~user_id key ~links =
   let target =
@@ -218,6 +340,18 @@ let plan_detach ?(allow_last = false) ~user_id key ~links =
           links
       in
       if remaining_usable then Detach target else Reject_last_credential
+
+let%test "plan_detach rejects the last usable credential by default" =
+  let email_key = ok (email ~verified:true "ada@example.com") in
+  let unverified = ok (email ~verified:false "ada@example.com") in
+  let password_key = password () in
+  let email_link = link ~user_id:"u1" email_key ~created_at:1. in
+  let password_link = link ~user_id:"u1" password_key ~created_at:1. in
+  let unverified_link = link ~user_id:"u1" unverified ~created_at:1. in
+  plan_detach ~user_id:"u1" email_key ~links:[ email_link ] = Reject_last_credential
+  && plan_detach ~user_id:"u1" email_key ~links:[ email_link; password_link ] = Detach email_link
+  && plan_detach ~user_id:"u1" unverified ~links:[ unverified_link ] = Detach unverified_link
+  && plan_detach ~allow_last:true ~user_id:"u1" email_key ~links:[ email_link ] = Detach email_link
 
 let sort_links (links : link list) =
   List.sort
@@ -265,6 +399,34 @@ let plan_merge ~from_user_id ~into_user_id ~(source : link list) ~(target : link
     keep = sort_links !keep;
     conflicts = List.sort (fun (a : merge_conflict) (b : merge_conflict) -> compare a.key b.key) !conflicts;
   }
+
+let%test "plan_merge moves missing links and keeps target duplicates" =
+  let github = ok (oauth ~provider:"github" ~subject:"ada") in
+  let email_key = ok (email ~verified:true "ada@example.com") in
+  let passkey_key = ok (passkey ~credential_id:"cred" ()) in
+  let source =
+    [
+      link ~user_id:"old" github ~created_at:1.;
+      link ~user_id:"old" email_key ~created_at:1.;
+      link ~user_id:"ignored" passkey_key ~created_at:1.;
+    ]
+  in
+  let target = [ link ~user_id:"new" email_key ~created_at:2. ] in
+  let plan = plan_merge ~from_user_id:"old" ~into_user_id:"new" ~source ~target in
+  plan.from_user_id = "old"
+  && plan.into_user_id = "new"
+  && List.map (fun link -> (link.user_id, describe link.key)) plan.move = [ ("new", "oauth:github:ada") ]
+  && List.map (fun link -> (link.user_id, describe link.key)) plan.keep = [ ("new", "email:ada@example.com:verified") ]
+  && plan.conflicts = []
+
+let%test "plan_merge reports third-user conflicts" =
+  let github = ok (oauth ~provider:"github" ~subject:"ada") in
+  let source = [ link ~user_id:"old" github ~created_at:1. ] in
+  let target = [ link ~user_id:"other" github ~created_at:2. ] in
+  match (plan_merge ~from_user_id:"old" ~into_user_id:"new" ~source ~target).conflicts with
+  | [ conflict ] ->
+    conflict.source.user_id = "old" && conflict.existing.user_id = "other" && equal conflict.key github
+  | _ -> false
 
 type store = {
   find : key -> link option;
@@ -337,165 +499,14 @@ let memory_store () =
   in
   { find; list; attach; detach; merge }
 
-(* ---- inline tests ---- *)
-
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let%test "kind names round-trip" =
-  List.for_all
-    (fun k -> kind_of_string (string_of_kind k) = Some k)
-    [ Password; Email; OAuth; Oidc; Saml; Passkey; Scim; Recovery ]
-
-let%test "email normalizes case and verification state" =
-  let k = ok (email ~verified:true " ADA@example.COM ") in
-  kind k = Email
-  && scope k = Global
-  && subject k = "ada@example.com"
-  && verification k = Some Verified
-  && is_verified_email k
-
-let%test "invalid emails are rejected" =
-  List.for_all
-    (fun raw -> Result.is_error (email ~verified:true raw))
-    [ ""; "ada"; "@example.com"; "ada@"; "ada @example.com"; "ada@example .com" ]
-
-let%test "unverified email never satisfies verified auto-link evidence" =
-  let a = ok (email ~verified:true "ada@example.com") in
-  let b = ok (email ~verified:false "ADA@example.com") in
-  equal a b && not (is_verified_email b) && not (same_verified_email a b)
-
-let%test "same verified email auto-link evidence ignores case" =
-  let a = ok (email ~verified:true "ada@example.com") in
-  let b = ok (email ~verified:true "ADA@example.COM") in
-  same_verified_email a b && equal a b
-
-let%test "provider and connection names normalize, subjects do not" =
-  let oauth_key = ok (oauth ~provider:" GitHub " ~subject:" Subject ") in
-  let oidc_key = ok (oidc ~issuer:" https://idp.example/ " ~connection:" Main " ~subject:" Sub ") in
-  namespace oauth_key = Some "github"
-  && subject oauth_key = "Subject"
-  && namespace oidc_key = Some "https://idp.example/\000main"
-  && subject oidc_key = "Sub"
-
-let%test "oidc issuer participates in uniqueness" =
-  let a = ok (oidc ~issuer:"https://idp-a.example" ~connection:"main" ~subject:"sub") in
-  let b = ok (oidc ~issuer:"https://idp-b.example" ~connection:"main" ~subject:"sub") in
-  not (equal a b)
-
-let%test "saml prefers external_id when present" =
-  let k = ok (saml ~connection:" Corp " ~name_id:"display@example.com" ~external_id:" stable-id " ()) in
-  kind k = Saml && namespace k = Some "corp" && subject k = "stable-id"
-
-let%test "passkey credential is global and ignores user handle for uniqueness" =
-  let k = ok (passkey ~credential_id:"credential-id" ~user_handle:" handle " ()) in
-  let same = ok (passkey ~credential_id:"credential-id" ~user_handle:" other-handle " ()) in
-  kind k = Passkey && scope k = Global && namespace k = None && subject k = "credential-id" && equal k same
-
-let%test "passkey credential id is binary-safe: whitespace boundary bytes survive verbatim (not trimmed)" =
-  (* A WebAuthn credential id is RAW BYTES; ~4% of random ids have an ASCII-whitespace boundary byte
-     (0x09/0a/0b/0c/0d/20). Trimming it (the old [blank]/[String.trim] path) silently dropped that byte —
-     corrupting the identity subject and letting two distinct ids collide. Regression for that bug. *)
-  let cid = "\t\x20raw-cred\x0a" in
-  match (passkey ~credential_id:cid (), passkey ~credential_id:"raw-cred" ()) with
-  | Ok k, Ok k2 ->
-    subject k = cid (* every byte preserved, including the leading tab/space and trailing LF *)
-    && String.length (subject k) = String.length cid
-    && not (equal k k2) (* a whitespace-differing id is a DIFFERENT credential, not a collision *)
-  | _ -> false
-
-let%test "passkey rejects only a genuinely empty credential id" =
-  Result.is_error (passkey ~credential_id:"" ()) && Result.is_ok (passkey ~credential_id:" " ())
-
-let%test "scim org id scopes external ids" =
-  let a = ok (scim ~org_id:" OrgA " ~external_id:"123") in
-  let b = ok (scim ~org_id:" OrgB " ~external_id:"123") in
-  not (equal a b) && namespace a = Some "orga" && namespace b = Some "orgb"
-
-let%test "password and recovery are per-user identities" =
-  let p = password () in
-  let r = ok (recovery ~name:"backup-code") in
-  scope p = Per_user && scope r = Per_user
-
-let%test "recovery names are conservative ascii identifiers" =
-  Result.is_ok (recovery ~name:"totp.backup-code_1") && Result.is_error (recovery ~name:"backup code")
-
-let%test "stable keys are separator-collision safe" =
-  let a = ok (oauth ~provider:"a:b" ~subject:"c") in
-  let b = ok (oauth ~provider:"a" ~subject:"b:c") in
-  stable_key a <> stable_key b
-
-let%test "compare follows stable key" =
-  let items =
-    [
-      ok (oauth ~provider:"github" ~subject:"2");
-      ok (email ~verified:true "a@example.com");
-      ok (oauth ~provider:"github" ~subject:"1");
-    ]
-  in
-  let sorted = List.sort compare items in
-  sorted = List.sort (fun a b -> String.compare (stable_key a) (stable_key b)) items
-
-let%test "plan_link attaches idempotently and rejects global collisions" =
-  let key = ok (oauth ~provider:"github" ~subject:"ada") in
-  let existing = link ~user_id:"u1" key ~created_at:1. in
-  plan_link ~created_at:2. ~user_id:"u1" key ~existing:(Some existing) = Already_linked existing
-  && plan_link ~created_at:2. ~user_id:"u2" key ~existing:(Some existing) = Conflict existing
-  &&
-  match plan_link ~created_at:2. ~user_id:"u1" key ~existing:None with
-  | Attach link -> link.user_id = "u1" && equal link.key key
-  | _ -> false
-
-let%test "plan_link allows per-user credential facts for different users" =
-  let key = password () in
-  let existing = link ~user_id:"u1" key ~created_at:1. in
-  match plan_link ~created_at:2. ~user_id:"u2" key ~existing:(Some existing) with
-  | Attach next -> next.user_id = "u2" && equal next.key key
-  | _ -> false
-
-let%test "usable_for_login rejects unverified email only" =
-  usable_for_login (ok (email ~verified:true "ada@example.com"))
-  && not (usable_for_login (ok (email ~verified:false "ada@example.com")))
-  && usable_for_login (password ())
-  && usable_for_login (ok (passkey ~credential_id:"cred" ()))
-
-let%test "plan_detach rejects the last usable credential by default" =
-  let email_key = ok (email ~verified:true "ada@example.com") in
-  let unverified = ok (email ~verified:false "ada@example.com") in
-  let password_key = password () in
-  let email_link = link ~user_id:"u1" email_key ~created_at:1. in
-  let password_link = link ~user_id:"u1" password_key ~created_at:1. in
-  let unverified_link = link ~user_id:"u1" unverified ~created_at:1. in
-  plan_detach ~user_id:"u1" email_key ~links:[ email_link ] = Reject_last_credential
-  && plan_detach ~user_id:"u1" email_key ~links:[ email_link; password_link ] = Detach email_link
-  && plan_detach ~user_id:"u1" unverified ~links:[ unverified_link ] = Detach unverified_link
-  && plan_detach ~allow_last:true ~user_id:"u1" email_key ~links:[ email_link ] = Detach email_link
-
-let%test "plan_merge moves missing links and keeps target duplicates" =
-  let github = ok (oauth ~provider:"github" ~subject:"ada") in
-  let email_key = ok (email ~verified:true "ada@example.com") in
-  let passkey_key = ok (passkey ~credential_id:"cred" ()) in
-  let source =
-    [
-      link ~user_id:"old" github ~created_at:1.;
-      link ~user_id:"old" email_key ~created_at:1.;
-      link ~user_id:"ignored" passkey_key ~created_at:1.;
-    ]
-  in
-  let target = [ link ~user_id:"new" email_key ~created_at:2. ] in
-  let plan = plan_merge ~from_user_id:"old" ~into_user_id:"new" ~source ~target in
-  plan.from_user_id = "old"
-  && plan.into_user_id = "new"
-  && List.map (fun link -> (link.user_id, describe link.key)) plan.move = [ ("new", "oauth:github:ada") ]
-  && List.map (fun link -> (link.user_id, describe link.key)) plan.keep = [ ("new", "email:ada@example.com:verified") ]
-  && plan.conflicts = []
-
-let%test "plan_merge reports third-user conflicts" =
-  let github = ok (oauth ~provider:"github" ~subject:"ada") in
-  let source = [ link ~user_id:"old" github ~created_at:1. ] in
-  let target = [ link ~user_id:"other" github ~created_at:2. ] in
-  match (plan_merge ~from_user_id:"old" ~into_user_id:"new" ~source ~target).conflicts with
-  | [ conflict ] ->
-    conflict.source.user_id = "old" && conflict.existing.user_id = "other" && equal conflict.key github
+let%test "memory_store stores per-user credential facts independently" =
+  let store = memory_store () in
+  let password = password () in
+  match (store.attach ~created_at:1. ~user_id:"u1" password, store.attach ~created_at:1. ~user_id:"u2" password) with
+  | Attach a, Attach b ->
+    store.find password = None
+    && List.map (fun link -> link.user_id) (store.list ()) = [ "u1"; "u2" ]
+    && equal a.key b.key
   | _ -> false
 
 let%test "memory_store attach enforces global uniqueness" =
@@ -506,16 +517,6 @@ let%test "memory_store attach enforces global uniqueness" =
     store.find github = Some first
     && store.attach ~created_at:2. ~user_id:"u1" github = Already_linked first
     && store.attach ~created_at:2. ~user_id:"u2" github = Conflict first
-  | _ -> false
-
-let%test "memory_store stores per-user credential facts independently" =
-  let store = memory_store () in
-  let password = password () in
-  match (store.attach ~created_at:1. ~user_id:"u1" password, store.attach ~created_at:1. ~user_id:"u2" password) with
-  | Attach a, Attach b ->
-    store.find password = None
-    && List.map (fun link -> link.user_id) (store.list ()) = [ "u1"; "u2" ]
-    && equal a.key b.key
   | _ -> false
 
 let%test "memory_store detach mutates only when plan allows it" =

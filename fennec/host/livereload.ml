@@ -50,11 +50,31 @@ let register t (send : string -> unit) : unit -> unit =
   if not t.held then (try send ("boot:" ^ boot_id) with _ -> ());
   fun () -> Hashtbl.remove t.clients id
 
+let%test "an unheld server greets each browser as it registers" =
+  let seen = ref [] in
+  let t = create () in
+  let (_ : unit -> unit) = register t (fun f -> seen := f :: !seen) in
+  !seen = [ "boot:" ^ boot_id ]
+
 let release t =
   if t.held then begin
     t.held <- false;
     Hashtbl.iter (fun _ send -> try send ("boot:" ^ boot_id) with _ -> ()) t.clients
   end
+
+let%test "a held server greets no browser until release; then all of them, and later ones at once" =
+  let got = Hashtbl.create 4 in
+  let client name = fun frame -> Hashtbl.replace got name frame in
+  let t = create ~held:true () in
+  let (_ : unit -> unit) = register t (client "a") in
+  let unregister_b = register t (client "b") in
+  unregister_b ();
+  let silent_while_held = Hashtbl.length got = 0 in
+  release t;
+  let greeted_a = Hashtbl.find_opt got "a" = Some ("boot:" ^ boot_id) && not (Hashtbl.mem got "b") in
+  let (_ : unit -> unit) = register t (client "c") in
+  release t (* idempotent: no second greeting round *);
+  silent_while_held && greeted_a && Hashtbl.find_opt got "c" = Some ("boot:" ^ boot_id)
 
 let broadcast t (msg : string) =
   Hashtbl.iter (fun _ send -> try send msg with _ -> ()) t.clients
@@ -102,26 +122,6 @@ let paw (t : t) : Paw.t =
           in
           { r with Http.body = Livereload_page.inject_html r.Http.body; headers }
         else r)
-
-let%test "a held server greets no browser until release; then all of them, and later ones at once" =
-  let got = Hashtbl.create 4 in
-  let client name = fun frame -> Hashtbl.replace got name frame in
-  let t = create ~held:true () in
-  let (_ : unit -> unit) = register t (client "a") in
-  let unregister_b = register t (client "b") in
-  unregister_b ();
-  let silent_while_held = Hashtbl.length got = 0 in
-  release t;
-  let greeted_a = Hashtbl.find_opt got "a" = Some ("boot:" ^ boot_id) && not (Hashtbl.mem got "b") in
-  let (_ : unit -> unit) = register t (client "c") in
-  release t (* idempotent: no second greeting round *);
-  silent_while_held && greeted_a && Hashtbl.find_opt got "c" = Some ("boot:" ^ boot_id)
-
-let%test "an unheld server greets each browser as it registers" =
-  let seen = ref [] in
-  let t = create () in
-  let (_ : unit -> unit) = register t (fun f -> seen := f :: !seen) in
-  !seen = [ "boot:" ^ boot_id ]
 
 let%test "a branded error page (Status_pages, registered after) still gets the livereload script" =
   let c = Conn.make (Http.make_request ~meth:Http.GET ~path:"/admin" ()) |> paw (create ()) in

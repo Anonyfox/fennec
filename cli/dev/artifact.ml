@@ -19,25 +19,10 @@ let bytecode_ready path =
          let s = really_input_string ic 12 in
          String.length s = 12 && String.sub s 0 (String.length magic_prefix) = magic_prefix))
 
-(* Each build writes a new file, and macOS looks at a new program when it is started for the first time: 0.28 s instead of 0.10 s
-   until a server is bound, and many seconds while the machine is busy. The interpreter stays the same one.
-   Only the first two bytes are read unless they are "#!", so a native program is not searched for the end of a line. *)
-let command_of path =
-  let direct = (path, [| path |]) in
-  match
-    In_channel.with_open_bin path (fun ic ->
-        if In_channel.really_input_string ic 2 = Some "#!" then In_channel.input_line ic else None)
-  with
-  | Some line -> (
-    match List.filter (( <> ) "") (String.split_on_char ' ' (String.trim line)) with
-    | interp :: args when Sys.file_exists interp -> (interp, Array.of_list ((interp :: args) @ [ path ]))
-    | _ -> direct)
-  | None -> direct
-  | exception Sys_error _ -> direct
+let%test "missing file -> false" =
+  not (bytecode_ready "/no/such/file.bc")
 
-(* ──── tests ──── *)
-
-let write_ path contents = let oc = open_out_bin path in output_string oc contents; close_out oc
+let%fixture write_ path contents = let oc = open_out_bin path in output_string oc contents; close_out oc
 
 let%test "complete bytecode (magic trailer present) -> true [budget 1000ms: a file on disk]" =
   let tmp = Filename.temp_file "fennec_artifact" ".bc" in
@@ -59,8 +44,21 @@ let%test "non-exec magic (.cmo) -> false" =
   write_ tmp (String.make 100 'x' ^ "Caml1999O008");
   let r = bytecode_ready tmp in Sys.remove tmp; not r
 
-let%test "missing file -> false" =
-  not (bytecode_ready "/no/such/file.bc")
+(* Each build writes a new file, and macOS looks at a new program when it is started for the first time: 0.28 s instead of 0.10 s
+   until a server is bound, and many seconds while the machine is busy. The interpreter stays the same one.
+   Only the first two bytes are read unless they are "#!", so a native program is not searched for the end of a line. *)
+let command_of path =
+  let direct = (path, [| path |]) in
+  match
+    In_channel.with_open_bin path (fun ic ->
+        if In_channel.really_input_string ic 2 = Some "#!" then In_channel.input_line ic else None)
+  with
+  | Some line -> (
+    match List.filter (( <> ) "") (String.split_on_char ' ' (String.trim line)) with
+    | interp :: args when Sys.file_exists interp -> (interp, Array.of_list ((interp :: args) @ [ path ]))
+    | _ -> direct)
+  | None -> direct
+  | exception Sys_error _ -> direct
 
 let%test "bytecode is started through its interpreter, anything else as it is" =
   let script = Filename.temp_file "fennec-srv" ".bc" and plain = Filename.temp_file "fennec-srv" ".exe" in

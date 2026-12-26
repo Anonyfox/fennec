@@ -443,6 +443,137 @@ let memory_store () =
 
 module Json = Burrow_core.Json
 
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+
+let%test "user normalizes emails groups and required external id" =
+  let u =
+    ok
+      (user ~emails:[ "ADA@example.COM"; "ada@example.com" ] ~groups:[ " engineers "; "admins"; "engineers" ]
+         ~external_id:" ext-1 " ~user_name:" ada " ())
+  in
+  u.external_id = "ext-1"
+  && u.user_name = "ada"
+  && u.emails = [ "ada@example.com" ]
+  && u.groups = [ "admins"; "engineers" ]
+  && Result.is_error (user ~external_id:"" ~user_name:"ada" ())
+
+let%fixture test_connection ?allow_deprovision () =
+  ok
+    (connection ?allow_deprovision ~id:"Main" ~org_id:"Acme" ~bearer_token:"super-secret-scim-token"
+       ())
+
+let%test "connection normalizes ids and authenticates hashed bearer tokens" =
+  let c = test_connection () in
+  c.id = "main"
+  && c.org_id = "acme"
+  && c.default_role = "member"
+  && c.token_hash <> "super-secret-scim-token"
+  && authenticate c ~bearer_token:"super-secret-scim-token" = Ok ()
+  && authenticate c ~bearer_token:"wrong-token" = Error Invalid_token
+
+let%fixture test_user ?active ?emails ?display_name ?groups external_id =
+  ok (user ?active ?emails ?display_name ?groups ~external_id ~user_name:(external_id ^ "@example.com") ())
+
+let%test "identity scopes external id to org" =
+  let c = test_connection () in
+  let u = test_user "external-1" in
+  match identity c u with
+  | Ok key -> Identity.kind key = Identity.Scim && Identity.namespace key = Some "acme" && Identity.subject key = "external-1"
+  | Error _ -> false
+
+let%test "membership maps active flag to org membership state" =
+  let c = test_connection () in
+  let active = test_user "u1" in
+  let inactive = test_user ~active:false "u2" in
+  let m1 = ok (membership ~now:(fun () -> 10.) c ~user_id:"user-1" active) in
+  let m2 = ok (membership ~now:(fun () -> 10.) c ~user_id:"user-2" inactive) in
+  Org.is_active_membership m1
+  && not (Org.is_active_membership m2)
+  && m1.external_id = Some "u1"
+  && m1.role = "member"
+
+let%test "apply_user_patch supports scalar and set semantics" =
+  let u = test_user ~emails:[ "a@example.com" ] ~groups:[ "dev" ] "u1" in
+  match
+    apply_user_patch u
+      [
+        Add (Emails, [ "B@example.com"; "a@example.com" ]);
+        Replace (Display_name, [ "Ada" ]);
+        Add (Groups, [ "ops"; "dev" ]);
+        Remove (Groups, [ "dev" ]);
+      ]
+  with
+  | Ok u -> u.emails = [ "a@example.com"; "b@example.com" ] && u.display_name = Some "Ada" && u.groups = [ "ops" ]
+  | Error _ -> false
+
+let%test "apply_user_patch rejects removing external identity" =
+  let u = test_user "u1" in
+  apply_user_patch u [ Remove (External_id, []) ] = Error (Invalid_patch "externalId cannot be removed")
+
+let%test "plan_user is idempotent and detects external id changes" =
+  let c = test_connection () in
+  let before = test_user ~emails:[ "a@example.com" ] "u1" in
+  let after = { before with emails = [ "b@example.com" ] } in
+  plan_user c ~existing:None ~incoming:before = Ok (Create_user before)
+  && plan_user c ~existing:(Some before) ~incoming:before = Ok No_user_change
+  && plan_user c ~existing:(Some before) ~incoming:after = Ok (Update_user { before; after })
+  && Result.is_error (plan_user c ~existing:(Some before) ~incoming:{ before with external_id = "u2" })
+
+let%test "plan_user deprovisions only when connection allows it" =
+  let before = test_user "u1" in
+  let after = { before with active = false } in
+  let allow = test_connection () in
+  let deny = test_connection ~allow_deprovision:false () in
+  plan_user allow ~existing:(Some before) ~incoming:after = Ok (Deprovision_user { before; after })
+  && plan_user deny ~existing:(Some before) ~incoming:after = Ok (Update_user { before; after = before })
+
+let%fixture test_group ?members external_id = ok (group ?members ~external_id ~display_name:("Group " ^ external_id) ())
+
+let%test "apply_group_patch supports member set semantics" =
+  let group = test_group ~members:[ "u1"; "u2" ] "g1" in
+  match
+    apply_group_patch group
+      [
+        Group_add (Group_members, [ "u2"; "u3" ]);
+        Group_replace (Group_display_name, [ "Admins" ]);
+        Group_remove (Group_members, [ "u1" ]);
+      ]
+  with
+  | Ok group -> group.display_name = "Admins" && group.members = [ "u2"; "u3" ]
+  | Error _ -> false
+
+let%test "apply_group_patch rejects removing external identity" =
+  let group = test_group "g1" in
+  apply_group_patch group [ Group_remove (Group_external_id, []) ]
+  = Error (Invalid_patch "externalId cannot be removed")
+
+let%test "group plans are idempotent and deletion is explicit" =
+  let before = test_group ~members:[ "u1"; "u2" ] "g1" in
+  let after = test_group ~members:[ "u2"; "u3" ] "g1" in
+  plan_group ~existing:None ~incoming:(Some before) = Ok (Create_group before)
+  && plan_group ~existing:(Some before) ~incoming:(Some before) = Ok No_group_change
+  && plan_group ~existing:(Some before) ~incoming:(Some after) = Ok (Update_group { before; after })
+  && plan_group ~existing:(Some before) ~incoming:None = Ok (Delete_group before)
+
+let%test "membership_delta is deterministic by external id" =
+  let before = test_group ~members:[ "u1"; "u2" ] "g1" in
+  let after = test_group ~members:[ "u2"; "u3" ] "g1" in
+  membership_delta ~before ~after = { add = [ "u3" ]; remove = [ "u1" ] }
+
+let%test "memory_store persists SCIM connection users and groups by tenant connection" =
+  let store = memory_store () in
+  let connection = test_connection () in
+  let user = test_user ~emails:[ "a@example.com" ] "u1" in
+  let group = test_group ~members:[ "u1" ] "g1" in
+  store.upsert_connection connection = Ok ()
+  && store.change_user ~connection_id:connection.id ~external_id:"u1" (fun was -> if was = None then Ok user else Error Unknown_resource) = Ok user
+  && store.change_group ~connection_id:connection.id ~external_id:"g1" (fun _ -> Ok group) = Ok group
+  && store.change_user ~connection_id:connection.id ~external_id:"u2" (fun was -> Option.to_result ~none:Unknown_resource was) = Error Unknown_resource
+  && store.find_connection connection.id = Some connection
+  && store.find_user ~connection_id:connection.id ~external_id:"u1" = Some user
+  && store.find_group ~connection_id:connection.id ~external_id:"g1" = Some group
+  && store.list_users ~connection_id:connection.id () = [ user ]
+
 let json_string key value = (key, Json.String value)
 let json_bool key value = (key, Json.Bool value)
 let json_list key values = (key, Json.List (List.map (fun s -> Json.String s) values))
@@ -758,136 +889,3 @@ let scim_schemas_json =
               ] );
         ];
     ]
-
-(* ---- inline tests ---- *)
-
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let test_connection ?allow_deprovision () =
-  ok
-    (connection ?allow_deprovision ~id:"Main" ~org_id:"Acme" ~bearer_token:"super-secret-scim-token"
-       ())
-
-let test_user ?active ?emails ?display_name ?groups external_id =
-  ok (user ?active ?emails ?display_name ?groups ~external_id ~user_name:(external_id ^ "@example.com") ())
-
-let test_group ?members external_id = ok (group ?members ~external_id ~display_name:("Group " ^ external_id) ())
-
-let%test "connection normalizes ids and authenticates hashed bearer tokens" =
-  let c = test_connection () in
-  c.id = "main"
-  && c.org_id = "acme"
-  && c.default_role = "member"
-  && c.token_hash <> "super-secret-scim-token"
-  && authenticate c ~bearer_token:"super-secret-scim-token" = Ok ()
-  && authenticate c ~bearer_token:"wrong-token" = Error Invalid_token
-
-let%test "user normalizes emails groups and required external id" =
-  let u =
-    ok
-      (user ~emails:[ "ADA@example.COM"; "ada@example.com" ] ~groups:[ " engineers "; "admins"; "engineers" ]
-         ~external_id:" ext-1 " ~user_name:" ada " ())
-  in
-  u.external_id = "ext-1"
-  && u.user_name = "ada"
-  && u.emails = [ "ada@example.com" ]
-  && u.groups = [ "admins"; "engineers" ]
-  && Result.is_error (user ~external_id:"" ~user_name:"ada" ())
-
-let%test "identity scopes external id to org" =
-  let c = test_connection () in
-  let u = test_user "external-1" in
-  match identity c u with
-  | Ok key -> Identity.kind key = Identity.Scim && Identity.namespace key = Some "acme" && Identity.subject key = "external-1"
-  | Error _ -> false
-
-let%test "membership maps active flag to org membership state" =
-  let c = test_connection () in
-  let active = test_user "u1" in
-  let inactive = test_user ~active:false "u2" in
-  let m1 = ok (membership ~now:(fun () -> 10.) c ~user_id:"user-1" active) in
-  let m2 = ok (membership ~now:(fun () -> 10.) c ~user_id:"user-2" inactive) in
-  Org.is_active_membership m1
-  && not (Org.is_active_membership m2)
-  && m1.external_id = Some "u1"
-  && m1.role = "member"
-
-let%test "apply_user_patch supports scalar and set semantics" =
-  let u = test_user ~emails:[ "a@example.com" ] ~groups:[ "dev" ] "u1" in
-  match
-    apply_user_patch u
-      [
-        Add (Emails, [ "B@example.com"; "a@example.com" ]);
-        Replace (Display_name, [ "Ada" ]);
-        Add (Groups, [ "ops"; "dev" ]);
-        Remove (Groups, [ "dev" ]);
-      ]
-  with
-  | Ok u -> u.emails = [ "a@example.com"; "b@example.com" ] && u.display_name = Some "Ada" && u.groups = [ "ops" ]
-  | Error _ -> false
-
-let%test "apply_user_patch rejects removing external identity" =
-  let u = test_user "u1" in
-  apply_user_patch u [ Remove (External_id, []) ] = Error (Invalid_patch "externalId cannot be removed")
-
-let%test "apply_group_patch supports member set semantics" =
-  let group = test_group ~members:[ "u1"; "u2" ] "g1" in
-  match
-    apply_group_patch group
-      [
-        Group_add (Group_members, [ "u2"; "u3" ]);
-        Group_replace (Group_display_name, [ "Admins" ]);
-        Group_remove (Group_members, [ "u1" ]);
-      ]
-  with
-  | Ok group -> group.display_name = "Admins" && group.members = [ "u2"; "u3" ]
-  | Error _ -> false
-
-let%test "apply_group_patch rejects removing external identity" =
-  let group = test_group "g1" in
-  apply_group_patch group [ Group_remove (Group_external_id, []) ]
-  = Error (Invalid_patch "externalId cannot be removed")
-
-let%test "plan_user is idempotent and detects external id changes" =
-  let c = test_connection () in
-  let before = test_user ~emails:[ "a@example.com" ] "u1" in
-  let after = { before with emails = [ "b@example.com" ] } in
-  plan_user c ~existing:None ~incoming:before = Ok (Create_user before)
-  && plan_user c ~existing:(Some before) ~incoming:before = Ok No_user_change
-  && plan_user c ~existing:(Some before) ~incoming:after = Ok (Update_user { before; after })
-  && Result.is_error (plan_user c ~existing:(Some before) ~incoming:{ before with external_id = "u2" })
-
-let%test "plan_user deprovisions only when connection allows it" =
-  let before = test_user "u1" in
-  let after = { before with active = false } in
-  let allow = test_connection () in
-  let deny = test_connection ~allow_deprovision:false () in
-  plan_user allow ~existing:(Some before) ~incoming:after = Ok (Deprovision_user { before; after })
-  && plan_user deny ~existing:(Some before) ~incoming:after = Ok (Update_user { before; after = before })
-
-let%test "group plans are idempotent and deletion is explicit" =
-  let before = test_group ~members:[ "u1"; "u2" ] "g1" in
-  let after = test_group ~members:[ "u2"; "u3" ] "g1" in
-  plan_group ~existing:None ~incoming:(Some before) = Ok (Create_group before)
-  && plan_group ~existing:(Some before) ~incoming:(Some before) = Ok No_group_change
-  && plan_group ~existing:(Some before) ~incoming:(Some after) = Ok (Update_group { before; after })
-  && plan_group ~existing:(Some before) ~incoming:None = Ok (Delete_group before)
-
-let%test "membership_delta is deterministic by external id" =
-  let before = test_group ~members:[ "u1"; "u2" ] "g1" in
-  let after = test_group ~members:[ "u2"; "u3" ] "g1" in
-  membership_delta ~before ~after = { add = [ "u3" ]; remove = [ "u1" ] }
-
-let%test "memory_store persists SCIM connection users and groups by tenant connection" =
-  let store = memory_store () in
-  let connection = test_connection () in
-  let user = test_user ~emails:[ "a@example.com" ] "u1" in
-  let group = test_group ~members:[ "u1" ] "g1" in
-  store.upsert_connection connection = Ok ()
-  && store.change_user ~connection_id:connection.id ~external_id:"u1" (fun was -> if was = None then Ok user else Error Unknown_resource) = Ok user
-  && store.change_group ~connection_id:connection.id ~external_id:"g1" (fun _ -> Ok group) = Ok group
-  && store.change_user ~connection_id:connection.id ~external_id:"u2" (fun was -> Option.to_result ~none:Unknown_resource was) = Error Unknown_resource
-  && store.find_connection connection.id = Some connection
-  && store.find_user ~connection_id:connection.id ~external_id:"u1" = Some user
-  && store.find_group ~connection_id:connection.id ~external_id:"g1" = Some group
-  && store.list_users ~connection_id:connection.id () = [ user ]

@@ -38,6 +38,28 @@ let contains_sub s sub =
 
 let text_declares_dialect text = contains_sub (plain text) (plain stanza)
 
+let%test "dialect detector accepts the canonical stanza" =
+  text_declares_dialect stanza
+
+let%test "dialect detector accepts the workspace-style multiline stanza" =
+  let t =
+    "(lang dune 3.16)\n(generate_opam_files true)\n\n(dialect\n (name mlx)\n (implementation\n  (extension mlx)\n  (merlin_reader fur)\n  (preprocess\n   (run %{bin:fur} mlx %{input-file}))))\n\n(package (name foo))"
+  in
+  text_declares_dialect t
+
+let%test "dialect detector rejects a dune-project with no dialect" =
+  not (text_declares_dialect "(lang dune 3.16)\n(package (name foo))")
+
+let%test "dialect detector rejects a NON-mlx dialect" =
+  not (text_declares_dialect "(dialect (name reason) (implementation (extension re)))")
+
+let%test "dialect detector ignores a commented-out stanza" =
+  not (text_declares_dialect (String.concat "\n; " ("" :: String.split_on_char '\n' stanza)))
+
+let%test "dialect detector knows it in one line, with a comment in it, and not the one of before fur" =
+  text_declares_dialect "(dialect (name mlx)\n ; JSX\n (implementation (extension mlx) (merlin_reader fur) (preprocess (run %{bin:fur} mlx %{input-file}))))"
+  && not (text_declares_dialect "(dialect (name mlx) (implementation (extension mlx) (merlin_reader fennec-mlx) (preprocess (run %{bin:fennec} mlx-pp %{input-file}))))")
+
 (* ── PURE: render the report ─────────────────────────────────────────────────────────────────────
    Layout: a header, one line per tool (✓/✗ + name + purpose), then the dialect-stanza line, then —
    if anything is wrong — a REMEDIES block with the exact fix per missing piece, else a green OK. *)
@@ -104,6 +126,66 @@ let render (tty : Tty.t) ~(tools : tool list) ~(project : project) : string * bo
   end;
   (Buffer.contents b, all_ok)
 
+(* render: a required tool missing ⇒ not ok, remedy printed *)
+let%test "render: missing required fennec ⇒ all_ok=false + prints `opam install fennec-cli`" =
+  let tools =
+    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
+      { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" } ]
+  in
+  let text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
+  let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
+  (not ok) && re "opam install fennec-cli" && re "INCOMPLETE"
+
+(* render: an OPTIONAL tool missing does NOT fail the verdict (e.g. node, or the optional ocamlmerlin-mlx) *)
+let%test "render: missing optional node ⇒ still all_ok=true" =
+  let tools =
+    [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
+      { name = "node"; found = false; required = false; purpose = "p"; remedy = "install node" } ]
+  in
+  let _text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
+  ok
+
+(* render: the optional ocamlmerlin-mlx missing does NOT fail the verdict (it is an editor upgrade) *)
+let%test "render: missing optional ocamlmerlin-mlx ⇒ still all_ok=true, noted as optional" =
+  let tools =
+    [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "r" };
+      { name = "ocamlmerlin-mlx"; found = false; required = false; purpose = "p"; remedy = "opam install ocamlmerlin-mlx" } ]
+  in
+  let text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
+  let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
+  ok && re "toolchain OK" && re "ocamlmerlin-mlx"
+
+(* render: identical remedies are de-duplicated (fennec + ocamlmerlin-fur both say install fennec-cli) *)
+let%test "render: duplicate remedies appear once" =
+  let tools =
+    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
+      { name = "ocamlmerlin-fur"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" } ]
+  in
+  let text, _ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
+  (* count occurrences of the remedy body line *)
+  let count_sub s sub =
+    let n = String.length sub and m = String.length s in
+    let rec go i acc = if i + n > m then acc else if String.sub s i n = sub then go (i+1) (acc+1) else go (i+1) acc in
+    go 0 0
+  in
+  count_sub text "opam install fennec-cli" = 1
+
+(* render: all present, with a dialect stanza → OK + green verdict *)
+let%fixture all_present_tools =
+  [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "r" };
+    { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
+    { name = "node"; found = true; required = false; purpose = "p"; remedy = "r" } ]
+
+let%test "render: all present + dialect ⇒ all_ok=true, says toolchain OK" =
+  let text, ok = render Tty.plain ~tools:all_present_tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
+  ok && (let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in re "toolchain OK")
+
+(* render: dialect stanza missing ⇒ not ok, the verbatim stanza is printed *)
+let%test "render: missing dialect stanza ⇒ all_ok=false + prints the paste-in stanza" =
+  let text, ok = render Tty.plain ~tools:all_present_tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = false } in
+  let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
+  (not ok) && re "(merlin_reader fur)" && re "(dialect"
+
 (* ── PURE: app topology (the guard for `fennec add app`) ───────────────────────────────────────────
    A page-app is the one structural thing that is not drop-a-file: it needs a client-bundle MIRROR and a
    MOUNT in server.ml. `fennec add app` writes the mirror and prints the mount; this catches the two ways
@@ -124,6 +206,35 @@ let analyze_apps ~(apps : string list) ~(server_ml : string) ~(root_dune : strin
       let mirrored = contains_sub root_dune (app ^ "_app_client") || List.mem (app ^ "_client") client_dirs in
       { app; mounted; mirrored })
     (List.sort compare apps)
+
+(* ── app-topology analysis ───────────────────────────────────────────────────────────────────────── *)
+
+(* a scaffold-shaped fixture: main is phantom (mirror lib in the root dune) + mounted; nothing else *)
+let%fixture root_dune_main = "(executable (name server) (libraries main_app))\n(subdir _client (subdir apps (subdir main_client (library (name main_app_client)))))"
+
+let%fixture server_main = "~mounts:[ Main_app.Routes.mount ]"
+
+let%test "topology: the scaffold's main app (phantom mirror + mounted) is clean" =
+  analyze_apps ~apps:[ "main" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
+  = [ { app = "main"; mounted = true; mirrored = true } ]
+
+let%test "topology: a gen'd app with a real _client mirror + a mount is clean" =
+  analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:(server_main ^ "; Blog_app.Routes.mount")
+    ~root_dune:root_dune_main ~client_dirs:[ "blog_client" ]
+  |> List.for_all (fun r -> r.mounted && r.mirrored)
+
+let%test "topology: an app created-but-not-mounted is flagged (mirror ok, mount missing)" =
+  let reports =
+    analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:server_main ~root_dune:root_dune_main
+      ~client_dirs:[ "blog_client" ]
+  in
+  List.find (fun r -> r.app = "blog") reports = { app = "blog"; mounted = false; mirrored = true }
+
+let%test "topology: a hand-created app with NO mirror is flagged" =
+  let reports =
+    analyze_apps ~apps:[ "main"; "wiki" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
+  in
+  List.find (fun r -> r.app = "wiki") reports = { app = "wiki"; mounted = false; mirrored = false }
 
 let render_apps (tty : Tty.t) (reports : app_report list) : string option =
   let issues = List.filter (fun r -> not r.mounted || not r.mirrored) reports in
@@ -157,6 +268,23 @@ let render_apps (tty : Tty.t) (reports : app_report list) : string option =
       issues;
     Some (Buffer.contents b)
   end
+
+let%test "render_apps: an all-clean project prints nothing (no news = good news)" =
+  render_apps Tty.plain [ { app = "main"; mounted = true; mirrored = true } ] = None
+
+let%fixture re_in text s =
+  let n = String.length s and m = String.length text in
+  let rec go i = i + n <= m && (String.sub text i n = s || go (i + 1)) in go 0
+
+let%test "render_apps: an unmounted app is named with the mount remedy" =
+  match render_apps Tty.plain [ { app = "blog"; mounted = false; mirrored = true } ] with
+  | Some s -> re_in s "not mounted" && re_in s "Blog_app.Routes.mount" && re_in s "blog_app"
+  | None -> false
+
+let%test "render_apps: an unmirrored app is named with the gen-app remedy" =
+  match render_apps Tty.plain [ { app = "wiki"; mounted = false; mirrored = false } ] with
+  | Some s -> re_in s "no client bundle mirror" && re_in s "fennec add app wiki"
+  | None -> false
 
 (* ── IO: probes ──────────────────────────────────────────────────────────────────────────────────
    `command -v NAME` via /bin/sh: POSIX, honours the inherited PATH exactly as the dialect's spawn of
@@ -225,132 +353,3 @@ let run () : int =
    | None -> ());
   flush stdout;
   if all_ok then 0 else 1
-
-(* ── tests (pure render + the dialect detector) ─────────────────────────────────────────────────── *)
-
-let%test "dialect detector accepts the canonical stanza" =
-  text_declares_dialect stanza
-
-let%test "dialect detector accepts the workspace-style multiline stanza" =
-  let t =
-    "(lang dune 3.16)\n(generate_opam_files true)\n\n(dialect\n (name mlx)\n (implementation\n  (extension mlx)\n  (merlin_reader fur)\n  (preprocess\n   (run %{bin:fur} mlx %{input-file}))))\n\n(package (name foo))"
-  in
-  text_declares_dialect t
-
-let%test "dialect detector rejects a dune-project with no dialect" =
-  not (text_declares_dialect "(lang dune 3.16)\n(package (name foo))")
-
-let%test "dialect detector rejects a NON-mlx dialect" =
-  not (text_declares_dialect "(dialect (name reason) (implementation (extension re)))")
-
-let%test "dialect detector ignores a commented-out stanza" =
-  not (text_declares_dialect (String.concat "\n; " ("" :: String.split_on_char '\n' stanza)))
-
-let%test "dialect detector knows it in one line, with a comment in it, and not the one of before fur" =
-  text_declares_dialect "(dialect (name mlx)\n ; JSX\n (implementation (extension mlx) (merlin_reader fur) (preprocess (run %{bin:fur} mlx %{input-file}))))"
-  && not (text_declares_dialect "(dialect (name mlx) (implementation (extension mlx) (merlin_reader fennec-mlx) (preprocess (run %{bin:fennec} mlx-pp %{input-file}))))")
-
-(* render: all present, with a dialect stanza → OK + green verdict *)
-let all_present_tools =
-  [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "r" };
-    { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
-    { name = "node"; found = true; required = false; purpose = "p"; remedy = "r" } ]
-
-let%test "render: all present + dialect ⇒ all_ok=true, says toolchain OK" =
-  let text, ok = render Tty.plain ~tools:all_present_tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
-  ok && (let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in re "toolchain OK")
-
-(* render: a required tool missing ⇒ not ok, remedy printed *)
-let%test "render: missing required fennec ⇒ all_ok=false + prints `opam install fennec-cli`" =
-  let tools =
-    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
-      { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" } ]
-  in
-  let text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
-  let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
-  (not ok) && re "opam install fennec-cli" && re "INCOMPLETE"
-
-(* render: dialect stanza missing ⇒ not ok, the verbatim stanza is printed *)
-let%test "render: missing dialect stanza ⇒ all_ok=false + prints the paste-in stanza" =
-  let text, ok = render Tty.plain ~tools:all_present_tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = false } in
-  let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
-  (not ok) && re "(merlin_reader fur)" && re "(dialect"
-
-(* render: an OPTIONAL tool missing does NOT fail the verdict (e.g. node, or the optional ocamlmerlin-mlx) *)
-let%test "render: missing optional node ⇒ still all_ok=true" =
-  let tools =
-    [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
-      { name = "node"; found = false; required = false; purpose = "p"; remedy = "install node" } ]
-  in
-  let _text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
-  ok
-
-(* render: the optional ocamlmerlin-mlx missing does NOT fail the verdict (it is an editor upgrade) *)
-let%test "render: missing optional ocamlmerlin-mlx ⇒ still all_ok=true, noted as optional" =
-  let tools =
-    [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "r" };
-      { name = "ocamlmerlin-mlx"; found = false; required = false; purpose = "p"; remedy = "opam install ocamlmerlin-mlx" } ]
-  in
-  let text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
-  let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
-  ok && re "toolchain OK" && re "ocamlmerlin-mlx"
-
-(* render: identical remedies are de-duplicated (fennec + ocamlmerlin-fur both say install fennec-cli) *)
-let%test "render: duplicate remedies appear once" =
-  let tools =
-    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
-      { name = "ocamlmerlin-fur"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" } ]
-  in
-  let text, _ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
-  (* count occurrences of the remedy body line *)
-  let count_sub s sub =
-    let n = String.length sub and m = String.length s in
-    let rec go i acc = if i + n > m then acc else if String.sub s i n = sub then go (i+1) (acc+1) else go (i+1) acc in
-    go 0 0
-  in
-  count_sub text "opam install fennec-cli" = 1
-
-(* ── app-topology analysis ───────────────────────────────────────────────────────────────────────── *)
-
-(* a scaffold-shaped fixture: main is phantom (mirror lib in the root dune) + mounted; nothing else *)
-let root_dune_main = "(executable (name server) (libraries main_app))\n(subdir _client (subdir apps (subdir main_client (library (name main_app_client)))))"
-let server_main = "~mounts:[ Main_app.Routes.mount ]"
-
-let%test "topology: the scaffold's main app (phantom mirror + mounted) is clean" =
-  analyze_apps ~apps:[ "main" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
-  = [ { app = "main"; mounted = true; mirrored = true } ]
-
-let%test "topology: a gen'd app with a real _client mirror + a mount is clean" =
-  analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:(server_main ^ "; Blog_app.Routes.mount")
-    ~root_dune:root_dune_main ~client_dirs:[ "blog_client" ]
-  |> List.for_all (fun r -> r.mounted && r.mirrored)
-
-let%test "topology: an app created-but-not-mounted is flagged (mirror ok, mount missing)" =
-  let reports =
-    analyze_apps ~apps:[ "main"; "blog" ] ~server_ml:server_main ~root_dune:root_dune_main
-      ~client_dirs:[ "blog_client" ]
-  in
-  List.find (fun r -> r.app = "blog") reports = { app = "blog"; mounted = false; mirrored = true }
-
-let%test "topology: a hand-created app with NO mirror is flagged" =
-  let reports =
-    analyze_apps ~apps:[ "main"; "wiki" ] ~server_ml:server_main ~root_dune:root_dune_main ~client_dirs:[]
-  in
-  List.find (fun r -> r.app = "wiki") reports = { app = "wiki"; mounted = false; mirrored = false }
-
-let re_in text s =
-  let n = String.length s and m = String.length text in
-  let rec go i = i + n <= m && (String.sub text i n = s || go (i + 1)) in go 0
-
-let%test "render_apps: an all-clean project prints nothing (no news = good news)" =
-  render_apps Tty.plain [ { app = "main"; mounted = true; mirrored = true } ] = None
-
-let%test "render_apps: an unmounted app is named with the mount remedy" =
-  match render_apps Tty.plain [ { app = "blog"; mounted = false; mirrored = true } ] with
-  | Some s -> re_in s "not mounted" && re_in s "Blog_app.Routes.mount" && re_in s "blog_app"
-  | None -> false
-
-let%test "render_apps: an unmirrored app is named with the gen-app remedy" =
-  match render_apps Tty.plain [ { app = "wiki"; mounted = false; mirrored = false } ] with
-  | Some s -> re_in s "no client bundle mirror" && re_in s "fennec add app wiki"
-  | None -> false

@@ -84,8 +84,6 @@ let calls_serve (src : string) : bool =
   let code = strip_noise src in
   contains code "Fennec.serve" || (contains code "open Fennec" && calls_word code "serve")
 
-(* ──── tests: calls_serve ──── *)
-
 let%test "qualified Fennec.serve" =
   calls_serve "let () = Fennec.serve [ ep ]"
 
@@ -133,6 +131,12 @@ let inline_test_libraries = function
       | _ -> None) tests
   | _ -> []
 
+let%test "inline runner discovery excludes disabled and conventional tests" =
+  let entry enabled target = List [List [Atom "enabled"; Atom enabled]; List [Atom "name"; Atom "cards"];
+    List [Atom "source_dir"; Atom "web"]; List [Atom "target"; Atom target]] in
+  inline_test_libraries (List [entry "true" "@web/runtest-cards"; entry "false" "@web/runtest-cards";
+    entry "true" "_build/default/web/cards.exe"]) = ["web","cards"]
+
 (* in the describe dir: lock-free while the dev loop's watch runs (runners are re-discovered when a
    library joins the graph) *)
 let describe_tests ~root = Build_dir.describe [ "tests"; "--root"; root ]
@@ -141,12 +145,6 @@ let inline_tests_of (described : Command.ended) =
   if Command.succeeded described then try Some (inline_test_libraries (parse described.out)) with Failure _ -> None else None
 
 let inline_tests ~root = inline_tests_of (Build_dir.ask ~root [ "tests"; "--root"; root ])
-
-let%test "inline runner discovery excludes disabled and conventional tests" =
-  let entry enabled target = List [List [Atom "enabled"; Atom enabled]; List [Atom "name"; Atom "cards"];
-    List [Atom "source_dir"; Atom "web"]; List [Atom "target"; Atom target]] in
-  inline_test_libraries (List [entry "true" "@web/runtest-cards"; entry "false" "@web/runtest-cards";
-    entry "true" "_build/default/web/cards.exe"]) = ["web","cards"]
 
 (* cwd relative to the workspace root ("" when at the root); None if cwd is outside root *)
 let cwd_rel ~root =

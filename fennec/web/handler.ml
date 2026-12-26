@@ -133,16 +133,42 @@ let csrf_field (conn : Conn.t) : Fur.vnode =
 let method_field (verb : string) : Fur.vnode =
   Fur.h "input" [ Fur.attr "type" "hidden"; Fur.attr "name" "_method"; Fur.attr "value" verb ] []
 
-(* ──────────────────────────── tests ──────────────────────────── *)
-
 module H = Paw.Http
 
-let contains hay needle =
+let%test "a view that found no record answers 404 — only inside its own scope, and ~status wins; else the status set before it" =
+  let conn () = Conn.make (H.make_request ~meth:H.GET ~path:"/import/nope" ()) in
+  let status_of conn = match Conn.resp conn with Some r -> r.H.status | None -> 0 in
+  let missing () = Fur.not_found (); Fur.text "Not found" in
+  let a = let c = conn () in status_of (scope c (fun () -> html c (missing ()))) in
+  let b = let c = conn () in status_of (scope c (fun () -> html c (Fur.text "here"))) in
+  let d = let c = conn () in status_of (scope c (fun () -> html ~status:410 c (missing ()))) in
+  let e = status_of (html (conn ()) (Fur.text "outside any scope")) in
+  let f = status_of (html (Conn.set_status 201 (conn ())) (Fur.text "made")) in
+  a = 404 && b = 200 && d = 410 && e = 200 && f = 201
+
+let%fixture contains hay needle =
   let nh = String.length hay and nn = String.length needle in
   let rec go i = if i + nn > nh then false else if String.sub hay i nn = needle then true else go (i + 1) in
   nn = 0 || go 0
 
-let resp_body c = (Option.get (Conn.resp c)).H.body
+let%test "the browser asks the page of a handler for the data of a component in it" =
+  let ask ?status query_string =
+    let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ~query_string ()) in
+    let request () = match Conn.current () with Some c -> Conn.query_string c | None -> "none" in
+    let view () = Fur.text (Fur.Data.value (Fur.Data.local "request" ~fallback:"…" (Fur.Data.Server_only.fn request))) in
+    let { H.status; headers; body } = Option.get (Conn.resp (scope c (fun () -> html ?status c (view ())))) in
+    (status, contains body "<html", List.assoc_opt "cache-control" headers, body)
+  in
+  let is_page expected (status, page, _, _) = page && status = expected in
+  ask "fur-data=request" = (200, false, Some "no-store", "fur-data=request")
+  && (match ask "fur-data=whose" with 404, false, Some "no-store", _ -> true | _ -> false)
+  && is_page 200 (ask "q=1") && is_page 404 (ask ~status:404 "fur-data=request")
+
+let%test "method_field emits the override input; csrf_field is empty without the paw" =
+  contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}
+  && Fur.to_html (csrf_field (Conn.make (H.make_request ~meth:H.GET ~path:"/" ()))) = ""
+
+let%fixture resp_body c = (Option.get (Conn.resp c)).H.body
 
 let%test "html renders a static document: body present, NO seed/bundle script" =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
@@ -170,13 +196,20 @@ let%test "a handler's view reads the request's query and path params, like a pag
   html c view in
   contains out "<p>employer|acme|/join/acme</p>"
 
+let%test "what a component fetches is in the page of a handler, also when the view itself has asked for it" =
+  let greeting name = Fur.Data.local name ~fallback:"…" (Fur.Data.Server_only.fn (fun () -> "hello " ^ name)) in
+  let shown g () = Fur.text (Fur.Data.value g) in
+  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
+  let out = resp_body (scope c (fun () -> let g = greeting "bear" in html c (Fur.h "main" [] [ Fur.comp ~cid:"bear" (fun () -> shown g); Fur.comp ~cid:"fox" (fun () -> shown (greeting "fox")) ]))) in
+  contains out "hello bear" && contains out "hello fox" && not (contains out "…")
+
 type greeting = { who : string }
 
-let greeting = Sift.(seal (record (fun who -> { who }) |> field (req "who" string) (fun g -> g.who)))
+let%fixture greeting () = Sift.(seal (record (fun who -> { who }) |> field (req "who" string) (fun g -> g.who)))
 
-let served ?styles ?template ?(query_string = "") ?(view = fun g -> Fur.h "h1" [] [ Fur.text ("Hi " ^ g.who) ]) load =
+let%fixture served ?styles ?template ?(query_string = "") ?(view = fun g -> Fur.h "h1" [] [ Fur.text ("Hi " ^ g.who) ]) load =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/greet" ~query_string ()) in
-  let { H.status; body; _ } = Option.get (Conn.resp (serve ?styles ?template ~name:"greet" ~codec:greeting ~load ~view c)) in
+  let { H.status; body; _ } = Option.get (Conn.resp (serve ?styles ?template ~name:"greet" ~codec:(greeting ()) ~load ~view c)) in
   (status, body)
 
 let%test "a live page has its payload, its bundle and an element for it; the same page as HTML has none of them" =
@@ -205,38 +238,3 @@ let%test "the data of a component is on the first frame of a live page, and in w
   let greeting () = let g = Fur.Data.local "greeting" ~fallback:"…" (Fur.Data.Server_only.fn (fun () -> "from the server")) in fun () -> Fur.text (Fur.Data.value g) in
   let page = snd (served ~view:(fun _ -> Fur.comp ~cid:"greeting" greeting) (fun _ -> Render { who = "Ada" })) in
   contains page ">from the server<" && contains page {|"?fur-data=greeting":"from the server"|}
-
-let%test "a view that found no record answers 404 — only inside its own scope, and ~status wins; else the status set before it" =
-  let conn () = Conn.make (H.make_request ~meth:H.GET ~path:"/import/nope" ()) in
-  let status_of conn = match Conn.resp conn with Some r -> r.H.status | None -> 0 in
-  let missing () = Fur.not_found (); Fur.text "Not found" in
-  let a = let c = conn () in status_of (scope c (fun () -> html c (missing ()))) in
-  let b = let c = conn () in status_of (scope c (fun () -> html c (Fur.text "here"))) in
-  let d = let c = conn () in status_of (scope c (fun () -> html ~status:410 c (missing ()))) in
-  let e = status_of (html (conn ()) (Fur.text "outside any scope")) in
-  let f = status_of (html (Conn.set_status 201 (conn ())) (Fur.text "made")) in
-  a = 404 && b = 200 && d = 410 && e = 200 && f = 201
-
-let%test "the browser asks the page of a handler for the data of a component in it" =
-  let ask ?status query_string =
-    let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ~query_string ()) in
-    let request () = match Conn.current () with Some c -> Conn.query_string c | None -> "none" in
-    let view () = Fur.text (Fur.Data.value (Fur.Data.local "request" ~fallback:"…" (Fur.Data.Server_only.fn request))) in
-    let { H.status; headers; body } = Option.get (Conn.resp (scope c (fun () -> html ?status c (view ())))) in
-    (status, contains body "<html", List.assoc_opt "cache-control" headers, body)
-  in
-  let is_page expected (status, page, _, _) = page && status = expected in
-  ask "fur-data=request" = (200, false, Some "no-store", "fur-data=request")
-  && (match ask "fur-data=whose" with 404, false, Some "no-store", _ -> true | _ -> false)
-  && is_page 200 (ask "q=1") && is_page 404 (ask ~status:404 "fur-data=request")
-
-let%test "what a component fetches is in the page of a handler, also when the view itself has asked for it" =
-  let greeting name = Fur.Data.local name ~fallback:"…" (Fur.Data.Server_only.fn (fun () -> "hello " ^ name)) in
-  let shown g () = Fur.text (Fur.Data.value g) in
-  let c = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
-  let out = resp_body (scope c (fun () -> let g = greeting "bear" in html c (Fur.h "main" [] [ Fur.comp ~cid:"bear" (fun () -> shown g); Fur.comp ~cid:"fox" (fun () -> shown (greeting "fox")) ]))) in
-  contains out "hello bear" && contains out "hello fox" && not (contains out "…")
-
-let%test "method_field emits the override input; csrf_field is empty without the paw" =
-  contains (Fur.to_html (method_field "DELETE")) {|name="_method"|}
-  && Fur.to_html (csrf_field (Conn.make (H.make_request ~meth:H.GET ~path:"/" ()))) = ""

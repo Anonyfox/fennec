@@ -28,6 +28,12 @@ let policy =
   R.policy
     [ R.role manager [ read; read_all; write; manage ]; R.role rep [ read; write ]; R.role viewer [ read; read_all ] ]
 
+let%test "the policy is the matrix" =
+  let allows role p = R.role_allows policy ~role ~permission:p in
+  allows manager read && allows manager read_all && allows manager write && allows manager manage
+  && allows rep read && (not (allows rep read_all)) && allows rep write && (not (allows rep manage))
+  && allows viewer read && allows viewer read_all && (not (allows viewer write)) && not (allows viewer manage)
+
 (* Burrowbook's accounts setup, declared once: the server and the console both boot with it, so an
    operator's phrase is authorized exactly as a request is *)
 let () =
@@ -38,6 +44,9 @@ let () =
       session = { Accounts.defaults.session with validate_every_request = true } }
 
 let role_of_staff = function Staff.Manager -> manager | Staff.Rep -> rep | Staff.Viewer -> viewer
+
+let%test "every staff role is a policy role" =
+  List.for_all (fun r -> R.Role.name (role_of_staff r) = Staff.role_slug r) Staff.roles
 
 let can uid p = Accounts.permits uid p
 
@@ -73,12 +82,3 @@ let writable ~uid id =
   require uid write;
   if not (can uid manage || d.owner = uid) then Fennec.not_found ();
   d
-
-let%test "the policy is the matrix" =
-  let allows role p = R.role_allows policy ~role ~permission:p in
-  allows manager read && allows manager read_all && allows manager write && allows manager manage
-  && allows rep read && (not (allows rep read_all)) && allows rep write && (not (allows rep manage))
-  && allows viewer read && allows viewer read_all && (not (allows viewer write)) && not (allows viewer manage)
-
-let%test "every staff role is a policy role" =
-  List.for_all (fun r -> R.Role.name (role_of_staff r) = Staff.role_slug r) Staff.roles

@@ -784,61 +784,12 @@ let files ~(name : string) : (string * string) list =
     ("public/favicon.svg", favicon_svg);
     ("public/robots.txt", robots_txt) ]
 
-(* ── IO ──────────────────────────────────────────────────────────────────────────────────────── *)
+let%test "the _client plumbing is phantom: no _client/ source file is emitted" =
+  not (List.exists (fun (p, _) -> String.length p >= 8 && String.sub p 0 8 = "_client/") (files ~name:"demo"))
 
-let write_file = Scaffold.write_file
+let%fixture find_file name rel = List.assoc rel (files ~name)
 
-(* a project name must be a sane directory name: no slashes / leading dot / control chars. And the package gets it: opam wants
-   a letter in there *)
-let valid_project_name (s : string) : bool =
-  s <> "" && s.[0] <> '.' && s.[0] <> '-'
-  && String.exists (fun c -> c >= 'a' && c <= 'z') (Scaffold.lib_name_of s)
-  && String.for_all (fun c -> c <> '/' && c <> '\\' && c <> '\000') s
-  && not (String.contains s ' ')
-
-let dir_is_empty dir =
-  match Sys.readdir dir with [||] -> true | _ -> false | exception _ -> true
-
-let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
-  if not (valid_project_name name) then begin
-    Printf.eprintf
-      "fennec new: invalid project name %S — use a directory-safe name (letters, digits, - or _, at least one letter)\n"
-      name;
-    1
-  end
-  else begin
-    let target = Filename.concat in_dir name in
-    if Sys.file_exists target && not (dir_is_empty target) then begin
-      Printf.eprintf "fennec new: %s already exists and is not empty — pick another name or remove it\n" target;
-      1
-    end
-    else begin
-      (* a stale CLI scaffolds code the installed libraries reject — say so BEFORE writing anything *)
-      Option.iter (fun m -> Printf.eprintf "fennec new: warning: %s\n%!" m) (Version_skew.check ~root:in_dir ());
-      let fs = files ~name in
-      List.iter (fun (rel, contents) -> write_file (Filename.concat target rel) contents) fs;
-      Printf.printf "Created %s/ — a full isomorphic Fennec app (SSR + a hydrated island):\n" name;
-      List.iter (fun (rel, _) -> Printf.printf "  %s/%s\n" name rel) fs;
-      Printf.printf
-        "\nNext:\n\
-        \  cd %s\n\
-        \  dune build              # compile everything (server + the _client bundle)\n\
-        \  fennec dev              # run with livereload; the counter island hydrates in the browser\n\
-        \  fennec discover \"TASK\"   # find the Fennec API for whatever you build next\n\n\
-         Stuck on the editor or build? Run `fennec doctor`.\n"
-        name;
-      flush stdout;
-      0
-    end
-  end
-
-(* ── tests (pure name sanitizer + file-set shape) ─────────────────────────────────────────────── *)
-
-(* lib_name_of / subst are tested in Scaffold; here we test the file SET this module emits. *)
-
-let find_file name rel = List.assoc rel (files ~name)
-
-let contains hay needle =
+let%fixture contains hay needle =
   let n = String.length needle and m = String.length hay in
   let rec go i = i + n <= m && (String.sub hay i n = needle || go (i + 1)) in
   go 0
@@ -924,9 +875,6 @@ let%test "the library list is written ONCE: the server and the generated console
   && contains root "(libraries app_server fennec.console.engine))"
   && contains root "Fennec.console_run ()" && not (List.mem_assoc "console.ml" (files ~name:"demo"))
 
-let%test "the _client plumbing is phantom: no _client/ source file is emitted" =
-  not (List.exists (fun (p, _) -> String.length p >= 8 && String.sub p 0 8 = "_client/") (files ~name:"demo"))
-
 let%test "the client mirror lib names live in the root dune's plumbing block (main_app_client, *_client leaves)" =
   let root = find_file "demo" "dune" in
   contains root "(name main_app_client)"
@@ -945,3 +893,51 @@ let%test "workflows/ is always-on: scaffolded empty, linked whole by server + co
   && List.length (String.split_on_char '\n' root |> List.filter (fun l -> contains l "app_workflows" && not (contains l ";"))) = 1
   && contains (find_file "demo" "server.ml") "~on_start:setup"
   && contains (find_file "demo" "workflows/README.md") "let[@workflow]"
+
+(* ── IO ──────────────────────────────────────────────────────────────────────────────────────── *)
+
+let write_file = Scaffold.write_file
+
+(* a project name must be a sane directory name: no slashes / leading dot / control chars. And the package gets it: opam wants
+   a letter in there *)
+let valid_project_name (s : string) : bool =
+  s <> "" && s.[0] <> '.' && s.[0] <> '-'
+  && String.exists (fun c -> c >= 'a' && c <= 'z') (Scaffold.lib_name_of s)
+  && String.for_all (fun c -> c <> '/' && c <> '\\' && c <> '\000') s
+  && not (String.contains s ' ')
+
+let dir_is_empty dir =
+  match Sys.readdir dir with [||] -> true | _ -> false | exception _ -> true
+
+let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
+  if not (valid_project_name name) then begin
+    Printf.eprintf
+      "fennec new: invalid project name %S — use a directory-safe name (letters, digits, - or _, at least one letter)\n"
+      name;
+    1
+  end
+  else begin
+    let target = Filename.concat in_dir name in
+    if Sys.file_exists target && not (dir_is_empty target) then begin
+      Printf.eprintf "fennec new: %s already exists and is not empty — pick another name or remove it\n" target;
+      1
+    end
+    else begin
+      (* a stale CLI scaffolds code the installed libraries reject — say so BEFORE writing anything *)
+      Option.iter (fun m -> Printf.eprintf "fennec new: warning: %s\n%!" m) (Version_skew.check ~root:in_dir ());
+      let fs = files ~name in
+      List.iter (fun (rel, contents) -> write_file (Filename.concat target rel) contents) fs;
+      Printf.printf "Created %s/ — a full isomorphic Fennec app (SSR + a hydrated island):\n" name;
+      List.iter (fun (rel, _) -> Printf.printf "  %s/%s\n" name rel) fs;
+      Printf.printf
+        "\nNext:\n\
+        \  cd %s\n\
+        \  dune build              # compile everything (server + the _client bundle)\n\
+        \  fennec dev              # run with livereload; the counter island hydrates in the browser\n\
+        \  fennec discover \"TASK\"   # find the Fennec API for whatever you build next\n\n\
+         Stuck on the editor or build? Run `fennec doctor`.\n"
+        name;
+      flush stdout;
+      0
+    end
+  end

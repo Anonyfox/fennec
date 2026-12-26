@@ -204,6 +204,48 @@ let files ~(app : string) : (string * string) list =
     (Printf.sprintf "web/documents/%s_shell.mlx" app, t shell_mlx);
     (Printf.sprintf "_client/apps/%s_client/dune" app, t mirror_dune) ]
 
+let%test "the app folder name is sanitized into every path + lib name" =
+  let fs = files ~app:(sanitize "My-Admin") in
+  List.mem_assoc "web/apps/my_admin/dune" fs
+  && List.mem_assoc "_client/apps/my_admin_client/dune" fs
+
+let%fixture contains hay needle =
+  let n = String.length needle and m = String.length hay in
+  let rec go i = i + n <= m && (String.sub hay i n = needle || go (i + 1)) in
+  go 0
+
+let%fixture find rel app = List.assoc rel (files ~app)
+
+let%test "the server lib is <app>_app; the mirror lib is <app>_app_client" =
+  contains (find "web/apps/shop/dune" "shop") "(name shop_app)"
+  && contains (find "_client/apps/shop_client/dune" "shop") "(name shop_app_client)"
+
+let%test "the mirror links the shared component + document client mirrors + strips with -browser" =
+  let m = find "_client/apps/blog_client/dune" "blog" in
+  contains m "app_components_client" && contains m "app_documents_client" && contains m "-browser"
+
+let%test "the app defaults to a /<app> subpath (a second app can't also own the whole host)" =
+  contains (find "web/apps/docs/main.mlx" "docs") {|let base = "/docs"|}
+
+let%test "no line of the home page's text ends in front of an element, where the blank would be lost" =
+  let lines = List.map String.trim (String.split_on_char '\n' (find "web/apps/blog/index.mlx" "blog")) in
+  let glued line next = line <> "" && (not (List.mem line.[String.length line - 1] [ '>'; ')'; '='; '"' ])) && String.starts_with ~prefix:"<" next in
+  not (List.exists2 glued (List.filteri (fun i _ -> i < List.length lines - 1) lines) (List.tl lines))
+
+let%test "route-gen glue wires BOTH the server lib and the client mirror" =
+  contains (find "web/apps/api/dune" "api") "route-gen glue"
+  && contains (find "_client/apps/api_client/dune" "api") "route-gen glue"
+
+(* the crux: the app gets its OWN document, pointing at its OWN sheet — never the first app's; its bundle
+   is the mount's to name ([Doc.scripts]), so no shell can point at the wrong one. *)
+let%test "a per-app document shell is generated in web/documents/, pointing at /_apps/<app>/" =
+  let s = find "web/documents/blog_shell.mlx" "blog" in
+  contains s "/_apps/blog/main.css" && contains s "{Doc.scripts ctx}" && not (contains s "main.js")
+
+let%test "the app's main.mlx binds its own shell (Blog_shell), not the shared Default" =
+  let m = find "web/apps/blog/main.mlx" "blog" in
+  contains m "let template = Blog_shell.make" && not (contains m "Default.make")
+
 (* ── validation ───────────────────────────────────────────────────────────────────────────────────
 
    Every failure is a clear, actionable message; nothing is written until ALL checks pass (create-only +
@@ -221,6 +263,9 @@ let ef = Printf.eprintf
    invent a name from garbage the user typed ("!!!" → "app") *)
 let has_alnum name =
   String.exists (fun c -> (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) name
+
+let%test "has_alnum rejects all-garbage names (so add app won't silently invent 'app')" =
+  (not (has_alnum "!!!")) && (not (has_alnum "")) && (not (has_alnum " -_ ")) && has_alnum "blog" && has_alnum "3d"
 
 let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
   let app = sanitize name in
@@ -274,50 +319,3 @@ let run ?(in_dir = Sys.getcwd ()) (name : string) : int =
       0
     end
   end
-
-(* ── tests (pure file-set shape) ──────────────────────────────────────────────────────────────────── *)
-
-let contains hay needle =
-  let n = String.length needle and m = String.length hay in
-  let rec go i = i + n <= m && (String.sub hay i n = needle || go (i + 1)) in
-  go 0
-
-let find rel app = List.assoc rel (files ~app)
-
-let%test "the app folder name is sanitized into every path + lib name" =
-  let fs = files ~app:(sanitize "My-Admin") in
-  List.mem_assoc "web/apps/my_admin/dune" fs
-  && List.mem_assoc "_client/apps/my_admin_client/dune" fs
-
-let%test "the server lib is <app>_app; the mirror lib is <app>_app_client" =
-  contains (find "web/apps/shop/dune" "shop") "(name shop_app)"
-  && contains (find "_client/apps/shop_client/dune" "shop") "(name shop_app_client)"
-
-let%test "the mirror links the shared component + document client mirrors + strips with -browser" =
-  let m = find "_client/apps/blog_client/dune" "blog" in
-  contains m "app_components_client" && contains m "app_documents_client" && contains m "-browser"
-
-let%test "the app defaults to a /<app> subpath (a second app can't also own the whole host)" =
-  contains (find "web/apps/docs/main.mlx" "docs") {|let base = "/docs"|}
-
-let%test "no line of the home page's text ends in front of an element, where the blank would be lost" =
-  let lines = List.map String.trim (String.split_on_char '\n' (find "web/apps/blog/index.mlx" "blog")) in
-  let glued line next = line <> "" && (not (List.mem line.[String.length line - 1] [ '>'; ')'; '='; '"' ])) && String.starts_with ~prefix:"<" next in
-  not (List.exists2 glued (List.filteri (fun i _ -> i < List.length lines - 1) lines) (List.tl lines))
-
-let%test "route-gen glue wires BOTH the server lib and the client mirror" =
-  contains (find "web/apps/api/dune" "api") "route-gen glue"
-  && contains (find "_client/apps/api_client/dune" "api") "route-gen glue"
-
-(* the crux: the app gets its OWN document, pointing at its OWN sheet — never the first app's; its bundle
-   is the mount's to name ([Doc.scripts]), so no shell can point at the wrong one. *)
-let%test "a per-app document shell is generated in web/documents/, pointing at /_apps/<app>/" =
-  let s = find "web/documents/blog_shell.mlx" "blog" in
-  contains s "/_apps/blog/main.css" && contains s "{Doc.scripts ctx}" && not (contains s "main.js")
-
-let%test "the app's main.mlx binds its own shell (Blog_shell), not the shared Default" =
-  let m = find "web/apps/blog/main.mlx" "blog" in
-  contains m "let template = Blog_shell.make" && not (contains m "Default.make")
-
-let%test "has_alnum rejects all-garbage names (so add app won't silently invent 'app')" =
-  (not (has_alnum "!!!")) && (not (has_alnum "")) && (not (has_alnum " -_ ")) && has_alnum "blog" && has_alnum "3d"

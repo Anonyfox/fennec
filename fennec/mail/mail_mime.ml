@@ -101,57 +101,6 @@ let serialize ~from ~to_ ~cc ?reply_to ~subject ?text ?html ?(headers = []) ?(at
   let about_the_body = ("MIME-Version", "1.0") :: body_entity.headers in
   render { headers = without theirs ours @ without about_the_body theirs @ about_the_body; body = body_entity.body }
 
-(* ---- inline tests ---- *)
-
-let contains hay sub =
-  let hl = String.length hay and sl = String.length sub in
-  let rec go i = i + sl <= hl && (String.sub hay i sl = sub || go (i + 1)) in
-  sl = 0 || go 0
-
-let ada = A.v ~name:"Ada" "ada@example.com"
-let bob = A.v "bob@example.com"
-
-let%test "text+html becomes multipart/alternative with both parts base64-encoded" =
-  let m = serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"Hi" ~text:"plain" ~html:"<b>rich</b>" () in
-  contains m "Content-Type: multipart/alternative;"
-  && contains m "Content-Type: text/plain; charset=UTF-8"
-  && contains m "Content-Type: text/html; charset=UTF-8"
-  && contains m (Base64.encode_string "plain")
-  && contains m (Base64.encode_string "<b>rich</b>")
-  && contains m "\r\n" (* CRLF line endings *)
-
-let%test "html-only is a single text/html part (no multipart)" =
-  let m = serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"Hi" ~html:"<p>x</p>" () in
-  contains m "Content-Type: text/html; charset=UTF-8" && not (contains m "multipart/")
-
-let%test "attachments wrap the body in multipart/mixed with a filename disposition" =
-  let m =
-    serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"Hi" ~text:"hi"
-      ~attachments:[ { filename = "r.pdf"; content_type = "application/pdf"; content = "%PDF" } ]
-      ()
-  in
-  contains m "Content-Type: multipart/mixed;"
-  && contains m "Content-Disposition: attachment;\r\n filename=\"r.pdf\"\r\n"
-  && contains m (Base64.encode_string "%PDF")
-
-let%test "required headers are present; a non-ASCII subject is RFC-2047 encoded; Cc only when given" =
-  let m = serialize ~from:ada ~to_:[ bob ] ~cc:[ ada ] ~subject:"Café" ~text:"x" () in
-  contains m "From: Ada <ada@example.com>"
-  && contains m "To: bob@example.com"
-  && contains m "Cc: Ada <ada@example.com>"
-  && contains m "MIME-Version: 1.0"
-  && contains m "Message-ID: <"
-  && contains m ("Subject: =?UTF-8?B?" ^ Base64.encode_string "Café" ^ "?=")
-  && not (contains (serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"s" ~text:"x" ()) "Cc:")
-
-let%test_unit "a header of the program's own takes the place of ours" =
-  let mail = serialize ~from:ada ~to_:[ bob ] ~cc:[] ~subject:"Hi" ~text:"x" ~headers:[ ("Message-Id", "<7@x>"); ("In-Reply-To", "<6@x>"); ("content-type", "text/x") ] () in
-  let is_there once line = Hunt_unit.check line (List.length (List.filter (( = ) (line ^ "\r")) (String.split_on_char '\n' mail)) = once) in
-  is_there 1 "Message-Id: <7@x>";
-  is_there 1 "In-Reply-To: <6@x>";
-  is_there 1 "Content-Type: text/plain; charset=UTF-8";
-  Hunt_unit.check "nothing else" (not (contains mail "Message-ID:" || contains mail "content-type:"))
-
 (* the names of all headers, those of the parts too: nothing else in a mail has a line with a colon in it *)
 let%fixture names_ mail =
   String.split_on_char '\n' (String.map (fun c -> if c = '\r' then '\n' else c) mail)
@@ -174,12 +123,62 @@ let%test_unit "no text brings a header of its own" =
       harmless "kind of a file" (mail ~kind:evil ()))
     [ "a\r\nX-Evil: 1"; "a\nX-Evil: 1"; "a\rX-Evil: 1"; "\"\r\n\r\nX-Evil: 1"; "é\r\nX-Evil: 1" ]
 
+let%fixture contains hay sub =
+  let hl = String.length hay and sl = String.length sub in
+  let rec go i = i + sl <= hl && (String.sub hay i sl = sub || go (i + 1)) in
+  sl = 0 || go 0
+
+let%fixture ada () = A.v ~name:"Ada" "ada@example.com"
+
 let%test_unit "no line is longer than a mail may have" =
   let many = List.init 200 (fun i -> A.v ~name:(Printf.sprintf "Somebody %d" i) (Printf.sprintf "somebody.%d@example.com" i)) in
   let mail =
-    serialize ~from:ada ~to_:many ~cc:many ~subject:(String.make 3000 'x') ~text:(String.make 3000 'x') ~headers:[ ("X-Long", String.make 3000 'x') ]
+    serialize ~from:(ada ()) ~to_:many ~cc:many ~subject:(String.make 3000 'x') ~text:(String.make 3000 'x') ~headers:[ ("X-Long", String.make 3000 'x') ]
       ~attachments:[ { filename = String.concat "" (List.init 127 (fun _ -> "é")); content_type = "text/plain"; content = "x" } ]
       ()
   in
   let longest = List.fold_left (fun most line -> max most (String.length line)) 0 (String.split_on_char '\n' mail) in
   Hunt_unit.check (Printf.sprintf "the longest line has %d letters" longest) (longest <= 998)
+
+let%fixture bob () = A.v "bob@example.com"
+
+let%test "text+html becomes multipart/alternative with both parts base64-encoded" =
+  let m = serialize ~from:(ada ()) ~to_:[ (bob ()) ] ~cc:[] ~subject:"Hi" ~text:"plain" ~html:"<b>rich</b>" () in
+  contains m "Content-Type: multipart/alternative;"
+  && contains m "Content-Type: text/plain; charset=UTF-8"
+  && contains m "Content-Type: text/html; charset=UTF-8"
+  && contains m (Base64.encode_string "plain")
+  && contains m (Base64.encode_string "<b>rich</b>")
+  && contains m "\r\n" (* CRLF line endings *)
+
+let%test "html-only is a single text/html part (no multipart)" =
+  let m = serialize ~from:(ada ()) ~to_:[ (bob ()) ] ~cc:[] ~subject:"Hi" ~html:"<p>x</p>" () in
+  contains m "Content-Type: text/html; charset=UTF-8" && not (contains m "multipart/")
+
+let%test "attachments wrap the body in multipart/mixed with a filename disposition" =
+  let m =
+    serialize ~from:(ada ()) ~to_:[ (bob ()) ] ~cc:[] ~subject:"Hi" ~text:"hi"
+      ~attachments:[ { filename = "r.pdf"; content_type = "application/pdf"; content = "%PDF" } ]
+      ()
+  in
+  contains m "Content-Type: multipart/mixed;"
+  && contains m "Content-Disposition: attachment;\r\n filename=\"r.pdf\"\r\n"
+  && contains m (Base64.encode_string "%PDF")
+
+let%test "required headers are present; a non-ASCII subject is RFC-2047 encoded; Cc only when given" =
+  let m = serialize ~from:(ada ()) ~to_:[ (bob ()) ] ~cc:[ (ada ()) ] ~subject:"Café" ~text:"x" () in
+  contains m "From: Ada <ada@example.com>"
+  && contains m "To: bob@example.com"
+  && contains m "Cc: Ada <ada@example.com>"
+  && contains m "MIME-Version: 1.0"
+  && contains m "Message-ID: <"
+  && contains m ("Subject: =?UTF-8?B?" ^ Base64.encode_string "Café" ^ "?=")
+  && not (contains (serialize ~from:(ada ()) ~to_:[ (bob ()) ] ~cc:[] ~subject:"s" ~text:"x" ()) "Cc:")
+
+let%test_unit "a header of the program's own takes the place of ours" =
+  let mail = serialize ~from:(ada ()) ~to_:[ (bob ()) ] ~cc:[] ~subject:"Hi" ~text:"x" ~headers:[ ("Message-Id", "<7@x>"); ("In-Reply-To", "<6@x>"); ("content-type", "text/x") ] () in
+  let is_there once line = Hunt_unit.check line (List.length (List.filter (( = ) (line ^ "\r")) (String.split_on_char '\n' mail)) = once) in
+  is_there 1 "Message-Id: <7@x>";
+  is_there 1 "In-Reply-To: <6@x>";
+  is_there 1 "Content-Type: text/plain; charset=UTF-8";
+  Hunt_unit.check "nothing else" (not (contains mail "Message-ID:" || contains mail "content-type:"))

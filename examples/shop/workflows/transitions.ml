@@ -12,8 +12,20 @@ let next (s : Order.status) (a : action) : Order.status option =
   | (Awaiting_payment | Paid), Cancel -> Some Cancelled
   | _ -> None
 
+let%test "the state machine: only listed moves are legal" =
+  next Awaiting_payment Mark_paid = Some Paid
+  && next Awaiting_payment Ship = None
+  && next Paid Ship = Some Shipped
+  && next Shipped Cancel = None
+  && next Delivered Deliver = None
+  && next Cancelled Mark_paid = None
+
 (* the moves an order in [s] offers — what the back room renders as buttons *)
 let actions (s : Order.status) = List.filter (fun a -> next s a <> None) [ Mark_paid; Ship; Deliver; Cancel ]
+
+let%test "an order offers exactly the buttons its state allows" =
+  actions Awaiting_payment = [ Mark_paid; Cancel ] && actions Paid = [ Ship; Cancel ] && actions Shipped = [ Deliver ]
+  && actions Delivered = [] && actions Cancelled = []
 
 let action_label = function Mark_paid -> "Mark paid" | Ship -> "Ship" | Deliver -> "Mark delivered" | Cancel -> "Cancel"
 let action_slug = function Mark_paid -> "paid" | Ship -> "ship" | Deliver -> "deliver" | Cancel -> "cancel"
@@ -55,15 +67,3 @@ let[@after cancel] cancelled_mail (o : Order.t) = Mails.send (Mails.cancelled o)
 (* the dispatcher the back room's one POST route calls *)
 let apply (id : string) : action -> Order.t = function
   | Mark_paid -> mark_paid id | Ship -> ship id | Deliver -> deliver id | Cancel -> cancel id
-
-let%test "the state machine: only listed moves are legal" =
-  next Awaiting_payment Mark_paid = Some Paid
-  && next Awaiting_payment Ship = None
-  && next Paid Ship = Some Shipped
-  && next Shipped Cancel = None
-  && next Delivered Deliver = None
-  && next Cancelled Mark_paid = None
-
-let%test "an order offers exactly the buttons its state allows" =
-  actions Awaiting_payment = [ Mark_paid; Cancel ] && actions Paid = [ Ship; Cancel ] && actions Shipped = [ Deliver ]
-  && actions Delivered = [] && actions Cancelled = []

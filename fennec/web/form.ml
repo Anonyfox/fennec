@@ -115,7 +115,7 @@ let wire_pairs (c : 'a Sift.t) (v : 'a) : (string * string) list =
 
 type round = { n : int; ratio : float; tags : string list; on : bool; note : string option }
 
-let round_codec =
+let%fixture round_codec () =
   Sift.(
     record (fun n ratio tags on note -> { n; ratio; tags; on; note })
     |> field (req "n" int) (fun r -> r.n)
@@ -126,7 +126,7 @@ let round_codec =
     |> seal)
 
 let%test "wire_pairs is what a form would submit: numbers as digits, a ticked box, repeated list keys" =
-  wire_pairs round_codec { n = 3; ratio = 0.25; tags = [ "a"; "b" ]; on = true; note = None }
+  wire_pairs (round_codec ()) { n = 3; ratio = 0.25; tags = [ "a"; "b" ]; on = true; note = None }
   = [ ("n", "3"); ("ratio", "0.25"); ("tags", "a"); ("tags", "b"); ("on", "true") ]
 
 let%prop "parse_assoc reads back exactly what wire_pairs writes" =
@@ -139,7 +139,7 @@ let%prop "parse_assoc reads back exactly what wire_pairs writes" =
         let ratio = if Float.is_nan ratio then 0. else ratio in
         let note = match note with Some s when String.trim s = "" -> None | x -> x (* a blank input is no value *) in
         let r = { n; ratio; tags; on; note } in
-        parse_assoc round_codec (wire_pairs round_codec r) = Ok r))
+        parse_assoc (round_codec ()) (wire_pairs (round_codec ()) r) = Ok r))
 
 (* A browser sends a line break as two characters, and counts one: in a textarea's [maxlength], in its value, on a live page. *)
 let line_breaks text =
@@ -317,49 +317,10 @@ let serve ?styles ?template ?(missing = Handler.missing_view) ~codec ~view ~subm
 let redirect ?flash ?alert (url : string) : outcome = Redirect { url; flash; alert }
 let page (v : Fur.vnode) : outcome = Page v
 
-(* ──────────────────────────── tests ──────────────────────────── *)
-
 module H = Paw.Http
-
-type signup = { email : string; age : int; tags : string list; subscribe : bool }
-
-let signup_codec =
-  Sift.(
-    seal
-      (record (fun email age tags subscribe -> { email; age; tags; subscribe })
-      |> field (req "email" (email string)) (fun t -> t.email)
-      |> field (req "age" (min_i 18 int)) (fun t -> t.age)
-      |> field (opt_list "tags" (non_empty string)) (fun t -> t.tags)
-      |> field (req "subscribe" bool) (fun t -> t.subscribe)))
-
-let f_email = Sift.(req "email" (email string))
-let f_age = Sift.(req "age" (min_i 18 int))
-
-let%test "read/parse_assoc: valid form coerces strings to typed values" =
-  match parse_assoc signup_codec [ ("email", "a@b.com"); ("age", "30"); ("tags", "x"); ("tags", "y"); ("subscribe", "on") ] with
-  | Ok s -> s.email = "a@b.com" && s.age = 30 && s.tags = [ "x"; "y" ] && s.subscribe = true
-  | Error _ -> false
 
 let%test "read: Sift.unit is the codec of a form with no fields (an upload, a confirm button)" =
   parse_assoc Sift.unit [] = Ok () && parse_assoc Sift.unit [ ("_csrf", "t"); ("action", "go") ] = Ok ()
-
-let%test "read: an absent checkbox reads as false; missing required reports by name" =
-  (match parse_assoc signup_codec [ ("email", "a@b.com"); ("age", "30") ] with Ok s -> not s.subscribe && s.tags = [] | Error _ -> false)
-  && (match parse_assoc signup_codec [ ("age", "30"); ("subscribe", "on") ] with Error errs -> field_errors f_email errs <> [] | Ok _ -> false)
-
-let%test "read: a non-numeric int is a per-field coercion error; refinements fire" =
-  (match parse_assoc signup_codec [ ("email", "a@b.com"); ("age", "abc"); ("subscribe", "on") ] with
-   | Error errs -> field_errors f_age errs = [ "must be a number" ]
-   | Ok _ -> false)
-  && (match parse_assoc signup_codec [ ("email", "nope"); ("age", "10"); ("subscribe", "on") ] with
-     | Error errs -> field_errors f_email errs <> [] && field_errors f_age errs <> []
-     | Ok _ -> false)
-
-let%test "read ~inject overrides a client-submitted value (mass-assignment safety)" =
-  let conn =
-    Conn.make (H.make_request ~meth:H.POST ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body:"email=a@b.com&age=30&subscribe=on&age=999" ())
-  in
-  match read signup_codec conn ~inject:[ ("age", "21") ] with Ok s -> s.age = 21 | Error _ -> false
 
 let%test "a line break is one character, as the textarea with its maxlength has it" =
   let note = Sift.(record Fun.id |> field (req "note" (max_len 3 string)) Fun.id |> seal) in
@@ -369,38 +330,6 @@ let%test "a line break is one character, as the textarea with its maxlength has 
 let%test "summary groups errors by field and separates form-level ones" =
   let s = summary [ Sift.err [] "form bad"; Sift.err [ "email" ] "is required"; Sift.err [ "email" ] "is invalid"; Sift.err [ "age" ] "too small" ] in
   s.form_errors = [ "form bad" ] && s.field_errors = [ ("email", [ "is required"; "is invalid" ]); ("age", [ "too small" ]) ]
-
-type addr = { city : string; zip : string }
-type person = { who : string; home : addr }
-
-let addr_codec = Sift.(seal (record (fun city zip -> { city; zip }) |> field (req "city" (non_empty string)) (fun a -> a.city) |> field (req "zip" string) (fun a -> a.zip)))
-let person_codec = Sift.(seal (record (fun who home -> { who; home }) |> field (req "who" (non_empty string)) (fun p -> p.who) |> field (req "home" addr_codec) (fun p -> p.home)))
-
-let%test "read: dotted keys populate an embedded record; a missing nested field errors at its path" =
-  (match parse_assoc person_codec [ ("who", "Ada"); ("home.city", "London"); ("home.zip", "NW1") ] with
-   | Ok p -> p.who = "Ada" && p.home.city = "London" && p.home.zip = "NW1"
-   | Error _ -> false)
-  && match parse_assoc person_codec [ ("who", "Ada"); ("home.zip", "NW1") ] with
-     | Error errs -> List.exists (fun (e : Sift.error) -> e.path = [ "home"; "city" ]) errs
-     | Ok _ -> false
-
-(* ── form-handler view-state + outcome ── *)
-
-let has hay needle =
-  let nh = String.length hay and nn = String.length needle in
-  let rec go i = if i + nn > nh then false else if String.sub hay i nn = needle then true else go (i + 1) in
-  nn = 0 || go 0
-
-let%test "flash renders a banner when set, empty when not; error keys by field name" =
-  let c0 = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
-  let fa = ctx ~conn:c0 ~flash:(Some "saved!") ~errors:[] () in
-  let fe = ctx ~conn:c0 ~flash:None ~errors:[ Sift.err [ "name" ] "must not be empty" ] () in
-  let fw = ctx ~conn:c0 ~flash:None ~alert:"Not possible" ~errors:[] () in
-  has (Fur.to_html (flash fa)) "saved!"
-  && has (Fur.to_html (flash fw)) {|class="flash alert" role="alert">Not possible|}
-  && Fur.to_html (flash fe) = ""
-  && has (Fur.to_html (error fe "name")) "must not be empty"
-  && Fur.to_html (error fe "other") = ""
 
 let%test "again/redirect/page carry their payload at the right path" =
   (match again [ ("name", "taken") ] with Again [ e ] -> e.Sift.path = [ "name" ] && e.Sift.msg = "taken" | _ -> false)
@@ -425,6 +354,24 @@ let%test "an edit form shows the stored value first, then exactly what was submi
   value ~initial:"Den" fresh "name" = "Den" && value ~initial:"Den" cleared "name" = ""
   && checked ~initial:true fresh "remote" && checked cleared "remote"
   && (not (checked ~initial:true unticked "remote")) && posted cleared && not (posted fresh)
+
+(* ── form-handler view-state + outcome ── *)
+let%fixture has hay needle =
+  let nh = String.length hay and nn = String.length needle in
+  let rec go i = if i + nn > nh then false else if String.sub hay i nn = needle then true else go (i + 1) in
+  nn = 0 || go 0
+
+let%test "flash renders a banner when set, empty when not; error keys by field name" =
+  let c0 = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
+  let fa = ctx ~conn:c0 ~flash:(Some "saved!") ~errors:[] () in
+  let fe = ctx ~conn:c0 ~flash:None ~errors:[ Sift.err [ "name" ] "must not be empty" ] () in
+  let fw = ctx ~conn:c0 ~flash:None ~alert:"Not possible" ~errors:[] () in
+  has (Fur.to_html (flash fa)) "saved!"
+  && has (Fur.to_html (flash fw)) {|class="flash alert" role="alert">Not possible|}
+  && Fur.to_html (flash fe) = ""
+  && has (Fur.to_html (error fe "name")) "must not be empty"
+  && Fur.to_html (error fe "other") = ""
+
 let%test "a refusal is never silent: an error the page has no slot for is listed above it" =
   let post () = Conn.make (H.make_request ~meth:H.POST ~path:"/new" ()) in
   let errs = [ Sift.err [ "name" ] "A den needs a name"; Sift.err [ "owner" ] "missing" ] in
@@ -440,3 +387,55 @@ let%test "a refusal is never silent: an error the page has no slot for is listed
   && (not (has (body a) "<li>name: "))
   && has (body a) "A den needs a name"
   && not (has (body b) "form-errors")
+
+type signup = { email : string; age : int; tags : string list; subscribe : bool }
+
+let%fixture signup_codec () =
+  Sift.(
+    seal
+      (record (fun email age tags subscribe -> { email; age; tags; subscribe })
+      |> field (req "email" (email string)) (fun t -> t.email)
+      |> field (req "age" (min_i 18 int)) (fun t -> t.age)
+      |> field (opt_list "tags" (non_empty string)) (fun t -> t.tags)
+      |> field (req "subscribe" bool) (fun t -> t.subscribe)))
+
+let%test "read/parse_assoc: valid form coerces strings to typed values" =
+  match parse_assoc (signup_codec ()) [ ("email", "a@b.com"); ("age", "30"); ("tags", "x"); ("tags", "y"); ("subscribe", "on") ] with
+  | Ok s -> s.email = "a@b.com" && s.age = 30 && s.tags = [ "x"; "y" ] && s.subscribe = true
+  | Error _ -> false
+
+let%test "read ~inject overrides a client-submitted value (mass-assignment safety)" =
+  let conn =
+    Conn.make (H.make_request ~meth:H.POST ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body:"email=a@b.com&age=30&subscribe=on&age=999" ())
+  in
+  match read (signup_codec ()) conn ~inject:[ ("age", "21") ] with Ok s -> s.age = 21 | Error _ -> false
+
+let%fixture f_email () = Sift.(req "email" (email string))
+
+let%test "read: an absent checkbox reads as false; missing required reports by name" =
+  (match parse_assoc (signup_codec ()) [ ("email", "a@b.com"); ("age", "30") ] with Ok s -> not s.subscribe && s.tags = [] | Error _ -> false)
+  && (match parse_assoc (signup_codec ()) [ ("age", "30"); ("subscribe", "on") ] with Error errs -> field_errors (f_email ()) errs <> [] | Ok _ -> false)
+
+let%fixture f_age () = Sift.(req "age" (min_i 18 int))
+
+let%test "read: a non-numeric int is a per-field coercion error; refinements fire" =
+  (match parse_assoc (signup_codec ()) [ ("email", "a@b.com"); ("age", "abc"); ("subscribe", "on") ] with
+   | Error errs -> field_errors (f_age ()) errs = [ "must be a number" ]
+   | Ok _ -> false)
+  && (match parse_assoc (signup_codec ()) [ ("email", "nope"); ("age", "10"); ("subscribe", "on") ] with
+     | Error errs -> field_errors (f_email ()) errs <> [] && field_errors (f_age ()) errs <> []
+     | Ok _ -> false)
+
+type addr = { city : string; zip : string }
+type person = { who : string; home : addr }
+
+let%fixture addr_codec () = Sift.(seal (record (fun city zip -> { city; zip }) |> field (req "city" (non_empty string)) (fun a -> a.city) |> field (req "zip" string) (fun a -> a.zip)))
+let%fixture person_codec () = Sift.(seal (record (fun who home -> { who; home }) |> field (req "who" (non_empty string)) (fun p -> p.who) |> field (req "home" (addr_codec ())) (fun p -> p.home)))
+
+let%test "read: dotted keys populate an embedded record; a missing nested field errors at its path" =
+  (match parse_assoc (person_codec ()) [ ("who", "Ada"); ("home.city", "London"); ("home.zip", "NW1") ] with
+   | Ok p -> p.who = "Ada" && p.home.city = "London" && p.home.zip = "NW1"
+   | Error _ -> false)
+  && match parse_assoc (person_codec ()) [ ("who", "Ada"); ("home.zip", "NW1") ] with
+     | Error errs -> List.exists (fun (e : Sift.error) -> e.path = [ "home"; "city" ]) errs
+     | Ok _ -> false

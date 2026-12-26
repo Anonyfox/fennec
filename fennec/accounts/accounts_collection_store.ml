@@ -1,7 +1,9 @@
 (* accounts_collection_store.ml — the backend-blind collection store builder (one Dynamic-backed
    collection per account concern). Extracted from accounts.ml. *)
 
-open Accounts_base
+open Accounts_types
+open Accounts_secrets
+open Accounts_user
 module Codec = Accounts_codec
 
   type collection = {

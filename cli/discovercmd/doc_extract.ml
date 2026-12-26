@@ -191,6 +191,21 @@ let parse_interface ?(functors = no_functors) ~package ~library ~root ~file ~con
     in
     self @ (try signature_items ~functors ~package ~library ~root ~path:[] file sg with _ -> [])
 
+let%test "a file's leading doc documents the module the file is" =
+  let src = "(** Deterministic HTTP testing. *)\n\n(** A response. *)\ntype response\n" in
+  match parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src () with
+  | m :: _ -> m.path = "Hunt.Http" && m.kind = Module && m.doc = Some "Deterministic HTTP testing."
+  | [] -> false
+
+let%test "a doc attached to the first item is that item's, not the module's" =
+  let src = "(** A response. *)\ntype response\n" in
+  not (List.exists (fun i -> i.path = "Hunt.Http") (parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src ()))
+
+let%test "extracts nested facade values" =
+  let src = "module Paw : sig\n  module Basic_auth : sig\n    val make : unit -> int\n  end\nend\n" in
+  match parse_interface ~package:"fennec" ~library:"fennec" ~root:"Fennec" ~file:"x.mli" ~contents:src () with
+  | items -> List.exists (fun i -> i.path = "Fennec.Paw.Basic_auth.make") items
+
 let root_module_of_file file =
   Filename.basename file |> Filename.remove_extension |> String.capitalize_ascii
 
@@ -233,21 +248,6 @@ let%test "so is an include of a module type another file declares" =
   parse_interface ~functors:(fun name -> List.assoc_opt name fs) ~package:"p" ~library:"l" ~root:"Hunt.Browser" ~file:"hunt/browser.mli"
     ~contents:"include Driver.PAGE\n" ()
   |> List.exists (fun i -> i.path = "Hunt.Browser.click" && i.doc = Some "Click it.")
-
-let%test "a file's leading doc documents the module the file is" =
-  let src = "(** Deterministic HTTP testing. *)\n\n(** A response. *)\ntype response\n" in
-  match parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src () with
-  | m :: _ -> m.path = "Hunt.Http" && m.kind = Module && m.doc = Some "Deterministic HTTP testing."
-  | [] -> false
-
-let%test "a doc attached to the first item is that item's, not the module's" =
-  let src = "(** A response. *)\ntype response\n" in
-  not (List.exists (fun i -> i.path = "Hunt.Http") (parse_interface ~package:"p" ~library:"l" ~root:"Hunt.Http" ~file:"http.mli" ~contents:src ()))
-
-let%test "extracts nested facade values" =
-  let src = "module Paw : sig\n  module Basic_auth : sig\n    val make : unit -> int\n  end\nend\n" in
-  match parse_interface ~package:"fennec" ~library:"fennec" ~root:"Fennec" ~file:"x.mli" ~contents:src () with
-  | items -> List.exists (fun i -> i.path = "Fennec.Paw.Basic_auth.make") items
 
 (** [alias_target item] — for a point-free alias item ([val cookie = Conn.cookie]), the path it names. *)
 let alias_target (i : public_item) =

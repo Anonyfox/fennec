@@ -40,6 +40,11 @@ let purpose_of_string = function
   | "recovery" -> Some Recovery
   | _ -> None
 
+let%test "purpose names round-trip" =
+  List.for_all
+    (fun p -> purpose_of_string (string_of_purpose p) = Some p)
+    [ Email_login; Email_verification; Password_reset; Passkey_registration; Passkey_assertion; OAuth_state; OAuth_credential; Oidc_state; Saml_request; Mfa_step_up; Recovery ]
+
 type metadata = {
   user_id : string option;
   email : string option;
@@ -308,29 +313,44 @@ let memory_store () =
   in
   { insert; find; consume; revoke; revoke_user; revoke_email; gc_expired }
 
-(* ---- inline tests ---- *)
+let%test "memory_store rejects duplicate ids" =
+  let store = memory_store () in
+  let record =
+    {
+      id = "duplicate";
+      purpose = Email_login;
+      metadata = empty_metadata;
+      created_at = 1.;
+      expires_at = 2.;
+      consumed_at = None;
+      revoked_at = None;
+      attempts = 0;
+      max_attempts = None;
+    }
+  in
+  store.insert record ~secret_hash:"h1" = Ok ()
+  && store.insert record ~secret_hash:"h2" = Error (Duplicate_id "duplicate")
 
-let test_clock () =
+let%fixture test_clock () =
   let t = ref 1_000. in
   ((fun () -> !t), fun x -> t := x)
 
-let test_service ?(ttl = 60.) ?(store = memory_store ()) () =
+let%test "a new challenge clears away those that expired more than a week ago" =
+  let now, set = test_clock () in
+  let t = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~ttl:60. ~now () in
+  let create () = Result.get_ok (create t ~purpose:Email_login ()) in
+  let day = 86_400. in
+  let first = create () in
+  set (now () +. (6. *. day));
+  let second = create () in
+  let late = consume t ~purpose:Email_login first.token in
+  set (now () +. (2. *. day));
+  let _ = create () in
+  late = Error Expired && find t first.record.id = Ok None && find t second.record.id = Ok (Some second.record)
+
+let%fixture test_service ?(ttl = 60.) ?(store = memory_store ()) () =
   let now, set_now = test_clock () in
   (make ~secret:"challenge-test-secret" ~store ~ttl ~now (), set_now)
-
-let raises_invalid_arg f = match f () with exception Invalid_argument _ -> true | _ -> false
-
-let%test "purpose names round-trip" =
-  List.for_all
-    (fun p -> purpose_of_string (string_of_purpose p) = Some p)
-    [ Email_login; Email_verification; Password_reset; Passkey_registration; Passkey_assertion; OAuth_state; OAuth_credential; Oidc_state; Saml_request; Mfa_step_up; Recovery ]
-
-let%test "make rejects weak configuration" =
-  let store = memory_store () in
-  raises_invalid_arg (fun () -> make ~secret:"short" ~store ())
-  && raises_invalid_arg (fun () -> make ~secret:"challenge-test-secret" ~store ~ttl:0. ())
-  && raises_invalid_arg (fun () -> make ~secret:"challenge-test-secret" ~store ~token_bytes:15 ())
-  && raises_invalid_arg (fun () -> make ~secret:"challenge-test-secret" ~store ~id_bytes:7 ())
 
 let%test "create validates per-challenge options and metadata" =
   let t, _ = test_service () in
@@ -450,19 +470,6 @@ let%test "revoke_email normalizes email and can filter by purpose" =
     && Result.is_ok (consume t ~purpose:Password_reset reset.token)
   | _ -> false
 
-let%test "a new challenge clears away those that expired more than a week ago" =
-  let now, set = test_clock () in
-  let t = make ~secret:"accounts-test-secret" ~store:(memory_store ()) ~ttl:60. ~now () in
-  let create () = Result.get_ok (create t ~purpose:Email_login ()) in
-  let day = 86_400. in
-  let first = create () in
-  set (now () +. (6. *. day));
-  let second = create () in
-  let late = consume t ~purpose:Email_login first.token in
-  set (now () +. (2. *. day));
-  let _ = create () in
-  late = Error Expired && find t first.record.id = Ok None && find t second.record.id = Ok (Some second.record)
-
 let%test "gc_expired removes only expired records" =
   let t, set_now = test_service ~ttl:10. () in
   match create t ~purpose:Email_login () with
@@ -484,24 +491,6 @@ let%test "store find never exposes raw token or secret hash" =
     | Ok (Some r) -> r.id = issued.record.id && token_to_string issued.token <> r.id
     | _ -> false)
 
-let%test "memory_store rejects duplicate ids" =
-  let store = memory_store () in
-  let record =
-    {
-      id = "duplicate";
-      purpose = Email_login;
-      metadata = empty_metadata;
-      created_at = 1.;
-      expires_at = 2.;
-      consumed_at = None;
-      revoked_at = None;
-      attempts = 0;
-      max_attempts = None;
-    }
-  in
-  store.insert record ~secret_hash:"h1" = Ok ()
-  && store.insert record ~secret_hash:"h2" = Error (Duplicate_id "duplicate")
-
 let%test "create retries rare duplicate ids" =
   let base = memory_store () in
   let first = ref true in
@@ -518,3 +507,12 @@ let%test "create retries rare duplicate ids" =
   in
   let t, _ = test_service ~store () in
   match create t ~purpose:Email_login () with Ok issued -> issued.record.id <> "" | Error _ -> false
+
+let%fixture raises_invalid_arg f = match f () with exception Invalid_argument _ -> true | _ -> false
+
+let%test "make rejects weak configuration" =
+  let store = memory_store () in
+  raises_invalid_arg (fun () -> make ~secret:"short" ~store ())
+  && raises_invalid_arg (fun () -> make ~secret:"challenge-test-secret" ~store ~ttl:0. ())
+  && raises_invalid_arg (fun () -> make ~secret:"challenge-test-secret" ~store ~token_bytes:15 ())
+  && raises_invalid_arg (fun () -> make ~secret:"challenge-test-secret" ~store ~id_bytes:7 ())

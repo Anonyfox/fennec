@@ -109,6 +109,18 @@ let rfind_ci hay needle =
     let rec scan i = if i < 0 then None else if matches i then Some i else scan (i - 1) in
     scan (nh - nn)
 
+(* rfind_ci *)
+let%test "rfind_ci: finds </body>"        = rfind_ci "<html><body>hi</body></html>" "</body>" = Some 14
+
+let%test "rfind_ci: case-insensitive"     = rfind_ci "<BODY>hi</BODY>" "</body>" <> None
+let%test "rfind_ci: mixed case"           = rfind_ci "<Body>hi</Body>" "</body>" <> None
+let%test "rfind_ci: not found"            = rfind_ci "<html><p>hi</p></html>" "</body>" = None
+let%test "rfind_ci: empty needle"         = rfind_ci "abc" "" = None
+let%test "rfind_ci: needle longer"        = rfind_ci "ab" "abcdef" = None
+
+let%test "rfind_ci: finds LAST occurrence" =
+  rfind_ci "<body></body><body></body>" "</body>" = Some 19
+
 (* Insert the livereload script before the last </body> (or append if absent). In-memory only —
    the response body the server already produced, lightly transformed; spliced into the ORIGINAL
    body so its casing is preserved. *)
@@ -116,16 +128,6 @@ let inject_html (body : string) : string =
   match rfind_ci body "</body>" with
   | Some i -> String.sub body 0 i ^ script_tag ^ String.sub body i (String.length body - i)
   | None -> body ^ script_tag
-
-(* rfind_ci *)
-let%test "rfind_ci: finds </body>"        = rfind_ci "<html><body>hi</body></html>" "</body>" = Some 14
-let%test "rfind_ci: case-insensitive"     = rfind_ci "<BODY>hi</BODY>" "</body>" <> None
-let%test "rfind_ci: mixed case"           = rfind_ci "<Body>hi</Body>" "</body>" <> None
-let%test "rfind_ci: not found"            = rfind_ci "<html><p>hi</p></html>" "</body>" = None
-let%test "rfind_ci: empty needle"         = rfind_ci "abc" "" = None
-let%test "rfind_ci: needle longer"        = rfind_ci "ab" "abcdef" = None
-let%test "rfind_ci: finds LAST occurrence" =
-  rfind_ci "<body></body><body></body>" "</body>" = Some 19
 
 (* inject_html *)
 let%test "inject: before </body>" =

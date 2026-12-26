@@ -33,8 +33,6 @@ let valid_slug (s : string) : bool =
   s <> "" && String.length s <= 64
   && String.for_all (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-') s
 
-(* ──── tests ──── *)
-
 let%test "gen_slug: 8 lowercase hex chars, valid by its own rule" =
   let s = gen_slug () in
   String.length s = 8 && valid_slug s

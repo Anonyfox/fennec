@@ -472,12 +472,13 @@ storage-free logic; the engine, store, HTTP, and facade sit in `fennec.accounts`
 | --- | --- |
 | `Accounts_types` | the data model (`user`, `email`, `token`, `auth_context`, the `provider` variant), aliases, helpers |
 | `Accounts_secrets` | CSPRNG/hashing/constant-eq, the signed-session codec + revocation gate, the MFA-secret seal (touch with care) |
+| `Accounts_user` | what a user may look like: names and addresses in one form, none of them twice |
 | `Accounts_identity_bridge` | `external_identity` + per-provider identity glue + service factories |
 | `Accounts_runtime` | `make` / `configure` / hooks / audit + the strategy→audit/mechanism maps (breaks the lifecycle↔login cycle) |
 | `Accounts_request` | the cookie-verifying paw + the `require_*` guards + `can` / `can_in` |
 | `Accounts_lifecycle` | user / password / email / role / MFA-enrollment / org / identity-link writes |
 | `Accounts_login` | session issue + the `login_with_*` family + step-up + the session store verbs |
-| `Accounts_http` | the `*_paw` route constructors + SCIM provisioning + the JSON/BSON helpers |
+| `Accounts_http` | the `*_paw` route constructors + SCIM provisioning |
 
 ### Store, HTTP, methods, config, facade
 
@@ -485,7 +486,8 @@ storage-free logic; the engine, store, HTTP, and facade sit in `fennec.accounts`
 | --- | --- |
 | `Accounts_codec` | the record↔BSON codecs (the plumbing under `Store`) |
 | `Accounts_collection_store` | the backend-blind collection-store builder |
-| `Accounts_native` | the `Store` over any runtime-selected backend, the process-native singleton (`current` / `boot` / `start`), and `Wiring` (config → route table + method gate) |
+| `Accounts_store` | where accounts are kept: in memory, or in the collections of the database that the address names |
+| `Accounts_native` | the accounts of this process (`current` / `boot` / `start`), and `Wiring` (config → route table + method gate) |
 | `Accounts_methods` | the Meteor-shaped DDP `Methods` functor (`createUser` / `login` / `logout` / …) |
 | `Accounts_session` | the HTTP session-view serializers (`session_doc` / `session_paw`) for SSR/`/me` |
 | `Accounts_provider_presets` | the one-liner provider constructors (`OAuth.github`, `Oidc.google`, `Saml.okta`, …) |
@@ -584,12 +586,8 @@ refactor — the enumeration / replay / seal guarantees did not move.
 
 ## Testing
 
-The house pattern is **inline `let%test` colocated** with the code it exercises (the `hunt`
-runner), run against in-memory stores (minimongo). The leaves and features test themselves; the
-engine-level integration + HTTP/DDP-system suite lives in **`accounts_integration_test.ml`** — a
-dedicated test module rather than inline, because its shared in-memory fixture sits at the
-`Accounts_native` (`Store`) layer, *above* the whole engine, so it cannot be pushed down into the
-engine leaves. A system test lives under [`test/`](test/):
+Every test stands right behind the function that it tests, and runs against a store in memory. What several of them share is
+`accounts_fixtures.ml`, of which nothing is in a release. What needs a database on disk lives under [`test/`](test/):
 
 - `test/accounts_backends_test.ml` — drives the **public** Accounts API over the embedded
   `burrow://` engine (a temp dir, no `mongod`) and asserts backend parity: password login + token +

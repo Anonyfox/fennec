@@ -68,10 +68,26 @@ let log_transport ?(out = print_string) () : transport =
     out (Buffer.contents buf);
     Ok ()
 
+let%test "the log shows a mail as somebody reads it" =
+  let shown = ref "" in
+  let mail = make ~from:(Address.v ~name:"Jörg" "a@x.com") ~to_:[ Address.v "b@x.com"; Address.v "c@x.com" ] ~subject:"Schöne Grüße" ~text:"Hallo" () in
+  log_transport ~out:(( := ) shown) () mail = Ok ()
+  && Hunt_unit.contains !shown "From:    Jörg <a@x.com>\nTo:      b@x.com, c@x.com\nSubject: Schöne Grüße\n\nHallo\n"
+
 let capture () : transport * (unit -> t list) =
   let sent = ref [] in
   let tr m = match validate m with Error _ as e -> e | Ok () -> sent := m :: !sent; Ok () in
   (tr, fun () -> List.rev !sent)
+
+let%test "capture transport records sent messages; validate rejects no-recipient / no-body" =
+  let tr, sent = capture () in
+  let good = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
+  let no_rcpt = make ~from:(Address.v "a@x.com") ~subject:"s" ~text:"hi" () in
+  let no_body = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" () in
+  tr good = Ok ()
+  && (match tr no_rcpt with Error (Invalid_message _) -> true | _ -> false)
+  && (match tr no_body with Error (Invalid_message _) -> true | _ -> false)
+  && List.length (sent ()) = 1
 
 let domain_of (a : Address.t) =
   match String.index_opt a.Address.email '@' with
@@ -118,6 +134,22 @@ let config_of_url url : Mail_smtp.config =
   in
   { host; port; security = (if port = 465 then Implicit_tls else security); user; pass; ehlo_domain = "" }
 
+let%test_unit "what a MAIL_URL says" =
+  let is url security host port who =
+    let c = config_of_url url in
+    Hunt_unit.check url (c.security = security && c.host = host && c.port = port && (match who with Some (user, pass) -> c.user = Some user && c.pass = Some pass | None -> c.user = None && c.pass = None))
+  in
+  is "smtp://user:p%40ss+1@mail.example.com" Starttls "mail.example.com" 587 (Some ("user", "p@ss+1"));
+  is "smtps://mail.example.com:2465/" Implicit_tls "mail.example.com" 2465 None;
+  is "smtp://a%40b.example:x:y@[::1]:25" Starttls "::1" 25 (Some ("a@b.example", "x:y"));
+  is "smtp://mail.example.com:465" Implicit_tls "mail.example.com" 465 None;
+  let refused url why = Hunt_unit.check_raises url (fun e -> e = Failure why) (fun () -> config_of_url url) in
+  refused "https://mail.example.com" "it begins with smtp:// or smtps://";
+  refused "smtp://mail.example.com:smtp" {|"smtp" is no port|};
+  refused "smtp://mail.example.com:587?tls=no" {|"587?tls=no" is no port|};
+  refused "smtp://" {|"" is no host that can be called (one with other letters is written as xn--…)|};
+  refused "smtp://user@mail.example.com" "there is a user in it, but no password: smtp://user:password@host"
+
 let transport_of_env ~net () : transport =
   match Option.map String.trim (Sys.getenv_opt "MAIL_URL") with
   | None | Some "" -> log_transport ()
@@ -152,6 +184,15 @@ let deliver m =
   | _ -> ());
   sent
 
+let%test "what the mail server does not take is not shown as delivered, however often it is tried" =
+  let seen = ref 0 and away = Error (Transport_error "away") in
+  set_transport (fun _ -> away);
+  set_dev_capture (fun _ -> incr seen);
+  let m = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
+  let tried = [ deliver m; deliver m ] in
+  clear_dev_capture ();
+  tried = [ away; away ] && !seen = 0
+
 (* one that can never be sent is told to whoever sends it, and not to the outbox, which would try for days *)
 let hand_in ~later m =
   match validate m with
@@ -165,41 +206,6 @@ let hand_in ~later m =
       if !_deferred ~later m then Ok () else deliver m
 
 let send m = hand_in ~later:false m
-let send_later m = hand_in ~later:true m
-
-(* ---- inline tests (the socket-level SMTP test lives in test/ — it needs a real Eio loop) ---- *)
-
-let%test_unit "what a MAIL_URL says" =
-  let is url security host port who =
-    let c = config_of_url url in
-    Hunt_unit.check url (c.security = security && c.host = host && c.port = port && (match who with Some (user, pass) -> c.user = Some user && c.pass = Some pass | None -> c.user = None && c.pass = None))
-  in
-  is "smtp://user:p%40ss+1@mail.example.com" Starttls "mail.example.com" 587 (Some ("user", "p@ss+1"));
-  is "smtps://mail.example.com:2465/" Implicit_tls "mail.example.com" 2465 None;
-  is "smtp://a%40b.example:x:y@[::1]:25" Starttls "::1" 25 (Some ("a@b.example", "x:y"));
-  is "smtp://mail.example.com:465" Implicit_tls "mail.example.com" 465 None;
-  let refused url why = Hunt_unit.check_raises url (fun e -> e = Failure why) (fun () -> config_of_url url) in
-  refused "https://mail.example.com" "it begins with smtp:// or smtps://";
-  refused "smtp://mail.example.com:smtp" {|"smtp" is no port|};
-  refused "smtp://mail.example.com:587?tls=no" {|"587?tls=no" is no port|};
-  refused "smtp://" {|"" is no host that can be called (one with other letters is written as xn--…)|};
-  refused "smtp://user@mail.example.com" "there is a user in it, but no password: smtp://user:password@host"
-
-let%test "the log shows a mail as somebody reads it" =
-  let shown = ref "" in
-  let mail = make ~from:(Address.v ~name:"Jörg" "a@x.com") ~to_:[ Address.v "b@x.com"; Address.v "c@x.com" ] ~subject:"Schöne Grüße" ~text:"Hallo" () in
-  log_transport ~out:(( := ) shown) () mail = Ok ()
-  && Hunt_unit.contains !shown "From:    Jörg <a@x.com>\nTo:      b@x.com, c@x.com\nSubject: Schöne Grüße\n\nHallo\n"
-
-let%test "capture transport records sent messages; validate rejects no-recipient / no-body" =
-  let tr, sent = capture () in
-  let good = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
-  let no_rcpt = make ~from:(Address.v "a@x.com") ~subject:"s" ~text:"hi" () in
-  let no_body = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" () in
-  tr good = Ok ()
-  && (match tr no_rcpt with Error (Invalid_message _) -> true | _ -> false)
-  && (match tr no_body with Error (Invalid_message _) -> true | _ -> false)
-  && List.length (sent ()) = 1
 
 let%test "set_dev_capture tees a copy to the observer AND still runs the ambient transport" =
   let seen = ref [] in
@@ -212,15 +218,6 @@ let%test "set_dev_capture tees a copy to the observer AND still runs the ambient
   set_transport delivered;
   (* the tee saw it AND the transport delivered it — both, not either *)
   r = Ok () && List.length !seen = 1 && List.length (sent ()) = 1
-
-let%test "what the mail server does not take is not shown as delivered, however often it is tried" =
-  let seen = ref 0 and away = Error (Transport_error "away") in
-  set_transport (fun _ -> away);
-  set_dev_capture (fun _ -> incr seen);
-  let m = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject:"s" ~text:"hi" () in
-  let tried = [ deliver m; deliver m ] in
-  clear_dev_capture ();
-  tried = [ away; away ] && !seen = 0
 
 let%test "a deferred (workflow) mail is captured only when the outbox DELIVERS it, never at send" =
   let seen = ref 0 in
@@ -251,3 +248,5 @@ let%test "on_before_send returning false drops the message via the ambient send"
   let mk subject = make ~from:(Address.v "a@x.com") ~to_:[ Address.v "b@x.com" ] ~subject ~text:"x" () in
   let kept = send (mk "keep") and dropped = send (mk "drop me") in
   kept = Ok () && dropped = Ok () && List.length (sent ()) = 1
+
+let send_later m = hand_in ~later:true m

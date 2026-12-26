@@ -39,6 +39,12 @@ let slugify title =
   let s = if String.length s > 48 then String.sub s 0 48 else s in
   (if s = "" then "den" else s) ^ "-" ^ String.lowercase_ascii (Fennec.Pulse.Random.id ~n:5 ())
 
+let%test "slugs are URL-safe, bounded, and never collide on a repeated title" =
+  let a = slugify "Night Watch — Oasis Gate!" and b = slugify "Night Watch — Oasis Gate!" in
+  String.length a > 18 && String.sub a 0 17 = "night-watch-oasis" && a <> b
+  && String.for_all (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-') a
+  && String.sub (slugify "¡¡!!") 0 4 = "den-"
+
 let posted_today uid ~now =
   let since = now -. Fur.Time.days 1 in
   Listing.count Listing.([%q posted_by = uid && created_at > since])
@@ -69,9 +75,3 @@ let[@workflow] update (uid : string) (id : string) (d : draft) (submit : bool) :
     in
     if submit then Transitions.move (Transitions.User uid) l.id Transitions.Submit "" else l
   | _ -> Fennec.not_found () (* none — or another employer's, which is the same thing to [uid] *)
-
-let%test "slugs are URL-safe, bounded, and never collide on a repeated title" =
-  let a = slugify "Night Watch — Oasis Gate!" and b = slugify "Night Watch — Oasis Gate!" in
-  String.length a > 18 && String.sub a 0 17 = "night-watch-oasis" && a <> b
-  && String.for_all (fun c -> (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c = '-') a
-  && String.sub (slugify "¡¡!!") 0 4 = "den-"

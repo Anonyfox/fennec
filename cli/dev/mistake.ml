@@ -31,8 +31,6 @@ let explain ?(file = "") text =
   in
   String.concat "\n" (List.map placed (String.split_on_char '\n' text))
 
-(* ──── tests ──── *)
-
 let%test "the file as it was written, its line, a mark; the rest as it is" =
   let context = Unix.realpath (Filename.temp_dir "context" "") in
   let sheet = Filename.concat context "main.css" in

@@ -16,6 +16,9 @@ let to_string t =
   let suffix = if t.generated then " generated" else "" in
   Printf.sprintf "%s:%d%s" t.path t.line suffix
 
+let%test "source refs render path and line" =
+  to_string (make ~path:"a.ml" ~line:3 ()) = "a.ml:3"
+
 let to_yojson t =
   `Assoc
     [
@@ -34,6 +37,3 @@ let of_yojson = function
     let digest = match find "digest" with Some (`String s) -> Some s | _ -> None in
     { path; line; digest; generated }
   | _ -> { path = ""; line = 1; digest = None; generated = false }
-
-let%test "source refs render path and line" =
-  to_string (make ~path:"a.ml" ~line:3 ()) = "a.ml:3"

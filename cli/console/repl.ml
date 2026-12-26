@@ -73,6 +73,21 @@ let feed_key s (key : Key.t) : [ `Ok | `Quit | `Interrupt ] =
   | Editor.Eof -> `Quit
   | Editor.Complete prefix -> Console_client.send s.client (P.Complete { id = next_id s; prefix }); `Ok
 
+let%fixture recording_sink log =
+  { banner = (fun b -> log := Printf.sprintf "banner:%s" b.backend :: !log);
+    output = (fun ~is_error text -> log := Printf.sprintf "%s:%s" (if is_error then "error" else "out") text :: !log);
+    prompt = (fun line ~cursor:_ -> log := ("prompt:" ^ line) :: !log);
+    commit = (fun () -> log := "commit" :: !log);
+    notice = (fun m -> log := ("notice:" ^ m) :: !log) }
+
+(* a session without a real socket: only the editor and the sink are exercised *)
+let%fixture without_engine log = create ~client:(Obj.magic ()) ~sink:(recording_sink log) ~prompt:"» " ()
+
+let%test "Ctrl-C clears what is typed; with nothing typed and nothing running it is the caller's" =
+  let session = without_engine (ref []) in
+  Editor.set session.editor "1 +";
+  feed_key session (Key.Ctrl 'c') = `Ok && Editor.buffer session.editor = "" && feed_key session (Key.Ctrl 'c') = `Interrupt
+
 (* what the app has printed, line by line; [all] of it when nothing comes after it *)
 let show_printed s ~all text =
   let text = s.unfinished ^ text in
@@ -83,6 +98,17 @@ let show_printed s ~all text =
     s.sink.output ~is_error:false (String.sub text 0 (if ends_a_line then ready - 1 else ready));
     render_prompt s
   end
+
+let%test "what the app prints is shown line by line, and all of it before a result" =
+  let log = ref [] in
+  let session = without_engine log in
+  let shown () = let lines = List.filter (String.starts_with ~prefix:"out:") (List.rev !log) in log := []; lines in
+  show_printed session ~all:false "one\ntwo\nthr";
+  let first = shown () in
+  show_printed session ~all:false "";
+  let nothing = shown () in
+  show_printed session ~all:true "ee";
+  first = [ "out:one\ntwo" ] && nothing = [] && shown () = [ "out:three" ]
 
 let feed_replies s (replies : P.reply list) =
   List.iter
@@ -98,6 +124,18 @@ let feed_replies s (replies : P.reply list) =
         | many -> s.sink.notice (String.concat "   " many); render_prompt s))
     replies
 
+let%test "a completion of one candidate is applied to the buffer's leaf" =
+  let dummy = without_engine (ref []) in
+  Editor.set dummy.editor "Pulse.fi";
+  feed_replies dummy [ P.Completions { id = 1; items = [ "find" ] } ];
+  Editor.buffer dummy.editor = "Pulse.find"
+
+let%test "engine output is rendered and the prompt redrawn" =
+  let log = ref [] in
+  let dummy = without_engine log in
+  feed_replies dummy [ P.Output { id = 2; text = "- : int = 2"; is_error = false }; P.Done { id = 2 } ];
+  List.mem "out:- : int = 2" !log
+
 (* ── one turn: whatever has come from the engine, the app and the keyboard ───────────────────────── *)
 
 let typed () =
@@ -109,6 +147,31 @@ let typed () =
 let feed_keys s = function
   | None -> `Quit
   | Some keys -> List.fold_left (fun said key -> if said = `Ok then feed_key s key else said) `Ok keys
+
+let%test "phrases typed ahead go out one after the other, and Ctrl-C drops them" =
+  let ours, theirs = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+  let session = create ~client:(Console_client.over ours) ~sink:(recording_sink (ref [])) () in
+  let requests = P.Reader.for_requests () in
+  let sent () =
+    let buf = Bytes.create 4096 in
+    (match Unix.select [ theirs ] [] [] 0. with
+     | [], _, _ -> ()
+     | _ -> P.Reader.feed requests (Bytes.sub_string buf 0 (Unix.read theirs buf 0 4096)));
+    let rec all () = match P.Reader.next requests with Some r -> r :: all () | None -> [] in
+    all ()
+  in
+  let types text = ignore (feed_keys session (Some (Key.parse text))) in
+  types "let a = 1\r"; types "a + 1\r"; types "a + 2\r";
+  let first = sent () in
+  feed_replies session [ P.Done { id = 1 } ];
+  let second = sent () in
+  types "\003";
+  let ended = sent () in
+  feed_replies session [ P.Done { id = 2 } ];
+  let nothing = sent () in
+  List.iter Unix.close [ ours; theirs ];
+  first = [ P.Eval { id = 1; phrase = "let a = 1" } ] && second = [ P.Eval { id = 2; phrase = "a + 1" } ]
+  && ended = [ P.Cancel { id = 2 } ] && nothing = []
 
 let turn ?(keyboard = true) s ~wait =
   let fd = Console_client.fd s.client in
@@ -215,68 +278,3 @@ let eval_once ~sock_path phrase =
   go ();
   Sys.set_signal Sys.sigint !before;
   !fine
-
-(* ── tests (the pure session logic, with a recording sink) ───────────────────────────────────────── *)
-
-let recording_sink log =
-  { banner = (fun b -> log := Printf.sprintf "banner:%s" b.backend :: !log);
-    output = (fun ~is_error text -> log := Printf.sprintf "%s:%s" (if is_error then "error" else "out") text :: !log);
-    prompt = (fun line ~cursor:_ -> log := ("prompt:" ^ line) :: !log);
-    commit = (fun () -> log := "commit" :: !log);
-    notice = (fun m -> log := ("notice:" ^ m) :: !log) }
-
-(* a session without a real socket: only the editor and the sink are exercised *)
-let without_engine log = create ~client:(Obj.magic ()) ~sink:(recording_sink log) ~prompt:"» " ()
-
-let%test "a completion of one candidate is applied to the buffer's leaf" =
-  let dummy = without_engine (ref []) in
-  Editor.set dummy.editor "Pulse.fi";
-  feed_replies dummy [ P.Completions { id = 1; items = [ "find" ] } ];
-  Editor.buffer dummy.editor = "Pulse.find"
-
-let%test "Ctrl-C clears what is typed; with nothing typed and nothing running it is the caller's" =
-  let session = without_engine (ref []) in
-  Editor.set session.editor "1 +";
-  feed_key session (Key.Ctrl 'c') = `Ok && Editor.buffer session.editor = "" && feed_key session (Key.Ctrl 'c') = `Interrupt
-
-let%test "engine output is rendered and the prompt redrawn" =
-  let log = ref [] in
-  let dummy = without_engine log in
-  feed_replies dummy [ P.Output { id = 2; text = "- : int = 2"; is_error = false }; P.Done { id = 2 } ];
-  List.mem "out:- : int = 2" !log
-
-let%test "what the app prints is shown line by line, and all of it before a result" =
-  let log = ref [] in
-  let session = without_engine log in
-  let shown () = let lines = List.filter (String.starts_with ~prefix:"out:") (List.rev !log) in log := []; lines in
-  show_printed session ~all:false "one\ntwo\nthr";
-  let first = shown () in
-  show_printed session ~all:false "";
-  let nothing = shown () in
-  show_printed session ~all:true "ee";
-  first = [ "out:one\ntwo" ] && nothing = [] && shown () = [ "out:three" ]
-
-let%test "phrases typed ahead go out one after the other, and Ctrl-C drops them" =
-  let ours, theirs = Unix.socketpair Unix.PF_UNIX Unix.SOCK_STREAM 0 in
-  let session = create ~client:(Console_client.over ours) ~sink:(recording_sink (ref [])) () in
-  let requests = P.Reader.for_requests () in
-  let sent () =
-    let buf = Bytes.create 4096 in
-    (match Unix.select [ theirs ] [] [] 0. with
-     | [], _, _ -> ()
-     | _ -> P.Reader.feed requests (Bytes.sub_string buf 0 (Unix.read theirs buf 0 4096)));
-    let rec all () = match P.Reader.next requests with Some r -> r :: all () | None -> [] in
-    all ()
-  in
-  let types text = ignore (feed_keys session (Some (Key.parse text))) in
-  types "let a = 1\r"; types "a + 1\r"; types "a + 2\r";
-  let first = sent () in
-  feed_replies session [ P.Done { id = 1 } ];
-  let second = sent () in
-  types "\003";
-  let ended = sent () in
-  feed_replies session [ P.Done { id = 2 } ];
-  let nothing = sent () in
-  List.iter Unix.close [ ours; theirs ];
-  first = [ P.Eval { id = 1; phrase = "let a = 1" } ] && second = [ P.Eval { id = 2; phrase = "a + 1" } ]
-  && ended = [ P.Cancel { id = 2 } ] && nothing = []

@@ -29,6 +29,10 @@ let human_size bytes =
   else if bytes >= 1024 then Printf.sprintf "%.1f KB" (b /. 1024.)
   else Printf.sprintf "%d B" bytes
 
+let%test "human_size renders MB" = human_size (44 * 1024 * 1024) = "44.0 MB"
+let%test "human_size renders KB" = human_size 9728 = "9.5 KB"
+let%test "human_size renders bytes" = human_size 512 = "512 B"
+
 let render ~path ~bytes ~embedded =
   let assets_line =
     match embedded with
@@ -43,6 +47,21 @@ let render ~path ~bytes ~embedded =
   p "  runtime environment:\n";
   List.iter (fun (k, desc) -> p "    %-15s  %s\n" k desc) env_table;
   Buffer.contents buf
+
+let%test "the run line needs no mode flag — production by default" =
+  let s = render ~path:"./dist/server" ~bytes:1000 ~embedded:(Some 3) in
+  (not (Hunt_unit.contains s "FENNEC_ENV=production"))
+  && Hunt_unit.contains s "MONGO_URL=<url> ./dist/server"
+
+let%test "the contract says where the server listens" =
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_HOST"
+
+let%test "the contract names the app secret production requires" =
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_SECRET"
+
+let%test "the embed count is pluralised, API-only is labelled" =
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1)) "1 file)"
+  && Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "API/SSR-only"
 
 let dockerfile ~name ~bin =
   (* a Docker COPY source is relative to the build context (the project root), so drop any leading
@@ -74,29 +93,8 @@ CMD ["/app/%s"]
 |}
     bin name name
 
-(* ──── tests ──── *)
-
-let%test "human_size renders MB" = human_size (44 * 1024 * 1024) = "44.0 MB"
-let%test "human_size renders KB" = human_size 9728 = "9.5 KB"
-let%test "human_size renders bytes" = human_size 512 = "512 B"
-
-let%test "the run line needs no mode flag — production by default" =
-  let s = render ~path:"./dist/server" ~bytes:1000 ~embedded:(Some 3) in
-  (not (Hunt_unit.contains s "FENNEC_ENV=production"))
-  && Hunt_unit.contains s "MONGO_URL=<url> ./dist/server"
-
-let%test "the contract says where the server listens" =
-  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_HOST"
-
 let%test "the contract says that certificates have to outlive the server" =
   Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_ACME_DIR" && Hunt_unit.contains (dockerfile ~name:"server" ~bin:"dist/server") "-v certificates:/acme"
-
-let%test "the contract names the app secret production requires" =
-  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_SECRET"
-
-let%test "the embed count is pluralised, API-only is labelled" =
-  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1)) "1 file)"
-  && Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "API/SSR-only"
 
 let%test "the Dockerfile copies the staged binary; sets no mode directive (prod by default)" =
   let d = dockerfile ~name:"server" ~bin:"dist/server" in

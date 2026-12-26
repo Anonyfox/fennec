@@ -167,6 +167,12 @@ let raw_tokens s =
   in
   go n []
 
+let%test "the one-pass tokenizer splits like camel-split + char-map + split" =
+  let reference s = s |> split_camel |> String.map normalize_char |> String.split_on_char ' ' |> List.filter (( <> ) "") in
+  List.for_all (fun s -> raw_tokens s = reference s)
+    [ ""; "   "; "a"; "setCookie"; "Paw.Session.make ()"; "HTTPServer"; "x1Y"; "a_b-c/d:e"; "caf\xc3\xa9 ok";
+      "ABC"; "aB"; "1A"; "_Leading"; "trailing_"; "{!Conn.set_cookie}"; "e-mail sign-in"; "MixedCASEWords9x" ]
+
 (* the standard table for string keys: laid out and iterated exactly as [Hashtbl]'s own, but keys are
    compared as strings, where the generic table calls the polymorphic compare *)
 module Table = Hashtbl.Make (struct type t = string let equal = String.equal let hash (s : string) = Hashtbl.hash s end)
@@ -184,12 +190,6 @@ let words_uncached s =
     | w :: rest -> if stop_word w then stems rest else stem_once w :: stems rest
   in
   raw_tokens s |> fold_phrasal |> stems |> fold_synonyms |> List.filter (fun w -> w <> "" && not (stop_word w))
-
-let%test "the one-pass tokenizer splits like camel-split + char-map + split" =
-  let reference s = s |> split_camel |> String.map normalize_char |> String.split_on_char ' ' |> List.filter (( <> ) "") in
-  List.for_all (fun s -> raw_tokens s = reference s)
-    [ ""; "   "; "a"; "setCookie"; "Paw.Session.make ()"; "HTTPServer"; "x1Y"; "a_b-c/d:e"; "caf\xc3\xa9 ok";
-      "ABC"; "aB"; "1A"; "_Leading"; "trailing_"; "{!Conn.set_cookie}"; "e-mail sign-in"; "MixedCASEWords9x" ]
 
 let%test "words: phrasal, stop words, stems and synonyms hold through the fast path" =
   words_uncached "Sign in with your e-mail, then log a user in" = [ "login"; "your"; "mail"; "then"; "login"; "user" ]
@@ -241,10 +241,40 @@ let words s =
     if Cache.length words_cache < 20000 || Cache.mem preloaded s then Cache.add words_cache s words;
     words
 
+let%test "normalizes camel and snake" =
+  words "Basic_auth SessionCookie" = [ "basic"; "auth"; "session"; "cooki" ]
+
+let%test "enforce means force" = words "enforce https" = words "force https"
+let%test "req is request" = words "req_header" = words "request header"
+
+let%test "identity phrasal verbs fold to the word identifiers spell" =
+  words "log a user in" = [ "login"; "user" ] && words "log the request in json" = [ "log"; "request"; "json" ] && words "sign-in page" = [ "login"; "pag" ]
+  && words "password_login_paw" = [ "password"; "login"; "paw" ] && words "sign out, then sign up" = [ "logout"; "then"; "signup" ]
+  && words "signed-in users" = [ "signedin"; "user" ] && words "a logged in user" = [ "signedin"; "user" ]
+  && words "when a user signs up" = [ "user"; "signup" ] && words "logs in" = [ "login" ]
+  && words "set up https" = [ "setup"; "https" ] && words "setting up TLS" = [ "setup"; "tls" ]
+
+let%test "inflections meet at one stem" =
+  let same a b = words a = words b in
+  same "placed" "place" && same "runs" "run" && same "queries" "query" && same "scheduling" "schedule"
+  && same "running" "run" && same "cookies" "cookie" && words "string" = [ "string" ] && words "speed" = [ "speed" ] && words "https" = [ "https" ] && same "sending" "send" && same "status" "status"
+  && same "class" "class" && same "e-mail" "mail" && same "emails" "mail" && same "parameters" "params" && same "publications" "publish" && same "subscription" "subscribe" && same "type" "typed" && same "types" "type"
+
+let%test "keeps acronyms as words" =
+  words "HTTP SSR DDP" = [ "http"; "ssr"; "ddp" ]
+
 (** [words_of texts] — the words of several texts, each tokenized (or found) on its own: a slot built of
     fields is the union of the fields' words, so a long field's words are never recomputed because it
     was joined to a short one. *)
 let words_of texts = List.concat_map words texts
+
+let%test "preloaded words are found, not recomputed — and agree with tokenizing" =
+  let text = "Sign the session cookie with the app secret" in
+  let fresh = words_uncached text in
+  preload [| (text, joined_words fresh) |];
+  let found = words text = fresh in
+  preload [||];
+  found && words_of [ "Paw.Session"; text ] = [ "paw"; "session" ] @ fresh
 
 (** [memo table id fields] — [words_of (fields ())], computed once per [id] (an item's or evidence's): a
     slot's words are found again by its short id, never by re-hashing its long text *)
@@ -302,14 +332,6 @@ let memo (table : Bag.t Cache.t) id fields : Bag.t =
   | Some b -> b
   | None -> let b = bag (fields ()) in Cache.add table id b; b
 
-let%test "preloaded words are found, not recomputed — and agree with tokenizing" =
-  let text = "Sign the session cookie with the app secret" in
-  let fresh = words_uncached text in
-  preload [| (text, joined_words fresh) |];
-  let found = words text = fresh in
-  preload [||];
-  found && words_of [ "Paw.Session"; text ] = [ "paw"; "session" ] @ fresh
-
 let uniq xs = List.sort_uniq String.compare xs
 
 (** [has_any ws literals] — does any of [literals] (plain English words, normalized here the way [ws]
@@ -320,28 +342,6 @@ let has_any ws literals = List.exists (fun l -> List.exists (fun w -> mem w ws) 
 let query s = uniq (words s)
 
 let contains_word ~word text = List.exists (( = ) word) (words text)
-
-let%test "normalizes camel and snake" =
-  words "Basic_auth SessionCookie" = [ "basic"; "auth"; "session"; "cooki" ]
-
-let%test "enforce means force" = words "enforce https" = words "force https"
-let%test "req is request" = words "req_header" = words "request header"
-
-let%test "identity phrasal verbs fold to the word identifiers spell" =
-  words "log a user in" = [ "login"; "user" ] && words "log the request in json" = [ "log"; "request"; "json" ] && words "sign-in page" = [ "login"; "pag" ]
-  && words "password_login_paw" = [ "password"; "login"; "paw" ] && words "sign out, then sign up" = [ "logout"; "then"; "signup" ]
-  && words "signed-in users" = [ "signedin"; "user" ] && words "a logged in user" = [ "signedin"; "user" ]
-  && words "when a user signs up" = [ "user"; "signup" ] && words "logs in" = [ "login" ]
-  && words "set up https" = [ "setup"; "https" ] && words "setting up TLS" = [ "setup"; "tls" ]
-
-let%test "inflections meet at one stem" =
-  let same a b = words a = words b in
-  same "placed" "place" && same "runs" "run" && same "queries" "query" && same "scheduling" "schedule"
-  && same "running" "run" && same "cookies" "cookie" && words "string" = [ "string" ] && words "speed" = [ "speed" ] && words "https" = [ "https" ] && same "sending" "send" && same "status" "status"
-  && same "class" "class" && same "e-mail" "mail" && same "emails" "mail" && same "parameters" "params" && same "publications" "publish" && same "subscription" "subscribe" && same "type" "typed" && same "types" "type"
-
-let%test "keeps acronyms as words" =
-  words "HTTP SSR DDP" = [ "http"; "ssr"; "ddp" ]
 
 (* The path that an odoc reference names, without the kinds that tell two of one name apart: {!val:signal} is [signal]. *)
 let reference target =

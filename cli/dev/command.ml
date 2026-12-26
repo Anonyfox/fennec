@@ -119,28 +119,32 @@ let run ?env ?(unless = never) argv =
   done;
   List.hd t.past
 
-let rec readable ?(unless = never) fd = turn ~also:fd 0.1 || ((not (unless ())) && readable ~unless fd)
+let%test "a program that is not there" = (run [ "no-such-program" ]).status = WEXITED 127
 
-let stop_all () =
-  idle := ignore;
-  finish ~within:2. !jobs
-
-(* ──── tests ──── *)
-
-let shell line = [ "/bin/sh"; "-c"; line ]
+let%fixture shell line = [ "/bin/sh"; "-c"; line ]
 
 let%test "what it wrote and how it ended" =
   run (shell "echo out; echo err >&2; exit 3") = { status = WEXITED 3; out = "out\n"; err = "err\n" }
 
 let%test "more than a pipe holds" = String.length (run (shell "head -c 300000 /dev/zero")).out = 300_000
 
-let%test "a program that is not there" = (run [ "no-such-program" ]).status = WEXITED 127
-
 let%test "the environment is fennec's own with what was added" =
   (run ~env:[ ("HOME", "elsewhere") ] (shell "echo $HOME $PATH")).out = "elsewhere " ^ Sys.getenv "PATH" ^ "\n"
 
+let%test "a child left behind does not hold the wait up [budget 10s: hears of it at the next turn]" =
+  let began = Unix.gettimeofday () in
+  (run (shell "sleep 5 & echo done")).out = "done\n" && Unix.gettimeofday () -. began < 4.
+
+let%test "ended before its time, once nobody wants it: what it said by then is there [budget 10s: starts a program]" =
+  let begun = Filename.temp_file "fennec-command" "" in
+  let ended = run ~unless:(fun () -> not (Sys.file_exists begun)) (shell (Printf.sprintf "echo begun; rm %s; exec sleep 30" (Filename.quote begun))) in
+  ended = { status = WSIGNALED Sys.sigterm; out = "begun\n"; err = "" }
+
+let%test "and killed, when it does not listen [budget 10s: that takes a second]" =
+  (run ~unless:(fun () -> true) (shell "trap '' TERM; while :; do sleep 0.05; done")).status = WSIGNALED Sys.sigkill
+
 (* an empty file, and a program that ends well once something is in it, and badly after some seconds *)
-let with_signal f =
+let%fixture with_signal f =
   let file = Filename.temp_file "fennec-command" "" in
   let waits = shell (Printf.sprintf "for i in $(seq 100); do [ -s %s ] && exit 0; sleep 0.02; done; exit 1" (Filename.quote file)) in
   Fun.protect ~finally:(fun () -> Sys.remove file) (fun () -> f file waits)
@@ -159,17 +163,7 @@ let%test "a wait is not deaf [budget 10s: starts some programs]" =
       while_waiting ignore;
       succeeded awaited)
 
-let%test "a child left behind does not hold the wait up [budget 10s: hears of it at the next turn]" =
-  let began = Unix.gettimeofday () in
-  (run (shell "sleep 5 & echo done")).out = "done\n" && Unix.gettimeofday () -. began < 4.
-
-let%test "ended before its time, once nobody wants it: what it said by then is there [budget 10s: starts a program]" =
-  let begun = Filename.temp_file "fennec-command" "" in
-  let ended = run ~unless:(fun () -> not (Sys.file_exists begun)) (shell (Printf.sprintf "echo begun; rm %s; exec sleep 30" (Filename.quote begun))) in
-  ended = { status = WSIGNALED Sys.sigterm; out = "begun\n"; err = "" }
-
-let%test "and killed, when it does not listen [budget 10s: that takes a second]" =
-  (run ~unless:(fun () -> true) (shell "trap '' TERM; while :; do sleep 0.05; done")).status = WSIGNALED Sys.sigkill
+let rec readable ?(unless = never) fd = turn ~also:fd 0.1 || ((not (unless ())) && readable ~unless fd)
 
 let%test "a wait for something to read, or until nobody wants that any more [budget 10s: two turns]" =
   let ours, theirs = Unix.pipe ~cloexec:true () in
@@ -179,6 +173,10 @@ let%test "a wait for something to read, or until nobody wants that any more [bud
   let something = readable ~unless:(fun () -> incr turns; true) ours in
   List.iter Unix.close [ ours; theirs ];
   (not nothing) && something && !turns = 2
+
+let stop_all () =
+  idle := ignore;
+  finish ~within:2. !jobs
 
 let%test "stopped: nothing runs on, the next one never starts" =
   let two = start [ shell "exec sleep 30"; shell "echo never" ] in

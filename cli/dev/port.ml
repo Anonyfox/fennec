@@ -61,9 +61,10 @@ let is_ours ~exe ~cmd =
        what separates us from "vim _build/…/server.bc" / "sh -c …", where the path is merely an arg. *)
     our argv0 || (starts_with (basename argv0) "ocamlrun" && List.exists our rest)
 
-(* ──── tests: is_ours ──── *)
+let%test "exe without _build matches its full path as argv0" =
+  is_ours ~exe:"/opt/app/server.bc" ~cmd:"/opt/app/server.bc"
 
-let exe_ = "_build/default/examples/site/server.bc"
+let%fixture exe_ = "_build/default/examples/site/server.bc"
 
 let%test "ocamlrun running our .bc is ours (abs runtime)" =
   is_ours ~exe:exe_ ~cmd:"/Users/x/.opam/5.4.1/bin/ocamlrun _build/default/examples/site/server.bc"
@@ -82,9 +83,6 @@ let%test "our server with args after argv0 is ours" =
 
 let%test "abs exe param matches a relatively-started holder" =
   is_ours ~exe:"/abs/proj/_build/default/examples/site/server.bc" ~cmd:exe_
-
-let%test "exe without _build matches its full path as argv0" =
-  is_ours ~exe:"/opt/app/server.bc" ~cmd:"/opt/app/server.bc"
 
 let%test "vim editing the path is NOT ours (path is argv[1])" =
   not (is_ours ~exe:exe_ ~cmd:("vim " ^ exe_))
@@ -106,7 +104,7 @@ let%test "empty command is NOT ours" =
 
 (* cross-build-dir: the dev loop runs the server from _build/fastdev.noindex/default/…, but a leftover
    (or the test harness's exe) may be the plain _build/default/… form — both are the same logical server *)
-let fastdev_ = "/p/_build/fastdev.noindex/default/examples/site/server.bc"
+let%fixture fastdev_ = "/p/_build/fastdev.noindex/default/examples/site/server.bc"
 
 let%test "a fastdev leftover is ours to a fastdev dev (the real-operation case)" =
   is_ours ~exe:fastdev_ ~cmd:("/x/ocamlrun " ^ fastdev_)
@@ -137,6 +135,17 @@ let listening_inodes ~port text =
          | _sl :: local :: _remote :: "0A" :: _ :: _ :: _ :: _ :: _ :: inode :: _
            when String.ends_with ~suffix local && inode <> "0" -> Some inode
          | _ -> None)
+
+let%test "listening_inodes: LISTEN sockets on the port only (v4 + v6 rows)" =
+  let table =
+    String.concat "\n"
+      [ "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
+        "   0: 0100007F:0FA0 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 4242 1 0000000000000000 100 0 0 10 0";
+        "   1: 0100007F:0FA0 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1001        0 4343 1 0000000000000000 20 4 30 10 -1";
+        "   2: 0100007F:0FA1 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 4444 1 0000000000000000 100 0 0 10 0";
+        "   3: 00000000000000000000000001000000:0FA0 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 4545 1 0000000000000000 100 0 0 10 0" ]
+  in
+  listening_inodes ~port:4000 table = [ "4242"; "4545" ]
 
 let read_file path = try Some (In_channel.with_open_bin path In_channel.input_all) with _ -> None
 
@@ -195,17 +204,6 @@ let listeners port =
   match lsof_listeners port with
   | [] when Sys.file_exists "/proc/net/tcp" -> proc_listeners port
   | l -> l
-
-let%test "listening_inodes: LISTEN sockets on the port only (v4 + v6 rows)" =
-  let table =
-    String.concat "\n"
-      [ "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode";
-        "   0: 0100007F:0FA0 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 4242 1 0000000000000000 100 0 0 10 0";
-        "   1: 0100007F:0FA0 0100007F:C350 01 00000000:00000000 00:00000000 00000000  1001        0 4343 1 0000000000000000 20 4 30 10 -1";
-        "   2: 0100007F:0FA1 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 4444 1 0000000000000000 100 0 0 10 0";
-        "   3: 00000000000000000000000001000000:0FA0 00000000000000000000000000000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 4545 1 0000000000000000 100 0 0 10 0" ]
-  in
-  listening_inodes ~port:4000 table = [ "4242"; "4545" ]
 
 let reclaim ~exe port =
   let mine = List.filter (fun (_, cmd) -> is_ours ~exe ~cmd) (listeners port) in

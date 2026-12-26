@@ -282,7 +282,9 @@ let code_of text =
   go start 0;
   Buffer.contents b
 
-
+let%test "code_of blanks comments, nested ones included, and keeps its lines" =
+  String.trim (code_of "(* the publish (* stamp *) date *) let x = Pulse.publish c") = "let x = Pulse.publish c"
+  && code_of "publish time, set once *)\nlet set_draft s = s" = String.make 25 ' ' ^ "\nlet set_draft s = s"
 
 (* source with every string literal's contents blanked: words inside quotes are data, not calls *)
 let without_strings s =
@@ -330,7 +332,18 @@ let identifier_occurrences ?(applied = false) ?owner ~id text =
 (* [id] occurs in source as a whole identifier ([applied]: as a call) *)
 let identifier_at ?applied ?owner ~id text = identifier_occurrences ?applied ?owner ~id text > 0
 
-let has_identifier ~id text = identifier_at ~id text
+let%test "a call qualified by another module is not this API" =
+  identifier_at ~applied:true ~owner:"fur" ~id:"signal" "let n = Fur.signal 0 and m = signal 1"
+  && not (identifier_at ~applied:true ~owner:"fur" ~id:"signal" "let form = Form.signal codec empty")
+
+let%test "an applied identifier is a call, not a type" =
+  identifier_at ~applied:true ~id:"signal" "let count = signal 0 in"
+  && not (identifier_at ~applied:true ~id:"signal" "~(body : string fur.signal) ()")
+
+let%fixture has_identifier ~id text = identifier_at ~id text
+
+let%test "an identifier matches whole, never inside a longer one" =
+  has_identifier ~id:"publish" "pulse.publish task" && not (has_identifier ~id:"publish" "a.published_at <> \"\"")
 
 (* a receipt shown for an API points at the line that CALLS it: the window's first line may be a
    comment or a neighbouring call ([Pulse.insert] above the [Pulse.publish] it proves) *)
@@ -347,21 +360,6 @@ let focus_on_call ?owner ~leaf (e : evidence) =
     let line = String.trim (List.nth raw k) in
     { e with label = line; source = { e.source with line = first + k } }
   | _ -> e
-
-let%test "a call qualified by another module is not this API" =
-  identifier_at ~applied:true ~owner:"fur" ~id:"signal" "let n = Fur.signal 0 and m = signal 1"
-  && not (identifier_at ~applied:true ~owner:"fur" ~id:"signal" "let form = Form.signal codec empty")
-
-let%test "an applied identifier is a call, not a type" =
-  identifier_at ~applied:true ~id:"signal" "let count = signal 0 in"
-  && not (identifier_at ~applied:true ~id:"signal" "~(body : string fur.signal) ()")
-
-let%test "an identifier matches whole, never inside a longer one" =
-  has_identifier ~id:"publish" "pulse.publish task" && not (has_identifier ~id:"publish" "a.published_at <> \"\"")
-
-let%test "code_of blanks comments, nested ones included, and keeps its lines" =
-  String.trim (code_of "(* the publish (* stamp *) date *) let x = Pulse.publish c") = "let x = Pulse.publish c"
-  && code_of "publish time, set once *)\nlet set_draft s = s" = String.make 25 ' ' ^ "\nlet set_draft s = s"
 
 let%test "a receipt points at the line that calls the API" =
   let e : evidence =
@@ -728,14 +726,7 @@ let query snapshot ~more task =
         next = next_for_query task uses;
       }
 
-let run snapshot opts =
-  match (opts.browse, opts.why, opts.query) with
-  | Some m, _, _ -> browse snapshot m ~more:opts.more
-  | _, Some id, _ -> why snapshot id
-  | _, _, Some task -> query snapshot ~more:opts.more task
-  | _ -> browse snapshot "Fennec" ~more:false
-
-let tiny_snapshot =
+let%fixture tiny_snapshot () =
   {
     schema_version = 1;
     generated_at = "test";
@@ -755,6 +746,13 @@ let tiny_snapshot =
   }
 
 let%test "auth query returns a plan" =
-  match query tiny_snapshot ~more:false "protect admin route with auth" with
+  match query (tiny_snapshot ()) ~more:false "protect admin route with auth" with
   | Plan { uses; confidence; _ } -> uses <> [] && confidence <> Conf_insufficient
   | _ -> false
+
+let run snapshot opts =
+  match (opts.browse, opts.why, opts.query) with
+  | Some m, _, _ -> browse snapshot m ~more:opts.more
+  | _, Some id, _ -> why snapshot id
+  | _, _, Some task -> query snapshot ~more:opts.more task
+  | _ -> browse snapshot "Fennec" ~more:false

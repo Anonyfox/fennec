@@ -318,118 +318,38 @@ module Saml = struct
     provider_of ?role_map ?signing_key ~trusted_keys ~success ~error c
 end
 
-(* ============================ inline tests ============================
-
-   The presets are auth-sensitive, so each exchange is driven through a STUB transport returning canned
-   token / userinfo / JWKS responses and asserted on its SECURITY properties:
-     (a) a well-formed response yields the right external_identity / principal (+ roles via ?role_map);
-     (b) a bad / missing state is rejected (the callback paw's consume_state gate, before any HTTP);
-     (c) a bad ID-token signature / wrong aud / expired / wrong nonce is rejected (OIDC);
-     (d) an unverified email is NOT treated as verified;
-   plus a differential check that the preset's exchange produces the SAME identity the explicit-~exchange
-   path does for the same inputs. The crypto is the feature modules' — these tests prove the WIRING. *)
-
 module Identity = Accounts_identity
+
+let%test "OIDC preset constructors build exact-issuer connections (google/microsoft/okta/auth0/keycloak)" =
+  let cb = "https://app.test/auth/cb" in
+  List.for_all Result.is_ok
+    [
+      (Oidc.google ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
+      (Oidc.microsoft ~tenant_id:"tid" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
+      (Oidc.okta ~domain:"example.okta.com" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
+      (Oidc.auth0 ~domain:"example.us.auth0.com" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
+      (Oidc.keycloak ~base_url:"https://idp.example/auth" ~realm:"main" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
+    ]
+
+(* ---- SAML: from_connection / okta (config only, no HTTP) ---- *)
+let%test "SAML okta preset builds a Saml_provider carrying the connection + trusted keys" =
+  match
+    Saml.okta ~id:"okta" ~issuer:"https://sp.test" ~sso_url:"https://idp.test/sso" ~entity_id:"https://sp.test" ~acs_url:"https://app.test/auth/okta/callback" ~trusted_keys:[] ()
+  with
+  | Ok (Saml_provider { connection; trusted_keys; _ }) -> connection.Accounts_saml.id = "okta" && trusted_keys = []
+  | _ -> false
 
 (* a stub transport: a routing function from (meth, url) to a canned (status, body). Unmatched routes
    return a 404 so an exchange that calls an unexpected endpoint fails closed (and the test notices). *)
-let stub_transport (routes : (string * string * int * string) list) : Http.transport =
+let%fixture stub_transport (routes : (string * string * int * string) list) : Http.transport =
  fun ~meth ~url ~headers:_ ~body:_ ->
   match List.find_opt (fun (m, u, _, _) -> m = meth && u = url) routes with
   | Some (_, _, status, body) -> Ok { Http.status; headers = []; body }
   | None -> Ok { Http.status = 404; headers = []; body = "" }
 
-let ok = function Ok x -> x | Error _ -> failwith "expected Ok"
-
-(* ---- OAuth: GitHub preset ---- *)
-
-let oauth_exchange_of = function OAuth_provider { exchange; _ } -> exchange | _ -> failwith "expected OAuth_provider"
-let oauth_provider_of = function OAuth_provider { provider; _ } -> provider | _ -> failwith "expected OAuth_provider"
-let oauth_role_map_of = function OAuth_provider { role_map; _ } -> role_map | _ -> failwith "expected OAuth_provider"
-
-(* run a github preset's exchange end to end against a stub, returning the resolved external_identity *)
-let run_github_exchange ?(emails_status = 200) ?(emails_body = {|[{"email":"ada@example.com","primary":true,"verified":true}]|}) ?role_map () =
-  let challenge = Accounts_challenge.make ~secret:"preset-test-secret-0123456789" ~store:(Accounts_challenge.memory_store ()) () in
-  let oauth = Accounts_oauth.make ~challenge in
-  let redirect_uri = "https://app.test/auth/github/callback" in
-  let stub =
-    stub_transport
-      [
-        ("POST", "https://github.com/login/oauth/access_token", 200, {|{"access_token":"gho_token","token_type":"bearer"}|});
-        ("GET", "https://api.github.com/user", 200, {|{"id":4242,"login":"ada"}|});
-        ("GET", "https://api.github.com/user/emails", emails_status, emails_body);
-      ]
-  in
-  let prov = ok (OAuth.github ?role_map ~http:stub ~redirect_uri ~client_id:"cid" ~client_secret:"secret" ()) in
-  let pr = oauth_provider_of prov in
-  let exchange = oauth_exchange_of prov in
-  let auth = ok (Accounts_oauth.authorize oauth pr) in
-  let state = ok (Accounts_oauth.consume_state oauth ~expected_provider:"github" auth.Accounts_oauth.state) in
-  (prov, exchange state ~code:"the-code")
-
-let%test "OAuth github preset: well-formed token+emails yields the github identity with a verified email" =
-  let _, result = run_github_exchange () in
-  match result with
-  | Ok facts ->
-    Identity.kind facts.key = Identity.OAuth
-    && Identity.namespace facts.key = Some "github"
-    && Identity.subject facts.key = "4242"
-    && facts.email = Some "ada@example.com"
-    && facts.email_verified = true
-  | Error _ -> false
-
-let%test "OAuth github preset: differential — the preset's facts match an explicit oauth_identity build" =
-  let _, result = run_github_exchange () in
-  match result with
-  | Ok facts ->
-    let provider = ok (Accounts_oauth.provider ~name:"github" ~authorize_url:"https://github.com/login/oauth/authorize" ~client_id:"cid" ~redirect_uri:"https://app.test/auth/github/callback" ()) in
-    let explicit = ok (oauth_identity provider ~subject:"4242" ~email:"ada@example.com" ~email_verified:true) in
-    (* same canonical identity key + same verified-email evidence as the hand-written exchange *)
-    Identity.subject facts.key = Identity.subject explicit.key
-    && Identity.namespace facts.key = Identity.namespace explicit.key
-    && Identity.kind facts.key = Identity.kind explicit.key
-    && facts.email = explicit.email
-    && facts.email_verified = explicit.email_verified
-  | Error _ -> false
-
-let%test "OAuth github preset: an UNVERIFIED primary email is NOT trusted as verified" =
-  (* the /user/emails entry is primary but verified:false → no verified email evidence *)
-  let _, result = run_github_exchange ~emails_body:{|[{"email":"spoof@example.com","primary":true,"verified":false}]|} () in
-  match result with
-  | Ok facts -> facts.email_verified = false && facts.email = None
-  | Error _ -> false
-
-let%test "OAuth github preset: missing email scope (emails 404) still logs in, with no verified email" =
-  let _, result = run_github_exchange ~emails_status:404 ~emails_body:"" () in
-  match result with
-  | Ok facts -> Identity.subject facts.key = "4242" && facts.email = None && facts.email_verified = false
-  | Error _ -> false
-
-let%test "OAuth github preset: a token endpoint with NO access_token fails closed" =
-  let challenge = Accounts_challenge.make ~secret:"preset-test-secret-0123456789" ~store:(Accounts_challenge.memory_store ()) () in
-  let oauth = Accounts_oauth.make ~challenge in
-  let stub = stub_transport [ ("POST", "https://github.com/login/oauth/access_token", 200, {|{"error":"bad_verification_code"}|}) ] in
-  let prov = ok (OAuth.github ~http:stub ~redirect_uri:"https://app.test/auth/github/callback" ~client_id:"cid" ~client_secret:"secret" ()) in
-  let exchange = oauth_exchange_of prov in
-  let auth = ok (Accounts_oauth.authorize oauth (oauth_provider_of prov)) in
-  let state = ok (Accounts_oauth.consume_state oauth ~expected_provider:"github" auth.Accounts_oauth.state) in
-  Result.is_error (exchange state ~code:"the-code")
-
-let%test "OAuth github preset: a bad/forged state is rejected by consume_state BEFORE the exchange runs" =
-  (* the callback paw gate: consume_state must reject an unknown token; the exchange is never reached *)
-  let challenge = Accounts_challenge.make ~secret:"preset-test-secret-0123456789" ~store:(Accounts_challenge.memory_store ()) () in
-  let oauth = Accounts_oauth.make ~challenge in
-  Result.is_error (Accounts_oauth.consume_state oauth ~expected_provider:"github" (Accounts_challenge.token_of_string "forged.token"))
-
-let%test "OAuth github preset: ?role_map maps the resolved identity to role strings" =
-  let role_map (_ : external_identity) = [ "member"; "early-adopter" ] in
-  let prov, _ = run_github_exchange ~role_map () in
-  match oauth_role_map_of prov with
-  | Some f -> f (external_identity (ok (Identity.oauth ~provider:"github" ~subject:"4242"))) = [ "member"; "early-adopter" ]
-  | None -> false
+let%fixture ok = function Ok x -> x | Error _ -> failwith "expected Ok"
 
 (* ---- OIDC: from_connection + discovery + ID-token verification ---- *)
-
 let%fixture b64url s = Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false s
 
 (* a FIXED 2048-bit RSA test key (throwaway) + its JWKS written out: generating one per test cost a
@@ -565,26 +485,6 @@ let%test "OIDC preset: discovery missing jwks_uri fails closed (no JWKS ⇒ no t
   let prov = Oidc.from_connection ~http:stub ~client_secret:"secret" ~connection () in
   Result.is_error ((oidc_exchange_of prov) state ~code:"c")
 
-let%test "OIDC preset constructors build exact-issuer connections (google/microsoft/okta/auth0/keycloak)" =
-  let cb = "https://app.test/auth/cb" in
-  List.for_all Result.is_ok
-    [
-      (Oidc.google ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
-      (Oidc.microsoft ~tenant_id:"tid" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
-      (Oidc.okta ~domain:"example.okta.com" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
-      (Oidc.auth0 ~domain:"example.us.auth0.com" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
-      (Oidc.keycloak ~base_url:"https://idp.example/auth" ~realm:"main" ~redirect_uri:cb ~client_id:"c" ~client_secret:"s" () |> Result.map (fun _ -> ()));
-    ]
-
-(* ---- SAML: from_connection / okta (config only, no HTTP) ---- *)
-
-let%test "SAML okta preset builds a Saml_provider carrying the connection + trusted keys" =
-  match
-    Saml.okta ~id:"okta" ~issuer:"https://sp.test" ~sso_url:"https://idp.test/sso" ~entity_id:"https://sp.test" ~acs_url:"https://app.test/auth/okta/callback" ~trusted_keys:[] ()
-  with
-  | Ok (Saml_provider { connection; trusted_keys; _ }) -> connection.Accounts_saml.id = "okta" && trusted_keys = []
-  | _ -> false
-
 let%test "SAML from_connection preset carries a role_map through to the variant" =
   let connection = ok (Accounts_saml.connection ~id:"corp" ~issuer:"https://sp.test" ~sso_url:"https://idp.test/sso" ~entity_id:"https://sp.test" ~acs_url:"https://app.test/auth/corp/callback" ()) in
   match Saml.from_connection ~role_map:(fun (_ : Accounts_saml.principal) -> [ "staff" ]) ~connection ~trusted_keys:[] () with
@@ -593,8 +493,22 @@ let%test "SAML from_connection preset carries a role_map through to the variant"
     && f { Accounts_saml.identity = ok (Identity.oauth ~provider:"x" ~subject:"y"); email_identity = None; email = None; allow_jit = true; org_id = None; session_index = None; signature_key_fingerprint = None; attributes = []; assertion = { issuer = ""; audience = ""; recipient = ""; destination = None; in_response_to = None; not_before = None; not_on_or_after = None; name_id = ""; name_id_format = None; external_id = None; email = None; attributes = []; session_index = None } } = [ "staff" ]
   | _ -> false
 
-(* ---- the ambient transport: fail-closed when unconfigured ---- *)
+(* ---- OAuth: GitHub preset ---- *)
 
+let%fixture oauth_exchange_of = function OAuth_provider { exchange; _ } -> exchange | _ -> failwith "expected OAuth_provider"
+let%fixture oauth_provider_of = function OAuth_provider { provider; _ } -> provider | _ -> failwith "expected OAuth_provider"
+
+let%test "OAuth github preset: a token endpoint with NO access_token fails closed" =
+  let challenge = Accounts_challenge.make ~secret:"preset-test-secret-0123456789" ~store:(Accounts_challenge.memory_store ()) () in
+  let oauth = Accounts_oauth.make ~challenge in
+  let stub = stub_transport [ ("POST", "https://github.com/login/oauth/access_token", 200, {|{"error":"bad_verification_code"}|}) ] in
+  let prov = ok (OAuth.github ~http:stub ~redirect_uri:"https://app.test/auth/github/callback" ~client_id:"cid" ~client_secret:"secret" ()) in
+  let exchange = oauth_exchange_of prov in
+  let auth = ok (Accounts_oauth.authorize oauth (oauth_provider_of prov)) in
+  let state = ok (Accounts_oauth.consume_state oauth ~expected_provider:"github" auth.Accounts_oauth.state) in
+  Result.is_error (exchange state ~code:"the-code")
+
+(* ---- the ambient transport: fail-closed when unconfigured ---- *)
 let%test "ambient transport is fail-closed until set_transport installs one" =
   (* a fresh github preset with NO ?http uses the ambient transport; with none installed it errors *)
   Http.set_transport (fun ~meth:_ ~url:_ ~headers:_ ~body:_ -> Error "no transport");
@@ -604,3 +518,76 @@ let%test "ambient transport is fail-closed until set_transport installs one" =
   let auth = ok (Accounts_oauth.authorize oauth (oauth_provider_of prov)) in
   let state = ok (Accounts_oauth.consume_state oauth ~expected_provider:"github" auth.Accounts_oauth.state) in
   Result.is_error ((oauth_exchange_of prov) state ~code:"c")
+
+let%fixture oauth_role_map_of = function OAuth_provider { role_map; _ } -> role_map | _ -> failwith "expected OAuth_provider"
+
+(* run a github preset's exchange end to end against a stub, returning the resolved external_identity *)
+let%fixture run_github_exchange ?(emails_status = 200) ?(emails_body = {|[{"email":"ada@example.com","primary":true,"verified":true}]|}) ?role_map () =
+  let challenge = Accounts_challenge.make ~secret:"preset-test-secret-0123456789" ~store:(Accounts_challenge.memory_store ()) () in
+  let oauth = Accounts_oauth.make ~challenge in
+  let redirect_uri = "https://app.test/auth/github/callback" in
+  let stub =
+    stub_transport
+      [
+        ("POST", "https://github.com/login/oauth/access_token", 200, {|{"access_token":"gho_token","token_type":"bearer"}|});
+        ("GET", "https://api.github.com/user", 200, {|{"id":4242,"login":"ada"}|});
+        ("GET", "https://api.github.com/user/emails", emails_status, emails_body);
+      ]
+  in
+  let prov = ok (OAuth.github ?role_map ~http:stub ~redirect_uri ~client_id:"cid" ~client_secret:"secret" ()) in
+  let pr = oauth_provider_of prov in
+  let exchange = oauth_exchange_of prov in
+  let auth = ok (Accounts_oauth.authorize oauth pr) in
+  let state = ok (Accounts_oauth.consume_state oauth ~expected_provider:"github" auth.Accounts_oauth.state) in
+  (prov, exchange state ~code:"the-code")
+
+let%test "OAuth github preset: well-formed token+emails yields the github identity with a verified email" =
+  let _, result = run_github_exchange () in
+  match result with
+  | Ok facts ->
+    Identity.kind facts.key = Identity.OAuth
+    && Identity.namespace facts.key = Some "github"
+    && Identity.subject facts.key = "4242"
+    && facts.email = Some "ada@example.com"
+    && facts.email_verified = true
+  | Error _ -> false
+
+let%test "OAuth github preset: differential — the preset's facts match an explicit oauth_identity build" =
+  let _, result = run_github_exchange () in
+  match result with
+  | Ok facts ->
+    let provider = ok (Accounts_oauth.provider ~name:"github" ~authorize_url:"https://github.com/login/oauth/authorize" ~client_id:"cid" ~redirect_uri:"https://app.test/auth/github/callback" ()) in
+    let explicit = ok (oauth_identity provider ~subject:"4242" ~email:"ada@example.com" ~email_verified:true) in
+    (* same canonical identity key + same verified-email evidence as the hand-written exchange *)
+    Identity.subject facts.key = Identity.subject explicit.key
+    && Identity.namespace facts.key = Identity.namespace explicit.key
+    && Identity.kind facts.key = Identity.kind explicit.key
+    && facts.email = explicit.email
+    && facts.email_verified = explicit.email_verified
+  | Error _ -> false
+
+let%test "OAuth github preset: an UNVERIFIED primary email is NOT trusted as verified" =
+  (* the /user/emails entry is primary but verified:false → no verified email evidence *)
+  let _, result = run_github_exchange ~emails_body:{|[{"email":"spoof@example.com","primary":true,"verified":false}]|} () in
+  match result with
+  | Ok facts -> facts.email_verified = false && facts.email = None
+  | Error _ -> false
+
+let%test "OAuth github preset: missing email scope (emails 404) still logs in, with no verified email" =
+  let _, result = run_github_exchange ~emails_status:404 ~emails_body:"" () in
+  match result with
+  | Ok facts -> Identity.subject facts.key = "4242" && facts.email = None && facts.email_verified = false
+  | Error _ -> false
+
+let%test "OAuth github preset: a bad/forged state is rejected by consume_state BEFORE the exchange runs" =
+  (* the callback paw gate: consume_state must reject an unknown token; the exchange is never reached *)
+  let challenge = Accounts_challenge.make ~secret:"preset-test-secret-0123456789" ~store:(Accounts_challenge.memory_store ()) () in
+  let oauth = Accounts_oauth.make ~challenge in
+  Result.is_error (Accounts_oauth.consume_state oauth ~expected_provider:"github" (Accounts_challenge.token_of_string "forged.token"))
+
+let%test "OAuth github preset: ?role_map maps the resolved identity to role strings" =
+  let role_map (_ : external_identity) = [ "member"; "early-adopter" ] in
+  let prov, _ = run_github_exchange ~role_map () in
+  match oauth_role_map_of prov with
+  | Some f -> f (external_identity (ok (Identity.oauth ~provider:"github" ~subject:"4242"))) = [ "member"; "early-adopter" ]
+  | None -> false

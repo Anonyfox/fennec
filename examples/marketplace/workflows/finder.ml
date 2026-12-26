@@ -44,6 +44,9 @@ let to_pairs t =
 let to_query t = Fur.Url.query (to_pairs t)
 let href t = Fur.Url.with_query "/search" (to_pairs t)
 
+let%test "malformed parameters are ignored, never an error" =
+  of_query "region=atlantis&type=&min=37&remote=yes&q=%20%20" = empty && href empty = "/search"
+
 (* a search in words — the saved-search label and the digest's headings *)
 let describe t =
   let parts =
@@ -97,6 +100,24 @@ type facets = {
   floors : (int * int) list;
 }
 
+let%test "a search URL round-trips through its canonical query" =
+  let t = of_query "type=contract&q=night+watch&remote=1&region=oasis&min=40" in
+  t = { q = "night watch"; region = Some Oasis; den_type = Some Contract; remote = true; min_k = Some 40 }
+  && to_query t = "q=night%20watch&region=oasis&type=contract&remote=1&min=40"
+  && of_query (to_query t) = t
+
+(* a live listing to test against — every field set, the interesting ones by label *)
+let%fixture sample ?(title = "Den keeper") ?(org_name = "Oasis Works") ?(summary = "Keep the den") ?(region = Listing.Oasis)
+    ?(den_type = Listing.Full_time) ?(remote = false) ?(salary_max = 40_000) () : Listing.t =
+  { id = ""; slug = "s"; org = "o"; org_name; title; summary; description = "d"; region; den_type; remote;
+    salary_min = 1; salary_max; status = Published; reason = ""; posted_by = "u"; created_at = 0.;
+    published_at = 0.; renew_mailed = false; history = [] }
+
+let%test "free text needs every word, in title, org or summary, any case" =
+  let l = sample ~title:"Night Watch" ~summary:"Guard the wells" () in
+  let m q = text_match { empty with q } l in
+  m "night" && m "WATCH oasis" && m "wells" && (not (m "night cook")) && m ""
+
 let count_by f xs v = List.length (List.filter (fun x -> f x = v) xs)
 
 let facets_of ~by_region ~by_type ~by_remote ~by_floor =
@@ -104,6 +125,13 @@ let facets_of ~by_region ~by_type ~by_remote ~by_floor =
     types = List.map (fun d -> (d, count_by (fun (l : Listing.t) -> l.den_type) by_type d)) Listing.den_types;
     remote = List.length (List.filter (fun (l : Listing.t) -> l.remote) by_remote);
     floors = List.map (fun k -> (k, List.length (List.filter (fun (l : Listing.t) -> l.salary_max >= k * 1000) by_floor))) floors }
+
+let%test "each facet counts over the OTHER filters (what a click would give)" =
+  let mk region den_type remote salary_max = sample ~region ~den_type ~remote ~salary_max () in
+  let all = [ mk Oasis Contract true 50_000; mk Oasis Full_time false 30_000; mk Erg Contract false 90_000 ] in
+  let f = facets_of ~by_region:all ~by_type:all ~by_remote:all ~by_floor:all in
+  List.assoc Listing.Oasis f.regions = 2 && List.assoc Listing.Contract f.types = 2 && f.remote = 1
+  && List.assoc 40 f.floors = 2 && List.assoc 80 f.floors = 1
 
 let facets t =
   facets_of ~by_region:(fetch ~except:Region t) ~by_type:(fetch ~except:Type t) ~by_remote:(fetch ~except:Remote t)
@@ -119,37 +147,9 @@ let loosenings t =
       (if t.remote then Some ("on-site dens too", { t with remote = false }) else None);
       Option.map (fun k -> (Printf.sprintf "any salary, not just %dk+" k, { t with min_k = None })) t.min_k ]
 
-let suggestions t = loosenings t |> List.map (fun (label, t') -> (label, t', List.length (run t'))) |> List.filter (fun (_, _, n) -> n > 0)
-
-let%test "a search URL round-trips through its canonical query" =
-  let t = of_query "type=contract&q=night+watch&remote=1&region=oasis&min=40" in
-  t = { q = "night watch"; region = Some Oasis; den_type = Some Contract; remote = true; min_k = Some 40 }
-  && to_query t = "q=night%20watch&region=oasis&type=contract&remote=1&min=40"
-  && of_query (to_query t) = t
-
-let%test "malformed parameters are ignored, never an error" =
-  of_query "region=atlantis&type=&min=37&remote=yes&q=%20%20" = empty && href empty = "/search"
-
-(* a live listing to test against — every field set, the interesting ones by label *)
-let%fixture sample ?(title = "Den keeper") ?(org_name = "Oasis Works") ?(summary = "Keep the den") ?(region = Listing.Oasis)
-    ?(den_type = Listing.Full_time) ?(remote = false) ?(salary_max = 40_000) () : Listing.t =
-  { id = ""; slug = "s"; org = "o"; org_name; title; summary; description = "d"; region; den_type; remote;
-    salary_min = 1; salary_max; status = Published; reason = ""; posted_by = "u"; created_at = 0.;
-    published_at = 0.; renew_mailed = false; history = [] }
-
-let%test "free text needs every word, in title, org or summary, any case" =
-  let l = sample ~title:"Night Watch" ~summary:"Guard the wells" () in
-  let m q = text_match { empty with q } l in
-  m "night" && m "WATCH oasis" && m "wells" && (not (m "night cook")) && m ""
-
-let%test "each facet counts over the OTHER filters (what a click would give)" =
-  let mk region den_type remote salary_max = sample ~region ~den_type ~remote ~salary_max () in
-  let all = [ mk Oasis Contract true 50_000; mk Oasis Full_time false 30_000; mk Erg Contract false 90_000 ] in
-  let f = facets_of ~by_region:all ~by_type:all ~by_remote:all ~by_floor:all in
-  List.assoc Listing.Oasis f.regions = 2 && List.assoc Listing.Contract f.types = 2 && f.remote = 1
-  && List.assoc 40 f.floors = 2 && List.assoc 80 f.floors = 1
-
 let%test "zero-result grace offers one step looser per active filter" =
   List.map fst (loosenings { empty with q = "cook"; remote = true })
   = [ "without “cook”"; "on-site dens too" ]
   && describe { empty with region = Some Wadi; min_k = Some 60 } = "Wadi country · 60k+ acorns"
+
+let suggestions t = loosenings t |> List.map (fun (label, t') -> (label, t', List.length (run t'))) |> List.filter (fun (_, _, n) -> n > 0)

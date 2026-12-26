@@ -78,6 +78,29 @@ let connection ?org_id ?(domains = []) ?external_id_attribute ?(email_attribute 
         allow_jit;
       }
 
+let%test "the provider of an organization is not trusted with every address there is" =
+  let connect ?org_id ?domains () =
+    connection ?org_id ?domains ~trust_email:true ~id:"corp" ~issuer:"https://idp.example" ~sso_url:"https://idp.example/sso" ~entity_id:"app"
+      ~acs_url:"https://app.example/acs" ()
+  in
+  Result.is_error (connect ~org_id:"corp" ()) && Result.is_ok (connect ~org_id:"corp" ~domains:[ "corp.test" ] ()) && Result.is_ok (connect ())
+
+let%test "connection rejects blank required fields" =
+  Result.is_error (connection ~id:"" ~issuer:"i" ~sso_url:"s" ~entity_id:"e" ~acs_url:"a" ())
+  && Result.is_error (connection ~id:"x" ~issuer:"" ~sso_url:"s" ~entity_id:"e" ~acs_url:"a" ())
+
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+
+let%fixture test_connection () =
+  ok
+    (connection ~id:" Corp " ~issuer:"https://idp.example/saml" ~sso_url:"https://idp.example/sso"
+       ~entity_id:"https://app.test/saml/metadata" ~acs_url:"https://app.test/saml/acs" ~org_id:"org_1"
+       ~domains:[ "Example.COM" ] ~trust_email:true ())
+
+let%test "connection normalizes id and domains" =
+  let c = test_connection () in
+  c.id = "corp" && c.domains = [ "example.com" ] && c.trust_email
+
 let trusted_keys_of_pem pem =
   let public_key cert_error =
     match X509.Public_key.decode_pem pem with
@@ -89,6 +112,9 @@ let trusted_keys_of_pem pem =
   | Ok certs -> Ok (List.map X509.Certificate.public_key certs)
   | Error (`Msg cert_error) -> public_key cert_error
 
+let%test "trusted_keys_of_pem rejects invalid PEM" =
+  trusted_keys_of_pem "not pem" |> Result.is_error
+
 let bson_string key value = (key, Bson.String value)
 
 let secure_random (n : int) : string =
@@ -98,6 +124,48 @@ let secure_random (n : int) : string =
 
 let b64url s = Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false s
 let hex s = String.concat "" (List.init (String.length s) (fun i -> Printf.sprintf "%02x" (Char.code s.[i])))
+
+(* Two FIXED 2048-bit RSA test keys (throwaway, never trusted anywhere): generating fresh ones per test
+   costs a random 20-90 ms of prime search each — slow and unpredictable; a written-out PEM parses in
+   microseconds and makes every signature below deterministic. *)
+let%fixture test_key_a_pem = {|-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCmkek23p1esd5j
+HntoJDPspKtos8vffZ02W9LXa9qOVAvIyTNrG21ldgdIL/cFwp7AbAjhx+rX8G6d
+1En/rgCyEgXuL7XcEl8nmsfjEz5rl64LCpAMx6w7qSTnq4H7g0oPq4a6LnTBUmNJ
+h1RmBsZSdHbngZ92xakG5GJhZJJ3Lmyh+sK17EGuPOTl8JNUnGsTyAf1o39OftiK
+lfn/cj8GnYfW2Ia6u+AaNi1X7FgHoSR1twe6DjsSHvmDCnACj3mS1Wsia4ks20C6
+K1rYboGn1nhZ0GvKG5bQ61ZuAy2eOBNHnlI/ZxSXj5cvYYOwB0w9DPQdJLCmUEwn
+8A12vZKVAgMBAAECggEAGR+bN5RGfoYWdF3LIESMSQ5MmkC60y088qTRPX5o2xx7
+IIrpr1HWOL5KJThdf6gV+LudcAHkKTN8WQra1G54Grj+3aj4OvF8b6/3+THUXDcR
+tbGfU4YkXg/03zUuUvNqTshrduvTNBDLT/JSUlyFj4yTHfeeR979T8BPxGp+cEI5
+GemsdoMSYKwL2MtFXIyl6kUFZqp5cICb1mhTyTkBVMeO+6piDUG3fu2J/rPTOuUf
+DOqGScSeXguV5rhxnMKFjTxn07ax/EBP0EihZRGcD7CDC9Reu2Wwi5GJ14X6PN0o
+7pQdnJYIHUkbSDVYSUUdH8EQmiKAOVQYSltiCaQNqwKBgQDZPYxxamzymtAZr9ab
+C865bqhB6d26a62USdKltBFx5HstAaFTVPjI5Lqr60DF3bg4XV6iuF3FI0JAkw8D
++8/9nrPHPsll+V/BagazropQmBLKfSpr1U5uA4UNT4K4O58nRmzF7TECV8O2FYBx
++LGAKLSFqcHFtrkvfWfx/+h7jwKBgQDESf2FWZSrT396mTchr/pECGKank7hYQbt
+eeLP7nOybvkOu9E1MZ4bEGL4Dcm2xhoPsPhukGmn1+ivOe4TZJY8yixKl9zznUuF
+/yS8FHgVqX+2MTriDdnzRuLZljDjU87KjzxTVMNGv+04uD5nATm4zlMYhy/wzmgG
+noyadcONmwKBgQDIyuHn5qWiq8NTKrrifkxqCsTMf7wo1eQPnxhrfn9tVPEhDVOu
+sWhuTzPXOc+Z07C1sF+LaXuKfmd7RjHnzbVWR30F2ZvPfGqsXDKrm9VOXvFnZb9z
+AirG9svhHK/HV5xoceiSHQVik/pab49USLjPq1AIB3sKIzURlwkfnhilMwKBgEpK
+Rq2FrgL4X6MjAf65/9pn4gnrCKe8dUbD7tgLw7Yw0gqFgzTCxrgvh4WikkmeyJZP
+wHb4KUThLqvDHRwx4bq4OfMxbuq1CbR5UInupVRthmyKTWLpIyg0F/+KHI6tVYLM
+m2RenFnWog3pjZSmnhYX4NNTtw1I0Y5Py59aGt0pAoGBAKZCfp0cyf5GwGrvnCic
+/W7IBHvyTA+mo1+dDglp8vAj8teQ1svnfDAFhrKag7zyILEC6106Q5RV0ZGjRa1Q
+iUBe8nvo1Wxi/kB5kGU/uzPaPFGZWKBeKLFuNEkIuXKgd4i0RrQvsF/NjeuF4glE
+R3Ya8OtCk/wbe5qcqjjntJrN
+-----END PRIVATE KEY-----
+|}
+
+let%fixture test_key pem = match X509.Private_key.decode_pem pem with Ok k -> k | Error (`Msg m) -> failwith m
+
+let%test "trusted_keys_of_pem accepts public key PEM" =
+  Mirage_crypto_rng_unix.use_default ();
+  let key = test_key test_key_a_pem in
+  match trusted_keys_of_pem (X509.Public_key.encode_pem (X509.Private_key.public key)) with
+  | Ok [ parsed ] -> hex (X509.Public_key.fingerprint parsed) = hex (X509.Public_key.fingerprint (X509.Private_key.public key))
+  | _ -> false
 
 let metadata ~(connection : connection) ~request_id ?user_id ?org_id ?redirect () : Challenge.metadata =
   let org_id = match org_id with Some _ -> org_id | None -> connection.org_id in
@@ -200,6 +268,29 @@ let redirect_url (request : request) =
   in
   request.connection.sso_url ^ (if String.contains request.connection.sso_url '?' then "&" else "?") ^ q
 
+let%fixture test_clock () =
+  let t = ref 1_000. in
+  ((fun () -> !t), fun x -> t := x)
+
+let%fixture test_service ?(ttl = 60.) () =
+  let now, set_now = test_clock () in
+  let challenge =
+    Challenge.make ~secret:"saml-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
+  in
+  (make ~challenge, set_now)
+
+let%test "authn_request_xml and redirect_url carry request and relay state" =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match issue_request t c with
+  | Error _ -> false
+  | Ok r ->
+    let xml = authn_request_xml r in
+    String.contains xml '<'
+    && String.contains (redirect_url r) '?'
+    && String.contains (redirect_url r) '='
+    && String.length (Challenge.token_to_string r.relay_state) > 10
+
 let signed_redirect_url (request : request) ~signing_key =
   let saml_request = Base64.encode_string (raw_deflate (authn_request_xml request)) in
   let relay_state = Challenge.token_to_string request.relay_state in
@@ -214,6 +305,35 @@ let signed_redirect_url (request : request) ~signing_key =
     let q = q ^ "&Signature=" ^ Paw.Http.percent_encode (Base64.encode_string signature) in
     Ok (request.connection.sso_url ^ (if String.contains request.connection.sso_url '?' then "&" else "?") ^ q)
 
+let%test "signed_redirect_url signs redirect binding query" =
+  Mirage_crypto_rng_unix.use_default ();
+  let key = test_key test_key_a_pem in
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match issue_request t c with
+  | Error _ -> false
+  | Ok r -> (
+    match signed_redirect_url r ~signing_key:key with
+    | Error _ -> false
+    | Ok url -> (
+      match String.index_opt url '?' with
+      | None -> false
+      | Some i ->
+        let q = String.sub url (i + 1) (String.length url - i - 1) in
+        let params = Paw.Http.parse_query q in
+        let q_to_sign =
+          "SAMLRequest=" ^ Paw.Http.percent_encode (List.assoc "SAMLRequest" params)
+          ^ "&RelayState="
+          ^ Paw.Http.percent_encode (List.assoc "RelayState" params)
+          ^ "&SigAlg="
+          ^ Paw.Http.percent_encode (List.assoc "SigAlg" params)
+        in
+        match (List.assoc_opt "Signature" params, Base64.decode (List.assoc "Signature" params)) with
+        | Some _, Ok signature ->
+          X509.Public_key.verify `SHA256 ~scheme:`RSA_PKCS1 ~signature (X509.Private_key.public key) (`Message q_to_sign)
+          = Ok ()
+        | _ -> false))
+
 type state = {
   request_id : string;
   connection_id : string;
@@ -227,6 +347,17 @@ type state = {
 }
 
 let data_string key data = match List.assoc_opt key data with Some (Bson.String v) -> Some v | _ -> None
+
+let%test "issue_request stores public request id and relay state" =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match issue_request t ~user_id:"user_1" c with
+  | Error _ -> false
+  | Ok r ->
+    String.length r.request_id > 1
+    && r.request_id.[0] = '_'
+    && r.record.metadata.connection_id = Some "corp"
+    && data_string "request_id" r.record.metadata.data = Some r.request_id
 
 let token_id token =
   let raw = Challenge.token_to_string token in
@@ -283,6 +414,35 @@ let consume_state (t : t) ?expected_connection token =
     match Challenge.consume t.challenge ~purpose:Challenge.Saml_request token with
     | Error e -> Error (Challenge_error e)
     | Ok record -> state_of_record ?expected_connection record)
+
+let%test "consume_state is purpose-bound and single-use" =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match issue_request t c with
+  | Error _ -> false
+  | Ok r -> (
+    match consume_state t ~expected_connection:"corp" r.relay_state with
+    | Error _ -> false
+    | Ok state ->
+      state.connection_id = "corp"
+      && state.request_id = r.request_id
+      && consume_state t r.relay_state = Error (Challenge_error Challenge.Already_consumed))
+
+let%test "wrong connection does not consume state" =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match issue_request t c with
+  | Error _ -> false
+  | Ok r -> consume_state t ~expected_connection:"other" r.relay_state = Error Invalid_state && Result.is_ok (consume_state t ~expected_connection:"corp" r.relay_state)
+
+let%test "expired request state fails closed" =
+  let t, set_now = test_service ~ttl:10. () in
+  let c = test_connection () in
+  match issue_request t c with
+  | Error _ -> false
+  | Ok r ->
+    set_now 1_011.;
+    consume_state t r.relay_state = Error (Challenge_error Challenge.Expired)
 
 type assertion = {
   issuer : string;
@@ -380,6 +540,71 @@ let validate_assertion ?(now = Unix.gettimeofday) ?(leeway = 60.) (connection : 
             attributes = assertion.attributes;
             assertion;
           })
+
+let%fixture assertion ?(issuer = "https://idp.example/saml") ?(audience = "https://app.test/saml/metadata")
+    ?(recipient = "https://app.test/saml/acs") ?destination ?in_response_to ?not_before ?not_on_or_after
+    ?(name_id = "ada@example.com") ?name_id_format ?external_id ?email ?(attributes = []) ?session_index () =
+  {
+    issuer;
+    audience;
+    recipient;
+    destination;
+    in_response_to;
+    not_before;
+    not_on_or_after;
+    name_id;
+    name_id_format;
+    external_id;
+    email;
+    attributes;
+    session_index;
+  }
+
+let%fixture valid_state () =
+  let t, c, r =
+    let t, _ = test_service () in
+    let c = test_connection () in
+    match issue_request t c with
+    | Error e -> failwith (string_of_error e)
+    | Ok r -> (t, c, r)
+  in
+  (c, ok (consume_state t r.relay_state))
+
+let%test "validate_assertion derives saml and verified email identities" =
+  let c, state = valid_state () in
+  match
+    validate_assertion ~now:(fun () -> 1_000.) c state
+      (assertion ~in_response_to:state.request_id ~not_on_or_after:1_200. ~external_id:"stable-id"
+         ~email:"Ada@Example.COM" ~session_index:"sess" ())
+  with
+  | Error _ -> false
+  | Ok p ->
+    Identity.kind p.identity = Identity.Saml
+    && Identity.namespace p.identity = Some "corp"
+    && Identity.subject p.identity = "stable-id"
+    && p.email = Some "ada@example.com"
+    && option_exists Identity.is_verified_email p.email_identity
+    && p.session_index = Some "sess"
+
+let%test "validate_assertion rejects core mismatches" =
+  let c, state = valid_state () in
+  validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~issuer:"other" ~in_response_to:state.request_id ())
+  = Error (Assertion_mismatch "issuer")
+  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~audience:"other" ~in_response_to:state.request_id ())
+     = Error (Assertion_mismatch "audience")
+  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~recipient:"other" ~in_response_to:state.request_id ())
+     = Error (Assertion_mismatch "recipient")
+  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~in_response_to:"other" ()) = Error (Assertion_mismatch "in_response_to")
+
+let%test "validate_assertion enforces time and domain policy" =
+  let c, state = valid_state () in
+  validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~in_response_to:state.request_id ~not_before:1_200. ())
+  = Error (Assertion_mismatch "not_before")
+  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~in_response_to:state.request_id ~not_on_or_after:900. ())
+     = Error (Assertion_mismatch "not_on_or_after")
+  && validate_assertion ~now:(fun () -> 1_000.) c state
+       (assertion ~in_response_to:state.request_id ~not_on_or_after:1_200. ~email:"ada@other.test" ())
+     = Error (Assertion_mismatch "domain")
 
 type xml = {
   name : string;
@@ -840,108 +1065,69 @@ let verify_response ?now ?leeway ?(max_response_bytes = default_max_response_byt
               | Error _ as e -> e
               | Ok principal -> Ok { principal with signature_key_fingerprint = Some signature_key_fingerprint }))))
 
-let consume_response (t : t) ?now ?leeway ?max_response_bytes ?expected_connection connection ~trusted_keys ~relay_state ~saml_response =
-  match state_for_token t ?expected_connection relay_state with
-  | Error _ as e -> e
-  | Ok state -> (
-    match verify_response ?now ?leeway ?max_response_bytes connection state ~trusted_keys ~saml_response with
-    | Error _ as e -> e
-    | Ok principal -> (
-      match Challenge.consume t.challenge ~purpose:Challenge.Saml_request relay_state with
-      | Error e -> Error (Challenge_error e)
-      | Ok record -> (
-        match state_of_record ?expected_connection record with
-        | Error _ as e -> e
-        | Ok consumed when consumed.request_id = state.request_id -> Ok principal
-        | Ok _ -> Error Invalid_state)))
+let%test "verify_response rejects oversized responses before XML parsing" =
+  let c, state = valid_state () in
+  verify_response ~max_response_bytes:8 ~now:(fun () -> 1_000.) c state ~trusted_keys:[] ~saml_response:(Base64.encode_string "<samlp:Response></samlp:Response>")
+  = Error (Response_too_large 8)
 
-(* ---- inline tests ---- *)
+let%fixture must_parse_xml s = match parse_xml s with Ok x -> x | Error e -> failwith (string_of_error e)
 
-let test_clock () =
-  let t = ref 1_000. in
-  ((fun () -> !t), fun x -> t := x)
+let%fixture signed_info_xml ~uri ~digest =
+  Printf.sprintf
+    {|<ds:SignedInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#%s"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"></ds:Transform><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>%s</ds:DigestValue></ds:Reference></ds:SignedInfo>|}
+    (xml_escape_attr uri) digest
 
-let test_service ?(ttl = 60.) () =
-  let now, set_now = test_clock () in
-  let challenge =
-    Challenge.make ~secret:"saml-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
+let%fixture signature_xml ~key ~target_xml ~target_id =
+  let target = must_parse_xml target_xml in
+  let digest = Base64.encode_string (sha256 (canonicalize target)) in
+  let signed_info = signed_info_xml ~uri:target_id ~digest in
+  let signed_info_canon = canonicalize (must_parse_xml signed_info) in
+  let signature =
+    match X509.Private_key.sign `SHA256 ~scheme:`RSA_PKCS1 key (`Message signed_info_canon) with
+    | Ok s -> Base64.encode_string s
+    | Error (`Msg m) -> failwith m
   in
-  (make ~challenge, set_now)
+  Printf.sprintf
+    {|<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">%s<ds:SignatureValue>%s</ds:SignatureValue></ds:Signature>|}
+    signed_info signature
 
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let test_connection () =
-  ok
-    (connection ~id:" Corp " ~issuer:"https://idp.example/saml" ~sso_url:"https://idp.example/sso"
-       ~entity_id:"https://app.test/saml/metadata" ~acs_url:"https://app.test/saml/acs" ~org_id:"org_1"
-       ~domains:[ "Example.COM" ] ~trust_email:true ())
-
-let assertion ?(issuer = "https://idp.example/saml") ?(audience = "https://app.test/saml/metadata")
-    ?(recipient = "https://app.test/saml/acs") ?destination ?in_response_to ?not_before ?not_on_or_after
-    ?(name_id = "ada@example.com") ?name_id_format ?external_id ?email ?(attributes = []) ?session_index () =
-  {
-    issuer;
-    audience;
-    recipient;
-    destination;
-    in_response_to;
-    not_before;
-    not_on_or_after;
-    name_id;
-    name_id_format;
-    external_id;
-    email;
-    attributes;
-    session_index;
-  }
-
-let%test "the provider of an organization is not trusted with every address there is" =
-  let connect ?org_id ?domains () =
-    connection ?org_id ?domains ~trust_email:true ~id:"corp" ~issuer:"https://idp.example" ~sso_url:"https://idp.example/sso" ~entity_id:"app"
-      ~acs_url:"https://app.example/acs" ()
+let%fixture assertion_xml ?(signature = "") ?(omit_bearer = false) ?(omit_not_on_or_after = false) ~id ~request_id () =
+  (* the bearer SubjectConfirmation (carrying InResponseTo/Recipient/NotOnOrAfter). [omit_bearer] drops
+     the whole confirmation; [omit_not_on_or_after] keeps it but strips the freshness bound on BOTH the
+     confirmation data and the Conditions — the two FIX-6 negative cases. *)
+  let noa_attr = if omit_not_on_or_after then "" else {| NotOnOrAfter="1970-01-01T00:20:00Z"|} in
+  let subject_confirmation =
+    if omit_bearer then ""
+    else
+      Printf.sprintf
+        {|<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="%s" Recipient="https://app.test/saml/acs"%s></saml:SubjectConfirmationData></saml:SubjectConfirmation>|}
+        (xml_escape_attr request_id) noa_attr
   in
-  Result.is_error (connect ~org_id:"corp" ()) && Result.is_ok (connect ~org_id:"corp" ~domains:[ "corp.test" ] ()) && Result.is_ok (connect ())
+  let conditions_noa = if omit_not_on_or_after then "" else {| NotOnOrAfter="1970-01-01T00:20:00Z"|} in
+  Printf.sprintf
+    {|<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="%s" Version="2.0"><saml:Issuer>https://idp.example/saml</saml:Issuer>%s<saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@example.com</saml:NameID>%s</saml:Subject><saml:Conditions NotBefore="1970-01-01T00:10:00Z"%s><saml:AudienceRestriction><saml:Audience>https://app.test/saml/metadata</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement SessionIndex="sess"></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>ada@example.com</saml:AttributeValue></saml:Attribute><saml:Attribute Name="employee_id"><saml:AttributeValue>emp-1</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>|}
+    id signature subject_confirmation conditions_noa
 
-let%test "connection normalizes id and domains" =
-  let c = test_connection () in
-  c.id = "corp" && c.domains = [ "example.com" ] && c.trust_email
+let%fixture response_xml ?(id = "resp1") ?(status = "urn:oasis:names:tc:SAML:2.0:status:Success") ~assertion ~request_id () =
+  Printf.sprintf
+    {|<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="%s" Version="2.0" Destination="https://app.test/saml/acs" InResponseTo="%s"><samlp:Issuer>https://idp.example/saml</samlp:Issuer><samlp:Status><samlp:StatusCode Value="%s"></samlp:StatusCode></samlp:Status>%s</samlp:Response>|}
+    (xml_escape_attr id) (xml_escape_attr request_id) (xml_escape_attr status) assertion
 
-let%test "connection rejects blank required fields" =
-  Result.is_error (connection ~id:"" ~issuer:"i" ~sso_url:"s" ~entity_id:"e" ~acs_url:"a" ())
-  && Result.is_error (connection ~id:"x" ~issuer:"" ~sso_url:"s" ~entity_id:"e" ~acs_url:"a" ())
+let%test "verify_response rejects unsigned responses" =
+  let c, state = valid_state () in
+  let assertion = assertion_xml ~id:"assert1" ~request_id:state.request_id () in
+  let saml_response = Base64.encode_string (response_xml ~assertion ~request_id:state.request_id ()) in
+  verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[] ~saml_response = Error (Assertion_mismatch "signature")
 
-(* Two FIXED 2048-bit RSA test keys (throwaway, never trusted anywhere): generating fresh ones per test
-   costs a random 20-90 ms of prime search each — slow and unpredictable; a written-out PEM parses in
-   microseconds and makes every signature below deterministic. *)
-let%fixture test_key_a_pem = {|-----BEGIN PRIVATE KEY-----
-MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQCmkek23p1esd5j
-HntoJDPspKtos8vffZ02W9LXa9qOVAvIyTNrG21ldgdIL/cFwp7AbAjhx+rX8G6d
-1En/rgCyEgXuL7XcEl8nmsfjEz5rl64LCpAMx6w7qSTnq4H7g0oPq4a6LnTBUmNJ
-h1RmBsZSdHbngZ92xakG5GJhZJJ3Lmyh+sK17EGuPOTl8JNUnGsTyAf1o39OftiK
-lfn/cj8GnYfW2Ia6u+AaNi1X7FgHoSR1twe6DjsSHvmDCnACj3mS1Wsia4ks20C6
-K1rYboGn1nhZ0GvKG5bQ61ZuAy2eOBNHnlI/ZxSXj5cvYYOwB0w9DPQdJLCmUEwn
-8A12vZKVAgMBAAECggEAGR+bN5RGfoYWdF3LIESMSQ5MmkC60y088qTRPX5o2xx7
-IIrpr1HWOL5KJThdf6gV+LudcAHkKTN8WQra1G54Grj+3aj4OvF8b6/3+THUXDcR
-tbGfU4YkXg/03zUuUvNqTshrduvTNBDLT/JSUlyFj4yTHfeeR979T8BPxGp+cEI5
-GemsdoMSYKwL2MtFXIyl6kUFZqp5cICb1mhTyTkBVMeO+6piDUG3fu2J/rPTOuUf
-DOqGScSeXguV5rhxnMKFjTxn07ax/EBP0EihZRGcD7CDC9Reu2Wwi5GJ14X6PN0o
-7pQdnJYIHUkbSDVYSUUdH8EQmiKAOVQYSltiCaQNqwKBgQDZPYxxamzymtAZr9ab
-C865bqhB6d26a62USdKltBFx5HstAaFTVPjI5Lqr60DF3bg4XV6iuF3FI0JAkw8D
-+8/9nrPHPsll+V/BagazropQmBLKfSpr1U5uA4UNT4K4O58nRmzF7TECV8O2FYBx
-+LGAKLSFqcHFtrkvfWfx/+h7jwKBgQDESf2FWZSrT396mTchr/pECGKank7hYQbt
-eeLP7nOybvkOu9E1MZ4bEGL4Dcm2xhoPsPhukGmn1+ivOe4TZJY8yixKl9zznUuF
-/yS8FHgVqX+2MTriDdnzRuLZljDjU87KjzxTVMNGv+04uD5nATm4zlMYhy/wzmgG
-noyadcONmwKBgQDIyuHn5qWiq8NTKrrifkxqCsTMf7wo1eQPnxhrfn9tVPEhDVOu
-sWhuTzPXOc+Z07C1sF+LaXuKfmd7RjHnzbVWR30F2ZvPfGqsXDKrm9VOXvFnZb9z
-AirG9svhHK/HV5xoceiSHQVik/pab49USLjPq1AIB3sKIzURlwkfnhilMwKBgEpK
-Rq2FrgL4X6MjAf65/9pn4gnrCKe8dUbD7tgLw7Yw0gqFgzTCxrgvh4WikkmeyJZP
-wHb4KUThLqvDHRwx4bq4OfMxbuq1CbR5UInupVRthmyKTWLpIyg0F/+KHI6tVYLM
-m2RenFnWog3pjZSmnhYX4NNTtw1I0Y5Py59aGt0pAoGBAKZCfp0cyf5GwGrvnCic
-/W7IBHvyTA+mo1+dDglp8vAj8teQ1svnfDAFhrKag7zyILEC6106Q5RV0ZGjRa1Q
-iUBe8nvo1Wxi/kB5kGU/uzPaPFGZWKBeKLFuNEkIuXKgd4i0RrQvsF/NjeuF4glE
-R3Ya8OtCk/wbe5qcqjjntJrN
------END PRIVATE KEY-----
-|}
+let%fixture signed_response_xml ?(tamper = false) ?(omit_bearer = false) ?(omit_not_on_or_after = false) ?response_id ?response_status ~key ~state () =
+  let unsigned_assertion = assertion_xml ~omit_bearer ~omit_not_on_or_after ~id:"assert1" ~request_id:state.request_id () in
+  let signature = signature_xml ~key ~target_xml:unsigned_assertion ~target_id:"assert1" in
+  let assertion = assertion_xml ~signature ~omit_bearer ~omit_not_on_or_after ~id:"assert1" ~request_id:state.request_id () in
+  let xml = response_xml ?id:response_id ?status:response_status ~assertion ~request_id:state.request_id () in
+  if tamper then String.map (function 'e' -> 'E' | c -> c) xml else xml
+
+let%fixture signed_response ?tamper ?omit_bearer ?omit_not_on_or_after ?response_id ?response_status ~key ~state () =
+  Base64.encode_string (signed_response_xml ?tamper ?omit_bearer ?omit_not_on_or_after ?response_id ?response_status ~key ~state ())
 
 let%fixture test_key_b_pem = {|-----BEGIN PRIVATE KEY-----
 MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQCuBJGbselwit2N
@@ -972,217 +1158,6 @@ xyIcQyXnwBsh4ZceA1mHWs6XTyd7cU8Bp6PhvVTjFoH2OpLshaaRg52/57as9jAl
 m0t/Ej5/Mm36jNampNKhk5k=
 -----END PRIVATE KEY-----
 |}
-
-let%fixture test_key pem = match X509.Private_key.decode_pem pem with Ok k -> k | Error (`Msg m) -> failwith m
-
-let%test "trusted_keys_of_pem accepts public key PEM" =
-  Mirage_crypto_rng_unix.use_default ();
-  let key = test_key test_key_a_pem in
-  match trusted_keys_of_pem (X509.Public_key.encode_pem (X509.Private_key.public key)) with
-  | Ok [ parsed ] -> hex (X509.Public_key.fingerprint parsed) = hex (X509.Public_key.fingerprint (X509.Private_key.public key))
-  | _ -> false
-
-let%test "trusted_keys_of_pem rejects invalid PEM" =
-  trusted_keys_of_pem "not pem" |> Result.is_error
-
-let%test "issue_request stores public request id and relay state" =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match issue_request t ~user_id:"user_1" c with
-  | Error _ -> false
-  | Ok r ->
-    String.length r.request_id > 1
-    && r.request_id.[0] = '_'
-    && r.record.metadata.connection_id = Some "corp"
-    && data_string "request_id" r.record.metadata.data = Some r.request_id
-
-let%test "consume_state is purpose-bound and single-use" =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match issue_request t c with
-  | Error _ -> false
-  | Ok r -> (
-    match consume_state t ~expected_connection:"corp" r.relay_state with
-    | Error _ -> false
-    | Ok state ->
-      state.connection_id = "corp"
-      && state.request_id = r.request_id
-      && consume_state t r.relay_state = Error (Challenge_error Challenge.Already_consumed))
-
-let%test "wrong connection does not consume state" =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match issue_request t c with
-  | Error _ -> false
-  | Ok r -> consume_state t ~expected_connection:"other" r.relay_state = Error Invalid_state && Result.is_ok (consume_state t ~expected_connection:"corp" r.relay_state)
-
-let%test "expired request state fails closed" =
-  let t, set_now = test_service ~ttl:10. () in
-  let c = test_connection () in
-  match issue_request t c with
-  | Error _ -> false
-  | Ok r ->
-    set_now 1_011.;
-    consume_state t r.relay_state = Error (Challenge_error Challenge.Expired)
-
-let valid_state () =
-  let t, c, r =
-    let t, _ = test_service () in
-    let c = test_connection () in
-    match issue_request t c with
-    | Error e -> failwith (string_of_error e)
-    | Ok r -> (t, c, r)
-  in
-  (c, ok (consume_state t r.relay_state))
-
-let valid_request () =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match issue_request t c with
-  | Error e -> failwith (string_of_error e)
-  | Ok r -> (t, c, r)
-
-let%test "validate_assertion derives saml and verified email identities" =
-  let c, state = valid_state () in
-  match
-    validate_assertion ~now:(fun () -> 1_000.) c state
-      (assertion ~in_response_to:state.request_id ~not_on_or_after:1_200. ~external_id:"stable-id"
-         ~email:"Ada@Example.COM" ~session_index:"sess" ())
-  with
-  | Error _ -> false
-  | Ok p ->
-    Identity.kind p.identity = Identity.Saml
-    && Identity.namespace p.identity = Some "corp"
-    && Identity.subject p.identity = "stable-id"
-    && p.email = Some "ada@example.com"
-    && option_exists Identity.is_verified_email p.email_identity
-    && p.session_index = Some "sess"
-
-let%test "validate_assertion rejects core mismatches" =
-  let c, state = valid_state () in
-  validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~issuer:"other" ~in_response_to:state.request_id ())
-  = Error (Assertion_mismatch "issuer")
-  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~audience:"other" ~in_response_to:state.request_id ())
-     = Error (Assertion_mismatch "audience")
-  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~recipient:"other" ~in_response_to:state.request_id ())
-     = Error (Assertion_mismatch "recipient")
-  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~in_response_to:"other" ()) = Error (Assertion_mismatch "in_response_to")
-
-let%test "validate_assertion enforces time and domain policy" =
-  let c, state = valid_state () in
-  validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~in_response_to:state.request_id ~not_before:1_200. ())
-  = Error (Assertion_mismatch "not_before")
-  && validate_assertion ~now:(fun () -> 1_000.) c state (assertion ~in_response_to:state.request_id ~not_on_or_after:900. ())
-     = Error (Assertion_mismatch "not_on_or_after")
-  && validate_assertion ~now:(fun () -> 1_000.) c state
-       (assertion ~in_response_to:state.request_id ~not_on_or_after:1_200. ~email:"ada@other.test" ())
-     = Error (Assertion_mismatch "domain")
-
-let must_parse_xml s = match parse_xml s with Ok x -> x | Error e -> failwith (string_of_error e)
-
-let signed_info_xml ~uri ~digest =
-  Printf.sprintf
-    {|<ds:SignedInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#%s"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"></ds:Transform><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>%s</ds:DigestValue></ds:Reference></ds:SignedInfo>|}
-    (xml_escape_attr uri) digest
-
-let signature_xml ~key ~target_xml ~target_id =
-  let target = must_parse_xml target_xml in
-  let digest = Base64.encode_string (sha256 (canonicalize target)) in
-  let signed_info = signed_info_xml ~uri:target_id ~digest in
-  let signed_info_canon = canonicalize (must_parse_xml signed_info) in
-  let signature =
-    match X509.Private_key.sign `SHA256 ~scheme:`RSA_PKCS1 key (`Message signed_info_canon) with
-    | Ok s -> Base64.encode_string s
-    | Error (`Msg m) -> failwith m
-  in
-  Printf.sprintf
-    {|<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#">%s<ds:SignatureValue>%s</ds:SignatureValue></ds:Signature>|}
-    signed_info signature
-
-let assertion_xml ?(signature = "") ?(omit_bearer = false) ?(omit_not_on_or_after = false) ~id ~request_id () =
-  (* the bearer SubjectConfirmation (carrying InResponseTo/Recipient/NotOnOrAfter). [omit_bearer] drops
-     the whole confirmation; [omit_not_on_or_after] keeps it but strips the freshness bound on BOTH the
-     confirmation data and the Conditions — the two FIX-6 negative cases. *)
-  let noa_attr = if omit_not_on_or_after then "" else {| NotOnOrAfter="1970-01-01T00:20:00Z"|} in
-  let subject_confirmation =
-    if omit_bearer then ""
-    else
-      Printf.sprintf
-        {|<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData InResponseTo="%s" Recipient="https://app.test/saml/acs"%s></saml:SubjectConfirmationData></saml:SubjectConfirmation>|}
-        (xml_escape_attr request_id) noa_attr
-  in
-  let conditions_noa = if omit_not_on_or_after then "" else {| NotOnOrAfter="1970-01-01T00:20:00Z"|} in
-  Printf.sprintf
-    {|<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="%s" Version="2.0"><saml:Issuer>https://idp.example/saml</saml:Issuer>%s<saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">ada@example.com</saml:NameID>%s</saml:Subject><saml:Conditions NotBefore="1970-01-01T00:10:00Z"%s><saml:AudienceRestriction><saml:Audience>https://app.test/saml/metadata</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement SessionIndex="sess"></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>ada@example.com</saml:AttributeValue></saml:Attribute><saml:Attribute Name="employee_id"><saml:AttributeValue>emp-1</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>|}
-    id signature subject_confirmation conditions_noa
-
-let response_xml ?(id = "resp1") ?(status = "urn:oasis:names:tc:SAML:2.0:status:Success") ~assertion ~request_id () =
-  Printf.sprintf
-    {|<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" ID="%s" Version="2.0" Destination="https://app.test/saml/acs" InResponseTo="%s"><samlp:Issuer>https://idp.example/saml</samlp:Issuer><samlp:Status><samlp:StatusCode Value="%s"></samlp:StatusCode></samlp:Status>%s</samlp:Response>|}
-    (xml_escape_attr id) (xml_escape_attr request_id) (xml_escape_attr status) assertion
-
-let signed_response_xml ?(tamper = false) ?(omit_bearer = false) ?(omit_not_on_or_after = false) ?response_id ?response_status ~key ~state () =
-  let unsigned_assertion = assertion_xml ~omit_bearer ~omit_not_on_or_after ~id:"assert1" ~request_id:state.request_id () in
-  let signature = signature_xml ~key ~target_xml:unsigned_assertion ~target_id:"assert1" in
-  let assertion = assertion_xml ~signature ~omit_bearer ~omit_not_on_or_after ~id:"assert1" ~request_id:state.request_id () in
-  let xml = response_xml ?id:response_id ?status:response_status ~assertion ~request_id:state.request_id () in
-  if tamper then String.map (function 'e' -> 'E' | c -> c) xml else xml
-
-let signed_response ?tamper ?omit_bearer ?omit_not_on_or_after ?response_id ?response_status ~key ~state () =
-  Base64.encode_string (signed_response_xml ?tamper ?omit_bearer ?omit_not_on_or_after ?response_id ?response_status ~key ~state ())
-
-let replace_first ~needle ~replacement s =
-  let needle_len = String.length needle in
-  let rec find i =
-    if i + needle_len > String.length s then None
-    else if String.sub s i needle_len = needle then Some i
-    else find (i + 1)
-  in
-  match find 0 with
-  | None -> s
-  | Some i ->
-    String.sub s 0 i ^ replacement ^ String.sub s (i + needle_len) (String.length s - i - needle_len)
-
-let%test "authn_request_xml and redirect_url carry request and relay state" =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match issue_request t c with
-  | Error _ -> false
-  | Ok r ->
-    let xml = authn_request_xml r in
-    String.contains xml '<'
-    && String.contains (redirect_url r) '?'
-    && String.contains (redirect_url r) '='
-    && String.length (Challenge.token_to_string r.relay_state) > 10
-
-let%test "signed_redirect_url signs redirect binding query" =
-  Mirage_crypto_rng_unix.use_default ();
-  let key = test_key test_key_a_pem in
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match issue_request t c with
-  | Error _ -> false
-  | Ok r -> (
-    match signed_redirect_url r ~signing_key:key with
-    | Error _ -> false
-    | Ok url -> (
-      match String.index_opt url '?' with
-      | None -> false
-      | Some i ->
-        let q = String.sub url (i + 1) (String.length url - i - 1) in
-        let params = Paw.Http.parse_query q in
-        let q_to_sign =
-          "SAMLRequest=" ^ Paw.Http.percent_encode (List.assoc "SAMLRequest" params)
-          ^ "&RelayState="
-          ^ Paw.Http.percent_encode (List.assoc "RelayState" params)
-          ^ "&SigAlg="
-          ^ Paw.Http.percent_encode (List.assoc "SigAlg" params)
-        in
-        match (List.assoc_opt "Signature" params, Base64.decode (List.assoc "Signature" params)) with
-        | Some _, Ok signature ->
-          X509.Public_key.verify `SHA256 ~scheme:`RSA_PKCS1 ~signature (X509.Private_key.public key) (`Message q_to_sign)
-          = Ok ()
-        | _ -> false))
 
 let%test "verify_response accepts signed assertion end to end" =
   Mirage_crypto_rng_unix.use_default ();
@@ -1238,17 +1213,6 @@ let%test "verify_response rejects wrong signing key" =
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public wrong ] ~saml_response:(signed_response ~key ~state ())
   = Error (Assertion_mismatch "signature")
 
-let%test "verify_response rejects unsigned responses" =
-  let c, state = valid_state () in
-  let assertion = assertion_xml ~id:"assert1" ~request_id:state.request_id () in
-  let saml_response = Base64.encode_string (response_xml ~assertion ~request_id:state.request_id ()) in
-  verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[] ~saml_response = Error (Assertion_mismatch "signature")
-
-let%test "verify_response rejects oversized responses before XML parsing" =
-  let c, state = valid_state () in
-  verify_response ~max_response_bytes:8 ~now:(fun () -> 1_000.) c state ~trusted_keys:[] ~saml_response:(Base64.encode_string "<samlp:Response></samlp:Response>")
-  = Error (Response_too_large 8)
-
 let%test "verify_response rejects duplicate ids" =
   Mirage_crypto_rng_unix.use_default ();
   let key = test_key test_key_a_pem in
@@ -1256,6 +1220,26 @@ let%test "verify_response rejects duplicate ids" =
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
     ~saml_response:(signed_response ~response_id:"assert1" ~key ~state ())
   = Error (Assertion_mismatch "reference")
+
+let%test "verify_response rejects non-success status" =
+  Mirage_crypto_rng_unix.use_default ();
+  let key = test_key test_key_a_pem in
+  let c, state = valid_state () in
+  verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
+    ~saml_response:(signed_response ~response_status:"urn:oasis:names:tc:SAML:2.0:status:Responder" ~key ~state ())
+  = Error (Assertion_mismatch "status")
+
+let%fixture replace_first ~needle ~replacement s =
+  let needle_len = String.length needle in
+  let rec find i =
+    if i + needle_len > String.length s then None
+    else if String.sub s i needle_len = needle then Some i
+    else find (i + 1)
+  in
+  match find 0 with
+  | None -> s
+  | Some i ->
+    String.sub s 0 i ^ replacement ^ String.sub s (i + needle_len) (String.length s - i - needle_len)
 
 let%test "verify_response rejects multiple signatures" =
   Mirage_crypto_rng_unix.use_default ();
@@ -1270,14 +1254,6 @@ let%test "verify_response rejects multiple signatures" =
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ] ~saml_response:(Base64.encode_string xml)
   = Error (Assertion_mismatch "signature_count")
 
-let%test "verify_response rejects non-success status" =
-  Mirage_crypto_rng_unix.use_default ();
-  let key = test_key test_key_a_pem in
-  let c, state = valid_state () in
-  verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ]
-    ~saml_response:(signed_response ~response_status:"urn:oasis:names:tc:SAML:2.0:status:Responder" ~key ~state ())
-  = Error (Assertion_mismatch "status")
-
 let%test "verify_response rejects encrypted assertions even with another valid signature" =
   Mirage_crypto_rng_unix.use_default ();
   let key = test_key test_key_a_pem in
@@ -1290,6 +1266,28 @@ let%test "verify_response rejects encrypted assertions even with another valid s
   in
   verify_response ~now:(fun () -> 1_000.) c state ~trusted_keys:[ X509.Private_key.public key ] ~saml_response:(Base64.encode_string xml)
   = Error (Assertion_mismatch "encrypted_assertion")
+
+let consume_response (t : t) ?now ?leeway ?max_response_bytes ?expected_connection connection ~trusted_keys ~relay_state ~saml_response =
+  match state_for_token t ?expected_connection relay_state with
+  | Error _ as e -> e
+  | Ok state -> (
+    match verify_response ?now ?leeway ?max_response_bytes connection state ~trusted_keys ~saml_response with
+    | Error _ as e -> e
+    | Ok principal -> (
+      match Challenge.consume t.challenge ~purpose:Challenge.Saml_request relay_state with
+      | Error e -> Error (Challenge_error e)
+      | Ok record -> (
+        match state_of_record ?expected_connection record with
+        | Error _ as e -> e
+        | Ok consumed when consumed.request_id = state.request_id -> Ok principal
+        | Ok _ -> Error Invalid_state)))
+
+let%fixture valid_request () =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match issue_request t c with
+  | Error e -> failwith (string_of_error e)
+  | Ok r -> (t, c, r)
 
 let%test "consume_response leaves relay state usable after invalid response and consumes valid response" =
   Mirage_crypto_rng_unix.use_default ();

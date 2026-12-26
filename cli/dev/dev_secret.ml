@@ -27,11 +27,6 @@ let load_or_create ~root =
     Unix.rename tmp file;
     read ()
 
-let ensure ~root () =
-  match (Sys.getenv_opt env, Sys.getenv_opt "FENNEC_ACCOUNTS_SECRET") with
-  | None, None -> Unix.putenv env (load_or_create ~root)
-  | _ -> ()
-
 let%test "dev secret: created once (0600), then stable across calls" =
   let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec_secret_%d" (Unix.getpid ())) in
   Unix.mkdir root 0o755;
@@ -41,3 +36,8 @@ let%test "dev secret: created once (0600), then stable across calls" =
   Unix.rmdir (Filename.dirname (path ~root));
   Unix.rmdir root;
   a = b && String.length a >= 40 && perm = 0o600
+
+let ensure ~root () =
+  match (Sys.getenv_opt env, Sys.getenv_opt "FENNEC_ACCOUNTS_SECRET") with
+  | None, None -> Unix.putenv env (load_or_create ~root)
+  | _ -> ()

@@ -28,8 +28,6 @@ let text it =
   let it = line it in
   if plain it then it else words it
 
-(* ──── tests ──── *)
-
 let%fixture read_ header =
   let word it = Base64.decode_exn (String.sub it 10 (String.length it - 12)) in
   String.concat "" (List.map (fun line -> word (String.trim line)) (String.split_on_char '\n' header))

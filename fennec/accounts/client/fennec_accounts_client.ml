@@ -147,6 +147,38 @@ let decode_session d =
         Result.map (fun user -> { user_id; user }) (decode_optional_user (B.get d "user")))
   | _ -> Error "session expects a document"
 
+let%test "decode_session accepts canonical session payload" =
+  let doc =
+    B.doc
+      [
+        ("userId", B.str "u1");
+        ( "user",
+          B.doc
+            [
+              ("_id", B.str "u1");
+              ("username", B.str "ada");
+              ("emails", B.array [ B.doc [ ("address", B.str "ada@example.com"); ("verified", B.bool true) ] ]);
+              ("roles", B.array [ B.str "admin" ]);
+            ] );
+      ]
+  in
+  match decode_session doc with
+  | Ok
+      {
+        user_id = Some "u1";
+        user =
+          Some
+            {
+              id = "u1";
+              username = Some "ada";
+              emails = [ { address = "ada@example.com"; verified = true } ];
+              roles = [ "admin" ];
+              _;
+            };
+      } ->
+    true
+  | _ -> false
+
 let decode_login_result d =
   match d with
   | B.Document _ when B.get_bool d "mfaRequired" = Some true ->
@@ -157,6 +189,12 @@ let decode_login_result d =
         Result.bind (string_field d "token") (fun token ->
             Result.map (fun user -> Logged_in { id; token; user }) (decode_optional_user (B.get d "user"))))
   | _ -> Error "login result expects a document"
+
+let%test "decode_login_result distinguishes MFA from completed login" =
+  let logged = B.doc [ ("id", B.str "u1"); ("token", B.str "tok") ] in
+  let mfa = B.doc [ ("mfaRequired", B.bool true); ("userId", B.str "u1"); ("mfaToken", B.str "mfa") ] in
+  decode_login_result logged = Ok (Logged_in { id = "u1"; token = "tok"; user = None })
+  && decode_login_result mfa = Ok (Mfa_required { user_id = "u1"; mfa_token = "mfa" })
 
 let selector_bson = function
   | By_id id -> B.doc [ ("id", B.str id) ]
@@ -322,63 +360,6 @@ let of_ddp ?(token_key = Some default_token_key) ddp =
   live_back_user t;
   t
 
-let connect ?path ?persist ?chrome ?token_key () =
-  of_ddp ?token_key (Ddp_client.connect ?path ?persist ?chrome ())
-
-(* the page's client — one per render (a Fur.Per_render): on the server each request is its own visitor, so
-   their user signals must never be another request's; in the browser it is the one page-long client *)
-let default_client : t Fur.Per_render.key = Fur.Per_render.key ()
-
-let set_default t = Fur.Per_render.set default_client t
-
-let default () =
-  Fur.Per_render.get_or default_client (fun () ->
-      (* ride the page's one connection when [Pulse.connect] already opened it (whatever its path) —
-         one socket per page, as in Meteor; only a page with no connection yet gets a fresh default *)
-      match Ddp_client.default_opt () with Some ddp -> of_ddp ddp | None -> connect ())
-
-let current_user_id () = user_id (default ())
-let current_user () = user (default ())
-let current_logging_in () = logging_in (default ())
-
-let%test "decode_login_result distinguishes MFA from completed login" =
-  let logged = B.doc [ ("id", B.str "u1"); ("token", B.str "tok") ] in
-  let mfa = B.doc [ ("mfaRequired", B.bool true); ("userId", B.str "u1"); ("mfaToken", B.str "mfa") ] in
-  decode_login_result logged = Ok (Logged_in { id = "u1"; token = "tok"; user = None })
-  && decode_login_result mfa = Ok (Mfa_required { user_id = "u1"; mfa_token = "mfa" })
-
-let%test "decode_session accepts canonical session payload" =
-  let doc =
-    B.doc
-      [
-        ("userId", B.str "u1");
-        ( "user",
-          B.doc
-            [
-              ("_id", B.str "u1");
-              ("username", B.str "ada");
-              ("emails", B.array [ B.doc [ ("address", B.str "ada@example.com"); ("verified", B.bool true) ] ]);
-              ("roles", B.array [ B.str "admin" ]);
-            ] );
-      ]
-  in
-  match decode_session doc with
-  | Ok
-      {
-        user_id = Some "u1";
-        user =
-          Some
-            {
-              id = "u1";
-              username = Some "ada";
-              emails = [ { address = "ada@example.com"; verified = true } ];
-              roles = [ "admin" ];
-              _;
-            };
-      } ->
-    true
-  | _ -> false
-
 (* STEP 4: the live __currentUser sub backs user_sig/user_id_sig. On the native (SSR) Ddp_client the
    publication's SSR fetcher seeds the merge store, [find] reads it reactively, and [live_back_user]'s
    watch decodes the user doc into the signals — so a server-side change to the user document updates
@@ -417,3 +398,22 @@ let%test "live __currentUser sub derives user/user_id and tracks a server-side d
     | _ -> false
   in
   id_ok && initial_profile_ok && changed_profile_ok
+
+let connect ?path ?persist ?chrome ?token_key () =
+  of_ddp ?token_key (Ddp_client.connect ?path ?persist ?chrome ())
+
+(* the page's client — one per render (a Fur.Per_render): on the server each request is its own visitor, so
+   their user signals must never be another request's; in the browser it is the one page-long client *)
+let default_client : t Fur.Per_render.key = Fur.Per_render.key ()
+
+let set_default t = Fur.Per_render.set default_client t
+
+let default () =
+  Fur.Per_render.get_or default_client (fun () ->
+      (* ride the page's one connection when [Pulse.connect] already opened it (whatever its path) —
+         one socket per page, as in Meteor; only a page with no connection yet gets a fresh default *)
+      match Ddp_client.default_opt () with Some ddp -> of_ddp ddp | None -> connect ())
+
+let current_user_id () = user_id (default ())
+let current_user () = user (default ())
+let current_logging_in () = logging_in (default ())

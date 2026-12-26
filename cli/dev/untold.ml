@@ -18,9 +18,6 @@ let after earlier later =
       build_ms = (if later.build_ms = None then earlier.build_ms else later.build_ms);
       tests = (match (earlier.tests, later.tests) with Some was, Some is -> Some (Dev_tests.join was is) | None, tests | tests, None -> tests) }
 
-let verdict t ~affected : Verdict.build_ok =
-  { trigger = t.trigger; served = t.served; build_ms = t.build_ms; tests = Verdict.tests_of_summary t.tests; affected }
-
 let%test_unit "a restart whose tests failed, and then a style: one verdict has both" =
   let failed : Dev_tests.summary =
     { results = [ { lib = "cards"; passed = 1; failed = 1; output = "✗ adds up"; ms = 2.; via = Warm; dynlink_ms = 1.; run_ms = 1. } ];
@@ -36,3 +33,6 @@ let%test_unit "a restart whose tests failed, and then a style: one verdict has b
   Hunt_unit.check "tests that did not run again" (both.tests = Some failed);
   let again = { style with tests = Some { failed with results = List.map (fun (r : Dev_tests.result) -> { r with passed = 2; failed = 0 }) failed.results } } in
   Hunt_unit.check "and that did" ((Option.get (after (Some restart) again).tests).total_failed = 0)
+
+let verdict t ~affected : Verdict.build_ok =
+  { trigger = t.trigger; served = t.served; build_ms = t.build_ms; tests = Verdict.tests_of_summary t.tests; affected }

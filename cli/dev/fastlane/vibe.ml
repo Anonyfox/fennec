@@ -49,10 +49,33 @@ let strip_block ~marker text =
   in
   go text false
 
+let%test "strip removes only our marked block, keeps an unrelated one" =
+  let other = "[[hooks]]\nname = \"keep\"\ntype = \"before_tool\"\ncommand = \"echo keep\"\n" in
+  let ours = "[[hooks]]\nname = \"fennec-fastlane\"\ncommand = \"x # fennec-fastlane:abc\"\n" in
+  let kept, had = strip_block ~marker:"fennec-fastlane:abc" (other ^ ours) in
+  had && Harness.contains kept "echo keep" && not (Harness.contains kept "fennec-fastlane:abc")
+
 let block ~name ~hook_type ~command =
   Printf.sprintf
     "[[hooks]]\nname = %s\ntype = %s\nmatch = %s\ncommand = %s\ntimeout = 15.0\ndescription = \"Fennec dev fastlane\"\n"
     (Harness.toml_basic_escape name) (Harness.toml_basic_escape hook_type) (Harness.toml_basic_escape edit_match) (Harness.toml_basic_escape command)
+
+let%test "block builds a flat [[hooks]] entry of the requested type with the edit matcher + marker" =
+  let after = block ~name:"fennec-fastlane" ~hook_type:"after_tool" ~command:"c # fennec-fastlane" in
+  let before = block ~name:"fennec-fastlane-mark" ~hook_type:"before_tool" ~command:"m # fennec-fastlane" in
+  Harness.contains after "[[hooks]]" && Harness.contains after "type = \"after_tool\"" && Harness.contains after "edit|write_file|bash"
+  && Harness.contains after "fennec-fastlane" && Harness.contains before "type = \"before_tool\""
+
+let%test "strip removes BOTH our blocks (before mark + after hook), keeping unrelated config" =
+  let marker = Harness.marker in
+  let installed =
+    "x = 1\n"
+    ^ block ~name:"fennec-fastlane-mark" ~hook_type:"before_tool" ~command:("m # " ^ marker)
+    ^ "\n" ^ block ~name:"fennec-fastlane" ~hook_type:"after_tool" ~command:("h # " ^ marker)
+  in
+  let kept, had = strip_block ~marker installed in
+  had && Harness.contains kept "x = 1" && not (Harness.contains kept marker)
+  && not (Harness.contains kept "before_tool") && not (Harness.contains kept "after_tool")
 
 (* TOML top-level keys must precede any table, so set/prepend the flag rather than append *)
 let enable_experimental text =
@@ -62,6 +85,12 @@ let enable_experimental text =
     let ls = line_start_of text i and le = line_end_of text i in
     String.sub text 0 ls ^ key ^ " = true" ^ String.sub text le (String.length text - le)
   | None -> key ^ " = true\n" ^ text
+
+let%test "enable_experimental flips an existing false and prepends when absent" =
+  Harness.contains (enable_experimental "enable_experimental_hooks = false\n") "enable_experimental_hooks = true"
+  && not (Harness.contains (enable_experimental "enable_experimental_hooks = false\n") "false")
+  && String.length (enable_experimental "[model]\nx = 1\n") > 0
+  && Harness.contains (enable_experimental "[model]\nx = 1\n") "enable_experimental_hooks = true"
 
 let install () =
   let path = hooks_path () in
@@ -99,6 +128,10 @@ let uninstall () =
 let render_feedback ~event:_ ~text =
   "{\"hook_specific_output\":{\"additional_context\":" ^ Harness.json_escape text ^ "}}"
 
+let%test "render uses snake_case hook_specific_output.additional_context" =
+  let j = render_feedback ~event:"after_tool" ~text:"build ok" in
+  Harness.contains j "\"hook_specific_output\"" && Harness.contains j "\"additional_context\":\"build ok\"" && not (Harness.contains j "additionalContext")
+
 let adapter : Harness.t =
   { id = "vibe";
     detect = (fun () -> Harness.getenv "VIBE_SESSION_ID" <> None || Harness.getenv "MISTRAL_VIBE" <> None);
@@ -108,38 +141,3 @@ let adapter : Harness.t =
     render_feedback;
     render_stop = None
   }
-
-(* ── tests ──────────────────────────────────────────────────────────────────────────────────────*)
-
-let%test "block builds a flat [[hooks]] entry of the requested type with the edit matcher + marker" =
-  let after = block ~name:"fennec-fastlane" ~hook_type:"after_tool" ~command:"c # fennec-fastlane" in
-  let before = block ~name:"fennec-fastlane-mark" ~hook_type:"before_tool" ~command:"m # fennec-fastlane" in
-  Harness.contains after "[[hooks]]" && Harness.contains after "type = \"after_tool\"" && Harness.contains after "edit|write_file|bash"
-  && Harness.contains after "fennec-fastlane" && Harness.contains before "type = \"before_tool\""
-
-let%test "render uses snake_case hook_specific_output.additional_context" =
-  let j = render_feedback ~event:"after_tool" ~text:"build ok" in
-  Harness.contains j "\"hook_specific_output\"" && Harness.contains j "\"additional_context\":\"build ok\"" && not (Harness.contains j "additionalContext")
-
-let%test "strip removes only our marked block, keeps an unrelated one" =
-  let other = "[[hooks]]\nname = \"keep\"\ntype = \"before_tool\"\ncommand = \"echo keep\"\n" in
-  let ours = "[[hooks]]\nname = \"fennec-fastlane\"\ncommand = \"x # fennec-fastlane:abc\"\n" in
-  let kept, had = strip_block ~marker:"fennec-fastlane:abc" (other ^ ours) in
-  had && Harness.contains kept "echo keep" && not (Harness.contains kept "fennec-fastlane:abc")
-
-let%test "strip removes BOTH our blocks (before mark + after hook), keeping unrelated config" =
-  let marker = Harness.marker in
-  let installed =
-    "x = 1\n"
-    ^ block ~name:"fennec-fastlane-mark" ~hook_type:"before_tool" ~command:("m # " ^ marker)
-    ^ "\n" ^ block ~name:"fennec-fastlane" ~hook_type:"after_tool" ~command:("h # " ^ marker)
-  in
-  let kept, had = strip_block ~marker installed in
-  had && Harness.contains kept "x = 1" && not (Harness.contains kept marker)
-  && not (Harness.contains kept "before_tool") && not (Harness.contains kept "after_tool")
-
-let%test "enable_experimental flips an existing false and prepends when absent" =
-  Harness.contains (enable_experimental "enable_experimental_hooks = false\n") "enable_experimental_hooks = true"
-  && not (Harness.contains (enable_experimental "enable_experimental_hooks = false\n") "false")
-  && String.length (enable_experimental "[model]\nx = 1\n") > 0
-  && Harness.contains (enable_experimental "[model]\nx = 1\n") "enable_experimental_hooks = true"

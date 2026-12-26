@@ -124,6 +124,11 @@ let normalize_id raw =
   else if String.for_all valid_id_char id then Ok id
   else Error (Invalid_id raw)
 
+let%test "normalize_id is conservative ascii" =
+  normalize_id " Acme.Main-1 " = Ok "acme.main-1"
+  && Result.is_error (normalize_id "")
+  && Result.is_error (normalize_id "acme/main")
+
 let valid_role_char = function
   | 'a' .. 'z' | '0' .. '9' | '_' | '-' | ':' | '.' -> true
   | _ -> false
@@ -169,6 +174,12 @@ let normalize_domain raw =
     in
     if List.for_all valid_label labels then Ok domain else Error (Invalid_domain raw)
 
+let%test "normalize_domain accepts email addresses and rejects unsafe routing input" =
+  normalize_domain "Ada@Example.COM" = Ok "example.com"
+  && Result.is_error (normalize_domain "*.example.com")
+  && Result.is_error (normalize_domain "https://example.com")
+  && Result.is_error (normalize_domain "localhost")
+
 let uniq_sorted values =
   values
   |> List.sort_uniq String.compare
@@ -188,6 +199,11 @@ let domain ?(verified = false) ?(primary = false) ?(connection_ids = []) raw =
   | Ok name, Ok connection_ids -> Ok { name; verified; primary; connection_ids }
   | Error e, _ -> Error e
   | _, Error e -> Error e
+
+let%test "domain normalizes connection ids" =
+  match domain ~verified:true ~connection_ids:[ "SAML"; "saml"; "OIDC" ] "Example.COM" with
+  | Ok d -> d.name = "example.com" && d.connection_ids = [ "oidc"; "saml" ]
+  | Error _ -> false
 
 let policy_with_normalized_sso = function
   | { sso = Sso_optional; _ } as p -> p
@@ -215,6 +231,12 @@ let org ?(status = Active) ?(domains : domain list = []) ?(policy = default_poli
     else
       let domains = List.sort (fun (a : domain) (b : domain) -> String.compare a.name b.name) domains in
       Ok { id; name; status; domains; policy = policy_with_normalized_sso policy }
+
+let%test "org rejects required sso without connections" =
+  let policy =
+    { default_policy with sso = Sso_required { connection_ids = []; allow_password_fallback = false; allow_jit = true } }
+  in
+  Result.is_error (org ~policy ~id:"acme" ~name:"Acme" ())
 
 let membership ?(now = Unix.gettimeofday) ?(status = Active_member) ?(role = "member") ?external_id ~org_id ~user_id () =
   match (normalize_id org_id, normalize_role role) with
@@ -256,8 +278,25 @@ let require_membership (org : org) (membership : membership) =
   else if membership.org_id <> org.id || not (is_active_membership membership) then Error (Inactive_membership membership.user_id)
   else Ok ()
 
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+let%fixture test_org ?status ?domains ?policy id = ok (org ?status ?domains ?policy ~id ~name:("Org " ^ id) ())
+
+let%test "require_membership checks org and membership activity" =
+  let org = test_org "acme" in
+  let ok_member = ok (membership ~org_id:"acme" ~user_id:"u1" ()) in
+  let wrong_org = ok (membership ~org_id:"beta" ~user_id:"u1" ()) in
+  require_membership org ok_member = Ok ()
+  && require_membership org wrong_org = Error (Inactive_membership "u1")
+  && require_membership { org with status = Suspended } ok_member = Error (Inactive_org "acme")
+
 let active_memberships ~user_id memberships =
   List.filter (fun m -> m.user_id = user_id && is_active_membership m) memberships
+
+let%test "membership normalizes role and active lookup is user-scoped" =
+  let m1 = ok (membership ~now:(fun () -> 10.) ~role:" Admin " ~org_id:"Acme" ~user_id:"u1" ()) in
+  let m2 = ok (membership ~status:Disabled ~org_id:"beta" ~user_id:"u1" ()) in
+  let m3 = ok (membership ~org_id:"gamma" ~user_id:"u2" ()) in
+  m1.org_id = "acme" && m1.role = "admin" && active_memberships ~user_id:"u1" [ m1; m2; m3 ] = [ m1 ]
 
 let route_domain orgs raw =
   match normalize_domain raw with
@@ -279,6 +318,21 @@ let route_domain orgs raw =
     | [ route ] -> Ok route
     | _ -> Error (Domain_ambiguous wanted)
 
+let%fixture test_domain ?verified ?primary ?connection_ids name = ok (domain ?verified ?primary ?connection_ids name)
+
+let%test "route_domain ignores unverified and inactive orgs" =
+  let inactive = test_org ~status:Suspended ~domains:[ test_domain ~verified:true "example.com" ] "old" in
+  let pending = test_org ~domains:[ test_domain "example.com" ] "pending" in
+  let active = test_org ~domains:[ test_domain ~verified:true "example.com" ] "acme" in
+  match route_domain [ inactive; pending; active ] "ada@example.com" with
+  | Ok route -> route.org.id = "acme" && route.domain.name = "example.com"
+  | Error _ -> false
+
+let%test "route_domain reports ambiguous verified domains" =
+  let a = test_org ~domains:[ test_domain ~verified:true "example.com" ] "a" in
+  let b = test_org ~domains:[ test_domain ~verified:true "example.com" ] "b" in
+  route_domain [ a; b ] "example.com" = Error (Domain_ambiguous "example.com")
+
 let connection_ids_for_route route =
   match route.domain.connection_ids with
   | _ :: _ as ids -> ids
@@ -286,6 +340,21 @@ let connection_ids_for_route route =
     match route.org.policy.sso with
     | Sso_optional -> []
     | Sso_required { connection_ids; _ } -> connection_ids)
+
+let%test "domain route connection ids prefer domain then policy" =
+  let policy =
+    { default_policy with
+      sso = Sso_required { connection_ids = [ "saml-default" ]; allow_password_fallback = false; allow_jit = true };
+    }
+  in
+  let org =
+    test_org ~policy
+      ~domains:[ test_domain ~verified:true ~connection_ids:[ "saml-domain" ] "example.com" ]
+      "acme"
+  in
+  match route_domain [ org ] "example.com" with
+  | Ok route -> connection_ids_for_route route = [ "saml-domain" ]
+  | Error _ -> false
 
 let strategy_connection = function
   | OAuth id | Oidc id | Saml id -> Some id
@@ -310,6 +379,25 @@ let decide_strategy org strategy =
       | true, None -> Allowed
       | false, _ when allow_password_fallback -> Allowed
       | false, _ -> Requires_sso connection_ids)
+
+let%test "required sso blocks local auth but allows owned connection" =
+  let policy =
+    { default_policy with
+      sso = Sso_required { connection_ids = [ "saml-acme" ]; allow_password_fallback = false; allow_jit = false };
+    }
+  in
+  let org = test_org ~policy "acme" in
+  decide_strategy org Password = Requires_sso [ "saml-acme" ]
+  && decide_strategy org (Saml "saml-acme") = Allowed
+  && decide_strategy org (Saml "other") = Denied "SSO connection is not owned by this organization"
+
+let%test "password fallback is explicit" =
+  let policy =
+    { default_policy with
+      sso = Sso_required { connection_ids = [ "saml-acme" ]; allow_password_fallback = true; allow_jit = false };
+    }
+  in
+  decide_strategy (test_org ~policy "acme") Password = Allowed
 
 type store = {
   find_org : string -> org option;
@@ -427,97 +515,6 @@ let memory_store () =
     update_invite;
     delete_invite;
   }
-
-(* ---- inline tests ---- *)
-
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let test_domain ?verified ?primary ?connection_ids name = ok (domain ?verified ?primary ?connection_ids name)
-let test_org ?status ?domains ?policy id = ok (org ?status ?domains ?policy ~id ~name:("Org " ^ id) ())
-
-let%test "normalize_id is conservative ascii" =
-  normalize_id " Acme.Main-1 " = Ok "acme.main-1"
-  && Result.is_error (normalize_id "")
-  && Result.is_error (normalize_id "acme/main")
-
-let%test "normalize_domain accepts email addresses and rejects unsafe routing input" =
-  normalize_domain "Ada@Example.COM" = Ok "example.com"
-  && Result.is_error (normalize_domain "*.example.com")
-  && Result.is_error (normalize_domain "https://example.com")
-  && Result.is_error (normalize_domain "localhost")
-
-let%test "domain normalizes connection ids" =
-  match domain ~verified:true ~connection_ids:[ "SAML"; "saml"; "OIDC" ] "Example.COM" with
-  | Ok d -> d.name = "example.com" && d.connection_ids = [ "oidc"; "saml" ]
-  | Error _ -> false
-
-let%test "org rejects required sso without connections" =
-  let policy =
-    { default_policy with sso = Sso_required { connection_ids = []; allow_password_fallback = false; allow_jit = true } }
-  in
-  Result.is_error (org ~policy ~id:"acme" ~name:"Acme" ())
-
-let%test "route_domain ignores unverified and inactive orgs" =
-  let inactive = test_org ~status:Suspended ~domains:[ test_domain ~verified:true "example.com" ] "old" in
-  let pending = test_org ~domains:[ test_domain "example.com" ] "pending" in
-  let active = test_org ~domains:[ test_domain ~verified:true "example.com" ] "acme" in
-  match route_domain [ inactive; pending; active ] "ada@example.com" with
-  | Ok route -> route.org.id = "acme" && route.domain.name = "example.com"
-  | Error _ -> false
-
-let%test "route_domain reports ambiguous verified domains" =
-  let a = test_org ~domains:[ test_domain ~verified:true "example.com" ] "a" in
-  let b = test_org ~domains:[ test_domain ~verified:true "example.com" ] "b" in
-  route_domain [ a; b ] "example.com" = Error (Domain_ambiguous "example.com")
-
-let%test "domain route connection ids prefer domain then policy" =
-  let policy =
-    { default_policy with
-      sso = Sso_required { connection_ids = [ "saml-default" ]; allow_password_fallback = false; allow_jit = true };
-    }
-  in
-  let org =
-    test_org ~policy
-      ~domains:[ test_domain ~verified:true ~connection_ids:[ "saml-domain" ] "example.com" ]
-      "acme"
-  in
-  match route_domain [ org ] "example.com" with
-  | Ok route -> connection_ids_for_route route = [ "saml-domain" ]
-  | Error _ -> false
-
-let%test "required sso blocks local auth but allows owned connection" =
-  let policy =
-    { default_policy with
-      sso = Sso_required { connection_ids = [ "saml-acme" ]; allow_password_fallback = false; allow_jit = false };
-    }
-  in
-  let org = test_org ~policy "acme" in
-  decide_strategy org Password = Requires_sso [ "saml-acme" ]
-  && decide_strategy org (Saml "saml-acme") = Allowed
-  && decide_strategy org (Saml "other") = Denied "SSO connection is not owned by this organization"
-
-let%test "password fallback is explicit" =
-  let policy =
-    { default_policy with
-      sso = Sso_required { connection_ids = [ "saml-acme" ]; allow_password_fallback = true; allow_jit = false };
-    }
-  in
-  decide_strategy (test_org ~policy "acme") Password = Allowed
-
-let%test "membership normalizes role and active lookup is user-scoped" =
-  let m1 = ok (membership ~now:(fun () -> 10.) ~role:" Admin " ~org_id:"Acme" ~user_id:"u1" ()) in
-  let m2 = ok (membership ~status:Disabled ~org_id:"beta" ~user_id:"u1" ()) in
-  let m3 = ok (membership ~org_id:"gamma" ~user_id:"u2" ()) in
-  m1.org_id = "acme" && m1.role = "admin" && active_memberships ~user_id:"u1" [ m1; m2; m3 ] = [ m1 ]
-
-let%test "require_membership checks org and membership activity" =
-  let org = test_org "acme" in
-  let ok_member = ok (membership ~org_id:"acme" ~user_id:"u1" ()) in
-  let wrong_org = ok (membership ~org_id:"beta" ~user_id:"u1" ()) in
-  require_membership org ok_member = Ok ()
-  && require_membership org wrong_org = Error (Inactive_membership "u1")
-  && require_membership { org with status = Suspended } ok_member = Error (Inactive_org "acme")
-
 
 let%test "memory_store persists org memberships and invites deterministically" =
   let store = memory_store () in

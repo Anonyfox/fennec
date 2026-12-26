@@ -40,30 +40,28 @@ let query_int (conn : Conn.t) (name : string) : int option = Option.bind (query 
 let query_default ~default (conn : Conn.t) (name : string) : string = Option.value ~default (query conn name)
 let query_int_default ~default (conn : Conn.t) (name : string) : int = Option.value ~default (query_int conn name)
 
-(* ──────────────────────────── tests ──────────────────────────── *)
-
 module H = Paw.Http
-
-type t = { name : string; age : int }
-
-let codec =
-  Sift.(seal (record (fun name age -> { name; age }) |> field (req "name" (non_empty string)) (fun t -> t.name) |> field (req "age" int) (fun t -> t.age)))
-
-let conn_with_body ?(headers = []) b = Conn.make (H.make_request ~meth:H.POST ~path:"/x" ~headers ~body:b ())
-
-let%test "json decodes a valid body through the codec" =
-  match json codec (conn_with_body {|{"name":"Ada","age":36}|}) with
-  | Ok v -> v.name = "Ada" && v.age = 36
-  | Error _ -> false
-
-let%test "json reports a malformed body and codec validation errors" =
-  (match json codec (conn_with_body "not json") with Error [ e ] -> e.Sift.msg = "invalid JSON body" | _ -> false)
-  && match json codec (conn_with_body {|{"name":"","age":36}|}) with Error errs -> errs <> [] | Ok _ -> false
 
 let%test "query_int_default coerces or falls back" =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/x" ~query_string:"page=3" ()) in
   query_int_default ~default:1 c "page" = 3
   && query_int_default ~default:1 (Conn.make (H.make_request ~meth:H.GET ~path:"/x" ())) "page" = 1
+
+type t = { name : string; age : int }
+
+let%fixture codec () =
+  Sift.(seal (record (fun name age -> { name; age }) |> field (req "name" (non_empty string)) (fun t -> t.name) |> field (req "age" int) (fun t -> t.age)))
+
+let%fixture conn_with_body ?(headers = []) b = Conn.make (H.make_request ~meth:H.POST ~path:"/x" ~headers ~body:b ())
+
+let%test "json decodes a valid body through the codec" =
+  match json (codec ()) (conn_with_body {|{"name":"Ada","age":36}|}) with
+  | Ok v -> v.name = "Ada" && v.age = 36
+  | Error _ -> false
+
+let%test "json reports a malformed body and codec validation errors" =
+  (match json (codec ()) (conn_with_body "not json") with Error [ e ] -> e.Sift.msg = "invalid JSON body" | _ -> false)
+  && match json (codec ()) (conn_with_body {|{"name":"","age":36}|}) with Error errs -> errs <> [] | Ok _ -> false
 
 let%test "input dispatches by content-type: JSON body vs form body" =
   let json_conn =
@@ -72,5 +70,5 @@ let%test "input dispatches by content-type: JSON body vs form body" =
   let form_conn =
     conn_with_body ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] "name=Bo&age=20"
   in
-  (match input codec json_conn with Ok v -> v.name = "Ada" && v.age = 36 | Error _ -> false)
-  && match input codec form_conn with Ok v -> v.name = "Bo" && v.age = 20 | Error _ -> false
+  (match input (codec ()) json_conn with Ok v -> v.name = "Ada" && v.age = 36 | Error _ -> false)
+  && match input (codec ()) form_conn with Ok v -> v.name = "Bo" && v.age = 20 | Error _ -> false

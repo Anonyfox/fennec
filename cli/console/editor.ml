@@ -100,9 +100,12 @@ let feed t (k : Key.t) : outcome =
   | Key.Tab -> Complete (word_before_cursor t)
   | Key.Ctrl _ | Key.Esc | Key.Unknown -> Nothing
 
-(* ── tests ───────────────────────────────────────────────────────────────────────────────────────── *)
+let%test "Ctrl-D on an empty buffer is Eof; Ctrl-C is Interrupt" =
+  let t = create () in
+  (match feed t (Key.Ctrl 'd') with Eof -> true | _ -> false)
+  && (match feed t (Key.Ctrl 'c') with Interrupt -> true | _ -> false)
 
-let feed_str t s = List.iter (fun k -> ignore (feed t k)) (Key.parse s)
+let%fixture feed_str t s = List.iter (fun k -> ignore (feed t k)) (Key.parse s)
 
 let%test "typing then Enter submits the trimmed phrase and clears the buffer" =
   let t = create () in
@@ -136,8 +139,3 @@ let%test "Tab reports the identifier prefix before the cursor" =
   let t = create () in
   feed_str t "let x = Pulse.fi";
   match feed t Key.Tab with Complete "Pulse.fi" -> true | _ -> false
-
-let%test "Ctrl-D on an empty buffer is Eof; Ctrl-C is Interrupt" =
-  let t = create () in
-  (match feed t (Key.Ctrl 'd') with Eof -> true | _ -> false)
-  && (match feed t (Key.Ctrl 'c') with Interrupt -> true | _ -> false)

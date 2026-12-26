@@ -8,9 +8,11 @@
 
 open Accounts_types
 open Accounts_secrets
+open Accounts_user
 open Accounts_identity_bridge
 open Accounts_runtime
 open Accounts_request
+module%fixture F = Accounts_fixtures
 
 let user_with_defaults ?id ?username ?email ?profile () : user =
   let id = match id with Some id -> id | None -> random_id ~bytes:12 () in
@@ -39,59 +41,6 @@ let validate_password_policy t ?email ?username password =
     | Ok () -> Ok ()
     | Error errors -> Error (Login_rejected (Password.describe_errors errors)))
 
-let primary_email user =
-  match user.emails with
-  | email :: _ -> Some email.address
-  | [] -> None
-
-let normalize_user (u : user) =
-  {
-    u with
-    username = Option.bind u.username nonblank_opt;
-    roles =
-      (match Roles.normalize_roles (Roles.role_names u.roles) with
-      | Ok roles -> roles
-      | Error _ -> u.roles);
-    emails =
-      List.filter_map
-        (fun e ->
-          match nonblank_opt e.address with
-          | None -> None
-          | Some address -> Some { e with address = normalize_email address })
-        u.emails;
-  }
-
-let first_duplicate normalized xs =
-  let seen = Hashtbl.create 8 in
-  List.find_opt
-    (fun x ->
-      let k = normalized x in
-      if Hashtbl.mem seen k then true
-      else (
-        Hashtbl.add seen k ();
-        false))
-    xs
-
-let validate_user_shape (u : user) =
-  if String.trim u.id = "" then Error (Invalid_user "User id cannot be blank")
-  else if u.auth_epoch < 0 then Error (Invalid_user "auth_epoch cannot be negative")
-  else
-    match Roles.normalize_roles (Roles.role_names u.roles) with
-    | Error e -> Error (Invalid_user (Roles.string_of_error e))
-    | Ok _ -> (
-      match List.find_opt (fun e -> normalize_email e.address = "") u.emails with
-      | Some _ -> Error (Invalid_user "Email cannot be blank")
-      | None -> (
-      match List.find_opt (fun (strategy, _) -> String.trim strategy = "") u.services with
-      | Some _ -> Error (Invalid_user "Service name cannot be blank")
-      | None -> (
-        match first_duplicate (fun e -> normalize_email e.address) u.emails with
-        | Some e -> Error (Duplicate_email (normalize_email e.address))
-        | None -> (
-          match first_duplicate (fun (strategy, _) -> String.trim strategy) u.services with
-          | Some (strategy, _) -> Error (Invalid_user ("Duplicate service: " ^ String.trim strategy))
-          | None -> Ok ()))))
-
 let ensure_unique t (u : user) =
   match validate_user_shape u with
   | Error _ as e -> e
@@ -119,7 +68,6 @@ let ensure_unique t (u : user) =
       in
       Result.bind (emails u.emails) (fun () ->
           match u.username with None -> Ok () | Some name -> check_username name))
-
 
 let ensure_password_identity t user =
   ignore (t.store.identities.Identity.attach ~created_at:(now ()) ~user_id:user.id (Identity.password ()))
@@ -165,6 +113,146 @@ let create_user t ?id ?username ?email ?password ?profile () =
                       user)
                     (t.store.users.create_user user ~password_hash)))))
 
+let%test "memory_store update rejects duplicate usernames" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match (create_user a ~username:"ada" (), create_user a ~username:"bob" ()) with
+  | Ok _, Ok bob -> (
+    match store.users.update_user bob.id (fun bob -> Ok { bob with username = Some "ADA" }) with Error (Duplicate_username "ada") -> true | _ -> false)
+  | _ -> false
+
+let%test "memory_store update rejects duplicate services on the same user" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" () with
+  | Error _ -> false
+  | Ok u -> (
+    match
+      store.users.update_user u.id (fun u ->
+          Ok { u with services = [ ("github", Bson.doc [ ("id", Bson.str "1") ]); ("github", Bson.doc [ ("id", Bson.str "2") ]) ] })
+    with
+    | Error (Invalid_user "Duplicate service: github") -> true
+    | _ -> false)
+
+let%test "Store.unavailable lets the framework boot but fails account writes clearly" =
+  let store = Accounts_store.Store.unavailable "no mongo configured" in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~email:"ada@example.com" () with
+  | Error (Store_error msg) -> msg = "no mongo configured"
+  | _ -> false
+
+let%test "create_user stores a password user" =
+  let a = test_accounts () in
+  match create_user a ~username:"Ada" ~email:"ADA@example.com" ~password:"pw" () with
+  | Ok u -> u.username = Some "Ada" && List.exists (fun e -> e.address = "ada@example.com") u.emails
+  | Error _ -> false
+
+let%test "create_user: what is no address makes no account, whose owner could never be reached" =
+  let a = test_accounts () in
+  let refused email =
+    match create_user a ~username:"ada" ~email ~password:"pw" () with
+    | Error (Invalid_user why) -> why = Printf.sprintf "%S is no email address" (String.lowercase_ascii email)
+    | _ -> false
+  in
+  List.for_all refused [ "ada"; "ada example.com"; "ada@example.com, bob@example.com"; "ada@example.com>\r\nRCPT TO:<bob@example.com" ]
+  && Result.is_ok (create_user a ~username:"ada" ~email:" Ada+shop@example.com " ~password:"pw" ())
+
+let%test "create_user with password fails before persistence when no hasher is configured" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Error Password_not_configured -> store.users.find_user_by_username "ada" = Ok None
+  | _ -> false
+
+let%test "create_user passes the initial password hash to the store atomically" =
+  let backing = Accounts_store.memory_store () in
+  let backing_users = backing.users in
+  let password_hash_seen = ref None in
+  let users =
+    {
+      backing_users with
+      create_user =
+        (fun user ~password_hash ->
+          password_hash_seen := password_hash;
+          backing_users.create_user user ~password_hash);
+    }
+  in
+  let store =
+    {
+      backing with
+      users;
+    }
+  in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Ok _ -> !password_hash_seen = Some "test$pw"
+  | Error _ -> false
+
+let%test "a refused create_user never stretches the password (the idempotent re-seed costs nothing)" =
+  let stretched = ref 0 in
+  let counting : Password.hasher =
+    { F.hasher with hash = (fun ~password -> incr stretched; F.hasher.hash ~password) }
+  in
+  let a = make ~secret:"accounts-test-secret" ~store:(Accounts_store.memory_store ()) ~password_hasher:counting () in
+  let first = create_user a ~username:"alice" ~email:"alice@example.com" ~password:"pw" () in
+  let again = create_user a ~username:"alice" ~email:"alice@example.com" ~password:"pw" () in
+  Result.is_ok first && Result.is_error again && !stretched = 1
+
+let%test "duplicate email rejected" =
+  let a = test_accounts () in
+  let _ = create_user a ~email:"ada@example.com" () in
+  match create_user a ~email:"ADA@example.com" () with Error (Duplicate_email "ada@example.com") -> true | _ -> false
+
+let%test "create hook cannot introduce a duplicate email" =
+  let a = test_accounts () in
+  let _ = create_user a ~email:"ada@example.com" () in
+  on_create_user a (fun u -> Ok { u with emails = [ { address = "ADA@example.com"; verified = false } ] });
+  match create_user a ~username:"hooked" () with Error (Duplicate_email "ada@example.com") -> true | _ -> false
+
+let%test "create hook can repair an initially duplicate email before insertion" =
+  let a = test_accounts () in
+  let _ = create_user a ~email:"taken@example.com" () in
+  on_create_user a (fun u -> Ok { u with emails = [ { address = "fresh@example.com"; verified = false } ] });
+  match create_user a ~email:"taken@example.com" () with
+  | Ok u -> List.exists (fun e -> e.address = "fresh@example.com") u.emails
+  | Error _ -> false
+
+let%test "create hook cannot leave duplicate emails on the same user" =
+  let a = test_accounts () in
+  on_create_user a (fun u ->
+      Ok
+        {
+          u with
+          emails =
+            [
+              { address = "ada@example.com"; verified = false };
+              { address = "ADA@example.com"; verified = false };
+            ];
+        });
+  match create_user a ~username:"ada" () with Error (Duplicate_email "ada@example.com") -> true | _ -> false
+
+let%test_unit "in every store a password is only set in the place of the one that it was decided by" =
+  let on (store_name, (store : store)) =
+    let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+    let account ?password name = (Result.get_ok (create_user a ~username:name ?password ())).id in
+    let ada = account "ada" ~password:"pw" and bob = account "bob" in
+    let hash id = Result.get_ok (store.users.password_hash id) in
+    let adas = hash ada in
+    let sets what id was expected =
+      let before = hash id in
+      let got = store.users.set_password_hash_and_bump id ~was (Some "new") in
+      Hunt_unit.check (store_name ^ ": " ^ what) (got = expected && hash id = if Result.is_ok expected then Some "new" else before)
+    in
+    sets "another one" ada (Some "other") (Error Invalid_password);
+    sets "none, where there is one" ada None (Error Invalid_password);
+    sets "one, where there is none" bob adas (Error Invalid_password);
+    sets "that one" ada adas (Ok 1);
+    sets "none" bob None (Ok 1);
+    Hunt_unit.check (store_name ^ ": it is taken away") (store.users.set_password_hash_and_bump bob None = Ok 2 && hash bob = None);
+    Hunt_unit.check (store_name ^ ": nobody") (store.users.set_password_hash_and_bump "nobody" ~was:None (Some "new") = Error User_not_found)
+  in
+  List.iter on [ ("in memory", Accounts_store.memory_store ()); ("in a database", Accounts_store.Store.minimongo ()) ]
+
 let update_existing_user t uid f = t.store.users.update_user uid (fun user -> Ok (normalize_user (f user)))
 
 let set_username t uid username =
@@ -207,14 +295,59 @@ let update_roles t ?actor ?request uid ~action ?role f =
 let set_roles t ?actor ?request uid roles =
   update_roles t ?actor ?request uid ~action:"replace" (fun _ -> roles)
 
+let%test "can_in resolves global and org-scoped roles against the one policy" =
+  let policy =
+    Roles.policy
+      [ Roles.role (Roles.Role.v_exn "support") [ Roles.Permission.v_exn "ticket.read" ];
+        Roles.role (Roles.Role.v_exn "admin") [ Roles.Permission.v_exn "billing.write" ] ]
+  in
+  let a = make ~secret:"accounts-test-secret" ~store:(Accounts_store.Store.minimongo ()) ~password_hasher:F.hasher ~policy () in
+  match create_user a ~username:"ada" () with
+  | Error _ -> false
+  | Ok user ->
+    ignore (set_roles a user.id [ Roles.Role.v_exn "support" ]);
+    ignore (a.store.orgs.Org.upsert_org (Result.get_ok (Org.org ~id:"acme" ~name:"Acme" ())));
+    ignore (a.store.orgs.Org.upsert_membership (Result.get_ok (Org.membership ~org_id:"acme" ~user_id:user.id ~role:"admin" ())));
+    let p s = Roles.Permission.v_exn s in
+    (* global: the support role grants ticket.read everywhere, but not billing.write *)
+    can a user.id (p "ticket.read") = Ok true
+    && can a user.id (p "billing.write") = Ok false
+    (* in acme: the admin membership grants billing.write AND the global support role still applies *)
+    && can_in a user.id ~scope:(Org "acme") (p "billing.write") = Ok true
+    && can_in a user.id ~scope:(Org "acme") (p "ticket.read") = Ok true
+    (* in another org where they're not a member: only the global role applies *)
+    && can_in a user.id ~scope:(Org "other") (p "billing.write") = Ok false
+
 let set_roles_from_strings t ?actor ?request uid roles =
   Result.bind (Result.map_error role_error (Roles.normalize_roles roles)) (set_roles t ?actor ?request uid)
 
+let%test "app-wide roles are typed, stored on users, and mapped from external strings" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Error _ -> false
+  | Ok user -> (
+    match set_roles_from_strings a ~actor:(Audit.User "admin") user.id [ "Admin"; "support"; "admin" ] with
+    | Error _ -> false
+    | Ok updated ->
+      Roles.role_names updated.roles = [ "admin"; "support" ]
+      &&
+      match (Accounts_store.Store.users store).find_user_by_id user.id with
+      | Ok (Some stored) ->
+        let events = Audit.list ~target_user_id:user.id ~kind:Audit.Role_change (Accounts_store.Store.audit store) in
+        Roles.role_names stored.roles = [ "admin"; "support" ]
+        &&
+        (match events with
+        | [ event ] ->
+          event.actor = Audit.User "admin"
+          && List.assoc_opt "action" event.metadata = Some "replace"
+          && List.assoc_opt "before" event.metadata = Some ""
+          && List.assoc_opt "after" event.metadata = Some "admin,support"
+        | _ -> false)
+      | _ -> false)
+
 let grant_role t ?actor ?request uid role =
   update_roles t ?actor ?request uid ~action:"grant" ~role (fun roles -> Roles.add role roles)
-
-let revoke_role t ?actor ?request uid role =
-  update_roles t ?actor ?request uid ~action:"revoke" ~role (fun roles -> Roles.remove role roles)
 
 let email_key address =
   match Identity.email ~verified:true address with
@@ -295,6 +428,32 @@ let add_email t ?(verified = false) uid raw_email =
                    ~user_id:uid key)
                 uid added))
 
+let%test "verified email attach rolls back when the user update fails" =
+  let backing = Accounts_store.memory_store () in
+  let fail_update = ref false in
+  let users =
+    {
+      backing.users with
+      update_user =
+        (fun uid change ->
+          if !fail_update then Error (Store_error "forced update failure")
+          else backing.users.update_user uid change);
+    }
+  in
+  let store = { backing with users } in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u ->
+    fail_update := true;
+    let key = F.verified_email_key "ada@example.com" in
+    add_email a ~verified:true u.id "ada@example.com" = Error (Store_error "forced update failure")
+    && Option.is_none (store.identities.Identity.find key)
+    &&
+    match backing.users.find_user_by_id u.id with
+    | Ok (Some stored) -> stored.emails = []
+    | _ -> false
+
 let remove_email t ?allow_last uid raw_email =
   match Email.normalize raw_email with
   | Error e -> Error (email_error e)
@@ -311,6 +470,22 @@ let remove_email t ?allow_last uid raw_email =
                 update_user_after_detach t key
                   (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
                   uid removed))
+
+(* Email-less users carry no [emailsLower] (sparse-index safety), so removing a user's last email must
+   $unset the shadow rather than leave it stale — otherwise the indexed lookup/uniqueness would still match a
+   gone address. Proves the address both stops resolving AND frees up for a new account. *)
+let%test "unified store: removing the last email clears the indexed shadow (no stale match, address frees up)" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  Accounts_store.Store.ensure_indexes store;
+  match create_user a ~username:"bob" ~email:"bob@example.com" () with
+  | Error _ -> false
+  | Ok user -> (
+    match remove_email a user.id "bob@example.com" with
+    | Error _ -> false
+    | Ok _ ->
+      find_by_selector a (By_email "bob@example.com") = Ok None
+      && Result.is_ok (create_user a ~username:"carol" ~email:"BOB@example.com" ()))
 
 let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
   match (Email.normalize old_email, Email.normalize new_email) with
@@ -366,6 +541,31 @@ let replace_email t ?allow_last ?(verified = false) uid ~old_email ~new_email =
                       (detach_identity_for_update t.store.identities ?allow_last ~user_id:uid key)
                       uid replaced)))
 
+let%test "email mutation helpers normalize link and protect usable credentials" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u ->
+    let old_key = F.verified_email_key "ada@example.com" in
+    let new_key = F.verified_email_key "ada2@example.com" in
+    (match add_email a ~verified:true u.id " ADA@example.com " with
+    | Error _ -> false
+    | Ok user ->
+      List.exists (fun email -> email.address = "ada@example.com" && email.verified) user.emails
+      && (match replace_email a ~verified:true u.id ~old_email:"ada@example.com" ~new_email:"ADA2@example.com" with
+         | Error _ -> false
+         | Ok user ->
+           List.exists (fun email -> email.address = "ada2@example.com" && email.verified) user.emails
+           && Option.is_none (store.identities.Identity.find old_key)
+           && Option.is_some (store.identities.Identity.find new_key)
+           &&
+           match remove_email a u.id "ada2@example.com" with
+           | Ok user ->
+             not (List.exists (fun email -> email.address = "ada2@example.com") user.emails)
+             && Option.is_none (store.identities.Identity.find new_key)
+           | Error _ -> false))
+
 (* A new password, or the end of an account, bumps the epoch, and the rows of the tokens go as well: that is what a request asks for.
    The account has been changed by then, so this failing does not undo it. *)
 let revoke_all_sessions t uid = ignore (t.store.tokens.revoke_user uid ())
@@ -416,6 +616,73 @@ let set_password t uid ~password =
               ())
             (t.store.users.set_password_hash_and_bump uid (Some (hasher.hash ~password))))
 
+let%test "set_password uses the store's atomic hash-and-bump operation" =
+  let backing = Accounts_store.memory_store () in
+  let backing_users = backing.users in
+  let atomic_called = ref false in
+  let users =
+    {
+      backing_users with
+      set_password_hash_and_bump =
+        (fun id ?was hash ->
+          atomic_called := true;
+          backing_users.set_password_hash_and_bump id ?was hash);
+    }
+  in
+  let store =
+    {
+      backing with
+      users;
+    }
+  in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~password:"old" () with
+  | Error _ -> false
+  | Ok u -> set_password a u.id ~password:"new" = Ok () && !atomic_called
+
+let revoke_role t ?actor ?request uid role =
+  update_roles t ?actor ?request uid ~action:"revoke" ~role (fun roles -> Roles.remove role roles)
+
+let%test_unit "two changes of one account at the same moment: neither undoes the other" =
+  let ok what = function Ok x -> x | Error e -> failwith (what ^ ": " ^ string_of_error e) in
+  let admin = Roles.Role.admin and editor = Roles.Role.v_exn "editor" in
+  let on (where, here, there) =
+    let accounts store = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+    let a = accounts there in
+    let found uid = Option.get (ok "find" (there.users.find_user_by_id uid)) in
+    (* If [change] reads the account before it writes, [other] happens in between, from its beginning to its end. *)
+    let at_once name change other =
+      let u = ok "create" (create_user a ~username:name ~email:(name ^ "@example.com") ~password:"pw" ()) in
+      ignore (ok "roles" (set_roles a u.id [ admin ]));
+      let meanwhile = ref (fun () -> other u.id) in
+      let first f x = let answer = f x and now = !meanwhile in meanwhile := ignore; now (); answer in
+      let users =
+        if here == there then { here.users with find_user_by_id = first here.users.find_user_by_id }
+        else { here.users with update_user = (fun uid change -> here.users.update_user uid (first change)) }
+      in
+      change (accounts { here with users }) u;
+      !meanwhile ();
+      found u.id
+    in
+    let check what holds = Hunt_unit.check (where ^ ": " ^ what) holds in
+    let another_address b (u : user) = ignore (ok "address" (add_email b u.id ("also-" ^ (List.hd u.emails).address))) in
+    let ada = at_once "ada" another_address (fun uid -> ignore (ok "revoke" (revoke_role a uid admin))) in
+    check "a role that was taken away stays away" (ada.roles = []);
+    check "and the address is there" (List.length ada.emails = 2);
+    let bob = at_once "bob" another_address (fun uid -> ignore (ok "disable" (disable_user a uid))) in
+    check "an account that was closed stays closed" (bob.status = Disabled);
+    let eve = at_once "eve" another_address (fun uid -> ok "password" (set_password a uid ~password:"new")) in
+    check "whoever was signed out by a new password stays so" (eve.auth_epoch = 1);
+    check "and the new password is the one" (there.users.password_hash eve.id = Ok (Some "test$new"));
+    let dan = at_once "dan" (fun b u -> ignore (ok "grant" (grant_role b u.id editor))) (fun uid -> ignore (ok "revoke" (revoke_role a uid admin))) in
+    check "of two changes of the roles both count" (dan.roles = [ editor ]);
+    ignore (ok "no name" (set_username a ada.id None));
+    check "a name that was given up is gone" ((found ada.id).username = None);
+    check "and somebody else can have it" (Result.is_ok (create_user a ~username:"ada" ~password:"pw" ()))
+  in
+  let memory = Accounts_store.memory_store () and database = Accounts_store.Store.minimongo () and here, there, _ = F.two_servers () in
+  List.iter on [ ("in memory", memory, memory); ("in a database", database, database); ("two servers", here, there) ]
+
 let change_password t ?current_sid uid ~old_password ~new_password =
   match t.password_hasher with
   | None -> Error Password_not_configured
@@ -452,6 +719,15 @@ let add_service service user =
 let linked_identities t uid =
   Result.bind (find_required_user t uid) (fun _ -> Ok (t.store.identities.Identity.list ~user_id:uid ()))
 
+let%test "password users get a password identity link" =
+  let a = test_accounts () in
+  match create_user a ~username:"ada" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u -> (
+    match linked_identities a u.id with
+    | Error _ -> false
+    | Ok links -> List.exists (fun (link : Identity.link) -> Identity.kind link.key = Identity.Password) links)
+
 (* Two servers can each take out one of the last two, and each has seen the other one. So whoever has none left afterwards takes it back. *)
 let is_the_last t ?(allow_last = false) uid (link : Identity.link) =
   (not allow_last) && Identity.usable_for_login link.key
@@ -475,6 +751,21 @@ let unlink_identity t ?allow_last ?current_sid uid key =
           (t.store.users.bump_auth_epoch uid)
       | Identity.Link_not_found -> Error (Login_rejected "Identity link not found")
       | Identity.Reject_last_credential -> Error (Login_rejected "Cannot unlink the last usable credential"))
+
+let%test_unit "of the last two ways to sign in one stays, though two servers are asked at once" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  let u = Result.get_ok (create_user a ~username:"ada" ()) in
+  let key provider = Result.get_ok (Identity.oauth ~provider ~subject:"ada") in
+  let github = key "github" and gitlab = key "gitlab" in
+  List.iter (fun key -> ignore (store.identities.Identity.attach ~created_at:1. ~user_id:u.id key)) [ github; gitlab ];
+  (* a store that decides by what it has read a moment ago, when the other one was still there *)
+  let identities = { store.identities with Identity.detach = (fun ?allow_last:_ ~user_id key -> store.identities.Identity.detach ~allow_last:true ~user_id key) } in
+  let late = make ~secret:"accounts-test-secret" ~store:{ store with identities } ~password_hasher:F.hasher () in
+  Hunt_unit.check "the first goes" (Result.is_ok (unlink_identity late u.id github));
+  Hunt_unit.check "the last does not" (Result.is_error (unlink_identity late u.id gitlab));
+  Hunt_unit.check "and is there" (List.length (Result.get_ok (linked_identities a u.id)) = 1);
+  Hunt_unit.check "unless that is meant" (Result.is_ok (unlink_identity late ~allow_last:true u.id gitlab))
 
 let merge_identities ?current_sid t ~from_user_id ~into_user_id =
   if from_user_id = into_user_id then Error (Invalid_user "Cannot merge a user into itself")
@@ -550,12 +841,29 @@ let link_identity t ?(now = now) uid (facts : external_identity) =
               record_audit ~target_user_id:uid t Audit.Identity_link (Audit.User uid) Audit.Success;
               Ok linked)))
 
+let%test "link_identity attaches a provider to an existing user without issuing a session" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  let key = F.identity_ok (Identity.oauth ~provider:"github" ~subject:"ada") in
+  match create_user a ~username:"ada" () with
+  | Error _ -> false
+  | Ok user -> (
+    let facts = external_identity key ~service:("github", Bson.doc [ ("id", Bson.str "ada") ]) in
+    match link_identity a ~now:(fun () -> 1_000.) user.id facts with
+    | Error _ -> false
+    | Ok None -> false
+    | Ok (Some link) -> (
+      match store.users.find_user_by_id user.id with
+      | Error _ | Ok None -> false
+      | Ok (Some stored) ->
+        link.user_id = user.id
+        && (Accounts_store.Store.identities store).find key = Some link
+        && List.assoc_opt "github" stored.services = Some (Bson.doc [ ("id", Bson.str "ada") ])))
+
 let link_current_identity t ?now c facts =
   match signed_in_now t c with
   | None -> Error User_not_found
   | Some uid -> link_identity t ?now uid facts
-
-
 
 let enroll_totp t ?issuer ?account ?label uid =
   Result.bind (find_required_user t uid) (fun _ ->
@@ -642,6 +950,89 @@ let verify_totp_factor t ?time id ~code =
                   (Audit.User next.user_id) Audit.Success ~metadata:[ ("factor", "totp") ];
                 Ok { user_id = next.user_id; assurance = Mfa.assurance [ Mfa.Totp ] })))
 
+let%test "totp helper lifecycle confirms verifies and rejects replay deterministically" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" () with
+  | Error _ -> false
+  | Ok user -> (
+    match enroll_totp a ~issuer:"Fennec" ~account:"ada@example.com" user.id with
+    | Error _ -> false
+    | Ok setup ->
+      let code0 = Mfa.totp_code ~time:1_000. setup.totp in
+      let code1 = Mfa.totp_code ~time:1_060. setup.totp in
+      (match confirm_totp_enrollment a ~time:1_000. setup.enrollment.id ~code:code0 with
+      | Error _ -> false
+      | Ok confirmed ->
+        confirmed.status = Mfa.Active
+        && confirmed.confirmed_at = Some 1_000.
+        && (match verify_totp_factor a ~time:1_060. confirmed.id ~code:code1 with
+           | Error _ -> false
+           | Ok verification ->
+             verification.user_id = user.id
+             && verification.assurance.level = Mfa.Single_factor
+	             && verify_totp_factor a ~time:1_060. confirmed.id ~code:code1
+	                = Error (Login_rejected "MFA code was already used"))))
+
+let%test "totp verification fails closed when MFA state changed concurrently" =
+  let base = Accounts_store.Store.minimongo () in
+  let mfa = Accounts_store.Store.mfa base in
+  let cas_calls = ref 0 in
+  let guarded_mfa =
+    {
+      mfa with
+      Mfa.replace_if_current =
+        (fun ~current next ->
+          incr cas_calls;
+          if !cas_calls = 1 then mfa.Mfa.replace_if_current ~current next else Ok false);
+    }
+  in
+  let store = { base with mfa = guarded_mfa } in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" () with
+  | Error _ -> false
+  | Ok user -> (
+    match enroll_totp a user.id with
+    | Error _ -> false
+    | Ok setup ->
+      let code0 = Mfa.totp_code ~time:30. setup.totp in
+      let code1 = Mfa.totp_code ~time:60. setup.totp in
+      (match confirm_totp_enrollment a setup.enrollment.id ~time:30. ~code:code0 with
+      | Error _ -> false
+      | Ok _ ->
+        verify_totp_factor a setup.enrollment.id ~time:60. ~code:code1
+        = Error (Login_rejected "MFA enrollment changed; retry the verification")))
+
+let%test "totp enrollment stores a sealed secret and rejects tampering" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" () with
+  | Error _ -> false
+  | Ok user -> (
+    match enroll_totp a user.id with
+    | Error _ -> false
+    | Ok setup -> (
+      match (Accounts_store.Store.mfa store).find setup.enrollment.id with
+      | None -> false
+      | Some stored -> (
+        match stored.secret with
+        | None -> false
+        | Some sealed ->
+          sealed <> setup.totp.secret
+          && String.starts_with ~prefix:"v1." sealed
+          &&
+          let code = Mfa.totp_code ~time:30. setup.totp in
+          Result.is_ok (confirm_totp_enrollment a setup.enrollment.id ~time:30. ~code)
+          &&
+          match (Accounts_store.Store.mfa store).find setup.enrollment.id with
+          | None -> false
+          | Some active ->
+            let tampered = { active with secret = Some (sealed ^ "x") } in
+            Result.is_ok ((Accounts_store.Store.mfa store).upsert tampered)
+            && verify_totp_factor a setup.enrollment.id ~time:60.
+                 ~code:(Mfa.totp_code ~time:60. setup.totp)
+               = Error (Store_error "TOTP enrollment secret could not be opened"))))
+
 let disable_mfa_enrollment t uid id =
   match t.store.mfa.Mfa.find id with
   | None -> Error User_not_found
@@ -688,6 +1079,29 @@ let consume_backup_code t uid ~code =
             record_audit ~target_user_id:uid ~mechanism:Audit.Mfa t Audit.Mfa_step_up (Audit.User uid)
               Audit.Success ~metadata:[ ("factor", "backup_code") ];
             Ok { user_id = uid; assurance = Mfa.assurance [ Mfa.Backup_code ] }))
+
+let%test "backup code helper replaces hashes and consumes each code once" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" () with
+  | Error _ -> false
+  | Ok user -> (
+    match regenerate_backup_codes a ~count:2 user.id with
+    | Error _ -> false
+    | Ok setup -> (
+      match setup.codes with
+      | code :: _ ->
+        (match consume_backup_code a user.id ~code with
+        | Error _ -> false
+        | Ok verification ->
+          verification.user_id = user.id
+          && verification.assurance.level = Mfa.Single_factor
+          && consume_backup_code a user.id ~code = Error (Login_rejected "Incorrect MFA code")
+          && Option.fold ~none:false
+               ~some:(fun stored -> List.length stored.Mfa.backup_hashes = 1)
+               ((Accounts_store.Store.mfa store).find setup.enrollment.id))
+      | [] -> false))
+
 let create_org t ?(now = now) ?status ?domains ?policy ~id ~name () =
   Result.bind
     (Result.map_error (fun e -> Login_rejected (Org.string_of_error e)) (Org.org ?status ?domains ?policy ~id ~name ()))
@@ -753,8 +1167,6 @@ let issue_org_invite t ?(now = now) ?actor ?request ?ttl ~org_id ~email ~role ()
             org_audit t ~now ?actor ?request ~org_id "issue_invite";
             Ok { invite; token }))
 
-let find_org_invite t token = t.store.orgs.Org.find_invite_by_token_hash (invite_hash t token)
-
 let org_invite_open ?(now = now) (i : Org.invite) = i.status = Org.Invite_pending && i.expires_at > now ()
 
 let accept_org_invite t ?(now = now) token ~user_id =
@@ -782,6 +1194,89 @@ let accept_org_invite t ?(now = now) token ~user_id =
           if Result.is_error joined then ignore (t.store.orgs.Org.update_invite invite.id (fun _ -> Some invite));
           joined))
 
+let%test "organization invite helper stores only hashes and binds acceptance to the invited email" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match
+    ( create_user a ~email:"ada@example.com" (),
+      create_user a ~email:"grace@example.com" (),
+      create_org a ~now:(fun () -> 10.) ~id:"acme" ~name:"Acme" () )
+  with
+  | Ok ada, Ok grace, Ok _ -> (
+    match issue_org_invite a ~now:(fun () -> 20.) ~ttl:60. ~org_id:"acme" ~email:"ADA@example.com" ~role:"admin" () with
+    | Error _ -> false
+    | Ok issued ->
+      issued.token <> issued.invite.token_hash
+      && (Accounts_store.Store.orgs store).find_invite issued.invite.id = Some issued.invite
+      && accept_org_invite a ~now:(fun () -> 30.) issued.token ~user_id:grace.id
+         = Error (Login_rejected "Invite email does not belong to this user")
+      &&
+      match accept_org_invite a ~now:(fun () -> 30.) issued.token ~user_id:ada.id with
+      | Error _ -> false
+      | Ok membership ->
+        membership.org_id = "acme"
+        && membership.user_id = ada.id
+        && membership.role = "admin"
+        && Option.fold ~none:false
+             ~some:(fun invite ->
+               invite.Org.status = Org.Invite_accepted && invite.accepted_at = Some 30.)
+             ((Accounts_store.Store.orgs store).find_invite issued.invite.id))
+  | _ -> false
+
+let%test "helper audit events never include raw invite tokens or MFA backup codes" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match
+    ( create_user a ~email:"ada@example.com" (),
+      create_org a ~id:"acme" ~name:"Acme" (),
+      create_user a ~username:"grace" () )
+  with
+  | Ok ada, Ok _, Ok grace -> (
+    match
+      ( issue_org_invite a ~org_id:"acme" ~email:"ada@example.com" ~role:"member" (),
+        regenerate_backup_codes a ~count:1 grace.id )
+    with
+    | Ok invite, Ok backup ->
+      let _ = accept_org_invite a invite.token ~user_id:ada.id in
+      let raw_values = invite.token :: backup.codes in
+      let metadata_values =
+        Audit.list (Accounts_store.Store.audit store)
+        |> List.concat_map (fun event -> List.map snd event.Audit.metadata)
+      in
+      List.for_all (fun raw -> not (List.exists (String.equal raw) metadata_values)) raw_values
+    | _ -> false)
+  | _ -> false
+
+let find_org_invite t token = t.store.orgs.Org.find_invite_by_token_hash (invite_hash t token)
+
+let org_invites t ?(now = now) org_id =
+  t.store.orgs.Org.list_invites ~org_id ()
+  |> List.filter (fun (i : Org.invite) -> i.status = Org.Invite_pending && i.expires_at > now ())
+
+let%test "re-inviting an address replaces its pending invite: one row, only the newest link works" =
+  List.for_all
+    (fun store ->
+      let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+      match (create_user a ~email:"ada@example.com" (), create_org a ~id:"acme" ~name:"Acme" ()) with
+      | Ok ada, Ok _ -> (
+        match
+          ( issue_org_invite a ~org_id:"acme" ~email:"ada@example.com" ~role:"member" (),
+            issue_org_invite a ~org_id:"acme" ~email:"ADA@example.com" ~role:"admin" () )
+        with
+        | Ok first, Ok second ->
+          first.invite.id = second.invite.id
+          && List.length (org_invites a "acme") = 1
+          && find_org_invite a first.token = None
+          && Option.map (fun (i : Org.invite) -> (i.role, org_invite_open i)) (find_org_invite a second.token) = Some ("admin", true)
+          && accept_org_invite a first.token ~user_id:ada.id = Error (Login_rejected "Invite not found")
+          && Result.is_ok (accept_org_invite a second.token ~user_id:ada.id)
+          && Option.map (fun (i : Org.invite) -> (i.status, org_invite_open i)) (find_org_invite a second.token)
+             = Some (Org.Invite_accepted, false)
+          && org_invites a "acme" = []
+        | _ -> false)
+      | _ -> false)
+    [ Accounts_store.Store.memory (); Accounts_store.Store.minimongo () ]
+
 let revoke_org_invite t ?(now = now) ?actor ?request id =
   let take_back (i : Org.invite) =
     if i.status = Org.Invite_pending then Some { i with status = Org.Invite_revoked; revoked_at = Some (now ()) } else None
@@ -795,20 +1290,30 @@ let revoke_org_invite t ?(now = now) ?actor ?request id =
     let is_there = t.store.orgs.Org.find_invite id <> None in
     Error (Login_rejected (if is_there then "Invite is not pending" else "Invite not found"))
 
-let audit_log t ?target_user_id ?org_id ?kind () = Audit.list ?target_user_id ?org_id ?kind t.store.audit
+let%test "an invite can be revoked, and an expired one is no longer open" =
+  let a = make ~secret:"accounts-test-secret" ~store:(Accounts_store.Store.minimongo ()) ~password_hasher:F.hasher () in
+  match (create_org a ~id:"acme" ~name:"Acme" (), create_org a ~id:"dune" ~name:"Dune" ()) with
+  | Ok _, Ok _ -> (
+    match
+      ( issue_org_invite a ~org_id:"acme" ~email:"kit@example.com" ~role:"member" (),
+        issue_org_invite a ~now:(fun () -> 0.) ~ttl:10. ~org_id:"dune" ~email:"kit@example.com" ~role:"member" () )
+    with
+    | Ok live, Ok old ->
+      Option.map (org_invite_open ~now:(fun () -> 20.)) (find_org_invite a old.token) = Some false
+      && Option.map (org_invite_open ~now:(fun () -> 5.)) (find_org_invite a old.token) = Some true
+      && Result.is_ok (revoke_org_invite a live.invite.id)
+      && Option.map (fun (i : Org.invite) -> (i.status, org_invite_open i)) (find_org_invite a live.token) = Some (Org.Invite_revoked, false)
+      && find_org_invite a "never-issued" = None
+      && revoke_org_invite a live.invite.id = Error (Login_rejected "Invite is not pending")
+    | _ -> false)
+  | _ -> false
 
-let find_org t id = t.store.orgs.Org.find_org id
-let org_members t org_id = t.store.orgs.Org.list_memberships ~org_id ()
+let audit_log t ?target_user_id ?org_id ?kind () = Audit.list ?target_user_id ?org_id ?kind t.store.audit
 
 let org_membership t ~org_id user_id =
   match t.store.orgs.Org.find_membership ~org_id ~user_id with
   | Some m when Org.is_active_membership m -> Some m
   | _ -> None
-let user_orgs t user_id = Org.active_memberships ~user_id (t.store.orgs.Org.list_memberships ~user_id ())
-
-let org_invites t ?(now = now) org_id =
-  t.store.orgs.Org.list_invites ~org_id ()
-  |> List.filter (fun (i : Org.invite) -> i.status = Org.Invite_pending && i.expires_at > now ())
 
 let set_org_member_role t ?(now = now) ?(actor = Audit.Anonymous) ?request ~org_id ~user_id role =
   Result.bind (Result.map_error (fun e -> Login_rejected (Org.string_of_error e)) (Org.normalize_role role)) (fun role ->
@@ -846,6 +1351,45 @@ let delete_org t ?(now = now) ?actor ?request id =
     | Ok _ -> org_audit t ~now ?actor ?request ~org_id:id "delete_org"; Ok ()
     | Error e -> Error (Store_error e)
 
+let find_org t id = t.store.orgs.Org.find_org id
+let org_members t org_id = t.store.orgs.Org.list_memberships ~org_id ()
+let user_orgs t user_id = Org.active_memberships ~user_id (t.store.orgs.Org.list_memberships ~user_id ())
+
+let%test "members: list, a user's orgs, change a role, remove; deleting the org takes its members and invites" =
+  let store = Accounts_store.Store.minimongo () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match
+    ( create_user a ~email:"ada@example.com" (),
+      create_user a ~email:"grace@example.com" (),
+      create_org a ~id:"acme" ~name:"Acme" (),
+      create_org a ~id:"dune" ~name:"Dune" () )
+  with
+  | Ok ada, Ok grace, Ok _, Ok _ ->
+    let _ = add_org_member a ~role:"owner" ~org_id:"acme" ~user_id:ada.id () in
+    let _ = add_org_member a ~role:"member" ~org_id:"acme" ~user_id:grace.id () in
+    let _ = add_org_member a ~role:"member" ~org_id:"dune" ~user_id:ada.id () in
+    let _ = issue_org_invite a ~org_id:"acme" ~email:"kit@example.com" ~role:"member" () in
+    let roles org = List.map (fun (m : Org.membership) -> (m.user_id, m.role)) (org_members a org) |> List.sort compare in
+    let orgs_of u = List.map (fun (m : Org.membership) -> m.org_id) (user_orgs a u) |> List.sort compare in
+    roles "acme" = List.sort compare [ (ada.id, "owner"); (grace.id, "member") ]
+    && orgs_of ada.id = [ "acme"; "dune" ]
+    && Option.map (fun (m : Org.membership) -> m.role) (org_membership a ~org_id:"acme" grace.id) = Some "member"
+    && org_membership a ~org_id:"dune" grace.id = None
+    && Result.is_ok (set_org_member_role a ~org_id:"acme" ~user_id:grace.id "owner")
+    && roles "acme" = List.sort compare [ (ada.id, "owner"); (grace.id, "owner") ]
+    && set_org_member_role a ~org_id:"dune" ~user_id:grace.id "owner" = Error (Login_rejected "Not a member of this organization")
+    && Result.is_ok (remove_org_member a ~org_id:"acme" ~user_id:grace.id ())
+    && roles "acme" = [ (ada.id, "owner") ]
+    && Result.is_ok (delete_org a ~actor:(Audit.User ada.id) "acme")
+    && List.exists
+         (fun (e : Audit.event) -> e.org_id = Some "acme" && e.actor = Audit.User ada.id && List.mem ("action", "delete_org") e.metadata)
+         (Audit.list (Accounts_store.Store.audit store))
+    && find_org a "acme" = None
+    && org_members a "acme" = []
+    && (Accounts_store.Store.orgs store).list_invites ~org_id:"acme" () = []
+    && orgs_of ada.id = [ "dune" ]
+  | _ -> false
+
 let user_has_email user address =
   let address = Email.address_to_string address in
   List.exists (fun e -> normalize_email e.address = address) user.emails
@@ -861,6 +1405,13 @@ let issue_email_verification t ?ttl uid raw_email =
       else
         let email = email_service t ?ttl () in
         Result.map_error email_error (Email.issue_verification email (Email.binding ~user_id:uid address)))
+
+let%test "issue_email_verification rejects an address outside the user record" =
+  let a = test_accounts () in
+  match create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u ->
+    issue_email_verification a u.id "other@example.com" = Error (Invalid_user "Email is not on this user")
 
 let mark_email_verified address (user : user) =
   let address = Email.address_to_string address in
@@ -898,6 +1449,86 @@ let verify_email t token =
                      (attach_identity_for_update t.store.identities ~verified_at:created_at ~created_at ~user_id:uid key)
                      uid verified)))))
 
+let%test "verify_email marks the user email verified and attaches a verified identity" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~email:"ADA@example.com" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u -> (
+    match issue_email_verification a u.id "ada@example.com" with
+    | Error _ -> false
+    | Ok issued -> (
+      match verify_email a issued.Email.token with
+      | Error _ -> false
+      | Ok updated ->
+        let key = match Identity.email ~verified:true "ada@example.com" with Ok key -> key | Error _ -> assert false in
+        let email_verified =
+          List.exists (fun e -> e.address = "ada@example.com" && e.verified) updated.emails
+        in
+        let linked =
+          match store.identities.Identity.find key with Some link -> link.user_id = u.id | None -> false
+        in
+        updated.id = u.id && email_verified && linked))
+
+let%test "email mutation rejects removing the last usable credential" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~email:"ada@example.com" () with
+  | Error _ -> false
+  | Ok u -> (
+    match issue_email_verification a u.id "ada@example.com" with
+    | Error _ -> false
+    | Ok issued -> (
+      match verify_email a issued.token with
+      | Error _ -> false
+      | Ok _ -> remove_email a u.id "ada@example.com" = Error (Login_rejected "Cannot remove the last usable credential")))
+
+let%test "verified email detach rolls back when the user update fails" =
+  let backing = Accounts_store.memory_store () in
+  let fail_update = ref false in
+  let users =
+    {
+      backing.users with
+      update_user =
+        (fun uid change ->
+          if !fail_update then Error (Store_error "forced update failure")
+          else backing.users.update_user uid change);
+    }
+  in
+  let store = { backing with users } in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
+  | Error _ -> false
+  | Ok u -> (
+    match issue_email_verification a u.id "ada@example.com" with
+    | Error _ -> false
+    | Ok issued -> (
+      match verify_email a issued.token with
+      | Error _ -> false
+      | Ok _ ->
+        let key = F.verified_email_key "ada@example.com" in
+        fail_update := true;
+        remove_email a u.id "ada@example.com" = Error (Store_error "forced update failure")
+        &&
+        match store.identities.Identity.find key with
+        | Some link -> link.user_id = u.id
+        | None -> false))
+
+let%test "unlink_identity rejects the last usable credential" =
+  let store = Accounts_store.memory_store () in
+  let a = make ~secret:"accounts-test-secret" ~store ~password_hasher:F.hasher () in
+  match create_user a ~username:"ada" ~email:"ada@example.com" () with
+  | Error _ -> false
+  | Ok u -> (
+    match issue_email_verification a u.id "ada@example.com" with
+    | Error _ -> false
+    | Ok issued -> (
+      match verify_email a issued.token with
+      | Error _ -> false
+      | Ok _ ->
+        let key = match Identity.email ~verified:true "ada@example.com" with Ok key -> key | Error _ -> assert false in
+        unlink_identity a u.id key = Error (Login_rejected "Cannot unlink the last usable credential")))
+
 (* What a link for a new password remembers of the one that was there when it was sent. It is only good in the place of that one: a second
    link, or one that lay in a mailbox when its owner had already changed the password, sets none. *)
 let mark_of_password = function None -> "none" | Some hash -> String.sub (sha256_hex hash) 0 32
@@ -922,6 +1553,10 @@ let issue_password_reset t ?ttl raw_email =
         (Challenge.create challenges ~purpose:Challenge.Password_reset ~metadata ())
       |> Result.map (fun issued ->
              Some ({ token = issued.Challenge.token; record = issued.record; user } : password_reset)))
+
+let%test "issue_password_reset is non-enumerating for missing email" =
+  let a = test_accounts () in
+  issue_password_reset a "missing@example.com" = Ok None
 
 (* Whether a password may be the one that a link is for. This comes before the link is used up: whoever hears that it is too short has to
    be able to try again. What is wrong with a link that is none, [consume] says. *)
@@ -1035,11 +1670,6 @@ let deliver t (select : Mailer.templates -> Mailer.template) ~email ~url =
     let msg = Mailer.message ~from:tpls.Mailer.from ~site_name:tpls.Mailer.site_name (select tpls) ~email ~url in
     match Fennec_mail.send_later msg with Ok () -> Ok () | Error e -> Error (Fennec_mail.string_of_error e))
 
-(* a visitor who has asked for a mail is not told why there is none *)
-let tell_unless_sent = function
-  | Ok _ -> ()
-  | Error why -> Printf.eprintf "[accounts] a mail could not be sent: %s\n%!" why
-
 let send_verification_email t ?(link = default_link "/verify-email") uid =
   match find_required_user t uid with
   | Error e -> Error (string_of_error e)
@@ -1051,6 +1681,59 @@ let send_verification_email t ?(link = default_link "/verify-email") uid =
       | Error e -> Error (string_of_error e)
       | Ok issued ->
         deliver t (fun tp -> tp.Mailer.verify_email) ~email ~url:(link ~token:(Challenge.token_to_string issued.Email.token))))
+
+let%test "send_verification_email renders the template and delivers via the ambient transport" =
+  let has hay sub =
+    let hl = String.length hay and sl = String.length sub in
+    let rec go i = i + sl <= hl && (String.sub hay i sl = sub || go (i + 1)) in
+    sl = 0 || go 0
+  in
+  let tr, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport tr;
+  let a = make ~secret:"accounts-test-secret-mail" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
+  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v ~name:"Acme" "no-reply@acme.test") ());
+  match create_user a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
+  | Error _ -> false
+  | Ok user -> (
+    match send_verification_email a ~link:(fun ~token -> "https://acme.test/v/" ^ token) user.id with
+    | Error _ -> false
+    | Ok () -> (
+      match sent () with
+      | [ m ] ->
+        List.exists (fun (ad : Fennec_mail.Address.t) -> ad.email = "ada@example.com") m.Fennec_mail.to_
+        && m.Fennec_mail.from.email = "no-reply@acme.test"
+        && has m.Fennec_mail.subject "Acme"
+        && has (Option.value m.Fennec_mail.text ~default:"") "https://acme.test/v/"
+        && (match m.Fennec_mail.html with Some h -> has h "https://acme.test/v/" | None -> false)
+      | _ -> false))
+
+(* a visitor who has asked for a mail is not told why there is none *)
+let tell_unless_sent = function
+  | Ok _ -> ()
+  | Error why -> Printf.eprintf "[accounts] a mail could not be sent: %s\n%!" why
+
+(* Meteor's Accounts.createUserVerifyingEmail: create the user, then send a verification email to that
+   address in one step. The user IS created on success; delivery is best-effort (a failure does not undo
+   the user — they can re-request verification), so the caller sees the [create_user] error type. *)
+let create_user_verifying_email t ?id ?username ~email ?password ?profile ?link () =
+  Result.map
+    (fun user ->
+      tell_unless_sent (send_verification_email t ?link user.id);
+      user)
+    (create_user t ?id ?username ~email ?password ?profile ())
+
+let%test "create_user_verifying_email creates the user AND sends one verification email" =
+  let tr, sent = Fennec_mail.capture () in
+  Fennec_mail.set_transport tr;
+  let a = make ~secret:"accounts-test-secret-cuve" ~store:(Accounts_store.memory_store ()) ~password_hasher:F.hasher () in
+  set_email_templates a (Mailer.default ~site_name:"Acme" ~from:(Fennec_mail.Address.v ~name:"Acme" "no-reply@acme.test") ());
+  ( match create_user_verifying_email a ~username:"ada" ~email:"ada@example.com" ~password:"pw" () with
+  | Error _ -> false
+  | Ok user ->
+    user.username = Some "ada"
+    && ( match sent () with
+       | [ m ] -> List.exists (fun (ad : Fennec_mail.Address.t) -> ad.email = "ada@example.com") m.Fennec_mail.to_
+       | _ -> false ) )
 
 (* What is done for an account takes a few milliseconds more than looking in vain for one, and that could be measured: so nobody has an
    answer before fifty. Without a loop, as in a script, there is nobody who waits for one. *)
@@ -1068,16 +1751,6 @@ let send_reset_password_email t ?(link = default_link "/reset-password") email =
     | Error e -> Error (string_of_error e)
     | Ok None -> Ok ()
     | Ok (Some pr) -> deliver t (fun tp -> tp.Mailer.reset_password) ~email ~url:(link ~token:(Challenge.token_to_string pr.token))
-
-(* Meteor's Accounts.createUserVerifyingEmail: create the user, then send a verification email to that
-   address in one step. The user IS created on success; delivery is best-effort (a failure does not undo
-   the user — they can re-request verification), so the caller sees the [create_user] error type. *)
-let create_user_verifying_email t ?id ?username ~email ?password ?profile ?link () =
-  Result.map
-    (fun user ->
-      tell_unless_sent (send_verification_email t ?link user.id);
-      user)
-    (create_user t ?id ?username ~email ?password ?profile ())
 
 (* Passwordless: issue a one-time CODE bound to [email], deliver it via the [login_code] template, and
    return the challenge token to pair with the code at login. Always issues (any email — passwordless

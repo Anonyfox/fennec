@@ -30,8 +30,6 @@ let classify_line raw =
       | Some access -> Http access
       | None -> if line = "" || Dev_proto.starts_with line Dev_proto.chatter_prefix then Chatter else App_log line))
 
-(* ──── tests: classify_line ──── *)
-
 let%test "a urls report -> Urls" =
   classify_line "[fennec:urls] web=http://localhost:8200 admin=http://localhost:8201"
   = Urls [ ("web", "http://localhost:8200"); ("admin", "http://localhost:8201") ]

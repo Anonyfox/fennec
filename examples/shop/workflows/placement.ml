@@ -38,9 +38,9 @@ let[@workflow] place_order (b : buyer) (items : Pack.item list) =
       postcode = b.postcode; country = b.country; lines = snapshot; subtotal; shipping; total = subtotal + shipping;
       status = Awaiting_payment; user = b.user; tracking = ""; placed_at = Unix.gettimeofday () }
 
-(* the confirmation — an effect of the COMMITTED order, through the outbox *)
-let[@after place_order] confirm (o : Order.t) = Mails.send (Mails.confirmation o)
-
 let%test "an empty cart never reaches the database" =
   let b = { email = "a@b.example"; name = "A"; address = "x"; city = "y"; postcode = "1"; country = "z"; user = "" } in
   try ignore (place_order b []); false with Failure _ -> true
+
+(* the confirmation — an effect of the COMMITTED order, through the outbox *)
+let[@after place_order] confirm (o : Order.t) = Mails.send (Mails.confirmation o)

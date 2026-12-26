@@ -142,6 +142,33 @@ let to_html (src : string) : string =
   done;
   Buffer.contents b
 
+let%fixture has hay needle =
+  let n = String.length needle and m = String.length hay in
+  let rec go i = i + n <= m && (String.sub hay i n = needle || go (i + 1)) in
+  go 0
+
+let%test "escape-by-default: raw HTML is inert, never a live tag" =
+  let h = to_html "a <script>alert(1)</script> b" in
+  (not (has h "<script>")) && has h "&lt;script&gt;"
+
+let%test "headings + bold + italic + code render" =
+  let h = to_html "# Title\n\nsome **bold** and *soft* and `x`" in
+  has h "<h1>Title</h1>" && has h "<strong>bold</strong>" && has h "<em>soft</em>" && has h "<code>x</code>"
+
+let%test "a bullet list becomes <ul><li>" =
+  let h = to_html "- one\n- two" in
+  has h "<ul>" && has h "<li>one</li>" && has h "<li>two</li>"
+
+let%test "a safe link renders; a javascript: link is dropped to plain text" =
+  let ok = to_html "[home](/) and [x](https://ex.com)" in
+  let bad = to_html "[click](javascript:alert(1))" in
+  has ok {|<a href="/">home</a>|} && has ok "https://ex.com"
+  && (not (has bad "<a")) && has bad "click"
+
+let%test "fenced code escapes its contents, no inline formatting" =
+  let h = to_html "```\nlet x = a < b && *y*\n```" in
+  has h "<pre><code>" && has h "&lt; b" && not (has h "<em>")
+
 let words (s : string) : string list =
   s |> String.map (fun c -> if c = '\n' || c = '\t' then ' ' else c)
   |> String.split_on_char ' ' |> List.filter (fun w -> w <> "")
@@ -174,6 +201,10 @@ let excerpt ?(words = 40) (s : string) : string =
   let rec take k = function [] -> [] | _ when k = 0 -> [] | x :: xs -> x :: take (k - 1) xs in
   let picked = take words ws in
   String.concat " " picked ^ (if List.length ws > words then "…" else "")
+
+let%test "reading time is at least a minute; excerpt is tag-free" =
+  reading_minutes "one two three" = 1
+  && (let e = excerpt ~words:2 "# Hi\n\nhello **there** friend" in not (has e "<") && has e "Hi")
 
 (* ── the CLIENT renderer: Markdown → Fur vnodes (the editor's live preview) ───────────────────────────
    Fur has NO client-side raw-HTML injection (its XSS posture: a client-created [Fur.raw] degrades to inert
@@ -273,39 +304,6 @@ let to_vnode (src : string) : Fur.vnode =
       push (Fur.h "p" [] (inline_vnodes (String.trim (Buffer.contents acc)))))
   done;
   Fur.frag (List.rev !out)
-
-(* ── tests ──────────────────────────────────────────────────────────────────────────────────────── *)
-
-let has hay needle =
-  let n = String.length needle and m = String.length hay in
-  let rec go i = i + n <= m && (String.sub hay i n = needle || go (i + 1)) in
-  go 0
-
-let%test "escape-by-default: raw HTML is inert, never a live tag" =
-  let h = to_html "a <script>alert(1)</script> b" in
-  (not (has h "<script>")) && has h "&lt;script&gt;"
-
-let%test "headings + bold + italic + code render" =
-  let h = to_html "# Title\n\nsome **bold** and *soft* and `x`" in
-  has h "<h1>Title</h1>" && has h "<strong>bold</strong>" && has h "<em>soft</em>" && has h "<code>x</code>"
-
-let%test "a bullet list becomes <ul><li>" =
-  let h = to_html "- one\n- two" in
-  has h "<ul>" && has h "<li>one</li>" && has h "<li>two</li>"
-
-let%test "a safe link renders; a javascript: link is dropped to plain text" =
-  let ok = to_html "[home](/) and [x](https://ex.com)" in
-  let bad = to_html "[click](javascript:alert(1))" in
-  has ok {|<a href="/">home</a>|} && has ok "https://ex.com"
-  && (not (has bad "<a")) && has bad "click"
-
-let%test "fenced code escapes its contents, no inline formatting" =
-  let h = to_html "```\nlet x = a < b && *y*\n```" in
-  has h "<pre><code>" && has h "&lt; b" && not (has h "<em>")
-
-let%test "reading time is at least a minute; excerpt is tag-free" =
-  reading_minutes "one two three" = 1
-  && (let e = excerpt ~words:2 "# Hi\n\nhello **there** friend" in not (has e "<") && has e "Hi")
 
 (* the client renderer produces REAL elements — SSR-rendering the vnode gives the same tags as to_html
    (so the live preview matches the shipped article), and text still escapes (no raw-HTML injection) *)

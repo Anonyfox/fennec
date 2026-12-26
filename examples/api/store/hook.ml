@@ -21,14 +21,13 @@ let () = [%index key_id]
    itself (`grep -r whs_` finds webhook secrets, `trl_` finds keys) *)
 let mint_secret () : string = "whs_" ^ Entropy.hex (Entropy.urandom 20)
 
+let%test "mint_secret: prefixed + 44 chars (whs_ + 40 hex)" =
+  let s = mint_secret () in
+  String.length s = 44 && String.sub s 0 4 = "whs_"
+
+let%test "two secrets never collide" = mint_secret () <> mint_secret ()
+
 (* register + persist in one move: the caller gets the record; the secret rides in it (shown once
    by the route; listings redact it) *)
 let register ~(key_id : string) ~(url : string) ~(every_n : int) : t =
   create { id = ""; key_id; url; secret = mint_secret (); every_n; created_at = Stamp.now () }
-
-(* ──── tests ──── *)
-
-let%test "mint_secret: prefixed + 44 chars (whs_ + 40 hex)" =
-  let s = mint_secret () in
-  String.length s = 44 && String.sub s 0 4 = "whs_"
-let%test "two secrets never collide" = mint_secret () <> mint_secret ()

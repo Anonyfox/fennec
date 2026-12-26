@@ -197,8 +197,6 @@ let internal_doc_penalty (i : public_item) =
     then -.180.0
     else 0.0
 
-(* test-intent terms: when the task is about TESTING, the test library is exactly what you want;
-   otherwise it is for proving a feature, not building one, so it should not crowd the recommendation. *)
 let test_intent = Retrieve.test_intent
 
 let score_item ?(surface_rank = Normalize.Table.create 1) ?(bridged = false) terms seed_ids api_rank (i : public_item) =
@@ -353,6 +351,17 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
   in
   select_diverse terms (if more then 8 else 4) scored
 
+let%test "selects action leaves for response cookie task" =
+  let src = Source_ref.make ~path:"x" ~line:1 () in
+  let item path doc = { id = "api:" ^ path; package = "fennec"; library = "fennec"; path; kind = Value; signature = None; doc = Some doc; source = src } in
+  let set = item "Paw.Conn.set_cookie" "Set a response cookie" in
+  let del = item "Paw.Conn.delete_cookie" "Expire a response cookie" in
+  let read = item "Paw.Conn.cookie" "Read a request cookie" in
+  let api_results = List.map (fun item -> ({ Retrieve.item; score = 1.0; coverage = 1.0 } : Retrieve.api_result)) [ read; set; del ] in
+  match plan_uses ~terms:(Normalize.query "set and delete a response cookie") ~more:false ~api_results ~evidence_seed_items:[] ~public_items:[ read; set; del ] () with
+  | a :: b :: _ -> a.path = "Paw.Conn.set_cookie" && b.path = "Paw.Conn.delete_cookie"
+  | _ -> false
+
 let words_of s = Normalize.query s
 
 (* a task ASKS TO CHOOSE: "X vs Y", "choose …", "when to use …", "which …" — not merely a "when" clause
@@ -451,14 +460,3 @@ let compare_pair ~task ~terms ~uses ~public_items =
       | None -> None
       | Some right -> Some (prefer_compare_order terms left right))
     | Some right -> Some (prefer_compare_order terms left right))
-
-let%test "selects action leaves for response cookie task" =
-  let src = Source_ref.make ~path:"x" ~line:1 () in
-  let item path doc = { id = "api:" ^ path; package = "fennec"; library = "fennec"; path; kind = Value; signature = None; doc = Some doc; source = src } in
-  let set = item "Paw.Conn.set_cookie" "Set a response cookie" in
-  let del = item "Paw.Conn.delete_cookie" "Expire a response cookie" in
-  let read = item "Paw.Conn.cookie" "Read a request cookie" in
-  let api_results = List.map (fun item -> ({ Retrieve.item; score = 1.0; coverage = 1.0 } : Retrieve.api_result)) [ read; set; del ] in
-  match plan_uses ~terms:(Normalize.query "set and delete a response cookie") ~more:false ~api_results ~evidence_seed_items:[] ~public_items:[ read; set; del ] () with
-  | a :: b :: _ -> a.path = "Paw.Conn.set_cookie" && b.path = "Paw.Conn.delete_cookie"
-  | _ -> false

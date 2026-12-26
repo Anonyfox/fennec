@@ -205,9 +205,7 @@ let extract ~file ~contents : public_item list * evidence list =
     |> List.split
     |> fun (items, evs) -> (List.concat items, List.concat evs)
 
-(* ──── tests ──── *)
-
-let src =
+let%fixture src =
   {|
 let image_cmd =
   let resize = Arg.(value & opt int 0 & info [ "r"; "resize" ] ~doc:"Resize to $(b,W) wide.") in
@@ -225,8 +223,14 @@ let hidden_cmd = Cmd.v (Cmd.info "__worker" ~doc:"x") t
 let main = Cmd.group (Cmd.info "fennec" ~doc:"the CLI") [ image_cmd ]
 |}
 
-let items, evidence = extract ~file:"cli/fennec.ml" ~contents:src
-let find path = List.find_opt (fun (i : public_item) -> i.path = path) items
+let%fixture of_src () = extract ~file:"cli/fennec.ml" ~contents:src
+
+let%test "a command's man examples are Example evidence pointing at it" =
+  match snd (of_src ()) with
+  | [ e ] -> e.kind = Example && e.apis = [ "cmd:fennec-image" ]
+  | _ -> false
+
+let%fixture find path = List.find_opt (fun (i : public_item) -> i.path = path) (fst (of_src ()))
 
 let%test "a command carries its doc, man prose, flags and examples, markup stripped" =
   match find "fennec image" with
@@ -242,9 +246,4 @@ let%test "a command carries its doc, man prose, flags and examples, markup strip
 let%test "group members are subcommands; the group is a command; plumbing, hidden and the root are not" =
   Option.is_some (find "fennec agent wait")
   && Option.map (fun (i : public_item) -> i.doc) (find "fennec agent") = Some (Some "Drive the agent fastlane.")
-  && List.length items = 3
-
-let%test "a command's man examples are Example evidence pointing at it" =
-  match evidence with
-  | [ e ] -> e.kind = Example && e.apis = [ "cmd:fennec-image" ]
-  | _ -> false
+  && List.length (fst (of_src ())) = 3

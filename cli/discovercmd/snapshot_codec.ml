@@ -43,10 +43,12 @@ let run (t : 'a Zlib.t) (input : string) : string =
    as small as it gets ([tight]) for the one a release carries *)
 let compress ?(tight = false) (s : string) : string = run (Zlib.create_deflate ~level:(if tight then 9 else 1) ()) s
 
+let%test "a repetitive blob actually shrinks" = String.length (compress (String.make 50000 'x')) < 5000
+
 (* inflate (runs once at `fennec discover` startup) *)
 let decompress (s : string) : string = run (Zlib.create_inflate ()) s
 
-let roundtrips s = decompress (compress s) = s
+let%fixture roundtrips s = decompress (compress s) = s
 
 let%test "round-trips the empty string" = roundtrips ""
 let%test "round-trips short text" = roundtrips "hello, fennec"
@@ -56,7 +58,6 @@ let%test "round-trips a large mixed blob (covers multi-chunk output)" =
   let b = Buffer.create 200000 in
   for i = 0 to 7999 do Buffer.add_string b (Printf.sprintf "api:Mod%d.fn -> sig (%c)\n" i (Char.chr (33 + (i mod 90)))) done;
   roundtrips (Buffer.contents b)
-let%test "a repetitive blob actually shrinks" = String.length (compress (String.make 50000 'x')) < 5000
 
 (* The whole index as one blob: the snapshot and the long texts' pre-tokenized words ([bags], keyed by
    the very strings the snapshot holds, so marshaling them together stores each text once), deflated. *)
@@ -69,6 +70,13 @@ let unpack (blob : string) : Discover_model.snapshot =
   let snapshot, bags = (Marshal.from_string (decompress blob) 0 : Discover_model.snapshot * (string * string) array) in
   Normalize.preload bags;
   snapshot
+
+let%test "a blob round-trips the snapshot and its words" =
+  let s =
+    { Discover_model.schema_version = 1; generated_at = "now"; packages = []; public_items = []; api_index = [];
+      evidence = []; evidence_index = []; api_evidence_index = [] }
+  in
+  unpack (pack s [| ("some long text here", "some long text here") |]) = s
 
 (* Where a DEV build's index lives. A release binary embeds the blob (one self-contained file); a dev
    build reads it from beside the binary instead, so the `fennec` every app rule runs (route-gen,
@@ -85,6 +93,11 @@ let candidates ~exe ~cwd ~env =
       Filename.concat cwd "discover.snapshot";
     ]
 
+let%test "the dev index is looked for beside the binary, in the install, and where the tests run" =
+  candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:None
+  = [ "/p/bin/../share/fennec-cli/discover.snapshot"; "/p/bin/discovercmd/discover.snapshot"; "/w/discover.snapshot" ]
+  && List.hd (candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:(Some "/x.snapshot")) = "/x.snapshot"
+
 let load_installed () : Discover_model.snapshot =
   let paths =
     candidates ~exe:Sys.executable_name ~cwd:(Sys.getcwd ()) ~env:(Sys.getenv_opt "FENNEC_DISCOVER_SNAPSHOT")
@@ -96,15 +109,3 @@ let load_installed () : Discover_model.snapshot =
       (Sys_error
          ("discover has no index to answer from: this fennec is a development build, whose index is a file of its own. In \
            fennec's repository: dune build cli/discovercmd/discover.snapshot (looked for " ^ String.concat ", " paths ^ ")"))
-
-let%test "a blob round-trips the snapshot and its words" =
-  let s =
-    { Discover_model.schema_version = 1; generated_at = "now"; packages = []; public_items = []; api_index = [];
-      evidence = []; evidence_index = []; api_evidence_index = [] }
-  in
-  unpack (pack s [| ("some long text here", "some long text here") |]) = s
-
-let%test "the dev index is looked for beside the binary, in the install, and where the tests run" =
-  candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:None
-  = [ "/p/bin/../share/fennec-cli/discover.snapshot"; "/p/bin/discovercmd/discover.snapshot"; "/w/discover.snapshot" ]
-  && List.hd (candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:(Some "/x.snapshot")) = "/x.snapshot"

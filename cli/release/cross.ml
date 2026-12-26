@@ -11,6 +11,10 @@ type platform = {
 let slug p = p.os ^ "-" ^ p.arch
 let docker_platform p = p.os ^ "/" ^ p.arch
 
+let%test "slug + docker_platform forms" =
+  let p = { os = "linux"; arch = "amd64" } in
+  slug p = "linux-amd64" && docker_platform p = "linux/amd64"
+
 type output =
   | To_dir of string
   | To_image of string
@@ -49,6 +53,21 @@ let parse_targets (specs : string list) : (platform list, string) result =
     | s :: rest -> ( match parse_one s with Error _ as e -> e | Ok p -> if List.mem p acc then go acc rest else go (p :: acc) rest)
   in
   go [] raw
+
+let%test "parse linux/amd64" = parse_targets [ "linux/amd64" ] = Ok [ { os = "linux"; arch = "amd64" } ]
+
+let%test "comma-separated parses + dedups, order preserved" =
+  parse_targets [ "linux/amd64,linux/arm64,linux/amd64" ] = Ok [ { os = "linux"; arch = "amd64" }; { os = "linux"; arch = "arm64" } ]
+
+let%test "darwin is rejected with macOS guidance" =
+  match parse_targets [ "darwin/arm64" ] with Error m -> Hunt_unit.contains m "macOS" | Ok _ -> false
+
+let%test "windows is rejected" = (match parse_targets [ "windows/amd64" ] with Error _ -> true | Ok _ -> false)
+
+let%test "an unsupported arch is rejected, naming the supported set" =
+  match parse_targets [ "linux/riscv64" ] with Error m -> Hunt_unit.contains m "arch" | Ok _ -> false
+
+let%test "a malformed target is rejected" = (match parse_targets [ "linux" ] with Error _ -> true | Ok _ -> false)
 
 let docker_available () : (unit, string) result =
   if Sys.command "docker buildx version >/dev/null 2>&1" = 0 then Ok ()
@@ -110,38 +129,6 @@ RUN strip _build/default/%s 2>/dev/null || true
 %s|}
     what base exe_target exe_target (final_stage ~exe_target ~name output)
 
-(* ── the buildx command ─────────────────────────────────────────────────────────────────────────── *)
-
-let buildx_command ~platform ~dockerfile ~context ~output =
-  let out =
-    match output with
-    | To_dir dir -> Printf.sprintf "--target export --output type=local,dest=%s" (Filename.quote dir)
-    | To_image tag -> Printf.sprintf "--target runtime --tag %s --load" (Filename.quote tag)
-  in
-  Printf.sprintf "docker buildx build --platform %s -f %s %s %s" (docker_platform platform) (Filename.quote dockerfile) out
-    (Filename.quote context)
-
-(* ── tests ──────────────────────────────────────────────────────────────────────────────────────── *)
-
-let%test "parse linux/amd64" = parse_targets [ "linux/amd64" ] = Ok [ { os = "linux"; arch = "amd64" } ]
-
-let%test "comma-separated parses + dedups, order preserved" =
-  parse_targets [ "linux/amd64,linux/arm64,linux/amd64" ] = Ok [ { os = "linux"; arch = "amd64" }; { os = "linux"; arch = "arm64" } ]
-
-let%test "darwin is rejected with macOS guidance" =
-  match parse_targets [ "darwin/arm64" ] with Error m -> Hunt_unit.contains m "macOS" | Ok _ -> false
-
-let%test "windows is rejected" = (match parse_targets [ "windows/amd64" ] with Error _ -> true | Ok _ -> false)
-
-let%test "an unsupported arch is rejected, naming the supported set" =
-  match parse_targets [ "linux/riscv64" ] with Error m -> Hunt_unit.contains m "arch" | Ok _ -> false
-
-let%test "a malformed target is rejected" = (match parse_targets [ "linux" ] with Error _ -> true | Ok _ -> false)
-
-let%test "slug + docker_platform forms" =
-  let p = { os = "linux"; arch = "amd64" } in
-  slug p = "linux-amd64" && docker_platform p = "linux/amd64"
-
 let%test "build_dockerfile (binary): build + export stages, the release target, the binary copy" =
   let d = build_dockerfile ~base:default_base ~exe_target:"app/server.exe" ~name:"server" ~output:(To_dir "dist/linux-amd64") in
   Hunt_unit.contains d "AS build"
@@ -152,6 +139,17 @@ let%test "build_dockerfile (binary): build + export stages, the release target, 
 let%test "build_dockerfile (image): a runtime stage + CMD" =
   let d = build_dockerfile ~base:default_base ~exe_target:"a/s.exe" ~name:"s" ~output:(To_image "myapp:1") in
   Hunt_unit.contains d "AS runtime" && Hunt_unit.contains d {|CMD ["/app/s"]|}
+
+(* ── the buildx command ─────────────────────────────────────────────────────────────────────────── *)
+
+let buildx_command ~platform ~dockerfile ~context ~output =
+  let out =
+    match output with
+    | To_dir dir -> Printf.sprintf "--target export --output type=local,dest=%s" (Filename.quote dir)
+    | To_image tag -> Printf.sprintf "--target runtime --tag %s --load" (Filename.quote tag)
+  in
+  Printf.sprintf "docker buildx build --platform %s -f %s %s %s" (docker_platform platform) (Filename.quote dockerfile) out
+    (Filename.quote context)
 
 let%test "buildx_command (binary): platform, export target, local output" =
   let c = buildx_command ~platform:{ os = "linux"; arch = "amd64" } ~dockerfile:"/tmp/D" ~context:"." ~output:(To_dir "dist/x") in

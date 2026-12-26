@@ -46,20 +46,6 @@ let release_all t =
   List.iter (fun (_, fd) -> try Unix.close fd with Unix.Unix_error _ -> ()) t.held;
   t.held <- []
 
-let port_of_url url =
-  (* "http://localhost:9134" / "https://localhost:9134/x" -> 9134 *)
-  match String.rindex_opt url ':' with
-  | None -> None
-  | Some i ->
-    let rest = String.sub url (i + 1) (String.length url - i - 1) in
-    let digits = match String.index_opt rest '/' with Some j -> String.sub rest 0 j | None -> rest in
-    int_of_string_opt digits
-
-let%test "a dev url's port is read back; a url without one is None" =
-  port_of_url "http://localhost:9134" = Some 9134
-  && port_of_url "https://localhost:9135/admin" = Some 9135
-  && port_of_url "http://localhost" = None
-
 let%fixture for_this_machine_ () = create (Result.get_ok (Paw.Listener.of_env ~dev:true))
 
 let%test "hold binds each port once, keeps it across calls, and releases a port no longer wanted" =
@@ -117,3 +103,17 @@ let%test "the first server's own port is taken over before it stops: new connect
   if not joined then Unix.close server;
   release_all t;
   plain_refused && queued_for_next && (joined || not darwin)
+
+let port_of_url url =
+  (* "http://localhost:9134" / "https://localhost:9134/x" -> 9134 *)
+  match String.rindex_opt url ':' with
+  | None -> None
+  | Some i ->
+    let rest = String.sub url (i + 1) (String.length url - i - 1) in
+    let digits = match String.index_opt rest '/' with Some j -> String.sub rest 0 j | None -> rest in
+    int_of_string_opt digits
+
+let%test "a dev url's port is read back; a url without one is None" =
+  port_of_url "http://localhost:9134" = Some 9134
+  && port_of_url "https://localhost:9135/admin" = Some 9135
+  && port_of_url "http://localhost" = None

@@ -178,3 +178,9 @@ let find_by_selector t = function
   | By_id id -> t.store.users.find_user_by_id id
   | By_email e -> t.store.users.find_user_by_email (normalize_email e)
   | By_username u -> t.store.users.find_user_by_username (normalize_username u)
+
+let%test "default token lifetimes are safe windows, not the 10-minute challenge default" =
+  (* guards the footgun: enrollment invites / reset / verify links must not expire in 10 minutes *)
+  default_config.reset_token_lifetime >= 86_400.
+  && default_config.enroll_token_lifetime >= 7. *. 86_400.
+  && default_config.verify_token_lifetime >= 86_400.

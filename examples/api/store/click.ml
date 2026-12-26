@@ -30,8 +30,6 @@ let host_of_referrer (r : string) : string =
     let rec cut i = if i >= n || List.mem after_scheme.[i] stop then i else cut (i + 1) in
     String.sub after_scheme 0 (cut 0)
 
-(* ──── tests ──── *)
-
 let%test "host_of_referrer: full URLs collapse to the host" =
   host_of_referrer "https://news.example.org/item?id=42" = "news.example.org"
   && host_of_referrer "http://a.b/x" = "a.b"

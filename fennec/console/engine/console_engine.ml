@@ -96,6 +96,47 @@ let eval ?(columns = 80) (src : string) : string * bool =
   flush_all ();
   (String.trim (Buffer.contents buf), !is_error)
 
+let%test "eval of a stdlib phrase captures the result line" =
+  init_toplevel ();
+  let text, is_error = eval "1 + 1" in
+  (not is_error) && Hunt_unit.contains text "2"
+
+let%test "the query DSL reads at the prompt as in the app: [%q] expands before the phrase is typed" =
+  init_toplevel ();
+  let text, is_error =
+    eval
+      {|let module Fields = struct let owner = "owner" let size = "size" end in
+        let module Burrow_sift = struct
+          module Filter = struct let eq f v = f ^ "=" ^ v let gt f v = f ^ ">" ^ v let all l = String.concat " & " l end
+        end in
+        [%q owner = "kit" && size > "3"]|}
+  in
+  (not is_error) && Hunt_unit.contains text {|"owner=kit & size>3"|}
+
+let%test "eval of a type error reports it as an error, not a crash" =
+  init_toplevel ();
+  let _text, is_error = eval "1 + true" in
+  is_error
+
+let%test "a result is as wide as the terminal" =
+  init_toplevel ();
+  let lines columns = List.length (String.split_on_char '\n' (fst (eval ~columns "List.init 40 Fun.id"))) in
+  lines 200 = 1 && lines 40 > 3
+
+let%test "a phrase that never ends is ended by a signal, which hurts nobody else [budget 1000ms: it waits for the timer]" =
+  init_toplevel ();
+  let us = Unix.getpid () in
+  Unix.kill us Sys.sigint;
+  let is_ended_by send =
+    let from_outside = Thread.create (fun () -> Thread.delay 0.05; send ()) () in
+    let ended = eval "while true do () done" in
+    Thread.join from_outside;
+    ended = ("Interrupted.", true)
+  in
+  (* the system chooses who hears of it, and here that is another thread *)
+  let heard_by_another () = ignore (Thread.sigmask SIG_BLOCK [ Sys.sigint ]); hear_sigint Sys.sigint in
+  is_ended_by (fun () -> Unix.kill us Sys.sigint) && is_ended_by heard_by_another
+
 (* ── completion: enumerate the toplevel typing environment ───────────────────────────────────────── *)
 
 let longident_of_string s =
@@ -232,46 +273,3 @@ let start : Fennec.console_start =
 (* register with fennec at module-load time. Because the dev server links this lib (with -linkall), this
    side effect runs at startup and [Fennec.serve] finds the hook; the prod build links nothing here. *)
 let () = Fennec.set_console_hook start
-
-(* ── tests ───────────────────────────────────────────────────────────────────────────────────────── *)
-
-let%test "eval of a stdlib phrase captures the result line" =
-  init_toplevel ();
-  let text, is_error = eval "1 + 1" in
-  (not is_error) && Hunt_unit.contains text "2"
-
-let%test "the query DSL reads at the prompt as in the app: [%q] expands before the phrase is typed" =
-  init_toplevel ();
-  let text, is_error =
-    eval
-      {|let module Fields = struct let owner = "owner" let size = "size" end in
-        let module Burrow_sift = struct
-          module Filter = struct let eq f v = f ^ "=" ^ v let gt f v = f ^ ">" ^ v let all l = String.concat " & " l end
-        end in
-        [%q owner = "kit" && size > "3"]|}
-  in
-  (not is_error) && Hunt_unit.contains text {|"owner=kit & size>3"|}
-
-let%test "eval of a type error reports it as an error, not a crash" =
-  init_toplevel ();
-  let _text, is_error = eval "1 + true" in
-  is_error
-
-let%test "a result is as wide as the terminal" =
-  init_toplevel ();
-  let lines columns = List.length (String.split_on_char '\n' (fst (eval ~columns "List.init 40 Fun.id"))) in
-  lines 200 = 1 && lines 40 > 3
-
-let%test "a phrase that never ends is ended by a signal, which hurts nobody else [budget 1000ms: it waits for the timer]" =
-  init_toplevel ();
-  let us = Unix.getpid () in
-  Unix.kill us Sys.sigint;
-  let is_ended_by send =
-    let from_outside = Thread.create (fun () -> Thread.delay 0.05; send ()) () in
-    let ended = eval "while true do () done" in
-    Thread.join from_outside;
-    ended = ("Interrupted.", true)
-  in
-  (* the system chooses who hears of it, and here that is another thread *)
-  let heard_by_another () = ignore (Thread.sigmask SIG_BLOCK [ Sys.sigint ]); hear_sigint Sys.sigint in
-  is_ended_by (fun () -> Unix.kill us Sys.sigint) && is_ended_by heard_by_another

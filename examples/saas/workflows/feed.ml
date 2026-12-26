@@ -32,6 +32,16 @@ let changes (b : Card.t) (a : Card.t) =
        else if a.notes <> b.notes then Some ("updated the notes on " ^ quoted a.title)
        else None) ]
 
+let%fixture card ?(assignee = "") ?(due = "") ?(notes = "") title : Card.t =
+  { id = "c"; pack = "p"; board = "b"; column = "k"; title; notes; assignee; due; rank = 1.; created_at = 0. }
+
+let%test "an edit says what changed, the date and the title in words" =
+  changes (card "Dig") (card ~due:"2026-12-24" "Dig") = [ "set “Dig” due 2026-12-24" ]
+  && changes (card ~due:"2026-12-24" "Dig") (card "Dig") = [ "cleared the date on “Dig”" ]
+  && changes (card "Dig") (card "Dig the vent") = [ "renamed “Dig” to “Dig the vent”" ]
+  && changes (card "Dig") (card ~notes:"deep" "Dig") = [ "updated the notes on “Dig”" ]
+  && changes (card "Dig") (card "Dig") = []
+
 let[@after Cards.edit_card] edited (((before : Card.t), (after : Card.t), (who : string))) =
   List.iter (note ~pack:after.pack ~board:after.board ~who) (changes before after)
 
@@ -41,13 +51,3 @@ let[@after Cards.remove_card] removed (((c : Card.t), (who : string))) =
 (* pack-wide news (board = "") — the digest shows it, the board feeds don't *)
 let[@after Team.accept] joined (((p : Pack.t), (m : Mate.t))) =
   note ~pack:p.id ~board:"" ~who:m.handle ("joined as " ^ String.lowercase_ascii (Mate.role_label m.role))
-
-let card ?(assignee = "") ?(due = "") ?(notes = "") title : Card.t =
-  { id = "c"; pack = "p"; board = "b"; column = "k"; title; notes; assignee; due; rank = 1.; created_at = 0. }
-
-let%test "an edit says what changed, the date and the title in words" =
-  changes (card "Dig") (card ~due:"2026-12-24" "Dig") = [ "set “Dig” due 2026-12-24" ]
-  && changes (card ~due:"2026-12-24" "Dig") (card "Dig") = [ "cleared the date on “Dig”" ]
-  && changes (card "Dig") (card "Dig the vent") = [ "renamed “Dig” to “Dig the vent”" ]
-  && changes (card "Dig") (card ~notes:"deep" "Dig") = [ "updated the notes on “Dig”" ]
-  && changes (card "Dig") (card "Dig") = []

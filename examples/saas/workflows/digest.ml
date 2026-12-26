@@ -9,6 +9,8 @@ module Pulse = Fennec.Pulse
 (* a calendar day, "YYYY-MM-DD", in UTC — what a card's [due] is compared to *)
 let day_of = Fur.Time.date
 
+let%test "days are UTC calendar days" = day_of 0. = "1970-01-01" && day_of 1_766_275_200. = "2025-12-21"
+
 let wants_digest uid = match Prefs.find_one Prefs.([%q id = uid]) with Some p -> p.weekly_digest | None -> true
 
 let board_name id = match Board.find_one Board.([%q id = id]) with Some b -> b.name | None -> ""
@@ -49,5 +51,3 @@ let[@after digest_pack] send = function
 let[@cron "0 7 * * 1"] weekly_digest () =
   let now = Pulse.Schedule.now () in
   List.iter (fun (p : Pack.t) -> ignore (digest_pack p.id now)) (Pulse.all Pack.collection)
-
-let%test "days are UTC calendar days" = day_of 0. = "1970-01-01" && day_of 1_766_275_200. = "2025-12-21"

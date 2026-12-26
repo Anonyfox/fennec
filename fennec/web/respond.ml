@@ -80,11 +80,9 @@ let api (conn : Conn.t) (c : 'a Sift.t) (o : 'a outcome) : Conn.t =
   | Invalid errs -> errors conn errs
   | Redirect loc -> Conn.redirect ~status:303 conn loc
 
-(* ──────────────────────────── tests ──────────────────────────── *)
-
 module H = Paw.Http
 
-let conn_with_accept a = Conn.make (H.make_request ~meth:H.GET ~path:"/x" ~headers:[ ("accept", a) ] ())
+let%fixture conn_with_accept a = Conn.make (H.make_request ~meth:H.GET ~path:"/x" ~headers:[ ("accept", a) ] ())
 
 let%test "prefers_json honors Accept ordering; defaults to HTML" =
   prefers_json (conn_with_accept "application/json")
@@ -93,7 +91,7 @@ let%test "prefers_json honors Accept ordering; defaults to HTML" =
   && (not (prefers_json (conn_with_accept "text/html,application/xhtml+xml,*/*")))
   && not (prefers_json (Conn.make (H.make_request ~meth:H.GET ~path:"/x" ())))
 
-let contains hay needle =
+let%fixture contains hay needle =
   let nh = String.length hay and nn = String.length needle in
   let rec go i = if i + nn > nh then false else if String.sub hay i nn = needle then true else go (i + 1) in
   nn = 0 || go 0
@@ -104,15 +102,7 @@ let%test "error envelope uses the canonical form_errors/field_errors shape" =
   contains s "form_errors" && contains s "form is invalid" && contains s "field_errors" && contains s "email"
   && contains s "is required"
 
-type doc = { id : string }
-
-let doc_codec = Sift.(seal (record (fun id -> { id }) |> field (req "id" string) (fun d -> d.id)))
-let conn () = Conn.make (H.make_request ~meth:H.GET ~path:"/x" ())
-
-let%test "api maps typed outcomes to the right status codes" =
-  let st o = (Option.get (Conn.resp (api (conn ()) doc_codec o))).H.status in
-  st (Ok_ { id = "a" }) = 200 && st (Created { id = "a" }) = 201 && st No_content = 204
-  && st Not_found = 404 && st (Invalid [ Sift.err [ "id" ] "is required" ]) = 422 && st (Redirect "/here") = 303
+let%fixture conn () = Conn.make (H.make_request ~meth:H.GET ~path:"/x" ())
 
 let%test "error speaks the EXACT envelope the framework funnel does (shape-locked)" =
   (* Respond.error and Paw.Request_error.as_json must render byte-identical bodies for the same
@@ -135,3 +125,12 @@ let%test "errors: the one envelope PLUS the field detail (error/status always pr
   && contains r.H.body {|"error":"validation failed"|}
   && contains r.H.body {|"status":422|}
   && contains r.H.body {|"field_errors"|} && contains r.H.body "email"
+
+type doc = { id : string }
+
+let%fixture doc_codec () = Sift.(seal (record (fun id -> { id }) |> field (req "id" string) (fun d -> d.id)))
+
+let%test "api maps typed outcomes to the right status codes" =
+  let st o = (Option.get (Conn.resp (api (conn ()) (doc_codec ()) o))).H.status in
+  st (Ok_ { id = "a" }) = 200 && st (Created { id = "a" }) = 201 && st No_content = 204
+  && st Not_found = 404 && st (Invalid [ Sift.err [ "id" ] "is required" ]) = 422 && st (Redirect "/here") = 303

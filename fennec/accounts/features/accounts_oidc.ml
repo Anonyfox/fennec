@@ -101,6 +101,23 @@ let connection ?(scopes = [ "openid"; "email"; "profile" ]) ?(extra_params = [])
           allow_jit;
         }
 
+let%test "connection rejects blank fields and reserved params" =
+  Result.is_error (connection ~id:"" ~issuer:"i" ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ())
+  && Result.is_error
+       (connection ~id:"x" ~issuer:"i" ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ~extra_params:[ ("nonce", "bad") ] ())
+
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+
+let%fixture test_connection () =
+  ok
+    (connection ~id:" Main " ~issuer:"https://idp.example" ~authorize_url:"https://idp.example/auth"
+       ~client_id:"client" ~redirect_uri:"https://app.test/oidc/callback" ~scopes:[ "email"; " profile "; "" ]
+       ~domains:[ "Example.COM" ] ~org_id:"org_1" ())
+
+let%test "connection normalizes id, scopes, and domains" =
+  let c = test_connection () in
+  c.id = "main" && c.scopes = [ "openid"; "email"; "profile" ] && c.domains = [ "example.com" ]
+
 module Providers = struct
   let google_preset =
     preset ~id:"google" ~display_name:"Google" ~issuer:"https://accounts.google.com"
@@ -260,6 +277,11 @@ module Providers = struct
     from_preset ~id ?scopes ?extra_params ?org_id ?domains ?allow_jit ~client_id ~redirect_uri p
 end
 
+let%test "template oidc presets are discoverable but not directly runnable" =
+  match Providers.find "okta" with
+  | Some p -> Result.is_error (Providers.from_preset ~client_id:"client" ~redirect_uri:"https://app.test/cb" p)
+  | None -> false
+
 let secure_random (n : int) : string =
   match open_in_bin "/dev/urandom" with
   | ic -> Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () -> really_input_string ic n)
@@ -338,6 +360,11 @@ type callback = OAuth.callback =
 let parse_callback query =
   match OAuth.parse_callback query with Ok cb -> Ok cb | Error (OAuth.Invalid_callback s) -> Error (Invalid_callback s) | Error _ -> Error Invalid_state
 
+let%test "parse_callback delegates oauth callback parsing" =
+  match parse_callback "code=abc&state=s" with
+  | Ok (Code { code; state }) -> code = "abc" && Challenge.token_to_string state = "s"
+  | _ -> false
+
 type state = {
   connection_id : string;
   issuer : string;
@@ -414,6 +441,33 @@ let consume_state (t : t) ?expected_connection token =
     | Error e -> Error (Challenge_error e)
     | Ok record -> state_of_record ?expected_connection record)
 
+let%fixture test_clock () =
+  let t = ref 1_000. in
+  ((fun () -> !t), fun x -> t := x)
+
+let%fixture test_service ?(ttl = 60.) () =
+  let now, set_now = test_clock () in
+  let challenge =
+    Challenge.make ~secret:"oidc-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
+  in
+  (make ~challenge, set_now)
+
+let%test "wrong connection does not consume state" =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match authorize t c with
+  | Error _ -> false
+  | Ok a -> consume_state t ~expected_connection:"other" a.state = Error Invalid_state && Result.is_ok (consume_state t ~expected_connection:"main" a.state)
+
+let%test "expired state fails closed" =
+  let t, set_now = test_service ~ttl:10. () in
+  let c = test_connection () in
+  match authorize t c with
+  | Error _ -> false
+  | Ok a ->
+    set_now 1_011.;
+    consume_state t a.state = Error (Challenge_error Challenge.Expired)
+
 type claims = {
   issuer : string;
   subject : string;
@@ -429,6 +483,96 @@ type claims = {
   tenant : string option;
   groups : string list;
 }
+
+let%test "google provider uses official OIDC issuer endpoint and account scopes" =
+  match Providers.google ~client_id:"client" ~redirect_uri:"https://app.test/auth/google/callback" () with
+  | Error _ -> false
+  | Ok c ->
+    c.id = "google"
+    && c.issuer = "https://accounts.google.com"
+    && c.authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
+    && c.scopes = [ "openid"; "email"; "profile" ]
+
+let%test "known oidc provider catalog covers common social and enterprise partners" =
+  List.length Providers.all = 12
+  && List.for_all
+       (fun id ->
+         match Providers.find id with
+         | None -> false
+         | Some p -> p.id = lower_trim id && p.issuer <> "" && p.authorize_url <> "" && p.default_scopes <> [])
+       [
+         "google";
+         "microsoft_entra";
+         "apple";
+         "linkedin";
+         "slack";
+         "gitlab";
+         "twitch";
+         "salesforce";
+         "dropbox";
+         "auth0";
+         "okta";
+         "keycloak";
+       ]
+
+let%test "oidc provider presets build exact issuer connections" =
+  let callback = "https://app.test/auth/callback" in
+  let built =
+    [
+      Providers.apple ~client_id:"client" ~redirect_uri:callback ();
+      Providers.linkedin ~client_id:"client" ~redirect_uri:callback ();
+      Providers.slack ~client_id:"client" ~redirect_uri:callback ();
+      Providers.gitlab ~client_id:"client" ~redirect_uri:callback ();
+      Providers.twitch ~client_id:"client" ~redirect_uri:callback ();
+      Providers.salesforce ~client_id:"client" ~redirect_uri:callback ();
+      Providers.dropbox ~client_id:"client" ~redirect_uri:callback ();
+      Providers.microsoft_entra ~tenant_id:"tenant-123" ~client_id:"client" ~redirect_uri:callback ();
+      Providers.auth0 ~domain:"example.us.auth0.com" ~client_id:"client" ~redirect_uri:callback ();
+      Providers.okta ~domain:"example.okta.com" ~client_id:"client" ~redirect_uri:callback ();
+      Providers.keycloak ~base_url:"https://idp.example/auth/" ~realm:"main" ~client_id:"client"
+        ~redirect_uri:callback ();
+    ]
+  in
+  List.for_all Result.is_ok built
+  &&
+  match Providers.auth0 ~domain:"example.us.auth0.com" ~client_id:"client" ~redirect_uri:callback () with
+  | Ok c -> c.issuer = "https://example.us.auth0.com/" && c.authorize_url = "https://example.us.auth0.com/authorize"
+  | Error _ -> false
+
+let%test "consume_state is purpose-bound and single-use" =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match authorize t c with
+  | Error _ -> false
+  | Ok a -> (
+    match consume_state t ~expected_connection:"main" a.state with
+    | Error _ -> false
+    | Ok state ->
+      state.connection_id = "main"
+      && state.code_verifier = a.pkce.verifier
+      && state.nonce = a.nonce
+      && consume_state t a.state = Error (Challenge_error Challenge.Already_consumed))
+
+let%fixture query_of_url url =
+  match String.index_opt url '?' with
+  | None -> []
+  | Some i -> H.parse_query (String.sub url (i + 1) (String.length url - i - 1))
+
+let%test "authorize builds oidc URL and stores state" =
+  let t, _ = test_service () in
+  let c = test_connection () in
+  match authorize t ~user_id:"user_1" c with
+  | Error _ -> false
+  | Ok a ->
+    let q = query_of_url a.url in
+    List.assoc_opt "response_type" q = Some "code"
+    && List.assoc_opt "client_id" q = Some "client"
+    && List.assoc_opt "redirect_uri" q = Some c.redirect_uri
+    && List.assoc_opt "state" q = Some (Challenge.token_to_string a.state)
+    && List.assoc_opt "scope" q = Some "openid email profile"
+    && List.assoc_opt "nonce" q = Some a.nonce
+    && List.assoc_opt "code_challenge" q = Some a.pkce.challenge
+    && a.record.metadata.connection_id = Some "main"
 
 type principal = {
   identity : Identity.key;
@@ -555,221 +699,11 @@ let validate_claims ?(now = Unix.gettimeofday) ?(leeway = 60.) (connection : con
         | Ok email_identity -> Ok { identity; email_identity = Some email_identity; email = Some (Identity.subject email_identity); email_verified; org_id = state.org_id; groups = claims.groups; claims })
       | None -> Ok { identity; email_identity = None; email = None; email_verified = false; org_id = state.org_id; groups = claims.groups; claims })
 
-let claims_of_json json =
-  match (json_string "iss" json, json_string "sub" json, json_number "exp" json) with
-  | Some issuer, Some subject, Some expires_at ->
-    let audience = json_string_list "aud" json in
-    if audience = [] then Error (Invalid_id_token "missing audience")
-    else
-      Ok
-        {
-          issuer;
-          subject;
-          audience;
-          authorized_party = json_string "azp" json;
-          expires_at;
-          not_before = json_number "nbf" json;
-          issued_at = json_number "iat" json;
-          nonce = json_string "nonce" json;
-          email = json_string "email" json;
-          email_verified = json_bool "email_verified" json;
-          hosted_domain = json_string "hd" json;
-          tenant = json_string "tid" json;
-          groups = json_string_list "groups" json;
-        }
-  | _ -> Error (Invalid_id_token "missing issuer, subject, or expiry")
-
-let split_jwt token =
-  match String.split_on_char '.' token with
-  | [ header; payload; signature ] -> Ok (header, payload, signature)
-  | _ -> Error (Invalid_id_token "JWT must have three sections")
-
-let verify_jwt_signature jwks ~header64 ~payload64 ~signature64 header =
-  match (json_string "alg" header, b64url_decode signature64) with
-  | _, None -> Error (Invalid_id_token "signature is not base64url")
-  | Some "RS256", Some signature ->
-    let kid = json_string "kid" header in
-    let signing_input = header64 ^ "." ^ payload64 in
-    let keys =
-      List.filter
-        (fun key ->
-          (match kid with None -> true | Some kid -> key.kid = Some kid)
-          && Option.fold ~none:true ~some:(fun alg -> alg = "RS256") key.alg)
-        jwks
-    in
-    if keys = [] then Error (Invalid_id_token "no matching signing key")
-    else if
-      List.exists
-        (fun key ->
-          Result.is_ok
-            (X509.Public_key.verify `SHA256 ~scheme:`RSA_PKCS1 ~signature key.key
-               (`Message signing_input)))
-        keys
-    then Ok ()
-    else Error (Invalid_id_token "signature verification failed")
-  | Some alg, _ -> Error (Invalid_id_token ("unsupported alg: " ^ alg))
-  | None, _ -> Error (Invalid_id_token "missing alg")
-
-let verify_id_token ?now ?leeway connection state jwks token =
-  Result.bind (split_jwt token) (fun (header64, payload64, signature64) ->
-      match (Option.bind (b64url_decode header64) Json.parse_opt, Option.bind (b64url_decode payload64) Json.parse_opt) with
-      | Some header, Some payload ->
-        Result.bind (verify_jwt_signature jwks ~header64 ~payload64 ~signature64 header) (fun () ->
-            Result.bind (claims_of_json payload) (fun claims ->
-                validate_claims ?now ?leeway connection state claims))
-      | _ -> Error (Invalid_id_token "header or payload is not base64url JSON"))
-
-(* ---- inline tests ---- *)
-
-let test_clock () =
-  let t = ref 1_000. in
-  ((fun () -> !t), fun x -> t := x)
-
-let test_service ?(ttl = 60.) () =
-  let now, set_now = test_clock () in
-  let challenge =
-    Challenge.make ~secret:"oidc-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
-  in
-  (make ~challenge, set_now)
-
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let test_connection () =
-  ok
-    (connection ~id:" Main " ~issuer:"https://idp.example" ~authorize_url:"https://idp.example/auth"
-       ~client_id:"client" ~redirect_uri:"https://app.test/oidc/callback" ~scopes:[ "email"; " profile "; "" ]
-       ~domains:[ "Example.COM" ] ~org_id:"org_1" ())
-
-let query_of_url url =
-  match String.index_opt url '?' with
-  | None -> []
-  | Some i -> H.parse_query (String.sub url (i + 1) (String.length url - i - 1))
-
-let claims ?(issuer = "https://idp.example") ?(subject = "sub") ?(audience = [ "client" ]) ?authorized_party
+let%fixture claims ?(issuer = "https://idp.example") ?(subject = "sub") ?(audience = [ "client" ]) ?authorized_party
     ?(expires_at = 1_200.) ?not_before ?issued_at ?nonce ?email ?email_verified ?hosted_domain ?tenant
     ?(groups = []) () =
   { issuer; subject; audience; authorized_party; expires_at; not_before; issued_at; nonce; email;
     email_verified; hosted_domain; tenant; groups }
-
-let%test "connection normalizes id, scopes, and domains" =
-  let c = test_connection () in
-  c.id = "main" && c.scopes = [ "openid"; "email"; "profile" ] && c.domains = [ "example.com" ]
-
-let%test "google provider uses official OIDC issuer endpoint and account scopes" =
-  match Providers.google ~client_id:"client" ~redirect_uri:"https://app.test/auth/google/callback" () with
-  | Error _ -> false
-  | Ok c ->
-    c.id = "google"
-    && c.issuer = "https://accounts.google.com"
-    && c.authorize_url = "https://accounts.google.com/o/oauth2/v2/auth"
-    && c.scopes = [ "openid"; "email"; "profile" ]
-
-let%test "known oidc provider catalog covers common social and enterprise partners" =
-  List.length Providers.all = 12
-  && List.for_all
-       (fun id ->
-         match Providers.find id with
-         | None -> false
-         | Some p -> p.id = lower_trim id && p.issuer <> "" && p.authorize_url <> "" && p.default_scopes <> [])
-       [
-         "google";
-         "microsoft_entra";
-         "apple";
-         "linkedin";
-         "slack";
-         "gitlab";
-         "twitch";
-         "salesforce";
-         "dropbox";
-         "auth0";
-         "okta";
-         "keycloak";
-       ]
-
-let%test "oidc provider presets build exact issuer connections" =
-  let callback = "https://app.test/auth/callback" in
-  let built =
-    [
-      Providers.apple ~client_id:"client" ~redirect_uri:callback ();
-      Providers.linkedin ~client_id:"client" ~redirect_uri:callback ();
-      Providers.slack ~client_id:"client" ~redirect_uri:callback ();
-      Providers.gitlab ~client_id:"client" ~redirect_uri:callback ();
-      Providers.twitch ~client_id:"client" ~redirect_uri:callback ();
-      Providers.salesforce ~client_id:"client" ~redirect_uri:callback ();
-      Providers.dropbox ~client_id:"client" ~redirect_uri:callback ();
-      Providers.microsoft_entra ~tenant_id:"tenant-123" ~client_id:"client" ~redirect_uri:callback ();
-      Providers.auth0 ~domain:"example.us.auth0.com" ~client_id:"client" ~redirect_uri:callback ();
-      Providers.okta ~domain:"example.okta.com" ~client_id:"client" ~redirect_uri:callback ();
-      Providers.keycloak ~base_url:"https://idp.example/auth/" ~realm:"main" ~client_id:"client"
-        ~redirect_uri:callback ();
-    ]
-  in
-  List.for_all Result.is_ok built
-  &&
-  match Providers.auth0 ~domain:"example.us.auth0.com" ~client_id:"client" ~redirect_uri:callback () with
-  | Ok c -> c.issuer = "https://example.us.auth0.com/" && c.authorize_url = "https://example.us.auth0.com/authorize"
-  | Error _ -> false
-
-let%test "template oidc presets are discoverable but not directly runnable" =
-  match Providers.find "okta" with
-  | Some p -> Result.is_error (Providers.from_preset ~client_id:"client" ~redirect_uri:"https://app.test/cb" p)
-  | None -> false
-
-let%test "connection rejects blank fields and reserved params" =
-  Result.is_error (connection ~id:"" ~issuer:"i" ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ())
-  && Result.is_error
-       (connection ~id:"x" ~issuer:"i" ~authorize_url:"u" ~client_id:"c" ~redirect_uri:"r" ~extra_params:[ ("nonce", "bad") ] ())
-
-let%test "authorize builds oidc URL and stores state" =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match authorize t ~user_id:"user_1" c with
-  | Error _ -> false
-  | Ok a ->
-    let q = query_of_url a.url in
-    List.assoc_opt "response_type" q = Some "code"
-    && List.assoc_opt "client_id" q = Some "client"
-    && List.assoc_opt "redirect_uri" q = Some c.redirect_uri
-    && List.assoc_opt "state" q = Some (Challenge.token_to_string a.state)
-    && List.assoc_opt "scope" q = Some "openid email profile"
-    && List.assoc_opt "nonce" q = Some a.nonce
-    && List.assoc_opt "code_challenge" q = Some a.pkce.challenge
-    && a.record.metadata.connection_id = Some "main"
-
-let%test "parse_callback delegates oauth callback parsing" =
-  match parse_callback "code=abc&state=s" with
-  | Ok (Code { code; state }) -> code = "abc" && Challenge.token_to_string state = "s"
-  | _ -> false
-
-let%test "consume_state is purpose-bound and single-use" =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match authorize t c with
-  | Error _ -> false
-  | Ok a -> (
-    match consume_state t ~expected_connection:"main" a.state with
-    | Error _ -> false
-    | Ok state ->
-      state.connection_id = "main"
-      && state.code_verifier = a.pkce.verifier
-      && state.nonce = a.nonce
-      && consume_state t a.state = Error (Challenge_error Challenge.Already_consumed))
-
-let%test "wrong connection does not consume state" =
-  let t, _ = test_service () in
-  let c = test_connection () in
-  match authorize t c with
-  | Error _ -> false
-  | Ok a -> consume_state t ~expected_connection:"other" a.state = Error Invalid_state && Result.is_ok (consume_state t ~expected_connection:"main" a.state)
-
-let%test "expired state fails closed" =
-  let t, set_now = test_service ~ttl:10. () in
-  let c = test_connection () in
-  match authorize t c with
-  | Error _ -> false
-  | Ok a ->
-    set_now 1_011.;
-    consume_state t a.state = Error (Challenge_error Challenge.Expired)
 
 let%test "validate_claims derives oidc and verified email identities" =
   let t, _ = test_service () in
@@ -864,6 +798,70 @@ let%test "validate_claims enforces the azp (authorized party) rule" =
       (* single-aud with the right azp, or none at all → accepted *)
       && Result.is_ok (v ~authorized_party:"client" [ "client" ])
       && Result.is_ok (v [ "client" ]))
+
+let claims_of_json json =
+  match (json_string "iss" json, json_string "sub" json, json_number "exp" json) with
+  | Some issuer, Some subject, Some expires_at ->
+    let audience = json_string_list "aud" json in
+    if audience = [] then Error (Invalid_id_token "missing audience")
+    else
+      Ok
+        {
+          issuer;
+          subject;
+          audience;
+          authorized_party = json_string "azp" json;
+          expires_at;
+          not_before = json_number "nbf" json;
+          issued_at = json_number "iat" json;
+          nonce = json_string "nonce" json;
+          email = json_string "email" json;
+          email_verified = json_bool "email_verified" json;
+          hosted_domain = json_string "hd" json;
+          tenant = json_string "tid" json;
+          groups = json_string_list "groups" json;
+        }
+  | _ -> Error (Invalid_id_token "missing issuer, subject, or expiry")
+
+let split_jwt token =
+  match String.split_on_char '.' token with
+  | [ header; payload; signature ] -> Ok (header, payload, signature)
+  | _ -> Error (Invalid_id_token "JWT must have three sections")
+
+let verify_jwt_signature jwks ~header64 ~payload64 ~signature64 header =
+  match (json_string "alg" header, b64url_decode signature64) with
+  | _, None -> Error (Invalid_id_token "signature is not base64url")
+  | Some "RS256", Some signature ->
+    let kid = json_string "kid" header in
+    let signing_input = header64 ^ "." ^ payload64 in
+    let keys =
+      List.filter
+        (fun key ->
+          (match kid with None -> true | Some kid -> key.kid = Some kid)
+          && Option.fold ~none:true ~some:(fun alg -> alg = "RS256") key.alg)
+        jwks
+    in
+    if keys = [] then Error (Invalid_id_token "no matching signing key")
+    else if
+      List.exists
+        (fun key ->
+          Result.is_ok
+            (X509.Public_key.verify `SHA256 ~scheme:`RSA_PKCS1 ~signature key.key
+               (`Message signing_input)))
+        keys
+    then Ok ()
+    else Error (Invalid_id_token "signature verification failed")
+  | Some alg, _ -> Error (Invalid_id_token ("unsupported alg: " ^ alg))
+  | None, _ -> Error (Invalid_id_token "missing alg")
+
+let verify_id_token ?now ?leeway connection state jwks token =
+  Result.bind (split_jwt token) (fun (header64, payload64, signature64) ->
+      match (Option.bind (b64url_decode header64) Json.parse_opt, Option.bind (b64url_decode payload64) Json.parse_opt) with
+      | Some header, Some payload ->
+        Result.bind (verify_jwt_signature jwks ~header64 ~payload64 ~signature64 header) (fun () ->
+            Result.bind (claims_of_json payload) (fun claims ->
+                validate_claims ?now ?leeway connection state claims))
+      | _ -> Error (Invalid_id_token "header or payload is not base64url JSON"))
 
 (* a FIXED 2048-bit RSA test key (throwaway) + its JWKS written out: generating one per test cost a
    random 20-90 ms of prime search *)

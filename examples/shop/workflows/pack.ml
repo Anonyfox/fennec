@@ -37,6 +37,8 @@ let decode (s : string) : item list =
 let encode (items : item list) : string =
   items |> List.filter (fun i -> i.qty > 0) |> List.map (fun i -> i.slug ^ ":" ^ string_of_int i.qty) |> String.concat ","
 
+let%test "an empty cookie is an empty cart" = decode "" = [] && encode [] = ""
+
 let qty_of slug items = match List.find_opt (fun i -> i.slug = slug) items with Some i -> i.qty | None -> 0
 
 (* set a line to exactly [qty] (0 removes it), keeping the order lines were added in *)
@@ -64,6 +66,18 @@ let current () = match Paw.Conn.current () with Some c -> of_conn c | None -> []
 
 type line = { product : Product.t; qty : int; total : Money.cents; short : bool (* more wanted than on the shelf *) }
 
+let%test "decode merges repeats, drops junk and zeros, clamps" =
+  decode "goggles:2,,bad,stove:0,goggles:3,x:abc,shovel:99"
+  = [ { slug = "goggles"; qty = 5 }; { slug = "shovel"; qty = 10 } ]
+
+let%test "encode ∘ decode round-trips" =
+  let items = [ { slug = "a"; qty = 1 }; { slug = "b"; qty = 4 } ] in
+  decode (encode items) = items
+
+let%test "set keeps order, 0 removes, add accumulates" =
+  let c = [] |> add "a" 1 |> add "b" 2 |> add "a" 2 in
+  c = [ { slug = "a"; qty = 3 }; { slug = "b"; qty = 2 } ] && set "a" 0 c = [ { slug = "b"; qty = 2 } ] && count c = 5
+
 type priced = { lines : line list; subtotal : Money.cents; shipping : Money.cents; total : Money.cents; count : int }
 
 (* a slug the catalog no longer has (a product was deleted) simply drops out of the priced cart *)
@@ -79,17 +93,3 @@ let price (items : item list) : priced =
   let subtotal = List.fold_left (fun s (l : line) -> s + l.total) 0 lines in
   let shipping = Money.shipping ~subtotal in
   { lines; subtotal; shipping; total = subtotal + shipping; count = List.fold_left (fun n (l : line) -> n + l.qty) 0 lines }
-
-let%test "decode merges repeats, drops junk and zeros, clamps" =
-  decode "goggles:2,,bad,stove:0,goggles:3,x:abc,shovel:99"
-  = [ { slug = "goggles"; qty = 5 }; { slug = "shovel"; qty = 10 } ]
-
-let%test "encode ∘ decode round-trips" =
-  let items = [ { slug = "a"; qty = 1 }; { slug = "b"; qty = 4 } ] in
-  decode (encode items) = items
-
-let%test "set keeps order, 0 removes, add accumulates" =
-  let c = [] |> add "a" 1 |> add "b" 2 |> add "a" 2 in
-  c = [ { slug = "a"; qty = 3 }; { slug = "b"; qty = 2 } ] && set "a" 0 c = [ { slug = "b"; qty = 2 } ] && count c = 5
-
-let%test "an empty cookie is an empty cart" = decode "" = [] && encode [] = ""

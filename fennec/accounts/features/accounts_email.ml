@@ -30,10 +30,26 @@ let make ~challenge = { challenge }
 let normalize raw =
   match Identity.email ~verified:false raw with Ok key -> Ok (Identity.subject key) | Error _ -> Error (Invalid_email raw)
 
+let%test "normalize lowercases and trims addresses" =
+  normalize " ADA@Example.COM " = Ok "ada@example.com"
+
+let%test "normalize rejects malformed addresses" =
+  List.for_all
+    (fun email -> Result.is_error (normalize email))
+    [ ""; "ada"; "@example.com"; "ada@"; "ada@@example.com"; "ada @example.com" ]
+
 let address_to_string a = a
 
 let identity ~verified address =
   match Identity.email ~verified address with Ok key -> Ok key | Error e -> Error (Identity_error e)
+
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+
+let%test "identity delegates to verified email identity" =
+  let address = ok (normalize "ADA@example.com") in
+  match identity ~verified:true address with
+  | Ok key -> Identity.is_verified_email key && Identity.subject key = "ada@example.com"
+  | Error _ -> false
 
 type binding = {
   email : address;
@@ -108,6 +124,52 @@ type otp = {
   binding : binding;
 }
 
+let%fixture test_clock () =
+  let t = ref 1_000. in
+  ((fun () -> !t), fun x -> t := x)
+
+let%fixture test_service ?(ttl = 60.) () =
+  let now, set_now = test_clock () in
+  let challenge =
+    Challenge.make ~secret:"email-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
+  in
+  (make ~challenge, set_now)
+
+let%test "verification challenge is purpose-bound" =
+  let t, _ = test_service () in
+  let b = binding (ok (normalize "ada@example.com")) in
+  match issue_verification t b with
+  | Error _ -> false
+  | Ok issued ->
+    Result.is_ok (consume_verification t issued.token)
+    && consume_verification t issued.token = Error (Challenge_error Challenge.Already_consumed)
+
+let%test "login link cannot verify email" =
+  let t, _ = test_service () in
+  let b = binding (ok (normalize "ada@example.com")) in
+  match issue_login_link t b with
+  | Error _ -> false
+  | Ok issued -> consume_verification t issued.token = Error (Challenge_error Challenge.Wrong_purpose)
+
+let%test "expected email mismatch does not consume challenge" =
+  let t, _ = test_service () in
+  let ada = ok (normalize "ada@example.com") in
+  let grace = ok (normalize "grace@example.com") in
+  match issue_login_link t (binding ada) with
+  | Error _ -> false
+  | Ok issued ->
+    consume_login_link t ~expected:grace issued.token = Error Email_mismatch
+    && Result.is_ok (consume_login_link t ~expected:ada issued.token)
+
+let%test "expired email challenge is rejected" =
+  let t, set_now = test_service ~ttl:10. () in
+  let b = binding (ok (normalize "ada@example.com")) in
+  match issue_login_link t b with
+  | Error _ -> false
+  | Ok issued ->
+    set_now 1_011.;
+    consume_login_link t issued.token = Error (Challenge_error Challenge.Expired)
+
 let secure_random (n : int) : string =
   match open_in_bin "/dev/urandom" with
   | ic -> Fun.protect ~finally:(fun () -> close_in_noerr ic) (fun () -> really_input_string ic n)
@@ -155,70 +217,6 @@ let consume_otp t ~token ~code =
       match Challenge.consume t.challenge ~purpose:Challenge.Email_login ~code token with
       | Error Challenge.Invalid_token -> Error Otp_mismatch
       | answer -> Result.map_error (fun e -> Challenge_error e) answer)
-
-(* ---- inline tests ---- *)
-
-let test_clock () =
-  let t = ref 1_000. in
-  ((fun () -> !t), fun x -> t := x)
-
-let test_service ?(ttl = 60.) () =
-  let now, set_now = test_clock () in
-  let challenge =
-    Challenge.make ~secret:"email-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
-  in
-  (make ~challenge, set_now)
-
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let%test "normalize lowercases and trims addresses" =
-  normalize " ADA@Example.COM " = Ok "ada@example.com"
-
-let%test "normalize rejects malformed addresses" =
-  List.for_all
-    (fun email -> Result.is_error (normalize email))
-    [ ""; "ada"; "@example.com"; "ada@"; "ada@@example.com"; "ada @example.com" ]
-
-let%test "identity delegates to verified email identity" =
-  let address = ok (normalize "ADA@example.com") in
-  match identity ~verified:true address with
-  | Ok key -> Identity.is_verified_email key && Identity.subject key = "ada@example.com"
-  | Error _ -> false
-
-let%test "verification challenge is purpose-bound" =
-  let t, _ = test_service () in
-  let b = binding (ok (normalize "ada@example.com")) in
-  match issue_verification t b with
-  | Error _ -> false
-  | Ok issued ->
-    Result.is_ok (consume_verification t issued.token)
-    && consume_verification t issued.token = Error (Challenge_error Challenge.Already_consumed)
-
-let%test "login link cannot verify email" =
-  let t, _ = test_service () in
-  let b = binding (ok (normalize "ada@example.com")) in
-  match issue_login_link t b with
-  | Error _ -> false
-  | Ok issued -> consume_verification t issued.token = Error (Challenge_error Challenge.Wrong_purpose)
-
-let%test "expected email mismatch does not consume challenge" =
-  let t, _ = test_service () in
-  let ada = ok (normalize "ada@example.com") in
-  let grace = ok (normalize "grace@example.com") in
-  match issue_login_link t (binding ada) with
-  | Error _ -> false
-  | Ok issued ->
-    consume_login_link t ~expected:grace issued.token = Error Email_mismatch
-    && Result.is_ok (consume_login_link t ~expected:ada issued.token)
-
-let%test "expired email challenge is rejected" =
-  let t, set_now = test_service ~ttl:10. () in
-  let b = binding (ok (normalize "ada@example.com")) in
-  match issue_login_link t b with
-  | Error _ -> false
-  | Ok issued ->
-    set_now 1_011.;
-    consume_login_link t issued.token = Error (Challenge_error Challenge.Expired)
 
 let%test "otp issue returns numeric code and consumes with token plus code" =
   let t, _ = test_service () in

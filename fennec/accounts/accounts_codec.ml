@@ -1,7 +1,9 @@
 (* accounts_codec.ml — BSON (de)serialization of the account record types, over the
    {!Accounts_base} type model. Extracted from accounts.ml. *)
 
-open Accounts_base
+open Accounts_types
+open Accounts_secrets
+open Accounts_identity_bridge
 
   let org_membership_doc_id ~org_id ~user_id = org_id ^ "\000" ^ user_id
   let scim_doc_id ~connection_id ~external_id = connection_id ^ "\000" ^ external_id

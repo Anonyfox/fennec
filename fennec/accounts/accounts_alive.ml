@@ -32,13 +32,6 @@ let is t ~sid ~since ~uid ask =
     | Ok false -> false
     | Error _ -> true)
 
-let forget t is_over =
-  locked t (fun () ->
-      t.ended <- t.ended + 1;
-      Hashtbl.filter_map_inplace (fun (sid, _) s -> if is_over ~sid ~uid:s.uid then None else Some s) t.seen)
-
-(* ---- inline tests ---- *)
-
 let%fixture asked () =
   let clock = ref 1000. and asks = ref 0 in
   let t = make ~now:(fun () -> !clock) () in
@@ -51,14 +44,6 @@ let%test "the store is asked once in half a minute, for each session" =
   clock := 1031.;
   List.for_all Fun.id all && first = 2 && (not (is (Ok false))) && !asks = 3
 
-let%test "what has ended here is forgotten at once, also while somebody asks" =
-  let t, _, _, is = asked () in
-  let ends () = forget t (fun ~sid ~uid -> sid = "s" && uid = "ada") in
-  ignore (is (Ok true));
-  ends ();
-  let after = is (Ok false) and while_asked = is ~meanwhile:ends (Ok true) in
-  (after, while_asked, is (Ok false)) = (false, true, false)
-
 let%test "a store that cannot say signs nobody out, and is asked again" =
   let _, _, asks, is = asked () in
   is (Error "down") && is (Error "down") && !asks = 2
@@ -69,3 +54,16 @@ let%test "those that nobody asks for any more are not kept" =
   clock := 1100.;
   ignore (is (Ok true));
   Hashtbl.length t.seen = 1
+
+let forget t is_over =
+  locked t (fun () ->
+      t.ended <- t.ended + 1;
+      Hashtbl.filter_map_inplace (fun (sid, _) s -> if is_over ~sid ~uid:s.uid then None else Some s) t.seen)
+
+let%test "what has ended here is forgotten at once, also while somebody asks" =
+  let t, _, _, is = asked () in
+  let ends () = forget t (fun ~sid ~uid -> sid = "s" && uid = "ada") in
+  ignore (is (Ok true));
+  ends ();
+  let after = is (Ok false) and while_asked = is ~meanwhile:ends (Ok true) in
+  (after, while_asked, is (Ok false)) = (false, true, false)

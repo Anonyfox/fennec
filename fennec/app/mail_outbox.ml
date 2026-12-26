@@ -29,6 +29,9 @@ let bytes_of_bson = function
   | Some (B.String content) -> Some content (* as it was written until December 2026 *)
   | _ -> None
 
+let%test "a mail that an older version has left there is still sent" =
+  bytes_of_bson (Some (B.String "\xff\x00")) = Some "\xff\x00"
+
 let mail_to_bson (m : Mail.t) : B.t =
   B.doc
     [ ("from", addr_to_bson m.Mail.from); ("to", addrs_to_bson m.Mail.to_); ("cc", addrs_to_bson m.Mail.cc);
@@ -67,22 +70,6 @@ let mail_of_bson (d : B.t) : Mail.t =
     ~subject:(Option.value ~default:"" (B.get_string d "subject"))
     ?text:(str_opt (get "text")) ?html:(str_opt (get "html")) ~headers ~attachments ()
 
-(* ---- the bridge ---- *)
-
-(* [install ()] registers the outbox's mail deliverer ([Mail.deliver]: the ambient transport plus the dev
-   mailbox tee — no re-defer) and the deferred-send gate. A transport [Error] RAISES so the outbox
-   retries. A few go beside each other, which a mail server takes, and a large one holds up none of the others. *)
-let install () =
-  Outbox.register ~kind:"mail" ~at_once:4 (fun ~id:_ payload ->
-      match Mail.deliver (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
-  Mail.set_deferred_send (fun ~later m ->
-      if later || Burrow_db.in_transaction () || Workflow.in_effect () then (
-        Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
-        true)
-      else false)
-
-(* ──── tests ──── *)
-
 let%test_unit "a mail comes out of the outbox as it went in" =
   let one = Mail.Address.v ~name:"Jörg" "joerg@x.com" and other = Mail.Address.v "b@x.com" in
   let content = String.init 256 Char.chr in
@@ -97,5 +84,16 @@ let%test_unit "a mail comes out of the outbox as it went in" =
   let rec texts = function B.String s -> [ s ] | B.Document fields -> List.concat_map (fun (_, v) -> texts v) fields | B.Array l -> List.concat_map texts l | _ -> [] in
   Hunt_unit.check "every text in it is one, or a mongod refuses it" (List.for_all String.is_valid_utf_8 (texts kept))
 
-let%test "a mail that an older version has left there is still sent" =
-  bytes_of_bson (Some (B.String "\xff\x00")) = Some "\xff\x00"
+(* ---- the bridge ---- *)
+
+(* [install ()] registers the outbox's mail deliverer ([Mail.deliver]: the ambient transport plus the dev
+   mailbox tee — no re-defer) and the deferred-send gate. A transport [Error] RAISES so the outbox
+   retries. A few go beside each other, which a mail server takes, and a large one holds up none of the others. *)
+let install () =
+  Outbox.register ~kind:"mail" ~at_once:4 (fun ~id:_ payload ->
+      match Mail.deliver (mail_of_bson payload) with Ok () -> () | Error e -> failwith (Mail.string_of_error e));
+  Mail.set_deferred_send (fun ~later m ->
+      if later || Burrow_db.in_transaction () || Workflow.in_effect () then (
+        Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
+        true)
+      else false)

@@ -137,6 +137,59 @@ let preview ~(book : string -> bool) ~(owner_of : string -> (string * string, st
           refused = count (fun r -> match r.outcome with Refused _ -> true | _ -> false);
           blank = count (fun r -> r.outcome = Blank) })
 
+(* ── the format's own proofs ─────────────────────────────────────────────────────────────────────── *)
+let%fixture judged ?(book = []) csv =
+  preview
+    ~book:(fun n -> List.exists (Den.same_name n) book)
+    ~owner_of:(function "rumi" -> Ok ("u-rumi", "rumi") | "ash" -> Error "ash is a viewer and can't own dens" | h -> Error ("Nobody here is called “" ^ h ^ "”"))
+    ~importer:("u-mara", "mara") ~batch:"b1" ~at:0. csv
+
+let%test "every failure class gets its verdict, naming the column" =
+  match
+    judged ~book:[ "Den of Thorns" ]
+      "name,region,size,owner,tags,phone,contact,email,title\n\
+       Lantern Hollow,red canyon,warren,rumi,lamps; oil,,Iska,iska@hollow.example,Buyer\n\
+       Glassworks,Mars,,,,,,,\n\
+       Den of Thorns,North Rim,,,,,,,\n\
+       ,,,,,,,,\n\
+       Salt Cellar,Salt Flats,,,,,Vash,vash-at-cellar,\n\
+       Ridge Camp,Dune Sea,,ash,,,,,\n\
+       Lantern Hollow,Oasis Belt,,,,,,,\n\
+       Cave Nine,Dune Sea,palace,,,,,,\n"
+  with
+  | Error _ -> false
+  | Ok p ->
+    let at line = List.find (fun r -> r.line = line) p.rows in
+    let refused line column = match (at line).outcome with Refused ps -> List.mem_assoc column ps | _ -> false in
+    p.ready = 1 && p.blank = 1 && p.refused = 6
+    && (match (at 2).outcome with Ready { den; fox = Some f } -> den.region = "Red Canyon" && den.owner = "u-rumi" && den.tags = [ "lamps"; "oil" ] && f.email = "iska@hollow.example" | _ -> false)
+    && refused 3 "region" && refused 4 "name" && (at 5).outcome = Blank && refused 6 "email" && refused 7 "owner"
+    && refused 8 "name" && refused 9 "size"
+
+let%test "a missing required column is the whole file's problem, said once" =
+  match judged "den,area\nx,y\n" with Error why -> Hunt_unit.contains why "“name” or “region”" | Ok _ -> false
+
+let%test "an unclosed quote names its line" =
+  match judged "name,region\n\"Open,North Rim\n" with Error why -> Hunt_unit.contains why "Line 2" | Ok _ -> false
+
+let%test "columns the importer doesn't know are reported, not silently dropped" =
+  match judged "name,region,fax\nA,North Rim,123\n" with Ok p -> p.ignored = [ "fax" ] && p.ready = 1 | Error _ -> false
+
+let%test "what export writes, the importer reads back to the same dens" =
+  let den name region tags : Den.t =
+    { id = name; name; region; size = Colony; tags; phone = "+1 555"; owner = "u-rumi"; owner_handle = "rumi"; batch = "";
+      created_at = 0.; updated_at = 0. }
+  in
+  let dens = [ den "Den, of \"Quotes\"" "North Rim" [ "a"; "b" ]; den "=Formula Den" "Dune Sea" [] ] in
+  let foxes_of = function "Den, of \"Quotes\"" -> [ { Fox.id = "f"; den = ""; name = "Iska"; email = "iska@q.example"; title = "Buyer"; owner = ""; batch = ""; created_at = 0. } ] | _ -> [] in
+  match judged (export ~foxes_of dens) with
+  | Ok p ->
+    List.map (fun r -> match r.outcome with Ready { den; fox } -> Some (den.name, den.region, den.tags, den.owner, Option.map (fun (f : Fox.t) -> f.email) fox) | _ -> None) p.rows
+    = [ Some ("Den, of \"Quotes\"", "North Rim", [ "a"; "b" ], "u-rumi", Some "iska@q.example");
+        (* guarded on the way out (a spreadsheet never runs it), the same name on the way back in *)
+        Some ("=Formula Den", "Dune Sea", [], "u-rumi", None) ]
+  | Error _ -> false
+
 (* ── import: the workflows ───────────────────────────────────────────────────────────────────────── *)
 
 let owner_of h =
@@ -207,57 +260,3 @@ let[@workflow] undo_import (uid : string) (id : string) : Import_batch.t =
       ignore (Den.delete d))
     dens;
   Import_batch.save { b with status = Undone; settled_at = Pulse.Schedule.now () }
-
-(* ── the format's own proofs ─────────────────────────────────────────────────────────────────────── *)
-
-let judged ?(book = []) csv =
-  preview
-    ~book:(fun n -> List.exists (Den.same_name n) book)
-    ~owner_of:(function "rumi" -> Ok ("u-rumi", "rumi") | "ash" -> Error "ash is a viewer and can't own dens" | h -> Error ("Nobody here is called “" ^ h ^ "”"))
-    ~importer:("u-mara", "mara") ~batch:"b1" ~at:0. csv
-
-let%test "every failure class gets its verdict, naming the column" =
-  match
-    judged ~book:[ "Den of Thorns" ]
-      "name,region,size,owner,tags,phone,contact,email,title\n\
-       Lantern Hollow,red canyon,warren,rumi,lamps; oil,,Iska,iska@hollow.example,Buyer\n\
-       Glassworks,Mars,,,,,,,\n\
-       Den of Thorns,North Rim,,,,,,,\n\
-       ,,,,,,,,\n\
-       Salt Cellar,Salt Flats,,,,,Vash,vash-at-cellar,\n\
-       Ridge Camp,Dune Sea,,ash,,,,,\n\
-       Lantern Hollow,Oasis Belt,,,,,,,\n\
-       Cave Nine,Dune Sea,palace,,,,,,\n"
-  with
-  | Error _ -> false
-  | Ok p ->
-    let at line = List.find (fun r -> r.line = line) p.rows in
-    let refused line column = match (at line).outcome with Refused ps -> List.mem_assoc column ps | _ -> false in
-    p.ready = 1 && p.blank = 1 && p.refused = 6
-    && (match (at 2).outcome with Ready { den; fox = Some f } -> den.region = "Red Canyon" && den.owner = "u-rumi" && den.tags = [ "lamps"; "oil" ] && f.email = "iska@hollow.example" | _ -> false)
-    && refused 3 "region" && refused 4 "name" && (at 5).outcome = Blank && refused 6 "email" && refused 7 "owner"
-    && refused 8 "name" && refused 9 "size"
-
-let%test "a missing required column is the whole file's problem, said once" =
-  match judged "den,area\nx,y\n" with Error why -> Hunt_unit.contains why "“name” or “region”" | Ok _ -> false
-
-let%test "an unclosed quote names its line" =
-  match judged "name,region\n\"Open,North Rim\n" with Error why -> Hunt_unit.contains why "Line 2" | Ok _ -> false
-
-let%test "columns the importer doesn't know are reported, not silently dropped" =
-  match judged "name,region,fax\nA,North Rim,123\n" with Ok p -> p.ignored = [ "fax" ] && p.ready = 1 | Error _ -> false
-
-let%test "what export writes, the importer reads back to the same dens" =
-  let den name region tags : Den.t =
-    { id = name; name; region; size = Colony; tags; phone = "+1 555"; owner = "u-rumi"; owner_handle = "rumi"; batch = "";
-      created_at = 0.; updated_at = 0. }
-  in
-  let dens = [ den "Den, of \"Quotes\"" "North Rim" [ "a"; "b" ]; den "=Formula Den" "Dune Sea" [] ] in
-  let foxes_of = function "Den, of \"Quotes\"" -> [ { Fox.id = "f"; den = ""; name = "Iska"; email = "iska@q.example"; title = "Buyer"; owner = ""; batch = ""; created_at = 0. } ] | _ -> [] in
-  match judged (export ~foxes_of dens) with
-  | Ok p ->
-    List.map (fun r -> match r.outcome with Ready { den; fox } -> Some (den.name, den.region, den.tags, den.owner, Option.map (fun (f : Fox.t) -> f.email) fox) | _ -> None) p.rows
-    = [ Some ("Den, of \"Quotes\"", "North Rim", [ "a"; "b" ], "u-rumi", Some "iska@q.example");
-        (* guarded on the way out (a spreadsheet never runs it), the same name on the way back in *)
-        Some ("=Formula Den", "Dune Sea", [], "u-rumi", None) ]
-  | Error _ -> false

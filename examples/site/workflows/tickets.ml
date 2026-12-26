@@ -21,6 +21,11 @@ let[@workflow] close (t : t) =
   if t.status <> Open then failwith "ticket is not open";
   save { t with status = Closed }
 
+(* an inline test of the guard (it raises before touching the backend, so it needs no database) *)
+let%test "close refuses a ticket that is not open" =
+  try ignore (close { id = "1"; subject = "x"; status = Closed; opened_at = "" }); false
+  with Failure _ -> true
+
 (* A post-commit EFFECT: when a ticket closes, notify the reporter (illustrative — a log line here; a
    real app would send mail). Runs AFTER the close commits, isolated. *)
 let[@after close] notify_closed (t : t) =
@@ -30,8 +35,3 @@ let[@after close] notify_closed (t : t) =
    syntax ([%q] over the model's Fields); the [unit -> unit] shape is forced by [@cron]. *)
 let[@cron "0 * * * *"] auto_close_stale () =
   where [%q status = Open] |> List.iter (fun t -> try ignore (close t) with _ -> ())
-
-(* an inline test of the guard (it raises before touching the backend, so it needs no database) *)
-let%test "close refuses a ticket that is not open" =
-  try ignore (close { id = "1"; subject = "x"; status = Closed; opened_at = "" }); false
-  with Failure _ -> true

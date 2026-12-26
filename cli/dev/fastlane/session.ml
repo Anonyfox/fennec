@@ -66,30 +66,14 @@ let answer ~dir ~session ~summary ~(findings : Finding.t list) =
     String.concat "\n" ((head summary :: (if blocks = [] then [] else "" :: blocks)))
   end
 
-let gate ~dir ~session ~event_id ~(findings : Finding.t list) =
-  (* only what THIS session's edits introduced holds its stop — never an unclaimed or another's *)
-  let owned = List.filter (fun (f : Finding.t) -> List.mem session f.by) findings in
-  let blocked = path ~dir session "blocked" in
-  if owned = [] || Option.map String.trim (read blocked) = Some (string_of_int event_id) then None
-  else begin
-    write blocked (string_of_int event_id);
-    Some
-      (Printf.sprintf "Fennec dev: your edits left %s unresolved:\n%s\nFix %s before finishing (or say why %s must stay)."
-         (plural (List.length owned) "problem")
-         (String.concat "\n" (List.map (fun (f : Finding.t) -> f.text) (List.filteri (fun i _ -> i < 5) owned)))
-         (if List.length owned = 1 then "it" else "them") (if List.length owned = 1 then "it" else "they"))
-  end
-
-(* ──── tests ──── *)
-
-let with_dir f =
+let%fixture with_dir f =
   let d = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-session-%d-%d" (Unix.getpid ()) (Random.bits ())) in
   Unix.mkdir d 0o755;
   Fun.protect ~finally:(fun () -> Dirs.remove_tree d) (fun () -> f d)
 
-let f ?(by = []) file msg = { (Finding.of_diagnostic ~file ~message:msg ~text:(file ^ ": " ^ msg)) with by }
-let has = Hunt_unit.contains
-let failed = "build failed · a.ml · last good build still serving\n\na.ml:1\nE1"
+let%fixture f ?(by = []) file msg = { (Finding.of_diagnostic ~file ~message:msg ~text:(file ^ ": " ^ msg)) with by }
+let%fixture has = Hunt_unit.contains
+let%fixture failed = "build failed · a.ml · last good build still serving\n\na.ml:1\nE1"
 
 let%test "first verdict: my new error in full, another session's as one line" =
   with_dir @@ fun dir ->
@@ -116,6 +100,20 @@ let%test "no session id: the anonymous session owns everything (single-agent beh
 
 let%test "an unclaimed error (a human's edit) is everyone's" =
   with_dir @@ fun dir -> has (answer ~dir ~session:(Some "A") ~summary:failed ~findings:[ f "h.ml" "E" ]) "h.ml: E"
+
+let gate ~dir ~session ~event_id ~(findings : Finding.t list) =
+  (* only what THIS session's edits introduced holds its stop — never an unclaimed or another's *)
+  let owned = List.filter (fun (f : Finding.t) -> List.mem session f.by) findings in
+  let blocked = path ~dir session "blocked" in
+  if owned = [] || Option.map String.trim (read blocked) = Some (string_of_int event_id) then None
+  else begin
+    write blocked (string_of_int event_id);
+    Some
+      (Printf.sprintf "Fennec dev: your edits left %s unresolved:\n%s\nFix %s before finishing (or say why %s must stay)."
+         (plural (List.length owned) "problem")
+         (String.concat "\n" (List.map (fun (f : Finding.t) -> f.text) (List.filteri (fun i _ -> i < 5) owned)))
+         (if List.length owned = 1 then "it" else "them") (if List.length owned = 1 then "it" else "they"))
+  end
 
 let%test "the stop gate blocks once per verdict, only for what this session broke" =
   with_dir @@ fun dir ->

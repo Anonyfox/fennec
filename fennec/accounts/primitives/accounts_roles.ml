@@ -27,6 +27,9 @@ module Role = struct
   let member = v_exn "member"
 end
 
+let%test "roles reject blank and unsafe names" =
+  Result.is_error (Role.v " ") && Result.is_error (Role.v "admin role")
+
 module Permission = struct
   type t = string
 
@@ -34,6 +37,9 @@ module Permission = struct
   let v_exn s = match v s with Ok permission -> permission | Error e -> invalid_arg (string_of_error e)
   let name t = t
 end
+
+let%test "roles and permissions normalize to canonical lowercase names" =
+  Role.v " Admin " = Ok Role.admin && Result.map Permission.name (Permission.v "Billing.Read") = Ok "billing.read"
 
 type definition = {
   role : Role.t;
@@ -62,6 +68,14 @@ let policy definitions =
 let empty_policy = policy []
 let role_allows policy ~role ~permission =
   match List.assoc_opt role policy with Some ps -> List.exists (String.equal permission) ps | None -> false
+
+let%test "policy denies by default and grants declared permissions" =
+  let admin = Role.admin in
+  let read = Permission.v_exn "billing.read" in
+  let write = Permission.v_exn "billing.write" in
+  let p = policy [ role admin [ read ] ] in
+  role_allows p ~role:admin ~permission:read && not (role_allows p ~role:Role.member ~permission:write)
+
 let any_role_allows policy ~roles ~permission = List.exists (fun role -> role_allows policy ~role ~permission) roles
 
 let normalize_roles roles =
@@ -75,19 +89,6 @@ let role_names roles = sort_uniq (List.map Role.name roles)
 let mem role roles = List.exists (String.equal role) roles
 let add role roles = if mem role roles then roles else sort_uniq (role :: roles)
 let remove role roles = List.filter (fun r -> not (String.equal r role)) roles
-
-let%test "roles and permissions normalize to canonical lowercase names" =
-  Role.v " Admin " = Ok Role.admin && Result.map Permission.name (Permission.v "Billing.Read") = Ok "billing.read"
-
-let%test "roles reject blank and unsafe names" =
-  Result.is_error (Role.v " ") && Result.is_error (Role.v "admin role")
-
-let%test "policy denies by default and grants declared permissions" =
-  let admin = Role.admin in
-  let read = Permission.v_exn "billing.read" in
-  let write = Permission.v_exn "billing.write" in
-  let p = policy [ role admin [ read ] ] in
-  role_allows p ~role:admin ~permission:read && not (role_allows p ~role:Role.member ~permission:write)
 
 let%test "role set helpers deduplicate canonical roles" =
   match normalize_roles [ "Admin"; "admin"; "support" ] with

@@ -93,6 +93,13 @@ let level_of_factors factors =
   | _, true -> Phishing_resistant_multi_factor
   | _ -> Multi_factor
 
+let%test "level_of_factors derives assurance levels" =
+  level_of_factors [] = Anonymous
+  && level_of_factors [ Password ] = Single_factor
+  && level_of_factors [ Passkey ] = Phishing_resistant_single_factor
+  && level_of_factors [ Password; Totp ] = Multi_factor
+  && level_of_factors [ Password; Passkey ] = Phishing_resistant_multi_factor
+
 let rank = function
   | Anonymous -> 0
   | Single_factor -> 1
@@ -147,6 +154,14 @@ let require ?(now = Unix.gettimeofday) (requirement : requirement) (assurance : 
     match requirement.max_age with
     | Some max_age when now () -. assurance.authenticated_at > max_age -> Error Stale_assurance
     | _ -> Ok ()
+
+let%fixture ok = function Ok x -> x | Error e -> failwith (string_of_error e)
+
+let%test "require enforces level and freshness" =
+  let a = { level = Multi_factor; factors = [ Password; Totp ]; authenticated_at = 1_000. } in
+  require ~now:(fun () -> 1_010.) (ok (requirement ~max_age:20. Multi_factor)) a = Ok ()
+  && require ~now:(fun () -> 1_030.) (ok (requirement ~max_age:20. Multi_factor)) a = Error Stale_assurance
+  && require (ok (requirement Phishing_resistant_multi_factor)) a = Error Insufficient_assurance
 
 let level_name = function
   | Anonymous -> "anonymous"
@@ -241,6 +256,39 @@ let wrong_answer t token = Challenge.wrong_answer t.challenge ~purpose:Challenge
 let consume_step_up t ?expected_user token =
   Result.bind (pending_step_up t ?expected_user token) (fun _ ->
       step_up_state (fun challenge ~purpose token -> Challenge.consume challenge ~purpose token) ?expected_user t token)
+
+let%fixture test_clock () =
+  let t = ref 1_000. in
+  ((fun () -> !t), fun x -> t := x)
+
+let%fixture test_service ?(ttl = 60.) () =
+  let now, set_now = test_clock () in
+  let challenge =
+    Challenge.make ~secret:"mfa-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
+  in
+  (make ~secret:"mfa-helper-secret" ~challenge, set_now)
+
+let%test "step_up is purpose-bound and single-use" =
+  let t, _ = test_service () in
+  let req = ok (requirement ~max_age:60. Multi_factor) in
+  match issue_step_up t ~user_id:"user_1" req with
+  | Error _ -> false
+  | Ok issued -> (
+    match consume_step_up t ~expected_user:"user_1" issued.token with
+    | Error _ -> false
+    | Ok state ->
+      state.user_id = "user_1"
+      && state.requirement = req
+      && consume_step_up t ~expected_user:"user_1" issued.token = Error (Challenge_error Challenge.Already_consumed))
+
+let%test "wrong step_up user does not consume state" =
+  let t, _ = test_service () in
+  let req = ok (requirement Multi_factor) in
+  match issue_step_up t ~user_id:"user_1" req with
+  | Error _ -> false
+  | Ok issued ->
+    consume_step_up t ~expected_user:"user_2" issued.token = Error Invalid_state
+    && Result.is_ok (consume_step_up t ~expected_user:"user_1" issued.token)
 
 type totp = {
   secret : string;
@@ -367,6 +415,12 @@ let totp_code ?(time = Unix.gettimeofday ()) cfg =
   | None -> invalid_arg "Fennec.Accounts.Mfa.totp_code: invalid secret"
   | Some secret -> hotp ~secret ~counter:(step_for_time cfg time) ~digits:cfg.digits
 
+let%test "totp follows RFC 6238 SHA1 vector" =
+  let cfg = ok (totp ~digits:8 ~period:30 ~secret:(base32_encode "12345678901234567890") ()) in
+  totp_code ~time:59. cfg = "94287082"
+  && totp_code ~time:1_111_111_109. cfg = "07081804"
+  && totp_code ~time:2_000_000_000. cfg = "69279037"
+
 let normalize_code ~digits code =
   let code = String.trim code in
   if String.length code <> digits then Error Invalid_code
@@ -415,6 +469,15 @@ let verify_totp ?(time = Unix.gettimeofday ()) ?(window = 1) ?last_step cfg ~cod
       in
       scan 0
 
+let%test "verify_totp accepts window and rejects replay" =
+  let cfg = ok (totp ~digits:8 ~period:30 ~secret:(base32_encode "12345678901234567890") ()) in
+  match verify_totp ~time:59. ~window:0 cfg ~code:"94287082" with
+  | Error _ -> false
+  | Ok step ->
+    step = 1L
+    && verify_totp ~time:59. ~window:0 ~last_step:step cfg ~code:"94287082" = Error Replay
+    && verify_totp ~time:59. ~window:0 cfg ~code:"00000000" = Error Code_mismatch
+
 let b64url s = Base64.encode_string ~alphabet:Base64.uri_safe_alphabet ~pad:false s
 let hmac_sha256 ~key msg = Digestif.SHA256.(to_raw_string (hmac_string ~key msg))
 
@@ -461,6 +524,26 @@ let consume_backup_code (t : t) ~hashes ~code =
     let hash = hash_code t code in
     if not (List.exists (constant_eq hash) hashes) then Error Code_mismatch
     else Ok (hash, List.filter (fun h -> not (constant_eq h hash)) hashes)
+
+let%test "backup codes hash and consume once" =
+  let t, _ = test_service () in
+  match generate_backup_codes t ~count:3 ~bytes:5 () with
+  | Error _ -> false
+  | Ok generated -> (
+    match generated.codes with
+    | code :: _ -> (
+      match consume_backup_code t ~hashes:generated.hashes ~code with
+      | Error _ -> false
+      | Ok (hash, remaining) ->
+        List.length remaining = 2
+        && List.exists (( = ) hash) generated.hashes
+        && consume_backup_code t ~hashes:remaining ~code = Error Code_mismatch)
+    | [] -> false)
+
+let%test "backup code normalization ignores separators and case" =
+  let t, _ = test_service () in
+  let hash = hash_code t "ABCD-EFGH" in
+  Result.is_ok (consume_backup_code t ~hashes:[ hash ] ~code:"abcd efgh")
 
 let enrollment ?(now = Unix.gettimeofday) ?label ?(status = Pending) ?secret ?(backup_hashes = []) ?last_step
     ?confirmed_at ?disabled_at ~id ~user_id ~factor () =
@@ -543,91 +626,6 @@ let memory_store () =
         Ok existed)
   in
   { find; list; upsert; replace_if_current; delete }
-
-(* ---- inline tests ---- *)
-
-let test_clock () =
-  let t = ref 1_000. in
-  ((fun () -> !t), fun x -> t := x)
-
-let test_service ?(ttl = 60.) () =
-  let now, set_now = test_clock () in
-  let challenge =
-    Challenge.make ~secret:"mfa-challenge-secret" ~store:(Challenge.memory_store ()) ~ttl ~now ()
-  in
-  (make ~secret:"mfa-helper-secret" ~challenge, set_now)
-
-let ok = function Ok x -> x | Error e -> failwith (string_of_error e)
-
-let%test "level_of_factors derives assurance levels" =
-  level_of_factors [] = Anonymous
-  && level_of_factors [ Password ] = Single_factor
-  && level_of_factors [ Passkey ] = Phishing_resistant_single_factor
-  && level_of_factors [ Password; Totp ] = Multi_factor
-  && level_of_factors [ Password; Passkey ] = Phishing_resistant_multi_factor
-
-let%test "require enforces level and freshness" =
-  let a = { level = Multi_factor; factors = [ Password; Totp ]; authenticated_at = 1_000. } in
-  require ~now:(fun () -> 1_010.) (ok (requirement ~max_age:20. Multi_factor)) a = Ok ()
-  && require ~now:(fun () -> 1_030.) (ok (requirement ~max_age:20. Multi_factor)) a = Error Stale_assurance
-  && require (ok (requirement Phishing_resistant_multi_factor)) a = Error Insufficient_assurance
-
-let%test "step_up is purpose-bound and single-use" =
-  let t, _ = test_service () in
-  let req = ok (requirement ~max_age:60. Multi_factor) in
-  match issue_step_up t ~user_id:"user_1" req with
-  | Error _ -> false
-  | Ok issued -> (
-    match consume_step_up t ~expected_user:"user_1" issued.token with
-    | Error _ -> false
-    | Ok state ->
-      state.user_id = "user_1"
-      && state.requirement = req
-      && consume_step_up t ~expected_user:"user_1" issued.token = Error (Challenge_error Challenge.Already_consumed))
-
-let%test "wrong step_up user does not consume state" =
-  let t, _ = test_service () in
-  let req = ok (requirement Multi_factor) in
-  match issue_step_up t ~user_id:"user_1" req with
-  | Error _ -> false
-  | Ok issued ->
-    consume_step_up t ~expected_user:"user_2" issued.token = Error Invalid_state
-    && Result.is_ok (consume_step_up t ~expected_user:"user_1" issued.token)
-
-let%test "totp follows RFC 6238 SHA1 vector" =
-  let cfg = ok (totp ~digits:8 ~period:30 ~secret:(base32_encode "12345678901234567890") ()) in
-  totp_code ~time:59. cfg = "94287082"
-  && totp_code ~time:1_111_111_109. cfg = "07081804"
-  && totp_code ~time:2_000_000_000. cfg = "69279037"
-
-let%test "verify_totp accepts window and rejects replay" =
-  let cfg = ok (totp ~digits:8 ~period:30 ~secret:(base32_encode "12345678901234567890") ()) in
-  match verify_totp ~time:59. ~window:0 cfg ~code:"94287082" with
-  | Error _ -> false
-  | Ok step ->
-    step = 1L
-    && verify_totp ~time:59. ~window:0 ~last_step:step cfg ~code:"94287082" = Error Replay
-    && verify_totp ~time:59. ~window:0 cfg ~code:"00000000" = Error Code_mismatch
-
-let%test "backup codes hash and consume once" =
-  let t, _ = test_service () in
-  match generate_backup_codes t ~count:3 ~bytes:5 () with
-  | Error _ -> false
-  | Ok generated -> (
-    match generated.codes with
-    | code :: _ -> (
-      match consume_backup_code t ~hashes:generated.hashes ~code with
-      | Error _ -> false
-      | Ok (hash, remaining) ->
-        List.length remaining = 2
-        && List.exists (( = ) hash) generated.hashes
-        && consume_backup_code t ~hashes:remaining ~code = Error Code_mismatch)
-    | [] -> false)
-
-let%test "backup code normalization ignores separators and case" =
-  let t, _ = test_service () in
-  let hash = hash_code t "ABCD-EFGH" in
-  Result.is_ok (consume_backup_code t ~hashes:[ hash ] ~code:"abcd efgh")
 
 let%test "memory_store persists MFA enrollments by user and factor" =
   let store = memory_store () in

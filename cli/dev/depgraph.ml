@@ -22,6 +22,10 @@ let source_of path =
   else if String.ends_with ~suffix:".mlx.ml" path then strip path ".ml"
   else path
 
+let%test "source names: preprocessed paths map back to what the user edits" =
+  source_of "a/x.mlx.pp.ml" = "a/x.mlx" && source_of "a/x.pp.ml" = "a/x.ml" && source_of "a/x.pp.mli" = "a/x.mli"
+  && source_of "a/x.ml" = "a/x.ml" && source_of "a/x.mlx.ml" = "a/x.mlx"
+
 (* ".sandpaw_app.objs" → Some (`Lib "sandpaw_app"); ".server.eobjs" → Some `Exe *)
 let objs_kind dir =
   let b = Filename.basename dir in
@@ -149,17 +153,9 @@ let reads t file =
   | None -> []
   | Some i -> Hashtbl.fold (fun j () acc -> t.nodes.(j).files @ acc) (closure (fun j -> t.nodes.(j).reads) i) [] |> List.sort_uniq compare
 
-let dependents t file =
-  match Hashtbl.find_opt t.by_file file with
-  | None -> []
-  | Some i ->
-    Hashtbl.fold (fun j () acc -> if j = i then acc else t.nodes.(j).files @ acc) (closure (fun j -> t.readers.(j)) i) []
-    |> List.sort_uniq compare
-
-(* ──── tests: the brochure's shape — a wrapped app lib, an unwrapped components lib, an exe ──── *)
-
 let%fixture app = "w/web/apps/shop/.shop_app.objs"
 let%fixture comps = "w/web/components/.shop_components.objs"
+
 let%fixture g () =
   of_d_files
     [ (app, "shop_app__Layout.impl.d", "w/web/apps/shop/layout.mlx.pp.ml: Fur Nav Footer\n");
@@ -178,6 +174,13 @@ let%test "reads: a page reads its components transitively, interface files inclu
   reads (g ()) "w/web/apps/shop/index.mlx"
   = [ "w/web/apps/shop/index.mlx"; "w/web/components/hero.mlx"; "w/web/components/link.mli"; "w/web/components/link.mlx" ]
 
+let dependents t file =
+  match Hashtbl.find_opt t.by_file file with
+  | None -> []
+  | Some i ->
+    Hashtbl.fold (fun j () acc -> if j = i then acc else t.nodes.(j).files @ acc) (closure (fun j -> t.readers.(j)) i) []
+    |> List.sort_uniq compare
+
 let%test "dependents: a leaf component reaches the pages that use it — and, through the wrapped lib name, the server" =
   dependents (g ()) "w/web/components/link.mli"
   = [ "w/server.ml"; "w/web/apps/shop/index.mlx"; "w/web/apps/shop/layout.mlx"; "w/web/apps/shop/routes.ml";
@@ -188,7 +191,3 @@ let%test "dependents: an unused component reaches only what really reads it" =
   && List.mem "w/web/apps/shop/cart.mlx" (dependents (g ()) "w/web/components/price.mlx")
 
 let%test "an unknown file answers nothing" = reads (g ()) "w/elsewhere.ml" = [] && dependents (g ()) "w/elsewhere.ml" = []
-
-let%test "source names: preprocessed paths map back to what the user edits" =
-  source_of "a/x.mlx.pp.ml" = "a/x.mlx" && source_of "a/x.pp.ml" = "a/x.ml" && source_of "a/x.pp.mli" = "a/x.mli"
-  && source_of "a/x.ml" = "a/x.ml" && source_of "a/x.mlx.ml" = "a/x.mlx"

@@ -34,6 +34,9 @@ let line (loc : Location.t) = loc.loc_start.pos_lnum
 (* a .mli [val]/[external] and a .ml [let]/[external] are the same export — normalize so they match *)
 let norm_kind = function "val" | "let" | "external" -> "value" | k -> k
 
+let%test "norm_kind unifies val/let/external" =
+  norm_kind "val" = "value" && norm_kind "let" = "value" && norm_kind "external" = "value" && norm_kind "type" = "type"
+
 (* documentable exports of a parsed interface (.mli), without those that a [(**/**)] hides *)
 let interface_items (sg : signature) : item list =
   let hidden = ref false in
@@ -58,6 +61,18 @@ let interface_items (sg : signature) : item list =
       | _ -> [])
     sg
 
+let%fixture parse_sig s = interface_items (Parse.interface (Lexing.from_string s))
+
+let%test "documented val carries its text" =
+  match parse_sig "(** doc here *)\nval foo : int -> int" with [ i ] -> i.doc = Some " doc here " && i.name = "foo" && i.kind = "val" | _ -> false
+
+let%test "undocumented val has no doc" =
+  match parse_sig "val bar : int" with [ i ] -> i.doc = None && i.name = "bar" | _ -> false
+
+let%test "type, module, exception kinds" =
+  let items = parse_sig "(** d *)\ntype t = int\nval v : t\nmodule M : sig end\nexception E" in
+  List.length items = 4 && List.exists (fun i -> i.kind = "module" && i.name = "M") items
+
 (* top-level definitions of a parsed implementation (.ml) — for --private and the .mli cross-ref *)
 let implementation_items (st : structure) : item list =
   List.concat_map
@@ -78,6 +93,12 @@ let implementation_items (st : structure) : item list =
       | _ -> [])
     st
 
+let%fixture parse_impl s = implementation_items (Parse.implementation (Lexing.from_string s))
+
+let%test ".ml: let / external / module captured" =
+  let ks = List.map (fun i -> i.kind) (parse_impl "let a = 1\nexternal b : int -> int = \"x\"\nmodule M = struct end") in
+  ks = [ "let"; "external"; "module" ]
+
 (* parse one file → its documentable items; a parse error (e.g. an .mlx with JSX the plain parser
    rejects) yields [] — skip the file, never crash the whole run *)
 let items_of_file path : item list =
@@ -91,26 +112,9 @@ let items_of_file path : item list =
 
 let documented = function { doc = Some _; _ } -> true | _ -> false
 
-(* ── tests (pure extraction) ── *)
-
-let parse_sig s = interface_items (Parse.interface (Lexing.from_string s))
-let parse_impl s = implementation_items (Parse.implementation (Lexing.from_string s))
-
-let%test "documented val carries its text" =
-  match parse_sig "(** doc here *)\nval foo : int -> int" with [ i ] -> i.doc = Some " doc here " && i.name = "foo" && i.kind = "val" | _ -> false
-let%test "undocumented val has no doc" =
-  match parse_sig "val bar : int" with [ i ] -> i.doc = None && i.name = "bar" | _ -> false
-let%test "type, module, exception kinds" =
-  let items = parse_sig "(** d *)\ntype t = int\nval v : t\nmodule M : sig end\nexception E" in
-  List.length items = 4 && List.exists (fun i -> i.kind = "module" && i.name = "M") items
 let%test "what stands between two (**/**) is not public" =
   let items = parse_sig "val a : int\n\n(**/**)\n\n(* a seam *)\nval b : int\ntype c\n\n(**/**)\n\n(** d *)\nval d : int" in
   List.map (fun i -> (i.name, documented i)) items = [ ("a", false); ("d", true) ]
-let%test ".ml: let / external / module captured" =
-  let ks = List.map (fun i -> i.kind) (parse_impl "let a = 1\nexternal b : int -> int = \"x\"\nmodule M = struct end") in
-  ks = [ "let"; "external"; "module" ]
-let%test "norm_kind unifies val/let/external" =
-  norm_kind "val" = "value" && norm_kind "let" = "value" && norm_kind "external" = "value" && norm_kind "type" = "type"
 
 (* ── 3-state classification ── *)
 
@@ -159,6 +163,9 @@ let render_doc ~indent text =
   | first :: rest -> Printf.sprintf "%s(** %s\n%s *)" indent first (String.concat "\n" (List.map (fun l -> Printf.sprintf "%s    %s" indent (String.trim l)) rest))
   | [] -> Printf.sprintf "%s(** *)" indent
 
+let%test "render_doc multi-line" =
+  render_doc ~indent:"" "first\nsecond" = "(** first\n    second *)"
+
 let str_contains hay needle =
   let hn = String.length hay and nn = String.length needle in
   if nn = 0 then true else (let rec go i = if i + nn > hn then false else if String.sub hay i nn = needle then true else go (i + 1) in go 0)
@@ -193,8 +200,6 @@ let%test "promote_source skips a doc containing the comment terminator" =
    what guarantees `--promote` never mangles a file it has nothing to add to. *)
 let%prop "promote_source with no inserts is the identity" = fun (src : string) ->
   promote_source src [] = src
-let%test "render_doc multi-line" =
-  render_doc ~indent:"" "first\nsecond" = "(** first\n    second *)"
 
 (* ── filesystem walk + report / port (the impure part) ── *)
 

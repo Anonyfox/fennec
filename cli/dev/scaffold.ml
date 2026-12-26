@@ -20,6 +20,13 @@ let lib_name_of (raw : string) : string =
   let s = if s = "" then "app" else s in
   if s.[0] >= '0' && s.[0] <= '9' then "_" ^ s else s
 
+let%test "lib_name_of: dashes → underscores" = lib_name_of "my-cool-app" = "my_cool_app"
+let%test "lib_name_of: uppercase → lowercase" = lib_name_of "MyApp" = "myapp"
+let%test "lib_name_of: leading digit gets prefixed" = lib_name_of "3d" = "_3d"
+let%test "lib_name_of: dots and spaces collapse" = lib_name_of "foo.bar baz" = "foo_bar_baz"
+let%test "lib_name_of: empty → app" = lib_name_of "" = "app"
+let%test "lib_name_of: collapses repeated separators" = lib_name_of "a--b__c" = "a_b_c"
+
 (* replace every occurrence of [find] with [repl] — plain substitution, NOT Printf, so template bodies
    can contain % and { freely. *)
 let subst ~find ~repl s =
@@ -32,6 +39,9 @@ let subst ~find ~repl s =
   done;
   Buffer.contents b
 
+let%test "subst: replaces every occurrence" = subst ~find:"x" ~repl:"ab" "xyx" = "abyab"
+let%test "subst: leaves % and { intact" = subst ~find:"N" ~repl:"q" "%{N}" = "%{q}"
+
 let rec mkdir_p dir =
   if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
   else begin
@@ -42,14 +52,3 @@ let rec mkdir_p dir =
 let write_file path contents =
   mkdir_p (Filename.dirname path);
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents)
-
-(* ── tests ──────────────────────────────────────────────────────────────────────────────────────── *)
-
-let%test "lib_name_of: dashes → underscores" = lib_name_of "my-cool-app" = "my_cool_app"
-let%test "lib_name_of: uppercase → lowercase" = lib_name_of "MyApp" = "myapp"
-let%test "lib_name_of: leading digit gets prefixed" = lib_name_of "3d" = "_3d"
-let%test "lib_name_of: dots and spaces collapse" = lib_name_of "foo.bar baz" = "foo_bar_baz"
-let%test "lib_name_of: empty → app" = lib_name_of "" = "app"
-let%test "lib_name_of: collapses repeated separators" = lib_name_of "a--b__c" = "a_b_c"
-let%test "subst: replaces every occurrence" = subst ~find:"x" ~repl:"ab" "xyx" = "abyab"
-let%test "subst: leaves % and { intact" = subst ~find:"N" ~repl:"q" "%{N}" = "%{q}"

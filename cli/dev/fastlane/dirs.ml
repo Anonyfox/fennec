@@ -23,6 +23,16 @@ let with_home dir f =
   let prev = Atomic.exchange override (Some dir) in
   Fun.protect ~finally:(fun () -> Atomic.set override prev) f
 
+let%test "with_home scopes home AND state, then restores" =
+  let real_home = home () and real_state = state () in
+  let inside = with_home "/tmp/x" (fun () -> (home (), state ())) in
+  inside = ("/tmp/x", "/tmp/x/.local/state") && home () = real_home && state () = real_state
+
+let%test "with_home restores even when the body raises" =
+  let real = home () in
+  (try with_home "/tmp/y" (fun () -> failwith "boom") with Failure _ -> ());
+  home () = real
+
 (* delete a directory tree in-process (no `rm -rf` subprocess: a shell spawn costs ~10 ms, which is
    most of a fast test); symlinks are removed, never followed; a missing path is fine *)
 let rec remove_tree path =
@@ -42,13 +52,3 @@ let%test "remove_tree deletes nested files, and a missing path is fine" =
   remove_tree root;
   remove_tree root;
   (not (Sys.file_exists root)) && Sys.file_exists "/"
-
-let%test "with_home scopes home AND state, then restores" =
-  let real_home = home () and real_state = state () in
-  let inside = with_home "/tmp/x" (fun () -> (home (), state ())) in
-  inside = ("/tmp/x", "/tmp/x/.local/state") && home () = real_home && state () = real_state
-
-let%test "with_home restores even when the body raises" =
-  let real = home () in
-  (try with_home "/tmp/y" (fun () -> failwith "boom") with Failure _ -> ());
-  home () = real

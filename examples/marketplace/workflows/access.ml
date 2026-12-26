@@ -25,6 +25,12 @@ let moderate = R.Permission.v_exn "jobs.moderate"
 let policy =
   R.policy [ R.role seeker [ apply; save_search ]; R.role employer [ post ]; R.role moderator [ moderate ] ]
 
+let%test "the policy is the matrix: each role holds exactly its own permissions" =
+  let allows role p = R.role_allows policy ~role ~permission:p in
+  allows seeker apply && allows seeker save_search && (not (allows seeker post)) && not (allows seeker moderate)
+  && allows employer post && (not (allows employer apply)) && not (allows employer moderate)
+  && allows moderator moderate && (not (allows moderator post)) && not (allows moderator apply)
+
 (* Denhunt's accounts setup, declared once: the server and the console both boot with it, so a console
    phrase is authorized exactly as a request is *)
 let () = Accounts.declare { Accounts.defaults with rbac = Some policy }
@@ -56,9 +62,3 @@ let org_of uid = Org.find_one Org.([%q owner = uid])
 
 (* does [uid] own the org [org] — may they act on its listings and read its applications? *)
 let owns uid org = match org_of uid with Some (o : Org.t) -> o.id = org | None -> false
-
-let%test "the policy is the matrix: each role holds exactly its own permissions" =
-  let allows role p = R.role_allows policy ~role ~permission:p in
-  allows seeker apply && allows seeker save_search && (not (allows seeker post)) && not (allows seeker moderate)
-  && allows employer post && (not (allows employer apply)) && not (allows employer moderate)
-  && allows moderator moderate && (not (allows moderator post)) && not (allows moderator apply)

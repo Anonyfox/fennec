@@ -23,8 +23,6 @@ let answers port =
   Fun.protect ~finally:(fun () -> Unix.close socket) (fun () ->
       match Unix.connect socket (ADDR_INET (Unix.inet_addr_loopback, port)) with () -> true | exception Unix.Unix_error _ -> false)
 
-let block ~exe port = hold port && not (answers port && Fennec_dev.Port.foreign_holder ~exe port <> None)
-
 let%test "a port at which another program answers is not for us, and a free one is" =
   let other = Unix.socket ~cloexec:true PF_INET SOCK_STREAM 0 in
   Unix.bind other (ADDR_INET (Unix.inet_addr_loopback, 0));
@@ -33,3 +31,5 @@ let%test "a port at which another program answers is not for us, and a free one 
   let while_it_runs = answers port in
   Unix.close other;
   while_it_runs && not (answers port)
+
+let block ~exe port = hold port && not (answers port && Fennec_dev.Port.foreign_holder ~exe port <> None)

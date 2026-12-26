@@ -30,6 +30,17 @@ let rec workspace_root dir =
   let marked = List.exists (fun f -> Sys.file_exists (Filename.concat dir f)) [ "dune-project"; "dune-workspace" ] in
   if above = None && marked then Some dir else above
 
+let%test "workspace_root: the outermost project, as for dune" =
+  let app = Filename.temp_dir "fennec-root" "" in
+  let inner = Filename.concat app "lib" in
+  Unix.mkdir inner 0o755;
+  let projects = List.map (fun dir -> Filename.concat dir "dune-project") [ app; inner ] in
+  List.iter (fun file -> Out_channel.with_open_bin file ignore) projects;
+  let found = workspace_root inner in
+  List.iter Sys.remove projects;
+  List.iter Unix.rmdir [ inner; app ];
+  found = Some app
+
 let here () =
   Option.to_result (workspace_root (Sys.getcwd ()))
     ~none:"not inside a project (no dune-project found here or above). Run it from your Fennec app, or start one: fennec new NAME"
@@ -47,6 +58,29 @@ let adopt_legacy ~root name =
   if (not (Sys.file_exists target)) && Sys.file_exists legacy && Sys.is_directory legacy then
     try Sys.rename legacy target with Sys_error _ -> ()
 
+let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered [budget 1000ms: files on disk]" =
+  let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-bd-%d" (Unix.getpid ())) in
+  let mk d = try Sys.mkdir d 0o755 with Sys_error _ -> () in
+  (* in-process (a [rm -rf] spawn costs ~25 ms, past the unit budget) *)
+  let rec rm p =
+    match Sys.is_directory p with
+    | true -> Array.iter (fun e -> rm (Filename.concat p e)) (Sys.readdir p); Sys.rmdir p
+    | false -> Sys.remove p
+    | exception Sys_error _ -> ()
+  in
+  (* a fresh tree: a pid is reused across runs, and a leftover adopted root would make the rename a no-op *)
+  rm root;
+  mk root; mk (Filename.concat root "_build"); mk (Filename.concat root "_build/fastdev");
+  Out_channel.with_open_bin (Filename.concat root "_build/fastdev/marker") (fun oc -> output_string oc "warm");
+  adopt_legacy ~root "fastdev";
+  let moved = Sys.file_exists (Filename.concat root "_build/fastdev.noindex/marker") && not (Sys.file_exists (Filename.concat root "_build/fastdev")) in
+  (* a second legacy dir appearing later (an old binary ran again) never replaces the adopted root *)
+  mk (Filename.concat root "_build/fastdev");
+  adopt_legacy ~root "fastdev";
+  let kept = Sys.file_exists (Filename.concat root "_build/fastdev.noindex/marker") in
+  rm root;
+  moved && kept
+
 (* The active build profile, from FENNEC_DEV_PROFILE. Default is `dev` — the STANDARD `_build/default`
    that `dune build` / `dune runtest` / `fennec test` use. Only `fennec dev` opts into `fastdev` (it
    sets FENNEC_DEV_PROFILE explicitly before booting the supervisor), so every OTHER entry point —
@@ -55,17 +89,6 @@ let adopt_legacy ~root name =
 let profile () = match Sys.getenv_opt "FENNEC_DEV_PROFILE" with Some p when p <> "" -> p | _ -> "dev"
 
 let is_default_profile p = p = "dev" || p = "default"
-
-let%test "workspace_root: the outermost project, as for dune" =
-  let app = Filename.temp_dir "fennec-root" "" in
-  let inner = Filename.concat app "lib" in
-  Unix.mkdir inner 0o755;
-  let projects = List.map (fun dir -> Filename.concat dir "dune-project") [ app; inner ] in
-  List.iter (fun file -> Out_channel.with_open_bin file ignore) projects;
-  let found = workspace_root inner in
-  List.iter Sys.remove projects;
-  List.iter Unix.rmdir [ inner; app ];
-  found = Some app
 
 let source_folder ~root built =
   let built = if String.starts_with ~prefix:(root ^ "/") built then String.sub built (String.length root + 1) (String.length built - String.length root - 1) else built in
@@ -83,6 +106,16 @@ let%test "a built file is from the source folder of the same name" =
    describe without it between two with it: 24 s + 23 s of ppx churn before the watch started
    (measured on this monorepo; cosmolytic's 11–57 s boots). *)
 let profile_flag () = [ "--profile"; profile () ]
+
+(* drive [retarget] under a chosen profile, restoring the env afterwards (inline tests share a process) *)
+let%fixture with_profile p f =
+  let saved = Sys.getenv_opt "FENNEC_DEV_PROFILE" in
+  Fun.protect
+    ~finally:(fun () -> match saved with Some v -> Unix.putenv "FENNEC_DEV_PROFILE" v | None -> Unix.putenv "FENNEC_DEV_PROFILE" "")
+    (fun () -> Unix.putenv "FENNEC_DEV_PROFILE" p; f ())
+
+let%test "profile_flag names the ACTIVE profile (the dir's one profile)" =
+  with_profile "fastdev" profile_flag = [ "--profile"; "fastdev" ] && with_profile "" profile_flag = [ "--profile"; "dev" ]
 
 (* the profile `fennec dev` runs under: `fastdev` (dev minus -g, fast relinks + isolated build dir) by
    default, or `dev` with --debug (restores -g backtraces, shares `_build/default`). The dev command
@@ -213,29 +246,6 @@ let retarget ~root path =
     else if starts_with path "_build/default/" then move "_build/default/"
     else path
 
-(* the shell command that builds [targets] exactly as a default `fennec dev` will — its profile, its
-   isolated build dir. `fennec test system` runs it before any scenario: every scenario spawns a real
-   `fennec dev`, which must find that build WARM — a cold one outlasts a scenario's boot wait, and a
-   scenario that kills its dev server mid-cold-build can leave dune's database in that dir inconsistent
-   (a source copy dune no longer refreshes). *)
-let dev_loop_build_command ~root targets =
-  let p = dev_loop_profile ~debug:false in
-  let dir = if is_default_profile p then "" else "DUNE_BUILD_DIR=" ^ Filename.quote (isolated ~root p) ^ " " in
-  dir ^ "dune build --profile " ^ Filename.quote p ^ " " ^ String.concat " " (List.map Filename.quote targets)
-
-let%test "the dev loop's build command: its profile, its isolated dir" =
-  dev_loop_build_command ~root:"/ws" [ "@examples/site/dev" ]
-  = "DUNE_BUILD_DIR='/ws/_build/fastdev.noindex' dune build --profile 'fastdev' '@examples/site/dev'"
-
-(* ──── tests ──── *)
-
-(* drive [retarget] under a chosen profile, restoring the env afterwards (inline tests share a process) *)
-let with_profile p f =
-  let saved = Sys.getenv_opt "FENNEC_DEV_PROFILE" in
-  Fun.protect
-    ~finally:(fun () -> match saved with Some v -> Unix.putenv "FENNEC_DEV_PROFILE" v | None -> Unix.putenv "FENNEC_DEV_PROFILE" "")
-    (fun () -> Unix.putenv "FENNEC_DEV_PROFILE" p; f ())
-
 let%test "retarget: ABSOLUTE _build/default exe -> active context (the livereload fix)" =
   with_profile "fastdev" (fun () ->
       retarget ~root:"/ws" "/ws/_build/default/examples/site/server.bc"
@@ -250,28 +260,16 @@ let%test "retarget: a path outside _build/default is unchanged" =
 let%test "retarget: default profile is a no-op (shares _build/default)" =
   with_profile "dev" (fun () -> retarget ~root:"/ws" "/ws/_build/default/x.bc" = "/ws/_build/default/x.bc")
 
-let%test "profile_flag names the ACTIVE profile (the dir's one profile)" =
-  with_profile "fastdev" profile_flag = [ "--profile"; "fastdev" ] && with_profile "" profile_flag = [ "--profile"; "dev" ]
+(* the shell command that builds [targets] exactly as a default `fennec dev` will — its profile, its
+   isolated build dir. `fennec test system` runs it before any scenario: every scenario spawns a real
+   `fennec dev`, which must find that build WARM — a cold one outlasts a scenario's boot wait, and a
+   scenario that kills its dev server mid-cold-build can leave dune's database in that dir inconsistent
+   (a source copy dune no longer refreshes). *)
+let dev_loop_build_command ~root targets =
+  let p = dev_loop_profile ~debug:false in
+  let dir = if is_default_profile p then "" else "DUNE_BUILD_DIR=" ^ Filename.quote (isolated ~root p) ^ " " in
+  dir ^ "dune build --profile " ^ Filename.quote p ^ " " ^ String.concat " " (List.map Filename.quote targets)
 
-let%test "an older fennec's plain-named root is renamed into place once — never orphaned, never clobbered [budget 1000ms: files on disk]" =
-  let root = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-bd-%d" (Unix.getpid ())) in
-  let mk d = try Sys.mkdir d 0o755 with Sys_error _ -> () in
-  (* in-process (a [rm -rf] spawn costs ~25 ms, past the unit budget) *)
-  let rec rm p =
-    match Sys.is_directory p with
-    | true -> Array.iter (fun e -> rm (Filename.concat p e)) (Sys.readdir p); Sys.rmdir p
-    | false -> Sys.remove p
-    | exception Sys_error _ -> ()
-  in
-  (* a fresh tree: a pid is reused across runs, and a leftover adopted root would make the rename a no-op *)
-  rm root;
-  mk root; mk (Filename.concat root "_build"); mk (Filename.concat root "_build/fastdev");
-  Out_channel.with_open_bin (Filename.concat root "_build/fastdev/marker") (fun oc -> output_string oc "warm");
-  adopt_legacy ~root "fastdev";
-  let moved = Sys.file_exists (Filename.concat root "_build/fastdev.noindex/marker") && not (Sys.file_exists (Filename.concat root "_build/fastdev")) in
-  (* a second legacy dir appearing later (an old binary ran again) never replaces the adopted root *)
-  mk (Filename.concat root "_build/fastdev");
-  adopt_legacy ~root "fastdev";
-  let kept = Sys.file_exists (Filename.concat root "_build/fastdev.noindex/marker") in
-  rm root;
-  moved && kept
+let%test "the dev loop's build command: its profile, its isolated dir" =
+  dev_loop_build_command ~root:"/ws" [ "@examples/site/dev" ]
+  = "DUNE_BUILD_DIR='/ws/_build/fastdev.noindex' dune build --profile 'fastdev' '@examples/site/dev'"

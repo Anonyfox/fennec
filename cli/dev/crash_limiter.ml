@@ -13,10 +13,6 @@ let record t ~now ?(flat = false) () =
   else if flat then Retry 1.0
   else Retry (Float.min 3.0 (0.2 *. (2. ** float_of_int (n - 1)))) (* 0.2, 0.4, 0.8, … capped at 3s *)
 
-let reset t = t.times <- []
-
-(* ──── tests ──── *)
-
 let%test "1st crash -> retry" =
   let t = create ~window:10.0 ~max:3 () in
   match record t ~now:0.0 () with Retry _ -> true | Give_up -> false
@@ -47,12 +43,6 @@ let%test "crash at t=40 retry (window slid)" =
   ignore (record t ~now:20.0 ());
   match record t ~now:40.0 () with Retry _ -> true | Give_up -> false
 
-let%test "after reset, next crash retries (not give up)" =
-  let t = create ~window:10.0 ~max:2 () in
-  ignore (record t ~now:0.0 ());
-  reset t;
-  match record t ~now:0.1 () with Retry _ -> true | Give_up -> false
-
 let%test "flat backoff is 1.0s" =
   let t = create () in
   record t ~now:0.0 ~flat:true () = Retry 1.0
@@ -72,3 +62,11 @@ let%test_unit "backoff curve" =
 let%test "max=1 -> first crash gives up" =
   let t = create ~max:1 () in
   match record t ~now:0.0 () with Give_up -> true | Retry _ -> false
+
+let reset t = t.times <- []
+
+let%test "after reset, next crash retries (not give up)" =
+  let t = create ~window:10.0 ~max:2 () in
+  ignore (record t ~now:0.0 ());
+  reset t;
+  match record t ~now:0.1 () with Retry _ -> true | Give_up -> false

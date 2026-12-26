@@ -35,10 +35,23 @@ and items s pos before =
 
 let parse s = match value s 0 with v, _ -> v | exception Cut_off -> failwith "csexp: cut off"
 
+let%test "a value is read as it was written" =
+  let v = List [ Atom "id"; List []; List [ Atom ""; Atom "a:(b)" ] ] in
+  to_string v = "(2:id()(0:5:a:(b)))" && parse (to_string v) = v
+
+let%test "what is no canonical S-expression is refused" =
+  let refused s = match parse s with _ -> false | exception Failure _ -> true in
+  List.for_all refused [ ""; "id"; "(2:id"; "9:short"; ")"; "0x2:id"; "-1:"; "99999999999999999999:x" ]
+
 let take s =
   match value s 0 with
   | v, stop -> Some (v, String.sub s stop (String.length s - stop))
   | exception Cut_off -> None
+
+let%test "from a socket: nothing before the last byte, then the value and what follows it" =
+  let whole = "(2:id10:0123456789)" in
+  List.for_all (fun n -> take (String.sub whole 0 n) = None) (List.init (String.length whole) Fun.id)
+  && take (whole ^ "(2:id") = Some (List [ Atom "id"; Atom "0123456789" ], "(2:id")
 
 let field name = function
   | List fields -> List.find_map (function List [ Atom n; v ] when n = name -> Some v | _ -> None) fields
@@ -57,16 +70,3 @@ let%test "a record's fields, as an atom and as a list of them" =
   let record = List [ List [ Atom "name"; Atom "hare" ]; List [ Atom "needs"; List [ Atom "carrots"; Atom "clover" ] ] ] in
   records "animal" (List [ List [ Atom "plant"; List [] ]; List [ Atom "animal"; record ] ]) = [ record ]
   && atom "name" record = "hare" && atoms "needs" record = [ "carrots"; "clover" ] && atom "needs" record = "" && atoms "fears" record = []
-
-let%test "a value is read as it was written" =
-  let v = List [ Atom "id"; List []; List [ Atom ""; Atom "a:(b)" ] ] in
-  to_string v = "(2:id()(0:5:a:(b)))" && parse (to_string v) = v
-
-let%test "from a socket: nothing before the last byte, then the value and what follows it" =
-  let whole = "(2:id10:0123456789)" in
-  List.for_all (fun n -> take (String.sub whole 0 n) = None) (List.init (String.length whole) Fun.id)
-  && take (whole ^ "(2:id") = Some (List [ Atom "id"; Atom "0123456789" ], "(2:id")
-
-let%test "what is no canonical S-expression is refused" =
-  let refused s = match parse s with _ -> false | exception Failure _ -> true in
-  List.for_all refused [ ""; "id"; "(2:id"; "9:short"; ")"; "0x2:id"; "-1:"; "99999999999999999999:x" ]

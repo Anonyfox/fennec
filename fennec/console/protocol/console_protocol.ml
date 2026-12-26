@@ -55,8 +55,6 @@ module Reader = struct
       end
 end
 
-(* ── tests ─────────────────────────────────────────────────────────────────────────────────────── *)
-
 let%test "a request round-trips through frame + reader" =
   let rd = Reader.for_requests () in
   Reader.feed rd (frame_request (Eval { id = 7; phrase = "1 + 1" }));

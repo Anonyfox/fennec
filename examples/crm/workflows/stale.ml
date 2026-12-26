@@ -9,6 +9,18 @@ module Pulse = Fennec.Pulse
 
 type nudge = { owner : string; deals : Deal.t list; now : float }
 
+let%test "stale means open, quiet 14 days, and not nudged since it went quiet" =
+  let d : Deal.t =
+    { id = "d"; den = "x"; den_name = "X"; title = "T"; stage = Offer; value = 1; owner = "o"; owner_handle = "o";
+      touched_at = 0.; nudged_at = 0.; created_at = 0. }
+  in
+  let day = Fur.Time.days 1 in
+  (not (Deal.wants_nudge ~now:(13. *. day) d))
+  && Deal.wants_nudge ~now:(15. *. day) { d with touched_at = 1. }
+  && (not (Deal.wants_nudge ~now:(15. *. day) { d with touched_at = 1.; nudged_at = 14.5 *. day }))
+  && (not (Deal.wants_nudge ~now:(15. *. day) { d with stage = Won; touched_at = 1. }))
+  && Deal.coins 1234567 = "1,234,567" && Deal.coins 0 = "0"
+
 let[@workflow] nudge_owner (owner : string) (now : float) : nudge option =
   match List.filter (Deal.wants_nudge ~now) (Deal.where Deal.([%q owner = owner])) with
   | [] -> None
@@ -32,15 +44,3 @@ let[@after nudge_owner] tell = function
 let[@cron "0 7 * * *"] morning () =
   let now = Pulse.Schedule.now () in
   List.iter (fun (s : Staff.t) -> ignore (nudge_owner s.id now)) (Staffing.owners ())
-
-let%test "stale means open, quiet 14 days, and not nudged since it went quiet" =
-  let d : Deal.t =
-    { id = "d"; den = "x"; den_name = "X"; title = "T"; stage = Offer; value = 1; owner = "o"; owner_handle = "o";
-      touched_at = 0.; nudged_at = 0.; created_at = 0. }
-  in
-  let day = Fur.Time.days 1 in
-  (not (Deal.wants_nudge ~now:(13. *. day) d))
-  && Deal.wants_nudge ~now:(15. *. day) { d with touched_at = 1. }
-  && (not (Deal.wants_nudge ~now:(15. *. day) { d with touched_at = 1.; nudged_at = 14.5 *. day }))
-  && (not (Deal.wants_nudge ~now:(15. *. day) { d with stage = Won; touched_at = 1. }))
-  && Deal.coins 1234567 = "1,234,567" && Deal.coins 0 = "0"

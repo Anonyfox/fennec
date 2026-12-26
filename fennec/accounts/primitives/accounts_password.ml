@@ -20,12 +20,12 @@ let constant_eq (a : string) (b : string) : bool =
   String.iteri (fun i c -> acc := !acc lor (Char.code c lxor Char.code b.[i])) a;
   !acc = 0
 
-let hmac_sha256 ~key msg = Digestif.SHA256.(to_raw_string (hmac_string ~key msg))
+let%fixture hmac_sha256 ~key msg = Digestif.SHA256.(to_raw_string (hmac_string ~key msg))
 
-let int32_be n =
+let%fixture int32_be n =
   String.init 4 (fun i -> Char.chr ((n lsr ((3 - i) * 8)) land 0xff))
 
-let xor_into acc block =
+let%fixture xor_into acc block =
   for i = 0 to Bytes.length acc - 1 do
     Bytes.set acc i (Char.chr (Char.code (Bytes.get acc i) lxor Char.code block.[i]))
   done
@@ -40,6 +40,40 @@ external pbkdf2_c : string -> string -> int -> string = "fennec_pbkdf2_sha256"
 let pbkdf2_sha256 ~password ~salt ~iterations =
   if iterations <= 0 then invalid_arg "Fennec.Accounts.Password.password_hasher: iterations must be positive";
   pbkdf2_c password salt iterations
+
+(* PBKDF2-HMAC-SHA256 known answers (first 32-byte block): RFC 7914 §11 (c=1) and the widely published
+   "password"/"salt" vectors (c=2, c=4096) — pins the derivation itself, not just hash/verify symmetry *)
+let%test "pbkdf2_sha256 matches the published test vectors (and plain HMAC for a key over one block)" =
+  let hex s = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq s))) in
+  hex (pbkdf2_sha256 ~password:"passwd" ~salt:"salt" ~iterations:1)
+  = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+  && hex (pbkdf2_sha256 ~password:"password" ~salt:"salt" ~iterations:2)
+     = "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
+  && hex (pbkdf2_sha256 ~password:"password" ~salt:"salt" ~iterations:4096)
+     = "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
+  && (let long = String.make 100 'k' in
+      pbkdf2_sha256 ~password:long ~salt:"s" ~iterations:1 = hmac_sha256 ~key:long ("s" ^ int32_be 1))
+
+(* the C stretch against the textbook definition over digestif's HMAC, at every salt length that moves
+   the padding (0–130 bytes: the 55/56/64 boundaries), keys under, at and over one block *)
+let%test "pbkdf2_sha256 (C) = the textbook PBKDF2 over digestif's HMAC, across the padding boundaries" =
+  let reference ~password ~salt ~iterations =
+    let u = ref (hmac_sha256 ~key:password (salt ^ int32_be 1)) in
+    let acc = Bytes.of_string !u in
+    for _ = 2 to iterations do
+      u := hmac_sha256 ~key:password !u;
+      xor_into acc !u
+    done;
+    Bytes.unsafe_to_string acc
+  in
+  List.for_all
+    (fun password ->
+      List.for_all
+        (fun n ->
+          let salt = String.init n (fun i -> Char.chr ((i * 37 + n) land 0xff)) in
+          pbkdf2_sha256 ~password ~salt ~iterations:3 = reference ~password ~salt ~iterations:3)
+        (List.init 131 Fun.id))
+    [ ""; "pw"; String.make 63 'a'; String.make 64 'b'; String.make 65 'c'; String.make 200 '\xff' ]
 
 (* WHERE the key stretch runs. 0.1–0.5 s of pure CPU per sign-in / sign-up: run inline on an Eio
    domain, it stalls every other fiber that domain serves for that long (a sign-in burst = a stalled
@@ -75,6 +109,31 @@ let password_hasher ?iterations () =
   in
   { hash; verify; is_current }
 
+let%test "password_hasher verifies matching passwords and rejects wrong ones" =
+  let h = password_hasher ~iterations:2 () in
+  let hash = h.hash ~password:"correct horse battery staple" in
+  h.verify ~password:"correct horse battery staple" ~hash && not (h.verify ~password:"wrong" ~hash)
+
+let%test "a hash is a current one as long as a new one would have as many rounds" =
+  let few = password_hasher ~iterations:2 () and more = password_hasher ~iterations:3 () in
+  let hash = few.hash ~password:"pw" in
+  few.is_current ~hash && more.verify ~password:"pw" ~hash
+  && not (more.is_current ~hash || few.is_current ~hash:"$2b$10$N9qo8uLOickgx2ZMRZoMye" || few.is_current ~hash:"")
+
+let%test "default hasher uses the OWASP-2023 iteration floor (600k) [budget 1500ms: running 600k PBKDF2 iterations is the point]" =
+  let h = password_hasher () in
+  let hash = h.hash ~password:"pw" in
+  (match String.split_on_char '$' hash with [ "pbkdf2-sha256"; iters; _; _ ] -> iters = "600000" | _ -> false)
+  && h.verify ~password:"pw" ~hash
+
+let%fixture raises_invalid_arg f = match f () with exception Invalid_argument _ -> true | _ -> false
+
+let%test "password_hasher rejects invalid hashes and iterations" =
+  let h = password_hasher ~iterations:2 () in
+  (not (h.verify ~password:"pw" ~hash:"not-a-hash"))
+  && (not (h.verify ~password:"pw" ~hash:"pbkdf2-sha256$0$salt$derived"))
+  && raises_invalid_arg (fun () -> password_hasher ~iterations:0 ())
+
 let hasher = password_hasher
 
 type validation_error =
@@ -102,6 +161,10 @@ let string_of_validation_error = function
 let describe_errors = function
   | [] -> ""
   | errors -> String.concat "; " (List.map string_of_validation_error errors)
+
+let%test "describe_errors is stable and concise" =
+  describe_errors [ Too_short 8; Missing_digit ] =
+  "Password must be at least 8 characters; Password must contain a digit"
 
 type policy = {
   min_length : int;
@@ -150,6 +213,10 @@ let policy ?(min_length = 8) ?(max_length = Some 1024) ?(require_lowercase = fal
     reject_username;
     banned = List.filter_map (fun s -> let s = normalize s in if s = "" then None else Some s) banned;
   }
+
+let%test "policy constructor validates bounds" =
+  raises_invalid_arg (fun () -> policy ~min_length:0 ())
+  && raises_invalid_arg (fun () -> policy ~min_length:10 ~max_length:(Some 9) ())
 
 let default_policy = policy ()
 
@@ -216,56 +283,8 @@ let validate ?email ?username ?(policy = default_policy) password =
   in
   match errors with [] -> Ok () | errors -> Error errors
 
-let is_valid ?email ?username ?policy password =
-  match validate ?email ?username ?policy password with Ok () -> true | Error _ -> false
-
-(* ---- inline tests ---- *)
-
-let raises_invalid_arg f = match f () with exception Invalid_argument _ -> true | _ -> false
-
-let has_error pred = function
-  | Ok () -> false
-  | Error errors -> List.exists pred errors
-
-let%test "password_hasher verifies matching passwords and rejects wrong ones" =
-  let h = password_hasher ~iterations:2 () in
-  let hash = h.hash ~password:"correct horse battery staple" in
-  h.verify ~password:"correct horse battery staple" ~hash && not (h.verify ~password:"wrong" ~hash)
-
-let%test "password_hasher rejects invalid hashes and iterations" =
-  let h = password_hasher ~iterations:2 () in
-  (not (h.verify ~password:"pw" ~hash:"not-a-hash"))
-  && (not (h.verify ~password:"pw" ~hash:"pbkdf2-sha256$0$salt$derived"))
-  && raises_invalid_arg (fun () -> password_hasher ~iterations:0 ())
-
-let%test "a hash is a current one as long as a new one would have as many rounds" =
-  let few = password_hasher ~iterations:2 () and more = password_hasher ~iterations:3 () in
-  let hash = few.hash ~password:"pw" in
-  few.is_current ~hash && more.verify ~password:"pw" ~hash
-  && not (more.is_current ~hash || few.is_current ~hash:"$2b$10$N9qo8uLOickgx2ZMRZoMye" || few.is_current ~hash:"")
-
-let%test "default hasher uses the OWASP-2023 iteration floor (600k) [budget 1500ms: running 600k PBKDF2 iterations is the point]" =
-  let h = password_hasher () in
-  let hash = h.hash ~password:"pw" in
-  (match String.split_on_char '$' hash with [ "pbkdf2-sha256"; iters; _; _ ] -> iters = "600000" | _ -> false)
-  && h.verify ~password:"pw" ~hash
-
-let%test "policy constructor validates bounds" =
-  raises_invalid_arg (fun () -> policy ~min_length:0 ())
-  && raises_invalid_arg (fun () -> policy ~min_length:10 ~max_length:(Some 9) ())
-
 let%test "default policy accepts long non-common passwords" =
   validate "correct horse battery staple" = Ok ()
-
-let%test "default policy rejects short and common passwords" =
-  has_error (function Too_short 8 -> true | _ -> false) (validate "short")
-  && has_error (function Banned -> true | _ -> false) (validate "password")
-
-let%test "policy can reject email and username substrings" =
-  has_error (function Contains_email -> true | _ -> false)
-    (validate ~email:"ADA@example.com" "x-ada@example.com-y")
-  && has_error (function Contains_username -> true | _ -> false)
-       (validate ~username:"AdaLovelace" "x-adalovelace-y")
 
 let%test "strict policy requires character classes" =
   match validate ~policy:strict_policy "alllowercasepassword" with
@@ -283,40 +302,19 @@ let%test "custom policy can disable email and username rejection" =
   let policy = policy ~reject_email:false ~reject_username:false () in
   validate ~policy ~email:"ada@example.com" ~username:"ada" "ada@example.com-ada-long" = Ok ()
 
-let%test "describe_errors is stable and concise" =
-  describe_errors [ Too_short 8; Missing_digit ] =
-  "Password must be at least 8 characters; Password must contain a digit"
+let%fixture has_error pred = function
+  | Ok () -> false
+  | Error errors -> List.exists pred errors
 
-(* PBKDF2-HMAC-SHA256 known answers (first 32-byte block): RFC 7914 §11 (c=1) and the widely published
-   "password"/"salt" vectors (c=2, c=4096) — pins the derivation itself, not just hash/verify symmetry *)
-let%test "pbkdf2_sha256 matches the published test vectors (and plain HMAC for a key over one block)" =
-  let hex s = String.concat "" (List.map (fun c -> Printf.sprintf "%02x" (Char.code c)) (List.of_seq (String.to_seq s))) in
-  hex (pbkdf2_sha256 ~password:"passwd" ~salt:"salt" ~iterations:1)
-  = "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
-  && hex (pbkdf2_sha256 ~password:"password" ~salt:"salt" ~iterations:2)
-     = "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43"
-  && hex (pbkdf2_sha256 ~password:"password" ~salt:"salt" ~iterations:4096)
-     = "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a"
-  && (let long = String.make 100 'k' in
-      pbkdf2_sha256 ~password:long ~salt:"s" ~iterations:1 = hmac_sha256 ~key:long ("s" ^ int32_be 1))
+let%test "default policy rejects short and common passwords" =
+  has_error (function Too_short 8 -> true | _ -> false) (validate "short")
+  && has_error (function Banned -> true | _ -> false) (validate "password")
 
-(* the C stretch against the textbook definition over digestif's HMAC, at every salt length that moves
-   the padding (0–130 bytes: the 55/56/64 boundaries), keys under, at and over one block *)
-let%test "pbkdf2_sha256 (C) = the textbook PBKDF2 over digestif's HMAC, across the padding boundaries" =
-  let reference ~password ~salt ~iterations =
-    let u = ref (hmac_sha256 ~key:password (salt ^ int32_be 1)) in
-    let acc = Bytes.of_string !u in
-    for _ = 2 to iterations do
-      u := hmac_sha256 ~key:password !u;
-      xor_into acc !u
-    done;
-    Bytes.unsafe_to_string acc
-  in
-  List.for_all
-    (fun password ->
-      List.for_all
-        (fun n ->
-          let salt = String.init n (fun i -> Char.chr ((i * 37 + n) land 0xff)) in
-          pbkdf2_sha256 ~password ~salt ~iterations:3 = reference ~password ~salt ~iterations:3)
-        (List.init 131 Fun.id))
-    [ ""; "pw"; String.make 63 'a'; String.make 64 'b'; String.make 65 'c'; String.make 200 '\xff' ]
+let%test "policy can reject email and username substrings" =
+  has_error (function Contains_email -> true | _ -> false)
+    (validate ~email:"ADA@example.com" "x-ada@example.com-y")
+  && has_error (function Contains_username -> true | _ -> false)
+       (validate ~username:"AdaLovelace" "x-adalovelace-y")
+
+let is_valid ?email ?username ?policy password =
+  match validate ?email ?username ?policy password with Ok () -> true | Error _ -> false

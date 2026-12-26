@@ -66,6 +66,9 @@ let absolute_exe () =
 (* A dune build artifact: its path vanishes with the next [dune clean] (or a branch switch). *)
 let is_build_artifact path = find_sub path "/_build/" <> None
 
+let%test "is_build_artifact: only a path inside a dune _build tree" =
+  is_build_artifact "/r/_build/default/cli/fennec.exe" && not (is_build_artifact "/home/u/.opam/5.4.1/bin/fennec")
+
 (* where a build-artifact fennec is kept for the GLOBAL hooks: fennec's own state dir *)
 let stable_hook_path () =
   Filename.concat (Filename.concat (Filename.concat (Dirs.state ()) "fennec") "bin") "fennec"
@@ -94,6 +97,32 @@ let resolve_hook_exe ~exe ~dest =
       dest
     with _ -> (try Sys.remove tmp with _ -> ()); exe
 
+(* ──── the hook binary ──── *)
+let%fixture with_tmp_dir_ f =
+  let d = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-hookexe-%d-%d" (Unix.getpid ()) (Random.bits ())) in
+  Unix.mkdir d 0o755;
+  Fun.protect ~finally:(fun () -> Dirs.remove_tree d) (fun () -> f d)
+
+let%test "an installed fennec is used as it is (no copy)" =
+  with_tmp_dir_ (fun d ->
+      let dest = Filename.concat d "state/fennec" in
+      resolve_hook_exe ~exe:"/usr/local/bin/fennec" ~dest = "/usr/local/bin/fennec" && not (Sys.file_exists dest))
+
+let%test "a build artifact is copied to the stable path, executable and byte-identical [budget 250ms: copies a program on disk]" =
+  with_tmp_dir_ (fun d ->
+      let art_dir = Filename.concat d "_build/default/cli" in
+      ignore (Sys.command ("mkdir -p " ^ Filename.quote art_dir));
+      let exe = Filename.concat art_dir "fennec.exe" in
+      Out_channel.with_open_bin exe (fun oc -> output_string oc "#!/bin/sh\necho fennec\n");
+      Unix.chmod exe 0o755;
+      let dest = Filename.concat d "state/fennec/bin/fennec" in
+      let got = resolve_hook_exe ~exe ~dest in
+      got = dest
+      && In_channel.with_open_bin dest In_channel.input_all = "#!/bin/sh\necho fennec\n"
+      && (Unix.stat dest).Unix.st_perm land 0o111 <> 0
+      (* the copy survives the artifact going away (dune clean) *)
+      && (Sys.remove exe; Sys.file_exists dest))
+
 (* resolved once per process: the copy happens at most once per attach *)
 let hook_exe = lazy (resolve_hook_exe ~exe:(absolute_exe ()) ~dest:(stable_hook_path ()))
 
@@ -111,6 +140,10 @@ let marker = "fennec-fastlane"
    selects the injection shape. *)
 let agent_command ~harness_id =
   Filename.quote (Lazy.force hook_exe) ^ " agent hook --harness " ^ harness_id ^ " # " ^ marker
+
+let%test "agent command carries the marker + the baked harness id, and execs fennec agent hook" =
+  let c = agent_command ~harness_id:"vibe" in
+  contains c "fennec-fastlane" && contains c "--harness vibe" && contains c "agent hook"
 
 (* The PRE-tool mark command: snapshot the journal's latest id just BEFORE an edit, so the post-tool
    hook ({!agent_command}) reports exactly THAT edit's verdict and skips any leftover/background settle
@@ -148,6 +181,14 @@ let hook_json ?timeout ~event ?matcher ~command () =
     (`Assoc [ ("hooks", `Assoc [ (event, `List [ hook_entry_json ?timeout ?matcher ~command () ]) ]) ])
   ^ "\n"
 
+let%test "hook json includes the post-tool matcher and command" =
+  let json = hook_json ~event:"PostToolUse" ~matcher:"Edit|Write" ~command:"fennec agent hook" () in
+  contains json "\"PostToolUse\"" && contains json "fennec agent hook"
+
+let%test "gemini-style ms timeout threads into the entry" =
+  let json = hook_json ~timeout:15000 ~event:"AfterTool" ~matcher:"write_file" ~command:"x" () in
+  contains json "\"AfterTool\"" && contains json "15000"
+
 let assoc_replace key value fields =
   let rec go acc = function
     | [] -> List.rev ((key, value) :: acc)
@@ -182,6 +223,40 @@ let merge_hook_json ?timeout ?matcher text ~event ~command ~marker =
   | exception Yojson.Json_error msg -> Error ("existing config is not valid JSON: " ^ msg)
   | exception Failure msg -> Error (msg ^ "; left unchanged")
 
+let%test "merge preserves existing top-level settings" =
+  match merge_hook_json "{\n  \"model\": \"haiku\"\n}\n" ~event:"PostToolUse" ~matcher:"Edit" ~command:"fennec agent hook" ~marker:"fennec-fastlane:abc" with
+  | Ok json -> contains json "\"model\": \"haiku\"" && contains json "\"hooks\""
+  | Error _ -> false
+
+let%test "merge of a PreToolUse entry preserves an existing PostToolUse one" =
+  (* installing the mark (pre) must not clobber the hook (post) — adapters install both into one file *)
+  let with_post = "{\n  \"hooks\": {\"PostToolUse\": [{\"matcher\":\"Edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"post # fennec-fastlane\"}]}]}\n}\n" in
+  match merge_hook_json with_post ~event:"PreToolUse" ~matcher:"Edit" ~command:"mark # fennec-fastlane" ~marker:"fennec-fastlane" with
+  | Ok json -> contains json "\"PreToolUse\"" && contains json "\"PostToolUse\"" && contains json "post # fennec-fastlane" && contains json "mark # fennec-fastlane"
+  | Error _ -> false
+
+let%test "merge refuses non-object settings" =
+  match merge_hook_json "[]" ~event:"PostToolUse" ~matcher:"Edit" ~command:"fennec agent hook" ~marker:"fennec-fastlane:abc" with
+  | Ok _ -> false
+  | Error msg -> contains msg "not a JSON object"
+
+let%test "merge replaces the marked fennec hook and keeps unrelated hooks" =
+  let old =
+    "{\n\
+    \  \"hooks\": {\n\
+    \    \"PostToolUse\": [\n\
+    \      {\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo old # fennec-fastlane:abc\"}]},\n\
+    \      {\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]}\n\
+    \    ],\n\
+    \    \"Stop\": [{\"hooks\":[{\"type\":\"command\",\"command\":\"echo stop\"}]}]\n\
+    \  }\n\
+     }"
+  in
+  match merge_hook_json old ~event:"PostToolUse" ~matcher:"Edit" ~command:"fennec agent hook # fennec-fastlane:abc" ~marker:"fennec-fastlane:abc" with
+  | Error _ -> false
+  | Ok json ->
+    contains json "echo keep" && contains json "echo stop" && contains json "fennec agent hook" && not (contains json "echo old")
+
 (* remove ONLY our marked PostToolUse entry from an existing JSON config (the detach side of merge);
    leaves the file otherwise byte-for-byte and reports whether anything changed. *)
 let strip_hook_json text ~marker =
@@ -211,6 +286,32 @@ let strip_hook_json text ~marker =
     | _ -> Ok (text, false))
   | _ -> Ok (text, false)
   | exception Yojson.Json_error msg -> Error ("existing config is not valid JSON: " ^ msg)
+
+let%test "strip removes our hook and reports the change, leaving others" =
+  let old =
+    "{\n\
+    \  \"hooks\": {\n\
+    \    \"PostToolUse\": [\n\
+    \      {\"matcher\":\"Edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo ours # fennec-fastlane:abc\"}]},\n\
+    \      {\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]}\n\
+    \    ]\n\
+    \  }\n\
+     }"
+  in
+  match strip_hook_json old ~marker:"fennec-fastlane:abc" with
+  | Ok (json, true) -> contains json "echo keep" && not (contains json "echo ours")
+  | _ -> false
+
+let%test "strip on a config without our hook is a no-op" =
+  match strip_hook_json "{\n  \"model\": \"x\"\n}\n" ~marker:"fennec-fastlane:abc" with
+  | Ok (_, false) -> true
+  | _ -> false
+
+let%test "strip the ONLY hook leaves no empty hooks/PostToolUse residue" =
+  let only = "{\n  \"model\": \"x\",\n  \"hooks\": {\"PostToolUse\": [{\"matcher\":\"Edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"c # fennec-fastlane:abc\"}]}]}\n}\n" in
+  match strip_hook_json only ~marker:"fennec-fastlane:abc" with
+  | Ok (json, true) -> contains json "\"model\"" && not (contains json "PostToolUse") && not (contains json "\"hooks\"")
+  | _ -> false
 
 (* the idempotent installer Claude + Codex share. Writes a fresh file when none exists; otherwise
    merges (replacing a stale fennec entry, preserving everything else). *)
@@ -258,6 +359,18 @@ let install_script_file ~harness_id ~path ~command =
     (try Unix.chmod path 0o755 with _ -> ());
     { harness = harness_id; path; changed = true; message = "hook script installed" }
 
+let%test "script-file install writes an exec wrapper + marker; refuses a non-ours file" =
+  let dir = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-script-" ^ string_of_int (Unix.getpid ())) in
+  mkdir_p dir;
+  let p = Filename.concat dir "PostToolUse" in
+  Fun.protect ~finally:(fun () -> Dirs.remove_tree dir)
+    (fun () ->
+      let r = install_script_file ~harness_id:"cline" ~path:p ~command:"x # fennec-fastlane" in
+      let ours = match read_file p with Some b -> contains b marker && contains b "exec x" | None -> false in
+      write_file (Filename.concat dir "Other") "#!/bin/sh\necho hi\n";
+      let refused = (install_script_file ~harness_id:"cline" ~path:(Filename.concat dir "Other") ~command:"y # fennec-fastlane").changed = false in
+      r.changed && ours && refused)
+
 let uninstall_script_file ~harness_id ~path =
   match read_file path with
   | Some existing when contains existing marker ->
@@ -281,6 +394,10 @@ let cursor_merge text ~event ~matcher ~command ~marker =
   let base = assoc_replace "version" (`Int 1) (assoc_replace "hooks" (`Assoc hooks_fields) base) in
   pretty_to_string (`Assoc base) ^ "\n"
 
+let%test "cursor merge writes version:1 + a flat command/matcher entry, append-safe" =
+  let j = cursor_merge "" ~event:"postToolUse" ~matcher:"Write" ~command:"c # fennec-fastlane" ~marker:"fennec-fastlane" in
+  contains j "\"version\": 1" && contains j "\"postToolUse\"" && contains j "\"matcher\": \"Write\"" && contains j "\"command\""
+
 let install_cursor_json ~harness_id ~path ~event ~matcher ~command =
   let old = Option.value (read_file path) ~default:"" in
   let next = cursor_merge old ~event ~matcher ~command ~marker in
@@ -299,6 +416,10 @@ let render_camel ~event ~text =
   if String.trim text = "" then ""
   else "{\"hookSpecificOutput\":{\"hookEventName\":" ^ json_escape event ^ ",\"additionalContext\":" ^ json_escape text ^ "}}"
 
+let%test "render_camel wraps text as hookSpecificOutput.additionalContext" =
+  let j = render_camel ~event:"PostToolUse" ~text:"build ok" in
+  contains j "\"hookSpecificOutput\"" && contains j "\"additionalContext\":\"build ok\"" && contains j "\"PostToolUse\""
+
 (* Cline: a [contextModification] string, injected as a <hook_context> block. Cline keys hooks by the
    script's FILE name, so [event] is unused. It needs a JSON object on stdout — "{}" is the no-op. *)
 let render_cline ~event:_ ~text =
@@ -309,134 +430,9 @@ let render_cline ~event:_ ~text =
 let render_cursor ~event:_ ~text =
   if String.trim text = "" then "" else "{\"additional_context\":" ^ json_escape text ^ "}"
 
-(* ── tests: the harness-agnostic kit ─────────────────────────────────────────────────────────────*)
-
-let%test "agent command carries the marker + the baked harness id, and execs fennec agent hook" =
-  let c = agent_command ~harness_id:"vibe" in
-  contains c "fennec-fastlane" && contains c "--harness vibe" && contains c "agent hook"
-
-let%test "hook json includes the post-tool matcher and command" =
-  let json = hook_json ~event:"PostToolUse" ~matcher:"Edit|Write" ~command:"fennec agent hook" () in
-  contains json "\"PostToolUse\"" && contains json "fennec agent hook"
-
-let%test "gemini-style ms timeout threads into the entry" =
-  let json = hook_json ~timeout:15000 ~event:"AfterTool" ~matcher:"write_file" ~command:"x" () in
-  contains json "\"AfterTool\"" && contains json "15000"
-
 let%test "render_camel/cline/cursor are empty-safe and carry the verdict" =
   render_camel ~event:"AfterTool" ~text:"" = "" && render_cursor ~event:"x" ~text:"" = ""
   && render_cline ~event:"x" ~text:"" = "{}"
   && contains (render_camel ~event:"AfterTool" ~text:"build ok") "\"additionalContext\":\"build ok\""
   && contains (render_cline ~event:"x" ~text:"build ok") "\"contextModification\":\"build ok\""
   && contains (render_cursor ~event:"x" ~text:"build ok") "\"additional_context\":\"build ok\""
-
-let%test "cursor merge writes version:1 + a flat command/matcher entry, append-safe" =
-  let j = cursor_merge "" ~event:"postToolUse" ~matcher:"Write" ~command:"c # fennec-fastlane" ~marker:"fennec-fastlane" in
-  contains j "\"version\": 1" && contains j "\"postToolUse\"" && contains j "\"matcher\": \"Write\"" && contains j "\"command\""
-
-let%test "script-file install writes an exec wrapper + marker; refuses a non-ours file" =
-  let dir = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-script-" ^ string_of_int (Unix.getpid ())) in
-  mkdir_p dir;
-  let p = Filename.concat dir "PostToolUse" in
-  Fun.protect ~finally:(fun () -> Dirs.remove_tree dir)
-    (fun () ->
-      let r = install_script_file ~harness_id:"cline" ~path:p ~command:"x # fennec-fastlane" in
-      let ours = match read_file p with Some b -> contains b marker && contains b "exec x" | None -> false in
-      write_file (Filename.concat dir "Other") "#!/bin/sh\necho hi\n";
-      let refused = (install_script_file ~harness_id:"cline" ~path:(Filename.concat dir "Other") ~command:"y # fennec-fastlane").changed = false in
-      r.changed && ours && refused)
-
-let%test "merge preserves existing top-level settings" =
-  match merge_hook_json "{\n  \"model\": \"haiku\"\n}\n" ~event:"PostToolUse" ~matcher:"Edit" ~command:"fennec agent hook" ~marker:"fennec-fastlane:abc" with
-  | Ok json -> contains json "\"model\": \"haiku\"" && contains json "\"hooks\""
-  | Error _ -> false
-
-let%test "merge of a PreToolUse entry preserves an existing PostToolUse one" =
-  (* installing the mark (pre) must not clobber the hook (post) — adapters install both into one file *)
-  let with_post = "{\n  \"hooks\": {\"PostToolUse\": [{\"matcher\":\"Edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"post # fennec-fastlane\"}]}]}\n}\n" in
-  match merge_hook_json with_post ~event:"PreToolUse" ~matcher:"Edit" ~command:"mark # fennec-fastlane" ~marker:"fennec-fastlane" with
-  | Ok json -> contains json "\"PreToolUse\"" && contains json "\"PostToolUse\"" && contains json "post # fennec-fastlane" && contains json "mark # fennec-fastlane"
-  | Error _ -> false
-
-let%test "merge refuses non-object settings" =
-  match merge_hook_json "[]" ~event:"PostToolUse" ~matcher:"Edit" ~command:"fennec agent hook" ~marker:"fennec-fastlane:abc" with
-  | Ok _ -> false
-  | Error msg -> contains msg "not a JSON object"
-
-let%test "merge replaces the marked fennec hook and keeps unrelated hooks" =
-  let old =
-    "{\n\
-    \  \"hooks\": {\n\
-    \    \"PostToolUse\": [\n\
-    \      {\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo old # fennec-fastlane:abc\"}]},\n\
-    \      {\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]}\n\
-    \    ],\n\
-    \    \"Stop\": [{\"hooks\":[{\"type\":\"command\",\"command\":\"echo stop\"}]}]\n\
-    \  }\n\
-     }"
-  in
-  match merge_hook_json old ~event:"PostToolUse" ~matcher:"Edit" ~command:"fennec agent hook # fennec-fastlane:abc" ~marker:"fennec-fastlane:abc" with
-  | Error _ -> false
-  | Ok json ->
-    contains json "echo keep" && contains json "echo stop" && contains json "fennec agent hook" && not (contains json "echo old")
-
-let%test "strip removes our hook and reports the change, leaving others" =
-  let old =
-    "{\n\
-    \  \"hooks\": {\n\
-    \    \"PostToolUse\": [\n\
-    \      {\"matcher\":\"Edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo ours # fennec-fastlane:abc\"}]},\n\
-    \      {\"matcher\":\"Bash\",\"hooks\":[{\"type\":\"command\",\"command\":\"echo keep\"}]}\n\
-    \    ]\n\
-    \  }\n\
-     }"
-  in
-  match strip_hook_json old ~marker:"fennec-fastlane:abc" with
-  | Ok (json, true) -> contains json "echo keep" && not (contains json "echo ours")
-  | _ -> false
-
-let%test "strip on a config without our hook is a no-op" =
-  match strip_hook_json "{\n  \"model\": \"x\"\n}\n" ~marker:"fennec-fastlane:abc" with
-  | Ok (_, false) -> true
-  | _ -> false
-
-let%test "strip the ONLY hook leaves no empty hooks/PostToolUse residue" =
-  let only = "{\n  \"model\": \"x\",\n  \"hooks\": {\"PostToolUse\": [{\"matcher\":\"Edit\",\"hooks\":[{\"type\":\"command\",\"command\":\"c # fennec-fastlane:abc\"}]}]}\n}\n" in
-  match strip_hook_json only ~marker:"fennec-fastlane:abc" with
-  | Ok (json, true) -> contains json "\"model\"" && not (contains json "PostToolUse") && not (contains json "\"hooks\"")
-  | _ -> false
-
-let%test "render_camel wraps text as hookSpecificOutput.additionalContext" =
-  let j = render_camel ~event:"PostToolUse" ~text:"build ok" in
-  contains j "\"hookSpecificOutput\"" && contains j "\"additionalContext\":\"build ok\"" && contains j "\"PostToolUse\""
-
-(* ──── the hook binary ──── *)
-
-let with_tmp_dir_ f =
-  let d = Filename.concat (Filename.get_temp_dir_name ()) (Printf.sprintf "fennec-hookexe-%d-%d" (Unix.getpid ()) (Random.bits ())) in
-  Unix.mkdir d 0o755;
-  Fun.protect ~finally:(fun () -> Dirs.remove_tree d) (fun () -> f d)
-
-let%test "an installed fennec is used as it is (no copy)" =
-  with_tmp_dir_ (fun d ->
-      let dest = Filename.concat d "state/fennec" in
-      resolve_hook_exe ~exe:"/usr/local/bin/fennec" ~dest = "/usr/local/bin/fennec" && not (Sys.file_exists dest))
-
-let%test "a build artifact is copied to the stable path, executable and byte-identical [budget 250ms: copies a program on disk]" =
-  with_tmp_dir_ (fun d ->
-      let art_dir = Filename.concat d "_build/default/cli" in
-      ignore (Sys.command ("mkdir -p " ^ Filename.quote art_dir));
-      let exe = Filename.concat art_dir "fennec.exe" in
-      Out_channel.with_open_bin exe (fun oc -> output_string oc "#!/bin/sh\necho fennec\n");
-      Unix.chmod exe 0o755;
-      let dest = Filename.concat d "state/fennec/bin/fennec" in
-      let got = resolve_hook_exe ~exe ~dest in
-      got = dest
-      && In_channel.with_open_bin dest In_channel.input_all = "#!/bin/sh\necho fennec\n"
-      && (Unix.stat dest).Unix.st_perm land 0o111 <> 0
-      (* the copy survives the artifact going away (dune clean) *)
-      && (Sys.remove exe; Sys.file_exists dest))
-
-let%test "is_build_artifact: only a path inside a dune _build tree" =
-  is_build_artifact "/r/_build/default/cli/fennec.exe" && not (is_build_artifact "/home/u/.opam/5.4.1/bin/fennec")
-

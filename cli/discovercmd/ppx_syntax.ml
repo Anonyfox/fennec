@@ -153,6 +153,9 @@ let description rest =
   let d = String.concat "\n\n" paragraphs in
   List.fold_left (fun d copula -> let l = String.length copula in if String.length d > l && String.sub d 0 l = copula then String.sub d l (String.length d - l) else d) d [ "is "; "are " ]
 
+let%test "the description is unwrapped and drops the copula joining it to the code" =
+  description "is a typed\n    query: filter by field.\n\n    Second paragraph." = "a typed query: filter by field.\n\nSecond paragraph."
+
 (* every documented piece of syntax at a parsed ppx source's top level. The head is the token naming
    what the documented binding declares ([[%set …]] in an example that also shows [[%q …]]); a floating
    doc, which declares nothing itself, takes its first token. *)
@@ -211,17 +214,16 @@ let extract ~package ~library ~file ~contents : public_item list * evidence list
     in
     (items, evidence, List.filter (fun d -> not (List.exists (fun (e : entry) -> covers d e.name) docs)) (declared str))
 
-(** [usage_token head] — what a use of the syntax looks like in source ([let[@cron] → "[@cron"],
-    [[%q] → "[%q"], [let%test] → "let%test"]), for finding its evidence *)
-let usage_token head =
-  if String.length head > 4 && String.sub head 0 4 = "let%" then head
-  else
-    let h = if String.length head > 3 && String.sub head 0 3 = "let" then String.sub head 3 (String.length head - 3) else head in
-    if String.length h > 0 && h.[String.length h - 1] = ']' then String.sub h 0 (String.length h - 1) else h
+let%test "the head is the token naming what the binding declares, not the first one shown" =
+  let src = {|
+(** [Pulse.update c ~where:[%q id = x] [%set status = Shipped]] a typed update. *)
+let set_expander = Extension.declare "set" Extension.Context.expression p expand
+|} in
+  match extract ~package:"p" ~library:"l" ~file:"x.ml" ~contents:src with
+  | [ i ], _, [] -> i.path = "[%set]"
+  | _ -> false
 
-(* ──── tests ──── *)
-
-let src =
+let%fixture src =
   {|
 (** [let[@cron "0 3 * * *"] nightly () = …] runs the function on a cron schedule. *)
 let cron_attr = Attribute.declare "cron" Attribute.Context.value_binding p (fun s -> s)
@@ -245,9 +247,10 @@ let rewrite = function
   | _ -> ()
 |}
 
-let items, evidence, undocumented = extract ~package:"p" ~library:"l" ~file:"x.ml" ~contents:src
+let%fixture of_src () = extract ~package:"p" ~library:"l" ~file:"x.ml" ~contents:src
 
 let%test "documented syntax becomes items: head, example, doc" =
+  let items, _, _ = of_src () in
   let find h = List.find_opt (fun (i : public_item) -> i.path = h) items in
   (match find "let[@cron]" with
    | Some i -> i.signature = Some "let[@cron \"0 3 * * *\"] nightly () = …" && i.doc = Some "runs the function on a cron schedule." && i.id = "syn:let[@cron]"
@@ -255,23 +258,21 @@ let%test "documented syntax becomes items: head, example, doc" =
   && Option.is_some (find "[@non_empty]") && Option.is_some (find "[%q]") && Option.is_some (find "let%optimistic")
 
 let%test "the documented example is the syntax's own evidence, captioned with what it does" =
+  let _, evidence, _ = of_src () in
   List.exists (fun (e : evidence) -> e.apis = [ "syn:let[@cron]" ] && e.label = "let[@cron] — runs the function on a cron schedule")
     evidence
 
-let%test "the description is unwrapped and drops the copula joining it to the code" =
-  description "is a typed\n    query: filter by field.\n\n    Second paragraph." = "a typed query: filter by field.\n\nSecond paragraph."
-
-let%test "the head is the token naming what the binding declares, not the first one shown" =
-  let src = {|
-(** [Pulse.update c ~where:[%q id = x] [%set status = Shipped]] a typed update. *)
-let set_expander = Extension.declare "set" Extension.Context.expression p expand
-|} in
-  match extract ~package:"p" ~library:"l" ~file:"x.ml" ~contents:src with
-  | [ i ], _, [] -> i.path = "[%set]"
-  | _ -> false
-
 let%test "every accepted name is read — direct declares, forwarding helpers, hand matches — and the gaps reported" =
+  let _, _, undocumented = of_src () in
   undocumented = [ "every"; "trim" ]
+
+(** [usage_token head] — what a use of the syntax looks like in source ([let[@cron] → "[@cron"],
+    [[%q] → "[%q"], [let%test] → "let%test"]), for finding its evidence *)
+let usage_token head =
+  if String.length head > 4 && String.sub head 0 4 = "let%" then head
+  else
+    let h = if String.length head > 3 && String.sub head 0 3 = "let" then String.sub head 3 (String.length head - 3) else head in
+    if String.length h > 0 && h.[String.length h - 1] = ']' then String.sub h 0 (String.length h - 1) else h
 
 let%test "usage tokens are what a use looks like in source" =
   usage_token "let[@cron]" = "[@cron" && usage_token "[%q]" = "[%q" && usage_token "let%test" = "let%test"

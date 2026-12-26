@@ -24,6 +24,11 @@ let slugify name =
   let s = if String.length s > 0 && s.[String.length s - 1] = '-' then String.sub s 0 (String.length s - 1) else s in
   if s = "" then "pack" else s
 
+let%test "a pack's id reads like its name and is a valid org id" =
+  slugify "Sandstone Crew!" = "sandstone-crew" && slugify "  --  " = "pack"
+  && slugify "Über Den & Co." = "ber-den-co"
+  && String.length (slugify (String.make 80 'a')) = 24
+
 let fresh_id name = slugify name ^ "-" ^ String.lowercase_ascii (Pulse.Random.id ~n:5 ())
 
 let ok_or_fail = function Ok x -> x | Error e -> failwith (Accounts.string_of_error e)
@@ -88,8 +93,3 @@ let of_user uid =
   Accounts.user_orgs (Accounts.current ()) uid
   |> List.filter_map (fun (m : Accounts.Org.membership) -> find m.org_id)
   |> List.sort (fun (a : Pack.t) b -> compare (String.lowercase_ascii a.name) (String.lowercase_ascii b.name))
-
-let%test "a pack's id reads like its name and is a valid org id" =
-  slugify "Sandstone Crew!" = "sandstone-crew" && slugify "  --  " = "pack"
-  && slugify "Über Den & Co." = "ber-den-co"
-  && String.length (slugify (String.make 80 'a')) = 24

@@ -84,6 +84,10 @@ let request ?request_id ?ip ?user_agent () =
     user_agent = clean_opt user_agent;
   }
 
+let%test "request drops blank values" =
+  request ~request_id:" req-1 " ~ip:" " ~user_agent:" Browser " ()
+  = { request_id = Some "req-1"; ip = None; user_agent = Some "Browser" }
+
 let normalize_name raw =
   let raw = String.lowercase_ascii (String.trim raw) in
   let b = Buffer.create (String.length raw) in
@@ -172,6 +176,13 @@ let string_of_outcome = function
   | Success -> "success"
   | Failure reason -> "failure:" ^ normalize_code reason
 
+let%test "string names are stable" =
+  string_of_kind Login = "login"
+  && string_of_kind (Custom "Password Reset!") = "custom:password_reset"
+  && string_of_actor (System "SCIM Sync") = "system:scim_sync"
+  && string_of_mechanism (Saml "Corp SSO") = "saml:corp_sso"
+  && string_of_outcome (Failure "bad password") = "failure:bad_password"
+
 let sensitive_key key =
   let key = normalize_name key in
   let contains needle =
@@ -217,6 +228,22 @@ let sanitize_metadata metadata =
   Hashtbl.fold (fun key value acc -> (key, value) :: acc) table []
   |> List.sort (fun (a, _) (b, _) -> String.compare a b)
 
+let%test "metadata redacts secret-bearing keys and keeps last value" =
+  sanitize_metadata
+    [
+      ("access_token", "raw-token");
+      ("Provider", "github");
+      ("provider", "gitlab");
+      ("password", "secret");
+      ("note", " ok ");
+    ]
+  = [
+      ("access_token", "[redacted]");
+      ("note", "ok");
+      ("password", "[redacted]");
+      ("provider", "gitlab");
+    ]
+
 let event ?target_user_id ?org_id ?mechanism ?connection_id ?(request = empty_request) ?(metadata = []) ~id ~at kind actor outcome =
   {
     id = String.trim id;
@@ -231,6 +258,17 @@ let event ?target_user_id ?org_id ?mechanism ?connection_id ?(request = empty_re
     outcome;
     metadata = sanitize_metadata metadata;
   }
+
+let%test "event sanitizes optional fields and metadata" =
+  let e =
+    event ~id:" evt-1 " ~at:10. ~target_user_id:" user-1 " ~org_id:" " ~mechanism:(OAuth "GitHub")
+      ~metadata:[ ("refresh_token", "secret"); ("provider_subject", "123") ]
+      Login (User "actor-1") Success
+  in
+  e.id = "evt-1"
+  && e.target_user_id = Some "user-1"
+  && e.org_id = None
+  && e.metadata = [ ("provider_subject", "123"); ("refresh_token", "[redacted]") ]
 
 let add_opt key value acc = match value with None -> acc | Some value -> (key, value) :: acc
 
@@ -255,6 +293,22 @@ let to_fields event =
     |> add_opt "user_agent" event.request.user_agent
   in
   List.rev fields @ List.map (fun (k, v) -> ("meta." ^ k, v)) event.metadata
+
+let%test "to_fields is deterministic and excludes empty optionals" =
+  let e =
+    event ~id:"evt-1" ~at:1.25 ~request:(request ~request_id:"req-1" ())
+      ~metadata:[ ("reason", "bad_password") ] Login_failure Anonymous (Failure "bad_password")
+  in
+  to_fields e
+  = [
+      ("id", "evt-1");
+      ("at", "1.250");
+      ("kind", "login_failure");
+      ("actor", "anonymous");
+      ("outcome", "failure:bad_password");
+      ("request_id", "req-1");
+      ("meta.reason", "bad_password");
+    ]
 
 type store = {
   append_event : event -> (unit, string) result;
@@ -295,62 +349,6 @@ let memory_store () =
 
 let append store event = store.append_event event
 let list ?target_user_id ?org_id ?kind store = store.list_events ~target_user_id ~org_id ~kind
-
-(* ---- inline tests ---- *)
-
-let%test "string names are stable" =
-  string_of_kind Login = "login"
-  && string_of_kind (Custom "Password Reset!") = "custom:password_reset"
-  && string_of_actor (System "SCIM Sync") = "system:scim_sync"
-  && string_of_mechanism (Saml "Corp SSO") = "saml:corp_sso"
-  && string_of_outcome (Failure "bad password") = "failure:bad_password"
-
-let%test "request drops blank values" =
-  request ~request_id:" req-1 " ~ip:" " ~user_agent:" Browser " ()
-  = { request_id = Some "req-1"; ip = None; user_agent = Some "Browser" }
-
-let%test "metadata redacts secret-bearing keys and keeps last value" =
-  sanitize_metadata
-    [
-      ("access_token", "raw-token");
-      ("Provider", "github");
-      ("provider", "gitlab");
-      ("password", "secret");
-      ("note", " ok ");
-    ]
-  = [
-      ("access_token", "[redacted]");
-      ("note", "ok");
-      ("password", "[redacted]");
-      ("provider", "gitlab");
-    ]
-
-let%test "event sanitizes optional fields and metadata" =
-  let e =
-    event ~id:" evt-1 " ~at:10. ~target_user_id:" user-1 " ~org_id:" " ~mechanism:(OAuth "GitHub")
-      ~metadata:[ ("refresh_token", "secret"); ("provider_subject", "123") ]
-      Login (User "actor-1") Success
-  in
-  e.id = "evt-1"
-  && e.target_user_id = Some "user-1"
-  && e.org_id = None
-  && e.metadata = [ ("provider_subject", "123"); ("refresh_token", "[redacted]") ]
-
-let%test "to_fields is deterministic and excludes empty optionals" =
-  let e =
-    event ~id:"evt-1" ~at:1.25 ~request:(request ~request_id:"req-1" ())
-      ~metadata:[ ("reason", "bad_password") ] Login_failure Anonymous (Failure "bad_password")
-  in
-  to_fields e
-  = [
-      ("id", "evt-1");
-      ("at", "1.250");
-      ("kind", "login_failure");
-      ("actor", "anonymous");
-      ("outcome", "failure:bad_password");
-      ("request_id", "req-1");
-      ("meta.reason", "bad_password");
-    ]
 
 let%test "memory store is append-only and rejects duplicate ids" =
   let store = memory_store () in

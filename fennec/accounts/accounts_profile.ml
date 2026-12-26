@@ -41,16 +41,10 @@ let set_typed_profile (t : t) (codec : 'p profile_codec) (uid : user_id) (value 
 (* clear the profile (the [None] write), for symmetry with [set_typed_profile]. *)
 let clear_profile (t : t) (uid : user_id) : (user, error) result = set_profile t uid None
 
-(* ---- inline tests: round-trip + fail-safe (against the in-memory store) ----------------------------
-
-   The fixture lives in {!Accounts_native} (it needs [make] + an assembled store, both above the engine);
-   this module sits above {!Accounts_native}, so the tests open it for [test_accounts] / [memory_store]. *)
-open Accounts_native [@@warning "-33"]
-
 (* a small typed profile shape: { display_name : string; theme : string; age : int }. *)
 type demo_profile = { display_name : string; theme : string; age : int }
 
-let demo_codec : demo_profile profile_codec =
+let%fixture demo_codec () : demo_profile profile_codec =
   profile_codec
     Sift.(
       record (fun display_name theme age -> { display_name; theme; age })
@@ -65,20 +59,20 @@ let%test "typed profile round-trips through set_typed_profile / typed_profile" =
   | Error _ -> false
   | Ok user -> (
     let value = { display_name = "Ada Lovelace"; theme = "dark"; age = 36 } in
-    match set_typed_profile a demo_codec user.id value with
+    match set_typed_profile a (demo_codec ()) user.id value with
     | Error _ -> false
     | Ok user' -> (
       (* the stored slot is real BSON the framework still treats as opaque *)
       (match user'.profile with Some _ -> true | None -> false)
       (* and it decodes back to the exact value *)
-      && typed_profile demo_codec user' = Some value
-      && typed_profile_result demo_codec user' = Ok (Some value)))
+      && typed_profile (demo_codec ()) user' = Some value
+      && typed_profile_result (demo_codec ()) user' = Ok (Some value)))
 
 let%test "a user with no profile reads as None (fail-safe, not an error)" =
   let a = test_accounts () in
   match create_user a ~username:"bob" () with
   | Error _ -> false
-  | Ok user -> typed_profile demo_codec user = None && typed_profile_result demo_codec user = Ok None
+  | Ok user -> typed_profile (demo_codec ()) user = None && typed_profile_result (demo_codec ()) user = Ok None
 
 let%test "a FOREIGN / wrong-shape profile reads as None, and the result form reports the errors" =
   let a = test_accounts () in
@@ -90,18 +84,18 @@ let%test "a FOREIGN / wrong-shape profile reads as None, and the result form rep
     | Error _ -> false
     | Ok user' ->
       (* fail-safe: the reader yields None rather than a partial / raised value *)
-      typed_profile demo_codec user' = None
+      typed_profile (demo_codec ()) user' = None
       (* and the explicit form surfaces a non-empty error list (so an app CAN tell absent from foreign) *)
-      && (match typed_profile_result demo_codec user' with Error (_ :: _) -> true | _ -> false))
+      && (match typed_profile_result (demo_codec ()) user' with Error (_ :: _) -> true | _ -> false))
 
 let%test "clear_profile removes a previously-set typed profile" =
   let a = test_accounts () in
   match create_user a ~username:"dave" () with
   | Error _ -> false
   | Ok user -> (
-    match set_typed_profile a demo_codec user.id { display_name = "Dave"; theme = "light"; age = 20 } with
+    match set_typed_profile a (demo_codec ()) user.id { display_name = "Dave"; theme = "light"; age = 20 } with
     | Error _ -> false
     | Ok _ -> (
       match clear_profile a user.id with
       | Error _ -> false
-      | Ok user' -> user'.profile = None && typed_profile demo_codec user' = None))
+      | Ok user' -> user'.profile = None && typed_profile (demo_codec ()) user' = None))

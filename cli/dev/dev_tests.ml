@@ -138,6 +138,10 @@ let test_names_from_dune text =
   in
   find_from [] 0
 
+let%test "parses conventional dune test names" =
+  test_names_from_dune "(test\n (name widget_test)\n (libraries fennec.fur))\n"
+  = [ "widget_test" ]
+
 let rel_of_abs ~root path =
   let prefix = root ^ "/" in
   if starts_with path prefix then String.sub path (String.length prefix) (String.length path - String.length prefix)
@@ -229,6 +233,10 @@ let byte_mirror_target tg =
   let dir = Filename.dirname tg and base = Filename.basename tg in
   Filename.concat (Filename.concat dir "byte") base
 
+let%test "byte_mirror_target puts the byte exe in a sibling byte/ dir" =
+  byte_mirror_target "examples/site/widget_test/widget_test.exe"
+  = "examples/site/widget_test/byte/widget_test.exe"
+
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 (*  Execution                                                                *)
 (* ═══════════════════════════════════════════════════════════════════════════ *)
@@ -247,6 +255,32 @@ type result = {
   run_ms : float;      (* warm only: the test run (test-.cmo load) time (0 cold) *)
 }
 
+let%test "discovers conventional unit test targets under watched roots [budget 1000ms: a tree of files on disk]" =
+  let root = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-dev-tests-" ^ string_of_int (Unix.getpid ())) in
+  let app = Filename.concat root "examples/site/widget_test" in
+  let rec mkdir_p dir =
+    if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
+    else (mkdir_p (Filename.dirname dir); Unix.mkdir dir 0o755)
+  in
+  mkdir_p app;
+  Out_channel.with_open_text (Filename.concat app "dune") (fun oc ->
+      output_string oc "(test\n (name widget_test)\n (modules widget_test))\n");
+  let runners = discover ~inline:(Some []) root [ "examples/site" ] in
+  let ok =
+    List.exists
+      (fun (r : runner) ->
+        r.lib = "widget_test"
+        && r.target = "examples/site/widget_test/widget_test.exe"
+        && Filename.basename r.exe = "widget_test.exe")
+      runners
+  in
+  (try Sys.remove (Filename.concat app "dune") with _ -> ());
+  (try Unix.rmdir app with _ -> ());
+  (try Unix.rmdir (Filename.dirname app) with _ -> ());
+  (try Unix.rmdir (Filename.dirname (Filename.dirname app)) with _ -> ());
+  (try Unix.rmdir root with _ -> ());
+  ok
+
 type summary = { results : result list; total_passed : int; total_failed : int; ms : float }
 
 let summary_of results =
@@ -256,6 +290,12 @@ let summary_of results =
 let join earlier later =
   let ran_again (r : result) = List.exists (fun (again : result) -> again.lib = r.lib) later.results in
   summary_of (List.filter (fun r -> not (ran_again r)) earlier.results @ later.results)
+
+let%test "of two rounds, the later result of each library" =
+  let ran lib passed failed = { lib; passed; failed; output = ""; ms = 1.; via = Warm; dynlink_ms = 0.; run_ms = 0. } in
+  let both = join (summary_of [ ran "cards" 1 1; ran "lists" 0 3 ]) (summary_of [ ran "cards" 2 0 ]) in
+  List.map (fun (r : result) -> (r.lib, r.passed, r.failed)) both.results = [ ("lists", 0, 3); ("cards", 2, 0) ]
+  && both.total_passed = 2 && both.total_failed = 3 && both.ms = 2.
 
 type round =
   | Nothing_changed
@@ -301,6 +341,11 @@ let is_inline (r : runner) = Filename.basename r.target = "inline-test-runner.ex
    times as long; a test in a program of its own may need longer *)
 let settings r = ("HUNT_TIMING_LOCK", "off") :: (if is_inline r && limit_given = None then [ ("HUNT_LIMIT_S", "10") ] else [])
 
+let%test "a test says how long it may run, and whoever starts fennec dev may say another time" =
+  let of_library = { lib = "cards"; exe = ""; target = "web/.cards.inline-tests/inline-test-runner.exe" } in
+  List.mem ("HUNT_LIMIT_S", "10") (settings of_library) = (limit_given = None)
+  && settings { of_library with target = "cards_test/cards_test.exe" } = [ ("HUNT_TIMING_LOCK", "off") ]
+
 let never_ended t (r : runner) via =
   let output =
     Printf.sprintf "✗ %s has not ended after %.0f s, and was stopped. If it needs longer: HUNT_LIMIT_S=%.0f fennec dev" r.lib t.patience
@@ -331,12 +376,8 @@ let set_worker t w =
   t.worker <- w;
   Hashtbl.reset t.chains
 
-(* test-only: inject a describe string directly (so an integrated test can exercise the full
-   chain→worker→tally path without spawning `dune describe`, which would deadlock under dune runtest). *)
 let set_describe_for_test t d = t.describe <- Some d; Hashtbl.reset t.chains
 
-(* test-only: set the discovered runners directly, bypassing the filesystem scan, so an integrated
-   test is hermetic about which runner runs. *)
 let set_runners_for_test t rs = t.runners <- Some rs
 
 (* read `dune describe workspace`: in its own describe dir — lock-free while the watch runs
@@ -361,6 +402,25 @@ let stanzas t =
   |> List.map (fun dir -> let file = Filename.concat dir "dune" in (file, mtime file))
 
 let has_new_stanzas t = stanzas t <> t.stanzas
+
+let%test_unit "a dune file that is new, was written or has gone is seen, and nothing else [budget 1000ms: a tree of files on disk]" =
+  let root = Filename.temp_dir "fennec-stanzas" "" in
+  let file name = Filename.concat root name in
+  let write name = Out_channel.with_open_bin (file name) (fun out -> output_string out "(library (name cards))") in
+  List.iter (fun dir -> Sys.mkdir (file dir) 0o755) [ "app"; "app/cards"; "app/_build" ];
+  write "app/dune";
+  let t = create ~watch_roots:[ "app" ] ~root () in
+  t.stanzas <- stanzas t;
+  let seen what f = f (); let is_new = has_new_stanzas t in t.stanzas <- stanzas t; Hunt_unit.check what is_new in
+  let unseen what f = f (); Hunt_unit.check what (not (has_new_stanzas t)) in
+  unseen "nothing has changed" ignore;
+  unseen "a module" (fun () -> write "app/cards/cards.ml");
+  unseen "what dune itself has built" (fun () -> write "app/_build/dune");
+  seen "a new one" (fun () -> write "app/cards/dune");
+  seen "one that was written" (fun () -> Unix.utimes (file "app/dune") 1. 1.);
+  seen "one that has gone" (fun () -> Sys.remove (file "app/cards/dune"));
+  List.iter (fun name -> Sys.remove (file name)) [ "app/dune"; "app/cards/cards.ml"; "app/_build/dune" ];
+  List.iter (fun dir -> Sys.rmdir (file dir)) [ "app/_build"; "app/cards"; "app"; "" ]
 
 (* re-read the describe; true when the library graph changed (the chains are then re-derived, and
    runners re-discovered — the new graph may carry a new inline-tested library) *)
@@ -444,6 +504,27 @@ let libraries_from_dune dune_text ~exe =
   in
   match List.find_opt names_exe stanzas with Some s -> lib_words s | None -> []
 
+let%test "libraries_from_dune reads a (test) stanza's libraries by exe name" =
+  let text =
+    "(test\n (name widget_test)\n (modes byte exe)\n (modules widget_test)\n (libraries fennec.fur fur.server site_components site_store))\n\
+     (executable (name other_exe) (libraries other_lib))\n"
+  in
+  libraries_from_dune text ~exe:"widget_test"
+  = [ "fennec.fur"; "fur.server"; "site_components"; "site_store" ]
+
+let%test "libraries_from_dune picks the RIGHT stanza when several exes share a dune" =
+  let text =
+    "(test (name widget_test) (libraries a b))\n(executable (name other_exe) (libraries c d))\n"
+  in
+  libraries_from_dune text ~exe:"other_exe" = [ "c"; "d" ]
+
+let%test "libraries_from_dune handles a (tests (names …)) plural stanza" =
+  let text = "(tests (names foo bar) (libraries x y))\n" in
+  libraries_from_dune text ~exe:"bar" = [ "x"; "y" ]
+
+let%test "libraries_from_dune returns [] for an unknown exe (⇒ cold fallback)" =
+  libraries_from_dune "(test (name a) (libraries z))" ~exe:"nope" = []
+
 (* derive (and cache) the runner's app-local Dynlink chain, or a string saying why we can't. *)
 let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
   match Hashtbl.find_opt t.chains r.target with
@@ -507,7 +588,32 @@ let plan_targets (warm_objects : runner -> string list option) runners =
          match warm_objects r with Some objs -> List.filter Filename.is_relative objs | None -> [ r.target ])
   |> uniq
 
+let%fixture plan_runners_ =
+  [ { lib = "widget_test"; exe = "/r/_build/default/x/wt/widget_test.exe"; target = "x/wt/widget_test.exe" };
+    { lib = "some_lib"; exe = "/r/_build/default/x/.some_lib.inline-tests/inline-test-runner.exe";
+      target = "x/.some_lib.inline-tests/inline-test-runner.exe" } ]
+
+let%test "plan_targets: a warm runner is built as exactly its loaded objects — never its native exe" =
+  let warm (r : runner) =
+    if r.lib = "some_lib" then Some [ "x/some_lib.cma"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
+    else None
+  in
+  plan_targets warm plan_runners_
+  = [ "x/wt/widget_test.exe"; "x/some_lib.cma"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
+
+let%test "plan_targets: an installed archive in the chain is loaded, never asked of dune" =
+  plan_targets (fun _ -> Some [ "/opam/lib/fennec/pulse/fennec_pulse.cma"; "x/app.cma"; "x/own.cmo" ]) plan_runners_
+  = [ "x/app.cma"; "x/own.cmo" ]
+
+let%test "plan_targets: shared chain objects are built once" =
+  plan_targets (fun _ -> Some [ "x/shared.cma"; "x/own.cmo" ]) plan_runners_ = [ "x/shared.cma"; "x/own.cmo" ]
+
 let targets t = plan_targets (fun r -> Option.map Test_chain.objects (warm_chain t r)) (ensure t)
+
+let%test "targets with no worker: every runner keeps its native exe (the cold path, unchanged)" =
+  let t = create ~watch_roots:[ "x" ] ~root:"/r" () in
+  t.runners <- Some plan_runners_;
+  targets t = [ "x/wt/widget_test.exe"; "x/.some_lib.inline-tests/inline-test-runner.exe" ]
 
 (* A runner's input stamp: it is stale when ANY object it loads changed. An implementation-only edit
    rebuilds a library .cma without touching the runner .cmo, so probing the .cmo alone would miss it;
@@ -564,105 +670,6 @@ let run_changed ?(unless = Command.never) t =
   (match round with Ran _ -> List.iter (fun ((r : runner), now) -> Hashtbl.replace t.mtimes r.target now) changed | _ -> ());
   round
 
-let%test "parses conventional dune test names" =
-  test_names_from_dune "(test\n (name widget_test)\n (libraries fennec.fur))\n"
-  = [ "widget_test" ]
-
-let%test "discovers conventional unit test targets under watched roots [budget 1000ms: a tree of files on disk]" =
-  let root = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-dev-tests-" ^ string_of_int (Unix.getpid ())) in
-  let app = Filename.concat root "examples/site/widget_test" in
-  let rec mkdir_p dir =
-    if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
-    else (mkdir_p (Filename.dirname dir); Unix.mkdir dir 0o755)
-  in
-  mkdir_p app;
-  Out_channel.with_open_text (Filename.concat app "dune") (fun oc ->
-      output_string oc "(test\n (name widget_test)\n (modules widget_test))\n");
-  let runners = discover ~inline:(Some []) root [ "examples/site" ] in
-  let ok =
-    List.exists
-      (fun (r : runner) ->
-        r.lib = "widget_test"
-        && r.target = "examples/site/widget_test/widget_test.exe"
-        && Filename.basename r.exe = "widget_test.exe")
-      runners
-  in
-  (try Sys.remove (Filename.concat app "dune") with _ -> ());
-  (try Unix.rmdir app with _ -> ());
-  (try Unix.rmdir (Filename.dirname app) with _ -> ());
-  (try Unix.rmdir (Filename.dirname (Filename.dirname app)) with _ -> ());
-  (try Unix.rmdir root with _ -> ());
-  ok
-
-let%test_unit "a dune file that is new, was written or has gone is seen, and nothing else [budget 1000ms: a tree of files on disk]" =
-  let root = Filename.temp_dir "fennec-stanzas" "" in
-  let file name = Filename.concat root name in
-  let write name = Out_channel.with_open_bin (file name) (fun out -> output_string out "(library (name cards))") in
-  List.iter (fun dir -> Sys.mkdir (file dir) 0o755) [ "app"; "app/cards"; "app/_build" ];
-  write "app/dune";
-  let t = create ~watch_roots:[ "app" ] ~root () in
-  t.stanzas <- stanzas t;
-  let seen what f = f (); let is_new = has_new_stanzas t in t.stanzas <- stanzas t; Hunt_unit.check what is_new in
-  let unseen what f = f (); Hunt_unit.check what (not (has_new_stanzas t)) in
-  unseen "nothing has changed" ignore;
-  unseen "a module" (fun () -> write "app/cards/cards.ml");
-  unseen "what dune itself has built" (fun () -> write "app/_build/dune");
-  seen "a new one" (fun () -> write "app/cards/dune");
-  seen "one that was written" (fun () -> Unix.utimes (file "app/dune") 1. 1.);
-  seen "one that has gone" (fun () -> Sys.remove (file "app/cards/dune"));
-  List.iter (fun name -> Sys.remove (file name)) [ "app/dune"; "app/cards/cards.ml"; "app/_build/dune" ];
-  List.iter (fun dir -> Sys.rmdir (file dir)) [ "app/_build"; "app/cards"; "app"; "" ]
-
-let%test "libraries_from_dune reads a (test) stanza's libraries by exe name" =
-  let text =
-    "(test\n (name widget_test)\n (modes byte exe)\n (modules widget_test)\n (libraries fennec.fur fur.server site_components site_store))\n\
-     (executable (name other_exe) (libraries other_lib))\n"
-  in
-  libraries_from_dune text ~exe:"widget_test"
-  = [ "fennec.fur"; "fur.server"; "site_components"; "site_store" ]
-
-let%test "libraries_from_dune picks the RIGHT stanza when several exes share a dune" =
-  let text =
-    "(test (name widget_test) (libraries a b))\n(executable (name other_exe) (libraries c d))\n"
-  in
-  libraries_from_dune text ~exe:"other_exe" = [ "c"; "d" ]
-
-let%test "libraries_from_dune handles a (tests (names …)) plural stanza" =
-  let text = "(tests (names foo bar) (libraries x y))\n" in
-  libraries_from_dune text ~exe:"bar" = [ "x"; "y" ]
-
-let%test "libraries_from_dune returns [] for an unknown exe (⇒ cold fallback)" =
-  libraries_from_dune "(test (name a) (libraries z))" ~exe:"nope" = []
-
-let plan_runners_ =
-  [ { lib = "widget_test"; exe = "/r/_build/default/x/wt/widget_test.exe"; target = "x/wt/widget_test.exe" };
-    { lib = "some_lib"; exe = "/r/_build/default/x/.some_lib.inline-tests/inline-test-runner.exe";
-      target = "x/.some_lib.inline-tests/inline-test-runner.exe" } ]
-
-let%test "plan_targets: a warm runner is built as exactly its loaded objects — never its native exe" =
-  let warm (r : runner) =
-    if r.lib = "some_lib" then Some [ "x/some_lib.cma"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
-    else None
-  in
-  plan_targets warm plan_runners_
-  = [ "x/wt/widget_test.exe"; "x/some_lib.cma"; "x/.some_lib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
-
-let%test "plan_targets: an installed archive in the chain is loaded, never asked of dune" =
-  plan_targets (fun _ -> Some [ "/opam/lib/fennec/pulse/fennec_pulse.cma"; "x/app.cma"; "x/own.cmo" ]) plan_runners_
-  = [ "x/app.cma"; "x/own.cmo" ]
-
-let%test "plan_targets: shared chain objects are built once" =
-  plan_targets (fun _ -> Some [ "x/shared.cma"; "x/own.cmo" ]) plan_runners_ = [ "x/shared.cma"; "x/own.cmo" ]
-
-let%test "targets with no worker: every runner keeps its native exe (the cold path, unchanged)" =
-  let t = create ~watch_roots:[ "x" ] ~root:"/r" () in
-  t.runners <- Some plan_runners_;
-  targets t = [ "x/wt/widget_test.exe"; "x/.some_lib.inline-tests/inline-test-runner.exe" ]
-
-let%test "byte_mirror_target puts the byte exe in a sibling byte/ dir" =
-  byte_mirror_target "examples/site/widget_test/widget_test.exe"
-  = "examples/site/widget_test/byte/widget_test.exe"
-
 (* a program for a runner: a shell script, which macOS does not look at first *)
 let%fixture with_suites_ ?patience scripts f =
   let dir = Filename.temp_dir "fennec-suites" "" in
@@ -690,14 +697,3 @@ let%test "a suite that does not end is told by its name [budget 10s: starts a pr
   match run_changed t with
   | Ran { results = [ endless ]; total_failed = 1; _ } -> Hunt_unit.contains endless.output "✗ endless has not ended after 0 s, and was stopped"
   | _ -> false
-
-let%test "a test says how long it may run, and whoever starts fennec dev may say another time" =
-  let of_library = { lib = "cards"; exe = ""; target = "web/.cards.inline-tests/inline-test-runner.exe" } in
-  List.mem ("HUNT_LIMIT_S", "10") (settings of_library) = (limit_given = None)
-  && settings { of_library with target = "cards_test/cards_test.exe" } = [ ("HUNT_TIMING_LOCK", "off") ]
-
-let%test "of two rounds, the later result of each library" =
-  let ran lib passed failed = { lib; passed; failed; output = ""; ms = 1.; via = Warm; dynlink_ms = 0.; run_ms = 0. } in
-  let both = join (summary_of [ ran "cards" 1 1; ran "lists" 0 3 ]) (summary_of [ ran "cards" 2 0 ]) in
-  List.map (fun (r : result) -> (r.lib, r.passed, r.failed)) both.results = [ ("lists", 0, 3); ("cards", 2, 0) ]
-  && both.total_passed = 2 && both.total_failed = 3 && both.ms = 2.

@@ -73,6 +73,13 @@ let route_of path =
 
 let route_name path = Option.map snd (route_of path)
 
+let%test "a page is its path: layout/main are no routes, index is its folder, x__ a catch-all, root rest__ the 404" =
+  let r p = route_name p in
+  r "web/apps/shop/layout.mlx" = None && r "web/apps/shop/main.mlx" = None
+  && r "web/apps/shop/index.mlx" = Some "/" && r "web/apps/shop/docs/index.mlx" = Some "/docs"
+  && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*" && r "web/apps/shop/rest__.mlx" = Some "404"
+  && r "web/apps/shop/gift_cards.mlx" = Some "/gift_cards"
+
 (* an app's layout or main wraps every page *)
 let shell_of path =
   match Option.map segments (web_rest path) with
@@ -133,6 +140,26 @@ let classify ?(backend = false) ?(dependents = fun _ -> []) triggers =
   in
   { paths; components; apps; routes; reaches; styles; assets; tests; backend; config }
 
+let%test "classifies component path" =
+  let a = classify [ "examples/site/web/components/greeting.mlx changed" ] in
+  a.components = [ "greeting" ] && a.paths = [ "examples/site/web/components/greeting.mlx" ]
+
+let%test "classifies app route" =
+  let a = classify [ "examples/site/web/apps/main/products/id_.mlx changed" ] in
+  a.apps = [ "main" ] && a.routes = [ "/products/:id" ]
+
+let%test "an app at the workspace root (an outside project) classifies like one in a subfolder" =
+  let a = classify [ "web/components/nav.mlx changed"; "web/apps/shop/blog/slug_.mlx changed"; "public/logo.svg changed" ] in
+  a.components = [ "nav" ] && a.apps = [ "shop" ] && a.routes = [ "/blog/:slug" ] && a.assets
+
+let%test "reaches: across apps the routes say which app; a changed route reaches nothing beyond itself" =
+  let dependents = function
+    | "web/components/badge.mlx" -> [ "web/apps/shop/cart.mlx"; "web/apps/admin/users.mlx" ]
+    | _ -> [ "should not be asked" ]
+  in
+  (classify ~dependents [ "web/components/badge.mlx changed" ]).reaches = [ "shop /cart"; "admin /users" ]
+  && (classify ~dependents [ "web/apps/shop/cart.mlx changed" ]).reaches = []
+
 let short t =
   let parts = ref [] in
   let add s = parts := s :: !parts in
@@ -154,14 +181,6 @@ let short t =
   | [] -> ""
   | _ -> String.concat "; " parts
 
-let%test "classifies component path" =
-  let a = classify [ "examples/site/web/components/greeting.mlx changed" ] in
-  a.components = [ "greeting" ] && a.paths = [ "examples/site/web/components/greeting.mlx" ]
-
-let%test "classifies app route" =
-  let a = classify [ "examples/site/web/apps/main/products/id_.mlx changed" ] in
-  a.apps = [ "main" ] && a.routes = [ "/products/:id" ]
-
 let%test "short is compact" =
   let a = classify ~backend:true [ "examples/site/web/components/nav.mlx changed"; "examples/site/web/apps/main/index.mlx changed" ] in
   Hunt_unit.contains (short a) "backend" && Hunt_unit.contains (short a) "component nav"
@@ -169,17 +188,6 @@ let%test "short is compact" =
 let%test "classifies conventional unit test path" =
   let a = classify [ "examples/site/test/http/api_test.ml changed" ] in
   a.tests = [ "examples/site/test/http/api_test.ml" ] && Hunt_unit.contains (short a) "tests"
-
-let%test "an app at the workspace root (an outside project) classifies like one in a subfolder" =
-  let a = classify [ "web/components/nav.mlx changed"; "web/apps/shop/blog/slug_.mlx changed"; "public/logo.svg changed" ] in
-  a.components = [ "nav" ] && a.apps = [ "shop" ] && a.routes = [ "/blog/:slug" ] && a.assets
-
-let%test "a page is its path: layout/main are no routes, index is its folder, x__ a catch-all, root rest__ the 404" =
-  let r p = route_name p in
-  r "web/apps/shop/layout.mlx" = None && r "web/apps/shop/main.mlx" = None
-  && r "web/apps/shop/index.mlx" = Some "/" && r "web/apps/shop/docs/index.mlx" = Some "/docs"
-  && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*" && r "web/apps/shop/rest__.mlx" = Some "404"
-  && r "web/apps/shop/gift_cards.mlx" = Some "/gift_cards"
 
 let%test "reaches: a component names the routes that use it; one in the layout reaches every page" =
   let dependents = function
@@ -191,11 +199,3 @@ let%test "reaches: a component names the routes that use it; one in the layout r
   let nav = classify ~dependents [ "web/components/nav.mlx changed" ] in
   price.reaches = [ "/cart" ] && nav.reaches = [ "every shop page" ]
   && Hunt_unit.contains (short price) "component price; reaches /cart"
-
-let%test "reaches: across apps the routes say which app; a changed route reaches nothing beyond itself" =
-  let dependents = function
-    | "web/components/badge.mlx" -> [ "web/apps/shop/cart.mlx"; "web/apps/admin/users.mlx" ]
-    | _ -> [ "should not be asked" ]
-  in
-  (classify ~dependents [ "web/components/badge.mlx changed" ]).reaches = [ "shop /cart"; "admin /users" ]
-  && (classify ~dependents [ "web/apps/shop/cart.mlx changed" ]).reaches = []

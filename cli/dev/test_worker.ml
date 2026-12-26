@@ -8,7 +8,7 @@
    Pure protocol (encode/decode of the request + RESULT reply) is split out and unit-tested; the rest is
    IO. The wire format mirrors the worker binary's exactly (see its header). *)
 
-let starts_with ~prefix s =
+let%fixture starts_with ~prefix s =
   String.length s >= String.length prefix && String.sub s 0 (String.length prefix) = prefix
 
 (* ── the framework the worker preloads (mirrors cli/dev/worker/dune) ──────────────────────────────
@@ -41,6 +41,12 @@ let preloaded =
     "fennec.pulse.method";
     "fennec.pulse.sift" ]
 
+(* the preload set must be a SUPERSET of the example's project-framework closure; the fennec.fur stack
+   is the floor any fur SSR test needs *)
+let%test "preloaded carries the core fur SSR framework libs" =
+  List.for_all (fun l -> List.mem l preloaded)
+    [ "fennec.fur"; "fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives" ]
+
 (* ── result of one warm run ──────────────────────────────────────────────────────────────────────
    No pass/fail tally here — that parsing belongs to the caller ({!Dev_tests}), which already does it
    for the cold path; this module is pure transport. *)
@@ -61,6 +67,10 @@ let encode_run ~settings chain =
   let block lines = String.concat "" (List.map (fun line -> line ^ "\n") lines) ^ "\n" in
   block (List.map (fun (name, value) -> name ^ "=" ^ value) settings) ^ block chain
 
+let%test "a request: what the environment says, and what to load, each up to a blank line" =
+  encode_run ~settings:[ ("HUNT_LIMIT_S", "10") ] [ "a.cma"; "b.cmo" ] = "HUNT_LIMIT_S=10\n\na.cma\nb.cmo\n\n"
+  && encode_run ~settings:[] [ "b.cmo" ] = "\nb.cmo\n\n"
+
 (* parse a "RESULT <child_exit> <total_us> <dynlink_us> <run_us> <out_len>" header line *)
 let decode_result_header line =
   match String.split_on_char ' ' (String.trim line) with
@@ -69,6 +79,20 @@ let decode_result_header line =
     | Some ex, Some tot, Some dyn, Some run, Some len -> Some (ex, tot, dyn, run, len)
     | _ -> None)
   | _ -> None
+
+let%test "decode_result_header parses a well-formed header" =
+  match decode_result_header "RESULT 0 23000 17000 4000 1899" with
+  | Some (0, t, d, r, l) -> t = 23000. && d = 17000. && r = 4000. && l = 1899
+  | _ -> false
+
+let%test "decode_result_header reads a non-zero child exit (a real test failure, not a transport miss)" =
+  match decode_result_header "RESULT 4 9000 5000 3000 42" with Some (4, _, _, _, 42) -> true | _ -> false
+
+let%test "decode_result_header rejects a malformed header" =
+  decode_result_header "RESULT garbage" = None && decode_result_header "PONG" = None
+
+let%test "decode_result_header tolerates a trailing newline" =
+  decode_result_header "RESULT 0 1 2 3 4\n" <> None
 
 (* ── the worker's process ────────────────────────────────────────────────────────────────────────*)
 
@@ -104,6 +128,19 @@ let candidate_paths ~root =
   let in_build = Filename.concat (Build_dir.context_dir ~root) "cli/dev/worker/fennec_test_worker.bc" in
   let near_exe = Filename.concat (Filename.dirname Sys.executable_name) "fennec_test_worker.bc" in
   by_env @ [ in_build; near_exe ]
+
+let%test "candidate_paths includes the in-build worker under the active build context dir" =
+  let ps = candidate_paths ~root:"/proj" in
+  let expect = Filename.concat (Build_dir.context_dir ~root:"/proj") "cli/dev/worker/" in
+  List.exists (starts_with ~prefix:expect) ps
+
+let%test "candidate_paths honours $FENNEC_TEST_WORKER first" =
+  let key = "FENNEC_TEST_WORKER" in
+  let saved = Sys.getenv_opt key in
+  Unix.putenv key "/custom/worker.bc";
+  let ps = candidate_paths ~root:"/proj" in
+  (match saved with Some v -> Unix.putenv key v | None -> Unix.putenv key "");
+  (match ps with first :: _ -> first = "/custom/worker.bc" | [] -> false)
 
 let find_worker_exe ~root = List.find_opt Sys.file_exists (candidate_paths ~root)
 
@@ -168,44 +205,3 @@ let run ?(settings = []) ?(unless = Command.never) t ~chain =
   | Ok (Some result) -> t.has_answered <- true; Ok result
   | Error unwanted -> Error unwanted (* it hears that we hang up *)
   | Ok None | (exception (End_of_file | Sys_error _ | Unix.Unix_error _)) -> shutdown t; Error Ended
-
-(* ═══════════════════════════════════════════════════════════════════════════ *)
-(*  Tests — pure wire encode/decode                                          *)
-(* ═══════════════════════════════════════════════════════════════════════════ *)
-
-let%test "a request: what the environment says, and what to load, each up to a blank line" =
-  encode_run ~settings:[ ("HUNT_LIMIT_S", "10") ] [ "a.cma"; "b.cmo" ] = "HUNT_LIMIT_S=10\n\na.cma\nb.cmo\n\n"
-  && encode_run ~settings:[] [ "b.cmo" ] = "\nb.cmo\n\n"
-
-let%test "decode_result_header parses a well-formed header" =
-  match decode_result_header "RESULT 0 23000 17000 4000 1899" with
-  | Some (0, t, d, r, l) -> t = 23000. && d = 17000. && r = 4000. && l = 1899
-  | _ -> false
-
-let%test "decode_result_header reads a non-zero child exit (a real test failure, not a transport miss)" =
-  match decode_result_header "RESULT 4 9000 5000 3000 42" with Some (4, _, _, _, 42) -> true | _ -> false
-
-let%test "decode_result_header rejects a malformed header" =
-  decode_result_header "RESULT garbage" = None && decode_result_header "PONG" = None
-
-let%test "decode_result_header tolerates a trailing newline" =
-  decode_result_header "RESULT 0 1 2 3 4\n" <> None
-
-let%test "candidate_paths includes the in-build worker under the active build context dir" =
-  let ps = candidate_paths ~root:"/proj" in
-  let expect = Filename.concat (Build_dir.context_dir ~root:"/proj") "cli/dev/worker/" in
-  List.exists (starts_with ~prefix:expect) ps
-
-let%test "candidate_paths honours $FENNEC_TEST_WORKER first" =
-  let key = "FENNEC_TEST_WORKER" in
-  let saved = Sys.getenv_opt key in
-  Unix.putenv key "/custom/worker.bc";
-  let ps = candidate_paths ~root:"/proj" in
-  (match saved with Some v -> Unix.putenv key v | None -> Unix.putenv key "");
-  (match ps with first :: _ -> first = "/custom/worker.bc" | [] -> false)
-
-(* the preload set must be a SUPERSET of the example's project-framework closure; the fennec.fur stack
-   is the floor any fur SSR test needs *)
-let%test "preloaded carries the core fur SSR framework libs" =
-  List.for_all (fun l -> List.mem l preloaded)
-    [ "fennec.fur"; "fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives" ]
