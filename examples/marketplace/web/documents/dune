@@ -1,8 +1,0 @@
-; Server-only document shells: default.mlx (the board) and moderation.mlx (the moderators' desk).
-(include_subdirs unqualified)
-(library
- (name dh_documents)
- (wrapped false)
- (libraries fennec.fur)
- (preprocess (pps fennec.fur.ppx))
- (flags (:standard -open Fennec_fur)))

@@ -21,7 +21,7 @@ let view =
                 <td><a href={"/listings/" ^ l.id}>{l.title}</a></td>
                 <td>{l.org_name}</td>
                 <td>{Listing.salary_label l}</td>
-                <td>{Mod_here.waited ~now l.created_at}</td>
+                <td>{Words.waited ~now l.created_at}</td>
               </tr>)}
          </tbody>
        </table>}
@@ -37,7 +37,7 @@ let view =
                 <td><a href={"/listings/" ^ l.id}>{l.title}</a></td>
                 <td>{string_of_int (List.length rs)}</td>
                 <td>{String.concat ", " (List.sort_uniq compare (List.map (fun (r : Report.t) -> Report.reason_label r.reason) rs))}</td>
-                <td>{Mod_here.waited ~now (List.hd rs).created_at}</td>
+                <td>{Words.waited ~now (List.hd rs).created_at}</td>
               </tr>)}
          </tbody>
        </table>}

@@ -14,7 +14,7 @@ let view =
     <main class="wrap">
       <h1 class="page-title">{o.name}</h1>
       <p class="lead"><a href="/org">Edit your organization</a> · <a href={"/orgs/" ^ o.slug}>See its public page</a></p>
-      {Here.notices ()}
+      <Notice />
       <p><a class="button" href="/post">Post a new den</a></p>
       {match dens with
        | [] -> <p class="empty" data_dens="0">No dens yet — post your first one.</p>

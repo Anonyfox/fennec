@@ -8,11 +8,11 @@ let plural n one many = Printf.sprintf "%d %s" n (if n = 1 then one else many)
 
 let view =
   let s = Finder.of_lookup Fur.query in
-  let now = Here.now () in
+  let now = Unix.gettimeofday () in
   let results = Finder.run s in
   let f = Finder.facets s in
   let () = Head.title (if Finder.is_empty s then "Every den — Denhunt" else Finder.describe s ^ " — Denhunt") in
-  let () = Head.link ~rel:"canonical" (Here.site () ^ Finder.href s) in
+  let () = Head.link ~rel:"canonical" (Paw.Url.base () ^ Finder.href s) in
   let groups =
     [ ("Region",
        List.map (fun (r, n) ->
@@ -30,7 +30,7 @@ let view =
   in
   <main class="wrap">
     <h1 class="page-title">{if Finder.is_empty s then "Every den" else Finder.describe s}</h1>
-    {Here.notices ()}
+    <Notice />
     <form class="search-box" method="get" action="/search" role="search">
       <input type="search" name="q" value=s.q placeholder="night watch, scout, cook…" aria_label="Search dens" />
       {each (List.filter (fun (k, _) -> k <> "q") (Finder.to_pairs s)) (fun (k, v) -> <input key=k type="hidden" name=k value=v />)}

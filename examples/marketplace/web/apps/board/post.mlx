@@ -1,4 +1,4 @@
-(* Posting a den — ONE form handler for /post (new) and /listings/:id/edit (a draft or a sent-back den).
+(* Posting a den — one form for /post (new) and /listings/:id/edit (a draft or a sent-back den).
    Two buttons: save as a draft, or send to review. New dens never go live directly (a moderator approves
    them — see workflows/posting.ml for why there is no auto-approve), there is a daily posting limit per
    account, and a honeypot field ([website], hidden from people) quietly swallows bot posts: a bot that
@@ -44,7 +44,7 @@ let view (f : Form.ctx) =
       {Form.error f name}
     </label>
   in
-  <Chrome face=(Viewer.face ()) who=(Viewer.who ())>
+  <Chrome face=(Here.face ()) who=(Here.who ())>
     <main class="wrap">
       <p class="crumbs"><a href="/dashboard">Dashboard</a> / {match existing with Some l -> l.title | None -> "New den"}</p>
       <h1 class="page-title">{match existing with Some _ -> "Edit your den" | None -> "Post a den"}</h1>

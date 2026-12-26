@@ -64,14 +64,15 @@ Target layout:
 
 ```
 examples/marketplace/
-  server.ml            # two endpoints (web + admin), the form mounts, the CV download, the sitemap
+  server.ml            # two endpoints (web + admin), who may open what
   collections/         # listing.ml, application.ml, org.ml, saved_search.ml, report.ml
+  lib/                 # words.ml: paragraphs, how long something waits
   web/
-    apps/board/        # public + seeker + employer (role-aware nav) — static
-    apps/moderation/   # the moderation queue, on the admin host — static
+    theme.css          # the colours and fonts of both apps
+    apps/board/        # public + seeker + employer (role-aware nav); its forms at their addresses, join, org, post,
+                       # apply/slug_; cv/id_.ml, sitemap_xml.ml, robots_txt.ml for what is no page
+    apps/moderation/   # the queue on the admin host, listings/id_.mlx the review with its decision
     components/        # listing_card.mlx, facet_bar.mlx, application_row.mlx, status_chip.mlx …
-    documents/         # default.mlx (the board) + moderation.mlx
-    handlers/          # post_listing / apply / join / org_profile / review (each view + submit)
   workflows/           # transitions.ml (the state machine), posting, applying, orgs, reports,
                        # finder.ml (search + facets), expiry.ml ([@cron]), alerts.ml ([@cron] digest),
                        # access.ml (roles), mails.ml

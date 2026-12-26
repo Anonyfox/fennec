@@ -38,7 +38,7 @@ let make ~(face : face) ~(who : string) () =
     </div>
   </header>
 
-let has html s = Hunt_unit.contains html s
+let%fixture has html s = Hunt_unit.contains html s
 let render face = Fur.to_html (make ~face ~who:"rumi" () ())
 
 let%test "a guest is offered sign-in and posting, never a dashboard" =

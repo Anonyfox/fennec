@@ -1,4 +1,5 @@
-(* The board's chrome on every page: the role-aware nav, the routed page, the footer — the same Chrome
-   frame the form handlers wrap their views in. *)
+(* Around every page: the navigation, which knows who is there, and the footer. *)
+let static = true
+let () = Head.meta ~name:"theme-color" "#1f2a44"
 
-let view = <Chrome face=(Here.nav_face ()) who=(Here.who ())>{outlet ()}</Chrome>
+let view = <Chrome face=(Here.face ()) who=(Here.who ())>{outlet ()}</Chrome>

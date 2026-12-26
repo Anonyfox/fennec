@@ -18,7 +18,7 @@ let listing () =
 
 let view (f : Form.ctx) =
   let () = Head.meta ~name:"robots" "noindex" in
-  <Chrome face=(Viewer.face ()) who=(Viewer.who ())>
+  <Chrome face=(Here.face ()) who=(Here.who ())>
     <main class="wrap narrow">
       {match listing () with
        | None ->

@@ -9,7 +9,6 @@ type t = {
   reason : string; [@trim] [@max_len 600]
 }
 [@@deriving model]
-let template = Moderation.make
 
 let listing () = match Fur.param "id" with Some id -> Listing.find_one Listing.([%q id = id]) | None -> None
 
@@ -22,7 +21,8 @@ let%action dismiss () =
 
 let view (f : Form.ctx) =
   let () = Head.title "Review — Denhunt desk" in
-  <Desk_frame who=(Viewer.who ())>
+  let () = Head.meta ~name:"robots" "noindex" in
+  <Desk_frame who=(Here.who ())>
     {match listing () with
      | None -> <><h1>No such den</h1><p><a href="/">Back to the queue</a></p></>
      | Some l ->

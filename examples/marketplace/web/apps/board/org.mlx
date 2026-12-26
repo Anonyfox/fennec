@@ -28,7 +28,7 @@ let view (f : Form.ctx) =
     | Some (o : Org.t) -> Form.prefill f codec { name = o.name; about = o.about; website = o.website; contact = o.contact }
     | None -> f
   in
-  <Chrome face=(Viewer.face ()) who=(Viewer.who ())>
+  <Chrome face=(Here.face ()) who=(Here.who ())>
     <main class="wrap narrow">
       <p class="crumbs"><a href="/dashboard">Dashboard</a> / Organization</p>
       <h1 class="page-title">Your organization</h1>

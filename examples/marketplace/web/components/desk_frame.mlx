@@ -1,5 +1,5 @@
 (* The moderators' desk frame: the side menu (the queue, sign-out) around the page. The moderation app's
-   layout and its review handler both use it. *)
+   layout and its review page both use it. *)
 [%%style {scss|
 .desk { display: grid; grid-template-columns: 14rem minmax(0, 1fr); min-height: 100vh }
 .desk-side { background: var(--night); color: var(--sand); padding: 1.4rem 1.1rem; display: flex; flex-direction: column; gap: .7rem }

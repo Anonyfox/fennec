@@ -1,14 +1,10 @@
 ; The whole life of a listing on the embedded engine with time as an argument: which state follows which and who did it, the
 ; lowest pay, applying with a CV and who may download it, reports, and the scheduled jobs through run_due: a listing that
 ; ends and the reminder before, the daily digest and that there is one a day.
-(executable
- (name test_lifecycle)
- (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec.data dh_collections dh_workflows
-   eio eio_main eio.unix unix mirage-crypto-rng.unix)
- (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_lifecycle.exe)
- (action
-  (run ./test_lifecycle.exe)))
+(tests
+ (names test_lifecycle)
+ (build_if
+  (= %{context_name} default))
+ (libraries app fennec.testing)
+ (preprocess
+  (pps fennec.pulse.sift.ppx)))

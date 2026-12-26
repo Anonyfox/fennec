@@ -32,7 +32,7 @@ let may_see (l : Listing.t) =
 let view =
   match Listing.find_one Listing.([%q slug = slug]) with
   | Some l when may_see l ->
-    let url = Here.site () ^ "/job/" ^ l.slug in
+    let url = Paw.Url.base () ^ "/job/" ^ l.slug in
     let () = Head.title (l.title ^ " at " ^ l.org_name ^ " — Denhunt") in
     let () = Head.description (l.summary ^ " " ^ Listing.salary_label l ^ ".") in
     let () = Head.link ~rel:"canonical" url in
@@ -67,7 +67,7 @@ let view =
           </p>
         </header>
         <p class="job-summary">{l.summary}</p>
-        {each (Here.paragraphs l.description) (fun p -> <p key=p>{p}</p>)}
+        {each (Words.paragraphs l.description) (fun p -> <p key=p>{p}</p>)}
         <aside class="job-apply" data_apply="">
           {match (Here.face (), applied) with
            | _, Some a -> <p class="applied">{"You applied on " ^ Fur.Time.date a.applied_at ^ " — good luck."}</p>

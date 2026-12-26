@@ -6,7 +6,7 @@
      that lets a fresh account publish is a spam board within a week; trust is earned by a moderator.
    - a per-account posting limit: at most [daily_limit] new listings per account per 24 hours, counted
      from the data itself (so it holds across restarts and replicas).
-   - the form's honeypot field is checked by the handler before it ever calls in here. *)
+   - the form's honeypot field is checked by the page before it ever calls in here. *)
 
 type draft = {
   title : string;

@@ -12,9 +12,7 @@
      /searches (+ save, forget)         → sign in  ✓          403        403
      /dashboard /post /org /listings/…  → sign in  403        ✓ (own)    403
      /cv/:id                            → sign in  403        ✓ (own)    403
-     admin: everything                  → sign in  403        403        ✓
-
-   `fennec dev` discovers THIS file because it calls Fennec.serve (web → its port, admin → the next). *)
+     admin: everything                  → sign in  403        403        ✓ *)
 
 module Pulse = Fennec.Pulse
 module Conn = Paw.Conn
@@ -58,14 +56,6 @@ let own_den : Paw.t =
   | Some l when Access.owns (Accounts.signed_in ~conn:c ()) l.org -> c
   | _ -> Fennec.not_found ()
 
-(* ── the CV, back to the one employer who may read it (a 404 for everyone else) ──────────────────── *)
-
-let cv c =
-  match Applying.cv_for ~uid:(Accounts.signed_in ~conn:c ()) (param c "id") with
-  | Some (a, bytes) ->
-    Paw.download ~content_type:a.cv_type ~filename:a.cv_name bytes (Conn.set_header c "cache-control" "private, no-store")
-  | None -> Fennec.not_found ()
-
 (* ── reports: anyone may flag a live den; a honeypot and a per-IP limit keep it from being a spam pipe ─ *)
 
 let report_limit = Paw.Rate_limit.make ~capacity:5 ~per_second:(1. /. 60.) ()
@@ -96,22 +86,6 @@ let forget_search c =
   Alerts.forget (Accounts.signed_in ~conn:c ()) (param c "id");
   see_other ~flash:"Forgotten" c "/searches"
 
-(* ── for search engines: every live den and every employer with one, dated; robots points at it ──── *)
-
-let sitemap () =
-  let live = Listing.where ~sort:Listing.([%sort published_at desc]) Listing.([%q status = Published]) in
-  let orgs = List.sort_uniq compare (List.map (fun (l : Listing.t) -> l.org) live) in
-  Paw.Sitemap.page ~changefreq:"hourly" "/" :: Paw.Sitemap.page ~changefreq:"hourly" "/search"
-  :: List.map (fun (l : Listing.t) -> Paw.Sitemap.page ~modified:l.published_at ("/job/" ^ l.slug)) live
-  @ List.filter_map (fun id -> Option.map (fun (o : Org.t) -> Paw.Sitemap.page ("/orgs/" ^ o.slug)) (Org.find_one Org.([%q id = id]))) orgs
-
-let robots c =
-  Conn.text c
-    (String.concat "\n"
-       [ "User-agent: *"; "Disallow: /apply/"; "Disallow: /applications"; "Disallow: /searches"; "Disallow: /dashboard";
-         "Disallow: /post"; "Disallow: /org"; "Disallow: /listings/"; "Disallow: /cv/"; "Disallow: /login"; "Disallow: /join";
-         "Sitemap: " ^ Paw.Url.absolute "/sitemap.xml"; "" ])
-
 (* ── the board ──────────────────────────────────────────────────────────────────────────────────── *)
 
 let web =
@@ -122,20 +96,14 @@ let web =
   |> Paw.use (Paw.under [ "/dashboard"; "/post"; "/org"; "/listings"; "/cv" ] employers)
   (* a CV may be up to 2 MB; the whole application form is cut off past 2.5 MB before it is parsed *)
   |> Paw.use (Paw.under [ "/apply" ] (Paw.Body_limit.make ~max_bytes:(Applying.max_cv + (512 * 1024)) ()))
-  |> Paw.get "/sitemap.xml" (Paw.Sitemap.serve sitemap)
-  |> Paw.get "/robots.txt" robots
   |> Paw.post "/job/:slug/report" (Paw.seq [ report_limit; report ])
   |> Paw.post "/searches" save_search
   |> Paw.post "/searches/:id/delete" forget_search
   |> Paw.post "/listings/:id/move" move_listing
-  |> Paw.get "/cv/:id" cv
-  |> Paw.form "/join" Dh_handlers.Join.serve
-  |> Paw.form "/org" Dh_handlers.Org_profile.serve
-  |> Paw.form "/post" Dh_handlers.Post_listing.serve
-  |> Paw.form "/listings/:id/edit" (Paw.seq [ own_den; Dh_handlers.Post_listing.serve ])
-  |> Paw.form "/apply/:slug" Dh_handlers.Apply.serve
+  (* the form that posts a den changes one too *)
+  |> Paw.form "/listings/:id/edit" (Paw.seq [ own_den; Pages.Board.Post.serve ])
   |> Paw.use (Accounts.sign_in_routes ~after_logout:"/" ())
-  |> Paw.app (Fur_ssr.handler ~styles:Dh_styles.css ~mounts:[ Board_app.Routes.mount ])
+  |> Fennec.apps [ Pages.Routes.board ]
 
 (* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
 
@@ -144,8 +112,7 @@ let admin =
   |> Paw.pipe common
   (* everything but the sign-in page is the moderators' *)
   |> Paw.use (Accounts.gate ~permission:Access.moderate ())
-  |> Paw.form "/listings/:id" Dh_handlers.Review.serve
-  |> Paw.app (Fur_ssr.handler ~styles:Dh_styles.css ~mounts:[ Moderation_app.Routes.mount ])
+  |> Fennec.apps [ Pages.Routes.moderation ]
 
 (* runs once at boot: link every workflow (so the expiry + digest crons register), and — in development
    only — the demo board (seed/demo.ml: a moderator, an employer, a seeker, a dozen dens). A production

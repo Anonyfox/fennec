@@ -8,7 +8,7 @@ let view =
     let () = Head.description (if o.about = "" then o.name ^ " is hiring on Denhunt." else o.about) in
     let oid = o.id in
     let live = Listing.where ~sort:Listing.([%sort published_at desc]) Listing.([%q org = oid && status = Published]) in
-    let now = Here.now () in
+    let now = Unix.gettimeofday () in
     <main class="wrap">
       <h1 class="page-title">{o.name}</h1>
       {if o.about = "" then <></> else <p class="lead">{o.about}</p>}

@@ -1,6 +1,5 @@
 (* The board's frame around a page: the role-aware nav, the page, the footer. The board's layout wraps
-   every routed page in it, and the form handlers (join, post, apply …) wrap their own views in the very
-   same frame — so a handler page is indistinguishable from a routed one. *)
+   the pages in it, and each form (join, post, apply …) its own view. *)
 [%%style {scss|
 .foot { background: var(--night); color: #aab3c9; padding: 2rem 0; font-size: .9rem; margin-top: 2rem }
 .foot b { color: #fff }

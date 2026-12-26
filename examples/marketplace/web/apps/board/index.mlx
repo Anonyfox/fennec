@@ -4,7 +4,7 @@
 let view =
   let () = Head.title "Denhunt — find your next burrow" in
   let () = Head.description "Dens with benefits across the desert: every listing moderated, every salary shown." in
-  let now = Here.now () in
+  let now = Unix.gettimeofday () in
   let fresh = Finder.run Finder.empty in
   let f = Finder.facets Finder.empty in
   <main>

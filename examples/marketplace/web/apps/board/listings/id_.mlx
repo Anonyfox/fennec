@@ -13,7 +13,7 @@ let view =
     <main class="wrap manage">
       <p class="crumbs"><a href="/dashboard">Dashboard</a> / {l.title}</p>
       <h1 class="page-title">{l.title}</h1>
-      {Here.notices ()}
+      <Notice />
       <p class="manage-status"><Status_chip status=l.status />{" " ^ Listing.salary_label l}</p>
       {if l.status = Rejected && l.reason <> "" then
          <p class="notice bad" data_reason="">{"Sent back by a moderator: “" ^ l.reason ^ "”"}</p>

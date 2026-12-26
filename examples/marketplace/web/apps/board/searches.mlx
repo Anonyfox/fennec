@@ -7,7 +7,7 @@ let view =
   let mine = Saved_search.where ~sort:Saved_search.([%sort created_at asc]) Saved_search.([%q user = uid]) in
   <main class="wrap">
     <h1 class="page-title">Saved searches</h1>
-    {Here.notices ()}
+    <Notice />
     <p class="lead">New dens matching these come by email, at most once a day — and only when there is something new.</p>
     {match mine with
      | [] -> <p class="empty" data_searches="0">None saved. Run a <a href="/search">search</a> and choose “Email me new matches”.</p>
