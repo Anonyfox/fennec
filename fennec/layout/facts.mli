@@ -5,8 +5,8 @@ type side = On_the_server | In_the_browser
 
 type t = {
   static : string list;  (** the apps without a script *)
-  loaded : string list;  (** the pages with a [load] *)
-  submitted : string list;  (** those with a [submit] *)
+  live : string list;  (** the pages with a script of their own, {!Model.Live} *)
+  plain : string list;  (** those that answer with HTML alone, {!Model.Plain} *)
   names : string list;  (** {!Model.covered} *)
 }
 
@@ -24,4 +24,4 @@ val of_string : string -> t
 val locate : string -> (string * string list) option
 
 (** Whether the tree of a page has what was read of its text. The error says how to write it. *)
-val agree : t -> page:string -> loads:bool -> submits:bool -> (unit, string) result
+val agree : t -> page:string -> loads:bool -> submits:bool -> crosses:bool -> (unit, string) result

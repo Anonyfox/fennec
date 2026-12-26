@@ -200,23 +200,23 @@ let%test "a refused submit is the form again, the reason on its field or above t
   && (match submitting (fun () -> raise (Sift.Invalid [ Sift.err [ "title" ] "is required"; Sift.err [ "status" ] "must be one of …" ])) with
      | Again [ a; b ] -> a.Sift.path = [ "title" ] && b.Sift.path = [ "status" ]
      | _ -> false)
-let serve ?styles ?template ?(missing = Handler.missing_view) ~codec ~view ~submit conn =
-  Handler.scope conn @@ fun () ->
-  let html ?status shown = Handler.html ?status ?styles ?template conn shown in
-  let again errors = again_html ?styles ?template conn errors view in
-  let post () =
+let serve frame ~codec ~load ~view ~submit conn =
+  (* the page with its data, which is loaded again for a form that comes back *)
+  let page show = Handler.answer conn ~live:show ~plain:show (load ()) in
+  let again errors = page (fun data -> again_html ~styles:frame.Handler.styles ~template:frame.template conn errors (view data)) in
+  if Conn.meth conn = Paw.Http.POST then
     match read codec conn with
     | Error errors -> again errors
     | Ok value -> (
-      match submitting (fun () -> submit conn value) with
+      match submitting (fun () -> submit value) with
       | Again errors -> again errors
       | Redirect { url; flash; alert } -> Handler.redirect conn url ?flash ?alert
-      | Page shown -> html shown)
-  in
-  (* the message that every page reads: taken out of the session as this page renders *)
-  let get () = let flash = Fur.flash () in html (view (of_conn conn ?flash ?alert:(Fur.alert ()))) in
-  (* a record that isn't there, or isn't there for this caller, whether the view says so or the workflow behind a submit *)
-  try if Conn.meth conn = Paw.Http.POST then post () else get () with Handler.Missing -> html ~status:404 (missing ())
+      | Page shown -> Handler.shown frame conn shown)
+  else
+    page (fun data ->
+        (* the message that every page reads: taken out of the session as this page renders *)
+        let flash = Fur.flash () in
+        Handler.shown frame conn (view data (of_conn conn ?flash ?alert:(Fur.alert ()))))
 
 let redirect ?flash ?alert (url : string) : outcome = Redirect { url; flash; alert }
 
@@ -256,21 +256,18 @@ let page_of conn =
       | Some q when String.sub target 0 q = path && not (List.mem_assoc Fennec_fur_handler.Action.key (Fur.Url.parse (String.sub target (q + 1) (String.length target - q - 1)))) -> target
       | _ -> path))
 
-let acting ?styles ?template ?(missing = Handler.missing_view) ~actions serve conn =
+let acting frame ~actions serve conn =
   match List.assoc_opt Fennec_fur_handler.Action.key (Conn.query_params conn) with
   | Some name when Conn.meth conn = Paw.Http.POST -> (
-    Handler.scope conn @@ fun () ->
-    let not_there () = Handler.html ~status:404 ?styles ?template conn (missing ()) in
     match List.assoc_opt name actions with
-    | None -> not_there ()
+    | None -> raise Handler.Missing
     | Some act -> (
       let back ?flash ?alert () = Handler.redirect conn (page_of conn) ?flash ?alert in
-      match submitting (fun () -> Conn.with_current conn (fun () -> act conn)) with
+      match submitting act with
       | Redirect { url = ""; flash; alert } -> back ?flash ?alert ()
       | Redirect { url; flash; alert } -> Handler.redirect conn url ?flash ?alert
-      | Page shown -> Handler.html ?styles ?template conn shown
-      | Again errors -> back ~alert:(String.concat ". " (List.map (fun (e : Sift.error) -> e.msg) errors)) ()
-      | exception Handler.Missing -> not_there ()))
+      | Page shown -> Handler.shown frame conn shown
+      | Again errors -> back ~alert:(String.concat ". " (List.map (fun (e : Sift.error) -> e.msg) errors)) ()))
   | _ -> serve conn
 
 let stay ?flash ?alert () : outcome = Redirect { url = ""; flash; alert }
@@ -281,19 +278,20 @@ let%fixture role_codec () = Sift.enum [ ("lead", Lead); ("scout", Scout) ]
 (* a page with two actions, asked with a session *)
 let%fixture asked ?(meth = Paw.Http.POST) ?(body = "") ?referer target =
   let did = ref [] in
-  let actions =
-    [
-      ("remove", fun conn -> did := [ "removed " ^ part Sift.string conn "user" ]; stay ~flash:"Removed" ());
-      ("role", fun conn -> did := [ (match field (role_codec ()) conn "role" with Lead -> "lead" | Scout -> "scout") ]; redirect "/done");
-      ("page", fun conn -> did := [ string_of_int (part Sift.int conn "n") ]; stay ());
-      ("refused", fun _ -> raise (Fur.Forbidden "Upgrade first"));
-      ("gone", fun _ -> raise Fur.Missing);
-    ]
-  in
   let headers = ("content-type", "application/x-www-form-urlencoded") :: (match referer with Some r -> [ ("referer", r) ] | None -> []) in
   let path, query = match String.index_opt target '?' with Some i -> (String.sub target 0 i, String.sub target (i + 1) (String.length target - i - 1)) | None -> (target, "") in
-  let conn = Conn.make (Paw.Http.make_request ~meth ~path ~query_string:query ~headers ~body ()) in
-  let answer = acting ~actions (fun conn -> Conn.text conn "the page") (Paw.Session.make () conn) in
+  let conn = Paw.Session.make () (Conn.make (Paw.Http.make_request ~meth ~path ~query_string:query ~headers ~body ())) in
+  let actions =
+    [
+      ("remove", fun () -> did := [ "removed " ^ part Sift.string conn "user" ]; stay ~flash:"Removed" ());
+      ("role", fun () -> did := [ (match field (role_codec ()) conn "role" with Lead -> "lead" | Scout -> "scout") ]; redirect "/done");
+      ("page", fun () -> did := [ string_of_int (part Sift.int conn "n") ]; stay ());
+      ("refused", fun () -> raise (Fur.Forbidden "Upgrade first"));
+      ("gone", fun () -> raise Fur.Missing);
+    ]
+  in
+  let frame = Handler.frame () in
+  let answer = Handler.answering frame conn (fun () -> acting frame ~actions (fun conn -> Conn.text conn "the page") conn) in
   match Conn.resp answer with
   | Some r -> (r.Paw.Http.status, Option.value (List.assoc_opt "location" (List.map (fun (k, v) -> (String.lowercase_ascii k, v)) r.headers)) ~default:"", !did)
   | None -> (0, "", !did)
@@ -317,6 +315,27 @@ let%test "a refusal leads back and is said there" =
 let%test "looking at a link does nothing, and a form without one is the page's own" =
   asked ~meth:Paw.Http.GET "/team/1?do=remove&user=u1" = (200, "", []) && asked "/team/1" = (200, "", [])
 let page (v : Fur.vnode) : outcome = Page v
+
+(* a note of somebody, as its page is asked for it *)
+let%fixture noted ?(meth = Paw.Http.GET) ?(body = "") ?(load = fun () -> Fennec_fur_handler.Handler.Render "7") () =
+  let conn = Conn.make (Paw.Http.make_request ~meth ~path:"/note" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ()) in
+  let conn = Paw.Session.make () conn and frame = Handler.frame () in
+  let codec = Sift.(record Fun.id |> field (req "text" (max_len 3 string)) Fun.id |> seal) in
+  let view order form = Fur.text (Printf.sprintf "note of %s: %s %s" order (value form "text") (Fur.to_html (error form "text"))) in
+  let submit text = if text = "no" then again [ ("text", "say more") ] else redirect ("/noted/" ^ text) in
+  match Conn.resp (Handler.answering frame conn (fun () -> serve frame ~codec ~load ~view ~submit conn)) with
+  | Some r -> (r.Paw.Http.status, r.body)
+  | None -> (0, "")
+
+let%test "a form has the data of its page, also when it comes back with what is wrong" =
+  let shows (status, body) expected parts = status = expected && List.for_all (Hunt_unit.contains body) parts in
+  shows (noted ()) 200 [ "note of 7" ]
+  && shows (noted ~meth:POST ~body:"text=no" ()) 422 [ "note of 7: no"; "say more" ]
+  && shows (noted ~meth:POST ~body:"text=longer" ()) 422 [ "note of 7: longer" ]
+  && fst (noted ~meth:POST ~body:"text=ok" ()) = 303
+
+let%test "what a load answers instead of a page is the answer of a form too" =
+  fst (noted ~load:(fun () -> Redirect "/orders") ()) = 302 && fst (noted ~load:(fun () -> raise Fur.Missing) ()) = 404
 
 module H = Paw.Http
 

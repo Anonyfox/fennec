@@ -7,7 +7,7 @@ type t = { who : string; count : int }
 let api_key = "sk-live-d34db33f"
 
 (* The server's alone. *)
-let load conn =
+let load ~conn () =
   (* from the address /hi/:name, or from the query *)
   let name = match Conn.param conn "name" with Some n -> Some n | None -> Conn.query conn "name" in
   let p =

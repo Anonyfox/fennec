@@ -3,6 +3,8 @@
    next to the form, the same words the server answers with if the form is bypassed. *)
 module Accounts = Fennec.Accounts
 
+let access ~pack = Here.may Access.view pack
+
 (* Inviting someone: their address and the role they join with. *)
 type t = {
   email : string; [@trim] [@non_empty "Whose email?"] [@email "That doesn't look like an email address"] [@max_len 120]
@@ -11,36 +13,34 @@ type t = {
 [@@deriving model]
 
 (* What the buttons of the table do; the workflows check it all again. *)
-let me = Accounts.signed_in
-
-let%action set_role ~user () (role : Mate.role) =
-  let m = Team.set_role (me ()) (Here.pack_id ()) user role in
+let%action set_role ~user here (role : Mate.role) =
+  let m = Team.set_role here.me here.pack.id user role in
   stay ~flash:(m.handle ^ " is now " ^ Mate.role_label role) ()
 
-let%action remove ~user () =
-  let m = Team.remove (me ()) (Here.pack_id ()) user in
-  if user = me () then redirect ~flash:"You left the pack" "/" else stay ~flash:(m.handle ^ " is out of the pack") ()
+let%action remove ~user here =
+  let m = Team.remove here.me here.pack.id user in
+  if user = here.me then redirect ~flash:"You left the pack" "/" else stay ~flash:(m.handle ^ " is out of the pack") ()
 
-let open_invite id =
-  match List.find_opt (fun (i : Accounts.Org.invite) -> i.id = id) (Team.pending (Here.pack_id ())) with
+let open_invite (here : Here.t) id =
+  match List.find_opt (fun (i : Accounts.Org.invite) -> i.id = id) (Team.pending here.pack.id) with
   | Some i -> i
   | None -> Fennec.invalid "That invite isn't open any more"
 
-let%action revoke ~invite () =
-  let i = open_invite invite in
-  Team.revoke (me ()) (Here.pack_id ()) i.id;
+let%action revoke ~invite here =
+  let i = open_invite here invite in
+  Team.revoke here.me here.pack.id i.id;
   stay ~flash:("Invite to " ^ i.email ^ " withdrawn") ()
 
 (* the same address again: a fresh link, the old one is dead *)
-let%action resend ~invite () =
-  let i = open_invite invite in
-  ignore (Team.invite (me ()) (Here.pack_id ()) i.email (Option.value (Access.role_of_name i.role) ~default:Mate.Scout));
+let%action resend ~invite here =
+  let i = open_invite here invite in
+  ignore (Team.invite here.me here.pack.id i.email (Option.value (Access.role_of_name i.role) ~default:Mate.Scout));
   stay ~flash:("Invite sent to " ^ i.email ^ " again") ()
 
-let view (f : Form.ctx) =
+let view here (f : Form.ctx) =
   let () = Head.title "Members — Packboard" in
-  let p = Here.pack () and uid = Accounts.signed_in () in
-  let alpha = Here.alpha () in
+  let p = here.pack in
+  let alpha = here.role = Alpha in
   let mates = Team.roster p.id in
   let invites =
     List.map
@@ -50,7 +50,7 @@ let view (f : Form.ctx) =
   let seat = Plan.can_invite p ~members:(List.length mates) ~pending:(List.length invites) in
   <Settings_frame pack=(p.id) name=(p.name) here=(Members) alpha=(alpha)>
     {Form.flash f}
-    <Member_table me=(uid) alpha=(alpha) mates=(mates) invites=(invites)
+    <Member_table me=(here.me) alpha=(alpha) mates=(mates) invites=(invites)
       set_role=(fun user -> set_role ~user) remove=(fun user -> remove ~user)
       revoke=(fun invite -> revoke ~invite) resend=(fun invite -> resend ~invite) />
     {if not alpha then <p class="fine" role="status">{Form.error f "email"}</p> else
@@ -73,8 +73,7 @@ let view (f : Form.ctx) =
       </section>}
   </Settings_frame>
 
-let submit _conn (t : t) =
-  let pack = Here.pack_id () in
+let submit here (t : t) =
   let role = Option.value (Mate.role_of_slug t.role) ~default:Mate.Builder in
-  let s = Team.invite (Accounts.signed_in ()) pack t.email role in
-  redirect ~flash:("Invite sent to " ^ s.email) ("/p/" ^ pack ^ "/members")
+  let s = Team.invite here.me here.pack.id t.email role in
+  redirect ~flash:("Invite sent to " ^ s.email) ("/p/" ^ here.pack.id ^ "/members")

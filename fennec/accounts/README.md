@@ -58,15 +58,16 @@ the browser: the server draws the page for a guest then, and the person is there
 
 ### A page with a `load`
 
-Where a page needs more than its publications give, [`load`](../fur/handler/handler.mli) has the request. It asks who is there and hands on what
+Where a page needs more than its publications give, [`load`](../fur/handler/handler.mli) has the request. It gets who `access` has let in and hands on what
 this person may see. It is the server's alone and not in the page's script; only what it gives to `render`, a value with a codec, goes to the browser.
 
 ```ocaml
 (* web/apps/main/me.mlx *)
+let access = signed_in
+
 type t = { username : string; roles : string list } [@@deriving model]
 
-let load conn =
-  guard conn ~user:Accounts.user_id ~login:"/login" @@ fun _uid ->
+let load ~conn _me =
   match Accounts.current_user (Accounts.current ()) conn with
   | Ok (Some u) -> render { username = Option.value u.username ~default:"(no username)"; roles = Accounts.Roles.role_names u.roles }
   | Ok None | Error _ -> redirect "/login"
@@ -74,7 +75,7 @@ let load conn =
 let view (me : t) = <h1>{"Signed in as " ^ me.username}</h1>
 ```
 
-`guard` sends whoever is not signed in to the login before anything of the page is made. The whole file is
+`let access = signed_in` sends everybody else to the login before anything of the page is made. The whole file is
 [`examples/site/web/apps/main/me.mlx`](../../examples/site/web/apps/main/me.mlx).
 
 ---

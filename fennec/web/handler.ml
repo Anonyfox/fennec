@@ -105,28 +105,41 @@ let missing_view () =
     [ Fur.h "h1" [] [ Fur.text "Not found" ]; Fur.h "p" [] [ Fur.text "There is nothing here — or nothing for you." ];
       Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
 
+type frame = { styles : string; template : Fur.Doc.ctx -> Fur.vnode; missing : unit -> Fur.vnode }
+
+let frame ?(styles = "") ?(template = default_template) ?(missing = missing_view) () = { styles; template; missing }
+let shown ?status { styles; template; _ } conn view = html ?status ~styles ~template conn view
+let not_there frame conn = shown ~status:404 frame conn (frame.missing ())
+
+let answering frame conn answer =
+  scope conn @@ fun () ->
+  Conn.with_current conn @@ fun () -> try answer () with Missing -> not_there frame conn
+
+let answer conn ~live ~plain : _ Fennec_fur_handler.Handler.outcome -> Conn.t = function
+  | Render data -> live data
+  | Html data -> plain data
+  | Json json -> Conn.json conn json
+  | Text text -> Conn.text conn text
+  | Redirect url -> Conn.redirect conn url
+  | Error status -> Conn.text ~status conn ("Error " ^ string_of_int status)
+
+let given _ view = view
+
+type 'p live = { name : string; script : string; codec : 'p Sift.t }
+
 (* The payload goes along with the page, and [root] is around the view alone: that is what its bundle takes over. *)
-let live ?styles ?template ~name ~script ~codec ~view conn payload =
+let taken_over { styles; template; _ } { name; script; codec } ~view conn payload =
   let module Shared = Fennec_fur_handler.Handler in
   Shared.send codec ~name payload;
   (* the browser does not know the parameters of the route, so the first frame is without them as well *)
   Fur.Router.set_params (Fur.Router.current ()) [];
-  let body = Conn.with_current conn (fun () -> Fur.Data.rendered (fun () -> Fur.to_html (view payload))) in
-  page ?styles ?template ~script conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
+  let body = Fur.Data.rendered (fun () -> Fur.to_html (view payload)) in
+  page ~styles ~template ~script conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
 
-let serve ?styles ?template ?(missing = missing_view) ~name ~script ~codec ~load ~view conn =
-  scope conn @@ fun () ->
-  let not_there () = html ~status:404 ?styles ?template conn (missing ()) in
-  try
-    match Conn.with_current conn (fun () -> load conn) with
-    | Fennec_fur_handler.Handler.Render payload -> live ?styles ?template ~name ~script ~codec ~view conn payload
-    | Html payload -> html ?styles ?template conn (view payload)
-    | Json json -> Conn.json conn json
-    | Text text -> Conn.text conn text
-    | Redirect url -> Conn.redirect conn url
-    | Not_found -> not_there ()
-    | Error status -> Conn.text ~status conn ("Error " ^ string_of_int status)
-  with Missing -> not_there ()
+let serve ?live frame ~load ~view conn =
+  let plain data = shown frame conn (view data) in
+  let live = match live with Some live -> taken_over frame live ~view conn | None -> plain in
+  answer conn ~live ~plain (load ())
 
 (* answer a vnode FRAGMENT (no document shell) — partials / progressive swaps *)
 let fragment ?status (conn : Conn.t) (view : Fur.vnode) : Conn.t = Conn.html ?status conn (Fur.to_html view)
@@ -219,9 +232,11 @@ type%fixture greeting = { who : string }
 
 let%fixture greeting () = Sift.(seal (record (fun who -> { who }) |> field (req "who" string) (fun g -> g.who)))
 
-let%fixture served ?styles ?template ?(query_string = "") ?(view = fun g -> Fur.h "h1" [] [ Fur.text ("Hi " ^ g.who) ]) load =
+let%fixture served ?styles ?template ?(query_string = "") ?(is_live = true) ?(view = fun g -> Fur.h "h1" [] [ Fur.text ("Hi " ^ g.who) ]) load =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/greet" ~query_string ()) in
-  let { H.status; body; _ } = Option.get (Conn.resp (serve ?styles ?template ~name:"greet" ~script:"/_apps/shop__greet/main.js" ~codec:(greeting ()) ~load ~view c)) in
+  let live = if is_live then Some { name = "greet"; script = "/_apps/shop__greet/main.js"; codec = greeting () } else None in
+  let frame = frame ?styles ?template () in
+  let { H.status; body; _ } = Option.get (Conn.resp (answering frame c (fun () -> serve ?live frame ~load ~view c))) in
   (status, body)
 
 let%test "a live page has its payload, its bundle and an element for it; the same page as HTML has none of them" =
@@ -229,18 +244,19 @@ let%test "a live page has its payload, its bundle and an element for it; the sam
   let live = served (fun _ -> Render { who = "Ada" }) and plain = served (fun _ -> Html { who = "Ada" }) in
   fst live = 200 && List.for_all (contains (snd live)) ("charset" :: "viewport" :: extras)
   && fst plain = 200 && contains (snd plain) "<h1>Hi Ada</h1>" && not (List.exists (contains (snd plain)) extras)
+  && served ~is_live:false (fun _ -> Render { who = "Ada" }) = plain
 
 let%test "both have the styles and the document of their app" =
   let template ctx = Fur.h "html" [] [ Fur.h "body" [ Fur.attr "class" "den" ] [ Fur.Doc.styles ctx; Fur.Doc.outlet ctx; Fur.Doc.scripts ctx ] ] in
   List.for_all
     (fun load -> let page = snd (served ~styles:".den{color:red}" ~template load) in contains page {|class="den"|} && contains page ".den{color:red}")
-    [ (fun _ -> Render { who = "Ada" }); (fun _ -> Html { who = "Ada" }); (fun _ -> Not_found) ]
+    [ (fun _ -> Render { who = "Ada" }); (fun _ -> Html { who = "Ada" }); (fun _ -> raise Fur.Missing) ]
 
 let%test "what is not there is a 404 with a page, whoever says it" =
   let none _ = raise Fur.Missing in
   List.for_all
     (fun (status, page) -> status = 404 && contains page "<html" && not (contains page "/_apps/"))
-    [ served (fun _ -> Not_found); served none; served ~view:none (fun _ -> Render { who = "Ada" }); served ~view:none (fun _ -> Html { who = "Ada" }) ]
+    [ served none; served ~view:none (fun _ -> Render { who = "Ada" }); served ~view:none (fun _ -> Html { who = "Ada" }) ]
 
 let%test "the other answers" =
   served (fun _ -> Json {|{"a":1}|}) = (200, {|{"a":1}|}) && served (fun _ -> Text "hi") = (200, "hi")

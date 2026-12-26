@@ -212,7 +212,7 @@ function that the compiler checks: `Paths.Main.products_id ~id:"7"`. A `.ml` fil
 ```ocaml
 (* web/apps/main/health.ml *)
 let access = public
-let get conn = Conn.json conn {|{"ok":true}|}
+let get ~conn () = Conn.json conn {|{"ok":true}|}
 ```
 
 `layout.mlx` stands around the pages of its app, `not_found.mlx` is for what is not there, `style.css` is the frame.
@@ -238,7 +238,7 @@ type t = {
 }
 [@@deriving model]
 
-let view (f : Form.ctx) =
+let view () (f : Form.ctx) =
   <form method="post">
     {Form.flash f}
     <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") />
@@ -248,11 +248,13 @@ let view (f : Form.ctx) =
     <button>Send</button>
   </form>
 
-let submit _conn (sent : t) =
+let submit () (sent : t) =
   redirect (Paths.Main.contact ()) ~flash:("Thank you, " ^ sent.email)
 ```
 
-A page with a `load` fetches something first, and its `view` gets it: `let load ~id conn = …`, `let view order = …`.
+What `access` has proved comes first in each of these functions, and is `()` where it proves nothing. So the order, or who is signed in, is asked for
+once: with `let access ~id = Access.own_order ~id` it is `let view order (f : Form.ctx) = …` and `let submit order (sent : t) = …`. A page that fetches more
+has a `load`, `let load order = render (…)`, and its `view` gets that. Who wants the request itself adds `~conn`, and a part of the address is `~id`.
 
 ## Live data
 

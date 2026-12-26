@@ -3,10 +3,9 @@
 
 let access = may Access.save_search
 
-let view =
+let view me =
   let () = Head.title "Saved searches — Denhunt" in
-  let uid = Option.value (Fennec.Accounts.me ()) ~default:"" in
-  let mine = Saved_search.where ~sort:Saved_search.([%sort created_at asc]) Saved_search.([%q user = uid]) in
+  let mine = Saved_search.where ~sort:Saved_search.([%sort created_at asc]) Saved_search.([%q user = me]) in
   <main class="wrap">
     <h1 class="page-title">Saved searches</h1>
     <Notice />

@@ -1,6 +1,6 @@
 module Routes = Fur_tools.Routes
 
-type kind = Seen | Loaded | Submitted | Answered
+type kind = Seen | Live | Plain | Answered
 type page = { file : string; segments : Routes.segment list; kind : kind; asks : bool }
 
 type app = {
@@ -82,6 +82,8 @@ let address app file =
   in
   { Routes.file; segments = List.map Routes.segment folders @ last }
 
+let kind_of ~loads ~submits ~crosses = if submits then Plain else if not loads then Seen else if crosses then Live else Plain
+
 let app folder name =
   let path = Filename.concat folder ("web/apps/" ^ name) in
   let source file = match Fur_tools.Files.read (Filename.concat path file) with source -> source | exception Sys_error _ -> "" in
@@ -89,7 +91,7 @@ let app folder name =
   let kind file =
     if Filename.check_suffix file ".ml" then Answered else
     let source = source file in
-    if Says.has source ~name:"load" then Loaded else if Says.has source ~name:"submit" then Submitted else Seen
+    kind_of ~loads:(Says.has source ~name:"load") ~submits:(Says.has source ~name:"submit") ~crosses:(Says.defines_t source)
   in
   let there file = Sys.file_exists (Filename.concat path file) in
   let addresses =
@@ -161,13 +163,13 @@ let%fixture layout = ("web/apps/shop/layout.mlx", "let base = \"/s\"\nlet static
 let%test "an app is its folders" =
   let model =
     model
-      [ layout; ("web/apps/shop/index.mlx", "let view = <p/>"); ("web/apps/shop/cart/id_.mlx", "let load conn = ()\nlet view t = <p/>");
+      [ layout; ("web/apps/shop/index.mlx", "let view = <p/>"); ("web/apps/shop/cart/id_.mlx", "type t = int\nlet load () = ()\nlet view t = <p/>"); ("web/apps/shop/cart/new.mlx", "let load () = ()\nlet view n = <p/>");
         ("web/apps/shop/style.css", ""); ("collections/order.ml", ""); ("collections/order.pp.ml", ""); ("web/components/cards/card.mlx", "");
         ("web/theme.css", ""); ("public/favicon.svg", "") ]
   in
   match model.apps with
   | [ ({ name = "shop"; base = "/s"; static = true; style = true; script = None; _ } as shop) ] ->
-    List.map (fun page -> (module_ shop page, page.kind)) shop.pages = [ ("Shop.Index", Seen); ("Shop.Cart.Id_", Loaded) ]
+    List.map (fun page -> (module_ shop page, page.kind)) shop.pages = [ ("Shop.Index", Seen); ("Shop.Cart.New", Plain); ("Shop.Cart.Id_", Live) ]
     && model.shared = [ ("Card", "web/components/cards/card.mlx"); ("Order", "collections/order.ml") ]
     && model.theme && model.icons = [ "favicon.svg" ]
   | _ -> false

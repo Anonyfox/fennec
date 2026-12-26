@@ -3,39 +3,33 @@
    application with its CV, and the audit trail. Someone else's den is a 404 — not a 403: whether a den
    id exists is none of their business. *)
 
-let access = may Access.post
+let access ~id = Access.own_den (may Access.post ()) ~id
 
-let view =
-  let mine (l : Listing.t) = match Fennec.Accounts.me () with Some u -> Access.owns u l.org | None -> false in
-  match Listing.find_one Listing.([%q id = id]) with
-  | Some l when mine l ->
-    let () = Head.title (l.title ^ " — Dashboard — Denhunt") in
-    let lid = l.id in
-    let apps = Application.where ~sort:Application.([%sort applied_at desc]) Application.([%q listing = lid]) in
-    <main class="wrap manage">
-      <p class="crumbs"><a href="/dashboard">Dashboard</a> / {l.title}</p>
-      <h1 class="page-title">{l.title}</h1>
-      <Notice />
-      <p class="manage-status"><Status_chip status=l.status />{" " ^ Listing.salary_label l}</p>
-      {if l.status = Rejected && l.reason <> "" then
-         <p class="notice bad" data_reason="">{"Sent back by a moderator: “" ^ l.reason ^ "”"}</p>
-       else <></>}
-      {if l.status = Published then <p class="fine">{"Live until " ^ Fur.Time.date (Listing.expires_at l) ^ " · "}<a href={"/job/" ^ l.slug}>see it on the board</a></p>
-       else <p class="fine"><a href={"/job/" ^ l.slug}>Preview it as seekers will see it</a></p>}
-      <div class="actions">
-        {if Listing.editable l then <a class="button ghost" href={"/listings/" ^ l.id ^ "/edit"}>Edit</a> else <></>}
-        {each (Transitions.employer_actions l.status) (fun a ->
-           <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
-             <button class="button ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
-           </form>)}
-      </div>
-      <h2>{Printf.sprintf "Applications (%d)" (List.length apps)}</h2>
-      {match apps with
-       | [] -> <p class="empty" data_apps="0">No applications yet.</p>
-       | _ -> <div class="apps" data_apps=(string_of_int (List.length apps))>{each apps (fun (a : Application.t) -> <Application_row key=a.id app=a />)}</div>}
-      <h2>History</h2>
-      <History_list events=l.history />
-    </main>
-  | _ ->
-    let () = not_found () in
-    <main class="wrap notfound"><h1>No such den</h1><p><a href="/dashboard">Back to your dashboard</a></p></main>
+let view l =
+  let () = Head.title (l.title ^ " — Dashboard — Denhunt") in
+  let lid = l.id in
+  let apps = Application.where ~sort:Application.([%sort applied_at desc]) Application.([%q listing = lid]) in
+  <main class="wrap manage">
+    <p class="crumbs"><a href="/dashboard">Dashboard</a> / {l.title}</p>
+    <h1 class="page-title">{l.title}</h1>
+    <Notice />
+    <p class="manage-status"><Status_chip status=l.status />{" " ^ Listing.salary_label l}</p>
+    {if l.status = Rejected && l.reason <> "" then
+       <p class="notice bad" data_reason="">{"Sent back by a moderator: “" ^ l.reason ^ "”"}</p>
+     else <></>}
+    {if l.status = Published then <p class="fine">{"Live until " ^ Fur.Time.date (Listing.expires_at l) ^ " · "}<a href={"/job/" ^ l.slug}>see it on the board</a></p>
+     else <p class="fine"><a href={"/job/" ^ l.slug}>Preview it as seekers will see it</a></p>}
+    <div class="actions">
+      {if Listing.editable l then <a class="button ghost" href={"/listings/" ^ l.id ^ "/edit"}>Edit</a> else <></>}
+      {each (Transitions.employer_actions l.status) (fun a ->
+         <form key=(Transitions.slug a) method="post" action={"/listings/" ^ l.id ^ "/move"}>
+           <button class="button ghost" type="submit" name="action" value=(Transitions.slug a)>{Transitions.label a}</button>
+         </form>)}
+    </div>
+    <h2>{Printf.sprintf "Applications (%d)" (List.length apps)}</h2>
+    {match apps with
+     | [] -> <p class="empty" data_apps="0">No applications yet.</p>
+     | _ -> <div class="apps" data_apps=(string_of_int (List.length apps))>{each apps (fun (a : Application.t) -> <Application_row key=a.id app=a />)}</div>}
+    <h2>History</h2>
+    <History_list events=l.history />
+  </main>

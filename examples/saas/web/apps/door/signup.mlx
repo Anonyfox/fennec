@@ -15,7 +15,7 @@ type t = {
 }
 [@@deriving model]
 
-let view (f : Form.ctx) =
+let view () (f : Form.ctx) =
   let () = Head.title "Start a pack — Packboard" in
   let token = Form.value ~initial:(Option.value (Fur.query "invite") ~default:"") f "invite" in
   let invite = if token = "" then None else Accounts.find_org_invite (Accounts.current ()) token in
@@ -48,7 +48,7 @@ let view (f : Form.ctx) =
     </form>
   </main>
 
-let submit conn (t : t) =
+let submit ~conn () (t : t) =
   let acc = Accounts.current () in
   match Accounts.create_user acc ~username:t.handle ~email:t.email ~password:t.password () with
   | Error (Accounts.Duplicate_email _) -> again [ ("email", "There's already an account for that email — sign in instead") ]

@@ -1,5 +1,8 @@
 (* /new — onboarding, step one: name the pack and its first board. The founder becomes its alpha and lands
    on step two (inviting the crew) — a real first run, never a blank screen. *)
+
+let access = signed_in
+
 (* Founding a pack asks two names: the pack's and its first board's — refused in the words the
    workflows use (collections/names.ml), so the form and the server say the same thing. *)
 type t = {
@@ -8,9 +11,9 @@ type t = {
 }
 [@@deriving model]
 
-let view (f : Form.ctx) =
+let view me (f : Form.ctx) =
   let () = Head.title "Name your pack — Packboard" in
-  let first = Packs.of_user (Fennec.Accounts.signed_in ()) = [] in
+  let first = Packs.of_user me = [] in
   <main class="card-page">
     <a class="brand" href="/"><span class="mark"></span>"Packboard"</a>
     {if first then <p class="steps"><span class="on">"1 · Your pack"</span> "→ 2 · Your crew → 3 · Your board"</p> else <></>}
@@ -31,6 +34,6 @@ let view (f : Form.ctx) =
     </form>
   </main>
 
-let submit _conn (t : t) =
-  let p, _ = Packs.found (Fennec.Accounts.signed_in ()) t.name t.first_board in
+let submit me (t : t) =
+  let p, _ = Packs.found me t.name t.first_board in
   redirect ("/p/" ^ p.id ^ "/welcome")

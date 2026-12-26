@@ -7,14 +7,14 @@ type t = {
 [@@deriving model]
 
 (** register a click consumer {url, every_n?} — secret shown once *)
-let post conn =
+let post ~conn key =
   match Action.json codec conn with
   | Error mistakes -> Respond.errors conn mistakes
   | Ok { url; every_n } ->
-    let hook = Webhooks.register ~key_id:(Caller.key_id conn) ~url ~every_n in
+    let hook = Webhooks.register ~key_id:key.id ~url ~every_n in
     Respond.bson ~status:201 conn (Bson.doc (Outside.hook hook @ [ ("secret", Bson.str hook.secret) ]))
 
 (** list webhooks (secrets redacted) *)
-let get conn =
-  let hooks = Webhooks.of_key (Caller.key_id conn) in
+let get ~conn key =
+  let hooks = Webhooks.of_key key.id in
   Respond.bson conn (Bson.doc [ ("webhooks", Bson.array (List.map (fun hook -> Bson.doc (Outside.hook hook)) hooks)) ])

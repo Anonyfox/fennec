@@ -2,6 +2,11 @@
    decide — the den as it will read, its org, its audit trail, the open reports against it — and the
    decision itself, through the one guarded door (Transitions.move; a take-down also closes the reports).
    A decision on a den someone else already decided is refused by the state machine, not double-applied. *)
+
+let access ~id =
+  let moderator = may Access.moderate () in
+  (moderator, match Listing.find_one Listing.([%q id = id]) with Some l -> l | None -> not_found ())
+
 (* A moderator's decision on one den, and the reason (required to send back or take down — the state
    machine refuses a move without one, and the reason is emailed to the employer). *)
 type t = {
@@ -10,79 +15,67 @@ type t = {
 }
 [@@deriving model]
 
-let listing () = match Fur.param "id" with Some id -> Listing.find_one Listing.([%q id = id]) | None -> None
+let missing () = <Desk_frame who=(Here.who ())><h1>No such den</h1><p><a href="/">Back to the queue</a></p></Desk_frame>
 
-let%action dismiss () =
-  match listing () with
-  | None -> Fennec.not_found ()
-  | Some l ->
-    Reports.dismiss (Accounts.signed_in ()) l.id;
-    redirect ~flash:"Reports dismissed — the den stays up" "/"
+let%action dismiss (moderator, l) =
+  Reports.dismiss moderator l.id;
+  redirect ~flash:"Reports dismissed — the den stays up" "/"
 
-let view (f : Form.ctx) =
+let view (_, l) (f : Form.ctx) =
   let () = Head.title "Review — Denhunt desk" in
   let () = Head.meta ~name:"robots" "noindex" in
+  let lid = l.id in
+  let reports = Reports.open_on lid in
+  let org = Org.find_one Org.([%q id = l.org]) in
   <Desk_frame who=(Here.who ())>
-    {match listing () with
-     | None -> <><h1>No such den</h1><p><a href="/">Back to the queue</a></p></>
-     | Some l ->
-       let lid = l.id in
-       let reports = Reports.open_on lid in
-       let org = Org.find_one Org.([%q id = l.org]) in
-       <>
-         <p><a href="/">← The queue</a></p>
-         <h1>{l.title}</h1>
-         <p class="meta"><Status_chip status=l.status />{" " ^ l.org_name ^ " · " ^ Listing.salary_label l ^ " · " ^ Listing.region_label l.region ^ " · " ^ Listing.den_type_label l.den_type ^ (if l.remote then " · remote-friendly" else "")}</p>
-         {match org with Some o -> <p class="muted">{"Contact: " ^ o.contact ^ (if o.website = "" then "" else " · " ^ o.website)}</p> | None -> <></>}
-         <section class="review-text">
-           <p><b>{l.summary}</b></p>
-           {each (String.split_on_char '\n' l.description |> List.filter (fun s -> String.trim s <> "")) (fun p -> <p key=p>{p}</p>)}
-         </section>
-         {match reports with
-          | [] -> <></>
-          | rs ->
-            <section class="reports" data_reports=(string_of_int (List.length rs))>
-              <h2>{Printf.sprintf "Open reports (%d)" (List.length rs)}</h2>
-              <ul>{each rs (fun (r : Report.t) -> <li key=r.id><b>{Report.reason_label r.reason}</b>{if r.detail = "" then "" else " — " ^ r.detail}</li>)}</ul>
-              <form method="post" action=(dismiss)>
-                <button class="btn quiet" type="submit">Dismiss the reports — the den stays up</button>
-              </form>
-            </section>}
-         {Form.flash f}
-         {match l.status with
-          | Pending | Published ->
-            <form class="decide" method="post" data_decide="">
-              <label class="field">
-                <span class="field-label">{if l.status = Pending then "Reason, if you send it back (emailed to the employer)" else "Reason for taking it down (emailed to the employer)"}</span>
-                <textarea name="reason" rows=3 maxlength=600>{Form.value f "reason"}</textarea>
-                {Form.error f "reason"}
-              </label>
-              {if l.status = Pending then
-                 <div class="row-btns">
-                   <button class="btn" type="submit" name="decision" value="approve">Approve — publish it</button>
-                   <button class="btn bad" type="submit" name="decision" value="reject">Send back</button>
-                 </div>
-               else <div class="row-btns"><button class="btn bad" type="submit" name="decision" value="take-down">Take it down</button></div>}
-            </form>
-          | _ -> <p class="muted">{"Nothing to decide — this den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ "."}</p>}
-         <h2>History</h2>
-         <History_list events=l.history />
-       </>}
+    <p><a href="/">← The queue</a></p>
+    <h1>{l.title}</h1>
+    <p class="meta"><Status_chip status=l.status />{" " ^ l.org_name ^ " · " ^ Listing.salary_label l ^ " · " ^ Listing.region_label l.region ^ " · " ^ Listing.den_type_label l.den_type ^ (if l.remote then " · remote-friendly" else "")}</p>
+    {match org with Some o -> <p class="muted">{"Contact: " ^ o.contact ^ (if o.website = "" then "" else " · " ^ o.website)}</p> | None -> <></>}
+    <section class="review-text">
+      <p><b>{l.summary}</b></p>
+      {each (String.split_on_char '\n' l.description |> List.filter (fun s -> String.trim s <> "")) (fun p -> <p key=p>{p}</p>)}
+    </section>
+    {match reports with
+     | [] -> <></>
+     | rs ->
+       <section class="reports" data_reports=(string_of_int (List.length rs))>
+         <h2>{Printf.sprintf "Open reports (%d)" (List.length rs)}</h2>
+         <ul>{each rs (fun (r : Report.t) -> <li key=r.id><b>{Report.reason_label r.reason}</b>{if r.detail = "" then "" else " — " ^ r.detail}</li>)}</ul>
+         <form method="post" action=(dismiss)>
+           <button class="btn quiet" type="submit">Dismiss the reports — the den stays up</button>
+         </form>
+       </section>}
+    {Form.flash f}
+    {match l.status with
+     | Pending | Published ->
+       <form class="decide" method="post" data_decide="">
+         <label class="field">
+           <span class="field-label">{if l.status = Pending then "Reason, if you send it back (emailed to the employer)" else "Reason for taking it down (emailed to the employer)"}</span>
+           <textarea name="reason" rows=3 maxlength=600>{Form.value f "reason"}</textarea>
+           {Form.error f "reason"}
+         </label>
+         {if l.status = Pending then
+            <div class="row-btns">
+              <button class="btn" type="submit" name="decision" value="approve">Approve — publish it</button>
+              <button class="btn bad" type="submit" name="decision" value="reject">Send back</button>
+            </div>
+          else <div class="row-btns"><button class="btn bad" type="submit" name="decision" value="take-down">Take it down</button></div>}
+       </form>
+     | _ -> <p class="muted">{"Nothing to decide — this den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ "."}</p>}
+    <h2>History</h2>
+    <History_list events=l.history />
   </Desk_frame>
 
-let submit conn (t : t) =
-  match (listing (), Fennec.Accounts.user_id conn) with
-  | None, _ | _, None -> redirect "/"
-  | Some l, Some uid -> (
-    let decide () =
-      match t.decision with
-      | "approve" -> Transitions.move (Transitions.User uid) l.id Transitions.Approve t.reason
-      | "reject" -> Transitions.move (Transitions.User uid) l.id Transitions.Reject t.reason
-      | _ -> Reports.take_down uid l.id t.reason
-    in
-    match decide () with
-    | m -> redirect ~flash:("“" ^ m.title ^ "” is now " ^ String.lowercase_ascii (Listing.status_label m.status)) "/"
-    | exception Transitions.Reason_required -> again [ ("reason", "Say why — the employer gets this in an email") ]
-    | exception Transitions.Illegal (s, _) ->
-      redirect ~alert:("“" ^ l.title ^ "” is already " ^ String.lowercase_ascii (Listing.status_label s) ^ " — another moderator got there first") "/"
-    | exception Fur.Forbidden _ -> redirect "/login")
+let submit (moderator, l) (t : t) =
+  let decide () =
+    match t.decision with
+    | "approve" -> Transitions.move (Transitions.User moderator) l.id Transitions.Approve t.reason
+    | "reject" -> Transitions.move (Transitions.User moderator) l.id Transitions.Reject t.reason
+    | _ -> Reports.take_down moderator l.id t.reason
+  in
+  match decide () with
+  | m -> redirect ~flash:("“" ^ m.title ^ "” is now " ^ String.lowercase_ascii (Listing.status_label m.status)) "/"
+  | exception Transitions.Reason_required -> again [ ("reason", "Say why — the employer gets this in an email") ]
+  | exception Transitions.Illegal (s, _) ->
+    redirect ~alert:("“" ^ l.title ^ "” is already " ^ String.lowercase_ascii (Listing.status_label s) ^ " — another moderator got there first") "/"

@@ -2,12 +2,14 @@
    it's refused and EXACTLY why (which column, what's wrong) — then one button that lands every ready
    row in a single transaction. A confirmed import can be undone: its dens, and everything on them,
    come back out. *)
-(* What the review page posts: confirm the import, or (once confirmed) undo it. *)
-let access = may ~why:(Access.denial Access.manage) Access.manage
 
+let access ~batch =
+  let me = may ~why:(Access.denial Access.manage) Access.manage () in
+  (me, Sheet.batch ~uid:me batch)
+
+(* What the review page posts: confirm the import, or (once confirmed) undo it. *)
 type t = { action : string [@one_of ([ "confirm"; "undo" ], "Confirm or undo")] } [@@deriving model]
 
-let batch () = Sheet.batch ~uid:(Fennec.Accounts.signed_in ()) (Here.param "batch")
 let missing () = <Page section="/import" me=(Here.staff ())><h1>"Not found"</h1></Page>
 
 let verdict (r : Sheet.row) =
@@ -20,55 +22,53 @@ let verdict (r : Sheet.row) =
       <ul>{each why (fun (col, msg) -> <li key=(col)><code>{text col}</code>" "{text msg}</li>)}</ul>
     </td>
 
-let view (f : Form.ctx) =
-    let b = batch () in
-    let () = Head.title ("Import " ^ b.filename ^ " — Burrowbook") in
-    <Page section="/import" me=(Here.staff ())>
-      <p class="crumbs"><a href="/import">"← Import"</a></p>
-      <h1>{text b.filename}</h1>
-      <ol class="steps"><li>"1 · Upload"</li><li class=(if b.status = Draft then "on" else "")>"2 · Review"</li><li class=(if b.status = Draft then "" else "on")>"3 · Confirm"</li></ol>
-      {Form.flash f}
-      {Form.error f "action"}
-      {match b.status with
-       | Applied ->
-         <div class="notice ok" data_import_status="applied">
-           <p>{text (Printf.sprintf "Imported %d dens (%d with a contact), by %s on %s." b.dens b.foxes b.by_handle (Fur.Time.short b.settled_at))}</p>
-           <form method="post" action=("/import/" ^ b.id)>
-             <button class="button danger" name="action" value="undo" data_undo="">"Undo this import"</button></form>
-         </div>
-       | Undone -> <p class="notice" data_import_status="undone">{text ("Undone on " ^ Fur.Time.short b.settled_at ^ " — its dens are out of the book.")}</p>
-       | Draft -> (
-         match Sheet.judge ~uid:(Fennec.Accounts.signed_in ()) ~batch:b with
-         | Error why -> <p class="notice bad" data_import_status="unreadable">{text why}</p>
-         | Ok p ->
-           <div>
-             <p class="summary" data_summary="">
-               <b data_count="ready">{text (Printf.sprintf "%d ready" p.ready)}</b>" · "
-               <span data_count="refused">{text (Printf.sprintf "%d refused" p.refused)}</span>" · "
-               <span data_count="blank">{text (Printf.sprintf "%d blank" p.blank)}</span>
-               {match p.ignored with [] -> <></> | cols -> <span class="muted" data_ignored="">{text (" · not read: " ^ String.concat ", " cols)}</span>}
-             </p>
-             <table class="table" data_preview="">
-               <thead><tr><th>"Line"</th><th>"Name"</th><th>"Verdict"</th></tr></thead>
-               <tbody>
-                 {each p.rows (fun (r : Sheet.row) ->
-                    <tr key=(string_of_int r.line) data_line=(string_of_int r.line)><td class="num">{text (string_of_int r.line)}</td><td>{text r.name}</td>{verdict r}</tr>)}
-               </tbody>
-             </table>
-             <form method="post" action=("/import/" ^ b.id) class="confirm">
-               <button class="button" name="action" value="confirm" disabled=(p.ready = 0) data_confirm="">
-                 {text (Printf.sprintf "Import %d den%s" p.ready (if p.ready = 1 then "" else "s"))}</button>
-               {if p.refused > 0 then <span class="fine">" The refused rows stay out — fix them in the sheet and import it again."</span> else <></>}
-             </form>
-           </div>)}
-    </Page>
+let view (me, b) (f : Form.ctx) =
+  let () = Head.title ("Import " ^ b.filename ^ " — Burrowbook") in
+  <Page section="/import" me=(Here.staff ())>
+    <p class="crumbs"><a href="/import">"← Import"</a></p>
+    <h1>{text b.filename}</h1>
+    <ol class="steps"><li>"1 · Upload"</li><li class=(if b.status = Draft then "on" else "")>"2 · Review"</li><li class=(if b.status = Draft then "" else "on")>"3 · Confirm"</li></ol>
+    {Form.flash f}
+    {Form.error f "action"}
+    {match b.status with
+     | Applied ->
+       <div class="notice ok" data_import_status="applied">
+         <p>{text (Printf.sprintf "Imported %d dens (%d with a contact), by %s on %s." b.dens b.foxes b.by_handle (Fur.Time.short b.settled_at))}</p>
+         <form method="post" action=("/import/" ^ b.id)>
+           <button class="button danger" name="action" value="undo" data_undo="">"Undo this import"</button></form>
+       </div>
+     | Undone -> <p class="notice" data_import_status="undone">{text ("Undone on " ^ Fur.Time.short b.settled_at ^ " — its dens are out of the book.")}</p>
+     | Draft -> (
+       match Sheet.judge ~uid:me ~batch:b with
+       | Error why -> <p class="notice bad" data_import_status="unreadable">{text why}</p>
+       | Ok p ->
+         <div>
+           <p class="summary" data_summary="">
+             <b data_count="ready">{text (Printf.sprintf "%d ready" p.ready)}</b>" · "
+             <span data_count="refused">{text (Printf.sprintf "%d refused" p.refused)}</span>" · "
+             <span data_count="blank">{text (Printf.sprintf "%d blank" p.blank)}</span>
+             {match p.ignored with [] -> <></> | cols -> <span class="muted" data_ignored="">{text (" · not read: " ^ String.concat ", " cols)}</span>}
+           </p>
+           <table class="table" data_preview="">
+             <thead><tr><th>"Line"</th><th>"Name"</th><th>"Verdict"</th></tr></thead>
+             <tbody>
+               {each p.rows (fun (r : Sheet.row) ->
+                  <tr key=(string_of_int r.line) data_line=(string_of_int r.line)><td class="num">{text (string_of_int r.line)}</td><td>{text r.name}</td>{verdict r}</tr>)}
+             </tbody>
+           </table>
+           <form method="post" action=("/import/" ^ b.id) class="confirm">
+             <button class="button" name="action" value="confirm" disabled=(p.ready = 0) data_confirm="">
+               {text (Printf.sprintf "Import %d den%s" p.ready (if p.ready = 1 then "" else "s"))}</button>
+             {if p.refused > 0 then <span class="fine">" The refused rows stay out — fix them in the sheet and import it again."</span> else <></>}
+           </form>
+         </div>)}
+  </Page>
 
-let submit _conn (t : t) =
-  let id = Here.param "batch" in
+let submit (me, b) (t : t) =
   match t.action with
   | "undo" ->
-    let b = Sheet.undo_import (Fennec.Accounts.signed_in ()) id in
-    redirect ~flash:(Printf.sprintf "Undone — %d dens are out of the book" b.dens) ("/import/" ^ id)
+    let b = Sheet.undo_import me b.id in
+    redirect ~flash:(Printf.sprintf "Undone — %d dens are out of the book" b.dens) ("/import/" ^ b.id)
   | _ ->
-    let b, _ = Sheet.apply_import (Fennec.Accounts.signed_in ()) id in
-    redirect ~flash:(Printf.sprintf "Imported %d dens" b.dens) ("/import/" ^ id)
+    let b, _ = Sheet.apply_import me b.id in
+    redirect ~flash:(Printf.sprintf "Imported %d dens" b.dens) ("/import/" ^ b.id)

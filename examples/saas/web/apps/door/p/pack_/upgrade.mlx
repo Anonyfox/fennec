@@ -1,14 +1,15 @@
 (* /p/<pack>/upgrade — the plan. Free shows its limits and how close the pack is to them; asking for Pro
    hands the pack to the payment provider (billing.ml — the documented seam): until the provider confirms,
    the pack is "awaiting the provider" and keeps the Free limits. *)
-(* Asking for Pro asks nothing more — the pack is in the URL. *)
-let access ~pack = Scoped.require ~uid:(signed_in ()) pack Access.manage
 
+let access ~pack = Here.may Access.manage pack
+
+(* Asking for Pro asks nothing more — the pack is in the URL. *)
 type t = { plan : string [@one_of [ "pro" ]] } [@@deriving model]
 
-let view (f : Form.ctx) =
+let view here (f : Form.ctx) =
   let () = Head.title "Plan — Packboard" in
-  let p = Here.pack () in
+  let p = here.pack in
   let boards = Board.count Board.([%q pack = p.id]) in
   let members = List.length (Team.roster p.id) and pending = List.length (Team.pending p.id) in
   <Settings_frame pack=(p.id) name=(p.name) here=(Plan) alpha=(true)>
@@ -31,9 +32,8 @@ let view (f : Form.ctx) =
        </div>}
   </Settings_frame>
 
-let submit _conn (_ : t) =
-  let pack = Here.pack_id () in
-  let p = Packs.request_upgrade (Fennec.Accounts.signed_in ()) pack in
+let submit here (_ : t) =
+  let p = Packs.request_upgrade here.me here.pack.id in
   match Billing.start p with
   | Billing.Redirect url -> redirect url
-  | Billing.Skip -> redirect ~flash:"Upgrade requested" ("/p/" ^ pack ^ "/upgrade")
+  | Billing.Skip -> redirect ~flash:"Upgrade requested" ("/p/" ^ p.id ^ "/upgrade")

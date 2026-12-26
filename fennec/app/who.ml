@@ -17,6 +17,23 @@ let asks ask = { ask = Some ask; alone = false }
 let opened t = { t with alone = true }
 let is_closed t = t.ask <> None
 
+let once ask =
+  let proof = Paw.Assigns.key "access" in
+  fun conn ->
+    match Paw.Conn.get conn proof with
+    | Some proved -> proved
+    | None ->
+      let proved = Paw.Conn.with_current conn (fun () -> ask conn) in
+      ignore (Paw.Conn.assign conn proof proved);
+      proved
+
+let given _ view = view
+
+let drawn view =
+  match Paw.Conn.current () with
+  | Some conn -> view conn
+  | None -> invalid_arg "this page shows what `access` has proved, and there is no request here that it could be asked for. In a test, call its `view` with it"
+
 let before t serve =
   match t.ask with
   | None -> serve
@@ -52,6 +69,14 @@ let%test "what a layout closes is closed below, unless the page says that it is 
 
 let%test "the layout is asked first, and then the page too" =
   answer ~layout:(closed ()) (hidden ()) = "Sign in first" && answer ~layout:(hidden ()) (closed ()) = "missing" && answer ~layout:(asks ignore) (closed ()) = "Sign in first"
+
+let%test "what is asked twice for one request is proved once, and again for the next" =
+  let asked = ref 0 in
+  let proved = once (fun conn -> incr asked; (!asked, Option.fold ~none:false ~some:(( == ) conn) (Paw.Conn.current ()))) in
+  let conn () = Paw.Conn.make (Paw.Http.make_request ~meth:GET ~path:"/" ()) in
+  let one = conn () in
+  let first = proved one in
+  first = (1, true) && proved one = first && Paw.Conn.with_current one (fun () -> drawn proved) = first && proved (conn ()) = (2, true)
 
 let%test "a guest is sent to sign in and comes back; what is not there is not there for a guest either" =
   answer ~login:"/login" (closed ()) = "to /login?next=%2Fdesk%3Fn%3D1" && answer ~layout:(closed ()) ~login:"/login" anybody = "to /login?next=%2Fdesk%3Fn%3D1"

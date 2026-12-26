@@ -1,9 +1,10 @@
 (* /org — the employer edits their organization: its name (re-snapshotted onto its dens), the about text
    and website on its public page, and the contact address applications are emailed to. *)
-(* The org profile an employer edits. [website] must be an http(s) URL (or empty) — it is rendered as a
-   link on the public page, so a "javascript:" URL must never get in (checked in [submit]). *)
+
 let access = may Access.post
 
+(* The org profile an employer edits. [website] must be an http(s) URL (or empty) — it is rendered as a
+   link on the public page, so a "javascript:" URL must never get in (checked in [submit]). *)
 type t = {
   name : string; [@trim] [@non_empty] [@max_len 80]
   about : string; [@trim] [@max_len 2000]
@@ -21,12 +22,12 @@ let%test "only http(s) links get onto the public page" =
   web_url "" && web_url "https://oasis.example" && web_url "HTTP://x.example"
   && (not (web_url "javascript:alert(1)")) && (not (web_url "https://x.example\"onmouseover=x")) && not (web_url "ftp://x")
 
-let mine () = Option.bind (Fennec.Accounts.me ()) Access.org_of
+let load me = render (Access.org_of me)
 
-let view (f : Form.ctx) =
+let view mine (f : Form.ctx) =
   let () = Head.title "Your organization — Denhunt" in
   let f =
-    match mine () with
+    match mine with
     | Some (o : Org.t) -> Form.prefill f codec { name = o.name; about = o.about; website = o.website; contact = o.contact }
     | None -> f
   in
@@ -49,12 +50,9 @@ let view (f : Form.ctx) =
     </main>
   </Chrome>
 
-let submit conn (t : t) =
+let submit me (t : t) =
   if not (web_url t.website) then again [ ("website", "Start it with https:// (or leave it empty)") ]
   else
-    match Fennec.Accounts.user_id conn with
-    | None -> redirect "/login"
-    | Some uid -> (
-      match Orgs.update uid { Orgs.name = t.name; about = t.about; website = t.website; contact = t.contact } with
-      | _ -> redirect ~flash:"Organization saved" "/dashboard"
-      | exception Fur.Missing -> redirect "/dashboard")
+    match Orgs.update me { Orgs.name = t.name; about = t.about; website = t.website; contact = t.contact } with
+    | _ -> redirect ~flash:"Organization saved" "/dashboard"
+    | exception Fur.Missing -> redirect "/dashboard"

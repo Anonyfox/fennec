@@ -48,13 +48,6 @@ let move_listing c =
     | exception Transitions.Illegal (s, _) -> back ~alert:("Not possible while it is " ^ status_word s) ())
   | _ -> back ~alert:"Unknown action" ()
 
-(* editing is for the den's own employer — anyone else's den id is a 404 before the form ever renders *)
-let own_den : Paw.t =
- fun c ->
-  match Listing.find_one Listing.([%q id = param c "id"]) with
-  | Some l when Access.owns (Accounts.signed_in ~conn:c ()) l.org -> c
-  | _ -> Fennec.not_found ()
-
 (* ── reports: anyone may flag a live den; a honeypot and a per-IP limit keep it from being a spam pipe ─ *)
 
 let report_limit = Paw.Rate_limit.make ~capacity:5 ~per_second:(1. /. 60.) ()
@@ -99,7 +92,7 @@ let web =
   |> Paw.post "/searches/:id/delete" forget_search
   |> Paw.post "/listings/:id/move" move_listing
   (* the form that posts a den changes one too *)
-  |> Paw.form "/listings/:id/edit" (Paw.seq [ own_den; Pages.Board.Post.serve ])
+  |> Paw.form "/listings/:id/edit" Pages.Board.Post.serve
   |> Paw.use (Accounts.sign_in_routes ~after_logout:"/" ())
   |> Fennec.apps [ Pages.Routes.board ]
 

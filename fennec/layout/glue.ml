@@ -58,7 +58,7 @@ let routes (model : Model.t) =
       Printf.sprintf "\n      (%S, %s)" (absolute app page) 
         (match page.kind with
         | Seen -> Printf.sprintf "Drawn %s.guard" (Model.module_ app page)
-        | Loaded | Submitted -> Printf.sprintf "Page (%s.guard, %s.serve)" (Model.module_ app page) (Model.module_ app page)
+        | Live | Plain -> Printf.sprintf "Page (%s.guard, %s.serve)" (Model.module_ app page) (Model.module_ app page)
         | Answered -> Printf.sprintf "Address (%s.guard, %s.serve)" (Model.module_ app page) (Model.module_ app page))
     in
     let login = List.find_opt (fun page -> Routes.pattern page.Model.segments = "/login") (List.filter (fun page -> page.Model.kind <> Answered) app.pages) in
@@ -108,7 +108,7 @@ let bundles (model : Model.t) =
     and of_pages =
       List.filter_map
         (fun (page : Model.page) ->
-          if page.kind <> Loaded then None
+          if page.kind <> Live then None
           else Some (program ~name:(Model.name app.name page.file) ~libraries:live (Printf.sprintf "let () = Pages.%s.boot ()\n" (Model.module_ app page))))
         app.pages
     in
@@ -122,7 +122,7 @@ let bundles (model : Model.t) =
 let%fixture shop files =
   Hunt_unit.with_files
     ([ ("web/apps/shop/layout.mlx", "let base = \"/s\""); ("web/apps/shop/index.mlx", ""); ("web/apps/shop/new.mlx", ""); ("web/apps/shop/products/id_.mlx", "");
-       ("web/apps/shop/not_found.mlx", ""); ("web/apps/shop/feed_xml.ml", ""); ("web/apps/shop/order.mlx", "let load conn = ()"); ("web/apps/shop/join.mlx", "let submit conn t = ()"); ("collections/order.ml", "") ]
+       ("web/apps/shop/not_found.mlx", ""); ("web/apps/shop/feed_xml.ml", ""); ("web/apps/shop/order.mlx", "type t = int\nlet load () = ()"); ("web/apps/shop/join.mlx", "let submit () t = ()"); ("collections/order.ml", "") ]
     @ files)
     Model.read
 

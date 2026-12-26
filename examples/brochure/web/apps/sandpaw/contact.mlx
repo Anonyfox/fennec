@@ -8,7 +8,7 @@ type t = {
 }
 [@@deriving model]
 
-let view (f : Form.ctx) =
+let view () (f : Form.ctx) =
   let () = Head.title "Say hello — Sandpaw Coffee" in
   let () = Head.description "Questions, wholesale, or a standing order for the office? Send the Sandpaw roastery a note." in
   <div class="contact">
@@ -40,7 +40,7 @@ let view (f : Form.ctx) =
     <a class="contact-back" href="/">← back to the roastery</a>
   </div>
 
-let submit _conn (t : t) =
+let submit () (t : t) =
   (* The mail is the record, there is no database. Without a MAIL_URL it is written to the log. *)
   let note =
     Mail.make

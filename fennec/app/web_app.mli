@@ -21,5 +21,5 @@ type t = {
     @raise Invalid_argument for two apps with the same base *)
 val add : ?head:string -> t list -> Paw.Endpoint.t -> Paw.Endpoint.t
 
-(** A part of the address of this request, as [~id] in [let get ~id conn] of [orders/id_.ml]. *)
+(** A part of the address of this request, as [~id] in [let get ~id ~conn ()] of [orders/id_.ml]. *)
 val part : Paw.Conn.t -> string -> string

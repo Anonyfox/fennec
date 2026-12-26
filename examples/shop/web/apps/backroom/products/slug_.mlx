@@ -37,13 +37,13 @@ let%test "anything else is refused, not guessed" =
   && cents_of_string "-3" = None && cents_of_string "4.8e1" = None
 
 (* the product this URL edits (None on /products/new) *)
-let editing () =
-  match Option.value (Fur.param "slug") ~default:"new" with
+let editing = function
   | "new" -> None
   | slug -> ( match Product.find_one Product.([%q slug = slug]) with None -> Fennec.not_found () | found -> found)
 
-let view (f : Form.ctx) =
-  let existing = editing () in
+let load ~slug () = render (editing slug)
+
+let view existing (f : Form.ctx) =
   let () = Head.title (match existing with Some p -> p.name ^ " — Back room" | None -> "New product — Back room") in
   let () = Head.meta ~name:"robots" "noindex" in
   (* what an input shows: the stored product, then — after a refused save — exactly what was typed *)
@@ -94,11 +94,11 @@ let view (f : Form.ctx) =
     </main>
   </div>
 
-let submit _conn (t : t) =
+let submit ~slug () (t : t) =
   match cents_of_string t.price with
   | None -> again [ ("price", "Write the price in dollars and cents, like 48.00") ]
   | Some price -> (
-    match editing () with
+    match editing slug with
     | Some p ->
       ignore (Product.save { p with name = t.name; slug = t.slug; tagline = t.tagline; description = t.description; price;
                                     category = t.category; stock = t.stock; featured = t.featured });

@@ -1,4 +1,5 @@
-(* A page for one person, drawn for them on the server: there is no moment in which it is nobody's. [load] is the server's alone and asks who it is;
+(* A page for one person, drawn for them on the server: there is no moment in which it is nobody's. [access] says that one has to be
+   signed in, [load] is the server's alone;
    [view] is on both sides and sees only what [load] gave, a [t], which has nothing in it that the browser may not know. *)
 
 [%%style {scss|
@@ -15,6 +16,8 @@
 .me .me-logout:hover { text-decoration: underline }
 |scss}]
 
+let access = signed_in
+
 module Email = struct
   type t = { address : string; verified : bool }
   [@@deriving model]
@@ -23,8 +26,7 @@ end
 type t = { username : string; roles : string list; emails : Email.t list }
 [@@deriving model]
 
-let load conn =
-  guard conn ~user:Accounts.user_id ~login:"/login" @@ fun _uid ->
+let load ~conn _user =
   match Accounts.current_user (Accounts.current ()) conn with
   | Ok (Some u) ->
     let emails = List.map (fun (e : Accounts.email) -> { Email.address = e.address; verified = e.verified }) u.emails in

@@ -1,4 +1,7 @@
 (* /me — your own settings: the handle every pack sees, and the Monday digest (on unless you switch it off). *)
+
+let access = signed_in
+
 (* Your profile: your handle, and whether the Monday digest comes. *)
 type t = {
   handle : string; [@trim] [@min_len (2, "Pick a handle of at least 2 characters")] [@max_len (24, "Keep your handle under 24 characters")]
@@ -6,9 +9,8 @@ type t = {
 }
 [@@deriving model]
 
-let view (f : Form.ctx) =
+let view uid (f : Form.ctx) =
   let () = Head.title "You — Packboard" in
-  let uid = Fennec.Accounts.signed_in () in
   let packs = Packs.of_user uid in
   <main class="card-page">
     <div class="settings-head">
@@ -33,8 +35,7 @@ let view (f : Form.ctx) =
     <form method="post" action="/logout"><button class="link" type="submit">"Sign out"</button></form>
   </main>
 
-let submit _conn (t : t) =
-  let uid = Fennec.Accounts.signed_in () in
+let submit uid (t : t) =
   match Team.rename_self uid t.handle with
   | () ->
     ignore (Prefs.save { id = uid; weekly_digest = t.weekly_digest });

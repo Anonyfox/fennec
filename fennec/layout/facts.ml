@@ -1,5 +1,5 @@
 type side = On_the_server | In_the_browser
-type t = { static : string list; loaded : string list; submitted : string list; names : string list }
+type t = { static : string list; live : string list; plain : string list; names : string list }
 
 let file = "fennec.facts"
 let side_file = "fennec.side"
@@ -9,23 +9,23 @@ let of_model (model : Model.t) =
   let path (app : Model.app) (page : Model.page) = app.name ^ "/" ^ page.file in
   let pages kind = List.concat_map (fun (app : Model.app) -> List.filter_map (fun page -> if page.Model.kind = kind then Some (path app page) else None) app.pages) model.apps in
   { static = List.filter_map (fun (app : Model.app) -> if app.static then Some app.name else None) model.apps;
-    loaded = pages Loaded; submitted = pages Submitted; names = List.map fst (Model.covered model) }
+    live = pages Live; plain = pages Plain; names = List.map fst (Model.covered model) }
 
 let to_string t =
   let lines what = List.map (fun name -> what ^ " " ^ name) in
-  String.concat "\n" (lines "static" t.static @ lines "loaded" t.loaded @ lines "submitted" t.submitted @ lines "name" t.names @ [ "" ])
+  String.concat "\n" (lines "static" t.static @ lines "live" t.live @ lines "plain" t.plain @ lines "name" t.names @ [ "" ])
 
 let of_string text =
   let add t line =
     match String.split_on_char ' ' line with
     | [ "static"; app ] -> { t with static = app :: t.static }
-    | [ "loaded"; page ] -> { t with loaded = page :: t.loaded }
-    | [ "submitted"; page ] -> { t with submitted = page :: t.submitted }
+    | [ "live"; page ] -> { t with live = page :: t.live }
+    | [ "plain"; page ] -> { t with plain = page :: t.plain }
     | [ "name"; name ] -> { t with names = name :: t.names }
     | _ -> t
   in
-  let t = List.fold_left add { static = []; loaded = []; submitted = []; names = [] } (String.split_on_char '\n' text) in
-  { static = List.rev t.static; loaded = List.rev t.loaded; submitted = List.rev t.submitted; names = List.rev t.names }
+  let t = List.fold_left add { static = []; live = []; plain = []; names = [] } (String.split_on_char '\n' text) in
+  { static = List.rev t.static; live = List.rev t.live; plain = List.rev t.plain; names = List.rev t.names }
 
 let locate path =
   let rec up below folder =
@@ -36,23 +36,28 @@ let locate path =
   in
   up [ Filename.basename path ] (Filename.dirname path)
 
-let agree t ~page ~loads ~submits =
-  let same name said tree =
-    if said = tree then Ok ()
-    else if tree then Error (Printf.sprintf "write `let %s` at the beginning of a line, and nothing between the two words: it is read before the page is compiled" name)
-    else Error (Printf.sprintf "a line begins with `let %s`, but the page has no such function: put something in front of the line, if it is a text" name)
-  in
-  match same "load" (List.mem page t.loaded) loads with Ok () when not loads -> same "submit" (List.mem page t.submitted) submits | told -> told
+let agree t ~page ~loads ~submits ~crosses =
+  let write what = Error (Printf.sprintf "write `%s` at the beginning of a line, and nothing between the two words: it is read before the page is compiled" what) in
+  let no_such what = Error (Printf.sprintf "a line begins with `%s`, but the page has no such thing: put something in front of the line, if it is a text" what) in
+  let read : Model.kind = if List.mem page t.live then Live else if List.mem page t.plain then Plain else Seen in
+  match (Model.kind_of ~loads ~submits ~crosses, read) with
+  | is, read when is = read -> Ok ()
+  | Plain, _ when submits -> write "let submit"
+  | (Live | Plain), Seen -> write "let load"
+  | Live, _ -> write "type t"
+  | Plain, _ -> no_such "type t"
+  | _, Live -> no_such "let load"
+  | _ -> no_such "let load` or `let submit"
 
 let%fixture facts files = of_model (Hunt_unit.with_files (("web/apps/shop/layout.mlx", "let static = true") :: files) Model.read)
 
 let%test "they come back as they were written" =
   let facts =
-    facts [ ("web/apps/shop/order.mlx", "let load conn = ()"); ("web/apps/shop/list/new.mlx", "let submit conn t = ()"); ("web/apps/shop/form.mlx", ""); ("collections/order.ml", "") ]
+    facts [ ("web/apps/shop/order.mlx", "type t = int\nlet load () = ()"); ("web/apps/shop/list/new.mlx", "let submit () t = ()"); ("web/apps/shop/form.mlx", ""); ("collections/order.ml", "") ]
   in
   of_string (to_string facts) = facts
   && facts
-     = { static = [ "shop" ]; loaded = [ "shop/order.mlx" ]; submitted = [ "shop/list/new.mlx" ];
+     = { static = [ "shop" ]; live = [ "shop/order.mlx" ]; plain = [ "shop/list/new.mlx" ];
          names = [ "Form"; "List"; "Order" ] }
 
 let%test "a file is of the nearest app above it" =
@@ -60,11 +65,11 @@ let%test "a file is of the nearest app above it" =
   locate (root ^ "/apps/shop/web/apps/main/index.mlx") = Some (root ^ "/apps/shop", [ "web"; "apps"; "main"; "index.mlx" ]) && locate (root ^ "/apps/other.ml") = None
 
 let%test "what was read of the text and what the tree has must be the same" =
-  let facts = facts [ ("web/apps/shop/order.mlx", "let load conn = ()") ] in
-  let agree page = agree facts ~page:("shop/" ^ page) in
-  agree "order.mlx" ~loads:true ~submits:false = Ok ()
-  && agree "order.mlx" ~loads:true ~submits:true = Ok ()
-  && agree "index.mlx" ~loads:false ~submits:false = Ok ()
-  && Result.is_error (agree "order.mlx" ~loads:false ~submits:false)
-  && Result.is_error (agree "index.mlx" ~loads:true ~submits:false)
-  && Result.is_error (agree "index.mlx" ~loads:false ~submits:true)
+  let facts = facts [ ("web/apps/shop/order.mlx", "type t = int\nlet load () = ()"); ("web/apps/shop/new.mlx", "let submit () t = ()"); ("web/apps/shop/list.mlx", "let load () = ()") ] in
+  let agree ?(loads = false) ?(submits = false) ?(crosses = false) page = match agree facts ~page:("shop/" ^ page) ~loads ~submits ~crosses with Ok () -> "" | Error why -> why in
+  let told that why = Hunt_unit.contains why that in
+  agree "order.mlx" ~loads:true ~crosses:true = "" && agree "new.mlx" ~submits:true = "" && agree "new.mlx" ~submits:true ~loads:true ~crosses:true = ""
+  && agree "list.mlx" ~loads:true = "" && agree "index.mlx" = "" && agree "index.mlx" ~crosses:true = ""
+  && told "write `let submit`" (agree "order.mlx" ~loads:true ~submits:true ~crosses:true) && told "write `let submit`" (agree "index.mlx" ~submits:true)
+  && told "write `let load`" (agree "index.mlx" ~loads:true) && told "write `type t`" (agree "list.mlx" ~loads:true ~crosses:true)
+  && told "begins with `type t`" (agree "order.mlx" ~loads:true) && told "begins with `let load`" (agree "order.mlx") && told "or `let submit`" (agree "new.mlx")

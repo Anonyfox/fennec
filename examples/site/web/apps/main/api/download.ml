@@ -8,4 +8,4 @@ let file =
      at_exit (fun () -> Sys.remove path);
      path)
 
-let get conn = Paw.send_file ~path:(Lazy.force file) conn
+let get ~conn () = Paw.send_file ~path:(Lazy.force file) conn

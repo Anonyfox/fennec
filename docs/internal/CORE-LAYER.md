@@ -386,9 +386,9 @@ These are exactly where Eio, MirageOS, and Jane Street draw the line too.
 the workflow's transaction context and maps any `raise`d exception to a response:
 
 ```ocaml
-let submit conn =
-  let o = Orders.place (Checkout_form.read conn) in   (* ambient; framework wraps it transactionally *)
-  Conn.redirect conn (Paths.order o.id)
+let submit () (t : t) =
+  let o = Orders.place t in   (* ambient; framework wraps it transactionally *)
+  redirect (Paths.Shop.orders_id ~id:o.id)
   (* a raised domain exception → the edge maps it (4xx + message); unknown → 500 + log, tx rolled back *)
 ```
 

@@ -1,13 +1,13 @@
 (* /p/<pack>/settings — the pack's profile (the alpha's page; the server guard turns everyone else away). *)
-let access ~pack = Scoped.require ~uid:(signed_in ()) pack Access.manage
+let access ~pack = Here.may Access.manage pack
 
 type t = { name : string [@trim] [@non_empty "Give the pack a name"] [@max_len (120, "Keep the pack under 120 characters")] }
 [@@deriving model]
 
 
-let view (f : Form.ctx) =
+let view here (f : Form.ctx) =
   let () = Head.title "Pack settings — Packboard" in
-  let p = Here.pack () in
+  let p = here.pack in
   <Settings_frame pack=(p.id) name=(p.name) here=(Settings) alpha=(true)>
     {Form.flash f}
     <form class="form" method="post" action=("/p/" ^ p.id ^ "/settings") data_pack_settings="">
@@ -21,7 +21,6 @@ let view (f : Form.ctx) =
     <p class="fine">{text ("Plan: " ^ Pack.plan_label p.plan ^ " ·")} <a href=("/p/" ^ p.id ^ "/upgrade")>"Plan and billing"</a></p>
   </Settings_frame>
 
-let submit _conn (t : t) =
-  let pack = Here.pack_id () in
-  ignore (Packs.rename (Fennec.Accounts.signed_in ()) pack t.name);
-  redirect ~flash:"Saved" ("/p/" ^ pack ^ "/settings")
+let submit here (t : t) =
+  ignore (Packs.rename here.me here.pack.id t.name);
+  redirect ~flash:"Saved" ("/p/" ^ here.pack.id ^ "/settings")

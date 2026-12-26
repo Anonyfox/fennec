@@ -29,7 +29,7 @@ let%http "password sign-in: page, CSRF, wrong password, cookie, /me, sign-out" =
       sign_in ~page:"/login?next=//evil.example/x" "alice" "correct-horse"
         ~expect:[ status_3xx; header_is "location" "/me" ]);
 
-  check "sign-out is a POST: it expires the session and /me bounces to /login" (fun () ->
+  check "sign-out is a POST: it expires the session and /me bounces to /login, which leads back" (fun () ->
       sign_in "alice" "correct-horse";
       submit "/me" ~action:"/logout" [] ~expect:[ status_3xx; header_is "location" "/" ];
-      get "/me" ~expect:[ status_3xx; header_is "location" "/login" ])
+      get "/me" ~expect:[ status_3xx; header_is "location" "/login?next=%2Fme" ])

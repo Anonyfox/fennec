@@ -28,16 +28,24 @@ let question ~at e =
   let loc = e.pexp_loc in
   let argument p =
     match p.pparam_desc with
-    | Pparam_val (Labelled part, None, _) -> (Labelled part, Address_file.part ~at ~of_:"access" (part, p.pparam_loc))
+    | Pparam_val (Labelled "conn", None, _) -> (Labelled "conn", [%expr conn])
+    | Pparam_val (Labelled part, None, _) -> (Labelled part, Called.part ~at ~of_:"access" (part, p.pparam_loc))
     | Pparam_val (Nolabel, None, _) -> (Nolabel, [%expr ()])
     | _ -> Location.raise_errorf ~loc:p.pparam_loc "fennec: `access` asks for parts of the address by their names, as in `let access ~id = Access.own_order ~id`"
   in
   let arguments = match e.pexp_desc with Pexp_function (params, _, _) -> List.map argument params | _ -> [ (Nolabel, [%expr ()]) ] in
-  let asked = pexp_apply ~loc (evar ~loc "access") arguments in
-  (* a question without its last argument asks nothing: that is an error in every build *)
+  pexp_apply ~loc (evar ~loc "access") arguments
+
+(* a question without its last argument asks nothing: that is an error in every build *)
+let strict ~loc asked =
   let strict name = Tree.warning ~loc name "+5" in
-  let asked = [%expr ignore [%e asked]] in
-  { asked with pexp_attributes = [ strict "ocaml.warning"; strict "ocaml.warnerror" ] }
+  { [%expr ignore [%e asked]] with pexp_attributes = [ strict "ocaml.warning"; strict "ocaml.warnerror" ] }
+
+(* no name that anybody could write *)
+let proof = "what access has proved"
+let proved = let loc = Location.none in [%expr [%e evar ~loc proof] conn]
+let typed = let loc = Location.none in [%expr Fennec.Who.given [%e evar ~loc proof]]
+let that_is value = let loc = Location.none in pstr_value ~loc Nonrecursive [ value_binding ~loc ~pat:(pvar ~loc proof) ~expr:value ]
 
 let is_public e = match e.pexp_desc with Pexp_ident { txt = Lident "public"; _ } -> true | _ -> false
 
@@ -45,14 +53,17 @@ let take ~at str =
   match find str with
   | None ->
     let loc = Location.none in
-    (str, [ [%stri let guard = Fennec.Who.anybody] ])
+    (str, [ that_is [%expr fun _ -> ()]; [%stri let guard = Fennec.Who.anybody] ])
   | Some item ->
     let vb = binding item in
     let opened, e = without_opened vb.pvb_expr in
     let asked = question ~at e in
     (* no place, so that nobody is told of an open that they don't use *)
     let loc = Location.none in
-    let guard = if is_public e then [%expr Fennec.Who.anybody] else [%expr Fennec.Who.asks (fun conn -> ignore conn; [%e asked])] in
+    let proves, guard =
+      if is_public e then ([%expr fun _ -> ()], [%expr Fennec.Who.anybody])
+      else ([%expr Fennec.Who.once (fun conn -> ignore conn; [%e asked])], [%expr Fennec.Who.asks (fun conn -> [%e strict ~loc:e.pexp_loc proved])])
+    in
     let guard = if opened then [%expr Fennec.Who.opened [%e guard]] else guard in
     let access =
       [%expr
@@ -62,7 +73,7 @@ let take ~at str =
         [%e e]]
     in
     ( List.filter (fun other -> other != item) str,
-      [ { item with pstr_desc = Pstr_value (Nonrecursive, [ { vb with pvb_expr = access } ]) }; [%stri let guard = [%e guard]] ] )
+      [ { item with pstr_desc = Pstr_value (Nonrecursive, [ { vb with pvb_expr = access } ]) }; that_is proves; [%stri let guard = [%e guard]] ] )
 
 let made_later str =
   match find str with

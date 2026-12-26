@@ -2,7 +2,7 @@
     ({!Fennec_web.Form.acting}).
 
     {[
-      let%action remove ~user () = Team.remove user; stay ~flash:"Removed" ()
+      let%action remove ~user me = Team.remove me user; stay ~flash:"Removed" ()
       let view t = … <form method="post" action=(remove ~user:mate.user)><button>"Remove"</button></form>
     ]} *)
 

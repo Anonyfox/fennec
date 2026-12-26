@@ -7,9 +7,6 @@ let face () : Site_nav.face =
 
 let who () = match Accounts.me () with Some u -> Access.label_of u | None -> ""
 
-(* the organization of an employer *)
-let my_org () = Option.bind (Accounts.me ()) Access.org_of
-
 (* the address of this page with its query: where a sign-in leads back to *)
 let address () =
   match Paw.Conn.current () with

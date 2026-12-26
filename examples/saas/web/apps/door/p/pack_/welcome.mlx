@@ -1,4 +1,7 @@
 (* /p/<pack>/welcome — onboarding, step two: invite two packmates (as builders) — or skip. Then the board. *)
+
+let access ~pack = Here.may Access.view pack
+
 (* Step two of onboarding: up to two packmates' addresses — both optional. *)
 type t = {
   first : string; [@trim] [@max_len 120]
@@ -11,9 +14,9 @@ let first_board pack =
   | b :: _ -> "/p/" ^ pack ^ "/b/" ^ b.id
   | [] -> "/p/" ^ pack
 
-let view (f : Form.ctx) =
+let view here (f : Form.ctx) =
   let () = Head.title "Invite your crew — Packboard" in
-  let p = Here.pack () in
+  let p = here.pack in
   <main class="card-page">
     <a class="brand" href="/"><span class="mark"></span>{text p.name}</a>
     <p class="steps">"1 · Your pack →" <span class="on">"2 · Your crew"</span> "→ 3 · Your board"</p>
@@ -29,17 +32,16 @@ let view (f : Form.ctx) =
     </form>
   </main>
 
-let submit _conn (t : t) =
-  let uid = Fennec.Accounts.signed_in () and pack = Here.pack_id () in
+let submit here (t : t) =
   let send field email =
     if email = "" then Ok ()
     else
-      match Team.invite uid pack email Builder with
+      match Team.invite here.me here.pack.id email Builder with
       | _ -> Ok ()
       | exception (Fur.Invalid { reason = why; _ } | Fur.Forbidden why) -> Error (field, why)
   in
   match (send "first" t.first, send "second" t.second) with
   | Ok (), Ok () ->
     let n = List.length (List.filter (( <> ) "") [ t.first; t.second ]) in
-    redirect ?flash:(if n = 0 then None else Some (if n = 1 then "Invite sent" else "Invites sent")) (first_board pack)
+    redirect ?flash:(if n = 0 then None else Some (if n = 1 then "Invite sent" else "Invites sent")) (first_board here.pack.id)
   | Error e, _ | _, Error e -> again [ e ]

@@ -2,10 +2,11 @@
    refused unless it is really a PDF or a text file under 2 MB (Applying.check: extension, declared type
    AND the bytes); the route itself sits behind a Body_limit (server.ml), so a huge upload is cut off
    before it is ever parsed. One application per den: applying twice just shows the first. *)
-(* What applying asks besides the CV (a file part, checked by Applying.check): a name, an email the
-   employer can answer, and a note. *)
+
 let access = may Access.apply
 
+(* What applying asks besides the CV (a file part, checked by Applying.check): a name, an email the
+   employer can answer, and a note. *)
 type t = {
   name : string; [@trim] [@non_empty] [@max_len 80]
   email : string; [@trim] [@non_empty] [@email] [@max_len 120]
@@ -13,22 +14,20 @@ type t = {
 }
 [@@deriving model]
 
-let listing () =
-  match Fur.param "slug" with
-  | Some slug -> ( match Listing.find_one Listing.([%q slug = slug]) with Some ({ status = Published; _ } as l) -> Some l | _ -> None)
-  | None -> None
+let listing slug = match Listing.find_one Listing.([%q slug = slug]) with Some ({ status = Published; _ } as l) -> Some l | _ -> None
 
-let view (f : Form.ctx) =
+let load ~slug me = render (listing slug, Access.email_of me)
+
+let view (listing, email) (f : Form.ctx) =
   let () = Head.meta ~name:"robots" "noindex" in
   <Chrome face=(Here.face ()) who=(Here.who ())>
     <main class="wrap narrow">
-      {match listing () with
+      {match listing with
        | None ->
          let () = Head.title "Not taking applications — Denhunt" in
          <><h1 class="page-title">This den isn't taking applications</h1><p><a href="/search">See the dens that are</a>.</p></>
        | Some l ->
          let () = Head.title ("Apply: " ^ l.title ^ " — Denhunt") in
-         let email = match Fennec.Accounts.me () with Some u -> Access.email_of u | None -> "" in
          <>
            <p class="crumbs"><a href={"/job/" ^ l.slug}>{l.title}</a> / Apply</p>
            <h1 class="page-title">{"Apply: " ^ l.title}</h1>
@@ -48,10 +47,10 @@ let view (f : Form.ctx) =
     </main>
   </Chrome>
 
-let submit conn (t : t) =
-  match (listing (), Fennec.Accounts.user_id conn) with
-  | None, _ | _, None -> redirect "/search"
-  | Some l, Some uid -> (
+let submit ~slug ~conn me (t : t) =
+  match listing slug with
+  | None -> redirect "/search"
+  | Some l -> (
     match Paw.Conn.file conn "cv" with
     | None -> again [ ("cv", "Attach your CV — a PDF or a .txt file") ]
     | Some p -> (
@@ -60,7 +59,7 @@ let submit conn (t : t) =
       | Some why -> again [ ("cv", why) ]
       | None -> (
         let back = "/job/" ^ l.slug in
-        match Applying.apply { uid; slug = l.slug; name = t.name; email = t.email; note = t.note; cv } with
+        match Applying.apply { uid = me; slug = l.slug; name = t.name; email = t.email; note = t.note; cv } with
         | _ -> redirect (back ^ "?applied=1")
         | exception Applying.Already_applied -> redirect (back ^ "?applied=1")
         | exception Applying.Not_open -> redirect back)))

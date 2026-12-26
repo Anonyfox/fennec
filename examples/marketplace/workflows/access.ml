@@ -62,3 +62,7 @@ let org_of uid = Org.find_one Org.([%q owner = uid])
 
 (* does [uid] own the org [org] — may they act on its listings and read its applications? *)
 let owns uid org = match org_of uid with Some (o : Org.t) -> o.id = org | None -> false
+
+(* the employer's own den; anybody else's is not there for them *)
+let own_den uid ~id =
+  match Listing.find_one Listing.([%q id = id]) with Some l when owns uid l.org -> l | _ -> Fennec.not_found ()

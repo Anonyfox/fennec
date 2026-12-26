@@ -8,7 +8,7 @@ type t = {
 }
 [@@deriving model]
 
-let view (f : Form.ctx) =
+let view () (f : Form.ctx) =
   let () = Head.title "Open an account — Fennec Supply Co." in
   let () = Head.meta ~name:"robots" "noindex" in
   let count = Pack.count (Pack.current ()) in
@@ -35,7 +35,7 @@ let view (f : Form.ctx) =
     <Site_footer />
   </div>
 
-let submit conn (t : t) =
+let submit ~conn () (t : t) =
   let acc = Accounts.current () in
   match Accounts.create_user acc ~email:t.email ~password:t.password () with
   | Error (Accounts.Duplicate_email _) -> again [ ("email", "There's already an account for that email — sign in instead") ]

@@ -14,7 +14,7 @@ let frame title inside =
     <Site_footer />
   </div>
 
-let view (f : Form.ctx) =
+let view () (f : Form.ctx) =
   frame "A new password"
     <form class="form" method="post" action="/forgot">
       <p class="lead">Tell us your email, and we'll send you a link to set a new password.</p>
@@ -26,7 +26,7 @@ let view (f : Form.ctx) =
       <button class="button" type="submit">Send me the link</button>
     </form>
 
-let submit _conn (t : t) =
+let submit () (t : t) =
   match Accounts.send_reset_password_email (Accounts.current ()) t.email with
   | Ok () -> page (frame "Look at your mail" <p class="lead">{"If " ^ t.email ^ " has an account here, the link is on its way."}</p>)
   | Error e -> again [ ("email", e) ]

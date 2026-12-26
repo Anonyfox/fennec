@@ -22,18 +22,28 @@ A form has no script at all. It is HTML that is sent, answered with a redirect, 
 A page has one `submit`, and often more buttons: remove a member, change a role. Each is a `let%action` in the same file.
 
 ```ocaml
-let%action set_role ~user () (role : Mate.role) =
-  let mate = Team.set_role (Accounts.signed_in ()) (Here.pack_id ()) user role in
+let%action set_role ~user here (role : Mate.role) =
+  let mate = Team.set_role here.me here.pack.id user role in
   stay ~flash:(mate.handle ^ " is now " ^ Mate.role_label role) ()
 
 let view … = <form method="post" action=(set_role ~user:m.user)><select name="role">…</select><button>Save</button></form>
 ```
 
 - In the view it is its link, `?do=set_role&user=u1`. It has no path, so it is the page's own address, and the guards in front of that hold for it too.
-- An argument with a label stands in the link. Behind the `()` come the fields of the form by their names, or the whole form by its model.
+- An argument with a label stands in the link. Behind what `access` has proved come the fields of the form by their names, or the whole form by its model.
 - It answers as a `submit` does, and with `stay ()`: back to the page, with the query it had.
 - What is refused is the alert of the page. A link that no page has written is a 404.
 - A component gets its links from the page, as functions, so it knows no address (`examples/saas/web/components/member_table.mlx`).
+
+## Who asks, and for what, is known once
+
+`access` has to find the order anyway to say whether it may be seen. So what it returns goes on: it is the first argument of `load`, of `submit`, of each action and
+address, and of a `view` without a `load`. It is asked once for a request, and its type needs no annotation. A page that looked the order up again could forget the
+question of whose it is; one that is given it has nothing to forget.
+
+Where nothing is proved the argument is `()`. It is there all the same, so a page that gets an `access` later is told by the compiler where its proof goes.
+
+A page of a live app is drawn in the browser too, where nobody has proved anything. A `view` with a proof is refused there: the data is published, or a `load` gives it.
 
 ## Tried, and not done
 

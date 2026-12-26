@@ -53,7 +53,11 @@ val summary : Sift.error list -> error_summary
 
 (** {2 A page with a form}
 
-    It has a [view : ctx -> vnode], which reads this {!ctx}, and a [submit : conn -> t -> outcome]. *)
+    It has a [view], which gets the data of the page and this {!ctx}, and a [submit], which gets what [access] has proved and what was sent:
+
+    {[ let access ~id = Access.own_order ~id
+       let view order (f : Form.ctx) = …
+       let submit order (t : t) = Orders.note order t.text; redirect … ]} *)
 
 (** The form of this request: with what was sent if it is a POST. *)
 val of_conn : ?flash:string -> ?alert:string -> ?errors:Sift.error list -> Conn.t -> ctx
@@ -81,17 +85,16 @@ type outcome =
 (** Re-render the form with these per-field errors (wire-name, message), 422. *)
 val again : (string * string) list -> outcome
 
-(** What the ppx makes of a page with a [submit]: a GET shows [view]; a POST reads the form through [codec] and
-    gives it to [submit]. Input that is not valid shows the form again with all that was typed, and so does a refusal of [submit]:
+(** What the ppx makes of a page with a [submit]: a GET shows [view] over what [load] gives; a POST reads the form through [codec] and
+    gives it to [submit]. Input that is not valid shows the page again with all that was typed, and so does a refusal of [submit]:
     [Fur.Invalid] has its reason beside the field, [Sift.Invalid] of a collection each of its own, and [Fur.Forbidden] stands above
-    the form. A record that is not there is a 404 with [missing] as its page. *)
+    the form. It runs in {!Handler.answering}. *)
 val serve :
-  ?styles:string ->
-  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
-  ?missing:(unit -> Fur.vnode) ->
+  Handler.frame ->
   codec:'a Sift.t ->
-  view:(ctx -> Fur.vnode) ->
-  submit:(Conn.t -> 'a -> outcome) ->
+  load:(unit -> 'p Fennec_fur_handler.Handler.outcome) ->
+  view:('p -> ctx -> Fur.vnode) ->
+  submit:('a -> outcome) ->
   Conn.t ->
   Conn.t
 
@@ -104,23 +107,17 @@ val page : Fur.vnode -> outcome
 
 (** {1 More than one action in a file}
 
-    [let%action remove ~user () = …] in a page is what one of its buttons does. In the [view] it is its link, for the form of
-    that button. An argument with a label stands in the link; the first one without is [()]; each further one is a field of the form by its name,
-    [(role : Mate.role)], or the whole form, [(t : Invite.t)]. [~conn] is the connection. The ppx makes these calls of it. *)
+    [let%action remove ~user team = …] in a page is what one of its buttons does. In the [view] it is its link, for the form of
+    that button. An argument with a label stands in the link; the first one without is what [access] has proved, [()] where that is nothing; each
+    further one is a field of the form by its name, [(role : Mate.role)], or the whole form, [(t : Invite.t)]. [~conn] is the connection, and a part
+    of the address has its own name, as everywhere. The ppx makes these calls of it. *)
 
 (** Back to the page that the button stands on, with its query. *)
 val stay : ?flash:string -> ?alert:string -> unit -> outcome
 
 (** A POST to a link of {!Fennec_fur_handler.Action} runs that action of [actions], and everything else is the page's, [serve]. A refusal, of the
-    form's fields or by a workflow, is the alert on the page; what is not there is a 404. *)
-val acting :
-  ?styles:string ->
-  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
-  ?missing:(unit -> Fur.vnode) ->
-  actions:(string * (Conn.t -> outcome)) list ->
-  (Conn.t -> Conn.t) ->
-  Conn.t ->
-  Conn.t
+    form's fields or by a workflow, is the alert on the page. What is not there raises {!Handler.Missing}, for {!Handler.answering}. *)
+val acting : Handler.frame -> actions:(string * (unit -> outcome)) list -> (Conn.t -> Conn.t) -> Conn.t -> Conn.t
 
 (** An argument out of the link. One that is no such value is a 404: nobody has written that link. *)
 val part : 'a Sift.t -> Conn.t -> string -> 'a

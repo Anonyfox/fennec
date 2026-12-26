@@ -14,7 +14,6 @@ let root_token =
   match Sys.getenv_opt "TRAILS_ROOT_TOKEN" with Some token when token <> "" -> Some token | _ -> if Fennec.is_dev then Some "trl_root_dev" else None
 
 let key : Api_key.t Paw.Assigns.key = Paw.Assigns.key "api_key"
-let key_id conn = (Paw.Conn.get_exn conn key).id
 
 (* what an address says with [let access]. {!known} has refused the others before, with the answer that a program expects *)
 let by_key () = match Option.bind (Paw.Conn.current ()) (fun conn -> Paw.Conn.get conn key) with Some key -> key | None -> Fennec.forbidden "missing bearer token"

@@ -20,7 +20,7 @@ val default_template : Fur.Doc.ctx -> Fur.vnode
 (** [scope conn f] runs a handler's render [f] in its own per-request context (seed + Head isolation)
     with THIS request's URL as the ambient router state — so a handler's view reads [Fur.query] /
     [Fur.query_params], [Fur.param] (the route's path params) and the current path exactly as a page
-    does during SSR. {!serve} and [Form.serve] do this; a
+    does during SSR. {!answering} does this; a
     hand-written handler that renders a view reading the URL does the same. *)
 val scope : Conn.t -> (unit -> 'a) -> 'a
 
@@ -44,21 +44,36 @@ val html :
   Fur.vnode ->
   Conn.t
 
-(** What the ppx makes of a page with a [load]: loads, renders and answers, in the frame of its app like {!html}. [name] is that of the
-    file, [script] where the page's own script is served. What is not there, a
-    [not_found] or {!Missing} from [load] or [view], is a 404 with [missing] as its page. In a live page the view reads the
-    address as in {!scope}, and has a parameter of the route only if [load] puts it into the payload. *)
+(** {2 What the ppx makes of a page}
+
+    A page with a [load] or a [submit] answers its address by itself, in the frame of its app. *)
+
+(** What stands around a page: the styles and the document of its app, and what is shown when something is not there. *)
+type frame = { styles : string; template : Fur.Doc.ctx -> Fur.vnode; missing : unit -> Fur.vnode }
+
+val frame : ?styles:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> ?missing:(unit -> Fur.vnode) -> unit -> frame
+
+(** {!html} in this frame. *)
+val shown : ?status:int -> frame -> Conn.t -> Fur.vnode -> Conn.t
+
+(** [answering frame conn answer] is [answer ()] for this request, with its address in reach as in {!scope}. What is not there is a 404
+    with [frame.missing], whoever says so: what [access] asks, a [load], a [view] or the workflow behind a [submit]. *)
+val answering : frame -> Conn.t -> (unit -> Conn.t) -> Conn.t
+
+(** The answer of a [load]: [live] for what it renders, [plain] for what it wants as HTML, and all the others as they are. *)
+val answer :
+  Conn.t -> live:('p -> Conn.t) -> plain:('p -> Conn.t) -> 'p Fennec_fur_handler.Handler.outcome -> Conn.t
+
+(** [given load view] is [view], which knows from [load] what it shows. *)
+val given : (Conn.t -> 'p Fennec_fur_handler.Handler.outcome) -> ('p -> 'a) -> 'p -> 'a
+
+(** A page that goes on in the browser: the name of its file, where its script is, and the codec of what goes along. *)
+type 'p live = { name : string; script : string; codec : 'p Sift.t }
+
+(** Loads, renders and answers. Without a [live] the page is plain HTML. In a live page the view has a parameter of the route only if
+    [load] puts it into the payload. *)
 val serve :
-  ?styles:string ->
-  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
-  ?missing:(unit -> Fur.vnode) ->
-  name:string ->
-  script:string ->
-  codec:'p Sift.t ->
-  load:(Conn.t -> 'p Fennec_fur_handler.Handler.outcome) ->
-  view:('p -> Fur.vnode) ->
-  Conn.t ->
-  Conn.t
+  ?live:'p live -> frame -> load:(unit -> 'p Fennec_fur_handler.Handler.outcome) -> view:('p -> Fur.vnode) -> Conn.t -> Conn.t
 
 (** Answer a vnode FRAGMENT (no document shell) — partials / progressive swaps. *)
 val fragment : ?status:int -> Conn.t -> Fur.vnode -> Conn.t

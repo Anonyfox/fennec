@@ -1,5 +1,5 @@
-(** A page with a [load], which may give any other answer too: [load : Conn.t -> t outcome] runs on the
-    server, and [view : t -> vnode] on both sides. This is what both sides need for that; the server's part is
+(** A page with a [load], which may give any other answer too: it runs on the server, gets what [access] has proved, and gives a
+    [t outcome]; [view : t -> vnode] is on both sides. What is not there is [Fennec.not_found ()], as everywhere. This is what both sides need for that; the server's part is
     {!Fennec_web.Handler.serve}. Nobody calls it by name, since the ppx opens it in [load].
 
     Of all that [load] knows, only the payload goes to the browser, through its {!Sift} codec. A connection and a record of the
@@ -12,7 +12,6 @@ type 'p outcome =
   | Json of string
   | Text of string
   | Redirect of string
-  | Not_found
   | Error of int
 
 (** Answer with the page, live in the browser: its first frame, the payload, and the script of this page. *)
@@ -30,15 +29,8 @@ val text : string -> 'p outcome
 (** Answer with a redirect. *)
 val redirect : string -> 'p outcome
 
-(** Answer 404, with a page that says so in the chrome of the others. *)
-val not_found : 'p outcome
-
 (** Answer with an HTTP status that says no. *)
 val error : int -> 'p outcome
-
-(** [guard conn ~user ~login f] is [f id] for somebody who is signed in, and a redirect to [login] for anybody else:
-    [guard conn ~user:Accounts.user_id ~login:"/login" (fun id -> render …)]. *)
-val guard : 'conn -> user:('conn -> string option) -> login:string -> (string -> 'p outcome) -> 'p outcome
 
 (** A value that [load] may use and that can not be in a payload, since it has no codec. *)
 module Server_only : sig

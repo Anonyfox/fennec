@@ -1,13 +1,12 @@
 (* A seeker's applications, newest first, each with where its den
-   stands now (a den can fill or expire after you applied). Seekers only — the guard is in server.ml. *)
+   stands now (a den can fill or expire after you applied). Seekers only. *)
 
 let access = may Access.apply
 
-let view =
+let view me =
   let () = Head.title "My applications — Denhunt" in
-  let uid = Option.value (Fennec.Accounts.me ()) ~default:"" in
   let mine =
-    Application.where ~sort:Application.([%sort applied_at desc]) Application.([%q applicant = uid])
+    Application.where ~sort:Application.([%sort applied_at desc]) Application.([%q applicant = me])
     |> List.map (fun (a : Application.t) -> let lid = a.listing in (a, Listing.find_one Listing.([%q id = lid])))
   in
   <main class="wrap">

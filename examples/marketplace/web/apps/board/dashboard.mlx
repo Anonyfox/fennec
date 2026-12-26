@@ -1,12 +1,12 @@
 (* The employer's desk: their org, every den they posted with where it
    stands, how many applied, and the buttons the state machine allows from there (the same table that
-   guards the POST — a button the table forbids is never rendered). Employers only (server.ml). *)
+   guards the POST — a button the table forbids is never rendered). Employers only. *)
 
 let access = may Access.post
 
-let view =
+let view me =
   let () = Head.title "Dashboard — Denhunt" in
-  match Here.my_org () with
+  match Access.org_of me with
   | None ->
     <main class="wrap"><h1 class="page-title">Dashboard</h1><p>Your account has no organization yet. <a href="/org">Set it up</a>.</p></main>
   | Some (o : Org.t) ->

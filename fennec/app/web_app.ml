@@ -6,6 +6,22 @@ let part conn name = Option.value (Paw.Conn.path_param conn name) ~default:""
 (* set once a page that its app draws has been asked for *)
 let known : unit Paw.Assigns.key = Paw.Assigns.key "fennec.page"
 
+(* Set once the [access] of such a page has said that there is nothing here. The app draws its own page for that, with its layout, when its drawing
+   says so: the first one does, and the second is that page. *)
+let missing : bool ref Paw.Assigns.key = Paw.Assigns.key "fennec.missing"
+
+let ask_of_drawn who conn =
+  ignore (Paw.Conn.assign conn known ());
+  match Who.before who Fun.id conn with conn -> conn | exception Fur.Missing -> Paw.Conn.assign conn missing (ref true)
+
+let or_missing (mount : Fur.Mount.t) =
+  let root () =
+    match Option.bind (Paw.Conn.current ()) (fun conn -> Paw.Conn.get conn missing) with
+    | Some still when !still -> fun () -> still := false; raise Fur.Missing
+    | _ -> mount.root ()
+  in
+  { mount with root }
+
 (* A socket has no page, so no page says who may open it. It is for the apps that are live: whoever none of them lets in gets none, wherever
    it is mounted. The one that reloads a page while it is written has nothing of the app, and the page for signing in needs it too. *)
 let sockets inside apps endpoint =
@@ -45,7 +61,7 @@ let add ?head apps endpoint =
     | pattern, Address (who, answers) ->
       List.fold_left (fun endpoint (meth, doc, serve) -> address pattern (meth, doc, inside app who serve) endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
-    | pattern, Drawn who -> Paw.get pattern (inside app who (Who.before who (fun conn -> Paw.Conn.assign conn known ()))) endpoint
+    | pattern, Drawn who -> Paw.get pattern (inside app who (ask_of_drawn who)) endpoint
   in
   let pages endpoint app = List.fold_left (page app) endpoint app.pages in
   let rest endpoint (app, (mount : Fur.Mount.t)) =
@@ -53,13 +69,13 @@ let add ?head apps endpoint =
     (* the layout stands around "not found" too, so that is no more open than the rest *)
     let closed = Paw.under [ at ] (inside app Who.anybody Fun.id) in
     let endpoint = if Who.is_closed app.layout then Paw.use (fun conn -> if Paw.Conn.get conn known = None then closed conn else conn) endpoint else endpoint in
-    Paw.app ~at (Fur_ssr.handler ~styles:app.styles ?head_extra:head ~mounts:[ mount ]) endpoint
+    Paw.app ~at (Fur_ssr.handler ~styles:app.styles ?head_extra:head ~mounts:[ or_missing mount ]) endpoint
   in
   let endpoint = match List.map fst drawn with [] -> endpoint | drawn -> sockets inside drawn endpoint in
   (* first the addresses of all of them: an app says of what is below its base that it is not there, and another one may have a page there *)
   List.fold_left rest (List.fold_left pages endpoint apps) drawn
 
-let%fixture drawn = Drawn Who.anybody
+let%fixture seen = Drawn Who.anybody
 
 let%fixture app ?(base = "") ?(static = true) ?(layout = Who.anybody) ?login name pages =
   let router = Fur.Router.make ~base ~not_found:(fun () () -> Fur.text ("not in " ^ name)) () in
@@ -80,28 +96,28 @@ let%fixture answer apps =
     | None -> (0, "nobody answered")
 
 let%test "each address has its own page, whichever kind the one behind it is" =
-  let answer = answer [ app "shop" [ ("/", drawn); ("/new", serves "form"); ("/about", drawn); ("/:id", serves "record ") ] ] in
+  let answer = answer [ app "shop" [ ("/", seen); ("/new", serves "form"); ("/about", seen); ("/:id", serves "record ") ] ] in
   answer "/" = (200, "<!doctype html>shop shows /") && answer "/about" = (200, "<!doctype html>shop shows /about") && answer "/new" = (200, "form")
   && answer ~meth:POST "/new" = (200, "form") && answer "/7" = (200, "record 7") && answer "/a/b" = (404, "<!doctype html>not in shop")
 
 let%test "an app below another one has its addresses, in whatever order they are named" =
-  let answer = answer [ app "front" [ ("/", drawn) ]; app ~base:"/desk" "desk" [ ("/", drawn); ("/:id", serves "record ") ] ] in
+  let answer = answer [ app "front" [ ("/", seen) ]; app ~base:"/desk" "desk" [ ("/", seen); ("/:id", serves "record ") ] ] in
   answer "/desk" = (200, "<!doctype html>desk shows /desk") && answer "/desk/7" = (200, "record 7") && answer "/desk/a/b" = (404, "<!doctype html>not in desk")
   && answer "/x" = (404, "<!doctype html>not in front")
 
 let%test "a page may be below the base of another app" =
-  let answer = answer [ app ~base:"/p" "tool" [ ("/:pack", drawn) ]; app "door" [ ("/p", serves "home"); ("/p/:id/settings", serves "settings of ") ] ] in
+  let answer = answer [ app ~base:"/p" "tool" [ ("/:pack", seen) ]; app "door" [ ("/p", serves "home"); ("/p/:id/settings", serves "settings of ") ] ] in
   answer "/p" = (200, "home") && answer "/p/7" = (200, "<!doctype html>tool shows /p/7") && answer "/p/7/settings" = (200, "settings of 7") && answer "/p/7/x" = (404, "<!doctype html>not in tool")
 
 let%test "an app without pages stands beside others, and says nothing of what it does not have" =
   let api = { (app "api" [ ("/v1/orders/:id", Address (Who.anybody, [ ("get", None, says "order ") ])) ]) with mount = None } in
-  let alone = answer [ api ] and beside = answer [ app "shop" [ ("/", drawn) ]; api ] in
+  let alone = answer [ api ] and beside = answer [ app "shop" [ ("/", seen) ]; api ] in
   alone "/v1/orders/7" = (200, "order 7") && fst (alone "/x") = 0 && beside "/v1/orders/7" = (200, "order 7") && beside "/x" = (404, "<!doctype html>not in shop")
 
 let%test "two apps at one place are told" = match add [ app "a" []; app "b" [] ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument _ -> true
 
 let%test "an address for machines answers the methods that it has, and the server can say which these are" =
-  let apps = [ app "shop" [ ("/orders/:id", Address (Who.anybody, [ ("get", Some "one order", says "order "); ("delete", None, says "gone ") ])); ("/:page", drawn) ] ] in
+  let apps = [ app "shop" [ ("/orders/:id", Address (Who.anybody, [ ("get", Some "one order", says "order "); ("delete", None, says "gone ") ])); ("/:page", seen) ] ] in
   let answer = answer apps in
   answer "/orders/7" = (200, "order 7") && answer ~meth:DELETE "/orders/7" = (200, "gone 7") && fst (answer ~meth:POST "/orders/7") = 0
   && Paw.Endpoint.allowed_methods (add apps (Paw.endpoint ())) ~path:"/orders/7" = [ GET; DELETE ]
@@ -112,16 +128,23 @@ let%test "a closed layout closes its pages, its forms, its addresses and what is
   let answer =
     answer
       [ app ~base:"/desk" ~layout:(guests_no ()) ~login:"/desk/login" "desk"
-          [ ("/", drawn); ("/login", Drawn (Who.opened Who.anybody)); ("/new", serves "form"); ("/feed", Address (Who.anybody, [ ("get", None, says "feed") ])) ];
-        app "front" [ ("/", drawn) ] ]
+          [ ("/", seen); ("/login", Drawn (Who.opened Who.anybody)); ("/new", serves "form"); ("/feed", Address (Who.anybody, [ ("get", None, says "feed") ])) ];
+        app "front" [ ("/", seen) ] ]
   in
   List.for_all (fun path -> fst (answer path) = 302) [ "/desk"; "/desk/"; "//desk"; "/desk/new"; "/desk/feed"; "/desk/x"; "/desk/a/b" ]
   && fst (answer ~meth:POST "/desk/new") <> 200
   && answer "/desk/login" = (200, "<!doctype html>desk shows /desk/login") && answer "/" = (200, "<!doctype html>front shows /") && fst (answer "/x") = 404
 
 let%test "a page is asked itself, also where the app is open" =
-  let answer = answer [ app ~login:"/in" "shop" [ ("/", drawn); ("/in", drawn); ("/mine", Drawn (guests_no ())) ] ] in
+  let answer = answer [ app ~login:"/in" "shop" [ ("/", seen); ("/in", seen); ("/mine", Drawn (guests_no ())) ] ] in
   fst (answer "/") = 200 && fst (answer "/mine") = 302 && fst (answer ~meth:HEAD "/mine") <> 200
+
+let%test "what a page says is not there is the app's own page for that, with its layout" =
+  let nobody's = Who.asks (fun _ -> raise Fur.Missing) in
+  let app = app "shop" [ ("/", seen); ("/order", Drawn nobody's) ] in
+  let framed = { app with mount = Option.map (fun (mount : Fur.Mount.t) -> { mount with root = (fun () () -> Fur.h "main" [] [ Fur.outlet () ]) }) app.mount } in
+  let answer = answer [ framed ] in
+  answer "/order" = (404, "<!doctype html><main>not in shop</main>") && answer "/" = (200, "<!doctype html><main>shop shows /</main>")
 
 let%test "a socket is for the live apps: closed with all of them, open with one, and a page there is asked as ever" =
   let opens ?(headers = [ ("Upgrade", "WebSocket") ]) ?(path = "/websocket") apps =
@@ -131,10 +154,10 @@ let%test "a socket is for the live apps: closed with all of them, open with one,
     | Some answer -> answer.Paw.Http.body = "socket"
     | None | (exception Fur.Forbidden _) -> false
   in
-  let porch = app ~base:"/login" ~login:"/login" "porch" [ ("/", drawn) ] in
-  let book layout = app ~static:false ?layout "book" [ ("/", drawn) ] in
+  let porch = app ~base:"/login" ~login:"/login" "porch" [ ("/", seen) ] in
+  let book layout = app ~static:false ?layout "book" [ ("/", seen) ] in
   (not (opens [ porch; book (Some (guests_no ())) ]))
   && opens [ porch; book None ]
-  && opens [ book (Some (guests_no ())); app ~static:false ~base:"/front" "front" [ ("/", drawn) ] ]
-  && (not (opens [ app ~layout:(guests_no ()) "desk" [ ("/", drawn) ] ]))
+  && opens [ book (Some (guests_no ())); app ~static:false ~base:"/front" "front" [ ("/", seen) ] ]
+  && (not (opens [ app ~layout:(guests_no ()) "desk" [ ("/", seen) ] ]))
   && opens ~headers:[] [ book (Some (guests_no ())) ] && opens ~path:Fennec_host.Livereload_page.endpoint [ book (Some (guests_no ())) ]

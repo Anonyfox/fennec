@@ -4,7 +4,7 @@ type t = Hello_form.t = { name : string }
 
 let codec = Hello_form.codec
 
-let view (f : Form.ctx) =
+let view () (f : Form.ctx) =
   <main className="page">
     <h1>Say hello</h1>
     {Form.flash f}
@@ -16,7 +16,7 @@ let view (f : Form.ctx) =
     </form>
   </main>
 
-let submit _conn (t : t) =
+let submit () (t : t) =
   (* a business rule alongside the codec refinements — re-render with an error, keeping the user's input *)
   if String.lowercase_ascii t.name = "admin" then again [ ("name", "that name is reserved — pick another") ]
   else redirect "/hello" ~flash:("Hello, " ^ t.name ^ "!")

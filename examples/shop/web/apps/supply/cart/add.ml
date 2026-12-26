@@ -1,7 +1,7 @@
 (* Into the pack, then back to the product, which says so. *)
 let access = public
 
-let post conn =
+let post ~conn () =
   match Conn.body_param conn "slug" with
   | Some slug when Product.find_one Product.([%q slug = slug]) <> None ->
     let qty = Option.value (Option.bind (Conn.body_param conn "qty") int_of_string_opt) ~default:1 in

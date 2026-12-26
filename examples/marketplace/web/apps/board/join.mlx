@@ -11,7 +11,7 @@ type t = {
 }
 [@@deriving model]
 
-let view (f : Form.ctx) =
+let view () (f : Form.ctx) =
   let () = Head.title "Join Denhunt" in
   let () = Head.meta ~name:"robots" "noindex" in
   let kind = Form.value ~initial:(if Fur.query "as" = Some "employer" then "employer" else "seeker") f "kind" in
@@ -44,7 +44,7 @@ let view (f : Form.ctx) =
     </main>
   </Chrome>
 
-let submit conn (t : t) =
+let submit ~conn () (t : t) =
   let employer = t.kind = "employer" in
   if employer && t.org_name = "" then again [ ("org_name", "Name your organization — it's on every den you post") ]
   else

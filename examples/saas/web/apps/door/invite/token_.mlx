@@ -12,8 +12,6 @@ module Accounts = Fennec.Accounts
 (* Accepting an invite asks nothing — the token is in the URL, the person is the session. *)
 type t = { accept : string } [@@deriving model]
 
-let token () = Option.value (Fur.param "token") ~default:""
-
 type state =
   | Gone
   | Expired
@@ -25,10 +23,10 @@ type state =
 
 (* "member" only for YOUR OWN invite, already used (clicking it twice just opens the pack); someone
    else's link is judged on its own: closed, or open but not for you *)
-let state () =
+let state token =
   let acc = Accounts.current () and me = Accounts.me () in
   let mine = match me with Some uid -> String.lowercase_ascii (Access.email_of uid) | None -> "" in
-  match Option.bind (Accounts.find_org_invite acc (token ())) (fun (i : Accounts.Org.invite) -> Option.map (fun p -> (i, p)) (Packs.find i.org_id)) with
+  match Option.bind (Accounts.find_org_invite acc token) (fun (i : Accounts.Org.invite) -> Option.map (fun p -> (i, p)) (Packs.find i.org_id)) with
   | None -> Gone
   | Some (i, p) when mine = i.email && Option.bind me (Team.mate p.id) <> None -> Member p
   | Some (i, _) when not (Accounts.org_invite_open i) -> if i.status = Accounts.Org.Invite_pending then Expired else Gone
@@ -39,13 +37,13 @@ let state () =
 let role_of (i : Accounts.Org.invite) = Option.value (Access.role_of_name i.role) ~default:Mate.Scout
 let as_role i = let r = role_of i in Mate.role_label r ^ " — " ^ Mate.role_blurb r
 
-let view (f : Form.ctx) =
+let view ~token () (f : Form.ctx) =
   let () = Head.title "Your invite — Packboard" in
-  let here = "/invite/" ^ token () in
+  let here = "/invite/" ^ token in
   <main class="card-page" data_invite="">
     <a class="brand" href="/"><span class="mark"></span>"Packboard"</a>
     {Form.flash f}
-    {match state () with
+    {match state token with
      | Gone ->
        <div data_state="gone"><h1>"This invite is closed"</h1><p>"It has been used or withdrawn. Ask your pack's alpha for a fresh one."</p></div>
      | Expired ->
@@ -77,15 +75,15 @@ let view (f : Form.ctx) =
        <div data_state="sign-up">
          <h1>{text ("Join " ^ p.name)}</h1>
          <p class="lead">{text ("As " ^ as_role i ^ ". Create your account — it takes a minute.")}</p>
-         <a class="button" href=("/signup?invite=" ^ Fur.Url.encode (token ()))>"Create your account"</a>
+         <a class="button" href=("/signup?invite=" ^ Fur.Url.encode token)>"Create your account"</a>
        </div>}
   </main>
 
-let submit _conn (_ : t) =
+let submit ~token () (_ : t) =
   match Accounts.me () with
-  | None -> redirect ("/login?next=" ^ Fur.Url.encode ("/invite/" ^ token ()))
+  | None -> redirect ("/login?next=" ^ Fur.Url.encode ("/invite/" ^ token))
   | Some uid ->
-    match Team.accept uid (token ()) with
+    match Team.accept uid token with
     | p, _ -> redirect ~flash:("Welcome to " ^ p.name) ("/p/" ^ p.id)
-    | exception Fur.Forbidden why -> redirect ~flash:why ("/invite/" ^ token ())
-    | exception (Team.Invite_gone | Team.Invite_expired | Team.Wrong_account _) -> redirect ("/invite/" ^ token ())
+    | exception Fur.Forbidden why -> redirect ~flash:why ("/invite/" ^ token)
+    | exception (Team.Invite_gone | Team.Invite_expired | Team.Wrong_account _) -> redirect ("/invite/" ^ token)

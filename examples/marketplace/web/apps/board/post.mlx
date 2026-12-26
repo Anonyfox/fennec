@@ -3,11 +3,12 @@
    them — see workflows/posting.ml for why there is no auto-approve), there is a daily posting limit per
    account, and a honeypot field ([website], hidden from people) quietly swallows bot posts: a bot that
    fills it is told "saved" and nothing is stored. *)
+
+let access = may Access.post
+
 (* What posting a den asks — the collection's own closed sets for region and den type (the <select>
    values are their wire names), and a REQUIRED salary band in whole acorns a year (the band's order is
    checked in [submit]). *)
-let access = may Access.post
-
 type t = {
   title : string; [@trim] [@non_empty] [@max_len 90]
   summary : string; [@trim] [@non_empty] [@max_len 200]
@@ -20,15 +21,12 @@ type t = {
 }
 [@@deriving model]
 
-(* the den this URL edits (None on /post) — only one of the viewer's own *)
-let editing () =
-  match (Fur.param "id", Fennec.Accounts.me ()) with
-  | Some id, Some uid -> (
-    match Listing.find_one Listing.([%q id = id]) with Some l when Access.owns uid l.org -> Some l | _ -> None)
-  | _ -> None
+(* the den this URL edits (None on /post) — only one of the employer's own *)
+let editing me = Option.map (fun id -> Access.own_den me ~id) (Fur.param "id")
 
-let view (f : Form.ctx) =
-  let existing = editing () in
+let load me = render (editing me)
+
+let view existing (f : Form.ctx) =
   let () = Head.title (match existing with Some l -> "Edit “" ^ l.title ^ "” — Denhunt" | None -> "Post a den — Denhunt") in
   let f =
     match existing with
@@ -91,8 +89,7 @@ let view (f : Form.ctx) =
 
 let done_ (l : Listing.t) msg = Form.redirect ~flash:msg ("/listings/" ^ l.id)
 
-let submit conn (t : t) =
-  let uid = Option.value (Fennec.Accounts.user_id conn) ~default:"" in
+let submit ~conn me (t : t) =
   let to_review = Paw.Conn.body_param conn "intent" = Some "submit" in
   let said = if to_review then "Sent to review — a moderator will look at it soon" else "Saved as a draft" in
   if Option.value (Paw.Conn.body_param conn "website") ~default:"" <> "" then
@@ -104,15 +101,15 @@ let submit conn (t : t) =
       { Posting.title = t.title; summary = t.summary; description = t.description; region = t.region;
         den_type = t.den_type; remote = t.remote; salary_min = t.salary_min; salary_max = t.salary_max }
     in
-    match editing () with
+    match editing me with
     | None -> (
-      match Posting.create uid d to_review with
+      match Posting.create me d to_review with
       | l -> done_ l said
       | exception Posting.Too_many_today ->
         again [ ("title", Printf.sprintf "That's %d dens today — the daily limit. Post the next one tomorrow." Posting.daily_limit) ]
       | exception Posting.No_org -> redirect "/org")
     | Some l -> (
-      match Posting.update uid l.id d to_review with
+      match Posting.update me l.id d to_review with
       | l -> done_ l said
       | exception (Posting.Not_editable | Transitions.Illegal _) ->
         redirect ~alert:"This den can't be edited any more" ("/listings/" ^ l.id))

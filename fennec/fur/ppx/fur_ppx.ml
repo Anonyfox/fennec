@@ -17,7 +17,7 @@ let is_test item =
   | Pstr_extension (({ txt = "test" | "test_unit" | "prop" | "golden" | "fixture"; _ }, _), _) -> true
   | _ -> false
 
-type file = Method | Helper | Handler of Chrome.t | Form of Chrome.t | Component
+type file = Method | Helper | Page_of of { live : bool; at : string list; chrome : Chrome.t } | Component
 
 let lower_file ~browser kind str =
   let str = if browser then List.filter (fun item -> not (is_test item)) str else str in
@@ -30,10 +30,13 @@ let lower_file ~browser kind str =
   (* it is the server's OCaml, where [!] reads a ref *)
   | Method -> file ~signals:false (fun str -> leave_out ~always:[ Tree.name_of_file str ] (Method_file.lower str))
   | Helper -> file ~signals:false (leave_out ~always:[ Tree.name_of_file str ])
-  | Handler chrome -> file ~signals:true (fun str -> leave_out ~always:[ "boot" ] (Handler_file.lower ~browser ~chrome str))
-  | Form chrome -> file ~signals:true (Form_file.lower ~browser ~chrome)
+  | Page_of { live; at; chrome } ->
+    let lower = Page_file.lower ~browser ~live ~at ~chrome in
+    file ~signals:true (fun str -> if live then leave_out ~always:[ "boot" ] (lower str) else lower str)
   | Component -> component ?for_the_browser:(if browser then Some parts else None) str
 
+let defines_t item = match item.pstr_desc with Pstr_type (_, types) -> List.exists (fun it -> it.ptype_name.txt = "t") types | _ -> false
+let is_a_function item = match item.pstr_desc with Pstr_value (_, vbs) -> List.exists (fun vb -> Tree.binds "view" vb && Called.is_function vb.pvb_expr) vbs | _ -> false
 let has name str = List.exists (Tree.defines name) str
 let open_names = Fennec_pulse_sift_ppx_rules.App_names.open_
 
@@ -76,9 +79,11 @@ let file_of_app str =
       let page = app ^ "/" ^ file in
       if markup && not (has "view" str || has "make" str) then
         told (Error (if Filename.basename file = "layout.mlx" then "a layout says what stands around its pages: let view = <main>{outlet ()}</main>" else "a page says what it shows: let view = <main>…</main>"));
-      if markup then told (Facts.agree facts ~page ~loads:(has "load" str) ~submits:(has "submit" str));
-      (* a page with a [load] is live also in an app that is not *)
-      if browser && ((List.mem app facts.static && not (List.mem page facts.loaded)) || not markup) then []
+      let is_layout = file = "layout.mlx" in
+      let says name = has name str in
+      if markup && not is_layout then told (Facts.agree facts ~page ~loads:(says "load") ~submits:(says "submit") ~crosses:(List.exists defines_t str));
+      (* a page that is live by itself is so also in an app that is not *)
+      if browser && ((List.mem app facts.static && not (List.mem page facts.live)) || not markup) then []
       else if not markup then
         let at = parts_of (Model.address app file).segments in
         let _ = told (says_who ~what:"an address for machines" str) in
@@ -86,13 +91,18 @@ let file_of_app str =
         open_names (Address_file.lower ~at (App.uncover facts str))
       else
         let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
-        let kind = if List.mem page facts.loaded then Handler chrome else if List.mem page facts.submitted then Form chrome else Component in
-        let is_layout = file = "layout.mlx" in
+        let at = parts_of (List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file))) in
+        let kind = if List.mem page facts.live then Page_of { live = true; at; chrome } else if List.mem page facts.plain then Page_of { live = false; at; chrome } else Component in
         if is_layout then told (says_who ~what:"the layout of an app" str);
         let str = if is_layout then App.settings str else str in
-        let at = parts_of (List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file))) in
+        let takes_the_proof = kind = Component && List.exists (fun item -> Tree.defines "view" item && is_a_function item) str in
+        if takes_the_proof && is_layout then
+          told (Error "a layout stands around pages that it does not close too, such as the login, so its `view` gets nothing: let view = <main>{outlet ()}</main>. Who is signed in says Fennec.Accounts.me ()");
+        if takes_the_proof && not (List.mem app facts.static) then
+          told (Error "a live page is drawn in the browser too, which gets no data from the server this way: publish what it shows, or let a `load` fetch it, let load order = render …");
         let str =
           if browser then lower_file ~browser kind (fst (Access_file.take ~at str))
+          else if takes_the_proof then lower_file ~browser kind (Page_file.view_of_the_proof ~at (in_place ~at str))
           else
             match kind with
             | Component ->
@@ -125,7 +135,11 @@ let%fixture side ~browser kind path text =
   let kind_of str =
     match kind with
     | A_method -> if Filename.check_suffix path ".mlx" then Method else Helper
-    | A_page -> if has "load" str then Handler frame else if has "submit" str then Form frame else Component
+    | A_page -> (
+      match Model.kind_of ~loads:(has "load" str) ~submits:(has "submit" str) ~crosses:(List.exists defines_t str) with
+      | Live -> Page_of { live = true; at = []; chrome = frame }
+      | Plain -> Page_of { live = false; at = []; chrome = frame }
+      | _ -> Component)
   in
   match (let str = Parse.implementation source in Pprintast.string_of_structure (open_names (lower_file ~browser (kind_of str) str))) with
   | text -> text
@@ -268,11 +282,11 @@ let%test "of a page with a load the browser gets the view and what it uses" =
   List.for_all
     (fun load -> page_ ~keeps:[ "let view"; "let hello"; "let codec"; "let boot" ] ({|let key = "sk-secret" let hello who = "Hello, " ^ who |} ^ payload ^ load))
     [
-      "let load conn = render { who = ask conn key }";
-      "let guard conn = check key conn let load = fun conn -> guard conn";
-      "let load : Conn.t -> t outcome = function conn -> render { who = key }";
-      "and load conn = render { who = key }";
-      "module Load = struct let load conn = render { who = key } end let load = Load.load";
+      "let load ~conn () = render { who = ask conn key }";
+      "let check () = ask key let load = fun () -> check ()";
+      "let load : unit -> t outcome = function () -> render { who = key }";
+      "and load () = render { who = key }";
+      "module Load = struct let load () = render { who = key } end let load = Load.load";
     ]
 
 let%test "a Data.local in the view of a page leaves its fetcher on the server too" =
@@ -280,23 +294,23 @@ let%test "a Data.local in the view of a page leaves its fetcher on the server to
     {|type t = { who : string } let codec = Sift.greet
 let now = Data.local "now" ~fallback:"…" (Data.Server_only.fn (fun () -> "secret"))
 let view (p : t) = Fur.text (p.who ^ Data.value now)
-let load conn = render { who = "secret" }|}
+let load () = render { who = "secret" }|}
 
 let%test "whatever a page answers, its components are asked for their data there" =
-  let server = on_the_server A_page "web/apps/shop/greet.mlx" (payload ^ "let hello = Fun.id let load conn = render { who = conn }") in
+  let server = on_the_server A_page "web/apps/shop/greet.mlx" (payload ^ "let hello = Fun.id let load ~conn () = render { who = conn }") in
   Hunt_unit.contains server "Fennec.Fur.Handler.serve"
 
 let%test "a load that the view uses is an error" =
   is_told ~that:"this is the server's alone" A_page "web/apps/shop/greet.mlx"
-    {|type t = { who : string } let codec = Sift.greet let load conn = render { who = "secret" } let view (p : t) = Fur.text (load p.who)|}
+    {|type t = { who : string } let codec = Sift.greet let load () = render { who = "secret" } let view (p : t) = Fur.text (load p.who)|}
 
 let%test "of a form the browser gets the type of its payload" =
   page_
-    {|type t = { email : string } let codec = Sift.form let key = "sk-secret" let view ctx = Fur.text key let submit _ (p : t) = page (Fur.text p.email)|}
+    {|type t = { email : string } let codec = Sift.form let key = "sk-secret" let view () ctx = Fur.text key let submit () (p : t) = page (Fur.text p.email)|}
 
 let%fixture team = "web/apps/shop/team.mlx"
-let%fixture members = {|let key = "sk-secret" type t = { team : string } let codec = Sift.team let load conn = render { team = key } |}
-let%fixture remove = {|let%action remove ~user () = Team.remove key user; stay ~flash:"secret" () |}
+let%fixture members = {|let key = "sk-secret" type t = { team : string } let codec = Sift.team let load team = render { team = key } |}
+let%fixture remove = {|let%action remove ~user team = Team.remove key team user; stay ~flash:"secret" () |}
 
 let%test "an action is its link on both sides, and what it does stays on the server" =
   let text = members ^ remove ^ {|let view (p : t) = Fur.text (remove ~user:p.team)|} in
@@ -307,7 +321,7 @@ let%test "an action is its link on both sides, and what it does stays on the ser
 
 let%test "a form has actions too" =
   let text = {|type t = { name : string } let codec = Sift.form let%action resend ~(n : int) () (role : Mate.role) (t : Invite.t) = stay ()
-let view f = Fur.text (resend ~n:1) let submit _ (t : t) = page (Fur.text t.name)|} in
+let view () f = Fur.text (resend ~n:1) let submit () (t : t) = page (Fur.text t.name)|} in
   (* however wide the lines are *)
   let server = String.split_on_char '\n' (on_the_server A_page team text) |> List.map String.trim |> String.concat " " in
   List.for_all (Hunt_unit.contains server) [ {|Form.part Fennec_pulse_sift.Sift.int conn "n"|}; {|Form.field Mate.role_codec conn "role"|}; "Form.whole Invite.codec conn"; "Form.acting" ]
@@ -319,11 +333,12 @@ let%test "an action that is written in another way is told how" =
     (fun (action, that) -> List.for_all (fun side -> let told = side A_page team (members ^ action ^ " let view (p : t) = Fur.text p.team") in is_refused told && Hunt_unit.contains told that) [ in_the_browser; on_the_server ])
     [
       ("let%action remove = stay ()", "an action is a function");
-      ("let%action remove ~user = stay ()", "never runs without a `()`");
+      ("let%action remove ~user = stay ()", "never runs without");
       ("let%action remove () role = stay ()", "say what this field of the form is");
       ("let%action remove ~(who : Mate.t) () = stay ()", "or a closed set such as `Mate.role`");
       ("let%action remove ?user () = stay ()", "is there or not");
       ("let%action remove () = stay () let%action remove () = stay ()", "a second action `remove`");
+      ("let%action remove ~user conn = stay ()", "gets the connection by its name, ~conn");
       ("let%action rec remove () = remove ()", "one function with a name");
     ]
 
@@ -347,7 +362,7 @@ let%fixture of_app ?(others = []) path ~browser text =
 
 let%test "what is the server's by its folder is empty in the browser" =
   List.for_all
-    (fun path -> of_app path ~browser:true {|let access = public let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let access = public let key = \"secret\" let view = key let get conn = conn") "secret")
+    (fun path -> of_app path ~browser:true {|let access = public let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let access = public let key = \"secret\" let view = key let get ~conn () = conn") "secret")
     [ "workflows/ordering.ml"; "services/deep/stripe.ml"; "migrations/names.ml"; "seed/demo.ml"; "web/emails/welcome_mail.mlx"; "web/methods/who.ml"; "web/apps/press/index.mlx"; "web/apps/shop/feed.ml" ]
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =
@@ -358,19 +373,19 @@ let%test "what both sides have is there on both, with the names that belong to i
 
 let%test "a page with a load has the frame and the script of its app" =
   let text = {|type t = { n : int } let codec = Sift.n
-let load conn = render { n = secret conn }
+let load ~conn () = render { n = secret conn }
 let view (t : t) = Fur.text "x"|} in
   let server = of_app "web/apps/shop/orders/id_.mlx" ~browser:false text and browser = of_app "web/apps/shop/orders/id_.mlx" ~browser:true text in
-  List.for_all (Hunt_unit.contains server) [ "~template:Frames.shop"; "~styles:Styles.css"; {|~script:"/_apps/shop__orders__id_/main.js"|} ]
+  List.for_all (Hunt_unit.contains server) [ "~template:Frames.shop"; "~styles:Styles.css"; {|script = "/_apps/shop__orders__id_/main.js"|} ]
   && Hunt_unit.contains browser "let boot" && not (Hunt_unit.contains browser "secret")
 
 let%test "a file of OCaml in an app is what its address answers, and nothing of it is in the browser" =
   let of_app = of_app "web/apps/shop/orders/id_.ml" in
-  let text = {|let access = public (** one order *) let get ~id conn = Conn.text conn id let key = "secret" let delete ~id:_ conn = conn|} in
+  let text = {|let access = public (** one order *) let get ~id ~conn () = Conn.text conn id let key = "secret" let delete ~id:_ ~conn () = conn|} in
   let server = of_app ~browser:false text in
   of_app ~browser:true text = ""
   && List.for_all (Hunt_unit.contains server) [ "let serve ="; {|("get", (Some "one order"),|}; {|~id:(Fennec.Web_app.part conn "id")|}; {|("delete", None,|} ]
-  && Hunt_unit.contains (of_app "let access = public let get ~user conn = conn" ~browser:false) "`get` asks for ~user, but this address has ~id"
+  && Hunt_unit.contains (of_app "let access = public let get ~user () = conn" ~browser:false) "`get` asks for ~user, but this address has ~id"
   && Hunt_unit.contains (of_app "let access = public let helper = 1" ~browser:false) "is an address for machines"
 
 let%fixture one_line text = String.concat " " (List.filter (( <> ) "") (List.map String.trim (String.split_on_char '\n' text)))
@@ -386,17 +401,62 @@ let%test "who may open a page is asked on the server, in front of what is drawn,
 let%test "a page with a load, a form and an address ask it themselves, wherever they are mounted" =
   let loaded = {|let key = "secret" let access = may key
 type t = { n : int } let codec = Sift.n
-let load conn = render { n = 1 }
+let load user = render { n = 1 }
 let view (t : t) = Fur.text "x"|}
   and submitted = {|let access = signed_in
 type t = { n : int } let codec = Sift.n
-let view f = Fur.text "x"
-let submit conn (t : t) = page (Fur.text "x")|} in
+let view user f = Fur.text "x"
+let submit user (t : t) = page (Fur.text "x")|} in
   let server path text = one_line (of_app path ~browser:false text) in
-  Hunt_unit.contains (server index loaded) "Fennec.Who.before guard"
+  Hunt_unit.contains (server index loaded) "load (what access has proved conn)"
   && not (Hunt_unit.contains (of_app index ~browser:true loaded) "secret")
-  && Hunt_unit.contains (server index submitted) "Fennec.Who.before guard"
-  && Hunt_unit.contains (server "web/apps/shop/feed.ml" "let access = signed_in let get conn = conn") "Fennec.Who.before guard"
+  && Hunt_unit.contains (server index submitted) "submit (what access has proved conn) sent"
+  && Hunt_unit.contains (server "web/apps/shop/feed.ml" "let access = signed_in let get user = conn") "get (what access has proved conn)"
+
+let%test "a function gets what access has proved, and by their names the parts of the address and the connection" =
+  let calls path text parts = let server = one_line (of_app path ~browser:false text) in
+    List.for_all (fun part -> Hunt_unit.contains server part || (Printf.eprintf "lacks %s in\n%s\n" part server; false)) parts in
+  let id = {|~id:(Fennec.Web_app.part conn "id")|} and proof = "(what access has proved conn)" in
+  calls index {|let access ~id = Access.own_order ~id
+type t = { text : string } let codec = Sift.note
+let load ~id ~conn order = render order
+let view order (f : Form.ctx) = Fur.text order.id
+let submit ~conn order t = page (Fur.text t.text)
+let%action remove ~id ~line order = stay ()|}
+    [ "load " ^ id ^ " ~conn " ^ proof; "view data form"; "submit ~conn " ^ proof ^ " sent"; "does remove " ^ id ^ " ~line:"; {|Action.link "remove" [("line",|}; "Fennec.Fur.Handler.given" ]
+  && calls index "let access ~id = Access.own_order ~id\ntype t = { text : string } let codec = Sift.note\nlet view order f = Fur.text order.id\nlet submit order t = again []"
+       [ "Handler.Render " ^ proof; "Fennec.Who.given what access has proved (fun order f ->" ]
+  && calls "web/apps/shop/map_xml.ml" "let access = public let get = Paw.Sitemap.serve pages" [ "get conn" ]
+
+let%test "a page of a static app is drawn with the proof, and one of a live app cannot be" =
+  let text = {|let access ~id = Access.own_order ~id
+let view ~id order = Fur.text order.id|} in
+  let server = one_line (of_app "web/apps/press/orders/id_.mlx" ~browser:false text) in
+  Hunt_unit.contains server "Fennec.Who.drawn" && Hunt_unit.contains server {|view ~id:(Fur.param_or "id" "") (what access has proved conn)|}
+  && of_app "web/apps/press/orders/id_.mlx" ~browser:true text = ""
+  && List.for_all (fun browser -> Hunt_unit.contains (of_app index ~browser text) "a live page is drawn in the browser too") [ true; false ]
+  && Hunt_unit.contains (of_app "web/apps/press/layout.mlx" ~browser:false "let access = signed_in\nlet view user = outlet ()") "a layout stands around pages"
+
+let%test "a page that is plain HTML has nothing in the browser, and what would be dead there is told" =
+  let page attribute = Printf.sprintf "let load () = render 1\nlet view n = ((button ~children:[] %s ())[@JSX ])" attribute in
+  of_app index ~browser:true (page "") = ""
+  && Hunt_unit.contains (of_app index ~browser:false (page "")) "?live:None"
+  && List.for_all (fun event -> Hunt_unit.contains (of_app index ~browser:false (page (event ^ ":(f ())"))) "this page is plain HTML") [ "~on_click"; "~onClick" ]
+  && not (is_refused (of_app index ~browser:false (page {|~once:"x"|})))
+
+let%test "a function that is written in the old way, or that lacks something, is told how" =
+  let form = "type t = { n : int } let codec = Sift.n\n" in
+  List.for_all
+    (fun (text, that) -> let told = one_line (of_app index ~browser:false text) in (is_refused told && Hunt_unit.contains told that) || (Printf.eprintf "%s\n%s\n" text told; false))
+    [
+      ("let load conn = render 1\nlet view n = Fur.text n", "`load` gets the connection by its name, ~conn");
+      (form ^ "let view () f = Fur.text f\nlet submit _conn (t : t) = again []", "`submit` gets the connection by its name");
+      (form ^ "let view () f = Fur.text f\nlet submit (t : t) = again []", "let submit () (t : t) =");
+      (form ^ "let view f = Fur.text f\nlet submit () (t : t) = again []", "let view () (f : Form.ctx) =");
+      (form ^ "let load () = render { n = 1 }\nlet view ~id t = Fur.text id", "`view` asks for ~id");
+      ("let load ?id () = render 1\nlet view n = Fur.text n", "no argument is optional");
+      ("let load () = render 1\nlet view ~conn n = Fur.text n", "has no connection");
+    ]
 
 let%test "public asks nothing, and opened says so" =
   let guard text = one_line (of_app index ~browser:false (text ^ " let view = Fur.text \"x\"")) in
@@ -407,7 +467,7 @@ let%test "public asks nothing, and opened says so" =
 let%test "an app and an address that do not say who may open them are told, and so is a question that cannot be asked" =
   let told path text that = let text = of_app path ~browser:false text in is_refused text && Hunt_unit.contains text that in
   told "web/apps/shop/layout.mlx" "let view = outlet ()" "the layout of an app says who may open it"
-  && told "web/apps/shop/feed.ml" "let get conn = conn" "an address for machines says who may open it"
+  && told "web/apps/shop/feed.ml" "let get ~conn () = conn" "an address for machines says who may open it"
   && told index "let access ~user = f user let view = Fur.text \"x\"" "`access` asks for ~user, but this address has ~id"
   && told index "let find id = id let access ~id = find id let view = Fur.text \"x\"" "`find` is made anew with each drawing"
   && told index "let access ?id () = () let view = Fur.text \"x\"" "by their names"

@@ -31,7 +31,7 @@ let feed ~site articles =
     site
     (String.concat "" (List.map (item ~site) articles))
 
-let get conn =
+let get ~conn () =
   let articles = Pulse.find Article.collection ~where:Article.([%q draft = false]) ~sort:Article.([%sort published_at desc]) ~limit:20 () in
   feed ~site:(Conn.scheme conn ^ "://" ^ Conn.host conn) articles
   |> fun xml -> Paw.send ~content_type:"application/rss+xml; charset=utf-8" ~headers:[ ("cache-control", "max-age=1800") ] xml conn

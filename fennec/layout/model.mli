@@ -2,8 +2,8 @@
 
 type kind =
   | Seen  (** a [view] alone: live, with the others of its app *)
-  | Loaded  (** with a [load]: it answers its address, and has a script of its own *)
-  | Submitted  (** with a [submit]: it is HTML, and answers its form *)
+  | Live  (** with a [load] that gives a [type t]: it answers its address, and has a script of its own, to which this [t] goes *)
+  | Plain  (** with a [submit], or with a [load] of what stays on the server: it answers its address, and is HTML *)
   | Answered  (** a [.ml]: what it answers is for machines *)
 
 type page = {
@@ -31,6 +31,9 @@ type t = {
   icons : string list;  (** those that a browser asks for, of [public/] *)
   islands : string list;
 }
+
+(** What a page is by what it has: a [load], a [submit], a [type t]. *)
+val kind_of : loads:bool -> submits:bool -> crosses:bool -> kind
 
 (** Of the app in this folder. A mistake in the names of files is a [Failure] in words. *)
 val read : string -> t

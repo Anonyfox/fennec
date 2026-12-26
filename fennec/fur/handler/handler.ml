@@ -1,18 +1,11 @@
-type 'p outcome = Render of 'p | Html of 'p | Json of string | Text of string | Redirect of string | Not_found | Error of int
+type 'p outcome = Render of 'p | Html of 'p | Json of string | Text of string | Redirect of string | Error of int
 
 let render p = Render p
 let html p = Html p
 let json codec value = Json (Sift.encode_json codec value)
 let text s = Text s
 let redirect url = Redirect url
-let not_found = Not_found
 let error status = Error status
-let guard conn ~user ~login f = match user conn with Some id -> f id | None -> Redirect login
-
-let%test "guard asks who it is, and sends somebody unknown to sign in" =
-  let ask user = guard () ~user ~login:"/login" render in
-  ask (fun () -> Some "u123") = Render "u123" && ask (fun () -> None) = Redirect "/login"
-
 module Server_only = struct
   type 'a t = Hold of 'a
 

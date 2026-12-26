@@ -1,13 +1,8 @@
 open Ppxlib
+open Fur_ppx_rules
 open Ast_builder.Default
 
 let methods = [ "get"; "post"; "put"; "delete"; "patch" ]
-
-let rec parts = function
-  | { pexp_desc = Pexp_function (params, _, _); _ } ->
-    List.filter_map (fun p -> match p.pparam_desc with Pparam_val (Labelled part, None, _) -> Some (part, p.pparam_loc) | _ -> None) params
-  | { pexp_desc = Pexp_constraint (inner, _); _ } -> parts inner
-  | _ -> []
 
 let doc vb =
   List.find_map
@@ -34,21 +29,26 @@ let in_reach =
     module _ = Action
     module _ = Respond]
 
-let part ~at ~of_ (part, loc) =
-  if List.mem part at then [%expr Fennec.Web_app.part conn [%e estring ~loc part]]
-  else
-    Location.raise_errorf ~loc "fennec: `%s` asks for ~%s, but %s" of_ part
-      (match at with
-      | [] -> "this address has no part that changes. A folder or a file with an underscore behind its name is one: orders/id_.ml"
-      | at -> "this address has " ^ String.concat " and " (List.map (( ^ ) "~") at))
+let usage name = Printf.sprintf "let %s ~conn () = Conn.json conn …, or let %s ~id ~conn order = … with what `access ~id` has proved" name name
+
+(* each function knows the type of what [access] has proved, if that stands above it *)
+let typed str =
+  let of_one vb = match Tree.bound vb.pvb_pat with Some name when List.mem name methods -> { vb with pvb_expr = Called.typed ~from:Access_file.typed vb.pvb_expr } | _ -> vb in
+  let rec go = function
+    | [] -> []
+    | item :: rest when Tree.defines Access_file.proof item -> item :: Tree.map_bindings of_one rest
+    | item :: rest -> item :: go rest
+  in
+  go str
 
 let lower ~at str =
   let answer name vb =
     let loc = vb.pvb_pat.ppat_loc in
-    let arguments = List.map (fun (name_, loc) -> (Labelled name_, part ~at ~of_:name (name_, loc))) (parts vb.pvb_expr) in
-    let run = pexp_apply ~loc (evar ~loc name) (arguments @ [ (Nolabel, [%expr conn]) ]) in
-    [%expr
-      ([%e estring ~loc name], [%e match doc vb with Some text -> [%expr Some [%e estring ~loc text]] | None -> [%expr None]], Fennec.Who.before guard (fun conn -> [%e run]))]
+    let run =
+      if Called.is_function vb.pvb_expr then Called.call ~at { name; plain = [ Access_file.proved ]; conn = true; usage = usage name } vb.pvb_expr
+      else (* one that is made already, as a sitemap is *) [%expr ignore [%e Access_file.proved]; [%e evar ~loc name] conn]
+    in
+    [%expr ([%e estring ~loc name], [%e match doc vb with Some text -> [%expr Some [%e estring ~loc text]] | None -> [%expr None]], fun conn -> [%e run])]
   in
   let of_item item =
     match item.pstr_desc with
@@ -60,8 +60,8 @@ let lower ~at str =
   | [], _ -> []
   | first :: _, [] ->
     let loc = { first.pstr_loc with loc_end = first.pstr_loc.loc_start } in
-    Location.raise_errorf ~loc "fennec: a .ml file in web/apps/ is an address for machines and says what it does there: let get conn = Conn.json conn …, or post, put, \
+    Location.raise_errorf ~loc "fennec: a .ml file in web/apps/ is an address for machines and says what it does there: let get ~conn () = Conn.json conn …, or post, put, \
        delete, patch. What several pages compute is in lib/, what is a part of a page in web/components/"
   | _, answers ->
     let loc = Location.none in
-    in_reach @ str @ [ [%stri let serve = [%e elist ~loc answers]] ]
+    in_reach @ typed str @ [ [%stri let serve = [%e elist ~loc answers]] ]

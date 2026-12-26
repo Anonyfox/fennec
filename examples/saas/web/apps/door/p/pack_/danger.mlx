@@ -1,14 +1,15 @@
 (* /p/<pack>/danger — delete the pack. Type its name to confirm; the workflow then removes everything —
    boards, cards, activity, members, invites, the accounts org — in one transaction, and the audit log
    records who did it. *)
-(* The danger zone's one field: the pack's name, typed out. *)
-let access ~pack = Scoped.require ~uid:(signed_in ()) pack Access.manage
 
+let access ~pack = Here.may Access.manage pack
+
+(* The danger zone's one field: the pack's name, typed out. *)
 type t = { confirm : string [@trim] } [@@deriving model]
 
-let view (f : Form.ctx) =
+let view here (f : Form.ctx) =
   let () = Head.title "Danger zone — Packboard" in
-  let p = Here.pack () in
+  let p = here.pack in
   <Settings_frame pack=(p.id) name=(p.name) here=(Danger) alpha=(true)>
     <section class="danger-zone">
       <h2>"Delete this pack"</h2>
@@ -24,7 +25,7 @@ let view (f : Form.ctx) =
     </section>
   </Settings_frame>
 
-let submit _conn (t : t) =
-  match Packs.delete (Fennec.Accounts.signed_in ()) (Here.pack_id ()) t.confirm with
+let submit here (t : t) =
+  match Packs.delete here.me here.pack.id t.confirm with
   | p -> redirect ~flash:(p.name ^ " is deleted") "/"
   | exception Packs.Name_mismatch -> again [ ("confirm", "That isn't the pack's name — nothing was deleted") ]

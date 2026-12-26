@@ -8,7 +8,15 @@
 
     All are asked, from the layout inwards, before anything of the page runs. One that says no raises, as a workflow does: a guest is sent to the
     app's [login] page and comes back, somebody else gets a 403 with the reason, and [Fennec.not_found ()] is a 404, when even
-    the existence is nobody's business. *)
+    the existence is nobody's business.
+
+    What it returns is the proof, and goes to the functions of the page: the first plain argument of [load], of [submit], of each [let%action], of
+    [get] and [post], and of the [view] of a page without a [load]. So nobody looks up again who that is or which order it was. What is
+    [public], or says nothing, has proved nothing: there it is [()].
+
+    {[ let access ~id = Access.own_order ~id
+       let view order (f : Form.ctx) = …
+       let submit order (t : t) = … ]} *)
 
 (** Anybody. *)
 val public : unit -> unit
@@ -39,6 +47,15 @@ val before : t -> Paw.t -> Paw.t
 
 (** A page of an app: what its [layout] asks comes first, unless the page is {!opened}, and a guest who is refused is sent to [login]. *)
 val inside : layout:t -> login:string option -> t -> Paw.t -> Paw.t
+
+(** The question of a page, asked once for a request however many want the proof. *)
+val once : (Paw.Conn.t -> 'proof) -> Paw.Conn.t -> 'proof
+
+(** [given proof f] is [f], which knows from [proof] what it is a function of. *)
+val given : (Paw.Conn.t -> 'proof) -> ('proof -> 'a) -> 'proof -> 'a
+
+(** Draws with the request that a page is drawn for. *)
+val drawn : (Paw.Conn.t -> 'a) -> 'a
 
 (** Whether anything is asked. *)
 val is_closed : t -> bool

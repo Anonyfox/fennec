@@ -1,3 +1,3 @@
 let access = signed_in
 
-let get conn = Conn.redirect conn "/"
+let get ~conn _me = Conn.redirect conn "/"
