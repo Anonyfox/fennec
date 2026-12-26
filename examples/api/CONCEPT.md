@@ -29,7 +29,7 @@ The defining traits:
 - `POST /v1/trails` `{url, slug?}` → a short trail (`https://host/t/:slug`); custom or generated slug.
 - `GET /t/:slug` → 301 to the target, recording the click (the ONE non-`/v1` route — the redirect
   itself, which is the product).
-- `GET /v1/trails` / `GET /v1/trails/:slug` → listing + per-trail stats (clicks, last-clicked,
+- `GET /v1/trails` / `GET /v1/trails/:slug` → the trails of the key that asks + per-trail stats (clicks, last-clicked,
   referrer tally).
 - `DELETE /v1/trails/:slug` → gone (410 afterwards, not 404 — deliberate semantics to document).
 - Webhooks: register a URL per key; a click past a threshold (or every N clicks) POSTs a signed

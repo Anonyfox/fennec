@@ -309,7 +309,7 @@ Under `fennec dev` each mail lands at `/_fennec/mailbox`.
 
 `MONGO_URL` says where the data is, `MAIL_URL` where mails go, and `FENNEC_SECRET` is what sessions are signed with. `fennec release` prints all of it.
 
-`fennec discover "send a mail"` finds what there is for a task, and `fennec doctor` what is missing on this machine.
+`fennec discover "send a mail"` finds what there is for a task, `fennec routes` lists every address and who may open it, and `fennec doctor` what is missing on this machine.
 |tmpl}
 
 let files ~name =

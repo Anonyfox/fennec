@@ -1,12 +1,8 @@
-(* Burrowbook: a staff of three roles, and the book.
+(* Burrowbook: a staff of three roles, and the book. `fennec routes` says who may open what.
 
-     route                                   guest      viewer       rep              manager
-     /login                                   ✓          ✓            ✓                ✓
-     /  /dens  /deals  /board                 → sign in  all (read)   their own patch  all
-     /dens/<id>                               → sign in  ✓ (read)     theirs, else 404 ✓
-     /new  /dens/<id>/edit                    → sign in  refused      their own        ✓
-     /import  /import/<batch>                 → sign in  403          403              ✓
-     /export.csv?<view>                       → sign in  the view's rows, as the table shows them
+     viewer    reads every den and changes none
+     rep       has the dens of their own patch
+     manager   has all of them, hands them over, and imports
 
    A den someone can't see is a 404 everywhere — the page, the publications (which carry only the
    rows a person may read) and the methods ("Not found") — never "forbidden", which would confirm it

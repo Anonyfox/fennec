@@ -1,0 +1,8 @@
+(* What is around the boards of a pack. Whoever does not belong to it finds nothing below its address. *)
+let access ~pack = Here.may Access.view pack
+
+let view =
+  <div>
+    <Topbar pack=(pack) />
+    {outlet ()}
+  </div>

@@ -1,5 +1,5 @@
 type side = On_the_server | In_the_browser
-type t = { static : string list; live : string list; plain : string list; names : string list }
+type t = { static : string list; live : string list; plain : string list; names : string list; asks : (string * Proof.t) list }
 
 let file = "fennec.facts"
 let side_file = "fennec.side"
@@ -9,11 +9,11 @@ let of_model (model : Model.t) =
   let path (app : Model.app) (page : Model.page) = app.name ^ "/" ^ page.file in
   let pages kind = List.concat_map (fun (app : Model.app) -> List.filter_map (fun page -> if page.Model.kind = kind then Some (path app page) else None) app.pages) model.apps in
   let apps which = List.filter_map (fun (app : Model.app) -> if which app then Some app.name else None) model.apps in
-  { static = apps (fun app -> app.static); live = pages Live; plain = pages Plain; names = List.map fst (Model.covered model) }
+  { static = apps (fun app -> app.static); live = pages Live; plain = pages Plain; names = List.map fst (Model.covered model); asks = List.concat_map (fun (app : Model.app) -> List.map (fun (file, proof) -> (app.name ^ "/" ^ file, proof)) app.asked) model.apps }
 
 let to_string t =
   let lines what = List.map (fun name -> what ^ " " ^ name) in
-  String.concat "\n" (lines "static" t.static @ lines "live" t.live @ lines "plain" t.plain @ lines "name" t.names @ [ "" ])
+  String.concat "\n" (lines "static" t.static @ lines "live" t.live @ lines "plain" t.plain @ lines "name" t.names @ List.map (fun (file, proof) -> Printf.sprintf "asks %s %s" file (Proof.to_string proof)) t.asks @ [ "" ])
 
 let of_string text =
   let add t line =
@@ -22,10 +22,11 @@ let of_string text =
     | [ "live"; page ] -> { t with live = page :: t.live }
     | [ "plain"; page ] -> { t with plain = page :: t.plain }
     | [ "name"; name ] -> { t with names = name :: t.names }
+    | "asks" :: file :: proof -> ( match Proof.of_string (String.concat " " proof) with Some proof -> { t with asks = (file, proof) :: t.asks } | None -> t)
     | _ -> t
   in
-  let t = List.fold_left add { static = []; live = []; plain = []; names = [] } (String.split_on_char '\n' text) in
-  { static = List.rev t.static; live = List.rev t.live; plain = List.rev t.plain; names = List.rev t.names }
+  let t = List.fold_left add { static = []; live = []; plain = []; names = []; asks = [] } (String.split_on_char '\n' text) in
+  { static = List.rev t.static; live = List.rev t.live; plain = List.rev t.plain; names = List.rev t.names; asks = List.rev t.asks }
 
 let locate path =
   let rec up below folder =
@@ -35,6 +36,10 @@ let locate path =
       if above = folder then None else up (Filename.basename folder :: below) above
   in
   up [ Filename.basename path ] (Filename.dirname path)
+
+let before t ~page =
+  let folder file = String.sub file 0 (String.length file - String.length "layout.mlx") in
+  List.filter_map (fun (file, proof) -> if file <> page && String.starts_with ~prefix:(folder file) page then Some proof else None) t.asks
 
 let agree t ~page ~loads ~submits ~crosses =
   let write what = Error (Printf.sprintf "write `%s` at the beginning of a line, and nothing but attributes between the two words: it is read before the page is compiled" what) in
@@ -53,12 +58,14 @@ let%fixture facts files = of_model (Hunt_unit.with_files (("web/apps/shop/layout
 
 let%test "they come back as they were written" =
   let facts =
-    facts [ ("web/apps/shop/order.mlx", "type t = int\nlet load () = ()"); ("web/apps/shop/list/new.mlx", "let submit () t = ()"); ("web/apps/shop/form.mlx", ""); ("collections/order.ml", "") ]
+    facts [ ("web/apps/shop/order.mlx", "type t = int\nlet load () = ()"); ("web/apps/shop/list/new.mlx", "let submit () t = ()"); ("web/apps/shop/form.mlx", "");
+        ("web/apps/shop/list/layout.mlx", "let access ~id = Access.own ~id"); ("collections/order.ml", "") ]
   in
   of_string (to_string facts) = facts
   && facts
      = { static = [ "shop" ]; live = [ "shop/order.mlx" ]; plain = [ "shop/list/new.mlx" ];
-         names = [ "Form"; "List"; "Order" ] }
+         names = [ "Form"; "List"; "Order" ]; asks = [ ("shop/list/layout.mlx", { who = Somebody; looks_at = [ "id" ]; opened = false }) ] }
+  && List.length (before facts ~page:"shop/list/new.mlx") = 1 && before facts ~page:"shop/order.mlx" = [] && before facts ~page:"shop/list/layout.mlx" = []
 
 let%test "a file is of the nearest app above it" =
   Hunt_unit.with_files [ ("apps/shop/" ^ side_file, ""); ("apps/shop/web/apps/main/index.mlx", ""); ("apps/other.ml", "") ] @@ fun root ->

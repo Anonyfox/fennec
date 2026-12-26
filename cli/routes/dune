@@ -1,0 +1,11 @@
+; `fennec routes`: every address of an app, and who may open it, read from its files.
+
+(library
+ (name fennec_routes)
+ (libraries compiler-libs.common fennec.layout fennec_tty fur.tools)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

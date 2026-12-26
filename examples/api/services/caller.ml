@@ -18,3 +18,9 @@ let by_key () =
   | Some None -> refuse "trails" "unknown API key"
   | Some (Some { revoked = true; _ }) -> Fennec.forbidden "API key revoked"
   | Some (Some key) -> key
+
+(* The trail that this key has laid. Of another one's it hears as little as of one that never was. *)
+let own_trail slug =
+  let key = by_key () in
+  let trail = Outside.found slug in
+  if trail.key_id = key.id then trail else Fennec.refuse ~status:404 "no such trail"

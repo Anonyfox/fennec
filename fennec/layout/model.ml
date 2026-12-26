@@ -11,6 +11,7 @@ type app = {
   static : bool;
   not_found : bool;
   error : bool;
+  asked : (string * Proof.t) list;
   pages : page list;
   style : bool;
   script : string option;
@@ -122,6 +123,10 @@ let app folder name =
     static = List.mem "let static = true" (List.map String.trim (List.filter (String.starts_with ~prefix:"let static") (String.split_on_char '\n' layout)));
     not_found = there "not_found.mlx";
     error = there error;
+    asked =
+      List.filter (fun file -> Filename.basename file = "layout.mlx") files
+      |> List.sort (fun a b -> compare (String.length a, a) (String.length b, b))
+      |> List.filter_map (fun file -> Option.map (fun (proof, _) -> (file, proof)) (Proof.of_source (source file)));
     pages = List.map page (Routes.in_order (List.filter (fun (page : Routes.page) -> page.file <> error) (Routes.pages path) @ addresses));
     style = there "style.css";
     script = List.find_opt there [ "script.ts"; "script.js" ] }

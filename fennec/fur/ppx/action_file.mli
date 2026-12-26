@@ -11,6 +11,9 @@ val lower : browser:bool -> at:string list -> structure -> structure * expressio
 
 val has_some : structure -> bool
 
+(** The name and the function of an item that is one. *)
+val of_item : structure_item -> (string loc * value_binding) option
+
 (** Of a page, for behind its guard: how large a body it takes, if a [submit] or an action of it says [[@max_body]]. *)
 val takes : structure -> structure
 

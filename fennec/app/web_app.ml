@@ -116,6 +116,9 @@ let%test "an app that no endpoint shows is told, with the line that shows it" =
   shown := [ "shop" ];
   match unseen () with [ told ] -> Hunt_unit.contains told {|Fennec.endpoint "office" [ Routes.office ]|} | _ -> false
 
+(* the app draws what is not there around whoever looks. What is sent is answered by {!App_error}, for an app answers nobody who sends *)
+let is_looked_at conn = match Paw.Conn.meth conn with GET | HEAD -> true | _ -> false
+
 let add ?head ?(also = []) apps endpoint =
   List.iter (fun app -> shown := app.name :: !shown) apps;
   List.iter check_proofs apps;
@@ -142,7 +145,7 @@ let add ?head ?(also = []) apps endpoint =
   let page app endpoint = function
     | pattern, Page (who, serve) ->
       let serve = Who.further_in who (serve pattern) in
-      Paw.form ?body:(Who.body who) pattern (inside app who (fun conn -> match serve conn with conn -> conn | exception Fur.Missing -> not_there conn)) endpoint
+      Paw.form ?body:(Who.body who) pattern (inside app who (fun conn -> match serve conn with conn -> conn | exception Fur.Missing when is_looked_at conn -> not_there conn)) endpoint
     | pattern, Address (who, answers) ->
       List.fold_left (fun endpoint answer -> address pattern { answer with run = inside app who (Who.further_in who answer.run) } endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
@@ -239,7 +242,9 @@ let%test "what a layout further in says is not there is the app's own page for t
   let app = app "shop" [ ("/p/:id", Drawn (below Who.anybody)); ("/p/:id/plan", Page (below Who.anybody, fun _ -> says "plan ")); ("/p/:id/feed", Address (below Who.anybody, [ on "get" (says "feed ") ])) ] in
   let answer = answer [ app ] in
   answer "/p/sand" = (200, "<!doctype html>shop shows /p/sand") && answer "/p/dune" = (404, "<!doctype html>not in shop")
-  && answer "/p/sand/plan" = (200, "plan sand") && answer "/p/dune/plan" = (404, "<!doctype html>not in shop") && fst (answer ~meth:POST "/p/dune/plan") <> 200
+  && answer "/p/sand/plan" = (200, "plan sand") && answer "/p/dune/plan" = (404, "<!doctype html>not in shop") 
+  (* what is sent there is no wrong method, but not there either *)
+  && (match answer ~meth:POST "/p/dune/plan" with _ -> false | exception Fur.Missing -> true)
   && answer "/p/sand/feed" = (200, "feed sand") && (match answer "/p/dune/feed" with _ -> false | exception Fur.Missing -> true)
   && (match add [ { app with pages = [ ("/p", Drawn (Who.opened (Who.below [ Who.shows pack ] Who.anybody))) ] } ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument why -> Hunt_unit.contains why "is `opened`")
 

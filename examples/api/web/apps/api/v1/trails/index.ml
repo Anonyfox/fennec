@@ -14,7 +14,8 @@ let[@limit 20, 10.] post ~conn key { url; slug } =
     let conn = Conn.set_header conn "location" (Paths.Api.t_slug ~slug:trail.slug) in
     Respond.bson ~status:201 conn (Bson.doc (Outside.trail trail))
 
-(** list trails, newest first *)
-let get ~conn _key =
-  let trails = Trail.(where ~sort:[%sort created_at desc] [%q deleted = false]) in
+(** list your trails, newest first *)
+let get ~conn key =
+  let key_id = key.id in
+  let trails = Trail.(where ~sort:[%sort created_at desc] [%q key_id = key_id && deleted = false]) in
   Respond.bson conn (Bson.doc [ ("trails", Bson.array (List.map (fun trail -> Bson.doc (Outside.trail trail)) trails)) ])

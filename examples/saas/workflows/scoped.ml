@@ -4,7 +4,7 @@
    - reads to the browser: every file in web/publications with a pack says [let access ~pack = Here.may Access.view pack];
    - writes: every workflow starts with [require ~uid pack permission], which answers from accounts (the
      membership and its role, under the one RBAC policy);
-   - pages: [paw] guards every /p/<pack>/… route the same way.
+   - pages: the layouts around /p/<pack>/… say the same as the publications.
 
    A pack you don't belong to does not exist for you: [Fennec.not_found] — a 404 page or a "Not found"
    method error, never a 403, which would confirm that the pack is there. A member who lacks the
@@ -29,20 +29,3 @@ let require ~uid pack permission : Mate.role =
   match role ~uid pack with
   | None -> Fennec.not_found ()
   | Some r -> if can ~uid pack permission then r else Fennec.forbidden (denial permission)
-
-(* /p/<pack>/… — the pack in the URL becomes the request's org context, or it doesn't exist for you *)
-let paw : Paw.t =
- fun c ->
-  match Paw.Conn.path_names c with
-  | "p" :: pack :: _ -> (
-    match Accounts.user_id c with
-    | None -> c (* the layout sends them to sign in *)
-    | Some uid -> (
-      match (membership ~uid pack, Accounts.find_org (Accounts.current ()) pack) with
-      | Some m, Some org -> Accounts.set_org_context c ~membership:m org
-      | _ -> Fennec.not_found ()))
-  | _ -> c
-
-(* the pack of the current request — set by [paw] *)
-let pack_of c = match Accounts.org c with Some o -> o.id | None -> ""
-let role_of c = Option.bind (Accounts.membership c) (fun (m : Accounts.Org.membership) -> Access.role_of_name m.role)

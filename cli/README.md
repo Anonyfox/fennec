@@ -65,7 +65,7 @@ deterministic. Authoring is a bare block — no `main`, no wiring:
 
 `fennec new NAME` starts an app that runs · `fennec console` opens a REPL with the whole app +
 framework loaded (no HTTP) · `fennec release` builds, verifies, and stages a production deployable ·
-`fennec image` converts/resizes images + builds favicons (no ImageMagick) · `fennec doctor` checks this machine and the app · `fennec clean` removes build artifacts (`--db` also resets the dev database) ·
+`fennec image` converts/resizes images + builds favicons (no ImageMagick) · `fennec routes` lists every address and who may open it · `fennec doctor` checks this machine and the app · `fennec clean` removes build artifacts (`--db` also resets the dev database) ·
 `fennec skill` prints the same guide as bare `fennec`. Every command answers `--help` with a full man
 page.
 

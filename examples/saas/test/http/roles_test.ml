@@ -1,4 +1,4 @@
-(* THE ROLE MATRIX + TENANCY — server.ml's header draws the table; this proves every cell over a live
+(* THE ROLE MATRIX + TENANCY — `fennec routes` prints the table; this proves every cell over a live
    server. A guest is sent to sign in (and remembers where they were headed); a scout and a builder see
    the pack but not the alpha's pages (403); the alpha sees everything; and someone from ANOTHER pack
    gets 404 for every path into this one — never a 403, which would confirm the pack exists. *)

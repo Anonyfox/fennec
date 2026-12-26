@@ -1,4 +1,4 @@
-let access = Caller.by_root
+let access ~id:_ = Caller.by_root ()
 
 (** revoke a key (403 afterwards) *)
 let delete ~id ~conn () =

@@ -165,6 +165,7 @@ let answers =
     ("deploy to production", [ "fennec release" ]);
     ("reset the dev database", [ "fennec clean" ]);
     ("open a REPL", [ "fennec console" ]);
+    ("list all routes and who may open them", [ "fennec routes" ]);
     ("add a second app", [ "Fennec.endpoint" ]);
     ("set up https", [ "Fennec.Acme"; "Fennec.Tls"; "Paw.Acme"; "Paw.Force_https" ]);
     ("csrf protection", [ "Fennec.endpoint"; "Paw.Csrf" ]);

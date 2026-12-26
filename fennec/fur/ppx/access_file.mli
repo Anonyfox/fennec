@@ -12,6 +12,12 @@ val take_with : part:(string * location -> expression) -> structure -> structure
 
 val find : structure -> structure_item option
 
+(** Its one binding, or an error that says how it is written. *)
+val binding : structure_item -> value_binding
+
+(** Whether it is [opened …], and the function without that. *)
+val without_opened : expression -> bool * expression
+
 (** The parts that [access] asks for, each with how it is written there. *)
 val asks_for : structure -> (string * pattern) list
 

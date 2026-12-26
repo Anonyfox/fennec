@@ -9,3 +9,9 @@ val defines_t : string -> bool
 
 (** The text of [let name = "…"]. *)
 val text : string -> name:string -> string option
+
+(** The labels of the parameters of [let name ~a ~(b : t) () = …], and what stands behind the [=], in one line. *)
+val function_ : string -> name:string -> (string list * string) option
+
+(** The actions of a page or a component, [let%action name ~a …], each with its labels. *)
+val actions : string -> (string * string list) list

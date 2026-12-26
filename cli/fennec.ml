@@ -918,6 +918,28 @@ let doctor_cmd =
   in
   Cmd.v (Cmd.info "doctor" ~doc ~man) Term.(const go $ const ())
 
+let routes_cmd =
+  let go () =
+    match Result.map (fun (app : App.t) -> Fennec_routes.Table.of_app (Tty.detect ()) app.home) (App.find ()) with
+    | Error why -> Printf.eprintf "fennec routes: %s\n" why; 1
+    | Ok table -> print_string table; 0
+    | exception Failure why -> Printf.eprintf "fennec routes: %s\n" why; 1
+  in
+  let doc = "List every address of the app: its file, who may open it, what it does" in
+  let man =
+    [ `S Manpage.s_description;
+      `P
+        "Print each address of $(b,web/apps/) with its file, with what every $(b,access) in front of it asks, from the layout inwards, and with what happens there; then the \
+         actions of components, the methods and the publications. It is read from the files, so it needs no build.";
+      `P
+        "$(b,!) marks an id that no $(b,access) looks at. $(b,let access = signed_in) on $(b,/orders/:id) lets every customer read every order, unless the file itself looks \
+         whose it is.";
+      `S Manpage.s_examples;
+      `Pre "  fennec routes                  # who may open what, in this app" ]
+    @ discovery_man
+  in
+  Cmd.v (Cmd.info "routes" ~doc ~man) Term.(const go $ const ())
+
 let skill_cmd =
   let go () =
     print_string (Fennec_dev.Skill_doc.render ());
@@ -1271,7 +1293,7 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; app_files_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; routes_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; app_files_cmd ]
 
 let () =
   match Array.to_list Sys.argv with

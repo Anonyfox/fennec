@@ -8,6 +8,7 @@ type t = {
   live : string list;  (** the pages with a script of their own, {!Model.Live} *)
   plain : string list;  (** those that answer with HTML alone, {!Model.Plain} *)
   names : string list;  (** {!Model.covered} *)
+  asks : (string * Proof.t) list;  (** what each layout asks, by its file: ["shop/p/pack_/layout.mlx"] *)
 }
 
 val file : string
@@ -22,6 +23,9 @@ val of_string : string -> t
 
 (** The app of a file and its path in there, by the nearest folder above it with a {!side_file}. *)
 val locate : string -> (string * string list) option
+
+(** What is asked before this page or this layout, from the outside in. *)
+val before : t -> page:string -> Proof.t list
 
 (** Whether the tree of a page has what was read of its text. The error says how to write it. *)
 val agree : t -> page:string -> loads:bool -> submits:bool -> crosses:bool -> (unit, string) result

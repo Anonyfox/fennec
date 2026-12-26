@@ -3,16 +3,8 @@
    changes data is a plain POST into a workflow, and every page and button that is not public says itself who may,
    by the ONE policy (workflows/access.ml).
 
-   The role matrix (the http suites prove every cell):
-
-     route                              guest      seeker     employer   moderator
-     /  /search  /job/:slug  /orgs/:slug  ✓          ✓          ✓          ✓
-     report a den                       ✓          ✓          ✓          ✓
-     /apply/:slug  /applications        → sign in  ✓          403        403
-     /searches (+ save, forget)         → sign in  ✓          403        403
-     /dashboard /post /org /listings/…  → sign in  403        ✓ (own)    403
-     /cv/:id                            → sign in  403        ✓ (own)    403
-     admin: everything                  → sign in  403        403        ✓ *)
+   Four stand before it: a guest browses and reports, a seeker applies and saves searches, an employer has their own dens and the
+   CVs that were sent for them, and a moderator has the desk. `fennec routes` says who may open what, and the http suites prove it. *)
 
 (* the form that posts a den changes one too *)
 let web = Fennec.endpoint "web" ~also:[ ("/listings/:id/edit", "/post") ] [ Routes.board ]

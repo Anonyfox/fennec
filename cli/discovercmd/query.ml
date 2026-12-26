@@ -541,7 +541,9 @@ let plan_for snapshot ~more task =
   let terms = Normalize.query task in
   let ordered_terms = Normalize.words task in
   let api_results = Retrieve.apis snapshot terms in
-  let commands = command_matches snapshot terms in
+  (* one word that is left of a sentence is covered by whatever has it in its name, which says nothing of the rest: to add a route is not to list them *)
+  let is_a_word = List.length (List.filter (( <> ) "") (String.split_on_char ' ' task)) = 1 in
+  let commands = if List.compare_length_with terms 1 = 0 && not is_a_word then [] else command_matches snapshot terms in
   (* a test FILE shows how to PROVE a feature: it seeds a testing task, never a building one. An inline
      test is the library's own worked example too (the repo's default caliber): it seeds either. For a
      testing task, though, only tests do — app code shows how the feature is BUILT, not how to test it. *)

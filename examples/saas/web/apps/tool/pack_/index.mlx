@@ -1,8 +1,4 @@
 (* /p/<pack> — the pack's boards. *)
 let () = Head.title "Boards — Packboard"
 
-let view =
-  <div>
-    <Topbar pack=(pack) />
-    <Boards_home key=(pack) pack=(pack) />
-  </div>
+let view = <Boards_home key=(pack) pack=(pack) />

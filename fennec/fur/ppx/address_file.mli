@@ -4,5 +4,8 @@
 
 open Ppxlib
 
+(** What such a file answers to: [get], [post] and so on. *)
+val methods : string list
+
 (** With [serve], what it answers. *)
 val lower : at:string list -> structure -> structure

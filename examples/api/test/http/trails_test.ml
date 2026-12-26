@@ -86,6 +86,12 @@ let%http "trails CRUD: precise REST semantics end to end" =
       get "/v1/trails/never-was" ~headers:[ auth key ]
         ~expect:[ status 404; body_contains {|"status":404|} ]);
 
+  check "another key neither lists, reads nor deletes it, and hears a 404" (fun () ->
+      let other = auth (mint "somebody else") in
+      get "/v1/trails" ~headers:[ other ] ~expect:[ status 200; body_not_contains "team-offsite" ];
+      get "/v1/trails/team-offsite" ~headers:[ other ] ~expect:[ status 404 ];
+      delete "/v1/trails/team-offsite" ~headers:[ other ] ~expect:[ status 404 ]);
+
   check "DELETE → 204; the trail is then GONE (410, not 404) — deliberate, documented semantics" (fun () ->
       delete "/v1/trails/team-offsite" ~headers:[ auth key ] ~expect:[ status 204; body_empty ];
       get "/v1/trails/team-offsite" ~headers:[ auth key ]

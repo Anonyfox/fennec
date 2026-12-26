@@ -31,6 +31,51 @@ let has source ~name = lines source name <> []
 let text source ~name =
   List.find_map (fun rest -> try Scanf.sscanf rest " = %S" Option.some with Scanf.Scan_failure _ | Failure _ | End_of_file -> None) (lines source name)
 
+(* the labels of the parameters, and where the [=] behind them stands *)
+let parameters text =
+  let n = String.length text in
+  let rec closing at depth = if at >= n then n else match text.[at] with '(' | '[' | '{' -> closing (at + 1) (depth + 1) | ')' | ']' | '}' -> if depth = 1 then at + 1 else closing (at + 1) (depth - 1) | _ -> closing (at + 1) depth in
+  let rec word at = if at < n && (match text.[at] with 'a' .. 'z' | 'A' .. 'Z' | '0' .. '9' | '_' | '\'' -> true | _ -> false) then word (at + 1) else at in
+  let rec go labels at =
+    if at >= n then None
+    else
+      match text.[at] with
+      | '=' -> Some (List.rev labels, at + 1)
+      | '~' ->
+        let from = if at + 1 < n && text.[at + 1] = '(' then at + 2 else at + 1 in
+        let stop = word from in
+        go (String.sub text from (stop - from) :: labels) (if from = at + 2 then closing (at + 1) 0 else stop)
+      | '(' | '[' | '{' -> go labels (closing at 0)
+      | _ -> go labels (at + 1)
+  in
+  go [] 0
+
+let in_one_line text = String.concat " " (List.filter (( <> ) "") (String.split_on_char ' ' (String.map (function '\n' | '\t' | '\r' -> ' ' | c -> c) text)))
+
+(* an item goes on for as long as its lines are indented *)
+let rec items = function
+  | [] -> []
+  | line :: rest ->
+    let rec inside taken = function line :: rest when line = "" || line.[0] = ' ' || line.[0] = '\t' -> inside (line :: taken) rest | rest -> (List.rev taken, rest) in
+    let more, rest = inside [] rest in
+    (line, more) :: items rest
+
+let read rest more = Option.map (fun (labels, at) -> let text = String.concat "\n" (rest :: more) in (labels, in_one_line (String.sub text at (String.length text - at)))) (parameters (String.concat "\n" (rest :: more)))
+let function_ source ~name = List.find_map (fun (line, more) -> Option.bind (after name line) (fun rest -> read rest more)) (items (String.split_on_char '\n' source))
+
+let actions source =
+  let prefix = "let%action" in
+  let of_one (line, more) =
+    if not (String.starts_with ~prefix line) then None
+    else
+      let n = String.length prefix in
+      let line = let at = behind_attributes line n in String.sub line at (String.length line - at) in
+      match String.index_opt line ' ' with
+      | None -> None
+      | Some stop -> Option.map (fun (labels, _) -> (String.sub line 0 stop, labels)) (read (String.sub line stop (String.length line - stop)) more)
+  in
+  List.filter_map of_one (items (String.split_on_char '\n' source))
+
 let%test "only what begins a line is said, and only under the whole name" =
   has "type t = int\nlet load () = ()" ~name:"load"
   && has "let load\n  conn = ()" ~name:"load"
@@ -45,3 +90,10 @@ let%test "a type t is one at the beginning of a line" =
 
 let%test "a text is said as it is written" =
   text "let base = \"/p\" (* here *)\n" ~name:"base" = Some "/p" && text "let base = prefix" ~name:"base" = None && text "" ~name:"base" = None
+
+let%test "a function is read with its labels, over several lines" =
+  let source = "let a = 1\nlet call ~(room : string)\n    ~at:(when_ : float) ?x (t : t) : unit =\n  Room.add\n\n    room\nlet b = 2" in
+  function_ source ~name:"call" = Some ([ "room"; "at" ], "Room.add room") && function_ source ~name:"b" = Some ([], "2") && function_ source ~name:"c" = None
+
+let%test "so are the actions of a page" =
+  actions "let%action[@limit 5, 1. /. 60.] report ~slug () (reason : Report.reason) =\n  stay ()\nlet x = 1\nlet%action leave () = stay ()" = [ ("report", [ "slug" ]); ("leave", []) ]

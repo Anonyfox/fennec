@@ -96,6 +96,10 @@ let as_a_layout ~loc ~outermost ~within str =
     [%stri let outlet () = Fur.outlet ~within:[%e Ast_builder.Default.estring ~loc within] ()] :: str
 
 (* a file of an app, which is what its folder says *)
+let agrees_with_the_facts ~loc (facts : Facts.t) ~page str =
+  if List.assoc_opt page facts.asks <> Unproved.asked str then
+    Location.raise_errorf ~loc "fennec: write `let access` at the beginning of a line, with nothing but its arguments in front of the `=`: it is read before the layout is compiled"
+
 let file_of_app str =
   match str with
   | [] -> []
@@ -106,6 +110,7 @@ let file_of_app str =
     let browser = App.side folder = In_the_browser in
     let markup = Filename.check_suffix (Tree.file str) ".mlx" in
     let place = told (Place.of_path path) in
+    let tell warnings = if browser then [] else warnings () in
     (match place with Made | Server | Page _ -> () | _ -> App.refuse_a_name_in_reach ~loc str);
     (match place with
     | Made -> str
@@ -114,12 +119,15 @@ let file_of_app str =
     | On_the_server | Shared -> open_names (lower_file ~browser Component str)
     | Component when Action_file.has_some str ->
       Limit_of.refuse_elsewhere ~but:[] str;
+      let unproved = tell (fun () -> Unproved.warnings ~before:[] str (Unproved.actions ~within:[] str)) in
       let front, str = Action_file.of_a_component ~browser (has_no_outlet str) in
-      App.open_fur (open_names (front @ lower_file ~browser Component str))
+      App.open_fur (open_names (front @ lower_file ~browser Component str)) @ unproved
     | Email | Component -> let str = has_no_outlet str in App.open_fur (open_names (lower_file ~browser Component str))
     | Method | Publication when markup -> told (Error (Printf.sprintf "nothing in here is seen, so this is OCaml: name it %s.ml" (Tree.name_of_file str)))
-    | Method -> App.open_fur (open_names (lower_file ~browser Method str))
-    | Publication -> App.open_fur (open_names (lower_file ~browser Publication str))
+    | Method -> App.open_fur (open_names (lower_file ~browser Method str)) @ tell (fun () -> Unproved.(warnings ~before:[] str (takers [ "call" ] str)))
+    | Publication ->
+      let unproved () = if has "visible" str then [] else Unproved.(warnings ~before:[] str (takers [ "query" ] str)) in
+      App.open_fur (open_names (lower_file ~browser Publication str)) @ tell unproved
     | Page { app; file } ->
       let facts = App.facts folder in
       let page = app ^ "/" ^ file in
@@ -133,14 +141,16 @@ let file_of_app str =
       else if not markup then
         let at = parts_of (Model.address app file).segments in
         let _ = told (says_who ~what:"an address for machines" str) in
+        let unproved = Unproved.(warnings ~before:(Facts.before facts ~page) str (takers ~within:at Address_file.methods str)) in
         let str = in_place ~at str in
-        open_names (Address_file.lower ~at (App.uncover facts str))
+        open_names (Address_file.lower ~at (App.uncover facts str)) @ unproved
       else
         let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
         let segments = List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file)) in
         let at = parts_of segments in
         let kind = if List.mem page facts.live then Page_of { live = true; at; chrome } else if List.mem page facts.plain then Page_of { live = false; at; chrome } else Component in
         if outermost then told (says_who ~what:"the layout of an app" str);
+        if is_layout then agrees_with_the_facts ~loc facts ~page str;
         let str = if is_layout then as_a_layout ~loc ~outermost ~within:(Fur_tools.Routes.pattern (List.filteri (fun i _ -> i < List.length segments - 1) segments)) str else has_no_outlet str in
         let takes_the_proof = kind = Component && file <> Model.error && List.exists (fun item -> Tree.defines "view" item && is_a_function item) str in
         if takes_the_proof && not (List.mem app facts.static) then
@@ -148,6 +158,11 @@ let file_of_app str =
             (Error
                (if is_layout then "the layout of a live app is drawn in the browser too, which gets no data from the server this way: publish what it shows, and let view = <main>{outlet ()}</main>"
                 else "a live page is drawn in the browser too, which gets no data from the server this way: publish what it shows, or let a `load` fetch it, let load order = render …"));
+        let unproved () =
+          let functions = [ "load"; "submit" ] @ if takes_the_proof then [ "view" ] else [] in
+          if is_layout then [] else Unproved.(warnings ~before:(Facts.before facts ~page) str (takers ~within:at functions str @ actions ~within:at str))
+        in
+        let unproved = tell unproved in
         let str =
           if file = Model.error then begin
             List.iter (fun name -> if has name str then told (Error (Printf.sprintf "nobody asks for error.mlx, so it has no `%s`. It says what went wrong somewhere else: let view ~status ~why = <main>…</main>" name))) [ "access"; "load"; "submit" ];
@@ -173,7 +188,7 @@ let file_of_app str =
               guard @ lower_file ~browser kind str
             | _ -> lower_file ~browser kind (in_place ~at str)
         in
-        App.open_fur (App.open_names (App.uncover facts str)))
+        App.open_fur (App.open_names (App.uncover facts str)) @ unproved)
 
 let impl str = if !in_an_app then file_of_app str else open_names (lower_file ~browser:false Component str)
 
@@ -422,7 +437,7 @@ let%test "a file of the app that is called like a name of Fennec is told, and on
 
 (* a file of an app, as each side gets it; the app has these other files *)
 let%fixture of_app ?(others = []) path ~browser text =
-  let files = (path, text) :: ("web/apps/shop/layout.mlx", "let view = outlet ()") :: ("web/apps/press/layout.mlx", "let static = true") :: others in
+  let files = [ ("web/apps/shop/layout.mlx", "let view = outlet ()"); ("web/apps/press/layout.mlx", "let static = true") ] @ others @ [ (path, text) ] in
   Hunt_unit.with_files files @@ fun folder ->
   let write file text = Out_channel.with_open_bin (Filename.concat folder file) (fun out -> output_string out text) in
   write Facts.file Facts.(to_string (of_model (Model.read folder)));
@@ -443,6 +458,26 @@ let%test "what both sides have is there on both, with the names that belong to i
   both "lib/money.ml" [ ("open! Fennec_names", true); ("open! Fennec_fur", false) ]
   && both "web/components/card.mlx" [ ("open! Fennec_names", true); ("open! Fennec_fur", true) ]
   && both "web/apps/shop/index.mlx" [ ("open! Fennec_names", true); ("open! Fennec_fur", true); ("let make", true) ]
+
+let%fixture warned ?(layout = "let access = signed_in\nlet view = outlet ()") path text = Hunt_unit.contains (of_app path ~browser:false text ~others:[ ("web/apps/shop/layout.mlx", layout) ]) "ocaml.ppwarning"
+
+let%fixture page = "web/apps/shop/orders/id_.mlx"
+let%fixture address = "web/apps/shop/orders/id_.ml"
+let%fixture publication = "web/publications/messages.ml"
+let%fixture a_method = "web/methods/remove.ml"
+let%fixture load = "let load () = render (Order.find id)\nlet view order = text order"
+
+let%test "whoever hands out what an id names, without a look at who asks, is told of it" =
+  warned page load && warned page "let load () ~id = render (Order.find id)\nlet view order = text order" && warned page "let access = signed_in\nlet load me = render (Order.of_ me)\nlet view order = text order\nlet%action remove _me = Order.delete id; stay ()"
+  && warned address "let access = Caller.by_key\nlet get ~id ~conn _key = Conn.json conn (Order.find id)" && warned publication "let access = signed_in\nlet query ~(message : string) = Message.query ~message ()" && warned publication "let access = signed_in\nlet query ~(room : string) = Message.query ~where:Message.([%q room = room]) ()"
+  && warned a_method "let access = signed_in\nlet call ~(card : string) _me : unit = Cards.remove card"
+
+let%test "who proves it, may look, or says that it is meant, is not" =
+  not (List.exists (warned page) [ "let access ~id = Access.own ~id\n" ^ load; "let access ~id:_ = signed_in ()\n" ^ load; "let access = may Access.see\n" ^ load; "let access = opened public\n" ^ load; "let view = text id" ])
+  && (not (warned page load ~layout:"let access = public\nlet view = outlet ()")) && (not (warned page "let access = signed_in\nlet load me = render (Order.of_ me id)\nlet view order = text order"))
+  && (not (warned page "let load () = render (Order.of_ (Accounts.me ()) id)\nlet view order = text order")) && (not (warned address "let access = Caller.by_key\nlet get ~id ~conn key = Conn.json conn (Order.find key id)"))
+  && (not (warned publication "let access ~pack = Access.mate pack\nlet query ~(pack : string) ~(board : string) = Card.query ~where:Card.([%q pack = pack && board = board]) ()"))
+  && (not (warned publication "let access = signed_in\nlet query ~(message : string) = Message.query ~message ()\nlet visible me = Message.of_ me")) && not (warned a_method "let access = signed_in\nlet call ~(title : string) _me : unit = Cards.add title")
 
 let%test "a file cannot be called like what an access or a call says of Fennec, and a page can" =
   let of_app path = of_app path ~browser:false "let access = public let view = text \"x\"" in
@@ -583,7 +618,7 @@ let view ~id order = Fur.text order.id|} in
 
 let%test "a layout is given the proof as a page is, and one further in shows the page of its part of the address" =
   let server ?(browser = false) path text = one_line (of_app path ~browser text) in
-  let shown = server "web/apps/press/layout.mlx" "let access = signed_in\nlet view user = Bar.make ~user (outlet ())"
+  let shown = server "web/apps/press/layout.mlx" "let static = true\nlet access = signed_in\nlet view user = Bar.make ~user (outlet ())"
   and inner = "let access ~pack = Access.mate pack\nlet view mate = Bar.make ~mate (outlet ())" in
   let still = server "web/apps/press/p/pack_/layout.mlx" inner in
   List.for_all (Hunt_unit.contains shown) [ "Fennec.Who.drawn"; "let guard = Fennec.Who.shows guard" ] && not (Hunt_unit.contains shown "~within")

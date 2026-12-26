@@ -28,6 +28,7 @@ type app = {
   static : bool;  (** [let static = true] there: no script of its own *)
   not_found : bool;  (** whether there is a [not_found.mlx] *)
   error : bool;  (** whether there is an [error.mlx] *)
+  asked : (string * Proof.t) list;  (** what its layouts ask, by their files, from the outside in *)
   pages : page list;  (** in the order in which they are asked *)
   style : bool;  (** whether there is a [style.css] *)
   script : string option;  (** [script.ts] or [script.js] *)

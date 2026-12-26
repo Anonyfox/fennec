@@ -1,12 +1,11 @@
-let access = Caller.by_key
+let access ~slug = Caller.own_trail slug
 
 (** one trail + click stats + referrer tally *)
-let get ~slug ~conn _key =
-  let trail = Outside.found slug in
+let get ~slug ~conn trail =
   let origins = List.map (fun (host, clicks) -> (host, Bson.int clicks)) (Trails.origins slug) in
   Respond.bson conn (Bson.doc (Outside.trail trail @ [ ("referrers", Bson.doc origins) ]))
 
 (** tombstone — 410 forever, slug stays reserved *)
-let[@limit 20, 10.] delete ~slug ~conn _key =
-  Trails.give_up (Outside.found slug);
+let[@limit 20, 10.] delete ~conn trail =
+  Trails.give_up trail;
   Conn.text ~status:204 conn ""
