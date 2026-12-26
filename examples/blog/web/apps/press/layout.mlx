@@ -1,6 +1,9 @@
-(* the public shell. It subscribes to the "articles" publication for the app's lifetime (the page's one
-   socket opens on its own); the pages then read it with `find [%q …]` — SSR-populated for the first paint, then live
-   over the socket (a freshly published article appears without a refresh). *)
+(* Around all pages of the magazine. They are HTML and need no script to be read. *)
+let static = true
+
+let () =
+  Head.meta ~name:"theme-color" "#b4552d";
+  Head.link ~rel:"alternate" ~attrs:[ ("type", "application/rss+xml"); ("title", "The Burrow Post") ] "/feed.xml"
 
 let view =
   let _ready = Pulse.subscribe ~name:"articles" () in

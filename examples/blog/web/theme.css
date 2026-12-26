@@ -1,5 +1,4 @@
-/* The Burrow Post theme — colors + fonts as custom properties. This is the ONE file a re-skin replaces.
-   A warm desert-newsprint palette: sand paper, ink, a terracotta brand. */
+/* The colours and fonts of the magazine and of its desk: whoever wants another look changes this file. */
 :root {
   --brand: #b4552d;
   --ink: #241a12;
@@ -14,13 +13,3 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-
-body {
-  margin: 0;
-  font-family: var(--font-body);
-  color: var(--ink);
-  background: var(--paper);
-  line-height: 1.65;
-}
-
-a { color: var(--brand); }

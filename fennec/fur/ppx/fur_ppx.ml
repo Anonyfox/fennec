@@ -71,6 +71,9 @@ let file_of_app str =
       if markup then told (Facts.agree facts ~page ~loads:(has "load" str) ~submits:(has "submit" str));
       (* a page with a [load] is live also in an app that is not *)
       if browser && ((List.mem app facts.static && not (List.mem page facts.loaded)) || not markup) then []
+      else if not markup then
+        let at = List.filter_map (function Fur_tools.Routes.Literal _ -> None | Param part | Rest part -> Some part) (Model.address app file).segments in
+        open_names (Address_file.lower ~at (App.uncover facts str))
       else
         let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
         let kind = if List.mem page facts.loaded then Handler chrome else if List.mem page facts.submitted then Form chrome else Component in
@@ -312,7 +315,7 @@ let%test "a file of the app that is called like a name of Fennec is told, and on
   && not (is_refused (told "web/components/order_form.mlx") || is_refused (told "collections/filter.ml"))
 
 (* a file of an app, as each side gets it; the app has these other files *)
-let%fixture of_app ?(others = []) ~browser path text =
+let%fixture of_app ?(others = []) path ~browser text =
   let files = (path, text) :: ("web/apps/shop/layout.mlx", "let view = outlet ()") :: ("web/apps/press/layout.mlx", "let static = true") :: others in
   Hunt_unit.with_files files @@ fun folder ->
   Out_channel.with_open_bin (Filename.concat folder Facts.file) (fun out -> output_string out Facts.(to_string (of_model (if browser then In_the_browser else On_the_server) (Model.read folder))));
@@ -324,11 +327,11 @@ let%fixture of_app ?(others = []) ~browser path text =
 
 let%test "what is the server's by its folder is empty in the browser" =
   List.for_all
-    (fun path -> of_app ~browser:true path {|let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app ~browser:false path "let key = \"secret\"") "secret")
+    (fun path -> of_app path ~browser:true {|let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let key = \"secret\" let get conn = conn") "secret")
     [ "workflows/ordering.ml"; "services/deep/stripe.ml"; "migrations/names.ml"; "seed/demo.ml"; "web/emails/welcome_mail.mlx"; "web/methods/who.ml"; "web/apps/press/index.mlx"; "web/apps/shop/feed.ml" ]
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =
-  let both path that = List.for_all (fun browser -> let text = of_app ~browser path "let view = text \"x\"" in List.for_all (fun (part, is) -> Hunt_unit.contains text part = is) that) [ true; false ] in
+  let both path that = List.for_all (fun browser -> let text = of_app path ~browser "let view = text \"x\"" in List.for_all (fun (part, is) -> Hunt_unit.contains text part = is) that) [ true; false ] in
   both "lib/money.ml" [ ("open! Fennec_names", true); ("open! Fennec_fur", false) ]
   && both "web/components/card.mlx" [ ("open! Fennec_names", true); ("open! Fennec_fur", true) ]
   && both "web/apps/shop/index.mlx" [ ("open! Fennec_names", true); ("open! Fennec_fur", true); ("let make", true) ]
@@ -337,21 +340,30 @@ let%test "a page with a load has the frame and the script of its app" =
   let text = {|type t = { n : int } let codec = Sift.n
 let load conn = render { n = secret conn }
 let view (t : t) = Fur.text "x"|} in
-  let server = of_app ~browser:false "web/apps/shop/orders/id_.mlx" text and browser = of_app ~browser:true "web/apps/shop/orders/id_.mlx" text in
+  let server = of_app "web/apps/shop/orders/id_.mlx" ~browser:false text and browser = of_app "web/apps/shop/orders/id_.mlx" ~browser:true text in
   List.for_all (Hunt_unit.contains server) [ "~template:Frames.shop"; "~styles:Styles.css"; {|~script:"/_apps/shop__orders__id_/main.js"|} ]
   && Hunt_unit.contains browser "let boot" && not (Hunt_unit.contains browser "secret")
 
+let%test "a file of OCaml in an app is what its address answers, and nothing of it is in the browser" =
+  let of_app = of_app "web/apps/shop/orders/id_.ml" in
+  let text = {|(** one order *) let get ~id conn = Conn.text conn id let key = "secret" let delete ~id:_ conn = conn|} in
+  let server = of_app ~browser:false text in
+  of_app ~browser:true text = ""
+  && List.for_all (Hunt_unit.contains server) [ "let serve ="; {|("get", (Some "one order"),|}; {|~id:(Fennec.Web_app.part conn "id")|}; {|("delete", None,|} ]
+  && Hunt_unit.contains (of_app "let get ~user conn = conn" ~browser:false) "`get` asks for ~user, but this address has ~id"
+  && Hunt_unit.contains (of_app "let helper = 1" ~browser:false) "is an address for machines"
+
 let%test "a page called like something else covers it for nobody" =
   let others = [ ("web/apps/shop/order.mlx", ""); ("web/apps/shop/list/index.mlx", ""); ("collections/order.ml", "") ] in
-  let text = of_app ~others ~browser:false "web/apps/shop/form.mlx" "let view = text \"x\"" in
+  let text = of_app ~others "web/apps/shop/form.mlx" ~browser:false "let view = text \"x\"" in
   List.for_all (Hunt_unit.contains text) [ "module Order = Shared.Order"; "module List = Shared.List"; "module Form = Shared.Form" ]
 
 let%test "what the outermost layout says of its app is not a part of what is drawn" =
-  let text = of_app ~browser:false "web/apps/shop/layout.mlx" {|let base = "/s" let static = true let lang = "de" let view = outlet ()|} in
+  let text = of_app "web/apps/shop/layout.mlx" ~browser:false {|let base = "/s" let static = true let lang = "de" let view = outlet ()|} in
   Hunt_unit.contains text {|Head.lang "de"|} && not (List.exists (Hunt_unit.contains text) [ "base"; "static" ])
 
 let%test "a file that no folder explains is told, and so is one of no app" =
-  let told = Hunt_unit.contains (of_app ~browser:false "web/store/cart.ml" "let n = 1") in
+  let told = Hunt_unit.contains (of_app "web/store/cart.ml" ~browser:false "let n = 1") in
   told "Error: fennec: in web/ there are apps/"
   && (match file_of_app (let source = Lexing.from_string "let a = 1" in Lexing.set_filename source "nowhere/a.ml"; Parse.implementation source) with
      | _ -> false

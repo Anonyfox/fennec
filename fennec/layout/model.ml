@@ -1,6 +1,6 @@
 module Routes = Fur_tools.Routes
 
-type kind = Seen | Loaded | Submitted
+type kind = Seen | Loaded | Submitted | Answered
 type page = { file : string; segments : Routes.segment list; kind : kind }
 
 type app = {
@@ -61,15 +61,43 @@ let shared folder =
     all;
   List.sort_uniq compare all
 
+let endings = [ "atom"; "csv"; "html"; "ics"; "js"; "json"; "md"; "pdf"; "png"; "rss"; "svg"; "txt"; "vcf"; "webmanifest"; "xml"; "zip" ]
+
+(* An address for machines: feed_xml.ml is /feed.xml *)
+let address app file =
+  let folders, name = match List.rev (String.split_on_char '/' (Filename.chop_suffix file ".ml")) with name :: folders -> (List.rev folders, name) | [] -> ([], "") in
+  let ending = List.find_opt (fun ending -> String.ends_with ~suffix:("_" ^ ending) name && String.length name > String.length ending + 1) endings in
+  let last =
+    match ending with
+    | None -> if name = "index" then [] else [ Routes.segment name ]
+    | Some ending -> (
+      let whose = String.sub name 0 (String.length name - String.length ending - 1) in
+      match Routes.segment whose with
+      | Literal name -> [ Routes.Literal (name ^ "." ^ ending) ]
+      | Param part | Rest part ->
+        failwith
+          (Printf.sprintf "web/apps/%s/%s: an ending belongs to a name, not to a part that changes. %s/file_%s.ml is /:%s/file.%s" app file
+             (String.concat "/" (folders @ [ part ^ "_" ])) ending part ending))
+  in
+  { Routes.file; segments = List.map Routes.segment folders @ last }
+
 let app folder name =
   let path = Filename.concat folder ("web/apps/" ^ name) in
   let source file = match Fur_tools.Files.read (Filename.concat path file) with source -> source | exception Sys_error _ -> "" in
   let layout = source "layout.mlx" in
   let kind file =
+    if Filename.check_suffix file ".ml" then Answered else
     let source = source file in
     if Says.has source ~name:"load" then Loaded else if Says.has source ~name:"submit" then Submitted else Seen
   in
   let there file = Sys.file_exists (Filename.concat path file) in
+  let addresses =
+    List.filter_map
+      (fun file ->
+        let file = String.sub file (String.length path + 1) (String.length file - String.length path - 1) in
+        if Filename.check_suffix file ".ml" && module_of file <> None then Some (address name file) else None)
+      (files path)
+  in
   let base = if Says.has layout ~name:"base" then Says.text layout ~name:"base" else Some "" in
   { name;
     base =
@@ -78,7 +106,7 @@ let app folder name =
       | _ -> failwith (Printf.sprintf "web/apps/%s/layout.mlx: write the base of the app as text, with the slash in front: let base = \"/shop\"" name));
     static = List.mem "let static = true" (List.map String.trim (List.filter (String.starts_with ~prefix:"let static") (String.split_on_char '\n' layout)));
     not_found = there "not_found.mlx";
-    pages = List.map (fun (page : Routes.page) -> { file = page.file; segments = page.segments; kind = kind page.file }) (Routes.pages path);
+    pages = List.map (fun (page : Routes.page) -> { file = page.file; segments = page.segments; kind = kind page.file }) (Routes.in_order (Routes.pages path @ addresses));
     style = there "style.css";
     script = List.find_opt there [ "script.ts"; "script.js" ] }
 
@@ -151,3 +179,10 @@ let%test "what cannot work is told, with what to do" =
       ([ ("lib/order.ml", ""); ("collections/order.ml", "") ], "collections/order.ml and lib/order.ml are both `Order`") ]
 
 let%test "an interface belongs to its module" = refused [ ("lib/money.ml", ""); ("lib/money.mli", "") ] = ""
+
+let%test "a file of OCaml in an app is an address for machines, and its ending is one of the address" =
+  let app files = List.hd (model (layout :: List.map (fun file -> ("web/apps/shop/" ^ file, "")) files)).apps in
+  List.map (fun page -> (Routes.pattern page.segments, page.kind)) (app [ "feed_xml.ml"; "feed_xml.mli"; "api/orders/id_.ml"; "api/index.ml"; "about_us.mlx"; "id_/calendar_ics.ml" ]).pages
+  = [ ("/about-us", Seen); ("/api", Answered); ("/feed.xml", Answered); ("/api/orders/:id", Answered); ("/:id/calendar.ics", Answered) ]
+  && Hunt_unit.contains (refused [ layout; ("web/apps/shop/a/id__ics.ml", "") ]) "a/id_/file_ics.ml is /:id/file.ics"
+  && Hunt_unit.contains (refused [ layout; ("web/apps/shop/a.ml", ""); ("web/apps/shop/a.mlx", "") ]) "have the same path"

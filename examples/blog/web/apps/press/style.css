@@ -1,0 +1,43 @@
+/* What stands around the components of the magazine. Each of these has its own look in its file. */
+body {
+  margin: 0;
+  font-family: var(--font-body);
+  color: var(--ink);
+  background: var(--paper);
+  line-height: 1.65;
+}
+a { color: var(--brand); }
+
+#app-root {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 0 1.25rem 4rem;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+}
+.outlet { flex: 1 0 auto; }
+.wrap { padding: 1.5rem 0; }
+.lede {
+  font-family: var(--font-display);
+  font-size: 1.4rem;
+  color: var(--muted);
+  font-style: italic;
+  margin: 0.5rem 0 2rem;
+}
+.notfound { text-align: center; padding: 3rem 0; }
+.notfound h1 { font-family: var(--font-display); color: var(--brand); }
+
+.site-foot {
+  margin-top: 2rem;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 0.9rem;
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.site-foot a { color: var(--brand); text-decoration: none; }
+.site-foot a:hover { text-decoration: underline; }
+.site-foot .dot { opacity: 0.5; }

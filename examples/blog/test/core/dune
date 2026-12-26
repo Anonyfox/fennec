@@ -1,22 +1,7 @@
-; The desk's write METHODS (web/methods/) end to end: save_article / set_draft / delete_article are
-; authorized methods. We drive them through the reactive facade over the in-memory backend under a real
-; Eio switch — a program of its own, since an app has one database in a process. This is the "methods need userId" proof,
-; in the app: an authenticated call writes, an anonymous one is denied. test_indexes: what the article's indexes promise,
-; on the embedded engine.
-(executables
+(tests
  (names test_writes test_indexes)
- (libraries fennec fennec.testing fennec.data fennec.bson fennec.pulse.sift
-   paper_collections paper_methods paper_store eio eio_main eio.unix unix)
- (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_writes.exe)
- (action
-  (run ./test_writes.exe)))
-
-(rule
- (alias runtest)
- (deps test_indexes.exe)
- (action
-  (run ./test_indexes.exe)))
+ (build_if
+  (= %{context_name} default))
+ (libraries app fennec.testing)
+ (preprocess
+  (pps fennec.pulse.sift.ppx)))

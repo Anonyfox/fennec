@@ -54,17 +54,17 @@ Target layout:
 
 ```
 examples/blog/
-  server.ml            # two endpoints: web + admin, the RSS feed, the articles publication
-  collections/         # article.ml (the Sift codec + collection), draft.ml (what the editor sends)
-  markdown/            # the small server-side renderer (escape-by-default)
+  server.ml            # two endpoints: web + admin, the articles publication
+  collections/         # article.ml (its type, its rules, its indexes), draft.ml (what the editor sends)
+  lib/                 # markdown.ml (safe by default), dates.ml, writers.ml
+  workflows/           # authoring.ml: when an article was published, and its address
   web/
-    apps/press/        # the public magazine — static: /, /page/:n, /post/:slug, /tag/:tag, /authors/:handle
-    apps/desk/         # the authoring SPA (own css, own bundle): list, /new, /edit/:slug, /login
+    theme.css          # the colours and fonts of both apps
+    apps/press/        # the magazine, plain HTML: /, /page/:n, /post/:slug, /tag/:tag, /authors/:handle, /feed.xml
+    apps/desk/         # the author's app: the list, /new, /edit/:slug, /login
     components/        # article_card.mlx, article_full.mlx, feed.mlx, pagination.mlx, editor.mlx, md_preview.mlx …
-    documents/         # the press shell + the desk shell
-    methods/           # save_article / set_draft / delete_article (+ authoring.ml, server-only)
-    store/             # dates.ml, writers.ml — shared helpers
-  seed/                # the starter articles (.ml data)
+    methods/           # save_article / set_draft / delete_article
+  seed/                # the first articles
   test/
     core/              # the write methods end to end: an authed call writes, an anonymous one is denied
     http/              # routes, pagination edges, feed validity, draft invisibility, zero public JS

@@ -1,10 +1,6 @@
-(* Server-only helpers shared by the write methods (save_article / set_draft). A plain [.ml] in
-   web/methods/ is NOT copied into the -browser mirror — that mirror globs [*.mlx] only — so this stays
-   server-side: [Unix] never reaches the browser bundle, and the helpers live in ONE place instead of
-   inlined per method. (The methods reference [Authoring.*] from their ~server bodies, which the client
-   build strips anyway.) *)
+(* What is decided when an article is saved: when it was published, and its address. *)
 
-(* the publish stamp: "YYYY-MM-DD HH:MM:SS" UTC, fixed-width so it sorts lexically (Dates formats it) *)
+(* "YYYY-MM-DD HH:MM:SS" in UTC: of a fixed width, so it sorts as a text *)
 let now_stamp () : string =
   let tm = Unix.gmtime (Unix.gettimeofday ()) in
   Printf.sprintf "%04d-%02d-%02d %02d:%02d:%02d" (tm.Unix.tm_year + 1900) (tm.Unix.tm_mon + 1) tm.Unix.tm_mday

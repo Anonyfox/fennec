@@ -1,7 +1,6 @@
-(* the desk shell. It subscribes to "articles" over the page's socket — and because THAT socket carries
-   the session cookie, the authorized publication feeds it drafts too (the public press socket,
-   anonymous, never sees them). The sign-in gate is enforced on the endpoint, so every page here but
-   /login is already the signed-in author. Signing out is a POST (a link or an image elsewhere can't). *)
+(* Around all pages of the desk. It subscribes to the articles over the socket of the page, and this one brings the cookie of the
+   session: so it gets the drafts too, which nobody at the magazine sees. The endpoint lets only an author in, except at /login. *)
+let () = Head.meta ~name:"robots" "noindex"
 
 let view =
   let _ready = Pulse.subscribe ~name:"articles" () in

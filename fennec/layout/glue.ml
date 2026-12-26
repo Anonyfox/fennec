@@ -51,7 +51,11 @@ let frames (model : Model.t) =
 let routes (model : Model.t) =
   let app (app : Model.app) =
     let page (page : Model.page) =
-      Printf.sprintf "\n      (%S, %s)" (absolute app page) (if page.kind = Seen then "None" else "Some " ^ Model.module_ app page ^ ".serve")
+      Printf.sprintf "\n      (%S, %s)" (absolute app page) 
+        (match page.kind with
+        | Seen -> "Drawn"
+        | Loaded | Submitted -> "Page " ^ Model.module_ app page ^ ".serve"
+        | Answered -> "Address " ^ Model.module_ app page ^ ".serve")
     in
     Printf.sprintf "let %s =\n  { Fennec.Web_app.styles = Styles.css; pages = [%s ];\n    mount = %s }\n" app.name
       (String.concat ";" (List.map page app.pages))
@@ -110,7 +114,7 @@ let bundles (model : Model.t) =
 let%fixture shop files =
   Hunt_unit.with_files
     ([ ("web/apps/shop/layout.mlx", "let base = \"/s\""); ("web/apps/shop/index.mlx", ""); ("web/apps/shop/new.mlx", ""); ("web/apps/shop/products/id_.mlx", "");
-       ("web/apps/shop/not_found.mlx", ""); ("web/apps/shop/order.mlx", "let load conn = ()"); ("web/apps/shop/join.mlx", "let submit conn t = ()"); ("collections/order.ml", "") ]
+       ("web/apps/shop/not_found.mlx", ""); ("web/apps/shop/feed_xml.ml", ""); ("web/apps/shop/order.mlx", "let load conn = ()"); ("web/apps/shop/join.mlx", "let submit conn t = ()"); ("collections/order.ml", "") ]
     @ files)
     Model.read
 
@@ -118,7 +122,7 @@ let%test "the server's routes: what is seen is in the router, what answers by it
   let routes = routes (shop []) in
   List.for_all (Hunt_unit.contains routes)
     [ "let shop ="; "Fur.Router.make ~base:\"/s\" ~not_found:Shop.Not_found.make ()"; "|> Fur.Router.page \"/products/:id\" Shop.Products.Id_.make";
-      "(\"/s\", None)"; "(\"/s/order\", Some Shop.Order.serve)"; "(\"/s/join\", Some Shop.Join.serve)"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop" ]
+      "(\"/s\", Drawn)"; "(\"/s/order\", Page Shop.Order.serve)"; "(\"/s/join\", Page Shop.Join.serve)"; "(\"/s/feed.xml\", Address Shop.Feed_xml.serve)"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop" ]
   && not (Hunt_unit.contains routes "Fur.Router.page \"/order\"")
 
 let%test "the frame of an app knows what there is for it" =

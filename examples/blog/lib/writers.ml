@@ -1,5 +1,5 @@
 (* The Burrow Post's writers — a small, FIXED registry, so it is code-declared config (not user data in
-   the DB). Client-shared (part of paper_store): both the server AND the browser resolve an article's
+   the DB). Both the server AND the browser resolve an article's
    [author] handle to a display name + bio with no round-trip. Articles reference an author by handle;
    an unknown handle just falls back to the handle itself. *)
 

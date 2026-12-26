@@ -1,4 +1,7 @@
-type t = { mount : Fur.Mount.t; styles : string; pages : (string * Paw.t option) list }
+type page = Drawn | Page of Paw.t | Address of (string * string option * Paw.t) list
+type t = { mount : Fur.Mount.t; styles : string; pages : (string * page) list }
+
+let part conn name = Option.value (Paw.Conn.path_param conn name) ~default:""
 
 let add ?head apps endpoint =
   (* what is mounted deeper is asked first, or the one at / would say that it has no such page *)
@@ -14,10 +17,15 @@ let add ?head apps endpoint =
     | _ -> ()
   in
   check apps;
+  let address pattern (meth, doc, serve) =
+    (match meth with "post" -> Paw.post ?body:None | "put" -> Paw.put ?body:None | "delete" -> Paw.delete ?body:None | "patch" -> Paw.patch ?body:None | _ -> Paw.get)
+      ?doc pattern serve
+  in
   let page endpoint = function
-    | pattern, Some serve -> Paw.form pattern serve endpoint
+    | pattern, Page serve -> Paw.form pattern serve endpoint
+    | pattern, Address answers -> List.fold_left (fun endpoint answer -> address pattern answer endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
-    | pattern, None -> Paw.get pattern (fun conn -> conn) endpoint
+    | pattern, Drawn -> Paw.get pattern (fun conn -> conn) endpoint
   in
   let app endpoint { mount; styles; pages } =
     List.fold_left page endpoint pages |> Paw.app ~at:(if mount.base = "" then "/" else mount.base) (Fur_ssr.handler ~styles ?head_extra:head ~mounts:[ mount ])
@@ -27,12 +35,13 @@ let add ?head apps endpoint =
 let%fixture app ?(base = "") name pages =
   let router = Fur.Router.make ~base ~not_found:(fun () () -> Fur.text ("not in " ^ name)) () in
   let router = List.fold_left (fun router (pattern, serve) -> match serve with
-    | None -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
-    | Some _ -> Fur.Router.elsewhere pattern router) router pages in
+    | Drawn -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
+    | _ -> Fur.Router.elsewhere pattern router) router pages in
   { styles = ""; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
     mount = { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static = true } }
 
-let%fixture serves text = Some (fun conn -> Paw.Conn.text conn (text ^ Option.value (Paw.Conn.param conn "id") ~default:""))
+let%fixture says text conn = Paw.Conn.text conn (text ^ part conn "id")
+let%fixture serves text = Page (says text)
 
 let%fixture answer apps =
   let handler = Paw.Endpoint.handler (add apps (Paw.endpoint ())) in
@@ -42,13 +51,19 @@ let%fixture answer apps =
     | None -> (0, "nobody answered")
 
 let%test "each address has its own page, whichever kind the one behind it is" =
-  let answer = answer [ app "shop" [ ("/", None); ("/new", serves "form"); ("/about", None); ("/:id", serves "record ") ] ] in
+  let answer = answer [ app "shop" [ ("/", Drawn); ("/new", serves "form"); ("/about", Drawn); ("/:id", serves "record ") ] ] in
   answer "/" = (200, "<!doctype html>shop shows /") && answer "/about" = (200, "<!doctype html>shop shows /about") && answer "/new" = (200, "form")
   && answer ~meth:POST "/new" = (200, "form") && answer "/7" = (200, "record 7") && answer "/a/b" = (404, "<!doctype html>not in shop")
 
 let%test "an app below another one has its addresses, in whatever order they are named" =
-  let answer = answer [ app "front" [ ("/", None) ]; app ~base:"/desk" "desk" [ ("/", None); ("/:id", serves "record ") ] ] in
+  let answer = answer [ app "front" [ ("/", Drawn) ]; app ~base:"/desk" "desk" [ ("/", Drawn); ("/:id", serves "record ") ] ] in
   answer "/desk" = (200, "<!doctype html>desk shows /desk") && answer "/desk/7" = (200, "record 7") && answer "/desk/a/b" = (404, "<!doctype html>not in desk")
   && answer "/x" = (404, "<!doctype html>not in front")
 
 let%test "two apps at one place are told" = match add [ app "a" []; app "b" [] ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument _ -> true
+
+let%test "an address for machines answers the methods that it has, and the server can say which these are" =
+  let apps = [ app "shop" [ ("/orders/:id", Address [ ("get", Some "one order", says "order "); ("delete", None, says "gone ") ]); ("/:page", Drawn) ] ] in
+  let answer = answer apps in
+  answer "/orders/7" = (200, "order 7") && answer ~meth:DELETE "/orders/7" = (200, "gone 7") && fst (answer ~meth:POST "/orders/7") = 0
+  && Paw.Endpoint.allowed_methods (add apps (Paw.endpoint ())) ~path:"/orders/7" = [ GET; DELETE ]

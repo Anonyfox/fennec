@@ -4,6 +4,7 @@ type kind =
   | Seen  (** a [view] alone: live, with the others of its app *)
   | Loaded  (** with a [load]: it answers its address, and has a script of its own *)
   | Submitted  (** with a [submit]: it is HTML, and answers its form *)
+  | Answered  (** a [.ml]: what it answers is for machines *)
 
 type page = { file : string; segments : Fur_tools.Routes.segment list; kind : kind }
 
@@ -37,3 +38,6 @@ val covered : t -> (string * string) list
 
 (** What the script of a page is called: ["shop__products__id_"], of the app [shop] and the file [products/id_.mlx]. *)
 val name : string -> string -> string
+
+(** The address of a [.ml] file, by the folder of its app and its path in there: [feed_xml.ml] is [/feed.xml]. *)
+val address : string -> string -> Fur_tools.Routes.page
