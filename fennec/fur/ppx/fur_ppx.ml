@@ -74,6 +74,7 @@ let file_of_app str =
       else
         let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
         let kind = if List.mem page facts.loaded then Handler chrome else if List.mem page facts.submitted then Form chrome else Component in
+        let str = if file = "layout.mlx" then App.settings str else str in
         App.open_fur (App.open_names (App.uncover facts (lower_file ~browser kind str))))
 
 let impl str =
@@ -344,6 +345,10 @@ let%test "a page called like something else covers it for nobody" =
   let others = [ ("web/apps/shop/order.mlx", ""); ("web/apps/shop/list/index.mlx", ""); ("collections/order.ml", "") ] in
   let text = of_app ~others ~browser:false "web/apps/shop/form.mlx" "let view = text \"x\"" in
   List.for_all (Hunt_unit.contains text) [ "module Order = Shared.Order"; "module List = Shared.List"; "module Form = Shared.Form" ]
+
+let%test "what the outermost layout says of its app is not a part of what is drawn" =
+  let text = of_app ~browser:false "web/apps/shop/layout.mlx" {|let base = "/s" let static = true let lang = "de" let view = outlet ()|} in
+  Hunt_unit.contains text {|Head.lang "de"|} && not (List.exists (Hunt_unit.contains text) [ "base"; "static" ])
 
 let%test "a file that no folder explains is told, and so is one of no app" =
   let told = Hunt_unit.contains (of_app ~browser:false "web/store/cart.ml" "let n = 1") in

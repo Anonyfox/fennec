@@ -30,6 +30,18 @@ let uncover (facts : Facts.t) = function
     let from_shared name = pstr_module ~loc (module_binding ~loc ~name:{ txt = Some name; loc } ~expr:(pmod_ident ~loc { txt = Ldot (Lident "Shared", name); loc })) in
     List.map from_shared facts.names @ str
 
+let settings =
+  List.filter_map (fun item ->
+      match item.pstr_desc with
+      | Pstr_value (Nonrecursive, [ { pvb_pat = { ppat_desc = Ppat_var { txt; _ }; _ }; pvb_expr = value; _ } ]) -> (
+        match (txt, value.pexp_desc) with
+        | "base", Pexp_constant _ | "static", Pexp_construct (_, None) -> None
+        | "lang", Pexp_constant _ ->
+          let set = pexp_ident ~loc { txt = Ldot (Lident "Head", "lang"); loc } in
+          Some (pstr_value ~loc Nonrecursive [ value_binding ~loc ~pat:(punit ~loc) ~expr:(pexp_apply ~loc set [ (Nolabel, value) ]) ])
+        | _ -> Some item)
+      | _ -> Some item)
+
 let interface signature =
   match signature with
   | [] -> []

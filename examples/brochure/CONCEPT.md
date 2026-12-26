@@ -44,15 +44,12 @@ async = one outbox email.
 
 - One endpoint (`Paw.endpoint`) with the standard middleware trio (`Normalize_path`, `Logger`,
   `Security_headers`) and `Fennec.static` for assets.
-- A **static** app (`let static = true` in `web/apps/sandpaw/main.mlx`): pages are `.mlx` components
-  rendered to plain HTML, no app bundle exists (none is built), and the document shell has no `#app`
-  root — just `{Doc.outlet ctx}{Doc.scripts ctx}` (static, so the script slot stays empty but for an island). The Blend Builder is the one component with
-  client-side signals; it declares itself an island (`let island = Island.plain __FILE__ make`) and `/`
-  embeds it like an element, `<Blend_builder.island />`. So `/` loads ONLY the islands bundle, which
-  hydrates just that marker, and every other page — `/roasts`, `/contact`, the 404 — ships zero JS.
-- The contact form is a **handler** (`web/handlers/contact.mlx`: its `type t` model + view + typed
-  `submit`, mounted with one `Paw.form "/contact"` line behind Session + Csrf scoped to `/contact`) —
-  the server-rendered form story, no SPA machinery; it renders in the same Default document.
+- A **static** app (`let static = true` in `web/apps/sandpaw/layout.mlx`): its pages are plain HTML, and there is no script
+  of the app. The Blend Builder is the one component with signals; it declares itself an island (`let island = Island.plain
+  __FILE__ make`) and `/` embeds it like an element, `<Blend_builder.island />`. So `/` loads only the script of the islands,
+  and every other page, `/roasts`, `/contact`, the 404, has no JavaScript at all.
+- The contact form is a page like the others: `web/apps/sandpaw/contact.mlx` has its type, its markup and its `submit`, and is
+  at `/contact` because of its name. Session and Csrf stand before that address alone, so no other page sets a cookie.
 - `Mail.send` for the notification; in dev it lands in the captured dev mailbox (`MAIL_URL` unset →
   logged/captured), so the loop is testable with zero SMTP setup.
 
@@ -62,10 +59,9 @@ Layout (note the absences — no `store/`, no `workflows/`, no admin app):
 examples/brochure/
   server.ml            # endpoint + serve, ~30 lines
   web/
-    apps/sandpaw/      # file-routed pages (index/roasts/not_found) + layout + main config + css manifest
+    theme.css          # colours and fonts
+    apps/sandpaw/      # index, roasts, contact (the form), not_found, the layout around them, style.css
     components/        # hero, roast_grid, blend_builder, site_nav, site_footer, visit_block (.mlx)
-    documents/         # default.mlx — the one shell, for the pages and the form alike
-    handlers/          # contact.mlx — the form's Sift model (type t), view and submit, in one file
   public/              # favicon.svg, robots.txt, sitemap.xml
   test/
     http/              # pages 200, form happy/sad paths, headers

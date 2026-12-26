@@ -1,6 +1,6 @@
 /* The theme — every color, font, and global reset the site draws from, as CSS custom properties.
    This is the ONE file a white-label swap would replace: change these tokens and the whole roastery
-   re-skins (see main.css, which imports this into the `theme` layer, below app and component styles). */
+   re-skins (it stands below the styles of the app, and those below what a component says). */
 :root {
   --sand: #efe4cf;
   --sand-deep: #ddc9a3;

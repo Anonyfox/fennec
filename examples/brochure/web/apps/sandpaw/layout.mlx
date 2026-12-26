@@ -1,5 +1,9 @@
-(* The app's persistent shell: the chrome that wraps every page, with {outlet ()} where the routed page
-   renders. Nav + footer are shared components (web/components/), so every page gets them for free. *)
+(* A site that is only read: its pages come without a script, but for the island on the first one. *)
+let static = true
+
+let () = Head.meta ~name:"theme-color" "#c25b34"
+
+(* What stands around every page. *)
 let view =
   <div id="app-root">
     <Site_nav />

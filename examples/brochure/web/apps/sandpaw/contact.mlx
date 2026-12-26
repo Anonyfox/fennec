@@ -1,29 +1,12 @@
-(* The contact form — a server-rendered FORM handler (no client JS). Authored as ONE .mlx: [view] renders
-   the form, [submit] runs the POST. The fur ppx (-handler) derives get/post/serve; route-gen skips the
-   bundle because [submit] makes it server-only. Mounted in server.ml with [Paw.form "/contact" …].
-
-   Re-rendering HTML is first-class: [submit] returns [redirect] (post-redirect-get) or [again] (re-show
-   with a per-field error, input preserved). Sift-invalid input (blank / bad email / too long) re-renders
-   automatically before [submit] runs, with the error AND the submitted value kept.
-
-   The model is the [type t] right below — ONE Sift codec, the single source of truth. [Form.read codec]
-   validates the POST, and the <input>'s HTML5 constraints come off the same codec via
-   [Form.input_attrs Fields.<field>], so the browser and the server enforce ONE declaration. The
-   refinements live once, as attributes:
-     [@trim]       — normalize surrounding whitespace before validating
-     [@non_empty]  — reject a blank (→ the input gets `required`)
-     [@email]      — validate email shape (→ the input gets `type="email"`)
-     [@max_len n]  — cap the length (→ `maxlength="n"`)
-   Tighten a [@max_len] or rename a field and server validation and the browser's native attrs move
-   together. The site's document shell comes from the handlers dune (-handler-template), so /contact
-   matches the rest of the site with no per-file plumbing. *)
+(* The contact form: its fields, how it looks and what it does. What stands behind a field is checked in the browser by the
+   attributes of its <input>, and on the server before [submit] runs: whoever makes a mistake gets the form again, with what they
+   wrote and the reason. *)
 type t = {
   name : string [@trim] [@non_empty] [@max_len 60];
   email : string [@trim] [@non_empty] [@email] [@max_len 120];
   message : string [@trim] [@non_empty] [@max_len 2000];
 }
 [@@deriving model]
-
 
 let view (f : Form.ctx) =
   let () = Head.title "Say hello — Sandpaw Coffee" in
@@ -58,12 +41,7 @@ let view (f : Form.ctx) =
   </div>
 
 let submit _conn (t : t) =
-  (* The codec already enforced presence, email shape, and lengths before we reach here — so [submit] does
-     the ONE thing this archetype needs: mail the note to the roastery. No database ("the email IS the
-     record"). With MAIL_URL unset (dev) [Mail.send] logs the message to stdout — zero SMTP setup, testable
-     by eye; set MAIL_URL in prod for real delivery. Reply-To is the visitor, so hitting reply in the inbox
-     writes straight back to them. If the transport is down we re-show the form (via [again]) rather than
-     claim success and drop the note. ([Mail] is in scope because the -handler ppx opens [Fennec] in submit.) *)
+  (* The mail is the record, there is no database. Without a MAIL_URL it is written to the log. *)
   let note =
     Mail.make
       ~from:(Mail.Address.v ~name:"Sandpaw Coffee" "hello@sandpaw.example")

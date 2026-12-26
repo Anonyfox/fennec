@@ -1,9 +1,0 @@
-; Server-only document shells. (include_subdirs unqualified) folds the tree into one lib, flat namespace.
-; The -browser client mirror is generated into _client/documents; you only ever touch THIS tree.
-(include_subdirs unqualified)
-(library
- (name sandpaw_documents)
- (wrapped false)
- (libraries fennec.fur)
- (preprocess (pps fennec.fur.ppx))
- (flags (:standard -open Fennec_fur)))

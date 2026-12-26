@@ -1,31 +1,15 @@
-(* Sandpaw Coffee — the whole server (brochure archetype; see CONCEPT.md). ONE endpoint: a shared paw
-   pipeline (logging + security headers + the assembled static web root) and the SSR-rendered main app
-   (Fur_ssr.handler), which the browser hydrates for the one client island. `fennec dev` discovers THIS
-   file because it calls Fennec.serve. Paw is the HTTP toolkit, re-exported by fennec — used directly. *)
+(* Sandpaw Coffee, one endpoint. Its pages are in web/apps/sandpaw/. *)
 
-(* the shared pipeline: path normalization (collapse `//`, drop a trailing slash — one canonical URL per
-   page, good for SEO + cache hits), request logging, security headers, and the assembled static web root
-   (the app's bundled JS/CSS + everything under public/). In dev the CLI serves the webroot from disk and
-   hot-swaps CSS on edit; in prod [Assets.lookup] is the embedded asset map baked in by `fennec release`. *)
-let common =
-  [ Paw.Normalize_path.make ();
-    Paw.Logger.make ();
-    Paw.Security_headers.make ();
-    Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
-
-(* the site: static SSR pages (routed by file under web/apps/sandpaw/) wrapped in the Default document
-   shell, with the component [%%style] inlined; only the Blend Builder island on / loads JS. One extra
-   route: the server-rendered /contact form handler. *)
 let main =
   Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
-  |> Paw.pipe common
-  (* the /contact form (server-rendered, no JS): Session backs its flash, Csrf backs the token the form
-     embeds — both signed with the app secret (FENNEC_SECRET; dev needs none) and scoped to /contact, so
-     the marketing pages never carry a cookie. [Paw.form] wires GET (render) + POST (validate →
-     again/redirect) to the ppx-generated [serve]; mounted BEFORE the SSR catch-all so /contact answers
-     here rather than falling to the app's 404. *)
-  |> Paw.use (Paw.under [ "/contact" ] (Paw.seq [ Paw.Session.make (); Paw.Csrf.make () ]))
-  |> Paw.form "/contact" Sandpaw_handlers.Contact.serve
-  |> Paw.app (Fur_ssr.handler ~styles:Sandpaw_styles.css ~mounts:[ Sandpaw_app.Routes.mount ])
+  |> Paw.pipe
+       [ (* one address for each page: `//` and a slash at the end are taken out *)
+         Paw.Normalize_path.make ();
+         Paw.Logger.make ();
+         Paw.Security_headers.make ();
+         Fennec.static ~name:"webroot" ~assets:Assets.lookup;
+         (* only the form needs to know a visitor again, so no other page sets a cookie *)
+         Paw.under [ "/contact" ] (Paw.seq [ Paw.Session.make (); Paw.Csrf.make () ]) ]
+  |> Fennec.apps [ Pages.Routes.sandpaw ]
 
 let () = Fennec.serve [ main ]

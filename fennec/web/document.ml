@@ -7,6 +7,10 @@ let icon name =
   | ".ico" -> link "icon" [ ("sizes", "any") ]
   | _ -> link "apple-touch-icon" []
 
+(* A page that stays as the server drew it has no element for a script to take over. *)
+let body (ctx : Doc.ctx) =
+  if ctx.script = "" || ctx.script = Island.script then Doc.outlet ctx else h "div" [ attr "id" "app" ] [ Doc.outlet ctx ]
+
 let around ?(icons = []) ?sheet ?script ctx =
   let there what f = match what with Some what -> [ f what ] | None -> [] in
   h "html"
@@ -19,7 +23,7 @@ let around ?(icons = []) ?sheet ?script ctx =
         (* behind the sheet, so what a component says of itself wins *)
         @ (if ctx.styles = "" then [] else [ h "style" [] [ Doc.styles ctx ] ])
         @ there script (fun src -> h "script" [ attr "src" src; attr "defer" "" ] []));
-      h "body" [] [ h "div" [ attr "id" "app" ] [ Doc.outlet ctx ]; Doc.scripts ctx ] ]
+      h "body" [] [ body ctx; Doc.scripts ctx ] ]
 
 let%test "a page stands in what every document needs, and nothing is there that the app does not have" =
   let ctx = Data.with_context (fun () -> Head.lang "de"; Head.title "Bau"; Doc.around ~styles:".a{}" ~script:"/_apps/den/main.js" "<p>hi</p>") in
@@ -29,4 +33,4 @@ let%test "a page stands in what every document needs, and nothing is there that 
     [ {|<html lang="de">|}; ">Bau</title>"; {|<link rel="icon" href="/favicon.svg" type="image/svg+xml"/>|}; {|<link rel="apple-touch-icon" href="/apple-touch-icon.png"/>|};
       {|<link rel="stylesheet" href="/_apps/den/main.css"/><style>.a{}</style></head>|}; {|<div id="app"><p>hi</p></div>|}; {|src="/_apps/den/main.js"|} ]
   && bare
-     = {|<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/></head><body><div id="app"><p>hi</p></div></body></html>|}
+     = {|<html lang="en"><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1"/></head><body><p>hi</p></body></html>|}

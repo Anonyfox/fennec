@@ -18,5 +18,8 @@ val open_names : structure -> structure
 (** A page with the names that pages or their folders would cover. *)
 val uncover : Fennec_layout.Facts.t -> structure -> structure
 
+(** The outermost layout without [base] and [static], which the rules have read, and with [lang] as what it does. *)
+val settings : structure -> structure
+
 (** An interface, which is empty where its module is. *)
 val interface : signature -> signature
