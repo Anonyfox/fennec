@@ -8,16 +8,16 @@ module S = Hunt.System
 
 let ( / ) = Filename.concat
 
-(* found by its call of [Fennec.serve], like any server; this one says a number and waits *)
+(* no app, so it runs by its file. It says a number and waits *)
 let server number =
-  Printf.sprintf "module Fennec = struct let serve n = Printf.printf \"served %%d\\n%%!\" n; Unix.sleep 600 end\nlet () = Fennec.serve (%s)\n" number
+  Printf.sprintf "let () = Printf.printf \"served %%d\\n%%!\" (%s); Unix.sleep 600\n" number
 
 let dune libraries =
   Printf.sprintf "(executable (name server) (modes byte) (modules server) (libraries %s))\n(alias (name dev) (deps server.bc))\n" libraries
 
 let%system "a C library that came while nothing watched is found at the next start" = fun sb ->
   let write name = S.write sb ("app" / name) in
-  let dev () = S.spawn sb ~env:[ ("TMPDIR", S.dir sb) ] ~cwd:(S.dir sb / "app") [ E2e.fennec (); "dev"; "--port"; string_of_int (S.free_port sb) ] in
+  let dev () = S.spawn sb ~env:[ ("TMPDIR", S.dir sb) ] ~cwd:(S.dir sb / "app") [ E2e.fennec (); "dev"; "--port"; string_of_int (S.free_port sb); "_build/default/server.bc" ] in
   write "dune-project" "(lang dune 3.17)\n";
   write "dune" (dune "unix");
   write "server.ml" (server "1");
