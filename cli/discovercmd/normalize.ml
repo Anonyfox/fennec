@@ -207,7 +207,12 @@ module Cache = Hashtbl.Make (struct
   let hash s =
     let n = String.length s in
     if n <= 64 then Hashtbl.hash s
-    else Hashtbl.hash (n, String.sub s 0 32, String.sub s (n - 32) 32, String.sub s (n / 2) 16)
+    else
+      (* eight bytes at a time, and no copy of them *)
+      let mix h at = let h = (h lxor Int64.to_int (String.get_int64_le s at)) * 0x1E3779B97F4A7C15 in h lxor (h lsr 29) in
+      let ends = mix (mix (mix (mix n 0) 8) 16) 24 and middle = n / 2 in
+      let ends = mix (mix (mix (mix ends (n - 32)) (n - 24)) (n - 16)) (n - 8) in
+      mix (mix ends middle) (middle + 8) land max_int
 end)
 
 let words_cache : string list Cache.t = Cache.create 4096
@@ -222,23 +227,52 @@ let mem w ws =
   in
   go ws
 
-(* the index's long texts arrive already tokenized (the snapshot carries their words, joined by
-   spaces, computed when the CLI was built): split on first use, never re-tokenized per query *)
-let preloaded : string Cache.t = Cache.create 1
+(* The long texts of the index arrive already taken apart: each word of theirs is a number, four bytes of a string, and stands once in the
+   vocabulary. So a query neither tokenizes them nor looks their words up. *)
+type prepared = { vocabulary : string array; texts : (string * string) array }
 
-let preload (bags : (string * string) array) =
-  Cache.reset preloaded;
-  Array.iter (fun (text, joined) -> Cache.replace preloaded text joined) bags
+let prepare texts =
+  let numbers = Cache.create 65536 and vocabulary = ref [] in
+  let number w =
+    match Cache.find_opt numbers w with
+    | Some n -> n
+    | None -> let n = Cache.length numbers in Cache.add numbers w n; vocabulary := w :: !vocabulary; n
+  in
+  let numbered text =
+    let b = Buffer.create 64 in
+    List.iter (fun w -> Buffer.add_int32_le b (Int32.of_int (number w))) (words_uncached text);
+    (text, Buffer.contents b)
+  in
+  let texts = Array.of_list (List.map numbered texts) in
+  { vocabulary = Array.of_list (List.rev !vocabulary); texts }
 
-let joined_words ws = String.concat " " ws
-let split_joined = function "" -> [] | j -> String.split_on_char ' ' j
+let vocabulary = ref [||]
+
+(* those of the vocabulary first, and behind them the words that only a query or a short text has *)
+let numbers : int Cache.t ref = ref (Cache.create 16384)
+
+let preloaded : string Cache.t ref = ref (Cache.create 1)
+
+(* each text is there once, and the table has its size from the start: to grow, it would hash them all again *)
+let preload { vocabulary = all; texts } =
+  let table = Cache.create (Array.length texts) in
+  Array.iter (fun (text, numbers) -> Cache.add table text numbers) texts;
+  let of_words = Cache.create (2 * Array.length all) in
+  Array.iteri (fun n w -> Cache.add of_words w n) all;
+  vocabulary := all;
+  numbers := of_words;
+  preloaded := table
+
+let number_at numbers i = Int32.to_int (String.get_int32_le numbers (4 * i))
+let numbers_in numbers = List.init (String.length numbers / 4) (number_at numbers)
 
 let words s =
   match Cache.find_opt words_cache s with
   | Some words -> words
   | None ->
-    let words = match Cache.find_opt preloaded s with Some j -> split_joined j | None -> words_uncached s in
-    if Cache.length words_cache < 20000 || Cache.mem preloaded s then Cache.add words_cache s words;
+    let known = Cache.find_opt !preloaded s in
+    let words = match known with Some numbers -> List.map (Array.get !vocabulary) (numbers_in numbers) | None -> words_uncached s in
+    if Option.is_some known || Cache.length words_cache < 20000 then Cache.add words_cache s words;
     words
 
 let%test "normalizes camel and snake" =
@@ -268,13 +302,15 @@ let%test "keeps acronyms as words" =
     was joined to a short one. *)
 let words_of texts = List.concat_map words texts
 
-let%test "preloaded words are found, not recomputed — and agree with tokenizing" =
+let%test "prepared words agree with tokenizing" =
+  let texts = [ "Sign the session cookie with the app secret"; ""; "a cookie, and a cookie" ] in
+  let { vocabulary; texts = prepared } = prepare texts in
+  Array.to_list (Array.map (fun (text, numbers) -> (text, List.map (Array.get vocabulary) (numbers_in numbers))) prepared)
+  = List.map (fun text -> (text, words_uncached text)) texts
+
+let%test "the words of several texts" =
   let text = "Sign the session cookie with the app secret" in
-  let fresh = words_uncached text in
-  preload [| (text, joined_words fresh) |];
-  let found = words text = fresh in
-  preload [||];
-  found && words_of [ "Paw.Session"; text ] = [ "paw"; "session" ] @ fresh
+  words_of [ "Paw.Session"; text ] = [ "paw"; "session" ] @ words_uncached text
 
 (** [memo table id fields] — [words_of (fields ())], computed once per [id] (an item's or evidence's): a
     slot's words are found again by its short id, never by re-hashing its long text *)
@@ -284,14 +320,50 @@ let%test "preloaded words are found, not recomputed — and agree with tokenizin
 module Bag = struct
   type t = int array
 
-  let numbers : int Cache.t = Cache.create 16384
-
   let number w =
-    match Cache.find_opt numbers w with
+    match Cache.find_opt !numbers w with
     | Some n -> n
-    | None -> let n = Cache.length numbers in Cache.add numbers w n; n
+    | None -> let n = Cache.length !numbers in Cache.add !numbers w n; n
 
-  let of_list ws : t = Array.of_list (List.sort_uniq Int.compare (List.map number ws))
+  (* in place, and ints are compared as such: with List.sort_uniq it was a quarter of an answer *)
+  let rec sort (a : t) lo hi =
+    if hi - lo < 16 then
+      for i = lo + 1 to hi do
+        let x = Array.unsafe_get a i and j = ref (i - 1) in
+        while !j >= lo && Array.unsafe_get a !j > x do Array.unsafe_set a (!j + 1) (Array.unsafe_get a !j); decr j done;
+        Array.unsafe_set a (!j + 1) x
+      done
+    else begin
+      let x = a.(lo) and y = a.((lo + hi) / 2) and z = a.(hi) in
+      let middle = max (min x y) (min (max x y) z) and i = ref lo and j = ref hi in
+      while !i <= !j do
+        while a.(!i) < middle do incr i done;
+        while a.(!j) > middle do decr j done;
+        if !i <= !j then begin
+          let x = a.(!i) in
+          a.(!i) <- a.(!j); a.(!j) <- x; incr i; decr j
+        end
+      done;
+      sort a lo !j;
+      sort a !i hi
+    end
+
+  (* all numbers once and in order; [a] is not to be used again *)
+  let of_numbers (a : t) : t =
+    let n = Array.length a in
+    sort a 0 (n - 1);
+    let kept = ref 0 in
+    for i = 0 to n - 1 do
+      if i = 0 || a.(i) <> a.(!kept - 1) then begin a.(!kept) <- a.(i); incr kept end
+    done;
+    Array.sub a 0 !kept
+
+  let%prop "all numbers once and in order" = fun (l : int list) -> of_numbers (Array.of_list l) = Array.of_list (List.sort_uniq Int.compare l)
+  let%test "few numbers, many times" =
+    let l = List.init 5000 (fun i -> i * 7919 mod 13) in
+    of_numbers (Array.of_list l) = Array.init 13 Fun.id
+
+  let of_list ws : t = of_numbers (Array.of_list (List.map number ws))
 
   let holds (b : t) (n : int) =
     let rec go lo hi =
@@ -317,15 +389,14 @@ let%test "a bag knows exactly its words" =
   let b = Bag.of_list [ "sign"; "cooki"; "sign"; "session" ] in
   Bag.mem "sign" b && Bag.mem "session" b && Bag.mem "cooki" b && (not (Bag.mem "secret" b)) && Bag.hits [ "sign"; "x"; "session" ] b = 2
 
-(** [bag texts] — the words of several texts as a bag. A text the index brings tokenized is numbered straight
-    from its joined words, so no list of them is kept. *)
+(** [bag texts] — the words of several texts as a bag. A text the index brings tokenized is numbered already. *)
 let bag texts : Bag.t =
   let numbers text =
-    match Cache.find_opt preloaded text with
-    | Some joined -> List.map Bag.number (split_joined joined)
-    | None -> List.map Bag.number (words text)
+    match Cache.find_opt !preloaded text with
+    | Some numbers -> Array.init (String.length numbers / 4) (number_at numbers)
+    | None -> Array.of_list (List.map Bag.number (words text))
   in
-  Array.of_list (List.sort_uniq Int.compare (List.concat_map numbers texts))
+  Bag.of_numbers (Array.concat (List.map numbers texts))
 
 let memo (table : Bag.t Cache.t) id fields : Bag.t =
   match Cache.find_opt table id with

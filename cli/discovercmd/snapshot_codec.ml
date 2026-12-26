@@ -59,16 +59,16 @@ let%test "round-trips a large mixed blob (covers multi-chunk output)" =
   for i = 0 to 7999 do Buffer.add_string b (Printf.sprintf "api:Mod%d.fn -> sig (%c)\n" i (Char.chr (33 + (i mod 90)))) done;
   roundtrips (Buffer.contents b)
 
-(* The whole index as one blob: the snapshot and the long texts' pre-tokenized words ([bags], keyed by
-   the very strings the snapshot holds, so marshaling them together stores each text once), deflated. *)
-let pack (snapshot : Discover_model.snapshot) (bags : (string * string) array) : string =
-  compress (Marshal.to_string (snapshot, bags) [])
+(* The whole index as one blob: the snapshot and the words of its long texts, which are keyed by the very
+   strings that the snapshot holds, so marshaling them together stores each text once. Deflated. *)
+let pack (snapshot : Discover_model.snapshot) (words : Normalize.prepared) : string =
+  compress (Marshal.to_string (snapshot, words) [])
 
 (* The inverse, once per process: inflate, unmarshal, and seed {!Normalize} with the words so a query
    never re-tokenizes the index. *)
 let unpack (blob : string) : Discover_model.snapshot =
-  let snapshot, bags = (Marshal.from_string (decompress blob) 0 : Discover_model.snapshot * (string * string) array) in
-  Normalize.preload bags;
+  let snapshot, words = (Marshal.from_string (decompress blob) 0 : Discover_model.snapshot * Normalize.prepared) in
+  Normalize.preload words;
   snapshot
 
 let%test "a blob round-trips the snapshot and its words" =
@@ -76,7 +76,7 @@ let%test "a blob round-trips the snapshot and its words" =
     { Discover_model.schema_version = 1; generated_at = "now"; packages = []; public_items = []; api_index = [];
       evidence = []; evidence_index = []; api_evidence_index = [] }
   in
-  unpack (pack s [| ("some long text here", "some long text here") |]) = s
+  unpack (pack s (Normalize.prepare [ "some long text here" ])) = s
 
 (* Where a DEV build's index lives. A release binary embeds the blob (one self-contained file); a dev
    build reads it from beside the binary instead, so the `fennec` every app rule runs (route-gen,

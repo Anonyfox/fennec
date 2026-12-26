@@ -21,11 +21,11 @@ let () =
     (* the texts a query would otherwise tokenize: evidence windows, labels and paths, docs, signatures *)
     let long t = String.length t >= 16 in
     let seen = Normalize.Cache.create 65536 in
-    let bags = ref [] in
+    let texts = ref [] in
     let add t =
       if long t && not (Normalize.Cache.mem seen t) then begin
         Normalize.Cache.add seen t ();
-        bags := (t, Normalize.joined_words (Normalize.words_uncached t)) :: !bags
+        texts := t :: !texts
       end
     in
     List.iter (fun (e : Discover_model.evidence) -> add e.text; add e.label; add e.source.path) snapshot.Discover_model.evidence;
@@ -34,7 +34,7 @@ let () =
         Option.iter add i.doc; add (Retrieve.own_doc i); add i.path; Option.iter add i.signature)
       snapshot.public_items;
     set_binary_mode_out stdout true;
-    print_string (Snapshot_codec.pack snapshot (Array.of_list (List.rev !bags)))
+    print_string (Snapshot_codec.pack snapshot (Normalize.prepare (List.rev !texts)))
   | exception Fennec_discover_core.Snapshot_gen.Undocumented_syntax missing ->
     prerr_endline
       "fennec discover: these ppx names are accepted but not documented. Give each a doc comment that leads\n\
