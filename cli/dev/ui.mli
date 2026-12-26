@@ -71,6 +71,9 @@ val resolved : t -> ms:float option -> unit
     [libs] is how many libraries' runners re-ran; [ms] is the wall-clock for all runners. *)
 val tested : t -> passed:int -> failed:int -> libs:int -> ms:float -> unit
 
+(** What the compilers say of files that a good build has accepted: each with its place, once. *)
+val warned : t -> Diagnostics.problem list -> unit
+
 (** A one-off notice (worker fallback, dune respawn, port-in-use, give-up). *)
 val notice : t -> level -> string -> unit
 

@@ -112,6 +112,14 @@ let code_frame t ~file ~line ~col : string list =
         List.rev !acc
       end
 
+(* a place and what is wrong there. dune's own excerpt when it gave one (type errors: it underlines the exact span), and otherwise
+   the lines of the source around it (a syntax error has none) *)
+let problem_lines t (p : D.problem) =
+  let loc = if p.col > 0 then Printf.sprintf "%s:%d:%d" p.file p.line p.col else Printf.sprintf "%s:%d" p.file p.line in
+  let frame = if p.excerpt <> [] then List.map (dim t) p.excerpt else code_frame t ~file:p.file ~line:p.line ~col:p.col in
+  let message = if p.message = "" then [] else String.split_on_char '\n' p.message in
+  (cyan t loc :: frame) @ message @ List.map (dim t) p.related
+
 let render_region t : string =
   if t.problems = [] && t.raw = "" then ""
   else begin
@@ -133,15 +141,7 @@ let render_region t : string =
       List.iter
         (fun (p : D.problem) ->
           Buffer.add_char b '\n';
-          let loc = if p.col > 0 then Printf.sprintf "%s:%d:%d" p.file p.line p.col else Printf.sprintf "%s:%d" p.file p.line in
-          Buffer.add_string b (Printf.sprintf "     %s\n" (cyan t loc));
-          (* use dune's own excerpt when it gave one (type errors — it underlines the exact span);
-             otherwise read the source ourselves for a context frame (syntax errors give no
-             excerpt). Both render as indented lines under the location. *)
-          let frame = if p.excerpt <> [] then List.map (dim t) p.excerpt else code_frame t ~file:p.file ~line:p.line ~col:p.col in
-          List.iter (fun l -> Buffer.add_string b (Printf.sprintf "     %s\n" l)) frame;
-          if p.message <> "" then List.iter (fun line -> Buffer.add_string b (Printf.sprintf "     %s\n" line)) (String.split_on_char '\n' p.message);
-          List.iter (fun l -> Buffer.add_string b (Printf.sprintf "     %s\n" (dim t l))) p.related)
+          List.iter (fun l -> Buffer.add_string b (Printf.sprintf "     %s\n" l)) (problem_lines t p))
         t.problems;
     Buffer.contents b
   end
@@ -302,6 +302,20 @@ let%test_unit "plain mode — code frame" =
   resolved ui ~ms:None
 
 (* ---- one-off notices ---- *)
+(* it is said once and stays above what comes: the build is good *)
+let warned t problems =
+  List.iter
+    (fun p -> match problem_lines t p with
+      | place :: rest -> log t (String.concat "\n     " (Printf.sprintf "  %s %s" (yellow t "⚠") place :: rest))
+      | [] -> ())
+    problems
+
+let%test "a warning of a good build is said with its place, and is no problem that stays" =
+  let said = Buffer.create 64 in
+  let ui = create ~out:(Buffer.add_string said) ~caps:Tty.plain () in
+  warned ui (D.parse "File \"none.ml\", line 1, characters 4-9:\nWarning 22 [preprocessor]: nobody looks at ~id\n");
+  Buffer.contents said = "  ⚠ none.ml:1:5\n     Warning 22 [preprocessor]: nobody looks at ~id\n" && render_region ui = ""
+
 let notice t level msg =
   let g = match level with Info -> dim t "·" | Warn -> yellow t "⚠" | Error -> red t "✗" in
   log t (Printf.sprintf "  %s %s" g msg)

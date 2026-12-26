@@ -74,7 +74,7 @@ val latest_id : dir:string -> int option
 (** Latest event id in the journal, if any. *)
 
 val wait_next : ?after:int -> dir:string -> timeout:float -> unit -> (int * string, string) result
-(** Block until an event with [id > after]. Without [after], snapshots the
+(** Block until there is a verdict with [id > after]: that a build has begun is none. Without [after], snapshots the
     current latest id first. Returns the event id and a short summary. *)
 
 val mark : dir:string -> input:string -> int

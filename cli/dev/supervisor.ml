@@ -434,6 +434,8 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   let has_settled = ref false in
   (* when the server binary was linked that the last green build was judged with *)
   let judged = ref 0. in
+  (* what the compilers said of files that they accepted, and nobody has been told *)
+  let warned = ref [] in
   (* a [dune] file has changed since the last green build: maybe there is a new C-stub library, or one with tests *)
   let has_new_stanzas = ref false in
 
@@ -480,14 +482,20 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
         test ()
   in
 
-  let on_build_ok triggers dur =
+  let on_build_ok triggers dur messages =
+    let warnings = Diagnostics.parse messages in
+    Ui.warned ui warnings;
+    if !is_ready then warned := !warned @ warnings;
     mark "build-settled";
     (* no server runs yet and this build has whatever changed before it, or there are new stanzas: maybe a
        new C-stub library, so the next spawn looks for stub dirs again *)
     if !server = Down || !has_new_stanzas then Stublibs.invalidate ();
     Crash_limiter.reset limiter;
     dune_exits := 0;
-    let news served = untold := Some (Untold.after !untold { trigger = triggers; served; build_ms = dur; tests = None }) in
+    let news served =
+      untold := Some (Untold.after !untold { trigger = triggers; served; build_ms = dur; warnings = !warned; tests = None });
+      warned := []
+    in
     let restarted () =
       (* whatever was told of the server before this one is out of date; the verdict below tells of this one *)
       standing := Serves;
@@ -663,7 +671,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
     if List.exists is_dune (List.map Verdict.trigger_path triggers @ written ()) || (List.exists is_vague triggers && Dev_tests.has_new_stanzas dev_tests)
     then has_new_stanzas := true;
     match outcome with
-    | Dune_watch.Ok -> on_build_ok triggers duration_ms
+    | Dune_watch.Ok -> on_build_ok triggers duration_ms messages
     | Dune_watch.Errors n -> on_build_failed n triggers messages
   in
   let handle = function

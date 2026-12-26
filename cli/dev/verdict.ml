@@ -36,6 +36,7 @@ type build_ok = {
   trigger : string list;
   served : served_change;
   build_ms : float option;
+  warnings : Diagnostics.problem list;
   tests : test_verdict;
   affected : Affected.t;
 }
@@ -141,9 +142,13 @@ let diagnostic_text (p : Diagnostics.problem) =
   let lines = (loc :: p.excerpt) @ List.map String.trim (p.message :: p.related) in
   lines |> List.filter (fun s -> String.trim s <> "") |> String.concat "\n"
 
+let is_error (p : Diagnostics.problem) = p.severity = Error
+
+(* the first error; what else a compiler said of other files follows it *)
 let first_diagnostic_text diagnostics raw =
-  match diagnostics with
-  | p :: _ -> diagnostic_text p
+  let errors, warnings = List.partition is_error diagnostics in
+  match List.filteri (fun i _ -> i = 0) errors @ warnings with
+  | _ :: _ as said -> String.concat "\n\n" (List.map diagnostic_text said)
   | [] ->
     raw |> String.split_on_char '\n' |> List.map String.trim |> List.filter (fun s -> s <> "") |> fun lines ->
     String.concat "\n" (List.filteri (fun i _ -> i < 8) lines)
@@ -169,6 +174,7 @@ let summary = function
     let affected = Affected.short b.affected in
     let lines = if affected = "" then [ base ] else [ base; "affected: " ^ affected ] in
     let lines = match tests_text b.tests with None -> lines | Some t -> lines @ [ t ] in
+    let lines = lines @ List.concat_map (fun p -> [ ""; diagnostic_text p ]) b.warnings in
     let lines = match b.served with Backend_crash { said = _ :: _ as said; _ } -> lines @ ("" :: last_words said) | _ -> lines in
     String.concat "\n" lines
   | Build_failed b ->
@@ -187,10 +193,19 @@ let summary = function
 
 let%test "build ok summary includes affected surface and tests" =
   let affected = Affected.classify [ "examples/site/web/components/nav.mlx changed" ] in
-  let v = Build_ok { trigger = [ "examples/site/web/components/nav.mlx changed" ]; served = Full_reload; build_ms = Some 12.; tests = Tests_passed { passed = 3; libs = 1; ms = 4.; via = Warm { dynlink_ms = 1.; run_ms = 1. } }; affected } in
+  let v = Build_ok { trigger = [ "examples/site/web/components/nav.mlx changed" ]; served = Full_reload; build_ms = Some 12.; warnings = []; tests = Tests_passed { passed = 3; libs = 1; ms = 4.; via = Warm { dynlink_ms = 1.; run_ms = 1. } }; affected } in
   let s = summary v in
   Hunt_unit.contains s "reload" && Hunt_unit.contains s "affected: component nav"
   && Hunt_unit.contains s "tests 3 passed"
+
+let%test "a warning is said with the build that gives it, and never hides an error" =
+  let affected = Affected.classify [] in
+  let warned = "File \"a.ml\", line 1, characters 4-9:\nWarning 22 [preprocessor]: nobody looks at ~id\n" in
+  let ok = Build_ok { trigger = [ "a.ml changed" ]; served = Full_reload; build_ms = None; warnings = Diagnostics.parse warned; tests = Tests_not_changed; affected } in
+  let diagnostics = Diagnostics.parse (warned ^ "File \"b.ml\", line 2, characters 0-1:\nError: Unbound value x\n") in
+  let failed = summary (Build_failed { trigger = []; diagnostics; raw = ""; last_good_serving = true; affected }) in
+  let at text = Option.get (Dune_watch.find_sub failed text) in
+  Hunt_unit.contains (summary ok) "a.ml:1:5\nWarning 22 [preprocessor]: nobody looks at ~id" && at "Unbound value x" < at "nobody looks at"
 
 let%test "build failed summary carries focused diagnostic" =
   let diagnostics = Diagnostics.parse "File \"a.ml\", line 2, characters 3-8:\n2 | value\n    ^^^^^\nError: Unbound value value\n" in
@@ -257,7 +272,7 @@ let is_churn ~is_dir = function
   | _ -> false
 
 let%fixture churn_ ~trigger ?(served = No_served_change) ?(tests = Tests_not_changed) () =
-  Build_ok { trigger; served; build_ms = Some 140.; tests; affected = Affected.classify trigger }
+  Build_ok { trigger; served; build_ms = Some 140.; warnings = []; tests; affected = Affected.classify trigger }
 
 let%test "is_churn: a phrase dune folds several paths into is never read as a directory" =
   not (is_churn ~is_dir:(fun _ -> false) (churn_ ~trigger:[ "a changed and 3 other files changed" ] ()))
@@ -284,7 +299,8 @@ let findings = function
     let text = first_diagnostic_text [] raw in
     [ Fennec_fastlane.Finding.of_diagnostic ~file:"" ~message:text ~text ]
   | Build_failed b ->
-    List.map (fun (p : Diagnostics.problem) -> Fennec_fastlane.Finding.of_diagnostic ~file:p.file ~message:p.message ~text:(diagnostic_text p)) b.diagnostics
+    List.map (fun (p : Diagnostics.problem) -> Fennec_fastlane.Finding.of_diagnostic ~file:p.file ~message:p.message ~text:(diagnostic_text p))
+      (if List.exists is_error b.diagnostics then List.filter is_error b.diagnostics else b.diagnostics)
   | Build_ok { served; tests; _ } ->
     let crash =
       match served with
@@ -322,7 +338,7 @@ let%test "findings: an unparsed failed build still yields one (never a false 'fi
 let%test "findings: each failing test of a failed run; a clean verdict has none" =
   let tests = Tests_failed { passed = 1; failed = 2; libs = 1; ms = 1.; via = Warm { dynlink_ms = 0.; run_ms = 0. };
                              failures = [ ("lib", "  ✗  a (1.0ms) (x.ml:3)\n     detail\n  ✗  b (2.0ms) (x.ml:9)\n  1 of 3 tests failed") ] } in
-  let ok tests = Build_ok { trigger = [ "x.ml changed" ]; served = Full_reload; build_ms = None; tests; affected = Affected.classify [] } in
+  let ok tests = Build_ok { trigger = [ "x.ml changed" ]; served = Full_reload; build_ms = None; warnings = []; tests; affected = Affected.classify [] } in
   List.map (fun (f : Fennec_fastlane.Finding.t) -> f.key) (findings (ok tests)) = [ "test|lib|a"; "test|lib|b" ]
   && findings (ok Tests_not_changed) = []
 
@@ -339,7 +355,7 @@ let agent_event = function
 let%test "a server that an edit keeps from starting: the edit, how it ended, its error with the place, one finding" =
   let raised = [ "Fatal error: exception Failure(\"no\")"; "Called from Server in file \"server.ml\", line 3, characters 8-22" ] in
   let trigger = [ "server.ml changed" ] in
-  let v = Build_ok { trigger; served = Backend_crash { ending = "exited with code 2"; said = "starting" :: raised }; build_ms = None; tests = Tests_not_changed; affected = Affected.classify [] } in
+  let v = Build_ok { trigger; served = Backend_crash { ending = "exited with code 2"; said = "starting" :: raised }; build_ms = None; warnings = []; tests = Tests_not_changed; affected = Affected.classify [] } in
   let kind, summary, about, _, _ = agent_event v in
   kind = "server_crash" && about = trigger
   && summary = "server.ml changed · the server does not start: it exited with code 2\n\n" ^ String.concat "\n" raised

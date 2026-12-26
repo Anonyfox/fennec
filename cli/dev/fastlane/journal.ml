@@ -654,6 +654,9 @@ let cursor_after ~dir =
 
 let set_cursor ~dir id = write_file (cursor_path ~dir) (string_of_int id ^ "\n")
 
+(* that a build has begun, or that one had no edit behind it, is no answer *)
+let is_told line = match event_kind line with Some ("building" | "churn") -> false | _ -> true
+
 let wait_next ?after ~dir ~timeout () =
   let events = events_path ~dir in
   let deadline = Unix.gettimeofday () +. timeout in
@@ -667,7 +670,7 @@ let wait_next ?after ~dir ~timeout () =
   | Error _ as e -> e
   | Ok () ->
     let after = match after with Some id -> id | None -> Option.value (latest_id ~dir) ~default:0 in
-    let next line = match event_id line with Some id when id > after -> Some (id, summarize_event line) | _ -> None in
+    let next line = match event_id line with Some id when id > after && is_told line -> Some (id, summarize_event line) | _ -> None in
     Follow.with_file events (fun journal ->
       let rec loop lines =
         match List.find_map next lines with
@@ -689,9 +692,10 @@ let%test_unit "wait_after ignores stale events already in the journal" =
   with_temp_agent (fun dir ->
       let t = start ~dir ~root:"/tmp/fennec-agent-test" () in
       emit t ~kind:"ready" ~summary:"ready" ();
+      emit t ~kind:"building" ~summary:"building…" ();
       emit t ~kind:"reload" ~summary:"fresh reload" ();
       match wait_next ~after:1 ~dir ~timeout:0.1 () with
-      | Ok (2, "fresh reload") -> ()
+      | Ok (3, "fresh reload") -> ()
       | Ok (_id, s) -> chk ("unexpected event: " ^ s) false
       | Error msg -> chk ("unexpected error: " ^ msg) false)
 

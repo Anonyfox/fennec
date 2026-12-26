@@ -38,6 +38,7 @@ type build_ok = {
   trigger : string list;  (** dune's trigger phrases (["<path> changed"]) *)
   served : served_change;
   build_ms : float option;
+  warnings : Diagnostics.problem list;  (** of files that were compiled for it: they are said once, for dune repeats none *)
   tests : test_verdict;
   affected : Affected.t;
 }
