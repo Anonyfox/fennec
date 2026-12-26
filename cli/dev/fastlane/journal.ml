@@ -507,21 +507,6 @@ let latest_verdict_line ~dir =
       in
       loop None)
 
-let first_event_after ~dir ~after =
-  let events = events_path ~dir in
-  if not (Sys.file_exists events) then None
-  else
-    In_channel.with_open_text events (fun ic ->
-      let rec loop () =
-        match input_line ic with
-        | line -> (
-          match event_id line with
-          | Some id when id > after -> Some (id, summarize_event line)
-          | _ -> loop ())
-        | exception End_of_file -> None
-      in
-      loop ())
-
 let find_status_field text name =
   let prefix = name ^ "=" in
   String.split_on_char '\n' text
@@ -682,50 +667,22 @@ let wait_next ?after ~dir ~timeout () =
   | Error _ as e -> e
   | Ok () ->
     let after = match after with Some id -> id | None -> Option.value (latest_id ~dir) ~default:0 in
-    match first_event_after ~dir ~after with
-    | Some found -> Ok found
-    | None -> (
-    match liveness ~dir with
-    | `Dead pid -> Error (dead_message pid)
-    | `Alive | `Unknown ->
-    let start = (Unix.stat events).Unix.st_size in
-    let rd, wr = Unix.pipe () in
-    let pid = Unix.create_process "tail" [| "tail"; "-c"; Printf.sprintf "+%d" (start + 1); "-f"; events |] Unix.stdin wr Unix.stderr in
-    Unix.close wr;
-    Fun.protect
-      ~finally:(fun () ->
-        (try Unix.kill pid Sys.sigterm with _ -> ());
-        (try ignore (Unix.waitpid [] pid) with _ -> ());
-        (try Unix.close rd with _ -> ()))
-      (fun () ->
-        let buf = Bytes.create 4096 in
-        let pending = Buffer.create 256 in
-        let rec loop () =
-          let now = Unix.gettimeofday () in
-          if now >= deadline then
-            let why = match first_build ~dir with Some running -> "; the first build is " ^ running | None -> "" in
-            Error (Printf.sprintf "fennec agent: no dev event within %.0fs%s" timeout why)
-          else
-            let wait = min 0.25 (deadline -. now) in
-            let readable, _, _ = Unix.select [ rd ] [] [] wait in
-            if readable = [] then
-              match liveness ~dir with
-              | `Dead pid -> Error (dead_message pid)
-              | `Alive | `Unknown -> loop ()
+    let next line = match event_id line with Some id when id > after -> Some (id, summarize_event line) | _ -> None in
+    Follow.with_file events (fun journal ->
+      let rec loop lines =
+        match List.find_map next lines with
+        | Some found -> Ok found
+        | None -> (
+          match liveness ~dir with
+          | `Dead pid -> Error (dead_message pid)
+          | `Alive | `Unknown ->
+            let left = deadline -. Unix.gettimeofday () in
+            if left > 0. then loop (Follow.wait journal (Float.min 0.25 left))
             else
-              let n = Unix.read rd buf 0 (Bytes.length buf) in
-              if n = 0 then Error "fennec agent: event stream ended"
-              else (
-                Buffer.add_subbytes pending buf 0 n;
-                let s = Buffer.contents pending in
-                match find_sub s "\n" with
-                | Some i ->
-                  let line = String.sub s 0 i in
-                  let id = Option.value (event_id line) ~default:(after + 1) in
-                  if id > after then Ok (id, summarize_event line) else loop ()
-                | None -> loop ())
-        in
-        loop ()))
+              let why = match first_build ~dir with Some running -> "; the first build is " ^ running | None -> "" in
+              Error (Printf.sprintf "fennec agent: no dev event within %.0fs%s" timeout why))
+      in
+      loop (Follow.lines journal))
 
 let%test_unit "wait_after ignores stale events already in the journal" =
   let chk = Hunt_unit.check in
@@ -824,64 +781,28 @@ let wait_settle ?(sync_allowed = true) ~after ~dir ~timeout () =
     | `Skip -> None
   in
   Fun.protect ~finally:drop_cookie @@ fun () ->
-  (* 1) what is already on disk past [after] (an in-flight build's marker primes [saw_building]).
-     Snapshot the size BEFORE scanning, so a line appended in between stays inside the follow range. *)
-  let start = (try (Unix.stat events).Unix.st_size with _ -> 0) in
-  let scanned =
-    if not (Sys.file_exists events) then None
-    else
-      In_channel.with_open_text events (fun ic ->
-        let rec loop () =
-          match input_line ic with
-          | line -> ( match step line with Some answer -> Some answer | None -> loop ())
-          | exception End_of_file -> None
-        in
-        loop ())
-  in
-  match scanned with
-  | Some answer -> answer
-  | None ->
-    (* 2) follow newly appended lines until an answer, the timeout, or the server dying *)
-    let rd, wr = Unix.pipe () in
-    let pid = Unix.create_process "tail" [| "tail"; "-c"; Printf.sprintf "+%d" (start + 1); "-f"; events |] Unix.stdin wr Unix.stderr in
-    Unix.close wr;
-    Fun.protect
-      ~finally:(fun () ->
-        (try Unix.kill pid Sys.sigterm with _ -> ());
-        (try ignore (Unix.waitpid [] pid) with _ -> ());
-        (try Unix.close rd with _ -> ()))
-      (fun () ->
-        let buf = Bytes.create 4096 and pending = Buffer.create 256 in
-        let answer = ref None in
-        let drain () =
-          let rec go () =
-            let s = Buffer.contents pending in
-            match find_sub s "\n" with
-            | None -> ()
-            | Some i ->
-              let line = String.sub s 0 i in
-              Buffer.clear pending;
-              Buffer.add_string pending (String.sub s (i + 1) (String.length s - i - 1));
-              (match step line with Some a -> answer := Some a | None -> go ())
-          in
-          go ()
-        in
-        while !answer = None do
+  (* what is on disk already comes first: a build in progress has said so there *)
+  match
+    Follow.with_file events (fun journal ->
+      let rec loop lines =
+        match List.find_map step lines with
+        | Some answer -> answer
+        | None ->
           let elapsed = Unix.gettimeofday () -. t0 in
-          if elapsed >= timeout then answer := Some None
-          else if (not !saw_building) && (not !synced) && elapsed >= react_window then
-            (if not (sync ()) then answer := Some None)
-          else
-            (* wake at the react window while it matters, else poll liveness every 0.2 s *)
+          if elapsed >= timeout then None
+          else if (not !saw_building) && (not !synced) && elapsed >= react_window then if sync () then loop [] else None
+          else begin
+            (* up to the react window while it matters, else look every 0.2 s whether the server lives *)
             let next = if !saw_building || !synced then 0.2 else react_window -. elapsed in
-            let wait = Float.max 0.001 (Float.min next (timeout -. elapsed)) in
-            let readable, _, _ = (try Unix.select [ rd ] [] [] wait with _ -> ([], [], [])) in
-            if readable = [] then (match liveness ~dir with `Dead _ -> answer := Some None | _ -> ())
-            else
-              let n = (try Unix.read rd buf 0 (Bytes.length buf) with _ -> 0) in
-              if n = 0 then answer := Some None else (Buffer.add_subbytes pending buf 0 n; drain ())
-        done;
-        Option.join !answer)
+            match Follow.wait journal (Float.min next (timeout -. elapsed)) with
+            | [] -> ( match liveness ~dir with `Dead _ -> None | `Alive | `Unknown -> loop [])
+            | lines -> loop lines
+          end
+      in
+      loop (Follow.lines journal))
+  with
+  | answer -> answer
+  | exception Unix.Unix_error (ENOENT, _, _) -> None
 
 (* The harness-AGNOSTIC feedback an editing agent should see after one tool ran: the next settled
    verdict (or an advisory timeout / "dev not running" line), followed by any NEW runtime HTTP errors
