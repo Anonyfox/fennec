@@ -2,7 +2,7 @@
     won't build or the editor's [.mlx] IntelliSense is dead.
 
     It verifies that what reads a [.mlx] reaches the user's machine: [fennec], [fur] (in a build) and
-    [ocamlmerlin-fur] (in an editor), which all come with [fennec-cli]; the JS runtime the bundler can use
+    [ocamlmerlin-fur] (in an editor), which all come with [fennec]; the JS runtime the bundler can use
     ([node], optional); the OPTIONAL [ocamlmerlin-mlx], with which an editor knows what stands around a mistake;
     AND that the project's [dune-project] declares the {!stanza}. For every MISSING piece it prints the exact remedy to paste; when everything required is
     present it prints a single green "toolchain OK".
@@ -22,7 +22,7 @@ type tool = {
   found : bool;  (** is it resolvable on PATH? *)
   required : bool;  (** a missing REQUIRED tool fails the check; an optional one only warns *)
   purpose : string;  (** one-liner: what it does in the toolchain *)
-  remedy : string;  (** the exact fix to print when it is missing (e.g. "opam install fennec-cli") *)
+  remedy : string;  (** the exact fix to print when it is missing (e.g. "opam install fennec") *)
 }
 
 (** The [dune-project] dialect-stanza check for the current project. *)

@@ -633,12 +633,10 @@ __STANZA__
  ; an app installs nothing: `fennec release` builds what you ship
  (allow_empty)
  (depends
-  (ocaml (>= 5.2))
+  (ocaml (>= 5.4))
   (dune (>= 3.17))
-  ; the runtime framework (Fennec.serve, Fur, Paw) — one package, all the fennec.* libs
+  ; the framework, and the program `fennec`: the dev server, and what the dune rules run
   fennec
-  ; the CLI: the dev server, and what the dune rules run (`route-gen`, `style-extract`, `build`), with `fur` for the .mlx
-  fennec-cli
   ; the tests: inline [let%test], http, browser and system suites; a release build carries none of them.
   hunt))
 |tmpl}
@@ -794,9 +792,9 @@ let%fixture contains hay needle =
   let rec go i = i + n <= m && (String.sub hay i n = needle || go (i + 1)) in
   go 0
 
-let%test "dune-project carries the dialect stanza + fennec-cli, no external mlx dep" =
+let%test "dune-project carries the dialect stanza and what the app stands on, no external mlx dep" =
   let dp = find_file "demo" "dune-project" in
-  contains dp "(merlin_reader fur)" && contains dp "fennec-cli" && not (contains dp "(mlx ")
+  contains dp "(merlin_reader fur)" && contains dp "\n  fennec\n" && contains dp "\n  hunt" && not (contains dp "(mlx ")
 
 let%test "dune-project dialect runs `fur mlx`" =
   contains (find_file "demo" "dune-project") "(run %{bin:fur} mlx %{input-file})"

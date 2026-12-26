@@ -4,13 +4,16 @@ let () =
     print_string (Fennec_discover_core.Snapshot_gen.examples_digest ~root:(match rest with r :: _ -> r | [] -> "."))
   | _ :: "--embed" :: blob :: _ ->
     Fennec_discover_core.Snapshot_gen.emit_embedded (In_channel.with_open_bin blob In_channel.input_all)
+  | _ :: "--hunt-docs" :: file :: _ -> Fennec_discover_core.Hunt_docs.write ~dir:(Filename.dirname file) stdout
   | args ->
   let build =
     match args with
     | [ _; root; hunt; paw; fur; burrow ] ->
       let dir = Filename.dirname in
-      fun () -> Fennec_discover_core.Snapshot_gen.build ~root ~hunt:(dir hunt) ~paw:(dir paw) ~fur:(dir fur) ~burrow:(dir burrow)
-    | _ -> prerr_endline "usage: gen_snapshot ROOT, and a file in the folder of each: hunt, paw, fur, burrow, as they are installed"; exit 2
+      fun () ->
+        Fennec_discover_core.Hunt_docs.unfolded (In_channel.with_open_bin hunt In_channel.input_all) @@ fun hunt ->
+        Fennec_discover_core.Snapshot_gen.build ~root ~hunt ~paw:(dir paw) ~fur:(dir fur) ~burrow:(dir burrow)
+    | _ -> prerr_endline "usage: gen_snapshot ROOT HUNT.DOCS, and a file in the folder of each: paw, fur, burrow, as they are installed"; exit 2
   in
   match build () with
   | snapshot ->

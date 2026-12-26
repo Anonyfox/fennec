@@ -24,36 +24,41 @@
   (preprocess
    (run %{bin:fur} mlx %{input-file}))))
 
-; The runtime of an app: the server, Fur with the models of an app, and the reactive data.
+; The framework and its program: whoever has one has the other in the same version. The program links esbuild (Go) and Lightning CSS
+; (Rust); how opam builds them stands in fennec.opam.template.
 (package
  (name fennec)
- (synopsis "A lean isomorphic web framework for OCaml — Eio server, Fur UI, Pulse reactive data")
+ (synopsis "The fullstack framework that is one language, from the database to the browser")
  (description
-  "Fennec is the runtime of the fennec fullstack framework: a portable HTTP core\n(Plug-style middleware, a shared route table), a compact Eio HTTP + WebSocket\nserver with built-in dev livereload, Fennec.Fur — an isomorphic UI runtime\n(signals + SSR + js_of_ocaml hydration; no Melange, no React), and Fennec.Pulse —\na Meteor-style reactive data layer (publish/subscribe over DDP, live queries,\nSSR-with-live-data). No cohttp, no Lwt — Eio only. Pairs with the `fennec` CLI\nfor the dev/build lifecycle, but a project stays a plain dune project.")
+  "Fennec is for web apps that are written once, in OCaml: the server renders a page in microseconds, the browser takes over what is there, and what changes in the database shows on every screen that has it. Collections, methods, publications, accounts, forms, mail and scheduled work come with it, in the way of Meteor. The program `fennec` starts a new app, shows an edit in the browser in a fraction of a second, runs its tests in a real browser, and builds a single file to deploy. No Node, no bundler to configure, no database to install.")
  (tags
-  ("web" "framework" "eio" "isomorphic" "ssr" "websocket"))
+  ("org:fennec-ml" web framework fullstack isomorphic ssr realtime live-queries accounts cli eio js_of_ocaml))
  (depends
   (ocaml
    (>= 5.4))
-  (dune
-   (>= 3.16))
+  (base64
+   (>= 3.5.0))
+  (bigstringaf
+   (>= 0.9.0))
+  burrow
+  (ca-certs
+   (>= 1.0.1))
+  (cmdliner
+   (>= 1.1.0))
+  (conf-rust-2021 :build)
+  (digestif
+   (>= 1.3.0))
+  (domain-name
+   (>= 0.4.1))
   (eio
-   (>= 1.0))
-  eio_main
-  (tls
-   (and
-    (>= 2.1.5)
-    :with-test))
-  (tls-eio
-   (and
-    (>= 2.1.5)
-    :with-test))
-  (x509
-   (>= 1.2.0))
-  ca-certs
-  domain-name
-  zarith
-  ptime
+   (>= 1.2))
+  (eio_main
+   (>= 1.2))
+  fur
+  (js_of_ocaml
+   (>= 6.3.2))
+  (js_of_ocaml-ppx
+   (>= 6.3.2))
   (mirage-crypto
    (>= 2.4.1))
   (mirage-crypto-ec
@@ -62,66 +67,28 @@
    (>= 2.4.1))
   (mirage-crypto-rng
    (>= 2.4.1))
-  digestif
-  base64
-  zlib
-  bigstringaf
-  burrow
   paw
-  fur
-  hunt
   (ppxlib
-   (>= 0.28))
-  js_of_ocaml
-  js_of_ocaml-ppx))
-
-; The CLI is the distributable: a self-contained `fennec` binary that statically
-; links the native bundlers (esbuild, Lightning CSS, grass). It is released as a
-; prebuilt binary per platform via GitHub Releases, so end users never compile
-; Go/Rust. fennec_buildkit is an internal, unpublished library (the CLI's engine).
-
-(package
- (name fennec-cli)
- (synopsis "Native JavaScript and CSS build tooling in a single self-contained binary")
- (description
-  "The `fennec` command-line tool bundles JavaScript (esbuild) and compiles and\noptimizes CSS and SCSS (Lightning CSS + grass) from one statically-linked binary.\nNo Node, no separate toolchain: download the binary and build. `fennec build`\ndrives both engines in a single pass, routing each input to the right tool by its\nfile extension. With it comes `fur`, which reads\nthe `.mlx` of an app in a build and in an editor.\nDistributed as a prebuilt per-platform binary (GitHub Releases, and Homebrew\nlater) — its build links Go + Rust archives, so it is not an opam-install-from-source\npackage; the .opam exists only so dune knows the package locally.")
- (tags
-  ("build" "javascript" "css" "esbuild" "bundler" "cli"))
- (depends
-  (ocaml
-   (>= 5.2))
-  (dune
-   (>= 3.16))
-  (cmdliner
-   (>= 1.1.0))
+   (>= 0.36.0))
+  (ptime
+   (>= 1.2.0))
+  (x509
+   (>= 1.2.0))
   (yojson
-   (>= 2.0))
-  fennec
-  burrow
-  hunt
-  fur
-  (eio
-   (>= 1.0))
-  eio_main
-  (ppxlib
-   (>= 0.28))))
-
-; Non-published: the userland examples. This package exists only to declare the
-; example's extra build deps so CI can build them, WITHOUT those leaking into the
-; published `fennec` framework. It is never released to opam.
-(package
- (name fennec-examples)
- (allow_empty) ; examples are built, not installed — no stanzas attach here
- (synopsis "Fennec example applications (not published)")
- (description
-  "The userland examples that exercise the fennec framework end to end — the\nliving DX benchmark. Not published to opam.")
- (depends
-  (ocaml
-   (>= 5.2))
-  (dune
-   (>= 3.16))
-  fennec
-  fennec-cli
-  ; the site example's test suites (examples/site/test/{http,system,browser}) use the standalone
-  ; hunt driver; it brings yojson/base64 transitively. No npm, no Lwt, no chromedriver.
-  hunt))
+   (>= 2.1.0))
+  (zarith
+   (>= 1.13))
+  (zlib
+   (>= 0.8))
+  (hunt
+   (and
+    (>= 0.1.4)
+    :with-test))
+  (tls
+   (and
+    (>= 2.1.5)
+    :with-test))
+  (tls-eio
+   (and
+    (>= 2.1.5)
+    :with-test))))

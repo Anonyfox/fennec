@@ -19,3 +19,14 @@ let rec count_files dir =
         let p = Filename.concat dir name in
         if (try Sys.is_directory p with _ -> false) then acc + count_files p else acc + 1)
       0 entries
+
+(* cuts no substring at each place: a server is tens of megatext *)
+let contains text part =
+  let n = String.length part in
+  let rec same i j = j = n || (String.unsafe_get text (i + j) = String.unsafe_get part j && same i (j + 1)) in
+  let last = String.length text - n in
+  let rec from i = i <= last && match String.index_from_opt text i part.[0] with Some i -> i <= last && (same i 1 || from (i + 1)) | None -> false in
+  from 0
+
+let%test "a part at the start, in the middle, at the end, and none" =
+  List.for_all (contains "camlHunt") [ "caml"; "lH"; "Hunt" ] && not (contains "camlHun" "Hunt") && not (contains "" "Hunt")

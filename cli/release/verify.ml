@@ -12,11 +12,10 @@ type assets =
 
 (* The byte-exact opening line the real embed module carries — [cli/webroot.ml]'s `--embed` emitter
    prints it verbatim (the dev stub is just `let lookup _ = None`). A test below pins this literal so a
-   reformat over there breaks here loudly instead of silently classifying every release as a Stub.
-   [Hunt_unit.contains] is the shared allocation-free substring search. *)
+   reformat over there breaks here loudly instead of silently classifying every release as a Stub. *)
 let embed_marker = "let assets : (string * string) list"
 
-let is_embed_source (text : string) : bool = Hunt_unit.contains text embed_marker
+let is_embed_source (text : string) : bool = Util.contains text embed_marker
 
 let%test "the dev stub is not an embed" = not (is_embed_source "let lookup (_ : string) : string option = None\n")
 
@@ -38,7 +37,7 @@ let assets (t : Target.t) : assets =
     | text -> if is_embed_source text then Embedded (Util.count_files t.Target.webroot) else Stub
 
 (* js_of_ocaml writes the map as the last line, a data: URL. *)
-let carries_source_map (bundle : string) : bool = Hunt_unit.contains bundle "//# sourceMappingURL=data:"
+let carries_source_map (bundle : string) : bool = Util.contains bundle "//# sourceMappingURL=data:"
 
 let%test "a bundle with its source map in it is told from one without" =
   carries_source_map "var a=1;\n//# sourceMappingURL=data:application/json;base64,e30=\n" && not (carries_source_map "var a=1;\n")

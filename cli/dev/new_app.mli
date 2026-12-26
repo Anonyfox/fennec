@@ -1,7 +1,7 @@
 (** [fennec new NAME] — scaffold a full, working, ISOMORPHIC Fennec web app.
 
     Emits a self-contained dune project (its own [dune-project] carrying the [(dialect (name mlx) …)]
-    stanza + the [fennec]/[fennec-cli] deps) with the complete default layout: file-routed SSR pages
+    stanza + the [fennec] and [hunt] deps) with the complete default layout: file-routed SSR pages
     ([web/apps/main]), a shared components library with one client island (the Counter — proving
     hydration), a document shell, the app stylesheet, and the dual-compile plumbing that mirrors [web/]
     for the browser bundle — folded into the root [dune] as a phantom [_client] subdir block (no

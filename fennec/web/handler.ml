@@ -44,6 +44,27 @@ let scope (conn : Conn.t) (f : unit -> 'a) : 'a =
   Fur.Router.activate router;
   f ()
 
+(* Paw reads the address of a request, and Fur the same one for its pages, in the browser too. Neither knows the other, so this says that
+   both read alike: a page that another rule than its own lets through is a hole in the wall. *)
+let%fixture address () =
+  let parts = [ "/"; "/"; "."; "%"; "%2F"; "%2e"; "%c3%bc"; "\xff"; "\u{fc}"; "+"; "admin"; ":id"; "*"; "*rest" ] in
+  Hunt_prop.Gen.(map (String.concat "") (list_size (0 -- 8) (oneof [ oneof_list parts; string_size (0 -- 2) ])))
+
+let%prop "Paw and Fur write a path, a name and its escapes alike" =
+  Hunt_prop.agree ~count:1000 (address ())
+    (fun s -> (Paw.Path.plain s, Paw.Path.encode s, Paw.Path.(utf_8 (decode ~plus:' ' s))))
+    (fun s -> Fur.Url.(plain s, encode s, decode s))
+
+let%prop "Paw and Fur say the same of a path below another one" =
+  Hunt_prop.agree ~count:1000 Hunt_prop.Gen.(map (fun (s, t) -> Paw.Path.(plain s, plain (s ^ t))) (pair (address ()) (address ())))
+    (fun (s, t) -> (Paw.Path.covers s t, Paw.Path.covers t s))
+    (fun (s, t) -> (Fur.Url.covers s t, Fur.Url.covers t s))
+
+let%prop "Paw and Fur read the same in the holes of a pattern" =
+  Hunt_prop.agree ~count:1000 Hunt_prop.Gen.(pair (address ()) (map Paw.Path.plain (address ())))
+    (fun (pattern, path) -> Paw.Pattern.read (Paw.Pattern.of_string pattern) (Paw.Path.split path))
+    (fun (pattern, path) -> Fur.Matcher.match_one ~pattern path)
+
 (* [respond conn html] — a page that has been rendered, or the one value of it that the browser asks for: the data of a
    component in it ({!Fur.Data.local}). A page with a status of its own is no page that has them: it says no, or what is
    wrong in a form. *)

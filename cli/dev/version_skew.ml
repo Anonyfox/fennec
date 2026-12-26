@@ -62,7 +62,7 @@ let rec in_fennec_source dir =
 let message ~cli ~lib =
   Printf.sprintf
     "fennec %s (this CLI) but the installed fennec libraries are %s — generated code may not match \
-     them. Reinstall both from one source (opam install fennec fennec-cli), or run the CLI built \
+     them. Reinstall both from one source (opam reinstall fennec), or run the CLI built \
      with the libraries."
     cli lib
 

@@ -1,175 +1,150 @@
 <img src="https://raw.githubusercontent.com/Anonyfox/fennec/main/.github/scene.png" alt="fennec. OCaml, from the database to the browser. A fennec with enormous ears sits on a dune before the sun.">
 
-An **isomorphic web framework for OCaml** — a native [Eio](https://github.com/ocaml-multicore/eio)
-server and a signals-based UI runtime (`Fennec.Fur`) that renders on the server and hydrates
-in the browser, from one source. **No npm, no React, no Melange, no Lwt.** One language, end
-to end. Built for the desert: lean, fast, self-contained.
+**The fennec is the smallest of all foxes, and it lives where nobody else can.** Fennec is a whole web app in one language: the database, the server and what people see in the
+browser are OCaml, in one project, checked together. What Meteor made easy, without what made it slow.
 
-Its parts are packages of their own: [**hunt**](https://github.com/fennec-ml/hunt) finds the bugs, [**burrow**](https://github.com/fennec-ml/burrow) keeps the
-data safe, [**paw**](https://github.com/fennec-ml/paw) touches the network.
+- **Write it once.** One type is the document in the database, the check of a form, the message on the wire and the row on the screen. Rename a field, and the compiler shows every place.
+- **Live by itself.** What changes in the database changes on every screen that shows it. You write no socket, no cache and no refetch.
+- **Fast to change.** Save a file and see it in the browser in less than half a second, and the tests beside the code have run by then.
+- **Fast to run.** One server on a laptop renders and sends 18,000 blog pages a second, without a cache. Pages arrive as finished HTML.
+- **Easy to run.** The release is one file with the database, the web server and the certificates in it. Copy it to the smallest machine you can rent and start it.
+- **Made for agents too.** Coding agents get the verdict of the compiler and of the tests inside of the edit itself, and find what there is by asking `fennec discover`.
 
-You write components in OCaml. They server-render to HTML for the first paint and become
-interactive in the browser via [js_of_ocaml](https://ocsigen.org/js_of_ocaml/) — no client
-framework runtime, no bundler magic, no `node_modules`.
+## Start
 
-## A taste — one isomorphic component
-
-```ocaml
-(* counter.mlx — server-rendered, then hydrated in the browser, same source *)
-[%%style {scss| .count { font-weight: 700; min-width: 2ch } |scss}]   (* colocated, auto-scoped *)
-
-let make ?(label = "count") () =
-  let count = signal 0 in                       (* SETUP — runs once per mount (local state) *)
-  <span className="counter">                    (* RENDER — re-runs on `count`; the trailing body *)
-    <span className="clabel">(label ^ ":")</span>
-    <button className="cbtn dec" onClick=(count -= 1)>"−"</button>
-    <span className="count">(!count)</span>
-    <button className="cbtn inc" onClick=(count += 1)>"+"</button>
-  </span>
-```
-
-A component is **one function returning JSX**: the `let … in` lines above are setup (run once
-when it mounts — create signals, subscribe), and the trailing JSX is the render (re-runs when a
-signal it reads changes). No manual render-thunk `fun () ->` — the same single-function feel as
-React/Solid/Svelte. (The explicit `… () = … fun () -> <jsx>` form still compiles.)
-
-The `[%%style]` block is extracted and scoped to this component (a `data-fur` hash) — no
-external `.scss`, no className collisions. The same file is linked natively into the server
-for SSR and compiled to JS for the client. That's the whole model.
-
-## Get started
-
-The `fennec` CLI ships as a prebuilt, self-contained binary — no Node, Go, or Rust toolchain:
+Fennec needs OCaml 5.4 or later, on macOS or Linux.
 
 ```sh
-# Linux x64 — for macOS Apple Silicon use fennec-macos-arm64. Homebrew + more platforms are coming.
-curl -L https://github.com/Anonyfox/fennec/releases/latest/download/fennec-linux-x64 -o fennec
-chmod +x fennec && sudo mv fennec /usr/local/bin/fennec
+opam install fennec hunt
 ```
 
-Building apps needs OCaml 5.x + opam ([install](https://ocaml.org/install)). Clone the repo and run
-the example:
+This compiles a bundler and a database, so the first time takes some minutes. There is no Node in it.
+
+```sh
+fennec new den
+cd den
+fennec dev
+```
+
+Open http://localhost:4000, change a word in `web/components/welcome.mlx`, and look at the page.
+
+## A live app in four files
+
+A collection is a record. Its rules stand beside its fields, and hold in the browser, on the server and in the database:
+
+```ocaml
+(* collections/note.ml *)
+type t = {
+  id : string;
+  text : string;  [@trim] [@non_empty] [@max_len 500]
+  at : float;
+}
+[@@deriving collection ~name:"notes"]
+```
+
+A method is a function that runs on the server. Its twin is what the browser shows until the server has answered:
+
+```ocaml
+(* web/methods/add_note.mlx *)
+let add_note (text : string) : Note.t = Note.create { Note.id = ""; text; at = now () }
+let%optimistic add_note text = Note.create { Note.id = ""; text; at = now () }
+```
+
+A component reads the collection like a list, and calls the method like a function:
+
+```ocaml
+(* web/components/note_list.mlx *)
+let make () =
+  let draft = signal "" in
+  let _ready = Pulse.subscribe ~name:"notes" () in
+  let notes = Note.(find ~sort:[%sort at desc] ()) in
+  let add () =
+    ignore (Pulse.call Add_note.add_note !draft);
+    draft := ""
+  in
+  <section>
+    <input placeholder="A note" value={!draft} onInput={draft := target_value ()} />
+    <button onClick={add ()}>Add</button>
+    <ul>{each !notes (fun (note : Note.t) -> <li key={note.id}>{note.text}</li>)}</ul>
+  </section>
+```
+
+A page is a file, and this one is `/notes`:
+
+```ocaml
+(* web/apps/main/notes.mlx *)
+let () = Head.title "Notes"
+let view = <main class="page"><Note_list /></main>
+```
+
+And `server.ml` says who may see them: `let setup () = Pulse.publish Note.collection`. Open the page in two windows, and write in one of them.
+
+## What comes with it
+
+**Work that happens completely or not at all.** A workflow is a function in a transaction. What follows from it runs once it is done, and what has a time runs on time:
+
+```ocaml
+let[@workflow] order email slug =
+  match Product.(find_one [%q slug = slug]) with
+  | Some p when p.stock > 0 ->
+    ignore (Product.save { p with stock = p.stock - 1 });
+    Order.create { Order.id = ""; email; slug }
+  | _ -> raise (Sold_out slug)
+
+let[@after order] confirm (o : Order.t) = ignore (Fennec.Mail.send (Mails.confirmation o))
+let[@cron "0 7 * * 1"] every_monday () = Digest.send_all ()
+```
+
+**Accounts.** Passwords, passkeys, OAuth, OpenID Connect, SAML and SCIM, second factors, organisations and roles, for whole pages and single methods.
+
+**Forms** that check in the browser and on the server by the same rules, and work without JavaScript. **Mails** written as components, with a mailbox to look at them while you develop.
+
+**Apps for the phone.** One declaration makes the app installable, and it keeps working without a network: what was written meanwhile is sent when there is one again.
+
+**Islands.** A site that is only to be read ships no JavaScript, and an island on it brings life to just that part.
+
+## The program
+
+| | |
+| --- | --- |
+| `fennec new` | A new app that runs, with tests |
+| `fennec dev` | The server, and every edit in the browser at once. With `--agent --attach`, coding agents get the verdict of each edit |
+| `fennec test` | The tests in the code; `http`, `browser` and `system` test the running app, in a real browser if need be |
+| `fennec discover "send a mail"` | What there is for a task, with an example |
+| `fennec console` | The app at a prompt, with its data |
+| `fennec release` | One file for production, also for Linux from a Mac |
+| `fennec image` | Pictures, icons and favicons in every size and format |
+| `fennec doctor` | What is missing on this machine, and how to get it |
+
+An app is a plain dune project, and the editor knows `.mlx` files through `ocamllsp`. More about the program is in [cli/](cli/README.md).
+
+## Eight apps to start from
+
+Each is complete, has tests, and says in its `CONCEPT.md` what it shows: a [brochure](examples/brochure) without JavaScript, a [blog](examples/blog), an [API](examples/api), a
+[chat](examples/chat), a [shop](examples/shop), a [marketplace](examples/marketplace), a [service with teams and plans](examples/saas) and a [CRM](examples/crm). With them is
+[site](examples/site), where every feature is used once.
+
+## The family
+
+Fennec stands on four packages. Each is of use without it, in any OCaml project:
+
+| | |
+| --- | --- |
+| [**hunt**](https://github.com/fennec-ml/hunt) | Every kind of test, from one function to a real browser |
+| [**burrow**](https://github.com/fennec-ml/burrow) | MongoDB in memory, in the browser, on disk or on a server |
+| [**paw**](https://github.com/fennec-ml/paw) | The web server: HTTP/1.1, HTTP/2, websockets, automatic HTTPS |
+| [**fur**](https://github.com/fennec-ml/fur) | Components that render on the server and live on in the browser |
+
+## Work on Fennec
 
 ```sh
 git clone https://github.com/Anonyfox/fennec
-cd fennec/examples/site && fennec dev        # → http://localhost:4000, hot-reloading
+cd fennec
+opam install . --deps-only --with-test
+dune build @default @runtest
 ```
 
-Edit `web/apps/main/index.mlx` and save — the page hot-reloads ([`examples/site`](./examples/site)
-is the full tour). Prefer to build the CLI yourself (adds Go + Rust)? See
-[Build from source](#build-from-source-contributors).
+`test/installed.sh` installs Fennec as opam does, starts a new app with the four files from above, and releases it. How the parts work is written in
+[docs/internal/](docs/internal), and [CHANGES.md](CHANGES.md) says what is new.
 
-## Start your own web app
-
-Its components are `.mlx` files, OCaml with JSX in it. One package brings all that reads them, `fur` in a build and
-`ocamlmerlin-fur` in your editor:
-
-```sh
-opam install fennec-cli
-```
-
-**Scaffold a working app** — one command, then build and run, editor already lit up:
-
-```sh
-fennec new hello-fennec
-cd hello-fennec
-dune build
-fennec dev      # runs with livereload — prints the local URL to open
-```
-
-**Or wire it by hand.** A `.mlx` app is a plain dune project with **one** extra stanza in its
-`dune-project`, which says what a `.mlx` is:
-
-```lisp
-(dialect
- (name mlx)
- (implementation
-  (extension mlx)
-  (merlin_reader fur)
-  (preprocess
-   (run %{bin:fur} mlx %{input-file}))))
-```
-
-…and declare `fennec` + `fennec-cli` in the package's `(depends …)`. That's the whole setup.
-
-**Editor (VS Code / any LSP).** `ocamllsp`, and with it the OCaml Platform extension, finds `ocamlmerlin-fur` in your opam
-switch by itself, so `.mlx` files have hover, completion and jump-to-definition. With `opam install ocamlmerlin-mlx` it also
-knows the rest of a file that is broken while you type. **If `.mlx`
-IntelliSense is dead, or a build fails with a cryptic preprocessor error, run `fennec doctor`:** it
-checks every piece of the toolchain (`fennec`, `fur`, the editor reader, the `(dialect …)`
-stanza) and prints the exact fix for anything missing.
-
-## AI-first loop
-
-Fennec treats humans and coding agents as first-class users of the same CLI. Before editing, ask the
-source-generated framework map what public path to use:
-
-```sh
-fennec discover "build an SSR page with a local counter"
-```
-
-During application iteration, supported agents such as Codex and Claude Code can attach to the dev
-loop:
-
-```sh
-fennec dev --agent --attach
-```
-
-After that, compiler diagnostics, reload kind, affected surface, and inline-test results arrive in
-the agent's next step automatically. Run plain `fennec` for the generated guide that explains the
-human and agent workflow from the installed binary.
-
-That attach loop is for apps built with Fennec. Contributors editing this framework repository use
-normal focused `dune build` / `dune runtest` checks.
-
-**New to OCaml?** You don't need to be an expert. The mental map: opam ≈ npm, dune ≈ your bundler,
-`.mlx` ≈ JSX, `signal` ≈ `useState`, paws ≈ middleware, `.mli` ≈ a `.d.ts`, and there's no `null`.
-The compiler + Merlin/LSP carry the rest.
-
-## Packages
-
-One root `dune-project`, several independently-publishable packages — each README covers its main
-modules in terse, incremental sections; the precise API is inline in the `.mli`s.
-
-| Package | What it is |
-| --- | --- |
-| **[`fennec`](./fennec/README.md)** | The runtime: the server and its middleware (Paw), the `Fur` isomorphic UI, and **Pulse** — the reactive data + realtime layer. **PWA support out of the box**: one declaration generates the manifest + service worker, and the app keeps working offline — warm cache, optimistic writes, user-confirmed updates |
-| **[`fennec-cli`](./cli/README.md)** | The `fennec` binary — a JS/CSS bundler plus the dev & test CLI, one self-contained binary |
-| **[`hunt`](https://github.com/fennec-ml/hunt)** | Every kind of test in one package, from its own repository: unit, property, HTTP, WebSocket, real browser, whole system |
-| **[`paw`](https://github.com/fennec-ml/paw)** | The web server and its middleware, from its own repository: HTTP/1.1, HTTP/2, WebSocket, automatic HTTPS |
-| **[`burrow`](https://github.com/fennec-ml/burrow)** | MongoDB in memory, in the browser, embedded on disk, or on a server, from its own repository |
-
-Everything is **Eio-only**, by design.
-
-## Design commitments
-
-- **Eio-only** — direct-style, structured concurrency, leak-free teardown under one switch. No Lwt, no cohttp.
-- **Genuinely fast** — in an apples-to-apples shootout against Go, Rust, Node, and Elixir ([in the repository of Paw](https://github.com/fennec-ml/paw/tree/main/bench/stacks)), the HTTP layer's request-processing throughput lands between Go and Rust, while doing more per response than any of them.
-- **No npm / no React / no Melange** — the client is a self-contained js_of_ocaml bundle.
-- **dev ≈ prod** — the app binds the real port in dev exactly as in prod; no dev proxy. A dev build is bytecode for speed, release is native, and prod servers embed their assets into a single binary.
-- **Curated interfaces** — `.mli` firewalls on the load-bearing modules, colocated tests throughout, and doc-coverage gated by `fennec test docs`.
-
-## Status & roadmap
-
-Working and tested end to end (see [`examples/site`](./examples/site), the living DX benchmark):
-the server, routing, isomorphic SSR + hydration, multi-app endpoints, the asset pipeline, the dev
-loop, real-browser e2e, **automatic multi-tenant HTTPS**, and **Pulse** — the **reactive data + realtime layer**
-(DDP, Mongo/minimongo, change-stream live queries, SSR-with-live-data). The CLI ships as a prebuilt,
-self-contained binary (Linux x64, macOS Apple Silicon) on every release. **Next:** a `fennec new`
-project scaffold and a guided first-app tutorial; more release platforms and package managers (Homebrew).
-
-## Build from source (contributors)
-
-```sh
-dune build            # build everything
-dune runtest          # run the unit + integration suites
-dune exec -- fennec --help
-```
-
-Building the CLI binary needs Go and Rust toolchains (only for the native bundlers); the framework
-library itself needs neither. Architecture / decision records live in
-[`docs/internal/`](./docs/internal/).
-
-## License
-
-MIT.
+MIT licensed.

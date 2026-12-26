@@ -172,7 +172,7 @@ let items_of_binding ~file (body : expression) : public_item list * evidence lis
            let source = Source_ref.make ~path:file ~line:i.line () in
            let id = command_id path in
            let item =
-             { id; package = "fennec-cli"; library = "fennec-cli"; path; kind = Command;
+             { id; package = "fennec"; library = "fennec (the command)"; path; kind = Command;
                signature = (match examples with [] -> None | xs -> Some (String.concat "\n" xs));
                doc = (if body = "" then None else Some body);
                source }
@@ -185,7 +185,7 @@ let items_of_binding ~file (body : expression) : public_item list * evidence lis
                [ { id = Printf.sprintf "example:%s#%s" id (String.sub (Digestif.SHA1.(to_hex (digest_string text))) 0 6);
                    (* captioned with the command's purpose: the examples show THAT, so a task phrased by
                       intent ("create a new app") finds them, not only one naming the command *)
-                   kind = Example; package = "fennec-cli";
+                   kind = Example; package = "fennec";
                    label = (match doc with Some d -> path ^ " — " ^ d | None -> path ^ " examples");
                    text; apis = [ id ]; source } ]
            in

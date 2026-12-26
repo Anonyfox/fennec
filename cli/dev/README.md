@@ -141,7 +141,7 @@ dune locks. `fennec test`'s `dune shutdown` targets the default RPC and can't se
 
 > Downstream note: in this monorepo the example rebuilds all of fennec from source (it's a *local*
 > dep), which is why a cold `fennec dev` is slow once per profile. A real downstream app depends on the
-> *opam-installed* fennec packages (prebuilt) — dune never recompiles those per profile, so its cold
+> fennec *as opam installed it* — dune never recompiles those per profile, so its cold
 > build is just its own code + jsoo.
 
 ## The agent fastlane (how an agent uses this)

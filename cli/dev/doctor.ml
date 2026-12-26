@@ -127,19 +127,19 @@ let render (tty : Tty.t) ~(tools : tool list) ~(project : project) : string * bo
   (Buffer.contents b, all_ok)
 
 (* render: a required tool missing ⇒ not ok, remedy printed *)
-let%test "render: missing required fennec ⇒ all_ok=false + prints `opam install fennec-cli`" =
+let%test "render: missing required fennec ⇒ all_ok=false + prints `opam install fennec`" =
   let tools =
-    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
-      { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" } ]
+    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec" };
+      { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec" } ]
   in
   let text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
   let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
-  (not ok) && re "opam install fennec-cli" && re "INCOMPLETE"
+  (not ok) && re "opam install fennec" && re "INCOMPLETE"
 
 (* render: an OPTIONAL tool missing does NOT fail the verdict (e.g. node, or the optional ocamlmerlin-mlx) *)
 let%test "render: missing optional node ⇒ still all_ok=true" =
   let tools =
-    [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
+    [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "opam install fennec" };
       { name = "node"; found = false; required = false; purpose = "p"; remedy = "install node" } ]
   in
   let _text, ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
@@ -155,11 +155,11 @@ let%test "render: missing optional ocamlmerlin-mlx ⇒ still all_ok=true, noted 
   let re s = let n = String.length s and m = String.length text in let rec go i = i + n <= m && (String.sub text i n = s || go (i+1)) in go 0 in
   ok && re "toolchain OK" && re "ocamlmerlin-mlx"
 
-(* render: identical remedies are de-duplicated (fennec + ocamlmerlin-fur both say install fennec-cli) *)
+(* render: identical remedies are de-duplicated (fennec + ocamlmerlin-fur both say install fennec) *)
 let%test "render: duplicate remedies appear once" =
   let tools =
-    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
-      { name = "ocamlmerlin-fur"; found = false; required = true; purpose = "p"; remedy = "opam install fennec-cli" } ]
+    [ { name = "fennec"; found = false; required = true; purpose = "p"; remedy = "opam install fennec" };
+      { name = "ocamlmerlin-fur"; found = false; required = true; purpose = "p"; remedy = "opam install fennec" } ]
   in
   let text, _ok = render Tty.plain ~tools ~project:{ dune_project = Some "/x/dune-project"; dialect_ok = true } in
   (* count occurrences of the remedy body line *)
@@ -168,12 +168,12 @@ let%test "render: duplicate remedies appear once" =
     let rec go i acc = if i + n > m then acc else if String.sub s i n = sub then go (i+1) (acc+1) else go (i+1) acc in
     go 0 0
   in
-  count_sub text "opam install fennec-cli" = 1
+  count_sub text "opam install fennec" = 1
 
 (* render: all present, with a dialect stanza → OK + green verdict *)
 let%fixture all_present_tools =
   [ { name = "fennec"; found = true; required = true; purpose = "p"; remedy = "r" };
-    { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec-cli" };
+    { name = "ocamlmerlin-fur"; found = true; required = true; purpose = "p"; remedy = "opam install fennec" };
     { name = "node"; found = true; required = false; purpose = "p"; remedy = "r" } ]
 
 let%test "render: all present + dialect ⇒ all_ok=true, says toolchain OK" =
@@ -307,12 +307,12 @@ let rec find_dune_project dir =
 
 let read_file path = try In_channel.with_open_bin path In_channel.input_all with _ -> ""
 
-(* [fur] comes with fennec-cli. The reader needs no [ocamlmerlin-mlx], but asks it if it is there. *)
+(* [fur] comes with fennec. The reader needs no [ocamlmerlin-mlx], but asks it if it is there. *)
 let probe_tools () : tool list =
-  let fennec_cli = "opam install fennec-cli" in
-  [ { name = "fennec"; required = true; purpose = "bundles, styles and this command"; found = which "fennec"; remedy = fennec_cli };
-    { name = "fur"; required = true; purpose = "reads .mlx in a build"; found = which "fur"; remedy = fennec_cli };
-    { name = "ocamlmerlin-fur"; required = true; purpose = "reads .mlx in an editor"; found = which "ocamlmerlin-fur"; remedy = fennec_cli };
+  let fennec = "opam install fennec" in
+  [ { name = "fennec"; required = true; purpose = "bundles, styles and this command"; found = which "fennec"; remedy = fennec };
+    { name = "fur"; required = true; purpose = "reads .mlx in a build"; found = which "fur"; remedy = fennec };
+    { name = "ocamlmerlin-fur"; required = true; purpose = "reads .mlx in an editor"; found = which "ocamlmerlin-fur"; remedy = fennec };
     { name = "ocamlmerlin-mlx"; required = false;
       purpose = "OPTIONAL: an editor still knows the rest of a .mlx that is broken";
       found = which "ocamlmerlin-mlx";

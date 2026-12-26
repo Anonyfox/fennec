@@ -1,0 +1,1585 @@
+==== app.mli
+(** The program under test, as HTTP and browser tests meet it: an address, started for them or already there.
+
+    {[
+      let () = Hunt.app (Hunt.App.command (fun port -> [ "../bin/server.exe"; "--port"; string_of_int port ]))
+    ]}
+
+    Any program will do, in any language. *)
+
+(** When a started program counts as up. *)
+type ready =
+  | Listening  (** its port accepts connections (the default) *)
+  | Answers of string  (** a GET of this path answers, with anything below 500 *)
+  | Prints of string  (** this text appeared in its output *)
+
+type t
+
+(** [command argv] starts [argv port] on a free port; the program also finds the port in [PORT]. Everything it
+    starts ends with the tests.
+    @param at_time what it takes for now, ["2026-12-31T23:59"]; its clock goes on from there, and [advance 3600.] in an HTTP or a
+    browser test moves it on. The pages it serves have the same time. For any program that asks the system for the time, whatever
+    its language. Its own waits last as long as ever
+    @param env more environment, given the port: a database of its own, a test key
+    @param endpoints addresses besides the main one, by name, for a program that listens on several ports
+    @param https it speaks TLS; any certificate will do
+    @param timeout seconds it may take to be ready (default 30) *)
+val command :
+  ?at_time:string ->
+  ?env:(int -> (string * string) list) ->
+  ?cwd:string ->
+  ?ready:ready ->
+  ?endpoints:(int -> (string * string) list) ->
+  ?https:bool ->
+  ?timeout:float ->
+  (int -> string list) ->
+  t
+
+(** An app with a folder that takes long to fill, a database with a company in it: filled once, and every test file's instance
+    gets a copy of its own to change. A copy costs next to nothing where the file system can share content (APFS, Btrfs, XFS).
+    {[
+      let () = Hunt.app (Hunt.App.prepared
+          (fun dir -> Shop.Seed.write (Filename.concat dir "shop.db"))
+          (fun dir -> Hunt.App.command ~env:(fun _ -> [ ("DB", Filename.concat dir "shop.db") ]) (fun port -> ...)))
+    ]}
+    What fills it closes what it opened. It runs once for each runner; to keep the result from one run to the next, let a dune
+    rule make it. *)
+val prepared : (string -> unit) -> (string -> t) -> t
+
+(** Something already running: a staging server, a container. *)
+val at : ?endpoints:(string * string) list -> string -> t
+
+(** {1 For a harness}
+
+    A tool that starts the app itself (a framework's own test command) hands the address over in the environment;
+    it wins over the runner's [~app]. *)
+
+(** [HUNT_URL] *)
+val env_url : string
+
+(** [HUNT_ENDPOINTS] *)
+val env_endpoints : string
+
+(** [name=url name=url] *)
+val encode_endpoints : (string * string) list -> string
+
+(**/**)
+
+type instance = { url : Url.t; endpoints : (string * string) list; process : Process.t option }
+
+(** Whether some app is not on this machine. *)
+val elsewhere : bool ref
+
+val decode_endpoints : string -> (string * string) list
+val from_environment : unit -> t option
+val endpoint : (string * string) list -> string -> (string, string) result
+val with_instance : ?timeout:float -> t -> (instance -> 'a) -> 'a
+
+(** How far its time of day is from the real one, in nanoseconds, if it has one of its own. *)
+val moved : instance -> int option
+
+val advance : instance -> float -> unit
+val is_started : t -> bool
+==== browser.mli
+(** Write browser tests: a real Chrome, driven the way a person uses it.
+
+    {[
+      open Hunt.Browser
+
+      let%browser "apply with a CV" = fun page ->
+        page
+        |> goto "/jobs/night-watch"
+        |> click "text=Apply"
+        |> fill "label=Your name" "Rumi"
+        |> upload "input[name=cv]" ~filename:"cv.pdf" ~content_type:"application/pdf" pdf
+        |> click "form button[type=submit]"
+        |> expect_text ".notice" "Your application is in"
+        |> ignore
+    ]}
+
+    No driver to install: hunt finds the Chrome or Chromium on the machine ([CHROME] names another) and speaks to it itself.
+    Each test has a page with cookies and storage of its own. A failed step reports every step before it, what the element
+    looked like, what the page logged, and what usually causes this.
+
+    Requests go to the same app, and are the quickest way to what a test needs before it starts, or to see what came of it:
+    [Hunt.Http.post "/api/orders" ~json:order; page |> goto "/orders" |> ...]. They have cookies of their own.
+
+    An element is named by a CSS selector, or as a person would: [text=Sign in] is the innermost element with exactly that
+    text, [label=Email] the field with that label or placeholder. Both work after a CSS scope: [".cart text=Remove"].
+    [li:has-text("Pears") button] is the button in the item that says so, [li nth=0] the first item and [nth=-1] the last,
+    [".cart >> text=Remove"] the second inside the first. Open shadow roots are searched like the rest of the page; into a
+    frame of the same site it goes with [">>"]: ["iframe >> text=Pay"]. {!Http} reads the same language. *)
+
+include Steps.PAGE
+include module type of Hunt_unit.Text
+
+(** What every page starts with, those of {!another} and {!opened_by} too:
+    {[
+      (* test/app.ml *)
+      let () = Hunt.Browser.(always (fun page -> page |> intercept "https://tiles.example/*" (fun _ -> tile) |> wait_up_to 10.))
+    ]}
+    Pages have no internet: what is not on this machine does not answer, so no test depends on it, and none leaves a trace
+    there. Answer what the pages need with {!intercept}, or set [HUNT_INTERNET=1]. An app that is elsewhere ({!App.at},
+    [HUNT_URL]) has it. A name that ends in [.test] is this machine: [goto ~host:"shop.test" "/"]. *)
+val always : (page -> page) -> unit
+
+(** On a machine without Chrome, browser tests are skipped and the run says so; without this they fail. For a package whose
+    tests run on machines that are not yours, as opam's do:
+    {[
+      let () = Hunt.Browser.optional ()
+    ]} *)
+val optional : unit -> unit
+
+(** Register a test without the ppx, against an app of its own if given. *)
+val test : ?app:App.t -> string -> (page -> unit) -> unit
+
+(**/**)
+
+module Ppx : sig
+  val test : Hunt_unit.case -> (page -> unit) -> unit
+end
+==== clock.mli
+(** A clock the test moves.
+
+    Code that takes its clock as an argument can be tested through an hour of retries in no time:
+    {[
+      let clock = Hunt.Clock.make () in
+      Eio.Fiber.both
+        (fun () -> Mailer.run ~clock:(Hunt.Clock.eio clock) mailer)
+        (fun () ->
+          Hunt.Clock.advance clock 3600.;
+          check "three attempts" (Mailer.attempts mailer = 3))
+    ]} *)
+
+type t
+
+(** Starts [at] this time (default [0.]) and stands still. *)
+val make : ?at:float -> unit -> t
+
+val now : t -> float
+
+(** Move on by this many seconds. Whoever sleeps until some time on the way wakes in order, at that time, and runs
+    before the clock goes further. *)
+val advance : t -> float -> unit
+
+(** How many are asleep on it. *)
+val sleepers : t -> int
+
+(** As the clock Eio code expects. *)
+val eio : t -> float Eio.Time.clock_ty Eio.Resource.t
+==== driver.mli
+(** The steps of a browser test over any {!Backend.S}: the real browser, or a fake one in hunt's own tests. *)
+
+module Make (B : Backend.S) : sig
+  include Steps.PAGE
+
+    (** What the steps drive. [trace] will have the steps, the last first; [app_clock] is the app's, which its pages share; [prepare] is done to it, and to every page that comes
+        of it; [pictures] is the folder {!picture} writes to. *)
+    val page :
+      ?trace:Failure.step list ref -> backend:B.t -> now:(unit -> float) -> ?base_url:string -> ?endpoints:(string * string) list ->
+      ?pictures:string -> ?app_clock:Backend.app_clock -> ?prepare:(page -> page) -> timeout:float -> unit -> page
+
+    val backend : page -> B.t
+
+    (** The steps so far, in order. *)
+    val trace : page -> Failure.step list
+
+    (** A step's condition did not hold; its trace has the reason. *)
+    exception Step_failed
+end
+==== http.mli
+(** Write HTTP tests: requests to a running server, and what must be true of its answers.
+
+    {[
+      open Hunt.Http
+
+      let%http "accounts" = fun () ->
+        check "a wrong password is refused" (fun () ->
+            post "/login" ~form:[ ("name", "ada"); ("password", "nope") ] ~expect:[ status 401 ]);
+        check "a login lasts" (fun () ->
+            post "/login" ~form:[ ("name", "ada"); ("password", "right") ] ~expect:[ redirect_to "/home" ];
+            get "/home" ~expect:[ status 200; body_contains "Hello, Ada" ])
+    ]}
+
+    Each request is asked once and judged once: no retries, so a flaky answer shows. Each {!check} starts with no
+    cookies and keeps those it is given, as a browser session would. The server is the runner's app, see {!App}. *)
+
+type response = Http_client.response = { status : int; headers : (string * string) list; body : string }
+
+(** Raises [Failure] with the reason when it does not hold. *)
+type assertion = response -> unit
+
+(** {1 Tests} *)
+
+(** One test case: a session of its own. A suite without any is one test itself. *)
+val check : string -> (unit -> unit) -> unit
+
+(** Register a suite without the ppx, against an app of its own if given. *)
+val suite : ?app:App.t -> string -> (unit -> unit) -> unit
+
+(** {1 Who is asking}
+
+    Every request comes from a client: its cookies, and what all its requests have in common. A test starts with one that has
+    none; for a second user, or a header every request needs, make another.
+    {[
+      let ada = client () and api = client ~endpoint:"api" ~headers:[ bearer token ] () in
+      as_ ada (fun () -> submit "/login" [ ("name", "ada"); ("password", "right") ]);
+      as_ api (fun () -> get "/orders" ~expect:[ json_length "" 0 ]);
+      as_ ada (fun () -> get "/home" ~expect:[ html_text "h1" "Hello, Ada" ])
+    ]} *)
+
+type client
+
+(** [at] is another server than the app. With it requests work anywhere, in a system or a unit test too:
+    [as_ (client ~at:"http://localhost:4000" ()) (fun () -> get "/health" ~expect:[ status 200 ])]. What is not given is as for the client
+    that is asking now, but for its cookies. *)
+val client : ?at:string -> ?endpoint:string -> ?host:string -> ?headers:(string * string) list -> unit -> client
+
+val as_ : client -> (unit -> 'a) -> 'a
+
+(** The app's clock goes on by so many seconds, for all that the tests of this file still ask: [advance 3600.] and the login has
+    run out. For an app started with [~at_time] ({!App.command}). *)
+val advance : float -> unit
+
+(** {1 Requests}
+
+    A path goes to the app; a whole address, [http://…], goes there. [endpoint] names another address of an app that has
+    several. [host] changes the Host header only, for a server that serves several names.
+
+    A request has at most one of [body], [form], [json] and [multipart]; the last three set its content type.
+    [follow] goes where a redirect leads, up to 10 times. A request may take [timeout] seconds (default 10). *)
+
+(** One part of a multipart body: a field, or a file. *)
+type part
+
+val field : string -> string -> part
+val file : name:string -> filename:string -> ?content_type:string -> string -> part
+
+val get :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?query:(string * string) list -> ?follow:bool ->
+  ?timeout:float -> ?expect:assertion list -> string -> unit
+
+val post :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list ->
+  ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float ->
+  ?expect:assertion list -> string -> unit
+
+val put :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list ->
+  ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float ->
+  ?expect:assertion list -> string -> unit
+
+val patch :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list ->
+  ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float ->
+  ?expect:assertion list -> string -> unit
+
+val delete :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?body:string -> ?query:(string * string) list ->
+  ?form:(string * string) list -> ?json:Yojson.Safe.t -> ?multipart:part list -> ?follow:bool -> ?timeout:float ->
+  ?expect:assertion list -> string -> unit
+
+val head :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?query:(string * string) list -> ?follow:bool ->
+  ?timeout:float -> ?expect:assertion list -> string -> unit
+
+val options :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?query:(string * string) list -> ?follow:bool ->
+  ?timeout:float -> ?expect:assertion list -> string -> unit
+
+(** {2 Forms} *)
+
+(** Fill in and send the form on a page, as a browser would: open [page], take the form that has these fields (or the
+    one that goes to [action]), and send them with its hidden inputs, CSRF token included, to where it goes. If several
+    forms have the fields, it is the one that goes back to the page; if none does, name the [action].
+    {[ submit "/login" [ ("name", "ada"); ("password", "right") ] ~expect:[ redirect_to "/home" ] ]} *)
+val submit :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?action:string -> ?files:part list -> ?follow:bool ->
+  ?timeout:float -> ?expect:assertion list -> string -> (string * string) list -> unit
+
+(** The value of a hidden input on the last page, for a request {!submit} does not cover. *)
+val hidden : string -> string
+
+val hidden_opt : string -> string option
+
+(** {2 Headers to send} *)
+
+val basic_auth : string -> string -> string * string
+val bearer : string -> string * string
+
+(** {1 What must be true}
+
+    {2 Status} *)
+
+val status : int -> assertion
+val status_not : int -> assertion
+val status_2xx : assertion
+val status_3xx : assertion
+val status_4xx : assertion
+val status_5xx : assertion
+
+(** A 3xx whose [Location] contains this. *)
+val redirect_to : string -> assertion
+
+(** {2 Body} *)
+
+val body_is : string -> assertion
+val body_contains : string -> assertion
+val body_not_contains : string -> assertion
+
+(** Perl syntax. *)
+val body_matches : string -> assertion
+
+val body_empty : assertion
+val body_not_empty : assertion
+val body_length : int -> assertion
+val min_body_length : int -> assertion
+
+(** The same as in this file, next to the test: for an answer too long to write out. [HUNT_UPDATE=1] accepts what comes. *)
+val body_golden : string -> assertion
+
+(** {2 HTML}
+
+    What a page holds, by selector rather than by its markup: CSS, [text=Sign in], [label=Email], [li:has-text("Ada") a], and the
+    rest of {!Browser}'s language, but for what only a browser knows ([:hover]). *)
+
+val html_has : string -> assertion
+val html_has_no : string -> assertion
+
+(** [html_text ".total" "12.50"]: an element that matches says this, somewhere in its text. *)
+val html_text : string -> string -> assertion
+
+val html_count : string -> int -> assertion
+
+(** [html_attr "link[rel=canonical]" "href" "/beds"] *)
+val html_attr : string -> string -> string -> assertion
+
+(** {2 Headers and cookies} *)
+
+val header_is : string -> string -> assertion
+val header_contains : string -> string -> assertion
+val has_header : string -> assertion
+val no_header : string -> assertion
+val content_type : string -> assertion
+val is_json : assertion
+val is_html : assertion
+
+(** The response sets this cookie. *)
+val has_cookie : string -> assertion
+
+val no_cookie : string -> assertion
+
+(** {2 JSON}
+
+    A path is keys and positions with dots: ["items.0.name"]; [""] is the whole body. *)
+
+(** Equal, in whatever order the keys are. *)
+val json_is : string -> Yojson.Safe.t -> assertion
+
+(** Equal as text: ["42"] is the number and the string. *)
+val json_path_is : string -> string -> assertion
+
+val json_path_contains : string -> string -> assertion
+val json_path_matches : string -> string -> assertion
+val json_has : string -> assertion
+val json_length : string -> int -> assertion
+val json_is_string : string -> assertion
+val json_is_number : string -> assertion
+val json_is_bool : string -> assertion
+val json_is_null : string -> assertion
+val json_is_array : string -> assertion
+val json_is_uuid : string -> assertion
+val json_is_datetime : string -> assertion
+
+(** {2 Anything else} *)
+
+(** The request took at most this many milliseconds, on a computer of today: a slower one has as much more. *)
+val max_elapsed : float -> assertion
+
+val expect : (response -> unit) -> assertion
+
+(** {1 The last response} *)
+
+val response : unit -> response
+val response_status : unit -> int
+val response_body : unit -> string
+val elapsed_ms : unit -> float
+val header : string -> string
+val header_opt : string -> string option
+val json : unit -> Yojson.Safe.t
+
+(** The value at a path, as text. *)
+val json_path : string -> string
+
+val json_field : string -> string
+
+(** {2 Of a page}
+
+    The same selectors, to go on with what they find: [get (Option.get (read_attr "a.next" "href"))]. *)
+
+(** The text of the first element. *)
+val read_text : string -> string
+
+(** The text of each. *)
+val read_texts : string -> string list
+
+val read_attr : string -> string -> string option
+val read_attrs : string -> string -> string list
+val read_count : string -> int
+
+(** {2 Cookies} *)
+
+(** A cookie this client holds. *)
+val cookie : string -> string
+
+val cookie_opt : string -> string option
+
+include module type of Hunt_unit.Text
+
+(** {1 WebSockets} *)
+
+(** Open a WebSocket on a path of the app (or a whole [ws://…] address), with this session's cookies, for as long as the function
+    runs. [protocols] are the subprotocols to offer. A server that refuses fails the test with its answer. *)
+val websocket :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?protocols:string list -> string -> (Websocket.t -> 'a) -> 'a
+
+(** {1 Answers that go on} *)
+
+(** Ask, and read the answer while the server still writes it: server-sent events, a stream of lines. See {!Stream}. It is a [GET],
+    or a [POST] if it has a body; the status must be 2xx unless [expect] says otherwise. *)
+val stream :
+  ?headers:(string * string) list -> ?host:string -> ?endpoint:string -> ?json:Yojson.Safe.t -> ?form:(string * string) list -> ?body:string ->
+  ?meth:string -> ?expect:assertion list -> string -> (Stream.t -> 'a) -> 'a
+
+(** {1 Time and load} *)
+
+(** Try again until it stops raising, for [within] seconds (default 5): for what the server does later, a job or a
+    delivery. *)
+val eventually : ?within:float -> ?interval:float -> (unit -> 'a) -> 'a
+
+(** {!Load.run} where each client has a session and keeps its connection. The result is printed with the test. *)
+val load : ?clients:int -> ?calls:int -> ?seconds:float -> (unit -> unit) -> Load.t
+
+(** {1 What the server sends} *)
+
+(** A receiver for as long as the function runs, and what it received: [Stub.http], for a single test.
+    {[
+      let deliveries = sink (fun ~url ~received ->
+          post "/webhooks" ~json:(`Assoc [ ("url", `String url) ]);
+          post "/orders" ~json:order;
+          eventually (fun () -> if received () = [] then failwith "no delivery"))
+    ]} *)
+val sink : (url:string -> received:(unit -> Stub.request list) -> unit) -> Stub.request list
+
+(**/**)
+
+module Ppx : sig
+  val suite : Hunt_unit.case -> (unit -> unit) -> unit
+end
+
+(** Requests in there go to this app: for a test of another kind. *)
+val beside : Scenario.world -> App.instance option -> (unit -> 'a) -> 'a
+==== hunt.mli
+(** One tool for every kind of test, from an assertion beside the code to a real browser.
+
+    - {!Unit}: [let%test], [let%test_unit], [let%golden], in the source file they are about.
+    - {!Prop}: [let%prop], a property over generated values, there too.
+    - {!Http}: [let%http], requests to a running server.
+    - {!Browser}: [let%browser], a real Chrome.
+    - {!System}: [let%system], whole programs, their processes, files and ports.
+
+    Around them: {!App} says how to start the program under test, {!Stub} stands in for the services it calls, {!Load} asks many
+    times at once, {!Clock} is a clock the test moves. {!Websocket} is what {!Http.websocket} opens, {!Stream} what
+    {!Http.stream} reads.
+
+    Every wait has a limit, and every limit is for a computer of today. A machine that is slower at the time has as much more:
+    see {!Hunt_unit.Slowness}.
+
+    One stanza wires a library's own tests, and one of the same shape a folder of tests against the running program:
+    {v
+    ; src/dune
+    (library
+     (name shop)
+     (inline_tests)
+     (preprocess (pps hunt.ppx)))
+
+    ; test/dune
+    (library
+     (name shop_tests)
+     (libraries hunt)
+     (inline_tests (deps ../bin/server.exe))
+     (preprocess (pps hunt.ppx)))
+    v}
+    {[
+      (* test/app.ml *)
+      let () = Hunt.app (Hunt.App.command (fun port -> [ "../bin/server.exe"; "--port"; string_of_int port ]))
+
+      (* test/login_test.ml *)
+      open Hunt.Http
+      let%http "the front page is there" = fun () -> get "/" ~expect:[ status 200; is_html ]
+    ]}
+    [dune test] builds and runs all of it. Tests vanish from a release build. *)
+
+module Unit = Hunt_unit
+module Prop = Hunt_prop
+module Http = Http
+module Browser = Browser
+module System = System
+module App = App
+module Websocket = Websocket
+module Stream = Stream
+module Stub = Stub
+module Load = Load
+module Clock = Clock
+
+(** What the HTTP and browser tests of this runner go to. Each test file gets an instance of its own, so files run side by
+    side and cannot disturb each other; the tests of one file run in order against the same instance. An address in
+    [HUNT_URL] is used instead. *)
+val app : App.t -> unit
+
+(** {1 A runner of your own}
+
+    For a program rather than a library's generated runner: its own tests, and the HTTP, browser and system tests of the
+    libraries linked into it whole ([(link_flags (-linkall))]). With [~libraries:true] their inline tests too, if the
+    library has no [(inline_tests)]: one runner to link and start instead of one for each. *)
+
+(** Run every test and exit: 0 all passed, 1 something failed, 2 a wrong command line, 3 nothing matched. [--help] lists the
+    options. *)
+val main : ?app:App.t -> ?libraries:bool -> unit -> 'a
+
+(** {!main}, returning the exit code. *)
+val run : ?app:App.t -> ?libraries:bool -> unit -> int
+
+(**/**)
+
+(* for hunt's own tests *)
+module Private : sig
+  module Backend = Backend
+  module Driver = Driver
+  module Failure = Failure
+  module Reporter = Reporter
+end
+==== load.mli
+(** How something holds up when many ask at once.
+
+    {[
+      let%http "the front page under load" = fun () ->
+        load ~clients:50 ~calls:5000 (fun () -> get "/" ~expect:[ status 200 ])
+        |> Load.expect ~p99:20. ~per_second:2000.
+    ]}
+
+    {!Http.load} gives each client a session and a connection of its own; {!run} takes any function. One
+    process generates the load, on one core: it finds a slow page or a lock everyone waits for, not the limits
+    of a server faster than itself. *)
+
+type t = {
+  calls : int;
+  errors : int;
+  first_error : string option;
+  seconds : float;
+  per_second : float;
+  p50 : float;  (** milliseconds *)
+  p95 : float;
+  p99 : float;
+  slowest : float;
+}
+
+(** Call [f] from [clients] fibers (default 10), [calls] times in all (default 1000) or for [seconds]. A call that
+    raises counts as an error. [client] wraps each fiber's work, to give it something of its own. *)
+val run : ?clients:int -> ?calls:int -> ?seconds:float -> ?client:((unit -> unit) -> unit) -> (unit -> unit) -> t
+
+(** Fail unless the limits hold: percentiles in milliseconds, a rate, and at most [errors] failures (default 0). They are for a
+    computer of today, and as much wider on a slower one. What else runs beside the test takes its part, so leave room. *)
+val expect : ?p50:float -> ?p95:float -> ?p99:float -> ?per_second:float -> ?errors:int -> t -> unit
+
+val to_string : t -> string
+==== steps.mli
+(** The steps of a browser test. Every one takes the page and returns it, waits for what it needs, and notes itself in the
+    page's trace, so a failure can say what was done and which step it was. {!Driver} has the
+    steps, {!Browser} shows them. *)
+
+module type PAGE = sig
+  type page
+  type file = Backend.Action.file = { filename : string; content_type : string; data : string }
+
+  (** {2 Navigation} *)
+
+  (** Go to a path (a leading ['/'] goes to the app) or an absolute URL, and wait for
+      the load event.
+
+      [endpoint] names another address of an app that has several, see {!App.command}: [goto ~endpoint:"admin" "/login"].
+      [host] keeps the address and changes the name in it, for a server that serves several names:
+      [goto ~host:"admin.localhost" "/login"]. *)
+  val goto : ?host:string -> ?endpoint:string -> string -> page -> page
+
+  (** What the browser's own buttons do. *)
+
+  val reload : page -> page
+  val back : page -> page
+  val forward : page -> page
+
+  (** A second page that shares nothing with the first, cookies included: another user. Its steps appear in the same
+      report, under its name.
+      {[
+        let%browser "a message from one appears for the other" = fun ada ->
+          let bob = another ~name:"bob" ada in
+          ada |> goto "/room" |> ignore;
+          bob |> goto "/room" |> ignore;
+          ada |> type_enter ".composer input" "hello" |> ignore;
+          bob |> expect_text ".feed" "hello" |> ignore
+      ]} *)
+  val another : ?name:string -> page -> page
+
+  (** {2 Actions}
+
+      An element is named as a person would name it: ["button=Save"], ["link=Orders"], ["label=Email"], ["text=Sign in"],
+      ["dialog=Cart >> button^=Pay"], or by CSS. {!Hunt_unit.Selector} has the whole language.
+
+      Each first waits until its element can be used (it is visible, enabled, at rest, nothing is over it), so nothing is
+      needed before it. The mouse and the keyboard are the browser's own, so the page gets the same events as from a
+      person. If several elements match, it is the first that can be seen; the report says so.
+
+      [holding] is a key kept down meanwhile: [click ~holding:"Shift" "text=Pears"]. *)
+
+  val click : ?holding:string -> string -> page -> page
+
+  (** [hold sel steps]: the mouse goes down on the element, stays there during these steps, and comes up:
+      [page |> hold "button=Hold to send" (expect_visible ".sent")]. *)
+  val hold : string -> (page -> 'a) -> page -> page
+
+  val double_click : string -> page -> page
+  val right_click : string -> page -> page
+  val hover : string -> page -> page
+
+  (** Tick a box or choose a radio button, if it is not already so. *)
+  val check : string -> page -> page
+
+  val uncheck : string -> page -> page
+
+  (** [fill selector value] — type [value] into a field; on a [<select>], pick the option whose value — or
+      else visible label, as a person picks — is [value]. No such option fails the step, listing them. *)
+  val fill : string -> string -> page -> page
+
+  (** Type into the field key by key, after what it holds: for a page that listens to each key. {!fill} is quicker. *)
+  val type_text : string -> string -> page -> page
+
+  (** [press selector key] with the element focused: ["Enter"], ["Tab"], ["Escape"], ["Space"], ["Backspace"], ["Delete"],
+      ["ArrowUp"] …, ["Home"], ["End"], ["PageUp"], ["PageDown"], ["F1"] … or a character, also held together:
+      ["Shift+Tab"], ["Control+k"]; ["Mod"] is Command on a Mac and Control elsewhere. What the browser does with a key
+      happens: Enter submits, Space ticks. [press "body"] leaves the focus where it is. *)
+  val press : string -> string -> page -> page
+
+  val focus : string -> page -> page
+  val blur : string -> page -> page
+
+  (** Actions do this themselves; for a page that loads more as one goes down. *)
+  val scroll_to : string -> page -> page
+
+  (** Upload a file in a browser test: [upload selector ~filename ?content_type data] attaches it to the
+      [<input type=file>] at [selector], as if the user picked it (then submit its form as usual). Waits
+      for the input to be present, not visible: a styled upload button usually hides the real input.
+      {[ page |> upload "input[name=cv]" ~filename:"cv.pdf" ~content_type:"application/pdf" pdf_bytes ]} *)
+  val upload : string -> filename:string -> ?content_type:string -> string -> page -> page
+
+  (** Several files at once: name, content type, content. *)
+  val upload_files : string -> (string * string * string) list -> page -> page
+
+  (** Drag and drop in a browser test: [drag source target] picks up the element at [source] and drops
+      it on [target] — the HTML drag-and-drop events a user's drag fires ([dragstart], [dragenter],
+      [dragover], [drop], [dragend]) sharing one [DataTransfer], so what the page puts in on pickup is what its drop handler reads. Waits for the source to be actionable and
+      the target to be visible. What is not [draggable] is moved with the mouse.
+      {[ page |> drag "[data-card=dig]" "[data-column=done]" |> expect_text "[data-column=done]" "Dig" ]} *)
+  val drag : string -> string -> page -> page
+
+  (** [type_enter selector value]: {!fill} then {!press} ["Enter"]. *)
+  val type_enter : string -> string -> page -> page
+
+  (** Put this into the field as if from the clipboard: a page may take it in its own way, or not at all. *)
+  val paste : string -> string -> page -> page
+
+  (** {2 What depends on when} *)
+
+  (** What the page asks the server during these steps gets there only after them, in its order: to see what it shows meanwhile.
+      {[
+        page |> unanswered (fun page -> page |> click "button=Pay" |> expect_disabled "button=Pay" |> expect_text ".state" "Paying")
+        |> expect_text ".state" "Paid"
+      ]}
+      That is every page, [fetch] and message over a WebSocket; with [only], just requests whose address or body, and messages
+      whose text, contain this. *)
+  val unanswered : ?only:string -> (page -> page) -> page -> page
+
+  (** [repeat (click "button=Menu") ~until:(expect_visible ".menu")] does it again as long as it comes to nothing: for a page
+      whose buttons are there before the script that serves them. *)
+  val repeat : (page -> page) -> until:(page -> page) -> page -> page
+
+  (** {2 What a step brings about besides} *)
+
+  (** [page |> accept_dialogs |> click "text=Delete"]: from here on [confirm] is answered with yes, a [prompt] with [typing].
+      Unless told, hunt says no to both, and the report shows the question. An [alert] never holds anything up. *)
+  val accept_dialogs : ?typing:string -> page -> page
+
+  val dismiss_dialogs : page -> page
+
+  (** The page asked or said this, or does so in time. *)
+  val expect_dialog : string -> page -> page
+
+  (** The page that a step opens, a new tab or window:
+      [let receipt = page |> opened_by (click "text=Receipt") in receipt |> expect_text "h1" "Receipt"].
+
+      A page and one it opened that talk to each other ([window.opener]) need real windows, and those cost more: say so in
+      the test's name, [let%browser "a login in a popup [window]" = fun page -> ...]. *)
+  val opened_by : ?name:string -> (page -> page) -> page -> page
+
+  (** The file that a step downloads: [let file = page |> downloaded_by (click "text=Export") in file.data]. *)
+  val downloaded_by : (page -> page) -> page -> file
+
+  (** {2 Scoping} *)
+
+  (** [within selector f] runs [f] with every selector inside it prefixed by [selector], then
+      returns the original page — so a block of steps can be scoped to a region. *)
+  val within : string -> (page -> 'a) -> page -> page
+
+  (** {2 What must become true}
+
+      Each waits, inside the page, until it holds, and fails when the step's time runs out ([--timeout], 5 seconds, as much
+      more on a slow machine as that is slower). So a click whose effect takes a moment needs nothing in between, and no test
+      sleeps. *)
+
+  (** The steps after it have this many seconds each: [page |> wait_up_to 20. |> expect_visible ".report"]. *)
+  val wait_up_to : float -> page -> page
+
+  val wait_visible : string -> page -> page
+  val wait_hidden : string -> page -> page
+  val expect_visible : string -> page -> page
+  val expect_hidden : string -> page -> page
+
+  (** matches \>= 1 element *)
+  val expect_present : string -> page -> page
+
+  (** matches 0 elements *)
+  val expect_detached : string -> page -> page
+
+  (** [expect_text selector substring]: the element's text contains [substring]. *)
+  val expect_text : string -> string -> page -> page
+
+  (** The whole text, but for white space. *)
+  val expect_text_is : string -> string -> page -> page
+
+  (** The element is there, without this in its text. *)
+  val expect_no_text : string -> string -> page -> page
+
+  (** The whole texts of all that match and can be seen, in this order: [expect_texts "li" [ "Pears"; "Plums" ]]. *)
+  val expect_texts : string -> string list -> page -> page
+
+  (** [expect_value selector value]: an input's [value] equals [value]. *)
+  val expect_value : string -> string -> page -> page
+
+  (** [expect_checked selector] / [expect_unchecked selector]: the element's [checked] PROPERTY (a
+      checkbox/radio's live state — NOT the HTML attribute) is [true] / [false]. *)
+  val expect_checked : string -> page -> page
+
+  val expect_unchecked : string -> page -> page
+
+  val expect_enabled : string -> page -> page
+  val expect_disabled : string -> page -> page
+  val expect_focused : string -> page -> page
+
+  (** Some of it is inside the window. *)
+  val expect_in_view : string -> page -> page
+
+  (** Nothing is wider than the window, so nobody has to scroll sideways: [page |> resize 375 812 |> expect_fits]. Inside {!within}
+      it is about that element. A failure names what sticks out. *)
+  val expect_fits : page -> page
+
+  (** As the browser computes it: [expect_style ".total" "color" "rgb(255, 0, 0)"]. For a class, name it in a selector. *)
+  val expect_style : string -> string -> string -> page -> page
+
+  (** [expect_attr selector name value]: the attribute equals [value]. *)
+  val expect_attr : string -> string -> string -> page -> page
+
+  (** [expect_count selector n]: [querySelectorAll] length equals [n]. *)
+  val expect_count : string -> int -> page -> page
+
+  (** URL ([pathname + search]) contains the substring. *)
+  val expect_url : string -> page -> page
+
+  (** The whole of it. *)
+  val expect_url_is : string -> page -> page
+
+  (** A JavaScript expression becomes true; one that is a promise is asked again until it promises something true. [descr] labels the step in a trace. *)
+  val expect_js : ?descr:string -> string -> page -> page
+
+  (** Alias of {!expect_js}, read as a wait rather than an assertion. *)
+  val wait_for : ?descr:string -> string -> page -> page
+
+  (** {2 Reads}
+
+      These end a pipe: they return a value, not the page. One that needs an element waits for it first. *)
+
+  val read_text : string -> page -> string
+
+  (** Now, without waiting: for what is there sometimes, [if is_visible ".cookies" page then ignore (click "text=No" page)]. *)
+  val is_visible : string -> page -> bool
+
+  (** Of everything that matches now. *)
+  val read_texts : string -> page -> string list
+
+  val read_count : string -> page -> int
+  val read_value : string -> page -> string option
+
+  (** [read_attr selector name] *)
+  val read_attr : string -> string -> page -> string option
+
+  val read_url : page -> string
+
+  (** The messages it sent over its WebSockets that contain this, oldest first: one click, one order.
+      [List.length (read_sent "orders.create" page) = 1] *)
+  val read_sent : string -> page -> string list
+
+  (** What the page, or a key like ["Mod+c"], copied last. Each page has a clipboard of its own; yours stays as it is. *)
+  val read_clipboard : page -> string
+
+  (** So far the page logged no error or warning, threw nothing, and every script, style sheet and picture loaded. *)
+  val expect_no_errors : page -> page
+
+  (** {2 Pictures} *)
+
+  (** [expect_screenshot "home"] compares the page, or the element at [selector], with [screenshots/home.<system>.png] next
+      to the test; systems draw text differently, so each has its own. The picture is taken once the page stands still,
+      with animations and the text cursor off. [HUNT_UPDATE=1] accepts what it sees; a failure says where the new picture
+      and the difference are. [tolerance] is the share of pixels that may differ (default 0; differences too slight to see
+      never count). What changes on its own is left out with [hiding]. [full] is the whole page,
+      not the window. *)
+  val expect_screenshot : ?selector:string -> ?full:bool -> ?hiding:string -> ?tolerance:float -> string -> page -> page
+
+  (** A picture for you to look at, compared with nothing: [picture "cart-phone"] writes [cart-phone.png] into the folder of
+      [--screenshots] or [HUNT_SCREENSHOTS]. Without one it does nothing and costs nothing. *)
+  val picture : ?selector:string -> ?full:bool -> string -> page -> page
+
+  (** {2 The world around the page} *)
+
+  (** The size of the window (1280 by 800 at first). *)
+  val resize : int -> int -> page -> page
+
+  (** Stop the page's clock at this time, for everything opened from here on:
+      [page |> at_time "2026-01-02T09:00:00Z" |> goto "/calendar"]. Timers go on. *)
+  val at_time : string -> page -> page
+
+  (** Move it on by so many seconds. What the page meant to do in that time, it does now: [advance 3600.] signs out an idle
+      user. After {!at_time}, or with an app started [~at_time], whose clock goes on with it. Cookies that end
+      after some time grow older too. *)
+  val advance : float -> page -> page
+
+  (** What differs from one visitor to the next, for this page from here on:
+      [page |> surroundings ~dark:true ~locale:"de-DE" ~timezone:"Europe/Berlin" |> goto "/"]. [mobile] is a touch screen
+      and a phone's layout, in the size of {!resize}. [location] is latitude and longitude. [allow] names what the browser
+      would ask about: ["notifications"], ["videoCapture"]. [hidden] puts another tab in front of it, as far as the page can tell. *)
+  val surroundings :
+    ?dark:bool -> ?reduced_motion:bool -> ?print:bool -> ?mobile:bool -> ?offline:bool -> ?hidden:bool -> ?locale:string -> ?timezone:string ->
+    ?location:float * float -> ?allow:string list -> page -> page
+
+  (** The same visitor on a device that holds passkeys: it makes one when the page asks for it and signs with it later, without a
+      window in which somebody has to touch something. This is a new tab with the same cookies, so go on with the page you get:
+      [page |> passkeys |> goto "/settings" |> click "text=Add a passkey"].
+      With [~verifies:false] it cannot tell who holds it, by a finger or a PIN: a server that insists on that has to refuse, and
+      one that does not has to name the passkeys that will do.
+      Browsers have passkeys on [localhost] and over HTTPS only. *)
+  val passkeys : ?verifies:bool -> page -> page
+
+  (** Answer the page's requests to an address yourself, from here on; they never leave the browser. [*] stands for anything, a
+      path alone is the app's.
+      {[
+        page
+        |> intercept "https://js.stripe.com/*" (fun _ -> Hunt.Stub.hang_up)
+        |> intercept "/api/prices" (fun _ -> Hunt.Stub.reply ~status:500 "")
+        |> goto "/shop" |> expect_text ".notice" "Prices are not available"
+      ]}
+      {!Hunt.Stub.pass} lets one go on after all, once the test has seen it. *)
+  val intercept : string -> (Stub.request -> Stub.reply) -> page -> page
+
+  (** The value of the app's cookie, also of one that scripts cannot see. *)
+  val read_cookie : string -> page -> string option
+
+  val set_cookie : string -> string -> page -> page
+
+  (** Do this once and go on from its result in every other test that asks for the same name: the cookies, the local storage and
+      the address the steps ended with. A login takes its time only the first time.
+      {[
+        let ada = remembered "ada" (fun page -> page |> goto "/login" |> fill "label=Name" "ada" |> click "text=Log in" |> expect_text "h1" "Hello")
+
+        let%browser "her orders" = fun page -> page |> ada |> goto "/orders" |> ignore
+      ]}
+      A test that signs out signs in by itself, or it does so for all. *)
+  val remembered : string -> (page -> page) -> page -> page
+
+  (** {2 Escape hatches}
+
+      Any JavaScript, promises awaited. To assert something, use {!expect_js}. *)
+
+  (** Run this in every document opened from here on, before its own scripts: something stored, or a browser without a feature.
+      [page |> before_load "delete window.PublicKeyCredential" |> goto "/login"] *)
+  val before_load : string -> page -> page
+
+  (** run JS for its side effect, keep piping *)
+  val eval : string -> page -> page
+
+  (** run JS and return its value as a string *)
+  val eval_get : string -> page -> string
+end
+==== stream.mli
+(** A response read while it is still being written: server-sent events, a long poll, a log that goes on.
+
+    {[
+      let%http "progress is told as it happens" = fun () ->
+        stream "/jobs/1/events" (fun s ->
+            post "/jobs/1/start";
+            Hunt.Unit.check_eq "first" ~expected:"started" ~got:(Hunt.Stream.event s).data;
+            ignore (Hunt.Stream.event ~within:10. s))
+    ]}
+
+    Opened with {!Http.stream}. Each wait fails when nothing comes [within] seconds (default 5), or the response ends. *)
+
+type t
+
+(** A server-sent event; its name is ["message"] unless the server gives one. Comments are passed over. *)
+type event = { event : string; data : string; id : string option }
+
+val event : ?within:float -> t -> event
+
+(** The next line, without its end. *)
+val line : ?within:float -> t -> string
+
+(** What has come and was not read yet, or else what comes next. *)
+val chunk : ?within:float -> t -> string
+
+(** Everything up to the end of the response. *)
+val rest : ?within:float -> t -> string
+
+(** Nothing comes for this many seconds (default 0.1). *)
+val quiet : ?during:float -> t -> unit
+
+(**/**)
+
+(* [read] gives the next bytes, or raises End_of_file *)
+val make : sw:Eio.Switch.t -> (unit -> string) -> t
+==== stub.mli
+(** Stand-ins for the services your program talks to: a payment API, a webhook receiver, a mail server.
+
+    A stub listens on a loopback port from the moment it is made, so its address can go into the app's
+    environment. It records what it receives and answers what you say.
+    {[
+      (* test/app.ml *)
+      let () = Hunt.app (Hunt.App.command (fun _ -> [ "../bin/shop.exe" ])
+          ~env:(fun _ -> [ ("PAYMENTS_URL", Hunt.Stub.url Services.payments) ]))
+
+      (* test/services.ml *)
+      let payments = Hunt.Stub.http () ~handler:(fun r ->
+          match r.path with
+          | "/charges" -> Hunt.Stub.json ~status:201 (`Assoc [ ("id", `String "ch_1") ])
+          | _ -> Hunt.Stub.reply ~status:404 "")
+
+      (* test/checkout_test.ml *)
+      let%http "an order charges once" = fun () ->
+        post "/orders" ~json:order ~expect:[ status 201 ];
+        match Hunt.Stub.await Services.payments 1 with
+        | [ charge ] -> assert (charge.path = "/charges")
+        | more -> failwith (string_of_int (List.length more))
+    ]} *)
+
+(** A running stub that receives ['a]. *)
+type 'a t
+
+(** {1 HTTP} *)
+
+(** Header names are as the client wrote them. *)
+type request = { meth : string; path : string; query : (string * string) list; headers : (string * string) list; body : string }
+
+type reply
+
+(** Answer everything with [handler] (default: [200 ok]). The handler runs on a thread of its own, one per
+    connection. [port] is for a client that cannot be told an address; any free one otherwise. *)
+val http : ?port:int -> ?handler:(request -> reply) -> unit -> request t
+
+val reply : ?status:int -> ?headers:(string * string) list -> string -> reply
+val json : ?status:int -> Yojson.Safe.t -> reply
+
+(** An answer in pieces, [every] so many seconds (default 0): a service that streams.
+    [stream ~headers:[ ("Content-Type", "text/event-stream") ] [ "data: one\n\n"; "data: two\n\n" ]] *)
+val stream : ?status:int -> ?headers:(string * string) list -> ?every:float -> string list -> reply
+
+(** Close the connection without an answer. *)
+val hang_up : reply
+
+(** Only for [Browser.intercept]: let the request go where it was going. So a test can count requests, refuse only the second one,
+    or make a real answer slow: [after 0.5 pass]. *)
+val pass : reply
+
+(** Take this many seconds first. *)
+val after : float -> reply -> reply
+
+(** {1 WebSockets} *)
+
+(** A WebSocket server, on any path. Each connection hears [greeting] first; [handler] answers a message with any number of them
+    (default: none). [received] is what clients sent. *)
+val websocket : ?port:int -> ?greeting:string list -> ?handler:(string -> string list) -> unit -> string t
+
+(** {1 Mail} *)
+
+type attachment = { filename : string; content_type : string; data : string }
+
+(** As its reader sees it: decoded, with the text and the HTML apart, either [""] when the mail has none. [body] is as it was
+    sent. The link in a mail: [Hunt_unit.Page.attr "link^=Confirm" "href" mail.html]. *)
+type mail = {
+  from : string;
+  recipients : string list;
+  subject : string;
+  text : string;
+  html : string;
+  attachments : attachment list;
+  headers : (string * string) list;
+  body : string;
+}
+
+(** An SMTP server that takes everything, whatever the login. *)
+val smtp : unit -> mail t
+
+(** {1 Any stub} *)
+
+(** [http://127.0.0.1:<port>], [ws://127.0.0.1:<port>], [smtp://127.0.0.1:<port>] *)
+val url : _ t -> string
+
+val port : _ t -> int
+
+(** What arrived so far, oldest first. *)
+val received : 'a t -> 'a list
+
+(** Wait until [n] have arrived, [within] seconds (default 5), and return them all. *)
+val await : ?within:float -> 'a t -> int -> 'a list
+
+(** Forget what arrived. *)
+val clear : _ t -> unit
+
+(** Stop listening. A stub otherwise lives as long as the program. *)
+val close : _ t -> unit
+
+(**/**)
+
+(** Seconds to wait, then what to do. *)
+val parts : reply -> float * [ `Answer of int * (string * string) list * string | `Hang_up | `Pass ]
+
+val request : meth:string -> target:string -> headers:(string * string) list -> body:string -> request
+==== system.mli
+(** Write tests of whole programs, as a shell script would write them, with types and without its leaks.
+
+    {[
+      open Hunt.System
+
+      let%system "the server lets go of its port when killed" = fun sb ->
+        let port = free_port sb in
+        let server = spawn sb [ "../bin/server.exe"; "--port"; string_of_int port ] in
+        wait_ready server ~port ();
+        signal server Sys.sigkill;
+        wait_until (fun () -> not (port_open port))
+    ]}
+
+    Each scenario has a folder of its own. When it ends, however it ends, everything it started is killed, what those
+    programs started included, and the folder is removed ([HUNT_KEEP_FAILED=1] keeps a failed one's). A failure
+    prints the output of its programs.
+
+    A command is a list of arguments, never a line for a shell. A relative path to a program is looked for in the
+    current folder, then beside the test program. Nothing waits by sleeping: each wait has a condition and a limit, which is as
+    much longer on a slow machine as that is slower.
+
+    The files of a runner's tests run side by side, as many as the machine has room for, and the scenarios of one file one after
+    another. So take a port from {!free_port}; scenarios that need the same fixed one belong in one file. *)
+
+(** A scenario's folder and the programs it started. *)
+type sandbox
+
+(** A wait ran out; the text says for what. *)
+exception Timeout of string
+
+(** Register a scenario without the ppx. A [manual] one runs only with [--manual] ([let%system_manual]). *)
+val test : ?manual:bool -> string -> (sandbox -> unit) -> unit
+
+val check : string -> bool -> unit
+
+(** {!Hunt_unit.median_ms}: [check "starts fast" (median_ms (fun () -> succeed sb [ "../bin/tool.exe"; "--version" ]) < 30.)] *)
+val median_ms : ?runs:int -> (unit -> 'a) -> float
+
+include module type of Hunt_unit.Text
+
+(** {1 Files} *)
+
+(** The scenario's folder. *)
+val dir : sandbox -> string
+
+(** Paths below are relative to it, unless absolute. *)
+
+(** Creates the folders on the way. *)
+val write : sandbox -> string -> string -> unit
+
+val read : sandbox -> string -> string
+val exists : sandbox -> string -> bool
+
+(** [copy sb "fixtures/shop" "shop"]: a file or a whole folder from beside the tests ([(deps (source_tree fixtures))]) into the
+    scenario's, to be changed freely. *)
+val copy : sandbox -> string -> string -> unit
+
+(** A file or a whole folder; it may be gone already. *)
+val rm : sandbox -> string -> unit
+
+(** [with_edit sb path change f] rewrites a file while [f] runs, then puts it back, whatever happens. *)
+val with_edit : sandbox -> string -> (string -> string) -> (unit -> 'a) -> 'a
+
+(** {1 Commands} *)
+
+type result = { status : Unix.process_status; output : string;  (** stdout and stderr, as they came *) ms : float }
+
+(** Run to the end, at most [timeout] seconds (default 120). [env] goes over the inherited environment; [cwd] is the
+    sandbox by default. It reads [stdin], or nothing. With [stderr] what it says there goes to that file, as [2>errors.txt]
+    does, and [output] is stdout alone. With [at_time], ["2026-12-31"] or ["2026-12-31T23:59"], it is then for the program, and
+    goes on from there. *)
+val run_cmd : sandbox -> ?at_time:string -> ?env:(string * string) list -> ?cwd:string -> ?stdin:string -> ?stderr:string -> ?timeout:float -> string list -> result
+
+(** {!run_cmd} that must exit 0; its output. *)
+val succeed :
+  sandbox -> ?at_time:string -> ?env:(string * string) list -> ?cwd:string -> ?stdin:string -> ?stderr:string -> ?timeout:float -> string list -> string
+
+(** {!run_cmd} that must not: any exit code but 0, or this [code]; its output. *)
+val refuse :
+  sandbox -> ?at_time:string -> ?env:(string * string) list -> ?cwd:string -> ?stdin:string -> ?stderr:string -> ?timeout:float -> ?code:int -> string list -> string
+
+(** {1 Programs that keep running} *)
+
+type proc
+
+(** What a program reads: nothing (the default), this text, or what {!send} gives it, through a pipe or a terminal. In a
+    terminal of 80 columns it does what it does for a person: asks, colours, redraws. *)
+type input = Nothing | Text of string | Pipe | Terminal
+
+val spawn : sandbox -> ?at_time:string -> ?env:(string * string) list -> ?cwd:string -> ?input:input -> ?stderr:string -> string list -> proc
+
+(** Type this:
+    {[
+      let p = spawn sb ~input:Terminal [ "../bin/tool.exe"; "init" ] in
+      wait_output p "Name of the project?";
+      send p "dune\n"
+    ]}
+    A program that reads nothing for 30 seconds, though there is more than its pipe holds, fails the test. *)
+val send : proc -> string -> unit
+
+(** The time of day goes on by so many seconds, for a program started with [at_time]: what it would do in an hour, if it looks at
+    the clock again. *)
+val advance : proc -> float -> unit
+
+(** Nothing more will come; in a terminal, Control-D. *)
+val close_input : proc -> unit
+
+(** What it printed so far. *)
+val output : proc -> string
+
+val pid : proc -> int
+val alive : proc -> bool
+val signal : proc -> int -> unit
+
+(** End it and everything it started: asked first, then killed. *)
+val stop : proc -> unit
+
+(** {1 Waiting}
+
+    For [timeout] seconds, 10 or 30 of them by default. *)
+
+val wait_output : proc -> ?timeout:float -> string -> unit
+
+(** Until the port accepts connections. Fails at once if the program ends. *)
+val wait_ready : proc -> port:int -> ?timeout:float -> unit -> unit
+
+val wait_exit : proc -> ?timeout:float -> unit -> Unix.process_status
+val wait_port : ?timeout:float -> int -> unit
+val wait_until : ?timeout:float -> (unit -> bool) -> unit
+
+(** {1 Ports} *)
+
+(** A port nothing uses. *)
+val free_port : sandbox -> int
+
+val port_open : int -> bool
+
+(** {1 Asking a server} *)
+
+type response = Http_client.response = { status : int; headers : (string * string) list; body : string }
+
+(** One request to this port on localhost. [host] is the Host header only. For more than a look,
+    [Hunt.Http.as_ (Hunt.Http.client ~at:(Printf.sprintf "http://localhost:%d" port) ())] has everything an HTTP test has. *)
+val request : ?host:string -> ?headers:(string * string) list -> ?meth:string -> ?body:string -> int -> string -> response
+
+val header : response -> string -> string option
+
+(** A field of a JSON body, by dotted path, as text. *)
+val json_field : response -> string -> string option
+
+(**/**)
+
+module Ppx : sig
+  val test : Hunt_unit.case -> (sandbox -> unit) -> unit
+  val manual : Hunt_unit.case -> (sandbox -> unit) -> unit
+end
+==== websocket.mli
+(** The client's side of a WebSocket, for a server that talks back.
+
+    {[
+      open Hunt.Http
+
+      let%http "a message reaches everyone in the room" = fun () ->
+        websocket "/rooms/1" (fun ada ->
+            websocket "/rooms/1" (fun bob ->
+                Hunt.Websocket.send ada "hello";
+                Hunt.Unit.check_eq "bob" ~expected:"hello" ~got:(Hunt.Websocket.receive bob)))
+    ]}
+
+    Opened with {!Http.websocket}, which sends the session's cookies. Pings are answered as they come. A server that breaks the
+    protocol, a wrong accept key or a masked frame, fails the test. *)
+
+type t
+
+val send : ?binary:bool -> t -> string -> unit
+
+(** The next message, text or binary. Fails when none arrives [within] seconds (default 5), or when the server closed. *)
+val receive : ?within:float -> t -> string
+
+(** Nothing arrives for this many seconds (default 0.1). *)
+val quiet : ?during:float -> t -> unit
+
+(** Wait for the server to close, passing over messages still to come: its code and reason. A connection that just ends is
+    code 1006, as in a browser. *)
+val closed : ?within:float -> t -> int * string
+
+(** Say goodbye; code 1000 by default. *)
+val close : ?code:int -> ?reason:string -> t -> unit
+
+(** The subprotocol the server chose. *)
+val protocol : t -> string option
+
+(** {1 In an event loop of your own} *)
+
+(** Connect to [ws://…] or [wss://…]. [protocols] are the ones to offer. *)
+val connect : sw:Eio.Switch.t -> net:_ Eio.Net.t -> ?headers:(string * string) list -> ?protocols:string list -> string -> t
+==== unit/hunt_unit.mli
+(** Inline tests: beside the code they check, run by [dune test], gone from a release build.
+
+    {[
+      let%test "addition" = 1 + 1 = 2
+      let%test_unit "decodes" = check_eq "text" ~expected:"a b" ~got:(decode "a%20b")
+      let%golden "a receipt" = Receipt.to_string sample
+    ]}
+
+    One stanza wires a library: [(inline_tests)] and [(preprocess (pps hunt.ppx))]. A [let%test] that is
+    false quotes its own source and shows both sides of the comparison that failed, so it needs no message.
+
+    What only tests use leaves a release build with them:
+    {[
+      let%fixture sample = { id = 7; items = [ "apple" ] }
+      type%fixture receipt = { of_ : order; paid : bool }
+      module%fixture Orders = Store.Make (Memory)
+    ]} *)
+
+(** {1 Checks, for a [let%test_unit]} *)
+
+(** [check what cond] fails with [what] unless [cond] holds. *)
+val check : string -> bool -> unit
+
+(** Fails with a diff unless the two are equal. [show] prints a value ({!Show.value} otherwise, which knows
+    shapes but not types); [equal] replaces [(=)]. *)
+val check_eq : ?show:('a -> string) -> ?equal:('a -> 'a -> bool) -> string -> expected:'a -> got:'a -> unit
+
+(** [check_raises what expected f] fails unless [f ()] raises an exception [expected] accepts. *)
+val check_raises : string -> (exn -> bool) -> (unit -> 'a) -> unit
+
+(** The exception it raises, if any. A condition can compare it, and a failure shows what was raised instead:
+    {[ let%test "an empty list has no head" = raised (fun () -> List.hd []) = Some (Failure "hd") ]} *)
+val raised : (unit -> 'a) -> exn option
+
+(** Fail with this message. *)
+val fail : string -> 'a
+
+(** Leave this test out, here: [if not (Sys.file_exists "/usr/bin/git") then skip "needs git"]. The run says how many were
+    skipped, and why. Any kind of test can. *)
+val skip : string -> 'a
+
+(** How long this takes, in milliseconds as on a computer of today: the median of so many [runs] (default 9), after one that does
+    not count. The time that it waited for a CPU which other programs had is left out, and on a slower machine it is divided by how
+    much slower that is, so that a limit holds everywhere. For something that must stay fast:
+    [let%test "a page [budget 1s: many runs]" = median_ms (fun () -> render page) < 2.] *)
+val median_ms : ?runs:int -> (unit -> 'a) -> float
+
+(** How many words it allocates, after a first call that does not count. The same number every time, whatever else the machine
+    does, so a limit can be close: [let%test "no list on the way" = allocated (fun () -> route table "/orders/7") < 20]. A
+    program in bytecode allocates more. *)
+val allocated : (unit -> 'a) -> int
+
+(** {1 Around a test}
+
+    Whatever the machine is set to, a test runs in UTC, as a server does. [HUNT_TZ=Europe/Berlin] chooses another zone for a run,
+    [with_env [ ("TZ", ...) ]] for a test. *)
+
+(** Seconds since 1970, to compare with: [time "2026-12-15"], [time "2026-12-15T09:30"], [time "2026-12-15T09:30:00+01:00"]; UTC
+    unless it says otherwise. *)
+val time : string -> float
+
+(** Run it at that time, for whatever asks for the time of day ([Unix.gettimeofday], [Ptime_clock], C); the clock goes on from
+    there.
+    {[ let%test "due today" = at_time "2026-12-31T23:59" (fun () -> Invoice.is_due invoice) ]}
+    [HUNT_NOW=2027-03-01 dune test --force] runs everything on another day: it finds the test that only passes this year. *)
+val at_time : string -> (unit -> 'a) -> 'a
+
+include module type of Surroundings
+
+exception Check_failed of string
+exception Skipped of string
+
+(** Raised in a test that has not ended when its time is over: 30 seconds, or a hundred times its budget. It fails then, whatever it
+    does with this, and the other tests go on. *)
+exception Endless of string
+
+(** Reading rendered text: {!Text.contains}, {!Text.count_of}, … *)
+include module type of Text
+
+(** {1 Without the ppx} *)
+
+(** Register a test by hand; it fails when it returns [false]. *)
+val test : string -> (unit -> bool) -> unit
+
+(** Register a test that fails when it raises. *)
+val test_unit : string -> (unit -> unit) -> unit
+
+(** {1 Running} *)
+
+(** Run this program's own tests and return its exit code: [0] all passed, [1] something failed, [3] a
+    [--grep] matched nothing.
+
+    A program runs only the tests it registered itself; those of the libraries it links belong to their own
+    runners, unless [libraries] asks for them: then this is also the runner of every library linked whole that has no
+    [(inline_tests)] of its own, each test in its library's folder.
+    [library] makes it the runner of that library.
+    [promote] says that dune compares the [.corrected] files afterwards. *)
+val run : ?library:string -> ?libraries:bool -> ?promote:bool -> ?options:Cli.t -> unit -> int
+
+(** {!val-run}, and exit with its code. *)
+val main : ?libraries:bool -> unit -> 'a
+
+(** How many tests are registered, everyone's. *)
+val count : unit -> int
+
+(** The library whose dune-generated runner this source file is. *)
+val inline_library : string -> string option
+
+(** What an exception means to the reader of a failure. *)
+val describe : exn -> string
+
+(** {1 The parts every kind of test shares} *)
+
+module Text = Text
+module Env = Env
+module Term = Term
+module Diff = Diff
+module Show = Show
+module Build = Build
+module Source = Source
+module Golden = Golden
+module Budget = Budget
+module Cli = Cli
+module Report = Report
+module Slots = Slots
+module Moment = Moment
+module Slowness = Slowness
+module Html = Html
+module Selector = Selector
+module Page = Page
+
+(**/**)
+
+(* how the hunt library joins its tests to this runner: which libraries have some, and a run of them ([None]: nothing to run) *)
+type beyond = { libraries : unit -> string list; run : library:string option -> Cli.t -> int option }
+
+val beyond : beyond ref
+
+(* ppx-generated code only *)
+type case = { library : string; name : string; file : string; line : int; budget : float }
+
+val by_hand : string -> case
+
+module Ppx : sig
+  val test : case -> (unit -> bool) -> unit
+  val test_unit : case -> (unit -> unit) -> unit
+  val golden : case -> Source.span -> string option -> (unit -> string) -> unit
+
+  (* what to say of the running test when it had to be stopped, else "" *)
+  val said : unit -> string
+  include module type of Watch
+end
+==== prop/hunt_prop.mli
+(** Properties: something true of every value, tried on a hundred, and when it fails, the smallest value that breaks it.
+
+    {[
+      let%prop "reversing twice changes nothing" = fun (l : int list) -> List.rev (List.rev l) = l
+    ]}
+
+    The argument types choose the generator: [unit], [int], [bool], [char], [string], [bytes], [float], [int32], [int64];
+    [list], [array], [option], [result] and tuples of those; and a type of yours. One that this file defines comes from its
+    definition, every constructor and recursion included, unless there is a [gen_t] for it; one of another file from [M.gen].
+    Lists and strings are mostly short, some long, a few a thousand elements.
+
+    So a type of calls and a list of them test anything with a state, and a failure shows the shortest list that breaks it:
+    {[
+      type call = Push of int | Pop
+      let%prop "a stack behaves like a list" = fun (calls : call list) ->
+        let stack = Stack.create () in
+        List.fold_left (step stack) [] calls = List.of_seq (Stack.to_seq stack)
+    ]}
+
+    For what a type cannot say, bring the generator:
+    {[
+      let%prop "clamping" =
+        Hunt.Prop.(forall ~print:Print.int Gen.(int_range 0 1000)) (fun n -> let c = clamp ~lo:10 ~hi:90 n in 10 <= c && c <= 90)
+    ]}
+
+    The values are the same on every run. [HUNT_SEED=7] tries others, [HUNT_COUNT=10000] more of them: a job for the night.
+
+    Built on QCheck, whose generators and printers these are. *)
+
+(** QCheck's generators, but for the sizes of [list], [array], [string] and [bytes]: QCheck's run to 10,000 elements, where nearly all the
+    time of such a property goes. These are mostly short, some long, one in twenty up to a thousand. [list_size] and its like
+    take any size. *)
+module Gen : sig
+  include module type of QCheck2.Gen with type 'a t = 'a QCheck2.Gen.t
+
+  val list : 'a t -> 'a list t
+  val array : 'a t -> 'a array t
+  val string : string t
+  val bytes : bytes t
+end
+
+module Print = QCheck2.Print
+
+(** [forall gen holds] is the property, for a [let%prop] that brings its own generator. [count] values (default 100); without
+    [print] a failure cannot show the value. *)
+val forall : ?count:int -> ?print:('a -> string) -> 'a Gen.t -> ('a -> bool) -> QCheck2.Test.t
+
+(** [agree gen reference candidate]: both give the same for every value. For a fast version against the obvious one, or a
+    rewrite against what it replaces. [show] prints a result. *)
+val agree : ?count:int -> ?print:('a -> string) -> ?show:('b -> string) -> 'a Gen.t -> ('a -> 'b) -> ('a -> 'b) -> QCheck2.Test.t
+
+(** Inside a property: skip values for which this is false. *)
+val assume : bool -> unit
+
+(**/**)
+
+(* what let%prop calls *)
+val check : name:string -> file:string -> ?print:('a -> string) -> 'a Gen.t -> ('a -> bool) -> unit
+val check_named : name:string -> file:string -> QCheck2.Test.t -> unit
+==== ppx/rules/hunt_ppx_rules.ml
+open Ppxlib
+
+let extension what expand =
+  Context_free.Rule.extension
+    (Extension.V3.declare_inline what Extension.Context.structure_item
+       Ast_pattern.(__)
+       (fun ~ctxt payload -> expand ~loc:(Expansion_context.Extension.extension_point_loc ctxt) payload))
+
+(* one registration: [let () = <register> <case> <argument>], or nothing *)
+let registering what ~form expand =
+  extension what (fun ~loc payload -> if Strip.dropped () then [] else [ expand ~loc (Case.of_payload ~loc ~what ~form payload) ])
+
+(** [let%test "adds up" = add 1 2 = 3] is an inline unit test of a function, a module, a component: a condition
+    that must hold, right behind what it is about. A failing comparison shows both sides. *)
+let test =
+  registering "test" ~form:"<bool>" (fun ~loc case ->
+      [%stri let () = Hunt_unit.Ppx.test [%e Case.record case] (fun () -> [%e Condition.watch case.binding.pvb_expr])])
+
+(** [let%test_unit "parses" = check "one" (parse "1" = Some 1)] is a unit test of several steps: it fails by raising. *)
+let test_unit =
+  registering "test_unit" ~form:"<unit, raising to fail>" (fun ~loc case ->
+      [%stri let () = Hunt_unit.Ppx.test_unit [%e Case.record case] (fun () -> [%e case.binding.pvb_expr])])
+
+(** [let%prop "decode undoes encode" = fun (s : string) -> decode (encode s) = s] is a property: it must hold for many
+    generated values, and a failure is shrunk to the smallest one. The argument types choose the generator. *)
+let prop =
+  registering "prop" ~form:"fun (x : t) -> <bool>" (fun ~loc case ->
+      [%stri let () = Hunt_unit.Ppx.test_unit [%e Case.record case] (fun () -> [%e Property.run case])])
+
+(** [let%golden "the receipt" = render order [@@is {|...|}]] compares a text with the one accepted before; [dune promote]
+    writes it. *)
+let golden =
+  registering "golden" ~form:"<string>" (fun ~loc case ->
+      let binding = case.binding in
+      let at, expected =
+        match binding.pvb_attributes with
+        | [] -> ({ binding.pvb_expr.pexp_loc with loc_start = binding.pvb_expr.pexp_loc.loc_end }, [%expr None])
+        | [ { attr_name = { txt = "is"; _ };
+              attr_payload = PStr [ { pstr_desc = Pstr_eval (({ pexp_desc = Pexp_constant (Pconst_string _); _ } as text), _); _ } ]; _ } ] ->
+          (text.pexp_loc, [%expr Some [%e text]])
+        | a :: _ -> Location.raise_errorf ~loc:a.attr_loc "let%%golden takes its answer as [@@@@is {|...|}]; dune promote writes it"
+      in
+      [%stri let () = Hunt_unit.Ppx.golden [%e Case.record case] [%e Case.span at] [%e expected] (fun () -> [%e binding.pvb_expr])])
+
+(* the kinds of test that run against a whole program: the binding is the test's own function *)
+let scenario what ~form register =
+  registering what ~form (fun ~loc case -> [%stri let () = [%e register ~loc] [%e Case.record case] [%e case.binding.pvb_expr]])
+
+(** [let%http "the front page is there" = fun () -> get "/" ~expect:[ status 200 ]] is an HTTP test: requests to the running
+    server, and what its answers must be: status, headers, cookies, JSON, body. *)
+let http = scenario "http" ~form:"fun () -> <checks>" (fun ~loc -> [%expr Hunt.Http.Ppx.suite])
+(** [let%browser "sign in" = fun page -> page |> goto "/login" |> fill "label=Email" "a@b.example"] is a
+    browser test: it drives a real Chrome through the running app, page by page: click, type, expect what shows. *)
+let browser = scenario "browser" ~form:"fun page -> <steps>" (fun ~loc -> [%expr Hunt.Browser.Ppx.test])
+(** [let%system "a second start is refused" = fun sandbox -> ...] is a system test: whole programs with their processes,
+    files and ports, all cleaned up afterwards. *)
+let system = scenario "system" ~form:"fun sandbox -> <steps>" (fun ~loc -> [%expr Hunt.System.Ppx.test])
+(** [let%system_manual "wipes the cache" = fun sandbox -> ...] is a system test that runs only with [--manual]. *)
+let system_manual = scenario "system_manual" ~form:"fun sandbox -> <steps>" (fun ~loc -> [%expr Hunt.System.Ppx.manual])
+
+(* A fixture without parameters is computed when its module starts, in every binary that keeps tests, so it
+   has to be written out: a computation could cost time at every start, or raise before anything runs. *)
+let rec written_out e =
+  match e.pexp_desc with
+  | Pexp_constant _ | Pexp_ident _ | Pexp_function _ -> true
+  | Pexp_construct (_, arg) | Pexp_variant (_, arg) -> Option.fold ~none:true ~some:written_out arg
+  | Pexp_tuple es | Pexp_array es -> List.for_all written_out es
+  | Pexp_record (fields, base) -> List.for_all (fun (_, e) -> written_out e) fields && Option.fold ~none:true ~some:written_out base
+  | Pexp_constraint (e, _) | Pexp_coerce (e, _, _) -> written_out e
+  | _ -> false
+
+let check_written_out vb =
+  if not (written_out vb.pvb_expr) then
+    Location.raise_errorf ~loc:vb.pvb_loc
+      "let%%fixture: this would be computed whenever the module starts. Write the value out, or make it a function: \
+       let%%fixture name () = ..."
+
+(** [let%fixture order = { id = 1; items = [] }] is a value only tests use; it leaves a release build with them. So do the
+    types, exceptions and modules that only they use: [type%fixture order = { id : int }], [exception%fixture Late],
+    [module%fixture Orders = Make (Memory)]. *)
+let fixture =
+  extension "fixture" (fun ~loc -> function
+    | PStr [ ({ pstr_desc = Pstr_value _ | Pstr_type _ | Pstr_typext _ | Pstr_exception _ | Pstr_module _ | Pstr_recmodule _; _ } as item) ] ->
+      let rec check item =
+        match item.pstr_desc with
+        | Pstr_value (_, bindings) -> List.iter check_written_out bindings
+        | Pstr_module { pmb_expr = { pmod_desc = Pmod_structure items; _ }; _ } -> List.iter check items
+        | _ -> ()
+      in
+      check item;
+      if Strip.dropped () then [] else [ item ]
+    | _ -> Location.raise_errorf ~loc "write it as: let%%fixture name = <value>, or type%%fixture, exception%%fixture, module%%fixture")
+
+let rules = [ test; test_unit; prop; golden; fixture; http; browser; system; system_manual ]
+let doctests = Doctest.expand
+let dropped = Strip.dropped
+
+let is_test item =
+  match item.pstr_desc with
+  | Pstr_extension (({ txt = "test" | "test_unit" | "prop" | "golden" | "fixture" | "http" | "browser" | "system" | "system_manual"; _ }, _), _) -> true
+  | _ -> false
+
+let register ?check name =
+  Driver.register_transformation name ~rules ~impl:doctests ~preprocess_impl:(fun str -> Option.iter (fun check -> check str) check; Declared.remember str; str)

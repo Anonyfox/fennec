@@ -88,14 +88,14 @@ let candidates ~exe ~cwd ~env =
   let dir = Filename.dirname exe in
   Option.to_list env
   @ [
-      Filename.concat dir "../share/fennec-cli/discover.snapshot";
+      Filename.concat dir "../share/fennec/discover.snapshot";
       Filename.concat dir "discovercmd/discover.snapshot";
       Filename.concat cwd "discover.snapshot";
     ]
 
 let%test "the dev index is looked for beside the binary, in the install, and where the tests run" =
   candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:None
-  = [ "/p/bin/../share/fennec-cli/discover.snapshot"; "/p/bin/discovercmd/discover.snapshot"; "/w/discover.snapshot" ]
+  = [ "/p/bin/../share/fennec/discover.snapshot"; "/p/bin/discovercmd/discover.snapshot"; "/w/discover.snapshot" ]
   && List.hd (candidates ~exe:"/p/bin/fennec" ~cwd:"/w" ~env:(Some "/x.snapshot")) = "/x.snapshot"
 
 let load_installed () : Discover_model.snapshot =

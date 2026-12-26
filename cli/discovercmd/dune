@@ -11,6 +11,8 @@
   doc_extract
   cli_commands
   ppx_syntax
+  files
+  hunt_docs
   snapshot
   snapshot_codec
   snapshot_gen
@@ -55,7 +57,7 @@
   gen_snapshot.exe
   %{project_root}/dune-project
   (source_tree %{project_root}/fennec)
-  (package hunt)
+  hunt.docs
   (package paw)
   (package fur)
   (package burrow)
@@ -67,8 +69,20 @@
  (action
   (with-stdout-to
    discover.snapshot
-   (run ./gen_snapshot.exe %{project_root} %{lib:hunt:hunt.mli} %{lib:paw:paw.mli}
+   (run ./gen_snapshot.exe %{project_root} hunt.docs %{lib:paw:paw.mli}
      %{lib:fur:fur.mli} %{lib:burrow:burrow.mli}))))
+
+; hunt is only there for tests, and its documentation is needed without it: hunt.docs is kept, and this says when it is old
+(rule
+ (alias runtest)
+ (deps
+  (package hunt))
+ (action
+  (progn
+   (with-stdout-to
+    hunt.docs.now
+    (run ./gen_snapshot.exe --hunt-docs %{lib:hunt:hunt.mli}))
+   (diff hunt.docs hunt.docs.now))))
 
 (rule
  (target snapshot_data.ml)
@@ -90,7 +104,7 @@
 
 (install
  (section share)
- (package fennec-cli)
+ (package fennec)
  (enabled_if
   (<> %{profile} release))
  (files discover.snapshot))

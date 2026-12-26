@@ -403,7 +403,7 @@ fennec  (framework pkg)
    ddp (codec + session)                                  ── depends on fennec-mongo.bson
    server transport: REUSES paw (Ws + deflate)  ── no new transport package
    client: merge box + ddp client + Fur hooks             ── fennec-mongo pure trio (js) + fennec.fur
-fennec-cli
+the program fennec
    mongod install/launch helper (dev + opt-in test)       ── fetch prebuilt, supervise; never compiles
 ```
 

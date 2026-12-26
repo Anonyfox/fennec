@@ -143,7 +143,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   (* Build the worker in the dev profile NOW — lock-free, before the watch below takes the build lock —
      so its preloaded framework matches, CRC-wise, the app .cma's the watch builds in the SAME profile.
      A profile skew is exactly what makes the worker's Dynlink reject with "interface mismatch on …".
-     Best-effort + repo-only: downstream uses the prebuilt fennec-cli worker, and a mismatch there just
+     Best-effort + repo-only: downstream uses the installed worker, and a mismatch there just
      falls back to cold via the worker's load-failed sentinel. (Same default as Dune_watch's profile.) *)
   let described = Dev_tests.start_describe dev_tests in
   Ui.meanwhile ui "building";

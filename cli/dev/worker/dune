@@ -48,6 +48,6 @@
 
 ; Downstream dev loops resolve the worker beside the installed CLI.
 (install
- (package fennec-cli)
+ (package fennec)
  (section bin)
  (files fennec_test_worker.bc))

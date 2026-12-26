@@ -1,9 +1,7 @@
 name: Release
 
-# Tag-driven releases. Push a semver tag (e.g. v0.0.1) and this builds the
-# `fennec` binary for each target OS, then publishes them as assets on a GitHub
-# Release. End users download a single self-contained binary — no Go, Rust, or
-# Node toolchain required.
+# A tag v1.2.3 makes a GitHub release with the program `fennec` for each system, and the sources of others that opam
+# compiles for it (buildkit/native/sources.sh, extra-source in fennec.opam.template).
 on:
   push:
     tags:
@@ -34,31 +32,24 @@ jobs:
       - name: Set up build environment
         uses: ./.github/actions/setup
 
-      - name: Build release binary
-        run: opam exec -- dune build --profile release
+      - name: Build
+        run: opam exec -- dune build -p fennec --workspace release.workspace @install
 
-      - name: Stage artifacts
+      - name: Stage
         shell: bash
         run: |
           set -eux
           mkdir -p out
-          # fennec, and what reads a .mlx: fur in a build, ocamlmerlin-fur in an editor
-          for bin in fennec fur ocamlmerlin-fur; do
-            # dune installs each exe under _build; cp follows the symlink to the real
-            # binary, producing a standalone, self-contained executable.
-            cp "_build/install/default/bin/${bin}" "out/${bin}-${{ matrix.target }}"
-            # dune marks its build outputs read-only; make our copy writable so it
-            # can be stripped in place.
-            chmod u+w "out/${bin}-${{ matrix.target }}"
-            # Strip the final binary. On Linux this drops the DWARF debug info the
-            # OCaml/Rust/Go release link leaves behind (no-op on macOS, where debug
-            # info lives in a separate .dSYM that never ships). This is what brings the
-            # Linux artifact in line with macOS instead of ~1.8x larger.
-            strip "out/${bin}-${{ matrix.target }}"
-            ( cd out && shasum -a 256 "${bin}-${{ matrix.target }}" > "${bin}-${{ matrix.target }}.sha256" )
-          done
-          # smoke-check the main binary boots
-          ./out/fennec-${{ matrix.target }} --version
+          file=fennec-${{ matrix.target }}
+          cp _build/install/default/bin/fennec "out/$file"
+          chmod u+w "out/$file"
+          strip "out/$file"
+          ( cd out && shasum -a 256 "$file" > "$file.sha256" )
+          "./out/$file" --version
+
+      - name: The sources of others
+        if: matrix.target == 'linux-x64'
+        run: buildkit/native/sources.sh out
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4

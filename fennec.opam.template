@@ -1,3 +1,19 @@
+# the file on disk of an embedded database is mapped into memory, and can be larger than 32 bits reach
+available: os != "win32" & arch != "x86_32" & arch != "arm32"
+x-maintenance-intent: ["(latest)"]
+# Go, for esbuild
+depexts: [
+  ["go"] {os-distribution = "homebrew" | os-family = "arch" | os-distribution = "alpine"}
+  ["golang"] {os-family = "debian" | os-family = "fedora" | os-family = "suse" | os-family = "opensuse" | os-distribution = "centos"}
+]
+# Go and Cargo get no network from opam. With the first release its archive of their sources comes here, as extra-source
+# "fennec-native-sources.tar.gz" with the address of the release and the checksum that buildkit/native/sources.sh prints.
+# the tests stand in the code, so what is installed is built without them, and without hunt (release.workspace)
+build: [
+  ["dune" "subst"] {dev}
+  ["dune" "build" "-p" name "-j" jobs "--workspace" "release.workspace" "@install" "@doc" {with-doc}]
+  ["dune" "build" "-p" name "-j" jobs "--workspace" "test.workspace" "--build-dir" "_test" "@runtest"] {with-test}
+]
 # Until they are on opam: `opam install . --deps-only` takes them from their repositories. Remove before publishing fennec.
 pin-depends: [
   ["hunt.dev" "git+https://github.com/fennec-ml/hunt.git#main"]

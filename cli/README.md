@@ -1,9 +1,7 @@
-# fennec-cli — the `fennec` binary
+# The program `fennec`
 
-A native JS/CSS bundler plus the dev + test CLI, in one self-contained binary. The native engines
-(Go + Rust) link in at build time, so end users just download a prebuilt binary from
-[GitHub Releases](https://github.com/Anonyfox/fennec/releases) (Homebrew + more platforms coming) —
-no Node, no toolchain.
+Everything around an app, in one file: the dev loop, the tests, the release, and a bundler for JS and CSS (esbuild and
+Lightning CSS, linked in). `opam install fennec` brings it with the framework.
 It sits *beside* dune (which owns the build graph); delete the CLI and plain `dune build --watch` +
 `dune exec` still works — the decoupling is a contract ([`../docs/internal/CLI-INTEROP.md`](../docs/internal/CLI-INTEROP.md)).
 

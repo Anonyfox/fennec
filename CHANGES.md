@@ -1,7 +1,5 @@
 # Changelog
 
-The fennec packages are versioned together from this monorepo.
-
 ## Unreleased — 0.1.0 (first public release)
 
 ### `fennec` — the runtime
@@ -33,10 +31,16 @@ The fennec packages are versioned together from this monorepo.
   `Def.validator`), `Sift.obj1` to `obj8` (`Sift.record`), `pp`, `show`, `hash`, `patch` and `diff`. `fennec.pulse.sift` has
   what `fennec.pulse.sift.mongo` had.
 
+### `fur` (its own repository: https://github.com/fennec-ml/fur)
+- The components, their router and what reads an `.mlx`. An app says `(merlin_reader fur)` and `(run %{bin:fur} mlx %{input-file})` in its
+  `(dialect …)`; `fennec new` writes it so.
+
 ### `hunt` (its own repository: https://github.com/fennec-ml/hunt)
 - Pure-OCaml app testing: inline unit (`let%test`) + type-driven property (`let%prop`) tests, typed
   HTTP assertions, a real headless-Chrome driver (CDP), and system/dev-loop checks. No Node/Selenium.
 
-### `fennec-cli` (distributed as a prebuilt binary — GitHub Releases / Homebrew)
+  An app names `hunt` among its own dependencies and `hunt.ppx` in the `(pps …)` of what has tests. Its release has none of them.
+
+### The `fennec` program (in the same package, and as a binary with each release)
 - `fennec build` (esbuild + Lightning CSS / grass), `fennec dev` (~0.1 s livereload loop),
   `fennec test` (unit / http / browser / system / docs), `fennec docs` (coverage + doctests).

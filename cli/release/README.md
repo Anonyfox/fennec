@@ -122,6 +122,5 @@ ENV PATH="/usr/local/go/bin:/home/opam/.cargo/bin:${PATH}"
 # (optionally pre-`opam install` your app's deps here so the per-build step is just `dune build`)
 ```
 
-> **Downstream apps:** the in-container build runs `opam install . --deps-only`, so the `fennec` /
-> `fennec-cli` packages must be reachable by opam — `opam pin` them (or publish to your opam repo)
+> **Downstream apps:** the in-container build runs `opam install . --deps-only`, so `fennec` must be reachable by opam — `opam pin` it (or publish to your opam repo)
 > before cross-building an app outside this monorepo.

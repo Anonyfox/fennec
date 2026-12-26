@@ -9,8 +9,8 @@ the rule wins — change the design, not the rule (or change this doc deliberate
 | Actor | Package / location | Owns |
 | --- | --- | --- |
 | **dune** | (the build tool) | The build graph. The **only** source-tree watcher. Builds everything — the native OCaml server, the js_of_ocaml client bundle (Fennec.Fur), and assets (CSS/JS) — because assets are dune rules that call the CLI. |
-| **CLI** (`fennec`) | `cli/`, package `fennec-cli` | Two things dune doesn't do (see § The CLI's command surface): **bundle assets** (`fennec build`, invoked *by* dune rules) and **orchestrate the lifecycle** (`fennec dev` watches via dune + supervises the server; `fennec test` builds via dune + runs the suites, incl. the `docs` doc-coverage cut). Never watches source or owns the build graph. Internal plumbing (`__esbuild-worker`, `gen-doctests`, and the `.mlx`→client codegen `route-gen` / `style-extract`) is machine-facing only. Distributed as a prebuilt binary. |
-| **`fur`** | `fur/`, package `fur` | What a `.mlx` is. `fur mlx` is the preprocessor that dune runs for each of them (the `(dialect …)` in `dune-project`), and `ocamlmerlin-fur` reads them for an editor. A command of its own because it runs for every file: it starts in milliseconds, and a new `fennec` makes no `.mlx` stale. Its libraries `fur.tools` are what `fennec route-gen` and `fennec style-extract` call. (`fennec doctor` verifies that both reached the machine.) |
+| **CLI** (`fennec`) | `cli/`, package `fennec` | Two things dune doesn't do (see § The CLI's command surface): **bundle assets** (`fennec build`, invoked *by* dune rules) and **orchestrate the lifecycle** (`fennec dev` watches via dune + supervises the server; `fennec test` builds via dune + runs the suites, incl. the `docs` doc-coverage cut). Never watches source or owns the build graph. Internal plumbing (`__esbuild-worker`, `gen-doctests`, and the `.mlx`→client codegen `route-gen` / `style-extract`) is machine-facing only. Installed with the framework, by opam. |
+| **`fur`** | [its own repository](https://github.com/fennec-ml/fur) | What a `.mlx` is. `fur mlx` is the preprocessor that dune runs for each of them (the `(dialect …)` in `dune-project`), and `ocamlmerlin-fur` reads them for an editor. A command of its own because it runs for every file: it starts in milliseconds, and a new `fennec` makes no `.mlx` stale. Its libraries `fur.tools` are what `fennec route-gen` and `fennec style-extract` call. (`fennec doctor` verifies that both reached the machine.) |
 | **Framework** (`fennec`) | `fennec/`, package `fennec` | The runtime: HTTP core, Eio server, and the livereload **relay** (holds the browser sockets; the CLI drives it). Watches nothing itself. Shipped to opam. |
 | **User app** | e.g. `examples/site/` | A **plain dune project**. Depends on the framework lib; uses dune rules that call the CLI for assets. Knows nothing about the CLI's existence at the code level. |
 
@@ -66,7 +66,7 @@ graph. **For these three verbs**, delete the CLI and the project is still a plai
 convenience and quality on top, never a replacement for dune.
 
 **A `.mlx` needs `fur`.** An app with components needs the small command `fur` in every build, as it needs a compiler. It comes
-with the packages `fennec` and `fennec-cli`. The bundles and the stylesheets of an app are made by `fennec build`, in dune's rules.
+with the package `fennec`, which stands on `fur`. The bundles and the stylesheets of an app are made by `fennec build`, in dune's rules.
 
 ## Touchpoints (the entire interface surface)
 

@@ -11,3 +11,6 @@ val mkdir_p : string -> unit
 (** [count_files dir] is the number of regular files under [dir], recursively. Best-effort: an
     unreadable directory contributes [0]. *)
 val count_files : string -> int
+
+(** Whether [part], which is not empty, is anywhere in the text. *)
+val contains : string -> string -> bool

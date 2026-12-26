@@ -892,7 +892,7 @@ let new_cmd =
     [ `S Manpage.s_description;
       `P
         "Create a new directory $(i,NAME) containing a full, WORKING, isomorphic Fennec web app: its \
-         own $(b,dune-project) (with the $(b,.mlx) dialect stanza + the $(b,fennec)/$(b,fennec-cli) \
+         own $(b,dune-project) (with the $(b,.mlx) dialect stanza + the $(b,fennec) and $(b,hunt) \
          deps — no external $(b,mlx), the parser is vendored), and the complete default layout — \
          file-routed SSR pages ($(b,web/apps/main)), a shared components library with one hydrated \
          island (the Counter), a document shell, always-on $(b,web/methods)/$(b,web/handlers) folders, \
@@ -982,7 +982,7 @@ let doctor_cmd =
     [ `S Manpage.s_description;
       `P
         "Verify that everything that reads a $(b,.mlx) reached your machine: $(b,fennec), $(b,fur) (in a build) and \
-         $(b,ocamlmerlin-fur) (in an editor), all of them from $(b,fennec-cli); \
+         $(b,ocamlmerlin-fur) (in an editor), all of them with $(b,opam install fennec); \
          $(b,node) (only needed if a bundle imports npm packages); the OPTIONAL $(b,ocamlmerlin-mlx) \
          (with it an editor knows what stands around a mistake); AND that this project's \
          $(b,dune-project) declares the $(b,\\(dialect \\(name mlx\\) …\\)) stanza. For each missing \
