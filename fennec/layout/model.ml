@@ -1,7 +1,7 @@
 module Routes = Fur_tools.Routes
 
 type kind = Seen | Loaded | Submitted | Answered
-type page = { file : string; segments : Routes.segment list; kind : kind }
+type page = { file : string; segments : Routes.segment list; kind : kind; asks : bool }
 
 type app = {
   name : string;
@@ -108,7 +108,7 @@ let app folder name =
       | _ -> failwith (Printf.sprintf "web/apps/%s/layout.mlx: write the base of the app as text, with the slash in front: let base = \"/shop\"" name));
     static = List.mem "let static = true" (List.map String.trim (List.filter (String.starts_with ~prefix:"let static") (String.split_on_char '\n' layout)));
     not_found = there "not_found.mlx";
-    pages = List.map (fun (page : Routes.page) -> { file = page.file; segments = page.segments; kind = kind page.file }) (Routes.in_order (Routes.pages path @ addresses));
+    pages = List.map (fun (page : Routes.page) -> { file = page.file; segments = page.segments; kind = kind page.file; asks = Says.has (source page.file) ~name:"access" }) (Routes.in_order (Routes.pages path @ addresses));
     style = there "style.css";
     script = List.find_opt there [ "script.ts"; "script.js" ] }
 

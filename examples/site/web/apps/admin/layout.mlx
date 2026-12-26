@@ -1,4 +1,7 @@
-(* An app of its own, on a host of its own: it shares components with the other one, and none of its code. *)
+(* An app of its own, on a host of its own: it shares components with the other one, and none of its code. Its endpoint asks
+   for a password (server.ml), so nobody gets as far as here without. *)
+let access = public
+
 let view =
   <div id="app-root">
     {outlet ()}

@@ -56,7 +56,9 @@ __STANZA__
   |> Scaffold.subst ~find:"__NAME__" ~repl:(Scaffold.lib_name_of name)
 
 let layout_mlx =
-  {tmpl|(* What stands around every page. *)
+  {tmpl|(* What stands around every page, and who may open them. *)
+let access = public
+
 let view =
   <main class="page">
     {outlet ()}
@@ -209,10 +211,15 @@ function that the compiler checks: `Paths.Main.products_id ~id:"7"`. A `.ml` fil
 
 ```ocaml
 (* web/apps/main/health.ml *)
+let access = public
 let get conn = Conn.json conn {|{"ok":true}|}
 ```
 
 `layout.mlx` stands around the pages of its app, `not_found.mlx` is for what is not there, `style.css` is the frame.
+
+**Who may open it** stands there too. A layout says it for its whole app, `let access = public` or `let access = signed_in`, and a page adds what it
+needs itself: `let access = may Access.publish`, or a function that proves it, `let access ~id = Access.own_order ~id`. With `opened public` a page is
+open below a closed layout, as the one for signing in.
 
 **Another app** is another folder in `web/apps/` with a `layout.mlx`. It gets a script of its own, and shares the components. In `server.ml` its name
 goes beside the first one, `[ Pages.Routes.main; Pages.Routes.admin ]`, if its layout says where it is, `let base = "/admin"`; or into an endpoint

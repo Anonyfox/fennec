@@ -56,3 +56,12 @@ let%browser "a piece kept as a draft shows on the desk but never leaks to the pu
   |> goto ~endpoint:"web" "/post/a-quiet-draft"
   |> expect_text ".notfound" "No such dispatch"
   |> ignore
+
+let%browser "a click of a guest into the desk leads to the sign-in, not to an empty desk" = fun page ->
+  page
+  |> goto ~endpoint:"admin" "/login"
+  |> E2e.hydrated
+  |> click ".desk-brand"
+  |> expect_url "next=%2F"
+  |> expect_text "button[type=submit]" "Sign in"
+  |> ignore

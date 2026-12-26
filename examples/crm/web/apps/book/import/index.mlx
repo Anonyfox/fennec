@@ -1,6 +1,8 @@
 (* /import — a manager brings a spreadsheet in. Step 1 of 3: the file is only KEPT here (a draft batch);
    the next page shows what every row would become, and nothing lands until it is confirmed. The route
    sits behind a Body_limit (server.ml), so an oversized upload is cut off before it is parsed. *)
+let access = may ~why:(Access.denial Access.manage) Access.manage
+
 type t = unit
 
 let codec = Sift.unit

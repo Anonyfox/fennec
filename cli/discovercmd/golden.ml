@@ -198,7 +198,7 @@ let answers =
     ("restrict a publication to the current user", [ "Pulse.publish" ]);
     ("send a welcome email when a user signs up", [ "on_create_user"; "Mail.send"; "let[@after]"; "Fennec.Mail" ]);
     ("hash a password", [ "Accounts.Password"; "password_hasher" ]);
-    ("require login for a page", [ "require_user"; "Paw.under" ]);
+    ("require login for a page", [ "let access"; "Who.signed_in" ]);
     ("retry a failing job", [ "let[@cron]"; "let[@every]"; "Mail.send"; "let[@after]" ]);
     ("redirect after login", [ "password_login_paw"; "Paw.redirect" ]);
     ("show a form validation error", [ "Fur.Form"; "Sift.validate"; "Sift.error" ]);

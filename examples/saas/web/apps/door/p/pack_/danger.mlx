@@ -2,6 +2,8 @@
    boards, cards, activity, members, invites, the accounts org — in one transaction, and the audit log
    records who did it. *)
 (* The danger zone's one field: the pack's name, typed out. *)
+let access ~pack = Scoped.require ~uid:(signed_in ()) pack Access.manage
+
 type t = { confirm : string [@trim] } [@@deriving model]
 
 let view (f : Form.ctx) =

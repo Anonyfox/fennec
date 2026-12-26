@@ -1,5 +1,7 @@
 (* The newest articles as RSS 2.0. Its addresses are those of the host that was asked, so it is right behind any domain. *)
 
+let access = public
+
 let escaped text =
   let b = Buffer.create (String.length text) in
   String.iter

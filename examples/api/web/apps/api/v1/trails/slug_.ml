@@ -1,3 +1,5 @@
+let access = Caller.by_key
+
 (** one trail + click stats + referrer tally *)
 let get ~slug conn =
   Outside.with_trail slug conn @@ fun trail ->

@@ -1,3 +1,5 @@
+let access = Caller.by_key
+
 (** remove a webhook *)
 let delete ~id conn =
   let key_id = Caller.key_id conn in

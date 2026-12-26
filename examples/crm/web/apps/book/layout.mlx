@@ -1,3 +1,4 @@
+let access = signed_in
 let () =
   Head.meta ~name:"robots" "noindex";
   Head.meta ~name:"theme-color" "#1f2a44"

@@ -1,4 +1,6 @@
 (* Into the pack, then back to the product, which says so. *)
+let access = public
+
 let post conn =
   match Conn.body_param conn "slug" with
   | Some slug when Product.find_one Product.([%q slug = slug]) <> None ->

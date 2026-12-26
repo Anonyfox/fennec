@@ -1,4 +1,5 @@
 (* What the world sees: the way in above, the footer below. *)
+let access = public
 let static = true
 let () = Head.meta ~name:"theme-color" "#23312b"
 

@@ -1,12 +1,29 @@
-type page = Drawn | Page of Paw.t | Address of (string * string option * Paw.t) list
-type t = { mount : Fur.Mount.t option; styles : string; pages : (string * page) list }
+type page = Drawn of Who.t | Page of Who.t * Paw.t | Address of Who.t * (string * string option * Paw.t) list
+type t = { mount : Fur.Mount.t option; layout : Who.t; login : string option; styles : string; pages : (string * page) list }
 
 let part conn name = Option.value (Paw.Conn.path_param conn name) ~default:""
+
+(* set once a page that its app draws has been asked for *)
+let known : unit Paw.Assigns.key = Paw.Assigns.key "fennec.page"
+
+(* A socket has no page, so no page says who may open it. It is for the apps that are live: whoever none of them lets in gets none, wherever
+   it is mounted. The one that reloads a page while it is written has nothing of the app, and the page for signing in needs it too. *)
+let sockets inside apps endpoint =
+  let live = List.filter (fun app -> match app.mount with Some (mount : Fur.Mount.t) -> not mount.static | None -> false) apps in
+  let asked = if live = [] then apps else live in
+  if not (List.for_all (fun app -> Who.is_closed app.layout) asked) then endpoint
+  else
+    let is_socket conn = Paw.Conn.path conn <> Fennec_host.Livereload_page.endpoint && match Paw.Conn.req_header conn "upgrade" with Some it -> String.lowercase_ascii it = "websocket" | None -> false in
+    let lets_in conn app =
+      match Who.before app.layout Fun.id conn with _ -> true | exception (Fur.Forbidden _ | Fur.Missing) -> false
+    in
+    let refuse = inside (List.hd asked) Who.anybody Fun.id in
+    Paw.use_matched (fun conn -> if is_socket conn && not (List.exists (lets_in conn) asked) then refuse conn else conn) endpoint
 
 let add ?head apps endpoint =
   (* what is mounted deeper is asked first, or the one at / would say that it has no such page *)
   let deeper (_, (a : Fur.Mount.t)) (_, (b : Fur.Mount.t)) = compare (String.length b.base) (String.length a.base) in
-  let drawn = List.stable_sort deeper (List.filter_map (fun app -> Option.map (fun mount -> (app.styles, mount)) app.mount) apps) in
+  let drawn = List.stable_sort deeper (List.filter_map (fun app -> Option.map (fun mount -> (app, mount)) app.mount) apps) in
   let rec check = function
     | (_, (a : Fur.Mount.t)) :: ((_, (b : Fur.Mount.t)) :: _ as rest) ->
       if a.base = b.base then
@@ -21,29 +38,39 @@ let add ?head apps endpoint =
     (match meth with "post" -> Paw.post ?body:None | "put" -> Paw.put ?body:None | "delete" -> Paw.delete ?body:None | "patch" -> Paw.patch ?body:None | _ -> Paw.get)
       ?doc pattern serve
   in
-  let page endpoint = function
-    | pattern, Page serve -> Paw.form pattern serve endpoint
-    | pattern, Address answers -> List.fold_left (fun endpoint answer -> address pattern answer endpoint) endpoint answers
+  let login app = match app.login with None -> List.find_map (fun app -> app.login) apps | its_own -> its_own in
+  let inside app = Who.inside ~layout:app.layout ~login:(login app) in
+  let page app endpoint = function
+    | pattern, Page (who, serve) -> Paw.form pattern (inside app who serve) endpoint
+    | pattern, Address (who, answers) ->
+      List.fold_left (fun endpoint (meth, doc, serve) -> address pattern (meth, doc, inside app who serve) endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
-    | pattern, Drawn -> Paw.get pattern (fun conn -> conn) endpoint
+    | pattern, Drawn who -> Paw.get pattern (inside app who (Who.before who (fun conn -> Paw.Conn.assign conn known ()))) endpoint
   in
-  let pages endpoint app = List.fold_left page endpoint app.pages in
-  let rest endpoint (styles, (mount : Fur.Mount.t)) =
-    Paw.app ~at:(if mount.base = "" then "/" else mount.base) (Fur_ssr.handler ~styles ?head_extra:head ~mounts:[ mount ]) endpoint
+  let pages endpoint app = List.fold_left (page app) endpoint app.pages in
+  let rest endpoint (app, (mount : Fur.Mount.t)) =
+    let at = if mount.base = "" then "/" else mount.base in
+    (* the layout stands around "not found" too, so that is no more open than the rest *)
+    let closed = Paw.under [ at ] (inside app Who.anybody Fun.id) in
+    let endpoint = if Who.is_closed app.layout then Paw.use (fun conn -> if Paw.Conn.get conn known = None then closed conn else conn) endpoint else endpoint in
+    Paw.app ~at (Fur_ssr.handler ~styles:app.styles ?head_extra:head ~mounts:[ mount ]) endpoint
   in
+  let endpoint = match List.map fst drawn with [] -> endpoint | drawn -> sockets inside drawn endpoint in
   (* first the addresses of all of them: an app says of what is below its base that it is not there, and another one may have a page there *)
   List.fold_left rest (List.fold_left pages endpoint apps) drawn
 
-let%fixture app ?(base = "") name pages =
+let%fixture drawn = Drawn Who.anybody
+
+let%fixture app ?(base = "") ?(static = true) ?(layout = Who.anybody) ?login name pages =
   let router = Fur.Router.make ~base ~not_found:(fun () () -> Fur.text ("not in " ^ name)) () in
   let router = List.fold_left (fun router (pattern, serve) -> match serve with
-    | Drawn -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
+    | Drawn _ -> Fur.Router.page pattern (fun () () -> Fur.text (name ^ " shows " ^ Fur.pathname ())) router
     | _ -> Fur.Router.elsewhere pattern router) router pages in
-  { styles = ""; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
-    mount = Some { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static = true } }
+  { layout; login; styles = ""; pages = List.map (fun (pattern, serve) -> ((if pattern = "/" && base <> "" then base else base ^ pattern), serve)) pages;
+    mount = Some { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static } }
 
 let%fixture says text conn = Paw.Conn.text conn (text ^ part conn "id")
-let%fixture serves text = Page (says text)
+let%fixture serves text = Page (Who.anybody, says text)
 
 let%fixture answer apps =
   let handler = Paw.Endpoint.handler (add apps (Paw.endpoint ())) in
@@ -53,28 +80,61 @@ let%fixture answer apps =
     | None -> (0, "nobody answered")
 
 let%test "each address has its own page, whichever kind the one behind it is" =
-  let answer = answer [ app "shop" [ ("/", Drawn); ("/new", serves "form"); ("/about", Drawn); ("/:id", serves "record ") ] ] in
+  let answer = answer [ app "shop" [ ("/", drawn); ("/new", serves "form"); ("/about", drawn); ("/:id", serves "record ") ] ] in
   answer "/" = (200, "<!doctype html>shop shows /") && answer "/about" = (200, "<!doctype html>shop shows /about") && answer "/new" = (200, "form")
   && answer ~meth:POST "/new" = (200, "form") && answer "/7" = (200, "record 7") && answer "/a/b" = (404, "<!doctype html>not in shop")
 
 let%test "an app below another one has its addresses, in whatever order they are named" =
-  let answer = answer [ app "front" [ ("/", Drawn) ]; app ~base:"/desk" "desk" [ ("/", Drawn); ("/:id", serves "record ") ] ] in
+  let answer = answer [ app "front" [ ("/", drawn) ]; app ~base:"/desk" "desk" [ ("/", drawn); ("/:id", serves "record ") ] ] in
   answer "/desk" = (200, "<!doctype html>desk shows /desk") && answer "/desk/7" = (200, "record 7") && answer "/desk/a/b" = (404, "<!doctype html>not in desk")
   && answer "/x" = (404, "<!doctype html>not in front")
 
 let%test "a page may be below the base of another app" =
-  let answer = answer [ app ~base:"/p" "tool" [ ("/:pack", Drawn) ]; app "door" [ ("/p", serves "home"); ("/p/:id/settings", serves "settings of ") ] ] in
+  let answer = answer [ app ~base:"/p" "tool" [ ("/:pack", drawn) ]; app "door" [ ("/p", serves "home"); ("/p/:id/settings", serves "settings of ") ] ] in
   answer "/p" = (200, "home") && answer "/p/7" = (200, "<!doctype html>tool shows /p/7") && answer "/p/7/settings" = (200, "settings of 7") && answer "/p/7/x" = (404, "<!doctype html>not in tool")
 
 let%test "an app without pages stands beside others, and says nothing of what it does not have" =
-  let api = { (app "api" [ ("/v1/orders/:id", Address [ ("get", None, says "order ") ]) ]) with mount = None } in
-  let alone = answer [ api ] and beside = answer [ app "shop" [ ("/", Drawn) ]; api ] in
+  let api = { (app "api" [ ("/v1/orders/:id", Address (Who.anybody, [ ("get", None, says "order ") ])) ]) with mount = None } in
+  let alone = answer [ api ] and beside = answer [ app "shop" [ ("/", drawn) ]; api ] in
   alone "/v1/orders/7" = (200, "order 7") && fst (alone "/x") = 0 && beside "/v1/orders/7" = (200, "order 7") && beside "/x" = (404, "<!doctype html>not in shop")
 
 let%test "two apps at one place are told" = match add [ app "a" []; app "b" [] ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument _ -> true
 
 let%test "an address for machines answers the methods that it has, and the server can say which these are" =
-  let apps = [ app "shop" [ ("/orders/:id", Address [ ("get", Some "one order", says "order "); ("delete", None, says "gone ") ]); ("/:page", Drawn) ] ] in
+  let apps = [ app "shop" [ ("/orders/:id", Address (Who.anybody, [ ("get", Some "one order", says "order "); ("delete", None, says "gone ") ])); ("/:page", drawn) ] ] in
   let answer = answer apps in
   answer "/orders/7" = (200, "order 7") && answer ~meth:DELETE "/orders/7" = (200, "gone 7") && fst (answer ~meth:POST "/orders/7") = 0
   && Paw.Endpoint.allowed_methods (add apps (Paw.endpoint ())) ~path:"/orders/7" = [ GET; DELETE ]
+
+let%fixture guests_no () = Who.asks (fun conn -> if Paw.Conn.query_string conn <> "me" then raise (Fur.Forbidden "Sign in first"))
+
+let%test "a closed layout closes its pages, its forms, its addresses and what is not there; the way in is open" =
+  let answer =
+    answer
+      [ app ~base:"/desk" ~layout:(guests_no ()) ~login:"/desk/login" "desk"
+          [ ("/", drawn); ("/login", Drawn (Who.opened Who.anybody)); ("/new", serves "form"); ("/feed", Address (Who.anybody, [ ("get", None, says "feed") ])) ];
+        app "front" [ ("/", drawn) ] ]
+  in
+  List.for_all (fun path -> fst (answer path) = 302) [ "/desk"; "/desk/"; "//desk"; "/desk/new"; "/desk/feed"; "/desk/x"; "/desk/a/b" ]
+  && fst (answer ~meth:POST "/desk/new") <> 200
+  && answer "/desk/login" = (200, "<!doctype html>desk shows /desk/login") && answer "/" = (200, "<!doctype html>front shows /") && fst (answer "/x") = 404
+
+let%test "a page is asked itself, also where the app is open" =
+  let answer = answer [ app ~login:"/in" "shop" [ ("/", drawn); ("/in", drawn); ("/mine", Drawn (guests_no ())) ] ] in
+  fst (answer "/") = 200 && fst (answer "/mine") = 302 && fst (answer ~meth:HEAD "/mine") <> 200
+
+let%test "a socket is for the live apps: closed with all of them, open with one, and a page there is asked as ever" =
+  let opens ?(headers = [ ("Upgrade", "WebSocket") ]) ?(path = "/websocket") apps =
+    let endpoint = Paw.endpoint () |> Paw.get path (fun conn -> Paw.Conn.text conn "socket") |> add apps in
+    let conn = Paw.Conn.make (Paw.Http.make_request ~headers ~meth:GET ~path ()) in
+    match Paw.Conn.resp (Paw.Endpoint.handler endpoint conn) with
+    | Some answer -> answer.Paw.Http.body = "socket"
+    | None | (exception Fur.Forbidden _) -> false
+  in
+  let porch = app ~base:"/login" ~login:"/login" "porch" [ ("/", drawn) ] in
+  let book layout = app ~static:false ?layout "book" [ ("/", drawn) ] in
+  (not (opens [ porch; book (Some (guests_no ())) ]))
+  && opens [ porch; book None ]
+  && opens [ book (Some (guests_no ())); app ~static:false ~base:"/front" "front" [ ("/", drawn) ] ]
+  && (not (opens [ app ~layout:(guests_no ()) "desk" [ ("/", drawn) ] ]))
+  && opens ~headers:[] [ book (Some (guests_no ())) ] && opens ~path:Fennec_host.Livereload_page.endpoint [ book (Some (guests_no ())) ]

@@ -6,6 +6,8 @@
 (* What posting a den asks — the collection's own closed sets for region and den type (the <select>
    values are their wire names), and a REQUIRED salary band in whole acorns a year (the band's order is
    checked in [submit]). *)
+let access = may Access.post
+
 type t = {
   title : string; [@trim] [@non_empty] [@max_len 90]
   summary : string; [@trim] [@non_empty] [@max_len 200]

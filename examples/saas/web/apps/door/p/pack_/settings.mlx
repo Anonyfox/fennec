@@ -1,4 +1,6 @@
 (* /p/<pack>/settings — the pack's profile (the alpha's page; the server guard turns everyone else away). *)
+let access ~pack = Scoped.require ~uid:(signed_in ()) pack Access.manage
+
 type t = { name : string [@trim] [@non_empty "Give the pack a name"] [@max_len (120, "Keep the pack under 120 characters")] }
 [@@deriving model]
 

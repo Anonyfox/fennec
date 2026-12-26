@@ -1,6 +1,8 @@
 (* /signup — a new account. Arriving from an invite link (?invite=<token>), the address is the invited
    one and the account joins that pack as soon as it exists; otherwise it goes on to found its own pack.
    Either way it is signed in straight away (login_new_user: no second password hash). *)
+let access = opened public
+
 module Accounts = Fennec.Accounts
 
 (* What signing up asks: a handle (how the pack sees you), an email and a password. [invite] carries an

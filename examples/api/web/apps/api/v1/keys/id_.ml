@@ -1,3 +1,5 @@
+let access = Caller.by_root
+
 (** revoke a key (403 afterwards) *)
 let delete ~id conn =
   match Api_key.(find_one [%q id = id]) with

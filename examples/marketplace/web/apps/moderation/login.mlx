@@ -1,4 +1,6 @@
-(* Moderators sign in; the POST goes to Accounts.gate. *)
+(* Moderators sign in; the POST goes to Accounts.sign_in_routes. *)
+
+let access = opened public
 
 let view =
   let () = Head.title "Sign in — Denhunt desk" in

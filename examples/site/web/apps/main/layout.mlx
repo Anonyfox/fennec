@@ -1,4 +1,6 @@
 (* Around every page. A click on [p "/about"] stays in the app; [ext "https://…"] leaves it. *)
+let access = public
+
 let view =
   <div id="app-root">
     <Nav links=[

@@ -189,33 +189,6 @@ let sign_in_routes ?(login = "/login") ?(logout = "/logout") ?(home = "/") ?afte
     [ password_login_paw ~path:login ~success:home ~error:(login ^ "?error=1") ();
       logout_paw ~path:logout ~success:(Option.value after_logout ~default:login) () ]
 
-let gate ?(login = "/login") ?(logout = "/logout") ?(home = "/") ?(public = []) ?role ?permission () =
-  let guards =
-    List.filter_map Fun.id
-      [ Option.map (fun r -> require_role ~redirect:login r ()) role;
-        Option.map (fun p -> require_permission ~redirect:login p ()) permission ]
-  in
-  let guard = match guards with [] -> require_user ~redirect:login () | gs -> Paw.seq gs in
-  Paw.seq
-    [ sign_in_routes ~login ~logout ~home ();
-      (* the ways in stay open: the sign-in page + its POST, the sign-out (an expired session still
-         signs out), robots.txt, and whatever the app names public *)
-      Paw.except (login :: logout :: "/robots.txt" :: public) guard ]
-
-let%test "gate: an anonymous visit goes to the sign-in page, the ways in stay open" =
-  let module H = Paw.Http in
-  let g = gate ~public:[ "/signup"; "/invite" ] () in
-  let at path = Paw.Conn.resp (g (Paw.Conn.make (H.make_request ~meth:H.GET ~path ()))) in
-  let redirected path =
-    match at path with
-    | Some r -> r.H.status = 302 && List.exists (fun (k, v) -> String.lowercase_ascii k = "location" && String.starts_with ~prefix:"/login" v) r.H.headers
-    | None -> false
-  in
-  redirected "/" && redirected "/dens/7" && redirected "/invitee"
-  (* however it is written *)
-  && redirected "//dens/7" && redirected "/login/../dens/7" && redirected "/login%2F..%2Fdens%2F7"
-  && List.for_all (fun p -> at p = None) [ "/login"; "/logout"; "/robots.txt"; "/signup"; "/invite/abc"; "//login/"; "/%6Cogin" ]
-
 (* ---- the advanced / internal surface, behind ONE namespace (Stage 3c facade re-layer) ------------
 
    Newcomers meet the daily-drivers at the top level; the escape hatches, custom-layout building blocks,

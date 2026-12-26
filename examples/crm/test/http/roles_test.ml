@@ -61,7 +61,9 @@ let%http "the role matrix" =
 let%http "what the socket gives away" =
  fun () ->
   let owners name = List.map (fun (_, d) -> Yojson.Safe.Util.(member "owner" d |> to_string)) (E2e.published name) |> List.sort_uniq compare in
-  check "a stranger has no socket at all" (fun () -> get "/websocket" ~expect:[ status_3xx ]);
+  check "a stranger has no socket at all" (fun () ->
+      get "/websocket" ~expect:[ status_3xx; header_contains "location" "/login" ]
+        ~headers:[ ("Upgrade", "websocket"); ("Connection", "Upgrade"); ("Sec-WebSocket-Version", "13"); ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") ]);
   check "a rep: their own dens" (fun () ->
       Bb.sign_in "rumi";
       assert (List.length (owners "book.dens") = 1);

@@ -36,6 +36,7 @@ end
 
 module Document = Fennec_web.Document
 module Web_app = Web_app
+module Who = Who
 
 let apps = Web_app.add
 

@@ -1,4 +1,6 @@
 (* What came in is put on the shelf. *)
+let access = signed_in
+
 let post conn =
   let slug = Option.value (Conn.body_param conn "slug") ~default:"" in
   let n = Option.value (Option.bind (Conn.body_param conn "n") int_of_string_opt) ~default:0 in

@@ -1,5 +1,6 @@
 (* Around all pages of the desk. It subscribes to the articles over the socket of the page, and this one brings the cookie of the
-   session: so it gets the drafts too, which nobody at the magazine sees. The endpoint lets only an author in, except at /login. *)
+   session: so it gets the drafts too, which nobody at the magazine sees. Only an author gets in, except at /login. *)
+let access = signed_in
 let () = Head.meta ~name:"robots" "noindex"
 
 let view =

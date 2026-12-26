@@ -1,0 +1,58 @@
+module Accounts = Fennec_accounts.Accounts
+
+let public () = ()
+let signed_in () = Accounts.signed_in ()
+
+let only ?(why = "You may not open this.") holds () =
+  let user = signed_in () in
+  if holds user then user else raise (Fur.Forbidden why)
+
+let may ?why permission = only ?why (fun user -> Accounts.permits user permission)
+let in_role ?why role = only ?why (fun _ -> Accounts.in_role role)
+
+type t = { ask : (Paw.Conn.t -> unit) option; alone : bool }
+
+let anybody = { ask = None; alone = false }
+let asks ask = { ask = Some ask; alone = false }
+let opened t = { t with alone = true }
+let is_closed t = t.ask <> None
+
+let before t serve =
+  match t.ask with
+  | None -> serve
+  | Some ask ->
+    fun conn ->
+      Paw.Conn.with_current conn (fun () -> ask conn);
+      serve conn
+
+let inside ~layout ~login page serve =
+  let serve = if page.alone then serve else before layout serve in
+  match login with
+  | None -> serve
+  | Some login ->
+    let sign_in = Accounts.require_user ~redirect:login () in
+    fun conn -> ( try serve conn with Fur.Forbidden _ when Accounts.me ~conn () = None -> sign_in conn)
+
+let%fixture answer ?(layout = anybody) ?login page =
+  match inside ~layout ~login page (before page (fun conn -> Paw.Conn.text conn "here")) (Paw.Conn.make (Paw.Http.make_request ~meth:GET ~path:"/desk" ~query_string:"n=1" ())) with
+  | conn -> (
+    match Paw.Conn.resp conn with
+    | Some { status = 302; headers; _ } -> "to " ^ List.assoc "Location" (List.map (fun (k, v) -> (String.capitalize_ascii k, v)) headers)
+    | Some answer -> answer.body
+    | None -> "nothing")
+  | exception Fur.Forbidden why -> why
+  | exception Fur.Missing -> "missing"
+
+let%fixture closed () = asks (fun _ -> ignore (signed_in ()))
+let%fixture hidden () = asks (fun _ -> raise Fur.Missing)
+
+let%test "what a layout closes is closed below, unless the page says that it is open" =
+  answer anybody = "here" && answer ~layout:(closed ()) anybody = "Sign in first" && answer ~layout:(closed ()) (opened anybody) = "here"
+  && answer ~layout:(closed ()) (opened (hidden ())) = "missing"
+
+let%test "the layout is asked first, and then the page too" =
+  answer ~layout:(closed ()) (hidden ()) = "Sign in first" && answer ~layout:(hidden ()) (closed ()) = "missing" && answer ~layout:(asks ignore) (closed ()) = "Sign in first"
+
+let%test "a guest is sent to sign in and comes back; what is not there is not there for a guest either" =
+  answer ~login:"/login" (closed ()) = "to /login?next=%2Fdesk%3Fn%3D1" && answer ~layout:(closed ()) ~login:"/login" anybody = "to /login?next=%2Fdesk%3Fn%3D1"
+  && answer ~login:"/login" (hidden ()) = "missing"

@@ -35,6 +35,6 @@ let lower ~browser ~chrome str =
       let serve = [%expr Fennec.Fur.Handler.serve ~name:[%e name] ~script:[%e estring ~loc chrome.Chrome.script] ~codec ~load ~view] in
       let chrome = Chrome.arguments chrome str in
       let serve = pexp_apply ~loc serve chrome in
-      [%stri let serve conn = [%e Action_file.around ~chrome actions serve] conn]
+      [%stri let serve conn = Fennec.Who.before guard [%e Action_file.around ~chrome actions serve] conn]
   in
   Tree.map_bindings (of_load ~browser) str @ [ entry ]

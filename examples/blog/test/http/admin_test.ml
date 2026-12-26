@@ -17,6 +17,10 @@ let%http "the desk pages are session-gated behind the login" =
   check "an anonymous desk request redirects to /login" (fun () ->
       get "/" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ]);
 
+  check "nor is there a socket, which would bring the drafts" (fun () ->
+      get "/websocket" ~endpoint:"admin" ~expect:[ status_3xx; header_contains "location" "/login" ]
+        ~headers:[ ("Upgrade", "websocket"); ("Connection", "Upgrade"); ("Sec-WebSocket-Version", "13"); ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") ]);
+
   check "the sign-in page is the desk's own, CSRF-tokened, and remembers where you were headed" (fun () ->
       get "/new" ~endpoint:"admin" ~expect:[ status_3xx; header_is "location" "/login?next=%2Fnew" ];
       get "/login?next=%2Fnew" ~endpoint:"admin"

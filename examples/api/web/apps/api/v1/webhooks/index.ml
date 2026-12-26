@@ -1,3 +1,5 @@
+let access = Caller.by_key
+
 type t = {
   url : string; [@trim] [@non_empty] [@url] [@max_len 2048]
   every_n : int; [@min 1] [@default 1]

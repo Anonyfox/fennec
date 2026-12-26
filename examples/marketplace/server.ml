@@ -1,7 +1,7 @@
 (* Denhunt — the whole server. TWO endpoints: `web`, the board (public pages, the seeker's and the
    employer's), and `admin`, the moderators' desk. Both are static, server-rendered apps; everything that
-   changes data is a plain POST into a workflow, and every route that is not public sits behind a
-   permission guard asking the ONE policy (workflows/access.ml).
+   changes data is a plain POST into a workflow, and every page and route that is not public asks the ONE
+   policy (workflows/access.ml).
 
    The role matrix this file wires (the http suites prove every cell):
 
@@ -31,9 +31,8 @@ let param c k = Option.value (Conn.path_param c k) ~default:""
 let see_other ?flash ?alert c path = Fennec.Fur.Handler.redirect ~status:303 ?flash ?alert c path
 let status_word s = String.lowercase_ascii (Listing.status_label s)
 
-(* ── the guards: one per face, all asking the same policy ────────────────────────────────────────── *)
+(* ── the guards of the addresses below; a page says itself who may open it ───────────────────────── *)
 
-let seekers = Accounts.require_permission ~redirect:"/login" Access.apply ()
 let savers = Accounts.require_permission ~redirect:"/login" Access.save_search ()
 let employers = Accounts.require_permission ~redirect:"/login" Access.post ()
 
@@ -91,9 +90,8 @@ let forget_search c =
 let web =
   Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
   |> Paw.pipe common
-  |> Paw.use (Paw.under [ "/apply"; "/applications" ] seekers)
   |> Paw.use (Paw.under [ "/searches" ] savers)
-  |> Paw.use (Paw.under [ "/dashboard"; "/post"; "/org"; "/listings"; "/cv" ] employers)
+  |> Paw.use (Paw.under [ "/listings" ] employers)
   (* a CV may be up to 2 MB; the whole application form is cut off past 2.5 MB before it is parsed *)
   |> Paw.use (Paw.under [ "/apply" ] (Paw.Body_limit.make ~max_bytes:(Applying.max_cv + (512 * 1024)) ()))
   |> Paw.post "/job/:slug/report" (Paw.seq [ report_limit; report ])
@@ -110,8 +108,7 @@ let web =
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
-  (* everything but the sign-in page is the moderators' *)
-  |> Paw.use (Accounts.gate ~permission:Access.moderate ())
+  |> Paw.use (Accounts.sign_in_routes ())
   |> Fennec.apps [ Pages.Routes.moderation ]
 
 (* runs once at boot: link every workflow (so the expiry + digest crons register), and — in development

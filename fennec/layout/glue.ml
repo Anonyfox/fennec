@@ -29,7 +29,9 @@ let mount ~document (app : Model.app) =
   let whole = String.capitalize_ascii app.name in
   let page (page : Model.page) =
     let pattern = Routes.pattern page.segments in
-    if page.kind = Seen then Printf.sprintf "\n      |> Fur.Router.page %S %s.make" pattern (Model.module_ app page) else Printf.sprintf "\n      |> Fur.Router.elsewhere %S" pattern
+    (* a click in a live app goes to the next page without the server; one that says itself who may open it has the server asked *)
+    let apart = if page.asks && not app.static then " ~apart:true" else "" in
+    if page.kind = Seen then Printf.sprintf "\n      |> Fur.Router.page%s %S %s.make" apart pattern (Model.module_ app page) else Printf.sprintf "\n      |> Fur.Router.elsewhere %S" pattern
   in
   Printf.sprintf "{ Fur.Mount.base = %S; root = %s.Layout.make; app = %S; static = %b; document = %s;\n    router = Fur.Router.make ~base:%S%s ()%s }" app.base whole app.name
     app.static document app.base
@@ -55,11 +57,15 @@ let routes (model : Model.t) =
     let page (page : Model.page) =
       Printf.sprintf "\n      (%S, %s)" (absolute app page) 
         (match page.kind with
-        | Seen -> "Drawn"
-        | Loaded | Submitted -> "Page " ^ Model.module_ app page ^ ".serve"
-        | Answered -> "Address " ^ Model.module_ app page ^ ".serve")
+        | Seen -> Printf.sprintf "Drawn %s.guard" (Model.module_ app page)
+        | Loaded | Submitted -> Printf.sprintf "Page (%s.guard, %s.serve)" (Model.module_ app page) (Model.module_ app page)
+        | Answered -> Printf.sprintf "Address (%s.guard, %s.serve)" (Model.module_ app page) (Model.module_ app page))
     in
-    Printf.sprintf "let %s =\n  { Fennec.Web_app.styles = Styles.css; pages = [%s ];\n    mount = %s }\n" app.name
+    let login = List.find_opt (fun page -> Routes.pattern page.Model.segments = "/login") (List.filter (fun page -> page.Model.kind <> Answered) app.pages) in
+    let login = match login with Some page -> Some (absolute app page) | None -> if app.base = "/login" then Some app.base else None in
+    Printf.sprintf "let %s =\n  { Fennec.Web_app.layout = %s; login = %s; styles = Styles.css; pages = [%s ];\n    mount = %s }\n" app.name
+      (if app.drawn then String.capitalize_ascii app.name ^ ".Layout.guard" else "Fennec.Who.anybody")
+      (match login with Some path -> Printf.sprintf "Some %S" path | None -> "None")
       (String.concat ";" (List.map page app.pages))
       (if app.drawn then "Some " ^ mount ~document:("Frames." ^ app.name) app else "None")
   in
@@ -124,12 +130,21 @@ let%test "the server's routes: what is seen is in the router, what answers by it
   let routes = routes (shop []) in
   List.for_all (Hunt_unit.contains routes)
     [ "let shop ="; "Fur.Router.make ~base:\"/s\" ~not_found:Shop.Not_found.make ()"; "|> Fur.Router.page \"/products/:id\" Shop.Products.Id_.make";
-      "(\"/s\", Drawn)"; "(\"/s/order\", Page Shop.Order.serve)"; "(\"/s/join\", Page Shop.Join.serve)"; "(\"/s/feed.xml\", Address Shop.Feed_xml.serve)"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop" ]
+      "(\"/s\", Drawn Shop.Index.guard)"; "(\"/s/order\", Page (Shop.Order.guard, Shop.Order.serve))"; "(\"/s/join\", Page (Shop.Join.guard, Shop.Join.serve))"; "(\"/s/feed.xml\", Address (Shop.Feed_xml.guard, Shop.Feed_xml.serve))"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop"; "layout = Shop.Layout.guard; login = None;" ]
   && not (Hunt_unit.contains routes "Fur.Router.page \"/order\"")
+
+let%test "in a live app a page that says itself who may open it stands apart, so that a click asks the server too" =
+  let index layout = routes (Hunt_unit.with_files [ ("web/apps/desk/layout.mlx", layout); ("web/apps/desk/pay.mlx", "let access = may Access.pay"); ("web/apps/desk/index.mlx", "") ] Model.read) in
+  Hunt_unit.contains (index "") "Fur.Router.page ~apart:true \"/pay\"" && Hunt_unit.contains (index "") "Fur.Router.page \"/\"" && not (Hunt_unit.contains (index "let static = true") "apart")
+
+let%test "the way in is the page of the app that is called so, or the app that is" =
+  let login files = List.find_opt (Hunt_unit.contains (routes (Hunt_unit.with_files files Model.read))) [ "login = Some \"/s/login\""; "login = Some \"/login\""; "login = None" ] in
+  login [ ("web/apps/shop/layout.mlx", "let base = \"/s\""); ("web/apps/shop/login.mlx", "") ] = Some "login = Some \"/s/login\""
+  && login [ ("web/apps/porch/layout.mlx", "let base = \"/login\""); ("web/apps/porch/index.mlx", "") ] = Some "login = Some \"/login\""
 
 let%test "an app that only machines use is its addresses, without a frame, a script or a sheet" =
   let model = Hunt_unit.with_files [ ("web/apps/api/v1/orders/id_.ml", ""); ("web/theme.css", "") ] Model.read in
-  Hunt_unit.contains (routes model) "(\"/v1/orders/:id\", Address Api.V1.Orders.Id_.serve) ];\n    mount = None }"
+  Hunt_unit.contains (routes model) "(\"/v1/orders/:id\", Address (Api.V1.Orders.Id_.guard, Api.V1.Orders.Id_.serve)) ];\n    mount = None }"
   && frames model = made && bundles model = ""
 
 let%test "the frame of an app knows what there is for it" =

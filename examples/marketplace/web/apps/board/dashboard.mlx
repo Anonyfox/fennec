@@ -2,6 +2,8 @@
    stands, how many applied, and the buttons the state machine allows from there (the same table that
    guards the POST — a button the table forbids is never rendered). Employers only (server.ml). *)
 
+let access = may Access.post
+
 let view =
   let () = Head.title "Dashboard — Denhunt" in
   match Here.my_org () with

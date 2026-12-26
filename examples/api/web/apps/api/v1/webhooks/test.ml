@@ -1,3 +1,5 @@
+let access = Caller.by_key
+
 (** fire a sample signed delivery *)
 let post conn =
   let hooks = Webhooks.of_key (Caller.key_id conn) in

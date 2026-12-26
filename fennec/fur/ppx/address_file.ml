@@ -1,10 +1,6 @@
 open Ppxlib
 open Ast_builder.Default
 
-(** A [.ml] file of an app is an address for machines: JSON, a feed, a download, a webhook. It says what happens for a method of HTTP,
-    [let get conn = Conn.json conn …], [let delete ~id conn = …]; what is labelled is a part of the address. The comment for the docs above
-    such a function is what an API says of it. *)
-
 let methods = [ "get"; "post"; "put"; "delete"; "patch" ]
 
 let rec parts = function
@@ -38,19 +34,21 @@ let in_reach =
     module _ = Action
     module _ = Respond]
 
+let part ~at ~of_ (part, loc) =
+  if List.mem part at then [%expr Fennec.Web_app.part conn [%e estring ~loc part]]
+  else
+    Location.raise_errorf ~loc "fennec: `%s` asks for ~%s, but %s" of_ part
+      (match at with
+      | [] -> "this address has no part that changes. A folder or a file with an underscore behind its name is one: orders/id_.ml"
+      | at -> "this address has " ^ String.concat " and " (List.map (( ^ ) "~") at))
+
 let lower ~at str =
   let answer name vb =
     let loc = vb.pvb_pat.ppat_loc in
-    let argument (part, loc) =
-      if List.mem part at then (Labelled part, [%expr Fennec.Web_app.part conn [%e estring ~loc part]])
-      else
-        Location.raise_errorf ~loc "fennec: `%s` asks for ~%s, but %s" name part
-          (match at with
-          | [] -> "this address has no part that changes. A folder or a file with an underscore behind its name is one: orders/id_.ml"
-          | at -> "this address has " ^ String.concat " and " (List.map (( ^ ) "~") at))
-    in
-    let run = pexp_apply ~loc (evar ~loc name) (List.map argument (parts vb.pvb_expr) @ [ (Nolabel, [%expr conn]) ]) in
-    [%expr ([%e estring ~loc name], [%e match doc vb with Some text -> [%expr Some [%e estring ~loc text]] | None -> [%expr None]], fun conn -> [%e run])]
+    let arguments = List.map (fun (name_, loc) -> (Labelled name_, part ~at ~of_:name (name_, loc))) (parts vb.pvb_expr) in
+    let run = pexp_apply ~loc (evar ~loc name) (arguments @ [ (Nolabel, [%expr conn]) ]) in
+    [%expr
+      ([%e estring ~loc name], [%e match doc vb with Some text -> [%expr Some [%e estring ~loc text]] | None -> [%expr None]], Fennec.Who.before guard (fun conn -> [%e run]))]
   in
   let of_item item =
     match item.pstr_desc with

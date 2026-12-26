@@ -29,7 +29,7 @@ creates one with `echo "$PW" | ./server accounts create alice --role admin`.
 | restock, the Monday low-stock digest | `workflows/shelf.ml` (`[@cron "0 7 * * 1"]`) |
 | the storefront (static, zero JS) | `web/apps/supply/` — `gear/slug_.mlx` (JSON-LD, OG, canonical), `category/cat_.mlx`, `search.mlx`, `cart/`, `orders/id_.mlx`, `account.mlx` |
 | checkout, signup, the product editor | `web/apps/supply/checkout.mlx`, `signup.mlx`, `web/apps/backroom/products/slug_.mlx` — each form with what it does, in one file |
-| the back room (static, behind the `admin` role) | `web/apps/backroom/` + the gate in `server.ml` |
+| the back room (static, behind the `admin` role) | `web/apps/backroom/`, closed by its `layout.mlx` |
 | the catalog seed + product art | `seed/catalog.ml`, `seed/art/*.svg` → `fennec image` makes the 400/800 webp set at build time (`seed/art/dune`) |
 
 ## Choices worth knowing

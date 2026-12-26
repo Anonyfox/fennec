@@ -1,4 +1,4 @@
-(* /login. The POST goes to Accounts.gate, which honours the [next] the sign-in guard sent
+(* /login. The POST goes to Accounts.sign_in_routes, which honours the [next] the sign-in guard sent
    the visitor here with — so they land where they were headed. *)
 let view =
   let () = Head.title "Sign in — Burrowbook" in

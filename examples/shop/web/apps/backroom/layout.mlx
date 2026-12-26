@@ -1,4 +1,5 @@
 (* The office: the menu at the side, the page, and signing out, a POST, so that no link can do it. The sign-in stands alone. *)
+let access = in_role Fennec.Accounts.Roles.Role.admin
 let static = true
 let () = Head.meta ~name:"robots" "noindex"
 

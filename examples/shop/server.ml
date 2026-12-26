@@ -29,8 +29,7 @@ let shopkeeper = Accounts.Roles.Role.admin
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
-  (* everything but the sign-in page is the shopkeeper's *)
-  |> Paw.use (Accounts.gate ~role:shopkeeper ())
+  |> Paw.use (Accounts.sign_in_routes ())
   |> Fennec.apps [ Pages.Routes.backroom ]
 
 (* runs once at boot: link every workflow (so the Monday digest registers), seed the catalog on first

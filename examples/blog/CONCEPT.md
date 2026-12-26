@@ -36,7 +36,7 @@ Axes: SSR rendering (public) + a lightly-interactive admin · **content collecti
 DB · **accounts for authors only** (public side is anonymous) · forms for authoring · async = none.
 
 - Two endpoints: `web` (public) and `admin` (author-only: the `Accounts` session login, the desk
-  pages behind `Accounts.gate`).
+  closed by `let access = signed_in` in its layout).
 - An `articles` collection defined by one Sift codec — the same shape drives validation, the
   editor's methods, and the `$jsonSchema` the database enforces.
 - Public pages query with typed filters (`[%q draft = false]`, tag membership) and render fully

@@ -1,4 +1,5 @@
 (* The frame of the desk around every page but the sign-in, the only one that a guest gets. *)
+let access = may Access.moderate
 let static = true
 let () = Head.meta ~name:"robots" "noindex"
 

@@ -16,12 +16,23 @@ let root_token =
 let key : Api_key.t Paw.Assigns.key = Paw.Assigns.key "api_key"
 let key_id conn = (Paw.Conn.get_exn conn key).id
 
+(* what an address says with [let access]. {!known} has refused the others before, with the answer that a program expects *)
+let by_key () = match Option.bind (Paw.Conn.current ()) (fun conn -> Paw.Conn.get conn key) with Some key -> key | None -> Fennec.forbidden "missing bearer token"
+
+let has_root conn = match (root_token, Paw.bearer conn) with Some root, Some token -> Paw.Token.same token root | _ -> false
+let by_root () = if not (Option.fold (Paw.Conn.current ()) ~none:false ~some:has_root) then Fennec.forbidden "root token required"
+
+let%test "without its key an address is closed, also where nobody has asked before" =
+  let closed access = Paw.Conn.with_current (Paw.Conn.make (Paw.Http.make_request ~meth:GET ~path:"/v1/trails" ())) (fun () ->
+    match access () with () -> false | exception Fennec.Fur.Forbidden _ -> true) in
+  closed (fun () -> ignore (by_key ())) && closed by_root
+
 let refuse realm conn why = Fennec.Fur.Respond.error ~status:401 ~headers:[ ("www-authenticate", Printf.sprintf "Bearer realm=%S" realm) ] conn why
 
 let known conn =
   match (needed (Paw.Conn.path conn), Paw.bearer conn) with
   | Nothing, _ -> conn
-  | Root_token, Some token when Option.fold root_token ~none:false ~some:(Paw.Token.same token) -> conn
+  | Root_token, _ when has_root conn -> conn
   | Root_token, _ -> refuse "trails-root" conn "root token required"
   | Key, None -> refuse "trails" conn "missing bearer token"
   | Key, Some token -> (

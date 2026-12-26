@@ -20,10 +20,7 @@ let book =
   |> Paw.pipe [ Paw.Logger.make (); Paw.Security_headers.make (); Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
   (* after static: a stylesheet never carries a session cookie *)
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  (* every page but the way in needs a signed-in person; it also signs in (POST /login) and out *)
-  |> Paw.use (Accounts.gate ())
-  |> Paw.use (Paw.under [ "/import" ] (Accounts.require_permission Access.manage ()))
-  |> Paw.use (Paw.under [ "/new" ] (Accounts.require_permission Access.write ()))
+  |> Paw.use (Accounts.sign_in_routes ())
   |> Paw.use (Paw.under [ "/import" ] (Paw.Body_limit.make ~max_bytes:(Sheet.max_bytes + (512 * 1024)) ()))
   |> Paw.use (Pulse.serve_ddp ())
   |> Fennec.apps [ Pages.Routes.porch; Pages.Routes.book ]

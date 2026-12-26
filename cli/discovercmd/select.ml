@@ -307,10 +307,12 @@ let plan_uses ?(surface = []) ?(redirects = []) ?(verbatim = []) ?rarest ~terms 
       candidates
   in
   (* outside a testing task, a test tool yields to the framework's own of the same name: "open a websocket" is
-     [Paw.Websocket], not the client a test connects with *)
+     [Paw.Websocket], not the client a test connects with. And a module without a word on what it is for yields to one that says it:
+     [Paw.Csrf], not the place where [Fur.Csrf] gets the token from *)
   let outranked (i : public_item) =
-    i.package = "hunt" && (not (test_intent terms))
-    && List.exists (fun (o : public_item) -> o.package <> "hunt" && String.lowercase_ascii (leaf o.path) = String.lowercase_ascii (leaf i.path)) candidates
+    let namesake (o : public_item) = o.id <> i.id && String.lowercase_ascii (leaf o.path) = String.lowercase_ascii (leaf i.path) in
+    (i.package = "hunt" && (not (test_intent terms)) && List.exists (fun (o : public_item) -> o.package <> "hunt" && namesake o) candidates)
+    || (i.kind = Module && i.doc = None && List.exists (fun (o : public_item) -> o.kind = Module && o.doc <> None && namesake o) candidates)
   in
   (* some candidate's own text says every word of the task: the answer is in the index's own words. A single word may stand anywhere by
      accident, so it counts only where the text says what the thing is, in its first line ("Adds middleware: …") *)

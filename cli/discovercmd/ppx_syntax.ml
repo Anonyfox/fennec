@@ -5,7 +5,8 @@
    code: [(** [let[@cron "0 3 * * *"] f () = …] runs [f] on a cron schedule … *)] — on the binding that
    declares it, or floating at the top level when the name is matched by hand. That leading code span
    is the item's example (its signature); the first syntax token in it is its head and path
-   ([let[@cron]], [[%q]], [let%test], [[@@deriving collection]]); the doc is the doc.
+   ([let[@cron]], [[%q]], [let%test], [[@@deriving collection]]), or without one the name that is written
+   ([let access]); the doc is the doc.
 
    Drift is checked, not hoped against: {!declared} reads every name the ppx source ACCEPTS —
    [Attribute.declare "x"], [Extension.declare "x"], [Extension.V3.declare(_inline) "x"],
@@ -56,7 +57,10 @@ let heads_of span =
           (head, name) :: scan (i + String.length m + String.length name))
       | None -> scan (i + 1)
   in
-  scan 0
+  match scan 0 with
+  (* a name that the ppx gives a meaning to where it is written in a page: [let access = …] *)
+  | [] when String.starts_with ~prefix:"let " span -> ( match name_from 4 with "" -> [] | name -> [ ("let " ^ name, name) ])
+  | heads -> heads
 
 (* ppxlib matches a declared [a.b] by its last segment too — [sift.name] is written [[@name …]] *)
 let covers declared n = String.equal declared n || Filename.check_suffix declared ("." ^ n)
@@ -262,6 +266,10 @@ let%test "the documented example is the syntax's own evidence, captioned with wh
   List.exists (fun (e : evidence) -> e.apis = [ "syn:let[@cron]" ] && e.label = "let[@cron] — runs the function on a cron schedule")
     evidence
 
+let%test "a name that means something in a page is syntax too, and the marks in its example do not name it otherwise" =
+  let head doc = match extract ~package:"p" ~library:"l" ~file:"x.ml" ~contents:(Printf.sprintf "(** %s who may open it. *)\nlet find = 1" doc) with [ i ], _, _ -> i.path | _ -> "" in
+  head "[let access = signed_in]" = "let access" && head "[let access ~id = …]" = "let access" && head "[let%action add = …]" = "let%action"
+
 let%test "every accepted name is read — direct declares, forwarding helpers, hand matches — and the gaps reported" =
   let _, _, undocumented = of_src () in
   undocumented = [ "every"; "trim" ]
@@ -269,11 +277,11 @@ let%test "every accepted name is read — direct declares, forwarding helpers, h
 (** [usage_token head] — what a use of the syntax looks like in source ([let[@cron] → "[@cron"],
     [[%q] → "[%q"], [let%test] → "let%test"]), for finding its evidence *)
 let usage_token head =
-  if String.length head > 4 && String.sub head 0 4 = "let%" then head
+  if String.starts_with ~prefix:"let%" head || String.starts_with ~prefix:"let " head then head
   else
     let h = if String.length head > 3 && String.sub head 0 3 = "let" then String.sub head 3 (String.length head - 3) else head in
     if String.length h > 0 && h.[String.length h - 1] = ']' then String.sub h 0 (String.length h - 1) else h
 
 let%test "usage tokens are what a use looks like in source" =
   usage_token "let[@cron]" = "[@cron" && usage_token "[%q]" = "[%q" && usage_token "let%test" = "let%test"
-  && usage_token "[@@deriving collection]" = "[@@deriving collection"
+  && usage_token "[@@deriving collection]" = "[@@deriving collection" && usage_token "let access" = "let access"

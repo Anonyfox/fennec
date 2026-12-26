@@ -2,6 +2,8 @@
    hands the pack to the payment provider (billing.ml — the documented seam): until the provider confirms,
    the pack is "awaiting the provider" and keeps the Free limits. *)
 (* Asking for Pro asks nothing more — the pack is in the URL. *)
+let access ~pack = Scoped.require ~uid:(signed_in ()) pack Access.manage
+
 type t = { plan : string [@one_of [ "pro" ]] } [@@deriving model]
 
 let view (f : Form.ctx) =

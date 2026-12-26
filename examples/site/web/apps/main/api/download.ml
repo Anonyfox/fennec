@@ -1,4 +1,6 @@
 (* A file is sent as it lies on the disk, without being read into memory. This one is made when somebody first asks for it. *)
+let access = public
+
 let file =
   lazy
     (let path = Filename.temp_file "fennec_download" ".txt" in

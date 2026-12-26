@@ -1,4 +1,6 @@
 (* Every move of an order; the state machine (Transitions.next) decides what is legal. *)
+let access = signed_in
+
 let post ~id conn =
   let back ?flash ?alert () = Fennec.Fur.Handler.redirect ~status:303 ?flash ?alert conn (Paths.Backroom.orders_id ~id) in
   match Option.bind (Conn.body_param conn "action") Transitions.action_of_slug with

@@ -1,4 +1,6 @@
 (* How many there are of one thing in the pack; 0 takes it out. *)
+let access = public
+
 let post conn =
   match Conn.body_param conn "slug" with
   | Some slug ->

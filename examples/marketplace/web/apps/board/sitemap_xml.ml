@@ -1,4 +1,6 @@
 (* Every den that is live, and every employer who has one. *)
+let access = public
+
 let pages () =
   let page = Paw.Sitemap.page in
   let live = Listing.where ~sort:Listing.([%sort published_at desc]) Listing.([%q status = Published]) in

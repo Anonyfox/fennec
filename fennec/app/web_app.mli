@@ -1,17 +1,22 @@
 (** An app of [web/apps/], as [Routes] has it. *)
 
 (** What is at an address: a page that the app draws; one that answers by itself, its form and its buttons too; or what is for machines, by
-    the method of HTTP, with what an API says of it. *)
-type page = Drawn | Page of Paw.t | Address of (string * string option * Paw.t) list
+    the method of HTTP, with what an API says of it. Each with who may open it: the last two ask that by themselves, so that it holds wherever they are
+    mounted. *)
+type page = Drawn of Who.t | Page of Who.t * Paw.t | Address of Who.t * (string * string option * Paw.t) list
 
 type t = {
   mount : Fur.Mount.t option;  (** its pages; an app that only machines use has none *)
+  layout : Who.t;  (** who may open what is in the app, unless a page says that it is {!Who.opened} *)
+  login : string option;  (** its page for signing in *)
   styles : string;  (** of the components, for the head of each page *)
   pages : (string * page) list;  (** the addresses, in the order in which they are asked *)
 }
 
 (** All addresses of these apps, each by its own page, and below the base of an app with pages its [not_found] for the rest.
     What an app without pages does not have is the server's to say, see [~on_error] of {!Fennec.serve}.
+    A socket of the endpoint is for its live apps, and opens for whoever one of their layouts lets in.
+    A guest who may not open something is sent to the login page of that app, or else of another one of these.
     @param head more for the head of each page
     @raise Invalid_argument for two apps with the same base *)
 val add : ?head:string -> t list -> Paw.Endpoint.t -> Paw.Endpoint.t

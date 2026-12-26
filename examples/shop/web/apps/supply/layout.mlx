@@ -1,4 +1,5 @@
 (* Around every page of the shop: the navigation, which knows the pack and who is there, and the footer. *)
+let access = public
 let static = true
 let () = Head.meta ~name:"theme-color" "#4a5638"
 

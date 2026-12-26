@@ -45,10 +45,12 @@ let paw : Paw.t =
  fun c ->
   match Paw.Conn.path_names c with
   | "p" :: pack :: _ -> (
-    let uid = Option.value (Accounts.user_id c) ~default:"" in
-    match (membership ~uid pack, Accounts.find_org (Accounts.current ()) pack) with
-    | Some m, Some org -> Accounts.set_org_context c ~membership:m org
-    | _ -> Fennec.not_found ())
+    match Accounts.user_id c with
+    | None -> c (* the layout sends them to sign in *)
+    | Some uid -> (
+      match (membership ~uid pack, Accounts.find_org (Accounts.current ()) pack) with
+      | Some m, Some org -> Accounts.set_org_context c ~membership:m org
+      | _ -> Fennec.not_found ()))
   | _ -> c
 
 (* the pack of the current request — set by [paw] *)

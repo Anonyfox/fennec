@@ -1,0 +1,87 @@
+open Ppxlib
+open Fur_ppx_rules
+open Ast_builder.Default
+
+(** [let access = signed_in] says who may open a page: require login for a page, or for a whole app in its [layout.mlx]; restrict a page
+    to admins with [let access = in_role Fennec.Accounts.Roles.Role.admin], or to a permission with [let access = may Access.publish].
+    [let access = public] is for everybody, and [let access ~id = Access.own_order ~id] proves that this record is the visitor's.
+    The layout is asked first, then the page; [let access = opened public] opens one page below a closed layout, as the login. A guest is
+    sent to the login page and comes back. *)
+
+let find str = List.find_opt (Tree.defines "access") str
+
+let binding item =
+  match item.pstr_desc with
+  | Pstr_value (Nonrecursive, [ vb ]) -> vb
+  | _ -> Location.raise_errorf ~loc:item.pstr_loc "fennec: `access` stands by itself, without `rec` and `and`: let access = signed_in"
+
+(* [opened public], also behind parameters *)
+let rec without_opened e =
+  match e.pexp_desc with
+  | Pexp_apply ({ pexp_desc = Pexp_ident { txt = Lident "opened"; _ }; _ }, [ (Nolabel, inner) ]) -> (true, inner)
+  | Pexp_function (params, typed, Pfunction_body body) ->
+    let is, body = without_opened body in
+    (is, { e with pexp_desc = Pexp_function (params, typed, Pfunction_body body) })
+  | _ -> (false, e)
+
+let question ~at e =
+  let loc = e.pexp_loc in
+  let argument p =
+    match p.pparam_desc with
+    | Pparam_val (Labelled part, None, _) -> (Labelled part, Address_file.part ~at ~of_:"access" (part, p.pparam_loc))
+    | Pparam_val (Nolabel, None, _) -> (Nolabel, [%expr ()])
+    | _ -> Location.raise_errorf ~loc:p.pparam_loc "fennec: `access` asks for parts of the address by their names, as in `let access ~id = Access.own_order ~id`"
+  in
+  let arguments = match e.pexp_desc with Pexp_function (params, _, _) -> List.map argument params | _ -> [ (Nolabel, [%expr ()]) ] in
+  let asked = pexp_apply ~loc (evar ~loc "access") arguments in
+  (* a question without its last argument asks nothing: that is an error in every build *)
+  let strict name = Tree.warning ~loc name "+5" in
+  let asked = [%expr ignore [%e asked]] in
+  { asked with pexp_attributes = [ strict "ocaml.warning"; strict "ocaml.warnerror" ] }
+
+let is_public e = match e.pexp_desc with Pexp_ident { txt = Lident "public"; _ } -> true | _ -> false
+
+let take ~at str =
+  match find str with
+  | None ->
+    let loc = Location.none in
+    (str, [ [%stri let guard = Fennec.Who.anybody] ])
+  | Some item ->
+    let vb = binding item in
+    let opened, e = without_opened vb.pvb_expr in
+    let asked = question ~at e in
+    (* no place, so that nobody is told of an open that they don't use *)
+    let loc = Location.none in
+    let guard = if is_public e then [%expr Fennec.Who.anybody] else [%expr Fennec.Who.asks (fun conn -> ignore conn; [%e asked])] in
+    let guard = if opened then [%expr Fennec.Who.opened [%e guard]] else guard in
+    let access =
+      [%expr
+        let open Fennec in
+        let module Conn = Paw.Conn in
+        let open Fennec.Who in
+        [%e e]]
+    in
+    ( List.filter (fun other -> other != item) str,
+      [ { item with pstr_desc = Pstr_value (Nonrecursive, [ { vb with pvb_expr = access } ]) }; [%stri let guard = [%e guard]] ] )
+
+let made_later str =
+  match find str with
+  | None -> []
+  | Some item ->
+    let used = Hashtbl.create 8 in
+    let visit =
+      object
+        inherit Ast_traverse.iter as super
+        method! expression e =
+          (match e.pexp_desc with Pexp_ident { txt = Lident name; _ } -> Hashtbl.replace used name () | _ -> ());
+          super#expression e
+      end
+    in
+    visit#structure_item item;
+    let rec before = function [] -> [] | it :: _ when it == item -> [] | it :: rest -> it :: before rest in
+    List.concat_map
+      (fun it ->
+        match it.pstr_desc with
+        | Pstr_value (_, vbs) -> List.filter_map (fun vb -> match Tree.bound vb.pvb_pat with Some name when Hashtbl.mem used name -> Some name | _ -> None) vbs
+        | _ -> [])
+      (before str)

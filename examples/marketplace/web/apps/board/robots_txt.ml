@@ -1,3 +1,5 @@
+let access = public
+
 let closed = [ "/apply/"; "/applications"; "/searches"; "/dashboard"; "/post"; "/org"; "/listings/"; "/cv/"; "/login"; "/join" ]
 
 let get conn =

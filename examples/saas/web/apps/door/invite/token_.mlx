@@ -5,6 +5,8 @@
      brand new                          → sign up (the address filled in), joined on creation.
    And the edges: signed in as someone else, a used link (a member who clicks twice lands in the pack),
    a withdrawn or expired one, a pack that is full. *)
+let access = opened public
+
 module Accounts = Fennec.Accounts
 
 (* Accepting an invite asks nothing — the token is in the URL, the person is the session. *)

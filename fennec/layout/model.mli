@@ -6,7 +6,12 @@ type kind =
   | Submitted  (** with a [submit]: it is HTML, and answers its form *)
   | Answered  (** a [.ml]: what it answers is for machines *)
 
-type page = { file : string; segments : Fur_tools.Routes.segment list; kind : kind }
+type page = {
+  file : string;
+  segments : Fur_tools.Routes.segment list;
+  kind : kind;
+  asks : bool;  (** whether it says itself who may open it, with [let access] *)
+}
 
 type app = {
   name : string;

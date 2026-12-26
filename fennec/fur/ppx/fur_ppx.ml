@@ -37,6 +37,22 @@ let lower_file ~browser kind str =
 let has name str = List.exists (Tree.defines name) str
 let open_names = Fennec_pulse_sift_ppx_rules.App_names.open_
 
+let parts_of = List.filter_map (function Fur_tools.Routes.Literal _ -> None | Param part | Rest part -> Some part)
+
+let says_who ~what str =
+  if has "access" str then Ok ()
+  else
+    Error
+      (what
+     ^ " says who may open it: let access = public, let access = signed_in, let access = may Access.publish, or a function that proves it, let access ~id = Access.own_order ~id. \
+        Below a layout that is closed, `opened public` opens one page")
+
+(* the guard stands where [access] stood, behind what that uses and in front of what asks it *)
+let in_place ~at str =
+  match Access_file.take ~at str with
+  | rest, guard when not (has "access" str) -> guard @ rest
+  | _, guard -> List.concat_map (fun item -> if Tree.defines "access" item then guard else [ item ]) str
+
 (* a file of an app, which is what its folder says *)
 let file_of_app str =
   match str with
@@ -64,13 +80,31 @@ let file_of_app str =
       (* a page with a [load] is live also in an app that is not *)
       if browser && ((List.mem app facts.static && not (List.mem page facts.loaded)) || not markup) then []
       else if not markup then
-        let at = List.filter_map (function Fur_tools.Routes.Literal _ -> None | Param part | Rest part -> Some part) (Model.address app file).segments in
+        let at = parts_of (Model.address app file).segments in
+        let _ = told (says_who ~what:"an address for machines" str) in
+        let str = in_place ~at str in
         open_names (Address_file.lower ~at (App.uncover facts str))
       else
         let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
         let kind = if List.mem page facts.loaded then Handler chrome else if List.mem page facts.submitted then Form chrome else Component in
-        let str = if file = "layout.mlx" then App.settings str else str in
-        App.open_fur (App.open_names (App.uncover facts (lower_file ~browser kind str))))
+        let is_layout = file = "layout.mlx" in
+        if is_layout then told (says_who ~what:"the layout of an app" str);
+        let str = if is_layout then App.settings str else str in
+        let at = parts_of (List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file))) in
+        let str =
+          if browser then lower_file ~browser kind (fst (Access_file.take ~at str))
+          else
+            match kind with
+            | Component ->
+              (match Access_file.made_later str with
+              | [] -> ()
+              | name :: _ ->
+                told (Error (Printf.sprintf "`access` is asked before the page is drawn, and `%s` is made anew with each drawing. Write it into access.ml of workflows/, or inside of `access`" name)));
+              let str, guard = Access_file.take ~at str in
+              guard @ lower_file ~browser kind str
+            | _ -> lower_file ~browser kind (in_place ~at str)
+        in
+        App.open_fur (App.open_names (App.uncover facts str)))
 
 let impl str = if !in_an_app then file_of_app str else open_names (lower_file ~browser:false Component str)
 
@@ -313,7 +347,7 @@ let%fixture of_app ?(others = []) path ~browser text =
 
 let%test "what is the server's by its folder is empty in the browser" =
   List.for_all
-    (fun path -> of_app path ~browser:true {|let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let key = \"secret\" let view = key let get conn = conn") "secret")
+    (fun path -> of_app path ~browser:true {|let access = public let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let access = public let key = \"secret\" let view = key let get conn = conn") "secret")
     [ "workflows/ordering.ml"; "services/deep/stripe.ml"; "migrations/names.ml"; "seed/demo.ml"; "web/emails/welcome_mail.mlx"; "web/methods/who.ml"; "web/apps/press/index.mlx"; "web/apps/shop/feed.ml" ]
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =
@@ -332,12 +366,52 @@ let view (t : t) = Fur.text "x"|} in
 
 let%test "a file of OCaml in an app is what its address answers, and nothing of it is in the browser" =
   let of_app = of_app "web/apps/shop/orders/id_.ml" in
-  let text = {|(** one order *) let get ~id conn = Conn.text conn id let key = "secret" let delete ~id:_ conn = conn|} in
+  let text = {|let access = public (** one order *) let get ~id conn = Conn.text conn id let key = "secret" let delete ~id:_ conn = conn|} in
   let server = of_app ~browser:false text in
   of_app ~browser:true text = ""
   && List.for_all (Hunt_unit.contains server) [ "let serve ="; {|("get", (Some "one order"),|}; {|~id:(Fennec.Web_app.part conn "id")|}; {|("delete", None,|} ]
-  && Hunt_unit.contains (of_app "let get ~user conn = conn" ~browser:false) "`get` asks for ~user, but this address has ~id"
-  && Hunt_unit.contains (of_app "let helper = 1" ~browser:false) "is an address for machines"
+  && Hunt_unit.contains (of_app "let access = public let get ~user conn = conn" ~browser:false) "`get` asks for ~user, but this address has ~id"
+  && Hunt_unit.contains (of_app "let access = public let helper = 1" ~browser:false) "is an address for machines"
+
+let%fixture one_line text = String.concat " " (List.filter (( <> ) "") (List.map String.trim (String.split_on_char '\n' text)))
+let%fixture index = "web/apps/shop/orders/id_.mlx"
+
+let%test "who may open a page is asked on the server, in front of what is drawn, and the browser has nothing of it" =
+  let text = {|let access ~id = Access.own_order ~key:"secret" id let view = Fur.text "x"|} in
+  let server = one_line (of_app index ~browser:false text) in
+  List.for_all (Hunt_unit.contains server) [ "let guard = Fennec.Who.asks"; {|access ~id:(Fennec.Web_app.part conn "id")|} ]
+  && (not (Hunt_unit.contains server "make () = let access"))
+  && not (List.exists (Hunt_unit.contains (of_app index ~browser:true text)) [ "secret"; "access"; "guard" ])
+
+let%test "a page with a load, a form and an address ask it themselves, wherever they are mounted" =
+  let loaded = {|let key = "secret" let access = may key
+type t = { n : int } let codec = Sift.n
+let load conn = render { n = 1 }
+let view (t : t) = Fur.text "x"|}
+  and submitted = {|let access = signed_in
+type t = { n : int } let codec = Sift.n
+let view f = Fur.text "x"
+let submit conn (t : t) = page (Fur.text "x")|} in
+  let server path text = one_line (of_app path ~browser:false text) in
+  Hunt_unit.contains (server index loaded) "Fennec.Who.before guard"
+  && not (Hunt_unit.contains (of_app index ~browser:true loaded) "secret")
+  && Hunt_unit.contains (server index submitted) "Fennec.Who.before guard"
+  && Hunt_unit.contains (server "web/apps/shop/feed.ml" "let access = signed_in let get conn = conn") "Fennec.Who.before guard"
+
+let%test "public asks nothing, and opened says so" =
+  let guard text = one_line (of_app index ~browser:false (text ^ " let view = Fur.text \"x\"")) in
+  Hunt_unit.contains (guard "") "let guard = Fennec.Who.anybody" && Hunt_unit.contains (guard "let access = public") "let guard = Fennec.Who.anybody"
+  && Hunt_unit.contains (guard "let access = opened public") "let guard = Fennec.Who.opened Fennec.Who.anybody"
+  && Hunt_unit.contains (guard "let access ~id = opened (Access.order ~id)") "Fennec.Who.opened (Fennec.Who.asks"
+
+let%test "an app and an address that do not say who may open them are told, and so is a question that cannot be asked" =
+  let told path text that = let text = of_app path ~browser:false text in is_refused text && Hunt_unit.contains text that in
+  told "web/apps/shop/layout.mlx" "let view = outlet ()" "the layout of an app says who may open it"
+  && told "web/apps/shop/feed.ml" "let get conn = conn" "an address for machines says who may open it"
+  && told index "let access ~user = f user let view = Fur.text \"x\"" "`access` asks for ~user, but this address has ~id"
+  && told index "let find id = id let access ~id = find id let view = Fur.text \"x\"" "`find` is made anew with each drawing"
+  && told index "let access ?id () = () let view = Fur.text \"x\"" "by their names"
+  && told index "let rec access () = access () let view = Fur.text \"x\"" "without `rec` and `and`"
 
 let%test "a page or a layout that shows nothing is told" =
   Hunt_unit.contains (of_app "web/apps/shop/layout.mlx" ~browser:true "let static = true") "let view = <main>{outlet ()}</main>"
@@ -349,7 +423,7 @@ let%test "a page called like something else covers it for nobody" =
   List.for_all (Hunt_unit.contains text) [ "module Order = Shared.Order"; "module List = Shared.List"; "module Form = Shared.Form" ]
 
 let%test "what the outermost layout says of its app is not a part of what is drawn" =
-  let text = of_app "web/apps/shop/layout.mlx" ~browser:false {|let base = "/s" let static = true let lang = "de" let view = outlet ()|} in
+  let text = of_app "web/apps/shop/layout.mlx" ~browser:false {|let access = public let base = "/s" let static = true let lang = "de" let view = outlet ()|} in
   Hunt_unit.contains text {|Head.lang "de"|} && not (List.exists (Hunt_unit.contains text) [ "base"; "static" ])
 
 let%test "a file that no folder explains is told, and so is one of no app" =

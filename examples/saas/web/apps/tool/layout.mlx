@@ -1,4 +1,5 @@
 (* The boards of a pack, live. *)
+let access = signed_in
 let base = "/p"
 
 let () =

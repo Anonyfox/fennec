@@ -17,7 +17,6 @@
      board methods (move, add, edit …)    refused      refused   ✓         ✓         "Not found" *)
 
 module Pulse = Fennec.Pulse
-module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
 
 let common =
@@ -34,14 +33,6 @@ let web =
 
 (* ── the app ────────────────────────────────────────────────────────────────────────────────────── *)
 
-(* the alpha's pages: the pack's profile, its plan, the danger zone *)
-let alpha_only =
-  let guard = Accounts.require_org ~permission:"pack.manage" () in
-  fun c ->
-    match Conn.path_names c with
-    | [ "p"; _; ("settings" | "upgrade" | "danger") ] -> guard c
-    | _ -> c
-
 (* what isn't there — a path, or a pack you aren't in (the same page, so a 404 never confirms a pack
    exists): every Fennec.not_found a route or a workflow raises is answered with it *)
 let not_found_page =
@@ -53,10 +44,8 @@ let app =
   |> Paw.pipe common
   (* after static: a stylesheet never carries a session cookie *)
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  (* everything but the ways in (signing up, an invite) needs a signed-in person *)
-  |> Paw.use (Accounts.gate ~public:[ "/signup"; "/invite" ] ())
+  |> Paw.use (Accounts.sign_in_routes ())
   |> Paw.use Scoped.paw
-  |> Paw.use alpha_only
   |> Paw.use (Pulse.serve_ddp ())
   |> Fennec.apps [ Pages.Routes.tool; Pages.Routes.door ]
 

@@ -1,4 +1,5 @@
 (* The ways in, and what is set up once: plain pages and forms, which work before there is any JavaScript. *)
+let access = signed_in
 let static = true
 
 let () =

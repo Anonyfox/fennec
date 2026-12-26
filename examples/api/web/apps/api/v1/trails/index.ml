@@ -1,3 +1,5 @@
+let access = Caller.by_key
+
 type t = {
   url : string; [@trim] [@non_empty] [@url] [@max_len 2048]
   slug : string option; [@slug] [@max_len 64]  (* without one, we choose it *)

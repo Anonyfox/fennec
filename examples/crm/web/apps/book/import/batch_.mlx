@@ -3,6 +3,8 @@
    row in a single transaction. A confirmed import can be undone: its dens, and everything on them,
    come back out. *)
 (* What the review page posts: confirm the import, or (once confirmed) undo it. *)
+let access = may ~why:(Access.denial Access.manage) Access.manage
+
 type t = { action : string [@one_of ([ "confirm"; "undo" ], "Confirm or undo")] } [@@deriving model]
 
 let batch () = Sheet.batch ~uid:(Fennec.Accounts.signed_in ()) (Here.param "batch")

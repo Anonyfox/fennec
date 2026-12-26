@@ -1,5 +1,7 @@
 (* A seeker's saved searches — each one a bookmarked /search URL the daily
-   digest runs again — with a way to forget one. Seekers only (server.ml). *)
+   digest runs again — with a way to forget one. *)
+
+let access = may Access.save_search
 
 let view =
   let () = Head.title "Saved searches — Denhunt" in

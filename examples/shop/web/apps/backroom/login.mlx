@@ -1,4 +1,5 @@
-(* The shopkeeper signs in; the POST goes to Accounts.gate. *)
+(* The shopkeeper signs in; the POST goes to Accounts.sign_in_routes. *)
+let access = opened public
 let () = Head.title "Sign in — Back room"
 
 let view =

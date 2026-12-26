@@ -3,6 +3,8 @@
    application with its CV, and the audit trail. Someone else's den is a 404 — not a 403: whether a den
    id exists is none of their business. *)
 
+let access = may Access.post
+
 let view =
   let mine (l : Listing.t) = match Fennec.Accounts.me () with Some u -> Access.owns u l.org | None -> false in
   match Listing.find_one Listing.([%q id = id]) with

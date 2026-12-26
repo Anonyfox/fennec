@@ -2,6 +2,8 @@
    and website on its public page, and the contact address applications are emailed to. *)
 (* The org profile an employer edits. [website] must be an http(s) URL (or empty) — it is rendered as a
    link on the public page, so a "javascript:" URL must never get in (checked in [submit]). *)
+let access = may Access.post
+
 type t = {
   name : string; [@trim] [@non_empty] [@max_len 80]
   about : string; [@trim] [@max_len 2000]

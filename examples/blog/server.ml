@@ -14,13 +14,13 @@ let web =
   |> Fennec.apps [ Pages.Routes.press ]
   |> Fennec.anonymous
 
-(* The gate asks for the author at every page but /login, and signs in and out. What is written is guarded once more by the methods
-   themselves (web/methods/): a socket has no pages. Sessions come after the static files, so none of these carries a cookie. *)
+(* Who may open the desk is said in its layout, and its socket is closed with it. What is written is guarded once more by the methods
+   themselves (web/methods/). Sessions come after the static files, so none of these carries a cookie. *)
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()
   |> Paw.pipe common
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  |> Paw.use (Fennec.Accounts.gate ())
+  |> Paw.use (Fennec.Accounts.sign_in_routes ())
   |> Paw.use (Pulse.serve_ddp ())
   |> Fennec.apps [ Pages.Routes.desk ]
 

@@ -53,7 +53,7 @@ the browser: the server draws the page for a guest then, and the person is there
 (`fennec/pulse/app/test/test_ssr_viewer.ml` draws the pages of two people into each other.)
 
 **What a component does not show is not thereby hidden.** What somebody may read is decided by the publication and the method, what they may open by
-`Accounts.gate`, `require_user`, `require_role` and `require_permission`. The live signals and the verbs (`login_with_password`, `logout`, …) are in
+`let access = …` in the layout, the page or the address. The live signals and the verbs (`login_with_password`, `logout`, …) are in
 `Fennec_accounts_client`; on the server it is `Accounts.me ()`, or `Accounts.user_id conn`.
 
 ### A page with a `load`
@@ -213,7 +213,7 @@ let accounts =
     orgs = Some { scim_prefix = Some "/scim/v2" } }
 ```
 
-Then guard routes with the no-argument forms (they read the configured singleton — see RBAC below):
+Pages say it with `let access = may Access.write` (see [below](#who-may-open-what-let-access)). A route that is mounted by hand is guarded by hand:
 
 ```ocaml
 let admin =
@@ -245,32 +245,42 @@ At boot `Fennec.serve` (and the console) hands the declared config to `Accounts.
 (`Accounts.current ()`) and folds it through `Accounts.Wiring` into a route table + a method gate.
 Outside a Fennec app (a bare test) call `Accounts.start ~config ()` directly.
 
-### Guarding an app — `Accounts.gate`
+### Who may open what: `let access`
 
-The one middleware a signed-in app needs, after the session and CSRF paws:
+Signing in and out is one line of `server.ml`, after the session and the CSRF paws. It answers `POST /login`, which leads on to where the visitor was
+headed, and `POST /logout`:
 
 ```ocaml
 Paw.endpoint ~name:"app" ()
 |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-|> Paw.use (Accounts.gate ~public:[ "/signup"; "/invite" ] ())
-|> Paw.app (Fur_ssr.handler ~mounts:[ App.Routes.mount ])
+|> Paw.use (Accounts.sign_in_routes ())
+|> Paw.use (Pulse.serve_ddp ())
+|> Fennec.apps [ Pages.Routes.desk ]
 ```
 
-It mounts `POST /login` (password sign-in, back to `/login?error=1` on a miss, on to the `next` the
-visitor was headed for on success) and `POST /logout`, then guards **everything else**: an anonymous
-visit is redirected to `/login?next=<where they were going>`. The sign-in page itself is yours — an
-ordinary page at `/login` with a form posting `login`, `password` and `next`. The
-sign-in routes, `/robots.txt` and every `~public` prefix (segment-bounded: `/invite` opens
-`/invite/abc`, never `/invited`) stay open. `~role` / `~permission` narrow the gate further: a
-signed-in account without them gets a plain **403**, never a bounce back to the sign-in page. A
-mostly-public endpoint that only needs the ways in and out mounts `Accounts.sign_in_routes ()` and
-guards its private pages itself.
+Who may open something is said where it is. A layout says it for all of its app, and a page or an address adds what it needs itself:
+
+```ocaml
+let access = signed_in                         (* web/apps/desk/layout.mlx *)
+let access = may Access.publish                (* web/apps/desk/new.mlx *)
+let access ~id = Access.own_order ~id          (* web/apps/desk/orders/id_.mlx: a function of yours, which proves it *)
+let access = opened public                     (* web/apps/desk/login.mlx: the layout is not asked *)
+```
+
+All are asked, from the layout inwards, before anything of the page runs. A guest who is refused is sent to `/login?next=<where they were going>`,
+the page at `/login` of that app or of another one of the endpoint: a page of yours, with a form that posts `login`, `password` and `next`. Somebody
+who is signed in gets a **403** with the reason, never a way back to the sign-in, and `Fennec.not_found ()` is a 404 for everybody.
+
+An app does not compile until its layout says who may open it, and an address for machines says it itself, whatever stands around it. `public` is an
+answer. In a live app, whose pages follow each other in the browser, a page with an `access` of its own is always loaded, so a click asks the server
+too. What is not there is asked for like a page, so a closed app does not tell what it has. The socket of an endpoint is for its live apps, and opens
+for whoever one of their layouts lets in.
 
 Who is asking is one question everywhere on the server — a page or handler render, a method, a
 publication: `Accounts.me ()` (Meteor's `Meteor.userId()`; `None` when anonymous). A plain route
 handler passes its conn, `Accounts.me ~conn:c ()`: the request is ambient only where something
-renders, so routes pay nothing for it. Behind
-the gate `Accounts.signed_in ()` is the id itself. `Accounts.allowed ?scope permission` and
+renders, so routes pay nothing for it. Where
+somebody must be there, `Accounts.signed_in ()` is the id itself. `Accounts.allowed ?scope permission` and
 `Accounts.in_role role` answer for the caller; `Accounts.permits ?scope uid permission` for anyone —
 plain booleans, where a missing user or a store error denies.
 

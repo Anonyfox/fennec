@@ -1,4 +1,5 @@
 (* The way in has no JavaScript: it works before there is any. *)
+let access = public
 let base = "/login"
 let static = true
 

@@ -55,7 +55,7 @@ let starts_with s prefix = Normalize.sub_at s 0 prefix
    Pulse / Hunt) and the `fennec` commands. Internals (Fennec_*, Query.*, …) stay reachable via
    --browse, never the headline. The one definition retrieval, selection and presentation share. *)
 let is_entry_point path =
-  List.exists (starts_with path) [ "Fennec."; "Paw."; "Fur."; "Pulse."; "Hunt."; "fennec "; "let%"; "let[@"; "[@"; "[%" ]
+  List.exists (starts_with path) [ "Fennec."; "Paw."; "Fur."; "Pulse."; "Hunt."; "fennec "; "let%"; "let "; "let[@"; "[@"; "[%" ]
 
 (* commands and syntax are not module members: no module owns them, no source window "mentions" them by
    name — they carry their own evidence *)

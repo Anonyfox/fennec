@@ -1,5 +1,6 @@
-(* The author signs in; the POST goes to Accounts.gate (server.ml), which lands
-   them where they were headed — the [next] the gate sent them here with. *)
+(* The author signs in; the POST goes to Accounts.sign_in_routes (server.ml), which lands
+   them where they were headed: the [next] that they were sent here with. *)
+let access = opened public
 let () = Head.title "Sign in · Desk"
 
 let view =

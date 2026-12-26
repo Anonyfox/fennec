@@ -1,4 +1,5 @@
 (* A site that is only read: its pages come without a script, but for the island on the first one. *)
+let access = public
 let static = true
 
 let () = Head.meta ~name:"theme-color" "#c25b34"

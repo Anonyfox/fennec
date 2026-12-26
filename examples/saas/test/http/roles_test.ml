@@ -15,6 +15,9 @@ let%http "a guest gets the ways in, and is sent to sign in for everything else" 
       List.iter
         (fun p -> Pb.get p ~expect:[ status_3xx; header_is "location" ("/login?next=" ^ url_encode p) ])
         [ "/"; "/new"; "/me"; "/p/anything"; "/p/anything/members"; "/p/anything/settings" ]);
+  check "a guest has no socket" (fun () ->
+      get "/websocket" ~endpoint:"app" ~expect:[ status_3xx; header_contains "location" "/login" ]
+        ~headers:[ ("Upgrade", "websocket"); ("Connection", "Upgrade"); ("Sec-WebSocket-Version", "13"); ("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==") ]);
   check "the marketing face is public and indexable; the app is not" (fun () ->
       Pb.get ~endpoint:"web" "/" ~expect:[ status 200; body_contains "Packboard" ];
       Pb.get ~endpoint:"web" "/robots.txt" ~expect:[ status 200; body_contains "Allow: /" ];

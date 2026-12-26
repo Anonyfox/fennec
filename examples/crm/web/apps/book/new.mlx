@@ -1,4 +1,6 @@
 (* /new — a den typed in by hand. A rep's lands in their own patch; a manager picks whose. *)
+let access = may ~why:(Access.denial Access.write) Access.write
+
 type t = Den_form.t
 
 let codec = Den_form.codec

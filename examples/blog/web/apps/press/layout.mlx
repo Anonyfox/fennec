@@ -1,4 +1,5 @@
 (* Around all pages of the magazine. They are HTML and need no script to be read. *)
+let access = public
 let static = true
 
 let () =

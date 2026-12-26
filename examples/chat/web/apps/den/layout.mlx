@@ -1,4 +1,5 @@
 (* What stands around every page. *)
+let access = public
 let () = Head.meta ~name:"theme-color" "#c25b34"
 
 let view =

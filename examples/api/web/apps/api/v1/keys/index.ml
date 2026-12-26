@@ -1,3 +1,5 @@
+let access = Caller.by_root
+
 type t = { name : string [@trim] [@non_empty] [@max_len 80] } [@@deriving model]
 
 (** mint an API key (shown once) *)

@@ -1169,7 +1169,8 @@ val session_paw : t -> path:string -> unit -> Paw.t
     pipeline. *)
 val paw : t -> unit -> Paw.t
 
-(** Require login for a page: a matched-route guard. Anonymous requests get [401] by default (status-only:
+(** For a route that is mounted by hand in [server.ml], a guard: only who is signed in gets past. A page of an app says
+    [let access = signed_in] instead. Anonymous requests get [401] by default (status-only:
     brand it with [Paw.Status_pages] — e.g. a page linking to sign-in) or [302]
     to [redirect] when provided (the login page) — a GET carrying [?next=<the page>], which
     {!password_login_paw} honours, so the visitor lands back where they were headed (the login page's
@@ -1878,27 +1879,13 @@ val logout_paw : path:string -> success:string -> unit -> Paw.t
 (** The sign-in and sign-out POSTs, as one paw: [POST login] (default ["/login"]) signs in with the
     form's [login] + [password] and lands on its [next] or [home] (default ["/"]), a miss going back to
     [login ^ "?error=1"]; [POST logout] (default ["/logout"]) signs out to [after_logout] (default: the
-    sign-in page). The GET of [login] is the app's own page. For a public site where signing in is
-    optional; a site that is ALL behind sign-in uses {!gate}. Mount it behind [Paw.Csrf]. *)
-val sign_in_routes : ?login:string -> ?logout:string -> ?home:string -> ?after_logout:string -> unit -> Paw.t
-
-(** A whole endpoint behind sign-in, in one line: {!sign_in_routes}, plus a guard on every other request —
-    signed in (and holding [role] / [permission], when given) or sent to [login] with [?next=] (a signed-in
-    person without the role or permission gets [403]). The ways in stay open: [login], [logout],
-    [/robots.txt], and every path at or below one of [public] (segment prefixes, as {!Paw.under}).
+    sign-in page). The GET of [login] is the app's own page. Mount it behind [Paw.Csrf]. Who may open a page is
+    said there, or for all of an app in its layout, with [let access = signed_in].
     {[
       |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-      |> Paw.use (Accounts.gate ~public:[ "/signup"; "/invite" ] ())
+      |> Paw.use (Accounts.sign_in_routes ())
     ]} *)
-val gate :
-  ?login:string ->
-  ?logout:string ->
-  ?home:string ->
-  ?public:string list ->
-  ?role:Roles.Role.t ->
-  ?permission:Roles.Permission.t ->
-  unit ->
-  Paw.t
+val sign_in_routes : ?login:string -> ?logout:string -> ?home:string -> ?after_logout:string -> unit -> Paw.t
 
 (** End the sessions of a user, all but [current_sid] (the [session_id] of {!auth_context}): that one goes
     on with the cookie and the token that it has. *)
