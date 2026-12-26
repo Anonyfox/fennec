@@ -218,7 +218,7 @@ let agent_cmd =
   let doc = "Drive the agent fastlane" in
   Cmd.group (Cmd.info "agent" ~doc) [ wait ]
 
-let plumbing_cmd = Cmd.v (Cmd.info "route-gen" ~doc:"emit routes" ~docs:"INTERNAL COMMANDS") t
+let plumbing_cmd = Cmd.v (Cmd.info "app-files" ~doc:"emit routes" ~docs:"INTERNAL COMMANDS") t
 let hidden_cmd = Cmd.v (Cmd.info "__worker" ~doc:"x") t
 let main = Cmd.group (Cmd.info "fennec" ~doc:"the CLI") [ image_cmd ]
 |}

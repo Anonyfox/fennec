@@ -125,9 +125,8 @@ let rec scan ~context rel acc =
                    | exception Sys_error _ -> acc
                  else acc)
                acc
-        (* other dot-dirs hold no modules; [_client] is the generated browser mirror of web/ (same
-           unwrapped names, files nobody edits) *)
-        else if (n <> "" && n.[0] = '.') || n = "_client" then acc
+        (* what else begins with a dot has no modules *)
+        else if n <> "" && n.[0] = '.' then acc
         else scan ~context rel' acc)
       acc names
 

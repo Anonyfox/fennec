@@ -15,10 +15,10 @@ type 'p outcome =
   | Not_found
   | Error of int
 
-(** Answer with the page, live in the browser: its first frame, the payload, and the bundle of this file. *)
+(** Answer with the page, live in the browser: its first frame, the payload, and the script of this page. *)
 val render : 'p -> 'p outcome
 
-(** Answer with the same page as plain HTML, without a bundle. *)
+(** Answer with the same page as plain HTML, without a script. *)
 val html : 'p -> 'p outcome
 
 (** Answer with a value as JSON, through its codec. *)
@@ -53,8 +53,6 @@ end
 (** The id of the element with the [view] in it. It is around the [view] alone, so any document of an app fits. *)
 val root : string
 
-(** Where the bundle of a page is served. *)
-val bundle : string -> string
 
 (** Puts the payload into the page that is being rendered. *)
 val send : 'a Sift.t -> name:string -> 'a -> unit

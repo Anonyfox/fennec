@@ -44,16 +44,16 @@ val html :
   Fur.vnode ->
   Conn.t
 
-(** What the ppx makes of a file of [web/handlers/] with a [load]: loads, renders and answers, in the chrome of the app like {!html}.
-    [name] is that of the file, and with it that of the page's bundle ({!Fennec_fur_handler.Handler}). What is not there, a
+(** What the ppx makes of a page with a [load]: loads, renders and answers, in the frame of its app like {!html}. [name] is that of the
+    file, [script] where the page's own script is served. What is not there, a
     [not_found] or {!Missing} from [load] or [view], is a 404 with [missing] as its page. In a live page the view reads the
     address as in {!scope}, and has a parameter of the route only if [load] puts it into the payload. *)
 val serve :
   ?styles:string ->
   ?template:(Fur.Doc.ctx -> Fur.vnode) ->
-  ?script:string ->
   ?missing:(unit -> Fur.vnode) ->
   name:string ->
+  script:string ->
   codec:'p Sift.t ->
   load:(Conn.t -> 'p Fennec_fur_handler.Handler.outcome) ->
   view:('p -> Fur.vnode) ->

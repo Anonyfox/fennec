@@ -23,7 +23,6 @@ end
 let%test "what only the server may know is there for it" = Server_only.get (Server_only.wrap "sk-secret") = "sk-secret"
 
 let root = "fur-page"
-let bundle name = "/_handlers/" ^ name ^ "/main.js"
 let key name = "handler:" ^ name
 let send codec ~name value = Fur.Data.put_seed (key name) (Sift.encode_json codec value)
 

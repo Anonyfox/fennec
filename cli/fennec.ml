@@ -1086,26 +1086,6 @@ let worker_cmd =
 (* What a build makes of the files of an app, for the rules in its dune files. A mistake in the files is told as one of them. *)
 let made f = match f () with () -> 0 | exception (Failure why | Sys_error why) -> prerr_endline ("fennec: " ^ why); 1
 
-let route_gen_cmd =
-  let pos n docv = Arg.(required & pos n (some string) None & info [] ~docv) in
-  let mode name ~doc term = Cmd.v (Cmd.info name ~doc) term in
-  let glue app into = made (fun () -> Fur_tools.Routes.write ~app ~into) in
-  let mirror folder into path = made (fun () -> Fur_tools.Mirror.write ~folder ~path ~into) in
-  let app_bundles apps into web components = made (Fennec_bundles.Bundles.of_apps ?components ~apps ~web ~into) in
-  let handler_bundles folder into library = made (fun () -> Fennec_bundles.Bundles.of_handlers ~folder ~library ~into) in
-  let components =
-    Arg.(value & opt (some string) None & info [ "components-lib" ] ~docv:"LIB" ~doc:"The library with the components for the browser, for the islands.")
-  in
-  Cmd.group
-    (Cmd.info "route-gen" ~doc:"(internal) routes, mirrors for the browser and bundles, of the files of an app (run by dune)" ~docs:"INTERNAL COMMANDS")
-    [ mode "glue" ~doc:"Write routes.ml and paths.ml of an app." Term.(const glue $ pos 0 "APP_DIR" $ pos 1 "OUT_DIR");
-      mode "mirror" ~doc:"Write the dune.inc that copies a folder's .mlx for the browser."
-        Term.(const mirror $ pos 0 "SRC_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC");
-      mode "app-bundles" ~doc:"Write the dune.inc with the bundles of the apps and the islands."
-        Term.(const app_bundles $ pos 0 "APPS_DIR" $ pos 1 "OUT_DIR" $ pos 2 "REL_SRC" $ components);
-      mode "handler-bundles" ~doc:"Write the dune.inc with the bundles of the handlers."
-        Term.(const handler_bundles $ pos 0 "DIR" $ pos 1 "OUT_DIR" $ pos 2 "CLIENT_LIB") ]
-
 let app_files_cmd =
   let mode name ~doc term = Cmd.v (Cmd.info name ~doc) term in
   let pos docv = Arg.(value & pos 0 string "" & info [] ~docv) in
@@ -1123,24 +1103,6 @@ let app_files_cmd =
       mode "bundles" ~doc:"The rules of its scripts and stylesheets." Term.(const (fun app -> made (fun () -> Made.bundles app)) $ pos "APP");
       mode "webroot" ~doc:"All that is served as a file." Term.(const (fun () -> made webroot) $ const ());
       mode "web-path" ~doc:"Where the files are that a browser gets." Term.(const (fun build -> made (fun () -> Made.web_path build)) $ pos "BUILD") ]
-
-let style_extract_cmd =
-  let into = Arg.(required & pos 0 (some string) None & info [] ~docv:"OUT.ML" ~doc:"The module to write.") in
-  let tokens =
-    Arg.(value & opt (some string) None & info [ "tokens" ] ~docv:"SHEET" ~doc:"The stylesheet with the app's $(b,:root), whose properties an e-mail gets as values.")
-  in
-  let folders = Arg.(value & pos_right 0 string [] & info [] ~docv:"DIR" ~doc:"Folders of components.") in
-  let go into tokens folders =
-    let wrong = ref 0 in
-    let check ~file sheet =
-      match Fennec_buildkit.Css.transform sheet with
-      | (_ : string) -> ()
-      | exception Failure what -> incr wrong; prerr_endline (Fennec_dev.Mistake.explain ~file what)
-    in
-    match made (fun () -> Fur_tools.Styles.write ~check ?tokens ~into folders) with 0 -> min 1 !wrong | code -> code
-  in
-  Cmd.v (Cmd.info "style-extract" ~doc:"(internal) the scoped styles of the components, as a module (run by dune)" ~docs:"INTERNAL COMMANDS")
-    Term.(const go $ into $ tokens $ folders)
 
 (* Run + verify the app across five cuts. The default (no SUITE) is the fast unit gate;
    $(b,http) and $(b,browser) each boot a dedicated, isolated app instance per suite (its own
@@ -1320,7 +1282,7 @@ let main_cmd =
        markdown when piped). `fennec skill` keeps the canonical raw markdown for agents. *)
     Term.(const (fun () -> print_string (Fennec_dev.Skill_doc.render_human ()); 0) $ const ())
   in
-  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; route_gen_cmd; app_files_cmd; style_extract_cmd ]
+  Cmd.group info ~default [ build_cmd; release_cmd; image_cmd; dev_cmd; new_cmd; clean_cmd; discover_cmd; console_cmd; doctor_cmd; agent_cmd; skill_cmd; test_cmd; gen_doctests_cmd; worker_cmd; app_files_cmd ]
 
 let () =
   match Array.to_list Sys.argv with

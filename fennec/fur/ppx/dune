@@ -1,4 +1,4 @@
-; What an app lists for its folders of .mlx: fur.ppx, the kinds of files that Fennec adds to it (web/handlers/, web/methods/), queries
+; What a file of an app needs: fur.ppx, the kinds of files that Fennec adds to it (pages, forms, methods, addresses), queries
 ; and [@@deriving collection]. With hunt.ppx beside it, it is one process too.
 
 (library

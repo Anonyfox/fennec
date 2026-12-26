@@ -5,20 +5,10 @@ open Ppxlib
 open Fur_ppx_rules
 open Fennec_layout
 
-let for_the_browser = ref false
-let handlers = ref false
 let in_an_app = ref false
-let methods = ref false
-let template = ref ""
-let styles = ref ""
 
 let () =
-  Driver.add_arg "-app" (Stdlib.Arg.Set in_an_app) ~doc:"the files are those of an app, and what each is stands in its folder";
-  Driver.add_arg "-browser" (Stdlib.Arg.Set for_the_browser) ~doc:"make the browser's copy of a file: without its tests, its parts for the server and what only they use";
-  Driver.add_arg "-handler" (Stdlib.Arg.Set handlers) ~doc:"the files are those of web/handlers/";
-  Driver.add_arg "-handler-template" (Stdlib.Arg.Set_string template) ~doc:"PATH the document around every page, unless its file has a [let template]";
-  Driver.add_arg "-handler-styles" (Stdlib.Arg.Set_string styles) ~doc:"PATH the styles in it, unless its file has a [let styles]";
-  Driver.add_arg "-method" (Stdlib.Arg.Set methods) ~doc:"the files are those of web/methods/"
+  Driver.add_arg "-app" (Stdlib.Arg.Set in_an_app) ~doc:"the files are those of an app, and what each is stands in its folder"
 
 let parts = [ Method_file.by_hand ]
 
@@ -82,18 +72,7 @@ let file_of_app str =
         let str = if file = "layout.mlx" then App.settings str else str in
         App.open_fur (App.open_names (App.uncover facts (lower_file ~browser kind str))))
 
-let impl str =
-  let browser = !for_the_browser in
-  if !in_an_app then file_of_app str
-  else
-    let chrome = { Chrome.none with template = !template; styles = !styles } in
-    let kind =
-      if !methods then if Filename.check_suffix (Tree.file str) ".mlx" then Method else Helper
-      else if !handlers && has "load" str then Handler chrome
-      else if !handlers && has "submit" str then Form chrome
-      else Component
-    in
-    open_names (lower_file ~browser kind str)
+let impl str = if !in_an_app then file_of_app str else open_names (lower_file ~browser:false Component str)
 
 let intf signature =
   if !in_an_app then App.interface signature else Fennec_pulse_sift_ppx_rules.App_names.open_intf signature
@@ -102,16 +81,19 @@ let _ = Collection_deriver.deriver
 
 let () = Driver.register_transformation "fennec" ~impl ~intf ~rules:Burrow_ppx_rules.Queries.rules
 
-(* a file of web/ as it is left for one of the two sides *)
-type%fixture side_of = A_method | A_handler
+(* a page or a method as it is left for one of the two sides *)
+type%fixture side_of = A_method | A_page
 
 let%fixture side ~browser kind path text =
-  methods := kind = A_method;
-  handlers := kind = A_handler;
-  for_the_browser := browser;
   let source = Lexing.from_string text in
   Lexing.set_filename source path;
-  match Pprintast.string_of_structure (Driver.map_structure (Parse.implementation source)) with
+  let frame = { Chrome.template = "Frame.make"; styles = "Styles.css"; script = "/greet.js" } in
+  let kind_of str =
+    match kind with
+    | A_method -> if Filename.check_suffix path ".mlx" then Method else Helper
+    | A_page -> if has "load" str then Handler frame else if has "submit" str then Form frame else Component
+  in
+  match (let str = Parse.implementation source in Pprintast.string_of_structure (open_names (lower_file ~browser (kind_of str) str))) with
   | text -> text
   | exception exn -> ( match Location.Error.of_exn exn with Some e -> "Error: " ^ Location.Error.message e | None -> raise exn)
 
@@ -233,7 +215,7 @@ external ask : unit -> string = "secret"
 let unused = "secret"
 let add_note (text : string) : string = text|}
 
-let%test "a second way to a handler is an error" =
+let%test "a second way to what the server does is an error" =
   is_told ~that:"Write the call directly" A_method "web/methods/add_note.mlx"
     {|let declare = Pulse.method_ let other = declare "other" ~args ~result ~server:(fun _ _ -> "sk-secret") ()
 let add_note (text : string) : string = text
@@ -245,12 +227,12 @@ let%test "a module that the guess needs and whose signature holds a secret in it
 let add_note (text : string) : string = text
 let%optimistic add_note text = Note.add (Text.shorten text)|}
 
-let%fixture handler ?keeps text = is_clean ?keeps A_handler "web/handlers/greet.mlx" text
+let%fixture page_ ?keeps text = is_clean ?keeps A_page "web/apps/shop/greet.mlx" text
 let%fixture payload = {|type t = { who : string } let codec = Sift.greet let view (p : t) = Fur.text (hello p.who) |}
 
-let%test "of a handler the browser gets the view and what it uses" =
+let%test "of a page with a load the browser gets the view and what it uses" =
   List.for_all
-    (fun load -> handler ~keeps:[ "let view"; "let hello"; "let codec"; "let boot" ] ({|let key = "sk-secret" let hello who = "Hello, " ^ who |} ^ payload ^ load))
+    (fun load -> page_ ~keeps:[ "let view"; "let hello"; "let codec"; "let boot" ] ({|let key = "sk-secret" let hello who = "Hello, " ^ who |} ^ payload ^ load))
     [
       "let load conn = render { who = ask conn key }";
       "let guard conn = check key conn let load = fun conn -> guard conn";
@@ -259,48 +241,48 @@ let%test "of a handler the browser gets the view and what it uses" =
       "module Load = struct let load conn = render { who = key } end let load = Load.load";
     ]
 
-let%test "a Data.local in a handler's view leaves its fetcher on the server too" =
-  handler ~keeps:[ "local_client" ]
+let%test "a Data.local in the view of a page leaves its fetcher on the server too" =
+  page_ ~keeps:[ "local_client" ]
     {|type t = { who : string } let codec = Sift.greet
 let now = Data.local "now" ~fallback:"…" (Data.Server_only.fn (fun () -> "secret"))
 let view (p : t) = Fur.text (p.who ^ Data.value now)
 let load conn = render { who = "secret" }|}
 
-let%test "whatever page a handler gives, its components are asked for their data there" =
-  let server = on_the_server A_handler "web/handlers/greet.mlx" (payload ^ "let hello = Fun.id let load conn = render { who = conn }") in
+let%test "whatever a page answers, its components are asked for their data there" =
+  let server = on_the_server A_page "web/apps/shop/greet.mlx" (payload ^ "let hello = Fun.id let load conn = render { who = conn }") in
   Hunt_unit.contains server "Fennec.Fur.Handler.serve"
 
 let%test "a load that the view uses is an error" =
-  is_told ~that:"this is the server's alone" A_handler "web/handlers/greet.mlx"
+  is_told ~that:"this is the server's alone" A_page "web/apps/shop/greet.mlx"
     {|type t = { who : string } let codec = Sift.greet let load conn = render { who = "secret" } let view (p : t) = Fur.text (load p.who)|}
 
-let%test "of a form handler the browser gets the type of its payload" =
-  handler
+let%test "of a form the browser gets the type of its payload" =
+  page_
     {|type t = { email : string } let codec = Sift.form let key = "sk-secret" let view ctx = Fur.text key let submit _ (p : t) = page (Fur.text p.email)|}
 
-let%fixture team = "web/handlers/team.mlx"
+let%fixture team = "web/apps/shop/team.mlx"
 let%fixture members = {|let key = "sk-secret" type t = { team : string } let codec = Sift.team let load conn = render { team = key } |}
 let%fixture remove = {|let%action remove ~user () = Team.remove key user; stay ~flash:"secret" () |}
 
 let%test "an action is its link on both sides, and what it does stays on the server" =
   let text = members ^ remove ^ {|let view (p : t) = Fur.text (remove ~user:p.team)|} in
-  let browser = in_the_browser A_handler team text and server = on_the_server A_handler team text in
+  let browser = in_the_browser A_page team text and server = on_the_server A_page team text in
   let has = Hunt_unit.contains in
   has browser {|Action.link "remove"|} && (not (has browser "secret")) && (not (has browser "Team.remove"))
   && has server {|Action.link "remove"|} && has server "Team.remove" && has server "Fennec.Fur.Form.acting"
 
-let%test "a form handler has actions too" =
+let%test "a form has actions too" =
   let text = {|type t = { name : string } let codec = Sift.form let%action resend ~(n : int) () (role : Mate.role) (t : Invite.t) = stay ()
 let view f = Fur.text (resend ~n:1) let submit _ (t : t) = page (Fur.text t.name)|} in
   (* however wide the lines are *)
-  let server = String.split_on_char '\n' (on_the_server A_handler team text) |> List.map String.trim |> String.concat " " in
+  let server = String.split_on_char '\n' (on_the_server A_page team text) |> List.map String.trim |> String.concat " " in
   List.for_all (Hunt_unit.contains server) [ {|Form.part Fennec_pulse_sift.Sift.int conn "n"|}; {|Form.field Mate.role_codec conn "role"|}; "Form.whole Invite.codec conn"; "Form.acting" ]
 
-let%test "a file without actions has nothing of them" = not (Hunt_unit.contains (on_the_server A_handler team (members ^ "let view (p : t) = Fur.text p.team")) "acting")
+let%test "a file without actions has nothing of them" = not (Hunt_unit.contains (on_the_server A_page team (members ^ "let view (p : t) = Fur.text p.team")) "acting")
 
 let%test "an action that is written in another way is told how" =
   List.for_all
-    (fun (action, that) -> List.for_all (fun side -> let told = side A_handler team (members ^ action ^ " let view (p : t) = Fur.text p.team") in is_refused told && Hunt_unit.contains told that) [ in_the_browser; on_the_server ])
+    (fun (action, that) -> List.for_all (fun side -> let told = side A_page team (members ^ action ^ " let view (p : t) = Fur.text p.team") in is_refused told && Hunt_unit.contains told that) [ in_the_browser; on_the_server ])
     [
       ("let%action remove = stay ()", "an action is a function");
       ("let%action remove ~user = stay ()", "never runs without a `()`");
@@ -312,7 +294,7 @@ let%test "an action that is written in another way is told how" =
     ]
 
 let%test "a file of the app that is called like a name of Fennec is told, and one that says whose it is is fine" =
-  let told path = on_the_server A_handler path "let view = Fur.text \"x\"" in
+  let told path = on_the_server A_page path "let view = Fur.text \"x\"" in
   List.for_all (fun path -> is_refused (told path) && Hunt_unit.contains (told path) "is a name of Fennec") [ "web/components/form.mlx"; "collections/pulse.ml" ]
   && not (is_refused (told "web/components/order_form.mlx") || is_refused (told "collections/filter.ml"))
 

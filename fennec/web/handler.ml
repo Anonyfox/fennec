@@ -106,20 +106,20 @@ let missing_view () =
       Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
 
 (* The payload goes along with the page, and [root] is around the view alone: that is what its bundle takes over. *)
-let live ?styles ?template ?script ~name ~codec ~view conn payload =
+let live ?styles ?template ~name ~script ~codec ~view conn payload =
   let module Shared = Fennec_fur_handler.Handler in
   Shared.send codec ~name payload;
   (* the browser does not know the parameters of the route, so the first frame is without them as well *)
   Fur.Router.set_params (Fur.Router.current ()) [];
   let body = Conn.with_current conn (fun () -> Fur.Data.rendered (fun () -> Fur.to_html (view payload))) in
-  page ?styles ?template ~script:(Option.value script ~default:(Shared.bundle name)) conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
+  page ?styles ?template ~script conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
 
-let serve ?styles ?template ?script ?(missing = missing_view) ~name ~codec ~load ~view conn =
+let serve ?styles ?template ?(missing = missing_view) ~name ~script ~codec ~load ~view conn =
   scope conn @@ fun () ->
   let not_there () = html ~status:404 ?styles ?template conn (missing ()) in
   try
     match Conn.with_current conn (fun () -> load conn) with
-    | Fennec_fur_handler.Handler.Render payload -> live ?styles ?template ?script ~name ~codec ~view conn payload
+    | Fennec_fur_handler.Handler.Render payload -> live ?styles ?template ~name ~script ~codec ~view conn payload
     | Html payload -> html ?styles ?template conn (view payload)
     | Json json -> Conn.json conn json
     | Text text -> Conn.text conn text
@@ -221,11 +221,11 @@ let%fixture greeting () = Sift.(seal (record (fun who -> { who }) |> field (req 
 
 let%fixture served ?styles ?template ?(query_string = "") ?(view = fun g -> Fur.h "h1" [] [ Fur.text ("Hi " ^ g.who) ]) load =
   let c = Conn.make (H.make_request ~meth:H.GET ~path:"/greet" ~query_string ()) in
-  let { H.status; body; _ } = Option.get (Conn.resp (serve ?styles ?template ~name:"greet" ~codec:(greeting ()) ~load ~view c)) in
+  let { H.status; body; _ } = Option.get (Conn.resp (serve ?styles ?template ~name:"greet" ~script:"/_apps/shop__greet/main.js" ~codec:(greeting ()) ~load ~view c)) in
   (status, body)
 
 let%test "a live page has its payload, its bundle and an element for it; the same page as HTML has none of them" =
-  let extras = [ {|<div id="fur-page"><h1>Hi Ada</h1></div>|}; {|"handler:greet"|}; "/_handlers/greet/main.js" ] in
+  let extras = [ {|<div id="fur-page"><h1>Hi Ada</h1></div>|}; {|"handler:greet"|}; "/_apps/shop__greet/main.js" ] in
   let live = served (fun _ -> Render { who = "Ada" }) and plain = served (fun _ -> Html { who = "Ada" }) in
   fst live = 200 && List.for_all (contains (snd live)) ("charset" :: "viewport" :: extras)
   && fst plain = 200 && contains (snd plain) "<h1>Hi Ada</h1>" && not (List.exists (contains (snd plain)) extras)
@@ -239,7 +239,7 @@ let%test "both have the styles and the document of their app" =
 let%test "what is not there is a 404 with a page, whoever says it" =
   let none _ = raise Fur.Missing in
   List.for_all
-    (fun (status, page) -> status = 404 && contains page "<html" && not (contains page "/_handlers/"))
+    (fun (status, page) -> status = 404 && contains page "<html" && not (contains page "/_apps/"))
     [ served (fun _ -> Not_found); served none; served ~view:none (fun _ -> Render { who = "Ada" }); served ~view:none (fun _ -> Html { who = "Ada" }) ]
 
 let%test "the other answers" =

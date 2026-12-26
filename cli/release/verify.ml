@@ -54,5 +54,4 @@ let source_maps (t : Target.t) : string list =
             if Sys.is_directory path then bundles path else if name = "main.js" then [ path ] else [])
           (Array.to_list names)
   in
-  let of_the_app = List.concat_map (fun part -> bundles (Filename.concat t.Target.webroot part)) [ "_apps"; "_handlers" ] in
-  List.filter (fun path -> carries_source_map (Util.read_file path)) of_the_app
+  List.filter (fun path -> carries_source_map (Util.read_file path)) (bundles (Filename.concat t.Target.webroot "_apps"))

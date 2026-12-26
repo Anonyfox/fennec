@@ -1,4 +1,4 @@
-(* PROOF #5 — a Server_only secret CANNOT be leaked out of the fetcher: a COMPILE error, by type.
+(* A Server_only secret CANNOT be leaked out of the fetcher: a COMPILE error, by type.
    [Fur.Data.Server_only] exposes only [fn] ([type 'a t] is abstract, no [get]/[run]), exactly like a
    handler's Server_only (no identity converter). So a fetcher that tries to RETURN the wrapped secret as
    its value — or to unwrap it — fails to typecheck. This file is compiled with (with-accepted-exit-codes

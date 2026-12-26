@@ -50,32 +50,15 @@ let split_at_path s =
     | Some b when b > a -> (String.sub s (a + 1) (b - a - 1), String.sub s (b + 1) (String.length s - b - 1))
     | _ -> ("", s))
 
-(* The dev authors ONE `.mlx` under `web/…`. The build also compiles a byte-identical
-   `copy_files#` mirror of it under the generated client tree (`client/…/<app>_client/…`, built
-   `-browser` so server-only `Data.local` fetchers strip from the browser closure). A syntax/parse
-   error in the source therefore surfaces TWICE — once in the authored file, once in its copy, a file
-   the dev never edits. [is_client_mirror] flags the copy; [dedup_mirror_echoes] drops a mirror problem
-   when an authored (non-mirror) problem reports the SAME error (severity/line/col/message + basename),
-   so the count and the panel show the ONE place the dev can fix. A mirror problem with NO authored twin
-   (a genuinely client-only failure) is kept — real errors are never hidden. A `.mlx` mirror now reads
-   its copy stamp, so its errors already name the authored file and line: those twins are EXACT
-   repeats, and only the first is kept. *)
-let is_client_mirror file = find_sub file "/client/" <> None || find_sub file "_client/" <> None
-
-let dedup_mirror_echoes problems =
-  let authored = List.filter (fun p -> not (is_client_mirror p.file)) problems in
-  let same_error a b =
-    a.severity = b.severity && a.line = b.line && a.col = b.col && a.message = b.message
-    && Filename.basename a.file = Filename.basename b.file
-  in
-  let rec first_of_each seen = function
+(* A file of an app is compiled for the server and for the browser, so a mistake in it is told twice, by two compilers that say the same. *)
+let once problems =
+  let rec go seen = function
     | [] -> []
     | p :: rest ->
-      let k = (p.severity, p.file, p.line, p.col, p.message) in
-      if List.mem k seen then first_of_each seen rest else p :: first_of_each (k :: seen) rest
+      let told = (p.severity, p.file, p.line, p.col, p.message) in
+      if List.mem told seen then go seen rest else p :: go (told :: seen) rest
   in
-  List.filter (fun p -> not (is_client_mirror p.file && List.exists (same_error p) authored)) problems
-  |> first_of_each []
+  go [] problems
 
 (* A route file IS a module of its app (dune's [include_subdirs qualified]): [web/apps/supply/pack.mlx] is
    the module [Pack] inside the app, so it SHADOWS a library module [Pack] for every file of that app.
@@ -214,7 +197,7 @@ let parse_raw (raw : string) : problem list =
     end
     else incr i
   done;
-  dedup_mirror_echoes (List.rev !problems)
+  once (List.rev !problems)
 
 let parse ?(exists = Sys.file_exists) (raw : string) : problem list = List.map (shadow_hint ~exists) (parse_raw raw)
 
@@ -306,11 +289,11 @@ let%test_unit "a page that shadows a library module gets a hint naming it" =
 let%test_unit "parse: a failed rule is told by what its command printed" =
   let chk = Hunt_unit.check in
   let rule said =
-    "File \"/r/_build/fastdev.noindex/default/_client/apps/gen/dune.inc\", line 12, characters 0-314:\n\
+    "File \"/r/_build/fastdev.noindex/default/_web/made/dune.inc\", line 12, characters 0-314:\n\
      12 | (rule\n\
      13 |  (target web.css)\n\
      14 |  (action (run %{bin:fennec} build --out-name web.css)))\n" ^ said
-    ^ "-> required by\n   /r/_build/fastdev.noindex/default/_client/apps/run/web.css\n-> required by alias dev in dune:50\n"
+    ^ "-> required by\n   /r/_build/fastdev.noindex/default/_web/run/web.css\n-> required by alias dev in dune:50\n"
   in
   (match parse (rule "File \"web/theme.css\", line 3, characters 8-9:\n3 | .a { b: ; }\n            ^\nError: Unexpected token Semicolon\n") with
    | [ p ] ->
@@ -351,34 +334,9 @@ let%test_unit "multi-location syntax error is ONE problem" =
       (List.exists (fun s -> Hunt_unit.contains s "might be unmatched") p.related)
   | _ -> chk "expected one problem" false
 
-let%test_unit "a web error and its byte-identical client mirror echo count as ONE" =
-  let chk = Hunt_unit.check in
-  (* the exact shape the build emits when a `.mlx` syntax error hits both the authored source AND its
-     generated `copy_files#` mirror under client/…/<app>_client/ *)
-  let echoed =
-    "File \"examples/site/web/apps/main/layout.mlx\", line 13, characters 5-7:\n\
-     Error: Syntax error: ']' expected\n\
-     File \"examples/site/web/apps/main/layout.mlx\", line 7, characters 15-16:\n\
-    \  This '[' might be unmatched\n\
-     File \"examples/site/_client/apps/main_client/layout.mlx\", line 13, characters 5-7:\n\
-     Error: Syntax error: ']' expected\n\
-     File \"examples/site/_client/apps/main_client/layout.mlx\", line 7, characters 15-16:\n\
-    \  This '[' might be unmatched\n"
-  in
-  let ps = parse echoed in
-  chk "the mirror echo is dropped -> ONE problem" (List.length ps = 1);
-  chk "and counts as ONE error" (count ps = (1, 0));
-  match ps with
-  | [ p ] -> chk "the kept problem is the AUTHORED source, not the generated mirror" (not (is_client_mirror p.file))
-  | _ -> chk "expected one problem" false
-
-let%test "an error reported for a source AND its stamped mirror (both naming the source) counts once" =
+let%test "what both sides say of a file counts once" =
   let twice = "File \"web/components/counter.mlx\", line 23, characters 35-38:\nError: <span> has no attribute bogus.\n" in
   count (parse (twice ^ twice)) = (1, 0)
-
-let%test "a client-mirror error with NO authored twin is kept (real errors never hidden)" =
-  let only = "File \"examples/site/_client/apps/main_client/main.mlx\", line 4, characters 0-1:\nError: Unbound value x\n" in
-  count (parse only) = (1, 0)
 
 let%test "two real errors -> count (2,0)" =
   let two = "File \"a.ml\", line 1, characters 0-1:\nError: one\nFile \"b.ml\", line 2, characters 0-1:\nError: two\n" in

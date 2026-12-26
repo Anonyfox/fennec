@@ -72,7 +72,7 @@ page.
 ---
 
 Internal commands (not run by hand): `__esbuild-worker` (the warm worker `dev` spawns),
-`gen-doctests`, `route-gen` and `style-extract` (what dune's rules run). A `.mlx` is read by `fur`, the small command of
+`gen-doctests` and `app-files` (what dune's rules run). A `.mlx` is read by `fur`, the small command of
 [`fur/`](../fur).
 The dev-loop ↔ agent bridge is
 [`../docs/internal/AGENT-FASTLANE.md`](../docs/internal/AGENT-FASTLANE.md).

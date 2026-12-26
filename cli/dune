@@ -23,8 +23,7 @@
   fennec_testcmd
   fennec_docs
   fennec_discover
-  ; what is made of an app's files before it is compiled: `fennec route-gen` and `fennec style-extract`
-  fennec_bundles
+  ; what is made of an app's files before it is compiled: `fennec app-files`
   fennec_plumbing
   fur.tools
   fennec.data.address

@@ -73,17 +73,17 @@ let route_of path =
 
 let route_name path = Option.map snd (route_of path)
 
-let%test "a page is its path: layout/main are no routes, index is its folder, rest__ all below, not_found the 404" =
+let%test "a page is its path: a layout is no route, index is its folder, rest__ all below, not_found the 404" =
   let r p = route_name p in
-  r "web/apps/shop/layout.mlx" = None && r "web/apps/shop/main.mlx" = None
+  r "web/apps/shop/layout.mlx" = None
   && r "web/apps/shop/index.mlx" = Some "/" && r "web/apps/shop/docs/index.mlx" = Some "/docs"
   && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*" && r "web/apps/shop/not_found.mlx" = Some "404"
   && r "web/apps/shop/gift_cards.mlx" = Some "/gift-cards"
 
-(* an app's layout or main wraps every page *)
+(* an app's layout is around every page *)
 let shell_of path =
   match Option.map segments (web_rest path) with
-  | Some [ "apps"; app; ("layout.mlx" | "main.mlx") ] -> Some app
+  | Some [ "apps"; app; "layout.mlx" ] -> Some app
   | _ -> None
 
 (* the pages a changed file flows into: the routes among its dependents, or every page of an app
