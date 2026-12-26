@@ -1,0 +1,8 @@
+(* What is shown for an address that no page has, with a 404. *)
+let () = Head.title "Not found — Fennec Site"
+let view =
+  <main className="page" data_page="notfound">
+    <h1>Not found</h1>
+    <p className="missing">no route: {pathname ()}</p>
+    <a className="back" href="/">← home</a>
+  </main>

@@ -1,5 +1,5 @@
 (* A DATA-DRIVEN page space: file `guide/rest__.mlx` is the route /guide/* — a nested catch-all is a
-   real route (200), unlike the app-root `rest__.mlx` (the not-found page). `rest` is the tail, auto-bound.
+   real route (200). `rest` is the tail, auto-bound.
    The page looks it up in its catalog (a CMS, a docs tree, localized articles — here a list) and, on a
    miss, renders its not-found view AND calls [Fur.not_found ()], so the response is a real 404.
    A specific sibling route (guide/index.mlx would be /guide) always wins over the catch-all. *)

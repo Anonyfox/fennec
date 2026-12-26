@@ -8,7 +8,7 @@
    make for you — WHERE the app mounts (a subpath, or its own host) — it prints for you to paste.
 
    What it creates:
-     web/apps/<name>/{dune,main,layout,index,rest__,main.css,styles/theme.css}   — a minimal working app
+     web/apps/<name>/{dune,main,layout,index,not_found,main.css,styles/theme.css}   — a minimal working app
      web/documents/<name>_shell.mlx                                              — its document (own bundle)
      _client/apps/<name>_client/dune                                             — its browser-bundle mirror
 
@@ -101,8 +101,8 @@ let view =
   </main>
 |tmpl}
 
-let rest_mlx =
-  {tmpl|(* The __APP__ catch-all — filename rest__.mlx mounts as the not_found route (served with a real 404). *)
+let not_found_mlx =
+  {tmpl|(* What is shown for an address of __APP__ that no page has, with a 404. *)
 let () = Head.title "Not found"
 
 let view =
@@ -196,7 +196,7 @@ let files ~(app : string) : (string * string) list =
     (Printf.sprintf "web/apps/%s/main.mlx" app, t main_mlx);
     (Printf.sprintf "web/apps/%s/layout.mlx" app, t layout_mlx);
     (Printf.sprintf "web/apps/%s/index.mlx" app, t index_mlx);
-    (Printf.sprintf "web/apps/%s/rest__.mlx" app, t rest_mlx);
+    (Printf.sprintf "web/apps/%s/not_found.mlx" app, t not_found_mlx);
     (Printf.sprintf "web/apps/%s/main.css" app, t main_css);
     (Printf.sprintf "web/apps/%s/styles/theme.css" app, t theme_css);
     (* the per-app document goes in the SHARED web/documents/ lib (auto-detected — no dune edit); creating

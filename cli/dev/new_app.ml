@@ -279,15 +279,14 @@ let view =
   </main>
 |tmpl}
 
-let app_rest_mlx =
-  {tmpl|(* The catch-all — filename rest__.mlx mounts as the not_found route (the framework serves it with a
-   real 404 status). The unmatched tail binds to `rest`. *)
+let app_not_found_mlx =
+  {tmpl|(* What is shown for an address that no page has, with a 404. *)
 let () = Head.title "Not found"
 
 let view =
   <main class="page notfound">
     <h1>Not found</h1>
-    <p>There's no page at <code>/{rest}</code>.</p>
+    <p>There's no page at <code>{pathname ()}</code>.</p>
     <a href="/">← back home</a>
   </main>
 |tmpl}
@@ -670,7 +669,7 @@ drop a file in the right folder and it's live:
 
 | folder | what it holds |
 | --- | --- |
-| `web/apps/<name>/` | a **page app**: file-routed `.mlx` pages (`index.mlx` = `/`, `rest__.mlx` = the 404) + `layout.mlx` (the persistent shell) + `main.mlx` (its base path + document) + its stylesheet. Each app is its own hydrated browser bundle — for a *second* app run `fennec add app <name>` (it needs its own bundle mirror, not just a folder). |
+| `web/apps/<name>/` | a **page app**: file-routed `.mlx` pages (`index.mlx` = `/`, `not_found.mlx` = the 404) + `layout.mlx` (the persistent shell) + `main.mlx` (its base path + document) + its stylesheet. Each app is its own hydrated browser bundle — for a *second* app run `fennec add app <name>` (it needs its own bundle mirror, not just a folder). |
 | `web/components/` | shared single-file `.mlx` **components** (colocated `[%%style]` + inline `let%test`) — an island like `counter.mlx`, or static SSR like `welcome.mlx`. |
 | `web/documents/` | the `<html>` **document shell(s)**; an app picks one in its `main.mlx` (`let template = Default.make`). |
 | `web/handlers/` | standalone `.mlx` **handlers** mounted by hand in `server.ml` — a form (`view` + `submit` over a Sift codec) or an SPA endpoint (`load` + `view`). |
@@ -760,7 +759,7 @@ let files ~(name : string) : (string * string) list =
     ("web/apps/main/main.mlx", app_main_mlx);
     ("web/apps/main/layout.mlx", app_layout_mlx);
     ("web/apps/main/index.mlx", app_index_mlx);
-    ("web/apps/main/rest__.mlx", app_rest_mlx);
+    ("web/apps/main/not_found.mlx", app_not_found_mlx);
     ("web/apps/main/main.css", app_main_css);
     ("web/apps/main/styles/theme.css", app_theme_css);
     ("web/components/dune", components_dune);
@@ -805,9 +804,9 @@ let%test "server.ml serves via Fur_ssr.handler + Fennec.serve + the static webro
   let s = find_file "demo" "server.ml" in
   contains s "Fennec.serve" && contains s "Fur_ssr.handler" && contains s "Fennec.static"
 
-let%test "the app has file-routed pages: index + a rest__ 404" =
+let%test "the app has file-routed pages: index + a 404" =
   contains (find_file "demo" "web/apps/main/index.mlx") "<Counter />"
-  && contains (find_file "demo" "web/apps/main/rest__.mlx") "Not found"
+  && contains (find_file "demo" "web/apps/main/not_found.mlx") "Not found"
 
 (* route-gen glue mounts the router with [root = Layout.make], so a layout.mlx with an outlet is required *)
 let%test "the app has a layout shell with the routed outlet" =

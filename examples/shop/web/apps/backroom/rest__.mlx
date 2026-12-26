@@ -1,1 +1,0 @@
-let view = let () = not_found () in <><h1>Not here</h1><p><a href="/">Back to the orders</a></p></>

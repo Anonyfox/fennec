@@ -1,0 +1,9 @@
+(* What is shown for an address that no page has, with a 404. *)
+let () = Head.title "Lost in the dunes — Sandpaw Coffee"
+
+let view =
+  <main class="page notfound">
+    <h1>Lost in the dunes</h1>
+    <p>There's no trail to <code>{pathname ()}</code>.</p>
+    <a class="notfound-back" href="/">← back to the roastery</a>
+  </main>

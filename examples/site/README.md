@@ -18,7 +18,7 @@ examples/site/
       about.mlx          /about
       products/index.mlx /products    (folders nest)
       products/id_.mlx   /products/:id  (dynamic param — see "Routing")
-      rest__.mlx         catch-all / not_found (main app)
+      not_found.mlx      what no page has the address of (main app)
       main.css           CSS ORDERING MANIFEST: @layer + @import (main app) — or main.scss + @use (admin)
       styles/            CSS escape hatch — drop .css/.scss (a theme, a vendor sheet), @import it
       scripts/           JS escape hatch — drop .js/.ts (a vendor lib); esbuild → loaded before jsoo
@@ -89,7 +89,7 @@ examples/site/
 | `<Visits/>` | `Browser.local_get/set` (localStorage), SSR-safe |
 | `layout.mlx` | typed links: `p "/about"` (in-app) and `ext "https://…"` (outward) |
 | `products/id_.mlx` + `Paths.products_id` | dynamic param + generated typed path builders |
-| `rest__.mlx` | catch-all / `not_found` with the unmatched path auto-bound |
+| `not_found.mlx` | the page for an address that no page has, with a 404 |
 
 ## Routing (file-tree, all real modules)
 | file | route | notes |
@@ -98,7 +98,8 @@ examples/site/
 | `about.mlx` | `/about` | literal segment = filename |
 | `products/index.mlx` | `/products` | folders nest |
 | `products/id_.mlx` | `/products/:id` | trailing `_` = **dynamic param** `id` |
-| `rest__.mlx` | catch-all | trailing `__` = swallow the rest → `not_found` |
+| `guide/rest__.mlx` | `/guide/*` | trailing `__` = all below that no other page takes |
+| `not_found.mlx` | none | what is shown for an address that no page has, with a 404 |
 
 Param names must be valid OCaml module names, so the marker is a **trailing underscore**
 (`id_` → `:id`) rather than `[id]`. Inside the page the param is **auto-bound and typed**:

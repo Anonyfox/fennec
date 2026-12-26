@@ -1,4 +1,3 @@
 let view =
-  let () = not_found () in
   let () = Head.title "Not here — Denhunt" in
   <main class="wrap notfound"><h1>Nothing lives here</h1><p><a href="/">Back to the board</a> or <a href="/search">search the dens</a>.</p></main>

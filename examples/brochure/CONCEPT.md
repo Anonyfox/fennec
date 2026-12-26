@@ -62,7 +62,7 @@ Layout (note the absences — no `store/`, no `workflows/`, no admin app):
 examples/brochure/
   server.ml            # endpoint + serve, ~30 lines
   web/
-    apps/sandpaw/      # file-routed pages (index/roasts/rest__) + layout + main config + css manifest
+    apps/sandpaw/      # file-routed pages (index/roasts/not_found) + layout + main config + css manifest
     components/        # hero, roast_grid, blend_builder, site_nav, site_footer, visit_block (.mlx)
     documents/         # default.mlx — the one shell, for the pages and the form alike
     handlers/          # contact.mlx — the form's Sift model (type t), view and submit, in one file

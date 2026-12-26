@@ -67,18 +67,18 @@ let app_name path =
 let route_of path =
   match Option.map segments (web_rest path) with
   | Some ("apps" :: app :: (_ :: _ as file)) ->
-    let shown page = (app, if Fur_tools.Routes.is_missing page then "404" else Fur_tools.Routes.pattern page) in
-    Option.map shown (Fur_tools.Routes.segments (String.concat "/" file))
+    if file = [ "not_found.mlx" ] then Some (app, "404")
+    else Option.map (fun page -> (app, Fur_tools.Routes.pattern page)) (Fur_tools.Routes.segments (String.concat "/" file))
   | _ -> None
 
 let route_name path = Option.map snd (route_of path)
 
-let%test "a page is its path: layout/main are no routes, index is its folder, x__ a catch-all, root rest__ the 404" =
+let%test "a page is its path: layout/main are no routes, index is its folder, rest__ all below, not_found the 404" =
   let r p = route_name p in
   r "web/apps/shop/layout.mlx" = None && r "web/apps/shop/main.mlx" = None
   && r "web/apps/shop/index.mlx" = Some "/" && r "web/apps/shop/docs/index.mlx" = Some "/docs"
-  && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*" && r "web/apps/shop/rest__.mlx" = Some "404"
-  && r "web/apps/shop/gift_cards.mlx" = Some "/gift_cards"
+  && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*" && r "web/apps/shop/not_found.mlx" = Some "404"
+  && r "web/apps/shop/gift_cards.mlx" = Some "/gift-cards"
 
 (* an app's layout or main wraps every page *)
 let shell_of path =
