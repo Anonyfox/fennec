@@ -12,7 +12,7 @@ let view here (f : Form.ctx) =
   let p = here.pack in
   let boards = Board.count Board.([%q pack = p.id]) in
   let members = List.length (Team.roster p.id) and pending = List.length (Team.pending p.id) in
-  <Settings_frame pack=(p.id) name=(p.name) here=(Plan) alpha=(true)>
+  <>
     {Form.flash f}
     <p data_plan=(Pack.plan_slug p.plan)>{text ("This pack is on " ^ Pack.plan_label p.plan ^ ".")}</p>
     {match p.plan with
@@ -30,7 +30,7 @@ let view here (f : Form.ctx) =
            <button class="button" type="submit">"Upgrade to Pro — €9 a month"</button>
          </form>
        </div>}
-  </Settings_frame>
+  </>
 
 let submit here (_ : t) =
   let p = Packs.request_upgrade here.me here.pack.id in

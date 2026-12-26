@@ -8,7 +8,7 @@ type t = { name : string [@trim] [@non_empty "Give the pack a name"] [@max_len (
 let view here (f : Form.ctx) =
   let () = Head.title "Pack settings — Packboard" in
   let p = here.pack in
-  <Settings_frame pack=(p.id) name=(p.name) here=(Settings) alpha=(true)>
+  <>
     {Form.flash f}
     <form class="form" method="post" action=("/p/" ^ p.id ^ "/settings") data_pack_settings="">
       <label class="field">
@@ -19,7 +19,7 @@ let view here (f : Form.ctx) =
       <button class="button" type="submit">"Save"</button>
     </form>
     <p class="fine">{text ("Plan: " ^ Pack.plan_label p.plan ^ " ·")} <a href=("/p/" ^ p.id ^ "/upgrade")>"Plan and billing"</a></p>
-  </Settings_frame>
+  </>
 
 let submit here (t : t) =
   ignore (Packs.rename here.me here.pack.id t.name);

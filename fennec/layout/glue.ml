@@ -24,6 +24,10 @@ let paths (model : Model.t) =
 let absolute (app : Model.app) (page : Model.page) =
   match Routes.pattern page.segments with "/" when app.base <> "" -> app.base | pattern -> app.base ^ pattern
 
+(* the layouts of a page as {!Fur.Router.page} has them, from the outside in *)
+let within app (page : Model.page) =
+  "[" ^ String.concat "; " (List.map (fun (layout : Model.layout) -> Printf.sprintf "(%S, %s.make)" layout.part (Model.module_ app layout.within)) page.layouts) ^ "]"
+
 (* an app as both sides have it. What the server answers by itself is named too, so that no pattern behind it takes it. *)
 let mount ~document (app : Model.app) =
   let whole = String.capitalize_ascii app.name in
@@ -31,7 +35,13 @@ let mount ~document (app : Model.app) =
     let pattern = Routes.pattern page.segments in
     (* a click in a live app goes to the next page without the server; one that says itself who may open it has the server asked *)
     let apart = if page.asks && not app.static then " ~apart:true" else "" in
-    if page.kind = Seen then Printf.sprintf "\n      |> Fur.Router.page%s %S %s.make" apart pattern (Model.module_ app page) else Printf.sprintf "\n      |> Fur.Router.elsewhere %S" pattern
+    let asked =
+      match List.find_opt (fun (layout : Model.layout) -> layout.asks) (List.rev page.layouts) with
+      | Some layout when not app.static -> Printf.sprintf " ~asked:%S" layout.part
+      | _ -> ""
+    in
+    let within = if page.layouts = [] then "" else " ~within:" ^ within app page in
+    if page.kind = Seen then Printf.sprintf "\n      |> Fur.Router.page%s%s%s %S %s.make" apart within asked pattern (Model.module_ app page.file) else Printf.sprintf "\n      |> Fur.Router.elsewhere %S" pattern
   in
   Printf.sprintf "{ Fur.Mount.base = %S; root = %s.Layout.make; app = %S; static = %b; document = %s;\n    router = Fur.Router.make ~base:%S%s ()%s }" app.base whole app.name
     app.static document app.base
@@ -56,18 +66,34 @@ let routes (model : Model.t) =
   let app (app : Model.app) =
     let page (page : Model.page) =
       Printf.sprintf "\n      (%S, %s)" (absolute app page) 
-        (match page.kind with
-        | Seen -> Printf.sprintf "Drawn %s.guard" (Model.module_ app page)
-        | Live | Plain -> Printf.sprintf "Page (%s.guard, %s.serve)" (Model.module_ app page) (Model.module_ app page)
-        | Answered -> Printf.sprintf "Address (%s.guard, %s.serve)" (Model.module_ app page) (Model.module_ app page))
+        (let whole = Model.module_ app page.file in
+         let guard =
+           match page.layouts with
+           | [] -> whole ^ ".guard"
+           | layouts ->
+             let guards = List.map (fun (layout : Model.layout) -> Model.module_ app layout.within ^ ".guard") layouts in
+             Printf.sprintf "Fennec.Who.below [%s] %s.guard" (String.concat "; " guards) whole
+         in
+         match page.kind with
+         | Seen -> Printf.sprintf "Drawn (%s)" guard
+         | Live | Plain -> Printf.sprintf "Page (%s, fun at -> %s.serve (around ~within:%s at))" guard whole (within app page)
+         | Answered -> Printf.sprintf "Address (%s, %s.serve)" guard whole)
     in
     let login = List.find_opt (fun page -> Routes.pattern page.Model.segments = "/login") (List.filter (fun page -> page.Model.kind <> Answered) app.pages) in
     let login = match login with Some page -> Some (absolute app page) | None -> if app.base = "/login" then Some app.base else None in
-    Printf.sprintf "let %s =\n  { Fennec.Web_app.layout = %s; login = %s; styles = Styles.css; pages = [%s ];\n    mount = %s }\n" app.name
+    let mount = if app.drawn then Some (mount ~document:("Frames." ^ app.name) app) else None in
+    let has_around = List.exists (fun (page : Model.page) -> page.kind = Live || page.kind = Plain) app.pages in
+    let before, mount =
+      match mount with
+      | Some mount when has_around -> (Printf.sprintf "\n  let mount = %s in\n  let around = Fennec.Fur.Handler.around mount in" mount, "Some mount")
+      | Some mount -> ("", "Some " ^ mount)
+      | None -> ("", "None")
+    in
+    Printf.sprintf "let %s =%s\n  { Fennec.Web_app.layout = %s; login = %s; styles = Styles.css; pages = [%s ];\n    mount = %s }\n" app.name before
       (if app.drawn then String.capitalize_ascii app.name ^ ".Layout.guard" else "Fennec.Who.anybody")
       (match login with Some path -> Printf.sprintf "Some %S" path | None -> "None")
       (String.concat ";" (List.map page app.pages))
-      (if app.drawn then "Some " ^ mount ~document:("Frames." ^ app.name) app else "None")
+      mount
   in
   made ^ lines (List.map app model.apps)
 
@@ -109,7 +135,7 @@ let bundles (model : Model.t) =
       List.filter_map
         (fun (page : Model.page) ->
           if page.kind <> Live then None
-          else Some (program ~name:(Model.name app.name page.file) ~libraries:live (Printf.sprintf "let () = Pages.%s.boot ()\n" (Model.module_ app page))))
+          else Some (program ~name:(Model.name app.name page.file) ~libraries:live (Printf.sprintf "let () = Pages.%s.boot ~base:%S\n" (Model.module_ app page.file) app.base)))
         app.pages
     in
     script @ style @ by_hand @ of_pages
@@ -130,8 +156,19 @@ let%test "the server's routes: what is seen is in the router, what answers by it
   let routes = routes (shop []) in
   List.for_all (Hunt_unit.contains routes)
     [ "let shop ="; "Fur.Router.make ~base:\"/s\" ~not_found:Shop.Not_found.make ()"; "|> Fur.Router.page \"/products/:id\" Shop.Products.Id_.make";
-      "(\"/s\", Drawn Shop.Index.guard)"; "(\"/s/order\", Page (Shop.Order.guard, Shop.Order.serve))"; "(\"/s/join\", Page (Shop.Join.guard, Shop.Join.serve))"; "(\"/s/feed.xml\", Address (Shop.Feed_xml.guard, Shop.Feed_xml.serve))"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop"; "layout = Shop.Layout.guard; login = None;" ]
+      "(\"/s\", Drawn (Shop.Index.guard))"; "(\"/s/order\", Page (Shop.Order.guard, fun at -> Shop.Order.serve (around ~within:[] at)))"; "(\"/s/join\", Page (Shop.Join.guard, ";
+      "let around = Fennec.Fur.Handler.around mount in"; "mount = Some mount }"; "(\"/s/feed.xml\", Address (Shop.Feed_xml.guard, Shop.Feed_xml.serve))"; "|> Fur.Router.elsewhere \"/order\""; "document = Frames.shop"; "layout = Shop.Layout.guard; login = None;" ]
   && not (Hunt_unit.contains routes "Fur.Router.page \"/order\"")
+
+let%test "the layouts further in stand around each page below them, and are asked in front of it" =
+  let of_pack = ("web/apps/shop/p/pack_/layout.mlx", "let access ~pack = Access.mate pack") in
+  let model layout = Hunt_unit.with_files [ ("web/apps/shop/layout.mlx", layout); of_pack; ("web/apps/shop/p/pack_/index.mlx", ""); ("web/apps/shop/p/pack_/plan.mlx", "let submit () t = ()"); ("web/apps/shop/p/pack_/feed.ml", "") ] Model.read in
+  let live = routes (model "") and still = routes (model "let static = true") in
+  List.for_all (Hunt_unit.contains live)
+    [ "|> Fur.Router.page ~within:[(\"/p/:pack\", Shop.P.Pack_.Layout.make)] ~asked:\"/p/:pack\" \"/p/:pack\" Shop.P.Pack_.Index.make"; "Drawn (Fennec.Who.below [Shop.P.Pack_.Layout.guard] Shop.P.Pack_.Index.guard)";
+      "fun at -> Shop.P.Pack_.Plan.serve (around ~within:[(\"/p/:pack\", Shop.P.Pack_.Layout.make)] at)"; "Address (Fennec.Who.below [Shop.P.Pack_.Layout.guard] Shop.P.Pack_.Feed.guard, " ]
+  && Hunt_unit.contains still "~within:[(\"/p/:pack\", Shop.P.Pack_.Layout.make)] \"/p/:pack\"" && not (Hunt_unit.contains still "~asked")
+  && Hunt_unit.contains (bundles (model "")) "~within:[(\\\"/p/:pack\\\", Shop.P.Pack_.Layout.make)]"
 
 let%test "in a live app a page that says itself who may open it stands apart, so that a click asks the server too" =
   let index layout = routes (Hunt_unit.with_files [ ("web/apps/desk/layout.mlx", layout); ("web/apps/desk/pay.mlx", "let access = may Access.pay"); ("web/apps/desk/index.mlx", "") ] Model.read) in
@@ -163,5 +200,5 @@ let%test "a page finds what it covers, and in the browser only what is there" =
 
 let%test "each app has its script and its sheet; a static one no script, a page with a load its own" =
   let live = bundles (shop [ ("web/theme.css", ""); ("web/apps/shop/style.css", "") ]) and still = bundles (Hunt_unit.with_files [ ("web/apps/press/layout.mlx", "let static = true") ] Model.read) in
-  List.for_all (Hunt_unit.contains live) [ "(name shop)"; "Fur_csr.start"; "(name shop__order)"; "Pages.Shop.Order.boot ()"; "theme.css"; "apps/shop/style.css" ]
+  List.for_all (Hunt_unit.contains live) [ "(name shop)"; "Fur_csr.start"; "(name shop__order)"; "Pages.Shop.Order.boot ~base:\\\"/s\\\""; "theme.css"; "apps/shop/style.css" ]
   && (not (Hunt_unit.contains live "shop__join")) && still = ""

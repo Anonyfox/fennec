@@ -1,20 +1,15 @@
 (* A DATA-DRIVEN page space: file `guide/rest__.mlx` is the route /guide/* — a nested catch-all is a
    real route (200). `rest` is the tail, auto-bound.
-   The page looks it up in its catalog (a CMS, a docs tree, localized articles — here a list) and, on a
+   The page looks it up in its catalog (a CMS, a docs tree, localized articles — here lib/chapters.ml) and, on a
    miss, renders its not-found view AND calls [Fur.not_found ()], so the response is a real 404.
    A specific sibling route (guide/index.mlx would be /guide) always wins over the catch-all. *)
-let catalog =
-  [ ("start", ("Getting started", "Run fennec dev and edit any page."));
-    ("routing/files", ("File routes", "A file is a route; a folder is a path segment."));
-    ("routing/catalogs", ("Catalog routes", "A nested catch-all serves a whole data-driven page space.")) ]
-
 let view =
-  match List.assoc_opt rest catalog with
-  | Some (title, body) ->
+  match Chapters.find rest with
+  | Some { title; text } ->
     Head.title (title ^ " — Fennec Guide");
     <main className="page" data_page="guide">
       <h1>{title}</h1>
-      <p className="guide-body">{body}</p>
+      <p className="guide-body">{text}</p>
     </main>
   | None ->
     Fur.not_found ();

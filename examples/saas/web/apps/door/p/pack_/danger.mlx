@@ -10,20 +10,18 @@ type t = { confirm : string [@trim] } [@@deriving model]
 let view here (f : Form.ctx) =
   let () = Head.title "Danger zone — Packboard" in
   let p = here.pack in
-  <Settings_frame pack=(p.id) name=(p.name) here=(Danger) alpha=(true)>
-    <section class="danger-zone">
-      <h2>"Delete this pack"</h2>
-      <p>"Every board, card and line of activity goes, every member loses access, and open invite links stop working. This can't be undone."</p>
-      <form class="form" method="post" action=("/p/" ^ p.id ^ "/danger") data_danger="">
-        <label class="field">
-          <span class="field-label">{text ("Type “" ^ p.name ^ "” to confirm")}</span>
-          <input name="confirm" value=(Form.value f "confirm") autocomplete="off" />
-          {Form.error f "confirm"}
-        </label>
-        <button class="button danger" type="submit">"Delete the pack"</button>
-      </form>
-    </section>
-  </Settings_frame>
+  <section class="danger-zone">
+    <h2>"Delete this pack"</h2>
+    <p>"Every board, card and line of activity goes, every member loses access, and open invite links stop working. This can't be undone."</p>
+    <form class="form" method="post" action=("/p/" ^ p.id ^ "/danger") data_danger="">
+      <label class="field">
+        <span class="field-label">{text ("Type “" ^ p.name ^ "” to confirm")}</span>
+        <input name="confirm" value=(Form.value f "confirm") autocomplete="off" />
+        {Form.error f "confirm"}
+      </label>
+      <button class="button danger" type="submit">"Delete the pack"</button>
+    </form>
+  </section>
 
 let submit here (t : t) =
   match Packs.delete here.me here.pack.id t.confirm with

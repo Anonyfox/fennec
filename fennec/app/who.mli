@@ -11,7 +11,7 @@
     the existence is nobody's business.
 
     What it returns is the proof, and goes to the functions of the page: the first plain argument of [load], of [submit], of each [let%action], of
-    [get] and [post], and of the [view] of a page without a [load]. So nobody looks up again who that is or which order it was. What is
+    [get] and [post], and of the [view] of a page without a [load] or of a layout. So nobody looks up again who that is or which order it was. What is
     [public], or says nothing, has proved nothing: there it is [()].
 
     {[ let access ~id = Access.own_order ~id
@@ -42,11 +42,23 @@ val asks : (Paw.Conn.t -> unit) -> t
 (** The same without what the layout asks. *)
 val opened : t -> t
 
+(** A layout whose [view] shows what its [access] has proved. *)
+val shows : t -> t
+
+(** A page with the layouts that stand around it within that of the app, from the outside in. *)
+val below : t list -> t -> t
+
+(** Whether nobody is asked for a proof that one of its layouts shows: the page is {!opened}. *)
+val lacks_a_proof : layout:t -> t -> bool
+
 (** The page, once its own question is answered. *)
 val before : t -> Paw.t -> Paw.t
 
 (** A page of an app: what its [layout] asks comes first, unless the page is {!opened}, and a guest who is refused is sent to [login]. *)
 val inside : layout:t -> login:string option -> t -> Paw.t -> Paw.t
+
+(** What stands behind the layout of the app: the page, once those further in are asked, unless it is {!opened}. *)
+val further_in : t -> Paw.t -> Paw.t
 
 (** The question of a page, asked once for a request however many want the proof. *)
 val once : (Paw.Conn.t -> 'proof) -> Paw.Conn.t -> 'proof

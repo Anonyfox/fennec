@@ -20,14 +20,13 @@ let main =
   |> Paw.pipe common
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
   |> Paw.use (Accounts.sign_in_routes ~home:"/me" ~after_logout:"/" ())
-  (* a page has the address of its file, and may have others *)
-  |> Paw.form "/hi/:name" Pages.Main.Greet.serve
   (* what the mail looks like: open this, then /_fennec/mailbox *)
   |> Fennec.dev_only
        (Paw.get "/dev/send-test-mail" (fun conn ->
             Welcoming.welcome ~name:"Ada" ~address:"you@example.com";
             Paw.text "sent — open /_fennec/mailbox" conn))
-  |> Fennec.apps ~head:(Fennec.Pwa.head_html pwa) [ Pages.Routes.main ]
+  (* a page has the address of its file, and may have others *)
+  |> Fennec.apps ~head:(Fennec.Pwa.head_html pwa) ~also:[ ("/hi/:name", "/greet") ] [ Pages.Routes.main ]
 
 let admin =
   Paw.endpoint ~name:"admin" ~hosts:[ "admin.localhost" ] ()

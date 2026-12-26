@@ -1,4 +1,4 @@
-(* /p/<pack>/welcome — onboarding, step two: invite two packmates (as builders) — or skip. Then the board. *)
+(* /welcome/<pack> — onboarding, step two: invite two packmates (as builders) — or skip. Then the board. *)
 
 let access ~pack = Here.may Access.view pack
 
@@ -22,7 +22,7 @@ let view here (f : Form.ctx) =
     <p class="steps">"1 · Your pack →" <span class="on">"2 · Your crew"</span> "→ 3 · Your board"</p>
     <h1>"Who digs with you?"</h1>
     <p class="lead">"Invite two packmates — they get an email with a link that brings them straight to the board."</p>
-    <form class="form" method="post" action=("/p/" ^ p.id ^ "/welcome") data_welcome="">
+    <form class="form" method="post" action=("/welcome/" ^ p.id) data_welcome="">
       <label class="field"><span class="field-label">"A packmate's email"</span>
         <input name="first" type="email" value=(Form.value f "first") placeholder="rumi@dens.example" />{Form.error f "first"}</label>
       <label class="field"><span class="field-label">"Another one"</span>

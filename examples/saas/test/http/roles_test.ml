@@ -33,7 +33,7 @@ let%http "a scout and a builder see the pack, never the alpha's pages" =
       List.iter (fun p -> Pb.get p ~expect:[ status 200 ]) (pack_pages pack);
       List.iter (fun p -> Pb.get p ~expect:[ status 403 ]) (alpha_pages pack);
       (* the members page shows the pack but none of the alpha's controls *)
-      Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "sable"; body_not_contains "do=set_role"; body_not_contains "Send invite" ]);
+      Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "sable"; body_not_contains "do=set_role"; body_not_contains "Send invite"; body_not_contains "Danger zone" ]);
   check "a builder" (fun () ->
       let pack = Pb.crew () in
       Pb.sign_in "rumi";
@@ -48,7 +48,7 @@ let%http "the alpha runs the pack" =
   check "every page" (fun () ->
       let pack = Pb.as_alpha () in
       List.iter (fun p -> Pb.get p ~expect:[ status 200 ]) (pack_pages pack @ alpha_pages pack @ [ "/me"; "/new" ]);
-      Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "Send invite"; body_contains {|aria-label="Role for rumi"|} ]);
+      Pb.get ("/p/" ^ pack ^ "/members") ~expect:[ status 200; body_contains "Send invite"; body_contains {|aria-label="Role for rumi"|}; body_contains "Danger zone" ]);
   check "renaming the pack, and an empty name answered in words" (fun () ->
       let pack = Pb.as_alpha () in
       Pb.submit ("/p/" ^ pack ^ "/settings") [ ("name", "  ") ] ~expect:[ status 422; body_contains "Give the pack a name" ];
@@ -87,7 +87,7 @@ let%http "another pack's member reaches nothing of this one" =
   check "every path is a 404 — the same as a pack that doesn't exist" (fun () ->
       let pack = Pb.crew () in
       Pb.sign_in "vex";
-      List.iter (fun p -> Pb.get p ~expect:[ status 404 ]) (pack_pages pack @ alpha_pages pack @ [ "/p/" ^ pack ^ "/b/anything"; "/p/" ^ pack ^ "/welcome" ]);
+      List.iter (fun p -> Pb.get p ~expect:[ status 404 ]) (pack_pages pack @ alpha_pages pack @ [ "/p/" ^ pack ^ "/b/anything"; "/welcome/" ^ pack ]);
       Pb.get "/p/no-such-pack" ~expect:[ status 404; body_contains "Nothing here" ];
       (* the row actions too, token and all *)
       Pb.submit "/me" ~action:("/p/" ^ pack ^ "/members?do=remove&user=anyone") [] ~expect:[ status 404 ];

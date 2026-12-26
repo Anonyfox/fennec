@@ -1,5 +1,5 @@
 type side = On_the_server | In_the_browser
-type t = { static : string list; lost : string list; live : string list; plain : string list; names : string list }
+type t = { static : string list; live : string list; plain : string list; names : string list }
 
 let file = "fennec.facts"
 let side_file = "fennec.side"
@@ -9,25 +9,23 @@ let of_model (model : Model.t) =
   let path (app : Model.app) (page : Model.page) = app.name ^ "/" ^ page.file in
   let pages kind = List.concat_map (fun (app : Model.app) -> List.filter_map (fun page -> if page.Model.kind = kind then Some (path app page) else None) app.pages) model.apps in
   let apps which = List.filter_map (fun (app : Model.app) -> if which app then Some app.name else None) model.apps in
-  { static = apps (fun app -> app.static); lost = apps (fun app -> app.not_found);
-    live = pages Live; plain = pages Plain; names = List.map fst (Model.covered model) }
+  { static = apps (fun app -> app.static); live = pages Live; plain = pages Plain; names = List.map fst (Model.covered model) }
 
 let to_string t =
   let lines what = List.map (fun name -> what ^ " " ^ name) in
-  String.concat "\n" (lines "static" t.static @ lines "lost" t.lost @ lines "live" t.live @ lines "plain" t.plain @ lines "name" t.names @ [ "" ])
+  String.concat "\n" (lines "static" t.static @ lines "live" t.live @ lines "plain" t.plain @ lines "name" t.names @ [ "" ])
 
 let of_string text =
   let add t line =
     match String.split_on_char ' ' line with
     | [ "static"; app ] -> { t with static = app :: t.static }
-    | [ "lost"; app ] -> { t with lost = app :: t.lost }
     | [ "live"; page ] -> { t with live = page :: t.live }
     | [ "plain"; page ] -> { t with plain = page :: t.plain }
     | [ "name"; name ] -> { t with names = name :: t.names }
     | _ -> t
   in
-  let t = List.fold_left add { static = []; lost = []; live = []; plain = []; names = [] } (String.split_on_char '\n' text) in
-  { static = List.rev t.static; lost = List.rev t.lost; live = List.rev t.live; plain = List.rev t.plain; names = List.rev t.names }
+  let t = List.fold_left add { static = []; live = []; plain = []; names = [] } (String.split_on_char '\n' text) in
+  { static = List.rev t.static; live = List.rev t.live; plain = List.rev t.plain; names = List.rev t.names }
 
 let locate path =
   let rec up below folder =
@@ -55,11 +53,11 @@ let%fixture facts files = of_model (Hunt_unit.with_files (("web/apps/shop/layout
 
 let%test "they come back as they were written" =
   let facts =
-    facts [ ("web/apps/shop/order.mlx", "type t = int\nlet load () = ()"); ("web/apps/shop/list/new.mlx", "let submit () t = ()"); ("web/apps/shop/form.mlx", ""); ("web/apps/shop/not_found.mlx", ""); ("collections/order.ml", "") ]
+    facts [ ("web/apps/shop/order.mlx", "type t = int\nlet load () = ()"); ("web/apps/shop/list/new.mlx", "let submit () t = ()"); ("web/apps/shop/form.mlx", ""); ("collections/order.ml", "") ]
   in
   of_string (to_string facts) = facts
   && facts
-     = { static = [ "shop" ]; lost = [ "shop" ]; live = [ "shop/order.mlx" ]; plain = [ "shop/list/new.mlx" ];
+     = { static = [ "shop" ]; live = [ "shop/order.mlx" ]; plain = [ "shop/list/new.mlx" ];
          names = [ "Form"; "List"; "Order" ] }
 
 let%test "a file is of the nearest app above it" =

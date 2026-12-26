@@ -1,4 +1,4 @@
-type page = Drawn of Who.t | Page of Who.t * Paw.t | Address of Who.t * (string * string option * Paw.t) list
+type page = Drawn of Who.t | Page of Who.t * (string -> Paw.t) | Address of Who.t * (string * string option * Paw.t) list
 type t = { mount : Fur.Mount.t option; layout : Who.t; login : string option; styles : string; pages : (string * page) list }
 
 let part conn name = Option.value (Paw.Conn.path_param conn name) ~default:""
@@ -10,9 +10,13 @@ let known : unit Paw.Assigns.key = Paw.Assigns.key "fennec.page"
    says so: the first one does, and the second is that page. *)
 let missing : bool ref Paw.Assigns.key = Paw.Assigns.key "fennec.missing"
 
+let not_there conn =
+  ignore (Paw.Conn.assign conn known ());
+  Paw.Conn.assign conn missing (ref true)
+
 let ask_of_drawn who conn =
   ignore (Paw.Conn.assign conn known ());
-  match Who.before who Fun.id conn with conn -> conn | exception Fur.Missing -> Paw.Conn.assign conn missing (ref true)
+  match Who.further_in who (Who.before who Fun.id) conn with conn -> conn | exception Fur.Missing -> not_there conn
 
 let or_missing (mount : Fur.Mount.t) =
   let root () =
@@ -36,7 +40,31 @@ let sockets inside apps endpoint =
     let refuse = inside (List.hd asked) Who.anybody Fun.id in
     Paw.use_matched (fun conn -> if is_socket conn && not (List.exists (lets_in conn) asked) then refuse conn else conn) endpoint
 
-let add ?head apps endpoint =
+let who_of = function Drawn who | Page (who, _) | Address (who, _) -> who
+
+(* further addresses of pages, each beside the page and in front of what its app has there *)
+let with_also also apps =
+  let find at =
+    match List.find_map (fun app -> Option.map (fun page -> (app, page)) (List.assoc_opt at app.pages)) apps with
+    | Some (_, Drawn _) -> invalid_arg (Printf.sprintf "~also: the page at %s is drawn by its app, which knows it at that address alone. A page with a `load` or a `submit` may have others." at)
+    | Some found -> found
+    | None -> invalid_arg (Printf.sprintf "~also: none of these apps has a page at %s. It is written as its file is: \"/orders/:id\"" at)
+  in
+  let others = List.map (fun (more, at) -> let app, page = find at in (app, (more, page))) also in
+  List.map (fun app -> { app with pages = List.filter_map (fun (of_app, page) -> if of_app == app then Some page else None) others @ app.pages }) apps
+
+let check_proofs app =
+  List.iter
+    (fun (pattern, page) ->
+      if Who.lacks_a_proof ~layout:app.layout (who_of page) then
+        invalid_arg
+          (Printf.sprintf "the page at %s is `opened`, so nobody asks its layouts who that is, but one of them shows what its `access` has proved. Let the `view` of that layout take nothing, and ask \
+                           Fennec.Accounts.me () in there, or move the page to where another layout stands around it." pattern))
+    app.pages
+
+let add ?head ?(also = []) apps endpoint =
+  List.iter check_proofs apps;
+  let apps = with_also also apps in
   (* what is mounted deeper is asked first, or the one at / would say that it has no such page *)
   let deeper (_, (a : Fur.Mount.t)) (_, (b : Fur.Mount.t)) = compare (String.length b.base) (String.length a.base) in
   let drawn = List.stable_sort deeper (List.filter_map (fun app -> Option.map (fun mount -> (app, mount)) app.mount) apps) in
@@ -57,9 +85,11 @@ let add ?head apps endpoint =
   let login app = match app.login with None -> List.find_map (fun app -> app.login) apps | its_own -> its_own in
   let inside app = Who.inside ~layout:app.layout ~login:(login app) in
   let page app endpoint = function
-    | pattern, Page (who, serve) -> Paw.form pattern (inside app who serve) endpoint
+    | pattern, Page (who, serve) ->
+      let serve = Who.further_in who (serve pattern) in
+      Paw.form pattern (inside app who (fun conn -> match serve conn with conn -> conn | exception Fur.Missing -> not_there conn)) endpoint
     | pattern, Address (who, answers) ->
-      List.fold_left (fun endpoint (meth, doc, serve) -> address pattern (meth, doc, inside app who serve) endpoint) endpoint answers
+      List.fold_left (fun endpoint (meth, doc, serve) -> address pattern (meth, doc, inside app who (Who.further_in who serve)) endpoint) endpoint answers
     (* it stands here only to come before a pattern that would take its address, and leaves the answer to its app *)
     | pattern, Drawn who -> Paw.get pattern (inside app who (ask_of_drawn who)) endpoint
   in
@@ -86,10 +116,10 @@ let%fixture app ?(base = "") ?(static = true) ?(layout = Who.anybody) ?login nam
     mount = Some { base; root = (fun () () -> Fur.outlet ()); router; document = (fun ctx -> Fur.raw ctx.body); app = name; static } }
 
 let%fixture says text conn = Paw.Conn.text conn (text ^ part conn "id")
-let%fixture serves text = Page (Who.anybody, says text)
+let%fixture serves text = Page (Who.anybody, fun _ -> says text)
 
-let%fixture answer apps =
-  let handler = Paw.Endpoint.handler (add apps (Paw.endpoint ())) in
+let%fixture answer ?also apps =
+  let handler = Paw.Endpoint.handler (add ?also apps (Paw.endpoint ())) in
   fun ?(meth = Paw.Http.GET) path ->
     match Paw.Conn.resp (handler (Paw.Conn.make (Paw.Http.make_request ~meth ~path ()))) with
     | Some answer -> (answer.Paw.Http.status, answer.body)
@@ -134,6 +164,24 @@ let%test "a closed layout closes its pages, its forms, its addresses and what is
   List.for_all (fun path -> fst (answer path) = 302) [ "/desk"; "/desk/"; "//desk"; "/desk/new"; "/desk/feed"; "/desk/x"; "/desk/a/b" ]
   && fst (answer ~meth:POST "/desk/new") <> 200
   && answer "/desk/login" = (200, "<!doctype html>desk shows /desk/login") && answer "/" = (200, "<!doctype html>front shows /") && fst (answer "/x") = 404
+
+let%test "a page has further addresses, with the same guards, and what cannot have one is told" =
+  let app = app ~base:"/s" ~login:"/in" "shop" [ ("/", seen); ("/greet", Page (Who.asks (fun conn -> if part conn "id" = "me" then raise (Fur.Forbidden "no")), fun at conn -> says (at ^ " ") conn)); ("/:id", serves "record ") ] in
+  let refused also = match add ~also [ app ] (Paw.endpoint ()) with _ -> "" | exception Invalid_argument why -> why in
+  let guarded = { app with layout = guests_no () } in
+  answer ~also:[ ("/hi/:id", "/s/greet") ] [ app ] "/hi/7" = (200, "/hi/:id 7") && answer ~also:[ ("/s/new", "/s/greet") ] [ app ] "/s/new" = (200, "/s/new ")
+  && fst (answer ~also:[ ("/hi/:id", "/s/greet") ] [ guarded ] "/hi/7") = 302
+  && Hunt_unit.contains (refused [ ("/x", "/nope") ]) "a page at /nope" && Hunt_unit.contains (refused [ ("/x", "/s") ]) "drawn by its app"
+
+let%test "what a layout further in says is not there is the app's own page for that, whatever the page is; one that shows a proof has no open page" =
+  let pack = Who.asks (fun conn -> if part conn "id" <> "sand" then raise Fur.Missing) in
+  let below = Who.below [ pack ] in
+  let app = app "shop" [ ("/p/:id", Drawn (below Who.anybody)); ("/p/:id/plan", Page (below Who.anybody, fun _ -> says "plan ")); ("/p/:id/feed", Address (below Who.anybody, [ ("get", None, says "feed ") ])) ] in
+  let answer = answer [ app ] in
+  answer "/p/sand" = (200, "<!doctype html>shop shows /p/sand") && answer "/p/dune" = (404, "<!doctype html>not in shop")
+  && answer "/p/sand/plan" = (200, "plan sand") && answer "/p/dune/plan" = (404, "<!doctype html>not in shop") && fst (answer ~meth:POST "/p/dune/plan") <> 200
+  && answer "/p/sand/feed" = (200, "feed sand") && (match answer "/p/dune/feed" with _ -> false | exception Fur.Missing -> true)
+  && (match add [ { app with pages = [ ("/p", Drawn (Who.opened (Who.below [ Who.shows pack ] Who.anybody))) ] } ] (Paw.endpoint ()) with _ -> false | exception Invalid_argument why -> Hunt_unit.contains why "is `opened`")
 
 let%test "a page is asked itself, also where the app is open" =
   let answer = answer [ app ~login:"/in" "shop" [ ("/", seen); ("/in", seen); ("/mine", Drawn (guests_no ())) ] ] in

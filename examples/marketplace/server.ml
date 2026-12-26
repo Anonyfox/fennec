@@ -91,10 +91,9 @@ let web =
   |> Paw.post "/searches" save_search
   |> Paw.post "/searches/:id/delete" forget_search
   |> Paw.post "/listings/:id/move" move_listing
-  (* the form that posts a den changes one too *)
-  |> Paw.form "/listings/:id/edit" Pages.Board.Post.serve
   |> Paw.use (Accounts.sign_in_routes ~after_logout:"/" ())
-  |> Fennec.apps [ Pages.Routes.board ]
+  (* the form that posts a den changes one too *)
+  |> Fennec.apps ~also:[ ("/listings/:id/edit", "/post") ] [ Pages.Routes.board ]
 
 (* ── the moderators' desk ───────────────────────────────────────────────────────────────────────── *)
 

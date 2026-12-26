@@ -1,7 +1,8 @@
 module Routes = Fur_tools.Routes
 
 type kind = Seen | Live | Plain | Answered
-type page = { file : string; segments : Routes.segment list; kind : kind; asks : bool }
+type layout = { part : string; within : string; asks : bool }
+type page = { file : string; segments : Routes.segment list; kind : kind; asks : bool; layouts : layout list }
 
 type app = {
   name : string;
@@ -94,12 +95,15 @@ let app folder name =
     kind_of ~loads:(Says.has source ~name:"load") ~submits:(Says.has source ~name:"submit") ~crosses:(Says.defines_t source)
   in
   let there file = Sys.file_exists (Filename.concat path file) in
-  let addresses =
-    List.filter_map
-      (fun file ->
-        let file = String.sub file (String.length path + 1) (String.length file - String.length path - 1) in
-        if Filename.check_suffix file ".ml" && module_of file <> None then Some (address name file) else None)
-      (files path)
+  let files = List.map (fun file -> String.sub file (String.length path + 1) (String.length file - String.length path - 1)) (files path) in
+  let addresses = List.filter_map (fun file -> if Filename.check_suffix file ".ml" && module_of file <> None then Some (address name file) else None) files in
+  (match List.find_opt (fun file -> Filename.basename file = "not_found.mlx" && file <> "not_found.mlx") files with
+  | Some file -> failwith (Printf.sprintf "web/apps/%s/%s: an app has one page for what is not there, web/apps/%s/not_found.mlx" name file name)
+  | None -> ());
+  let asks file = Says.has (source file) ~name:"access" in
+  let page (page : Routes.page) =
+    let layouts = List.map (fun (part, file) -> { part; within = file; asks = asks file }) (Routes.layouts files page.file) in
+    { file = page.file; segments = page.segments; kind = kind page.file; asks = asks page.file; layouts }
   in
   let base = if Says.has layout ~name:"base" then Says.text layout ~name:"base" else Some "" in
   { name;
@@ -110,7 +114,7 @@ let app folder name =
       | _ -> failwith (Printf.sprintf "web/apps/%s/layout.mlx: write the base of the app as text, with the slash in front: let base = \"/shop\"" name));
     static = List.mem "let static = true" (List.map String.trim (List.filter (String.starts_with ~prefix:"let static") (String.split_on_char '\n' layout)));
     not_found = there "not_found.mlx";
-    pages = List.map (fun (page : Routes.page) -> { file = page.file; segments = page.segments; kind = kind page.file; asks = Says.has (source page.file) ~name:"access" }) (Routes.in_order (Routes.pages path @ addresses));
+    pages = List.map page (Routes.in_order (Routes.pages path @ addresses));
     style = there "style.css";
     script = List.find_opt there [ "script.ts"; "script.js" ] }
 
@@ -140,13 +144,12 @@ let read folder =
     icons = List.filter (fun icon -> Sys.file_exists (Filename.concat folder ("public/" ^ icon))) [ "favicon.svg"; "favicon.ico"; "apple-touch-icon.png" ];
     islands = Fur_tools.Islands.of_components (Filename.concat folder "web/components") }
 
-let module_ app page =
-  String.concat "." (List.map String.capitalize_ascii (app.name :: String.split_on_char '/' (Filename.remove_extension page.file)))
+let module_ app file = String.concat "." (List.map String.capitalize_ascii (app.name :: String.split_on_char '/' (Filename.remove_extension file)))
 
 let name app file = app ^ "__" ^ String.concat "__" (String.split_on_char '/' (Filename.remove_extension file))
 
 let covered model =
-  let of_pages = List.concat_map (fun app -> List.concat_map (fun page -> String.split_on_char '.' (module_ app page)) app.pages) model.apps in
+  let of_pages = List.concat_map (fun app -> List.concat_map (fun page -> String.split_on_char '.' (module_ app page.file)) app.pages) model.apps in
   let what name =
     if List.mem_assoc name model.shared then Some (name, name)
     else if List.mem name [ "Bson"; "Sift"; "Pulse"; "Form" ] then Some (name, "Fennec_names." ^ name)
@@ -169,10 +172,17 @@ let%test "an app is its folders" =
   in
   match model.apps with
   | [ ({ name = "shop"; base = "/s"; static = true; style = true; script = None; _ } as shop) ] ->
-    List.map (fun page -> (module_ shop page, page.kind)) shop.pages = [ ("Shop.Index", Seen); ("Shop.Cart.New", Plain); ("Shop.Cart.Id_", Live) ]
+    List.map (fun page -> (module_ shop page.file, page.kind)) shop.pages = [ ("Shop.Index", Seen); ("Shop.Cart.New", Plain); ("Shop.Cart.Id_", Live) ]
     && model.shared = [ ("Card", "web/components/cards/card.mlx"); ("Order", "collections/order.ml") ]
     && model.theme && model.icons = [ "favicon.svg" ]
   | _ -> false
+
+let%test "a page knows the layouts between that of its app and itself, and an address for machines does too" =
+  let shop = List.hd (model [ layout; ("web/apps/shop/p/pack_/layout.mlx", "let access ~pack = Access.mate pack\nlet view = outlet ()"); ("web/apps/shop/p/pack_/docs/layout.mlx", "let view = outlet ()");
+                              ("web/apps/shop/p/pack_/docs/index.mlx", ""); ("web/apps/shop/p/pack_/feed.ml", ""); ("web/apps/shop/index.mlx", "") ]).apps in
+  let pack = { part = "/p/:pack"; within = "p/pack_/layout.mlx"; asks = true } in
+  List.map (fun page -> (page.file, page.layouts)) shop.pages
+  = [ ("index.mlx", []); ("p/pack_/docs/index.mlx", [ pack; { part = "/p/:pack/docs"; within = "p/pack_/docs/layout.mlx"; asks = false } ]); ("p/pack_/feed.ml", [ pack ]) ]
 
 let%test "an app without pages, or without anything, is one too" = model [ ("server.ml", "") ] = { shared = []; apps = []; theme = false; icons = []; islands = [] }
 
@@ -187,7 +197,7 @@ let%test "what cannot work is told, with what to do" =
     [ ([ ("web/apps/shop/index.mlx", "") ], "an app has a layout.mlx"); ([ ("web/apps/shop/a.ml", ""); ("web/apps/shop/index.mlx", "") ], "an app has a layout.mlx");
       ([ ("web/apps/shop/style.css", "") ], "an app has a layout.mlx"); ([ layout; ("web/apps/shop/main.mlx", "") ], "belongs into layout.mlx");
       ([ ("web/apps/shop/layout.mlx", "let base = prefix") ], "write the base of the app as text"); ([ ("web/apps/shop/layout.mlx", "let base = \"shop\"") ], "with the slash in front");
-      ([ ("lib/digest.ml", "") ], "OCaml's own"); ([ ("lib/routes.ml", "") ], "made of the files of an app");
+      ([ layout; ("web/apps/shop/docs/not_found.mlx", "") ], "web/apps/shop/not_found.mlx"); ([ ("lib/digest.ml", "") ], "OCaml's own"); ([ ("lib/routes.ml", "") ], "made of the files of an app");
       ([ ("lib/order.ml", ""); ("collections/order.ml", "") ], "collections/order.ml and lib/order.ml are both `Order`") ]
 
 let%test "an interface belongs to its module" = refused [ ("lib/money.ml", ""); ("lib/money.mli", "") ] = ""

@@ -36,4 +36,4 @@ let view me (f : Form.ctx) =
 
 let submit me (t : t) =
   let p, _ = Packs.found me t.name t.first_board in
-  redirect ("/p/" ^ p.id ^ "/welcome")
+  redirect ("/welcome/" ^ p.id)

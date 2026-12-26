@@ -82,6 +82,18 @@ let%browser "dynamic route param via typed path link" = fun page ->
   |> expect_text "h1" "Product #7"
   |> ignore
 
+let%browser "a layout within the layout stays from chapter to chapter, with what was typed" = fun page ->
+  page
+  |> goto "/guide/start" |> E2e.hydrated
+  |> fill "#chapter-filter" "route"
+  |> expect_texts ".chapter" [ "File routes"; "Catalog routes" ]
+  |> click ".chapter:has-text(\"Catalog\")"
+  |> expect_url "/guide/routing/catalogs"
+  |> expect_text "h1" "Catalog routes"
+  |> expect_text ".chapter.here" "Catalog routes"
+  |> expect_value "#chapter-filter" "route"
+  |> ignore
+
 let%browser "catch-all renders not_found with the unmatched path" = fun page ->
   page
   |> goto "/nope/xyz" |> E2e.hydrated

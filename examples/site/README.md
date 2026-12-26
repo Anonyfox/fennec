@@ -15,6 +15,7 @@ examples/site/
       index.mlx, about.mlx  /, /about
       products/id_.mlx      /products/:id
       guide/rest__.mlx      all below /guide/
+      guide/layout.mlx      stands around these, within the other layout, and stays from one to the next
       login.mlx             where guests are sent
       hello.mlx             a form that the server draws: view and submit
       greet.mlx, me.mlx     pages with a load, each with a script of its own

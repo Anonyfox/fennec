@@ -21,26 +21,34 @@ val default_template : Fur.Doc.ctx -> Fur.vnode
     with THIS request's URL as the ambient router state — so a handler's view reads [Fur.query] /
     [Fur.query_params], [Fur.param] (the route's path params) and the current path exactly as a page
     does during SSR. {!answering} does this; a
-    hand-written handler that renders a view reading the URL does the same. *)
-val scope : Conn.t -> (unit -> 'a) -> 'a
+    hand-written handler that renders a view reading the URL does the same.
+    @param of_app the pages that [Fur.p] knows *)
+val scope : ?of_app:Fur.Router.t -> Conn.t -> (unit -> 'a) -> 'a
 
 (** [respond conn html] answers with a page that has been rendered. If the browser asks for one value of it, the
     {!Fur.Data.local} of a component in it, it answers with that instead, or with a 404 when there is none; not with a
     [~status], for then the page says no, or what is wrong in a form. {!html} and {!serve} do this. *)
 val respond : ?status:int -> Conn.t -> string -> Conn.t
 
+(** The layouts of a page that answers its address by itself. They are HTML there, also in a live app: the script of the page, if it has one, is for the
+    page alone. *)
+type around
+
+(** [around app ~within at]: the layout of this app, those [within] it as {!Fur.Router.page} has them, and the address of the page, ["/s/orders/:id"]. For what
+    is not there only that of the app stands around its [not_found]. *)
+val around : Fur.Mount.t -> within:(string * Fur.Router.page) list -> string -> around
+
 (** Render a component tree to a full HTML response, STATIC (no JS/hydration). [~head] appends to the
     resolved Head metadata; [~styles] inlines scoped CSS; [~template] overrides the document shell.
     Inside {!scope}, a view that called [Fur.not_found ()] (its record isn't there) answers 404, like a
     routed page; an explicit [~status] wins. [~lead] is rendered AFTER the view and placed before it —
-    a notice that depends on what the view did (see [Form.again_html]). [~layout] stands around it all, and shows it with
-    [Fur.outlet ()]. *)
+    a notice that depends on what the view did (see [Form.again_html]). [~around] stands around it all. *)
 val html :
   ?status:int ->
   ?styles:string ->
   ?head:string ->
   ?template:(Fur.Doc.ctx -> Fur.vnode) ->
-  ?layout:(unit -> unit -> Fur.vnode) ->
+  ?around:around ->
   ?lead:(unit -> Fur.vnode) ->
   Conn.t ->
   Fur.vnode ->
@@ -50,17 +58,16 @@ val html :
 
     A page with a [load] or a [submit] answers its address by itself, in the frame of its app. *)
 
-(** What stands around a page: the styles, the document and the layout of its app, and what is shown in there when something is not there.
-    The layout is HTML around such a page, also in a live app: the script of the page, if it has one, is for the page alone. *)
+(** What a page is in: the styles, the document and the layouts of its app, and what is shown in there when something is not there. *)
 type frame = {
   styles : string;
   template : Fur.Doc.ctx -> Fur.vnode;
-  layout : (unit -> unit -> Fur.vnode) option;
+  around : around option;
   missing : unit -> Fur.vnode;
 }
 
 val frame :
-  ?styles:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> ?layout:(unit -> unit -> Fur.vnode) -> ?missing:(unit -> Fur.vnode) -> unit -> frame
+  ?styles:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> ?around:around -> ?missing:(unit -> Fur.vnode) -> unit -> frame
 
 (** {!html} in this frame. *)
 val shown : ?status:int -> ?lead:(unit -> Fur.vnode) -> frame -> Conn.t -> Fur.vnode -> Conn.t

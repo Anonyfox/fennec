@@ -48,7 +48,7 @@ let view here (f : Form.ctx) =
       (Team.pending p.id)
   in
   let seat = Plan.can_invite p ~members:(List.length mates) ~pending:(List.length invites) in
-  <Settings_frame pack=(p.id) name=(p.name) here=(Members) alpha=(alpha)>
+  <>
     {Form.flash f}
     <Member_table me=(here.me) alpha=(alpha) mates=(mates) invites=(invites)
       set_role=(fun user -> set_role ~user) remove=(fun user -> remove ~user)
@@ -71,7 +71,7 @@ let view here (f : Form.ctx) =
              </div>
            </form>}
       </section>}
-  </Settings_frame>
+  </>
 
 let submit here (t : t) =
   let role = Option.value (Mate.role_of_slug t.role) ~default:Mate.Builder in

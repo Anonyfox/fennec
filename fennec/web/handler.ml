@@ -40,9 +40,9 @@ let at_the_address_of (conn : Conn.t) router =
   Fur.Router.set_params router (Conn.path_params conn);
   Fur.Router.activate router
 
-let scope (conn : Conn.t) (f : unit -> 'a) : 'a =
+let scope ?of_app (conn : Conn.t) (f : unit -> 'a) : 'a =
   Fur.Data.with_context @@ fun () ->
-  let router = Fur.Router.make () in
+  let router = match of_app with Some router -> Fur.Router.clone_for_render router | None -> Fur.Router.make () in
   Fur.Per_render.set scoped_router router;
   at_the_address_of conn router;
   f ()
@@ -81,14 +81,18 @@ let respond ?status (conn : Conn.t) html : Conn.t =
   | _ -> Conn.html ?status conn html
 
 (* The page is drawn already, and its layout gets it as its outlet. What both say for the <head> is the page's word: it is deeper. *)
-let within layout conn body =
+type around = { app : Fur.Mount.t; pattern : string; further_in : (string * Fur.Router.page) list }
+
+let around (app : Fur.Mount.t) ~within at = { app; pattern = Fur.Router.relativize app.base at; further_in = within }
+
+let within { app; pattern; further_in } conn body =
   let said = Fur.Head.(resolve (Fur.peek (sources ()))) in
-  at_the_address_of conn (Fur.Router.page "/*" (fun () () -> Fur.raw body) (Fur.Router.make ()));
-  let html = Conn.with_current conn (fun () -> Fur.Data.rendered ~same:true (fun () -> Fur.to_html (Fur.comp ~cid:"layout" layout))) in
+  at_the_address_of conn (Fur.Router.with_page ~within:further_in pattern (fun () () -> Fur.raw body) app.router);
+  let html = Conn.with_current conn (fun () -> Fur.Data.rendered ~same:true (fun () -> Fur.to_html (Fur.comp ~cid:"layout" app.root))) in
   Fur.Head.use (fun () -> said);
   html
 
-let page ?status ?(styles = "") ?(head = "") ?(template = default_template) ?script ?layout conn body =
+let page ?status ?(styles = "") ?(head = "") ?(template = default_template) ?script ?around conn body =
   (* a view that found no record ([Fur.not_found ()] — /import/<a batch that isn't there>) is a real 404,
      as a routed page is; an explicit [~status] wins *)
   let status =
@@ -96,17 +100,17 @@ let page ?status ?(styles = "") ?(head = "") ?(template = default_template) ?scr
     | None, Some r when Fur.Router.rendered_not_found r -> Some 404
     | _ -> status
   in
-  let body = match layout with Some layout -> within layout conn body | None -> body in
+  let body = match around with Some around -> within around conn body | None -> body in
   respond ?status conn (Fur.document (template (Fur.Doc.around ~head ~styles ?script body)))
 
-let html ?status ?styles ?head ?template ?layout ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
+let html ?status ?styles ?head ?template ?around ?lead (conn : Conn.t) (view : Fur.vnode) : Conn.t =
   let body =
     Conn.with_current conn @@ fun () ->
     Fur.Data.rendered ~same:true @@ fun () ->
     let body = Fur.to_html view in
     match lead with Some f -> Fur.to_html (f ()) ^ body | None -> body
   in
-  page ?status ?styles ?head ?template ?layout conn body
+  page ?status ?styles ?head ?template ?around conn body
 
 (* what a handler answers when its record isn't there ({!Fur.Missing}): said plainly, in the handler's
    own template, with a 404 *)
@@ -117,14 +121,21 @@ let missing_view () =
     [ Fur.h "h1" [] [ Fur.text "Not found" ]; Fur.h "p" [] [ Fur.text "There is nothing here — or nothing for you." ];
       Fur.h "p" [] [ Fur.h "a" [ Fur.attr "href" "/" ] [ Fur.text "Back to the start" ] ] ]
 
-type frame = { styles : string; template : Fur.Doc.ctx -> Fur.vnode; layout : (unit -> unit -> Fur.vnode) option; missing : unit -> Fur.vnode }
+type frame = { styles : string; template : Fur.Doc.ctx -> Fur.vnode; around : around option; missing : unit -> Fur.vnode }
 
-let frame ?(styles = "") ?(template = default_template) ?layout ?(missing = missing_view) () = { styles; template; layout; missing }
-let shown ?status ?lead { styles; template; layout; _ } conn view = html ?status ~styles ~template ?layout ?lead conn view
-let not_there frame conn = shown ~status:404 frame conn (frame.missing ())
+let frame ?(styles = "") ?(template = default_template) ?around ?missing () =
+  let missing = match missing with Some _ -> missing | None -> Option.map (fun page () -> Fur.comp ~cid:"missing" page) (Option.bind around (fun { app; _ } -> Fur.Router.not_found app.router)) in
+  { styles; template; around; missing = Option.value missing ~default:missing_view }
+
+let shown ?status ?lead { styles; template; around; _ } conn view = html ?status ~styles ~template ?around ?lead conn view
+
+(* in the app as a whole: whose settings these would be is what is not there *)
+let not_there frame conn =
+  let around = Option.map (fun around -> { around with pattern = "/*"; further_in = [] }) frame.around in
+  shown ~status:404 { frame with around } conn (frame.missing ())
 
 let answering frame conn answer =
-  scope conn @@ fun () ->
+  scope ?of_app:(Option.map (fun { app; _ } -> app.router) frame.around) conn @@ fun () ->
   Conn.with_current conn @@ fun () -> try answer () with Missing -> not_there frame conn
 
 let answer conn ~live ~plain : _ Fennec_fur_handler.Handler.outcome -> Conn.t = function
@@ -140,13 +151,13 @@ let given _ view = view
 type 'p live = { name : string; script : string; codec : 'p Sift.t }
 
 (* The payload goes along with the page, and [root] is around the view alone: that is what its bundle takes over. *)
-let taken_over { styles; template; layout; _ } { name; script; codec } ~view conn payload =
+let taken_over { styles; template; around; _ } { name; script; codec } ~view conn payload =
   let module Shared = Fennec_fur_handler.Handler in
   Shared.send codec ~name payload;
   (* the browser does not know the parameters of the route, so the first frame is without them as well *)
   Fur.Router.set_params (Fur.Router.current ()) [];
   let body = Fur.Data.rendered (fun () -> Fur.to_html (view payload)) in
-  page ~styles ~template ~script ?layout conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
+  page ~styles ~template ~script ?around conn (String.concat "" [ {|<div id="|}; Shared.root; {|">|}; body; "</div>" ])
 
 let serve ?live frame ~load ~view conn =
   let plain data = shown frame conn (view data) in
@@ -264,10 +275,13 @@ let%test "both have the styles and the document of their app" =
     (fun load -> let page = snd (served ~styles:".den{color:red}" ~template load) in contains page {|class="den"|} && contains page ".den{color:red}")
     [ (fun _ -> Render { who = "Ada" }); (fun _ -> Html { who = "Ada" }); (fun _ -> raise Fur.Missing) ]
 
+let%fixture mounted ?(base = "") ?not_found root =
+  { Fur.Mount.base; root; router = Fur.Router.elsewhere "/p/:pack/members" (Fur.Router.make ~base ?not_found ()); document = default_template; app = "dens"; static = true }
+
 let%test "the layout stands around a page, a live one, a refused one and what is not there, and the page has the last word in the head" =
   let layout () = Fur.Head.title "The dens"; fun () -> Fur.h "main" [] [ Fur.text (Fur.pathname ()); Fur.outlet () ] in
   let conn () = Conn.make (H.make_request ~meth:H.GET ~path:"/greet" ()) in
-  let frame = frame ~layout () in
+  let frame = frame ~around:(around (mounted layout) ~within:[] "/greet") () in
   let answer show = let c = conn () in let r = Option.get (Conn.resp (answering frame c (fun () -> show c))) in (r.H.status, r.H.body) in
   let shows (status, body) expected parts = status = expected && List.for_all (contains body) parts in
   let view g = Fur.Head.title ("Hi " ^ g.who); Fur.h "h1" [] [ Fur.text g.who ] in
@@ -278,6 +292,20 @@ let%test "the layout stands around a page, a live one, a refused one and what is
   && shows (answer (fun c -> shown ~status:422 ~lead:(fun () -> Fur.text "no: ") frame c (view { who = "Ada" }))) 422 [ "<main>/greetno: <h1>Ada</h1></main>" ]
   && shows (answer (fun _ -> raise Fur.Missing)) 404 [ {|<main>/greet<main class="notfound">|}; ">The dens</title>" ]
   && fst (answer (fun c -> shown frame c (Fur.not_found (); Fur.text "gone"))) = 404
+
+let%test "layouts further in stand around the page with their part of the address, and what is not there is so for the whole app" =
+  let part name = Option.value (Fur.param name) ~default:"-" in
+  let pack () () = Fur.h "section" [] [ Fur.text (part "pack"); Fur.outlet ~within:"/p/:pack" () ] in
+  let settings () () = Fur.h "aside" [] [ Fur.text (Fur.p "/p/%s/members" (part "pack")); Fur.outlet ~within:"/p/:pack/settings" () ] in
+  let lost () () = Fur.text "lost" in
+  let layout () () = Fur.h "main" [] [ Fur.outlet () ] in
+  let within = [ ("/p/:pack", pack); ("/p/:pack/settings", settings) ] in
+  let answer load =
+    let c = Conn.set_path_params (Conn.make (H.make_request ~meth:H.GET ~path:"/s/p/sand/settings/plan" ())) [ ("pack", "sand") ] in
+    let frame = frame ~around:(around (mounted ~base:"/s" ~not_found:lost layout) ~within "/s/p/:pack/settings/plan") () in
+    resp_body (answering frame c (fun () -> serve frame ~load ~view:(fun text -> Fur.text (text ^ Fur.p "/p/sand/members")) c))
+  in
+  contains (answer (fun () -> Render "plan")) "<main><section>sand<aside>/s/p/sand/membersplan/s/p/sand/members</aside></section></main>" && contains (answer (fun () -> raise Fur.Missing)) "<main>lost</main>"
 
 let%test "what is not there is a 404 with a page, whoever says it" =
   let none _ = raise Fur.Missing in

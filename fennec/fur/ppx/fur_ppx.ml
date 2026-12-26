@@ -56,6 +56,45 @@ let in_place ~at str =
   | rest, guard when not (has "access" str) -> guard @ rest
   | _, guard -> List.concat_map (fun item -> if Tree.defines "access" item then guard else [ item ]) str
 
+(* Where the page goes is said in the layout itself, which knows for which part of the address it stands there. A component that said it would get the page of the
+   app again, with itself in it, and so on. *)
+let where_the_page_goes str =
+  let found = ref [] in
+  let visit =
+    object
+      inherit Ast_traverse.iter as super
+
+      method! expression e =
+        (match e.pexp_desc with
+        | Pexp_ident { txt = Lident "outlet"; _ } -> found := (e.pexp_loc, `Bare) :: !found
+        | Pexp_ident { txt = Ldot (Lident "Fur", "outlet"); _ } -> found := (e.pexp_loc, `Of_fur) :: !found
+        | _ -> ());
+        super#expression e
+    end
+  in
+  if has "outlet" str then [] else (visit#structure str; List.rev !found)
+
+let has_no_outlet str =
+  match where_the_page_goes str with
+  | (loc, _) :: _ -> Location.raise_errorf ~loc "fennec: only a layout shows the page, with {outlet ()} in its own `view`. A component around it takes it as a child: <Shell>{outlet ()}</Shell>"
+  | [] -> str
+
+let as_a_layout ~loc ~outermost ~within str =
+  let told that = Location.raise_errorf ~loc "fennec: %s" that in
+  List.iter
+    (fun name -> if has name str then told (Printf.sprintf "a layout has no `%s`: it has no address, and stands around pages that have one. What it shows of the visitor or of the address is what its `access` returns" name))
+    [ "load"; "submit" ];
+  if not outermost then
+    List.iter (fun name -> if has name str then told (Printf.sprintf "`%s` is said once for the app, in the layout.mlx beside its first page" name)) [ "base"; "static" ];
+  (match where_the_page_goes str with
+  | [] when not (has "outlet" str) -> told "a layout shows the page that it stands around with {outlet ()}: let view = <main>{outlet ()}</main>"
+  | shown -> List.iter (function loc, `Of_fur when not outermost -> Location.raise_errorf ~loc "fennec: this is the outlet of the whole app. Write {outlet ()}" | _ -> ()) shown);
+  let str = App.settings str in
+  if outermost then str
+  else
+    let loc = Location.none in
+    [%stri let outlet () = Fur.outlet ~within:[%e Ast_builder.Default.estring ~loc within] ()] :: str
+
 (* a file of an app, which is what its folder says *)
 let file_of_app str =
   match str with
@@ -71,15 +110,15 @@ let file_of_app str =
     | Server -> open_names (lower_file ~browser:false Component str)
     | On_the_server | Email when browser -> []
     | On_the_server | Shared -> open_names (lower_file ~browser Component str)
-    | Email | Component -> App.open_fur (open_names (lower_file ~browser Component str))
+    | Email | Component -> let str = has_no_outlet str in App.open_fur (open_names (lower_file ~browser Component str))
     | Method when markup -> App.open_fur (open_names (lower_file ~browser Method str))
     | Method -> if browser then [] else App.open_fur (open_names str)
     | Page { app; file } ->
       let facts = App.facts folder in
       let page = app ^ "/" ^ file in
+      let is_layout = Filename.basename file = "layout.mlx" and outermost = file = "layout.mlx" in
       if markup && not (has "view" str || has "make" str) then
-        told (Error (if Filename.basename file = "layout.mlx" then "a layout says what stands around its pages: let view = <main>{outlet ()}</main>" else "a page says what it shows: let view = <main>…</main>"));
-      let is_layout = file = "layout.mlx" in
+        told (Error (if is_layout then "a layout says what stands around its pages: let view = <main>{outlet ()}</main>" else "a page says what it shows: let view = <main>…</main>"));
       let says name = has name str in
       if markup && not is_layout then told (Facts.agree facts ~page ~loads:(says "load") ~submits:(says "submit") ~crosses:(List.exists defines_t str));
       (* a page that is live by itself is so also in an app that is not *)
@@ -90,19 +129,23 @@ let file_of_app str =
         let str = in_place ~at str in
         open_names (Address_file.lower ~at (App.uncover facts str))
       else
-        let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; layout = Some "Layout.make"; lost = (if List.mem app facts.lost then Some "Not_found.make" else None); script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
-        let at = parts_of (List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file))) in
+        let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
+        let segments = List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file)) in
+        let at = parts_of segments in
         let kind = if List.mem page facts.live then Page_of { live = true; at; chrome } else if List.mem page facts.plain then Page_of { live = false; at; chrome } else Component in
-        if is_layout then told (says_who ~what:"the layout of an app" str);
-        let str = if is_layout then App.settings str else str in
+        if outermost then told (says_who ~what:"the layout of an app" str);
+        let str = if is_layout then as_a_layout ~loc ~outermost ~within:(Fur_tools.Routes.pattern (List.filteri (fun i _ -> i < List.length segments - 1) segments)) str else has_no_outlet str in
         let takes_the_proof = kind = Component && List.exists (fun item -> Tree.defines "view" item && is_a_function item) str in
-        if takes_the_proof && is_layout then
-          told (Error "a layout stands around pages that it does not close too, such as the login, so its `view` gets nothing: let view = <main>{outlet ()}</main>. Who is signed in says Fennec.Accounts.me ()");
         if takes_the_proof && not (List.mem app facts.static) then
-          told (Error "a live page is drawn in the browser too, which gets no data from the server this way: publish what it shows, or let a `load` fetch it, let load order = render …");
+          told
+            (Error
+               (if is_layout then "the layout of a live app is drawn in the browser too, which gets no data from the server this way: publish what it shows, and let view = <main>{outlet ()}</main>"
+                else "a live page is drawn in the browser too, which gets no data from the server this way: publish what it shows, or let a `load` fetch it, let load order = render …"));
         let str =
           if browser then lower_file ~browser kind (fst (Access_file.take ~at str))
-          else if takes_the_proof then lower_file ~browser kind (Page_file.view_of_the_proof ~at (in_place ~at str))
+          else if takes_the_proof then
+            let shows = if is_layout then (let loc = Location.none in [ [%stri let guard = Fennec.Who.shows guard] ]) else [] in
+            lower_file ~browser kind (Page_file.view_of_the_proof ~at (in_place ~at str) @ shows)
           else
             match kind with
             | Component ->
@@ -131,7 +174,7 @@ type%fixture side_of = A_method | A_page
 let%fixture side ~browser kind path text =
   let source = Lexing.from_string text in
   Lexing.set_filename source path;
-  let frame = { Chrome.template = "Frame.make"; styles = "Styles.css"; layout = Some "Layout.make"; lost = Some "Not_found.make"; script = "/greet.js" } in
+  let frame = { Chrome.template = "Frame.make"; styles = "Styles.css"; script = "/greet.js" } in
   let kind_of str =
     match kind with
     | A_method -> if Filename.check_suffix path ".mlx" then Method else Helper
@@ -435,7 +478,24 @@ let view ~id order = Fur.text order.id|} in
   Hunt_unit.contains server "Fennec.Who.drawn" && Hunt_unit.contains server {|view ~id:(Fur.param_or "id" "") (what access has proved conn)|}
   && of_app "web/apps/press/orders/id_.mlx" ~browser:true text = ""
   && List.for_all (fun browser -> Hunt_unit.contains (of_app index ~browser text) "a live page is drawn in the browser too") [ true; false ]
-  && Hunt_unit.contains (of_app "web/apps/press/layout.mlx" ~browser:false "let access = signed_in\nlet view user = outlet ()") "a layout stands around pages"
+
+let%test "a layout is given the proof as a page is, and one further in shows the page of its part of the address" =
+  let server ?(browser = false) path text = one_line (of_app path ~browser text) in
+  let shown = server "web/apps/press/layout.mlx" "let access = signed_in\nlet view user = Bar.make ~user (outlet ())"
+  and inner = "let access ~pack = Access.mate pack\nlet view mate = Bar.make ~mate (outlet ())" in
+  let still = server "web/apps/press/p/pack_/layout.mlx" inner in
+  List.for_all (Hunt_unit.contains shown) [ "Fennec.Who.drawn"; "let guard = Fennec.Who.shows guard" ] && not (Hunt_unit.contains shown "~within")
+  && List.for_all (Hunt_unit.contains still) [ {|let outlet () = Fur.outlet ~within:"/p/:pack" ()|}; {|access ~pack:(Fennec.Web_app.part conn "pack")|}; "let guard = Fennec.Who.shows guard" ]
+  && Hunt_unit.contains (server ~browser:true "web/apps/shop/p/pack_/layout.mlx" "let access ~pack = secret pack\nlet view = outlet ()") {|~within:"/p/:pack"|}
+  && not (Hunt_unit.contains (server ~browser:true "web/apps/shop/p/pack_/layout.mlx" "let access ~pack = secret pack\nlet view = outlet ()") "secret")
+
+let%test "what a layout cannot have is told, and so is a page that is shown from elsewhere" =
+  let told path text that = let text = one_line (of_app path ~browser:false text) in (is_refused text && Hunt_unit.contains text that) || (Printf.eprintf "%s\n" text; false) in
+  let inner = "web/apps/press/docs/layout.mlx" and view = "\nlet view = outlet ()" in
+  told inner ("let static = true" ^ view) "`static` is said once" && told inner ("let base = \"/x\"" ^ view) "`base` is said once" && told inner ("let load () = render 1" ^ view) "a layout has no `load`"
+  && told inner "let view = Fur.text \"x\"" "with {outlet ()}" && told inner "let view = Fur.outlet ()" "the outlet of the whole app"
+  && told "web/apps/shop/layout.mlx" "let access = signed_in\nlet view user = outlet ()" "the layout of a live app"
+  && told "web/components/shell.mlx" "let make () = outlet ()" "takes it as a child" && told index "let view = outlet ()" "only a layout shows the page"
 
 let%test "a page that is plain HTML has nothing in the browser, and what would be dead there is told" =
   let page attribute = Printf.sprintf "let load () = render 1\nlet view n = ((button ~children:[] %s ())[@JSX ])" attribute in

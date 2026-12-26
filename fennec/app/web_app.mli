@@ -1,9 +1,9 @@
 (** An app of [web/apps/], as [Routes] has it. *)
 
 (** What is at an address: a page that the app draws; one that answers by itself, its form and its buttons too; or what is for machines, by
-    the method of HTTP, with what an API says of it. Each with who may open it: the last two ask that by themselves, so that it holds wherever they are
+    the method of HTTP, with what an API says of it. A page is given the address that it is at. Each with who may open it: the last two ask that by themselves, so that it holds wherever they are
     mounted. *)
-type page = Drawn of Who.t | Page of Who.t * Paw.t | Address of Who.t * (string * string option * Paw.t) list
+type page = Drawn of Who.t | Page of Who.t * (string -> Paw.t) | Address of Who.t * (string * string option * Paw.t) list
 
 type t = {
   mount : Fur.Mount.t option;  (** its pages; an app that only machines use has none *)
@@ -18,8 +18,10 @@ type t = {
     A socket of the endpoint is for its live apps, and opens for whoever one of their layouts lets in.
     A guest who may not open something is sent to the login page of that app, or else of another one of these.
     @param head more for the head of each page
-    @raise Invalid_argument for two apps with the same base *)
-val add : ?head:string -> t list -> Paw.Endpoint.t -> Paw.Endpoint.t
+    @param also further addresses of pages, each with that of its file: [~also:[ ("/hi/:name", "/greet") ]]. Such a page has a [load] or a [submit], and is
+      guarded and framed there as at its own
+    @raise Invalid_argument for two apps with the same base, for an [also] of no such page, and for an open page in a layout that shows a proof *)
+val add : ?head:string -> ?also:(string * string) list -> t list -> Paw.Endpoint.t -> Paw.Endpoint.t
 
 (** A part of the address of this request, as [~id] in [let get ~id ~conn ()] of [orders/id_.ml]. *)
 val part : Paw.Conn.t -> string -> string

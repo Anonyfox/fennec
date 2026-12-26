@@ -110,8 +110,8 @@ let in_the_browser ~at str =
   let of_one vb = if Tree.binds "load" vb then { vb with pvb_expr = For_the_server.only vb.pvb_expr } else vb in
   Tree.map_bindings of_one str
   @ [ [%stri
-        let boot () =
-          Fur_csr.start_page ~into:Fennec_fur_handler.Handler.root (fun () -> view (Fennec_fur_handler.Handler.payload codec ~name:[%e name]))] ]
+        let boot ~base =
+          Fur_csr.start_page ~base ~into:Fennec_fur_handler.Handler.root (fun () -> view (Fennec_fur_handler.Handler.payload codec ~name:[%e name]))] ]
 
 let lower ~browser ~live ~at ~chrome str =
   if not browser then on_the_server ~live ~at ~chrome str else if live then in_the_browser ~at str else of_the_browser str

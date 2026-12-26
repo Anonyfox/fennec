@@ -5,7 +5,7 @@ open Ast_builder.Default
 (** [let access = signed_in] says who may open a page: require login for a page, or for a whole app in its [layout.mlx]; restrict a page
     to admins with [let access = in_role Fennec.Accounts.Roles.Role.admin], or to a permission with [let access = may Access.publish].
     [let access = public] is for everybody, and [let access ~id = Access.own_order ~id] proves that this record is the visitor's.
-    The layout is asked first, then the page; [let access = opened public] opens one page below a closed layout, as the login. A guest is
+    The layout is asked first, then those in the folders, [settings/layout.mlx], then the page; [let access = opened public] opens one page below a closed layout, as the login. A guest is
     sent to the login page and comes back. *)
 
 let find str = List.find_opt (Tree.defines "access") str

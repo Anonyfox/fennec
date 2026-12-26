@@ -6,11 +6,19 @@ type kind =
   | Plain  (** with a [submit], or with a [load] of what stays on the server: it answers its address, and is HTML *)
   | Answered  (** a [.ml]: what it answers is for machines *)
 
+(** A [layout.mlx] in a folder of an app, which stands within that of the app around the pages in this folder. *)
+type layout = {
+  part : string;  (** the address of the folder: ["/p/:pack"] *)
+  within : string;  (** its file in the app *)
+  asks : bool;  (** whether it says who may open what is in it *)
+}
+
 type page = {
   file : string;
   segments : Fur_tools.Routes.segment list;
   kind : kind;
   asks : bool;  (** whether it says itself who may open it, with [let access] *)
+  layouts : layout list;  (** those between the layout of the app and this page, from the outside in *)
 }
 
 type app = {
@@ -38,8 +46,8 @@ val kind_of : loads:bool -> submits:bool -> crosses:bool -> kind
 (** Of the app in this folder. A mistake in the names of files is a [Failure] in words. *)
 val read : string -> t
 
-(** The module of a page in the library of all pages: [Shop.Products.Id_]. *)
-val module_ : app -> page -> string
+(** The module of a file of the app, by its path in there, in the library of all pages: [Shop.Products.Id_]. *)
+val module_ : app -> string -> string
 
 (** The names of pages and their folders that are also those of something else, with what that is: [("Order", "Order")], [("List", "Stdlib.List")].
     Pages say them and mean the other, so [Shared] has them, and each page begins with it. *)

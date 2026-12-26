@@ -19,9 +19,17 @@ A form has no script at all. It is HTML that is sent, answered with a redirect, 
 
 ## What stands around it
 
-The page is drawn first, with its status and all it says, and then the layout of its app around it, which shows it with `outlet ()`. In the `<head>` the page has the
-last word. The form that comes back, a `page …` and what is not there stand in the same frame, and so does a page that `server.ml` mounts at a second address: it
-brings its layout along.
+The page is drawn first, with its status and all it says, and then the layouts around it, each of which shows what is in it with `outlet ()`. In the `<head>` the page
+has the last word. The form that comes back and a `page …` stand in the same frame. What is not there stands in the layout of the app alone: whose tabs would these
+be?
+
+A page cannot name its layouts. From inside of a folder OCaml finds only the nearest one, so `Routes` knows them all and calls `serve` with them. It gives the
+page the router of its app as well, so a link in a form is checked as one in any other page. And since only `Routes` can call `serve`, nobody mounts a page past its
+guards: a second address is said to the app, `Fennec.apps ~also:[ ("/hi/:name", "/greet") ]`.
+
+A layout may show what its `access` has proved, as a page does. A page that is `opened` has asked nobody for that, so such a page in such a layout is refused when the
+server starts. In a live app a layout is drawn in the browser and gets no proof. The server is asked at its door: a link into it loads the page, and between its pages it
+does not, so what was typed in it stays.
 
 The layout is HTML there, also in a live app. The script of a page is for the page alone, and a form has none. A layout is links and forms, and those work.
 

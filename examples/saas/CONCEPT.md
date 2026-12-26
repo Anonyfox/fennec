@@ -74,8 +74,8 @@ examples/saas/
   web/
     theme.css          # the colours and fonts of all three apps
     apps/site/         # the pitch and the pricing
-    apps/door/         # plain pages and forms: login, signup, new, invite/token_, me, and p/pack_/ with welcome,
-                       # members, settings, upgrade, danger
+    apps/door/         # plain pages and forms: login, signup, new, welcome/pack_, invite/token_, me, and p/pack_/ with members,
+                       # settings, upgrade, danger in a layout of their own
     apps/tool/         # the live boards: /p/:pack, /p/:pack/b/:board
     components/        # board_view.mlx, lane.mlx, card_editor.mlx, member_table.mlx, topbar.mlx …
     methods/           # add_board / add_column / add_card / move_card / edit_card / remove_card / heartbeat

@@ -77,8 +77,10 @@ module Who = Who
 
 (** Shows the apps of [web/apps/] at an endpoint, each below its [base]: [Paw.endpoint () |> Fennec.apps [ Pages.Routes.shop ]]. To add a second
     app, make its folder there with a [layout.mlx], and add its name to this list. [Routes] is made of the files.
-    @param head more for the head of each page *)
-val apps : ?head:string -> Web_app.t list -> Paw.Endpoint.t -> Paw.Endpoint.t
+    @param head more for the head of each page
+    @param also further addresses of a page with a [load] or a [submit]: [~also:[ ("/hi/:name", "/greet") ]]. It is guarded and framed there as at its own,
+      and [Fur.param "name"] says what stands in the address *)
+val apps : ?head:string -> ?also:(string * string) list -> Web_app.t list -> Paw.Endpoint.t -> Paw.Endpoint.t
 
 (** {1 Helpers} *)
 

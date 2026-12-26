@@ -4,7 +4,7 @@ open Hunt.Http
 
 let%http "catalog routes (http)" = fun () ->
   check "a known one-segment tail renders its catalog page (200)" (fun () ->
-    get "/guide/start" ~expect:[status 200; is_html; body_contains "Getting started"]);
+    get "/guide/start" ~expect:[status 200; is_html; body_contains {|<h1>Getting started</h1>|}; body_contains {|class="guide"|}; body_contains {|class="nav|}]);
 
   check "a multi-segment tail is one lookup key" (fun () ->
     get "/guide/routing/catalogs" ~expect:[status 200; body_contains "Catalog routes"]);

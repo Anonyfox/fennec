@@ -215,7 +215,8 @@ let access = public
 let get ~conn () = Conn.json conn {|{"ok":true}|}
 ```
 
-`layout.mlx` stands around the pages of its app, forms too, `not_found.mlx` is for what is not there, `style.css` is the frame.
+`layout.mlx` stands around the pages of its app, forms too, and one in a folder stands within it around
+the pages of that folder. `not_found.mlx` is for what is not there, `style.css` is the frame.
 
 **Who may open it** stands there too. A layout says it for its whole app, `let access = public` or `let access = signed_in`, and a page adds what it
 needs itself: `let access = may Access.publish`, or a function that proves it, `let access ~id = Access.own_order ~id`. With `opened public` a page is

@@ -1,0 +1,21 @@
+(* The frame around a pack's settings pages: the way back to the boards, and the tabs, the alpha's ones only for the alpha. Whoever does not belong to the pack
+   finds nothing below its address, whichever page they ask for. *)
+let access ~pack = Here.may Access.view pack
+
+let view here =
+  let home = "/p/" ^ here.pack.id in
+  let tab label path =
+    let path = home ^ path in
+    <a class=(if pathname () = path then "on" else "") href=(path)>{text label}</a>
+  in
+  <main class="card-page wide">
+    <div class="settings-head">
+      <a class="brand" href=(home)><span class="mark" aria_hidden="true"></span>{text here.pack.name}</a>
+      <a href=(home)>"← Back to the boards"</a>
+    </div>
+    <nav class="settings-nav">
+      {tab "Members" "/members"}
+      {if here.role = Alpha then <>{tab "Pack" "/settings"}{tab "Plan" "/upgrade"}{tab "Danger zone" "/danger"}</> else <></>}
+    </nav>
+    {outlet ()}
+  </main>

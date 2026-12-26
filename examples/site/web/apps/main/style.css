@@ -8,6 +8,22 @@ body {
 h1 {
   color: var(--brand);
 }
+.guide {
+  display: grid;
+  grid-template-columns: 11rem 1fr;
+  gap: 2rem;
+}
+.guide nav {
+  display: grid;
+  gap: .4rem;
+  align-content: start;
+}
+.guide input {
+  min-width: 0;
+}
+.chapter.here {
+  font-weight: 700;
+}
 .page {
   display: block;
 }

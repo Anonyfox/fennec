@@ -1,0 +1,13 @@
+(* It stands within the layout of the app, around all chapters. From one chapter to the next it stays as it is, with what somebody has typed. *)
+let word = signal ""
+
+let view =
+  <div className="guide">
+    <nav aria_label="Chapters">
+      <input id="chapter-filter" type="search" placeholder="Find a chapter" value={!word} onInput={word := target_value ()} />
+      {each (Chapters.that_say !word) (fun (tail, chapter) ->
+         let path = Paths.Main.guide_rest ~rest:tail in
+         <a key={tail} className={if pathname () = path then "chapter here" else "chapter"} href={path}>{chapter.Chapters.title}</a>)}
+    </nav>
+    {outlet ()}
+  </div>

@@ -80,14 +80,16 @@ let%test "a page is its path: a layout is no route, index is its folder, rest__ 
   && r "web/apps/shop/docs/rest__.mlx" = Some "/docs/*" && r "web/apps/shop/not_found.mlx" = Some "404"
   && r "web/apps/shop/gift_cards.mlx" = Some "/gift-cards"
 
-(* an app's layout is around every page *)
+(* a layout is around every page below its folder: the app, and that part of its addresses *)
 let shell_of path =
   match Option.map segments (web_rest path) with
-  | Some [ "apps"; app; "layout.mlx" ] -> Some app
+  | Some ("apps" :: app :: (_ :: _ as file)) when Filename.basename path = "layout.mlx" ->
+    let folders = List.filteri (fun i _ -> i < List.length file - 1) file in
+    Some (app, Fur_tools.Routes.(pattern (List.map segment folders)))
   | _ -> None
 
 (* the pages a changed file flows into: the routes among its dependents, or every page of an app
-   whose shell it reaches; labelled "/x" — "app /x" when several apps are reached *)
+   whose shell it reaches, or all below a layout further in; labelled "/x" — "app /x" when several apps are reached *)
 let reaches_of ~dependents paths =
   let source p = List.mem (Filename.extension p) [ ".ml"; ".mli"; ".mlx" ] in
   let hits =
@@ -96,14 +98,17 @@ let reaches_of ~dependents paths =
         if (not (source p)) || route_of p <> None then []
         else
           let reached = p :: dependents p in
-          List.filter_map (fun d -> match shell_of d with Some a -> Some (a, None) | None -> None) reached
-          @ List.filter_map (fun d -> match route_of d with Some (a, r) -> Some (a, Some r) | None -> None) reached)
+          List.filter_map (fun d -> Option.map (fun (a, part) -> (a, `Below part)) (shell_of d)) reached
+          @ List.filter_map (fun d -> Option.map (fun (a, r) -> (a, `Page r)) (route_of d)) reached)
       paths
   in
-  let every = uniq (List.filter_map (function a, None -> Some a | _ -> None) hits) in
-  let routes = uniq (List.filter_map (function a, Some r when not (List.mem a every) -> Some (a, r) | _ -> None) hits) in
-  let several = List.length (uniq (every @ List.map fst routes)) > 1 in
-  List.map (fun a -> "every " ^ a ^ " page") every
+  let below part r = part = "/" || r = part || starts_with r (part ^ "/") in
+  let parts = uniq (List.filter_map (function a, `Below part -> Some (a, part) | _ -> None) hits) in
+  let every = List.filter (fun (a, part) -> not (List.exists (fun (b, outer) -> a = b && part <> outer && below outer part) parts)) parts in
+  let is_said a r = List.exists (fun (b, part) -> a = b && below part r) every in
+  let routes = uniq (List.filter_map (function a, `Page r when not (is_said a r) -> Some (a, r) | _ -> None) hits) in
+  let several = List.length (uniq (List.map fst every @ List.map fst routes)) > 1 in
+  List.map (fun (a, part) -> if part = "/" then "every " ^ a ^ " page" else Printf.sprintf "every %s page below %s" a part) every
   @ List.map (fun (a, r) -> if several then a ^ " " ^ r else r) routes
 
 let classify ?(backend = false) ?(dependents = fun _ -> []) triggers =
@@ -188,6 +193,17 @@ let%test "short is compact" =
 let%test "classifies conventional unit test path" =
   let a = classify [ "examples/site/test/http/api_test.ml changed" ] in
   a.tests = [ "examples/site/test/http/api_test.ml" ] && Hunt_unit.contains (short a) "tests"
+
+let%test "reaches: a layout further in is around the pages below it, and one around the app around all" =
+  let inner = "web/apps/shop/p/pack_/layout.mlx" and outer = "web/apps/shop/layout.mlx" in
+  let dependents = function
+    | "web/components/tabs.mlx" -> [ inner; "web/apps/shop/p/pack_/plan.mlx"; "web/apps/shop/about.mlx" ]
+    | "web/components/logo.mlx" -> [ inner; outer; "web/apps/shop/about.mlx" ]
+    | _ -> []
+  in
+  reaches_of ~dependents [ inner ] = [ "every shop page below /p/:pack" ]
+  && reaches_of ~dependents [ "web/components/tabs.mlx" ] = [ "every shop page below /p/:pack"; "/about" ]
+  && reaches_of ~dependents [ "web/components/logo.mlx" ] = [ "every shop page" ]
 
 let%test "reaches: a component names the routes that use it; one in the layout reaches every page" =
   let dependents = function
