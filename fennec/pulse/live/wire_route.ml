@@ -38,3 +38,24 @@ let apply_delta (box : Merge_store.t) (m : Msg.t) : bool =
       true
   | Msg.Moved_before _ -> true (* pure reorder, no field data — nothing to cache *)
   | _ -> false
+
+let%fixture one = function [| doc |] -> Some doc | _ -> None
+
+let%test "wire: addedBefore surfaces the doc (ordered delta is NOT dropped)" =
+  let s = Merge_store.create () in
+  let handled =
+    apply_delta s (Fennec_ddp.Message.Added_before { collection = "c"; id = "1"; fields = [ ("n", Bson.int 1) ]; before = None })
+  in
+  handled && (match one (Merge_store.fetch s "c" ()) with Some d -> Bson.get d "n" = Some (Bson.Int 1) | None -> false)
+
+let%test "wire: movedBefore is handled as a no-op (pure reorder — nothing lost or spuriously added)" =
+  let s = Merge_store.create () in
+  apply_delta s (Fennec_ddp.Message.Moved_before { collection = "c"; id = "1"; before = None })
+  && Array.length (Merge_store.fetch s "c" ()) = 0
+
+let%test "wire: added/changed route through; a control frame (ready) does not" =
+  let s = Merge_store.create () in
+  let a = apply_delta s (Fennec_ddp.Message.Added { collection = "c"; id = "1"; fields = [ ("n", Bson.int 1) ]; sub = Some "x" }) in
+  let c = apply_delta s (Fennec_ddp.Message.Changed { collection = "c"; id = "1"; fields = [ ("n", Bson.int 2) ]; cleared = []; sub = Some "x" }) in
+  let upd = match one (Merge_store.fetch s "c" ()) with Some d -> Bson.get d "n" = Some (Bson.Int 2) | None -> false in
+  a && c && upd && not (apply_delta s (Fennec_ddp.Message.Ready { subs = [ "x" ] }))

@@ -1,10 +1,4 @@
 (test
- (name test_buildkit)
- (modules test_buildkit)
- (modes native)
- (libraries fennec_buildkit))
-
-(test
  (name test_link_flags)
  (modules test_link_flags)
  (libraries unix)

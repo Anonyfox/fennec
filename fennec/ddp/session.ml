@@ -102,6 +102,27 @@ let resync_wrap ~(have : (string * (string * string) list) list) (sink : sink) :
         sink.ready ());
   }
 
+(* ── delta resync (v2): the sink wrapper turns a full replay into a difference ── *)
+let%test "resync_wrap: skips matching docs, passes changed/new ones, removes the dead at ready" =
+  let out = ref [] in
+  let sink =
+    { added = (fun ~collection ~id ~fields:_ -> out := ("added", collection, id) :: !out);
+      changed = (fun ~collection ~id ~fields:_ ~cleared:_ -> out := ("changed", collection, id) :: !out);
+      removed = (fun ~collection ~id -> out := ("removed", collection, id) :: !out);
+      ready = (fun () -> out := ("ready", "", "") :: !out) }
+  in
+  let f_same = [ ("n", Bson.int 1) ] and f_diff = [ ("n", Bson.int 2) ] in
+  let have = [ ("c", [ ("same", Doc_hash.fields f_same); ("stale", Doc_hash.fields f_same); ("dead", "x") ]) ] in
+  let w = resync_wrap ~have sink in
+  w.added ~collection:"c" ~id:"same" ~fields:f_same; (* matching → skipped *)
+  w.added ~collection:"c" ~id:"stale" ~fields:f_diff; (* held but different → passes *)
+  w.added ~collection:"c" ~id:"new" ~fields:f_same; (* not held → passes *)
+  w.ready ();
+  w.added ~collection:"c" ~id:"live" ~fields:f_same; (* post-ready → inert passthrough *)
+  let ms = List.rev !out in
+  ms = [ ("added", "c", "stale"); ("added", "c", "new"); ("removed", "c", "dead"); ("ready", "", "");
+         ("added", "c", "live") ]
+
 let dispatch (t : t) (m : Msg.t) : unit =
   match m with
   | Msg.Connect _ ->
@@ -184,6 +205,115 @@ let dispatch (t : t) (m : Msg.t) : unit =
              optimistic simulation), so it must FOLLOW the data deltas this method's writes caused *)
           t.fence (fun () -> t.emit (Msg.Updated { methods = [ id ] })))
   | _ -> ()
+
+(* ── session state machine ── *)
+let%test "session: connect emits connected; ping emits pong" =
+  let out = ref [] in
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods:(Hashtbl.create 1) () in
+  dispatch s (Message.Connect { session = None; version = "1"; support = [] });
+  dispatch s (Message.Ping { id = Some "p" });
+  (* connect now also pushes the connection identity (v2 fennecUser) — anonymous here *)
+  match !out with
+  | [ Message.Pong { id = Some "p" }; Message.User { id = None }; Message.Connected { session = "S" } ] -> true
+  | _ -> false
+
+let%test "session: sub runs the publication sub-tagged and emits ready" =
+  let out = ref [] in
+  let pubs = Hashtbl.create 1 in
+  Hashtbl.replace pubs "feed" (fun _ctx (sink : sink) ->
+      sink.added ~collection:"items" ~id:"1" ~fields:[ ("n", Bson.int 1) ];
+      sink.ready ();
+      { stop = (fun () -> ()) });
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  dispatch s (Message.Sub { id = "sub1"; name = "feed"; params = []; have = None });
+  List.exists (function Message.Added a -> a.sub = Some "sub1" && a.collection = "items" | _ -> false) !out
+  && List.exists (function Message.Ready { subs = [ "sub1" ] } -> true | _ -> false) !out
+
+let%test "session: method emits result + updated; unknown pub emits nosub" =
+  let out = ref [] in
+  let methods = Hashtbl.create 1 in
+  Hashtbl.replace methods "sum" (fun _ctx args -> match args with [ Bson.Int a; Bson.Int b ] -> Bson.Int (a + b) | _ -> Bson.Null);
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods () in
+  dispatch s (Message.Method { method_ = "sum"; params = [ Bson.int 2; Bson.int 3 ]; id = "m1"; random_seed = None });
+  dispatch s (Message.Sub { id = "s2"; name = "nope"; params = []; have = None });
+  List.exists (function Message.Result { id = "m1"; result = Some (Bson.Int 5); _ } -> true | _ -> false) !out
+  && List.exists (function Message.Updated { methods = [ "m1" ] } -> true | _ -> false) !out
+  && List.exists (function Message.Nosub { id = "s2"; error = Some _ } -> true | _ -> false) !out
+
+let%test "session: a method's Method_error is reported, not collapsed to 500" =
+  let out = ref [] in
+  let methods = Hashtbl.create 1 in
+  Hashtbl.replace methods "boom" (fun _ctx _ -> raise (Method_error { code = "403"; reason = "Not authorized" }));
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods () in
+  dispatch s (Message.Method { method_ = "boom"; params = []; id = "m"; random_seed = None });
+  List.exists
+    (function
+      | Message.Result { error = Some e; _ } -> e.Message.code = "403" && e.Message.reason = Some "Not authorized"
+      | _ -> false)
+    !out
+
+let%test "session: publication receives the current user_id, including anonymous" =
+  let out = ref [] in
+  let pubs = Hashtbl.create 1 in
+  Hashtbl.replace pubs "who" (fun (ctx : publication_ctx) (sink : sink) ->
+      sink.added ~collection:"sessions" ~id:"1"
+        ~fields:[ ("userId", (match ctx.user_id with Some uid -> Bson.str uid | None -> Bson.Null)) ];
+      sink.ready ();
+      { stop = (fun () -> ()) });
+  let s =
+    create ~user_id:"cookie-user" ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs
+      ~methods:(Hashtbl.create 1) ()
+  in
+  dispatch s (Message.Sub { id = "sub1"; name = "who"; params = []; have = None });
+  List.exists
+    (function
+      | Message.Added { fields; _ } -> List.assoc_opt "userId" fields = Some (Bson.String "cookie-user")
+      | _ -> false)
+    !out
+  &&
+  let out = ref [] in
+  let s = create ~session_id:"S2" ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  dispatch s (Message.Sub { id = "sub2"; name = "who"; params = []; have = None });
+  List.exists
+    (function
+      | Message.Added { fields; _ } -> List.assoc_opt "userId" fields = Some Bson.Null
+      | _ -> false)
+    !out
+
+let%test "session: a throwing publication emits Nosub, not a hang" =
+  let out = ref [] in
+  let pubs = Hashtbl.create 1 in
+  Hashtbl.replace pubs "boom" (fun _ctx (_ : sink) -> failwith "publication boom");
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs ~methods:(Hashtbl.create 1) () in
+  dispatch s (Message.Sub { id = "sub1"; name = "boom"; params = []; have = None });
+  List.exists (function Message.Nosub { id = "sub1"; error = Some _ } -> true | _ -> false) !out
+
+let%test "session: set_user_id rebinds the connection's user for subsequent methods" =
+  let out = ref [] in
+  let methods = Hashtbl.create 2 in
+  Hashtbl.replace methods "login" (fun (ctx : method_ctx) _ -> ctx.set_user_id (Some "alice"); Bson.Bool true);
+  Hashtbl.replace methods "whoami" (fun (ctx : method_ctx) _ ->
+      match ctx.user_id with Some u -> Bson.str u | None -> Bson.Null);
+  let s = create ~session_id:"S" ~emit:(fun m -> out := m :: !out) ~pubs:(Hashtbl.create 1) ~methods () in
+  dispatch s (Message.Method { method_ = "whoami"; params = []; id = "m1"; random_seed = None });
+  dispatch s (Message.Method { method_ = "login"; params = []; id = "m2"; random_seed = None });
+  dispatch s (Message.Method { method_ = "whoami"; params = []; id = "m3"; random_seed = None });
+  List.exists (function Message.Result { id = "m1"; result = Some Bson.Null; _ } -> true | _ -> false) !out
+  && List.exists (function Message.Result { id = "m3"; result = Some (Bson.String "alice"); _ } -> true | _ -> false) !out
+  && user_id s = Some "alice"
+
+let%test "session: initial user_id is visible to the first method" =
+  let out = ref [] in
+  let methods = Hashtbl.create 1 in
+  Hashtbl.replace methods "whoami" (fun (ctx : method_ctx) _ ->
+      match ctx.user_id with Some u -> Bson.str u | None -> Bson.Null);
+  let s =
+    create ~user_id:"cookie-user" ~session_id:"S" ~emit:(fun m -> out := m :: !out)
+      ~pubs:(Hashtbl.create 1) ~methods ()
+  in
+  dispatch s (Message.Method { method_ = "whoami"; params = []; id = "m1"; random_seed = None });
+  user_id s = Some "cookie-user"
+  && List.exists (function Message.Result { id = "m1"; result = Some (Bson.String "cookie-user"); _ } -> true | _ -> false) !out
 
 (* tear down all running subscriptions (connection closed) *)
 let close (t : t) = Hashtbl.iter (fun _ h -> h.stop ()) t.subs; Hashtbl.clear t.subs

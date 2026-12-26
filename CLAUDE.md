@@ -1,10 +1,13 @@
 # Fennec monorepo
 
-The Fennec OCaml fullstack framework: `fennec/` (the framework proper), `cli/` (the `fennec` binary),
-`fur/` (the components: a package that stands on none of the others here), `examples/site/` (the reference app). OCaml 5 + Eio + dune, one workspace. Three packages are repositories
-of their own: `hunt`, the tests (https://github.com/fennec-ml/hunt); `burrow`, MongoDB in memory, on
-disk or on a server (https://github.com/fennec-ml/burrow), which Fennec meets in `fennec/data/`; and `paw`,
-the web server (https://github.com/fennec-ml/paw), which it meets in `fennec/host/`.
+The Fennec OCaml fullstack framework: `fennec/` (the framework), `cli/` (the `fennec` program), `buildkit/` (esbuild, Lightning
+CSS and the pictures it links), `examples/` (eight apps; `examples/site/` is the reference). OCaml 5 + Eio + dune, one workspace.
+
+It stands on four packages with a repository each: [hunt](https://github.com/fennec-ml/hunt), the tests;
+[burrow](https://github.com/fennec-ml/burrow), MongoDB in memory, on disk or on a server, met in `fennec/data/`;
+[paw](https://github.com/fennec-ml/paw), the web server, met in `fennec/host/`; [fur](https://github.com/fennec-ml/fur), the
+components, met in `fennec/fur/`. None of them knows Fennec: what only Fennec needs stays here, and what they lack is added
+there as an option that is good for anybody.
 
 ## Build & verify
 
@@ -16,32 +19,26 @@ dune build @runtest     # the full test gate — green before every commit
 The example app is driven by the `fennec` CLI (`./_build/default/cli/fennec.exe`); `fennec skill`
 prints the agent guide for app-level work (dev server, agent fastlane, edit→verdict loop).
 
-## The testing ladder — where a test goes
+## Where a test goes
 
-Testing runs on the `hunt` package at every caliber. The rule optimizes for colocated context —
-the test lives as close to the code as its caliber allows:
+1. **Beside what it tests, in the same file: `let%test`, `let%test_unit`, `let%prop`.** Everything that needs no more than its
+   module, browser libraries included. It stands right behind the function, not at the end of the file and not in a file of its
+   own. What only tests use is a `let%fixture` (or `module%fixture`), so a build without tests has none of it.
+2. **`test/` beside the library** for what needs more: a running program, sockets, files that survive a crash, a real mongod, a
+   browser. Plain executables under `(tests …)`, one concept per file, `test_<concept>.ml`.
+3. **`test/{http,browser,system}/` of an app**, with `let%http`, `let%browser`, `let%system`; `fennec test <cut>` runs each suite
+   against an instance of its own. What only a Fennec app has (hydration, `fennec dev`, the console) is in `fennec.e2e`.
 
-1. **Inline `let%test` / `let%prop` in the source file — the DEFAULT.** Any localized logic
-   (parsing, encoding, matching, pure transforms) is tested at the bottom of the file that
-   implements it. One dune stanza wires a library: `(inline_tests)`
-   + `(preprocess (pps hunt.ppx))` (or `fennec.fur.ppx` for `.mlx`). Do NOT create a
-   separate test file for unit-caliber assertions — sprawl across files is the anti-pattern.
+**hunt is needed for tests only.** A library that Fennec installs has
 
-2. **A `test/` folder next to the lib — integration caliber.** Real IO, subprocesses, tmp dirs,
-   differential suites, spec-vector conformance (e.g. `fennec/ddp/test/`): plain self-asserting executables under a `(tests …)` stanza, one concept
-   per file, named `test_<concept>.ml`.
+```
+(inline_tests (backend hunt.ppx))
+(preprocess (pps untested))
+(instrumentation (backend hunt.ppx))
+```
 
-3. **App-level cuts `test/{http,browser,system}/` — hunt's Http / Browser / System.** Drop a
-   `*_test.ml` with a `let%http` / `let%browser` / `let%system` block; `fennec test <cut>` runs
-   each suite against its own isolated instance. Browser tests drive real Chromium over CDP. What only a
-   Fennec app has (hydration, `fennec dev`, the console) is in `fennec.e2e`.
-
-**The one exception (js physics):** inline registrations compile INTO the library, and some pure
-libs ship to the browser via js_of_ocaml (`fennec/data/bson`, `fennec/ddp`,
-sift). Inlining there would carry test closures into every app bundle — so js-shipping libs keep
-their tests in a `test/` folder. `.mlx` components
-are the exception to the exception: their client mirrors are compiled with `-hunt-drop`,
-so components DO test inline.
+and never hunt among its `libraries`. `untested/` takes the tests out where nobody instruments: in `release.workspace`, and for
+whoever installs Fennec. An app lists `hunt.ppx` in its `(pps …)`; its release has no tests either.
 
 ## Conventions
 

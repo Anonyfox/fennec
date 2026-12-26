@@ -28,3 +28,20 @@ let decode (s : string) : (string * Bson.t list) list =
   match Fennec_ddp.Ejson.decode s with
   | Bson.Array groups -> List.filter_map group_to groups
   | _ | (exception Fennec_ddp.Json.Parse_error _) -> []
+
+let%test "seed: round-trips the documents AND their collection (single group)" =
+  let docs = [ Bson.doc [ ("_id", Bson.str "1"); ("n", Bson.int 1) ]; Bson.doc [ ("_id", Bson.str "2") ] ] in
+  match decode (encode [ ("messages", docs) ]) with
+  | [ ("messages", got) ] -> List.length got = 2 && Bson.get (List.hd got) "n" = Some (Bson.Int 1)
+  | _ -> false
+
+let%test "seed: carries MULTIPLE collections' groups (a multi-collection publication)" =
+  (* one publication feeding rooms + messages seeds BOTH, each under its real collection *)
+  let groups =
+    [ ("rooms", [ Bson.doc [ ("_id", Bson.str "r1") ] ]);
+      ("messages", [ Bson.doc [ ("_id", Bson.str "m1") ]; Bson.doc [ ("_id", Bson.str "m2") ] ]) ]
+  in
+  match decode (encode groups) with [ ("rooms", [ _ ]); ("messages", [ _; _ ]) ] -> true | _ -> false
+
+let%test "seed: a malformed / legacy payload decodes to [] (no crash)" =
+  decode "not json" = [] && decode "{}" = []

@@ -67,9 +67,19 @@ let parse (s : string) : block list =
   and take p = function x :: rest when p x -> let a, b = take p rest in (x :: a, b) | rest -> ([], rest) in
   go [] lines
 
+let%test "bold, emphasis, code and links, and nothing of it is markup" =
+  parse "**Iska** wants *winter* oil, `12%` off: https://x.example/c"
+  = [ Para [ [ Bold "Iska"; Text " wants "; Em "winter"; Text " oil, "; Code "12%"; Text " off: "; Link "https://x.example/c" ] ] ]
+  && parse "<b>hi</b>" = [ Para [ [ Text "<b>hi</b>" ] ] ]
+
+let%test "lines with a dash are a list" = parse "- 40 casks\n- before frost" = [ Bullets [ [ Text "40 casks" ]; [ Text "before frost" ] ] ]
+let%test "a star that closes nothing is a star" = parse "2 * 3" = [ Para [ [ Text "2 * 3" ] ] ]
+
 (* the note as plain text, one line — for a mail or a title attribute *)
 let plain (s : string) =
   parse s
   |> List.concat_map (function Para ls | Bullets ls -> ls)
   |> List.map (fun spans -> String.concat "" (List.map (function Text t | Bold t | Em t | Code t | Link t -> t) spans))
   |> String.concat " "
+
+let%test "in one line, without any of it" = plain "**Iska** and *oil*\n- casks" = "Iska and oil casks"

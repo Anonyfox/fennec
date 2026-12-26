@@ -67,3 +67,45 @@ let exec ~name ~befores ~afters arg body =
       let r = Burrow_db.transaction (fun () -> List.iter (fun g -> g arg) befores; body ()) in
       List.iter (fun h -> Burrow_db.on_commit (fun () -> with_effect (fun () -> safe_after name r h))) afters;
       r)
+
+exception%fixture Boom
+
+let%fixture count c = List.length (Fennec_data.find c (Burrow_core.Backend.query ()))
+let%fixture add c name = ignore (Fennec_data.insert c (Bson.doc [ ("name", Bson.str name) ]))
+
+(* what the ppx makes of [let[@workflow] f arg = body] *)
+let%fixture workflow ?(befores = []) ?(afters = []) name arg body = exec ~name ~befores ~afters arg body
+
+let%test "what comes after a workflow has its result, once all is kept" =
+  let c = Fennec_data.in_memory () and log = ref [] in
+  let r = workflow "place" ~afters:[ (fun r -> log := (r, count c) :: !log) ] "ada" (fun () -> add c "ada"; "ADA") in
+  r = "ADA" && count c = 1 && !log = [ ("ADA", 1) ]
+
+let%test "a workflow that raises has written nothing, and nothing comes after it" =
+  let c = Fennec_data.in_memory () and log = ref [] in
+  Hunt_unit.raised (fun () -> workflow "w" ~afters:[ (fun () -> log := "after" :: !log) ] () (fun () -> add c "x"; raise Boom)) = Some Boom
+  && count c = 0 && !log = []
+
+let%test "what comes before a workflow can refuse it" =
+  let c = Fennec_data.in_memory () in
+  Hunt_unit.raised (fun () -> workflow "w" ~befores:[ (fun () -> raise Boom) ] () (fun () -> add c "x")) = Some Boom && count c = 0
+
+let%test "a workflow in another one is a part of it: if the outer one raises, neither has written, and nothing comes after either" =
+  let c = Fennec_data.in_memory () and log = ref [] in
+  let told name = [ (fun () -> log := name :: !log) ] in
+  let inner () = workflow "inner" ~afters:(told "inner") () (fun () -> add c "inner") in
+  Hunt_unit.raised (fun () -> workflow "outer" ~afters:(told "outer") () (fun () -> inner (); add c "outer"; raise Boom)) = Some Boom
+  && count c = 0 && !log = []
+
+let%test "what comes after the inner workflow waits for the outer one, and is first" =
+  let c = Fennec_data.in_memory () and log = ref [] in
+  let told name = [ (fun () -> log := (name, count c) :: !log) ] in
+  let inner () = workflow "inner" ~afters:(told "inner") () (fun () -> add c "inner") in
+  workflow "outer" ~afters:(told "outer") () (fun () -> inner (); add c "outer");
+  List.rev !log = [ ("inner", 2); ("outer", 2) ]
+
+let%test "a workflow whose own reaction calls it again is stopped at the first turn" =
+  let n = ref 0 in
+  let rec a () = workflow "a" ~afters:[ (fun () -> incr n; a ()) ] () ignore in
+  a ();
+  !n = 1

@@ -6,5 +6,9 @@
  (public_name fennec.fur.ppx)
  (kind ppx_rewriter)
  (libraries ppxlib fur.ppx.rules fennec.pulse.sift.ppx.rules)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps ppxlib.metaquot)))
+  (pps ppxlib.metaquot untested))
+ (instrumentation
+  (backend hunt.ppx)))

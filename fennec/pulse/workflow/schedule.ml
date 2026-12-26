@@ -88,11 +88,40 @@ let cron_matcher (expr : string) : Unix.tm -> bool =
 (* exposed for testing: does [expr] fire at unix time [t] (interpreted UTC)? *)
 let cron_matches expr t = (cron_matcher expr) (Unix.gmtime t)
 
+(* 600 s is 00:10 on the first of January 1970, a Thursday *)
+let%test "a field of a cron line is a number, a list, a range or steps" =
+  cron_matches "*/5 * * * *" 600. && (not (cron_matches "*/5 * * * *" 420.))
+  && cron_matches "30 * * * *" 1800. && cron_matches "0,30 * * * *" 1800.
+  && cron_matches "0-5 * * * *" 180. && (not (cron_matches "0-5 * * * *" 420.))
+  && cron_matches "0 0 * * *" 0. && not (cron_matches "0 0 * * *" 600.)
+
+let%test "Sunday is 0 and 7, and Monday is neither" =
+  let sunday = 3. *. 86400. in
+  List.for_all (fun day -> cron_matches ("0 0 * * " ^ day) sunday) [ "0"; "7"; "5-7" ] && not (cron_matches "0 0 * * 7" (sunday +. 86400.))
+
+let%test "steps behind a number go on from there: from the 5th minute on, every fifteen" =
+  List.map (fun minute -> cron_matches "5/15 * * * *" (minute *. 60.)) [ 0.; 5.; 20.; 50.; 55. ] = [ false; true; true; true; false ]
+
+let%test_unit "a cron line that can never fire is refused, and says why" =
+  List.iter
+    (fun (expr, why) -> Hunt_unit.check_eq ~show:Fun.id expr ~expected:why ~got:(match cron_matches expr 0. with _ -> "taken" | exception Invalid_argument why -> why))
+    [ ("0 24 * * *", {|cron: 24 is no hour (0 to 23), in "0 24 * * *"|});
+      ("60 * * * *", {|cron: 60 is no minute (0 to 59), in "60 * * * *"|});
+      ("0 0 0 * *", {|cron: 0 is no day of the month (1 to 31), in "0 0 0 * *"|});
+      ("0 0 * JAN *", {|cron: JAN is no month (1 to 12), in "0 0 * JAN *"|});
+      ("0 7 * * MON", {|cron: MON is no day of the week (0 to 7, Sunday is both), in "0 7 * * MON"|});
+      ("0 22-6 * * *", {|cron: 22-6 goes backwards, in "0 22-6 * * *"|});
+      ("*/0 * * * *", {|cron: a step is at least 1, in "*/0 * * * *"|});
+      ("0 0 30 2 *", {|cron: there is no such day, in "0 0 30 2 *"|});
+      ("@daily", {|cron: expected five fields (minute hour day month weekday), got "@daily"|}) ]
+
 (* ---- registration (the ppx emits these from [@every] / [@cron]) ------------------------------- *)
 
 let every seconds ~name body =
   if not (seconds > 0.) then invalid_arg (Printf.sprintf "every: %g seconds, for the job %s" seconds name);
   jobs := !jobs @ [ { jname = name; sched = Every seconds; body; last_slot = None; running = false } ]
+
+let%test "every so many seconds, but not every none" = match every 0. ~name:"never" ignore with () -> false | exception Invalid_argument _ -> true
 
 let cron expr ~name body =
   let m = cron_matcher expr in
@@ -137,6 +166,15 @@ let ensure_claim_index coll =
     claim_index_ready := true
   end
 
+let%fixture claims () = let coll = D.in_memory () in claim_index_ready := false; ensure_claim_index coll; coll
+
+let%test "of those who claim a job for a moment one has it" =
+  let coll = claims () in
+  let claim job slot = claim_in coll ~job ~slot ~at:0 in
+  let first = claim "j" 1 in
+  let again = claim "j" 1 in
+  first = Claimed && again = Taken && claim "j" 2 = Claimed && claim "k" 1 = Claimed
+
 (* clear the registry (tests; a future hot-reload), after which there may be another database, too *)
 let reset () = jobs := []; claim_index_ready := false
 
@@ -169,6 +207,18 @@ let as_of t body =
     pinned_fallback := Some t;
     Fun.protect ~finally:(fun () -> pinned_fallback := prev) body
 
+let%fixture is_wall_clock moment = abs_float (moment -. Unix.gettimeofday ()) < 5.
+
+let%test "as_of: a moment is now for as long as the block lasts, also in another one" =
+  as_of 3. now = 3. && as_of 3. (fun () -> let inner = as_of 4. now in (inner, now ())) = (4., 3.) && is_wall_clock (now ())
+
+let%test "as_of: the moment is that of the fiber and of those it starts, and nobody else's" =
+  let own = ref 0. and other = ref 0. and forked = ref 0. in
+  Eio_main.run (fun _env ->
+      Eio.Fiber.both
+        (fun () -> as_of 5. (fun () -> Eio.Fiber.yield (); Eio.Fiber.yield (); own := now (); Eio.Fiber.both (fun () -> forked := now ()) ignore))
+        (fun () -> Eio.Fiber.yield (); other := now ()));
+  !own = 5. && !forked = 5. && is_wall_clock !other
 
 (* A single due-check pass at [now] over [coll]: each job that is due is claimed, and [run] gets what does it, in its own
    transaction, isolated. A job never runs beside itself on one server. Whether all jobs have been seen to: one that could not be
@@ -199,9 +249,39 @@ let pass coll ~since ~now ~run =
 (* what is due in the minute of [now], one job after the other *)
 let tick coll ~now = ignore (pass coll ~since:(minute_of now - 1) ~now ~run:(fun job -> job ()))
 
+let%fixture day n = float_of_int (n * 86400)
+
+let%test "a job that runs every ten seconds runs once in ten seconds" =
+  reset ();
+  let ran = ref 0 and coll = D.in_memory () in
+  every 10. ~name:"j" (fun () -> incr ran);
+  let after moments = List.iter (fun now -> tick coll ~now) moments; !ran in
+  after [ 5.; 6. ] = 1 && after [ 15. ] = 2
+
+let%test "a job of a cron line runs once in each minute that it names, and in no other" =
+  reset ();
+  let ran = ref 0 and coll = D.in_memory () in
+  cron "*/5 * * * *" ~name:"c" (fun () -> incr ran);
+  let after moments = List.iter (fun now -> tick coll ~now) moments; !ran in
+  after [ 600.; 620. ] = 1 && after [ 660. ] = 1 && after [ 900. ] = 2
+
+let%test "for a job it is the moment of its tick" =
+  reset ();
+  let seen = ref [] in
+  cron "0 3 * * *" ~name:"daily" (fun () -> seen := now () :: !seen);
+  tick (D.in_memory ()) ~now:(day 30 +. 10800.);
+  !seen = [ day 30 +. 10800. ] && is_wall_clock (now ())
+
 (* one pass over the app's own claim collection — what the resident loop runs each second, callable
    from a test with a frozen [now] *)
 let run_due ~now = tick (cron_coll ()) ~now
+
+let%test "run_due: what is due at a moment runs once, on the claims of the app" =
+  reset ();
+  let seen = ref [] in
+  cron "0 7 * * *" ~name:"digest" (fun () -> seen := now () :: !seen);
+  Hand_clock.serving (fun _sw -> List.iter (fun second -> run_due ~now:(day 2 +. second)) [ 25200.; 25230.; 28800. ]);
+  !seen = [ day 2 +. 25200. ]
 
 (* ---- the resident scheduler fiber ------------------------------------------------------------- *)
 
@@ -235,3 +315,62 @@ let start ~sw ~clock =
   in
   let now = Eio.Time.now clock in
   if !jobs <> [] then daemon (fun () -> loop ~since:(minute_of now - 1) ~pruned:now)
+
+(* a server that starts at [moment], and goes on for as long as [f] does *)
+let%fixture started moment f =
+  Eio.Switch.run @@ fun sw ->
+  let hand = Hand_clock.make moment in
+  start ~sw ~clock:(Hand_clock.clock hand);
+  f (fun ?(step = 1.) seconds -> for _ = 1 to int_of_float (seconds /. step) do Hand_clock.after hand step done)
+
+let%test "the jobs begin at once, and do not keep a server that ends" =
+  reset ();
+  let ran = ref false in
+  every 1. ~name:"shutdown" (fun () -> ran := true);
+  Hand_clock.serving (fun _sw -> started 0. (fun _after -> Hand_clock.settle ()));
+  !ran
+
+let%test_unit "a job that takes long holds up no other, and none is missed" =
+  reset ();
+  let ran = ref [] and gate, open_ = Eio.Promise.create () in
+  let note name () = ran := (name, now ()) :: !ran in
+  cron "59 2 * * *" ~name:"long" (fun () -> note "long" (); Eio.Promise.await gate);
+  cron "0 3 * * *" ~name:"nightly" (note "nightly");
+  every 10. ~name:"sweep" (note "sweep");
+  let at name = List.filter_map (fun (one, moment) -> if one = name then Some moment else None) !ran in
+  let two_fifty_nine = day 9 +. (2. *. 3600.) +. (59. *. 60.) in
+  Hand_clock.serving (fun _sw ->
+      started two_fifty_nine (fun after ->
+          after 180.;
+          Eio.Promise.resolve open_ ();
+          after 20.;
+          Hunt_unit.check "a job whose minute passes meanwhile runs all the same, once"
+            (match at "nightly" with [ moment ] -> moment >= two_fifty_nine +. 60. | _ -> false);
+          Hunt_unit.check "the long one runs once, too" (List.length (at "long") = 1);
+          Hunt_unit.check "and then all goes on" (List.exists (fun moment -> moment > two_fifty_nine +. 180.) (at "sweep"))))
+
+let%test_unit "a job never runs beside itself, and does once afterwards what it has missed" =
+  reset ();
+  let runs = ref 0 and gate, open_ = Eio.Promise.create () in
+  cron "0-5 3 * * *" ~name:"slow" (fun () -> incr runs; Eio.Promise.await gate);
+  Hand_clock.serving (fun _sw ->
+      started (day 10 +. (3. *. 3600.)) (fun after ->
+          after ~step:5. 420.;
+          Hunt_unit.check "while it runs" (!runs = 1);
+          Eio.Promise.resolve open_ ();
+          after ~step:5. 60.;
+          Hunt_unit.check "afterwards" (!runs = 2)))
+
+let%test_unit "a daily job runs once a day, also if the server starts anew" =
+  let ran = ref 0 in
+  Hand_clock.serving (fun _sw ->
+      let server_from hour ~hours =
+        reset ();
+        every 86400. ~name:"daily" (fun () -> incr ran);
+        started (day 12 +. (hour *. 3600.)) (fun after -> after ~step:600. (hours *. 3600.))
+      in
+      server_from 1. ~hours:5.;
+      server_from 7. ~hours:5.;
+      Hunt_unit.check "that day" (!ran = 1);
+      server_from 25. ~hours:1.;
+      Hunt_unit.check "and once more on the next one" (!ran = 2))

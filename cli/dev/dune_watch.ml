@@ -59,6 +59,22 @@ let classify_line (raw : string) : line =
   else if contains line "NEW BUILD" && String.contains line '(' then Trigger (parenthetical line)
   else Other
 
+(* as dune 3.23 writes it: should another dune say it in other words, this fails, and not the dev server silently *)
+let%test_unit "what a line of dune's watch mode says" =
+  let is line says = Hunt_unit.check line (classify_line line = says) in
+  is "Success, waiting for filesystem changes..." (Settled Ok);
+  is "Had 1 error, waiting for filesystem changes..." (Settled (Errors 1));
+  is "Had 12 errors, waiting for filesystem changes..." (Settled (Errors 12));
+  is "********** NEW BUILD (main.ml changed) **********" (Trigger "main.ml changed");
+  is "********** NEW BUILD (helper.ml changed, and 1 more change) **********" (Trigger "helper.ml changed, and 1 more change");
+  is {|File "main.ml", line 1, characters 19-31:|} Other;
+  is "Error: Syntax error: operator expected." Other;
+  is "1 | let () = print_int \"x\"" Other;
+  is "" Other;
+  is "  Success, waiting for filesystem changes... " (Settled Ok);
+  is "\027[1;31mHad 3 errors, waiting for filesystem changes...\027[0m" (Settled (Errors 3));
+  is "12:34 Had 3 errors, waiting for filesystem changes..." (Settled (Errors 3))
+
 (* ---- the IO layer: spawn dune, read its stderr, assemble events ---- *)
 
 type event =
@@ -205,3 +221,52 @@ let stop t =
     t.eof <- true;
     (try Unix.close t.fd with Unix.Unix_error _ -> ());
     unheard
+
+(* a watcher of a pipe, and what writes into it as dune would; [f] closes it when dune ends *)
+let%fixture watching f =
+  let rd, wr = Unix.pipe ~cloexec:true () in
+  let says text = ignore (Unix.write_substring wr text 0 (String.length text)) in
+  Fun.protect ~finally:(fun () -> Unix.close rd) (fun () -> f (of_fd rd) says (fun () -> Unix.close wr))
+
+let%fixture rec next ?(tries = 3) t = if tries = 0 then None else match poll t ~timeout:0.01 with Some e -> Some e | None -> next ~tries:(tries - 1) t
+
+let%test_unit "a build is told when it begins and when it ends, however its lines arrive" =
+  watching @@ fun t says ends ->
+  says "********** NEW BUILD (a.ml changed) **********\n";
+  Hunt_unit.check "it begins" (next t = Some Build_started);
+  Hunt_unit.check "a moment ago" (match since t with Some began -> now () -. began < 5. | None -> false);
+  says "Succ";
+  Hunt_unit.check "a part of a line says nothing" (poll t ~timeout:0. = None);
+  says "ess, waiting for filesystem changes...\n";
+  Hunt_unit.check "it ends" (match next t with Some (Settled_build { outcome = Ok; _ }) -> true | _ -> false);
+  Hunt_unit.check "and nothing builds any more" (since t = None);
+  says "Had 2 errors, waiting for filesystem changes...";
+  ends ();
+  Hunt_unit.check "a last line that does not end is heard, too" (match next t with Some (Settled_build { outcome = Errors 2; _ }) -> true | _ -> false)
+
+(* for who does something else meanwhile, and wants to know whether that is still wanted *)
+let%test_unit "news: what will be told next, which is still told afterwards" =
+  watching @@ fun t says ends ->
+  let is_first = function Some (Settled_build { outcome = Ok; triggers = [ "a.ml changed" ]; _ }) -> true | _ -> false in
+  Hunt_unit.check "nothing yet, and nobody waits for it" (news t = []);
+  says "********** NEW BUILD (a.ml changed) **********\nSuccess, waiting for filesystem changes...\n";
+  says "********** NEW BUILD (b.ml changed) **********\n";
+  let all = news t in
+  Hunt_unit.check "a build, and that the next one runs"
+    (List.length all = 3 && List.hd all = Build_started && is_first (List.nth_opt all 1) && List.nth all 2 = Build_started);
+  Hunt_unit.check "asked again, the same" (news t = all);
+  Hunt_unit.check "and all of it is still polled" (poll t ~timeout:0. = Some Build_started && is_first (poll t ~timeout:0.));
+  ends ();
+  Hunt_unit.check "dune has ended" (news t = [ Build_started; Exited ])
+
+(* the dev server reads all there is without waiting, and stops at Exited *)
+let%test "once dune has ended it has ended, however often one asks" =
+  watching (fun t _says ends -> ends (); poll t ~timeout:0. = Some Exited && poll t ~timeout:0. = Some Exited)
+
+let%test "the last words of dune are what it said since its last build" =
+  watching @@ fun t says ends ->
+  let why = "Error: A running dune (pid: 4711) instance has locked the build directory." in
+  says ("File \"a.ml\", line 1:\nError: Unbound value b\nHad 1 error, waiting for filesystem changes...\n" ^ why);
+  ends ();
+  let rec to_the_end n = n > 0 && match poll t ~timeout:0.01 with Some Exited -> true | _ -> to_the_end (n - 1) in
+  to_the_end 10 && last_words t = [ why ]

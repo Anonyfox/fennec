@@ -32,6 +32,12 @@ type den_type =
   | Seasonal
 [@@deriving model]
 
+(* so the address of a search and the form of a listing need no table of their own *)
+let%test "in an address and in a form a word is what is stored" =
+  let same codec slug = List.for_all (fun v -> Sift.encode_json codec v = Printf.sprintf "%S" (slug v)) in
+  same region_codec region_slug regions && same den_type_codec den_type_slug den_types && same status_codec status_slug statuses
+  && List.for_all (fun d -> den_type_of_slug (den_type_slug d) = Some d) den_types
+
 (* one line of the audit trail: the status a move produced, by whom ([by] = user id, "system" for the
    clock), shown as [who], when, and the note (a rejection reason) *)
 module Event = struct
@@ -65,6 +71,8 @@ let () = [%index unique slug; status; org; posted_by; desc published_at]
 
 (* 42000 → "42k" — salaries are whole acorns a year; the board talks in thousands *)
 let acorns n = if n mod 1000 = 0 then Printf.sprintf "%dk" (n / 1000) else Printf.sprintf "%.1fk" (float_of_int n /. 1000.)
+
+let%test "in thousands" = acorns 38_000 = "38k" && acorns 38_500 = "38.5k"
 
 (* the band as every card shows it: "38k–46k acorns a year" *)
 let salary_label (l : t) =

@@ -3,4 +3,10 @@
 (library
  (name fennec_fur)
  (public_name fennec.fur)
- (libraries fur fennec.pulse.sift))
+ (libraries fur fennec.pulse.sift)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

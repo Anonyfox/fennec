@@ -8,6 +8,9 @@
 
 type plan = Free | Awaiting_provider [@name "awaiting-provider"] [@label "Free — upgrade pending"] | Pro [@@deriving model]
 
+let%test "a plan is stored by its name" =
+  List.map (Sift.encode_json plan_codec) [ Free; Awaiting_provider; Pro ] = [ {|"free"|}; {|"awaiting-provider"|}; {|"pro"|} ]
+
 type t = {
   id : string;
   name : string; [@trim] [@non_empty] [@max_len 60]

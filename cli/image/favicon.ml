@@ -44,3 +44,12 @@ let generate ~input ~dir =
   let* () = all set in
   let* () = Engine.write_file (Filename.concat dir "manifest.webmanifest") (Bytes.of_string manifest_json) in
   Ok html_snippet
+
+let%test_unit "every icon of the set is written, with the manifest, and the page is told of them [budget 400ms: draws all four]" =
+  Hunt_unit.with_files [ ("logo.svg", {|<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><rect width="8" height="8"/></svg>|}) ] @@ fun dir ->
+  let read name = In_channel.with_open_bin (Filename.concat dir name) In_channel.input_all in
+  let page = Result.get_ok (generate ~input:(Bytes.of_string (read "logo.svg")) ~dir) in
+  Hunt_unit.check "the page" (page = html_snippet && Hunt_unit.contains page "manifest.webmanifest");
+  List.iter (fun (i : icon) -> Hunt_unit.check i.filename (String.length (read i.filename) > 0)) set;
+  Hunt_unit.check "the manifest" (read "manifest.webmanifest" = manifest_json);
+  Hunt_unit.check "an .ico is one" (String.starts_with ~prefix:"\000\000\001\000" (read "favicon.ico"))

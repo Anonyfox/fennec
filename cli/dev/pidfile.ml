@@ -6,6 +6,10 @@ let parse (body : string) : int list =
 
 let render (pids : int list) : string = String.concat "" (List.map (fun p -> string_of_int p ^ "\n") pids)
 
+let%test "a pidfile has a number in each line, none of them 0 or 1, and what else is there is not read" =
+  parse "10\n\n  20 \nnope\n30" = [ 10; 20; 30 ] && parse "0\n1\n2\n" = [ 2 ]
+  && render [ 1; 2; 3 ] = "1\n2\n3\n" && render [] = "" && parse (render [ 7; 8; 9 ]) = [ 7; 8; 9 ]
+
 let rel = Filename.concat "_build" ".fennec_dev.pids"
 let path_for ~root = Filename.concat root rel
 
@@ -47,6 +51,10 @@ let comm_is_ours (comm : string) : bool =
   let b = Filename.basename comm in
   b = "dune" || b = "ocamlrun" || starts_with b "fennec" || ends_with b ".bc" || contains b "esbuild"
 
+let%test "ours are dune, OCaml and Fennec with the server of the app, and nothing that is only called alike" =
+  List.for_all comm_is_ours [ "dune"; "ocamlrun"; "fennec"; "/abs/_build/default/x/server.bc" ]
+  && not (List.exists comm_is_ours [ "dunelike"; "x.bcfg"; "sleep"; "preserve" ])
+
 (* IS this pid still one of OUR processes? Pids recycle — and this file lives under [_build], so it
    can even outlive a reboot — so reaping by bare number could SIGKILL whatever unrelated process
    now holds the pid. Verifying the command name first ({!comm_is_ours}) makes that impossible. *)
@@ -59,6 +67,10 @@ let is_fennec_proc pid = match proc_comm pid with None -> false | Some name -> c
    and removes this pidfile. The esbuild worker isn't auto-restarted, so signalling it directly is
    safe; we must NOT signal dune/server directly, as a still-live supervisor would just respawn them. *)
 let comm_is_fennec (comm : string) : bool = starts_with (Filename.basename comm) "fennec"
+
+let%test "only Fennec itself is asked to end, for it takes the others down" =
+  List.for_all comm_is_fennec [ "fennec"; "/abs/_build/default/cli/fennec.exe" ] && not (List.exists comm_is_fennec [ "dune"; "ocamlrun"; "/abs/server.bc" ])
+
 let is_fennec_cli pid = match proc_comm pid with None -> false | Some name -> comm_is_fennec name
 
 let running ~root =

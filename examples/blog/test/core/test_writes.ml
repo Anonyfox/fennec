@@ -1,7 +1,6 @@
 (* The desk's write methods (web/methods/) end to end: save_article / set_draft / delete_article are
    AUTHORIZED methods — each [let%authorize] guard requires a signed-in caller (the ambient Pulse.user_id ()). We drive
-   them through the reactive facade over the in-memory backend under a real Eio switch (an inline let%test
-   can't boot the ambient backend). This is the "methods need userId" proof, in the app: an authenticated
+   them through the reactive facade over the in-memory backend under a real Eio switch. This is the "methods need userId" proof, in the app: an authenticated
    call writes, an anonymous one is DENIED before the body runs. *)
 
 module Pulse = Fennec.Pulse (* its module-init installs the method registrar *)

@@ -1,21 +1,11 @@
-; Burrowbook's core proofs as plain self-asserting executables (an inline let%test can't boot a backend,
-; and the collections are isomorphic — the js-physics rule keeps their tests out of the lib):
-; - test_rules: the pure rules both sides run — a view's URL grammar, filtering, sorting and paging; the
-;   note formatting; regions, dates, the pipeline;
-; - test_book: the book's whole life on the embedded engine, each scene on its own day (Schedule.as_of):
-;   who may see and do what, the timeline, the handover, the morning nudge through run_due, the import
-;   wizard and its undo, and the export → wipe → import → export round trip, byte for byte.
-(executables
- (names test_rules test_book)
+; The book's whole life on the embedded engine, each scene on its own day (Schedule.as_of): who may see and do what, the
+; timeline, the handover, the morning nudge through run_due, the import wizard and its undo, and export, wipe, import and
+; export again, byte for byte. (The rules alone are tested where they stand, in collections/.)
+(executable
+ (name test_book)
  (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec.data hunt.unit paw
    bb_collections bb_workflows eio eio_main eio.unix unix mirage-crypto-rng.unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_rules.exe)
- (action
-  (run ./test_rules.exe)))
 
 (rule
  (alias runtest)

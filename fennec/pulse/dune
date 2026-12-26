@@ -10,4 +10,10 @@
   fennec.bson
   burrow.core
   fennec.pulse.method
-  fennec.pulse.sift))
+  fennec.pulse.sift)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -9,6 +9,9 @@ type reason =
   | Other [@label "Something else"]
 [@@deriving model]
 
+let%test "in the form a reason is what is stored" =
+  List.for_all (fun r -> Sift.encode_json reason_codec r = Printf.sprintf "%S" (reason_slug r)) reasons
+
 type t = {
   id : string;
   listing : string;

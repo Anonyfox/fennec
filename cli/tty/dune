@@ -8,4 +8,10 @@
  (foreign_stubs
   (language c)
   (names tty_stubs))
- (libraries unix))
+ (libraries unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

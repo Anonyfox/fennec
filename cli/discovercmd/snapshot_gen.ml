@@ -430,7 +430,7 @@ let%test "code_lines blanks comments across lines, nesting included" =
   code_lines [| "let x = 1 (* a [@cron] (* nested *)"; "  still [@cron] *) let[@cron \"0 3 * * *\"] f () = ()" |]
   = [| "let x = 1 "; " let[@cron \"0 3 * * *\"] f () = ()" |]
 
-(* a test file: one in a test folder ([test/], [tests/], [test_core/], [browser_test/]) or named
+(* a test file: one in a test folder ([test/], [tests/], [browser_test/]) or named
    [*_test.ml] — never an implementation that merely starts with "test" ([cli/dev/test_worker.ml]) *)
 let is_test_path rel_path =
   let segments = String.split_on_char '/' rel_path in
@@ -439,23 +439,35 @@ let is_test_path rel_path =
   List.exists test_dir dirs || Filename.check_suffix rel_path "_test.ml"
 
 let%test "test files are told by their folder or their name" =
-  is_test_path "fennec/pulse/app/test_core/test_files.ml" && is_test_path "fennec/ddp/test/test_ddp.ml"
+  is_test_path "fennec/pulse/app/test/test_collection.ml" && is_test_path "fennec/ddp/test/test_ddp.ml"
   && is_test_path "examples/site/test/http/greet_test.ml" && is_test_path "examples/shop/web/cart_test.ml"
   && (not (is_test_path "cli/dev/test_worker.ml")) && not (is_test_path "fennec/pulse/app/fennec_pulse_app.ml")
 
-(* an INLINE test (the repo's default caliber): the line sits in a top-level [let%test] / [let%prop] /
-   [let%expect_test] — the nearest column-0 binding above it (or on it) is one *)
+(* a test in the code, or a fixture of one: from its line to the next binding that stands as far left as it does *)
 let inline_test_lines (lines : string array) =
-  let opens l = List.exists (fun p -> starts_with l p) [ "let%test"; "let%prop"; "let%expect_test" ] in
-  let binding l =
-    List.exists (fun p -> starts_with l p) [ "let"; "and "; "module "; "type "; "open "; "external "; "exception "; "include " ]
-  in
-  let inside = ref false in
-  Array.map (fun l -> (if binding l then inside := opens l); !inside) lines
+  let starts l = List.exists (starts_with l) in
+  let opens l = starts l [ "let%test"; "let%prop"; "let%golden"; "let%expect_test"; "let%fixture"; "module%fixture"; "type%fixture"; "exception%fixture" ] in
+  let binding l = starts l [ "let"; "and "; "module"; "type"; "open "; "external "; "exception"; "include "; "end" ] in
+  let inside = ref None in
+  Array.map
+    (fun line ->
+      let said = String.trim line in
+      if said <> "" then begin
+        let depth = String.index line said.[0] in
+        match !inside with
+        | Some test when depth > test || not (binding said) -> ()
+        | _ -> inside := if opens said then Some depth else None
+      end;
+      !inside <> None)
+    lines
 
 let%test "a window inside a let%test is a test, the code around it isn't" =
   inline_test_lines [| "let make () ="; "  on_key f"; ""; "let%test \"keys\" ="; "  on_key g;"; "  true"; "let other = 1" |]
   = [| false; false; false; true; true; true; false |]
+
+let%test "nor is a test of a module inside of it an example, or a fixture" =
+  inline_test_lines [| "module Id = struct"; "  let id () = 1"; "  let%test_unit \"one\" ="; "    let n = id () in"; "    check n"; "  let more = 2"; "  module%fixture F = struct"; "    let x = 1"; "  end"; "end" |]
+  = [| false; false; true; true; true; false; true; true; false; false |]
 
 let evidence_of_file ?(syntax = []) ~root mention_index file =
   match read_file file with

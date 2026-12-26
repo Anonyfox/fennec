@@ -1,42 +1,28 @@
-; The always-on __currentUser publication proof — a standalone Eio exe over MONGO_URL=:memory: that
-; drives the PUBLIC Accounts API and reads the publication through Fennec_pulse_app.R.run_publication.
-; It is the central proof a SERVER-SIDE user mutation reaches a __currentUser subscriber (and so also
-; proves STEP 1, the shared in-memory accounts_users handle). Run via a runtest rule, like the
-; accounts/burrow parity exe.
-(executable
- (name test_current_user_pub)
- (modules test_current_user_pub)
- (libraries fennec.pulse.app fennec.pulse.server fennec.pulse fennec.ddp paw fennec.accounts
-   fennec.data fennec.bson eio eio_main eio.unix unix mirage-crypto-rng.unix))
+; What needs the whole of it, each in a server of its own: the models that a ppx writes over a database, also the one on disk;
+; what the people of an app are sent of themselves, and that a first page is the one of its visitor and of nobody else.
 
-(rule
- (alias runtest)
- (deps test_current_user_pub.exe)
- (action
-  (run ./test_current_user_pub.exe)))
-
-; The SSR first paint is the viewer's and only theirs — two interleaved renders as two signed-in people,
-; and an anonymous one, through the real identity paw and the per-render client state (test_ssr_viewer.ml).
-(executable
- (name test_ssr_viewer)
- (modules test_ssr_viewer)
- (libraries fennec.pulse.app fennec.pulse.live.client fur paw fennec.accounts fennec.accounts.client
-   fennec.data fennec.bson eio eio_main unix mirage-crypto-rng.unix))
-
-(rule
- (alias runtest)
- (deps test_ssr_viewer.exe)
- (action
-  (run ./test_ssr_viewer.exe)))
-
-; Whom a method's [@limit] counts (test_call_limit.ml).
-(executable
- (name test_call_limit)
- (modules test_call_limit)
- (libraries fennec.pulse.app fennec.pulse.live.client fennec.pulse.method fennec.pulse.sift fennec.bson))
-
-(rule
- (alias runtest)
- (deps test_call_limit.exe)
- (action
-  (run ./test_call_limit.exe)))
+(tests
+ (names test_collection test_outbox_typed test_files_burrow test_indexes_burrow test_current_user_pub test_ssr_viewer)
+ (libraries
+  fennec.pulse
+  fennec.pulse.app
+  fennec.pulse.server
+  fennec.pulse.sift
+  fennec.pulse.workflow
+  fennec.pulse.live.client
+  fennec.accounts
+  fennec.accounts.client
+  fennec.data
+  fennec.ddp
+  fennec.bson
+  burrow
+  fur
+  paw
+  hunt.unit
+  eio
+  eio_main
+  eio.unix
+  unix
+  mirage-crypto-rng.unix)
+ (preprocess
+  (pps fennec.pulse.sift.ppx)))

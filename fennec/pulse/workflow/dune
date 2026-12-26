@@ -6,4 +6,11 @@
 (library
  (name fennec_pulse_workflow)
  (public_name fennec.pulse.workflow)
- (libraries fennec.data fennec.bson eio unix))
+ ; eio_main: only the tests run it, and what nobody calls is not linked
+ (libraries fennec.data fennec.bson eio eio_main unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

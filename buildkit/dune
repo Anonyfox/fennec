@@ -34,4 +34,10 @@
   (names fennec_buildkit_stubs))
  (foreign_archives fennec_esbuild fennec_css)
  (c_library_flags
-  (:include link_flags.sexp)))
+  (:include link_flags.sexp))
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

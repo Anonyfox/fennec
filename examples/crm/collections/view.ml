@@ -42,6 +42,17 @@ let pairs (v : t) =
 let to_query v = Fur.Url.query (pairs v)
 let href base v = Fur.Url.with_query base (pairs v)
 
+let%fixture lamps = { q = "lamps"; region = "red-canyon"; stage = ""; owner = "all"; sort = "updated"; dir = Desc; page = 3 }
+
+let%test "an address is read into a view and written back, always the same way" =
+  of_query [ ("q", " lamps "); ("region", "red-canyon"); ("owner", "all"); ("sort", "-updated"); ("page", "3") ] = lamps
+  && to_query lamps = "q=lamps&region=red-canyon&owner=all&sort=-updated&page=3"
+  && of_query (List.map (fun pair -> Scanf.sscanf pair "%[^=]=%s" (fun k v -> (k, v))) (String.split_on_char '&' (to_query lamps))) = lamps
+  && to_query { empty with q = "rope & pitons" } = "q=rope%20%26%20pitons" && href "/dens" empty = "/dens"
+
+let%test "the first page is not said, and what is no page is the first" =
+  to_query empty = "" && List.for_all (fun page -> (of_query [ ("page", page) ]).page = 1) [ "x"; "0" ]
+
 let params = [ "q"; "region"; "stage"; "owner"; "sort"; "page" ]
 
 (* the view the current URL describes — during SSR the request's, in the browser the address bar's
@@ -51,9 +62,16 @@ let current () = of_query (List.filter_map (fun k -> Option.map (fun v -> (k, v)
 (* the view as the target of a bulk action: what it matches, regardless of the page you're on *)
 let matching v = to_query { v with page = 1 }
 
+let%test "a bulk action is for the rows of every page" = matching lamps = "q=lamps&region=red-canyon&owner=all&sort=-updated"
+
 (* a click on a column heading: sort by it, or flip it if it already is the sort; back to page 1 *)
 let sorted_by key v =
   if v.sort = key then { v with dir = (if v.dir = Asc then Desc else Asc); page = 1 } else { v with sort = key; dir = Asc; page = 1 }
+
+let%test "a click on a heading sorts by it, another one turns it round, from the first page" =
+  let once = sorted_by "name" { lamps with page = 4 } in
+  let twice = sorted_by "name" once in
+  (once.sort, once.dir, once.page) = ("name", Asc, 1) && (twice.sort, twice.dir, twice.page) = ("name", Desc, 1)
 
 (* a changed filter starts over at page 1 *)
 let refined f v = { (f v) with page = 1 }
@@ -82,6 +100,11 @@ let window (v : t) rows =
   let pages = max 1 ((total + page_size - 1) / page_size) in
   let page = min v.page pages in
   { rows = List.filteri (fun i _ -> i >= (page - 1) * page_size && i < page * page_size) rows; total; page; pages }
+
+let%test "a window is a page of the rows, and knows how many there are" =
+  let rows = List.init 60 Fun.id in
+  window { empty with page = 3 } rows = { rows = List.init 10 (( + ) 50); total = 60; page = 3; pages = 3 }
+  && (window { empty with page = 9 } rows).page = 3 && window empty ([] : int list) = { rows = []; total = 0; page = 1; pages = 1 }
 
 let ordered v ~default ~(compare_by : string -> 'a -> 'a -> int) rows =
   let key = if v.sort = "" then default else v.sort in
@@ -116,6 +139,29 @@ module Dens = struct
   let all ~me ~default v dens = ordered v ~default:"name" ~compare_by (List.filter (matches ~me ~default v) dens)
 end
 
+let%fixture den ?(region = "North Rim") ?(size = Den.Burrow) ?(tags = []) ?(owner = "u-rumi") ?(handle = "rumi") ~updated name : Den.t =
+  { id = "d-" ^ name; name; region; size; tags; phone = ""; owner; owner_handle = handle; batch = ""; created_at = 0.; updated_at = updated }
+
+let%fixture dens () =
+  [ den "Den of Thorns" ~tags:[ "rope"; "lamps" ] ~updated:3.; den "Rust Arch" ~region:"Red Canyon" ~size:Den.Warren ~tags:[ "rope" ] ~updated:1.;
+    den "Salt Cellar" ~region:"Salt Flats" ~size:Den.Colony ~owner:"u-kit" ~handle:"kit" ~updated:2. ]
+
+let%test_unit "whose dens, and which" =
+  let is what ?(me = "u-rumi") ?(default = "me") v names =
+    Hunt_unit.check what (List.map (fun (d : Den.t) -> d.name) (Dens.all ~me ~default v (dens ())) = names)
+  in
+  let everyone = { empty with owner = "all" } in
+  is "one's own, unless it is said" empty [ "Den of Thorns"; "Rust Arch" ];
+  is "all of them, for who has none" ~me:"u-ash" ~default:"all" empty [ "Den of Thorns"; "Rust Arch"; "Salt Cellar" ];
+  is "everybody's" everyone [ "Den of Thorns"; "Rust Arch"; "Salt Cellar" ];
+  is "somebody's" { empty with owner = "u-kit" } [ "Salt Cellar" ];
+  is "a tag, in capitals" { empty with q = "LAMPS" } [ "Den of Thorns" ];
+  is "a region that is typed" { everyone with q = "canyon" } [ "Rust Arch" ];
+  is "an owner that is typed" { everyone with q = "kit" } [ "Salt Cellar" ];
+  is "a region that is chosen" { empty with region = "red-canyon" } [ "Rust Arch" ];
+  is "the largest first" { everyone with sort = "size"; dir = Desc } [ "Salt Cellar"; "Rust Arch"; "Den of Thorns" ];
+  is "the one that waits longest first" { everyone with sort = "updated" } [ "Rust Arch"; "Salt Cellar"; "Den of Thorns" ]
+
 (* the people of the book: each read beside its den ([den_of] — the dens this person sees), so the table
    searches, filters and sorts by the den's name and region too *)
 module Foxes = struct
@@ -145,6 +191,18 @@ module Foxes = struct
   let all ~me ~default ~den_of v foxes =
     ordered v ~default:"name" ~compare_by:(compare_by ~den_of) (List.filter (matches ~me ~default ~den_of v) foxes)
 end
+
+let%test_unit "the people, found also by their den" =
+  let dens = dens () in
+  let fox name title (d : Den.t) : Fox.t = { id = "f-" ^ name; den = d.id; name; email = ""; title; owner = d.owner; batch = ""; created_at = 0. } in
+  let people = List.map2 (fun (name, title) den -> fox name title den) [ ("Iska", "Quartermaster"); ("Pell", "Buyer"); ("Tamsin", "Owner") ] dens in
+  let den_of id = List.find_opt (fun (d : Den.t) -> d.id = id) dens in
+  let is what v names = Hunt_unit.check what (List.map (fun (f : Fox.t) -> f.name) (Foxes.all ~me:"u-rumi" ~default:"me" ~den_of v people) = names) in
+  is "of one's own dens" empty [ "Iska"; "Pell" ];
+  is "by the name of the den" { empty with q = "thorns" } [ "Iska" ];
+  is "by their title" { empty with q = "buyer" } [ "Pell" ];
+  is "by the region of the den" { empty with owner = "all"; region = "salt-flats" } [ "Tamsin" ];
+  is "in the order of the dens" { empty with owner = "all"; sort = "den"; dir = Desc } [ "Tamsin"; "Pell"; "Iska" ]
 
 module Deals = struct
   let keys = [ "title"; "den"; "stage"; "value"; "owner"; "touched" ]

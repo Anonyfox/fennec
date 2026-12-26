@@ -1,18 +1,10 @@
-; The shop's core proofs as plain self-asserting executables:
-; - test_money: the money helpers (collections is isomorphic, so its tests live here, not inline);
-; - test_oversell: the oversell race — many buyers, one stove, real parallel domains, on the embedded
-;   engine the shop runs on (an inline let%test can't boot a backend);
+; What the shop does with its data on the engine it runs on, each in a program of its own:
+; - test_oversell: the oversell race — many buyers, one stove, real parallel domains;
 ; - test_indexes: what the models' indexes promise — numbers and slugs that exist once, no read of everything.
 (executables
- (names test_money test_oversell test_indexes)
+ (names test_oversell test_indexes)
  (libraries fennec.testing fennec.pulse.app fennec.data fsc_collections fsc_workflows eio eio_main eio.unix unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_money.exe)
- (action
-  (run ./test_money.exe)))
 
 (rule
  (alias runtest)

@@ -73,6 +73,23 @@ module Esbuild = struct
   let build ?format ?global_name ?external_ ?minify ?sourcemap ?banner ~entry () : string =
     let c = create ?format ?global_name ?external_ ?minify ?sourcemap ?banner ~entry () in
     Fun.protect ~finally:(fun () -> dispose c) (fun () -> rebuild c)
+
+  let%test_unit "a script and what it imports are one, the same each time [budget 400ms: starts the bundler]" =
+    Hunt_unit.with_files [ ("util.js", "export const greet = (n) => 'hi ' + n;"); ("app.js", "import { greet } from './util.js';\nglobalThis.said = greet('fox');\n") ] @@ fun dir ->
+    let entry = Filename.concat dir "app.js" in
+    let bundle = build ~entry () in
+    Hunt_unit.check "with what it imports" (Hunt_unit.contains bundle "hi " && Hunt_unit.contains bundle "said" && not (Hunt_unit.contains bundle "import "));
+    Hunt_unit.check "smaller when minified" (String.length (build ~entry ~minify:true ()) < String.length bundle);
+    let warm = create ~entry () in
+    let first = rebuild warm in
+    Hunt_unit.check "from a warm context, too" (first = bundle && rebuild warm = bundle);
+    dispose warm
+
+  let%test "a mistake in a script has its place [budget 400ms: starts the bundler]" =
+    Hunt_unit.with_files [ ("bad.js", "// two\nimport { x } from './does_not_exist.js';\n") ] @@ fun dir ->
+    match Hunt_unit.raised (build ~entry:(Filename.concat dir "bad.js")) with
+    | Some (Failure why) -> Hunt_unit.contains why "bad.js\", line 2, characters 18-39:\nError: Could not resolve"
+    | _ -> false
 end
 
 module Css = struct
@@ -101,6 +118,21 @@ module Css = struct
       so an app's [main.css] acts as an ordering manifest of [@layer] + [@import]s. *)
   let bundle_path ?(minify = true) (path : string) : string =
     _bundle_path path (if minify then 1 else 0)
+
+  let%test "styles get short, and SCSS becomes styles" =
+    let short = transform ".a { color: #ffffff; }" and nested = scss "$c: red;\n.btn { color: $c; &:hover { color: darken($c, 10%); } }" in
+    (Hunt_unit.contains short "#fff" || Hunt_unit.contains short "white") && Hunt_unit.contains nested ".btn" && Hunt_unit.contains nested ":hover"
+
+  let%test_unit "a mistake in a sheet has its place" =
+    let told compile name text ~at what =
+      Hunt_unit.with_files [ (name, text) ] @@ fun dir ->
+      let sheet = Filename.concat dir name in
+      let place = Printf.sprintf "File \"%s\", line %s:\nError: %s" sheet at what in
+      Hunt_unit.check what (match Hunt_unit.raised (fun () -> compile sheet) with Some (Failure why) -> Hunt_unit.contains why place | _ -> false)
+    in
+    told bundle_path "bad.css" ".a { color: red }\n.b { color red }\n" ~at:"2, characters 10-11" "Unexpected token Ident(\"red\")";
+    told bundle_path "lone.css" "@layer a;\n@import \"./nowhere.css\";\n" ~at:"2, characters 0-1" "No such file";
+    told scss_path "bad.scss" "$c: red;\n.a { color: $d }\n" ~at:"2, characters 12-13" "Undefined variable"
 end
 
 (** Cross-platform filesystem events (the Rust [notify] crate: FSEvents / inotify
@@ -147,4 +179,11 @@ module Image = struct
       re-encodes to [format] (one of ["jpeg"] / ["png"] / ["gif"] / ["webp"] / ["ico"]).
       @raise Failure with the engine's message on a decode/encode error. *)
   let process ~(input : bytes) ~(format : string) ~(opts : string) : bytes = _process input format opts
+
+  (* that each format is made as asked is tested where these words are written, in cli/image *)
+  let%test "what is no picture, and a format that is none, are failures" =
+    let fails ?(input = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"8\" height=\"8\"/>") format =
+      match Hunt_unit.raised (fun () -> process ~input:(Bytes.of_string input) ~format ~opts:"") with Some (Failure _) -> true | _ -> false
+    in
+    fails ~input:"not an image" "png" && fails "tiff" && not (fails "png")
 end

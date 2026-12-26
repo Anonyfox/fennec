@@ -50,6 +50,17 @@ let ensure_dev ?(free = loopback_free) ~root ~base_port () =
     Unix.putenv Fennec_address.variable (Fennec_address.on_disk ?port:(pick_wire_port ~free ()) path)
   end
 
+let%test "an app without a database gets one on disk, for each port its own, and an address that is there stays" =
+  let given ?free ?(url = "") base_port =
+    Hunt_unit.with_env [ (Fennec_address.variable, url) ] (fun () -> ensure_dev ?free ~root:"/tmp/den" ~base_port (); Sys.getenv Fennec_address.variable)
+  in
+  let any _ = true and none _ = false in
+  given ~free:any 4000 = "burrow://localhost:27017/tmp/den/.fennec/db/4000/fennec"
+  && given ~free:any 4100 = "burrow://localhost:27017/tmp/den/.fennec/db/4100/fennec"
+  && given ~free:(( <> ) 27017) 4000 = "burrow://localhost:27018/tmp/den/.fennec/db/4000/fennec"
+  && given ~free:none 4000 = "burrow:///tmp/den/.fennec/db/4000/fennec"
+  && given ~url:":memory:" 5000 = ":memory:"
+
 (* a one-line summary of the resolved data backend (from MONGO_URL) for the dev ready banner *)
 let summary () =
   match Fennec_address.current () with

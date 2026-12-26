@@ -5,4 +5,10 @@
  (name fennec_pulse_sift)
  (public_name fennec.pulse.sift)
  (wrapped false)
- (libraries fennec.bson burrow.sift))
+ (libraries fennec.bson burrow.sift)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

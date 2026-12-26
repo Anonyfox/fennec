@@ -129,4 +129,37 @@ and write_doc buf fields =
 
 (* string entry points *)
 let encode (b : Bson.t) : string = Json.text (fun buf -> write buf b)
+
+let%test "a price is written as a price" = encode (Bson.array [ Bson.float 0.1; Bson.float 12.99; Bson.float 48.137154; Bson.float (1. /. 3.) ]) = "[0.1,12.99,48.137154,0.3333333333333333]"
+
 let decode (s : string) : Bson.t = to_bson (Json.parse s)
+
+(* ── EJSON codec ── *)
+let%test "EJSON round-trips a mixed document" =
+  let d =
+    Bson.doc
+      [ ("n", Bson.int 1); ("s", Bson.str "x"); ("when", Bson.Date 1000L);
+        ("id", Bson.Object_id (String.make 24 'a')); ("xs", Bson.array [ Bson.int 1; Bson.bool true ]) ]
+  in
+  Bson.equal (decode (encode d)) d
+
+let%test "EJSON escapes a marker-shaped document and round-trips it" =
+  let d = Bson.doc [ ("$date", Bson.int 5) ] in
+  Bson.equal (decode (encode d)) d
+
+let%test "EJSON preserves Int64 type and magnitude beyond 2^53" =
+  (* 2^53 + 1 is not representable as an IEEE-754 double — the old bare-Number encoding lost it *)
+  let big = 9_007_199_254_740_993L in
+  let d = Bson.doc [ ("small", Bson.Int64 7L); ("big", Bson.Int64 big) ] in
+  match decode (encode d) with
+  | Bson.Document [ ("small", Bson.Int64 7L); ("big", Bson.Int64 b) ] -> Int64.equal b big
+  | _ -> false
+
+let%test "EJSON keeps a whole number that is larger than 32 bits, which test_in_a_browser asks of JavaScript" =
+  let text = {|[3000000000,-3000000000,2147483647,-2147483648,1700000000123,{"$type":"Timestamp","$value":[4294967295,1]}]|} in
+  encode (decode text) = text
+
+(* ── audit regressions ── *)
+let%test "EJSON escapes a $value-first marker-shaped document (no silent type corruption)" =
+  let d = Bson.doc [ ("$value", Bson.str "x"); ("$type", Bson.str "oid") ] in
+  Bson.equal (decode (encode d)) d

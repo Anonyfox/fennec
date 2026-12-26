@@ -1,7 +1,0 @@
-; What the ppx makes of a file of web/methods/, and what the browser gets of a file that has a part for the server: a method,
-; a handler, a Data.local. The proof on the finished bundles of an app is examples/test/bundles.
-(tests
- (names test_method test_browser_copy)
- (libraries fennec_fur_ppx ppxlib str hunt.unit)
- (preprocess
-  (pps hunt.ppx)))

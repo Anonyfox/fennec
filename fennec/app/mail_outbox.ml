@@ -97,3 +97,26 @@ let install () =
         Outbox.enqueue ~kind:"mail" ~payload:(mail_to_bson m);
         true)
       else false)
+
+let%test_unit "a mail of a workflow or of a reaction waits for the outbox, and any other one goes at once" =
+  Hunt_unit.with_env [ ("MONGO_URL", ":memory:") ] @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  Fennec_data.open_on sw;
+  Outbox.reset ();
+  install ();
+  Fun.protect ~finally:(fun () -> Outbox.reset (); Mail.set_deferred_send (fun ~later:_ _ -> false)) @@ fun () ->
+  let transport, captured = Mail.capture () in
+  Mail.set_transport transport;
+  let mail subject = Mail.make ~from:(Mail.Address.v "a@x.com") ~to_:[ Mail.Address.v "b@x.com" ] ~subject ~text:"hi" () in
+  let send subject = ignore (Mail.send (mail subject)) and sent () = List.sort compare (List.map (fun (m : Mail.t) -> m.subject) (captured ())) in
+  let worker () = Outbox.tick ~clock:(Eio.Stdenv.clock env) (Fennec_data.collection ~name:Outbox.coll_name ()) in
+  send "1 direct";
+  Hunt_unit.check "at once" (sent () = [ "1 direct" ]);
+  Burrow_db.transaction (fun () -> send "2 body");
+  Workflow.exec ~name:"w" ~befores:[] ~afters:[ (fun () -> send "3 reaction") ] () ignore;
+  ignore (Mail.send_later (mail "4 later"));
+  Hunt_unit.check "it raised" (Hunt_unit.raised (fun () -> Burrow_db.transaction (fun () -> send "ghost"; raise Exit)) = Some Exit);
+  Hunt_unit.check "these wait" (sent () = [ "1 direct" ]);
+  worker ();
+  Hunt_unit.check "and then all but the one of the workflow that raised" (sent () = [ "1 direct"; "2 body"; "3 reaction"; "4 later" ])

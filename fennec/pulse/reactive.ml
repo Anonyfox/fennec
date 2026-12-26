@@ -610,3 +610,466 @@ end
 
 (* the in-memory instance — pure, also compiles to JavaScript *)
 module Mini = Make (Burrow_core.Memory)
+
+let%fixture doc kvs = Bson.Document kvs
+let%fixture geti d k = match Bson.get d k with Some (Bson.Int n) -> Some n | _ -> None
+let%fixture coll ?id_generation ?transform name = Mini.Collection.create ?id_generation ?transform ~name (Minimongo.create ())
+
+(* ── CRUD ── *)
+let%test "insert returns an _id; count; find_one" =
+  let t = coll "tasks" in
+  let id = Mini.Collection.insert t (doc [ ("n", Bson.int 1) ]) in
+  String.length id > 0
+  && Mini.Collection.count t () = 1
+  && (match Mini.Collection.find_one t ~selector:(doc [ ("_id", Bson.String id) ]) () with
+      | Some d -> geti d "n" = Some 1
+      | None -> false)
+
+let%test "update is applied" =
+  let t = coll "u" in
+  let id = Mini.Collection.insert t (doc [ ("n", Bson.int 1) ]) in
+  let _ = Mini.Collection.update t (doc [ ("_id", Bson.String id) ]) (doc [ ("$set", doc [ ("n", Bson.int 2) ]) ]) in
+  (match Mini.Collection.find_one t ~selector:(doc [ ("_id", Bson.String id) ]) () with
+   | Some d -> geti d "n" = Some 2
+   | None -> false)
+
+(* ── query options ── *)
+let%test "sort + skip + limit window" =
+  let t = coll "s" in
+  List.iter (fun n -> ignore (Mini.Collection.insert t (doc [ ("n", Bson.int n) ]))) [ 30; 10; 20 ];
+  List.filter_map (fun d -> geti d "n") (Mini.Collection.fetch (Mini.Collection.find t ~sort:(doc [ ("n", Bson.int 1) ]) ~skip:1 ~limit:1 ()))
+  = [ 20 ]
+
+let%test "projection keeps a field, drops the rest" =
+  let t = coll "p" in
+  let id = Mini.Collection.insert t (doc [ ("n", Bson.int 1); ("secret", Bson.String "x") ]) in
+  match Mini.Collection.fetch (Mini.Collection.find t ~selector:(doc [ ("_id", Bson.String id) ]) ~fields:(doc [ ("n", Bson.int 1) ]) ()) with
+  | [ d ] -> geti d "n" = Some 1 && Bson.get d "secret" = None
+  | _ -> false
+
+(* ── upsert / idGeneration / transform ── *)
+let%test "upsert reports number_affected and inserted_id" =
+  let r = Mini.Collection.upsert (coll "up") (doc [ ("room", Bson.int 5) ]) (doc [ ("$set", doc [ ("hit", Bson.Bool true) ]) ]) in
+  r.Mini.Collection.number_affected = 1 && r.Mini.Collection.inserted_id <> None
+
+let%test "what an upsert inserts has an id as any other document, by which it is found" =
+  let is_found ?id_generation in_db =
+    let t = coll ?id_generation "up_id" in
+    let room n = doc [ ("room", Bson.int n) ] and hit n = doc [ ("$set", doc [ ("hit", Bson.int n) ]); ("$setOnInsert", doc [ ("new", Bson.Bool true) ]) ] in
+    let first = Mini.Collection.upsert t (room 5) (hit 1) in
+    let again = Mini.Collection.upsert t (room 5) (hit 2) in
+    let id = Option.get first.Mini.Collection.inserted_id in
+    again.Mini.Collection.number_affected = 1 && again.Mini.Collection.inserted_id = None
+    && Option.map (fun d -> List.sort compare (Bson.fields d)) (Mini.Collection.find_one t ~selector:(doc [ ("_id", in_db id) ]) ())
+       = Some [ ("_id", in_db id); ("hit", Bson.int 2); ("new", Bson.Bool true); ("room", Bson.int 5) ]
+  in
+  is_found (fun id -> Bson.String id) && is_found ~id_generation:Mini.MONGO (fun id -> Bson.Object_id id)
+
+let%test "an upsert whose selector names the id, or whose change does, takes that one" =
+  let t = coll "up_named" in
+  let made sel m = (Mini.Collection.upsert t sel m).Mini.Collection.inserted_id in
+  let seen = doc [ ("$set", doc [ ("seen", Bson.Bool true) ]) ] and equal id = doc [ ("_id", doc [ ("$eq", Bson.str id) ]) ] in
+  made (doc [ ("_id", Bson.str "a") ]) seen = Some "a"
+  && made (doc [ ("n", Bson.int 2) ]) (doc [ ("$setOnInsert", doc [ ("_id", Bson.str "b") ]) ]) = Some "b"
+  && made (equal "c") seen = Some "c"
+  && made (doc [ ("$and", Bson.array [ doc [ ("n", Bson.int 4) ]; equal "d" ]) ]) seen = Some "d"
+  && made (doc [ ("n", Bson.int 5) ]) (doc [ ("_id", Bson.str "e"); ("n", Bson.int 5) ]) = Some "e"
+  && Mini.Collection.count t () = 5
+
+let%test "an upsert that changes nothing has found its documents all the same" =
+  let t = coll "up_same" in
+  let ids = Mini.Collection.insert_many t [ doc [ ("room", Bson.int 5) ]; doc [ ("room", Bson.int 5); ("_id", Bson.str "mine") ] ] in
+  let again = Mini.Collection.upsert t ~multi:true (doc [ ("room", Bson.int 5) ]) (doc [ ("$set", doc [ ("room", Bson.int 5) ]) ]) in
+  List.nth ids 1 = "mine" && again = { Mini.Collection.number_affected = 2; inserted_id = None }
+  && List.sort compare (List.map Query.Diff.doc_id (Mini.Collection.fetch (Mini.Collection.find t ()))) = List.sort compare ids
+
+let%test "STRING idGeneration mints a 17-char _id" =
+  String.length (Mini.Collection.insert (coll "sc") (doc [ ("a", Bson.int 1) ])) = 17
+
+let%test "MONGO idGeneration mints a 24-hex _id" =
+  String.length (Mini.Collection.insert (coll ~id_generation:Mini.MONGO "mc") (doc [ ("a", Bson.int 1) ])) = 24
+
+let%test "collection transform applies; per-cursor transform:None disables it" =
+  let tag = function Bson.Document kvs -> Bson.Document (("seen", Bson.Bool true) :: kvs) | x -> x in
+  let t = coll ~transform:tag "tc" in
+  let _ = Mini.Collection.insert t (doc [ ("a", Bson.int 1) ]) in
+  (match Mini.Collection.find_one t () with Some d -> Bson.get d "seen" = Some (Bson.Bool true) | None -> false)
+  && (match Mini.Collection.fetch (Mini.Collection.find t ~transform:Mini.Collection.Disable ()) with d :: _ -> Bson.get d "seen" = None | [] -> false)
+
+(* ── observe ── *)
+let%test "observe_changes: added, changed, removed-on-move-out" =
+  let t = coll "oc" in
+  let _ = Mini.Collection.insert t (doc [ ("_id", Bson.String "k"); ("room", Bson.int 1); ("v", Bson.int 1) ]) in
+  let log = ref [] in
+  let h =
+    Mini.Collection.observe_changes
+      (Mini.Collection.find t ~selector:(doc [ ("room", Bson.int 1) ]) ())
+      ~added:(fun id _ -> log := ("add:" ^ id) :: !log)
+      ~changed:(fun id _ _ -> log := ("chg:" ^ id) :: !log)
+      ~removed:(fun id -> log := ("rem:" ^ id) :: !log) ()
+  in
+  let initial = !log = [ "add:k" ] in
+  let _ = Mini.Collection.update t (doc [ ("_id", Bson.String "k") ]) (doc [ ("$set", doc [ ("v", Bson.int 2) ]) ]) in
+  let changed = match !log with x :: _ -> x = "chg:k" | _ -> false in
+  let _ = Mini.Collection.update t (doc [ ("_id", Bson.String "k") ]) (doc [ ("$set", doc [ ("room", Bson.int 9) ]) ]) in
+  let removed = match !log with x :: _ -> x = "rem:k" | _ -> false in
+  h.stop ();
+  initial && changed && removed
+
+(* ── publications ── *)
+(* what a client has of a publication, and what ends its subscription *)
+let%fixture client ?(user_id = None) ?(params = []) name =
+  let docs = Hashtbl.create 8 in
+  let on = function
+    | Added { id; fields; _ } -> Hashtbl.replace docs id fields
+    | Changed { id; fields; cleared; _ } ->
+        let kept = List.filter (fun (name, _) -> not (List.mem name cleared || List.mem_assoc name fields)) (Hashtbl.find docs id) in
+        Hashtbl.replace docs id (kept @ fields)
+    | Removed { id; _ } -> Hashtbl.remove docs id
+  in
+  (docs, Mini.run_publication name ~user_id ~params ~on)
+
+let%fixture ids docs = List.sort compare (List.of_seq (Hashtbl.to_seq_keys docs))
+
+let%test "a publication sends what is there, and then what comes" =
+  let feed = coll "feed" in
+  let add id = ignore (Mini.Collection.insert feed (doc [ ("_id", Bson.str id) ])) in
+  add "a";
+  Mini.publish "feed_pub" (fun _ -> Mini.Cursor (Mini.cursor feed ()));
+  let docs, live = client "feed_pub" in
+  let begun = ids docs in
+  add "b";
+  live.stop ();
+  add "c";
+  begun = [ "a" ] && ids docs = [ "a"; "b" ]
+
+let%test "publish projection hides a field, including after a live update" =
+  let pf = coll "pf" in
+  let id = Mini.Collection.insert pf (doc [ ("n", Bson.int 1); ("hush", Bson.String "x") ]) in
+  Mini.publish "pf_pub" (fun _ -> Mini.Cursor (Mini.cursor pf ~fields:(doc [ ("n", Bson.int 1) ]) ()));
+  let docs, live = client "pf_pub" in
+  let begun = Hashtbl.find docs id in
+  ignore (Mini.Collection.update pf (doc [ ("_id", Bson.String id) ]) (doc [ ("$set", doc [ ("hush", Bson.String "y"); ("n", Bson.int 2) ]) ]));
+  live.stop ();
+  begun = [ ("n", Bson.int 1) ] && Hashtbl.find docs id = [ ("n", Bson.int 2) ]
+
+(* ── methods (THE client write path — no allow/deny in fennec, by decree) / ObjectID / EJSON ── *)
+let%test "call runs a registered method" =
+  Mini.methods [ ("sum", fun _ args -> match args with [ Bson.Int a; Bson.Int b ] -> Bson.Int (a + b) | _ -> Bson.Null) ];
+  Mini.call "sum" [ Bson.Int 2; Bson.Int 3 ] = Bson.Int 5
+
+let%test "methods: the invocation carries user_id and can rebind it via set_user_id" =
+  Mini.methods
+    [ ("whoami", fun inv _ -> (match inv.Mini.user_id with Some u -> Bson.str u | None -> Bson.Null));
+      ("login", fun inv _ -> inv.Mini.set_user_id (Some "alice"); Bson.Bool true) ];
+  let rebound = ref None in
+  let anon = Mini.call "whoami" [] = Bson.Null in
+  let as_user = Mini.apply ~user_id:(Some "u1") "whoami" [] = Bson.str "u1" in
+  let _ = Mini.apply ~set_user_id:(fun ?login_session:_ u -> rebound := u) "login" [] in
+  anon && as_user && !rebound = Some "alice"
+
+(* ── the typed method layer: one shared value; the codec IS the validation ── *)
+let%test "typed methods: handle decodes args + encodes result; a malformed call is a 400 BEFORE the handler" =
+  let m = Method.define "typed_sum" ~args:(Sift.a2 Sift.int Sift.int) ~result:Sift.int in
+  let ran = ref 0 in
+  Mini.handle m (fun _ (a, b) ->
+      incr ran;
+      a + b);
+  let ok = Mini.call "typed_sum" [ Bson.int 2; Bson.int 40 ] = Bson.Int 42 in
+  let bad = try ignore (Mini.call "typed_sum" [ Bson.str "x" ]); None with Mini.Error { code; _ } -> Some code in
+  ok && bad = Some "400" && !ran = 1
+
+let%test "ObjectID make / validate / reject" =
+  let o = Mini.ObjectID.make () in
+  String.length (Mini.ObjectID.to_hex_string o) = 24
+  && Mini.ObjectID.make ~hex:o () = o
+  && not (Mini.ObjectID.is_valid "nope")
+
+let%test "EJSON clone + key-order-insensitive equals" =
+  let v = doc [ ("a", Bson.int 1); ("b", Bson.Array [ Bson.int 1; Bson.int 2 ]) ] in
+  Mini.EJSON.equals (Mini.EJSON.clone v) v
+  && Mini.EJSON.equals (doc [ ("a", Bson.int 1); ("b", Bson.int 2) ]) (doc [ ("b", Bson.int 2); ("a", Bson.int 1) ])
+
+(* ── parameterized publications: the publication closure receives the subscription's params ── *)
+let%test "a publication receives its subscription params (parameterized cursor)" =
+  let posts = coll "posts_param" in
+  let _ = Mini.Collection.insert posts (doc [ ("room", Bson.int 1); ("t", Bson.String "a") ]) in
+  let _ = Mini.Collection.insert posts (doc [ ("room", Bson.int 2); ("t", Bson.String "b") ]) in
+  Mini.publish "byroom" (fun pub ->
+      match pub.Mini.params with
+      | [ Bson.Document [ ("room", r) ] ] -> Mini.Cursor (Mini.cursor posts ~selector:(doc [ ("room", r) ]) ())
+      | _ -> Mini.Cursor (Mini.cursor posts ()));
+  (* run with room=1: only the room-1 doc is replayed as an Added beat *)
+  let seen = ref [] in
+  let h =
+    Mini.run_publication "byroom" ~user_id:None ~params:[ Bson.Document [ ("room", Bson.int 1) ] ]
+      ~on:(function Added { fields; _ } -> seen := fields :: !seen | _ -> ())
+  in
+  h.stop ();
+  match !seen with [ fields ] -> List.assoc_opt "room" fields = Some (Bson.Int 1) | _ -> false
+
+let%test "a publication receives the native Accounts user_id" =
+  let owned = coll "owned_by_user" in
+  ignore (Mini.Collection.insert owned (doc [ ("owner", Bson.String "u1"); ("label", Bson.String "mine") ]));
+  ignore (Mini.Collection.insert owned (doc [ ("owner", Bson.String "u2"); ("label", Bson.String "theirs") ]));
+  Mini.publish "owned_by_me" (fun pub ->
+      match pub.Mini.user_id with
+      | None -> Mini.Cursors []
+      | Some user_id -> Mini.Cursor (Mini.Collection.find owned ~selector:(doc [ ("owner", Bson.String user_id) ]) ()));
+  let seen = ref [] in
+  let h =
+    Mini.run_publication "owned_by_me" ~user_id:(Some "u1") ~params:[]
+      ~on:(function
+        | Added { fields; _ } -> (
+          match List.assoc_opt "label" fields with Some (Bson.String label) -> seen := label :: !seen | _ -> ())
+        | _ -> ())
+  in
+  h.stop ();
+  let seen_anon = ref [] in
+  let h =
+    Mini.run_publication "owned_by_me" ~user_id:None ~params:[]
+      ~on:(function
+        | Added { fields; _ } -> seen_anon := fields :: !seen_anon
+        | _ -> ())
+  in
+  h.stop ();
+  !seen = [ "mine" ] && !seen_anon = []
+
+(* ── many who observe the same ── *)
+let%test "each subscription to the same query hears of a write, a late one of what is there, and one that ends leaves the others" =
+  let c = coll "same" in
+  let add id = ignore (Mini.Collection.insert c (doc [ ("_id", Bson.str id) ])) in
+  Mini.publish "same_p" (fun _ -> Mini.Cursor (Mini.Collection.find c ()));
+  let first, one = client "same_p" and second, two = client "same_p" in
+  add "a";
+  let late, three = client "same_p" in
+  let begun = ids late in
+  one.stop ();
+  one.stop ();
+  add "b";
+  two.stop ();
+  three.stop ();
+  ids first = [ "a" ] && ids second = [ "a"; "b" ] && begun = [ "a" ] && ids late = [ "a"; "b" ]
+
+let%test "of queries that are nearly the same each shows what it asks for" =
+  let c = coll "near" in
+  let quoted = {|b",r:"c|} in
+  List.iter
+    (fun (id, at, rank, name) -> ignore (Mini.Collection.insert c (doc [ ("_id", Bson.str id); ("at", Bson.float at); ("rank", Bson.int rank); ("name", Bson.str name) ])))
+    [ ("early", 1766563300.25, 2, "a"); ("late", 1766563300.75, 1, quoted) ];
+  let show query =
+    Mini.publish "near_p" (fun _ -> Mini.Cursor query);
+    let docs, live = client "near_p" in
+    (live, ids docs)
+  in
+  let since at = Mini.Collection.find c ~selector:(doc [ ("at", doc [ ("$gte", Bson.float at) ]) ]) () in
+  let first_by fields = Mini.Collection.find c ~sort:(doc (List.map (fun f -> (f, Bson.int 1)) fields)) ~limit:1 () in
+  let named fields = Mini.Collection.find c ~selector:(doc (List.map (fun (f, v) -> (f, Bson.str v)) fields)) () in
+  let shown =
+    List.map show
+      [ since 1766563300.; since 1766563300.5; first_by [ "at"; "rank" ]; first_by [ "rank"; "at" ]; named [ ("name", "b"); ("r", "c") ]; named [ ("name", quoted) ] ]
+  in
+  List.iter (fun ((h : live_handle), _) -> h.stop ()) shown;
+  List.map snd shown = [ [ "early"; "late" ]; [ "late" ]; [ "early" ]; [ "late" ]; []; [ "late" ] ]
+
+(* A database that tells later, when it is let go. *)
+module%fixture Later () = struct
+  include Burrow_core.Memory
+
+  let on_their_way = ref []
+  let fence _ f = on_their_way := f :: !on_their_way
+  let let_go () = match !on_their_way with f :: rest -> on_their_way := rest; f () | [] -> ()
+end
+
+let%test "a fence waits for each collection that somebody observes, and for no other" =
+  let module Late = Later () in
+  let module R = Make (Late) in
+  let publish name = R.publish name (fun _ -> R.Cursor (R.cursor (R.Collection.create ~name (Minimongo.create ())) ())) in
+  let subscribe name = R.run_publication name ~user_id:None ~params:[] ~on:ignore in
+  let opened = ref 0 in
+  let fence () = R.fence (fun () -> incr opened) in
+  List.iter publish [ "a"; "b" ];
+  fence ();
+  let nobody = !opened = 1 in
+  let a = subscribe "a" and again = subscribe "a" and b = subscribe "b" in
+  again.stop ();
+  again.stop ();
+  fence ();
+  Late.let_go ();
+  let one = !opened = 1 in
+  Late.let_go ();
+  let both = !opened = 2 in
+  a.stop ();
+  b.stop ();
+  fence ();
+  nobody && one && both && !opened = 3
+
+let%test "a publication of which one part fails leaves none of the others behind" =
+  let module Late = Later () in
+  let module R = Make (Late) in
+  let part fields = R.cursor (R.Collection.create (Minimongo.create ())) ~fields () in
+  let refused = doc [ ("a", Bson.int 1); ("b", Bson.int 0) ] in
+  R.publish "parts" (fun _ -> R.Cursors [ part (doc []); part refused ]);
+  let opened = ref false in
+  match R.run_publication "parts" ~user_id:None ~params:[] ~on:ignore with
+  | _ -> false
+  | exception Burrow_core.Refused.Refused _ -> R.fence (fun () -> opened := true); !opened
+
+let%test "collections: two anonymous collections get distinct synthetic names (no \"\" wire collision)" =
+  let a = Mini.Collection.create (Minimongo.create ()) and b = Mini.Collection.create (Minimongo.create ()) in
+  let na = Mini.Collection.name a and nb = Mini.Collection.name b in
+  na <> nb && na <> "" && nb <> ""
+
+let%test "whoever subscribes in another domain while there are writes sees all of them" =
+  let c = coll "storm" in
+  for k = 0 to 19 do
+    ignore (Mini.Collection.insert c (doc [ ("_id", Bson.str (string_of_int k)) ]))
+  done;
+  Mini.publish "storm_p" (fun _ -> Mini.Cursor (Mini.Collection.find c ()));
+  let writing = Atomic.make true in
+  let writer =
+    Domain.spawn (fun () ->
+        for k = 20 to 119 do
+          ignore (Mini.Collection.insert c (doc [ ("_id", Bson.str (string_of_int k)) ]))
+        done;
+        Atomic.set writing false)
+  in
+  (* 3 domains subscribe to the SAME query mid-write-storm: snapshot + buffered stream must cover
+     every doc for each. Delivery is asynchronous under contention (a write may return before its
+     event is delivered — the active drainer carries it), so each subscriber WAITS for its view to
+     converge rather than assuming synchronous delivery; the bound turns a genuine loss into a fail. *)
+  let counts =
+    List.init 3 (fun _ ->
+        Domain.spawn (fun () ->
+            let seen = Hashtbl.create 256 in
+            let h =
+              Mini.run_publication "storm_p" ~user_id:None ~params:[]
+                ~on:(function
+                  | Added { id; _ } -> Hashtbl.replace seen id ()
+                  | _ -> ())
+            in
+            while Atomic.get writing do
+              Domain.cpu_relax ()
+            done;
+            let spins = ref 0 in
+            while Hashtbl.length seen < 120 && !spins < 50_000_000 do
+              incr spins;
+              Domain.cpu_relax ()
+            done;
+            h.stop ();
+            Hashtbl.length seen))
+  in
+  let seen_counts = List.map Domain.join counts in
+  Domain.join writer;
+  List.for_all (fun n -> n = 120) seen_counts
+
+let%test "ordered observe: moved_to carries from/to indexes and changed_at the current index" =
+  let c = coll "ord_obs" in
+  let _ = Mini.Collection.insert c (doc [ ("_id", Bson.str "x"); ("r", Bson.int 1) ]) in
+  let _ = Mini.Collection.insert c (doc [ ("_id", Bson.str "y"); ("r", Bson.int 2) ]) in
+  let _ = Mini.Collection.insert c (doc [ ("_id", Bson.str "z"); ("r", Bson.int 3) ]) in
+  let moved = ref None and chg_at = ref (-1) in
+  let h =
+    Mini.Collection.observe (Mini.Collection.find c ~sort:(doc [ ("r", Bson.int 1) ]) ())
+      ~moved_to:(fun _ from to_ _ -> moved := Some (from, to_))
+      ~changed_at:(fun _ _ idx -> chg_at := idx)
+      ()
+  in
+  (* z's sort key drops to the front: order x,y,z → z,x,y — z moves index 2 → 0 *)
+  ignore (Mini.Collection.update c (doc [ ("_id", Bson.str "z") ]) (doc [ ("$set", doc [ ("r", Bson.int 0) ]) ]));
+  h.stop ();
+  !moved = Some (2, 0) && !chg_at = 0
+
+let%test "observe tells what becomes of the documents in its window, and fetches nothing for it" =
+  let module Unread = struct
+    include Burrow_core.Memory
+    let find _ _ = failwith "fetched"
+  end in
+  let module R = Make (Unread) in
+  let module C = R.Collection in
+  let c = C.create ~transform:(fun d -> Bson.doc [ ("name", Option.value (Bson.get d "_id") ~default:Bson.Null); ("n", Option.value (Bson.get d "n") ~default:Bson.Null) ]) (Minimongo.create ()) in
+  let put id n = ignore (C.update c ~upsert:true (doc [ ("_id", Bson.str id) ]) (doc [ ("$set", doc [ ("n", Bson.int n) ]) ])) in
+  List.iter2 put [ "a"; "b"; "c" ] [ 1; 2; 3 ];
+  let told = ref [] in
+  let say what d = told := (what, Bson.get_string d "name", Bson.get_int d "n") :: !told in
+  let h =
+    C.observe (C.find c ~sort:(doc [ ("n", Bson.int 1) ]) ~limit:2 ())
+      ~added:(say "added") ~changed:(fun d was -> say "was" was; say "is" d) ~removed:(say "removed") ()
+  in
+  put "a" 0; put "c" (-1);
+  h.stop ();
+  put "a" 7;
+  let a n what = (what, Some "a", Some n) and b what = (what, Some "b", Some 2) in
+  let first, later = List.partition (fun (what, _, _) -> what = "added") (List.rev !told) in
+  first = [ a 1 "added"; b "added"; ("added", Some "c", Some (-1)) ] && later = [ a 1 "was"; a 0 "is"; b "removed" ]
+
+let%test "ordered observe reads its window once to begin and once for each write, and hands out what the transform makes" =
+  let finds = ref 0 in
+  let module Counted = struct
+    include Burrow_core.Memory
+    let find c q = incr finds; find c q
+  end in
+  let module R = Make (Counted) in
+  let module C = R.Collection in
+  let named d = match Bson.get_string d "_id" with Some id -> Bson.doc [ ("name", Bson.str ("den " ^ id)) ] | None -> d in
+  let c = C.create ~transform:named (Minimongo.create ()) in
+  let add id = ignore (C.insert c (doc [ ("_id", Bson.str id) ])) in
+  List.iter add [ "a"; "c"; "d" ];
+  let told = ref [] and changed = ref 0 in
+  let h =
+    C.observe (C.find c ~sort:(doc [ ("_id", Bson.int 1) ]) ()) ()
+      ~added_at:(fun d at _ -> told := (Bson.get_string d "name", at) :: !told; if at = 0 then add "b")
+      ~changed_at:(fun _ _ _ -> incr changed)
+  in
+  let begun = !finds in
+  add "e";
+  ignore (C.update c ~multi:true (doc []) (doc [ ("$set", doc [ ("n", Bson.int 1) ]) ]));
+  h.stop ();
+  List.rev !told = [ (Some "den a", 0); (Some "den c", 1); (Some "den d", 2); (Some "den b", 1); (Some "den e", 4) ]
+  && !changed = 5 && begun = 2 && !finds = 4
+
+let%test "publication: a sorted+limited cursor maintains its top-N over the wire (window, not a leak)" =
+  let c = coll "win_pub" in
+  let add id s = ignore (Mini.Collection.insert c (doc [ ("_id", Bson.str id); ("score", Bson.int s) ])) in
+  add "a" 30; add "b" 20; add "k" 10;
+  Mini.publish "win_p" (fun _ -> Mini.Cursor (Mini.Collection.find c ~sort:(doc [ ("score", Bson.int (-1)) ]) ~limit:2 ()));
+  let live = Hashtbl.create 8 in
+  let s =
+    Mini.run_publication "win_p" ~user_id:None ~params:[]
+      ~on:(function
+        | Added { id; _ } -> Hashtbl.replace live id ()
+        | Removed { id; _ } -> Hashtbl.remove live id
+        | _ -> ())
+  in
+  (* initial top-2 *)
+  let init_ok = Hashtbl.mem live "a" && Hashtbl.mem live "b" && Hashtbl.length live = 2 in
+  (* a better-ranked doc displaces the boundary doc on the live wire *)
+  add "d" 40;
+  let windowed = Hashtbl.mem live "d" && Hashtbl.mem live "a" && (not (Hashtbl.mem live "b")) && Hashtbl.length live = 2 in
+  s.stop ();
+  init_ok && windowed
+
+let%test "a part of a list comes with how many there are in all, and with each other number" =
+  let c = coll "total_pub" in
+  let add id room = ignore (Mini.Collection.insert c (doc [ ("_id", Bson.str id); ("room", Bson.str room) ])) in
+  List.iter (fun id -> add id "den") [ "a"; "b"; "c" ];
+  Mini.publish "total_p" (fun _ -> Mini.With_total ("total_p|", Mini.Collection.find c ~selector:(doc [ ("room", Bson.str "den") ]) ~limit:2 ()));
+  let told = ref [] and shown = ref 0 in
+  let on = function
+    | (Added { collection; fields; _ } | Changed { collection; fields; _ }) when collection = Publication.totals ->
+        told := Publication.total_of (Bson.Document fields) :: !told
+    | Added _ -> incr shown
+    | _ -> ()
+  in
+  let live = Mini.run_publication "total_p" ~user_id:None ~params:[] ~on in
+  add "d" "den"; add "e" "burrow";
+  ignore (Mini.Collection.remove c (doc [ ("_id", Bson.str "d") ]));
+  live.stop ();
+  add "f" "den";
+  !shown = 2 && List.rev !told = [ 3; 4; 3 ]
+
+let%test "a publication of nothing sends nothing" =
+  Mini.publish "empty_p" (fun _ -> Mini.Cursors []);
+  let docs, live = client "empty_p" in
+  live.stop ();
+  ids docs = []

@@ -9,4 +9,10 @@
  (name fennec_pwa)
  (public_name fennec.pwa)
  (wrapped false)
- (libraries paw ))
+ (libraries paw )
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -1,9 +1,8 @@
-; Tests for the client live-data layer: the merge store's §5b precedence/refcount semantics (pure)
-; and the Fur `find` binding's reactivity (Fur signals run native, so this needs no browser).
+; What a developer is told on stderr.
 
 (test
- (name test_pulse_live)
- (modules test_pulse_live)
+ (name test_what_is_not_sent)
+ (modules test_what_is_not_sent)
  (libraries
   fennec.pulse.live
   fennec.pulse.method

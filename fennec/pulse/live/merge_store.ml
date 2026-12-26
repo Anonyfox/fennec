@@ -301,6 +301,63 @@ let fetch t name ?selector ?sort ?(skip = 0) ?limit ?fields () : Bson.t array =
   | Some n when n <= 0 -> [||]
   | _ -> Array.of_list (C.fetch (C.find (store t name) ?selector ?sort ~skip:(max 0 skip) ?limit ?fields ()))
 
+let%fixture one = function [| doc |] -> Some doc | _ -> None
+
+(* ── merge store ── *)
+let%test "added then fetch finds the merged doc" =
+  let s = create () in
+  added s ~sub:"a" ~collection:"items" ~id:"1" ~fields:[ ("n", Bson.int 1) ];
+  match one (fetch s "items" ()) with
+  | Some d -> Bson.get d "_id" = Some (Bson.String "1") && Bson.get d "n" = Some (Bson.Int 1)
+  | None -> false
+
+let%test "earliest subscription wins a field conflict" =
+  let s = create () in
+  added s ~sub:"a" ~collection:"c" ~id:"1" ~fields:[ ("x", Bson.int 10) ];
+  added s ~sub:"b" ~collection:"c" ~id:"1" ~fields:[ ("x", Bson.int 20) ];
+  match one (fetch s "c" ()) with Some d -> Bson.get d "x" = Some (Bson.Int 10) | None -> false
+
+let%test "progressive enrichment merges fields across subscriptions" =
+  let s = create () in
+  added s ~sub:"a" ~collection:"c" ~id:"1" ~fields:[ ("title", Bson.str "T") ];
+  added s ~sub:"b" ~collection:"c" ~id:"1" ~fields:[ ("body", Bson.str "B") ];
+  match one (fetch s "c" ()) with
+  | Some d -> Bson.get d "title" = Some (Bson.String "T") && Bson.get d "body" = Some (Bson.String "B")
+  | None -> false
+
+let%test "doc survives while any subscription covers it, dropped when none do" =
+  let s = create () in
+  added s ~sub:"a" ~collection:"c" ~id:"1" ~fields:[ ("n", Bson.int 1) ];
+  added s ~sub:"b" ~collection:"c" ~id:"1" ~fields:[ ("n", Bson.int 1) ];
+  removed s ~sub:"a" ~collection:"c" ~id:"1";
+  let still = Array.length (fetch s "c" ()) = 1 in
+  removed s ~sub:"b" ~collection:"c" ~id:"1";
+  still && Array.length (fetch s "c" ()) = 0
+
+let%test "changed updates a field; sub_stopped drops the subscription's docs" =
+  let s = create () in
+  added s ~sub:"a" ~collection:"c" ~id:"1" ~fields:[ ("n", Bson.int 1) ];
+  changed s ~sub:"a" ~collection:"c" ~id:"1" ~fields:[ ("n", Bson.int 9) ] ~cleared:[];
+  let updated = match one (fetch s "c" ()) with Some d -> Bson.get d "n" = Some (Bson.Int 9) | None -> false in
+  sub_stopped s "a";
+  updated && Array.length (fetch s "c" ()) = 0
+
+(* ── edge cases proven covered ── *)
+let%test "merge store: removed of an unknown id (and a double-remove) is a safe no-op" =
+  let s = create () in
+  removed s ~sub:"a" ~collection:"c" ~id:"ghost";
+  (* never added *)
+  added s ~sub:"a" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 1) ];
+  removed s ~sub:"a" ~collection:"c" ~id:"x";
+  removed s ~sub:"a" ~collection:"c" ~id:"x";
+  (* double remove *)
+  Array.length (fetch s "c" ()) = 0
+
+let%test "changed: a changed for a doc this sub never added creates it (Meteor-tolerant, not dropped)" =
+  let s = create () in
+  changed s ~sub:"a" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 1) ] ~cleared:[];
+  match fetch s "c" () with [| d |] -> Bson.get d "v" = Some (Bson.Int 1) | _ -> false
+
 (* aggregation over a collection, with $lookup / $unionWith foreign collections resolved across the
    client's OTHER collections — the same multi-collection joins the server does, now on the client.
    One lock acquisition = a consistent multi-collection snapshot (the pipeline is pure compute; the
@@ -310,6 +367,20 @@ let aggregate t name (pipeline : Bson.t list) : Bson.t array =
       let cv = ensure_collection t name in
       let others name = match Hashtbl.find_opt t.collections name with Some o -> o.store | None -> C.plain () in
       Array.of_list (C.aggregate ~others cv.store pipeline))
+
+(* ── client-side aggregation across the cache's many collections ── *)
+let%test "client aggregate: $lookup joins across the client's collections" =
+  let s = create () in
+  added s ~sub:"x" ~collection:"customers" ~id:"c7" ~fields:[ ("name", Bson.str "Ada") ];
+  added s ~sub:"x" ~collection:"orders" ~id:"o1" ~fields:[ ("cust", Bson.str "c7") ];
+  match
+    Array.to_list
+      (aggregate s "orders"
+         [ Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "customers"); ("localField", Bson.str "cust");
+                                       ("foreignField", Bson.str "_id"); ("as", Bson.str "c") ]) ] ])
+  with
+  | [ row ] -> (match Bson.get row "c" with Some (Bson.Array [ cust ]) -> Bson.get cust "name" = Some (Bson.String "Ada") | _ -> false)
+  | _ -> false
 
 (* SSR / hydration seed: install docs into a collection as if from one sub. One atomic section, so
    the whole burst fires each touched collection ONCE (O(W), not O(W²) re-snapshots). *)
@@ -345,6 +416,78 @@ let seed t ~sub ~collection (docs : Bson.t list) =
           | _ -> ())
         docs)
 
+(* ── coalescing: a burst of mutations notifies each reactive view ONCE, not per-doc (the O(W^2)
+   subscription-replay guard) ── *)
+let%test "merge store: a seed burst fires a view's listeners ONCE (coalesced, not W times)" =
+  let box = create () in
+  let fires = ref 0 in
+  let _ = on_change box "tasks" (fun () -> incr fires) in
+  seed box ~sub:"s1" ~collection:"tasks"
+    [ Bson.doc [ ("_id", Bson.str "a") ]; Bson.doc [ ("_id", Bson.str "b") ]; Bson.doc [ ("_id", Bson.str "c") ] ];
+  !fires = 1
+
+(* ── MONGO-idGeneration collections: the typed Object_id _id survives on the client ── *)
+let%test "MONGO collection: a seeded Object_id _id survives the merge + a live change (not coerced)" =
+  let s = create () in
+  let oid = String.make 24 'a' in
+  seed s ~sub:"s1" ~collection:"things" [ Bson.doc [ ("_id", Bson.Object_id oid); ("n", Bson.int 1) ] ];
+  let is_oid () =
+    match one (fetch s "things" ()) with
+    | Some d -> ( match Bson.get d "_id" with Some (Bson.Object_id x) -> x = oid | _ -> false)
+    | None -> false
+  in
+  let seeded = is_oid () in
+  (* a live change carries the id as a hex STRING on the wire; the collection stays MONGO so the _id
+     is reconstructed as Object_id (so find/$lookup by _id keep matching the server) *)
+  changed s ~sub:"s1" ~collection:"things" ~id:oid ~fields:[ ("n", Bson.int 2) ] ~cleared:[];
+  seeded && is_oid ()
+  && (match one (fetch s "things" ()) with Some d -> Bson.get d "n" = Some (Bson.Int 2) | None -> false)
+
+let%test "MONGO collection: a String-_id doc seeded BEFORE an Object_id doc is still typed Object_id (mixed batch)" =
+  let s = create () in
+  let a = String.make 24 'a' and b = String.make 24 'b' in
+  (* the String-_id doc comes FIRST; an Object_id doc follows in the SAME group → whole collection MONGO *)
+  seed s ~sub:"s1" ~collection:"things" [ Bson.doc [ ("_id", Bson.str a) ]; Bson.doc [ ("_id", Bson.Object_id b) ] ];
+  (* every doc must read back with an Object_id _id, and a find BY Object_id must match the first one *)
+  let all_typed =
+    Array.for_all (fun d -> match Bson.get d "_id" with Some (Bson.Object_id _) -> true | _ -> false) (fetch s "things" ())
+  in
+  let found = fetch s "things" ~selector:(Bson.doc [ ("_id", Bson.Object_id a) ]) () in
+  all_typed && Array.length found = 1
+
+let%test "seed: a duplicate _id within one group resolves to a single row (union of fields)" =
+  let s = create () in
+  seed s ~sub:"a" ~collection:"c"
+    [ Bson.doc [ ("_id", Bson.str "d"); ("x", Bson.int 1) ]; Bson.doc [ ("_id", Bson.str "d"); ("y", Bson.int 2) ] ];
+  match fetch s "c" () with
+  | [| row |] -> Bson.get row "x" = Some (Bson.Int 1) && Bson.get row "y" = Some (Bson.Int 2)
+  | _ -> false
+
+let%test "multicore: an SSR-shared store survives concurrent domain seeds + deltas + reads, exactly" =
+  let s = create () in
+  let listener_fires = Atomic.make 0 in
+  let _ = on_change s "c" (fun () -> Atomic.incr listener_fires) in
+  let domains =
+    List.init 4 (fun w ->
+        Domain.spawn (fun () ->
+            let sub = "s" ^ string_of_int w in
+            (* a seed burst + live deltas + interleaved reads, per domain on ITS OWN sub *)
+            seed s ~sub ~collection:"c"
+              (List.init 25 (fun k -> Bson.doc [ ("_id", Bson.str (Printf.sprintf "%d-%d" w k)) ]));
+            for k = 0 to 24 do
+              let id = Printf.sprintf "%d-%d" w k in
+              changed s ~sub ~collection:"c" ~id ~fields:[ ("v", Bson.int k) ] ~cleared:[];
+              ignore (fetch s "c" ())
+            done;
+            (* drop the odd ones *)
+            for k = 0 to 24 do
+              if k mod 2 = 1 then removed s ~sub ~collection:"c" ~id:(Printf.sprintf "%d-%d" w k)
+            done))
+  in
+  List.iter Domain.join domains;
+  (* 4 domains × 13 surviving (even k of 0..24) = 52; every fire happened outside the lock *)
+  Array.length (fetch s "c" ()) = 52 && Atomic.get listener_fires > 0
+
 (* on a sub's first [ready], drop any doc it SEEDED but the live snapshot didn't re-confirm — the
    quiescence pass that keeps SSR fast-render from leaving stale rows behind.
 
@@ -361,6 +504,27 @@ let quiesce t sub =
       | Some set ->
           Hashtbl.iter (fun (collection, id) () -> removed_u t ~sub ~collection ~id) set;
           Hashtbl.remove t.tentative sub)
+
+(* ── seed↔live quiescence: SSR-seeded docs the live snapshot doesn't re-confirm are dropped ── *)
+let%test "quiesce: a seeded doc the live snapshot doesn't re-confirm is dropped on ready" =
+  let s = create () in
+  seed s ~sub:"s1" ~collection:"c"
+    [ Bson.doc [ ("_id", Bson.str "D"); ("n", Bson.int 1) ]; Bson.doc [ ("_id", Bson.str "E"); ("n", Bson.int 2) ] ];
+  let both = Array.length (fetch s "c" ()) = 2 in
+  (* the live snapshot re-confirms only D; E was deleted server-side between SSR and the socket *)
+  added s ~sub:"s1" ~collection:"c" ~id:"D" ~fields:[ ("n", Bson.int 1) ];
+  quiesce s "s1";
+  let only_d =
+    match Array.to_list (fetch s "c" ()) with [ d ] -> Bson.get d "_id" = Some (Bson.String "D") | _ -> false
+  in
+  both && only_d
+
+let%test "quiesce: a live `changed` also confirms a seeded doc (kept, not dropped)" =
+  let s = create () in
+  seed s ~sub:"s1" ~collection:"c" [ Bson.doc [ ("_id", Bson.str "D"); ("n", Bson.int 1) ] ];
+  changed s ~sub:"s1" ~collection:"c" ~id:"D" ~fields:[ ("n", Bson.int 9) ] ~cleared:[];
+  quiesce s "s1";
+  (match Array.to_list (fetch s "c" ()) with [ d ] -> Bson.get d "n" = Some (Bson.Int 9) | _ -> false)
 
 (* ---- persistence snapshot (PWA tier 2) --------------------------------------
    Extract ONE subscription's current contribution, grouped by collection — exactly the SEED format,
@@ -406,6 +570,26 @@ let snapshot_sub t ~(sub : string) : (string * Bson.t list) list =
             info.contributed;
           Hashtbl.fold (fun coll docs acc -> (coll, !docs) :: acc) by_coll [])
 
+(* ── PWA persistence primitives: snapshot_sub (tier 2) + the outbox codec & stub replay (tier 3) ── *)
+let%test "snapshot_sub: round-trips through the seed path; takes only the sub's own fields; tentative on restore" =
+  let s = create () in
+  added s ~sub:"a" ~collection:"tasks" ~id:"t1" ~fields:[ ("title", Bson.str "x") ];
+  added s ~sub:"a" ~collection:"notes" ~id:"n1" ~fields:[ ("body", Bson.str "y") ];
+  (* another sub overlays a field on t1 — the snapshot of "a" must NOT carry it *)
+  added s ~sub:"other" ~collection:"tasks" ~id:"t1" ~fields:[ ("extra", Bson.int 9) ];
+  let groups = snapshot_sub s ~sub:"a" in
+  let restored = create () in
+  List.iter (fun (collection, docs) -> seed restored ~sub:"a" ~collection docs) groups;
+  let t1 = fetch restored "tasks" ~selector:(Bson.doc [ ("_id", Bson.str "t1") ]) () in
+  let n1 = fetch restored "notes" () in
+  Array.length t1 = 1
+  && Bson.get t1.(0) "title" = Some (Bson.String "x")
+  && Bson.get t1.(0) "extra" = None (* the other sub's overlay stayed out *)
+  && Array.length n1 = 1
+  (* restored docs are TENTATIVE: a quiesce with no re-confirmation prunes them (died while away) *)
+  && (quiesce restored "a";
+      Array.length (fetch restored "tasks" ()) = 0)
+
 (* ---- optimistic simulation (latency compensation) --------------------------
    A method stub's writes ride a SIM SUB: a virtual subscription from the negative precedence band,
    so its field values win over every real subscription instantly — and "rollback" when the server's
@@ -420,6 +604,74 @@ let begin_sim t sub =
         t.sim_seq <- t.sim_seq - 1;
         Hashtbl.replace t.subs sub { order = t.sim_seq; contributed = Hashtbl.create 16 }
       end)
+
+(* ── optimistic simulation: a sim sub wins, rolls back via sub_stopped, and can hide (delete) ── *)
+let%test "sim: a simulation's field wins over the real sub; dropping it reveals server truth" =
+  let s = create () in
+  added s ~sub:"real" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 1) ];
+  begin_sim s "sim:m1";
+  changed s ~sub:"sim:m1" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 99) ] ~cleared:[];
+  let optimistic = match fetch s "c" () with [| d |] -> Bson.get d "v" = Some (Bson.Int 99) | _ -> false in
+  sub_stopped s "sim:m1";
+  let revealed = match fetch s "c" () with [| d |] -> Bson.get d "v" = Some (Bson.Int 1) | _ -> false in
+  optimistic && revealed
+
+let%test "sim: a LATER simulation wins over an earlier one on the same field" =
+  let s = create () in
+  begin_sim s "sim:a";
+  begin_sim s "sim:b";
+  added s ~sub:"sim:a" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 1) ];
+  changed s ~sub:"sim:b" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 2) ] ~cleared:[];
+  match fetch s "c" () with [| d |] -> Bson.get d "v" = Some (Bson.Int 2) | _ -> false
+
+(* ── server-wins under BUGGY stubs: the reveal (sub_stopped) is the arbiter, whatever the stub did ── *)
+let%test "server-wins: a PHANTOM optimistic insert (server never created it) vanishes at reveal" =
+  let s = create () in
+  begin_sim s "sim:m";
+  added s ~sub:"sim:m" ~collection:"c" ~id:"ghost" ~fields:[ ("v", Bson.int 1) ];
+  let shown = Array.length (fetch s "c" ()) = 1 in
+  sub_stopped s "sim:m";
+  (* [updated] arrived; no real sub ever confirmed "ghost" *)
+  shown && Array.length (fetch s "c" ()) = 0
+
+let%test "server-wins: conflicting stub values lose to the server's, and stub-only junk fields vanish" =
+  let s = create () in
+  added s ~sub:"real" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 1) ];
+  begin_sim s "sim:m";
+  (* a buggy stub: wrong value AND a field the server never writes *)
+  changed s ~sub:"sim:m" ~collection:"c" ~id:"x"
+    ~fields:[ ("v", Bson.int 999); ("junk", Bson.str "oops") ]
+    ~cleared:[];
+  (* the server's true delta lands (fence-ordered) BEFORE updated *)
+  changed s ~sub:"real" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 2) ] ~cleared:[];
+  let optimistic =
+    match fetch s "c" () with
+    | [| d |] -> Bson.get d "v" = Some (Bson.Int 999) && Bson.get d "junk" = Some (Bson.String "oops")
+    | _ -> false
+  in
+  sub_stopped s "sim:m";
+  let revealed =
+    match fetch s "c" () with
+    | [| d |] -> Bson.get d "v" = Some (Bson.Int 2) && Bson.get d "junk" = None
+    | _ -> false
+  in
+  optimistic && revealed
+
+let%test "server-wins: overlapping in-flight simulations resolve independently, in any updated order" =
+  let s = create () in
+  added s ~sub:"real" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 1) ];
+  begin_sim s "sim:m1";
+  begin_sim s "sim:m2";
+  changed s ~sub:"sim:m1" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 10) ] ~cleared:[];
+  changed s ~sub:"sim:m2" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 20) ] ~cleared:[];
+  let v () = match fetch s "c" () with [| d |] -> Bson.get d "v" | _ -> None in
+  let later_wins = v () = Some (Bson.Int 20) in
+  sub_stopped s "sim:m1";
+  (* m1's updated first: m2's overlay still stands *)
+  let m2_stands = v () = Some (Bson.Int 20) in
+  sub_stopped s "sim:m2";
+  let truth = v () = Some (Bson.Int 1) in
+  later_wins && m2_stands && truth
 
 (* optimistically DELETE [id] for the duration of [sub] (a sim registered via {!begin_sim}): the doc
    leaves the visible store but its view survives — dropping the sim restores it (unless a real
@@ -436,6 +688,21 @@ let sim_hide t ~sub ~collection ~id =
               track t sub collection id;
               recompute t cv id dv))
 
+let%test "sim_hide: an optimistic delete hides the doc; dropping the sim restores it — unless really gone" =
+  let s = create () in
+  added s ~sub:"real" ~collection:"c" ~id:"x" ~fields:[ ("v", Bson.int 1) ];
+  added s ~sub:"real" ~collection:"c" ~id:"y" ~fields:[ ("v", Bson.int 2) ];
+  begin_sim s "sim:m";
+  sim_hide s ~sub:"sim:m" ~collection:"c" ~id:"x";
+  sim_hide s ~sub:"sim:m" ~collection:"c" ~id:"y";
+  let hidden = Array.length (fetch s "c" ()) = 0 in
+  (* the server really removed y meanwhile; x it kept *)
+  removed s ~sub:"real" ~collection:"c" ~id:"y";
+  sub_stopped s "sim:m";
+  let after = fetch s "c" () in
+  hidden && Array.length after = 1
+  && (match Bson.get after.(0) "_id" with Some (Bson.String "x") -> true | _ -> false)
+
 (* on reconnect: re-mark everything [sub] currently holds as tentative, so the resubscription's fresh
    snapshot (which re-adds the still-present docs, confirming them) plus the [ready] {!quiesce} drops
    whatever the server stopped sending during the outage — the same quiescence pass that heals the
@@ -445,3 +712,17 @@ let resync_begin t sub =
       match Hashtbl.find_opt t.subs sub with
       | None -> ()
       | Some info -> Hashtbl.iter (fun _ (collection, id) -> mark_tentative_u t sub collection id) info.contributed)
+
+(* ── reconnect resync: resync_begin + quiesce heals the cache (drops docs the server no longer sends) ── *)
+let%test "resync_begin + quiesce drops a doc the post-reconnect snapshot no longer includes" =
+  let s = create () in
+  added s ~sub:"s1" ~collection:"c" ~id:"D" ~fields:[ ("n", Bson.int 1) ];
+  added s ~sub:"s1" ~collection:"c" ~id:"E" ~fields:[ ("n", Bson.int 2) ];
+  (* reconnect: re-mark all of s1's docs tentative; the resubscription re-adds only D (E was deleted
+     during the outage), then quiesce on the new ready *)
+  resync_begin s "s1";
+  added s ~sub:"s1" ~collection:"c" ~id:"D" ~fields:[ ("n", Bson.int 1) ];
+  quiesce s "s1";
+  match Array.to_list (fetch s "c" ()) with
+  | [ d ] -> Bson.get d "_id" = Some (Bson.String "D")
+  | _ -> false

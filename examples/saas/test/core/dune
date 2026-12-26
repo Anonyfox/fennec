@@ -1,22 +1,12 @@
-; Packboard's core proofs as plain self-asserting executables (an inline let%test can't boot a backend,
-; and the collections are isomorphic — the js-physics rule keeps their tests out of the lib):
-; - test_rules: the pure rules both sides run — card ranks, the plan's limits and their words, due days,
-;   the roles' wire names;
-; - test_packs: a pack's whole life on the embedded engine with time as an argument — founding it, the
-;   plan's limits, inviting (resend, wrong account, a full pack), TENANCY (another pack's member reaches
-;   nothing), roles and the last alpha, the activity feed, the Monday digest through run_due, and the
-;   danger zone's cascade down to the accounts org and its audit log.
-(executables
- (names test_rules test_packs)
+; A pack's whole life on the embedded engine with time as an argument: founding it, the plan's limits, inviting (again, the
+; wrong account, a full pack), another pack's member who reaches nothing, roles and the last alpha, the activity feed, the
+; Monday digest through run_due, and what goes with a pack that is deleted, down to its audit log. (The rules alone are
+; tested where they stand, in collections/.)
+(executable
+ (name test_packs)
  (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec.data pb_collections pb_workflows
    eio eio_main eio.unix unix mirage-crypto-rng.unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_rules.exe)
- (action
-  (run ./test_rules.exe)))
 
 (rule
  (alias runtest)

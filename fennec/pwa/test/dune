@@ -1,7 +1,0 @@
-; Unit tests for the PWA generation layer — pure string assertions, no browser, no server.
-
-(test
- (name test_pwa)
- (libraries fennec.pwa hunt.unit)
- (preprocess
-  (pps hunt.ppx)))

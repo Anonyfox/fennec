@@ -71,6 +71,35 @@ let find t name ?selector ?sort ?skip ?limit ?fields () : Bson.t list Fur.signal
   Fur.on_cleanup stop;
   result
 
+(* ── Fur binding ── *)
+let%test "Live.find signal recomputes reactively as the store changes" =
+  let lv = create () in
+  let result = find lv "items" () in
+  let empty = List.length (Fur.peek result) = 0 in
+  Merge_store.added (store lv) ~sub:"a" ~collection:"items" ~id:"1" ~fields:[ ("n", Bson.int 1) ];
+  let one_doc = match Fur.peek result with [ d ] -> Bson.get d "n" = Some (Bson.Int 1) | _ -> false in
+  Merge_store.added (store lv) ~sub:"a" ~collection:"items" ~id:"2" ~fields:[ ("n", Bson.int 2) ];
+  empty && one_doc && List.length (Fur.peek result) = 2
+
+(* ── B1: the recompute scheduler — a delta burst coalesces to one recompute per batch window ── *)
+let%test "scheduler: a 5-delta burst is ONE coalesced recompute under a batched scheduler" =
+  let queue = ref [] in
+  set_scheduler (fun k -> queue := k :: !queue);
+  let lv = create () in
+  let sig_ = find lv "c" () in
+  let recomputes = ref (-1) in
+  let stop = Fur.watch (fun () -> ignore (Fur.get sig_); incr recomputes) in
+  for k = 1 to 5 do
+    Merge_store.added (store lv) ~sub:"a" ~collection:"c" ~id:(string_of_int k) ~fields:[ ("v", Bson.int k) ]
+  done;
+  let during = !recomputes = 0 (* nothing recomputed yet: all five deltas pended one thunk *) in
+  let batched = List.length !queue = 1 in
+  List.iter (fun k -> k ()) !queue;
+  let after = !recomputes >= 1 && List.length (Fur.get sig_) = 5 in
+  stop ();
+  set_scheduler (fun k -> k ());
+  during && batched && after
+
 (* ---- the typed reads ---- *)
 
 (* the fields of a document that a selector or an order names *)
@@ -163,3 +192,31 @@ let aggregate t name (pipeline : Bson.t list) : Bson.t list Fur.signal =
   in
   Fur.on_cleanup stop;
   result
+
+let%test "Live.aggregate recomputes reactively as the primary collection changes" =
+  let lv = create () in
+  let r = aggregate lv "nums" [ Bson.doc [ ("$match", Bson.doc []) ] ] in
+  let before = List.length (Fur.peek r) in
+  Merge_store.added (store lv) ~sub:"a" ~collection:"nums" ~id:"1" ~fields:[ ("v", Bson.int 1) ];
+  before = 0 && List.length (Fur.peek r) = 1
+
+(* the same, over a live read (a list) *)
+let%fixture only = function [ doc ] -> Some doc | _ -> None
+
+let%test "Live.aggregate recomputes when a FOREIGN $lookup collection changes (not just the primary)" =
+  let lv = create () in
+  Merge_store.added (store lv) ~sub:"a" ~collection:"orders" ~id:"o1" ~fields:[ ("cust", Bson.str "c1") ];
+  let r =
+    aggregate lv "orders"
+      [ Bson.doc [ ("$lookup", Bson.doc [ ("from", Bson.str "customers"); ("localField", Bson.str "cust");
+                                    ("foreignField", Bson.str "_id"); ("as", Bson.str "c") ]) ] ]
+  in
+  let before = match only (Fur.peek r) with Some row -> Bson.get row "c" = Some (Bson.Array []) | None -> false in
+  (* a change to the FOREIGN collection must retrigger the join *)
+  Merge_store.added (store lv) ~sub:"a" ~collection:"customers" ~id:"c1" ~fields:[ ("name", Bson.str "Ada") ];
+  let after =
+    match only (Fur.peek r) with
+    | Some row -> ( match Bson.get row "c" with Some (Bson.Array [ cust ]) -> Bson.get cust "name" = Some (Bson.String "Ada") | _ -> false)
+    | None -> false
+  in
+  before && after

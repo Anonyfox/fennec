@@ -1,28 +1,16 @@
-; Unit tests for the fennec_dev library's pure/testable parts. Tests for crash_limiter,
-; diagnostics, instance, report, run, artifact, dev_proto, discover, port, server_proc,
-; suites, and ui moved inline into their source modules.
+; What needs processes of its own: whatever else is tested stands in the modules.
 
 (tests
  (names
-  test_dune_watch
   test_pidfile
-  test_assets
-  test_tty
-  test_pool
   test_reaper
   test_lifeline
-  test_turns
-  test_dev_db)
+  test_turns)
  (modules
-  test_dune_watch
   test_pidfile
-  test_assets
-  test_tty
-  test_pool
   test_reaper
   test_lifeline
-  test_turns
-  test_dev_db)
+  test_turns)
  (libraries fennec_dev fennec_fastlane fennec_tty paw fennec.host fennec_testcmd unix))
 
 ; What only the whole program shows: a command in the wrong place, or typed by hand.

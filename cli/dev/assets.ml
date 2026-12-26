@@ -4,6 +4,10 @@ type change = Nothing | Css_only | Reload
 
 let classify ~css ~other = if other then Reload else if css then Css_only else Nothing
 
+let%test "styles alone are swapped, and anything else needs a reload" =
+  classify ~css:false ~other:false = Nothing && classify ~css:true ~other:false = Css_only
+  && classify ~css:false ~other:true = Reload && classify ~css:true ~other:true = Reload
+
 type t = { dir : string; hashes : (string, Digest.t) Hashtbl.t }
 
 let create ~dir = { dir; hashes = Hashtbl.create 64 }
@@ -44,3 +48,17 @@ let poll t =
   classify ~css:!css ~other:!other
 
 let seed t = ignore (poll t)
+
+let%test_unit "what has changed in the folder of the bundles, also below it, and what has gone" =
+  Hunt_unit.with_files [ ("main.css", "a{}"); ("main.js", "x=1") ] @@ fun dir ->
+  let write name text = Out_channel.with_open_bin (Filename.concat dir name) (fun out -> output_string out text) in
+  let t = create ~dir in
+  seed t;
+  let then_ what change expected = change (); Hunt_unit.check what (poll t = expected && poll t = Nothing) in
+  then_ "nothing since the start" ignore Nothing;
+  then_ "a style" (fun () -> write "main.css" "a{color:red}") Css_only;
+  then_ "a script" (fun () -> write "main.js" "x=2") Reload;
+  then_ "a style that is gone" (fun () -> Sys.remove (Filename.concat dir "main.css")) Reload;
+  Unix.mkdir (Filename.concat dir "sub") 0o755;
+  then_ "a new module below" (fun () -> write "sub/app.mjs" "export const x = 1") Reload;
+  then_ "and a change of it" (fun () -> write "sub/app.mjs" "export const x = 2") Reload

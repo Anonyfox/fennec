@@ -9,6 +9,9 @@
 
 type role = Alpha | Builder | Scout [@@deriving model]
 
+let%test "the form of the members posts a role as it is stored" =
+  List.for_all (fun role -> Sift.encode_json role_codec role = Printf.sprintf "%S" (role_slug role)) roles
+
 type t = {
   id : string;
   pack : string;

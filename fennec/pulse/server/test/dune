@@ -1,22 +1,4 @@
-; Full-stack DDP-server test driven by a FAKE Ws_channel (just the callback record): proves
-; frame -> decode -> session -> glue -> reactive -> encode -> frame end to end, with no Eio / no
-; real socket. Its live twin (test_realtime, below) runs the same stack over a REAL WebSocket.
-
-(test
- (name test_pulse_server)
- (modules test_pulse_server)
- (libraries
-  fennec.pulse.server
-  fennec.pulse
-  fennec.pulse.method
-  fennec.ddp
-  paw
-  fennec.bson
-  hunt.unit)
- (preprocess
-  (pps hunt.ppx)))
-
-; The live counterpart to the fake-channel proof above: the same DDP stack behind Paw's own server, driven over real websockets
+; DDP behind Paw's own server, driven over real websockets
 ; by hunt's client in one Eio process, with one client that never reads beside the others. No ppx: it's a plain main whose exit
 ; code is the verdict.
 

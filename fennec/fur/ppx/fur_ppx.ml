@@ -46,3 +46,179 @@ let impl str =
 let _ = Collection_deriver.deriver
 
 let () = Driver.register_transformation "fennec" ~impl ~rules:Burrow_ppx_rules.Queries.rules
+
+(* a file of web/ as it is left for one of the two sides *)
+type%fixture kind = Method | Handler
+
+let%fixture side ~browser kind path text =
+  methods := kind = Method;
+  handlers := kind = Handler;
+  for_the_browser := browser;
+  let source = Lexing.from_string text in
+  Lexing.set_filename source path;
+  match Pprintast.string_of_structure (Driver.map_structure (Parse.implementation source)) with
+  | text -> text
+  | exception exn -> ( match Location.Error.of_exn exn with Some e -> "Error: " ^ Location.Error.message e | None -> raise exn)
+
+let%fixture in_the_browser kind = side ~browser:true kind
+let%fixture on_the_server kind = side ~browser:false kind
+let%fixture is_refused text = List.exists (fun prefix -> String.starts_with ~prefix text) [ "Error: fennec: "; "Error: fur: " ]
+
+let%fixture both text = [ on_the_server Method "web/methods/add_note.mlx" text; in_the_browser Method "web/methods/add_note.mlx" text ]
+let%fixture is_told_of_a_method ~that text = List.for_all (fun told -> is_refused told && Hunt_unit.contains told that) (both text)
+let%fixture is_fine text = List.for_all (fun compiled -> not (is_refused compiled)) (both text)
+let%fixture by_hand = {|Pulse.method_ "add_note" ~args:(Sift.a1 Sift.string) ~result:Sift.unit ~server:(fun _ text -> Note.add text) ()|}
+
+let%test "a typed function and a call of Pulse.method_ are methods" =
+  is_fine "let add_note (text : string) : unit = Note.add text"
+  && is_fine ("let add_note = " ^ by_hand)
+  && is_fine ("let add_note : (string, unit) Method.t = (" ^ by_hand ^ ")")
+
+let%test "a method that does not say what it returns is told, with the way to write it" =
+  List.for_all
+    (is_told_of_a_method ~that:"annotate what this method returns — the wire contract is derived from the signature, as in `let add_note (text : string)")
+    [ "let add_note (text : string) = Note.add text"; "let add_note text = Note.add text"; "let add_note = function text -> Note.add text" ]
+
+let%test "a file without the method of its name is told" =
+  List.for_all
+    (is_told_of_a_method ~that:"a file of web/methods/ has the method of its name")
+    [ "let addnote (text : string) : unit = Note.add text"; "let longest = 500"; "module M = struct let add_note (text : string) : unit = () end" ]
+
+let%test "anything else under its name is told, since nobody knows which part of it is the server's" =
+  List.for_all
+    (is_told_of_a_method ~that:"a method is written as a function")
+    [ "let add_note = Helpers.declare handler"; "let add_note = let n = ref 0 in fun (text : string) : unit -> incr n"; "let add_note = M.add_note" ]
+
+let%test "a method stands by itself, and there is one" =
+  is_told_of_a_method ~that:"without `rec` and `and`" "let rec add_note (text : string) : unit = add_note text"
+  && is_told_of_a_method ~that:"without `rec` and `and`" "let add_note (text : string) : unit = () and other = 1"
+  && is_told_of_a_method ~that:"this is a second `add_note`" "let add_note (text : string) : unit = () let add_note (text : string) : unit = ()"
+
+let%test "a guard, a guess or a limit that nothing would run is told" =
+  let authorize = "let%authorize add_note text = ignore (Pulse.signed_in ())\n" in
+  is_fine (authorize ^ "let add_note (text : string) : unit = Note.add text")
+  && is_told_of_a_method ~that:"put it into ~server" (authorize ^ "let add_note = " ^ by_hand)
+  && is_told_of_a_method ~that:"put it into ~stub" ("let%optimistic add_note text = Note.add text let add_note = " ^ by_hand)
+  && is_told_of_a_method ~that:"nothing would charge it" ("let[@limit 1, 1.] add_note = " ^ by_hand)
+  && is_told_of_a_method ~that:"under the same name" "let%authorize add text = () let add_note (text : string) : unit = Note.add text"
+  && is_told_of_a_method ~that:"a method has one let%authorize" (authorize ^ authorize ^ "let add_note (text : string) : unit = Note.add text")
+
+let%test "a limit that is none, or that would let nobody in, is told" =
+  let limited rule = "let[@limit " ^ rule ^ "] add_note (text : string) : unit = Note.add text" in
+  is_fine (limited "1, 1.")
+  && is_told_of_a_method ~that:"would let nobody call this method" (limited "0, 1.")
+  && is_told_of_a_method ~that:"write a method's rate limit as [@limit burst, per_second]" (limited "10")
+
+let%test "a guard sees what stands above it, also what stands below the method" =
+  let server =
+    on_the_server Method "web/methods/add_note.mlx"
+      {|let above = 1 let add_note (text : string) : unit = Note.add text let between = "empty" let%authorize add_note text = check between text let below = 2|}
+  in
+  let up_to_the_method =
+    let rec at i = if String.starts_with ~prefix:"let add_note" (String.sub server i (String.length server - i)) then i else at (i + 1) in
+    String.sub server 0 (at 0)
+  in
+  let place = Hunt_unit.contains up_to_the_method in
+  place "let above" && place "let between" && (not (place "let below")) && Hunt_unit.contains server "let below"
+
+let%test "a plain .ml is a helper of the server's, also when it is named like its function" =
+  Hunt_unit.contains (on_the_server Method "web/methods/slugify.ml" "let slugify (title : string) : string = String.trim title") "let slugify (title : string)"
+
+(* What the browser gets of a file that has a part for the server: never the word "secret", and all that its own part needs. *)
+
+(* [keeps] stands in the browser's copy; no secret does; the server has all of it *)
+let%fixture is_clean ?(keeps = []) kind path text =
+  let browser = in_the_browser kind path text and server = on_the_server kind path text in
+  let wrong =
+    (if Hunt_unit.contains browser "secret" then [ "has a secret" ] else [])
+    @ (if is_refused browser || is_refused server then [ "is refused" ] else [])
+    @ (if Hunt_unit.contains server "secret" then [] else [ "is without its secret on the server" ])
+    @ List.filter_map (fun part -> if Hunt_unit.contains browser part then None else Some ("lacks " ^ part)) keeps
+  in
+  if wrong <> [] then Printf.eprintf "%s\n  %s\nthe browser gets:\n%s\n" text (String.concat ", " wrong) browser;
+  wrong = []
+
+(* the browser's copy is not made at all, and the message says [that] *)
+let%fixture is_told ~that kind path text =
+  let browser = in_the_browser kind path text in
+  let told = is_refused browser && Hunt_unit.contains browser that in
+  if not told then Printf.eprintf "%s\nthe browser gets:\n%s\n" text browser;
+  told
+
+let%fixture method_ ?keeps text = is_clean ?keeps Method "web/methods/add_note.mlx" text
+
+let%test "of a method the browser gets the call, and what its guess uses" =
+  method_ ~keeps:[ {|Pulse.method_ "add_note"|}; "let shorten"; "let longest" ]
+    {|let key = "sk-secret"
+module Signer = struct let pepper = "pepper-secret" end
+let sign text = Signer.pepper ^ key ^ text
+let () = Setup.once "setup-secret"
+let longest = 10
+let shorten text = String.sub text 0 longest
+let add_note (text : string) : Note.t = Note.create { Note.id = ""; text = sign (shorten text) }
+let%authorize add_note text = if text = "secret" then Pulse.forbidden ~reason:"secret" ()
+let%optimistic add_note text = Note.create { Note.id = ""; text = shorten text }|}
+
+let%test "of a method written by hand the browser gets the call" =
+  List.for_all
+    (method_ ~keeps:[ {|Pulse.method_ "add_note"|} ])
+    [
+      {|let add_note = Pulse.method_ "add_note" ~args ~result ~server:(fun _ _ -> "sk-secret") ()|};
+      {|let add_note = Pulse.method_ "add_note" ~args ~result ?server:(Some (fun _ _ -> "sk-secret")) @@ ()|};
+      {|let server _ _ = "sk-secret" let add_note = (Pulse.method_ "add_note" ~args ~result) ~server ()|};
+    ]
+
+let%test "nothing beside a method goes along unless the call needs it, also what is included or opened" =
+  method_
+    {|include struct let key = "sk-secret" end
+open struct let pepper = "pepper-secret" end
+module rec A : sig val a : string end = struct let a = "secret" end and B : sig end = struct end
+class api = object val key = "sk-secret" end
+external ask : unit -> string = "secret"
+let unused = "secret"
+let add_note (text : string) : string = text|}
+
+let%test "a second way to a handler is an error" =
+  is_told ~that:"Write the call directly" Method "web/methods/add_note.mlx"
+    {|let declare = Pulse.method_ let other = declare "other" ~args ~result ~server:(fun _ _ -> "sk-secret") ()
+let add_note (text : string) : string = text
+let%optimistic add_note text = Pulse.call other text|}
+
+let%test "a module that the guess needs and whose signature holds a secret in it is an error" =
+  is_told ~that:"the module's signature would keep it" Method "web/methods/add_note.mlx"
+    {|module Text : sig val shorten : string -> string end = struct let key = "sk-secret" let shorten text = text end
+let add_note (text : string) : string = text
+let%optimistic add_note text = Note.add (Text.shorten text)|}
+
+let%fixture handler ?keeps text = is_clean ?keeps Handler "web/handlers/greet.mlx" text
+let%fixture payload = {|type t = { who : string } let codec = Sift.greet let view (p : t) = Fur.text (hello p.who) |}
+
+let%test "of a handler the browser gets the view and what it uses" =
+  List.for_all
+    (fun load -> handler ~keeps:[ "let view"; "let hello"; "let codec"; "let boot" ] ({|let key = "sk-secret" let hello who = "Hello, " ^ who |} ^ payload ^ load))
+    [
+      "let load conn = render { who = ask conn key }";
+      "let guard conn = check key conn let load = fun conn -> guard conn";
+      "let load : Conn.t -> t outcome = function conn -> render { who = key }";
+      "and load conn = render { who = key }";
+      "module Load = struct let load conn = render { who = key } end let load = Load.load";
+    ]
+
+let%test "a Data.local in a handler's view leaves its fetcher on the server too" =
+  handler ~keeps:[ "local_client" ]
+    {|type t = { who : string } let codec = Sift.greet
+let now = Data.local "now" ~fallback:"…" (Data.Server_only.fn (fun () -> "secret"))
+let view (p : t) = Fur.text (p.who ^ Data.value now)
+let load conn = render { who = "secret" }|}
+
+let%test "whatever page a handler gives, its components are asked for their data there" =
+  let server = on_the_server Handler "web/handlers/greet.mlx" (payload ^ "let hello = Fun.id let load conn = render { who = conn }") in
+  Hunt_unit.contains server "Fennec.Fur.Handler.serve"
+
+let%test "a load that the view uses is an error" =
+  is_told ~that:"this is the server's alone" Handler "web/handlers/greet.mlx"
+    {|type t = { who : string } let codec = Sift.greet let load conn = render { who = "secret" } let view (p : t) = Fur.text (load p.who)|}
+
+let%test "of a form handler the browser gets the type of its payload" =
+  handler
+    {|type t = { email : string } let codec = Sift.form let key = "sk-secret" let view ctx = Fur.text key let submit _ (p : t) = page (Fur.text p.email)|}

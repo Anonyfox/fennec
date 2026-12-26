@@ -1,21 +1,11 @@
-; Denhunt's core proofs as plain self-asserting executables (an inline let%test can't boot a backend):
-; - test_wire: the collections' URL words ARE their wire names (collections is isomorphic, so its tests
-;   live here, not inline — the js-physics rule);
-; - test_lifecycle: the whole listing life on the embedded engine with time as an argument — the guarded
-;   state machine and its audit trail, the posting floor, applying with a CV into file storage and the
-;   per-employer download check, reports, and the cron pair (expiry + renew reminder, the daily digest
-;   and its once-a-day dedupe) driven through the scheduler's run_due.
-(executables
- (names test_wire test_lifecycle)
+; The whole life of a listing on the embedded engine with time as an argument: which state follows which and who did it, the
+; lowest pay, applying with a CV and who may download it, reports, and the scheduled jobs through run_due: a listing that
+; ends and the reminder before, the daily digest and that there is one a day.
+(executable
+ (name test_lifecycle)
  (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec.data dh_collections dh_workflows
    eio eio_main eio.unix unix mirage-crypto-rng.unix)
  (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_wire.exe)
- (action
-  (run ./test_wire.exe)))
 
 (rule
  (alias runtest)

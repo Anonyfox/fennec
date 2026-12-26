@@ -2,7 +2,7 @@
 ; substrate concepts they share (entropy, stamps). Every collection is declared the SAME way
 ; ([@@deriving collection] = typed Fields, codec, model methods, $jsonSchema). This app has NO
 ; client bundle, so the whole lib is server-only by construction — inline let%test rides directly
-; in each file (the js-physics exception doesn't apply; this is the testing ladder's default).
+; in each file.
 (library
  (name trails_store)
  (wrapped false)

@@ -125,6 +125,43 @@ let write_part buf = function
 
 let encode (m : t) : string = Json.text (fun buf -> Json.write_object buf write_part (parts m))
 
+(* ── straight into the text ── *)
+let%fixture any_value () =
+  let open Hunt_prop.Gen in
+  let name = oneof [ oneof_list [ "$date"; "$type"; "$value"; "$binary"; "$escape"; "$oid"; ""; "a"; "ü" ]; string_size (int_bound 5) ] in
+  let number = oneof [ float; map (fun n -> float_of_int n /. 100.) int; oneof_list [ nan; infinity; 0.1; 1e15; 1e300; -0. ] ] in
+  let whole = oneof [ int; int_range (-1000) 1000; oneof_list [ min_int; max_int; 0 ] ] in
+  let plain =
+    oneof
+      [
+        oneof_list Bson.[ Null; Bool true; Bool false; Min_key; Max_key; Object_id "65f0c0ffee65f0c0ffee65f0"; Decimal128 "12.90"; Int64 9_007_199_254_740_993L ];
+        map (fun n -> Bson.Int n) whole; map (fun f -> Bson.Float f) number; map (fun s -> Bson.String s) (string_size (int_bound 12));
+        map (fun n -> Bson.Date (Int64.of_int n)) whole; map (fun s -> Bson.Symbol s) (string_size (int_bound 3));
+      ]
+  in
+  let fields value = list_size (int_bound 4) (pair name value) in
+  sized (fix (fun any size ->
+      if size = 0 then plain
+      else
+        let part = any (size / 4) in
+        oneof [ plain; map Bson.array (list_size (int_bound 4) part); map Bson.doc (fields part); map (fun scope -> Bson.Code_with_scope ("f()", scope)) (fields part) ]))
+
+let%prop "what is written straight is what its value of JSON would be" =
+  Hunt_prop.forall ~print:(fun v -> Json.to_string (Ejson.of_bson v)) (any_value ()) (fun v ->
+      let same m = encode m = Json.to_string (to_json m) in
+      Ejson.encode v = Json.to_string (Ejson.of_bson v)
+      && same (Added { collection = "c"; id = "1"; fields = [ ("$date", v) ]; sub = Some "s" })
+      && same (Changed { collection = "c"; id = "1"; fields = [ ("a", v); ("b", v); ("$c", v) ]; cleared = [ "d" ]; sub = None })
+      && same (Method { method_ = "m"; params = [ v; v ]; id = "1"; random_seed = Some v })
+      && same (Result { id = "1"; error = None; result = Some v }))
+
+let%test "interop: encode produces exact Meteor wire bytes (V1 byte-identity, sub omitted when None)" =
+  encode (Connect { session = None; version = "1"; support = [ "1" ] })
+  = {|{"msg":"connect","version":"1","support":["1"]}|}
+  && encode
+       (Added { collection = "tasks"; id = "1"; fields = [ ("title", Bson.str "hi") ]; sub = None })
+     = {|{"msg":"added","collection":"tasks","id":"1","fields":{"title":"hi"}}|}
+
 (* ---- decode -------------------------------------------------------------- *)
 
 exception Bad_message of string
@@ -219,3 +256,76 @@ let of_json (j : Json.t) : t =
 (* ---- string entry points ------------------------------------------------- *)
 
 let decode (s : string) : t = of_json (Json.parse s)
+
+(* ── message codec ── *)
+let%test "Message round-trips a sub-tagged added" =
+  match decode (encode (Added { collection = "c"; id = "1"; fields = [ ("n", Bson.int 1) ]; sub = Some "s1" })) with
+  | Added a ->
+      a.collection = "c" && a.id = "1" && a.sub = Some "s1"
+      && (match List.assoc_opt "n" a.fields with Some (Bson.Int 1) -> true | _ -> false)
+  | _ -> false
+
+let%test "Message round-trips connect / method / result" =
+  let rt m = decode (encode m) in
+  (match rt (Connect { session = None; version = "1"; support = [ "1" ] }) with
+   | Connect c -> c.version = "1" && c.support = [ "1" ]
+   | _ -> false)
+  && (match rt (Method { method_ = "m"; params = [ Bson.int 2 ]; id = "i"; random_seed = None }) with
+      | Method m -> m.method_ = "m" && m.id = "i"
+      | _ -> false)
+  && (match rt (Result { id = "i"; error = None; result = Some (Bson.int 5) }) with
+      | Result r -> r.id = "i" && r.result = Some (Bson.Int 5)
+      | _ -> false)
+
+let%test "Message coerces a numeric error code to a string" =
+  match decode {|{"msg":"nosub","id":"x","error":{"error":404,"reason":"nope"}}|} with
+  | Nosub { error = Some e; _ } -> e.code = "404"
+  | _ -> false
+
+(* ── interop: REAL DDP frames captured off a live Meteor 3.x server (raw /websocket) must decode
+   losslessly — the proof the wire stays Meteor-compatible (V1 drop-in), pinning the quirks (numeric
+   error codes, nested number/array fields). Ported from the reference repo so fennec's own CI guards
+   it. ── *)
+let%test "interop: real Meteor connected frame" =
+  decode {|{"msg":"connected","session":"bxdCChEZxQFERBpRk"}|}
+  = Connected { session = "bxdCChEZxQFERBpRk" }
+
+let%test "interop: real Meteor ready frame" =
+  decode {|{"msg":"ready","subs":["auto"]}|} = Ready { subs = [ "auto" ] }
+
+let%test "interop: real Meteor added (simple fields) — untagged, sub=None" =
+  decode
+    {|{"msg":"added","collection":"meteor_autoupdate_clientVersions","id":"version","fields":{"version":"outdated"}}|}
+  = Added
+      { collection = "meteor_autoupdate_clientVersions"; id = "version";
+        fields = [ ("version", Bson.String "outdated") ]; sub = None }
+
+let%test "interop: real Meteor added with nested number + empty array fields" =
+  match
+    decode
+      {|{"msg":"added","collection":"meteor_autoupdate_clientVersions","id":"web.browser","fields":{"version":"2a7399e79b7bf06e401b39cd9a52242e2d264dd7","versionHmr":1780169750118,"assets":[]}}|}
+  with
+  | Added { id = "web.browser"; fields; _ } ->
+      List.assoc_opt "version" fields = Some (Bson.String "2a7399e79b7bf06e401b39cd9a52242e2d264dd7")
+      && List.assoc_opt "versionHmr" fields = Some (Bson.Int 1780169750118)
+      && List.assoc_opt "assets" fields = Some (Bson.Array [])
+  | _ -> false
+
+let%test "interop: real Meteor nosub with NUMERIC error code (404 coerced to string)" =
+  match
+    decode
+      {|{"msg":"nosub","id":"bad","error":{"isClientSafe":true,"error":404,"reason":"Subscription '__no_such_pub__' not found","message":"Subscription '__no_such_pub__' not found [404]","errorType":"Meteor.Error"}}|}
+  with
+  | Nosub { id = "bad"; error = Some e } ->
+      e.code = "404"
+      && e.reason = Some "Subscription '__no_such_pub__' not found"
+      && e.error_type = "Meteor.Error"
+  | _ -> false
+
+let%test "wire: Sub round-trips the have payload; absent stays None" =
+  (match decode (encode (Sub { id = "s"; name = "n"; params = []; have = Some [ ("c", [ ("1", "abc") ]) ] })) with
+   | Sub { have = Some [ ("c", [ ("1", "abc") ]) ]; _ } -> true
+   | _ -> false)
+  && (match decode {|{"msg":"sub","id":"s","name":"n","params":[]}|} with
+      | Sub { have = None; _ } -> true
+      | _ -> false)

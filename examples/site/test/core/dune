@@ -1,7 +1,6 @@
 ; The non-web core end to end in the example — the ticket domain (collections/ + workflows/) and the
 ; dual-compiled web/methods/ — over the ambient in-memory backend under a real Eio switch. Standalone
-; Eio exes run via runtest rules (the full flows need the ambient backend, which an inline let%test
-; cannot boot).
+; Eio exes run via runtest rules (an app has one database in a process, and each of these has its own).
 (executables
  (names test_tickets test_method test_wiring)
  (modules test_tickets test_method test_wiring)

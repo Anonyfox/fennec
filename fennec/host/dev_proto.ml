@@ -60,7 +60,7 @@ let%test "listen fds round-trip; junk entries are skipped, not fatal" =
   && parse_listen_fds "" = []
 
 (* the per-suite target URL `fennec test` sets so each suite hits its own isolated instance.
-   hunt's own name for it (Hunt.App.env_url), repeated because a server does not link hunt; fennec/e2e tests
+   hunt's own name for it (Hunt.App.env_url), repeated because a server does not link hunt; fennec/e2e/test shows
    that the two agree. *)
 let env_test_url = "HUNT_URL"
 
@@ -69,7 +69,7 @@ let%test "env_test_url name"    = env_test_url = "HUNT_URL"
 (* the app's forced per-endpoint ports as a `name=url …` map, so a suite can address an endpoint
    BY NAME ([goto ~endpoint:"desk"]) without hand-splicing a virtual host. The CLI captures the
    server's own [urls_line] report and re-encodes it here (no prefix), as
-   Hunt.App.env_endpoints expects; fennec/e2e tests that the two agree. *)
+   Hunt.App.env_endpoints expects; fennec/e2e/test shows that the two agree. *)
 let env_test_endpoints = "HUNT_ENDPOINTS"
 
 let%test "env_test_endpoints name" = env_test_endpoints = "HUNT_ENDPOINTS"

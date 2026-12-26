@@ -32,3 +32,10 @@ let decode (s : string) : entry list =
           | _ -> None)
         items
   | _ | (exception Fennec_ddp.Json.Parse_error _) -> []
+
+let%test "outbox codec: round-trips entries (seed optional); malformed payloads decode to []" =
+  let entries =
+    [ { name = "addTask"; params = [ Bson.str "hi" ]; seed = Some "s1" };
+      { name = "ping"; params = []; seed = None } ]
+  in
+  decode (encode entries) = entries && decode "garbage" = [] && decode "{}" = []

@@ -12,4 +12,10 @@
  (library_flags (-linkall))
  (libraries fennec.pulse fennec.pulse.server fennec.accounts paw fennec.pulse.workflow fennec.data
    fennec.pulse.sift fennec.pulse.method fennec.pulse.live.client
-   fennec.bson burrow.core eio unix))
+   fennec.bson burrow.core eio unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

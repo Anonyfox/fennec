@@ -244,6 +244,21 @@ let () =
   in
   Rpc.install_context ~user_id ~remote_ip ~charge
 
+(* With IPv6 it is a whole network that counts: another address of it for each call does not help. *)
+let%test_unit "whom the limit of a method counts: who has signed in, or else who has the address" =
+  let howl =
+    Pulse.method_ "howl" ~args:(Sift.a1 Sift.string) ~result:Sift.string
+      ~server:(fun _ words -> Pulse.limit ~name:"howl" ~burst:2 ~per_second:0.001 (); words ^ "!") ()
+  in
+  let calls ?user ip =
+    match R.apply ~user_id:user ~remote_ip:(Some ip) (Method.name howl) [ Bson.String "ow" ] with _ -> true | exception Pulse.Forbidden _ -> false
+  in
+  let is what expected got = Hunt_unit.check what (got = expected) in
+  is "two at once, and no third" [ true; true; false ] (List.map calls [ "203.0.113.7"; "203.0.113.7"; "203.0.113.7" ]);
+  is "somebody else has two, too" [ true ] (List.map calls [ "203.0.113.8" ]);
+  is "a network of IPv6 counts once" [ true; true; false; true ] (List.map calls [ "2001:db8:1:2::1"; "2001:db8:1:2::2"; "2001:db8:1:2::3"; "2001:db8:1:3::1" ]);
+  is "a user is one wherever they are" [ true; true; false ] (List.map (calls ~user:"ada") [ "203.0.113.7"; "2001:db8:1:2::1"; "198.51.100.1" ])
+
 (* ---- the always-on current-user publication -------------------------------------------------
 
    [__currentUser] keeps the client's [Accounts.user]/[user_id] signals live over the user DOCUMENT
@@ -320,6 +335,18 @@ module Random = struct
       | exception Sys_error msg -> failwith ("Pulse.Random.secret: secure randomness unavailable (/dev/urandom): " ^ msg)
     in
     String.map (fun c -> alphabet.[Char.code c land 63]) bytes
+
+  let%fixture all_of alphabet = String.for_all (String.contains alphabet)
+
+  let%test "an id has 17 letters that nobody mistakes for another, and is another one each time" =
+    let ids = List.init 1000 (fun _ -> id ()) in
+    List.for_all (fun one -> String.length one = 17 && all_of "23456789ABCDEFGHJKLMNPQRSTWXYZabcdefghijkmnopqrstuvwxyz" one) ids
+    && List.length (List.sort_uniq compare ids) = 1000 && String.length (id ~n:8 ()) = 8
+
+  let%test "a secret has 256 bits, or as many letters as are asked for, and can stand in an address" =
+    String.length (secret ()) = 43 && all_of alphabet (secret ~n:1000 ()) && String.length (secret ~n:64 ()) = 64 && secret () <> secret ()
+
+  let%test "what Stdlib.Random has is there, too" = let n = int 10 in n >= 0 && n < 10
 end
 
 (* GridFS in the app's database: a put inside a workflow commits or rolls back with it *)
@@ -363,6 +390,25 @@ module Files = struct
     | Some doc -> Option.map (fun bytes -> (file_of id doc, bytes)) (G.get b id)
 
   let delete ?(bucket = "fs") id = G.remove (bucket_of bucket) id
+
+  let%test_unit "a file comes back as it was put there, and one of a workflow that raised is not there" =
+    Fennec_pulse_workflow.Hand_clock.serving @@ fun _sw ->
+    let big = String.init 600_000 (fun i -> Char.chr (i * 7 mod 256)) and before = Unix.gettimeofday () in
+    let id = put ~filename:"cv.pdf" ~content_type:"application/pdf" big in
+    let file, bytes = Option.get (get id) in
+    Hunt_unit.check "of several chunks" (bytes = big && stat id = Some file);
+    Hunt_unit.check "with its name, type and length" ((file.filename, file.content_type, file.length) = ("cv.pdf", "application/pdf", 600_000));
+    Hunt_unit.check "and when that was" (file.uploaded_at >= before -. 1. && file.uploaded_at <= Unix.gettimeofday () +. 1.);
+    let empty = put ~filename:"empty.txt" "" in
+    Hunt_unit.check "an empty file is one" (match get empty with Some (f, b) -> b = "" && f.length = 0 && f.content_type = default_type | None -> false);
+    let avatar = put ~bucket:"avatars" ~filename:"a.png" "png" in
+    Hunt_unit.check "each bucket has its own" (get avatar = None && get ~bucket:"avatars" avatar <> None);
+    delete id;
+    delete "000000000000000000000000";
+    Hunt_unit.check "deleted, it is gone" (get id = None && stat id = None);
+    let ghost = ref "" in
+    Hunt_unit.check "it raised" (Hunt_unit.raised (fun () -> Burrow_db.transaction (fun () -> ghost := put ~filename:"ghost.txt" "boo"; raise Exit)) = Some Exit);
+    Hunt_unit.check "nothing is left of it" (!ghost <> "" && get !ghost = None)
 end
 
 module Outbox = struct

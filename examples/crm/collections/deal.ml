@@ -28,6 +28,10 @@ let () = [%index den; owner; stage; touched_at]
 
 let is_open = function Won | Lost -> false | Sniffing | Visited | Offer -> true
 
+let%test "the stages in their order, and which of them are open" =
+  List.map stage_slug stages = [ "sniffing"; "visited"; "offer"; "won"; "lost" ] && List.filter is_open stages = [ Sniffing; Visited; Offer ]
+  && List.for_all (fun s -> stage_of_slug (stage_slug s) = Some s) stages
+
 (* fourteen days without a touch, still open *)
 let stale_after = Fur.Time.days 14
 let is_stale ~now d = is_open d.stage && now -. d.touched_at > stale_after
@@ -44,3 +48,5 @@ let coins n =
   let b = Buffer.create (len + 4) in
   String.iteri (fun i c -> if i > 0 && (len - i) mod 3 = 0 then Buffer.add_char b ','; Buffer.add_char b c) s;
   (if n < 0 then "-" else "") ^ Buffer.contents b
+
+let%test "coins, with thousands" = coins 72543 = "72,543" && coins 400 = "400"

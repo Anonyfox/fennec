@@ -24,7 +24,14 @@ let of_board = Publication.define "board.cards" ~params:Sift.(a2 string string)
    both sides; days compare as strings *)
 let valid_due d = d = "" || (String.length d = 10 && Fur.Time.parse d <> None)
 
+let%test "a day is one of the calendar, or none at all" =
+  List.for_all valid_due [ ""; "2026-12-24"; "2028-02-29" ]
+  && not (List.exists valid_due [ "24.12.2026"; "2026-13-01"; "2026-12-32"; "2027-02-29"; "2026-04-31" ])
+
 (* how a due day reads next to [today]: overdue, today, or upcoming *)
 type urgency = No_date | Overdue | Today | Upcoming
 
 let urgency ~today due = if due = "" then No_date else if due < today then Overdue else if due = today then Today else Upcoming
+
+let%test "how urgent a card is, seen from today" =
+  List.map (urgency ~today:"2026-12-21") [ "2026-12-20"; "2026-12-21"; "2027-01-02"; "" ] = [ Overdue; Today; Upcoming; No_date ]

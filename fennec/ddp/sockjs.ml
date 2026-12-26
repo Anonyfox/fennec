@@ -55,3 +55,10 @@ let is_sockjs_path (path : string) : bool =
     nn = 0 || go 0
   in
   contains path "/sockjs/"
+
+(* ── sockjs framing ── *)
+let%test "sockjs wrap/unwrap round-trip; path detection" =
+  let msgs = [ {|{"msg":"ping"}|}; {|{"msg":"pong"}|} ] in
+  unwrap (wrap msgs) = msgs
+  && is_sockjs_path "/sockjs/abc/def/websocket"
+  && not (is_sockjs_path "/websocket")

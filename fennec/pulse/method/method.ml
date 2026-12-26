@@ -80,3 +80,11 @@ module Seed = struct
         let v = Int64.rem (splitmix_next state) (Int64.of_int bound) in
         Int64.to_int (if Int64.compare v 0L < 0 then Int64.add v (Int64.of_int bound) else v)
 end
+
+let%test "seed streams: same (seed, scope) mints the SAME ids both sides; another scope diverges" =
+  let s1 = Seed.stream ~seed:"abc" ~scope:"tasks" in
+  let s2 = Seed.stream ~seed:"abc" ~scope:"tasks" in
+  let s3 = Seed.stream ~seed:"abc" ~scope:"other" in
+  let id_of s = Query.Id.random_id ~rng:s () in
+  let a = id_of s1 and b = id_of s2 and c = id_of s3 in
+  a = b && a <> c && id_of s1 = id_of s2 (* the streams stay in lockstep, not just their head *)

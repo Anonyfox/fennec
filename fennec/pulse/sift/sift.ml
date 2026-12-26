@@ -25,3 +25,12 @@ let a3 c d e =
     encode = (fun (u, v, w) -> [ to_bson c u; to_bson d v; to_bson e w ]);
     decode = (function [ u; v; w ] -> Result.map (fun ((u, v), w) -> (u, v, w)) (both (both (read c u) (read d v)) (read e w)) | got -> expects 3 got);
   }
+
+let%test "a list of arguments has as many as are taken, and each is what its codec says" =
+  encode_args (a3 int string bool) (1, "b", true) = [ Bson.int 1; Bson.str "b"; Bson.Bool true ]
+  && encode_args a0 () = []
+  && decode_args (a3 int string bool) [ Bson.int 1; Bson.str "b"; Bson.Bool true ] = Ok (1, "b", true)
+  && decode_args (a2 int bool) [ Bson.int 1 ] = Error "expected 2 arguments, got 1"
+  && decode_args (a1 int) [] = Error "expected 1 argument, got 0"
+  && decode_args a0 [ Bson.int 1 ] = Error "expected no arguments, got 1"
+  && decode_args (a2 int string) [ Bson.int 1; Bson.int 2 ] = Error "expected string, got int"
