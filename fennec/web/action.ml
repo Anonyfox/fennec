@@ -47,7 +47,7 @@ let%test "query_int_default coerces or falls back" =
   query_int_default ~default:1 c "page" = 3
   && query_int_default ~default:1 (Conn.make (H.make_request ~meth:H.GET ~path:"/x" ())) "page" = 1
 
-type t = { name : string; age : int }
+type%fixture t = { name : string; age : int }
 
 let%fixture codec () =
   Sift.(seal (record (fun name age -> { name; age }) |> field (req "name" (non_empty string)) (fun t -> t.name) |> field (req "age" int) (fun t -> t.age)))

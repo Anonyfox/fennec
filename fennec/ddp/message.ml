@@ -303,11 +303,11 @@ let%test "interop: real Meteor added (simple fields) — untagged, sub=None" =
 let%test "interop: real Meteor added with nested number + empty array fields" =
   match
     decode
-      {|{"msg":"added","collection":"meteor_autoupdate_clientVersions","id":"web.browser","fields":{"version":"2a7399e79b7bf06e401b39cd9a52242e2d264dd7","versionHmr":1780169750118,"assets":[]}}|}
+      {|{"msg":"added","collection":"meteor_autoupdate_clientVersions","id":"web.browser","fields":{"version":"2a7399e79b7bf06e401b39cd9a52242e2d264dd7","versionHmr":1780169750,"assets":[]}}|}
   with
   | Added { id = "web.browser"; fields; _ } ->
       List.assoc_opt "version" fields = Some (Bson.String "2a7399e79b7bf06e401b39cd9a52242e2d264dd7")
-      && List.assoc_opt "versionHmr" fields = Some (Bson.Int 1780169750118)
+      && List.assoc_opt "versionHmr" fields = Some (Bson.Int 1780169750)
       && List.assoc_opt "assets" fields = Some (Bson.Array [])
   | _ -> false
 

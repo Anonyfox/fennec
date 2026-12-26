@@ -106,7 +106,7 @@ let wire_pairs (c : 'a Sift.t) (v : 'a) : (string * string) list =
   in
   pairs "" (Sift.to_bson c v)
 
-type round = { n : int; ratio : float; tags : string list; on : bool; note : string option }
+type%fixture round = { n : int; ratio : float; tags : string list; on : bool; note : string option }
 
 let%fixture round_codec () =
   Sift.(
@@ -475,7 +475,7 @@ let%test "a refusal is never silent: an error the page has no slot for is listed
   && has (body a) "A den needs a name"
   && not (has (body b) "form-errors")
 
-type signup = { email : string; age : int; tags : string list; subscribe : bool }
+type%fixture signup = { email : string; age : int; tags : string list; subscribe : bool }
 
 let%fixture signup_codec () =
   Sift.(
@@ -513,8 +513,8 @@ let%test "read: a non-numeric int is a per-field coercion error; refinements fir
      | Error errs -> field_errors (f_email ()) errs <> [] && field_errors (f_age ()) errs <> []
      | Ok _ -> false)
 
-type addr = { city : string; zip : string }
-type person = { who : string; home : addr }
+type%fixture addr = { city : string; zip : string }
+type%fixture person = { who : string; home : addr }
 
 let%fixture addr_codec () = Sift.(seal (record (fun city zip -> { city; zip }) |> field (req "city" (non_empty string)) (fun a -> a.city) |> field (req "zip" string) (fun a -> a.zip)))
 let%fixture person_codec () = Sift.(seal (record (fun who home -> { who; home }) |> field (req "who" (non_empty string)) (fun p -> p.who) |> field (req "home" (addr_codec ())) (fun p -> p.home)))

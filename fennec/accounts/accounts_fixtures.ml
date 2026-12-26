@@ -1,7 +1,7 @@
 (* What the tests of several modules here share. Nothing of it is in a release. *)
 
-open Accounts_types
-open Accounts_store
+open! Accounts_types
+open! Accounts_store
 
 let%fixture hasher : Password.hasher =
   { hash = (fun ~password -> "test$" ^ password);

@@ -1,6 +1,8 @@
-; Takes the tests out of the code where hunt is not there to run them, which is so for everybody who installs fennec. dune-workspace says when it is.
+; Takes the tests out of the code where hunt is not there to run them: for everybody who installs fennec, in the browser's side of an app, and in
+; its release. dune-workspace says when it is.
 
 (library
  (name untested)
+ (public_name fennec.untested)
  (kind ppx_rewriter)
  (libraries ppxlib))

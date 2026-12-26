@@ -2,7 +2,7 @@ open Ppxlib
 
 let is_test item =
   match item.pstr_desc with
-  | Pstr_extension (({ txt = "test" | "test_unit" | "prop" | "golden" | "fixture"; _ }, _), _) -> true
+  | Pstr_extension (({ txt = "test" | "test_unit" | "prop" | "golden" | "http" | "browser" | "system" | "fixture"; _ }, _), _) -> true
   | _ -> false
 
 let without_tests =

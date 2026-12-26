@@ -126,7 +126,7 @@ let%test "errors: the one envelope PLUS the field detail (error/status always pr
   && contains r.H.body {|"status":422|}
   && contains r.H.body {|"field_errors"|} && contains r.H.body "email"
 
-type doc = { id : string }
+type%fixture doc = { id : string }
 
 let%fixture doc_codec () = Sift.(seal (record (fun id -> { id }) |> field (req "id" string) (fun d -> d.id)))
 
