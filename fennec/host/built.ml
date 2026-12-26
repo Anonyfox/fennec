@@ -16,5 +16,4 @@ let%test "what is built for the browser is beside what is built for the server, 
 
 let web_root ~name server =
   let folder = Filename.dirname server in
-  let beside = Filename.concat folder name in
-  if Sys.file_exists beside then beside else Filename.concat (Option.value (across folder) ~default:folder) name
+  Filename.concat (Option.value (across folder) ~default:folder) name

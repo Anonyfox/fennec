@@ -80,6 +80,13 @@ let text =
       side "server" server of_server;
       side "browser" browser of_browser;
       "";
+      "; a release is in production wherever it lies. The server is linked with this first, before anything asks";
+      "(subdir _side/released";
+      " (rule (target released.ml) (enabled_if (and (= %{context_name} default) (= %{profile} release)))";
+      "  (action (write-file released.ml \"let () = Paw.Setting.released ()\\n\")))";
+      " (rule (target released.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release))) (action (write-file released.ml \"\")))";
+      " (library (name released) (modules released) " ^ server ^ " (libraries paw) (library_flags (-linkall))))";
+      "";
       "; all modules that others can name";
       "(library (name app) (wrapped false) (modules :standard \\ server assets console) (library_flags (:include link.flags)) (libraries side)";
       " (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps fennec.side) " ^ flags "" ^ ")";
@@ -104,7 +111,7 @@ let text =
       " (action (run %{bin:fennec} build -o %{read:web.path} --embed assets.ml)))";
       "(rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))";
       " (action (write-file assets.ml \"let lookup (_ : string) : string option = None\\n\")))";
-      "(executable (name server) (modes byte exe) (modules server assets) " ^ server ^ " (libraries app pages) " ^ ppx;
+      "(executable (name server) (modes byte exe) (modules server assets) " ^ server ^ " (libraries released app pages) " ^ ppx;
       " (preprocessor_deps fennec.side))";
       "(rule (target console.ml) (action (write-file console.ml \"let () = Fennec.console_run ()\\n\")))";
       "(executable (name console) (modes byte) (modules console) " ^ server ^ " (link_flags (-linkall)) (libraries app pages fennec.console.engine))";

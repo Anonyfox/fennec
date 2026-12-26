@@ -80,8 +80,8 @@ val apps : ?head:string -> Web_app.t list -> Paw.Endpoint.t -> Paw.Endpoint.t
 
 (** {1 Helpers} *)
 
-(** Whether this process is for whoever works on the app: [fennec dev], a test, a program that still lies in dune's [_build]. What
-    [fennec release] makes is production. [FENNEC_ENV] with [development] or [production] overrides that. *)
+(** Whether this process is for whoever works on the app: [fennec dev], a test, a program that still lies in dune's [_build]. A
+    release is production, wherever it lies. [FENNEC_ENV] with [development] or [production] overrides that. *)
 val is_dev : bool
 
 (** [dev_only f e] applies the endpoint transform [f] only when {!is_dev}; in production [e] is returned
@@ -91,8 +91,7 @@ val is_dev : bool
     is always at [/_fennec/mailbox] on each endpoint, with [/_fennec/mailbox/messages.json] for tests.) *)
 val dev_only : (Paw.Endpoint.t -> Paw.Endpoint.t) -> Paw.Endpoint.t -> Paw.Endpoint.t
 
-(** A web root source: dev reads the assembled webroot dir next to the exe; prod serves the
-    embedded asset map. *)
+(** Where the files of an app come from: in development the folder that dune puts together, in production the program itself. *)
 val web_source :
   name:string -> assets:(string -> string option) -> Paw.Static.source
 

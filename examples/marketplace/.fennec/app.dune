@@ -36,6 +36,13 @@
 (subdir _side/server (library (name side) (modules) (enabled_if (= %{context_name} default)) (libraries packages fennec fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.pulse.method fennec.pulse.workflow fennec.accounts fennec.accounts.client fur.server)))
 (subdir _side/browser (library (name side) (modules) (enabled_if (= %{context_name} browser)) (libraries packages fennec.fur fennec.fur.form fennec.fur.handler fennec.names fennec.bson fennec.pulse.sift fennec.pulse.live.client fennec.pulse.method fennec.accounts.client fur.client)))
 
+; a release is in production wherever it lies. The server is linked with this first, before anything asks
+(subdir _side/released
+ (rule (target released.ml) (enabled_if (and (= %{context_name} default) (= %{profile} release)))
+  (action (write-file released.ml "let () = Paw.Setting.released ()\n")))
+ (rule (target released.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release))) (action (write-file released.ml "")))
+ (library (name released) (modules released) (enabled_if (= %{context_name} default)) (libraries paw) (library_flags (-linkall))))
+
 ; all modules that others can name
 (library (name app) (wrapped false) (modules :standard \ server assets console) (library_flags (:include link.flags)) (libraries side)
  (inline_tests (backend hunt.ppx) (enabled_if (= %{context_name} default))) (instrumentation (backend hunt.ppx)) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app)) (preprocessor_deps fennec.side) (flags ((:standard \ -g) -no-keep-locs (:include side.flags))))
@@ -60,7 +67,7 @@
  (action (run %{bin:fennec} build -o %{read:web.path} --embed assets.ml)))
 (rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))
  (action (write-file assets.ml "let lookup (_ : string) : string option = None\n")))
-(executable (name server) (modes byte exe) (modules server assets) (enabled_if (= %{context_name} default)) (libraries app pages) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app))
+(executable (name server) (modes byte exe) (modules server assets) (enabled_if (= %{context_name} default)) (libraries released app pages) (preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app))
  (preprocessor_deps fennec.side))
 (rule (target console.ml) (action (write-file console.ml "let () = Fennec.console_run ()\n")))
 (executable (name console) (modes byte) (modules console) (enabled_if (= %{context_name} default)) (link_flags (-linkall)) (libraries app pages fennec.console.engine))

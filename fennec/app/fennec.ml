@@ -77,10 +77,7 @@ let both (f : unit -> 'a) (g : unit -> 'b) : 'a * 'b =
   Eio.Fiber.both (fun () -> a := Some (f ())) (fun () -> b := Some (g ()));
   (Option.get !a, Option.get !b)
 
-(* A web root for an app: dev reads the folder that dune has put together ({!Fennec_host.Built}), prod serves the embedded map. [name] disambiguates per-app dev webroots ("webroot_web",
-   "webroot_admin"). No env var to remember: a native (release) binary is production by default (see
-   [is_dev] / {!Paw.Setting.is_dev}), so it serves its embedded copy out of the box, while the
-   bytecode dev server reads the assembled dir `fennec dev` keeps beside it. *)
+(* [name] tells several web roots of one server apart *)
 let web_source ~name ~assets : Paw.Static.source =
   if is_dev then Paw.Static.Dir (Fennec_host.Built.web_root ~name Sys.executable_name)
   else Paw.Static.Embedded (name, assets)
