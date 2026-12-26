@@ -1,7 +1,7 @@
 (* The starter magazine. A dozen dispatches from the fennec desert world — dune life, burrow engineering,
    and interviews with the local foxes — so pagination (page size 5 → 3 pages), tag pages, and author
    pages are all real the moment `fennec dev` boots. Two are left as drafts (published_at = "") to exercise
-   the drafts-never-leak guarantee. The server inserts these seed-if-empty; slugs are the permanent keys. *)
+   the drafts-never-leak guarantee. The slugs are the permanent keys. *)
 
 let article ~slug ~title ~author ~tags ~date ?(draft = false) ?(hero = "") body : Article.t =
   { Article.id = "";
@@ -142,3 +142,9 @@ violent wind season. If that holds, shore your east walls now and do not, under 
 new store before the first calm.
 
 Do not publish until confirmed.|md} ]
+
+let seed () =
+  List.iter (fun article -> ignore (Article.create article)) articles;
+  match Fennec.Accounts.(create_user (current ())) ~username:"vera" ~email:"vera@burrowpost.example" ~password:"correct-horse" () with
+  | Ok _ -> ()
+  | Error why -> failwith (Fennec.Accounts.string_of_error why)

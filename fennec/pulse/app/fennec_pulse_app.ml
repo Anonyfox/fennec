@@ -31,7 +31,7 @@ let collection (def : 'a Def.t) : 'a T.t =
 
 (* Open every declared collection at boot — creation, index + validator reconcile — so that schema work
    never lands on a first request's path, and never inside a workflow's transaction (where the embedded
-   backend cannot create a collection). Runs from the data layer's boot, before the app's on_start. *)
+   backend cannot create a collection). Runs from the data layer's boot, before the migrations. *)
 let () =
   Fennec_data.on_boot (fun () ->
       List.iter (fun (Def.Declared d) -> ignore (collection d)) (Def.declared ()))
@@ -41,16 +41,6 @@ let writes def what = Drawing.no_change (Def.name def ^ ": " ^ what)
 let insert def v = writes def "insert"; T.insert (collection def) v
 let insert_many def vs = writes def "insert"; T.insert_many (collection def) vs
 
-(* Seed-if-empty: insert the bootstrap documents only when the collection currently has none.
-   Idempotent across restarts, which is what makes the two database lifecycles both behave correctly
-   from the SAME [on_start] call:
-   - a DURABLE dev DB (burrow) is seeded ONCE — a later `fennec dev` reboot sees the persisted docs
-     (count > 0) and skips, so your edits survive instead of being buried under duplicate seed rows;
-   - a FRESH `:memory:` / temp e2e DB is always empty at boot, so every test run re-seeds it for a
-     clean, deterministic slate.
-   [T.count] reads the backing store synchronously server-side (the server IS the source of truth, not
-   an async mirror), so it reflects persisted documents. *)
-let seed def vs = if T.count (collection def) () = 0 then ignore (insert_many def vs)
 let update def ?multi ~where m = writes def "update"; T.update (collection def) ?multi ~where m
 let upsert def ?multi ~where m = writes def "update"; T.upsert (collection def) ?multi ~where m
 let remove def ~where = writes def "delete"; T.remove (collection def) ~where

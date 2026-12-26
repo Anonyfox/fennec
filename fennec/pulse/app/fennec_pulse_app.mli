@@ -7,11 +7,8 @@
     from the [@@deriving collection] models; writes validate against them (an invalid value cannot
     reach the database); reads decode with the skip policy.
 
-    What a browser watches and does stands in the files of [web/publications/] and [web/methods/], so a server only says what an empty database begins
-    with:
-
-    {[ let setup () = Fennec.Pulse.seed Task.collection [ { Task.id = ""; title = "Buy milk"; body = "" } ]
-       let () = Fennec.serve ~on_start:setup [ Fennec.endpoint "web" [ Routes.main ] ] ]} *)
+    What a browser watches and does stands in the files of [web/publications/] and [web/methods/], what is done in [workflows/], and what an empty
+    database begins with in [seed/]. *)
 
 (** Conditions on what is stored, as [[%q …]] makes them. {!Filter.none} is met by nothing. *)
 module Filter = Fennec_pulse_sift.Filter
@@ -52,13 +49,6 @@ val insert : 'a Def.t -> 'a -> string
 
 (** Insert many in one write, which is much faster than one by one. If one of them is not valid, none is written. *)
 val insert_many : 'a Def.t -> 'a list -> string list
-
-(** Seed the database: insert the bootstrap documents, but ONLY when the collection is currently empty.
-    Idempotent, so it is safe to call unconditionally from [on_start] on every boot. A durable dev DB
-    (burrow) is seeded once and survives `fennec dev` restarts without accumulating duplicates; a fresh
-    [:memory:] / temp e2e DB is always empty, so it re-seeds every run for a clean slate. To force a
-    re-seed of a durable dev DB, reset it first with `fennec clean --db`. *)
-val seed : 'a Def.t -> 'a list -> unit
 
 (** [update def ~where m] — apply the modifier [m] (written with [[%set]], [[%inc]], …) to the matching
     documents and return how many changed. Updates MANY at once by default ([?multi] is [true]; pass

@@ -1,5 +1,5 @@
-(* The demo catalog — twelve pieces of desert-expedition gear, seeded on first boot (the dev database is
-   durable, so this runs once). Each slug has a drawing in seed/art/<slug>.svg; the build turns it into
+(* The demo catalog — twelve pieces of desert-expedition gear, what an empty shop of
+   development has on its shelves. Each slug has a drawing in seed/art/<slug>.svg; the build turns it into
    the product images (see the root dune). Prices are cents. A few shelves are nearly bare on purpose:
    the back room's low-stock view and the oversell race both have something to show. *)
 
@@ -47,4 +47,4 @@ let products =
       "A one-fox bivouac sack with a mesh hood against scorpions and a reflective floor against the cold that comes after sunset." ]
 
 (* seed-if-empty: an existing catalog (and every edit made in the back room) is left alone *)
-let seed () = if Product.count [] = 0 then List.iter (fun p -> ignore (Product.create p)) products
+let seed () = List.iter (fun p -> ignore (Product.create p)) products

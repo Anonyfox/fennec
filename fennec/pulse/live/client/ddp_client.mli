@@ -64,8 +64,7 @@ val refused : t -> (string * (string * string)) list Fur.signal
     (the common case is a single group, [[ (coll, docs) ]]); each group's collection travels in the
     seed payload, so [find] and the live deltas line up regardless of the publication's name. During
     SSR a component's {!subscribe}/{!use_subscribe} runs it, renders with the data, and embeds it via
-    Fur's seed for flicker-free browser hydration. Register it where the publication is set up (e.g.
-    in [Fennec.serve ~on_start]); a fetch that needs Eio (real mongo) degrades to a loading client. *)
+    Fur's seed for flicker-free browser hydration. A fetch that needs Eio (real mongo) degrades to a loading client. *)
 val publish : name:string -> (Bson.t list -> (string * Bson.t list) list) -> unit
 
 (** [subscribe t ~name ?params ()] starts (or, for an identical [name]+[params], joins) the named

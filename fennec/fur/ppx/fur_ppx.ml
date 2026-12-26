@@ -111,11 +111,14 @@ let file_of_app str =
     let markup = Filename.check_suffix (Tree.file str) ".mlx" in
     let place = told (Place.of_path path) in
     let tell warnings = if browser then [] else warnings () in
-    (match place with Made | Server | Page _ -> () | _ -> App.refuse_a_name_in_reach ~loc str);
+    (match place with Made | Server | Seed | Page _ -> () | _ -> App.refuse_a_name_in_reach ~loc str);
+    if place <> Migration then Start_file.refuse_elsewhere str;
     (match place with
     | Made -> str
     | Server -> open_names (lower_file ~browser:false Component str)
-    | On_the_server | Email when browser -> []
+    | On_the_server | Migration | Seed | Email when browser -> []
+    | Migration -> open_names (lower_file ~browser Component (Start_file.migration ~file:(String.concat "/" path) str))
+    | Seed -> open_names (lower_file ~browser Component (Start_file.seed ~file:(String.concat "/" path) str))
     | On_the_server | Shared -> open_names (lower_file ~browser Component str)
     | Component when Action_file.has_some str ->
       Limit_of.refuse_elsewhere ~but:[] str;
@@ -450,8 +453,11 @@ let%fixture of_app ?(others = []) path ~browser text =
 
 let%test "what is the server's by its folder is empty in the browser" =
   List.for_all
-    (fun path -> of_app path ~browser:true {|let access = public let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let access = public let key = \"secret\" let view = key let get ~conn () = conn") "secret")
-    [ "workflows/ordering.ml"; "services/deep/stripe.ml"; "migrations/names.ml"; "seed/demo.ml"; "web/emails/welcome_mail.mlx"; "web/apps/press/index.mlx"; "web/apps/shop/feed.ml" ]
+    (fun (path, more) ->
+      let of_app = of_app path ({|let access = public let key = "secret" let view = Fur.text key |} ^ more) in
+      of_app ~browser:true = "" && Hunt_unit.contains (of_app ~browser:false) "secret")
+    [ ("workflows/ordering.ml", ""); ("services/deep/stripe.ml", ""); ("migrations/names.ml", {|let%ensure "names" = ()|}); ("seed/demo.ml", "let seed () = ()"); ("web/emails/welcome_mail.mlx", "");
+      ("web/apps/press/index.mlx", ""); ("web/apps/shop/feed.ml", "let get ~conn () = conn") ]
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =
   let both path that = List.for_all (fun browser -> let text = of_app path ~browser "let view = text \"x\"" in List.for_all (fun (part, is) -> Hunt_unit.contains text part = is) that) [ true; false ] in

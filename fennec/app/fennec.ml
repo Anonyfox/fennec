@@ -36,6 +36,7 @@ end
 
 module Document = Fennec_web.Document
 module Web_app = Web_app
+module Migration = Fennec_pulse_workflow.Migration
 module Who = Who
 
 module Web_root = Web_root
@@ -180,7 +181,7 @@ let ambient_net : [ `Generic | `Unix ] Eio.Net.ty Eio.Resource.t option ref = re
 let ambient_sleep : (float -> unit) option ref = ref None
 
 let not_running what =
-  failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, on_start)" what)
+  failwith (Printf.sprintf "Fennec.%s: the runtime is not up — call it from code that runs under Fennec.serve (a method, a workflow, a seed)" what)
 
 let net () = match !ambient_net with Some n -> n | None -> not_running "net"
 let sleep s = match !ambient_sleep with Some f -> f s | None -> not_running "sleep"
@@ -235,6 +236,14 @@ let with_runtime (f : env:_ -> sw:Eio.Switch.t -> unit) : unit =
   | None -> ());
   f ~env ~sw
 
+(* what the data has to be before anybody is answered, or the program ends and says why *)
+let prepare ~env ~accept_newer =
+  try
+    let database = Fennec_pulse_workflow.Seed.look () in
+    Migration.at_start ~clock:(Eio.Stdenv.clock env) ~accept_newer;
+    Fennec_pulse_workflow.Seed.fill database
+  with Migration.Stop why -> Printf.eprintf "fennec: %s\n%!" why; exit 1
+
 (* start the dev-only eval engine if it registered itself (the byte build) and we are in dev — so
    `fennec console` can attach to this live process. A prod build (no engine linked) is a silent no-op,
    and even in dev the engine self-gates on [FENNEC_CONSOLE_SOCK], so this never opens a socket
@@ -256,6 +265,7 @@ let console_run () =
   with_runtime @@ fun ~env ~sw ->
   match !console_hook with
   | Some start ->
+    prepare ~env ~accept_newer:false;
     start ~sw ~net:(Eio.Stdenv.net env) ~sleep:(Eio.Time.sleep (Eio.Stdenv.clock env)) ~endpoints:[];
     Eio.Fiber.await_cancel ()
   | None ->
@@ -291,20 +301,36 @@ module In_reach = struct
   let refuse = refuse
 end
 
-let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_start ?guard
+let migrate ~accept_newer =
+  with_runtime @@ fun ~env ~sw:_ ->
+  prepare ~env ~accept_newer;
+  Migration.in_the_background ~clock:(Eio.Stdenv.clock env);
+  if Migration.is_pending () then exit 1;
+  print_endline "The database is up to date.";
+  exit 0
+
+let run_by_hand ~dry name =
+  with_runtime @@ fun ~env ~sw:_ ->
+  match Migration.by_hand ~clock:(Eio.Stdenv.clock env) ~dry name with
+  | Ok said -> print_endline said; exit 0
+  | Error why -> Printf.eprintf "fennec: %s\n%!" why; exit 1
+
+let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?guard
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
     failwith "Fennec.serve: a server is already running in this process — start the server in exactly one place";
-  match Accounts_cli.requested () with
-  | Some args ->
-    (* `<server> accounts …`: an operator command against the app's own runtime; no port is opened *)
-    with_runtime @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
-  | None ->
+  match Operator.asked (List.tl (Array.to_list Sys.argv)) with
+  | Say what -> Printf.printf "%s: %s\n%!" (Filename.basename Sys.argv.(0)) what
+  | Refuse why -> Printf.eprintf "%s: %s\n%!" (Filename.basename Sys.argv.(0)) why; exit 2
+  | Accounts args -> with_runtime @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
+  | Migrate { accept_newer } -> migrate ~accept_newer
+  | Run { migration; dry } -> run_by_hand ~dry migration
+  | Serve { accept_newer } ->
   if console_mode () then
     (* a pure console (no HTTP): boot the runtime, run the eval engine, and block on the live switch. *)
     with_runtime @@ fun ~env ~sw ->
     (match !console_hook with
-     | Some _ -> start_console_engine ~env ~sw ~endpoints; Eio.Fiber.await_cancel ()
+     | Some _ -> prepare ~env ~accept_newer; start_console_engine ~env ~sw ~endpoints; Eio.Fiber.await_cancel ()
      | None ->
        Printf.eprintf "fennec: %s set but the console engine is not linked (a dev-only build feature)\n%!"
          Dev_proto.env_console;
@@ -338,10 +364,6 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_start ?guard
     if is_dev then (Dev_mailbox.install (); List.map (fun e -> Endpoint.prepend Dev_mailbox.paw e) endpoints)
     else endpoints
   in
-  (* app startup hook — runs once in the server's Eio context (the long-lived switch + a clock-backed
-     sleep), after the switch is live and BEFORE any connection is served. This is where an app
-     creates resources that need the runtime — e.g. a real-mongo backend's collections and their
-     observe loops, which fork into [sw] and live for the server's lifetime. *)
   (* what an authority gives is ordered once the server listens, for it looks there *)
   let https =
     match Paw.Https.choose ~dev:is_dev ~net ~clock:(Eio.Stdenv.clock env) ?tls ?acme endpoints with
@@ -353,7 +375,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_start ?guard
   (match List.concat_map Endpoint.conflicts endpoints with [] -> () | cs -> List.iter (fun c -> Printf.eprintf "fennec: %s\n%!" c) cs; exit 1);
   (* the routing table is the single source of truth for which domains we answer. Build it from the
      endpoints (name + host patterns); an invalid config (clashing domains, two catch-alls, a bad
-     pattern, …) fails loudly here — before on_start seeds or mails anything — rather than mis-routing. *)
+     pattern, …) fails loudly here — before a seed writes or mails anything — rather than mis-routing. *)
   let router =
     match Paw.Host_router.build (List.map (fun e -> (Endpoint.name e, Endpoint.hosts e, e)) endpoints) with
     | Ok router -> router
@@ -361,7 +383,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_start ?guard
       Printf.eprintf "fennec: invalid endpoint configuration —\n%s\n%!" (Paw.Host_router.describe_errors errs);
       exit 1
   in
-  (* the app's absolute URLs (Paw.Url), registered BEFORE on_start so a seed or a boot-time mail links
+  (* the app's absolute URLs (Paw.Url), registered before the data is prepared, so a mail of a seed links
      right: in production each endpoint's exact host; in dev the ports the server is about to bind (the
      port plan is deterministic — announce re-registers what actually bound) *)
   if is_dev then Paw.Url.register (Paw.Server.dev_urls ~tls:(Option.is_some https) router)
@@ -374,10 +396,11 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?on_start ?guard
              (Endpoint.hosts e)
            |> Option.map (fun d -> (Endpoint.name e, (if Option.is_some https then "https://" else "http://") ^ d)))
          endpoints);
-  (match on_start with Some f -> f () | None -> ());
   (match Pulse.mistakes () with [] -> () | several -> List.iter (Printf.eprintf "fennec: %s\n%!") several; exit 1);
+  prepare ~env ~accept_newer;
+  Eio.Fiber.fork_daemon ~sw (fun () -> Migration.in_the_background ~clock:(Eio.Stdenv.clock env); `Stop_daemon);
   (* start the at-most-once scheduler for any [@cron]/[@every] jobs (a no-op when there are none, and
-     only in the HTTP-serving server — never the console). After [on_start] so seeding runs first. *)
+     only in the HTTP-serving server — never the console). They find the data as it should be. *)
   Fennec_pulse_workflow.Schedule.start ~sw ~clock:(Eio.Stdenv.clock env);
   (* start the effects-outbox delivery worker (a no-op when no effect handler is registered — an app
      with no fire-and-forget effects pays nothing — and only in the HTTP-serving server) *)

@@ -37,7 +37,7 @@ let () =
   Eio_main.run @@ fun env ->
   Eio.Switch.run @@ fun sw ->
   Fennec_data.boot ~sw ~net:(Eio.Stdenv.net env) ();
-  Pulse.seed Visit.collection visits;
+  ignore (Pulse.insert_many Visit.collection visits);
   let read = ref [] in
   Burrow.Engine.on_scan := (fun name ~selector:_ -> read := name :: !read);
   check "what the columns have is added up" (by_source "source" = expected);

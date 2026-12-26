@@ -1,12 +1,11 @@
-(* The demo board (development only — see the dune file). Local throwaway accounts, all with the password
+(* The demo board (development only). Local throwaway accounts, all with the password
    "open-sesame":
 
      warden  — moderator (signs in on the admin endpoint: the moderation queue)
      oasis   — employer, owns Oasis Works
      rumi    — seeker
 
-   A second org (Dune & Daughters) has no sign-in; it just makes the board look lived-in. Seeded once,
-   when the listings collection is empty. *)
+   A second org (Dune & Daughters) has no sign-in; it just makes the board look lived-in. *)
 
 module Accounts = Fennec.Accounts
 
@@ -16,14 +15,10 @@ let account ~username ~email role =
   let acc = Accounts.current () in
   match Accounts.create_user acc ~username ~email ~password () with
   | Ok u -> ignore (Accounts.grant_role acc u.id role); u.id
-  | Error _ -> (
-    (* already there (a restart with a durable dev database) *)
-    match Accounts.find_user acc (Accounts.By_username username) with Ok (Some u) -> u.id | _ -> "")
+  | Error why -> failwith (Accounts.string_of_error why)
 
 let org ~owner ~slug ~name ~about ~contact =
-  match Org.find_one Org.([%q slug = slug]) with
-  | Some o -> o
-  | None -> Org.create { id = ""; slug; name; about; website = ""; contact; owner; created_at = Unix.gettimeofday () }
+  Org.create { id = ""; slug; name; about; website = ""; contact; owner; created_at = Unix.gettimeofday () }
 
 type den = string * string * Listing.region * Listing.den_type * bool * int * int * float
 
@@ -39,42 +34,40 @@ let dens : den list =
     ("Shade-sail rigger", "Rig and repair the market's shade sails before the summer.", Oasis, Contract, false, 30_000, 36_000, 25.) ]
 
 let seed () =
-  if Listing.count [] = 0 then begin
-    ignore (account ~username:"warden" ~email:"warden@denhunt.example" Access.moderator);
-    ignore (account ~username:"rumi" ~email:"rumi@dunes.example" Access.seeker);
-    let oasis_owner = account ~username:"oasis" ~email:"hiring@oasis-works.example" Access.employer in
-    let oasis =
-      org ~owner:oasis_owner ~slug:"oasis-works" ~name:"Oasis Works" ~contact:"hiring@oasis-works.example"
-        ~about:"We keep the oasis towns running: wells, markets, and the shade over them."
-    in
-    let dune =
-      org ~owner:"seed:dune-and-daughters" ~slug:"dune-and-daughters" ~name:"Dune & Daughters"
-        ~contact:"jobs@dune-daughters.example" ~about:"Three generations of caravans, scouts and star-readers."
-    in
-    let now = Unix.gettimeofday () in
-    List.iteri
-      (fun i ((title, summary, region, den_type, remote, salary_min, salary_max, age) : den) ->
-        let (o : Org.t) = if i mod 2 = 0 then oasis else dune in
-        let at = now -. (age *. Fur.Time.days 1) in
-        let ev status who = { Listing.Event.status; by = o.owner; who; at; note = "" } in
-        ignore
-          (Listing.create
-             { id = ""; slug = Posting.slugify title; org = o.id; org_name = o.name; title; summary;
-               description = summary ^ "\n\nAsk us anything — we answer every application within a week.";
-               region; den_type; remote; salary_min; salary_max; status = Published; reason = ""; posted_by = o.owner;
-               created_at = at; published_at = at; renew_mailed = false;
-               history = [ ev Draft o.name; ev Pending o.name; { (ev Published "warden") with by = "seed" } ] }))
-      dens;
-    (* one den waiting in the queue, so the moderator has something to do *)
-    ignore
-      (Listing.create
-         { id = ""; slug = Posting.slugify "Sandstorm forecaster"; org = oasis.id; org_name = oasis.name;
-           title = "Sandstorm forecaster"; summary = "Read the wind and warn the towns a day ahead.";
-           description = "Read the wind and warn the towns a day ahead. Instruments provided.";
-           region = Plateau; den_type = Full_time; remote = true; salary_min = 55_000; salary_max = 65_000;
-           status = Pending; reason = ""; posted_by = oasis_owner; created_at = now; published_at = 0.;
-           renew_mailed = false;
-           history =
-             [ { status = Draft; by = oasis_owner; who = "oasis"; at = now; note = "" };
-               { status = Pending; by = oasis_owner; who = "oasis"; at = now; note = "" } ] })
-  end
+  ignore (account ~username:"warden" ~email:"warden@denhunt.example" Access.moderator);
+  ignore (account ~username:"rumi" ~email:"rumi@dunes.example" Access.seeker);
+  let oasis_owner = account ~username:"oasis" ~email:"hiring@oasis-works.example" Access.employer in
+  let oasis =
+    org ~owner:oasis_owner ~slug:"oasis-works" ~name:"Oasis Works" ~contact:"hiring@oasis-works.example"
+      ~about:"We keep the oasis towns running: wells, markets, and the shade over them."
+  in
+  let dune =
+    org ~owner:"seed:dune-and-daughters" ~slug:"dune-and-daughters" ~name:"Dune & Daughters"
+      ~contact:"jobs@dune-daughters.example" ~about:"Three generations of caravans, scouts and star-readers."
+  in
+  let now = Unix.gettimeofday () in
+  List.iteri
+    (fun i ((title, summary, region, den_type, remote, salary_min, salary_max, age) : den) ->
+      let (o : Org.t) = if i mod 2 = 0 then oasis else dune in
+      let at = now -. (age *. Fur.Time.days 1) in
+      let ev status who = { Listing.Event.status; by = o.owner; who; at; note = "" } in
+      ignore
+        (Listing.create
+           { id = ""; slug = Posting.slugify title; org = o.id; org_name = o.name; title; summary;
+             description = summary ^ "\n\nAsk us anything — we answer every application within a week.";
+             region; den_type; remote; salary_min; salary_max; status = Published; reason = ""; posted_by = o.owner;
+             created_at = at; published_at = at; renew_mailed = false;
+             history = [ ev Draft o.name; ev Pending o.name; { (ev Published "warden") with by = "seed" } ] }))
+    dens;
+  (* one den waiting in the queue, so the moderator has something to do *)
+  ignore
+    (Listing.create
+       { id = ""; slug = Posting.slugify "Sandstorm forecaster"; org = oasis.id; org_name = oasis.name;
+         title = "Sandstorm forecaster"; summary = "Read the wind and warn the towns a day ahead.";
+         description = "Read the wind and warn the towns a day ahead. Instruments provided.";
+         region = Plateau; den_type = Full_time; remote = true; salary_min = 55_000; salary_max = 65_000;
+         status = Pending; reason = ""; posted_by = oasis_owner; created_at = now; published_at = 0.;
+         renew_mailed = false;
+         history =
+           [ { status = Draft; by = oasis_owner; who = "oasis"; at = now; note = "" };
+             { status = Pending; by = oasis_owner; who = "oasis"; at = now; note = "" } ] })

@@ -5,7 +5,7 @@
      ./server accounts grant alice editor
      ./server accounts revoke alice editor
 
-   {!Fennec.serve} dispatches here when argv[1] is "accounts", after booting the same runtime it serves
+   {!Operator} knows what is asked for, and {!Fennec.serve} comes here for "accounts", after booting the same runtime it serves
    on (MONGO_URL, the accounts config, the secret), and exits without opening a port. Creating or
    promoting a user is an operator act on the box — never an HTTP route. *)
 
@@ -46,9 +46,6 @@ let%test "parse: grant / revoke; a bad option or shape is an error" =
   && Result.is_error (parse [ "create"; "bo"; "--colour"; "red" ])
   && Result.is_error (parse [ "create"; "--role"; "admin" ])
   && Result.is_error (parse [])
-
-(* the argv tail when this process was started as an accounts command, else [None] *)
-let requested () = match Array.to_list Sys.argv with _ :: "accounts" :: rest -> Some rest | _ -> None
 
 let read_password () =
   if Unix.isatty Unix.stdin then begin

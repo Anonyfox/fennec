@@ -2,6 +2,8 @@ type t =
   | Made
   | Server
   | On_the_server
+  | Migration
+  | Seed
   | Shared
   | Component
   | Method
@@ -9,7 +11,7 @@ type t =
   | Email
   | Page of { app : string; file : string }
 
-let shared = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "seed"; "web/components"; "web/methods"; "web/publications"; "web/emails" ]
+let shared = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "web/components"; "web/methods"; "web/publications"; "web/emails" ]
 let folders = [ "collections"; "lib"; "workflows"; "services"; "migrations"; "seed"; "web"; "test"; "vendor"; "public"; "private" ]
 
 let made = [ "shared"; "paths"; "frames"; "styles"; "assets"; "routes"; "console" ]
@@ -18,7 +20,9 @@ let of_path = function
   | [ "web"; "apps"; "routes.ml" ] -> Ok Made
   | [ file ] when List.mem (Filename.remove_extension file) made -> Ok Made
   | [ "server.ml" ] -> Ok Server
-  | ("workflows" | "services" | "migrations" | "seed") :: _ -> Ok On_the_server
+  | ("workflows" | "services") :: _ -> Ok On_the_server
+  | "migrations" :: _ -> Ok Migration
+  | "seed" :: _ -> Ok Seed
   | ("collections" | "lib") :: _ -> Ok Shared
   | "web" :: "components" :: _ -> Ok Component
   | "web" :: "methods" :: _ -> Ok Method
@@ -36,7 +40,7 @@ let%test "a file is what its folder says" =
   let of_path path = of_path (String.split_on_char '/' path) in
   List.for_all
     (fun (path, place) -> of_path path = Ok place)
-    [ ("server.ml", Server); ("paths.ml", Made); ("web/apps/routes.ml", Made); ("workflows/billing/ordering.ml", On_the_server); ("seed/demo.ml", On_the_server); ("lib/money.ml", Shared);
+    [ ("server.ml", Server); ("paths.ml", Made); ("web/apps/routes.ml", Made); ("workflows/billing/ordering.ml", On_the_server); ("migrations/in_cents.ml", Migration); ("seed/demo.ml", Seed); ("lib/money.ml", Shared);
       ("collections/order.ml", Shared); ("web/components/cards/card.mlx", Component); ("web/methods/move_card.ml", Method); ("web/publications/cards_of_board.ml", Publication);
       ("web/emails/welcome_mail.mlx", Email); ("web/apps/shop/products/id_.mlx", Page { app = "shop"; file = "products/id_.mlx" }) ]
   && List.for_all (fun path -> Result.is_error (of_path path)) [ "helpers.ml"; "models/order.ml"; "web/store/store.ml"; "web/apps/index.mlx" ]

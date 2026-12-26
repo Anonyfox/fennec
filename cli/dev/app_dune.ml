@@ -96,6 +96,12 @@ let text =
       " (library (name pages) (libraries app side)";
       "  (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../../fennec.side ../../fennec.facts) " ^ flags "../../" ^ "))";
       "";
+      "; what an empty database begins with while the app is developed and tested. Nothing else can name it, and a release is without it";
+      "(subdir seed (include_subdirs unqualified) (library (name seeds) (enabled_if (and (= %{context_name} default) (<> %{profile} release))) (libraries app side) (library_flags (-linkall))";
+      " (inline_tests (backend hunt.ppx)) (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../fennec.side) " ^ flags "../" ^ "))";
+      "(subdir _side/seeded (rule (write-file seeded.none.ml \"\")) (rule (write-file seeded.some.ml \"\"))";
+      " (library (name seeded) " ^ server ^ " (library_flags (-linkall)) (libraries (select seeded.ml from (seeds -> seeded.some.ml) (-> seeded.none.ml)))))";
+      "";
       "; the scripts and stylesheets, and with public/ all that is served as a file";
       "(subdir _web (include_subdirs no))";
       "(subdir _web/made (rule (target dune.inc) " ^ browser;
@@ -113,7 +119,7 @@ let text =
       " (action (write-file assets.ml \"let lookup (_ : string) : string option = None\\n\")))";
       "; what server.ml calls Routes";
       "(rule (target routes.ml) (action (write-file routes.ml \"include Pages.Routes\\nlet () = Fennec.Web_root.embed Assets.lookup\\n\")))";
-      "(executable (name server) (modes byte exe) (modules server routes assets) " ^ server ^ " (libraries released app pages) " ^ ppx;
+      "(executable (name server) (modes byte exe) (modules server routes assets) " ^ server ^ " (libraries released app pages seeded) " ^ ppx;
       " (preprocessor_deps fennec.side))";
       "(rule (target console.ml) (action (write-file console.ml \"let () = Fennec.console_run ()\\n\")))";
       "(executable (name console) (modes byte) (modules console) " ^ server ^ " (link_flags (-linkall)) (libraries app pages fennec.console.engine))";

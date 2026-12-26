@@ -17,8 +17,11 @@ let%fixture settle () = for _ = 1 to 20 do Eio.Fiber.yield () done
 let%fixture later (t : By_hand.t) seconds = t.now <- t.now +. seconds; Eio.Condition.broadcast t.moved
 let%fixture after t seconds = later t seconds; settle ()
 
-(* [f] in a server of its own, whose database is in memory *)
+(* [f] in a server of its own, whose database is in memory and empty *)
 let%fixture serving f =
   Hunt_unit.with_env [ ("MONGO_URL", ":memory:") ] @@ fun () ->
   Eio_main.run @@ fun _env ->
-  Eio.Switch.run @@ fun sw -> Fennec_data.open_on sw; f sw
+  Eio.Switch.run @@ fun sw ->
+  Fennec_data.open_on sw;
+  List.iter (fun name -> ignore (Fennec_data.remove (Fennec_data.collection ~name ()) (Bson.doc []))) (Fennec_data.collection_names ());
+  f sw

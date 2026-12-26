@@ -65,6 +65,26 @@ module Web_app = Web_app
 
 module Who = Who
 
+(** {1 Data that is already out there} *)
+
+(** What the files of [migrations/] do: [let%migration "2026-12-26" = Fennec.Migration.each "products" in_cents]. *)
+module Migration : sig
+  type change = Fennec_pulse_workflow.Migration.change
+
+  val set : (string * Fennec_bson.Bson.t) list -> change
+  (** These fields of the row have these values: [set [ ("price", Bson.int 900) ]]. One below another is ["address.city"]. *)
+
+  val unset : string list -> change
+  (** It does not have these fields any more. *)
+
+  val delete : change
+  (** The row goes. *)
+
+  val each : string -> ?where:Fennec_bson.Bson.t -> (Fennec_bson.Bson.t -> change list) -> unit
+  (** [each "products" change] goes through the stored documents of a collection, as they are and not as the type is now, and asks for each what
+      changes: [[]] is nothing. With [where] only through those that match. *)
+end
+
 (**/**)
 
 module Web_root = Web_root
@@ -236,12 +256,11 @@ end
     What goes wrong is told by the app whose address it is: [error.mlx] beside its layout, or [not_found.mlx], and to a program as
     [{"error": "Not Found", "status": 404}].
 
-    [~on_start] runs once at boot — after the data layer is live, before any connection is served and
-    before the [@cron] scheduler starts: the place to seed a dev database.
-    Every publication, method, workflow and reaction is already registered (their libraries link whole), and the
-    runtime's clock and network are ambient ({!sleep}, {!net}), so it takes nothing:
-    {[ let setup () = if Fennec.is_dev then Demo.seed ()
-       let () = Fennec.serve ~on_start:setup [ web ] ]}
+    Before the first connection the data is made what this program needs, one server after the other: [migrations/] run that have not run in this
+    database, then what [let%ensure] says, and an empty database of development gets what [seed/] has.
+
+    The finished program takes a few words: [./shop migrate] only does that and ends, [./shop run fix_prices --dry] tries a repair,
+    [./shop accounts create ada --role admin] makes an account, and [./shop --help] says all of them.
 
     [~guard] is asked before every page, form, button, address, method and publication, over HTTP and over the socket. It gets the path or the name,
     and whether something changes there. {!Accounts.me} says who it is. This server only shows:
@@ -272,7 +291,6 @@ val serve :
   ?max_conns:int ->
   ?tls:Tls.t ->
   ?acme:Acme.config ->
-  ?on_start:(unit -> unit) ->
   ?guard:(changes:bool -> string -> unit) ->
   Paw.Endpoint.t list ->
   unit

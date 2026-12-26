@@ -1,15 +1,19 @@
 (* A server whose database cannot be opened says why in a sentence and ends, and while it is developed it says what to remove. The
    server is this program, started again. *)
 
-let () = if Array.mem "serve" Sys.argv then Fennec.serve ~on_start:(fun () -> exit 0) []
+let () =
+  if Sys.getenv_opt "SERVES" <> None then begin
+    Fennec_pulse_workflow.Migration.ensure ~file:"this one" "an end" (fun () -> exit 0);
+    Fennec.serve []
+  end
 
 (* how the server ends with this address, and the lines it says *)
 let ends_with ?(mode = "development") address =
-  let ours = [ ("MONGO_URL", address); ("FENNEC_ENV", mode) ] in
+  let ours = [ ("SERVES", ""); ("MONGO_URL", address); ("FENNEC_ENV", mode) ] in
   let is_ours set = List.exists (fun (name, _) -> String.starts_with ~prefix:(name ^ "=") set) ours in
   let others = List.filter (fun set -> not (is_ours set)) (Array.to_list (Unix.environment ())) in
   let env = Array.of_list (List.map (fun (name, value) -> name ^ "=" ^ value) ours @ others) in
-  let ((_, _, err) as server) = Unix.open_process_args_full Sys.executable_name [| Sys.executable_name; "serve" |] env in
+  let ((_, _, err) as server) = Unix.open_process_args_full Sys.executable_name [| Sys.executable_name |] env in
   let said = In_channel.input_all err in
   (Unix.close_process_full server, String.split_on_char '\n' (String.trim said))
 

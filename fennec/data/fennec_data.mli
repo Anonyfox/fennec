@@ -6,6 +6,12 @@ type collection
 val collection : name:string -> unit -> collection
 (** In the app's database. If there is none, each operation says why. *)
 
+val is_there : unit -> bool
+(** Whether there is a database: an app without [MONGO_URL] has none. *)
+
+val collection_names : unit -> string list
+(** Those that are in it. *)
+
 val in_memory : unit -> collection
 (** One of its own, for a test. *)
 

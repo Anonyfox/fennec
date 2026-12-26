@@ -8,9 +8,4 @@
    rows a person may read) and the methods ("Not found") — never "forbidden", which would confirm it
    exists. Every write goes through the workflows (workflows/), which re-check the role on the server. *)
 
-(* runs once at boot: link every workflow (the timeline's reactions, the morning nudge) and,
-   in development only, the demo book (seed/demo.ml) *)
-let setup () =
-  if Fennec.is_dev then Demo.seed ()
-
-let () = Fennec.serve ~on_start:setup [ Fennec.endpoint "book" [ Routes.book ] ]
+let () = Fennec.serve [ Fennec.endpoint "book" [ Routes.book ] ]

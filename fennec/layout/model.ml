@@ -63,6 +63,13 @@ let shared folder =
         failwith (Printf.sprintf "%s and %s are both `%s`. A name is there once in an app, so that everybody can say it without a path: rename one of them." other file name)
       | _ -> Hashtbl.replace seen name file)
     all;
+  (* a seed could not name what it stands in front of *)
+  List.iter
+    (fun file ->
+      match Option.map (fun name -> (name, Hashtbl.find_opt seen name)) (module_of file) with
+      | Some (name, Some other) -> failwith (Printf.sprintf "%s and %s are both `%s`, so the seed could not reach the other one: call it demo.ml, or %s_demo.ml" (inside file) other name (String.uncapitalize_ascii name))
+      | _ -> ())
+    (files (Filename.concat folder "seed"));
   List.sort_uniq compare all
 
 let endings = [ "atom"; "csv"; "html"; "ics"; "js"; "json"; "md"; "pdf"; "png"; "rss"; "svg"; "txt"; "vcf"; "webmanifest"; "xml"; "zip" ]

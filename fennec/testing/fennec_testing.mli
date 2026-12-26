@@ -26,7 +26,8 @@ module Bson = Fennec_bson.Bson
       [FENNEC_TEST_DB] (e.g. [FENNEC_TEST_DB=:memory:]), picks another;
     - a test secret stands in for [FENNEC_SECRET] unless one is set;
     - passwords are hashed quickly instead of slowly, so accounts cost a test nothing;
-    - outgoing mail is captured, never sent: read it with {!mails} / {!mails_to}. *)
+    - outgoing mail is captured, never sent: read it with {!mails} / {!mails_to};
+    - the migrations have run, and what [let%ensure] says is there. What is in [seed/] is not. *)
 val run : ?db:string -> (unit -> unit) -> unit
 
 (** [run_env f] is {!run} handing [f] the Eio environment — for a test that needs the clock, domains
@@ -73,6 +74,24 @@ val sees : ?user:string -> (unit -> 'row Fur.signal) -> 'row
     [scans (fun () -> Book.agenda rumi) = []]. In a test's little database they are quick; on the day the collection has a
     million documents they are not. *)
 val scans : (unit -> 'a) -> string list
+
+(** {2 Migrations} *)
+
+(** [migrate "prices_in_cents"] runs that migration, once more, over what the test has stored in the old shape:
+    {[
+      Fennec_testing.store "products" [ Bson.(doc [ ("_id", str "stove"); ("euros", int 129) ]) ];
+      Fennec_testing.migrate "prices_in_cents";
+      Fennec_testing.check "in cents" (List.map (fun p -> p.Product.price) (Pulse.all Product.collection) = [ 12_900 ])
+    ]} *)
+val migrate : string -> unit
+
+(** Documents as they are, without a look at the type. *)
+val store : string -> Bson.t list -> unit
+
+(** All of a collection, in the order of the [_id]s. *)
+val stored : string -> Bson.t list
+
+(** {2 Mails} *)
 
 (** Every mail sent since {!run} began, oldest first. *)
 val mails : unit -> Fennec_mail.t list

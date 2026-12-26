@@ -20,7 +20,7 @@ let view () (f : Form.ctx) =
       <label>Password <input name="password" type="password" autocomplete="current-password" /></label>
       <button type="submit">Sign in</button>
     </form>
-    <p>Demo user: <code>alice</code> / <code>correct-horse</code></p>
+    {if Fennec.is_dev then <p>Demo user: <code>alice</code> / <code>correct-horse</code></p> else <></>}
   </main>
 
 let submit () (t : t) = redirect (Fennec.Accounts.sign_in ~login:t.login ~password:t.password ~home:"/me" ~wrong:"Wrong username or password." ())

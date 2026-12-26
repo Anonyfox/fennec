@@ -3,7 +3,9 @@
 type t =
   | Made  (** by [fennec], of the other files *)
   | Server  (** [server.ml] *)
-  | On_the_server  (** the browser gets nothing of it: [workflows/], [services/], [migrations/], [seed/] *)
+  | On_the_server  (** the browser gets nothing of it: [workflows/], [services/] *)
+  | Migration  (** [migrations/], on the server only *)
+  | Seed  (** [seed/], on the server only, and nothing else can name it *)
   | Shared  (** [collections/], [lib/] *)
   | Component  (** [web/components/] *)
   | Method  (** [web/methods/] *)
@@ -17,7 +19,7 @@ val of_path : string list -> (t, string) result
 (** What is made at the top of an app, without its ending. *)
 val made : string list
 
-(** The folders with modules that every other one can name. *)
+(** The folders with modules that every other one can name: all but [seed/] and the pages. *)
 val shared : string list
 
 (** All folders of an app. *)

@@ -9,19 +9,8 @@
    first; its writes are the methods in web/methods, whose workflows ask what a scout, a builder and an alpha may.
    `fennec routes` says who may open what. *)
 
-module Pulse = Fennec.Pulse
-
 let web = Fennec.endpoint "web" [ Routes.site ]
 
 let app = Fennec.endpoint "app" ~hosts:[ "app.localhost" ] [ Routes.tool; Routes.door ]
 
-(* runs once at boot: link every workflow (the feed's reactions, the Monday cron), the presence
-   sweep — and, in development only, the demo packs (seed/demo.ml) *)
-let setup () =
-  Pulse.Schedule.every 15. ~name:"presence.sweep" (fun () ->
-      let cutoff = Pulse.Schedule.now () -. Presence.ttl in
-      ignore (Pulse.remove Presence.collection ~where:Presence.([%q seen < cutoff])));
-  if Fennec.is_dev then Demo.seed ()
-
-let () =
-  Fennec.serve ~on_start:setup [ web; app ]
+let () = Fennec.serve [ web; app ]

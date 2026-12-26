@@ -216,7 +216,9 @@ let answers =
     ("run a background job", [ "let[@every]"; "let[@cron]"; "Pulse.Schedule" ]);
     ("schedule a job for later", [ "let[@cron]"; "Pulse.Schedule"; "let[@every]" ]);
     ("test a component", [ "let%test" ]);
-    ("seed the database in dev", [ "Pulse.seed" ]);
+    ("seed the database in dev", [ "let seed" ]);
+    ("change the shape of stored documents", [ "let%migration"; "Fennec.Migration" ]);
+    ("rename a field of existing documents", [ "let%migration"; "Fennec.Migration" ]);
     ("open a websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
     ("generate an id", [ "Pulse.Random" ]);
     ("render a list of items in a component", [ "Fur.each" ]);

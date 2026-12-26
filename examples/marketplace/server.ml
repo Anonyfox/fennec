@@ -10,14 +10,6 @@
 let web = Fennec.endpoint "web" ~also:[ ("/listings/:id/edit", "/post") ] [ Routes.board ]
 let admin = Fennec.endpoint "admin" ~hosts:[ "admin.localhost" ] [ Routes.moderation ]
 
-(* runs once at boot: link every workflow (so the expiry + digest crons register), and — in development
-   only — the demo board (seed/demo.ml: a moderator, an employer, a seeker, a dozen dens). A production
-   board starts empty; its first moderator is made by the operator on the box:
-     echo "$PW" | ./server accounts create warden --role moderator *)
-let setup () =
-  if Fennec.is_dev then Demo.seed ()
-
-let () =
-  Fennec.serve
-    ~on_start:setup
-    [ web; admin ]
+(* In development there is a board to look at (seed/demo.ml). In production it starts empty, and whoever runs it makes the first moderator on
+   the machine: echo "$PW" | ./server accounts create warden --role moderator *)
+let () = Fennec.serve [ web; admin ]

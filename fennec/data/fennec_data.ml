@@ -49,6 +49,8 @@ let boot ~sw ~net () =
   open_ ~sw ~net ();
   List.iter (fun f -> f ()) (List.rev !steps)
 
+let is_there () = match !database with Open _ -> true | Missing _ -> false
+let collection_names () = match !database with Open db -> Burrow_db.collection_names db | Missing _ -> []
 let collection ~name () = match !database with Open db -> Of { it = Burrow_db.collection db name; name } | Missing why -> Nowhere why
 let others = Atomic.make 0
 let in_memory () = Of { it = Burrow_db.collection (Burrow_db.in_memory ()) "c"; name = Printf.sprintf "\000%d" (Atomic.fetch_and_add others 1) }

@@ -3,6 +3,7 @@
 
 module Sift = Sift
 module Bson = Bson
+module Migration = Fennec_pulse_workflow.Migration
 
 let rec remove path =
   match (Unix.lstat path).st_kind with
@@ -30,6 +31,7 @@ let store ?db () =
 
 (* told of queries without an index by the embedded engine alone *)
 let embedded = ref false
+let run_migration = ref (fun (_ : string) -> failwith "Fennec_testing.migrate: only inside of Fennec_testing.run")
 let sent : (unit -> Fennec_mail.t list) ref = ref (fun () -> [])
 
 let run_env ?db f =
@@ -47,6 +49,9 @@ let run_env ?db f =
   let transport, all = Fennec_mail.capture () in
   Fennec_mail.set_transport transport;
   sent := all;
+  let clock = Eio.Stdenv.clock env in
+  Migration.at_start ~clock ~accept_newer:false;
+  run_migration := (fun name -> match Migration.by_hand ~clock ~dry:false name with Ok _ -> () | Error why -> failwith why);
   f (env :> Eio_unix.Stdenv.base)
 
 let run ?db f = run_env ?db (fun _ -> f ())
@@ -87,6 +92,10 @@ let scans f =
   Burrow.Engine.on_scan := (fun name ~selector -> seen := (name ^ " " ^ Burrow_core.Ejson.to_string selector) :: !seen);
   Fun.protect ~finally:(fun () -> Burrow.Engine.on_scan := before) (fun () -> ignore (f ()));
   List.sort_uniq compare !seen
+
+let store name documents = ignore (Fennec_data.insert_many (Fennec_data.collection ~name ()) documents)
+let stored name = Fennec_data.find (Fennec_data.collection ~name ()) (Burrow_core.Backend.query ~sort:(Bson.doc [ ("_id", Bson.int 1) ]) ())
+let migrate name = !run_migration name
 
 let mails () = !sent ()
 

@@ -54,7 +54,7 @@ let interface signature =
     match Place.of_path path with
     | Error why -> Location.raise_errorf ~loc:first.psig_loc "fennec: %s" why
     | Ok Made -> signature
-    | Ok (On_the_server | Email) when browser -> []
+    | Ok (On_the_server | Migration | Seed | Email) when browser -> []
     | Ok (Page _) when browser && not (Sys.file_exists (Filename.remove_extension file ^ ".mlx")) -> []
     | Ok (Component | Method | Publication | Email | Page _) ->
       let fur = psig_open ~loc (open_infos ~loc ~expr:{ txt = Lident "Fennec_fur"; loc } ~override:Override) in
