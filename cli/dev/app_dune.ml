@@ -5,6 +5,10 @@ let server = "(enabled_if (= %{context_name} default))"
 let browser = "(enabled_if (= %{context_name} browser))"
 let ppx = "(preprocess (pps fennec.fur.ppx fennec.pulse.workflow.ppx fennec.untested -- -app))"
 
+let constant file ~for_the_server ~for_the_browser =
+  let rule condition text = Printf.sprintf "(rule (target %s) %s (action (write-file %s \"%s\\n\")))" file condition file text in
+  rule server for_the_server ^ "\n" ^ rule browser for_the_browser
+
 (* A library with the name [side] for each side, in a folder of its own: two of one name in one folder are too much for dune. *)
 let side name condition libraries = Printf.sprintf "(subdir _side/%s (library (name side) (modules) %s (libraries %s)))" name condition libraries
 
@@ -42,12 +46,19 @@ let text =
       "(env (fastdev (ocamlc_flags (:standard \\ -g))";
       " (js_of_ocaml (compilation_mode separate) (sourcemap no) (flags (:standard --no-source-map)))))";
       "";
+      "; for which side something is compiled. By itself, since the facts below are made anew with every edit, and what waits for them starts later.";
+      "; All of the server's runs, also what nobody names: a schedule, a reaction. A page has only what it names, and what its functions for";
+      "; the server have left behind is no mistake of anybody.";
+      constant "fennec.side" ~for_the_server:"server" ~for_the_browser:"browser";
+      constant "link.flags" ~for_the_server:"(-linkall)" ~for_the_browser:"()";
+      constant "side.flags" ~for_the_server:"()" ~for_the_browser:"(-w -a)";
+      "";
       "; what is made of the names of all files, and of the first lines of layouts and pages";
-      "(rule (targets fennec.facts link.flags side.flags shared.ml paths.ml frames.ml routes.made) " ^ server;
+      "(rule (targets fennec.facts shared.ml paths.ml frames.ml routes.made) " ^ server;
       " (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files server)))";
-      "(rule (targets fennec.facts link.flags side.flags shared.ml paths.ml) " ^ browser;
+      "(rule (targets fennec.facts shared.ml paths.ml) " ^ browser;
       " (deps (source_tree collections) (source_tree lib) (source_tree workflows) (source_tree services) (source_tree migrations) (source_tree seed) (source_tree web) \
        (glob_files public/*))";
       " (action (run %{bin:fennec} app-files browser)))";
@@ -58,12 +69,12 @@ let text =
       "";
       "; all modules that others can name";
       "(library (name app) (wrapped false) (modules :standard \\ server assets console) (library_flags (:include link.flags)) (libraries side)";
-      " (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps fennec.facts) " ^ flags "" ^ ")";
+      " (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps fennec.side) " ^ flags "" ^ ")";
       "; what has an address. Each app has names of its own";
       "(subdir web/apps (include_subdirs qualified)";
       " (rule (target routes.ml) " ^ server ^ " (action (copy ../../routes.made routes.ml)))";
       " (library (name pages) (libraries app side)";
-      "  (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../../fennec.facts) " ^ flags "../../" ^ "))";
+      "  (inline_tests (backend hunt.ppx) " ^ server ^ ") (instrumentation (backend hunt.ppx)) " ^ ppx ^ " (preprocessor_deps ../../fennec.side ../../fennec.facts) " ^ flags "../../" ^ "))";
       "";
       "; the scripts and stylesheets, and with public/ all that is served as a file";
       "(subdir _web (include_subdirs no))";
@@ -81,7 +92,7 @@ let text =
       "(rule (target assets.ml) (enabled_if (or (= %{context_name} browser) (<> %{profile} release)))";
       " (action (write-file assets.ml \"let lookup (_ : string) : string option = None\\n\")))";
       "(executable (name server) (modes byte exe) (modules server assets) " ^ server ^ " (libraries app pages) " ^ ppx;
-      " (preprocessor_deps fennec.facts))";
+      " (preprocessor_deps fennec.side))";
       "(rule (target console.ml) (action (write-file console.ml \"let () = Fennec.console_run ()\\n\")))";
       "(executable (name console) (modes byte) (modules console) " ^ server ^ " (link_flags (-linkall)) (libraries app pages fennec.console.engine))";
       "";
@@ -134,3 +145,15 @@ let%test "the examples have the text of today" =
     let behind = List.filter (fun app -> includes_it (Filename.concat examples app) && read (Filename.concat (Filename.concat examples app) path) <> text) (Array.to_list (Sys.readdir examples)) in
     List.iter (Printf.printf "`fennec dev`, or any other command, in examples/%s writes its .fennec/app.dune anew\n") behind;
     behind = []
+
+let%test "a component does not wait for what is made anew with every edit" =
+  let stanzas = String.split_on_char '\n' text in
+  let made = List.filter (fun line -> Hunt_unit.contains line "(rule (targets fennec.facts") stanzas in
+  let rec app = function
+    | line :: more :: _ when String.starts_with ~prefix:"(library (name app)" line -> line ^ more
+    | _ :: rest -> app rest
+    | [] -> ""
+  in
+  List.length made = 2
+  && List.for_all (fun file -> Hunt_unit.contains (app stanzas) file && not (List.exists (fun rule -> Hunt_unit.contains rule file) made)) [ "fennec.side"; "link.flags"; "side.flags" ]
+  && not (Hunt_unit.contains (app stanzas) "fennec.facts")

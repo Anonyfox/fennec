@@ -6,17 +6,11 @@ module Names = Fennec_pulse_sift_ppx_rules.App_names
 let locate ~loc file =
   match Facts.locate file with
   | Some place -> place
-  | None -> Location.raise_errorf ~loc "fennec: %s belongs to no app: there is no %s in a folder above it. `fennec` writes the rule for that into .fennec/app.dune" file Facts.file
+  | None -> Location.raise_errorf ~loc "fennec: %s belongs to no app: there is no %s in a folder above it. `fennec` writes the rule for that into .fennec/app.dune" file Facts.side_file
 
-let known = Hashtbl.create 1
-
-let facts folder =
-  match Hashtbl.find_opt known folder with
-  | Some facts -> facts
-  | None ->
-    let facts = Facts.of_string (In_channel.with_open_bin (Filename.concat folder Facts.file) In_channel.input_all) in
-    Hashtbl.add known folder facts;
-    facts
+let read folder file = In_channel.with_open_bin (Filename.concat folder file) In_channel.input_all
+let side folder = Facts.side_of (read folder Facts.side_file)
+let facts folder = Facts.of_string (read folder Facts.file)
 
 (* nobody has written these lines, so nobody is told of them *)
 let loc = Location.none
@@ -48,7 +42,7 @@ let interface signature =
   | first :: _ -> (
     let file = first.psig_loc.loc_start.pos_fname in
     let folder, path = locate ~loc:first.psig_loc file in
-    let browser = (facts folder).side = In_the_browser in
+    let browser = side folder = In_the_browser in
     match Place.of_path path with
     | Error why -> Location.raise_errorf ~loc:first.psig_loc "fennec: %s" why
     | Ok Made -> signature

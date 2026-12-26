@@ -6,7 +6,11 @@ open Ppxlib
     server's. *)
 val locate : loc:location -> string -> string * string list
 
-(** What is known of the app, read once for all files that this process has. *)
+(** For which side the files of this folder are compiled. *)
+val side : string -> Fennec_layout.Facts.side
+
+(** What a page has to know of the whole app. It is made anew when any file of the app changes, so nothing but a page asks for it: a component
+    would wait for it with every edit. *)
 val facts : string -> Fennec_layout.Facts.t
 
 (** The file with Fur opened, as those of [web/] have it. *)

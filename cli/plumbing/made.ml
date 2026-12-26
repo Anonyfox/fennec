@@ -4,13 +4,9 @@ let write = Fur_tools.Files.write
 
 let names side =
   let model = Model.read "." in
-  write Facts.file (Facts.to_string (Facts.of_model side model));
+  write Facts.file (Facts.to_string (Facts.of_model model));
   write "shared.ml" (Glue.shared side model);
   write "paths.ml" (Glue.paths model);
-  (* all of the server's runs, also what nobody names: a schedule, a reaction. A page has only what it names, and what its functions for the
-     server have left behind is no mistake of anybody. *)
-  write "link.flags" (if side = On_the_server then "(-linkall)" else "()");
-  write "side.flags" (if side = On_the_server then "()" else "(-w -a)");
   if side = On_the_server then begin
     write "frames.ml" (Glue.frames model);
     write "routes.made" (Glue.routes model)

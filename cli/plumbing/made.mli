@@ -1,6 +1,6 @@
 (** What the rules of {!Fennec_dev.App_dune} make, each into the folder it is run in. A mistake in the files of the app is a [Failure] in words. *)
 
-(** [fennec.facts], [shared.ml], [paths.ml] and the flags of this side, and for the server [frames.ml] and [routes.made]. *)
+(** [fennec.facts], [shared.ml], [paths.ml], and for the server [frames.ml] and [routes.made]. *)
 val names : Fennec_layout.Facts.side -> unit
 
 (** [styles.ml], the styles of all components and pages, and with [web/emails/] those that the mails are drawn with. *)

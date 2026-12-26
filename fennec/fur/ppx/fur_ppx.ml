@@ -45,8 +45,7 @@ let file_of_app str =
     let loc = { first.pstr_loc with loc_end = first.pstr_loc.loc_start } in
     let told = function Ok it -> it | Error why -> Location.raise_errorf ~loc "fennec: %s" why in
     let folder, path = App.locate ~loc (Tree.file str) in
-    let facts = App.facts folder in
-    let browser = facts.side = In_the_browser in
+    let browser = App.side folder = In_the_browser in
     let markup = Filename.check_suffix (Tree.file str) ".mlx" in
     (match told (Place.of_path path) with
     | Made -> str
@@ -57,6 +56,7 @@ let file_of_app str =
     | Method when markup -> App.open_fur (open_names (lower_file ~browser Method str))
     | Method -> if browser then [] else App.open_fur (open_names str)
     | Page { app; file } ->
+      let facts = App.facts folder in
       let page = app ^ "/" ^ file in
       if markup && not (has "view" str || has "make" str) then
         told (Error (if Filename.basename file = "layout.mlx" then "a layout says what stands around its pages: let view = <main>{outlet ()}</main>" else "a page says what it shows: let view = <main>…</main>"));
@@ -302,7 +302,9 @@ let%test "a file of the app that is called like a name of Fennec is told, and on
 let%fixture of_app ?(others = []) path ~browser text =
   let files = (path, text) :: ("web/apps/shop/layout.mlx", "let view = outlet ()") :: ("web/apps/press/layout.mlx", "let static = true") :: others in
   Hunt_unit.with_files files @@ fun folder ->
-  Out_channel.with_open_bin (Filename.concat folder Facts.file) (fun out -> output_string out Facts.(to_string (of_model (if browser then In_the_browser else On_the_server) (Model.read folder))));
+  let write file text = Out_channel.with_open_bin (Filename.concat folder file) (fun out -> output_string out text) in
+  write Facts.file Facts.(to_string (of_model (Model.read folder)));
+  write Facts.side_file (if browser then "browser" else "server");
   let source = Lexing.from_string text in
   Lexing.set_filename source (Filename.concat folder path);
   match Pprintast.string_of_structure (file_of_app (Parse.implementation source)) with
