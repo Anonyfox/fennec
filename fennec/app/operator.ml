@@ -3,6 +3,7 @@ type t =
   | Migrate of { accept_newer : bool }
   | Run of { migration : string; dry : bool }
   | Accounts of string list
+  | Settings
   | Say of string
   | Refuse of string
 
@@ -11,6 +12,7 @@ let usage =
   \  migrate                          bring the database up to date, and end. Serving does that by itself\n\
   \  run <migration> [--dry]          run one that is marked [@by_hand]; with --dry only say what it would change\n\
   \  accounts create|grant|revoke …   see `accounts`\n\
+  \  settings                         what it reads from its environment, and whether something is missing\n\
   \  --accept-newer                   start although the database has seen a newer program"
 
 let asked = function
@@ -21,6 +23,7 @@ let asked = function
   | "run" :: rest when List.length (List.filter (( <> ) "--dry") rest) = 1 && not (List.exists (fun word -> word <> "--dry" && String.starts_with ~prefix:"-" word) rest) ->
     Run { migration = List.find (( <> ) "--dry") rest; dry = List.mem "--dry" rest }
   | "accounts" :: rest -> Accounts rest
+  | [ "settings" ] -> Settings
   | [ ("help" | "--help" | "-h") ] -> Say usage
   | several -> Refuse (Printf.sprintf "it does not know `%s`.\n%s" (String.concat " " several) usage)
 

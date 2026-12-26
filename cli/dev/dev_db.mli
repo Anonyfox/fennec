@@ -9,6 +9,9 @@
     loopback bind probe) decides whether a port is free. *)
 val ensure_dev : ?free:(int -> bool) -> root:string -> base_port:int -> unit -> unit
 
+(** What the app's [.env] says about it, before either of the two is asked. *)
+val said_by : (string * string) list -> unit
+
 (** For [fennec console]: unless [MONGO_URL] is set, point it at the dev server's own database for
     [base_port] ([.fennec/db/<port>]) — storage only, no mongosh endpoint (the dev server owns it). *)
 val ensure_console : root:string -> base_port:int -> unit

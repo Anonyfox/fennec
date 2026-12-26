@@ -219,6 +219,8 @@ let answers =
     ("seed the database in dev", [ "let seed" ]);
     ("change the shape of stored documents", [ "let%migration"; "Fennec.Migration" ]);
     ("rename a field of existing documents", [ "let%migration"; "Fennec.Migration" ]);
+    ("read an environment variable", [ "Fennec.setting"; "Fennec.secret" ]);
+    ("where do I put an api key", [ "Fennec.secret" ]);
     ("open a websocket", [ "Paw.Websocket"; "Paw.Ws" ]);
     ("generate an id", [ "Pulse.Random" ]);
     ("render a list of items in a component", [ "Fur.each" ]);
@@ -289,7 +291,7 @@ let answers =
     ("drag an element onto another in a browser test", [ "let%browser"; "Hunt.Browser"; "Browser.drag" ]);
     ("press a key on a focused element in a browser test", [ "let%browser"; "Browser.press" ]);
     (* a form that posts has it by itself, so what is left to add is the paw *)
-    ("add a csrf token to a form in a component", [ "Paw.Csrf"; "csrf_field"; "Fur.Csrf" ]);
+    ("add a csrf token to a form in a component", [ "Fennec.Fur.Form"; "Paw.Csrf"; "csrf_field"; "Fur.Csrf" ]);
     ("parse an uploaded CSV", [ "Csv" ]);
     ("export rows as a CSV file", [ "Csv.to_string"; "Csv" ]);
     ("keyboard shortcut for the page", [ "on_key" ]);

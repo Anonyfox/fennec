@@ -120,6 +120,9 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   (* by name, for the developer: the app's folder, or the project where that is the app *)
   let watched = match watch_roots with [] -> Filename.basename root | app :: _ -> app in
   let dev_tests = Dev_tests.create ~root:(Sys.getcwd ()) ~watch_roots () in
+  let read_settings () = Dot_env.read ~home:(match watch_roots with [] -> "." | app :: _ -> app) in
+  let own_settings = ref (read_settings ()) in
+  let tell_of_settings () = List.iter (Ui.notice ui Ui.Warn) (Dot_env.mistakes !own_settings) in
 
   (* The WARM TEST WORKER: a resident bytecode process that Dynlinks the freshly compiled app objects
      per edit instead of cold-launching a relinked native test exe. It inherits CAML_LD_LIBRARY_PATH for
@@ -174,6 +177,8 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   mark "watch-start";
   let control_path = tmp_socket "fennec-lr" in
   Ending.add (fun () -> Sys.remove control_path);
+  tell_of_settings ();
+  Dev_db.said_by (Dot_env.for_app !own_settings);
   Dev_db.ensure_dev ~root:(Sys.getcwd ()) ~base_port:dev_base ();
   mark "mongo-backend";
   Dev_secret.ensure ~root:(Sys.getcwd ()) ();
@@ -364,6 +369,8 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
       (match !server with Up up -> Server_proc.stop up.proc | Down -> ());
       server := Down;
       if !known_ports <> [] then Held_ports.hold held !known_ports;
+      (* what is ours comes last, and so it counts *)
+      let dev_env = Array.append (Array.of_list (List.map (fun (name, value) -> name ^ "=" ^ value) (Dot_env.for_app !own_settings))) dev_env in
       let env =
         if Held_ports.ports held = [] then dev_env
         else Array.append dev_env [| Dev_proto.env_listen_fds ^ "=" ^ Held_ports.env_value held |]
@@ -728,7 +735,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
     let database = Option.map Fennec_console.Paths.without_endpoint (Sys.getenv_opt "MONGO_URL") in
     let sock = Fennec_console.Paths.socket ~root ~db:(Option.value database ~default:"") in
     if Console_app.answers sock then open_console None sock (* a `fennec console` on the same data runs already *)
-    else match Console_app.start ?database program ~socket:sock with
+    else match Console_app.start ?database ~settings:(Dot_env.for_app !own_settings) program ~socket:sock with
       | Ok app -> open_console (Some app) sock
       | Error said ->
         Ui.notice ui Ui.Warn "--console: the app's console did not start";
@@ -780,6 +787,14 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
     | Some saves when (not (Dune_watch.is_building !dw)) && Saves.again saves -> start_or_restart (fun () -> ())
     | Some _ | None -> ()
   in
+  let heed_settings () =
+    (* dune sees that file, too, and builds: that is over in a moment *)
+    if (not (Dune_watch.is_building !dw)) && Dot_env.has_changed !own_settings then begin
+      own_settings := read_settings ();
+      tell_of_settings ();
+      start_or_restart (fun () -> Ui.notice ui Ui.Info ".env has changed, and the server has it now")
+    end
+  in
   let step () =
     (* drain the server's output BEFORE checking for its exit, so an EADDRINUSE message ("port N
        in use") is parsed into [busy_port] before [on_server_crash] runs and wants it. *)
@@ -789,6 +804,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
        noticed until the burst quieted. *)
     check_server ();
     heed_saves ();
+    heed_settings ();
     if pump_console ~wait:0.15 then (match Dune_watch.poll !dw ~timeout:0.0 with Some ev -> handle (newest ev) | None -> ())
     else begin
       (* wait on dune AND the server together: a server line (its "bound" report, a request) is read

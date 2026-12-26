@@ -1,15 +1,13 @@
-(* Who is calling. Below /v1 that is an API key, and for the keys themselves whoever has the root token of TRAILS_ROOT_TOKEN. *)
+(* Who is calling. Below /v1 that is an API key, and for the keys themselves whoever has the root token. *)
 
-(* Without the variable nobody has it, except on a developer's machine. *)
-let root_token =
-  match Sys.getenv_opt "TRAILS_ROOT_TOKEN" with Some token when token <> "" -> Some token | _ -> if Fennec.is_dev then Some "trl_root_dev" else None
+let root_token = Fennec.secret ~dev:"trl_root_dev" "TRAILS_ROOT_TOKEN"
 
 let refuse realm why = Fennec.refuse ~status:401 ~headers:[ ("www-authenticate", Printf.sprintf "Bearer realm=%S" realm) ] why
 let token () = Option.bind (Paw.Conn.current ()) Paw.bearer
 
 let by_root () =
-  match (root_token, token ()) with
-  | Some root, Some token when Paw.Token.same token root -> ()
+  match token () with
+  | Some token when Paw.Token.same token (root_token ()) -> ()
   | _ -> refuse "trails-root" "root token required"
 
 let by_key () =

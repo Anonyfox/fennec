@@ -1,28 +1,6 @@
 (* See contract.mli. The post-release human report + Dockerfile. Pure string-building (primitive args,
    not the pipeline's record types) so it is decoupled and unit-testable. *)
 
-(* This native binary is production BY DEFAULT (in development is only what runs as bytecode or still lies
-   in dune's _build, no env var says it), so the contract is only genuinely deploy-specific values. FENNEC_ENV is listed last, as the
-   optional override it now is — there is no mode flag to remember. *)
-let env_table =
-  [ ( "MONGO_URL",
-      "Data backend: burrow://<dir> (embedded, persistent), mongodb://… (real mongod), or :memory: \
-       (ephemeral, in-process). Unset → no DB (database features fail when first used)." );
-    ("FENNEC_PORT", "Base listen port. Precedence: FENNEC_PORT, else $PORT (PaaS), else 443/80.");
-    ( "FENNEC_HOST",
-      "The address to listen at. Unset → every one of the machine or container, IPv4 and IPv6. \
-       127.0.0.1 behind a proxy on the same machine, so that nobody comes past it." );
-    ( "FENNEC_ACME_DIR",
-      "With ~acme: the folder of the certificates. Unset → ~/.local/state/fennec/acme. It has to outlive \
-       the server, so in a container it is a volume: the same certificate is given only a few times a week." );
-    ("MAIL_URL", "Outbound email transport (an SMTP URL). Unset → emails are logged to stdout.");
-    ( "FENNEC_SECRET",
-      "Signing secret for sessions, CSRF and accounts (≥16 bytes, e.g. `openssl rand -base64 32`; the \
-       same on every replica). REQUIRED if the app signs anything — it refuses to boot without one." );
-    ( "FENNEC_ENV",
-      "Optional override: this binary is already production, wherever it is copied to. Set `development` only to run it \
-       in dev mode locally." ) ]
-
 let human_size bytes =
   let b = float_of_int bytes in
   if bytes >= 1024 * 1024 then Printf.sprintf "%.1f MB" (b /. 1024. /. 1024.)
@@ -33,7 +11,7 @@ let%test "human_size renders MB" = human_size (44 * 1024 * 1024) = "44.0 MB"
 let%test "human_size renders KB" = human_size 9728 = "9.5 KB"
 let%test "human_size renders bytes" = human_size 512 = "512 B"
 
-let render ~path ~bytes ~embedded =
+let render ~path ~bytes ~embedded ~settings =
   let assets_line =
     match embedded with
     | Some n -> Printf.sprintf "assets embedded: %d file%s" n (if n = 1 then "" else "s")
@@ -44,24 +22,20 @@ let render ~path ~bytes ~embedded =
   p "\n  released  %s  (%s · native · production · prod-lean · %s)\n\n" path (human_size bytes) assets_line;
   p "  run it (it is production by default — no mode flag needed):\n";
   p "    MONGO_URL=<url> %s\n\n" path;
-  p "  runtime environment:\n";
-  List.iter (fun (k, desc) -> p "    %-15s  %s\n" k desc) env_table;
+  p "  what it reads from its environment, as `%s settings` says it:\n\n%s" path settings;
   Buffer.contents buf
 
 let%test "the run line needs no mode flag — production by default" =
-  let s = render ~path:"./dist/server" ~bytes:1000 ~embedded:(Some 3) in
+  let s = render ~path:"./dist/server" ~bytes:1000 ~embedded:(Some 3) ~settings:"" in
   (not (Hunt_unit.contains s "FENNEC_ENV=production"))
   && Hunt_unit.contains s "MONGO_URL=<url> ./dist/server"
 
-let%test "the contract says where the server listens" =
-  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_HOST"
-
-let%test "the contract names the app secret production requires" =
-  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_SECRET"
+let%test "the contract has what the server says about its settings" =
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None ~settings:"  STRIPE_KEY  secret, is not set\n") "STRIPE_KEY  secret"
 
 let%test "the embed count is pluralised, API-only is labelled" =
-  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1)) "1 file)"
-  && Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "API/SSR-only"
+  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:(Some 1) ~settings:"") "1 file)"
+  && Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None ~settings:"") "API/SSR-only"
 
 let dockerfile ~name ~bin =
   (* a Docker COPY source is relative to the build context (the project root), so drop any leading
@@ -93,8 +67,8 @@ CMD ["/app/%s"]
 |}
     bin name name
 
-let%test "the contract says that certificates have to outlive the server" =
-  Hunt_unit.contains (render ~path:"p" ~bytes:1 ~embedded:None) "FENNEC_ACME_DIR" && Hunt_unit.contains (dockerfile ~name:"server" ~bin:"dist/server") "-v certificates:/acme"
+let%test "the Dockerfile says that certificates have to outlive the server" =
+  Hunt_unit.contains (dockerfile ~name:"server" ~bin:"dist/server") "-v certificates:/acme"
 
 let%test "the Dockerfile copies the staged binary; sets no mode directive (prod by default)" =
   let d = dockerfile ~name:"server" ~bin:"dist/server" in

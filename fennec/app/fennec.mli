@@ -123,6 +123,32 @@ val endpoint :
     release is production, wherever it lies. [FENNEC_ENV] with [development] or [production] overrides that. *)
 val is_dev : bool
 
+(** {1 Settings of an installation}
+
+    What one server has and another has not: a key, an address, a limit. It is declared at the top of the file that uses it, and is a function
+    from there on:
+    {[
+      let key = Fennec.secret "STRIPE_KEY"
+      let charge order = Stripe.post ~token:(key ()) order
+    ]}
+    It comes from the environment, on a developer's machine also from the file [.env] beside [server.ml], which git does not get. A server in
+    production does not start while one is missing or cannot be read, and names all of them; in development only what needs it fails.
+    [./shop settings] lists them, without their values. *)
+
+val setting : ?default:string -> ?dev:string -> string -> unit -> string
+(** Read an environment variable, a configuration value: [let country = Fennec.setting ~default:"DE" "SHOP_COUNTRY"]. Without a [default]
+    production needs it. [dev] is what it is in development and in tests unless something is said. *)
+
+val setting_as : (string -> 'a option) -> ?default:string -> ?dev:string -> string -> unit -> 'a
+(** One that is no text: [let seats = Fennec.setting_as int_of_string_opt ~default:"5" "FREE_SEATS"]. *)
+
+val setting_opt : string -> unit -> string option
+(** One that the app can do without: [let search = Fennec.setting_opt "SEARCH_URL"]. *)
+
+val secret : ?dev:string -> string -> unit -> string
+(** Read a secret from the environment: put an API key here, or the password of another service. [let key = Fennec.secret "STRIPE_KEY"]. It has
+    no default, and with [~dev:"for me only"] production refuses that one. [Paw.Token.same] compares it with what somebody sends. *)
+
 (** Pause the current fiber for [s] seconds on the server's clock — only that fiber waits, never the
     domain (a method rate-limiting a caller, a retry backoff). Works anywhere under {!serve}.
     @raise Failure before the runtime is up. *)
@@ -260,7 +286,7 @@ end
     database, then what [let%ensure] says, and an empty database of development gets what [seed/] has.
 
     The finished program takes a few words: [./shop migrate] only does that and ends, [./shop run fix_prices --dry] tries a repair,
-    [./shop accounts create ada --role admin] makes an account, and [./shop --help] says all of them.
+    [./shop accounts create ada --role admin] makes an account, [./shop settings] lists what it reads from its environment, and [./shop --help] says all of them.
 
     [~guard] is asked before every page, form, button, address, method and publication, over HTTP and over the socket. It gets the path or the name,
     and whether something changes there. {!Accounts.me} says who it is. This server only shows:

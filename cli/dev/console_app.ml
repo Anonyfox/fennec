@@ -87,7 +87,7 @@ let stop t =
 
 let wait t = try ignore (Unix.waitpid [] t.pid) with Unix.Unix_error _ -> ()
 
-let start ?database { bytecode; interfaces } ~socket =
+let start ?database ?(settings = []) { bytecode; interfaces } ~socket =
   let log = Fennec_console.Paths.log ~socket in
   List.iter remove [ socket; log ];
   let out = Unix.openfile log [ Unix.O_WRONLY; Unix.O_APPEND; Unix.O_CREAT; Unix.O_EXCL ] 0o600 in
@@ -98,7 +98,8 @@ let start ?database { bytecode; interfaces } ~socket =
          (D.env_console_interfaces, String.concat ":" interfaces);
          (D.env_dev_parent, string_of_int (Unix.getpid ())) (* it ends when we are gone *);
          (D.env_mode, "development") ]
-       @ Option.to_list (Option.map (fun address -> ("MONGO_URL", address)) database))
+       @ Option.to_list (Option.map (fun address -> ("MONGO_URL", address)) database)
+       @ settings (* of two the first counts *))
   in
   let interpreter, argv = Artifact.command_of bytecode in
   let pid = Unix.create_process_env interpreter argv env nothing out out in

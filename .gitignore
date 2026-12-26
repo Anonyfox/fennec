@@ -9,6 +9,9 @@ _opam/
 # `fennec release` stages the deployable binary here (also `fennec build`'s default outdir)
 dist/
 
+# keys of this machine, for `fennec dev`
+.env
+
 # npm: examples install node deps locally; lockfiles are committed for
 # reproducible CI installs, node_modules is not.
 node_modules/

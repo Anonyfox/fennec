@@ -10,6 +10,7 @@
 
 open Paw
 module Dev_proto = Fennec_host.Dev_proto
+module Settings = Fennec_host.Settings
 module Livereload = Fennec_host.Livereload
 
 module Tls = Paw.Tls_termination (* in-process HTTPS termination: load a cert+key, pass to serve ~tls *)
@@ -52,6 +53,10 @@ let () = Fur.Csrf.set_provider (fun () -> Option.bind (Conn.current ()) Paw.Csrf
 let () = Fur.Flash.set_provider (fun key -> Option.bind (Conn.current ()) (fun c -> snd (Fennec_web.Handler.take c key)))
 
 let is_dev = Setting.is_dev ()
+let setting = Settings.setting
+let setting_as = Settings.setting_as
+let setting_opt = Settings.setting_opt
+let secret = Settings.secret
 
 (* Structured-concurrency helpers for handlers. A handler runs inside an Eio fiber, so it
    can fan out concurrent work (parallel DB queries / HTTP calls): the sub-fibers overlap
@@ -301,6 +306,18 @@ module In_reach = struct
   let refuse = refuse
 end
 
+(* All that is missing at once, before anything is opened. While it is developed the rest of the app can be worked on without. *)
+let look_at_settings () =
+  Settings.opened ();
+  match Settings.wrong () with
+  | [] -> ()
+  | several when is_dev -> Paw.Setting.tell "%s. Only what needs it fails. For this machine it can stand in the file .env" (String.concat "; " several)
+  | several ->
+    Printf.eprintf "fennec: it cannot start:\n%s  `%s settings` shows all of them\n%!"
+      (String.concat "" (List.map (Printf.sprintf "  %s\n") several))
+      (Filename.basename Sys.argv.(0));
+    exit 1
+
 let migrate ~accept_newer =
   with_runtime @@ fun ~env ~sw:_ ->
   prepare ~env ~accept_newer;
@@ -323,9 +340,11 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?guard
   | Say what -> Printf.printf "%s: %s\n%!" (Filename.basename Sys.argv.(0)) what
   | Refuse why -> Printf.eprintf "%s: %s\n%!" (Filename.basename Sys.argv.(0)) why; exit 2
   | Accounts args -> with_runtime @@ fun ~env:_ ~sw:_ -> exit (Accounts_cli.run args)
-  | Migrate { accept_newer } -> migrate ~accept_newer
+  | Settings -> print_string (Settings.table ()); if Settings.wrong () <> [] then exit 1
+  | Migrate { accept_newer } -> look_at_settings (); migrate ~accept_newer
   | Run { migration; dry } -> run_by_hand ~dry migration
   | Serve { accept_newer } ->
+  look_at_settings ();
   if console_mode () then
     (* a pure console (no HTTP): boot the runtime, run the eval engine, and block on the live switch. *)
     with_runtime @@ fun ~env ~sw ->

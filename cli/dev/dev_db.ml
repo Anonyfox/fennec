@@ -31,6 +31,8 @@ let%test "the wire port is 27017 when free, the next free one when taken, none w
   && pick_wire_port ~free:(fun p -> p > 27018) () = Some 27019
   && pick_wire_port ~free:(fun _ -> false) () = None
 
+let said_by settings = Option.iter (Unix.putenv Fennec_address.variable) (List.assoc_opt Fennec_address.variable settings)
+
 (* `fennec console` beside (or instead of) `fennec dev`: the SAME dev database — [.fennec/db/<port>] —
    but storage only: the dev server owns the mongosh endpoint, and a second process must never claim
    or advertise it. LMDB is multi-process safe, so what the console writes, the server reads. *)

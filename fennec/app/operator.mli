@@ -5,6 +5,7 @@ type t =
   | Migrate of { accept_newer : bool }
   | Run of { migration : string; dry : bool }
   | Accounts of string list
+  | Settings
   | Say of string  (** what there is *)
   | Refuse of string
 

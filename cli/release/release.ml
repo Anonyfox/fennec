@@ -73,7 +73,9 @@ let finish opts (t : Target.t) (embedded : int option) : int =
         Printf.printf "  wrote ./Dockerfile\n"
       with Sys_error msg -> Printf.eprintf "fennec release: could not write Dockerfile: %s\n%!" msg
     end;
-    print_string (Contract.render ~path:staged.Stage.path ~bytes:staged.Stage.bytes ~embedded);
+    (* asked with nothing said, so it is what is needed and not how this machine is *)
+    let asked = Fennec_dev.Command.run [ "/usr/bin/env"; "-i"; staged.Stage.path; "settings" ] in
+    print_string (Contract.render ~path:staged.Stage.path ~bytes:staged.Stage.bytes ~embedded ~settings:asked.out);
     0
 
 let run_host opts (t : Target.t) : int =

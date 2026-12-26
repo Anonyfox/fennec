@@ -20,7 +20,7 @@ type t
 
 (** Start it and wait until it answers. [Error] has what it printed when it ended instead, or did not answer in a minute. It
     ends with fennec ({!Ending}). Its data is that of [MONGO_URL], or that at the address [database]. *)
-val start : ?database:string -> program -> socket:string -> (t, string) result
+val start : ?database:string -> ?settings:(string * string) list -> program -> socket:string -> (t, string) result
 
 (** Whether one answers there. *)
 val answers : string -> bool

@@ -1,13 +1,17 @@
-(** Typed form INPUT over the SAME {!Sift} model that powers collections and DDP methods — the input
-    half of a handler. {!read} coerces the stringly request a form (or query) submits into the shape's
-    BSON and runs the codec's full decode + validation, so the handler gets a typed value with the
-    model's refinements enforced and per-field errors for re-rendering. No HTML building — forms are
-    authored as plain [.mlx] markup; this module only reads the request.
+(** What a page shows of its form, and reads of what was sent. The fields are a record with the same rules as a stored one, so what comes in is
+    checked before the page's [submit] gets it, and what is wrong stands beside its field when the page is shown again.
 
-    {[ let post conn =
-         match Form.read Message.codec conn with
-         | Ok m -> ignore (Messages.create m); Handler.redirect conn "/thanks" ~flash:"Sent!"
-         | Error errs -> Handler.html ~status:422 conn (Contact_page.view ~errors:errs ()) ]} *)
+    {[
+      type t = { text : string [@trim] [@non_empty] [@max_len 200] } [@@deriving model]
+
+      let view () f =
+        <form method="post"><input name="text" value=(Form.value f "text") />{Form.error f "text"}<button>Send</button></form>
+
+      let submit () (t : t) = Messages.post t.text; redirect ~flash:"Sent!" "/thanks"
+    ]}
+
+    A form of a page or a component that is posted has its CSRF token in it without a word; there is nothing to add. {!read} is the check by
+    itself, for an address of one's own. *)
 
 (** The connection type the form helpers take (Paw's, re-exported). *)
 module Conn = Paw.Conn

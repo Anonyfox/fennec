@@ -1041,6 +1041,8 @@ let console_cmd =
       Sys.chdir root (* as `fennec dev` does, whatever folder of the project this is: the app finds the same files *);
       (* the dev server's data and secret, so the console sees — and its sessions/tokens agree with — what the
          server serves; an explicit MONGO_URL (a test's sandbox) wins *)
+      let settings = Fennec_dev.Dot_env.(for_app (read ~home)) in
+      Fennec_dev.Dev_db.said_by settings;
       Fennec_dev.Dev_db.ensure_console ~root ~base_port:port;
       let sock = Fennec_console.Paths.socket ~root ~db:(Option.value (Sys.getenv_opt "MONGO_URL") ~default:"") in
       let session () =
@@ -1058,7 +1060,7 @@ let console_cmd =
           Fennec_dev.Stublibs.ensure (); (* CAML_LD_LIBRARY_PATH so the bytecode console finds its C stubs *)
           Fennec_dev.Dev_secret.ensure ~root ();
           Fennec_dev.Ending.on_signals ();
-          match Fennec_dev.Ui.during "starting the app" (fun () -> Console.start program ~socket:sock) with
+          match Fennec_dev.Ui.during "starting the app" (fun () -> Console.start ~settings program ~socket:sock) with
           | Error said -> Printf.eprintf "fennec console: the app did not start\n%s%!" (line said); 1
           | Ok app -> Fun.protect ~finally:(fun () -> Console.stop app) (fun () -> if keep then (kept sock; Console.wait app; 1) else session ())
       end

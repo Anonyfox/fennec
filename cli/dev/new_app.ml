@@ -1,6 +1,6 @@
 (* A new app: the folders with a page and a component in them, and the few files that dune wants. It is what an app of any size looks like. *)
 
-let gitignore = "_build/\n.fennec/*\n!.fennec/app.dune\ndist/\n*.install\n"
+let gitignore = "_build/\n.fennec/*\n!.fennec/app.dune\ndist/\n.env\n*.install\n"
 
 let server_ml =
   {tmpl|(* Which hosts show which apps. An app is a folder in web/apps/, and all that is in there is shown. *)
