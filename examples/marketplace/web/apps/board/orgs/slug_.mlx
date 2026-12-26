@@ -1,4 +1,4 @@
-(* file orgs/slug_.mlx → /orgs/:slug. An employer's public page: who they are and every den they have
+(* An employer's public page: who they are and every den they have
    live right now. *)
 
 let view =

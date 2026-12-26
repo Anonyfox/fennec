@@ -1,4 +1,4 @@
-(* file tag/tag_.mlx → route /tag/:tag. Published articles carrying [tag] (an array-membership query),
+(* Published articles carrying [tag] (an array-membership query),
    newest first, live. An unknown tag → an empty listing. *)
 open Article
 

@@ -1,11 +1,11 @@
-(* file products.mlx → /products. The catalog as the shopkeeper sees it. *)
+(* The catalog as the shopkeeper sees it. *)
 let () = Head.title "Products — Back room"
 
 let view =
   let products = Product.all () |> List.sort (fun (a : Product.t) b -> compare a.name b.name) in
   <>
     <h1>Products</h1>
-    {match Desk.notice () with Some (_, msg) -> <p class="notice">{msg}</p> | None -> <></>}
+    {match Fur.flash () with Some says -> <p class="notice">{says}</p> | None -> <></>}
     <p><a class="btn" href="/products/new">New product</a></p>
     <table class="board">
       <thead><tr><th>Name</th><th>Category</th><th class="num">Price</th><th class="num">Stock</th><th>Featured</th></tr></thead>

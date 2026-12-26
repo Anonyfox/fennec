@@ -1,4 +1,4 @@
-(* file account.mlx → /account. A signed-in buyer's orders, newest first — every order they placed while
+(* A signed-in buyer's orders, newest first — every order they placed while
    signed in is stamped with their user id (Placement.place_order). A guest is sent to sign in. *)
 let () = Head.title "Your orders — Fennec Supply Co."
 let () = Head.meta ~name:"robots" "noindex"

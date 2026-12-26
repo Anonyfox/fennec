@@ -1,4 +1,4 @@
-(* file searches.mlx → /searches. A seeker's saved searches — each one a bookmarked /search URL the daily
+(* A seeker's saved searches — each one a bookmarked /search URL the daily
    digest runs again — with a way to forget one. Seekers only (server.ml). *)
 
 let view =

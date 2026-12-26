@@ -1,4 +1,4 @@
-(* file applications.mlx → /applications. A seeker's applications, newest first, each with where its den
+(* A seeker's applications, newest first, each with where its den
    stands now (a den can fill or expire after you applied). Seekers only — the guard is in server.ml. *)
 
 let view =

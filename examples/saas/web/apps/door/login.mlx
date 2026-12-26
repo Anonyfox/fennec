@@ -1,4 +1,4 @@
-(* file login.mlx → /login. The POST goes to Accounts.gate, which honours the [next] a guard
+(* The POST goes to Accounts.gate, which honours the [next] a guard
    or an invite link sent the visitor here with — so they land where they were headed. *)
 
 let view =

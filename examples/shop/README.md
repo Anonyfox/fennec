@@ -22,15 +22,15 @@ creates one with `echo "$PW" | ./server accounts create alice --role admin`.
 | concern | file |
 | --- | --- |
 | the data: products, orders (integer cents, no floats anywhere) | `collections/product.ml`, `order.ml`, `money.ml` |
-| the pack (cart): session-backed, works signed out | `workflows/pack.ml` (encode/decode, pricing against the live catalog) and three POSTs in `server.ml` |
+| the pack (cart): session-backed, works signed out | `workflows/pack.ml` (encode/decode, pricing against the live catalog) and what changes it, `web/apps/supply/cart/add.ml` and `set.ml` |
 | **placing an order**: re-read stock, refuse short lines, decrement, create, mail | `workflows/placement.ml` — one `[@workflow]`, confirmation mail `[@after]` it |
 | the order state machine + its mails | `workflows/transitions.ml` — `next` is the whole machine; cancelling restocks |
 | the payment seam | `workflows/payments.ml` — the integration guide is the comment |
 | restock, the Monday low-stock digest | `workflows/shelf.ml` (`[@cron "0 7 * * 1"]`) |
-| the storefront (static, zero JS) | `web/apps/supply/` — `gear/slug_.mlx` (JSON-LD, OG, canonical), `category/cat_.mlx`, `search.mlx`, `cart.mlx`, `orders/id_.mlx`, `account.mlx` |
-| checkout, signup, the product editor | `web/handlers/` — typed form handlers over Sift models |
+| the storefront (static, zero JS) | `web/apps/supply/` — `gear/slug_.mlx` (JSON-LD, OG, canonical), `category/cat_.mlx`, `search.mlx`, `cart/`, `orders/id_.mlx`, `account.mlx` |
+| checkout, signup, the product editor | `web/apps/supply/checkout.mlx`, `signup.mlx`, `web/apps/backroom/products/slug_.mlx` — each form with what it does, in one file |
 | the back room (static, behind the `admin` role) | `web/apps/backroom/` + the gate in `server.ml` |
-| the catalog seed + product art | `seed/catalog.ml`, `seed/art/*.svg` → `fennec image` makes the 400/800 webp set at build time (root `dune`) |
+| the catalog seed + product art | `seed/catalog.ml`, `seed/art/*.svg` → `fennec image` makes the 400/800 webp set at build time (`seed/art/dune`) |
 
 ## Choices worth knowing
 

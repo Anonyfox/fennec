@@ -1,4 +1,4 @@
-(* file index.mlx → / (admin). The queue: new dens waiting for a decision (the longest-waiting first —
+(* The queue: new dens waiting for a decision (the longest-waiting first —
    fair to employers), then live dens that readers reported. Each row opens the review. *)
 
 let view =

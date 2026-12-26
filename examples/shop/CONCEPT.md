@@ -46,7 +46,7 @@ async = emails via outbox, a low-stock `[@cron]` digest.
 
 - Storefront pages are SSR (SEO) and ship no JavaScript: add-to-cart and the cart's quantities are
   plain POST forms (`/cart/add`, `/cart/set` → back with a notice), so the shop works with JavaScript
-  off. Checkout is a **handler** form (typed via Sift) — the post/redirect/get flow, deliberately
+  off. Checkout is a plain **form** (typed via Sift) — the post/redirect/get flow, deliberately
   NOT a SPA.
 - The cart lives in the session (id list + quantities), priced server-side on every render —
   never trust a client-side price.
@@ -61,14 +61,14 @@ Target layout:
 
 ```
 examples/shop/
-  server.ml            # web + admin endpoints, the cart and back-room POST routes, the form mounts
+  server.ml            # web + admin endpoints, who may open what
   collections/         # product.ml, order.ml (codecs, collections, indexes), money.ml (integer cents)
   web/
-    apps/supply/       # the storefront (static): gear, categories, search, cart, orders, account
-    apps/backroom/     # the back office (static): orders, stock, products
+    theme.css          # the colours and fonts of both apps
+    apps/supply/       # the storefront: gear, categories, search, orders, account; checkout, signup, forgot and
+                       # reset_password are forms; cart/ has the pack and what changes it (add.ml, set.ml)
+    apps/backroom/     # the back office: orders, stock, products, products/slug_.mlx the editor (new + edit)
     components/        # product_card.mlx, add_to_pack.mlx, filters.mlx, order_summary.mlx, status_pill.mlx …
-    documents/         # default.mlx (storefront) + back_room.mlx
-    handlers/          # checkout.mlx, signup.mlx, forgot.mlx + reset_password.mlx, product_editor.mlx (new + edit)
   workflows/           # placement.ml (place_order), transitions.ml (+ [@after] mails), shelf.ml
                        # (restock + the [@cron] low-stock digest), pack.ml (the session cart), payments, mails,
                        # access (the accounts setup: who the account mails are from)

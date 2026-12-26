@@ -1,6 +1,0 @@
-(* The storefront: mounted at the host root, rendered into the Default shell. STATIC — server-rendered
-   pages, no app bundle — so every page runs on the server only and reads the session + catalog directly
-   (see here.ml). A shop that works with JavaScript off is also the fastest one to load. *)
-let base = ""
-let template = Default.make
-let static = true

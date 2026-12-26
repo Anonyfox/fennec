@@ -1,4 +1,4 @@
-(* file index.mlx → /. The order board: newest first, a tab per status (?status=paid). *)
+(* The order board: newest first, a tab per status (?status=paid). *)
 let () = Head.title "Orders — Back room"
 
 let view =

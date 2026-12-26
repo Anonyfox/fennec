@@ -1,4 +1,4 @@
-(* file edit/slug_.mlx → route /edit/:slug. The article to edit, from the live collection — the desk socket
+(* The article to edit, from the live collection — the desk socket
    is authenticated, so a draft is found just as well as a published one. An unknown slug → 404. *)
 open Article
 

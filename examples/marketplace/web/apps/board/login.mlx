@@ -1,4 +1,4 @@
-(* file login.mlx → /login. Seekers and employers sign in here; the POST goes to
+(* Seekers and employers sign in here; the POST goes to
    Accounts.sign_in_routes, which honours the [next] a guard sent the visitor here with — so they
    land back on the page they were headed for. *)
 

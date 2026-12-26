@@ -1,4 +1,4 @@
-(* The back room's product editor — ONE form handler for both /products/new and /products/:slug (edit).
+(* The product editor, for what is there (/products/:slug) and for what is not yet (/products/new).
    On GET an edit form is pre-filled from the stored product; after a failed POST it shows what was typed
    plus the errors. [submit] creates or saves through the collection — Product's own codec validates
    again on write, so the catalog can never hold a negative price or a blank name. *)
@@ -35,15 +35,17 @@ let%test "dollars to cents, exactly" =
 let%test "anything else is refused, not guessed" =
   cents_of_string "48.555" = None && cents_of_string "abc" = None && cents_of_string "" = None
   && cents_of_string "-3" = None && cents_of_string "4.8e1" = None
-let template = Back_room.make
 
 (* the product this URL edits (None on /products/new) *)
-let editing () = Option.bind (Option.bind (Paw.Conn.current ()) (fun c -> Paw.Conn.path_param c "slug")) (fun s ->
-  Product.find_one Product.([%q slug = s]))
+let editing () =
+  match Option.value (Fur.param "slug") ~default:"new" with
+  | "new" -> None
+  | slug -> ( match Product.find_one Product.([%q slug = slug]) with None -> Fennec.not_found () | found -> found)
 
 let view (f : Form.ctx) =
   let existing = editing () in
   let () = Head.title (match existing with Some p -> p.name ^ " — Back room" | None -> "New product — Back room") in
+  let () = Head.meta ~name:"robots" "noindex" in
   (* what an input shows: the stored product, then — after a refused save — exactly what was typed *)
   let f =
     match existing with

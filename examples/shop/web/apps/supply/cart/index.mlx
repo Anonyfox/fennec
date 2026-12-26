@@ -1,4 +1,4 @@
-(* file cart.mlx → /cart. The pack: every line priced fresh from the catalog, a quantity form per line
+(* The pack: every line priced fresh from the catalog, a quantity form per line
    (plain POSTs — no JavaScript needed), the totals with the shipping rule, and the way to checkout. A
    line asking for more than the shelf holds says so here, before the buyer finds out at checkout. *)
 
@@ -6,7 +6,7 @@ let () = Head.title "Your pack — Fennec Supply Co."
 let () = Head.meta ~name:"robots" "noindex"
 
 let view =
-  let cart = Here.cart () in
+  let cart = Pack.price (Pack.current ()) in
   <main class="wrap">
     <h1 class="page-title">Your pack</h1>
     {match cart.lines with

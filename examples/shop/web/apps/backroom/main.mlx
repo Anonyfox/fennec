@@ -1,6 +1,0 @@
-(* The back room — the shopkeeper's office on its own host (admin.localhost in dev). STATIC like the
-   storefront: server-rendered pages, plain forms, zero JS; every page sits behind the shopkeeper gate in
-   server.ml, and every button POSTs to a workflow. *)
-let base = ""
-let template = Back_room.make
-let static = true

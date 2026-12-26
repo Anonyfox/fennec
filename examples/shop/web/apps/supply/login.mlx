@@ -1,4 +1,4 @@
-(* file login.mlx → /login. A buyer signs in to see their orders; the POST goes to
+(* A buyer signs in to see their orders; the POST goes to
    Accounts.sign_in_routes (server.ml), which comes back here with ?error=1 on a miss. *)
 let () = Head.title "Sign in — Fennec Supply Co."
 let () = Head.meta ~name:"robots" "noindex"

@@ -1,4 +1,4 @@
-(* file orders/id_.mlx → /orders/:id. One order: what was bought, where it goes, and ONLY the moves its
+(* One order: what was bought, where it goes, and ONLY the moves its
    state allows (Transitions.actions — the state machine is a match, so an illegal button never renders).
    Each button POSTs to /orders/:id/move, which runs that move's workflow (and its email). *)
 
@@ -10,9 +10,10 @@ let view =
     <>
       <p><a href="/">← Orders</a></p>
       <h1>{o.number ^ " "}<Status_pill status=o.status /></h1>
-      {match Desk.notice () with
-       | Some (bad, msg) -> <p class=(if bad then "notice bad" else "notice")>{msg}</p>
-       | None -> <></>}
+      {match (Fur.alert (), Fur.flash ()) with
+       | Some wrong, _ -> <p class="notice bad">{wrong}</p>
+       | None, Some done_ -> <p class="notice">{done_}</p>
+       | None, None -> <></>}
       <div class="card actions" data_actions="">
         {match Transitions.actions o.status with
          | [] -> <span class="muted">Nothing left to do — this order is closed.</span>

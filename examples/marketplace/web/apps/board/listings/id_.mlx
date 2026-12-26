@@ -1,4 +1,4 @@
-(* file listings/id_.mlx → /listings/:id. One of the employer's own dens, managed: its status and (if
+(* One of the employer's own dens, managed: its status and (if
    sent back) the moderator's reason, the edit link while it is editable, the allowed moves, every
    application with its CV, and the audit trail. Someone else's den is a 404 — not a 403: whether a den
    id exists is none of their business. *)

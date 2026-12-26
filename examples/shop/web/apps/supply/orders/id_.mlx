@@ -1,4 +1,4 @@
-(* file orders/id_.mlx → /orders/:id. An order's page — the checkout lands here, the emails link here. The
+(* An order's page — the checkout lands here, the emails link here. The
    id is a random, unguessable token, so a guest's link works without an account, like a receipt. *)
 
 let () = Head.meta ~name:"robots" "noindex"

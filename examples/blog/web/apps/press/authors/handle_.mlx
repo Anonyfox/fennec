@@ -1,4 +1,4 @@
-(* file authors/handle_.mlx → route /authors/:handle. The author's bio (client-shared Writers registry) +
+(* The author's bio (client-shared Writers registry) +
    their published dispatches, live. An unknown handle → a real 404 (the registry is static). *)
 open Article
 

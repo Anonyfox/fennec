@@ -1,4 +1,4 @@
-(* file search.mlx → /search?q=&cat=&max=&stock=1. All the gear, narrowed by the URL: category, a price
+(* All the gear, narrowed by the URL: category, a price
    ceiling and in-stock run as ONE indexed query on the server; the free-text [q] then matches name and
    tagline. A malformed parameter is simply ignored — a filter URL never errors. *)
 

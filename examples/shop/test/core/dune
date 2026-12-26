@@ -1,19 +1,10 @@
 ; What the shop does with its data on the engine it runs on, each in a program of its own:
 ; - test_oversell: the oversell race — many buyers, one stove, real parallel domains;
 ; - test_indexes: what the models' indexes promise — numbers and slugs that exist once, no read of everything.
-(executables
+(tests
  (names test_oversell test_indexes)
- (libraries fennec.testing fennec.pulse.app fennec.data fsc_collections fsc_workflows eio eio_main eio.unix unix)
- (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_oversell.exe)
- (action
-  (run ./test_oversell.exe)))
-
-(rule
- (alias runtest)
- (deps test_indexes.exe)
- (action
-  (run ./test_indexes.exe)))
+ (build_if
+  (= %{context_name} default))
+ (libraries app fennec.testing)
+ (preprocess
+  (pps fennec.pulse.sift.ppx)))

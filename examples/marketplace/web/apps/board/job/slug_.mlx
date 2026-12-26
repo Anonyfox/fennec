@@ -1,4 +1,4 @@
-(* file job/slug_.mlx → /job/:slug. One den: the salary band up front, what and where, the description,
+(* One den: the salary band up front, what and where, the description,
    and the one action that fits the reader — a seeker applies (or sees they already did), a guest is
    sent to sign in first, an employer previews their own den even before it is live. A live den also
    carries the report form (anyone may flag it — a honeypot keeps bots out). The SEO half done right:

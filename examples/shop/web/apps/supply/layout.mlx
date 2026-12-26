@@ -1,10 +1,11 @@
-(* The storefront chrome on every page: the nav (with the pack count from this request's session and the
-   right account link), the routed page, the footer. *)
+(* Around every page of the shop: the navigation, which knows the pack and who is there, and the footer. *)
+let static = true
+let () = Head.meta ~name:"theme-color" "#4a5638"
 
 let view =
   let cart = Pack.current () in
   <div id="app-root">
-    <Site_nav count=(Pack.count cart) signed_in=(Here.signed_in ()) />
+    <Site_nav count=(Pack.count cart) signed_in=(Fennec.Accounts.me () <> None) />
     {outlet ()}
     <Site_footer />
   </div>

@@ -1,4 +1,4 @@
-(* file dashboard.mlx → /dashboard. The employer's desk: their org, every den they posted with where it
+(* The employer's desk: their org, every den they posted with where it
    stands, how many applied, and the buttons the state machine allows from there (the same table that
    guards the POST — a button the table forbids is never rendered). Employers only (server.ml). *)
 

@@ -1,4 +1,4 @@
-(* file login.mlx → /login. The author signs in; the POST goes to Accounts.gate (server.ml), which lands
+(* The author signs in; the POST goes to Accounts.gate (server.ml), which lands
    them where they were headed — the [next] the gate sent them here with. *)
 let () = Head.title "Sign in · Desk"
 

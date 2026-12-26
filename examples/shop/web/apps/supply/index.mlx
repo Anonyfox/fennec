@@ -2,10 +2,10 @@
 
 let () = Head.title "Fennec Supply Co. — desert expedition gear"
 let () = Head.description "Goggles, shovels, stoves and shelter for desert expeditions. Outfitting foxes since forever; free shipping from $150."
-let () = Head.link ~rel:"canonical" (Here.site () ^ "/")
+let () = Head.link ~rel:"canonical" (Paw.Url.base () ^ "/")
 let () = Head.meta ~property:"og:title" "Fennec Supply Co."
 let () = Head.meta ~property:"og:type" "website"
-let () = Head.meta ~property:"og:image" (Here.site () ^ "/gear/dune-tarp-800.webp")
+let () = Head.meta ~property:"og:image" (Paw.Url.base () ^ "/gear/dune-tarp-800.webp")
 
 let view =
   let featured =

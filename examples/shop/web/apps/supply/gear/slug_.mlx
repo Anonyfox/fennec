@@ -1,4 +1,4 @@
-(* file gear/slug_.mlx → /gear/:slug. One product: picture, story, price, the honest shelf note, and the
+(* One product: picture, story, price, the honest shelf note, and the
    add-to-pack form. The SEO half done properly — a canonical URL, Open Graph for a shared link, and
    schema.org Product + Offer JSON-LD so a search result can show the price and whether it's in stock.
    An unknown slug is a real 404. *)
@@ -8,7 +8,7 @@ let json_ld (p : Product.t) url =
   Bson.doc
     [ ("@context", s "https://schema.org"); ("@type", s "Product"); ("name", s p.name); ("description", s p.description);
       ("sku", s p.slug);
-      ("image", Bson.array [ s (Here.site () ^ Product.image p 400); s (Here.site () ^ Product.image p 800) ]);
+      ("image", Bson.array [ s (Paw.Url.base () ^ Product.image p 400); s (Paw.Url.base () ^ Product.image p 800) ]);
       ("brand", Bson.doc [ ("@type", s "Brand"); ("name", s "Fennec Supply Co.") ]);
       ("offers",
         Bson.doc
@@ -25,13 +25,13 @@ let view =
       <p>We don't stock that one. <a href="/search">Have a look at everything we do carry</a>.</p>
     </main>
   | Some (p : Product.t) ->
-    let url = Here.site () ^ "/gear/" ^ p.slug in
+    let url = Paw.Url.base () ^ "/gear/" ^ p.slug in
     let () = Head.title (p.name ^ " — Fennec Supply Co.") in
     let () = Head.description (p.tagline ^ " " ^ p.description) in
     let () = Head.link ~rel:"canonical" url in
     let () = Head.meta ~property:"og:title" p.name in
     let () = Head.meta ~property:"og:type" "product" in
-    let () = Head.meta ~property:"og:image" (Here.site () ^ Product.image p 800) in
+    let () = Head.meta ~property:"og:image" (Paw.Url.base () ^ Product.image p 800) in
     let () = Head.json_ld (json_ld p url) in
     let in_pack = Pack.qty_of p.slug (Pack.current ()) in
     <main class="wrap">

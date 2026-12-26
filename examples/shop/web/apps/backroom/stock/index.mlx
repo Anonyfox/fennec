@@ -1,4 +1,4 @@
-(* file stock.mlx → /stock. Every shelf, lowest first — anything under the low-stock line is flagged (the
+(* Every shelf, lowest first — anything under the low-stock line is flagged (the
    same line the Monday digest email uses) — with a restock form per product. *)
 let () = Head.title "Stock — Back room"
 
@@ -6,7 +6,7 @@ let view =
   let products = Product.all () |> List.sort (fun (a : Product.t) b -> compare (a.stock, a.name) (b.stock, b.name)) in
   <>
     <h1>Stock</h1>
-    {match Desk.notice () with Some (_, msg) -> <p class="notice">{msg}</p> | None -> <></>}
+    {match Fur.flash () with Some says -> <p class="notice">{says}</p> | None -> <></>}
     <p class="muted">{Printf.sprintf "%d running low (under %d). The low-stock digest goes out Mondays." (List.length (Shelf.low ())) Shelf.low_threshold}</p>
     <table class="board" data_stock="">
       <thead><tr><th>Product</th><th>Category</th><th class="num">On the shelf</th><th>Restock</th></tr></thead>

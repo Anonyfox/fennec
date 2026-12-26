@@ -1,4 +1,4 @@
-(* file index.mlx → /. The front door: a search box (q + region, a GET to /search), the freshest dens,
+(* The front door: a search box (q + region, a GET to /search), the freshest dens,
    and the regions with how many dens each holds right now. *)
 
 let view =

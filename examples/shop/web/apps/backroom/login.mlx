@@ -1,4 +1,4 @@
-(* file login.mlx → /login. The shopkeeper signs in; the POST goes to Accounts.gate. *)
+(* The shopkeeper signs in; the POST goes to Accounts.gate. *)
 let () = Head.title "Sign in — Back room"
 
 let view =

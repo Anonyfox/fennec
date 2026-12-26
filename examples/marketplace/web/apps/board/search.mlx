@@ -1,4 +1,4 @@
-(* file search.mlx → /search?q=&region=&type=&remote=1&min=40. The demand side's whole product: the
+(* The demand side's whole product: the
    results (freshest first), the facets with honest counts, the zero-result grace (each filter one step
    looser, with what it would find), and — for a signed-in seeker — "email me new matches", which saves
    this very URL server-side for the daily digest. *)

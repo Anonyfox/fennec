@@ -1,4 +1,4 @@
-(* file post/slug_.mlx → route /post/:slug. The ONE article for that slug from the live collection. Because
+(* The ONE article for that slug from the live collection. Because
    the publication is published-only, a draft (or unknown) slug simply isn't in the cache → no match → a
    real 404. Head + not_found live in the view (the render that has the data). *)
 open Article

@@ -1,4 +1,4 @@
-(* file page/n_.mlx → route /page/:n. Page 2+ of the live feed; page 1 lives at "/". A skip/limit slice of
+(* Page 2+ of the live feed; page 1 lives at "/". A skip/limit slice of
    the same reactive query. *)
 open Article
 

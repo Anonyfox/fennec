@@ -1,5 +1,6 @@
-(* The office chrome: the side menu, the page, and sign-out (a POST, so no link can sign you out). The
-   sign-in page renders bare — it is the one page the gate lets through. *)
+(* The office: the menu at the side, the page, and signing out, a POST, so that no link can do it. The sign-in stands alone. *)
+let static = true
+let () = Head.meta ~name:"robots" "noindex"
 
 let view =
   if Fur.query "signin" <> None || Fur.pathname () = "/login" then outlet ()
