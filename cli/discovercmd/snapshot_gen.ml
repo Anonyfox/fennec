@@ -405,19 +405,6 @@ let%test "code_lines blanks comments across lines, nesting included" =
   code_lines [| "let x = 1 (* a [@cron] (* nested *)"; "  still [@cron] *) let[@cron \"0 3 * * *\"] f () = ()" |]
   = [| "let x = 1 "; " let[@cron \"0 3 * * *\"] f () = ()" |]
 
-(* a test file: one in a test folder ([test/], [tests/], [browser_test/]) or named
-   [*_test.ml] — never an implementation that merely starts with "test" ([cli/dev/test_worker.ml]) *)
-let is_test_path rel_path =
-  let segments = String.split_on_char '/' rel_path in
-  let dirs = match List.rev segments with _ :: d -> d | [] -> [] in
-  let test_dir d = d = "test" || d = "tests" || starts_with d "test_" || Filename.check_suffix d "_test" in
-  List.exists test_dir dirs || Filename.check_suffix rel_path "_test.ml"
-
-let%test "test files are told by their folder or their name" =
-  is_test_path "fennec/pulse/app/test/test_collection.ml" && is_test_path "fennec/ddp/test/test_ddp.ml"
-  && is_test_path "examples/site/test/http/greet_test.ml" && is_test_path "examples/shop/web/cart_test.ml"
-  && (not (is_test_path "cli/dev/test_worker.ml")) && not (is_test_path "fennec/pulse/app/fennec_pulse_app.ml")
-
 (* a test in the code, or a fixture of one: from its line to the next binding that stands as far left as it does *)
 let inline_test_lines (lines : string array) =
   let starts l = List.exists (starts_with l) in
@@ -458,7 +445,7 @@ let evidence_of_file ?(syntax = []) ~root mention_index file =
     then []
     else
     let package = package_of_path rel_path in
-    let test_file = is_test_path rel_path in
+    let test_file = Source_ref.is_test_path rel_path in
     let lines = String.split_on_char '\n' text |> Array.of_list in
     let inline_test = inline_test_lines lines in
     let code = if syntax = [] then lines else code_lines lines in

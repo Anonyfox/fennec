@@ -13,7 +13,8 @@
    Extraction + classification + the port rewrite are pure (unit-tested); only the file walk and
    read/write touch the world. *)
 
-open Ppxlib
+open Ppxlib_ast
+open Ast
 
 type item = { kind : string; name : string; line : int; doc : string option }
 

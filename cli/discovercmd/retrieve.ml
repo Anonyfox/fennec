@@ -373,7 +373,7 @@ let doc_score terms doc = 1.5 *. float_of_int (Normalize.Bag.hits terms doc.word
 
 (* an inline test is a test AND its library's worked example: it ranks as the example it also is — only
    a test FILE ranks as a test. (Which windows seed a testing task is decided by [kind] itself.) *)
-let ranked_kind (ev : evidence) = if ev.kind = Test && not (Snapshot_gen.is_test_path ev.source.path) then Example else ev.kind
+let ranked_kind (ev : evidence) = if ev.kind = Test && not (Source_ref.is_test_path ev.source.path) then Example else ev.kind
 
 let source_kind_boost = function
   | Test -> 1.4

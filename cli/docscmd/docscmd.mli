@@ -11,10 +11,10 @@
 type item = { kind : string; name : string; line : int; doc : string option }
 
 (** Documentable exports of a parsed [.mli] signature. Pure. *)
-val interface_items : Ppxlib.signature -> item list
+val interface_items : Ppxlib_ast.Ast.signature -> item list
 
 (** Top-level definitions of a parsed [.ml] structure. Pure. *)
-val implementation_items : Ppxlib.structure -> item list
+val implementation_items : Ppxlib_ast.Ast.structure -> item list
 
 (** Insert a doc comment before each given 1-based line of a source string (the [--promote] core).
     One pass, so line numbers never shift; a doc that would close the comment early is skipped.

@@ -1,10 +1,10 @@
 ; The doc-coverage checker behind `fennec test docs` (and the .mli doctest codegen behind the
-; internal `gen-doctests`). Parses .mli/.ml via ppxlib and reports undocumented exports. Pure
+; internal `gen-doctests`). Parses .mli/.ml via ppxlib.ast (all of ppxlib would slow every start of `fennec`) and reports undocumented exports. Pure
 ; extraction is unit-tested inline; only the file walk touches the world.
 
 (library
  (name fennec_docs)
- (libraries ppxlib unix)
+ (libraries ppxlib.ast unix)
  (inline_tests
   (backend hunt.ppx))
  (preprocess

@@ -8,21 +8,32 @@
   source_ref
   discover_model
   normalize
-  doc_extract
-  cli_commands
-  ppx_syntax
   files
-  hunt_docs
   snapshot
   snapshot_codec
-  snapshot_gen
   retrieve
   select
   query
   render_text
   render_json
   golden)
- (libraries ppxlib digestif yojson zlib bigstringaf fur.tools)
+ (libraries digestif yojson zlib bigstringaf)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))
+
+; How the index comes out of the sources. Apart from what answers, since it reads OCaml with ppxlib, which costs every program that has it in
+; it some milliseconds at each start, and an app starts `fennec` several times with every edit.
+
+(library
+ (name fennec_discover_index)
+ (modules doc_extract cli_commands ppx_syntax hunt_docs snapshot_gen)
+ (flags
+  (:standard -open Fennec_discover_core))
+ (libraries fennec_discover_core ppxlib digestif fur.tools)
  (inline_tests
   (backend hunt.ppx))
  (preprocess
@@ -33,7 +44,7 @@
 (executable
  (name gen_snapshot)
  (modules gen_snapshot)
- (libraries fennec_discover_core))
+ (libraries fennec_discover_core fennec_discover_index))
 
 ; the example apps' sources, digested from the source tree on every build (milliseconds): the snapshot
 ; rule below reads them from there and reruns only when this digest changes (see Snapshot_gen.source_root)

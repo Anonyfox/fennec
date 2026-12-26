@@ -8,7 +8,8 @@
    example runs with [open Foo] in scope — the public values it documents resolve by their bare
    names. The whole thing is pure (extraction + text generation); the CLI just prints it. *)
 
-open Ppxlib
+open Ppxlib_ast
+open Ast
 
 (* ── {@ocaml[ … ]} block extraction (same convention as the ppx; skips [skip]-labelled), each with
    its 1-based source line ── *)

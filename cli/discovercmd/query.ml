@@ -547,7 +547,7 @@ let plan_for snapshot ~more task =
      testing task, though, only tests do — app code shows how the feature is BUILT, not how to test it. *)
   let testing = Select.test_intent terms in
   let may_seed (e : evidence) =
-    if testing then e.kind = Test || e.kind = Doctest else e.kind <> Test || not (Snapshot_gen.is_test_path e.source.path)
+    if testing then e.kind = Test || e.kind = Doctest else e.kind <> Test || not (Source_ref.is_test_path e.source.path)
   in
   (* the best eighty of those that may (a long test file that says the task in every line would leave no
      place to the examples otherwise), but none that says it much worse than the first. Where the task asks
