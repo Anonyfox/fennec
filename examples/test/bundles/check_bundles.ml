@@ -26,6 +26,13 @@ let files =
       the_servers = "sk-live-d34db33f";
       the_browsers = "server-computed start = ";
     };
+    {
+      app = "site";
+      path = "web/handlers/demo/greet.mlx";
+      what = "what an action does";
+      the_servers = "One desert fox is enough";
+      the_browsers = "rename";
+    };
     { app = "crm"; path = "web/methods/move_deal.mlx"; what = "the body of a method"; the_servers = "No such stage"; the_browsers = "move_deal" };
     {
       app = "site";

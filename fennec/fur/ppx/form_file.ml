@@ -22,8 +22,10 @@ let of_the_browser = List.filter (fun item -> match item.pstr_desc with Pstr_typ
 
 let of_the_server ~chrome str =
   let loc = Location.none in
-  let serve = Ast_builder.Default.pexp_apply ~loc [%expr Fennec.Fur.Form.serve ~codec ~view ~submit] (Chrome.arguments chrome str) in
+  let str, actions = Action_file.lower ~browser:false str in
+  let chrome = Chrome.arguments chrome str in
+  let serve = Ast_builder.Default.pexp_apply ~loc [%expr Fennec.Fur.Form.serve ~codec ~view ~submit] chrome in
   (* the libraries of handlers open Fur, whose browser half has no [Form]: the view finds it here *)
-  [%stri module Form = Fennec.Fur.Form] :: (Tree.map_bindings of_submit str @ [ [%stri let serve conn = [%e serve] conn] ])
+  [%stri module Form = Fennec.Fur.Form] :: (Tree.map_bindings of_submit str @ [ [%stri let serve conn = [%e Action_file.around ~chrome actions serve] conn] ])
 
 let lower ~browser ~chrome str = if browser then of_the_browser str else of_the_server ~chrome str

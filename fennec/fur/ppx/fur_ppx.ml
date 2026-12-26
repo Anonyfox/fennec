@@ -222,3 +222,35 @@ let%test "a load that the view uses is an error" =
 let%test "of a form handler the browser gets the type of its payload" =
   handler
     {|type t = { email : string } let codec = Sift.form let key = "sk-secret" let view ctx = Fur.text key let submit _ (p : t) = page (Fur.text p.email)|}
+
+let%fixture team = "web/handlers/team.mlx"
+let%fixture members = {|let key = "sk-secret" type t = { team : string } let codec = Sift.team let load conn = render { team = key } |}
+let%fixture remove = {|let%action remove ~user () = Team.remove key user; stay ~flash:"secret" () |}
+
+let%test "an action is its link on both sides, and what it does stays on the server" =
+  let text = members ^ remove ^ {|let view (p : t) = Fur.text (remove ~user:p.team)|} in
+  let browser = in_the_browser Handler team text and server = on_the_server Handler team text in
+  let has = Hunt_unit.contains in
+  has browser {|Action.link "remove"|} && (not (has browser "secret")) && (not (has browser "Team.remove"))
+  && has server {|Action.link "remove"|} && has server "Team.remove" && has server "Fennec.Fur.Form.acting"
+
+let%test "a form handler has actions too" =
+  let text = {|type t = { name : string } let codec = Sift.form let%action resend ~(n : int) () (role : Mate.role) (t : Invite.t) = stay ()
+let view f = Fur.text (resend ~n:1) let submit _ (t : t) = page (Fur.text t.name)|} in
+  let server = on_the_server Handler team text in
+  List.for_all (Hunt_unit.contains server) [ {|Form.part Sift.int conn "n"|}; {|Form.field Mate.role_codec conn "role"|}; "Form.whole Invite.codec conn"; "Form.acting" ]
+
+let%test "a file without actions has nothing of them" = not (Hunt_unit.contains (on_the_server Handler team (members ^ "let view (p : t) = Fur.text p.team")) "acting")
+
+let%test "an action that is written in another way is told how" =
+  List.for_all
+    (fun (action, that) -> List.for_all (fun side -> let told = side Handler team (members ^ action ^ " let view (p : t) = Fur.text p.team") in is_refused told && Hunt_unit.contains told that) [ in_the_browser; on_the_server ])
+    [
+      ("let%action remove = stay ()", "an action is a function");
+      ("let%action remove ~user = stay ()", "never runs without a `()`");
+      ("let%action remove () role = stay ()", "say what this field of the form is");
+      ("let%action remove ~(who : Mate.t) () = stay ()", "or a closed set such as `Mate.role`");
+      ("let%action remove ?user () = stay ()", "is there or not");
+      ("let%action remove () = stay () let%action remove () = stay ()", "a second action `remove`");
+      ("let%action rec remove () = remove ()", "one function with a name");
+    ]

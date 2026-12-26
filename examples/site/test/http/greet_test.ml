@@ -26,4 +26,12 @@ let%http "handler /greet: full HTTP handler — SPA / JSON / static; leak-proof;
                   body_not_contains "_handlers/"; body_contains "data-fur"; body_contains ".counter" ]);
 
   check "the SAME handler is mounted at a path-param route /hi/:name (reuse + params)" (fun () ->
-      get "/hi/Bob" ~expect:[ status 200; is_html; body_contains "Hello, Bob!"; body_contains "/_handlers/greet/main.js" ])
+      get "/hi/Bob" ~expect:[ status 200; is_html; body_contains "Hello, Bob!"; body_contains "/_handlers/greet/main.js" ]);
+
+  check "a button's action runs beside the page: it needs the token, leads on, and a refusal is said on the page it came from" (fun () ->
+      post "/greet?do=rename" ~form:[ ("who", "Ada") ] ~expect:[ status 403 ];
+      submit "/greet" ~action:"/greet?do=rename" [ ("who", "Ada") ] ~follow:true ~expect:[ status 200; body_contains "Hello, Ada!" ];
+      submit "/hi/Bob" ~action:"/hi/Bob?do=rename" [ ("who", "Fennec") ] ~expect:[ status_3xx; header_is "location" "/hi/Bob" ];
+      get "/hi/Bob" ~expect:[ status 200; body_contains "Hello, Bob!"; body_contains "One desert fox is enough" ]);
+
+  check "an action that the page does not have is not there" (fun () -> submit "/greet" ~action:"/greet?do=other" [] ~expect:[ status 404 ])

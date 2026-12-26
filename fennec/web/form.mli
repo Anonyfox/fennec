@@ -170,3 +170,32 @@ val redirect : ?flash:string -> ?alert:string -> string -> outcome
 
 (** Render an arbitrary result page (200). *)
 val page : Fur.vnode -> outcome
+
+(** {1 More than one action in a file}
+
+    [let%action remove ~user () = …] in a page of [web/handlers/] is what one of its buttons does. In the [view] it is its link, for the form of
+    that button. An argument with a label stands in the link; the first one without is [()]; each further one is a field of the form by its name,
+    [(role : Mate.role)], or the whole form, [(t : Invite.t)]. [~conn] is the connection. The ppx makes these calls of it. *)
+
+(** Back to the page that the button stands on, with its query. *)
+val stay : ?flash:string -> ?alert:string -> unit -> outcome
+
+(** A POST to a link of {!Fennec_fur_handler.Action} runs that action of [actions], and everything else is the page's, [serve]. A refusal, of the
+    form's fields or by a workflow, is the alert on the page; what is not there is a 404. *)
+val acting :
+  ?styles:string ->
+  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  ?missing:(unit -> Fur.vnode) ->
+  actions:(string * (Conn.t -> outcome)) list ->
+  (Conn.t -> Conn.t) ->
+  Conn.t ->
+  Conn.t
+
+(** An argument out of the link. One that is no such value is a 404: nobody has written that link. *)
+val part : 'a Sift.t -> Conn.t -> string -> 'a
+
+(** One field of the form that was sent. @raise Sift.Invalid with what is wrong *)
+val field : 'a Sift.t -> Conn.t -> string -> 'a
+
+(** All of it, by its model. @raise Sift.Invalid with what is wrong *)
+val whole : 'a Sift.t -> Conn.t -> 'a

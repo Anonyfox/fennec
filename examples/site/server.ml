@@ -168,8 +168,8 @@ let main =
   (* standalone HANDLERS — mounted MANUALLY at any path, central-router style. The same handler
      (Site_handlers.Greet.serve, a hydrated SPA with its own bundle) is wired at two paths to show
      reuse: a query-string route and a path-param route. Adding a handler = drop a .mlx + one line here. *)
-  |> Paw.get "/greet" Site_handlers.Greet.serve
-  |> Paw.get "/hi/:name" Site_handlers.Greet.serve
+  |> Paw.form "/greet" Site_handlers.Greet.serve
+  |> Paw.form "/hi/:name" Site_handlers.Greet.serve
   (* Mode B — a PERSONALIZED, authenticated server handler: [load] reads the userId from the conn,
      renders the user's dashboard server-side, and seeds that payload so the client hydrates already
      personalized (no snap). Anonymous ⇒ it redirects to /login. See web/handlers/me.mlx. *)

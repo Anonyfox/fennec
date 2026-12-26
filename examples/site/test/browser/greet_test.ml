@@ -48,3 +48,20 @@ let%browser "handler: a component in it that fetches for itself has its data at 
   |> expect_text ".greeting .gstatus" "(ready)"
   |> expect_text ".greeting .msg" "Hello from the server"
   |> ignore
+
+let%browser "handler: a button's action runs on the server, and what it refuses stays on the page after hydration" =
+ fun page ->
+  page
+  |> goto "/greet?name=Ada"
+  |> E2e.hydrated
+  |> fill ".rename input[name=who]" "Grace"
+  |> click ".rename button"
+  |> expect_text "#greet h1" "Hello, Grace!"
+  |> E2e.hydrated
+  |> fill ".rename input[name=who]" "fennec"
+  |> click ".rename button"
+  |> expect_text "#greet [role=alert]" "One desert fox is enough"
+  |> E2e.hydrated
+  |> expect_text "#greet [role=alert]" "One desert fox is enough"
+  |> expect_text "#greet h1" "Hello, Grace!"
+  |> ignore

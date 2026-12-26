@@ -122,6 +122,33 @@ let submit _conn (t : t) =                         (* on VALID input -> a form o
 - **Mount** one line: `|> Endpoint.form "/hello" Site_handlers.Hello.serve` (registers GET+POST to the
   one `serve`). Pair with `Paw.Session` + `Paw.Csrf` for flash + token.
 
+## More than one button: `let%action`
+
+A page has one `submit`, and often more buttons: remove a member, change a role, send an invite again. Each is a `let%action` in the
+same file, so the button, what it does and what is refused stand together, and `server.ml` has no address for it.
+
+```ocaml
+let%action set_role ~user () (role : Mate.role) =
+  let mate = Team.set_role (Accounts.signed_in ()) (Here.pack_id ()) user role in
+  stay ~flash:(mate.handle ^ " is now " ^ Mate.role_label role) ()
+
+let view … = <form method="post" action=(set_role ~user:m.user)>{Fur.csrf_field ()}<select name="role">…</select><button>"Save"</button></form>
+```
+
+- In the view the action is its link, `?do=set_role&user=u1`. It has no path, so it is the page's own address: the parts of that address
+  and the guards in front of it hold for the action, and a file that is mounted twice works at both places.
+- An argument with a label stands in the link (a string, or with its type: `~(page : int)`). Behind the `()` come the fields of the form by their
+  names, or the whole form by its model, `(t : Invite.t)`. `~conn` is the connection.
+- It answers as a `submit` does, `redirect url` or `page vnode`, and with `stay ()`: back to the page, with the query it had.
+- `Fennec.invalid`, `Fennec.forbidden` and a field that is not valid are the alert of the page (`Fur.alert ()`), a `Fennec.not_found` is a 404, and
+  so is a link that no page has written. A GET of the link shows the page and does nothing.
+- It works in both kinds of file, with a `load` and with a `submit`. The browser's copy has the link and nothing of the body. A page with
+  actions is mounted with `Paw.form`, since it takes a POST.
+- A component gets its links from the page, as functions, so it knows no address (`examples/saas/web/components/member_table.mlx`).
+
+The parts: `fennec/fur/ppx/action_file.ml` (what the file becomes), `fennec/fur/handler/action.ml` (the link), `Form.acting` in
+`fennec/web/form.ml` (the POST).
+
 ## Considered + rejected: auto-`default` from `[@@deriving model]`
 
 The earlier "bank it" item — derive a zero-value `default` so a seed read could fall back — was
