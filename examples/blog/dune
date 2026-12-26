@@ -71,7 +71,7 @@
 
 
 ; The dual-compile plumbing: The SECOND, browser-side compile of web/ (js_of_ocaml):
-; each part is mirrored with -data-client (server-only Data fetchers stripped) and the per-app bundles are
+; each part is mirrored with -browser (server-only Data fetchers stripped) and the per-app bundles are
 ; staged into the served web root. PHANTOM subdirs of `_client` (no source in the tree). The parts mirror
 ; the web/ folders — apps · components · documents · handlers · methods · styles.
 (subdir _client
@@ -85,7 +85,7 @@
   (subdir run
    (library (name paper_components_client) (wrapped false)
     (libraries fennec.fur fennec.fur.form paper_store paper_collections paper_methods_client paper_md fennec.pulse.live.client)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -96,7 +96,7 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/blog/web/documents . examples/blog/web/documents))))
   (subdir run
    (library (name paper_documents_client) (wrapped false) (libraries fennec.fur)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir apps
@@ -116,7 +116,7 @@
    (subdir authors (copy_files# (files %{project_root}/examples/blog/web/apps/press/authors/*.mlx)))
    (library (name press_app_client)
     (libraries fennec.fur paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir desk_client
    (include_subdirs qualified)
@@ -124,7 +124,7 @@
    (subdir edit (copy_files# (files %{project_root}/examples/blog/web/apps/desk/edit/*.mlx)))
    (library (name desk_app_client)
     (libraries fennec.fur paper_components_client paper_documents_client paper_store paper_collections fennec.pulse.live.client)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)
@@ -144,7 +144,7 @@
    ; fennec.pulse.live — but the surviving Pulse.method_ decl needs fennec.pulse.live.client + the codecs.
    (library (name paper_methods_client) (wrapped false)
     (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live fennec.pulse.live.client fennec.bson paper_store paper_collections)
-    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -method -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir handlers
@@ -162,7 +162,7 @@
    (subdir run
     (library (name paper_handlers_client)
      (libraries fennec.fur fennec.fur.handler fur.client fennec.pulse.sift paper_components_client paper_store paper_collections)
-     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
+     (preprocess (pps fennec.fur.ppx -handler -browser)) (flags (:standard -w -a -open Fennec_fur)))
     (dynamic_include ../gen/dune.inc)))
   (subdir run
    (dynamic_include ../gen/dune.inc)

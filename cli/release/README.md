@@ -16,11 +16,8 @@ fennec release --docker   # also write a runtime ./Dockerfile
 
 A plain release build lets three things go wrong without a word:
 
-1. **A non-lean binary.** A production server must link none of the heavy e2e/CDP test machinery
-   (`Hunt__Cdp`/`Chrome`/`Http_client`, `Yojson`). `Lean` scans the built binary's bytes for
-   those module names and refuses to stage a leak. (The same invariant is enforced at `dune runtest` by
-   `examples/site/check_lean.ml`; the two needle lists are kept in sync by hand so that guard stays
-   zero-dependency.)
+1. **Test code in the server.** Not a symbol of hunt is in what ships, nor yojson, which only tests and this command use. `Lean`
+   looks for the names of their modules in the built program and refuses to stage one that has them.
 2. **An un-embedded web root.** Under `--profile release` an app's `assets.ml` should be the real embed
    (`fennec build --embed`); if the rule didn't run it silently falls back to the dev stub
    (`lookup _ = None`) and the binary 404s every asset. `Verify` reads the generated module and refuses
@@ -50,7 +47,7 @@ Target.resolve  →  Build.run  →  gate (Lean + Verify)  →  Stage.run  →  
 
 | Module | Role |
 |---|---|
-| `Lean` | the prod-lean scan — pure Stdlib, scans a binary for forbidden dev/test module needles. |
+| `Lean` | whether a program has test code in it: scans its bytes for the names of the modules. |
 | `Target` | resolve the deployable via `Fennec_dev.Discover` (the one `Fennec.serve`), pointed at the native `.exe` + its `assets.ml`/`webroot` under `_build/release.noindex/default`. |
 | `Build` | the one-shot `dune build --profile release <target>` (dune's output streams through; in its own root `_build/release.noindex`). |
 | `Static_link` | vendor `libgmp.a` + a dune workspace adding `-ccopt -L<dir>` to the release link, so the binary needs no GMP shared library. |

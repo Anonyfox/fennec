@@ -9,6 +9,8 @@
 open Hunt.Browser
 
 (* sign in to the desk — a plain server-rendered form, no JS needed to authenticate *)
+
+module E2e = Fennec_e2e.Make (Hunt)
 let sign_in page =
   page
   |> goto ~endpoint:"admin" "/login"
@@ -21,7 +23,7 @@ let%browser "sign in → type → preview → publish → live on the desk and t
   sign_in page
   (* open a blank editor and let the client hydrate (the socket + the Save handler) *)
   |> goto ~endpoint:"admin" "/new"
-  |> Fennec_e2e.hydrated
+  |> E2e.hydrated
   (* type → the preview re-renders through the SAME markdown renderer that ships the article *)
   |> fill ".ed-title" "A Browser-Made Dispatch"
   |> fill ".ed-body" "# Filed\n\nStraight from **Chromium**."
@@ -44,7 +46,7 @@ let%browser "sign in → type → preview → publish → live on the desk and t
 let%browser "a piece kept as a draft shows on the desk but never leaks to the public press" = fun page ->
   sign_in page
   |> goto ~endpoint:"admin" "/new"
-  |> Fennec_e2e.hydrated
+  |> E2e.hydrated
   |> fill ".ed-title" "A Quiet Draft"
   |> fill ".ed-body" "Not for the public yet."
   |> expect_checked ".ed-check input[type=checkbox]" (* leave it CHECKED — this stays private *)

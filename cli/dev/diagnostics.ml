@@ -52,7 +52,7 @@ let split_at_path s =
 
 (* The dev authors ONE `.mlx` under `web/…`. The build also compiles a byte-identical
    `copy_files#` mirror of it under the generated client tree (`client/…/<app>_client/…`, built
-   `-data-client` so server-only `Data.local` fetchers strip from the browser closure). A syntax/parse
+   `-browser` so server-only `Data.local` fetchers strip from the browser closure). A syntax/parse
    error in the source therefore surfaces TWICE — once in the authored file, once in its copy, a file
    the dev never edits. [is_client_mirror] flags the copy; [dedup_mirror_echoes] drops a mirror problem
    when an authored (non-mirror) problem reports the SAME error (severity/line/col/message + basename),

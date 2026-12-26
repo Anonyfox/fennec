@@ -1,0 +1,7 @@
+(lang dune 3.17)
+
+; dune-workspace for a build as opam makes it, which would leave the tests out.
+(instrument_with hunt.ppx)
+(env
+ (_
+  (inline_tests enabled)))

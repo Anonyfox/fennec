@@ -1,6 +1,6 @@
 ; Server-only document shells (default = the public press shell, desk_shell = the admin shell). Each
 ; references its OWN app bundle path (/_apps/press/ vs /_apps/desk/) so the two apps never load each
-; other's JS/CSS. (include_subdirs unqualified) folds the tree into one lib; the -data-client mirror is
+; other's JS/CSS. (include_subdirs unqualified) folds the tree into one lib; the -browser mirror is
 ; generated into ../../_client/documents.
 (include_subdirs unqualified)
 

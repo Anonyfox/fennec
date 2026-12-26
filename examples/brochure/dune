@@ -61,14 +61,14 @@
 
 
 ; The dual-compile plumbing: It compiles the
-; SAME web/ tree a SECOND time for the browser (js_of_ocaml): each lib is mirrored with -data-client (every
-; server-only Data fetcher stripped) + -hunt-drop, and the per-app bundle is staged into the served
+; SAME web/ tree a SECOND time for the browser (js_of_ocaml): each lib is mirrored with -browser (every
+; server-only Data fetcher stripped) +, and the per-app bundle is staged into the served
 ; web root. It lives as PHANTOM subdirs of `_client` (no source files in the tree — outputs materialise
 ; under _build/…/_client/), so the project you read is just web/ + server + tests + this one file. Every
 ; rule globs web/, so adding a page/component/app needs no edit here.
 (subdir _client
 
- ; the -data-client mirror of the shared components (the app bundle links THIS; the server links sandpaw_components)
+ ; the -browser mirror of the shared components (the app bundle links THIS; the server links sandpaw_components)
  (subdir components
   (subdir gen
    (rule
@@ -77,10 +77,10 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/components . examples/brochure/web/components))))
   (subdir run
    (library (name sandpaw_components_client) (wrapped false) (libraries fennec.fur)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
- ; the -data-client mirror of the document shells
+ ; the -browser mirror of the document shells
  (subdir documents
   (subdir gen
    (rule
@@ -89,10 +89,10 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/brochure/web/documents . examples/brochure/web/documents))))
   (subdir run
    (library (name sandpaw_documents_client) (wrapped false) (libraries fennec.fur)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
- ; per-app: the client mirror lib (router mount, -data-client) + the jsoo bundle + staging into served/
+ ; per-app: the client mirror lib (router mount, -browser) + the jsoo bundle + staging into served/
  (subdir apps
   (subdir gen
    (rule
@@ -104,7 +104,7 @@
    (copy_files# (files %{project_root}/examples/brochure/web/apps/sandpaw/*.mlx))
    (library (name sandpaw_app_client)
     (libraries fennec.fur sandpaw_components_client sandpaw_documents_client)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)

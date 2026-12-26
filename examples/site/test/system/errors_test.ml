@@ -9,6 +9,7 @@
         dune rebuilds WITHOUT bumping the artifact mtime (the "stuck panel after a fix" bug). The
         supervisor must still notice the green build and print "resolved". *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 
 let replace s ~old ~by =
@@ -20,9 +21,9 @@ let replace s ~old ~by =
   done; Buffer.contents b
 
 let%system "error panel counts correctly + carries a message, and a revert-to-identical fix clears it" = fun sb ->
-  let layout = Filename.concat (Fennec_e2e.app_dir ()) "web/apps/main/layout.mlx" in
-  let dev = Fennec_e2e.dev sb in
-  Fennec_e2e.ready dev;
+  let layout = Filename.concat (E2e.app_dir ()) "web/apps/main/layout.mlx" in
+  let dev = E2e.dev sb in
+  E2e.ready dev;
 
   (* 1) provoke a syntax error (remove a delimiter), then 2) fix it by reverting to byte-identical
      output. with_edit injects the error and restores the file (the revert-to-identical case), so

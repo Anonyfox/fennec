@@ -1,5 +1,5 @@
 (* Server-only helpers shared by the write methods (save_article / set_draft). A plain [.ml] in
-   web/methods/ is NOT copied into the -data-client mirror — that mirror globs [*.mlx] only — so this stays
+   web/methods/ is NOT copied into the -browser mirror — that mirror globs [*.mlx] only — so this stays
    server-side: [Unix] never reaches the browser bundle, and the helpers live in ONE place instead of
    inlined per method. (The methods reference [Authoring.*] from their ~server bodies, which the client
    build strips anyway.) *)

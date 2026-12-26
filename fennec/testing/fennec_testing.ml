@@ -54,6 +54,11 @@ let check what cond =
     Printf.printf "  FAIL: %s\n%!" what;
     exit 1)
 
+let contains text part =
+  let n = String.length part in
+  let rec at i = i + n <= String.length text && (String.equal (String.sub text i n) part || at (i + 1)) in
+  at 0
+
 let raises f = match f () with _ -> None | exception e -> Some e
 let missing f = raises f = Some Fur.Missing
 let forbidden f = match raises f with Some (Fur.Forbidden _) -> true | _ -> false
@@ -72,8 +77,6 @@ let call ?user m args =
   match Sift.decode (Method.result m) reply with
   | Ok r -> r
   | Error _ -> failwith (Printf.sprintf "%s: the reply doesn't decode as the method's result" (Method.name m))
-
-include Hunt_unit.Text
 
 let scans f =
   if not !embedded then failwith "Fennec_testing.scans: only the embedded engine (burrow://) says which queries had no index";

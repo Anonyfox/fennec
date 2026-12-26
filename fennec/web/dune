@@ -9,6 +9,9 @@
  (public_name fennec.web)
  (modes byte native)
  (libraries paw fennec.pulse.sift fennec.bson burrow.core fur fennec.fur.form fennec.fur.handler fennec.accounts)
- (inline_tests)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

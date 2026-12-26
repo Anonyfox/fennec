@@ -39,9 +39,7 @@ let preloaded =
     "fennec.pulse.live";
     "fennec.pulse.live.client";
     "fennec.pulse.method";
-    "fennec.pulse.sift";
-    "hunt.unit";
-    "hunt.prop" ]
+    "fennec.pulse.sift" ]
 
 (* ── result of one warm run ──────────────────────────────────────────────────────────────────────
    No pass/fail tally here — that parsing belongs to the caller ({!Dev_tests}), which already does it
@@ -123,7 +121,8 @@ let spawn ~root () =
   let nothing = Unix.openfile "/dev/null" [ Unix.O_RDWR; Unix.O_CLOEXEC ] 0 in
   let log = if debug then Unix.stderr else nothing in
   let program, argv = Artifact.command_of exe in
-  let started = try Some (Unix.create_process program (Array.append argv [| socket_path |]) nothing log log) with Unix.Unix_error _ -> None in
+  let environment = Array.append (Unix.environment ()) [| "FENNEC_TEST_SOCKET=" ^ socket_path |] in
+  let started = try Some (Unix.create_process_env program argv environment nothing log log) with Unix.Unix_error _ -> None in
   Unix.close nothing;
   Option.map (fun pid -> { pid; exe; linked = linked exe; socket_path; ended = false; has_answered = false }) started
 
@@ -209,4 +208,4 @@ let%test "candidate_paths honours $FENNEC_TEST_WORKER first" =
    is the floor any fur SSR test needs *)
 let%test "preloaded carries the core fur SSR framework libs" =
   List.for_all (fun l -> List.mem l preloaded)
-    [ "fennec.fur"; "fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives"; "hunt.unit" ]
+    [ "fennec.fur"; "fur.server"; "fennec.pulse.sift"; "fennec.accounts.primitives" ]

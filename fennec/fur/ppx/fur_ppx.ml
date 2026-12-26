@@ -1,5 +1,5 @@
-(* One process for all that a file of an app needs: what fur.ppx does, the kinds of files that Fennec adds to it, tests, queries
-   and [[@@deriving collection]]. *)
+(* All that a file of an app needs: what fur.ppx does, the kinds of files that Fennec adds to it, queries and
+   [[@@deriving collection]]. *)
 
 open Ppxlib
 open Fur_ppx_rules
@@ -11,8 +11,7 @@ let template = ref ""
 let styles = ref ""
 
 let () =
-  Driver.add_arg "-data-client" (Stdlib.Arg.Set for_the_browser) ~doc:"make the browser's copy of a file: without its parts for the server and what only they use";
-  Driver.add_arg "-conn-client" (Stdlib.Arg.Set for_the_browser) ~doc:"the same, for a file of web/handlers/";
+  Driver.add_arg "-browser" (Stdlib.Arg.Set for_the_browser) ~doc:"make the browser's copy of a file: without its tests, its parts for the server and what only they use";
   Driver.add_arg "-handler" (Stdlib.Arg.Set handlers) ~doc:"the files are those of web/handlers/";
   Driver.add_arg "-handler-template" (Stdlib.Arg.Set_string template) ~doc:"PATH the document around every page, unless its file has a [let template]";
   Driver.add_arg "-handler-styles" (Stdlib.Arg.Set_string styles) ~doc:"PATH the styles in it, unless its file has a [let styles]";
@@ -20,8 +19,14 @@ let () =
 
 let parts = [ Method_file.by_hand ]
 
-let lowered str =
+let is_test item =
+  match item.pstr_desc with
+  | Pstr_extension (({ txt = "test" | "test_unit" | "prop" | "golden" | "fixture"; _ }, _), _) -> true
+  | _ -> false
+
+let impl str =
   let browser = !for_the_browser in
+  let str = if browser then List.filter (fun item -> not (is_test item)) str else str in
   let has name = List.exists (Tree.defines name) str in
   let leave_out ~always str = if browser then For_the_server.leave_out ~parts ~always ~others:`Leaves str else str in
   let file ~signals lower_file =
@@ -40,7 +45,4 @@ let lowered str =
 
 let _ = Collection_deriver.deriver
 
-let () =
-  Driver.register_transformation "fennec"
-    ~impl:(fun str -> Hunt_ppx_rules.doctests (lowered str))
-    ~rules:(Hunt_ppx_rules.rules @ Burrow_ppx_rules.Queries.rules)
+let () = Driver.register_transformation "fennec" ~impl ~rules:Burrow_ppx_rules.Queries.rules

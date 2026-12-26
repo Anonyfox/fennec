@@ -20,11 +20,13 @@
   paw
   fennec.host
   fur.tools
-  hunt.unit
   burrow.mongoc
   fennec.data.address
   eio
   eio_main)
- (inline_tests)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -2,6 +2,7 @@
    den typed in on the server form lands in the live record with its flash (Fur.flash), gone on the next
    navigation; a viewer sees the record and no way to change it. *)
 open Hunt.Browser
+module E2e = Fennec_e2e.Make (Hunt)
 
 let thorns page =
   page |> goto "/dens?owner=all&q=thorns" |> wait_visible "table[data-table]" |> click "td a[href^='/dens/']" |> wait_visible "article.record"
@@ -25,7 +26,7 @@ let%browser "a den typed in lands in its live record with the flash — once" = 
   |> click "form[data-den-form] button[type=submit]"
   |> expect_url "/dens/"
   |> expect_text "[data-flash]" "Lantern Hollow is in the book"
-  |> Fennec_e2e.hydrated
+  |> E2e.hydrated
   |> expect_text "[data-entry=created]" "added the den"
   |> click "a[href='/deals']"
   |> expect_url "/deals"

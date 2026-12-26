@@ -1,7 +1,7 @@
 ; Shared single-file components — the generic data table (data_table.mlx) and its bulk bar, the two table
 ; views built on it (dens, deals), the stage board, a den's record page with its timeline, the dashboard
 ; and its hand-drawn SVG bars, and the chrome around every page. Isomorphic: the book's pages hydrate them
-; in the browser (the -data-client mirror is in the root dune's _client block), the server-rendered
+; in the browser (the -browser mirror is in the root dune's _client block), the server-rendered
 ; pages (forms, the import wizard) render the chrome too. Each colocates its [%%style] and its inline
 ; let%test.
 (include_subdirs unqualified)
@@ -9,7 +9,7 @@
  (name bb_components)
  (wrapped false)
  (libraries fennec.fur fennec.fur.form bb_methods fennec.pulse.live.client bb_collections
-   fennec.accounts.client hunt.unit)
+   fennec.accounts.client)
  (inline_tests)
- (preprocess (pps fennec.fur.ppx))
+ (preprocess (pps fennec.fur.ppx hunt.ppx))
  (flags (:standard -open Fennec_fur)))

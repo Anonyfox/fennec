@@ -5,7 +5,10 @@
 ; supervisor (fennec_dev) and the CLI plug in through this lib; nothing here depends back on them.
 (library
  (name fennec_fastlane)
- (libraries unix yojson digestif paw hunt.unit)
- (inline_tests)
+ (libraries unix yojson digestif paw)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -166,7 +166,7 @@ body {
    `(subdir …)` at build time. It coexists with the root dune's phantom _client stanzas. Never hand-edited. *)
 let mirror_dune =
   {tmpl|; GENERATED client mirror of the __APP__ app (`fennec add app` wrote this). The SAME page tree, copied in
-; and compiled with -data-client so every server-only Data fetcher is stripped from the browser bundle. The
+; and compiled with -browser so every server-only Data fetcher is stripped from the browser bundle. The
 ; app bundle links THIS (__APP___app_client.Routes.mount), not the server's __APP___app. This is a REAL file,
 ; not part of the root dune's phantom _client block, because a per-app mirror needs its own library and dune
 ; forbids generating one at build time. You never edit it; deleting the __APP__ app? Remove this dir too.
@@ -178,7 +178,7 @@ let mirror_dune =
 (library
  (name __APP___app_client)
  (libraries fennec.fur app_components_client app_documents_client)
- (preprocess (pps fennec.fur.ppx -data-client))
+ (preprocess (pps fennec.fur.ppx -browser))
  (flags (:standard -w -a -open Fennec_fur)))
 
 (rule
@@ -293,9 +293,9 @@ let%test "the server lib is <app>_app; the mirror lib is <app>_app_client" =
   contains (find "web/apps/shop/dune" "shop") "(name shop_app)"
   && contains (find "_client/apps/shop_client/dune" "shop") "(name shop_app_client)"
 
-let%test "the mirror links the shared component + document client mirrors + strips with -data-client" =
+let%test "the mirror links the shared component + document client mirrors + strips with -browser" =
   let m = find "_client/apps/blog_client/dune" "blog" in
-  contains m "app_components_client" && contains m "app_documents_client" && contains m "-data-client"
+  contains m "app_components_client" && contains m "app_documents_client" && contains m "-browser"
 
 let%test "the app defaults to a /<app> subpath (a second app can't also own the whole host)" =
   contains (find "web/apps/docs/main.mlx" "docs") {|let base = "/docs"|}

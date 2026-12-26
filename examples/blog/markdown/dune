@@ -5,6 +5,6 @@
 (library
  (name paper_md)
  (wrapped false)
- (libraries fennec.fur hunt.unit)
+ (libraries fennec.fur)
  (inline_tests)
  (preprocess (pps hunt.ppx)))

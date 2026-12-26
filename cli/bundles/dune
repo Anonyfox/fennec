@@ -2,6 +2,9 @@
 (library
  (name fennec_bundles)
  (libraries fur.tools)
- (inline_tests)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -1,6 +1,6 @@
 ; Standalone handlers — one .mlx = one page: a form (`type t`/`codec`/`view`/`submit`) or an SPA
 ; endpoint (`load`/`view`, its own bundle). Mounted by hand in server.ml (`Paw.form "/p" H.serve`) — the
-; central-router DX. Starts empty; drop a .mlx here + one mount line. The -handler -conn-client mirror + the
+; central-router DX. Starts empty; drop a .mlx here + one mount line. The -handler -browser mirror + the
 ; per-handler bundle are in the root dune's _client block, so you never touch the plumbing.
 (include_subdirs unqualified)
 (library

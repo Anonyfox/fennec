@@ -46,9 +46,10 @@
   x509
   zarith
   ptime
-  mirage-crypto-rng.unix
-  hunt.unit
-  hunt.prop)
- (inline_tests)
+  mirage-crypto-rng.unix)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

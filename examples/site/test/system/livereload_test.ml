@@ -9,6 +9,7 @@
      4. EDIT PROPAGATION: editing a web source reaches BOTH the SSR and the rebuilt bundle.
      5. REVERT PROPAGATION: undoing the edit (while dev is alive) leaves no stale _build. *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 
 let replace s ~old ~by =
@@ -34,12 +35,12 @@ let cache_no_cache port path =
   with _ -> false
 
 let%system "single instance, startup freshness, no-cache, edit+revert propagation" = fun sb ->
-  let src = Filename.concat (Fennec_e2e.app_dir ()) "web/apps/main/index.mlx" in
-  let d1 = Fennec_e2e.dev sb in
-  Fennec_e2e.ready d1;
+  let src = Filename.concat (E2e.app_dir ()) "web/apps/main/index.mlx" in
+  let d1 = E2e.dev sb in
+  E2e.ready d1;
 
   (* 1) single instance — a second start reaps the first (kept alive by the sandbox switch) *)
-  let _d2 = Fennec_e2e.dev sb in
+  let _d2 = E2e.dev sb in
   S.wait_until ~timeout:15.0 (fun () -> not (S.alive d1));
   S.check "first instance reaped after a second start (no orphans)" (not (S.alive d1));
   (* wait for d2's OWN server to be up AND serving (covers the reap window where :4001 drops) *)

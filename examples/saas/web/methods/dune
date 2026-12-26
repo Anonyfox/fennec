@@ -2,7 +2,7 @@
 ; runs on the server (through the workflows, so the tenancy and plan rules hold), its [let%optimistic]
 ; slot runs in the browser at once (the card is already in its new column when the server confirms).
 ; A workflow's refusal (Fennec.invalid / forbidden / not_found) reaches the board as the method's error,
-; in its own words. The -method -data-client mirror is in the root dune's _client block.
+; in its own words. The -method -browser mirror is in the root dune's _client block.
 (include_subdirs unqualified)
 (library
  (name pb_methods)

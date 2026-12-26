@@ -3,6 +3,7 @@
    after that build, not before. In a project of its own, of a few lines: it builds in a second. Temporary files go beside
    it, for in it dune would take them for edits. *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 
 let ( / ) = Filename.concat
@@ -16,7 +17,7 @@ let dune libraries =
 
 let%system "a C library that came while nothing watched is found at the next start" = fun sb ->
   let write name = S.write sb ("app" / name) in
-  let dev () = S.spawn sb ~env:[ ("TMPDIR", S.dir sb) ] ~cwd:(S.dir sb / "app") [ Fennec_e2e.fennec (); "dev"; "--port"; string_of_int (S.free_port sb) ] in
+  let dev () = S.spawn sb ~env:[ ("TMPDIR", S.dir sb) ] ~cwd:(S.dir sb / "app") [ E2e.fennec (); "dev"; "--port"; string_of_int (S.free_port sb) ] in
   write "dune-project" "(lang dune 3.17)\n";
   write "dune" (dune "unix");
   write "server.ml" (server "1");

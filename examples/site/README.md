@@ -61,7 +61,7 @@ examples/site/
   subfolder, **no dune anywhere under it**, and it folds into the one library with a FLAT module
   namespace — a file's name is its module wherever it sits (`<Hero/>` whether `hero.mlx` is at the
   root or in `marketing/`). The only rule: no two files share a basename across subfolders (dune
-  says so plainly if you slip). The `-data-client`/`-conn-client` browser mirror of the nested tree
+  says so plainly if you slip). The `-browser` mirror of the nested tree
   regenerates itself (`route-gen mirror`) into `_client/` — you never touch it.
 - **Strict per-app bundle isolation.** Separate app libs mean the main client bundle never
   links the admin app's code (asserted by the browser suite). Each app's client boot is generated

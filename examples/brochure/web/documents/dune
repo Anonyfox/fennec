@@ -1,5 +1,5 @@
 ; Server-only document shells. (include_subdirs unqualified) folds the tree into one lib, flat namespace.
-; The -data-client client mirror is generated into _client/documents; you only ever touch THIS tree.
+; The -browser client mirror is generated into _client/documents; you only ever touch THIS tree.
 (include_subdirs unqualified)
 (library
  (name sandpaw_documents)

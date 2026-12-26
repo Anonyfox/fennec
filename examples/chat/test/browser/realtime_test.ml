@@ -7,6 +7,7 @@
    Every suite file boots its own app on a fresh database, so the accounts below are created here (local,
    throwaway test values). Each test uses its own pair of handles: the tests of one file share an instance. *)
 open Hunt.Browser
+module E2e = Fennec_e2e.Make (Hunt)
 
 let password = "dune-den-test-7"
 
@@ -14,7 +15,7 @@ let password = "dune-den-test-7"
 let join ?(path = "/") handle page =
   page
   |> goto path
-  |> Fennec_e2e.hydrated
+  |> E2e.hydrated
   |> fill ".join input[placeholder=handle]" handle
   |> fill ".join input[type=password]" password
   |> click ".join button.secondary"

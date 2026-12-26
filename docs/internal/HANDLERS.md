@@ -45,11 +45,11 @@ The name of the file is that of its payload in the page (`handler:<name>`) and o
 `-handler`, the ppx makes:
 - **server** (`-handler`): `load` with the facade opened locally (so `Conn`/`render`/`redirect`/
   `Server_only` resolve) and `serve`, which is one call of `Fennec.Fur.Handler.serve` (of `Fennec.Fur.Form.serve` for a form);
-- **client** (`-handler -conn-client`): no `load`, and `boot` (`Fur_csr.start_page` over the
+- **client** (`-handler -browser`): no `load`, and `boot` (`Fur_csr.start_page` over the
   seeded `view`), so the jsoo bundle never sees `Conn`.
 
 The two compilations are the server lib `site_handlers` and a `(subdir client …)` mirror (`copy_files`
-+ `-conn-client`) — one folder, no parallel `pages_client` tree.
++ `-browser`) — one folder, no parallel `pages_client` tree.
 
 ## The dune mechanism — N isolated bundles, zero hand-dune (the hard-won part)
 
@@ -117,7 +117,7 @@ let submit _conn (t : t) =                         (* on VALID input -> a form o
   Codec-invalid input (`[@non_empty]` …) auto-`again`s *before* `submit`, with the field errors + the
   submitted values. (`fennec/web/form.ml` — `ctx`/`flash`/`csrf`/`value`/`error`/`outcome`.)
 - **ppx (`-handler`, by shape):** `submit`+no-`load` → generate `get` (render the form), `post`
-  (`Form.read` → `submit` or auto-rerender), `serve` (dispatch on `Conn.meth`). `-conn-client` strips it
+  (`Form.read` → `submit` or auto-rerender), `serve` (dispatch on `Conn.meth`). `-browser` strips it
   to `type t` (no client). **route-gen skips the bundle** for any handler without a top-level `let load`.
 - **Mount** one line: `|> Endpoint.form "/hello" Site_handlers.Hello.serve` (registers GET+POST to the
   one `serve`). Pair with `Paw.Session` + `Paw.Csrf` for flash + token.

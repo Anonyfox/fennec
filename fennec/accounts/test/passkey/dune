@@ -10,6 +10,9 @@
  (modules passkey_test)
  (libraries hunt)
  (inline_tests
+  (backend hunt.ppx)
   (deps server.exe))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

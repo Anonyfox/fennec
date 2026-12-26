@@ -1,0 +1,4 @@
+(lang dune 3.17)
+
+; The tests that stand in the code. Whoever installs fennec, and every release build of an app here, gets neither them nor hunt.
+(instrument_with hunt.ppx)

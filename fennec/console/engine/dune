@@ -19,8 +19,10 @@
   fennec.pulse.sift.ppx.rules
   eio
   eio.unix
-  unix
-  hunt.unit)
- (inline_tests)
+  unix)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

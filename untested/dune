@@ -1,0 +1,6 @@
+; Takes the tests out of the code where hunt is not there to run them, which is so for everybody who installs fennec. dune-workspace says when it is.
+
+(library
+ (name untested)
+ (kind ppx_rewriter)
+ (libraries ppxlib))

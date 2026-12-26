@@ -1,14 +1,14 @@
 ; Shared single-file components. Each .mlx colocates its [%%style] block + inline let%test; group them
 ; into subfolders freely — (include_subdirs unqualified) folds the tree into ONE library with a FLAT
 ; module namespace. style-extract (../../_client/styles) scans them; the client mirror is generated into
-; _client/components (route-gen mirror). hunt.unit is a TEST-ONLY dep (Fur.to_html_of + asserts).
+; _client/components (route-gen mirror).
 (include_subdirs unqualified)
 (library
  (name yip_components)
  (wrapped false)
- ; fur.form + yip_methods let a component drive a form or call a method with no extra wiring; hunt.unit
- ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -data-client mirror is in the root dune's _client block.
- (libraries fennec.fur fennec.fur.form yip_methods fennec.pulse.live.client yip_collections fennec.accounts.client hunt.unit)
+ ; fur.form + yip_methods let a component drive a form or call a method with no extra wiring;
+ ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -browser mirror is in the root dune's _client block.
+ (libraries fennec.fur fennec.fur.form yip_methods fennec.pulse.live.client yip_collections fennec.accounts.client)
  (inline_tests)
- (preprocess (pps fennec.fur.ppx))
+ (preprocess (pps fennec.fur.ppx hunt.ppx))
  (flags (:standard -open Fennec_fur)))

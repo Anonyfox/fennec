@@ -1,34 +1,26 @@
-(* See lean.mli. The prod-lean scan.
+(* See lean.mli. *)
 
-   A built native binary embeds the names of the modules it links (verified: an e2e-linked binary
-   contains "Hunt__"/"Yojson" ~18×; a clean server.exe contains them 0×). So we read the binary
-   and assert none of the forbidden module-name needles appear. Pure Stdlib — no platform tooling. *)
-
-let forbidden = [ "Hunt__Cdp"; "Hunt__Chrome"; "Hunt__Http_client"; "Yojson" ]
+let forbidden = [ "Hunt_"; "Yojson" ]
 
 type verdict =
   | Clean
   | Leaked of string list
 
-(* [Hunt_unit.contains] is the allocation-free substring search (it does not cut a
-   [String.sub] per position), so it stays cheap scanning the multi-MB binary here. *)
-let needles_in (bytes : string) : verdict =
-  match List.filter (Hunt_unit.contains bytes) forbidden with [] -> Clean | leaked -> Leaked leaked
+(* cuts no substring at each place: a server is tens of megabytes *)
+let contains bytes needle =
+  let n = String.length needle in
+  let rec same i j = j = n || (String.unsafe_get bytes (i + j) = String.unsafe_get needle j && same i (j + 1)) in
+  let last = String.length bytes - n in
+  let rec from i = i <= last && match String.index_from_opt bytes i needle.[0] with Some i -> i <= last && (same i 1 || from (i + 1)) | None -> false in
+  from 0
+
+let needles_in bytes = match List.filter (contains bytes) forbidden with [] -> Clean | leaked -> Leaked leaked
+
+let%test "browser tests leak" = needles_in "....Hunt__Cdp_session...." = Leaked [ "Hunt_" ]
+let%test "so do the tests that stand in the code" = needles_in "camlHunt_unit.run was registered" = Leaked [ "Hunt_" ]
+let%test "the JSON of the tests and the command is not for a server" = needles_in "x Yojson.Safe y" = Leaked [ "Yojson" ]
+let%test "a server as it should be" = needles_in "Paw Fennec Fur Bson Eio Pulse Hunt" = Clean
+let%test "every leak is reported, in list order" = needles_in "has Yojson and Hunt__Chrome here" = Leaked [ "Hunt_"; "Yojson" ]
 
 let scan ~exe : (verdict, string) result =
   match Util.read_file exe with bytes -> Ok (needles_in bytes) | exception Sys_error msg -> Error msg
-
-(* ──── tests ──── *)
-
-let%test "a binary embedding the CDP machinery leaks it" =
-  needles_in "....Hunt__Cdp_session...." = Leaked [ "Hunt__Cdp" ]
-
-let%test "yojson is forbidden (the heavy transitive JSON dep)" = needles_in "x Yojson.Safe y" = Leaked [ "Yojson" ]
-
-let%test "the 1KB inline-test runtime alone is clean (single-underscore, not a needle)" =
-  needles_in "Hunt_unit.run was registered" = Clean
-
-let%test "a typical clean server image is clean" = needles_in "Paw Fennec Fur Bson Eio Pulse" = Clean
-
-let%test "every leak is reported, in list order" =
-  needles_in "has Hunt__Chrome and also Yojson here" = Leaked [ "Hunt__Chrome"; "Yojson" ]

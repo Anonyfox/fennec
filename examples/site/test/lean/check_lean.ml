@@ -16,14 +16,8 @@
 (* the module-name prefixes that may ONLY appear in a dev/test binary, never in prod.
    Hunt__Cdp / Hunt__Chrome / Hunt__Http_client are the heavy e2e machinery
    (Chrome CDP, TLS, websockets). Yojson is their transitive JSON dep.
-   Hunt_unit is ALLOWED: it's the lightweight inline-test runtime (1KB, dep: unix only),
-   so libraries can carry let%test registrations. The registered thunks are inert in production
-   (nobody calls Unit.run).
-
-   This same list lives in cli/release/lean.ml ({!Fennec_release.Lean.forbidden}), which `fennec
-   release` runs on the artifact it stages. The two are kept in sync deliberately rather than shared:
-   this guard stays a ZERO-dependency `dune runtest` check (a tiny exe with no library deps), so it
-   must not take a dependency on the CLI. Edit both when the heavy-machinery set changes. *)
+   Hunt_unit is in this build, since it runs the tests that stand in the app's code. What ships has not even that:
+   `fennec release` refuses it (cli/release/lean.ml). *)
 let forbidden = [ "Hunt__Cdp"; "Hunt__Chrome"; "Hunt__Http_client"; "Yojson" ]
 
 (* allocation-free substring search (the haystack is a multi-MB binary) *)
@@ -55,7 +49,6 @@ let () =
     Printf.eprintf
       "prod-lean FAIL: %s links heavy test machinery: %s\n\
       \  the production server must not carry the CDP/Chrome/yojson test weight.\n\
-      \  check that no server depends on `hunt` (directly or transitively).\n\
-      \  (hunt.unit is OK — it's the 1KB inline-test runtime, not the heavy layer.)\n"
+      \  check that no server depends on `hunt` (directly or transitively).\n"
       path (String.concat ", " leaked);
     exit 1

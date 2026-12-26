@@ -27,5 +27,9 @@
   unix
   eio
   eio_main)
- (inline_tests)
- (preprocess (pps hunt.ppx)))
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

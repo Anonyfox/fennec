@@ -11,11 +11,12 @@
         can run a second instance with no port clash. (Two instances in the SAME root can't
         coexist — dune --watch is single-per-root — so the cases run sequentially.) *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 
 let%system "host-routing fidelity on the gateway (:4000): specific host -> admin, default + unknown -> main" = fun sb ->
-  let dev = Fennec_e2e.dev sb in
-  Fennec_e2e.ready dev;
+  let dev = E2e.dev sb in
+  E2e.ready dev;
 
   (* a plain visit (Host: localhost) routes to the main "*" default *)
   S.check "gateway plain visit routes to the main '*' default"
@@ -41,8 +42,8 @@ let%system "host-routing fidelity on the gateway (:4000): specific host -> admin
     ((S.request ~host:"admin.localhost" 4000 "/").S.status = 401)
 
 let%system "--port override — the whole block shifts to a custom base" = fun sb ->
-  let dev = Fennec_e2e.dev sb ~args:[ "--port"; "9000" ] in
-  Fennec_e2e.ready dev;
+  let dev = E2e.dev sb ~args:[ "--port"; "9000" ] in
+  E2e.ready dev;
 
   S.check "--port 9000 instance serves on :9000"
     (S.contains (S.request 9000 "/").S.body "Welcome to the Fennec site");

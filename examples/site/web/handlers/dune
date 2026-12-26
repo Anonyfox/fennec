@@ -3,18 +3,18 @@
 ; Site_handlers.Greet.serve) and a client `boot` (the generated mirror). You mount each serve MANUALLY in
 ; server.ml at any path you like — central-router DX. Group handlers into subfolders freely:
 ; (include_subdirs unqualified) folds the whole tree into this lib, FLAT namespace (Site_handlers.Greet
-; wherever greet.mlx sits), no dune in any subfolder. The -conn-client client mirror + the per-handler
+; wherever greet.mlx sits), no dune in any subfolder. The -browser client mirror + the per-handler
 ; jsoo bundles are generated into ../../_client/handlers (route-gen); you only ever touch THIS tree.
 (include_subdirs unqualified)
 
 (library
  (name site_handlers)
- (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift site_components site_documents site_styles hunt.unit)
+ (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift site_components site_documents site_styles)
  ; inline let%test next to each handler (e.g. me.mlx's Mode-B view), scoped to the example like the
- ; components — see ../../test/dune. Stripped from the -conn-client jsoo mirror.
+ ; components — see ../../test/dune. Stripped from the -browser jsoo mirror.
  (inline_tests)
  (preprocess
   ; the document and the styles around every page here, unless a file has its own [let template] or [let styles]
-  (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles Site_styles.css))
+  (pps fennec.fur.ppx hunt.ppx -- -handler -handler-template Default.make -handler-styles Site_styles.css))
  (flags
   (:standard -open Fennec_fur)))

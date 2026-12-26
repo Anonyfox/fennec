@@ -1,5 +1,5 @@
 ; The TOOL app (tool_app) — the live board, a single-page app under /p on the app endpoint. Isomorphic:
-; the server renders the first frame, the browser bundle (compiled from the -data-client mirror in the
+; the server renders the first frame, the browser bundle (compiled from the -browser mirror in the
 ; root dune) takes over, opens the socket and keeps every board live.
 (include_subdirs qualified)
 (library

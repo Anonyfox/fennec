@@ -1,5 +1,6 @@
 (* A server that an edit keeps from starting: what `fennec dev` tells of it, to a person and to an agent. *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 open Yojson.Safe.Util
 
@@ -13,9 +14,9 @@ let kind e = to_string (member "kind" e)
 let summary e = to_string (member "summary" e)
 
 let%system "an edit that keeps the server from starting is told as that, and its repair too" = fun sb ->
-  let server = Filename.concat (Fennec_e2e.app_dir ()) "server.ml" in
-  let dev = Fennec_e2e.dev sb ~args:[ "--agent-dir=" ^ Filename.concat (S.dir sb) "agent" ] in
-  Fennec_e2e.ready dev;
+  let server = Filename.concat (E2e.app_dir ()) "server.ml" in
+  let dev = E2e.dev sb ~args:[ "--agent-dir=" ^ Filename.concat (S.dir sb) "agent" ] in
+  E2e.ready dev;
   let next after = S.wait_until ~timeout:30. (fun () -> latest sb <> after); latest sb in
   let ready = latest sb in
   let crash =

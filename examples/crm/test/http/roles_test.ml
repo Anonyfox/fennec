@@ -3,6 +3,7 @@
    stranger is sent to sign in and brought back. Demo patches: rumi has the North Rim and Red Canyon,
    kit the Salt Flats, Oasis Belt and Dune Sea; ash only reads. *)
 open Hunt.Http
+module E2e = Fennec_e2e.Make (Hunt)
 
 let%http "the role matrix" =
  fun () ->
@@ -59,12 +60,12 @@ let%http "the role matrix" =
 (* the same matrix on the live connection: what a hand-made client would get *)
 let%http "what the socket gives away" =
  fun () ->
-  let owners name = List.map (fun (_, d) -> Yojson.Safe.Util.(member "owner" d |> to_string)) (Fennec_e2e.published name) |> List.sort_uniq compare in
+  let owners name = List.map (fun (_, d) -> Yojson.Safe.Util.(member "owner" d |> to_string)) (E2e.published name) |> List.sort_uniq compare in
   check "a stranger has no socket at all" (fun () -> get "/websocket" ~expect:[ status_3xx ]);
   check "a rep: their own dens" (fun () ->
       Bb.sign_in "rumi";
       assert (List.length (owners "book.dens") = 1);
-      assert (Result.is_error (Fennec_e2e.called "no.such.method")));
+      assert (Result.is_error (E2e.called "no.such.method")));
   check "the manager: everyone's" (fun () ->
       Bb.sign_in "mara";
       assert (List.length (owners "book.dens") > 1))

@@ -1,10 +1,10 @@
-; The -data-client STRIP proof: the SAME probe.mlx compiled TWO ways.
+; The -browser STRIP proof: the SAME probe.mlx compiled TWO ways.
 ;   server (plain fennec.fur.ppx)         — keeps the inline Server_only.fn body, so the unique token
 ;                                            FENNEC_STRIP_PROBE_7Q is embedded in the binary.
-;   client (fennec.fur.ppx -data-client)  — strips the fetcher body, so the token is ABSENT.
+;   client (fennec.fur.ppx -browser)  — strips the fetcher body, so the token is ABSENT.
 ; A native exe embeds its string literals (exactly check_lean's mechanism), so grepping each built
 ; binary for the token proves the strip — no jsoo needed. The client lib lives in a subdir via
-; copy_files#, mirroring how site_handlers_client is the -conn-client mirror of site_handlers.
+; copy_files#, mirroring how site_handlers_client is the -browser mirror of site_handlers.
 
 (library
  (name strip_server)
@@ -24,7 +24,7 @@
   (modules probe)
   (libraries fennec.fur fennec.pulse.sift)
   (preprocess
-   (pps fennec.fur.ppx -data-client))
+   (pps fennec.fur.ppx -browser))
   (flags
    (:standard -w -a -open Fennec_fur))))
 

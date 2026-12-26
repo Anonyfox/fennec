@@ -20,10 +20,13 @@
   render_text
   render_json
   golden)
- (libraries ppxlib digestif yojson zlib bigstringaf fur.tools hunt.unit)
- (inline_tests)
+ (libraries ppxlib digestif yojson zlib bigstringaf fur.tools)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))
 
 (executable
  (name gen_snapshot)
@@ -95,9 +98,11 @@
 (library
  (name fennec_discover)
  (modules discover snapshot_data)
- (libraries fennec_discover_core yojson hunt.unit)
+ (libraries fennec_discover_core yojson)
  (inline_tests
-  (deps discover.snapshot)
-  )
+  (backend hunt.ppx)
+  (deps discover.snapshot))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

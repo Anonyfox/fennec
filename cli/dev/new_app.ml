@@ -128,7 +128,7 @@ let root_dune =
    (sourcemap no)
    (flags (:standard --no-source-map)))))
 
-; the dual-compile plumbing: each web/ lib is mirrored for the browser (js_of_ocaml) with -data-client
+; the dual-compile plumbing: each web/ lib is mirrored for the browser (js_of_ocaml) with -browser
 ; (every server-only Data fetcher stripped), and each app's bundle is staged into the served web root.
 ; PHANTOM subdirs of `_client` — no source files in your tree, outputs materialise under _build/…/_client/.
 ; Every rule globs web/, so adding a page/component/app needs no edit here.
@@ -146,7 +146,7 @@ let root_dune =
    (library (name app_components_client) (wrapped false)
     (libraries fennec.fur fennec.fur.form app_methods_client fennec.pulse.live.client app_collections
      fennec.accounts.client)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -157,7 +157,7 @@ let root_dune =
     (action (run %{bin:fennec} route-gen mirror %{project_root}/web/documents . web/documents))))
   (subdir run
    (library (name app_documents_client) (wrapped false) (libraries fennec.fur)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir apps
@@ -171,7 +171,7 @@ let root_dune =
    (copy_files# (files %{project_root}/web/apps/main/*.mlx))
    (library (name main_app_client)
     (libraries fennec.fur app_components_client app_documents_client fennec.pulse.live.client app_collections)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)
@@ -180,7 +180,7 @@ let root_dune =
     (targets (dir served))
     (action (run %{bin:fennec} build --stage _apps -o served)))))
 
- ; the -method -data-client mirror of web/methods (empty until you drop one; components link this)
+ ; the -method -browser mirror of web/methods (empty until you drop one; components link this)
  (subdir methods
   (subdir gen
    (rule
@@ -190,10 +190,10 @@ let root_dune =
   (subdir run
    (library (name app_methods_client) (wrapped false)
     (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client app_collections)
-    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -method -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
- ; per-handler jsoo bundle (staged to /_handlers/<name>/main.js) + the -conn-client mirror lib. Empty
+ ; per-handler jsoo bundle (staged to /_handlers/<name>/main.js) + the -browser mirror lib. Empty
  ; until you drop a handler .mlx; a form handler ships no bundle, an SPA handler gets its single-page one.
  (subdir handlers
   (subdir gen
@@ -214,7 +214,7 @@ let root_dune =
    (subdir run
     (library (name app_handlers_client)
      (libraries fennec.fur fennec.fur.handler fur.client fennec.pulse.sift app_components_client)
-     (preprocess (pps fennec.fur.ppx -handler -conn-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
+     (preprocess (pps fennec.fur.ppx -handler -browser)) (flags (:standard -w -a -open Fennec_fur)))
     (dynamic_include ../gen/dune.inc))))
 
  (subdir styles
@@ -352,17 +352,17 @@ let components_dune =
   {tmpl|; Shared single-file components. Each .mlx colocates its [%%style] block + inline let%test; group them
 ; into subfolders freely — (include_subdirs unqualified) folds the tree into ONE library with a FLAT
 ; module namespace. style-extract (../../_client/styles) scans them; the client mirror is generated into
-; _client/components (route-gen mirror). hunt.unit is a TEST-ONLY dep (Fur.to_html_of + asserts).
+; _client/components (route-gen mirror).
 (include_subdirs unqualified)
 (library
  (name app_components)
  (wrapped false)
- ; fur.form + app_methods let a component drive a form or call a method with no extra wiring; hunt.unit
- ; is a TEST-ONLY dep (Fur.to_html_of + asserts). The -data-client mirror is in the root dune's _client block.
+ ; fur.form + app_methods let a component drive a form or call a method with no extra wiring. hunt.ppx runs the
+ ; tests that stand in the files, and a release has none of them. The -browser mirror is in the root dune's _client block.
  (libraries fennec.fur fennec.fur.form app_methods fennec.pulse.live.client app_collections
-  fennec.accounts.client hunt.unit)
+  fennec.accounts.client)
  (inline_tests)
- (preprocess (pps fennec.fur.ppx))
+ (preprocess (pps fennec.fur.ppx hunt.ppx))
  (flags (:standard -open Fennec_fur)))
 |tmpl}
 
@@ -409,7 +409,7 @@ let make () =
 
 let documents_dune =
   {tmpl|; Server-only document shells. (include_subdirs unqualified) folds the tree into one lib, flat namespace.
-; The -data-client client mirror is generated into _client/documents; you only ever touch THIS tree.
+; The -browser client mirror is generated into _client/documents; you only ever touch THIS tree.
 (include_subdirs unqualified)
 (library
  (name app_documents)
@@ -497,7 +497,7 @@ let workflows_dune =
  (library_flags (-linkall))
  (wrapped false)
  (libraries fennec fennec.mail fennec.pulse.app fennec.pulse.workflow fennec.pulse.sift fennec.bson
-   app_collections hunt.unit)
+   app_collections)
  (inline_tests)
  (preprocess (pps fennec.pulse.sift.ppx fennec.pulse.workflow.ppx hunt.ppx)))
 |tmpl}
@@ -548,7 +548,7 @@ let methods_dune =
   {tmpl|; Server RPC methods — add.mlx with `let add (x : int) : int = …` is a method the client calls; the fur ppx
 ; (-method) derives the wire contract from the types and registers it at boot (linked = live, no server.ml
 ; wiring). Starts empty; drop a .mlx here and it just works. A plain .ml beside it is a helper that stays on
-; the server. The -method -data-client client mirror is in the root dune's _client block.
+; the server. The -method -browser client mirror is in the root dune's _client block.
 (include_subdirs unqualified)
 (library
  (name app_methods)
@@ -564,7 +564,7 @@ let methods_dune =
 let handlers_dune =
   {tmpl|; Standalone handlers — one .mlx = one page: a form (`type t`/`codec`/`view`/`submit`) or an SPA
 ; endpoint (`load`/`view`, its own bundle). Mounted by hand in server.ml (`Paw.form "/p" H.serve`) — the
-; central-router DX. Starts empty; drop a .mlx here + one mount line. The -handler -conn-client mirror + the
+; central-router DX. Starts empty; drop a .mlx here + one mount line. The -handler -browser mirror + the
 ; per-handler bundle are in the root dune's _client block, so you never touch the plumbing.
 (include_subdirs unqualified)
 (library

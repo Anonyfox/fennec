@@ -7,6 +7,7 @@
    in the console process, and the DEV SERVER's outbox worker delivers it to its dev mailbox — so the
    mailbox the suite reads is proof the whole cross-process path works. *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 
 (* dev port model: gateway 4000, then one port per endpoint in order — web 4001 (the mailbox lives on
@@ -41,14 +42,14 @@ let counts ~field ~value names =
     field value (String.concat "; " (List.map (Printf.sprintf "%S") names))
 
 let%system "the Monday digest: fired by the cron at 07:00, one mail per member, none when nothing moved" = fun sb ->
-  let dev = Fennec_e2e.dev sb in
-  Fennec_e2e.ready dev;
+  let dev = E2e.dev sb in
+  E2e.ready dev;
   (* the demo is seeded at boot (dev mode); wait for it rather than assume it *)
-  S.wait_until ~timeout:30.0 (fun () -> S.contains (Fennec_e2e.console sb "Pack.count []") "= 2");
+  S.wait_until ~timeout:30.0 (fun () -> S.contains (E2e.console sb "Pack.count []") "= 2");
   let monday = next_monday_7 (Unix.gettimeofday ()) in
 
   (* 07:00 on the next Monday: the scheduler's own pass at that instant *)
-  ignore (Fennec_e2e.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" monday));
+  ignore (E2e.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" monday));
   (* the console's reaction wrote the mails to the outbox; the dev server's worker sends them *)
   let digests = "Sandstone Crew — your Monday digest" in
   S.wait_until ~timeout:15.0 (fun () -> S.count_of (mailbox ()) digests >= 3);
@@ -60,38 +61,38 @@ let%system "the Monday digest: fired by the cron at 07:00, one mail per member, 
   S.check "the digest says what moved, and what is due" (S.contains box "What moved last week" && S.contains box "Due this week");
   S.check "the digest names the work" (S.contains box "Survey the north slope");
   S.check "the bookmark moved to the digest's own time"
-    (S.contains (Fennec_e2e.console sb (Printf.sprintf {|(Packs.get %s).digest_at = %.1f|} crew monday)) "true");
+    (S.contains (E2e.console sb (Printf.sprintf {|(Packs.get %s).digest_at = %.1f|} crew monday)) "true");
 
   (* a week later, nothing has happened: the job runs and sends nothing *)
-  ignore (Fennec_e2e.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" (monday +. (7. *. 86_400.))));
-  S.wait_until ~timeout:15.0 (fun () -> S.contains (Fennec_e2e.console sb outbox_pending) "= 0");
+  ignore (E2e.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" (monday +. (7. *. 86_400.))));
+  S.wait_until ~timeout:15.0 (fun () -> S.contains (E2e.console sb outbox_pending) "= 0");
   S.check "an empty week sends no digest" (S.count_of (mailbox ()) digests = 3);
   S.check "but the bookmark still moved"
-    (S.contains (Fennec_e2e.console sb (Printf.sprintf {|(Packs.get %s).digest_at = %.1f|} crew (monday +. (7. *. 86_400.)))) "true")
+    (S.contains (E2e.console sb (Printf.sprintf {|(Packs.get %s).digest_at = %.1f|} crew (monday +. (7. *. 86_400.)))) "true")
 
 let%system "the danger zone: deleting a pack takes everything it owned, and the audit log keeps who did it" = fun sb ->
-  let dev = Fennec_e2e.dev sb in
-  Fennec_e2e.ready dev;
-  S.wait_until ~timeout:30.0 (fun () -> S.contains (Fennec_e2e.console sb "Pack.count []") "= 2");
-  let id = string_result (Fennec_e2e.console sb crew) in
+  let dev = E2e.dev sb in
+  E2e.ready dev;
+  S.wait_until ~timeout:30.0 (fun () -> S.contains (E2e.console sb "Pack.count []") "= 2");
+  let id = string_result (E2e.console sb crew) in
   let owned = [ "cards"; "columns"; "boards"; "activity"; "mates" ] in
   S.check "the crew owns cards, columns, a board, activity and three mates"
-    (let out = Fennec_e2e.console sb (counts ~field:"pack" ~value:id owned) in
+    (let out = E2e.console sb (counts ~field:"pack" ~value:id owned) in
      S.contains out "[7; 3; 1; " && S.contains out "; 3]");
   (* the alpha, typing the name, as the danger form does *)
   let sable = {|(match Fennec.Accounts.find_user (Fennec.Accounts.current ()) (Fennec.Accounts.By_username "sable") with Ok (Some u) -> u.id | _ -> "")|} in
-  ignore (Fennec_e2e.console sb (Printf.sprintf {|ignore (Packs.delete (%s) (%S) "Sandstone Crew")|} sable id));
+  ignore (E2e.console sb (Printf.sprintf {|ignore (Packs.delete (%s) (%S) "Sandstone Crew")|} sable id));
   S.check "every collection the pack owned is empty"
-    (S.contains (Fennec_e2e.console sb (counts ~field:"pack" ~value:id (owned @ [ "presence" ]))) "[0; 0; 0; 0; 0; 0]"
-     && S.contains (Fennec_e2e.console sb (counts ~field:"_id" ~value:id [ "packs" ])) "[0]");
+    (S.contains (E2e.console sb (counts ~field:"pack" ~value:id (owned @ [ "presence" ]))) "[0; 0; 0; 0; 0; 0]"
+     && S.contains (E2e.console sb (counts ~field:"_id" ~value:id [ "packs" ])) "[0]");
   S.check "the org is gone from accounts — no member can open it, no invite joins it"
-    (S.contains (Fennec_e2e.console sb (Printf.sprintf {|Fennec.Accounts.find_org (Fennec.Accounts.current ()) %S = None|} id)) "true");
+    (S.contains (E2e.console sb (Printf.sprintf {|Fennec.Accounts.find_org (Fennec.Accounts.current ()) %S = None|} id)) "true");
   S.check "the audit log records the deletion, attributed to the alpha"
     (S.contains
-       (Fennec_e2e.console sb
+       (E2e.console sb
           (Printf.sprintf
              {|List.exists (fun (e : Fennec.Accounts.Audit.event) -> List.mem ("action", "delete_org") e.metadata && e.actor = Fennec.Accounts.Audit.User %s) (Fennec.Accounts.audit_log (Fennec.Accounts.current ()) ~org_id:%S ())|}
              sable id))
        "true");
-  S.check "the other pack is untouched" (S.contains (Fennec_e2e.console sb "Pack.count []") "= 1");
+  S.check "the other pack is untouched" (S.contains (E2e.console sb "Pack.count []") "= 1");
   S.check "the dev server serves on, beside the console's writes" ((S.request web "/").S.status = 200)

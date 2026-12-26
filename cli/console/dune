@@ -5,7 +5,10 @@
 ; sink (dependency-inverted, so this lib never imports the supervisor).
 (library
  (name fennec_console)
- (libraries fennec.console.protocol fennec_tty unix hunt.unit)
- (inline_tests)
+ (libraries fennec.console.protocol fennec_tty unix)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

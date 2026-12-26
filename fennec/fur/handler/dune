@@ -5,6 +5,9 @@
  (public_name fennec.fur.handler)
  (modes byte native)
  (libraries fur fennec.pulse.sift)
- (inline_tests)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

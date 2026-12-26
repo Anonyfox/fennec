@@ -5,8 +5,8 @@
 (library
  (name fsc_handlers)
  (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift paw fsc_documents
-   fsc_components fsc_styles fsc_collections fsc_workflows hunt.unit)
+   fsc_components fsc_styles fsc_collections fsc_workflows)
  (inline_tests)
  ; the chrome every handler renders in, declared once (a handler may still declare its own)
- (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make -handler-styles Fsc_styles.css))
+ (preprocess (pps fennec.fur.ppx hunt.ppx -- -handler -handler-template Default.make -handler-styles Fsc_styles.css))
  (flags (:standard -open Fennec_fur)))

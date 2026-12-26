@@ -4,6 +4,7 @@
    process and the DEV SERVER's worker delivers it to its mailbox — so the mailbox is proof of the whole
    cross-process path. The demo book has four open deals quiet for over two weeks (seed/demo.ml). *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 
 (* dev port model: gateway 4000, then the one endpoint, book, on 4001 (the mailbox lives there) *)
@@ -17,16 +18,16 @@ let next_7am t =
 
 let mailbox () = (S.request book "/_fennec/mailbox/messages.json").S.body
 let nudge_mails () = S.count_of (mailbox ()) "gone quiet\""
-let run_due sb at = ignore (Fennec_e2e.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" at))
+let run_due sb at = ignore (E2e.console sb (Printf.sprintf "Fennec.Pulse.Schedule.run_due ~now:%.1f" at))
 let outbox_empty sb =
-  S.contains (Fennec_e2e.console sb {|let module D = Fennec_data in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}) "= 0"
-let nudge_lines sb = Fennec_e2e.console sb {|List.length (Entry.where Entry.([%q kind = Nudge]))|}
+  S.contains (E2e.console sb {|let module D = Fennec_data in D.count (D.collection ~name:"_fennec_outbox" ()) (Bson.Document [])|}) "= 0"
+let nudge_lines sb = E2e.console sb {|List.length (Entry.where Entry.([%q kind = Nudge]))|}
 
 let%system "the morning nudge: one mail per owner with quiet deals, and never twice for the same silence" = fun sb ->
-  let dev = Fennec_e2e.dev sb in
-  Fennec_e2e.ready dev;
-  S.wait_until ~timeout:30.0 (fun () -> S.contains (Fennec_e2e.console sb "Den.count []") "= 36");
-  S.check "the console shows a document as mongosh does" (S.contains (Fennec_e2e.console sb {|Bson.Document [ ("_id", Bson.Int 7) ]|}) "{_id: 7}");
+  let dev = E2e.dev sb in
+  E2e.ready dev;
+  S.wait_until ~timeout:30.0 (fun () -> S.contains (E2e.console sb "Den.count []") "= 36");
+  S.check "the console shows a document as mongosh does" (S.contains (E2e.console sb {|Bson.Document [ ("_id", Bson.Int 7) ]|}) "{_id: 7}");
   let morning = next_7am (Unix.gettimeofday ()) in
 
   run_due sb morning;

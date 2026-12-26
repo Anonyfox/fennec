@@ -200,13 +200,8 @@ let serve asked =
       (Printf.sprintf "RESULT %d %.0f %.0f %.0f %d\n%s" r.child_exit r.total_us r.dynlink_us r.run_us (String.length r.output) r.output)
 
 let () =
-  let socket_path =
-    match Sys.argv with
-    | [| _; p |] -> p
-    | _ -> prerr_endline "usage: fennec_test_worker <unix-socket-path>"; exit 64
-  in
-  (* the socket path is this program's argument, not one for the runners it loads *)
-  Hunt_unit.Cli.instead := Some [];
+  (* not an argument: the runners that are loaded here read those as their own *)
+  let socket_path = match Sys.getenv_opt "FENNEC_TEST_SOCKET" with Some path -> path | None -> prerr_endline "FENNEC_TEST_SOCKET says where to listen"; exit 64 in
   Sys.set_signal Sys.sigterm (Sys.Signal_handle (fun _ -> Option.iter stop !child; exit 0));
   (* don't die when a client disconnects mid-write *)
   (try Sys.set_signal Sys.sigpipe Sys.Signal_ignore with _ -> ());

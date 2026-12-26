@@ -1,0 +1,5 @@
+(test
+ (name test_with_hunt)
+ (libraries fennec.e2e fennec.host hunt)
+ (preprocess
+  (pps hunt.ppx)))

@@ -58,7 +58,7 @@
 
 
 ; The dual-compile plumbing: The book app, its components and its methods compile a
-; SECOND time for the browser (js_of_ocaml) as -data-client mirrors; every app's stylesheet is staged
+; SECOND time for the browser (js_of_ocaml) as -browser mirrors; every app's stylesheet is staged
 ; under /_apps/<app>/. Phantom subdirs of `_client`: nothing lives there in your source tree.
 (subdir _client
 
@@ -71,7 +71,7 @@
   (subdir run
    (library (name bb_components_client) (wrapped false)
     (libraries fennec.fur fennec.fur.form bb_methods_client fennec.pulse.live.client bb_collections fennec.accounts.client)
-    (preprocess (pps fennec.fur.ppx -data-client -hunt-drop)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir documents
@@ -82,7 +82,7 @@
     (action (run %{bin:fennec} route-gen mirror %{project_root}/examples/crm/web/documents . examples/crm/web/documents))))
   (subdir run
    (library (name bb_documents_client) (wrapped false) (libraries fennec.fur)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir apps
@@ -97,7 +97,7 @@
    (subdir dens (copy_files# (files %{project_root}/examples/crm/web/apps/book/dens/*.mlx)))
    (library (name book_app_client)
     (libraries fennec.fur bb_components_client bb_documents_client fennec.pulse.live.client bb_collections)
-    (preprocess (pps fennec.fur.ppx -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (rule (deps (glob_files_rec *.mlx)) (targets routes.ml paths.ml) (action (run %{bin:fennec} route-gen glue . .))))
   (subdir run
    (dynamic_include ../gen/dune.inc)
@@ -106,7 +106,7 @@
     (targets (dir served))
     (action (run %{bin:fennec} build --stage _apps -o served)))))
 
- ; the -method -data-client mirror of web/methods: the browser half of each method (its optimistic slot)
+ ; the -method -browser mirror of web/methods: the browser half of each method (its optimistic slot)
  (subdir methods
   (subdir gen
    (rule
@@ -116,7 +116,7 @@
   (subdir run
    (library (name bb_methods_client) (wrapped false)
     (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live.client bb_collections)
-    (preprocess (pps fennec.fur.ppx -method -data-client)) (flags (:standard -w -a -open Fennec_fur)))
+    (preprocess (pps fennec.fur.ppx -method -browser)) (flags (:standard -w -a -open Fennec_fur)))
    (dynamic_include ../gen/dune.inc)))
 
  (subdir styles

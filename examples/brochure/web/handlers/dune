@@ -8,8 +8,8 @@
 (include_subdirs unqualified)
 (library
  (name sandpaw_handlers)
- (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift sandpaw_documents hunt.unit)
+ (libraries fennec fennec.fur fennec.fur.handler fennec.pulse.sift sandpaw_documents)
  (inline_tests)
  ; the chrome every handler renders in, declared once (a handler may still declare its own)
- (preprocess (pps fennec.fur.ppx -- -handler -handler-template Default.make))
+ (preprocess (pps fennec.fur.ppx hunt.ppx -- -handler -handler-template Default.make))
  (flags (:standard -open Fennec_fur)))

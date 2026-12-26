@@ -1,16 +1,16 @@
 ; Shared single-file components. Each .mlx colocates its [%%style] block + inline let%test; group them
 ; into subfolders freely — (include_subdirs unqualified) folds the whole tree into ONE library with a
 ; FLAT module namespace (a file's name is its module wherever it sits). style-extract (../../_client/
-; styles) scans them recursively; the -data-client client mirror is generated into _client/components.
+; styles) scans them recursively; the -browser client mirror is generated into _client/components.
 (include_subdirs unqualified)
 (library
  (name sandpaw_components)
  (wrapped false)
- (libraries fennec.fur hunt.unit)
+ (libraries fennec.fur)
  ; each component carries its own inline let%test (render via Fur.to_html, assert on the HTML) right
  ; below it — the fur ppx expands them, dune generates the runner; a release build drops the bodies and
- ; the client mirror adds -hunt-drop, so tests never reach the jsoo bundle. hunt.unit is a
+ ; the client mirror adds, so tests never reach the jsoo bundle. is a
  ; TEST-ONLY dep (Hunt_unit.contains); Fur.to_html is in fennec.fur.
  (inline_tests)
- (preprocess (pps fennec.fur.ppx))
+ (preprocess (pps fennec.fur.ppx hunt.ppx))
  (flags (:standard -open Fennec_fur)))

@@ -1,6 +1,6 @@
 ; web/methods/ — the app's DDP methods (the RPC transport), a peer of web/{components,store,handlers}.
 ; One .mlx per method fuses its decl + optimistic stub + server handler. DUAL-COMPILED: this (server)
-; lib keeps the ~server handlers; the client mirror (../../_client/methods, -data-client) strips them, so
+; lib keeps the ~server handlers; the client mirror (../../_client/methods, -browser) strips them, so
 ; no server logic ships — yet the decl+stub link into the client bundles so a component can call the
 ; method. (include_subdirs unqualified) folds nested folders into this one flat-namespace lib.
 (include_subdirs unqualified)

@@ -4,6 +4,9 @@
  (name fennec_address)
  (public_name fennec.data.address)
  (libraries burrow.core)
- (inline_tests)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

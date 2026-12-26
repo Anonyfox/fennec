@@ -1,6 +1,7 @@
 (* A project of its own, as somebody begins one: `fennec new`, then the code of its READMEs, each block in the file that it
    names, against an installed Fennec (what this workspace installs). *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 
 let ( / ) = Filename.concat
@@ -25,8 +26,8 @@ let replaced ~by what text =
   | _ -> failwith (Printf.sprintf "%S does not stand there once" what)
 
 let%system "the code in the READMEs of a new project builds and serves, in a folder of any name" = fun sb ->
-  ignore (S.succeed sb ~cwd:(Fennec_e2e.root ()) ~timeout:600. [ "dune"; "build"; "@install" ]);
-  let installed = Fennec_e2e.root () / "_build/install/default" in
+  ignore (S.succeed sb ~cwd:(E2e.root ()) ~timeout:600. [ "dune"; "build"; "@install" ]);
+  let installed = E2e.root () / "_build/install/default" in
   (* what an opam switch does for the libraries that are installed in it *)
   let env =
     [ ("OCAMLPATH", installed / "lib"); ("CAML_LD_LIBRARY_PATH", installed / "lib/stublibs"); ("PATH", (installed / "bin") ^ ":" ^ Sys.getenv "PATH") ]

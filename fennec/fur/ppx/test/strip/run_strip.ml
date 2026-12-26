@@ -1,6 +1,6 @@
-(* Proof that -data-client strips the inline server fetcher body. Both probe modules are force-linked
+(* Proof that -browser strips the inline server fetcher body. Both probe modules are force-linked
    (we reference a value from each); the SERVER build keeps the Server_only.fn body so the unique token
-   is embedded in this binary, the -data-client build dropped it. We read our OWN binary and grep —
+   is embedded in this binary, the -browser build dropped it. We read our OWN binary and grep —
    the same string-literal-embedding mechanism examples/site/check_lean.ml uses for the prod-lean guard. *)
 
 (* force both probe modules to link (else DCE could drop the one we never name). The fur ppx folds a
@@ -37,7 +37,7 @@ let () =
     Printf.eprintf "strip-proof FAIL: server-build token %S absent — the grep is not meaningful\n" token;
     exit 1
   end;
-  (* the actual strip proofs: NEITHER the string nor the typed token from the -data-client build's
+  (* the actual strip proofs: NEITHER the string nor the typed token from the -browser build's
      fetcher bodies may appear. Because both modules define the SAME token literal, a surviving client
      body would be indistinguishable from the server one — so we instead give the client fixture its OWN
      unique tokens? No: both probe.mlx are byte-identical (copy_files#). Distinguish by COUNT instead:
@@ -58,11 +58,11 @@ let () =
   if typed_n <> 1 then begin
     Printf.eprintf
       "strip-proof FAIL: typed fetcher token %S appears %d times (expected 1 — server only).\n\
-      \  >1 means the -data-client build did NOT strip the inline fetcher body.\n"
+      \  >1 means the -browser build did NOT strip the inline fetcher body.\n"
       typed_token typed_n;
     exit 1
   end;
   Printf.printf
-    "strip-proof OK: -data-client drops the inline Server_only.fn body (server keeps it: %S present; \
+    "strip-proof OK: -browser drops the inline Server_only.fn body (server keeps it: %S present; \
      typed fetcher token appears exactly once = server only, client stripped).\n"
     token

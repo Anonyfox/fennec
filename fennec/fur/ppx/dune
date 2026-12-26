@@ -1,21 +1,10 @@
-; What an app lists for its folders of .mlx: fur.ppx, the kinds of files that Fennec adds to it (web/handlers/, web/methods/), tests,
-; queries and [@@deriving collection], all in one process.
+; What an app lists for its folders of .mlx: fur.ppx, the kinds of files that Fennec adds to it (web/handlers/, web/methods/), queries
+; and [@@deriving collection]. With hunt.ppx beside it, it is one process too.
 
 (library
  (name fennec_fur_ppx)
  (public_name fennec.fur.ppx)
- (kind
-  (ppx_rewriter
-   (cookies
-    (inline_tests %{inline_tests}))))
- ; what the tests call; a bundle has none
- (ppx_runtime_libraries hunt.unit)
- (libraries ppxlib fur.ppx.rules hunt.ppx.rules fennec.pulse.sift.ppx.rules)
+ (kind ppx_rewriter)
+ (libraries ppxlib fur.ppx.rules fennec.pulse.sift.ppx.rules)
  (preprocess
-  (pps ppxlib.metaquot))
- ; its own backend, so (inline_tests) is all a library adds
- (inline_tests.backend
-  (runner_libraries hunt.unit)
-  (generate_runner
-   (echo
-    "let () = exit (Hunt_unit.run ?library:(Hunt_unit.inline_library __FILE__) ~promote:true ())"))))
+  (pps ppxlib.metaquot)))

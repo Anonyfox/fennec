@@ -114,7 +114,7 @@
 ; `dune runtest` guard in test/lean/ — kept beside the other tests, not loose in the app root.
 
 ; The dual-compile plumbing: the SECOND, browser-side compile of web/ (js_of_ocaml):
-; each part is mirrored with -data-client / -conn-client (server-only bodies stripped), and the app +
+; each part is mirrored with -browser / -browser (server-only bodies stripped), and the app +
 ; handler bundles are staged into the served web root. It lives as PHANTOM subdirs of `_client` (no source
 ; files in the tree — outputs materialise under _build/…/_client/). The parts mirror the canonical web/
 ; folders — apps · components · documents · handlers · methods · styles. Add a component/page/method and it
@@ -128,7 +128,7 @@
       (name admin_app_client)
       (libraries fennec.fur site_components_client site_documents_client)
       (preprocess
-       (pps fennec.fur.ppx -data-client))
+       (pps fennec.fur.ppx -browser))
       (flags
        (:standard -w -a -open Fennec_fur)))
      (rule
@@ -161,7 +161,7 @@
       (name main_app_client)
       (libraries fennec.fur site_components_client site_documents_client)
       (preprocess
-       (pps fennec.fur.ppx -data-client))
+       (pps fennec.fur.ppx -browser))
       (flags
        (:standard -w -a -open Fennec_fur)))
      (rule
@@ -208,7 +208,7 @@
        fennec.bson
        fennec.pulse.sift)
       (preprocess
-       (pps fennec.fur.ppx -data-client -hunt-drop))
+       (pps fennec.fur.ppx -browser))
       (flags
        (:standard -w -a -open Fennec_fur)))
      (dynamic_include ../gen/dune.inc)))
@@ -231,7 +231,7 @@
       (wrapped false)
       (libraries fennec.fur)
       (preprocess
-       (pps fennec.fur.ppx -data-client))
+       (pps fennec.fur.ppx -browser))
       (flags
        (:standard -w -a -open Fennec_fur)))
      (dynamic_include ../gen/dune.inc)))
@@ -266,7 +266,7 @@
         (name site_handlers_client)
         (libraries fennec.fur fennec.fur.handler fur.client fennec.pulse.sift site_components_client)
         (preprocess
-         (pps fennec.fur.ppx -handler -conn-client -hunt-drop))
+         (pps fennec.fur.ppx -handler -browser))
         (flags
          (:standard -w -a -open Fennec_fur)))
        (dynamic_include ../gen/dune.inc)))
@@ -299,7 +299,7 @@
       (libraries fennec.fur fennec.pulse.method fennec.pulse.sift fennec.pulse.live
         fennec.pulse.live.client fennec.bson site_store)
       (preprocess
-       (pps fennec.fur.ppx -method -data-client))
+       (pps fennec.fur.ppx -method -browser))
       (flags
        (:standard -w -a -open Fennec_fur)))
      (dynamic_include ../gen/dune.inc)))

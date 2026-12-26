@@ -1,7 +1,7 @@
 ; Shared single-file components (masthead, article_card, pagination, …). Each .mlx colocates its [%%style]
 ; + inline let%test; (include_subdirs unqualified) folds the whole nested tree into ONE flat-namespace lib
 ; (a file's name is its module wherever it sits — no dune in any subfolder). style-extract (../styles)
-; scans recursively; the -data-client client mirror is generated into ../../_client/components.
+; scans recursively; the -browser client mirror is generated into ../../_client/components.
 (include_subdirs unqualified)
 
 (library
@@ -10,9 +10,9 @@
  (libraries
   fennec.fur fennec.fur.form
   paper_store paper_collections paper_methods paper_md
-  fennec.pulse.sift fennec.pulse.live.client hunt.unit)
+  fennec.pulse.sift fennec.pulse.live.client)
  ; each component's inline let%test renders via Fur.to_html and asserts on the HTML; the fur ppx expands
  ; them, dune generates the runner (scoped to examples/blog/), and the client mirror drops them.
  (inline_tests)
- (preprocess (pps fennec.fur.ppx))
+ (preprocess (pps fennec.fur.ppx hunt.ppx))
  (flags (:standard -open Fennec_fur)))

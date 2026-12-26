@@ -49,9 +49,8 @@ val invalid : (unit -> 'a) -> bool
     [refusal (fun () -> Packs.found sable "  ") = Some "Give the pack a name"]. *)
 val refusal : (unit -> 'a) -> string option
 
-(** [contains], [count_of], [index_of], [all_after], [url_encode] — reading a mail body or a rendered
-    page, the same helpers as every hunt caliber. *)
-include module type of Hunt_unit.Text
+(** [contains text part] — whether [part] occurs in [text]: in a mail's body, a rendered page, a document as JSON. *)
+val contains : string -> string -> bool
 
 (** {2 Methods and mail} *)
 

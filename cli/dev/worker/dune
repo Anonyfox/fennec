@@ -20,7 +20,6 @@
  (libraries
   unix
   dynlink
-  hunt.unit
   fennec
   paw
   fennec.host

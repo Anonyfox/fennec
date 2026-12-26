@@ -17,9 +17,10 @@
   fennec_tty
   burrow.mongoc
   fennec.data.address
-  hunt.unit
-  hunt.prop
   fennec_docs)
- (inline_tests)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx)))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

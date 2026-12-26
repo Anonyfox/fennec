@@ -4,9 +4,9 @@
 (include_subdirs qualified)
 (library
  (name door_app)
- (libraries fennec fennec.fur paw pb_components pb_documents pb_collections hunt.unit)
+ (libraries fennec fennec.fur paw pb_components pb_documents pb_collections)
  (inline_tests)
- (preprocess (pps fennec.fur.ppx))
+ (preprocess (pps fennec.fur.ppx hunt.ppx))
  (flags (:standard -open Fennec_fur)))
 
 (rule

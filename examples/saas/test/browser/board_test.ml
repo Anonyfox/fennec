@@ -6,6 +6,8 @@
 open Hunt.Browser
 
 (* the seeded accounts (seed/demo.ml) sign in on the app endpoint and land on their pack's boards *)
+
+module E2e = Fennec_e2e.Make (Hunt)
 let sign_in who page =
   page
   |> remembered who (fun page ->
@@ -15,7 +17,7 @@ let sign_in who page =
          |> fill "input[name=password]" "open-sesame"
          |> click "form[action='/login'] button[type=submit]"
          |> expect_url "/p/")
-  |> Fennec_e2e.hydrated
+  |> E2e.hydrated
 
 (* from the pack's boards to its first board, live *)
 let open_board page = page |> click "[data-board-link]" |> expect_url "/b/" |> wait_visible "section.lane"

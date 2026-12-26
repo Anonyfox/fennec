@@ -66,10 +66,11 @@ let%%browser %S = fun page ->
       {|(* A System suite — drives the real `fennec dev` and asserts its observable behaviour. The
    sandbox reaps the whole process group on teardown (no orphans); waits are deadline-bounded. *)
 open Hunt.System
+module E2e = Fennec_e2e.Make (Hunt)
 
 let%%system %S = fun sb ->
-  let dev = Fennec_e2e.dev sb in
-  Fennec_e2e.ready dev;
+  let dev = E2e.dev sb in
+  E2e.ready dev;
   check "the dev gateway is serving" (port_open 4000)
 |}
       name

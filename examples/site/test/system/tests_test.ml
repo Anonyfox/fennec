@@ -1,5 +1,6 @@
 (* The tests that `fennec dev` runs after an edit: they keep nothing waiting, and none is forgotten. *)
 
+module E2e = Fennec_e2e.Make (Hunt)
 module S = Hunt.System
 open Yojson.Safe.Util
 
@@ -10,9 +11,9 @@ let events sb =
 let replaced ~by what text = Str.replace_first (Str.regexp_string what) by text
 
 let%system "a test that never ends silences nothing, and a library's first tests run with the edit that adds them" = fun sb ->
-  let app file = Filename.concat (Fennec_e2e.app_dir ()) file in
-  let dev = Fennec_e2e.dev sb ~args:[ "--agent-dir=" ^ Filename.concat (S.dir sb) "agent" ] in
-  Fennec_e2e.ready dev;
+  let app file = Filename.concat (E2e.app_dir ()) file in
+  let dev = E2e.dev sb ~args:[ "--agent-dir=" ^ Filename.concat (S.dir sb) "agent" ] in
+  E2e.ready dev;
   let seen = ref 0 in
   (* the next verdict that says all of this *)
   let told what =

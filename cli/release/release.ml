@@ -30,9 +30,9 @@ let gate (t : Target.t) : (int option, string) result =
   | Ok (Lean.Leaked needles) ->
     Error
       (Printf.sprintf
-         "the binary is not prod-lean — it links heavy test machinery: %s.\n\
-         \  A production server must not carry the CDP/Chrome/yojson test weight; check that no server\n\
-         \  depends on `hunt` (directly or transitively)."
+         "the server has test code in it: %s.\n\
+         \  Tests that stand in the code leave with hunt.ppx in (preprocess (pps …)). So something names a module of hunt outside of\n\
+         \  a test, or lists `hunt` in the libraries of a server."
          (String.concat ", " needles))
   | Ok Lean.Clean -> (
     (* deployability: a non-system shared library must exist on the deploy box — say which, loudly

@@ -6,9 +6,12 @@
  (name fennec_accounts_client)
  (public_name fennec.accounts.client)
  (libraries fur fennec.pulse.live.client fennec.bson)
- (inline_tests)
+ (inline_tests
+  (backend hunt.ppx))
  (preprocess
-  (pps hunt.ppx))
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx))
  (modes byte native)
  (flags
   (:standard)))

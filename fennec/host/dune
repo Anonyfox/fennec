@@ -5,6 +5,10 @@
  (name fennec_host)
  (public_name fennec.host)
  (library_flags (-linkall))
- (libraries paw unix hunt.unit)
- (inline_tests)
- (preprocess (pps hunt.ppx)))
+ (libraries paw unix)
+ (inline_tests
+  (backend hunt.ppx))
+ (preprocess
+  (pps untested))
+ (instrumentation
+  (backend hunt.ppx)))

@@ -1,6 +1,6 @@
 ; The BOOK app (book_app) — the live CRM, a single-page app at the root: the dashboard, the dens and deals
 ; tables, the board and every den's record. Isomorphic: the server renders the first frame as the
-; signed-in person (their rows are in it), the bundle (compiled from the -data-client mirror in the root
+; signed-in person (their rows are in it), the bundle (compiled from the -browser mirror in the root
 ; dune) takes over, opens the socket and keeps every table live.
 (include_subdirs qualified)
 (library
