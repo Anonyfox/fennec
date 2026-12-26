@@ -9,7 +9,7 @@ open Fennec_testing
 let () =
   let names = Schedule.job_names () in
   check "the whole-linked library registered the pure @every nothing calls (maintenance.sweep_closed)"
-    (List.mem "sweep_closed" names);
+    (List.mem "maintenance.sweep_closed" names);
   check "and the @cron in the ticket module too (tickets.auto_close_stale)"
-    (List.mem "auto_close_stale" names);
+    (List.mem "tickets.auto_close_stale" names);
   Printf.printf "all wiring tests passed\n%!"

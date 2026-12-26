@@ -28,6 +28,7 @@ let[@before greet] named ~name _times = if name = "" then failwith "nameless"
 (* @cron / @every type-force a unit -> unit job *)
 let[@cron "*/5 * * * *"] cleanup () = ()
 let[@every 60.] heartbeat () = ()
+let[@always] follow () = ()
 
 let () =
   let r = place "ada" in
@@ -36,7 +37,8 @@ let () =
   check "@after desugared and fired with the RESULT (not the input)" (!log = [ "receipt:ADA" ]);
   (try ignore (place "") with Failure _ -> ());
   check "@before guard vetoed (suppressed the after)" (!log = [ "receipt:ADA" ]);
-  check "@cron + @every registered two scheduled jobs" (List.length (S.job_names ()) = 2);
+  check "@cron + @every registered two scheduled jobs, by file and name" (List.mem "test_reactions_ppx.heartbeat" (S.job_names ()) && List.length (S.job_names ()) = 2);
+  check "@always registered what always runs" (Fennec_pulse_workflow.Always.names () = [ "test_reactions_ppx.follow" ]);
   let refused f = match f () with _ -> false | exception Failure _ -> true in
   check "a curried workflow is called like a curried function" (transfer "a" "b" 3 = "a->b:3");
   check "its guard sees every parameter (the third vetoes)" (refused (fun () -> transfer "a" "b" 0));

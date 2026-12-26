@@ -4,8 +4,9 @@
      let[@workflow] f arg = body          ⇒   f runs in one transaction, with its before/after hooks
      let[@after  f] hook x   = …          ⇒   let () = __after__f  hook   (hook fires post-commit)
      let[@before f] guard x  = …          ⇒   let () = __before__f guard  (guard runs in the tx; raise = veto)
-     let[@cron "expr"] job () = …         ⇒   let () = Schedule.cron  "expr" ~name:"job" job
-     let[@every secs]  job () = …         ⇒   let () = Schedule.every  secs   ~name:"job" job
+     let[@cron "expr"] job () = …         ⇒   let () = Schedule.cron  "expr" ~name:"file.job" job
+     let[@every secs]  job () = …         ⇒   let () = Schedule.every  secs   ~name:"file.job" job
+     let[@always]      work () = …        ⇒   let () = Always.register ~name:"file.work" work
 
    THE TYPED COMPANION TRICK. For each [@workflow] f, the ppx emits two hook lists and a wrapped
    function that USES them — so OCaml *infers* the lists' element types from f's argument and result.
@@ -48,7 +49,12 @@ let cron_attr = Attribute.declare "cron" Attribute.Context.value_binding Ast_pat
     (60 or 3600 seconds) — an interval, for polling or recurring maintenance. Registered at boot like a [@cron] job. *)
 let every_attr = Attribute.declare "every" Attribute.Context.value_binding Ast_pattern.(single_expr_payload __) (fun e -> e)
 
-let consumed = [ "workflow"; "after"; "before"; "cron"; "every" ]
+(** [let[@always] follow_the_mailbox () = …] keeps a worker running forever, on one server: a queue that is worked off, a connection that
+    is kept open, changes elsewhere that are followed. It is a loop of its own, and it is no transaction. When it falls or returns it begins again, and when its server
+    goes, another one takes it over. *)
+let always_attr = Attribute.declare "always" Attribute.Context.value_binding Ast_pattern.(pstr nil) ()
+
+let consumed = [ "workflow"; "after"; "before"; "cron"; "every"; "always" ]
 
 module B = Ast_builder.Default
 
@@ -138,8 +144,9 @@ let registration_for vb : structure_item option =
   in
   let job_name () =
     match binding_name vb with
-    | Some n -> B.estring ~loc n
-    | None -> Location.raise_errorf ~loc "fennec reactions: @cron/@every must be on a named function"
+    (* servers share out the work by this name, and two files may each have a [sweep] *)
+    | Some n -> B.estring ~loc (Filename.remove_extension (Filename.basename loc.loc_start.pos_fname) ^ "." ^ n)
+    | None -> Location.raise_errorf ~loc "fennec reactions: @cron/@every/@always must be on a named function"
   in
   match Attribute.get after_attr vb with
   | Some target -> Some [%stri let () = [%e registrar_ident ~prefix:"__after__" loc target] [%e hook ()]]
@@ -152,7 +159,8 @@ let registration_for vb : structure_item option =
           | None -> (
               match Attribute.get every_attr vb with
               | Some dur -> Some [%stri let () = Fennec_pulse_workflow.Schedule.every [%e dur] ~name:[%e job_name ()] [%e hook ()]]
-              | None -> None)))
+              | None ->
+                Option.map (fun () -> [%stri let () = Fennec_pulse_workflow.Always.register ~name:[%e job_name ()] [%e hook ()]]) (Attribute.get always_attr vb))))
 
 (* compile-time intra-module circuit-breaker: reject a cycle in the local @after/@before edge graph *)
 let check_acyclic edges =

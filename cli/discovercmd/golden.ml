@@ -214,6 +214,7 @@ let answers =
     ("throw a validation error from a workflow", [ "Fennec.invalid"; "Fur.Invalid" ]);
     ("send json from a handler", [ "Paw.json" ]);
     ("run a background job", [ "let[@every]"; "let[@cron]"; "Pulse.Schedule" ]);
+    ("keep a worker running forever", [ "let[@always]" ]);
     ("schedule a job for later", [ "let[@cron]"; "Pulse.Schedule"; "let[@every]" ]);
     ("test a component", [ "let%test" ]);
     ("seed the database in dev", [ "let seed" ]);

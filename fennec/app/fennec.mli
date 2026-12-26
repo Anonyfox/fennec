@@ -297,6 +297,10 @@ end
     [~timeout] (30 seconds) is how long a client may stand still while it sends a request or takes an answer, and
     [~max_conns] (10,000) how many connections there may be at a time. {!Paw.Server.run} has all limits.
 
+    [~grace] (8 seconds) is how long the end may take, once SIGTERM has come. Nobody new is let in then and no job begins; what has been asked is
+    answered, open pages are sent to the next server, and a [[@cron]] or [[@every]] job that runs may finish. One that is broken off has changed nothing, and
+    the next server runs it. Docker waits 10 seconds before it kills, Kubernetes 30: with long jobs raise both.
+
     [~tls] serves https with a certificate of your own ({!Tls}), and [~acme] with those that it orders from Let's Encrypt
     for the hosts of the endpoints ({!Acme}); that one wins when both are there. In production port 443 has the app then,
     and port 80 sends everybody on to it.
@@ -314,6 +318,7 @@ end
     The CLI's discovery ([fennec discover]) finds this call site automatically. *)
 val serve :
   ?timeout:float ->
+  ?grace:float ->
   ?max_conns:int ->
   ?tls:Tls.t ->
   ?acme:Acme.config ->

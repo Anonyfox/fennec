@@ -80,6 +80,7 @@ let deliver ~clock coll ~kind (one : deliverer) intent =
     failwith (Printf.sprintf "it did not come to an end within %d minutes" (longest / 60))
   in
   if claim () then
+    Underway.during @@ fun () ->
     match Eio.Fiber.first (fun () -> one.deliver ~id (Option.value ~default:(B.Document []) (B.get intent "payload"))) hold with
     | () -> ignore (D.remove coll (B.doc [ ("_id", _id) ]))
     | exception (Eio.Cancel.Cancelled _ as e) -> raise e
@@ -135,6 +136,7 @@ let start ~sw ~clock =
   let work kind one () =
     let free = Eio.Semaphore.make one.at_once in
     let rec go_on () =
+      if Underway.is_ending () then () else
       let found = try pass ~clock (outbox_coll ()) ~kind one ~free ~fork:daemon with Eio.Cancel.Cancelled _ as e -> raise e | _ -> 0 in
       if found < most then Eio.Time.sleep clock 1.;
       go_on ()

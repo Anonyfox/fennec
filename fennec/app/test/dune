@@ -1,5 +1,5 @@
 (tests
- (names test_unusable_database test_operator)
+ (names test_unusable_database test_operator test_ending)
  (libraries fennec fennec.pulse.workflow fennec.data fennec.bson burrow.core str unix eio eio_main)
  (flags
   (:standard -open Fennec_bson)))

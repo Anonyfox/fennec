@@ -1,5 +1,5 @@
 (* Schedule — recurring jobs ([@cron] / [@every]) that run AT-MOST-ONCE across horizontally-scaled
-   replicas, via a lock-free unique-insert claim on (job, slot) in the internal [_fennec_cron]
+   replicas (one that is broken off by the end of its server has done nothing, and gives its turn back), via a lock-free unique-insert claim on (job, slot) in the internal [_fennec_cron]
    collection (see the .ml header for the full protocol). The reactions ppx emits {!every} / {!cron}
    from the annotations; {!start} forks the resident loop at boot; {!tick} is the pure-driveable pass
    tests use. *)

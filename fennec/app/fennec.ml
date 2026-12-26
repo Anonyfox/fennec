@@ -332,7 +332,7 @@ let run_by_hand ~dry name =
   | Ok said -> print_endline said; exit 0
   | Error why -> Printf.eprintf "fennec: %s\n%!" why; exit 1
 
-let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?guard
+let serve ?(timeout = 30.0) ?(grace = 8.0) ?(max_conns = 10_000) ?tls ?acme ?guard
     (endpoints : Endpoint.t list) : unit =
   if not (Atomic.compare_and_set started false true) then
     failwith "Fennec.serve: a server is already running in this process — start the server in exactly one place";
@@ -424,6 +424,7 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?guard
   (* start the effects-outbox delivery worker (a no-op when no effect handler is registered — an app
      with no fire-and-forget effects pays nothing — and only in the HTTP-serving server) *)
   Fennec_pulse_workflow.Outbox.start ~sw ~clock:(Eio.Stdenv.clock env);
+  Fennec_pulse_workflow.Always.start ~sw ~clock:(Eio.Stdenv.clock env);
   (* announce only AFTER the server actually binds (Server.run calls [on_listen] post-listen) — a
      failed bind never prints a misleading "ready" line first. The dev supervisor owns the terminal:
      report named URLs for its banner, else say where it listens. *)
@@ -439,8 +440,12 @@ let serve ?(timeout = 30.0) ?(max_conns = 10_000) ?tls ?acme ?guard
     | Some held when is_dev -> List.map (fun (port, fd) -> (port, (Obj.magic (fd : int) : Unix.file_descr))) (Dev_proto.parse_listen_fds held)
     | _ -> []
   in
-  match Paw.Server.run ~timeout ~max_conns ?https ~held ~dev:is_dev ~on_listen:announce ~env router with
-  | Ok () -> ()
+  (* one end for all: no new job from the signal on, and what is left when the last visitor has been answered is for the jobs that run. In
+     development the next server is waiting, and does what this one has not. *)
+  let clock = Eio.Stdenv.clock env and signalled = ref 0. in
+  let on_stop () = signalled := Eio.Time.now clock; Fennec_pulse_workflow.Underway.begin_to_end () in
+  match Paw.Server.run ~timeout ~grace ~max_conns ?https ~held ~dev:is_dev ~on_listen:announce ~on_stop ~env router with
+  | Ok () -> if not is_dev then Fennec_pulse_workflow.Underway.finish ~clock ~within:(grace -. (Eio.Time.now clock -. !signalled))
   | Error (`Port_in_use port) ->
     Printf.eprintf "%s\n%!" (Dev_proto.port_busy_line port);
     exit Dev_proto.port_in_use_exit

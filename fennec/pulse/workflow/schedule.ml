@@ -220,9 +220,36 @@ let%test "as_of: the moment is that of the fiber and of those it starts, and nob
         (fun () -> Eio.Fiber.yield (); other := now ()));
   !own = 5. && !forked = 5. && is_wall_clock !other
 
+(* A job that is broken off has done nothing, for its transaction is gone. So its turn is free again, for the next server or another one.
+   One of a server that dies without a word is not: nobody can say how far it was. *)
+let give_back coll ~job ~slot =
+  Eio.Cancel.protect @@ fun () ->
+  try ignore (D.update coll (B.doc [ ("job", B.str job); ("slot", B.int slot) ]) (B.doc [ ("$set", B.doc [ ("free", B.bool true) ]) ])) with _ -> ()
+
 (* A single due-check pass at [now] over [coll]: each job that is due is claimed, and [run] gets what does it, in its own
    transaction, isolated. A job never runs beside itself on one server. Whether all jobs have been seen to: one that could not be
    claimed, or still runs from the last time, has to be looked at again. *)
+let run_claimed coll job ~slot ~now ~run =
+  job.last_slot <- Some slot;
+  job.running <- true;
+  run (fun () ->
+      Fun.protect ~finally:(fun () -> job.running <- false) @@ fun () ->
+      try Underway.during (fun () -> as_of now (fun () -> Burrow_db.transaction job.body)) with
+      | Eio.Cancel.Cancelled _ as e -> give_back coll ~job:job.jname ~slot; raise e
+      | e -> Printf.eprintf "fennec: scheduled job %s raised: %s\n%!" job.jname (Printexc.to_string e))
+
+(* The turns that somebody has given back, as of when they were due. One of a job that has had a later turn since is not worth it any more. *)
+let take_over coll ~run =
+  let free = B.doc [ ("free", B.bool true) ] in
+  List.iter
+    (fun claim ->
+      match (B.get claim "_id", B.get_int claim "slot", B.get_int claim "at", Option.bind (B.get_string claim "job") (fun name -> List.find_opt (fun job -> job.jname = name) !jobs)) with
+      | Some id, Some slot, Some at, Some job when not job.running ->
+        let ours = D.update coll (B.doc [ ("_id", id); ("free", B.bool true) ]) (B.doc [ ("$unset", B.doc [ ("free", B.int 1) ]) ]) = 1 in
+        if ours && Option.value job.last_slot ~default:slot <= slot then run_claimed coll job ~slot ~now:(float_of_int at) ~run
+      | _ -> ())
+    (D.find coll (Burrow_core.Backend.query ~selector:free ()))
+
 let pass coll ~since ~now ~run =
   ensure_claim_index coll;
   let see_to job =
@@ -234,15 +261,7 @@ let pass coll ~since ~now ~run =
       match claim_in coll ~job:job.jname ~slot ~at:(int_of_float now) with
       | Failed -> false
       | Taken -> job.last_slot <- Some slot; true (* another replica owns this slot *)
-      | Claimed ->
-        job.last_slot <- Some slot;
-        job.running <- true;
-        run (fun () ->
-            Fun.protect ~finally:(fun () -> job.running <- false) @@ fun () ->
-            try as_of now (fun () -> Burrow_db.transaction job.body) with
-            | Eio.Cancel.Cancelled _ as e -> raise e
-            | e -> Printf.eprintf "fennec: scheduled job %s raised: %s\n%!" job.jname (Printexc.to_string e));
-        true)
+      | Claimed -> run_claimed coll job ~slot ~now ~run; true)
   in
   List.fold_left (fun all job -> see_to job && all) true !jobs
 
@@ -287,6 +306,9 @@ let%test "run_due: what is due at a moment runs once, on the claims of the app" 
 
 let tick_interval = 1.0
 
+(* a turn is given back when servers come and go, which is seldom: so often they are looked for, in ticks *)
+let look_for_free = 10
+
 (* So late may a cron job still run, in minutes: its minute can pass while the database lets nobody write, or while it runs from
    the last time. That is less than claims are kept, or two replicas could run it. *)
 let latest_start = 30
@@ -296,11 +318,16 @@ let latest_start = 30
 let start ~sw ~clock =
   let daemon f = Eio.Fiber.fork_daemon ~sw (fun () -> f (); `Stop_daemon) in
   let told = ref "" in
-  let rec loop ~since ~pruned =
+  let rec loop ~since ~pruned ~round =
+    if Underway.is_ending () then () else
     let now = Eio.Time.now clock in
     let since = max since (minute_of now - latest_start) in
     let since =
-      match pass (cron_coll ()) ~since ~now ~run:daemon with
+      match
+        let all = pass (cron_coll ()) ~since ~now ~run:daemon in
+        if round mod look_for_free = 0 then take_over (cron_coll ()) ~run:daemon;
+        all
+      with
       | all -> told := ""; if all then minute_of now else since
       | exception (Eio.Cancel.Cancelled _ as e) -> raise e
       | exception e ->
@@ -311,10 +338,10 @@ let start ~sw ~clock =
     in
     let pruned = if now -. pruned > retain_seconds then (prune (cron_coll ()) ~now; now) else pruned in
     Eio.Time.sleep clock tick_interval;
-    loop ~since ~pruned
+    loop ~since ~pruned ~round:(round + 1)
   in
   let now = Eio.Time.now clock in
-  if !jobs <> [] then daemon (fun () -> loop ~since:(minute_of now - 1) ~pruned:now)
+  if !jobs <> [] then daemon (fun () -> loop ~since:(minute_of now - 1) ~pruned:now ~round:0)
 
 (* a server that starts at [moment], and goes on for as long as [f] does *)
 let%fixture started moment f =
@@ -341,7 +368,7 @@ let%test_unit "a job that takes long holds up no other, and none is missed" =
   let two_fifty_nine = day 9 +. (2. *. 3600.) +. (59. *. 60.) in
   Hand_clock.serving (fun _sw ->
       started two_fifty_nine (fun after ->
-          after 180.;
+          after ~step:3. 180.;
           Eio.Promise.resolve open_ ();
           after 20.;
           Hunt_unit.check "a job whose minute passes meanwhile runs all the same, once"
@@ -374,3 +401,27 @@ let%test_unit "a daily job runs once a day, also if the server starts anew" =
       Hunt_unit.check "that day" (!ran = 1);
       server_from 25. ~hours:1.;
       Hunt_unit.check "and once more on the next one" (!ran = 2))
+
+let%test_unit "a job that the end of its server breaks off runs on the next one, as of its moment" =
+  let done_at = ref [] and begun = ref 0 in
+  let nightly = day 20 +. 10800. in
+  Hand_clock.serving (fun _sw ->
+      let server_from moment ~seconds body =
+        reset ();
+        cron "0 3 * * *" ~name:"nightly" body;
+        started moment (fun after -> after seconds)
+      in
+      server_from nightly ~seconds:5. (fun () -> incr begun; Eio.Fiber.await_cancel ());
+      server_from (nightly +. 600.) ~seconds:5. (fun () -> done_at := now () :: !done_at);
+      server_from (nightly +. 700.) ~seconds:20. (fun () -> done_at := now () :: !done_at));
+  Hunt_unit.check "it had begun" (!begun = 1);
+  Hunt_unit.check "once more, and then not again" (!done_at = [ nightly ])
+
+let%test_unit "a server that ends begins no job, and waits for the one that runs" =
+  Underway.reset ();
+  let ran = ref [] in
+  reset ();
+  every 10. ~name:"long" (fun () -> ran := "begun" :: !ran; Eio.Fiber.yield (); ran := "done" :: !ran);
+  Hand_clock.serving (fun _sw -> started 0. (fun after -> after 1.; Underway.begin_to_end (); after 60.));
+  Underway.reset ();
+  Hunt_unit.check "one turn, whole" (!ran = [ "done"; "begun" ])
