@@ -441,7 +441,6 @@ let evidence_of_file ?(syntax = []) ~root mention_index file =
        || Filename.basename rel_path = "assets.ml"
        || Filename.basename rel_path = "routes.ml"
        || Filename.basename rel_path = "paths.ml"
-       || Filename.basename rel_path = "wiring.ml"
     then []
     else
     let package = package_of_path rel_path in
@@ -798,7 +797,7 @@ let reroot_aliased inputs =
   go 8 inputs
 
 (* The example apps are read from the SOURCE tree (dune's [DUNE_SOURCEROOT]), not the build tree: their
-   build dirs hold generated modules ([wiring.ml], [routes.ml], the [_client] mirrors) whose rules run the
+   build dirs hold generated modules ([routes.ml], [paths.ml]) whose rules run the
    fennec binary this snapshot is linked into — depending on them is a cycle, and reading them unasked is
    staleness. {!examples_digest} is what the snapshot rule depends on instead: a cheap always-run stage
    whose unchanged output lets dune skip this generator (early cutoff), while any example edit reruns it. *)

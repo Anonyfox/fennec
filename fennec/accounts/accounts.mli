@@ -876,8 +876,8 @@ val make :
     For the full umbrella config (routes, providers, …) prefer {!start}. *)
 val configure : t -> password_config -> unit
 
-(** Declare the app's accounts setup — once, at module init, in a [workflows/] module (that library
-    links whole, so the server AND [fennec console] both boot with it; an operator's phrase is
+(** Declare the app's accounts setup — once, at module init, in a [workflows/] module (they are
+    all linked, so the server AND [fennec console] both boot with it; an operator's phrase is
     authorized exactly as a request is). Meteor's [Accounts.config]:
     {[ (* workflows/access.ml *)
        let () = Accounts.declare { Accounts.defaults with rbac = Some policy } ]}

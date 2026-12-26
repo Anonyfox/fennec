@@ -7,7 +7,7 @@ module Url = Burrow_core.Url
    data (only `fennec clean --db` does). Keyed by base port, so two `fennec dev` servers (or parallel
    instances) on different ports never share an LMDB map. This is NEVER where tests ground their DB
    (`fennec test` uses [:memory:] / a per-scenario temp dir), so a test run and a dev-DB reset cannot
-   trip over each other. See {!Lifecycle} + docs/internal/CLI-INTEROP.md § Dev data. *)
+   trip over each other. See {!Lifecycle} + docs/internal/CLI-INTEROP.md, "Data in development". *)
 let dev_embedded_dir ~root ~base_port =
   Filename.concat root (Printf.sprintf ".fennec/db/%d" base_port)
 

@@ -1,6 +1,6 @@
 (* `fennec gen-doctests <dir>` — generate an OCaml module that runs the executable doc examples
    ({@ocaml[ … ]} blocks) from the .mli INTERFACES in <dir> as tests. Wired by a one-time dune
-   (rule) — the route-gen pattern — so an example in a public interface both RENDERS in odoc AND
+   (rule), so an example in a public interface both RENDERS in odoc AND
    executes (cannot drift), without a ppx (dune sandboxes the preprocess, so a ppx can't read the
    sibling .mli) and without any per-example userland artifact.
 

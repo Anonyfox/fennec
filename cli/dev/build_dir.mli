@@ -1,7 +1,7 @@
 (** Per-profile build directories — cargo's [target/{debug,release}] for dune. The ONE place that
     constructs [_build/…] build paths (the build-layout authority).
 
-    The build ladder (see docs/internal/CLI-INTEROP.md § The build ladder for the full table):
+    See docs/internal/CLI-INTEROP.md, "The build folders":
     - [release] — prod/CI/install: native, optimized, tests stripped → [_build/release.noindex/default].
     - [dev] (default) — [dune build] / [dune runtest] / [fennec test]: native, tests present → [_build/default].
     - [fastdev] — [fennec dev] ONLY: bytecode, no -g, jsoo separate + no source-map → [_build/fastdev.noindex] (isolated).

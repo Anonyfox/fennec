@@ -132,7 +132,7 @@ let%test "a known error keeps its owner when another session's write comes next"
 let%test "an error in a file nobody wrote goes to the session that changed what it reads, not to a bystander" =
   with_ledger @@ fun dir t ->
   write dir "A" "/ws/web/components/link.mli";
-  write dir "B" "/ws/web/store/cart.ml";
+  write dir "B" "/ws/web/components/cart.ml";
   let reads = function "web/apps/shop/index.mlx" -> [ "web/apps/shop/index.mlx"; "web/components/link.mli" ] | _ -> [] in
   by (attribute ~reads t [ finding "web/apps/shop/index.mlx" "E" ]) "web/apps/shop/index.mlx" = [ "A" ]
 

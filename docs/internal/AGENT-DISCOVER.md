@@ -381,24 +381,10 @@ returning a human-readable plan.
 
 ### URL And Typed Route Paths
 
-Fur route paths are already dynamically derivable from app files. Discover
-should reuse the same convention as `route-gen`:
+The address of a page is its place in `web/apps/` (`Fur_tools.Routes`), and Discover reads it from there:
 
-- `index.mlx` maps to `/`
-- `about.mlx` maps to `/about`
-- `products/index.mlx` maps to `/products`
-- `products/id_.mlx` maps to `/products/:id`
-- `rest__.mlx` maps to a catch-all
-
-`route-gen glue` emits:
-
-- `routes.ml`: `Router.page` calls and the app `mount`
-- `paths.ml`: typed path builders using `Router.absolutize Main.base`
-
-For v1, these route facts come from Fennec's own examples/skeletons. A future
-workspace overlay can index the user's app route files the same way. If
-generated files are missing or stale, the route facts can be recomputed directly
-from the file-tree convention without writing anything.
+- `index.mlx` is `/`, `about.mlx` is `/about`, `products/index.mlx` is `/products`
+- `products/id_.mlx` is `/products/:id`, and `rest__.mlx` takes all that is left
 
 ## Stable Ids
 

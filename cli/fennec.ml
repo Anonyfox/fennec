@@ -1190,8 +1190,7 @@ let test_cmd =
     Term.(const go $ pos_arg $ grep_arg $ max_failures_arg $ no_fail_fast_arg $ jobs_arg $ manual_arg $ headed_arg $ screenshots_arg $ port_arg $ strict_arg $ private_arg $ promote_arg $ discover_arg $ mongo_arg)
 
 (* Generate (to stdout) a module running the executable {@ocaml[ ]} doc examples from the .mli
-   interfaces in a directory. Not run by hand — wired by a one-time dune (rule), the route-gen
-   pattern, so an example in a public interface both renders in odoc AND runs as a test. *)
+   interfaces in a directory. Not run by hand — called by a dune (rule), so an example in a public interface both renders in odoc AND runs as a test. *)
 let gen_doctests_cmd =
   let dir_arg = Arg.(value & pos 0 string "." & info [] ~docv:"DIR" ~doc:"Directory whose .mli interfaces to scan (default: the current directory).") in
   let go dir = print_string (Fennec_docs.Doctest_gen.generate ~dir); 0 in
@@ -1201,7 +1200,7 @@ let gen_doctests_cmd =
       `P
         "Emit, to stdout, an OCaml module that runs every executable $(b,{@ocaml[ ... ]}) example \
          in the $(b,.mli) interfaces under $(docv) as a test. Intended for a one-time dune rule \
-         (like $(b,route-gen)) so interface examples render in odoc AND execute:";
+         so interface examples render in odoc AND execute:";
       `Pre "  (rule (deps (glob_files *.mli))";
       `Pre "        (action (with-stdout-to fennec_doctests.ml (run %{bin:fennec} gen-doctests .))))";
       `P "The generated module joins the library via $(b,\\(modules :standard\\)) and runs under $(b,fennec test)." ]

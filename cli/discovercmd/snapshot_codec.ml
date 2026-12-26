@@ -79,8 +79,8 @@ let%test "a blob round-trips the snapshot and its words" =
   unpack (pack s (Normalize.prepare [ "some long text here" ])) = s
 
 (* Where a DEV build's index lives. A release binary embeds the blob (one self-contained file); a dev
-   build reads it from beside the binary instead, so the `fennec` every app rule runs (route-gen,
-   style-extract, build) never relinks when the index changes — an edit to an example or to the framework
+   build reads it from beside the binary instead, so the `fennec` every app rule runs (app-files,
+   build) never relinks when the index changes — an edit to an example or to the framework
    regenerated and re-embedded it before (~45 s per edit) and re-ran every app's preprocessing with the
    new binary. Looked for: $FENNEC_DISCOVER_SNAPSHOT; the install's share dir (opam, and dune's
    _build/install); the build tree beside cli/fennec.exe; the current directory (the inline tests). *)

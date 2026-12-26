@@ -1,6 +1,6 @@
 (* Whole-library linking: maintenance.ml is a PURE [@every] that NOTHING in the app calls, and this test
-   references no workflow module at all — yet the job registers, because the workflows library links
-   whole ([library_flags -linkall]). We check the Schedule registry (registration, not execution). *)
+   references no workflow module at all — yet the job registers, because the server's code is
+   linked whole. We check the Schedule registry (registration, not execution). *)
 
 module Schedule = Fennec.Pulse.Schedule
 
