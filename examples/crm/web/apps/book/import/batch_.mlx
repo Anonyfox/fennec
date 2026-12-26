@@ -6,7 +6,7 @@
 type t = { action : string [@one_of ([ "confirm"; "undo" ], "Confirm or undo")] } [@@deriving model]
 
 let batch () = Sheet.batch ~uid:(Fennec.Accounts.signed_in ()) (Here.param "batch")
-let missing () = <Page section="/import"><h1>"Not found"</h1></Page>
+let missing () = <Page section="/import" me=(Here.staff ())><h1>"Not found"</h1></Page>
 
 let verdict (r : Sheet.row) =
   match r.outcome with
@@ -21,7 +21,7 @@ let verdict (r : Sheet.row) =
 let view (f : Form.ctx) =
     let b = batch () in
     let () = Head.title ("Import " ^ b.filename ^ " — Burrowbook") in
-    <Page section="/import">
+    <Page section="/import" me=(Here.staff ())>
       <p class="crumbs"><a href="/import">"← Import"</a></p>
       <h1>{text b.filename}</h1>
       <ol class="steps"><li>"1 · Upload"</li><li class=(if b.status = Draft then "on" else "")>"2 · Review"</li><li class=(if b.status = Draft then "" else "on")>"3 · Confirm"</li></ol>

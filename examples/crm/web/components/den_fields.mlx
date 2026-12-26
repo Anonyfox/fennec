@@ -1,6 +1,5 @@
 (* The den form's fields — shared by "new den" and "edit den". The owner picker is a manager's (a rep's
    new den is their own, and a handover is the dens table's bulk action). *)
-module Form = Fennec.Fur.Form
 
 let make ~(f : Form.ctx) ~(owners : Staff.t list) () =
   let v = Form.value f in

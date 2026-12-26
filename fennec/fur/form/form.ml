@@ -11,14 +11,16 @@
    because they validate the SAME ['a Sift.t]. The HTML5 constraint attributes ({!input_attrs}) come off
    that same codec too — so the browser, the client form, and the server all enforce one declaration. *)
 
+include Filled
+
 (* a reactive form: the typed draft in a signal, plus a memoized error list (re-run on draft change).
    [errors_memo] reads [draft] inside {!Fur.memo}, so it recomputes lazily once per change and is
    glitch-free; reading it subscribes the caller. *)
-type 'a t = { codec : 'a Sift.t; draft : 'a Fur.signal; errors_memo : Sift.error list Fur.signal }
+type 'a live = { codec : 'a Sift.t; draft : 'a Fur.signal; errors_memo : Sift.error list Fur.signal }
 
 (* [signal codec init] — a fresh reactive form over [codec], seeded with [init] (use [Sift.default codec]
    for an empty form). The error memo validates [init] up front, then on every {!set}/{!update}. *)
-let signal (codec : 'a Sift.t) (init : 'a) : 'a t =
+let signal (codec : 'a Sift.t) (init : 'a) : 'a live =
   let draft = Fur.signal init in
   let errors_memo =
     Fur.memo (fun () -> match Sift.validate codec (Fur.get draft) with Ok () -> [] | Error es -> es)
@@ -26,38 +28,38 @@ let signal (codec : 'a Sift.t) (init : 'a) : 'a t =
   { codec; draft; errors_memo }
 
 (* reactive read of the current draft (subscribes the caller — re-renders on every edit) *)
-let value (f : 'a t) : 'a = Fur.get f.draft
+let draft (f : 'a live) : 'a = Fur.get f.draft
 
 (* read the draft WITHOUT subscribing — for an event handler that must not re-run on its own write *)
-let peek (f : 'a t) : 'a = Fur.peek f.draft
+let peek (f : 'a live) : 'a = Fur.peek f.draft
 
 (* replace / transform the whole draft (the error memo recomputes on the next read) *)
-let set (f : 'a t) (v : 'a) : unit = Fur.set f.draft v
-let update (f : 'a t) (g : 'a -> 'a) : unit = Fur.update f.draft g
+let set (f : 'a live) (v : 'a) : unit = Fur.set f.draft v
+let update (f : 'a live) (g : 'a -> 'a) : unit = Fur.update f.draft g
 
 (* the live validation errors of the current draft — reactive; [[]] when valid. SAME [Sift.error]
    list (codes/paths) the server's [Form.read] produces for the same codec. *)
-let errors (f : 'a t) : Sift.error list = Fur.get f.errors_memo
+let errors (f : 'a live) : Sift.error list = Fur.get f.errors_memo
 
 (* reactive: the draft satisfies every refinement (no errors) — drive a submit button's [disabled] *)
-let valid (f : 'a t) : bool = errors f = []
+let valid (f : 'a live) : bool = errors f = []
 
 (* the first error message for ONE field, by its typed handle ([Model.Fields.x]) — reactive inline
    feedback. Matches on the error PATH HEAD (the field's wire name), exactly like the server
    [Form.field_errors]/[Form.error], so client and server surface the same per-field message. *)
-let field_error (f : 'a t) (fld : _ Sift.field) : string option =
+let field_error (f : 'a live) (fld : _ Sift.field) : string option =
   let n = Sift.field_name fld in
   List.find_map (fun (e : Sift.error) -> match e.Sift.path with x :: _ when x = n -> Some e.Sift.msg | _ -> None) (errors f)
 
 (* all error messages for ONE field (the field can violate several refinements at once) — reactive *)
-let field_errors (f : 'a t) (fld : _ Sift.field) : string list =
+let field_errors (f : 'a live) (fld : _ Sift.field) : string list =
   let n = Sift.field_name fld in
   List.filter_map (fun (e : Sift.error) -> match e.Sift.path with x :: _ when x = n -> Some e.Sift.msg | _ -> None) (errors f)
 
 (* the submit gate: the typed value when the draft is valid, else its errors. A NON-reactive peek (call
    it from an onClick), so it never subscribes the handler. The [Ok] value is exactly what a DDP method
    / [Sift.encode_json] would send — the same boundary the server re-validates. *)
-let submit (f : 'a t) : ('a, Sift.error list) result = Sift.validate f.codec (Fur.peek f.draft) |> Result.map (fun () -> Fur.peek f.draft)
+let submit (f : 'a live) : ('a, Sift.error list) result = Sift.validate f.codec (Fur.peek f.draft) |> Result.map (fun () -> Fur.peek f.draft)
 
 (* ─────────────────── codec-driven HTML5 constraint attributes (D2) ───────────────────
    Walk a field's {!Sift.field_view} + {!Sift.field_required} (the same reflection [json_schema.ml]

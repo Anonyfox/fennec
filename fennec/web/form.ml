@@ -6,20 +6,7 @@
 
 module Conn = Paw.Conn
 
-(* ── one Form, both surfaces ──────────────────────────────────────────────────────────────────────
-   Re-export the CLIENT form primitive ({!Fennec_fur_form}) so a server-rendered handler and a browser
-   SPA component reach the SAME [Form.signal] / [Form.input_attrs] under the same name, validating the
-   SAME ['a Sift.t] with the SAME [Sift.error] codes/paths. The codec-driven HTML5 attrs ([input_attrs]/
-   [field_attrs]) let a server-rendered <input> carry its [required]/[maxlength]/[type=email] straight
-   off the codec — no hand-duplication. ([field_errors] keeps THIS module's (field, errors) -> messages
-   shape; the client form's reactive [field_error]/[field_errors] live on [fennec.fur.form] for clients.)
-   We name it [Fur_form] (not bare [Form]) because THIS unit IS [Fennec_web.Form] — it cannot reference
-   the global [Form] from inside itself; [Fur_form] is the same module under a collision-free name. *)
-type 'a live = 'a Fur_form.t
-
-let signal = Fur_form.signal
-let input_attrs = Fur_form.input_attrs
-let field_attrs = Fur_form.field_attrs
+include Fennec_fur_form.Form
 
 (* strip refinement wrappers to the structural kind (for the coercion message) *)
 let rec strip (v : Sift.view) : Sift.view = match v with Sift.V_check (_, inner) -> strip inner | v -> v
@@ -93,19 +80,6 @@ let parse_assoc (c : 'a Sift.t) (data : (string * string) list) : ('a, Sift.erro
   | Sift.V_unit -> Sift.decode c Bson.Null
   | _ -> Error [ Sift.err [] "form codec must be a record (or Sift.unit, for a form with no fields)" ]
 
-(* The inverse of [parse_assoc]: a typed value as the [(key, value)] pairs a form would submit for it —
-   through the codec's own encoding, so an enum is its wire slug, a number its digits, a ticked box
-   ["true"] (an unticked one sends nothing), a list repeated keys, a nested record dotted keys. *)
-let wire_pairs (c : 'a Sift.t) (v : 'a) : (string * string) list =
-  let scalar = Fennec_fur_handler.Action.scalar in
-  let rec pairs key (b : Bson.t) =
-    match b with
-    | Bson.Document kvs -> List.concat_map (fun (k, b) -> pairs (if key = "" then k else key ^ "." ^ k) b) kvs
-    | Bson.Array xs -> List.filter_map (fun x -> Option.map (fun s -> (key, s)) (scalar x)) xs
-    | b -> ( match scalar b with Some s -> [ (key, s) ] | None -> [])
-  in
-  pairs "" (Sift.to_bson c v)
-
 type%fixture round = { n : int; ratio : float; tags : string list; on : bool; note : string option }
 
 let%fixture round_codec () =
@@ -157,13 +131,8 @@ let read ?(from = Body) ?(inject = []) ?(ignore = []) (c : 'a Sift.t) (conn : Co
   in
   parse_assoc c (inject @ body)
 
-(* the error messages attached to ONE field (by wire name) — for inline feedback when re-rendering *)
-let field_errors (f : _ Sift.field) (errs : Sift.error list) : string list =
-  let n = Sift.field_name f in
-  List.filter_map (fun (e : Sift.error) -> match e.path with x :: _ when x = n -> Some e.msg | _ -> None) errs
-
 (* what the user just submitted for [name] — repopulate an input when re-rendering *)
-let submitted (conn : Conn.t) (name : string) : string = line_breaks (Option.value ~default:"" (Conn.body_param conn name))
+let submitted conn name = line_breaks (Option.value ~default:"" (Conn.body_param conn name))
 
 (* The canonical validation-error summary (zod's flatten / Ecto's traverse_errors shape): top-level
    (path-less) messages separated from per-field messages keyed by wire name, first-seen order kept. *)
@@ -180,69 +149,14 @@ let summary (errs : Sift.error list) : error_summary =
   in
   { form_errors; field_errors = group [] pairs }
 
-(* ─────────────── form-handler view-state + outcome (server-rendered handler vocabulary) ─────────────── *)
-
-(* The per-render context threaded into a form handler's [view]: the live conn (CSRF token + the raw
-   submitted values, to repopulate inputs), the flash from a prior redirect, and the validation errors
-   from a failed [read]. [view] only READS it — a plain value, so it is concurrency-safe (no globals,
-   unlike the still-racy Head). The ppx builds it in the generated get/post; userland never does. *)
-type ctx = { conn : Conn.t; flash : string option; alert : string option; errors : Sift.error list; stored : (string * string) list }
-
-let ctx ~conn ~flash ?alert ~errors () = { conn; flash; alert; errors; stored = [] }
-
-(* an edit form's stored record, as the pairs its inputs start from *)
-let prefill (c : ctx) (codec : 'a Sift.t) (v : 'a) : ctx = { c with stored = wire_pairs codec v }
-
-(* the flash banner — the notice, and the alert as an error (role="alert") — empty without a message,
-   so it is harmless to always place near the form top *)
-let flash (c : ctx) : Fur.vnode =
-  let line cls attrs = function Some m -> [ Fur.h "p" (Fur.attr "class" cls :: attrs) [ Fur.text m ] ] | None -> [] in
-  Fur.frag (line "flash" [] c.flash @ line "flash alert" [ Fur.attr "role" "alert" ] c.alert)
-
-(* is this render answering the form's own POST (a re-render after a refused submit)? *)
-let posted (c : ctx) = Conn.meth c.conn = Paw.Http.POST
-
-(* what an input shows: after a POST exactly what was submitted (a cleared field stays cleared);
-   before it, [initial] — the stored value of an edit form *)
-let value ?initial (c : ctx) (name : string) : string =
-  if posted c then submitted c.conn name
-  else match initial with Some s -> s | None -> Option.value ~default:"" (List.assoc_opt name c.stored)
-
-(* a checkbox: after a POST whether it was ticked (an unticked box sends nothing); before it, [initial] *)
-let checked ?initial (c : ctx) (name : string) : bool =
-  if posted c then (match Conn.body_param c.conn name with Some v -> v <> "" | None -> false)
-  else match initial with Some b -> b | None -> List.mem_assoc name c.stored
-
-(* every stored value of a multi-valued field (checkbox group, multi-select), the same way *)
-let values (c : ctx) (name : string) : string list =
-  let of_ pairs = List.filter_map (fun (k, v) -> if k = name then Some v else None) pairs in
-  if posted c then of_ (Conn.body_params c.conn) else of_ c.stored
-
-(* the inline validation error(s) for ONE field by wire name (empty when it validated) — same path-head
-   match as {!field_errors}/{!summary}, but keyed by the plain wire string the [view] writes. *)
-(* the fields this render placed an error slot for — so {!unshown} can find the errors with nowhere to go *)
-let placed : string list ref Fur.Per_render.key = Fur.Per_render.key ()
-
-let error (c : ctx) (name : string) : Fur.vnode =
-  let p = Fur.Per_render.get_or placed (fun () -> ref []) in
-  p := name :: !p;
-  match
-    List.filter_map (fun (e : Sift.error) -> match e.path with x :: _ when x = name -> Some e.msg | _ -> None) c.errors
-  with
-  | [] -> Fur.frag []
-  | msgs -> Fur.h "ul" [ Fur.attr "class" "errors" ] (List.map (fun m -> Fur.h "li" [] [ Fur.text m ]) msgs)
-
-(* The errors this render had no slot for: a field the page never called {!error} for (a rep's form has
-   no owner picker, yet the model asked for an owner), or the form as a whole. Read AFTER the view
-   rendered — a component places its slots as it renders. *)
-let unshown (c : ctx) : Sift.error list =
-  let p = match Fur.Per_render.get placed with Some p -> !p | None -> [] in
-  List.filter (fun (e : Sift.error) -> match e.path with x :: _ -> not (List.mem x p) | [] -> true) c.errors
+let of_conn ?flash ?alert ?errors conn =
+  let sent = if Conn.meth conn = Paw.Http.POST then Some (List.map (fun (name, text) -> (name, line_breaks text)) (Conn.body_params conn)) else None in
+  ctx ?sent ?flash ?alert ?errors ()
 
 (* the 422 re-render of a form handler: [view] over the errors, and every error the page had no slot for
    listed above it — a refusal is never silent *)
 let again_html ?styles ?template (conn : Conn.t) (errors : Sift.error list) (view : ctx -> Fur.vnode) : Conn.t =
-  let c = ctx ~conn ~flash:None ~errors () in
+  let c = of_conn conn ~errors in
   let lead () =
     match unshown c with
     | [] -> Fur.frag []
@@ -300,7 +214,7 @@ let serve ?styles ?template ?(missing = Handler.missing_view) ~codec ~view ~subm
       | Page shown -> html shown)
   in
   (* the message that every page reads: taken out of the session as this page renders *)
-  let get () = let flash = Fur.flash () in html (view (ctx ~conn ~flash ?alert:(Fur.alert ()) ~errors:[] ())) in
+  let get () = let flash = Fur.flash () in html (view (of_conn conn ?flash ?alert:(Fur.alert ()))) in
   (* a record that isn't there, or isn't there for this caller, whether the view says so or the workflow behind a submit *)
   try if Conn.meth conn = Paw.Http.POST then post () else get () with Handler.Missing -> html ~status:404 (missing ())
 
@@ -430,12 +344,11 @@ let%test "value repopulates an input from the submitted body (awaiting correctio
       (H.make_request ~meth:H.POST ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ]
          ~body:"name=Ada" ())
   in
-  value (ctx ~conn:c ~flash:None ~errors:[] ()) "name" = "Ada"
+  value (of_conn c) "name" = "Ada"
 
 let%test "an edit form shows the stored value first, then exactly what was submitted — a cleared field stays cleared" =
   let form meth body =
-    ctx ~flash:None ~errors:[]
-      ~conn:(Conn.make (H.make_request ~meth ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ())) ()
+    of_conn (Conn.make (H.make_request ~meth ~path:"/x" ~headers:[ ("content-type", "application/x-www-form-urlencoded") ] ~body ()))
   in
   let fresh = form H.GET "" and cleared = form H.POST "name=&remote=1" and unticked = form H.POST "name=Ada" in
   value ~initial:"Den" fresh "name" = "Den" && value ~initial:"Den" cleared "name" = ""
@@ -447,17 +360,6 @@ let%fixture has hay needle =
   let nh = String.length hay and nn = String.length needle in
   let rec go i = if i + nn > nh then false else if String.sub hay i nn = needle then true else go (i + 1) in
   nn = 0 || go 0
-
-let%test "flash renders a banner when set, empty when not; error keys by field name" =
-  let c0 = Conn.make (H.make_request ~meth:H.GET ~path:"/" ()) in
-  let fa = ctx ~conn:c0 ~flash:(Some "saved!") ~errors:[] () in
-  let fe = ctx ~conn:c0 ~flash:None ~errors:[ Sift.err [ "name" ] "must not be empty" ] () in
-  let fw = ctx ~conn:c0 ~flash:None ~alert:"Not possible" ~errors:[] () in
-  has (Fur.to_html (flash fa)) "saved!"
-  && has (Fur.to_html (flash fw)) {|class="flash alert" role="alert">Not possible|}
-  && Fur.to_html (flash fe) = ""
-  && has (Fur.to_html (error fe "name")) "must not be empty"
-  && Fur.to_html (error fe "other") = ""
 
 let%test "a refusal is never silent: an error the page has no slot for is listed above it" =
   let post () = Conn.make (H.make_request ~meth:H.POST ~path:"/new" ()) in
@@ -497,20 +399,18 @@ let%test "read ~inject overrides a client-submitted value (mass-assignment safet
   in
   match read (signup_codec ()) conn ~inject:[ ("age", "21") ] with Ok s -> s.age = 21 | Error _ -> false
 
-let%fixture f_email () = Sift.(req "email" (email string))
+let%fixture says name = List.filter_map (fun (e : Sift.error) -> if e.path = [ name ] then Some e.msg else None)
 
 let%test "read: an absent checkbox reads as false; missing required reports by name" =
   (match parse_assoc (signup_codec ()) [ ("email", "a@b.com"); ("age", "30") ] with Ok s -> not s.subscribe && s.tags = [] | Error _ -> false)
-  && (match parse_assoc (signup_codec ()) [ ("age", "30"); ("subscribe", "on") ] with Error errs -> field_errors (f_email ()) errs <> [] | Ok _ -> false)
-
-let%fixture f_age () = Sift.(req "age" (min_i 18 int))
+  && (match parse_assoc (signup_codec ()) [ ("age", "30"); ("subscribe", "on") ] with Error errs -> says "email" errs <> [] | Ok _ -> false)
 
 let%test "read: a non-numeric int is a per-field coercion error; refinements fire" =
   (match parse_assoc (signup_codec ()) [ ("email", "a@b.com"); ("age", "abc"); ("subscribe", "on") ] with
-   | Error errs -> field_errors (f_age ()) errs = [ "must be a number" ]
+   | Error errs -> says "age" errs = [ "must be a number" ]
    | Ok _ -> false)
   && (match parse_assoc (signup_codec ()) [ ("email", "nope"); ("age", "10"); ("subscribe", "on") ] with
-     | Error errs -> field_errors (f_email ()) errs <> [] && field_errors (f_age ()) errs <> []
+     | Error errs -> says "email" errs <> [] && says "age" errs <> []
      | Ok _ -> false)
 
 type%fixture addr = { city : string; zip : string }

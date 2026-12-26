@@ -10,43 +10,23 @@
 
    A den someone can't see is a 404 everywhere — the page, the publications (which carry only the
    rows a person may read) and the methods ("Not found") — never "forbidden", which would confirm it
-   exists. Every write goes through the workflows (workflows/), which re-check the role on the server.
-
-   `fennec dev` discovers THIS file because it calls Fennec.serve. *)
+   exists. Every write goes through the workflows (workflows/), which re-check the role on the server. *)
 
 module Pulse = Fennec.Pulse
-module Conn = Paw.Conn
 module Accounts = Fennec.Accounts
-
-
-(* /export.csv?<the table's own query> — exactly the rows the dens table shows for that URL (filtered,
-   sorted, every page), as a spreadsheet; formula-looking cells are neutralized, and the importer reads
-   them back exactly *)
-let export c =
-  let me = Accounts.signed_in ~conn:c () in
-  let view = View.of_query (Conn.query_params c) in
-  let dens = View.Dens.all ~me ~default:(Access.default_owner me) view (Den.where (Access.visible me)) in
-  let foxes_of den = Fox.where ~sort:Fox.([%sort name asc]) Fox.([%q den = den]) in
-  Paw.download ~content_type:Paw.Csv.content_type ~filename:"burrowbook-dens.csv" (Sheet.export ~foxes_of dens) c
 
 let book =
   Paw.endpoint ~name:"book" ~hosts:[ "*" ] ()
   |> Paw.pipe [ Paw.Logger.make (); Paw.Security_headers.make (); Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
   (* after static: a stylesheet never carries a session cookie *)
   |> Paw.pipe [ Paw.Session.make (); Paw.Csrf.make () ]
-  |> Paw.get "/robots.txt" (fun c -> Conn.text c "User-agent: *\nDisallow: /\n")
   (* every page but the way in needs a signed-in person; it also signs in (POST /login) and out *)
   |> Paw.use (Accounts.gate ())
   |> Paw.use (Paw.under [ "/import" ] (Accounts.require_permission Access.manage ()))
   |> Paw.use (Paw.under [ "/new" ] (Accounts.require_permission Access.write ()))
   |> Paw.use (Paw.under [ "/import" ] (Paw.Body_limit.make ~max_bytes:(Sheet.max_bytes + (512 * 1024)) ()))
   |> Paw.use (Pulse.serve_ddp ())
-  |> Paw.get "/export.csv" export
-  |> Paw.form "/new" Bb_handlers.Den_new.serve
-  |> Paw.form "/dens/:den/edit" Bb_handlers.Den_edit.serve
-  |> Paw.form "/import" Bb_handlers.Import_upload.serve
-  |> Paw.form "/import/:batch" Bb_handlers.Import_review.serve
-  |> Paw.app (Fur_ssr.handler ~styles:Bb_styles.css ~mounts:[ Porch_app.Routes.mount; Book_app.Routes.mount ])
+  |> Fennec.apps [ Pages.Routes.porch; Pages.Routes.book ]
 
 (* ── the reads: each one carries exactly the rows its subscriber may see ──────────────────────────── *)
 

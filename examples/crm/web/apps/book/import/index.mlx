@@ -13,7 +13,7 @@ let recent () =
 
 let view (f : Form.ctx) =
   let () = Head.title "Import — Burrowbook" in
-  <Page section="/import">
+  <Page section="/import" me=(Here.staff ())>
     <h1>"Import a spreadsheet"</h1>
     <ol class="steps"><li class="on">"1 · Upload"</li><li>"2 · Review"</li><li>"3 · Confirm"</li></ol>
     {Form.flash f}

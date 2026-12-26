@@ -1,5 +1,5 @@
 /* Burrowbook's design tokens — a caravanserai ledger: night-blue ink, sand paper, lamp amber. Every
-   component's [%%style] and both app stylesheets speak these names. */
+   component and both apps speak these names. */
 :root {
   --night: #1f2a44;
   --night-soft: #2e3b5c;
@@ -32,3 +32,19 @@ code { font-size: .88em; background: var(--sand); border-radius: 4px; padding: 0
 .button:hover { background: var(--night-soft); }
 .button.danger { background: var(--bad); }
 .button[disabled] { opacity: .45; cursor: not-allowed; }
+
+/* a card with a form: the sign-in, and the forms of the book */
+.card-page { max-width: 34rem; margin: 2.4rem auto; background: #fff; border-radius: 14px; padding: 1.8rem 2.1rem; box-shadow: 0 10px 30px rgba(31, 42, 68, .12); }
+.card-page h1 { margin: .6rem 0 1rem; font-size: 1.8rem; color: var(--night); }
+.brand { display: inline-flex; gap: .5rem; align-items: center; font-family: var(--font-display); font-weight: 800; color: var(--night); text-decoration: none; }
+.mark { width: 1.15rem; height: 1.15rem; border-radius: 50% 50% 4px 4px; background: radial-gradient(circle at 50% 90%, var(--sand) 0 28%, transparent 30%), var(--lamp); }
+.fine { color: var(--muted); font-size: .9rem; }
+.form { display: grid; gap: 1rem; }
+.form-fields { display: grid; gap: 1rem; }
+.field { display: grid; gap: .3rem; }
+.field-label { font-weight: 600; font-size: .92rem; }
+.field input, .field select { padding: .55rem .7rem; border: 1px solid var(--line); border-radius: 8px; font: inherit; background: #fff; }
+.field .error, .field-error { color: var(--bad); font-size: .88rem; }
+.notice { background: #fbedcf; border-left: 4px solid var(--lamp); padding: .7rem 1rem; border-radius: 6px; }
+.notice.ok { background: #e2efe3; border-color: var(--ok); }
+.notice.bad { background: #f6ddd5; border-color: var(--bad); }

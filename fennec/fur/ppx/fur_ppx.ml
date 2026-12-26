@@ -68,6 +68,8 @@ let file_of_app str =
     | Method -> if browser then [] else App.open_fur (open_names str)
     | Page { app; file } ->
       let page = app ^ "/" ^ file in
+      if markup && not (has "view" str || has "make" str) then
+        told (Error (if Filename.basename file = "layout.mlx" then "a layout says what stands around its pages: let view = <main>{outlet ()}</main>" else "a page says what it shows: let view = <main>…</main>"));
       if markup then told (Facts.agree facts ~page ~loads:(has "load" str) ~submits:(has "submit" str));
       (* a page with a [load] is live also in an app that is not *)
       if browser && ((List.mem app facts.static && not (List.mem page facts.loaded)) || not markup) then []
@@ -327,7 +329,7 @@ let%fixture of_app ?(others = []) path ~browser text =
 
 let%test "what is the server's by its folder is empty in the browser" =
   List.for_all
-    (fun path -> of_app path ~browser:true {|let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let key = \"secret\" let get conn = conn") "secret")
+    (fun path -> of_app path ~browser:true {|let key = "secret" let view = Fur.text key|} = "" && Hunt_unit.contains (of_app path ~browser:false "let key = \"secret\" let view = key let get conn = conn") "secret")
     [ "workflows/ordering.ml"; "services/deep/stripe.ml"; "migrations/names.ml"; "seed/demo.ml"; "web/emails/welcome_mail.mlx"; "web/methods/who.ml"; "web/apps/press/index.mlx"; "web/apps/shop/feed.ml" ]
 
 let%test "what both sides have is there on both, with the names that belong to its folder" =
@@ -352,6 +354,10 @@ let%test "a file of OCaml in an app is what its address answers, and nothing of 
   && List.for_all (Hunt_unit.contains server) [ "let serve ="; {|("get", (Some "one order"),|}; {|~id:(Fennec.Web_app.part conn "id")|}; {|("delete", None,|} ]
   && Hunt_unit.contains (of_app "let get ~user conn = conn" ~browser:false) "`get` asks for ~user, but this address has ~id"
   && Hunt_unit.contains (of_app "let helper = 1" ~browser:false) "is an address for machines"
+
+let%test "a page or a layout that shows nothing is told" =
+  Hunt_unit.contains (of_app "web/apps/shop/layout.mlx" ~browser:true "let static = true") "let view = <main>{outlet ()}</main>"
+  && Hunt_unit.contains (of_app "web/apps/shop/index.mlx" ~browser:false "let title = \"x\"") "a page says what it shows"
 
 let%test "a page called like something else covers it for nobody" =
   let others = [ ("web/apps/shop/order.mlx", ""); ("web/apps/shop/list/index.mlx", ""); ("collections/order.ml", "") ] in

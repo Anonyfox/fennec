@@ -19,54 +19,60 @@
        let view () =
          <form>
            <input attrs=(Form.input_attrs Signup.Fields.email)          (* required, type=email, off the codec *)
-                  name="email" value=((Form.value f).email)
+                  name="email" value=((Form.draft f).email)
                   onInput=(Form.update f (fun d -> { d with email = target_value () })) />
            (match Form.field_error f Signup.Fields.email with
             | Some msg -> <p className="err">{msg}</p> | None -> <span/>)
            <button disabled=(not (Form.valid f))>Sign up</button>
          </form> ]} *)
 
+(** {1 A form that the server draws} *)
+
+include module type of struct include Filled end
+
+(** {1 A live form} *)
+
 (** A reactive form over a codec ['a Sift.t]: the typed draft plus its live error list. *)
-type 'a t
+type 'a live
 
 (** [signal codec init] — a fresh reactive form over [codec], seeded with [init]. Use
     [Sift.default codec] for an empty form. The error list is validated immediately and on every
     {!set}/{!update}. *)
-val signal : 'a Sift.t -> 'a -> 'a t
+val signal : 'a Sift.t -> 'a -> 'a live
 
 (** The current typed draft — REACTIVE (subscribes the caller, so a render re-runs on every edit). *)
-val value : 'a t -> 'a
+val draft : 'a live -> 'a
 
 (** The current draft WITHOUT subscribing — read it inside an event handler that writes the same form
     (so the handler does not re-run on its own write). *)
-val peek : 'a t -> 'a
+val peek : 'a live -> 'a
 
 (** Replace the whole draft (re-validates on the next {!errors}/{!valid}/{!field_error} read). *)
-val set : 'a t -> 'a -> unit
+val set : 'a live -> 'a -> unit
 
 (** [update f g] — transform the draft with [g] (a record update for an edited field). *)
-val update : 'a t -> ('a -> 'a) -> unit
+val update : 'a live -> ('a -> 'a) -> unit
 
 (** The live validation errors of the current draft — REACTIVE; [[]] when valid. The SAME
     {!Sift.error} list (codes + paths) the server's {!Fennec_web.Form.read} yields for this codec. *)
-val errors : 'a t -> Sift.error list
+val errors : 'a live -> Sift.error list
 
 (** REACTIVE: the draft satisfies every refinement ([errors = []]) — drive a submit button's
     [disabled]. *)
-val valid : 'a t -> bool
+val valid : 'a live -> bool
 
 (** [field_error f field] — the FIRST error message for one field, by its typed handle
     ([Model.Fields.x]). REACTIVE inline feedback. Matches on the error path head (the field's wire
-    name), exactly like {!Fennec_web.Form.error}, so client and server show the same per-field message. *)
-val field_error : 'a t -> _ Sift.field -> string option
+    name), exactly like {!error}, so client and server show the same per-field message. *)
+val field_error : 'a live -> _ Sift.field -> string option
 
 (** Every error message for one field (a field can break several refinements at once) — REACTIVE. *)
-val field_errors : 'a t -> _ Sift.field -> string list
+val field_errors : 'a live -> _ Sift.field -> string list
 
 (** The submit gate — the typed value when the draft is valid, else its errors. A NON-reactive peek
     (call it from an [onClick]); the [Ok] value is exactly what a DDP method / {!Sift.encode_json}
     would send, the same boundary the server re-validates. *)
-val submit : 'a t -> ('a, Sift.error list) result
+val submit : 'a live -> ('a, Sift.error list) result
 
 (** {1 Codec-driven HTML5 constraint attributes}
 

@@ -9,7 +9,7 @@ let view (f : Form.ctx) =
     Form.prefill f codec
       { name = ""; region = List.hd Region.all; size = Den.Burrow; tags = ""; phone = ""; owner = Some (Fennec.Accounts.signed_in ()) }
   in
-  <Page section="/dens">
+  <Page section="/dens" me=(Here.staff ())>
     <p class="crumbs"><a href="/dens">"← Dens"</a></p>
     <h1>"New den"</h1>
     <form class="form" method="post" action="/new" data_den_form="new">

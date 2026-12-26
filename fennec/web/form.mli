@@ -12,28 +12,10 @@
 (** The connection type the form helpers take (Paw's, re-exported). *)
 module Conn = Paw.Conn
 
-(** {1 One Form, both surfaces — the client primitive + codec-driven attrs, re-exported}
+(** What a page shows of a form, and the live form of the browser: a component with some of the fields has the same [Form] on both sides. *)
+include module type of struct include Fennec_fur_form.Form end
 
-    The CLIENT form primitive (the top-level [Form] module of [fennec.fur.form]) re-exported here, so a
-    server-rendered handler and a browser SPA component reach the SAME [Form.signal] / [Form.input_attrs]
-    under one name, validating the SAME ['a Sift.t] with the SAME {!Sift.error} shape. The full reactive
-    surface ([value]/[valid]/[field_error]/[submit]…) lives on [fennec.fur.form] for client components;
-    here we surface the constructor and the codec-driven HTML5 attrs a server-rendered [<input>] uses. *)
-
-(** A reactive client form over a codec — see [fennec.fur.form]'s [Form.t]. ([Fur_form] is that module
-    under a collision-free name, since this unit is itself named [Form].) *)
-type 'a live = 'a Fur_form.t
-
-(** [signal codec init] — a fresh reactive client form (see [fennec.fur.form]'s [Form.signal]). *)
-val signal : 'a Sift.t -> 'a -> 'a live
-
-(** [input_attrs field] — the HTML5 constraint attrs ([required]/[maxlength]/[type=email]/…) for one
-    typed field handle, straight off the codec. Drop onto a server-rendered [<input>] so the browser
-    enforces the model's refinements natively, with no hand-duplication. *)
-val input_attrs : _ Sift.field -> Fur.attr list
-
-(** [field_attrs view required] — the pure core {!input_attrs} builds on. *)
-val field_attrs : Sift.view -> bool -> Fur.attr list
+(** {1 What was sent} *)
 
 (** Where {!read} takes the pairs from: the request [Body] (a POSTed form — the default) or the
     [Query] string (a GET filter/search form). *)
@@ -58,10 +40,6 @@ val read :
 (** {!read} over an explicit assoc list — the testable core (no {!Conn}). *)
 val parse_assoc : 'a Sift.t -> (string * string) list -> ('a, Sift.error list) result
 
-(** The error messages attached to one field (by wire name) — inline feedback when re-rendering.
-    Pass a field handle from the model's generated [Fields] module. *)
-val field_errors : _ Sift.field -> Sift.error list -> string list
-
 (** What the user just submitted for [name], [""] if nothing — repopulate an input when re-rendering. A line break is one ["\n"], as
     in the textarea; the raw value is {!Paw.Conn.body_param}. *)
 val submitted : Conn.t -> string -> string
@@ -78,51 +56,8 @@ val summary : Sift.error list -> error_summary
     A [web/handlers/<name>.mlx] FORM handler is [view : ctx -> vnode] + [submit : conn -> t -> outcome]
     (the fur ppx generates GET/POST/serve). The [view] reads this {!ctx}; [submit] returns an {!outcome}. *)
 
-(** The per-render context a form handler's [view] receives: the conn (for {!value}), the
-    flash from a prior {!redirect}, and the validation errors from a failed {!read}. The ppx builds it;
-    [view] only reads it (a plain value — concurrency-safe). *)
-type ctx
-
-(** Build the view-state from the connection, the flash message, the alert and the validation errors. *)
-val ctx : conn:Conn.t -> flash:string option -> ?alert:string -> errors:Sift.error list -> unit -> ctx
-
-(** The flash banner: the notice ([p.flash]) and the alert ([p.flash.alert], [role="alert"]); empty
-    without a message. *)
-val flash : ctx -> Fur.vnode
-
-(** An edit form's stored record, typed: [let f = Form.prefill f codec { title = l.title; region = l.region; … }]
-    — the record literal is the form's own type (the compiler checks every field is given), and the
-    codec writes each one as its input would submit it (an enum as its slug, a number as digits, a
-    ticked box, a list as repeated values). {!value}/{!checked}/{!values} then start from it before
-    the first POST — no per-field [~initial], no [string_of_int]. *)
-val prefill : ctx -> 'a Sift.t -> 'a -> ctx
-
-(** A typed value as the [(name, value)] pairs a form would submit for it (the inverse of {!parse_assoc};
-    {!prefill} is built on it). *)
-val wire_pairs : 'a Sift.t -> 'a -> (string * string) list
-
-(** What an input shows: on the re-render after a POST, exactly what was submitted for [name] (a field
-    the user cleared stays cleared); before any POST, [initial] if given, else the {!prefill}ed value,
-    else [""]. *)
-val value : ?initial:string -> ctx -> string -> string
-
-(** A checkbox's state, the same way: after a POST whether it was ticked (an unticked box sends
-    nothing), before it [initial] if given, else whether the {!prefill}ed record has it ticked. *)
-val checked : ?initial:bool -> ctx -> string -> bool
-
-(** Every value of a multi-valued field (a checkbox group, a multi-select), the same way: after a POST
-    the submitted ones, before it the {!prefill}ed list. *)
-val values : ctx -> string -> string list
-
-(** Whether this render answers the form's own POST — a re-render after a refused submit. *)
-val posted : ctx -> bool
-
-(** The inline validation error(s) for one field, by wire name (empty when it validated). *)
-val error : ctx -> string -> Fur.vnode
-
-(** The errors the current render placed no {!error} slot for — a field the page doesn't show, or the
-    form as a whole. Meaningful after the view rendered. *)
-val unshown : ctx -> Sift.error list
+(** The form of this request: with what was sent if it is a POST. *)
+val of_conn : ?flash:string -> ?alert:string -> ?errors:Sift.error list -> Conn.t -> ctx
 
 (** The 422 re-render a form handler answers on [Again] / invalid input: the view over the errors, with
     every error it had no slot for listed in a [role="alert"] list ([ul.errors.form-errors]) before it —

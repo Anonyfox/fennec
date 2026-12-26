@@ -103,7 +103,7 @@ let () =
   check "past 14 days of the new silence, one more" (List.length (mails_to "rumi@burrowbook.example") = 2);
 
   print_endline "the import wizard";
-  let legacy = read_file "legacy.csv" in
+  let legacy = read_file "../../public/legacy.csv" in
   check "only a manager imports" (forbidden (fun () -> Sheet.stage_import rumi "legacy.csv" legacy));
   check "an empty file is refused up front" (invalid_at "sheet" (fun () -> Sheet.stage_import mara "empty.csv" "  \n"));
   let dens_before = Den.count [] in

@@ -1,16 +1,10 @@
-; The book's whole life on the embedded engine, each scene on its own day (Schedule.as_of): who may see and do what, the
-; timeline, the handover, the morning nudge through run_due, the import wizard and its undo, and export, wipe, import and
-; export again, byte for byte. (The rules alone are tested where they stand, in collections/.)
-(executable
- (name test_book)
- (libraries fennec.testing fennec fennec.mail fennec.pulse.sift fennec.data hunt.unit paw
-   bb_collections bb_workflows eio eio_main eio.unix unix mirage-crypto-rng.unix)
- (preprocess (pps fennec.pulse.sift.ppx)))
-
-(rule
- (alias runtest)
- (deps test_book.exe ../../public/legacy.csv)
- (action
-  (progn
-   (copy ../../public/legacy.csv legacy.csv)
-   (run ./test_book.exe))))
+; The whole life of the book on the embedded database, each scene on a day of its own (Schedule.as_of): who may see and do what, the
+; timeline, the handover, the nudge in the morning, the import and its undo, and export, wipe, import and export again, byte for byte.
+(tests
+ (names test_book)
+ (build_if
+  (= %{context_name} default))
+ (deps ../../public/legacy.csv)
+ (libraries app fennec.testing)
+ (preprocess
+  (pps fennec.pulse.sift.ppx)))

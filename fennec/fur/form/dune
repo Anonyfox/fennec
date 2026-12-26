@@ -9,7 +9,7 @@
  (name fennec_fur_form)
  (public_name fennec.fur.form)
  (modes byte native)
- (libraries fur fennec.pulse.sift)
+ (libraries fur fennec.pulse.sift fennec.fur.handler)
  (inline_tests
   (backend hunt.ppx))
  (preprocess
@@ -17,4 +17,4 @@
  (instrumentation
   (backend hunt.ppx))
  (flags
-  (:standard -open Fennec_pulse_sift)))
+  (:standard -open Fennec_bson -open Fennec_pulse_sift)))

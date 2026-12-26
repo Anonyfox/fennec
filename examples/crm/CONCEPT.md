@@ -64,17 +64,18 @@ Target layout:
 
 ```
 examples/crm/
-  server.ml            # the endpoint, the export route, the form mounts, the scoped publications
+  server.ml            # the endpoint, its guards, what each person may read live
   collections/         # den.ml, fox.ml, deal.ml, entry.ml (the timeline), import_batch.ml, staff.ml
-                       # (+ region / person / view / mdlite helpers)
+                       # (+ region / person / view / mdlite)
+  lib/                 # den_form.ml: what the two den forms ask
   web/
-    apps/book/         # the tool (login-walled SPA): dashboard, dens + a den's record, deals, board, foxes
-    apps/porch/        # the sign-in page (static — no bundle)
-    components/        # data_table.mlx, stage_board.mlx, den_timeline.mlx, filters.mlx,
+    theme.css          # the colours, the button, the card with a form
+    apps/book/         # the tool: dashboard, dens and a den's record, deals, board, foxes; the forms at their own
+                       # addresses, new.mlx, dens/den_/edit.mlx, import/; export_csv.ml
+    apps/porch/        # the sign-in page, without a script
+    components/        # data_table.mlx, stage_board.mlx, den_timeline.mlx, filters.mlx, den_fields.mlx,
                        # bulk_bar.mlx, svg_bars.mlx …
-    documents/         # ledger.mlx (the tool) + default.mlx (sign-in and the form pages)
-    handlers/          # den_new / den_edit (+ den_fields, den_form), import_upload → import_review
-    methods/           # add_fox / add_deal / move_deal / add_note / reassign (+ guard.ml)
+    methods/           # add_fox / add_deal / move_deal / add_note / reassign
   workflows/           # book.ml (dens, foxes, deals, notes), sheet.ml (stage / apply / undo import),
                        # stale.ml ([@cron] nudge), staffing.ml, access.ml (roles), timeline.ml, mails.ml
   seed/                # a believable book of dens + a deliberately-dirty legacy.csv (in public/)

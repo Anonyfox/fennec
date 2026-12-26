@@ -170,8 +170,8 @@ let complete (prefix : string) : string list =
 
 (* ── the boot preamble: a ready-to-use environment ───────────────────────────────────────────────── *)
 
-(* The modules opened so a phrase reads bare [Conn]/[Endpoint]/[Pulse]/… like app code: those that could be. The
-   driver greets with them. *)
+(* The modules opened so a phrase reads bare [Bson]/[Conn]/[Pulse]/… like app code: those that could be. The driver greets
+   with them. *)
 let opened = ref []
 
 (* Custom toplevel printers for framework types whose default rendering is just [<abstr>]. Each type's
@@ -182,7 +182,7 @@ let opened = ref []
 let printers = [ "Paw.Conn.pp"; "Burrow_core.Shell.pp" ]
 
 let run_preamble () =
-  opened := List.filter (fun m -> not (snd (eval ("open " ^ m)))) [ "Fennec"; "Paw" ];
+  opened := List.filter (fun m -> not (snd (eval ("open " ^ m)))) [ "Fennec_names"; "Fennec"; "Paw" ];
   List.iter (fun p -> ignore (eval ("#install_printer " ^ p))) printers
 
 (* ── the protocol server: one connection = one REPL session ──────────────────────────────────────── *)

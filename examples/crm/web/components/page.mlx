@@ -1,0 +1,6 @@
+(* The frame of a form: the chrome of the book, as the live pages have it, and a card. *)
+let make ~(section : string) ~(me : Staff.t option) ~(children : Fur.vnode list) () =
+  <div class="book">
+    <Chrome section=(section) handle=(match me with Some s -> s.handle | None -> "") role=(Option.map (fun (s : Staff.t) -> s.role) me) />
+    <main class="card-page">{Fur.frag children}</main>
+  </div>

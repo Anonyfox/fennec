@@ -1,0 +1,42 @@
+/* The frame of the pages. Each table, board and record has its own look in its component. */
+html, body { background: var(--paper); }
+.notfound { text-align: center; padding-top: 4rem; }
+
+/* the frame of a table page — the dens and the deals */
+.table-page { padding: 1.2rem 1.4rem; max-width: 76rem; margin: 0 auto; }
+.table-page .head { display: flex; align-items: baseline; gap: .8rem; margin-bottom: .8rem; }
+.table-page h1 { margin: 0; font-size: 1.6rem; color: var(--night); }
+.table-page .count { color: var(--muted); }
+.table-page .tools { margin-left: auto; display: flex; gap: .6rem; }
+.table-page .tool { border: 1px solid var(--line); background: #fff; border-radius: 10px; padding: .4rem .8rem; color: var(--night); text-decoration: none; font-size: .9rem; }
+.table-page .tool.primary { background: var(--lamp); border-color: var(--lamp); font-weight: 700; }
+
+/* a deal's stage, and a deal gone quiet — wherever deals show: the record, the table, the board, the dashboard */
+.stage { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; border-radius: 999px; padding: .05rem .5rem; background: var(--sand); border: 1px solid var(--sand-deep); }
+.stage.offer { background: #fbecc4; }
+.stage.won { background: #d8eedd; border-color: #b6dbbf; }
+.stage.lost { background: #eee6dc; color: var(--muted); }
+.stale { color: var(--bad); font-weight: 600; }
+
+/* the forms: a den, and the import with its steps */
+html:has(.card-page), html:has(.card-page) body { background: var(--sand); }
+.book .card-page { max-width: 52rem; }
+.crumbs { font-size: .88rem; margin: 0; }
+.lead { color: var(--muted); }
+.flash { background: #e2efe3; color: var(--ok); border-left: 4px solid var(--ok); border-radius: 8px; padding: .55rem .9rem; font-weight: 600; }
+.steps { display: flex; gap: 1rem; list-style: none; padding: 0; margin: 0 0 1rem; font-size: .8rem; color: var(--muted); text-transform: uppercase; letter-spacing: .08em; }
+.steps .on { color: var(--night); font-weight: 800; }
+.columns { display: flex; flex-wrap: wrap; gap: .3rem; }
+.inline { display: flex; gap: .8rem; flex-wrap: wrap; }
+.inline .field { flex: 1; min-width: 10rem; }
+.notice form { margin: .5rem 0 0; }
+.summary { font-size: 1.02rem; }
+.table { width: 100%; border-collapse: collapse; font-size: .92rem; }
+.table th { text-align: left; font-size: .74rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); padding: .45rem .5rem; border-bottom: 2px solid var(--line); }
+.table td { padding: .45rem .5rem; border-bottom: 1px solid var(--sand-deep); vertical-align: top; }
+.table .num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
+.table td.ok { color: var(--ok); }
+.table td.bad { color: var(--bad); }
+.table td ul { margin: 0; padding-left: 1rem; }
+.confirm { display: flex; gap: .8rem; align-items: center; margin-top: 1rem; flex-wrap: wrap; }
+.recent { margin-top: 1.8rem; }

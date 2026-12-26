@@ -1,5 +1,0 @@
-(* The book: mounted at the root of the one endpoint. Every route here sits behind the sign-in guard on
-   the server, and a den someone can't see is a 404 there before this app renders. The form pages
-   (/new, /dens/<id>/edit, /import …) are server handlers: links to them are full page loads. *)
-let base = ""
-let template = Ledger.make

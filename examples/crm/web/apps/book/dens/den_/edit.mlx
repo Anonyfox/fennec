@@ -4,7 +4,7 @@ type t = Den_form.t
 
 let codec = Den_form.codec
 
-let missing () = <Page section="/dens"><h1>"Not found"</h1></Page>
+let missing () = <Page section="/dens" me=(Here.staff ())><h1>"Not found"</h1></Page>
 
 let view (f : Form.ctx) =
     let d = Access.writable ~uid:(Fennec.Accounts.signed_in ()) (Here.param "den") in
@@ -13,7 +13,7 @@ let view (f : Form.ctx) =
       Form.prefill f codec
         { name = d.name; region = d.region; size = d.size; tags = Den.tags_to_string d.tags; phone = d.phone; owner = Some d.owner }
     in
-    <Page section="/dens">
+    <Page section="/dens" me=(Here.staff ())>
       <p class="crumbs"><a href=("/dens/" ^ d.id)>{text ("← " ^ d.name)}</a></p>
       <h1>{text ("Edit " ^ d.name)}</h1>
       <form class="form" method="post" action=("/dens/" ^ d.id ^ "/edit") data_den_form="edit">

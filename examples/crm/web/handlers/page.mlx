@@ -1,6 +1,0 @@
-(* The frame of every handler page: the book's chrome (the same nav the live pages show) and a card. *)
-let make ~(section : string) ~(children : Fur.vnode list) () =
-  <div class="book">
-    <Chrome section=(section) handle=(Here.handle ()) role=(Here.role ()) />
-    <main class="card-page">{Fur.frag children}</main>
-  </div>
