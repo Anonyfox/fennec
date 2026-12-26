@@ -1,4 +1,4 @@
-(** [let%action remove ~user () (role : Mate.role) = …] in a file of web/handlers/: what one of its buttons does, beside the button.
+(** [let%action remove ~user () (role : Mate.role) = …] in a page: what one of its buttons does, beside the button.
 
     Under its name stands its link then, for the view and for both sides, with the arguments that have a label. What it does is the server's: the
     browser's copy has neither it nor what only it uses. *)

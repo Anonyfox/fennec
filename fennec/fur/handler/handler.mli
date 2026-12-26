@@ -1,4 +1,4 @@
-(** A file of [web/handlers/] with a [load] is a page by itself, or any other answer: [load : Conn.t -> t outcome] runs on the
+(** A page with a [load], which may give any other answer too: [load : Conn.t -> t outcome] runs on the
     server, and [view : t -> vnode] on both sides. This is what both sides need for that; the server's part is
     {!Fennec_web.Handler.serve}. Nobody calls it by name, since the ppx opens it in [load].
 
@@ -7,7 +7,7 @@
 
 (** What [load] answers. The same payload can become a live page, a plain one or JSON. *)
 type 'p outcome =
-  | Render of 'p  (** the page, which its own bundle takes over in the browser *)
+  | Render of 'p  (** the page, which its own script takes over in the browser *)
   | Html of 'p  (** the page without JavaScript *)
   | Json of string
   | Text of string

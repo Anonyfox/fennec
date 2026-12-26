@@ -1,6 +1,4 @@
-(* Scaffold primitives shared by the codegen commands (`fennec new`, `fennec add app`): sanitize a name
-   into a valid library component, substitute placeholders in a template, and write files to disk. Kept
-   apart so each scaffolder's own module stays about WHAT it emits, not the plumbing of emitting. *)
+(* What `fennec new` and `fennec test new` write files with. *)
 
 (* lowercase, collapse non-alphanumeric runs to '_', prefix a leading digit with '_' → a valid OCaml
    library / package component. "my-cool-app" → "my_cool_app"; "3d" → "_3d"; "" → "app". *)

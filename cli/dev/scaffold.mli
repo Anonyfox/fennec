@@ -1,5 +1,4 @@
-(** Primitives shared by the codegen commands ([fennec new], [fennec add app]): name sanitization,
-    template substitution, and file writing. Each scaffolder's own module stays about WHAT it emits. *)
+(** What [fennec new] and [fennec test new] write files with. *)
 
 (** Sanitize a user-supplied name into a valid OCaml library / package component: lowercase,
     non-alphanumeric runs collapsed to [_], a leading digit prefixed with [_]. ["my-cool-app"] becomes

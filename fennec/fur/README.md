@@ -5,8 +5,8 @@
 | Lib | Role |
 |---|---|
 | `fennec.fur` | Fur with the models of an app: `Data.model` and `Island.v` take a Sift codec. The parts of an app have `-open Fennec_fur` in their flags |
-| `fennec.fur.ppx` | `fur.ppx`, the files of `web/handlers/` and `web/methods/`, queries and `[@@deriving collection]`, in one process |
+| `fennec.fur.ppx` | `fur.ppx`, pages, forms, methods and addresses, queries and `[@@deriving collection]`, in one process |
 | `fennec.fur.form` | typed forms in the browser, bound to a Sift codec |
-| `fennec.fur.handler` | handlers that are components |
+| `fennec.fur.handler` | what both sides need of a page with a `load` |
 
-The bundles of an app, for its rules, are made in [`cli/bundles`](../../cli/bundles).
+What is made of the names of an app's files, its routes, links and scripts, is in [`fennec/layout`](../layout).

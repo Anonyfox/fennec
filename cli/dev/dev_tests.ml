@@ -93,72 +93,6 @@ let rec source_dirs acc dir depth =
         else acc)
       acc entries
 
-let find_balanced_after s open_pos =
-  let rec go depth i =
-    if i >= String.length s then None
-    else
-      match s.[i] with
-      | '(' -> go (depth + 1) (i + 1)
-      | ')' ->
-        let depth = depth - 1 in
-        if depth = 0 then Some i else go depth (i + 1)
-      | _ -> go depth (i + 1)
-  in
-  go 0 open_pos
-
-let test_names_from_dune text =
-  let rec find_from acc i =
-    match Dune_watch.find_sub (String.sub text i (String.length text - i)) "(test" with
-    | None -> List.rev acc
-    | Some rel ->
-      let open_pos = i + rel in
-      let next = open_pos + 5 in
-      let stop = find_balanced_after text open_pos in
-      let stanza =
-        match stop with
-        | None -> String.sub text open_pos (String.length text - open_pos)
-        | Some j -> String.sub text open_pos (j - open_pos + 1)
-      in
-      let name =
-        match Dune_watch.find_sub stanza "(name" with
-        | None -> None
-        | Some p ->
-          let i = ref (p + 5) in
-          while !i < String.length stanza && (stanza.[!i] = ' ' || stanza.[!i] = '\n' || stanza.[!i] = '\t') do incr i done;
-          let j = ref !i in
-          while
-            !j < String.length stanza
-            && stanza.[!j] <> ' ' && stanza.[!j] <> '\n' && stanza.[!j] <> '\t' && stanza.[!j] <> ')'
-          do
-            incr j
-          done;
-          if !j > !i then Some (String.sub stanza !i (!j - !i)) else None
-      in
-      find_from (match name with Some n -> n :: acc | None -> acc) (match stop with Some j -> j + 1 | None -> next)
-  in
-  find_from [] 0
-
-let%test "parses conventional dune test names" =
-  test_names_from_dune "(test\n (name widget_test)\n (libraries fennec.fur))\n"
-  = [ "widget_test" ]
-
-let rel_of_abs ~root path =
-  let prefix = root ^ "/" in
-  if starts_with path prefix then String.sub path (String.length prefix) (String.length path - String.length prefix)
-  else path
-
-let conventional_unit_test_runners ~root source_root =
-  source_dirs [] source_root 0
-  |> List.filter (fun dir -> ends_with "_test" (Filename.basename dir))
-  |> List.concat_map (fun dir ->
-       let dune = Filename.concat dir "dune" in
-       let text = try In_channel.with_open_text dune In_channel.input_all with _ -> "" in
-       let rel_dir = rel_of_abs ~root dir |> normalize_rel in
-       test_names_from_dune text
-       |> List.map (fun name ->
-            let exe = Filename.concat (build_dir root rel_dir) (name ^ ".exe") in
-            { lib = Filename.basename dir; exe; target = Filename.concat rel_dir (name ^ ".exe") }))
-
 let discover ?inline root watch_roots =
   let build_default = Build_dir.context_dir ~root in
   let prefix = build_default ^ "/" in
@@ -188,11 +122,7 @@ let discover ?inline root watch_roots =
           let target = Filename.concat dir ("." ^ lib ^ ".inline-tests/inline-test-runner.exe") |> normalize_rel in
           Some {lib; target; exe = Filename.concat build_default target}) libraries
   in
-  let conventional =
-    watch_roots
-    |> List.concat_map (fun rel -> conventional_unit_test_runners ~root (Filename.concat root rel))
-  in
-  inline @ conventional |> List.sort_uniq (fun a b -> compare a.target b.target)
+  List.sort_uniq (fun (a : runner) (b : runner) -> compare a.target b.target) inline
 
 let limit_given = Sys.getenv_opt "HUNT_LIMIT_S"
 
@@ -222,21 +152,6 @@ let ensure t =
 
 let mtime path = try (Unix.stat path).Unix.st_mtime with _ -> 0.0
 
-(* The warm worker loads a BYTECODE build of the test, which a native-only [(test)] stanza doesn't
-   produce. The convention: a conventional test [<dir>/<name>.exe] has a byte MIRROR exe at
-   [<dir>/byte/<name>.exe] (the same source compiled byte-only into a sibling dir — the byte-mirror
-   convention a conventional dev-loop [(test)] follows). That keeps `@runtest`/`fennec test` running
-   ONLY the native test (a byte (test) would double-run the suite + need CAML_LD_LIBRARY_PATH). A test
-   WITHOUT a byte mirror simply has no warm chain ⇒ cold fallback. *)
-let byte_mirror_target tg =
-  (* <dir>/<name>.exe → <dir>/byte/<name>.exe *)
-  let dir = Filename.dirname tg and base = Filename.basename tg in
-  Filename.concat (Filename.concat dir "byte") base
-
-let%test "byte_mirror_target puts the byte exe in a sibling byte/ dir" =
-  byte_mirror_target "examples/site/widget_test/widget_test.exe"
-  = "examples/site/widget_test/byte/widget_test.exe"
-
 (* ═══════════════════════════════════════════════════════════════════════════ *)
 (*  Execution                                                                *)
 (* ═══════════════════════════════════════════════════════════════════════════ *)
@@ -255,32 +170,6 @@ type result = {
   dynlink_ms : float;  (* warm only: framework-.cma Dynlink time in the child (0 cold) *)
   run_ms : float;      (* warm only: the test run (test-.cmo load) time (0 cold) *)
 }
-
-let%test "discovers conventional unit test targets under watched roots [budget 1000ms: a tree of files on disk]" =
-  let root = Filename.concat (Filename.get_temp_dir_name ()) ("fennec-dev-tests-" ^ string_of_int (Unix.getpid ())) in
-  let app = Filename.concat root "examples/site/widget_test" in
-  let rec mkdir_p dir =
-    if dir = "" || dir = "." || dir = "/" || Sys.file_exists dir then ()
-    else (mkdir_p (Filename.dirname dir); Unix.mkdir dir 0o755)
-  in
-  mkdir_p app;
-  Out_channel.with_open_text (Filename.concat app "dune") (fun oc ->
-      output_string oc "(test\n (name widget_test)\n (modules widget_test))\n");
-  let runners = discover ~inline:(Some []) root [ "examples/site" ] in
-  let ok =
-    List.exists
-      (fun (r : runner) ->
-        r.lib = "widget_test"
-        && r.target = "examples/site/widget_test/widget_test.exe"
-        && Filename.basename r.exe = "widget_test.exe")
-      runners
-  in
-  (try Sys.remove (Filename.concat app "dune") with _ -> ());
-  (try Unix.rmdir app with _ -> ());
-  (try Unix.rmdir (Filename.dirname app) with _ -> ());
-  (try Unix.rmdir (Filename.dirname (Filename.dirname app)) with _ -> ());
-  (try Unix.rmdir root with _ -> ());
-  ok
 
 type summary = { results : result list; total_passed : int; total_failed : int; ms : float }
 
@@ -335,17 +224,9 @@ let%test "a failed Hunt run preserves the passing count" =
 let%test "the colours and marks of a terminal are no part of the count" =
   parse_tally ~code:0 ~output:"  \027[32m✓\027[0m  adds up \027[2m(0.1ms)\027[0m\n  \027[32m12 tests passed\027[0m in 3.1 ms\n" = (12, 0)
 
-let is_inline (r : runner) = Filename.basename r.target = "inline-test-runner.exe"
-
 (* What the environment of a run says. The clock of hunt's budgets is ours alone here: nobody waits for the runners of another build. And
-   an inline test that does not end is told while whoever made the edit still waits for the verdict, which `fennec test` gives three
-   times as long; a test in a program of its own may need longer *)
-let settings r = ("HUNT_TIMING_LOCK", "off") :: (if is_inline r && limit_given = None then [ ("HUNT_LIMIT_S", "10") ] else [])
-
-let%test "a test says how long it may run, and whoever starts fennec dev may say another time" =
-  let of_library = { lib = "cards"; exe = ""; target = "web/.cards.inline-tests/inline-test-runner.exe" } in
-  List.mem ("HUNT_LIMIT_S", "10") (settings of_library) = (limit_given = None)
-  && settings { of_library with target = "cards_test/cards_test.exe" } = [ ("HUNT_TIMING_LOCK", "off") ]
+   a test that does not end is told while whoever made the edit still waits for the verdict, which `fennec test` gives three times as long *)
+let settings = ("HUNT_TIMING_LOCK", "off") :: (if limit_given = None then [ ("HUNT_LIMIT_S", "10") ] else [])
 
 let never_ended t (r : runner) via =
   let output =
@@ -359,7 +240,7 @@ let run_cold t ~unless ~why (r : runner) =
   let t0 = Unix.gettimeofday () in
   let is_over () = Unix.gettimeofday () -. t0 > t.patience and left = ref false in
   let unless () = is_over () || (left := unless (); !left) in
-  let ran = Command.run ~env:(settings r) ~unless [ "/bin/sh"; "-c"; Printf.sprintf "exec %s 2>&1" (Filename.quote r.exe) ] in
+  let ran = Command.run ~env:settings ~unless [ "/bin/sh"; "-c"; Printf.sprintf "exec %s 2>&1" (Filename.quote r.exe) ] in
   let ms = (Unix.gettimeofday () -. t0) *. 1000.0 in
   if !left then Error Unwanted
   else if (not (Command.succeeded ran)) && ms > t.patience *. 1000. then Ok (never_ended t r (Cold why))
@@ -458,74 +339,6 @@ let start_describe t =
     | Some inline -> t.runners <- Some (discover ~inline:(Some inline) t.root t.watch_roots)
     | None -> ()
 
-(* parse the direct (libraries …) of the stanza in [dune_text] that builds the exe named [exe].
-   Handles (test/executable (name X) …) and (tests/executables (names … X …) …). Returns [] if the
-   stanza or its libraries field isn't found (⇒ the caller can't warm-path → cold). *)
-let libraries_from_dune dune_text ~exe =
-  let n = String.length dune_text in
-  (* split [dune_text] into top-level stanzas (balanced parens) *)
-  let stanzas =
-    let rec collect acc i =
-      (* find the next '(' *)
-      match String.index_from_opt dune_text i '(' with
-      | None -> List.rev acc
-      | Some open_pos -> (
-        match find_balanced_after dune_text open_pos with
-        | None -> List.rev acc
-        | Some close_pos -> collect (String.sub dune_text open_pos (close_pos - open_pos + 1) :: acc) (close_pos + 1))
-    in
-    collect [] 0
-  in
-  ignore n;
-  (* does [stanza] name [exe] via (name exe) or (names … exe …)? *)
-  let names_exe stanza =
-    let field_words key =
-      match Dune_watch.find_sub stanza key with
-      | None -> []
-      | Some p ->
-        (match find_balanced_after stanza p with
-         | None -> []
-         | Some close ->
-           let inner = String.sub stanza (p + String.length key) (close - (p + String.length key)) in
-           String.split_on_char ' ' (String.map (fun c -> if c = '\n' || c = '\t' || c = ')' then ' ' else c) inner)
-           |> List.filter_map (fun w -> let w = String.trim w in if w = "" then None else Some w))
-    in
-    List.mem exe (field_words "(name") || List.mem exe (field_words "(names")
-  in
-  let lib_words stanza =
-    match Dune_watch.find_sub stanza "(libraries" with
-    | None -> []
-    | Some p ->
-      (match find_balanced_after stanza p with
-       | None -> []
-       | Some close ->
-         let inner = String.sub stanza (p + String.length "(libraries") (close - (p + String.length "(libraries")) in
-         String.split_on_char ' ' (String.map (fun c -> if c = '\n' || c = '\t' || c = ')' then ' ' else c) inner)
-         |> List.filter_map (fun w -> let w = String.trim w in if w = "" then None else Some w))
-  in
-  match List.find_opt names_exe stanzas with Some s -> lib_words s | None -> []
-
-let%test "libraries_from_dune reads a (test) stanza's libraries by exe name" =
-  let text =
-    "(test\n (name widget_test)\n (modes byte exe)\n (modules widget_test)\n (libraries fennec.fur fur.server site_components site_store))\n\
-     (executable (name other_exe) (libraries other_lib))\n"
-  in
-  libraries_from_dune text ~exe:"widget_test"
-  = [ "fennec.fur"; "fur.server"; "site_components"; "site_store" ]
-
-let%test "libraries_from_dune picks the RIGHT stanza when several exes share a dune" =
-  let text =
-    "(test (name widget_test) (libraries a b))\n(executable (name other_exe) (libraries c d))\n"
-  in
-  libraries_from_dune text ~exe:"other_exe" = [ "c"; "d" ]
-
-let%test "libraries_from_dune handles a (tests (names …)) plural stanza" =
-  let text = "(tests (names foo bar) (libraries x y))\n" in
-  libraries_from_dune text ~exe:"bar" = [ "x"; "y" ]
-
-let%test "libraries_from_dune returns [] for an unknown exe (⇒ cold fallback)" =
-  libraries_from_dune "(test (name a) (libraries z))" ~exe:"nope" = []
-
 (* derive (and cache) the runner's app-local Dynlink chain, or a string saying why we can't. *)
 let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
   match Hashtbl.find_opt t.chains r.target with
@@ -535,32 +348,8 @@ let chain_for t (r : runner) : (Test_chain.t, string) Stdlib.result =
       match fetch_describe t with
       | None -> Error "no dune describe"
       | Some describe ->
-        if is_inline r then
-          (* an (inline_tests) runner: the chain is the tested LIBRARY [r.lib] (its .cma carries the
-             registrations) + its app-local deps, capped by the dune-generated runner .cmo. No dune to
-             parse — the lib name comes straight off the .<lib>.inline-tests dir name. *)
-          (match
-             Test_chain.derive_inline ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe
-               ~preloaded:Test_worker.preloaded ~lib:r.lib ~runner_target:r.target ()
-           with
-           | Ok chain -> Ok chain
-           | Error e -> Error (Test_chain.error_to_string e))
-        else (
-          (* a conventional [(test)]: libs come from its dune's (test … (libraries …)) stanza; the test
-             .cmo comes from the BYTE MIRROR (<dir>/byte/<name>.exe → its eobjs), since the native test
-             has no bytecode object. The mirror's objects are what the watch builds for this runner
-             ({!targets}); a miss fails the worker load → cold fallback. *)
-          let dune_path = Filename.concat (Filename.concat t.root (Filename.dirname r.target)) "dune" in
-          let dune_text = try In_channel.with_open_text dune_path In_channel.input_all with _ -> "" in
-          match libraries_from_dune dune_text ~exe:(Filename.remove_extension (Filename.basename r.target)) with
-          | [] -> Error "could not read the test's (libraries …)"
-          | test_libs -> (
-            match
-              Test_chain.derive ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe
-                ~preloaded:Test_worker.preloaded ~test_libs ~target:(byte_mirror_target r.target) ()
-            with
-            | Ok chain -> Ok chain
-            | Error e -> Error (Test_chain.error_to_string e)))
+        Result.map_error Test_chain.error_to_string
+          (Test_chain.derive ~build_prefix:(Build_dir.describe_prefix ~root:t.root) ~describe ~preloaded:Test_worker.preloaded ~lib:r.lib ~runner:r.target ())
     in
     (match result with Error why -> runs_cold t r why | Ok _ -> Hashtbl.replace t.chains r.target result);
     result
@@ -640,7 +429,7 @@ let run_warm t ~unless worker chain (r : runner) =
   let objects = List.map (built t) (Test_chain.objects chain) in
   let t0 = Unix.gettimeofday () in
   let is_over () = Unix.gettimeofday () -. t0 > t.patience in
-  match Test_worker.run worker ~settings:(settings r) ~unless:(fun () -> is_over () || unless ()) ~chain:objects with
+  match Test_worker.run worker ~settings:settings ~unless:(fun () -> is_over () || unless ()) ~chain:objects with
   | Error Unwanted -> if is_over () then Ok (never_ended t r Warm) else Error Unwanted
   | Error Ended -> Error Worker_ended
   | Ok { exit_code = 75; output; _ } ->

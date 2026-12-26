@@ -1,28 +1,9 @@
-(* Derive a dev-loop test's Dynlink chain — the ordered list of bytecode objects the warm test worker
-   loads per edit: every library in the test's closure that the worker does NOT already carry, in
-   dependency order, then the test module's own [.cmo].
+(* What the warm test worker loads to run the tests that stand in a library: each library that it does not have itself, after those that it
+   needs, and then the program that dune makes to run them.
 
-   The graph comes from [dune describe workspace]: every library entry carries [name]/[uid]/[local]/
-   [requires]/[source_dir] (+ [include_dirs], whose [.<name>.objs] dir names the archive). Public-named
-   libs appear under their PUBLIC name (e.g. [fennec.fur]), exactly as a dune [(libraries …)] field names
-   them — so the test stanza's deps map straight onto describe entries.
-
-   [(test)] stanzas are NOT emitted by describe, so the test's OWN direct lib deps are read from its
-   [dune] file (parsed by the caller and passed in). From there it is a pure graph walk:
-     1. PROVIDED = the closure of the worker's preloaded libraries in this same graph — exactly what the
-        worker links (-linkall) when it shares the app's framework version;
-     2. the closure of the test's direct deps, minus PROVIDED, is LOADED in dependency order: project
-        libraries as [<source_dir>/<internal name>.cma] (dune builds them), installed libraries from
-        their install dir. So whatever the app depends on stays on the warm path — no preload list to
-        keep in sync, no silent cold run for a dependency the worker happens to lack;
-     3. append the test's own [.cmo].
-   The worker treats "already loaded" as satisfied, the safety net for an image that carries more than
-   PROVIDED says.
-
-   Pure given the describe text + inputs (installed-archive lookup aside), so it is unit-tested on a
-   synthetic describe fixture below. *)
-
-(* ── library facts pulled from describe ───────────────────────────────────────────────────────── *)
+   Who needs whom is in what [dune describe workspace] says. The worker has the closure of its preloaded libraries there, for it links all of
+   them; so whatever an app depends on is loaded, and no list has to be kept. A project's library is built by dune, an installed one lies in
+   its folder. *)
 
 type lib = {
   name : string;           (* the PUBLIC name when it has one (fennec.bson) *)
@@ -53,41 +34,31 @@ let libs_of_describe text =
           objs_name = List.find_map objs_name_of (atoms "include_dirs") })
       (Csexp.records "library" workspace)
 
-(* ── classification ───────────────────────────────────────────────────────────────────────────── *)
-
 let starts_with ~prefix s =
   let lp = String.length prefix in
   String.length s >= lp && String.sub s 0 lp = prefix
 
-(* ── the derivation ───────────────────────────────────────────────────────────────────────────── *)
-
 type t = {
   cmas : string list;
-      (* the archives the worker must load, dependency order (deps first): local ones workspace-
-         relative (dune builds them), installed ones absolute *)
-  cmo : string;  (* the test module's own object, workspace-relative *)
+  cmo : string;
 }
-(** A derived warm-path chain: [cmas] (loaded first, in order) then [cmo]. *)
 
 type error =
-  | Unknown_lib of string  (* a declared test dep isn't in the describe graph *)
-  | No_archive of string   (* an installed lib the worker lacks, whose bytecode archive is ambiguous *)
-  | No_describe            (* describe yielded no libraries (build not ready / parse miss) *)
+  | Unknown_lib of string
+  | No_archive of string
+  | No_describe
 
 let error_to_string = function
   | Unknown_lib l -> Printf.sprintf "library %S is not in the dune graph" l
   | No_archive l -> Printf.sprintf "installed library %S has no single bytecode archive to load" l
   | No_describe -> "dune describe produced no libraries"
 
-(* workspace-relative .cma for a local lib: strip the build prefix off source_dir, append <name>.cma.
-   (The worker resolves paths against the build root, so relative is enough + portable.) *)
 let folder_of ~build_prefix (l : lib) =
   if starts_with ~prefix:build_prefix l.source_dir then
     String.sub l.source_dir (String.length build_prefix) (String.length l.source_dir - String.length build_prefix)
   else l.source_dir
 
-let cma_of ~build_prefix (l : lib) =
-  Filename.concat (folder_of ~build_prefix l) (Option.value l.objs_name ~default:l.name ^ ".cma")
+let cma_of ~build_prefix (l : lib) = Filename.concat (folder_of ~build_prefix l) (Option.value l.objs_name ~default:l.name ^ ".cma")
 
 (* Every app of a workspace has a library [app], and means its own: of several with one name it is the one with the most folders in common *)
 let nearest ~build_prefix ~target libs =
@@ -110,271 +81,90 @@ let installed_archive ~files (l : lib) =
   | several when List.mem (leaf ^ ".cma") several -> `Archive (Filename.concat l.source_dir (leaf ^ ".cma"))
   | _ -> `Ambiguous
 
-(* the test module's own .cmo, from the workspace-relative exe target (e.g.
-   examples/site/widget_test/widget_test.exe →
-   examples/site/widget_test/.widget_test.eobjs/byte/dune__exe__Widget_test.cmo).
-   The dune__exe__ prefix + Capitalized module is dune's executable-module mangling. *)
-let cmo_of_target target =
-  let dir = Filename.dirname target in
-  let base = Filename.remove_extension (Filename.basename target) in
-  let modname = String.capitalize_ascii base in
-  Filename.concat
-    (Filename.concat dir (Printf.sprintf ".%s.eobjs" base))
-    (Filename.concat "byte" (Printf.sprintf "dune__exe__%s.cmo" modname))
+(* dune calls the program [t], and its module [Main] *)
+let runner_cmo runner = Filename.concat (Filename.dirname runner) ".t.eobjs/byte/dune__exe__Main.cmo"
 
-let%test "cmo_of_target mangles dune__exe__ + capitalizes" =
-  cmo_of_target "a/b/foo_test.exe" = "a/b/.foo_test.eobjs/byte/dune__exe__Foo_test.cmo"
+exception Cannot of error
 
-(* The byte .cmo of an INLINE-test runner. dune generates the runner from the [(inline_tests (backend
-   …))] backend's [generate_runner] (a one-liner [let () = exit (Hunt_unit.run …)]) into a fixed
-   pseudo-exe named [t]: <dir>/.<lib>.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo. Loading the test
-   lib's [.cma] (above it in the chain) REGISTERS its inline tests; loading THIS object runs them. The
-   path is dune-internal but stable for a given dune; a miss simply yields a cold fallback. *)
-let inline_runner_cmo ~runner_target =
-  Filename.concat (Filename.dirname runner_target) ".t.eobjs/byte/dune__exe__Main.cmo"
-
-let%test "inline_runner_cmo points at dune's generated .t.eobjs/byte/dune__exe__Main.cmo" =
-  inline_runner_cmo ~runner_target:"a/b/.mylib.inline-tests/inline-test-runner.exe"
-  = "a/b/.mylib.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo"
-
-(* [derive ~build_prefix ~describe ~preloaded ~test_libs ~target]:
-   - [build_prefix]: what the paths of the describe begin with ({!Build_dir.describe_prefix})
-   - [describe]    : what [dune describe workspace --format csexp] says
-   - [preloaded]   : the library names the worker linked (-linkall); their closure is not reloaded
-   - [test_libs]   : the test stanza's direct [(libraries …)] names
-   - [target]      : the test exe's workspace-relative target (…/<name>.exe) *)
-let derive ?(files = on_disk) ~build_prefix ~describe ~preloaded ~test_libs ~target () =
-  let libs = libs_of_describe describe in
-  if libs = [] then Error No_describe
-  else begin
-    let by_uid = Hashtbl.create 256 in
-    let by_name = Hashtbl.create 256 in
-    List.iter
-      (fun l ->
-        Hashtbl.replace by_uid l.uid l;
-        Hashtbl.add by_name l.name l)
-      libs;
-    let named name = nearest ~build_prefix ~target (Hashtbl.find_all by_name name) in
-    (* what the worker already HAS: its preloaded libraries and everything they pull in (it links them
-       -linkall). Computed from the app's own graph, so it is exactly the worker's image whenever the
-       worker and the app share a framework version. *)
-    let provided = Hashtbl.create 256 in
-    let rec provide (l : lib) =
-      if not (Hashtbl.mem provided l.uid) then begin
-        Hashtbl.replace provided l.uid ();
-        List.iter (fun u -> Option.iter provide (Hashtbl.find_opt by_uid u)) l.requires
+let derive ?(files = on_disk) ~build_prefix ~describe ~preloaded ~lib ~runner () =
+  match libs_of_describe describe with
+  | [] -> Error No_describe
+  | libs -> (
+    let by_uid = Hashtbl.create 256 and by_name = Hashtbl.create 256 in
+    List.iter (fun l -> Hashtbl.replace by_uid l.uid l; Hashtbl.add by_name l.name l) libs;
+    let named name = nearest ~build_prefix ~target:runner (Hashtbl.find_all by_name name) in
+    (* a library after those that it needs, each once. What has no entry there is no code: a ppx, say *)
+    let seen = Hashtbl.create 256 in
+    let rec visit take l =
+      if not (Hashtbl.mem seen l.uid) then begin
+        Hashtbl.replace seen l.uid ();
+        List.iter (fun uid -> Option.iter (visit take) (Hashtbl.find_opt by_uid uid)) l.requires;
+        take l
       end
     in
-    List.iter (fun n -> Option.iter provide (named n)) preloaded;
-    (* seeds: the test's direct lib deps, mapped to graph entries *)
-    let seeds = List.map (fun n -> (n, named n)) test_libs in
-    match List.find_opt (fun (_, o) -> o = None) seeds with
-    | Some (n, _) -> Error (Unknown_lib n)
-    | None ->
-      let seed_libs = List.map (fun (_, o) -> Option.get o) seeds in
-      (* everything else in the test's closure is LOADED, in dependency order (post-order DFS: a lib after
-         the libs it needs) — the app's own libraries from the build dir, any other project library the
-         worker doesn't carry, and any installed (opam) library it doesn't carry, from its install dir.
-         So any dependency the app adds stays on the warm path. *)
-      let visiting = Hashtbl.create 256 in
-      let done_ = Hashtbl.create 256 in
-      let ordered = ref [] in  (* reverse post-order accumulator of archives to load *)
-      let err = ref None in
-      let rec visit (l : lib) =
-        if !err = None && not (Hashtbl.mem done_ l.uid) && not (Hashtbl.mem visiting l.uid) then begin
-          Hashtbl.replace visiting l.uid ();
-          (* descend into deps first *)
-          List.iter
-            (fun dep_uid ->
-              match Hashtbl.find_opt by_uid dep_uid with
-              | Some dl -> visit dl
-              | None -> () (* a dep with no describe entry (e.g. a pp-only/opam edge) — not loadable, skip *))
-            l.requires;
-          Hashtbl.remove visiting l.uid;
-          Hashtbl.replace done_ l.uid ();
-          if not (Hashtbl.mem provided l.uid) then
-            if l.local then ordered := cma_of ~build_prefix l :: !ordered
-            else
-              match installed_archive ~files l with
-              | `Archive a -> ordered := a :: !ordered
-              | `Nothing -> ()
-              | `Ambiguous -> if !err = None then err := Some (No_archive l.name)
-        end
-      in
-      List.iter visit seed_libs;
-      (match !err with
-       | Some e -> Error e
-       | None ->
-         Ok { cmas = List.rev !ordered; cmo = cmo_of_target target })
-  end
+    List.iter (fun name -> Option.iter (visit ignore) (named name)) preloaded;
+    let cmas = ref [] in
+    let load l =
+      if l.local then cmas := cma_of ~build_prefix l :: !cmas
+      else
+        match installed_archive ~files l with
+        | `Archive archive -> cmas := archive :: !cmas
+        | `Nothing -> ()
+        | `Ambiguous -> raise (Cannot (No_archive l.name))
+    in
+    match visit load (match named lib with Some l -> l | None -> raise (Cannot (Unknown_lib lib))) with
+    | () -> Ok { cmas = List.rev !cmas; cmo = runner_cmo runner }
+    | exception Cannot why -> Error why)
 
-(* what dune says of a library, as far as it matters here; its uid is its name *)
-let%fixture library ?(local = true) ?objects name dir requires =
+let objects t = t.cmas @ [ t.cmo ]
+
+(* what dune says of a library, as far as it matters here; its uid is its name, unless it is [called] another *)
+let%fixture library ?(local = true) ?objects ?called name dir requires =
   let is field value = Csexp.List [ Atom field; value ] and all names = Csexp.List (List.map (fun name -> Csexp.Atom name) names) in
   let include_dirs = match objects with Some name -> [ Printf.sprintf "%s/.%s.objs/byte" dir name ] | None -> [] in
   Csexp.List
     [ Atom "library";
       List
-        [ is "name" (Atom name); is "uid" (Atom name); is "local" (Atom (string_of_bool local)); is "requires" (all requires);
+        [ is "name" (Atom (Option.value called ~default:name)); is "uid" (Atom name); is "local" (Atom (string_of_bool local)); is "requires" (all requires);
           is "source_dir" (Atom dir); is "include_dirs" (all include_dirs) ] ]
 
 let%fixture graph libraries = Csexp.to_string (List libraries)
 let%fixture build_prefix = "/my projects/x/_build/describe.noindex/default/"
-let%fixture project ?objects name dir = library ?objects name (build_prefix ^ dir)
+let%fixture project ?objects ?called name dir = library ?objects ?called name (build_prefix ^ dir)
 let%fixture installed () = library ~local:false
-let%fixture chain () = derive ~build_prefix
 
-(* a miniature of the example: 4 local app libs under examples/site (styles is a leaf, store is a leaf,
-   components needs store, handlers needs components + a framework lib), two project-local framework
-   libs (fennec.fur, fennec), and one external opam lib (fmt, pulled in by fennec.fur) *)
-let%fixture fixture () =
-  graph
-    [ project "site_styles" "examples/site/_client/styles" [];
-      project "site_store" "examples/site/web/store" [ "fennec.fur" ];
-      project "site_components" "examples/site/web/components" [ "site_store"; "fennec.fur" ];
-      project "site_handlers" "examples/site/web/handlers" [ "site_components"; "fennec" ];
-      project "fennec.fur" "fennec/fur" [ "fmt" ];
-      project "fennec" "fennec" [ "fennec.fur" ];
-      (installed ()) "fmt" "/opam/lib/fmt" [] ]
+let%fixture runner folder lib = Printf.sprintf "%s/.%s.inline-tests/inline-test-runner.exe" folder lib
+let%fixture chain ?files ?(preloaded = []) ?(folder = "den") lib libraries =
+  Result.map (fun t -> t.cmas) (derive ?files ~build_prefix ~describe:(graph libraries) ~preloaded ~lib ~runner:(runner folder lib) ())
 
-let%fixture test_target = "examples/site/widget_test/widget_test.exe"
+(* an app with two libraries of its own, on a framework that stands on something installed *)
+let%fixture den () =
+  [ project "app" "den" [ "money"; "fennec" ]; project "money" "den/vendor/money" [ "fennec.fur" ];
+    project "fennec" "fennec" [ "fennec.fur" ]; project "fennec.fur" "fennec/fur" [ "fmt" ]; installed () "fmt" "/opam/fmt" [] ]
 
-let%test "a project library the worker does NOT carry is loaded, before its dependents (no refusal)" =
-  (* drop "fennec" from the preload set — handlers needs it: it joins the chain from the build dir *)
-  match (chain ()) ~describe:(fixture ()) ~preloaded:[ "fennec.fur" ] ~test_libs:[ "site_handlers" ] ~target:test_target () with
-  | Error _ -> false
-  | Ok t ->
-    let idx p = List.find_index (( = ) p) t.cmas in
-    (match (idx "fennec/fennec.cma", idx "examples/site/web/handlers/site_handlers.cma") with
-     | Some a, Some b -> a < b
-     | _ -> false)
-    && not (List.mem "fennec/fur/fennec.fur.cma" t.cmas)
+let%test "each after what it needs, without what the worker has; then the program that runs the tests" =
+  chain ~preloaded:[ "fennec" ] "app" (den ()) = Ok [ "den/vendor/money/money.cma"; "den/app.cma" ]
+  && chain ~preloaded:[ "fennec.fur" ] "app" (den ()) = Ok [ "den/vendor/money/money.cma"; "fennec/fennec.cma"; "den/app.cma" ]
+  && chain ~preloaded:[ "app" ] "app" (den ()) = Ok []
+  && Result.map objects (derive ~build_prefix ~describe:(graph (den ())) ~preloaded:[ "app" ] ~lib:"app" ~runner:(runner "den" "app") ())
+     = Ok [ "den/.app.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo" ]
 
-let%test "a public library's archive is named after dune's INTERNAL name (bson.cma, not the public one)" =
-  let describe =
-    graph
-      [ project "fennec.bson" "fennec/data/bson" [] ~objects:"bson";
-        project "app_store" "app/store" [ "fennec.bson" ] ~objects:"app_store" ]
-  in
-  match (chain ()) ~describe ~preloaded:[] ~test_libs:[ "app_store" ] ~target:test_target () with
-  | Ok t -> t.cmas = [ "fennec/data/bson/bson.cma"; "app/store/app_store.cma" ]
-  | Error _ -> false
+let%test "an archive has the name that a library has for dune, not the public one" =
+  chain "app" [ project "fennec.bson" "data/bson" [] ~objects:"bson"; project "app" "den" [ "fennec.bson" ] ~objects:"app" ]
+  = Ok [ "data/bson/bson.cma"; "den/app.cma" ]
 
-let%test "an installed lib the worker lacks is loaded from its install dir; one it carries is skipped" =
-  let files = function "/opam/fmt" -> [ "fmt.cma" ] | "/opam/ext" -> [ "META"; "other.cma"; "sub.cma" ] | _ -> [] in
-  let describe =
-    graph
-      [ project "fennec.fur" "fennec/fur" [ "fmt" ];
-        (installed ()) "fmt" "/opam/fmt" [];
-        (installed ()) "ext.sub" "/opam/ext" [ "fmt" ];
-        project "site_store" "examples/site/web/store" [ "ext.sub"; "fennec.fur" ] ]
-  in
-  (* fmt rides in with the preloaded fennec.fur; ext.sub is new — and its dir holds two archives,
-     so the one named after the library's last segment is chosen *)
-  match (chain ()) ~files ~describe ~preloaded:[ "fennec.fur" ] ~test_libs:[ "site_store" ] ~target:test_target () with
-  | Ok t -> t.cmas = [ "/opam/ext/sub.cma"; "examples/site/web/store/site_store.cma" ]
-  | Error _ -> false
-
-let%test "an installed lib whose dir holds several archives, none named after it, is reported" =
-  let describe =
-    graph [ (installed ()) "amb" "/opam/amb" []; project "app" "app" [ "amb" ] ]
-  in
-  match (chain ()) ~files:(fun _ -> [ "a.cma"; "b.cma" ]) ~describe ~preloaded:[] ~test_libs:[ "app" ] ~target:test_target () with
-  | Error (No_archive "amb") -> true
-  | _ -> false
-
-let%test "an installed lib with no archive at all (a meta package) has nothing to load" =
-  (* fixture's fmt points at a dir that does not exist: nothing loadable, not an error *)
-  match (chain ()) ~describe:(fixture ()) ~preloaded:[] ~test_libs:[ "site_store" ] ~target:test_target () with
-  | Ok t -> not (List.exists (fun p -> Hunt_unit.contains p "fmt") t.cmas)
-  | Error _ -> false
-
-let%fixture preloaded = [ "fennec.fur"; "fennec" ]
-
-let%test "chain: app libs in dep order, the worker's own libs skipped, test cmo last" =
-  match
-    (chain ()) ~describe:(fixture ()) ~preloaded
-      ~test_libs:[ "fennec.fur"; "site_components"; "site_store"; "site_styles"; "site_handlers" ]
-      ~target:test_target ()
-  with
-  | Error _ -> false
-  | Ok t ->
-    (* store before components before handlers; styles present; the test cmo last; no framework cma *)
-    let cmas = t.cmas in
-    let idx name = List.find_index (fun p -> Hunt_unit.contains p name) cmas in
-    let i_store = idx "site_store" and i_comp = idx "site_components" and i_hand = idx "site_handlers" in
-    let ordered =
-      match (i_store, i_comp, i_hand) with
-      | Some a, Some b, Some c -> a < b && b < c
-      | _ -> false
-    in
-    ordered
-    && idx "site_styles" <> None
-    && not (List.exists (fun p -> Hunt_unit.contains p "fennec/fur") cmas)
-    && t.cmo = "examples/site/widget_test/.widget_test.eobjs/byte/dune__exe__Widget_test.cmo"
-
-let%test "chain: .cma path is <rel source_dir>/<name>.cma" =
-  match (chain ()) ~describe:(fixture ()) ~preloaded ~test_libs:[ "site_store" ] ~target:test_target () with
-  | Ok t -> t.cmas = [ "examples/site/web/store/site_store.cma" ]
-  | Error _ -> false
-
-let%test "fallback: an undeclared test lib is reported" =
-  match (chain ()) ~describe:(fixture ()) ~preloaded ~test_libs:[ "nope_lib" ] ~target:test_target () with
-  | Error (Unknown_lib "nope_lib") -> true
-  | _ -> false
-
-let%test "fallback: a describe of nothing, or of no meaning, yields No_describe" =
-  List.for_all
-    (fun describe -> (chain ()) ~describe ~preloaded ~test_libs:[ "site_store" ] ~target:test_target () = Error No_describe)
-    [ graph []; ""; "((root /x))" ]
-
-(* the full ordered object list the worker loads: cmas (deps first) then the test cmo *)
-let objects t = t.cmas @ [ t.cmo ]
-
-let%test "objects appends the cmo after the cmas" =
-  match (chain ()) ~describe:(fixture ()) ~preloaded ~test_libs:[ "site_store" ] ~target:test_target () with
-  | Ok t -> objects t = [ "examples/site/web/store/site_store.cma"; t.cmo ]
-  | Error _ -> false
-
-let%test "a test of the worker's own libs only yields an empty cma list + just the cmo" =
-  match (chain ()) ~describe:(fixture ()) ~preloaded ~test_libs:[ "fennec.fur" ] ~target:test_target () with
-  | Ok t -> t.cmas = [] && objects t = [ t.cmo ]
-  | Error _ -> false
-
-(* [derive_inline …]: the chain for an INLINE-test runner of library [lib] (an [(inline_tests …)]
-   stanza, no conventional [(test)] file). It is the same closure walk as {!derive} seeded by [lib]
-   ITSELF — so [lib]'s own [.cma] (which carries the registrations) lands in the chain alongside its
-   app-local deps — capped with the dune-generated runner [.cmo] ({!inline_runner_cmo}) instead of an
-   authored test module's. [runner_target] is the workspace-relative inline-test-runner.exe path. *)
-let derive_inline ~build_prefix ~describe ~preloaded ~lib ~runner_target () =
-  match derive ~build_prefix ~describe ~preloaded ~test_libs:[ lib ] ~target:runner_target () with
-  | Error _ as e -> e
-  | Ok t -> Ok { t with cmo = inline_runner_cmo ~runner_target }
-let%fixture inline_chain () = derive_inline ~build_prefix
-
-let%test "derive_inline: the lib's OWN .cma is in the chain (after its deps), capped by the runner .cmo" =
-  let runner = "examples/site/web/components/.site_components.inline-tests/inline-test-runner.exe" in
-  match (inline_chain ()) ~describe:(fixture ()) ~preloaded ~lib:"site_components" ~runner_target:runner () with
-  | Error _ -> false
-  | Ok t ->
-    let idx name = List.find_index (fun p -> Hunt_unit.contains p name) t.cmas in
-    (match (idx "site_store", idx "site_components") with Some a, Some b -> a < b | _ -> false)
-    && t.cmo = "examples/site/web/components/.site_components.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo"
-    && (match List.rev (objects t) with last :: _ -> last = t.cmo | [] -> false)
+let%test "an installed library is loaded from its folder, where there is no doubt which archive it is" =
+  let files = function "/opam/one" -> [ "one.cma" ] | "/opam/ext" -> [ "META"; "other.cma"; "sub.cma" ] | "/opam/two" -> [ "a.cma"; "b.cma" ] | _ -> [] in
+  let on name dir = chain ~files "app" [ installed () name dir []; project "app" "den" [ name ] ] in
+  on "one" "/opam/one" = Ok [ "/opam/one/one.cma"; "den/app.cma" ]
+  && on "ext.sub" "/opam/ext" = Ok [ "/opam/ext/sub.cma"; "den/app.cma" ]
+  && on "nothing" "/opam/nothing" = Ok [ "den/app.cma" ]
+  && on "two" "/opam/two" = Error (No_archive "two")
 
 let%test "of two apps in one workspace each has its own library app" =
-  let app folder = library (folder ^ ":app") (build_prefix ^ folder) [] in
-  let named_app = function Csexp.List [ kind; List (_ :: facts) ] -> Csexp.List [ kind; List (List [ Atom "name"; Atom "app" ] :: facts) ] | other -> other in
-  let describe = graph (List.map named_app [ app "den"; app "den/shop"; app "shop" ]) in
-  let archive folder =
-    match (inline_chain ()) ~describe ~preloaded:[] ~lib:"app" ~runner_target:(Filename.concat folder ".app.inline-tests/inline-test-runner.exe") () with
-    | Ok t -> t.cmas
-    | Error _ -> []
-  in
-  List.for_all (fun folder -> archive folder = [ folder ^ "/app.cma" ]) [ "den"; "den/shop"; "shop" ]
+  let app folder = project (folder ^ ":app") folder [] ~called:"app" in
+  List.for_all (fun folder -> chain ~folder "app" [ app "den"; app "den/shop"; app "shop" ] = Ok [ folder ^ "/app.cma" ]) [ "den"; "den/shop"; "shop" ]
 
-let%test "derive_inline: an unknown lib is reported (⇒ cold fallback)" =
-  match (inline_chain ()) ~describe:(fixture ()) ~preloaded ~lib:"nope_lib"
-          ~runner_target:"x/.nope_lib.inline-tests/inline-test-runner.exe" () with
-  | Error (Unknown_lib "nope_lib") -> true
-  | _ -> false
+let%test "what dune does not know, and a dune that says nothing" =
+  chain "nope" (den ()) = Error (Unknown_lib "nope")
+  && List.for_all (fun describe -> derive ~build_prefix ~describe ~preloaded:[] ~lib:"app" ~runner:(runner "den" "app") () = Error No_describe) [ graph []; ""; "((root /x))" ]

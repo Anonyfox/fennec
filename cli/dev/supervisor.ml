@@ -104,9 +104,7 @@ let run ~ui ?port ?agent_dir ?console:console_program ~targets ~exe ~assets () =
   Unix.putenv Dev_proto.env_esbuild_worker worker_socket;
   mark "esbuild-worker";
 
-  (* Unit feedback in the dev loop. Discover colocated inline-test runners plus conventional
-     *_test dune test executables under the watched app root, build them as watch targets, then
-     run only the executables whose mtimes advanced after each green settle. *)
+  (* the tests that stand in the app's code *)
   let watch_roots =
     let root_of_target target =
       if String.length target > 1 && target.[0] = '@' then

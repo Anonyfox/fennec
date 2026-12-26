@@ -10,14 +10,12 @@
 
     {[ (* one declaration → manifest + SW (via {!paw}) + the <head> snippet (via {!head_html}) *)
        let web_pwa = Fennec.Pwa.v "Fennec Site" ~theme_color:"#0f172a"
-                       ~icons:[ Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
+                       ~icons:[ Fennec.Pwa.icon ~sizes:"512x512" "/icon-512.png" ]
 
        let web =
-         Endpoint.make ~name:"web" ~hosts:[ "*" ] ()
-         |> Endpoint.pipe [ Fennec.Pwa.paw web_pwa ~assets:Assets.lookup ~precache:[ "/_apps/web/main.js" ] ]
-         |> Endpoint.app
-              (Fur_ssr.handler ~styles:Site_styles.css ~head_extra:(Pwa.head_html web_pwa)
-                 ~mounts:[ Web_app.Routes.mount ]) ]} *)
+         Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
+         |> Paw.pipe [ Fennec.Pwa.paw web_pwa ~assets:Assets.lookup ~precache:[ "/_apps/web/main.js" ] ]
+         |> Fennec.apps ~head:(Fennec.Pwa.head_html web_pwa) [ Pages.Routes.web ] ]} *)
 
 (** One manifest icon. *)
 type icon

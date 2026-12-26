@@ -1,4 +1,4 @@
-; What the server and the browser both need of a page of web/handlers/. Its server's part is in fennec.web.
+; What the server and the browser both need of a page with a load. Its server's part is in fennec.web.
 
 (library
  (name fennec_fur_handler)

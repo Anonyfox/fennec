@@ -13,18 +13,13 @@
     The framework's internals (dev-mode wiring, the CLI↔server protocol, livereload relay)
     are NOT exported here — they are implementation details of {!serve}.
 
-    {[ (* an app opens both: [Fennec] for serve/static/Fur, [Paw] for the HTTP toolkit *)
-       open Fennec
-       open Paw
+    {[ let main =
+         Paw.endpoint ~name:"main" ~hosts:[ "*" ] ()
+         |> Paw.pipe [ Paw.Logger.make (); Paw.Security_headers.make (); Fennec.static ~name:"webroot" ~assets:Assets.lookup ]
+         |> Fennec.apps [ Pages.Routes.main ]             (* all that is in web/apps/main/ *)
 
-       let web =
-         Paw.endpoint ~name:"web" ~hosts:[ "*" ] ()
-         |> Paw.pipe [ Logger.make (); Security_headers.make () ]
-         |> Paw.get "/api/health" (fun c -> Conn.json c {|{"ok":true}|})
-         |> Paw.app (Fur_ssr.handler ~styles:Site_styles.css ~mounts:[ Web_app.Routes.mount ])
-
-       let () = serve [ web ]                        (* plain HTTP *)
-       (* ~tls / ~acme for HTTPS; ~on_start:setup for boot (publications, a dev seed) *) ]} *)
+       let () = Fennec.serve [ main ]                     (* plain HTTP *)
+       (* ~tls or ~acme for HTTPS; ~on_start for what comes first (publications, a dev seed) *) ]} *)
 
 (** Accounts: the framework-native identity/session substrate. Password/email/OAuth/OIDC/SAML/
     passkey/MFA/org/SCIM batteries, passwordless route helpers, passkey JSON ceremonies, OIDC
@@ -59,10 +54,9 @@ module Sift = Sift
 
     One namespace ([open Fennec.Fur]) for everything that turns data into what a client sees:
     components & signals (live SPA, isomorphic core), and — for server-rendered HTML — the {!Fur.Handler}
-    response side ([html]/[redirect]/[flash]) and the {!Fur.Form}/{!Fur.Action} typed-input side. A
-    server "handler" reads typed inputs, runs Pulse/Accounts logic, and answers with a component
-    rendered to HTML. A file of web/handlers/ is one: its [serve] is {!Fur.Handler.serve} or {!Fur.Form.serve}. JSON APIs are hand-built with {!Fur.Respond}. Includes the
-    isomorphic Fur core, so [h]/[text]/[signal]/[to_html] are here too. *)
+    response side ([html]/[redirect]/[flash]) and the {!Fur.Form}/{!Fur.Action} typed-input side. A page of
+    [web/apps/] with a [load] or a [submit] is made of these two ({!Fur.Handler.serve}, {!Fur.Form.serve}); an address for machines answers with
+    {!Fur.Respond}. Includes the isomorphic Fur core, so [h]/[text]/[signal]/[to_html] are here too. *)
 module Fur : sig
   (* the [struct include] idiom keeps [vnode]/[attr]/[signal] EQUAL to the core Fur types (a bare
      [module type of Fur] would re-abstract them and break interop with Handler/Form) *)

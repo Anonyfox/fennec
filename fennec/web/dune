@@ -1,8 +1,8 @@
 ; fennec.web — typed server-side building blocks on Paw: server-rendered HTML responses (Handler),
 ; typed form/query INPUT over the Sift model (Form), typed path/query + JSON-body decode (Action),
 ; and JSON output building blocks (Respond). It owns NO new model — it projects the SAME Sift shape
-; (the one that powers collections + DDP methods) onto HTTP. The ppx makes one call of a file of
-; web/handlers/: Handler.serve or Form.serve.
+; (the one that powers collections + DDP methods) onto HTTP. The ppx makes one call of a page
+; with a load or a submit: Handler.serve or Form.serve.
 
 (library
  (name fennec_web)

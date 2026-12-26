@@ -1,23 +1,5 @@
-(* The "anonymous, cacheable frame → personalization snaps in" contract, in one component.
-
-   On the SERVER (SSR) the page is rendered user-blind: the always-on [__currentUser] live
-   publication is userId-scoped, but the native SSR Ddp_client registers no fetcher for it, so the
-   subscription resolves empty and [Fennec_accounts_client.current_user ()] stays [None]. The
-   server-rendered HTML is therefore identical for every visitor (and logged-out) → uniformly
-   edge/CDN-cacheable, and structurally cannot leak one user's data into a shared cached frame.
-
-   In the BROWSER the WebSocket upgrade carries the (HttpOnly) login cookie, the server seeds the
-   session userId, the [__currentUser] subscription re-scopes to the real user, the merge store fills
-   in, and this [user] signal recomputes — so "Hello, …" SNAPS IN over the "Sign in" frame.
-
-   The slot below is a FIXED height/width, so that None→Some transition is a clean swap with no
-   layout shift — the snap is a fill-in, not a reflow. See fennec/accounts/README.md, the section
-   "SSR + the reactive user (the anonymous, cacheable frame)".
-
-   NOTE — to see the snap live end-to-end, run the app (identity is always on)
-   with MONGO_URL set (`:memory:` in dev), then sign a user in (a tiny [login_with_password] form,
-   or the built-in /auth routes). With auth off the component still renders correctly — it just
-   stays on the anonymous frame, because [current_user ()] is always [None]. *)
+(* Who is there. The server draws the page for whoever asked for it, so the name stands in the first paint already; signing in or out
+   changes it while the page is open. The box has one size in both cases, so nothing around it moves. *)
 
 module Accounts = Fennec_accounts_client
 
@@ -29,19 +11,9 @@ module Accounts = Fennec_accounts_client
 .ub-hello { color: var(--brand); font-weight: 600 }
 |scss}]
 
-(* the default Accounts client ([current_user ()]) rides the page's one socket — the same one Task_list
-   reads through — so when a session exists in the browser the live [__currentUser] sub feeds the
-   [user] signal below. *)
-
 let make () =
-  (* SETUP: [current_user ()] : user option Fur.signal — Meteor's Meteor.user(), live over the
-     user document. [None] during SSR (the cacheable frame) and until hydration re-scopes the sub.
-     The trailing <span> is the RENDER thunk (ppx-wrapped): it reads [!user] in the markup, so it
-     recomputes when the live sub fills in — "Hello, …" SNAPS IN over the "Sign in" frame. *)
   let user = Accounts.current_user () in
   let name (u : Accounts.user) = Option.value u.username ~default:"there" in
-  (* ONE fixed-size slot — identical box whether anonymous or personalized, so the snap-in is a
-     fill, never a layout shift. *)
   <span className="user-badge">
     {match !user with
      | None ->
@@ -51,7 +23,7 @@ let make () =
      | Some u -> <span className="ub-hello">{"Hello, " ^ name u}</span>}
   </span>
 
-let%test "user_badge: the cacheable SSR frame is the anonymous one (Sign in / Guest, never personalized)" =
+let%test "a guest is asked to sign in" =
   let html = Fur.to_html (make () ()) in
   let has = Hunt_unit.contains html in
   has {|class="user-badge"|} && has "Sign in" && has "Guest" && not (has "Hello,")

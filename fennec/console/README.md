@@ -7,7 +7,7 @@ You evaluate against the **live runtime**, with the app's own modules in scope:
 ```
 fennec» Task.where Task.([%q title =~ "^Buy"])
 fennec» Accounts.create_user (Accounts.current ()) ~username:"ada" ~email:"ada@example.com" ()
-fennec» Main_app.Routes.mount
+fennec» Paths.Main.contact ()
 ```
 
 Three ways in, from any folder of the app:

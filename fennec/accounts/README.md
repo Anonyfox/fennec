@@ -27,148 +27,55 @@ deep-dives live under [`docs/`](docs/README.md).
 
 ---
 
-## SSR + the reactive user (the anonymous, cacheable frame)
+## Who is there, from the first paint on
 
-Fennec renders the page **server-side first**, then hydrates it in the browser. The contract for
-identity across that boundary is deliberate and worth stating outright:
-
-> **The SSR pass is the anonymous, cacheable frame; personalization snaps in on hydration.**
-
-**The mechanism.** The SSR data fetchers are **user-blind** — they take the published-document
-*params* only, never a `userId` (the server-side publication registry is keyed by name alone). So
-during the server render every userId-scoped subscription resolves as if **`userId = None`**: the
-always-on `__currentUser` publication yields no document, and the client-side
-`Fennec_accounts_client.user` / `user_id` signals (Meteor's `Meteor.user()` / `Meteor.userId()`)
-read `None`. The server-rendered HTML is therefore **identical for every visitor, signed-in or
-not**.
-
-Then the browser takes over: the WebSocket upgrade carries the (HttpOnly) login cookie, the server
-seeds the session `userId`, the userId-scoped subscriptions **re-scope** to the real user, the merge
-store fills in, and the signals recompute. Personalization **"snaps in"** over the anonymous frame —
-no full re-render, just the reactive slots updating.
-
-**Why this is the default (and a security property, not just a cache win).** Because the SSR frame
-is byte-identical for everyone, it is uniformly **edge/CDN-cacheable**, and it **structurally cannot
-leak one user's private data into a shared cached frame** — there is no per-user data in it to leak.
-Per-user SSR would be the opposite trade: the first paint would already be personalized (no snap),
-but the HTML would be uncacheable and one user's data would be one cache-key mistake away from
-another user's screen. Fennec picks cacheable-and-safe by default.
-
-**The userland rules.** Author components so the SSR frame is correct and public:
-
-1. **Render the anonymous / `None` view for SSR.** Read the live signal and branch on it; the `None`
-   arm is what the server emits and what every cached visitor sees first.
-
-   ```ocaml
-   module Accounts = Fennec_accounts_client
-
-   let make () =
-     let user = Accounts.current_user () in   (* SETUP: user option Fur.signal (live sub) *)
-     <span className="user-badge">            (* RENDER (trailing body): re-runs when `user` fills in *)
-       (match !user with
-        | None   -> <a href="/login">"Sign in"</a>           (* the SSR / cacheable frame *)
-        | Some u -> ("Hello, " ^ Option.value u.username ~default:"there"))
-     </span>
-   ```
-
-2. **Reserve the layout so the snap is a fill-in, not a layout shift.** Give the personalized slot a
-   fixed size (height / min-width) so the `None → Some` transition is a clean swap, not a reflow.
-   The "snap" should be visible as content appearing, never as the page jumping.
-
-3. **Auth-gated content renders its *gate*, never the protected content.** The SSR frame is
-   public and cacheable, so a component behind a login must server-render a **skeleton / redirect /
-   "sign in to continue"** placeholder and only reveal the protected content after hydration (when
-   `user` becomes `Some` and, if you need it, a role check passes). Never put data you would not put
-   on a billboard into the SSR output of a gated view — it will be cached and served to anonymous
-   visitors. (For hard server-side enforcement of a *route*, the request-time guards —
-   `Accounts.require_user` / `require_role` / `require_permission`, RBAC below — still apply; this
-   rule is about what the *rendered component tree* exposes.)
-
-The live signals (`user`, `user_id`, `logging_in`) and the verbs (`login_with_password`, `logout`,
-…) are the browser-side `Fennec_accounts_client` facade (`fennec.accounts.client`); the server side
-is `Accounts.user_id conn` in a handler. A worked end-to-end example of the skeleton→snap pattern —
-a fixed-slot badge that renders "Sign in" for SSR and "Hello, …" after hydration — is
-[`examples/site/web/components/user_badge.mlx`](../../examples/site/web/components/user_badge.mlx)
-(mounted in the web app's `layout.mlx`; its SSR `None`-frame is asserted by the inline `let%test` in
-that same file).
-
-That is **Mode A** — a file-tree SPA page (`Paw.app (Fur_ssr.handler …)`), which is Conn-blind by
-design. There is a second mode for the pages a classical server-rendered, authenticated app is built
-from, and it makes the *opposite* trade.
-
-### Mode B — the personalized server handler (seeded, no snap)
-
-A **standalone handler** (`web/handlers/<name>.mlx`, mounted with `Paw.get "/path"
-Handler.serve`) is the other half of the story. Unlike a Mode-A page, its server entry point —
-`load : conn -> 'p outcome` — **has the Conn**. So it can read the request user *server-side*, render
-the page **already personalized**, and **seed exactly that payload**; the client then decodes the same
-seed and hydrates **byte-identical — no anonymous frame, no snap**. (`load` is server-only: the
-`-handler` ppx strips it from the jsoo bundle, so the Conn/Accounts code never reaches the client.)
-
-The contract, end to end:
-
-> **A Mode-B `load` reads the userId off the Conn, renders personalized server-side, and seeds the
-> payload — so the first paint is already the user's, and hydration is byte-identical.**
-
-Inside `load`, both `Accounts.user_id conn` and `Accounts.current_user (Accounts.current ()) conn`
-(*"a convenience for SSR/handlers"*) are in scope. The blessed protected-handler idiom is the
-`Handler.guard` combinator — `match Accounts.user_id conn with Some uid -> … | None -> redirect login`,
-named:
+A page is drawn on the server for whoever asked for it. `Fennec_accounts_client.current_user ()` in a component is that person there already, and
+each publication gives what this person may see, by the same rule as over the socket: `~where:(fun ~user_id -> …)` gets the same id. So a page that
+belongs to somebody is complete before any JavaScript runs, and the browser takes it over as it stands.
 
 ```ocaml
-(* web/handlers/me.mlx — a personalized dashboard, authored as ONE .mlx *)
-module Email = struct
-  type t = { address : string; verified : bool } [@@deriving model]
-end
+module Accounts = Fennec_accounts_client
 
-(* the payload is EXACTLY the user-scoped data the page shows — this is what gets seeded + hydrated *)
-type t = { username : string; roles : string list; emails : Email.t list } [@@deriving model]
+let make () =
+  let user = Accounts.current_user () in
+  <span class="user-badge">
+    {match !user with
+     | None -> <a href="/login">Sign in</a>
+     | Some u -> <b>{"Hello, " ^ Option.value u.username ~default:"there"}</b>}
+  </span>
+```
 
-(* SERVER ONLY (stripped from the client bundle). [guard] bounces anonymous requests to /login; past
-   it, load the record and seed the trimmed payload via [render]. *)
+That is so for a sign-in with a form, which leaves a cookie. One over the socket (`login_with_password` in a component, as in Meteor) keeps its token in
+the browser: the server draws the page for a guest then, and the person is there once the socket is. `examples/chat` does that.
+
+**Nobody gets a page of somebody else.** Each drawing has data of its own, which ends with it, and the answer to somebody who is signed in says
+`Cache-Control: private`, so no cache in between keeps it. What is drawn for a guest is the same for all guests, and may be cached.
+(`fennec/pulse/app/test/test_ssr_viewer.ml` draws the pages of two people into each other.)
+
+**What a component does not show is not thereby hidden.** What somebody may read is decided by the publication and the method, what they may open by
+`Accounts.gate`, `require_user`, `require_role` and `require_permission`. The live signals and the verbs (`login_with_password`, `logout`, …) are in
+`Fennec_accounts_client`; on the server it is `Accounts.me ()`, or `Accounts.user_id conn`.
+
+### A page with a `load`
+
+Where a page needs more than its publications give, [`load`](../fur/handler/handler.mli) has the request. It asks who is there and hands on what
+this person may see. It is the server's alone and not in the page's script; only what it gives to `render`, a value with a codec, goes to the browser.
+
+```ocaml
+(* web/apps/main/me.mlx *)
+type t = { username : string; roles : string list } [@@deriving model]
+
 let load conn =
   guard conn ~user:Accounts.user_id ~login:"/login" @@ fun _uid ->
   match Accounts.current_user (Accounts.current ()) conn with
-  | Ok (Some u) ->
-    let emails =
-      List.map (fun (e : Accounts.email) -> { Email.address = e.address; verified = e.verified }) u.emails
-    in
-    render
-      { username = Option.value u.username ~default:"(no username)";
-        roles = Accounts.Roles.role_names u.roles;
-        emails }
+  | Ok (Some u) -> render { username = Option.value u.username ~default:"(no username)"; roles = Accounts.Roles.role_names u.roles }
   | Ok None | Error _ -> redirect "/login"
 
-(* ISOMORPHIC: payload -> vnode. SSRs on the server AND hydrates from the seed — sees only [t]. *)
-let view (p : t) = (* … render p.username / p.roles / p.emails … *)
+let view (me : t) = <h1>{"Signed in as " ^ me.username}</h1>
 ```
 
-`guard` (like `render` / `redirect`) is part of the handler runtime the `-handler` ppx opens inside
-`load`, so userland writes it bare. Its Conn type is abstract, so the caller passes the id extractor
-(`~user:Accounts.user_id`). On `Some uid` it runs the body, on `None` it `redirect`s to `login` — a
-server-side bounce *before* any personalized `render`.
-
-**Mode A vs Mode B — the decision.**
-
-| | **Mode A** — file-tree SPA page | **Mode B** — standalone handler |
-|---|---|---|
-| wired | `Paw.app (Fur_ssr.handler …)` | `Paw.get "/p" Handler.serve` |
-| SSR sees | no Conn (user-blind) | the **Conn** (the request user) |
-| first paint | anonymous, **cacheable** shell | **personalized**, authorized |
-| personalization | reactive **snap** on hydration | **seeded** in the payload, no snap |
-| use for | content / marketing / app-shells | dashboards / authed pages / classical SSR apps |
-
-The nuance that ties the two together: in Mode B, **put user-scoped data in the payload** — that is
-what is rendered personalized *and* seeded for byte-identical hydration; reactive subscriptions
-(`Fennec_accounts_client`, the `__currentUser` signal) remain the **Mode-A** post-hydration mechanism
-and stay the right tool for data that changes *live after* first paint. Pick Mode B when the page is
-private and must be correct on the first byte; pick Mode A when the shell is public and the
-personalization can fill in a beat later.
-
-A worked, runnable example is
-[`examples/site/web/handlers/me.mlx`](../../examples/site/web/handlers/me.mlx) (mounted at
-`/me` in `examples/site/server.ml`, alongside the `/login` + `/logout` routes that make it live; its
-personalized SSR frame is asserted by the inline `let%test_unit` in that same file).
+`guard` sends whoever is not signed in to the login before anything of the page is made. The whole file is
+[`examples/site/web/apps/main/me.mlx`](../../examples/site/web/apps/main/me.mlx).
 
 ---
 

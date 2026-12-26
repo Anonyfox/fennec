@@ -455,7 +455,6 @@ let evidence_of_file ?(syntax = []) ~root mention_index file =
        || Filename.basename rel_path = "routes.ml"
        || Filename.basename rel_path = "paths.ml"
        || Filename.basename rel_path = "wiring.ml"
-       || str_contains rel_path "/_client/"
     then []
     else
     let package = package_of_path rel_path in

@@ -148,7 +148,7 @@ let () =
         The end-to-end path the supervisor uses: an edit rebuilds the tested library's .cma (the watch
         builds a warm runner's bytecode objects, never its native exe) → run_changed sees the newest
         chain object advance → derives the chain (for an (inline_tests) runner: the tested lib + its
-        app-local deps + the generated runner .cmo, via Test_chain.derive_inline) → runs it via the
+        app-local deps + the generated runner .cmo, via Test_chain.derive) → runs it via the
         worker → parses the tally. We inject a hand-built describe (mirroring the real example graph;
         spawning `dune describe` here would deadlock under dune runtest) and simulate an implementation-
         only edit by bumping the library .cma's mtime (the runner .cmo and the native exe are untouched).

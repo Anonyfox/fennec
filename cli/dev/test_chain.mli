@@ -1,70 +1,38 @@
-(** Derive a dev-loop test's Dynlink chain from [dune describe workspace --format csexp].
+(** What the warm test worker ({!Test_worker}) loads to run the tests that stand in a library. It has the framework itself, and loads the rest
+    with every edit: whatever else the library needs, in that order, the library, and the program that dune makes to run its tests. *)
 
-    The warm test worker ({!Test_worker}) keeps the stable framework linked once and Dynlinks the rest per
-    edit. This module computes that rest: every library in the test's closure the worker does not already
-    carry (the closure of its preloaded libraries in the same graph), in dependency order — project
-    libraries from the build dir, installed ones from their install dir — followed by the test module's
-    [.cmo]. So any dependency an app adds stays on the warm path.
-
-    Pure given the describe text and the inputs, hence unit-tested on a synthetic describe fixture. *)
-
-(** A derived chain: load [cmas] first (dependency order, deps before dependents), then [cmo]. Project
-    archives and [cmo] are workspace-relative (dune targets, resolved against the build root); installed
-    archives are absolute. *)
 type t = {
-  cmas : string list;
-  cmo : string;
+  cmas : string list;  (** archives, each after those it needs: a project's by its path in the workspace, an installed one by its whole path *)
+  cmo : string;  (** the program *)
 }
 
-(** Why a test cannot be warm-pathed (or why derivation failed). *)
+(** Why there is none, so that the tests run in a program of their own. *)
 type error =
-  | Unknown_lib of string  (** a declared test dep is absent from the dune graph *)
-  | No_archive of string   (** an installed lib the worker lacks has several archives, none named after it *)
-  | No_describe            (** describe produced no libraries (build not ready / parse miss) *)
+  | Unknown_lib of string  (** dune does not know it *)
+  | No_archive of string  (** an installed library with several archives, none with its name *)
+  | No_describe  (** dune said nothing *)
 
-(** Human-readable rendering of an {!error}, for dev-log breadcrumbs. *)
 val error_to_string : error -> string
 
-(** [derive ~describe ~preloaded ~test_libs ~target] computes the chain, or an {!error}.
-
-    - [build_prefix] : what the paths of the describe begin with, before the workspace-relative part
-                       ({!Build_dir.describe_prefix})
-    - [describe]    : what [dune describe workspace --format csexp] says
-    - [preloaded]   : library names linked into the worker; their closure is provided, never reloaded
-    - [test_libs]   : the test stanza's direct [(libraries …)] names (describe omits [(test)] stanzas,
-                      so these come from the caller parsing the test's [dune])
-    - [target]      : the test exe's workspace-relative target ([…/<name>.exe])
-    - [files]       : the names in the folder of an installed library (default: those on the disk) *)
+(** Pure, but for a look into the folders of installed libraries.
+    @param files the names in such a folder (default: those on the disk)
+    @param build_prefix what the paths in [describe] begin with ({!Build_dir.describe_prefix})
+    @param describe what [dune describe workspace --format csexp] says
+    @param preloaded the libraries that the worker has, with all that these need
+    @param lib the library. Of several with this name, it is the one in the folder of [runner]
+    @param runner its [inline-test-runner.exe], by its path in the workspace *)
 val derive :
   ?files:(string -> string list) ->
   build_prefix:string ->
   describe:string ->
   preloaded:string list ->
-  test_libs:string list ->
-  target:string ->
-  unit ->
-  (t, error) result
-
-(** The full ordered object list the worker loads: [cmas] then [cmo]. *)
-val objects : t -> string list
-
-(** The byte [.cmo] of an [(inline_tests …)] runner, given its workspace-relative
-    [inline-test-runner.exe] target. dune generates the runner main into a fixed pseudo-exe [t], so the
-    object is [<dir>/.<lib>.inline-tests/.t.eobjs/byte/dune__exe__Main.cmo]. Loading it runs the tests the
-    chain's library [.cma]s registered. *)
-val inline_runner_cmo : runner_target:string -> string
-
-(** [derive_inline … ~lib ~runner_target] — the warm chain for an [(inline_tests)] runner of [lib]:
-    {!derive}'s closure seeded by [lib] itself (so [lib]'s own [.cma] is in the chain), capped with
-    {!inline_runner_cmo} instead of an authored test module. *)
-val derive_inline :
-  build_prefix:string ->
-  describe:string ->
-  preloaded:string list ->
   lib:string ->
-  runner_target:string ->
+  runner:string ->
   unit ->
   (t, error) result
+
+(** All that the worker loads, in this order. *)
+val objects : t -> string list
 
 (** Parse the [library] entries out of what [dune describe workspace --format csexp] says. Exposed for callers that
     want the graph directly; [derive] is the usual entry point. *)

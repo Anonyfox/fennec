@@ -51,17 +51,16 @@ type error_summary = { form_errors : string list; field_errors : (string * strin
 (** Group validation errors into the {!error_summary} shape. *)
 val summary : Sift.error list -> error_summary
 
-(** {2 Form-handler view-state + outcome}
+(** {2 A page with a form}
 
-    A [web/handlers/<name>.mlx] FORM handler is [view : ctx -> vnode] + [submit : conn -> t -> outcome]
-    (the fur ppx generates GET/POST/serve). The [view] reads this {!ctx}; [submit] returns an {!outcome}. *)
+    It has a [view : ctx -> vnode], which reads this {!ctx}, and a [submit : conn -> t -> outcome]. *)
 
 (** The form of this request: with what was sent if it is a POST. *)
 val of_conn : ?flash:string -> ?alert:string -> ?errors:Sift.error list -> Conn.t -> ctx
 
-(** The 422 re-render a form handler answers on [Again] / invalid input: the view over the errors, with
+(** What a form answers on [Again] and on input that is not valid, with a 422: the view over the errors, with
     every error it had no slot for listed in a [role="alert"] list ([ul.errors.form-errors]) before it —
-    so a refusal is never silent. Generated for every [.mlx] form handler. *)
+    so a refusal is never silent. *)
 val again_html :
   ?styles:string ->
   ?template:(Fur.Doc.ctx -> Fur.vnode) ->
@@ -70,7 +69,7 @@ val again_html :
   (ctx -> Fur.vnode) ->
   Conn.t
 
-(** What a form handler's [submit] returns — the framework renders it, so re-rendering HTML (error
+(** What a form's [submit] returns — the framework renders it, so re-rendering HTML (error
     states, awaiting corrections) is first-class: re-show the form with errors ([Again] — input
     preserved; codec-invalid input auto-does this), [Redirect] (post-redirect-get), or an arbitrary
     [Page]. Build with {!again}/{!redirect}/{!page}. *)
@@ -82,7 +81,7 @@ type outcome =
 (** Re-render the form with these per-field errors (wire-name, message), 422. *)
 val again : (string * string) list -> outcome
 
-(** What the ppx makes of a file of [web/handlers/] with a [submit]: a GET shows [view]; a POST reads the form through [codec] and
+(** What the ppx makes of a page with a [submit]: a GET shows [view]; a POST reads the form through [codec] and
     gives it to [submit]. Input that is not valid shows the form again with all that was typed, and so does a refusal of [submit]:
     [Fur.Invalid] has its reason beside the field, [Sift.Invalid] of a collection each of its own, and [Fur.Forbidden] stands above
     the form. A record that is not there is a 404 with [missing] as its page. *)
@@ -105,7 +104,7 @@ val page : Fur.vnode -> outcome
 
 (** {1 More than one action in a file}
 
-    [let%action remove ~user () = …] in a page of [web/handlers/] is what one of its buttons does. In the [view] it is its link, for the form of
+    [let%action remove ~user () = …] in a page is what one of its buttons does. In the [view] it is its link, for the form of
     that button. An argument with a label stands in the link; the first one without is [()]; each further one is a field of the form by its name,
     [(role : Mate.role)], or the whole form, [(t : Invite.t)]. [~conn] is the connection. The ppx makes these calls of it. *)
 
