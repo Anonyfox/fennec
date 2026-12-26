@@ -37,21 +37,11 @@
   margin-top: 1rem;
 }
 
-/* The /contact page. It is a server-rendered form handler (no bundle), so it renders through the
-   handler's minimal shell and links THIS sheet directly — these rules dress it to match the site. */
+/* The /contact page. */
 .contact {
   max-width: 40rem;
   margin: 0 auto;
   padding: 3rem 1.25rem 4rem;
-}
-.contact-brand {
-  font-family: var(--font-display);
-  font-size: 1.4rem;
-  font-weight: 700;
-  color: var(--espresso);
-  text-decoration: none;
-  display: inline-block;
-  margin-bottom: 2rem;
 }
 .contact-title {
   font-family: var(--font-display);

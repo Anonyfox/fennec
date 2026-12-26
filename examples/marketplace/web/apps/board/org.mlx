@@ -31,24 +31,22 @@ let view mine (f : Form.ctx) =
     | Some (o : Org.t) -> Form.prefill f codec { name = o.name; about = o.about; website = o.website; contact = o.contact }
     | None -> f
   in
-  <Chrome face=(Here.face ()) who=(Here.who ())>
-    <main class="wrap narrow">
-      <p class="crumbs"><a href="/dashboard">Dashboard</a> / Organization</p>
-      <h1 class="page-title">Your organization</h1>
-      {Form.flash f}
-      <form class="form" method="post" action="/org" data_org="">
-        <label class="field"><span class="field-label">Name</span>
-          <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") />{Form.error f "name"}</label>
-        <label class="field"><span class="field-label">About — on your public page</span>
-          <textarea name="about" rows=5>{Form.value f "about"}</textarea>{Form.error f "about"}</label>
-        <label class="field"><span class="field-label">Website</span>
-          <input name="website" type="url" value=(Form.value f "website") placeholder="https://" />{Form.error f "website"}</label>
-        <label class="field"><span class="field-label">Where applications are emailed</span>
-          <input name="contact" attrs=(Form.input_attrs Fields.contact) value=(Form.value f "contact") />{Form.error f "contact"}</label>
-        <button class="button" type="submit">Save</button>
-      </form>
-    </main>
-  </Chrome>
+  <main class="wrap narrow">
+    <p class="crumbs"><a href="/dashboard">Dashboard</a> / Organization</p>
+    <h1 class="page-title">Your organization</h1>
+    {Form.flash f}
+    <form class="form" method="post" action="/org" data_org="">
+      <label class="field"><span class="field-label">Name</span>
+        <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") />{Form.error f "name"}</label>
+      <label class="field"><span class="field-label">About — on your public page</span>
+        <textarea name="about" rows=5>{Form.value f "about"}</textarea>{Form.error f "about"}</label>
+      <label class="field"><span class="field-label">Website</span>
+        <input name="website" type="url" value=(Form.value f "website") placeholder="https://" />{Form.error f "website"}</label>
+      <label class="field"><span class="field-label">Where applications are emailed</span>
+        <input name="contact" attrs=(Form.input_attrs Fields.contact) value=(Form.value f "contact") />{Form.error f "contact"}</label>
+      <button class="button" type="submit">Save</button>
+    </form>
+  </main>
 
 let submit me (t : t) =
   if not (web_url t.website) then again [ ("website", "Start it with https:// (or leave it empty)") ]

@@ -15,8 +15,6 @@ type t = {
 }
 [@@deriving model]
 
-let missing () = <Desk_frame who=(Here.who ())><h1>No such den</h1><p><a href="/">Back to the queue</a></p></Desk_frame>
-
 let%action dismiss (moderator, l) =
   Reports.dismiss moderator l.id;
   redirect ~flash:"Reports dismissed — the den stays up" "/"
@@ -27,7 +25,7 @@ let view (_, l) (f : Form.ctx) =
   let lid = l.id in
   let reports = Reports.open_on lid in
   let org = Org.find_one Org.([%q id = l.org]) in
-  <Desk_frame who=(Here.who ())>
+  <>
     <p><a href="/">← The queue</a></p>
     <h1>{l.title}</h1>
     <p class="meta"><Status_chip status=l.status />{" " ^ l.org_name ^ " · " ^ Listing.salary_label l ^ " · " ^ Listing.region_label l.region ^ " · " ^ Listing.den_type_label l.den_type ^ (if l.remote then " · remote-friendly" else "")}</p>
@@ -65,7 +63,7 @@ let view (_, l) (f : Form.ctx) =
      | _ -> <p class="muted">{"Nothing to decide — this den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ "."}</p>}
     <h2>History</h2>
     <History_list events=l.history />
-  </Desk_frame>
+  </>
 
 let submit (moderator, l) (t : t) =
   let decide () =

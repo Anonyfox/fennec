@@ -15,10 +15,9 @@ let recent () =
 
 let view _me (f : Form.ctx) =
   let () = Head.title "Import — Burrowbook" in
-  <Page section="/import" me=(Here.staff ())>
+  <main class="card-page">
     <h1>"Import a spreadsheet"</h1>
     <ol class="steps"><li class="on">"1 · Upload"</li><li>"2 · Review"</li><li>"3 · Confirm"</li></ol>
-    {Form.flash f}
     <p class="lead">"A CSV with a header row — what Excel, Numbers or Sheets save. The columns Burrowbook reads:"</p>
     <p class="columns">{each Sheet.columns (fun c -> <code key=(c)>{text c}</code>)}</p>
     <p class="fine">"Name and region are required; the rest may be blank. Nothing is added until you've seen the preview."</p>
@@ -44,7 +43,7 @@ let view _me (f : Form.ctx) =
            </tbody>
          </table>
        </section>}
-  </Page>
+  </main>
 
 let submit ~conn me () =
   match Paw.Conn.file conn "sheet" with

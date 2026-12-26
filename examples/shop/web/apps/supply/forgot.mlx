@@ -5,14 +5,10 @@ type t = { email : string [@trim] [@non_empty] [@email] [@max_len 120] } [@@deri
 let frame title inside =
   let () = Head.title (title ^ " — Fennec Supply Co.") in
   let () = Head.meta ~name:"robots" "noindex" in
-  <div id="app-root">
-    <Site_nav count=(Pack.count (Pack.current ())) signed_in=false />
-    <main class="wrap narrow">
-      <h1 class="page-title">{title}</h1>
-      {inside}
-    </main>
-    <Site_footer />
-  </div>
+  <main class="wrap narrow">
+    <h1 class="page-title">{title}</h1>
+    {inside}
+  </main>
 
 let view () (f : Form.ctx) =
   frame "A new password"

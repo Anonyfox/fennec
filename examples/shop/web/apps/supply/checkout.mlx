@@ -30,50 +30,45 @@ let view () (f : Form.ctx) =
   let () = Head.title "Checkout — Fennec Supply Co." in
   let () = Head.meta ~name:"robots" "noindex" in
   let cart = Pack.price (Pack.current ()) in
-  let signed_in = Fennec.Accounts.me () <> None in
-  <div id="app-root">
-    <Site_nav count=cart.count signed_in=signed_in />
-    <main class="wrap">
-      <h1 class="page-title">Checkout</h1>
-      {match cart.lines with
-       | [] -> <p class="empty">Your pack is empty. <a href="/search">Find some gear</a> first.</p>
-       | lines ->
-         <div class="checkout">
-           <form class="form" method="post" action="/checkout" data_checkout="">
-             {field f "email" "Email — your confirmation goes here" Fields.email}
-             {field f "name" "Full name" Fields.name}
-             {field f "address" "Street address" Fields.address}
-             <div class="row">
-               {field f "postcode" "Postcode" Fields.postcode}
-               {field f "city" "City" Fields.city}
-             </div>
-             {field f "country" "Country" Fields.country}
-             <button class="button" type="submit">{"Place order · " ^ Money.format cart.total}</button>
-             <p class="fine">No card needed now — we hold your gear and send payment details by email.</p>
-           </form>
-           <section>
-             <h2>Your pack</h2>
-             {Form.error f "pack"}
-             <table class="osum">
-               <tbody>
-                 {each lines (fun (l : Pack.line) ->
-                    <tr key=l.product.slug>
-                      <td class="qty">{string_of_int l.qty ^ " ×"}</td>
-                      <td>{l.product.name}</td>
-                      <td class="num">{Money.format l.total}</td>
-                    </tr>)}
-               </tbody>
-               <tfoot>
-                 <tr><td></td><td>Shipping</td><td class="num">{if cart.shipping = 0 then "free" else Money.format cart.shipping}</td></tr>
-                 <tr class="grand"><td></td><td>Total</td><td class="num">{Money.format cart.total}</td></tr>
-               </tfoot>
-             </table>
-             <p><a href="/cart">← Change your pack</a></p>
-           </section>
-         </div>}
-    </main>
-    <Site_footer />
-  </div>
+  <main class="wrap">
+    <h1 class="page-title">Checkout</h1>
+    {match cart.lines with
+     | [] -> <p class="empty">Your pack is empty. <a href="/search">Find some gear</a> first.</p>
+     | lines ->
+       <div class="checkout">
+         <form class="form" method="post" action="/checkout" data_checkout="">
+           {field f "email" "Email — your confirmation goes here" Fields.email}
+           {field f "name" "Full name" Fields.name}
+           {field f "address" "Street address" Fields.address}
+           <div class="row">
+             {field f "postcode" "Postcode" Fields.postcode}
+             {field f "city" "City" Fields.city}
+           </div>
+           {field f "country" "Country" Fields.country}
+           <button class="button" type="submit">{"Place order · " ^ Money.format cart.total}</button>
+           <p class="fine">No card needed now — we hold your gear and send payment details by email.</p>
+         </form>
+         <section>
+           <h2>Your pack</h2>
+           {Form.error f "pack"}
+           <table class="osum">
+             <tbody>
+               {each lines (fun (l : Pack.line) ->
+                  <tr key=l.product.slug>
+                    <td class="qty">{string_of_int l.qty ^ " ×"}</td>
+                    <td>{l.product.name}</td>
+                    <td class="num">{Money.format l.total}</td>
+                  </tr>)}
+             </tbody>
+             <tfoot>
+               <tr><td></td><td>Shipping</td><td class="num">{if cart.shipping = 0 then "free" else Money.format cart.shipping}</td></tr>
+               <tr class="grand"><td></td><td>Total</td><td class="num">{Money.format cart.total}</td></tr>
+             </tfoot>
+           </table>
+           <p><a href="/cart">← Change your pack</a></p>
+         </section>
+       </div>}
+  </main>
 
 let submit ~conn () (t : t) =
   let buyer =

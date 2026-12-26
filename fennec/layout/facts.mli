@@ -5,6 +5,7 @@ type side = On_the_server | In_the_browser
 
 type t = {
   static : string list;  (** the apps without a script *)
+  lost : string list;  (** the apps with a page for what is not there, [not_found.mlx] *)
   live : string list;  (** the pages with a script of their own, {!Model.Live} *)
   plain : string list;  (** those that answer with HTML alone, {!Model.Plain} *)
   names : string list;  (** {!Model.covered} *)

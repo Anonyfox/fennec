@@ -1,5 +1,5 @@
 (* The board's frame around a page: the role-aware nav, the page, the footer. The board's layout wraps
-   the pages in it, and each form (join, post, apply …) its own view. *)
+   the pages in it. *)
 [%%style {scss|
 .foot { background: var(--night); color: #aab3c9; padding: 2rem 0; font-size: .9rem; margin-top: 2rem }
 .foot b { color: #fff }

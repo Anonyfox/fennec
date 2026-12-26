@@ -20,32 +20,30 @@ let load ~slug me = render (listing slug, Access.email_of me)
 
 let view (listing, email) (f : Form.ctx) =
   let () = Head.meta ~name:"robots" "noindex" in
-  <Chrome face=(Here.face ()) who=(Here.who ())>
-    <main class="wrap narrow">
-      {match listing with
-       | None ->
-         let () = Head.title "Not taking applications — Denhunt" in
-         <><h1 class="page-title">This den isn't taking applications</h1><p><a href="/search">See the dens that are</a>.</p></>
-       | Some l ->
-         let () = Head.title ("Apply: " ^ l.title ^ " — Denhunt") in
-         <>
-           <p class="crumbs"><a href={"/job/" ^ l.slug}>{l.title}</a> / Apply</p>
-           <h1 class="page-title">{"Apply: " ^ l.title}</h1>
-           <p class="lead">{l.org_name ^ " · " ^ Listing.salary_label l}</p>
-           <form class="form" method="post" enctype="multipart/form-data" data_apply_form="">
-             <label class="field"><span class="field-label">Your name</span>
-               <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") autocomplete="name" />{Form.error f "name"}</label>
-             <label class="field"><span class="field-label">Email the employer can answer</span>
-               <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value ~initial:email f "email") autocomplete="email" />{Form.error f "email"}</label>
-             <label class="field"><span class="field-label">A note (optional)</span>
-               <textarea name="note" rows=5 maxlength=2000>{Form.value f "note"}</textarea>{Form.error f "note"}</label>
-             <label class="field"><span class="field-label">Your CV — a PDF or a .txt file, up to 2 MB</span>
-               <input name="cv" type="file" accept=".pdf,.txt,application/pdf,text/plain" required=true />{Form.error f "cv"}</label>
-             <button class="button" type="submit">Send my application</button>
-           </form>
-         </>}
-    </main>
-  </Chrome>
+  <main class="wrap narrow">
+    {match listing with
+     | None ->
+       let () = Head.title "Not taking applications — Denhunt" in
+       <><h1 class="page-title">This den isn't taking applications</h1><p><a href="/search">See the dens that are</a>.</p></>
+     | Some l ->
+       let () = Head.title ("Apply: " ^ l.title ^ " — Denhunt") in
+       <>
+         <p class="crumbs"><a href={"/job/" ^ l.slug}>{l.title}</a> / Apply</p>
+         <h1 class="page-title">{"Apply: " ^ l.title}</h1>
+         <p class="lead">{l.org_name ^ " · " ^ Listing.salary_label l}</p>
+         <form class="form" method="post" enctype="multipart/form-data" data_apply_form="">
+           <label class="field"><span class="field-label">Your name</span>
+             <input name="name" attrs=(Form.input_attrs Fields.name) value=(Form.value f "name") autocomplete="name" />{Form.error f "name"}</label>
+           <label class="field"><span class="field-label">Email the employer can answer</span>
+             <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value ~initial:email f "email") autocomplete="email" />{Form.error f "email"}</label>
+           <label class="field"><span class="field-label">A note (optional)</span>
+             <textarea name="note" rows=5 maxlength=2000>{Form.value f "note"}</textarea>{Form.error f "note"}</label>
+           <label class="field"><span class="field-label">Your CV — a PDF or a .txt file, up to 2 MB</span>
+             <input name="cv" type="file" accept=".pdf,.txt,application/pdf,text/plain" required=true />{Form.error f "cv"}</label>
+           <button class="button" type="submit">Send my application</button>
+         </form>
+       </>}
+  </main>
 
 let submit ~slug ~conn me (t : t) =
   match listing slug with

@@ -11,29 +11,24 @@ type t = {
 let view () (f : Form.ctx) =
   let () = Head.title "Open an account — Fennec Supply Co." in
   let () = Head.meta ~name:"robots" "noindex" in
-  let count = Pack.count (Pack.current ()) in
-  <div id="app-root">
-    <Site_nav count=count signed_in=false />
-    <main class="wrap">
-      <h1 class="page-title">Open an account</h1>
-      <p class="lead">Keep your orders in one place. Checking out as a guest works just as well.</p>
-      <form class="form" method="post" action="/signup" data_signup="">
-        <label class="field">
-          <span class="field-label">Email</span>
-          <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") autocomplete="email" />
-          {Form.error f "email"}
-        </label>
-        <label class="field">
-          <span class="field-label">Password — eight characters or more</span>
-          <input name="password" type="password" attrs=(Form.input_attrs Fields.password) autocomplete="new-password" />
-          {Form.error f "password"}
-        </label>
-        <button class="button" type="submit">Open my account</button>
-        <p class="fine">Already have one? <a href="/login">Sign in</a></p>
-      </form>
-    </main>
-    <Site_footer />
-  </div>
+  <main class="wrap">
+    <h1 class="page-title">Open an account</h1>
+    <p class="lead">Keep your orders in one place. Checking out as a guest works just as well.</p>
+    <form class="form" method="post" action="/signup" data_signup="">
+      <label class="field">
+        <span class="field-label">Email</span>
+        <input name="email" attrs=(Form.input_attrs Fields.email) value=(Form.value f "email") autocomplete="email" />
+        {Form.error f "email"}
+      </label>
+      <label class="field">
+        <span class="field-label">Password — eight characters or more</span>
+        <input name="password" type="password" attrs=(Form.input_attrs Fields.password) autocomplete="new-password" />
+        {Form.error f "password"}
+      </label>
+      <button class="button" type="submit">Open my account</button>
+      <p class="fine">Already have one? <a href="/login">Sign in</a></p>
+    </form>
+  </main>
 
 let submit ~conn () (t : t) =
   let acc = Accounts.current () in

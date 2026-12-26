@@ -11,14 +11,14 @@ let view me (f : Form.ctx) =
     Form.prefill f codec
       { name = ""; region = List.hd Region.all; size = Den.Burrow; tags = ""; phone = ""; owner = Some me }
   in
-  <Page section="/dens" me=(Here.staff ())>
+  <main class="card-page">
     <p class="crumbs"><a href="/dens">"← Dens"</a></p>
     <h1>"New den"</h1>
     <form class="form" method="post" action="/new" data_den_form="new">
       <Den_fields f=(f) owners=(if Here.role () = Some Manager then Staffing.owners () else []) />
       <button class="button" type="submit">"Add the den"</button>
     </form>
-  </Page>
+  </main>
 
 let submit me (t : t) =
   let d, _ = Book.add_den me t.name t.region t.size t.tags t.phone (Option.value t.owner ~default:"") in

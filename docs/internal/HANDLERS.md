@@ -17,6 +17,14 @@ Live data and behaviour do not cross either. The page subscribes again, on the o
 
 A form has no script at all. It is HTML that is sent, answered with a redirect, or shown again with what was written in it.
 
+## What stands around it
+
+The page is drawn first, with its status and all it says, and then the layout of its app around it, which shows it with `outlet ()`. In the `<head>` the page has the
+last word. The form that comes back, a `page …` and what is not there stand in the same frame, and so does a page that `server.ml` mounts at a second address: it
+brings its layout along.
+
+The layout is HTML there, also in a live app. The script of a page is for the page alone, and a form has none. A layout is links and forms, and those work.
+
 ## Several buttons: `let%action`
 
 A page has one `submit`, and often more buttons: remove a member, change a role. Each is a `let%action` in the same file.

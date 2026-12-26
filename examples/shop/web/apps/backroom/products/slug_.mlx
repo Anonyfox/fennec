@@ -63,36 +63,33 @@ let view existing (f : Form.ctx) =
     </label>
   in
   let cat = Form.value f "category" in
-  <div class="office">
-    <nav class="side"><b>Back room</b><a href="/">Orders</a><a href="/stock">Stock</a><a href="/products">Products</a></nav>
-    <main class="desk">
-      <p><a href="/products">← Products</a></p>
-      <h1>{match existing with Some p -> p.name | None -> "New product"}</h1>
-      {Form.flash f}
-      <form class="form card" method="post" data_product_form="">
-        {input "name" "Name" ()}
-        {input "slug" "Slug — the URL (/gear/…) and the image name" ()}
-        {input "tagline" "Tagline" ()}
-        <label class="field">
-          <span class="field-label">Description</span>
-          <textarea name="description">{Form.value f "description"}</textarea>
-          {Form.error f "description"}
-        </label>
-        {input "price" "Price in dollars (e.g. 48.00)" ()}
-        <label class="field">
-          <span class="field-label">Category</span>
-          <select name="category">
-            {each Product.categories (fun c ->
-               let s = Product.category_slug c in
-               <option key=s value=s selected=(cat = s)>{Product.category_label c}</option>)}
-          </select>
-        </label>
-        {input "stock" "On the shelf" ~kind:"number" ()}
-        <label class="field"><span><input type="checkbox" name="featured" value="true" checked=(Form.checked f "featured") /> Featured on the front page</span></label>
-        <button class="btn" type="submit">{match existing with Some _ -> "Save" | None -> "Create"}</button>
-      </form>
-    </main>
-  </div>
+  <>
+    <p><a href="/products">← Products</a></p>
+    <h1>{match existing with Some p -> p.name | None -> "New product"}</h1>
+    {Form.flash f}
+    <form class="form card" method="post" data_product_form="">
+      {input "name" "Name" ()}
+      {input "slug" "Slug — the URL (/gear/…) and the image name" ()}
+      {input "tagline" "Tagline" ()}
+      <label class="field">
+        <span class="field-label">Description</span>
+        <textarea name="description">{Form.value f "description"}</textarea>
+        {Form.error f "description"}
+      </label>
+      {input "price" "Price in dollars (e.g. 48.00)" ()}
+      <label class="field">
+        <span class="field-label">Category</span>
+        <select name="category">
+          {each Product.categories (fun c ->
+             let s = Product.category_slug c in
+             <option key=s value=s selected=(cat = s)>{Product.category_label c}</option>)}
+        </select>
+      </label>
+      {input "stock" "On the shelf" ~kind:"number" ()}
+      <label class="field"><span><input type="checkbox" name="featured" value="true" checked=(Form.checked f "featured") /> Featured on the front page</span></label>
+      <button class="btn" type="submit">{match existing with Some _ -> "Save" | None -> "Create"}</button>
+    </form>
+  </>
 
 let submit ~slug () (t : t) =
   match cents_of_string t.price with

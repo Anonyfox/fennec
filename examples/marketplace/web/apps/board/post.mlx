@@ -44,48 +44,46 @@ let view existing (f : Form.ctx) =
       {Form.error f name}
     </label>
   in
-  <Chrome face=(Here.face ()) who=(Here.who ())>
-    <main class="wrap">
-      <p class="crumbs"><a href="/dashboard">Dashboard</a> / {match existing with Some l -> l.title | None -> "New den"}</p>
-      <h1 class="page-title">{match existing with Some _ -> "Edit your den" | None -> "Post a den"}</h1>
-      {match existing with
-       | Some l when not (Listing.editable l) ->
-         <p class="notice bad">{"This den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ " — its text can't change now."}</p>
-       | _ ->
-         <form class="form" method="post" data_post_listing="">
-           {input "title" "Title — what the den is" ()}
-           {input "summary" "One line for the card" ()}
-           <label class="field">
-             <span class="field-label">The full description</span>
-             <textarea name="description" rows=8>{Form.value f "description"}</textarea>
-             {Form.error f "description"}
+  <main class="wrap">
+    <p class="crumbs"><a href="/dashboard">Dashboard</a> / {match existing with Some l -> l.title | None -> "New den"}</p>
+    <h1 class="page-title">{match existing with Some _ -> "Edit your den" | None -> "Post a den"}</h1>
+    {match existing with
+     | Some l when not (Listing.editable l) ->
+       <p class="notice bad">{"This den is " ^ String.lowercase_ascii (Listing.status_label l.status) ^ " — its text can't change now."}</p>
+     | _ ->
+       <form class="form" method="post" data_post_listing="">
+         {input "title" "Title — what the den is" ()}
+         {input "summary" "One line for the card" ()}
+         <label class="field">
+           <span class="field-label">The full description</span>
+           <textarea name="description" rows=8>{Form.value f "description"}</textarea>
+           {Form.error f "description"}
+         </label>
+         <div class="row">
+           <label class="field"><span class="field-label">Region</span>
+             <select name="region">
+               {each Listing.regions (fun r -> let s = Listing.region_slug r in <option key=s value=s selected=(region = s)>{Listing.region_label r}</option>)}
+             </select>
            </label>
-           <div class="row">
-             <label class="field"><span class="field-label">Region</span>
-               <select name="region">
-                 {each Listing.regions (fun r -> let s = Listing.region_slug r in <option key=s value=s selected=(region = s)>{Listing.region_label r}</option>)}
-               </select>
-             </label>
-             <label class="field"><span class="field-label">Den type</span>
-               <select name="den_type">
-                 {each Listing.den_types (fun d -> let s = Listing.den_type_slug d in <option key=s value=s selected=(den_type = s)>{Listing.den_type_label d}</option>)}
-               </select>
-             </label>
-           </div>
-           <label class="check"><input type="checkbox" name="remote" value="1" checked=(Form.checked f "remote") />Remote-friendly</label>
-           <div class="row">
-             {input "salary_min" "Salary from (acorns a year)" ~kind:"number" ()}
-             {input "salary_max" "Salary to (acorns a year)" ~kind:"number" ()}
-           </div>
-           <p class="fine">The band is required and shown on every card — dens with a salary get more applications.</p>
-           <label class="honey" aria_hidden="true">Leave this empty<input name="website" tabindex=(-1) autocomplete="off" /></label>
-           <div class="actions">
-             <button class="button" type="submit" name="intent" value="submit">Send to review</button>
-             <button class="button ghost" type="submit" name="intent" value="draft">Save as draft</button>
-           </div>
-         </form>}
-    </main>
-  </Chrome>
+           <label class="field"><span class="field-label">Den type</span>
+             <select name="den_type">
+               {each Listing.den_types (fun d -> let s = Listing.den_type_slug d in <option key=s value=s selected=(den_type = s)>{Listing.den_type_label d}</option>)}
+             </select>
+           </label>
+         </div>
+         <label class="check"><input type="checkbox" name="remote" value="1" checked=(Form.checked f "remote") />Remote-friendly</label>
+         <div class="row">
+           {input "salary_min" "Salary from (acorns a year)" ~kind:"number" ()}
+           {input "salary_max" "Salary to (acorns a year)" ~kind:"number" ()}
+         </div>
+         <p class="fine">The band is required and shown on every card — dens with a salary get more applications.</p>
+         <label class="honey" aria_hidden="true">Leave this empty<input name="website" tabindex=(-1) autocomplete="off" /></label>
+         <div class="actions">
+           <button class="button" type="submit" name="intent" value="submit">Send to review</button>
+           <button class="button ghost" type="submit" name="intent" value="draft">Save as draft</button>
+         </div>
+       </form>}
+  </main>
 
 let done_ (l : Listing.t) msg = Form.redirect ~flash:msg ("/listings/" ^ l.id)
 

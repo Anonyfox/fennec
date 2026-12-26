@@ -33,12 +33,14 @@ val respond : ?status:int -> Conn.t -> string -> Conn.t
     resolved Head metadata; [~styles] inlines scoped CSS; [~template] overrides the document shell.
     Inside {!scope}, a view that called [Fur.not_found ()] (its record isn't there) answers 404, like a
     routed page; an explicit [~status] wins. [~lead] is rendered AFTER the view and placed before it —
-    a notice that depends on what the view did (see [Form.again_html]). *)
+    a notice that depends on what the view did (see [Form.again_html]). [~layout] stands around it all, and shows it with
+    [Fur.outlet ()]. *)
 val html :
   ?status:int ->
   ?styles:string ->
   ?head:string ->
   ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  ?layout:(unit -> unit -> Fur.vnode) ->
   ?lead:(unit -> Fur.vnode) ->
   Conn.t ->
   Fur.vnode ->
@@ -48,13 +50,20 @@ val html :
 
     A page with a [load] or a [submit] answers its address by itself, in the frame of its app. *)
 
-(** What stands around a page: the styles and the document of its app, and what is shown when something is not there. *)
-type frame = { styles : string; template : Fur.Doc.ctx -> Fur.vnode; missing : unit -> Fur.vnode }
+(** What stands around a page: the styles, the document and the layout of its app, and what is shown in there when something is not there.
+    The layout is HTML around such a page, also in a live app: the script of the page, if it has one, is for the page alone. *)
+type frame = {
+  styles : string;
+  template : Fur.Doc.ctx -> Fur.vnode;
+  layout : (unit -> unit -> Fur.vnode) option;
+  missing : unit -> Fur.vnode;
+}
 
-val frame : ?styles:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> ?missing:(unit -> Fur.vnode) -> unit -> frame
+val frame :
+  ?styles:string -> ?template:(Fur.Doc.ctx -> Fur.vnode) -> ?layout:(unit -> unit -> Fur.vnode) -> ?missing:(unit -> Fur.vnode) -> unit -> frame
 
 (** {!html} in this frame. *)
-val shown : ?status:int -> frame -> Conn.t -> Fur.vnode -> Conn.t
+val shown : ?status:int -> ?lead:(unit -> Fur.vnode) -> frame -> Conn.t -> Fur.vnode -> Conn.t
 
 (** [answering frame conn answer] is [answer ()] for this request, with its address in reach as in {!scope}. What is not there is a 404
     with [frame.missing], whoever says so: what [access] asks, a [load], a [view] or the workflow behind a [submit]. *)

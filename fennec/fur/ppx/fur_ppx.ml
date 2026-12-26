@@ -90,7 +90,7 @@ let file_of_app str =
         let str = in_place ~at str in
         open_names (Address_file.lower ~at (App.uncover facts str))
       else
-        let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
+        let chrome = { Chrome.template = "Frames." ^ app; styles = "Styles.css"; layout = Some "Layout.make"; lost = (if List.mem app facts.lost then Some "Not_found.make" else None); script = "/_apps/" ^ Model.name app file ^ "/main.js" } in
         let at = parts_of (List.map Fur_tools.Routes.segment (String.split_on_char '/' (Filename.remove_extension file))) in
         let kind = if List.mem page facts.live then Page_of { live = true; at; chrome } else if List.mem page facts.plain then Page_of { live = false; at; chrome } else Component in
         if is_layout then told (says_who ~what:"the layout of an app" str);
@@ -131,7 +131,7 @@ type%fixture side_of = A_method | A_page
 let%fixture side ~browser kind path text =
   let source = Lexing.from_string text in
   Lexing.set_filename source path;
-  let frame = { Chrome.template = "Frame.make"; styles = "Styles.css"; script = "/greet.js" } in
+  let frame = { Chrome.template = "Frame.make"; styles = "Styles.css"; layout = Some "Layout.make"; lost = Some "Not_found.make"; script = "/greet.js" } in
   let kind_of str =
     match kind with
     | A_method -> if Filename.check_suffix path ".mlx" then Method else Helper

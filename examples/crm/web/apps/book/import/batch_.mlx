@@ -10,8 +10,6 @@ let access ~batch =
 (* What the review page posts: confirm the import, or (once confirmed) undo it. *)
 type t = { action : string [@one_of ([ "confirm"; "undo" ], "Confirm or undo")] } [@@deriving model]
 
-let missing () = <Page section="/import" me=(Here.staff ())><h1>"Not found"</h1></Page>
-
 let verdict (r : Sheet.row) =
   match r.outcome with
   | Ready { den; fox } ->
@@ -24,11 +22,10 @@ let verdict (r : Sheet.row) =
 
 let view (me, b) (f : Form.ctx) =
   let () = Head.title ("Import " ^ b.filename ^ " — Burrowbook") in
-  <Page section="/import" me=(Here.staff ())>
+  <main class="card-page">
     <p class="crumbs"><a href="/import">"← Import"</a></p>
     <h1>{text b.filename}</h1>
     <ol class="steps"><li>"1 · Upload"</li><li class=(if b.status = Draft then "on" else "")>"2 · Review"</li><li class=(if b.status = Draft then "" else "on")>"3 · Confirm"</li></ol>
-    {Form.flash f}
     {Form.error f "action"}
     {match b.status with
      | Applied ->
@@ -62,7 +59,7 @@ let view (me, b) (f : Form.ctx) =
              {if p.refused > 0 then <span class="fine">" The refused rows stay out — fix them in the sheet and import it again."</span> else <></>}
            </form>
          </div>)}
-  </Page>
+  </main>
 
 let submit (me, b) (t : t) =
   match t.action with

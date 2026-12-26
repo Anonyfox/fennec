@@ -66,8 +66,7 @@ val of_conn : ?flash:string -> ?alert:string -> ?errors:Sift.error list -> Conn.
     every error it had no slot for listed in a [role="alert"] list ([ul.errors.form-errors]) before it —
     so a refusal is never silent. *)
 val again_html :
-  ?styles:string ->
-  ?template:(Fur.Doc.ctx -> Fur.vnode) ->
+  ?frame:Handler.frame ->
   Conn.t ->
   Sift.error list ->
   (ctx -> Fur.vnode) ->
