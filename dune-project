@@ -45,7 +45,7 @@
    (>= 1.0.1))
   (cmdliner
    (>= 1.1.0))
-  (conf-rust-2021 :build)
+  (conf-rust-2024 :build)
   (digestif
    (>= 1.3.0))
   (domain-name

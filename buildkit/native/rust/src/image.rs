@@ -116,7 +116,7 @@ fn rasterize_svg(input: &[u8], o: &Opts) -> Result<DynamicImage, String> {
     if text.contains("<text") {
         return Err("decode: SVG <text> needs fonts, which fennec image does not bundle — convert the text to paths (Inkscape: Path > Object to Path)".to_string());
     }
-    let tree = resvg::usvg::Tree::from_str(text, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).map_err(|e| format!("decode: SVG: {e}"))?;
+    let tree = resvg::usvg::Tree::from_str(text, &resvg::usvg::Options::default()).map_err(|e| format!("decode: SVG: {e}"))?;
     let size = tree.size();
     let scale = svg_scale(size.width(), size.height(), o);
     let (pw, ph) = ((size.width() * scale).ceil().max(1.0) as u32, (size.height() * scale).ceil().max(1.0) as u32);
